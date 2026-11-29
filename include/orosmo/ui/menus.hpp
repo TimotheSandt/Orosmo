@@ -110,7 +110,8 @@ class Menu : public Widget
 
 // Clavier : Tab amène le focus sur un titre ; Bas / Entrée / Espace ouvrent le menu ; Haut / Bas parcourent les éléments ;
 // Droite ouvre un sous-menu (ou passe au menu suivant de la barre), Gauche le ferme (ou passe au précédent) ; Entrée / Espace
-// activent ; Échap ferme le menu du dessus et rend le focus à son titre.
+// activent ; Échap ferme le menu du dessus et rend le focus à son titre. À la manette, Haut / Bas quittent un titre fermé de la
+// barre sans l'ouvrir : seul A (Entrée) l'ouvre.
 class MenuBar : public HBox
 {
   public:

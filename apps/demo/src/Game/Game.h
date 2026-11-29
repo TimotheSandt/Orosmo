@@ -229,6 +229,7 @@ class Game
     // UI-09 : manettes lues à chaque image, traduites en navigation de l'interface complète.
     orosmo::platform::Gamepads gamepads;
     orosmo::ui::GamepadNavigator gamepadNavigator;
+    bool gamepadStartHeld = false; // front montant de Start
     std::string captureDirectory;
     std::uint32_t captureFrames = 0;
     std::uint32_t renderedFrames = 0;
