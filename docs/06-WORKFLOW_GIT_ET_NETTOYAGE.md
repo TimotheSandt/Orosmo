@@ -80,9 +80,10 @@ Le workflow `.github/workflows/build-engine.yml` construit l'outil `orosmo` et l
 | `main` | `main` | PR obligatoire ; ni suppression ni push forcé | aucun |
 | `owner-only-merge` | `main` | seul le rôle admin met la branche à jour | admin, par PR |
 | `ci-verte` | `main` | les six jobs de `ci.yml` doivent être verts | aucun |
-| `dev-owner` | `dev` | seul le rôle admin met la branche à jour ; CI verte | admin |
+| `dev-owner` | `dev` | les six jobs de `ci.yml` doivent être verts | admin |
 | `dev-securite` | `dev` | ni suppression ni push forcé | aucun |
 
+- `dev` n'a pas de restriction « qui peut mettre à jour » : l'auteur est le seul collaborateur, donc le seul à pouvoir fusionner, et une PR verte se fusionne sans contournement. **Avant d'ajouter un collaborateur**, ajouter la règle « Restrict updates » sur `dev`.
 - Les contrôles requis portent les **noms des jobs** de `ci.yml` : renommer un job demande de mettre les rulesets à jour, sinon la PR reste en attente.
 - Les agents IA utilisent le compte de l'auteur : GitHub ne les distingue pas de lui. La règle « seul l'auteur fusionne » ne tient donc, pour eux, que par `CLAUDE.md`.
 - L'IA ne modifie pas ces protections sans demande de l'auteur.
