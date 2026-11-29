@@ -233,7 +233,11 @@ void Menu::open(Ui &ui, bool focusFirst)
     }
 }
 
-bool Menu::usesArrowKey(int, bool) const { return true; }
+bool Menu::usesArrowKey(int key, bool fromGamepad) const
+{
+    // Manette : sur un titre de la barre, Bas descend dans la page ; seul A ouvre le menu (comme une liste déroulante fermée).
+    return !(fromGamepad && inBar() && (key == kKeyUp || key == kKeyDown));
+}
 
 void Menu::onKey(Ui &ui, int key)
 {

@@ -373,6 +373,43 @@ TEST_SUITE("UI-09 navigation")
 
 TEST_SUITE("UI-09 navigation (revue de la PR #18)")
 {
+    TEST_CASE("UI-09 gamepad Down leaves a closed menu bar title without opening it; A opens it")
+    {
+        UiHarness h;
+        auto root = std::make_unique<ui::VBox>();
+        root->setAlign(ui::Align::kStart, ui::Align::kStart);
+        auto &bar = root->emplace<ui::MenuBar>();
+        auto &file = bar.emplace<ui::Menu>("File");
+        auto &save = file.items().emplace<ui::MenuItem>("Save");
+        auto &below = root->emplace<ui::Button>("below");
+        h.ui.setRoot(std::move(root));
+        h.frame();
+        h.ui.focus(&file);
+
+        ui::GamepadNavigator nav;
+        pf::GamepadState pad;
+        pad.connected = true;
+        const auto tap = [&](pf::GamepadButton button)
+        {
+            pad.setButton(button, true);
+            padFrame(h, nav, &pad);
+            pad.setButton(button, false);
+            padFrame(h, nav, &pad);
+        };
+        tap(pf::GamepadButton::kDpadDown);
+        CHECK_FALSE(h.ui.popupOpenFor(file));
+        CHECK(h.ui.focused() == &below);
+        tap(pf::GamepadButton::kDpadUp);
+        REQUIRE(h.ui.focused() == &file);
+        CHECK_FALSE(h.ui.popupOpenFor(file));
+        tap(pf::GamepadButton::kA);
+        CHECK(h.ui.popupOpenFor(file));
+        CHECK(h.ui.focused() == &save);
+        tap(pf::GamepadButton::kB);
+        CHECK_FALSE(h.ui.popupOpenFor(file));
+        CHECK(h.ui.focused() == &file);
+    }
+
     TEST_CASE("UI-09 setFocusable(false) is honoured in menus: opening skips the entry, the bar skips the menu")
     {
         UiHarness h;
