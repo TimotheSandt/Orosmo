@@ -829,6 +829,7 @@ void Game::update()
     const bool wasFullUi = this->uiMode == demo::UiMode::kFull;
     bool escapeJustPressed = false;
     bool f1JustPressed = false;
+    bool startJustPressed = false; // Start à la manette : comme Échap
     if (!this->headless)
     {
         if (!capturing)
@@ -837,6 +838,11 @@ void Game::update()
             deltaTime = fps > 0.0 ? static_cast<float>(1.0 / fps) : kFixedStep;
             platform::InputManager &inputManager = platform::InputManager::getInstance(this->window.getWindow());
             escapeJustPressed = inputManager.isKeyJustPressed(platform::KeyButton::kEscape);
+            this->gamepads.poll(); // à chaque image, interface fermée comprise : Start doit pouvoir l'ouvrir
+            const platform::GamepadState *pad = this->gamepads.first();
+            const bool startDown = pad != nullptr && pad->pressed(platform::GamepadButton::kStart);
+            startJustPressed = startDown && !this->gamepadStartHeld;
+            this->gamepadStartHeld = startDown;
             // Ctrl+F : niveau suivant du panneau de performances, sauf si un champ de l'interface complète a le clavier.
             const bool ctrl = inputManager.isKeyPressed(platform::KeyButton::kLeftControl) || inputManager.isKeyPressed(platform::KeyButton::kRightControl) ||
                               inputManager.isKeyJustPressed(platform::KeyButton::kLeftControl) ||
@@ -856,7 +862,7 @@ void Game::update()
                 LOG_INFO("HUD level: ", demo::hudLevelName(this->performance.level));
             }
             f1JustPressed = inputManager.isKeyJustPressed(platform::KeyButton::kF1) && !toolsHaveKeyboard;
-            escapeJustPressed = escapeJustPressed && !toolsHaveKeyboard;
+            escapeJustPressed = (escapeJustPressed || startJustPressed) && !toolsHaveKeyboard;
             this->processInput(escapeJustPressed || f1JustPressed);
             if (this->uiMode != demo::UiMode::kFull && !toolsHaveMouse && !toolsHaveKeyboard)
             {
@@ -969,8 +975,9 @@ void Game::update()
         else if (!this->headless && wasFullUi)
         {
             input = windowInput;
-            this->gamepads.poll(); // UI-09 : manette branchée à chaud, croix / stick / A / B / LB / RB
-            this->gamepadNavigator.apply(this->gamepads.first(), input);
+            this->gamepadNavigator.apply(this->gamepads.first(), input); // UI-09 : croix / stick / A / B / LB / RB
+            if (startJustPressed)
+                input.navigation.push_back({ui::kKeyEscape, false, {}}); // comme Échap : ferme d'abord un menu ou un dialogue
             if (this->debugTools && this->debugTools->wantsKeyboard())
                 input.navigation.clear(); // la console garde le clavier : la manette n'atteint pas l'interface dessous (apply a suivi les appuis)
         }
