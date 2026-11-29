@@ -259,6 +259,19 @@ Simulation::Simulation(SimulationSettings settings)
 {
 }
 
+core::Result<> Simulation::setStep(core::Nanoseconds step, int maxStepsPerFrame)
+{
+    if (stepping_)
+        return core::makeError(core::ErrorCode::kBusy, "Simulation::setStep during a step");
+    if (step.count() <= 0 || maxStepsPerFrame <= 0)
+        return core::makeError(core::ErrorCode::kInvalidArgument, "Simulation::setStep: step and maxStepsPerFrame must be positive");
+    settings_.step = step;
+    settings_.maxStepsPerFrame = maxStepsPerFrame;
+    dt_ = std::chrono::duration<double>(step).count();
+    stepper_ = core::FixedStepper(step, maxStepsPerFrame);
+    return {};
+}
+
 // ── Systèmes ──────────────────────────────────────────────────────────────────
 
 Result<> Simulation::addSystem(SystemDesc system)
