@@ -145,7 +145,7 @@ class Scene
     void placeCamera(Vec3 position, Vec3 lookingAt);
 
     // ── Keyboard, mouse, gamepad ──
-    // Down : held. Pressed / released : true once, on the change ; in `fixedUpdate`, a press is seen by exactly one step.
+    // Down : held. Pressed / released : true once, on the change ; in `fixedUpdate`, each is seen by exactly one step.
     bool keyDown(Key key) const;
     bool keyPressed(Key key) const;
     bool keyReleased(Key key) const;
@@ -253,6 +253,7 @@ class Game
         bool pressed = false;  // this picture
         bool released = false; // this picture
         bool latched = false;  // pressed, not yet seen by a fixed step
+        bool latchedRelease = false;
     };
 
     void sampleInput();
@@ -263,6 +264,7 @@ class Game
     Button &button(std::size_t index) noexcept { return buttons_[index]; }
     bool down(std::size_t index) const noexcept { return buttons_[index].down; }
     bool pressed(std::size_t index) const noexcept { return inFixedStep_ ? buttons_[index].latched : buttons_[index].pressed; }
+    bool released(std::size_t index) const noexcept { return inFixedStep_ ? buttons_[index].latchedRelease : buttons_[index].released; }
 
     Entity spawnShape(int kind, const Shape &shape);
     Entity track(Entity entity);

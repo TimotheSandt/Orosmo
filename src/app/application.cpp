@@ -564,7 +564,7 @@ core::Result<bool> Application::frame()
     // 1. Temps : delta réel borné, ou un pas fixe (sans fenêtre, capture : même image à chaque exécution).
     core::Nanoseconds delta = s.timer->tick();
     if (fixed)
-        delta = cfg.simulation.step;
+        delta = s.simulation->settings().step; // le pas courant (`setStep`)
     FrameTime time;
     time.dt = std::chrono::duration<double>(delta).count();
     time.fixedStep = s.simulation->stepSeconds();

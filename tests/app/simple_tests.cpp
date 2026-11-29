@@ -34,6 +34,7 @@ struct Log
     int updates = 0;
     int pressesInFixed = 0;
     int pressesInUpdate = 0;
+    int releasesInFixed = 0;
     int padPresses = 0;
 };
 
@@ -72,6 +73,7 @@ struct Level : Scene
         ++data<Log>().fixed;
         position(ball).y -= dt;
         data<Log>().pressesInFixed += keyPressed(Key::Space) ? 1 : 0;
+        data<Log>().releasesInFixed += keyReleased(Key::Space) ? 1 : 0;
     }
     void update(float) override
     {
@@ -201,6 +203,7 @@ TEST_SUITE("app/simple/gpu")
             h.frames(8, std::chrono::microseconds(2500));
             CHECK(log.pressesInFixed == 2);
             CHECK(log.pressesInUpdate == 2);
+            CHECK(log.releasesInFixed == 1); // released during a picture without a step : seen once, by the next step
         }
     }
 
@@ -232,6 +235,30 @@ TEST_SUITE("app/simple/gpu")
             h.frames(1, std::chrono::milliseconds(20)); // the level starts : 50 steps per second again
             CHECK(h.game.sceneName() == "level");
             CHECK(h.application->simulation().stepSeconds() == doctest::Approx(0.02));
+        }
+    }
+
+    TEST_CASE("API-01 without a clock (headless, capture) a picture stays one step after a rate change; frames may follow detach")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Slow : Scene
+            {
+                void start() override { setPhysicsRate(30); }
+                void fixedUpdate(float) override { ++data<Log>().fixed; }
+            };
+            Game game(testSettings(backend, nullptr));
+            game.addScene<Slow>("slow");
+            auto created = app::Application::create(game.settings());
+            REQUIRE(created.has_value());
+            REQUIRE(game.attach(**created, "slow").has_value());
+            for (int i = 0; i < 6; ++i)
+                REQUIRE((*created)->frame().has_value());
+            CHECK(game.data<Log>().fixed == 6);
+            game.detach();
+            CHECK((*created)->frame().has_value());
         }
     }
 

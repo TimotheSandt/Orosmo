@@ -127,6 +127,9 @@ TEST_SUITE("sim/simulation")
         CHECK(sim.stepSeconds() == doctest::Approx(0.005));
         CHECK(sim.advance(40ms) == 8);
         CHECK(sim.stepIndex() == 12);
+        sim.setFrozen(true);
+        CHECK_FALSE(sim.setStep(1ms, 10).has_value());
+        CHECK(sim.stepSeconds() == doctest::Approx(0.005));
     }
 
     TEST_CASE("Simulation: systems by name, ordered by phase, order and name")

@@ -261,8 +261,9 @@ Simulation::Simulation(SimulationSettings settings)
 
 core::Result<> Simulation::setStep(core::Nanoseconds step, int maxStepsPerFrame)
 {
-    if (stepping_)
-        return core::makeError(core::ErrorCode::kBusy, "Simulation::setStep during a step");
+    // Gel (`init` d'un module de jeu) : un `init` qui échoue est annulé, la durée du pas ne l'est pas.
+    if (stepping_ || frozen_)
+        return core::makeError(core::ErrorCode::kBusy, "Simulation::setStep during a step or a game init");
     if (step.count() <= 0 || maxStepsPerFrame <= 0)
         return core::makeError(core::ErrorCode::kInvalidArgument, "Simulation::setStep: step and maxStepsPerFrame must be positive");
     settings_.step = step;

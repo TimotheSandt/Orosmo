@@ -174,12 +174,14 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
                                                    inFixedStep_ = true;
                                                    scene_->fixedUpdate(static_cast<float>(step.dt));
                                                    inFixedStep_ = false;
-                                                   for (Button &b : buttons_)
-                                                       b.latched = false; // a press is seen by one step only
+                                                   for (Button &b : buttons_) // a press or release is seen by one step only
+                                                       b.latched = b.latchedRelease = false;
                                                }});
     if (!added)
         return std::unexpected(added.error());
     app_->onFrameStart([this](app::Application &, const app::FrameTime &) {
+        if (app_ == nullptr) // detached, the application still runs
+            return;
         sampleInput();
         if (!nextScene_.empty())
             switchScene();
@@ -243,7 +245,7 @@ void Game::switchScene()
     app_->camera().setPosition({0.0f, 2.0f, 6.0f});
     app_->camera().lookAt({0.0f, 0.0f, 0.0f});
     for (Button &b : buttons_)
-        b.latched = false; // the key that asked for the change does not act again in the new scene
+        b.latched = b.latchedRelease = false; // the key that asked for the change does not act again in the new scene
     scene_ = factory->second();
     sceneName_ = name;
     scene_->game_ = this;
@@ -280,6 +282,7 @@ void Game::sampleInput()
         b.released = !down && b.down;
         b.down = down;
         b.latched = b.latched || b.pressed;
+        b.latchedRelease = b.latchedRelease || b.released;
     };
     for (std::size_t i = 0; i < kKeys; ++i)
     {
@@ -428,7 +431,7 @@ void Scene::placeCamera(Vec3 where, Vec3 lookingAt)
 
 bool Scene::keyDown(Key key) const { return game_->down(static_cast<std::size_t>(key)); }
 bool Scene::keyPressed(Key key) const { return game_->pressed(static_cast<std::size_t>(key)); }
-bool Scene::keyReleased(Key key) const { return game_->buttons_[static_cast<std::size_t>(key)].released; }
+bool Scene::keyReleased(Key key) const { return game_->released(static_cast<std::size_t>(key)); }
 bool Scene::mouseDown(Mouse button) const { return game_->down(Game::kKeys + static_cast<std::size_t>(button)); }
 bool Scene::mousePressed(Mouse button) const { return game_->pressed(Game::kKeys + static_cast<std::size_t>(button)); }
 bool Scene::padDown(Pad button) const { return game_->down(Game::kKeys + Game::kMice + static_cast<std::size_t>(button)); }
