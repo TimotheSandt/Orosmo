@@ -13,6 +13,8 @@
 #include <orosmo/renderer/render_target.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
+#include <orosmo/platform/gamepad.hpp>
+#include <orosmo/ui/gamepad_navigation.hpp>
 #include <orosmo/ui/font.hpp>
 #include <orosmo/ui/text_renderer.hpp>
 #include <orosmo/ui/ui.hpp>
@@ -202,6 +204,11 @@ struct Application::Impl
 
     UpdateCallback onUpdate;
     UiCallback onUi;
+    UpdateCallback onFrameStart;
+    std::function<void(Application &)> onExit;
+    platform::Gamepads gamepads;
+    bool gamepadNavigation = false;
+    ui::GamepadNavigator gamepadNavigator;
     RenderCallback onRender;
 
     bool quit = false;
@@ -219,6 +226,8 @@ struct Application::Impl
             device->waitIdle();
         // Les rappels d'abord : leurs captures peuvent tenir des ressources du périphérique.
         onRender = nullptr;
+        onFrameStart = nullptr;
+        onExit = nullptr;
         onUi = nullptr;
         onUpdate = nullptr;
         views.reset(); // l'arbre de la vue part avant la bibliothèque de jeu qui a pu le construire
@@ -417,6 +426,7 @@ core::Result<std::unique_ptr<Application>> Application::create(ApplicationSettin
     auto impl = std::make_unique<Impl>();
     impl->settings = std::move(settings);
     ApplicationSettings &s = impl->settings;
+    impl->gamepadNavigation = s.gamepadNavigation;
     impl->resourceDirectory = s.resourceDirectory.empty() ? defaultResourceDirectory() : s.resourceDirectory;
 
     if (auto graphics = impl->createGraphics(); !graphics)
@@ -512,6 +522,8 @@ bool Application::run()
         if (!*continued)
             break;
     }
+    if (impl_->onExit)
+        impl_->onExit(*this);
     impl_->device->waitIdle();
     // Boucle arrêtée (fenêtre fermée) avant l'image de la capture demandée : échec, comme une limite d'images trop basse.
     if (ok && impl_->captureOk && !impl_->settings.captureDirectory.empty() && !impl_->captureAttempted)
@@ -536,6 +548,17 @@ core::Result<bool> Application::frame()
     {
         if (s.window->shouldClose() || !s.window->newFrame())
             return false; // fermée, ou inutilisable (A75.16)
+    }
+
+    if (s.window)
+        s.gamepads.poll();
+    if (s.onFrameStart)
+    {
+        FrameTime start;
+        start.fixedStep = s.simulation->stepSeconds();
+        start.frame = s.frame;
+        start.simulationStep = s.simulation->stepIndex();
+        s.onFrameStart(*this, start);
     }
 
     // 1. Temps : delta réel borné, ou un pas fixe (sans fenêtre, capture : même image à chaque exécution).
@@ -585,6 +608,10 @@ core::Result<bool> Application::frame()
                                      static_cast<float>(viewH) / static_cast<float>(s.window->getHeight()));
         }
         input.deltaTime = dt;
+        // Toujours suivi (un bouton tenu à l'activation n'est pas un nouvel appui) ; transmis seulement si la navigation est active.
+        s.gamepadNavigator.apply(s.gamepads.first(), input);
+        if (!s.gamepadNavigation)
+            input.navigation.clear();
         s.ui->update(input, {static_cast<float>(viewW), static_cast<float>(viewH)});
     }
     if (s.onUi)
@@ -694,6 +721,11 @@ bool Application::quitting() const noexcept { return impl_->quit; }
 void Application::onUpdate(UpdateCallback callback) { impl_->onUpdate = std::move(callback); }
 void Application::onUi(UiCallback callback) { impl_->onUi = std::move(callback); }
 void Application::onRender(RenderCallback callback) { impl_->onRender = std::move(callback); }
+void Application::onFrameStart(UpdateCallback callback) { impl_->onFrameStart = std::move(callback); }
+void Application::onExit(std::function<void(Application &)> callback) { impl_->onExit = std::move(callback); }
+platform::Gamepads &Application::gamepads() noexcept { return impl_->gamepads; }
+void Application::setGamepadNavigation(bool enabled) noexcept { impl_->gamepadNavigation = enabled; }
+bool Application::gamepadNavigation() const noexcept { return impl_->gamepadNavigation; }
 void Application::pauseSimulation(bool paused) noexcept { impl_->paused = paused; }
 bool Application::simulationPaused() const noexcept { return impl_->paused; }
 void Application::pauseAnimations(bool paused) noexcept { impl_->animationsPaused = paused; }

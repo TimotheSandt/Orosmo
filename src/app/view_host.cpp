@@ -72,6 +72,16 @@ core::Result<> ViewHost::mountLinked(std::shared_ptr<const void> view, LinkedBui
     return installed;
 }
 
+core::Result<> ViewHost::clear()
+{
+    if (impl_->ui->updating())
+        return core::makeError(core::ErrorCode::kBusy, "ViewHost::clear during Ui::update");
+    impl_->detachTree(); // l'arbre part avant la structure qu'il vise et le code qui l'a construit
+    impl_->view.reset();
+    impl_->code.reset();
+    return {};
+}
+
 void ViewHost::update()
 {
     if (impl_->reloader)
