@@ -67,6 +67,7 @@ class MenuItem : public Widget
     bool focusOnClick() const override { return false; }
     void onRelease(Ui &ui, glm::vec2 mouse, bool inside) override;
     void onKey(Ui &ui, int key) override;
+    bool usesArrowKey(int key, bool fromGamepad) const override;
     bool onShortcut(Ui &ui, std::string_view shortcut) override;
 
   protected:
@@ -95,6 +96,7 @@ class Menu : public Widget
     bool focusOnClick() const override { return false; }
     void onPress(Ui &ui, glm::vec2 mouse) override;
     void onKey(Ui &ui, int key) override;
+    bool usesArrowKey(int key, bool fromGamepad) const override;
     void onHoverChanged(Ui &ui, bool hovered) override;
 
   protected:
@@ -108,7 +110,8 @@ class Menu : public Widget
 
 // Clavier : Tab amène le focus sur un titre ; Bas / Entrée / Espace ouvrent le menu ; Haut / Bas parcourent les éléments ;
 // Droite ouvre un sous-menu (ou passe au menu suivant de la barre), Gauche le ferme (ou passe au précédent) ; Entrée / Espace
-// activent ; Échap ferme le menu du dessus et rend le focus à son titre.
+// activent ; Échap ferme le menu du dessus et rend le focus à son titre. À la manette, Haut / Bas quittent un titre fermé de la
+// barre sans l'ouvrir : seul A (Entrée) l'ouvre.
 class MenuBar : public HBox
 {
   public:
