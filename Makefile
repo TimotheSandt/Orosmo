@@ -197,7 +197,7 @@ demo-test:
 # `* doctest::test_suite("<suite>/gpu")` quand le reste de la suite n'a pas besoin de GPU. `demo-test-unit` pose
 # ENGINE_TEST_NO_GPU=1 : les aides de création de périphérique des tests (tests/rhi/backends.hpp, gpu_fixture.hpp,
 # tests/app/application_tests.cpp) y échouent au lieu d'ouvrir un pilote (A79 L15).
-GPU_TEST_SUITES := rhi/opengl*,rhi/vulkan*,rhi/backend*,renderer/*,platform/window,ui/render,*/gpu,app/application-gpu,anim/animated-model,anim/crowd,assets/texture
+GPU_TEST_SUITES := rhi/opengl*,rhi/vulkan*,rhi/backend*,renderer/*,platform/window,ui/render,*/gpu,app/application-gpu,app/simple/gpu,anim/animated-model,anim/crowd,assets/texture
 .PHONY: demo-test-unit demo-test-gpu
 demo-test-unit: export ENGINE_TEST_NO_GPU := 1
 demo-test-unit:

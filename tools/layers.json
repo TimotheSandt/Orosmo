@@ -26,6 +26,7 @@
     ["include/orosmo/app/*", "app"],
     ["src/app/*", "app"],
     ["include/orosmo/game.hpp", "game"],
+    ["include/orosmo/orosmo.hpp", "app"],
     ["game/*", "game"],
     ["src/ThirdParty/*", "core"],
     ["apps/*", "apps"]
