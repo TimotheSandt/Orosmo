@@ -269,6 +269,30 @@ TEST_SUITE("shadows")
         CHECK_FALSE(rd::fitSpot({0, 5, 0}, {0, -1, 0}, glm::radians(89.0f), 0.5f, 20.0f, 256).valid);
     }
 
+    TEST_CASE("fitSphere: the sphere is inside the view, with a border, whatever the light (API-14)")
+    {
+        for (const glm::vec3 toLight : {glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.5f, 1.0f, -0.3f), glm::vec3(1.0f, 0.05f, 0.0f)})
+        {
+            const glm::vec3 center(3.3f, -2.0f, 7.7f);
+            const float radius = 1.5f;
+            const rd::ShadowViewFit fit = rd::fitSphere(center, radius, toLight, 256);
+            CHECK(fit.texelWorld == doctest::Approx(3.0f / 246.0f));
+            for (const glm::vec3 axis : {glm::vec3(1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, 0, 1), glm::vec3(-1, 0, 0), glm::vec3(0, -1, 0),
+                                         glm::vec3(0, 0, -1)})
+            {
+                const glm::vec4 clip = fit.viewProjection * glm::vec4(center + axis * radius, 1.0f);
+                CHECK(std::abs(clip.x) <= 1.0f - 8.0f / 256.0f);
+                CHECK(std::abs(clip.y) <= 1.0f - 8.0f / 256.0f);
+                CHECK(clip.z >= 0.0f);
+                CHECK(clip.z <= 1.0f);
+            }
+            // Nearer to the light : smaller depth.
+            const float near = (fit.viewProjection * glm::vec4(center + glm::normalize(toLight) * radius, 1.0f)).z;
+            const float far = (fit.viewProjection * glm::vec4(center - glm::normalize(toLight) * radius, 1.0f)).z;
+            CHECK(near < far);
+        }
+    }
+
     TEST_CASE("nextPowerOfTwo and the atlas allocator: saturation instead of overflow, oversized requests refused (REN-08)")
     {
         CHECK(rd::nextPowerOfTwo(0) == 1);
