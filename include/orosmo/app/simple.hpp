@@ -21,6 +21,8 @@
 // once, then the interface and the picture. A scene is destroyed on change together with the entities, meshes and view it made ;
 // what must survive goes in `data<T>()`.
 //
+// Sound : `playSound`, `playSoundAt`, `playSoundOn`, `playMusic` ; volumes, categories and obstacles (simple_audio.hpp).
+//
 // Alongside the scenes, for the whole game (added in main, started by `run`) :
 //   - `Service` : its own thread, never touches a scene ; talks through `publish` / `read` (autosave, network...) ;
 //   - `Monitor` : runs after the scene at each picture, sees it, and shows an interface above everything (counter, console...).
@@ -32,6 +34,7 @@
 
 #include <orosmo/app/application.hpp>
 #include <orosmo/app/default_game.hpp>
+#include <orosmo/app/simple_audio.hpp>
 #include <orosmo/core/math_types.hpp>
 #include <orosmo/scene/entity.hpp>
 
@@ -491,6 +494,54 @@ class Scene
     // is drawn). Same rules as `setLod`, independent of it.
     bool setShadowLod(Entity object, std::vector<DetailLevel> levels);
 
+    // ── Sound (simple_audio.hpp) ──
+    // Files : WAV, MP3, FLAC, OGG ; relative paths from the program, then its resources. A change of scene stops everything.
+    // A file that cannot be played stops the game with its name. `Sound` may be kept or ignored.
+    Sound playSound(const std::string &file, const SoundOptions &options = {}); // not placed : heard the same everywhere
+    Sound playSoundAt(const std::string &file, Position where, const SoundOptions &options = {});
+    // From the object, which it follows. What happens when the object is destroyed : `setSoundsAfterDestroy`.
+    Sound playSoundOn(const std::string &file, Entity object, const SoundOptions &options = {});
+    Sound playMusic(const std::string &file, const SoundOptions &options = {}); // not placed, loops, mix `Music`
+
+    // Volumes (0 to 4, 1 : as recorded), of the whole game : they stay from one scene to the next.
+    void createSoundCategory(std::string_view name, Mix parent = Mix::Effects); // again : the volume stays
+    void setVolume(Mix mix, float volume);
+    void setVolume(std::string_view category, float volume);
+    float volumeOf(Mix mix) const;
+    float volumeOf(std::string_view category) const; // 0 : no such category
+
+    // The sounds being played (paused ones included) : all, of a category, of a mix, or of an object.
+    std::vector<Sound> playingSounds() const;
+    std::vector<Sound> playingSounds(std::string_view category) const;
+    std::vector<Sound> playingSounds(Mix mix) const; // `Master` : all
+    std::vector<Sound> playingSoundsOf(Entity object) const;
+    void stopSounds();
+    void stopSounds(std::string_view category);
+    void stopSounds(Mix mix);
+    void stopSoundsOf(Entity object);
+    void pauseSounds(); // those being played now : one started afterwards is heard
+    void pauseSounds(std::string_view category);
+    void pauseSounds(Mix mix);
+    void pauseSoundsOf(Entity object);
+    void resumeSounds();
+    void resumeSounds(std::string_view category);
+    void resumeSounds(Mix mix);
+    void resumeSoundsOf(Entity object);
+    void setSoundsVolumeOf(Entity object, float volume); // of its sounds, present and to come
+    void setSoundsAfterDestroy(Entity object, AfterDestroy after);
+
+    // Who listens : the camera, until `setListener` says otherwise (until the end of the scene).
+    void setListener(Position position, Vec3 direction);
+    void listenWithCamera();
+
+    // Obstacles : a shape or model declared here muffles the sounds whose way to the listener it crosses (no echo). The other
+    // objects do not count. A hidden object still counts.
+    void setAcoustic(Entity object, Acoustic acoustic);
+    void removeAcoustic(Entity object);
+    void setAcousticShape(Entity object, AcousticShape shape); // default : `Box`, of the size of the object
+    // Instead, the triangles of a mesh, in the space of the object : `setAcousticShape(statue, mesh("statue_simple.glb"))`.
+    void setAcousticShape(Entity object, MeshSource mesh);
+
     // ── Smoothing ──
     // Between two physics steps the picture shows each object between its previous and its new place (on by default,
     // `game.setSmoothing`) : `update` and the display see that in-between place, `fixedUpdate` always sees the exact one.
@@ -654,6 +705,18 @@ class Game
         threadCount_ = count;
         return *this;
     }
+    // Sound : the same volumes as in the scenes (`Scene::setVolume`), settable from `main`.
+    void createSoundCategory(std::string_view name, Mix parent = Mix::Effects);
+    void setVolume(Mix mix, float volume);
+    void setVolume(std::string_view category, float volume);
+    float volumeOf(Mix mix) const;
+    float volumeOf(std::string_view category) const;
+    // For the sounds of destroyed objects, unless the object or the sound says otherwise (default : they go on, no limit).
+    void setSoundsAfterDestroy(AfterDestroy after);
+    // The mixer, for tests and for programs that render the sound themselves.
+    orosmo::audio::Mixer &mixer() noexcept;
+    std::uint64_t occlusionsComputed() const noexcept; // times the obstacles were computed on their thread
+
     // Messages, as in scenes.
     template <class T> void publish(T value) { board_.publish(std::move(value)); }
     template <class T> T read() const { return board_.read<T>(); }
@@ -684,6 +747,21 @@ class Game
   private:
     friend class Scene;
     friend class Monitor;
+
+    // Sound (simple_audio.cpp).
+    friend class Sound;
+    friend struct detail::SoundState;
+    bool allowedOnThread(const char *call); // false : refused and reported (simple.cpp)
+    Sound startSound(Scene &owner, const std::string &file, const SoundOptions &options, const Position *where, const Entity *object,
+                     bool music);
+    void noteShape(Entity shape, Vec3 halfExtents); // the size of an obstacle
+    void updateAudio(float dt);                     // places, obstacles, destroyed objects ; without a device, time goes by
+    void stopAllSounds();                           // change of scene
+    void closeAudio();                              // detach
+    std::shared_ptr<detail::SoundState> sounds_;
+    void initAudio();
+    void releaseAudio(); // end of the game : device and thread stopped, the `Sound`s still held do nothing
+    std::vector<Sound> soundsMatching(const char *call, const std::string_view *category, const Mix *mix, const Entity *object);
 
     template <class S> static inline const char kType = 0;
     template <class S> static Actions declaredActions()

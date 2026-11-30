@@ -366,6 +366,7 @@ Game::Game(app::ApplicationSettings settings, int argc, char **argv)
     : settings_(std::move(settings)), argc_(argc), argv_(argv), history_(std::make_unique<orosmo::ui::FrameHistory>())
 {
     smoothed_ = std::make_unique<Smoothed>();
+    initAudio();
 #ifdef NDEBUG
     strictActions_ = false;
 #endif
@@ -381,6 +382,7 @@ Game::~Game()
         detach();
         link->game = nullptr;
     }
+    releaseAudio(); // before the scenes and monitors are destroyed
     serviceThreads_.stopAll();
     if (scene_)
         scene_->threads_.stopAll();
@@ -563,6 +565,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             applyDetails(*monitor);
             applyShadowDistances(*monitor);
         }
+        updateAudio(static_cast<float>(time.dt)); // after the updates : the objects and the camera are in their places
     });
     app_->onExit([this, link](app::Application &) {
         if (link->game != nullptr)
@@ -617,6 +620,7 @@ void Game::detach()
             release(*monitors_[i]);
         monitors_.clear();
     }
+    closeAudio();
     serviceThreads_.stopAll(); // after the scene : a service sees what `stop()` published
     if (app_ != nullptr)
         (void)app_->simulation().removeSystem(kFixedSystem); // another attach registers it again
@@ -681,6 +685,7 @@ void Game::stopScene()
     if (!scene_ || app_ == nullptr)
         return;
     release(*scene_);
+    stopAllSounds(); // after `stop()` : what it played too
     smoothed_->objects.clear(); // monitors' objects are seen again at the next step
     scene_.reset();
     sceneName_.clear();
@@ -1134,14 +1139,16 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
 
 // ── Scene ────────────────────────────────────────────────────────────────────
 
-bool Scene::allowedHere(const char *call) const
+bool Game::allowedOnThread(const char *call)
 {
     if (!freeThread)
         return true;
-    const std::lock_guard lock(game_->requestMutex_);
-    game_->refused_.emplace_back(call);
+    const std::lock_guard lock(requestMutex_);
+    refused_.emplace_back(call);
     return false;
 }
+
+bool Scene::allowedHere(const char *call) const { return game_->allowedOnThread(call); }
 
 void Scene::onMainThread(std::function<void()> code)
 {
@@ -1190,9 +1197,24 @@ app::Application &Scene::app()
     return *game_->app_;
 }
 
-Entity Scene::cube(const Shape &shape) { return allowedHere("cube") ? game_->spawnShape(*this, kCube, shape) : Entity{}; }
-Entity Scene::sphere(const Shape &shape) { return allowedHere("sphere") ? game_->spawnShape(*this, kSphere, shape) : Entity{}; }
-Entity Scene::plane(const Shape &shape) { return allowedHere("plane") ? game_->spawnShape(*this, kPlane, shape) : Entity{}; }
+Entity Scene::cube(const Shape &shape)
+{
+    const Entity entity = allowedHere("cube") ? game_->spawnShape(*this, kCube, shape) : Entity{};
+    game_->noteShape(entity, shape.size * 0.5f);
+    return entity;
+}
+Entity Scene::sphere(const Shape &shape)
+{
+    const Entity entity = allowedHere("sphere") ? game_->spawnShape(*this, kSphere, shape) : Entity{};
+    game_->noteShape(entity, shape.size * 0.5f);
+    return entity;
+}
+Entity Scene::plane(const Shape &shape)
+{
+    const Entity entity = allowedHere("plane") ? game_->spawnShape(*this, kPlane, shape) : Entity{};
+    game_->noteShape(entity, {shape.size.x * 0.5f, 0.0f, shape.size.z * 0.5f});
+    return entity;
+}
 
 namespace
 {
