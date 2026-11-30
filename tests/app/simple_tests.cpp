@@ -9,6 +9,7 @@
 #include <orosmo/core/time.hpp>
 #include <orosmo/orosmo.hpp>
 #include <orosmo/platform/gamepad.hpp>
+#include <orosmo/renderer/image.hpp>
 #include <orosmo/scene/world.hpp>
 #include <orosmo/ui/ui.hpp>
 #include <orosmo/ui/widgets.hpp>
@@ -649,6 +650,65 @@ TEST_SUITE("app/simple/gpu")
             CHECK(eventually([&] { return count == 1; }));
             std::this_thread::sleep_for(std::chrono::milliseconds(60));
             CHECK(count == 1);
+        }
+    }
+
+    TEST_CASE("API-04 enableShadows darkens the ground under a shape, with no validation error")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Over : Scene
+            {
+                void start() override
+                {
+                    plane({.size = {12.0f, 1.0f, 12.0f}});
+                    cube({.position = {0.0f, 2.0f, 0.0f}, .size = {2.0f, 0.5f, 2.0f}});
+                    sunLight({-0.5f, -1.0f, 0.0f}); // the shadow falls beside the cube, on the left
+                    ambientLight(0.2f);
+                    placeCamera({0.0f, 10.0f, 6.0f}, {0.0f, 0.0f, 0.0f});
+                }
+            };
+            const auto picture = [&](bool shadows) {
+                orosmo::core::ManualClock clock;
+                auto settings = testSettings(backend, &clock);
+                settings.width = settings.height = 128;
+                Game game(settings);
+                game.addScene<Over>("over");
+                if (shadows)
+                    game.enableShadows();
+                auto created = app::Application::create(game.settings());
+                REQUIRE(created.has_value());
+                auto attached = game.attach(**created, "over");
+                INFO((attached ? std::string() : attached.error().message));
+                REQUIRE(attached.has_value());
+                for (int i = 0; i < 4; ++i)
+                    REQUIRE((*created)->frame().has_value());
+                auto image = (*created)->readOutput();
+                REQUIRE(image.has_value());
+                CHECK((*created)->device().validationErrorCount() == 0);
+                CHECK(game.error().empty());
+                game.detach();
+                return *image;
+            };
+            const auto without = picture(false);
+            const auto with = picture(true);
+            REQUIRE(without.rgba.size() == with.rgba.size());
+            std::size_t darker = 0;
+            std::size_t brighter = 0;
+            std::size_t columns = 0; // sum of the columns of the darker pixels
+            for (std::size_t i = 0; i < with.rgba.size(); i += 4)
+            {
+                const bool shadowed = with.rgba[i] + 20 < without.rgba[i];
+                darker += shadowed ? 1u : 0u;
+                columns += shadowed ? (i / 4) % with.width : 0u;
+                brighter += with.rgba[i] > without.rgba[i] + 20 ? 1u : 0u;
+            }
+            CHECK(darker > 100); // the shadow beside the cube, on a 128 x 128 picture
+            CHECK(brighter == 0);
+            REQUIRE(darker > 0);
+            CHECK(columns / darker < with.width / 2); // on the left : where the light carries it
         }
     }
 

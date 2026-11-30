@@ -511,6 +511,8 @@ class Game
     // Rate of every scene that does not ask for another (`Scene::setPhysicsRate`) : 60 by default ; 1 to 1000.
     Game &setPhysicsRate(int stepsPerSecond);
     Game &setWindowSize(int width, int height);
+    // The sun (`sunLight`) casts shadows : cubes and spheres cast them, every shape receives them.
+    Game &enableShadows();
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
     // Messages, as in scenes.
     template <class T> void publish(T value) { board_.publish(std::move(value)); }

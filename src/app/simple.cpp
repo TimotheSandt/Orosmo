@@ -10,7 +10,10 @@
 #include <orosmo/platform/input_manager.hpp>
 #include <orosmo/platform/window.hpp>
 #include <orosmo/renderer/camera.hpp>
+#include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
+#include <orosmo/renderer/scene_renderer.hpp>
+#include <orosmo/renderer/shadow_feature.hpp>
 #include <orosmo/scene/world.hpp>
 #include <orosmo/sim/simulation.hpp>
 #include <orosmo/ui/frame_history.hpp>
@@ -305,6 +308,12 @@ Game &Game::setWindowSize(int width, int height)
 {
     settings_.width = width;
     settings_.height = height;
+    return *this;
+}
+
+Game &Game::enableShadows()
+{
+    settings_.shadows = true;
     return *this;
 }
 
@@ -686,10 +695,24 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
             fail("shape: " + mesh.error().message);
             return scn::kNullEntity;
         }
+        // The default program of the scene does not read shadows : the shapes get the receiving variant.
+        if (rd::ShadowFeature *shadows = app_->shadows())
+        {
+            auto receiver = shadows->receiverProgramWith(app_->scene().shaderDefines());
+            rd::Mesh *made = app_->mesh(*mesh);
+            if (!receiver || made == nullptr)
+            {
+                fail("shadows: " + (receiver ? std::string("the mesh is gone") : receiver.error().message));
+                return scn::kNullEntity;
+            }
+            made->setProgram(*receiver);
+            made->setMaterialGroup(shadows->receiverGroup());
+        }
         found = owner.owned_->meshes.emplace(key, *mesh).first;
     }
     app::MeshRenderer renderer;
     renderer.mesh = found->second;
+    renderer.castShadows = app_->shadows() != nullptr && kind != kPlane; // a ground only receives
     return track(owner, app_->spawn(renderer, at(shape.position)));
 }
 
@@ -741,6 +764,7 @@ Entity Scene::sunLight(Vec3 direction, Color color, float intensity)
     light.color = {color.r, color.g, color.b};
     light.intensity = intensity;
     light.direction = direction;
+    light.castShadows = app().shadows() != nullptr;
     return game_->track(*this, app().spawn(light));
 }
 
