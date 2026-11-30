@@ -581,6 +581,11 @@ void Game::detach()
     serviceThreads_.stopAll(); // after the scene : a service sees what `stop()` published
     if (app_ != nullptr)
         (void)app_->simulation().removeSystem(kFixedSystem); // another attach registers it again
+    {
+        const std::lock_guard lock(requestMutex_); // what they captured is released now
+        requests_.clear();
+        refused_.clear();
+    }
     app_ = nullptr;
 }
 
@@ -1165,7 +1170,10 @@ Entity Scene::model(const std::string &path, const ModelDesc &desc)
         return Entity{};
     }
     const Entity entity = game_->track(*this, placeModel(app(), *loaded, desc));
-    owned_->models.emplace(keyOf(entity), *loaded);
+    if (entity == scn::kNullEntity)
+        (void)app().resources().animatedModels.remove(*loaded);
+    else
+        owned_->models.emplace(keyOf(entity), *loaded);
     return entity;
 }
 
@@ -1180,7 +1188,10 @@ Entity Scene::model(orosmo::assets::Model data, const ModelDesc &desc)
         return Entity{};
     }
     const Entity entity = game_->track(*this, placeModel(app(), *added, desc));
-    owned_->models.emplace(keyOf(entity), *added);
+    if (entity == scn::kNullEntity)
+        (void)app().resources().animatedModels.remove(*added);
+    else
+        owned_->models.emplace(keyOf(entity), *added);
     return entity;
 }
 
@@ -1209,6 +1220,8 @@ bool Scene::play(Entity entity, const std::string &clip, bool loop, float speed)
 std::vector<std::string> Scene::animations(Entity entity)
 {
     std::vector<std::string> names;
+    if (!allowedHere("animations"))
+        return names;
     const auto found = owned_->models.find(keyOf(entity));
     if (found != owned_->models.end())
         if (const orosmo::anim::AnimatedModel *animated = app().animatedModel(found->second))

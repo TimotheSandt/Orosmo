@@ -912,6 +912,7 @@ TEST_SUITE("app/simple/gpu")
                 wrong += t->worldPosition.y == t->position.y ? 0u : 1u; // none left behind
             }
             CHECK(wrong == 0);
+            CHECK(h.application->world().transform(scene->balls[1])->position.y > 4.0); // the loop did move them
         }
     }
 

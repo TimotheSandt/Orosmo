@@ -27,7 +27,9 @@ struct SauvegardeAuto : oro::Service
         if (score == dernier)
             return;
         std::ofstream fichier("score_en_cours.txt");
-        if (fichier << score << '\n')
+        fichier << score << '\n';
+        fichier.close();
+        if (fichier)
             dernier = score; // retenu seulement s'il est écrit : sinon, nouvel essai la fois suivante
     }
 };

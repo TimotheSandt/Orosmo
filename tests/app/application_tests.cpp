@@ -391,6 +391,30 @@ TEST_SUITE("app/application")
 
 TEST_SUITE("app/application-gpu")
 {
+    TEST_CASE("a callback keeps its own state from picture to picture and may replace itself while running")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            auto settings = headlessSettings(backend);
+            settings.frames = 100;
+            auto application = createApp(settings);
+            std::vector<int> seen;
+            application->onUpdate([&seen, count = 0](app::Application &, const app::FrameTime &) mutable { seen.push_back(++count); });
+            for (int i = 0; i < 3; ++i)
+                REQUIRE(application->frame().has_value());
+            CHECK(seen == std::vector<int>{1, 2, 3});
+            int replaced = 0;
+            application->onUpdate([&replaced](app::Application &a, const app::FrameTime &) {
+                a.onUpdate([&replaced](app::Application &, const app::FrameTime &) { replaced += 10; });
+                ++replaced;
+            });
+            for (int i = 0; i < 2; ++i)
+                REQUIRE(application->frame().has_value());
+            CHECK(replaced == 11);
+        }
+    }
+
     TEST_CASE("Application without a window renders the same image as the same scene built by hand")
     {
         for (const rhi::Backend backend : tests::backendsToRun())

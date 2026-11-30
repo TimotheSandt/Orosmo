@@ -25,7 +25,7 @@ rm -rf src && cp -r <ce dossier>/src .
 make run
 ```
 
-## Pas dans l'API simple pour l'instant
+## Pas montré ici
 
-Modèles animés, textures, matériaux, sauvegarde d'une scène entière : par `app()`, l'application complète. Modifier une
-scène ou une vue demande de relancer (`make run`).
+Textures (`.texture` sur une forme) et modèles animés (`model`, `play`) : voir le guide de l'API simple. Matériaux PBR complets
+et sauvegarde d'une scène entière : par `app()`. Modifier une scène ou une vue demande de relancer (`make run`).

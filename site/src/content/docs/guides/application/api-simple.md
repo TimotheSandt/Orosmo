@@ -183,7 +183,7 @@ il écrit des `std::atomic`, ou utilise `publish` / `read`.
 ## Lire et déplacer depuis plusieurs fils
 
 `position(objet)` donne accès à la position (et note que l'objet a bougé), `positionOf(objet)` en rend une copie sans rien
-noter, `setPosition(objet, p)` le place et le recalcule tout de suite. Dans une boucle parallèle que l'image attend
+noter, `setPosition(objet, p)` le place et le recalcule tout de suite. (Si un objet auquel il est attaché attend encore son recalcul, il sera refait avec lui.) Dans une boucle parallèle que l'image attend
 (`parallelFor` dans `update` ou `fixedUpdate`), `position` et `setPosition` peuvent servir à plusieurs fils pour des objets
 **différents** (ni parent ni enfant l'un de l'autre), sans rien créer ni détruire pendant ce temps. Vos variables partagées restent à protéger
 (`std::atomic`).
