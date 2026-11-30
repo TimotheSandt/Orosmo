@@ -142,7 +142,9 @@ Actions &Actions::add(const std::string &name, std::initializer_list<Input> inpu
 
 Actions &Actions::axis(const std::string &name, Stick stick)
 {
-    actions_[name].sticks.push_back(stick);
+    Action &action = actions_[name];
+    if (stick <= Stick::RightY) // anything else is no stick
+        action.sticks.push_back(stick);
     return *this;
 }
 
@@ -340,8 +342,8 @@ void Game::startServices()
     for (const auto &owned : services_)
     {
         Service *service = owned.get();
+        service->seen_ = board_.actions(); // before the thread : a start published meanwhile is not taken as already seen
         serviceThreads_.start([this, service](const StopSignal &signal) {
-            service->seen_ = board_.actions();
             service->start();
             do
             {
@@ -543,7 +545,7 @@ void Game::switchScene()
         b.latched = b.latchedRelease = false; // the key that asked for the change does not act again in the new scene
     const auto forget = [](Actions &actions) {
         for (auto &[name, action] : actions.actions_)
-            action.latched = action.latchedRelease = false;
+            action.latched = action.latchedRelease = action.pressed = action.released = false;
     };
     forget(actions_);
     for (const auto &monitor : monitors_)
@@ -632,11 +634,19 @@ void Game::sampleActions(Actions &actions)
             held = held || buttons_[input].down;
             tapped = tapped || buttons_[input].pressed;
         }
-        float value = 0.0f;
+        bool positive = false;
+        bool negative = false;
         for (const std::size_t input : action.positive)
-            value = buttons_[input].down ? 1.0f : value;
+        {
+            positive = positive || buttons_[input].down;
+            tapped = tapped || buttons_[input].pressed;
+        }
         for (const std::size_t input : action.negative)
-            value -= buttons_[input].down ? 1.0f : 0.0f;
+        {
+            negative = negative || buttons_[input].down;
+            tapped = tapped || buttons_[input].pressed;
+        }
+        float value = (positive ? 1.0f : 0.0f) - (negative ? 1.0f : 0.0f); // each way counts once
         for (const Stick stick : action.sticks)
         {
             // `Stick` follows the order of the first axes of `platform::GamepadAxis`.
@@ -740,6 +750,7 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
             if (!receiver || made == nullptr)
             {
                 fail("shadows: " + (receiver ? std::string("the mesh is gone") : receiver.error().message));
+                (void)app_->resources().meshes.remove(*mesh);
                 return scn::kNullEntity;
             }
             made->setProgram(*receiver);
@@ -830,13 +841,14 @@ void Scene::placeCamera(Vec3 where, Vec3 lookingAt)
     app().camera().lookAt(lookingAt);
 }
 
-bool Scene::keyDown(Key key) const { return game_->down(static_cast<std::size_t>(key)); }
-bool Scene::keyPressed(Key key) const { return game_->pressed(static_cast<std::size_t>(key)); }
-bool Scene::keyReleased(Key key) const { return game_->released(static_cast<std::size_t>(key)); }
-bool Scene::mouseDown(Mouse button) const { return game_->down(Game::kKeys + static_cast<std::size_t>(button)); }
-bool Scene::mousePressed(Mouse button) const { return game_->pressed(Game::kKeys + static_cast<std::size_t>(button)); }
-bool Scene::padDown(Pad button) const { return game_->down(Game::kKeys + Game::kMice + static_cast<std::size_t>(button)); }
-bool Scene::padPressed(Pad button) const { return game_->pressed(Game::kKeys + Game::kMice + static_cast<std::size_t>(button)); }
+// A value outside its enumeration (`Key::kCount`...) is no input : it would read the next device.
+bool Scene::keyDown(Key key) const { return key < Key::kCount && game_->down(static_cast<std::size_t>(key)); }
+bool Scene::keyPressed(Key key) const { return key < Key::kCount && game_->pressed(static_cast<std::size_t>(key)); }
+bool Scene::keyReleased(Key key) const { return key < Key::kCount && game_->released(static_cast<std::size_t>(key)); }
+bool Scene::mouseDown(Mouse button) const { return button < Mouse::kCount && game_->down(Game::kKeys + static_cast<std::size_t>(button)); }
+bool Scene::mousePressed(Mouse button) const { return button < Mouse::kCount && game_->pressed(Game::kKeys + static_cast<std::size_t>(button)); }
+bool Scene::padDown(Pad button) const { return button < Pad::kCount && game_->down(Game::kKeys + Game::kMice + static_cast<std::size_t>(button)); }
+bool Scene::padPressed(Pad button) const { return button < Pad::kCount && game_->pressed(Game::kKeys + Game::kMice + static_cast<std::size_t>(button)); }
 
 Vec2 Scene::mousePosition() const
 {

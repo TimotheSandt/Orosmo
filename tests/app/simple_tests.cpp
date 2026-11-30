@@ -505,7 +505,9 @@ TEST_SUITE("app/simple/gpu")
             Harness h(backend);
             h.game.addScene<Level>("level");
             h.start("level");
-            CHECK((h.game.attach(*h.application, "level").error().code == orosmo::core::ErrorCode::kBusy));
+            const auto again = h.game.attach(*h.application, "level");
+            REQUIRE_FALSE(again.has_value());
+            CHECK((again.error().code == orosmo::core::ErrorCode::kBusy));
             h.frames(2);
             h.game.detach();
             REQUIRE(h.game.attach(*h.application, "level").has_value());
@@ -584,6 +586,14 @@ TEST_SUITE("app/simple/gpu")
             h.frames(1);
             CHECK(seen.move == doctest::Approx(0.6f));
 
+            // Two keys of one way count once : with the opposite key, the axis is at rest.
+            h.application->gamepads().stopSimulation(0);
+            h.game.simulateKey(Key::Left, true);
+            h.game.simulateKey(Key::Right, true);
+            h.frames(1);
+            CHECK(seen.move == 0.0f);
+            h.game.simulateKey(Key::Left, false);
+            h.game.simulateKey(Key::Right, false);
             h.game.simulateKey(Key::P, true);
             h.frames(2);
             CHECK(seen.pause == 1);
@@ -736,24 +746,34 @@ TEST_SUITE("app/simple/gpu")
             struct Counter : Service
             {
                 std::atomic<int> *count;
+                std::atomic<int> passes{0};
                 explicit Counter(std::atomic<int> *c) : count(c) { setInterval(0.001f); }
-                void update() override { *count += started("jump") ? 1 : 0; }
+                void update() override
+                {
+                    *count += started("jump") ? 1 : 0;
+                    ++passes;
+                }
             };
             Harness h(backend);
             h.game.addScene<First>("first").addScene<Second>("second").setStrictActions(true);
             h.game.actions().add("jump", {Key::E}).add("next", {Key::N}).add("never", {Key::kCount});
-            h.game.addService<Counter>(&count);
+            const Counter &service = h.game.addService<Counter>(&count);
+            // Two more passes : the second one began after the state was published.
+            const auto looked = [&service] {
+                const int before = service.passes;
+                return eventually([&] { return service.passes >= before + 2; });
+            };
             h.start("first");
             h.game.simulateKey(Key::J, true); // pressed before the first picture
             h.frames(1);
             CHECK(h.game.data<Log>().updates == 1);
             h.game.simulateKey(Key::J, false);
             h.frames(1);
-            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            REQUIRE(looked());
             count = 0;
             h.game.simulateKey(Key::E, true); // the common "jump", hidden by the scene's
             h.frames(3);
-            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            REQUIRE(looked()); // the service has seen the state of that press
             CHECK(count == 0);
             // "next" starts during a picture without a step : the new scene does not see it.
             h.game.simulateKey(Key::N, true);

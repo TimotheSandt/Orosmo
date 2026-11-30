@@ -202,6 +202,7 @@ struct Application::Impl
         std::unique_ptr<ViewHost> host; // détruit avant son `ui`
     };
     std::vector<std::unique_ptr<Overlay>> overlays; // par pointeur : un retrait ne réaffecte aucune couche
+    bool walkingOverlays = false;                   // parcours en cours : ni ajout ni retrait
 
     renderer::RenderTarget composed;
     renderer::RenderTarget resized; // image en cours à une nouvelle taille : devient `composed` si elle réussit (revue PR #37)
@@ -621,12 +622,14 @@ core::Result<bool> Application::frame()
         if (!s.gamepadNavigation)
             input.navigation.clear();
         s.ui->update(input, {static_cast<float>(viewW), static_cast<float>(viewH)});
+        s.walkingOverlays = true;
         for (const auto &overlay : s.overlays)
         {
             ui::InputFrame none; // affichage seul : aucune entrée
             none.deltaTime = dt;
             overlay->ui->update(none, {static_cast<float>(viewW), static_cast<float>(viewH)});
         }
+        s.walkingOverlays = false;
     }
     if (s.onUi)
         s.onUi(*this, time);
@@ -738,7 +741,7 @@ core::Result<ViewHost *> Application::addOverlay()
     if (!s.ui)
         return makeError(ErrorCode::kUnsupported, "Application::addOverlay: created with settings.ui = false");
     const auto updating = [](const std::unique_ptr<Impl::Overlay> &o) { return o->ui->updating(); };
-    if (s.ui->updating() || std::any_of(s.overlays.begin(), s.overlays.end(), updating))
+    if (s.ui->updating() || s.walkingOverlays || std::any_of(s.overlays.begin(), s.overlays.end(), updating))
         return makeError(ErrorCode::kBusy, "Application::addOverlay during Ui::update");
     auto overlay = std::make_unique<Impl::Overlay>();
     overlay->ui = std::make_unique<ui::Ui>(*s.font);
@@ -755,8 +758,10 @@ core::Result<ViewHost *> Application::addOverlay()
 
 bool Application::removeOverlay(ViewHost *overlay)
 {
+    if (impl_->walkingOverlays)
+        return false;
     for (const auto &o : impl_->overlays)
-        if (o->ui->updating()) // the list is being walked
+        if (o->ui->updating())
             return false;
     return std::erase_if(impl_->overlays, [overlay](const std::unique_ptr<Impl::Overlay> &o) { return o->host.get() == overlay; }) != 0;
 }
