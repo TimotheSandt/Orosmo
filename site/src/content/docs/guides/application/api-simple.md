@@ -141,6 +141,17 @@ plus rapide que la physique. `update` et l'écran voient cette place intermédia
 les règles du jeu vont donc dans `fixedUpdate`. `teleport(objet, place)` déplace sans glissement ;
 `game.setSmoothing(false)` désactive le lissage (une image de retard au plus avec lui).
 
+## Textures et modèles 3D
+
+```cpp
+cube({.position = {0, 1, 0}, .texture = "caisse.png"});          // PNG, JPEG ou KTX2 ; `color` la teinte
+const Entity heros = model("heros.glb", {.position = {2, 0, 0}}); // glTF, avec ses textures et animations
+play(heros, "marche");                                            // en boucle ; play(heros, "saut", false) : une fois
+for (const std::string &nom : animations(heros)) { }
+```
+
+Les chemins relatifs sont cherchés depuis le programme, puis dans ses ressources.
+
 ## Rythme de la physique
 
 60 pas par seconde par défaut. `game.setPhysicsRate(120)` change le rythme de toutes les scènes ; `setPhysicsRate(200)` dans
@@ -229,5 +240,5 @@ l'image. Son interface est dessinée au-dessus mais ne reçoit pas encore les cl
 
 ## Limites
 
-- Modèles animés, textures et sauvegarde passent encore par `app()`.
+- Matériaux PBR complets (relief, métal...) et sauvegarde d'une scène passent encore par `app()`.
 - Modifier le code d'une scène demande de reconstruire et relancer le programme.

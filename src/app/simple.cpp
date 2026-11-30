@@ -1,7 +1,12 @@
 // Simple game API (`oro::Game`, `oro::Scene`) over `app::Application`.
 #include <orosmo/app/simple.hpp>
 
+#include <orosmo/anim/animated_model.hpp>
 #include <orosmo/app/render_components.hpp>
+#include <orosmo/assets/model.hpp>
+#include <orosmo/assets/model_loader.hpp>
+#include <orosmo/assets/texture_cache.hpp>
+#include <orosmo/renderer/material.hpp>
 #include <orosmo/app/scene_render_system.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/math.hpp>
@@ -55,6 +60,8 @@ struct Scene::Owned
     // A shadow is cast per mesh : a casting shape has its own, taken back for the next identical one when it is destroyed.
     std::map<Key, std::vector<MeshHandle>> spare;
     std::map<std::uint64_t, std::pair<Key, MeshHandle>> own; // by entity
+    std::map<std::uint64_t, MeshHandle> textured;            // a textured shape : its own mesh and material
+    std::map<std::uint64_t, orosmo::core::Handle<orosmo::anim::AnimatedModel>> models;
 };
 
 Scene::Scene() : owned_(std::make_unique<Owned>()) {}
@@ -611,6 +618,12 @@ void Game::release(Scene &scene)
     for (const auto &[entity, mesh] : scene.owned_->own)
         (void)app_->resources().meshes.remove(mesh.second);
     scene.owned_->own.clear();
+    for (const auto &[entity, handle] : scene.owned_->textured)
+        (void)app_->resources().meshes.remove(handle);
+    scene.owned_->textured.clear();
+    for (const auto &[entity, handle] : scene.owned_->models)
+        (void)app_->resources().animatedModels.remove(handle);
+    scene.owned_->models.clear();
 }
 
 void Game::stopScene()
@@ -925,6 +938,61 @@ Entity Game::track(Scene &owner, Entity entity)
     return entity;
 }
 
+namespace
+{
+// `path` as given if it exists, else among the resources of the application.
+std::filesystem::path assetPath(const app::Application &application, const std::string &path)
+{
+    std::error_code ignored;
+    const std::filesystem::path given(path);
+    return given.is_absolute() || std::filesystem::exists(given, ignored) ? given : application.resourcePath(given);
+}
+} // namespace
+
+Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape)
+{
+    auto loader = app_->modelLoader();
+    if (!loader)
+    {
+        fail("texture: " + loader.error().message);
+        return scn::kNullEntity;
+    }
+    auto texture = (*loader)->textures().load(assetPath(*app_, shape.texture));
+    if (!texture)
+    {
+        fail("texture " + shape.texture + ": " + texture.error().message);
+        return scn::kNullEntity;
+    }
+    rd::MeshBuilder builder(rd::MeshLayout::kPbr);
+    if (kind == kCube)
+        builder.addBox(shape.size * 0.5f);
+    else if (kind == kSphere)
+        builder.addSphere(shape.size * 0.5f);
+    else
+        builder.addPlane({shape.size.x, shape.size.z});
+    rd::PbrMaterialDesc material;
+    material.name = shape.texture;
+    material.params.baseColorFactor = {shape.color.r, shape.color.g, shape.color.b, shape.color.a};
+    material.params.metallic = 0.0f;
+    material.params.roughness = 0.8f;
+    material.maps[static_cast<std::size_t>(rd::PbrMap::kBaseColor)] = *texture;
+    auto mesh = app_->addMesh(builder, material);
+    if (!mesh)
+    {
+        fail("textured shape: " + mesh.error().message);
+        return scn::kNullEntity;
+    }
+    app::MeshRenderer renderer;
+    renderer.mesh = *mesh;
+    renderer.castShadows = app_->shadows() != nullptr && kind != kPlane;
+    const Entity entity = track(owner, app_->spawn(renderer, at(shape.position)));
+    if (entity == scn::kNullEntity)
+        (void)app_->resources().meshes.remove(*mesh);
+    else
+        owner.owned_->textured.emplace(keyOf(entity), *mesh);
+    return entity;
+}
+
 Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
 {
     const float values[] = {shape.position.x, shape.position.y, shape.position.z, shape.size.x,  shape.size.y,
@@ -934,6 +1002,8 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
         fail("shape: position, size and colour must be finite numbers");
         return scn::kNullEntity;
     }
+    if (!shape.texture.empty())
+        return spawnTextured(owner, kind, shape);
     const Scene::Owned::Key key{kind, shape.size.x, shape.size.y, shape.size.z, shape.color.r, shape.color.g, shape.color.b, shape.color.a};
     const bool shadowed = app_->shadows() != nullptr;
     const bool casts = shadowed && kind != kPlane; // a ground only receives
@@ -1063,12 +1133,100 @@ Entity Scene::cube(const Shape &shape) { return allowedHere("cube") ? game_->spa
 Entity Scene::sphere(const Shape &shape) { return allowedHere("sphere") ? game_->spawnShape(*this, kSphere, shape) : Entity{}; }
 Entity Scene::plane(const Shape &shape) { return allowedHere("plane") ? game_->spawnShape(*this, kPlane, shape) : Entity{}; }
 
+namespace
+{
+Entity placeModel(app::Application &application, orosmo::core::Handle<orosmo::anim::AnimatedModel> handle, const ModelDesc &desc)
+{
+    app::AnimatedModelComponent component;
+    component.model = handle;
+    component.castShadows = application.shadows() != nullptr;
+    scn::Transform transform = at(desc.position);
+    transform.scale = Position(desc.scale);
+    return application.spawn(component, transform);
+}
+} // namespace
+
+Entity Scene::model(const std::string &path, const ModelDesc &desc)
+{
+    if (!allowedHere("model"))
+        return Entity{};
+    auto loaded = app().loadAnimatedModel(assetPath(app(), path));
+    if (!loaded)
+    {
+        game_->fail("model " + path + ": " + loaded.error().message);
+        return Entity{};
+    }
+    const Entity entity = game_->track(*this, placeModel(app(), *loaded, desc));
+    owned_->models.emplace(keyOf(entity), *loaded);
+    return entity;
+}
+
+Entity Scene::model(orosmo::assets::Model data, const ModelDesc &desc)
+{
+    if (!allowedHere("model"))
+        return Entity{};
+    auto added = app().addAnimatedModel(std::move(data));
+    if (!added)
+    {
+        game_->fail("model: " + added.error().message);
+        return Entity{};
+    }
+    const Entity entity = game_->track(*this, placeModel(app(), *added, desc));
+    owned_->models.emplace(keyOf(entity), *added);
+    return entity;
+}
+
+bool Scene::play(Entity entity, const std::string &clip, bool loop, float speed)
+{
+    if (!allowedHere("play"))
+        return false;
+    const auto found = owned_->models.find(keyOf(entity));
+    orosmo::anim::AnimatedModel *animated = found != owned_->models.end() ? app().animatedModel(found->second) : nullptr;
+    if (animated == nullptr)
+    {
+        LOG_WARNING("play: this object is not a model of this scene");
+        return false;
+    }
+    orosmo::anim::PlayOptions options;
+    options.loop = loop ? orosmo::anim::LoopMode::kLoop : orosmo::anim::LoopMode::kOnce;
+    options.speed = speed;
+    if (auto played = animated->play(clip, options); !played)
+    {
+        LOG_WARNING("play " + clip + ": " + played.error().message);
+        return false;
+    }
+    return true;
+}
+
+std::vector<std::string> Scene::animations(Entity entity)
+{
+    std::vector<std::string> names;
+    const auto found = owned_->models.find(keyOf(entity));
+    if (found != owned_->models.end())
+        if (const orosmo::anim::AnimatedModel *animated = app().animatedModel(found->second))
+            for (const auto &clip : animated->clips())
+                names.push_back(clip.name());
+    return names;
+}
+
 void Scene::destroy(Entity entity)
 {
     if (!allowedHere("destroy"))
         return;
     (void)app().world().destroy(entity);
     std::erase(owned_->entities, entity);
+    if (const auto found = owned_->textured.find(keyOf(entity)); found != owned_->textured.end())
+    {
+        app().device().waitIdle(); // the GPU may still read it
+        (void)app().resources().meshes.remove(found->second);
+        owned_->textured.erase(found);
+    }
+    if (const auto found = owned_->models.find(keyOf(entity)); found != owned_->models.end())
+    {
+        app().device().waitIdle();
+        (void)app().resources().animatedModels.remove(found->second);
+        owned_->models.erase(found);
+    }
     if (const auto found = owned_->own.find(keyOf(entity)); found != owned_->own.end())
     {
         owned_->spare[found->second.first].push_back(found->second.second);

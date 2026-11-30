@@ -815,7 +815,7 @@ publiés ensemble ; `init` rejeté : seule la file est remise (G405).
 | --- | --- | --- | --- |
 | G600 | Rythme de la physique changé : partie non rejouable | `Simulation::setStep` (utilisé par `oro::Scene::setPhysicsRate`) change la durée du pas ; un `Replay` n'en porte qu'une. | — |
 | G601 | ~~Pas d'interpolation de l'affichage entre deux pas~~ (fait au lot 8) | Avec `fixedUpdate`, un écran plus rapide que la physique montre des mouvements par à-coups. | Lot suivant d'API-01 |
-| G602 | API simple incomplète | Pas de modèles animés, de textures ni de matériaux PBR, ni de sauvegarde sans passer par `app()`. Pas encore d'exemple complet ni de projet de départ `orosmo init` dans ce style. | Lots suivants d'API-01 |
+| G602 | API simple incomplète (modèles, textures : faits au lot 10) | Pas de modèles animés, de textures ni de matériaux PBR, ni de sauvegarde sans passer par `app()`. Pas encore d'exemple complet ni de projet de départ `orosmo init` dans ce style. | Lots suivants d'API-01 |
 | G603 | Scènes non rechargées à chaud | Elles vivent dans l'exécutable : modifier leur code demande de reconstruire et relancer. Piste : bibliothèque rechargée, valeurs recopiées par nom, à essayer à part. | Après API-01 |
 | G604 | Entrées de l'API simple essayées sans fenêtre seulement | Clavier simulé (`Game::simulateKey`) et manette simulée ; clavier et souris réels non essayés par un test. | — |
 | G605 | ~~Pas d'ombres dans l'API simple~~ (fait au lot 4 : `enableShadows`) | `src/app/simple.cpp` `Game::spawnShape` donne aux formes le programme récepteur ; cas `API-04` de `tests/app/simple_tests.cpp`. | — |

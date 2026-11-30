@@ -43,7 +43,7 @@ Lot 2 (branche du jalon `milestone/API`) : `Color::random`, `frameStats`, fils d
 Lot 3 : actions (`Actions`, `started` / `active` / `ended` / `value`, `bind`, actions des services). Lot 4 : ombres
 (`Game::enableShadows`). Lot 5 : `positionOf`, `setPosition` (`World::setPositionNow`), une file de transformations par fil
 (`scene::DirtyQueues`), `parallelFor` / `parallelForEven` / `setThreadCount`, `onMainThread`, refus des appels depuis un
-fil qui tourne seul ; lot 9 : `orosmo init --simple` (`tools/engine-sdk/template-simple`, construit par `make e2e-init`) ; lot 8 : lissage entre deux pas (`setSmoothing`, `teleport`, cas `API-08`) ; lot 6 : qualité des ombres, `setCastShadows`, `setStatic`, `setShadowCached` / `Resolution` /
+fil qui tourne seul ; lot 10 : `Shape::texture`, `model`, `play`, `animations` (cas `API-10`) ; lot 9 : `orosmo init --simple` (`tools/engine-sdk/template-simple`, construit par `make e2e-init`) ; lot 8 : lissage entre deux pas (`setSmoothing`, `teleport`, cas `API-08`) ; lot 6 : qualité des ombres, `setCastShadows`, `setStatic`, `setShadowCached` / `Resolution` /
 `Priority` (champs ajoutés à `MeshRenderer` et `LightComponent`), une ombre par forme (cas `API-06`) ; tests `API-05` (`scene/world`, `app/simple/gpu`). Tests : cas `API-03` et `API-04` de `tests/app/simple_tests.cpp` (`make demo-test`, Linux ; entrées
 simulées seulement).
 

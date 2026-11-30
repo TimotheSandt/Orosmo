@@ -55,6 +55,10 @@
 #include <utility>
 #include <vector>
 
+namespace orosmo::assets
+{
+struct Model;
+}
 namespace orosmo::core
 {
 class TaskSystem;
@@ -100,6 +104,15 @@ struct Shape
     Vec3 position{0.0f};
     Vec3 size{1.0f}; // full size (metres) ; a plane uses x and z
     Color color = Color::white;
+    // An image (PNG, JPEG, KTX2) laid on the shape ; `color` tints it. Relative paths : from the program, then its resources.
+    std::string texture{}; // a default initializer : `{.color = ...}` alone must not warn
+};
+
+// A model to place : `model("hero.glb", {.position = {0, 0, 0}})`.
+struct ModelDesc
+{
+    Vec3 position{0.0f};
+    Vec3 scale{1.0f};
 };
 
 enum class ShadowQuality : std::uint8_t
@@ -364,6 +377,12 @@ class Scene
     Entity cube(const Shape &shape = {});
     Entity sphere(const Shape &shape = {});
     Entity plane(const Shape &shape = {}); // horizontal (ground)
+    // A glTF model (.gltf, .glb) with its textures and animations. Each call makes its own, animated on its own.
+    Entity model(const std::string &path, const ModelDesc &desc = {});
+    Entity model(orosmo::assets::Model data, const ModelDesc &desc = {}); // built or loaded by the program
+    // Plays the animation `clip` of a model ; false (and logged) if it has none of that name.
+    bool play(Entity model, const std::string &clip, bool loop = true, float speed = 1.0f);
+    std::vector<std::string> animations(Entity model); // names of its clips
     void destroy(Entity entity);
     bool exists(Entity entity) const;
     // Read and write : `position(player).x += 1`. Do not keep the reference : creating or destroying objects moves it.
@@ -681,6 +700,7 @@ class Game
     bool released(std::size_t index) const noexcept { return inFixedStep_ ? buttons_[index].latchedRelease : buttons_[index].released; }
 
     Entity spawnShape(Scene &owner, int kind, const Shape &shape);
+    Entity spawnTextured(Scene &owner, int kind, const Shape &shape);
     Entity track(Scene &owner, Entity entity);
 
     orosmo::app::ApplicationSettings settings_;

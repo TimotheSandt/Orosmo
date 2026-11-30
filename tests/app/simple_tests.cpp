@@ -15,7 +15,10 @@
 #include <orosmo/ui/ui.hpp>
 #include <orosmo/ui/widgets.hpp>
 #include <orosmo/ui/layout.hpp>
+#include <orosmo/anim/animated_model.hpp>
 #include <orosmo/app/scene_render_system.hpp>
+#include <orosmo/assets/model.hpp>
+#include <orosmo/renderer/camera.hpp>
 
 #include <array>
 #include <atomic>
@@ -168,6 +171,75 @@ app::ApplicationSettings testSettings(rhi::Backend backend, const orosmo::core::
     s.frames = 1000;
     s.clock = clock;
     return s;
+}
+
+// Bras à deux os et deux clips (comme tests/anim/animated_model_tests.cpp).
+orosmo::assets::Model makeSimpleArm()
+{
+    namespace as = orosmo::assets;
+    using orosmo::core::Vec3;
+    auto clip = [](const char *name, int node, const Vec3 &axis, float angle)
+    {
+        as::AnimationData anim;
+        anim.name = name;
+        anim.duration = 1.0f;
+        as::AnimationChannel ch;
+        ch.node = node;
+        ch.path = as::AnimationPath::kRotation;
+        ch.interpolation = as::Interpolation::kLinear;
+        ch.componentCount = 4;
+        for (int i = 0; i <= 4; ++i)
+        {
+            const float t = static_cast<float>(i) / 4.0f;
+            const glm::quat q = glm::angleAxis(angle * t, axis);
+            ch.times.push_back(t);
+            ch.values.insert(ch.values.end(), {q.x, q.y, q.z, q.w});
+        }
+        anim.channels.push_back(std::move(ch));
+        return anim;
+    };
+    as::Model m;
+    as::MeshPrimitive prim;
+    for (int y = 0; y <= 3; ++y)
+    {
+        for (int x = 0; x <= 1; ++x)
+        {
+            prim.positions.emplace_back(static_cast<float>(x) * 0.5f - 0.25f, static_cast<float>(y) * 0.5f, 0.0f);
+            prim.normals.emplace_back(0.0f, 0.0f, 1.0f);
+            prim.uv0.emplace_back(static_cast<float>(x), static_cast<float>(y) / 3.0f);
+            const float w = y <= 1 ? 0.0f : (y == 2 ? 0.5f : 1.0f);
+            prim.joints.emplace_back(0, 1, 0, 0);
+            prim.weights.emplace_back(1.0f - w, w, 0.0f, 0.0f);
+        }
+    }
+    for (std::uint32_t s = 0; s < 3; ++s)
+    {
+        const std::uint32_t a = s * 2;
+        prim.indices.insert(prim.indices.end(), {a, a + 1, a + 3, a, a + 3, a + 2});
+    }
+    prim.material = 0;
+    m.meshes.push_back({"arm", {prim}});
+    m.materials.push_back({});
+    m.materials.back().doubleSided = true;
+    m.materials.back().metallicFactor = 0.0f;
+    m.nodes.resize(3);
+    m.nodes[0].name = "mesh";
+    m.nodes[0].mesh = 0;
+    m.nodes[0].skin = 0;
+    m.nodes[1].name = "shoulder";
+    m.nodes[1].children = {2};
+    m.nodes[2].name = "elbow";
+    m.nodes[2].parent = 1;
+    m.nodes[2].translation = Vec3(0.0f, 0.75f, 0.0f);
+    as::SkinData skin;
+    skin.joints = {1, 2};
+    skin.inverseBindMatrices = {orosmo::core::Mat4(1.0f), glm::translate(orosmo::core::Mat4(1.0f), Vec3(0.0f, -0.75f, 0.0f))};
+    m.skins.push_back(skin);
+    m.animations.push_back(clip("bend", 2, Vec3(0, 0, 1), 1.5f));
+    m.animations.push_back(clip("twist", 1, Vec3(0, 1, 0), 3.0f));
+    m.scenes.push_back({"s", {0, 1}});
+    m.defaultScene = 0;
+    return m;
 }
 
 // An application driven picture by picture, the picture lasting what the test says.
@@ -1121,6 +1193,61 @@ TEST_SUITE("app/simple/gpu")
                     CHECK((x < 10.0 || x >= 100.0)); // never on the way of a teleport
                 CHECK(seen.shown.back() >= 100.0);
             }
+        }
+    }
+
+    TEST_CASE("API-10 textured shapes and animated models: shown, played, destroyed and freed with the scene")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            static std::string image; // test only
+            const std::filesystem::path file = std::filesystem::temp_directory_path() / "orosmo_simple_texture.png";
+            orosmo::renderer::Image red;
+            red.width = red.height = 4;
+            for (int i = 0; i < 16; ++i)
+                red.rgba.insert(red.rgba.end(), {255, 0, 0, 255});
+            REQUIRE(orosmo::renderer::savePng(red, file).has_value());
+            image = file.string();
+            struct Shown : Scene
+            {
+                void start() override
+                {
+                    placeCamera({0.0f, 0.0f, 5.0f}, {0.0f, 0.0f, 0.0f});
+                    ambientLight(1.0f);
+                    sunLight({0.0f, 0.0f, -1.0f});
+                    cube({.size = {2.0f, 2.0f, 0.2f}, .texture = image});
+                    destroy(sphere({.position = {9.0f, 0.0f, 0.0f}, .texture = image}));
+                    const Entity arm = model(makeSimpleArm(), {.position = {-2.0f, -1.0f, 0.0f}});
+                    const auto names = animations(arm);
+                    data<Log>().fixed = static_cast<int>(names.size());
+                    data<Log>().updates = !names.empty() && play(arm, names.front()) ? 1 : 0;
+                    data<Log>().padPresses = play(arm, "no such clip") ? 1 : 0;
+                    destroy(model(makeSimpleArm()));
+                }
+            };
+            Harness h(backend);
+            h.game.addScene<Shown>("shown").addScene<Level>("level").enableShadows();
+            h.start("shown");
+            h.frames(4);
+            const Log &log = h.game.data<Log>();
+            CHECK(log.fixed == 2);
+            CHECK(log.updates == 1);
+            CHECK(log.padPresses == 0);
+            CHECK(h.application->resources().animatedModels.size() == 1);
+            CHECK(h.application->resources().meshes.size() == 1);
+            auto shown = h.application->readOutput();
+            REQUIRE(shown.has_value());
+            const std::size_t centre = (static_cast<std::size_t>(shown->height / 2) * shown->width + shown->width / 2) * 4;
+            CHECK(shown->rgba[centre] > 80);                          // the red image
+            CHECK(shown->rgba[centre + 1] < shown->rgba[centre] / 2); // not the white of the shape
+            CHECK(h.application->device().validationErrorCount() == 0);
+            CHECK(h.game.error().empty());
+            h.game.detach();
+            CHECK(h.application->resources().animatedModels.empty());
+            CHECK(h.application->resources().meshes.empty());
+            std::filesystem::remove(file);
         }
     }
 
