@@ -495,6 +495,138 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("API-03 actions: started, active, ended, axes, common ones, rebinding, and one start per fixed step")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Seen
+            {
+                int started = 0, active = 0, ended = 0, fixedStarted = 0, pause = 0;
+                float move = 0.0f;
+                bool rebind = false;
+            };
+            struct Play : Scene
+            {
+                static void actions(Actions &a)
+                {
+                    a.add("jump", {Key::Space, Pad::A});
+                    a.axis("move", Stick::LeftX);
+                    a.axis("move", Key::Left, Key::Right);
+                }
+                void update(float) override
+                {
+                    Seen &s = data<Seen>();
+                    s.started += started("jump") ? 1 : 0;
+                    s.active += active("jump") ? 1 : 0;
+                    s.ended += ended("jump") ? 1 : 0;
+                    s.pause += started("pause") ? 1 : 0;
+                    s.move = value("move");
+                    if (s.rebind)
+                    {
+                        bind("jump", {Key::J});
+                        s.rebind = false;
+                    }
+                }
+                void fixedUpdate(float) override { data<Seen>().fixedStarted += started("jump") ? 1 : 0; }
+            };
+            Harness h(backend);
+            h.game.addScene<Play>("play").setPhysicsRate(100).setStrictActions(true);
+            h.game.actions().add("pause", {Key::P});
+            h.start("play");
+            h.frames(1);
+            Seen &seen = h.game.data<Seen>();
+
+            h.game.simulateKey(Key::Space, true);
+            h.frames(3, std::chrono::milliseconds(40));
+            CHECK(seen.started == 1);
+            CHECK(seen.active == 3);
+            CHECK(seen.fixedStarted == 1);
+            h.game.simulateKey(Key::Space, false);
+            h.frames(2);
+            CHECK(seen.ended == 1);
+
+            h.game.simulateKey(Key::Left, true);
+            h.frames(1);
+            CHECK(seen.move == -1.0f);
+            h.game.simulateKey(Key::Left, false);
+            orosmo::platform::GamepadState pad;
+            pad.connected = true;
+            pad.setAxis(orosmo::platform::GamepadAxis::kLeftX, 0.6f);
+            h.application->gamepads().simulate(0, pad);
+            h.frames(1);
+            CHECK(seen.move == doctest::Approx(0.6f));
+
+            h.game.simulateKey(Key::P, true);
+            h.frames(2);
+            CHECK(seen.pause == 1);
+
+            seen.rebind = true;
+            h.frames(1);
+            h.game.simulateKey(Key::Space, true);
+            h.frames(2);
+            CHECK(seen.started == 1); // Space no longer jumps
+            h.game.simulateKey(Key::J, true);
+            h.frames(2);
+            CHECK(seen.started == 2);
+            CHECK(h.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-03 an unknown action stops a strict game with its name; the final build goes on")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Typo : Scene
+            {
+                void update(float) override { CHECK_FALSE(started("jmup")); }
+            };
+            Harness strict(backend);
+            strict.game.addScene<Typo>("typo").setStrictActions(true);
+            strict.start("typo");
+            CHECK_FALSE(strict.frames(2));
+            CHECK(strict.game.error().find("jmup") != std::string::npos);
+
+            Harness released(backend);
+            released.game.addScene<Typo>("typo").setStrictActions(false);
+            released.start("typo");
+            CHECK(released.frames(3));
+            CHECK(released.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-03 a service sees an action that started since its previous update, however short")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Counter : Service
+            {
+                std::atomic<int> *count;
+                explicit Counter(std::atomic<int> *c) : count(c) { setInterval(0.02f); }
+                void update() override { *count += started("shoot") ? 1 : 0; }
+            };
+            std::atomic<int> count{0};
+            Harness h(backend);
+            h.game.addScene<Level>("level");
+            h.game.actions().add("shoot", {Key::F});
+            h.game.addService<Counter>(&count);
+            h.start("level");
+            h.frames(1);
+            h.game.simulateKey(Key::F, true);
+            h.frames(1);
+            h.game.simulateKey(Key::F, false); // released at once, long before the service looks again
+            h.frames(1);
+            CHECK(eventually([&] { return count == 1; }));
+            std::this_thread::sleep_for(std::chrono::milliseconds(60));
+            CHECK(count == 1);
+        }
+    }
+
     TEST_CASE("API-01 attach refuses an unknown first scene")
     {
         REQUIRE_GPU_ALLOWED();

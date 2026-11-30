@@ -96,6 +96,59 @@ std::string Board::sceneName() const
     return sceneName_;
 }
 
+void Board::setActions(const ActionsSeen &actions)
+{
+    const std::lock_guard lock(mutex_);
+    actions_ = actions;
+}
+
+Board::ActionsSeen Board::actions() const
+{
+    const std::lock_guard lock(mutex_);
+    return actions_;
+}
+
+bool Service::active(std::string_view action) const
+{
+    const auto found = seen_.find(action);
+    return found != seen_.end() && found->second.down;
+}
+
+bool Service::started(std::string_view action) const
+{
+    const auto now = seen_.find(action);
+    if (now == seen_.end())
+        return false;
+    const auto before = previous_.find(action);
+    return now->second.starts > (before != previous_.end() ? before->second.starts : 0u);
+}
+
+// ── Actions ──────────────────────────────────────────────────────────────────
+
+Actions &Actions::add(const std::string &name, std::initializer_list<Input> inputs)
+{
+    Action &action = actions_[name];
+    action.inputs.clear();
+    for (const Input input : inputs)
+        action.inputs.push_back(input.index);
+    action.fresh = true;
+    return *this;
+}
+
+Actions &Actions::axis(const std::string &name, Stick stick)
+{
+    actions_[name].sticks.push_back(stick);
+    return *this;
+}
+
+Actions &Actions::axis(const std::string &name, Input negative, Input positive)
+{
+    Action &action = actions_[name];
+    action.negative.push_back(negative.index);
+    action.positive.push_back(positive.index);
+    return *this;
+}
+
 namespace
 {
 constexpr float kDeadZone = 0.2f;
@@ -202,6 +255,9 @@ Color Color::random()
 Game::Game(app::ApplicationSettings settings, int argc, char **argv)
     : settings_(std::move(settings)), argc_(argc), argv_(argv), history_(std::make_unique<orosmo::ui::FrameHistory>())
 {
+#ifdef NDEBUG
+    strictActions_ = false;
+#endif
 }
 
 Game::~Game()
@@ -220,9 +276,9 @@ Game::~Game()
         monitor->threads_.stopAll();
 }
 
-Game &Game::addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type)
+Game &Game::addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type, Actions actions)
 {
-    factories_[std::move(name)] = {std::move(make), type};
+    factories_[std::move(name)] = {std::move(make), type, std::move(actions)};
     return *this;
 }
 
@@ -271,11 +327,14 @@ void Game::startServices()
     for (const auto &owned : services_)
     {
         Service *service = owned.get();
-        serviceThreads_.start([service](const StopSignal &signal) {
+        serviceThreads_.start([this, service](const StopSignal &signal) {
+            service->seen_ = board_.actions();
             service->start();
             do
+            {
+                service->previous_ = std::exchange(service->seen_, board_.actions());
                 service->update();
-            while (signal.wait(service->interval_.load()));
+            } while (signal.wait(service->interval_.load()));
             service->stop();
         });
     }
@@ -317,6 +376,15 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
                                                    inFixedStep_ = false;
                                                    for (Button &b : buttons_) // a press or release is seen by one step only
                                                        b.latched = b.latchedRelease = false;
+                                                   const auto seen = [](Actions &actions) {
+                                                       for (auto &[name, action] : actions.actions_)
+                                                           action.latched = action.latchedRelease = false;
+                                                   };
+                                                   seen(actions_);
+                                                   if (scene_)
+                                                       seen(scene_->actions_);
+                                                   for (const auto &monitor : monitors_)
+                                                       seen(monitor->actions_);
                                                }});
     if (!added)
         return std::unexpected(added.error());
@@ -327,6 +395,12 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         if (!nextScene_.empty())
             switchScene();
         applySceneRate();
+        sampleActions(actions_);
+        if (scene_)
+            sampleActions(scene_->actions_);
+        for (const auto &monitor : monitors_)
+            sampleActions(monitor->actions_);
+        publishActions();
     });
     app_->onUpdate([this, link](app::Application &a, const app::FrameTime &time) {
         if (link->game == nullptr || app_ == nullptr)
@@ -352,9 +426,12 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             detach();
     });
     startServices();
-    for (const auto &make : monitorFactories_)
+    unknownActions_.clear();
+    actionsSeen_.clear();
+    for (const MonitorType &type : monitorFactories_)
     {
-        monitors_.push_back(make());
+        monitors_.push_back(type.make());
+        monitors_.back()->actions_ = type.actions;
         monitors_.back()->game_ = this;
         monitors_.back()->start();
     }
@@ -437,6 +514,7 @@ void Game::switchScene()
     sceneType_ = factory->second.type;
     sceneName_ = name;
     board_.setSceneName(name);
+    scene_->actions_ = factory->second.actions;
     scene_->game_ = this;
     sceneRate_ = physicsRate_;
     scene_->start();
@@ -502,6 +580,77 @@ void Game::sampleInput()
     const pf::GamepadState *pad = app_->gamepads().first();
     for (std::size_t i = 0; i < kPads; ++i) // `Pad` follows the order of `platform::GamepadButton`
         set(kKeys + kMice + i, pad != nullptr && pad->pressed(static_cast<pf::GamepadButton>(i)), false);
+}
+
+void Game::sampleActions(Actions &actions)
+{
+    const pf::GamepadState *pad = app_->gamepads().first();
+    for (auto &[name, action] : actions.actions_)
+    {
+        bool held = false;
+        bool tapped = false;
+        for (const std::size_t input : action.inputs)
+        {
+            held = held || buttons_[input].down;
+            tapped = tapped || buttons_[input].pressed;
+        }
+        float value = 0.0f;
+        for (const std::size_t input : action.positive)
+            value = buttons_[input].down ? 1.0f : value;
+        for (const std::size_t input : action.negative)
+            value -= buttons_[input].down ? 1.0f : 0.0f;
+        for (const Stick stick : action.sticks)
+        {
+            // `Stick` follows the order of the first axes of `platform::GamepadAxis`.
+            const float tilt = pad != nullptr ? pad->axis(static_cast<pf::GamepadAxis>(stick)) : 0.0f;
+            if (std::abs(tilt) > kDeadZone && std::abs(tilt) > std::abs(value))
+                value = tilt;
+        }
+        held = held || value != 0.0f;
+        const bool before = action.down;
+        // A tap between two pictures starts (and ends) an action that was not held.
+        action.pressed = !action.fresh && !before && (held || tapped);
+        action.released = !action.fresh && !held && (before || tapped);
+        action.down = held;
+        action.value = value != 0.0f ? std::clamp(value, -1.0f, 1.0f) : (held ? 1.0f : 0.0f);
+        action.latched = action.latched || action.pressed;
+        action.latchedRelease = action.latchedRelease || action.released;
+        action.fresh = false;
+    }
+}
+
+void Game::publishActions()
+{
+    for (auto &[name, seen] : actionsSeen_)
+        seen.down = false;
+    const auto add = [this](const Actions &actions) {
+        for (const auto &[name, action] : actions.actions_)
+        {
+            Board::ActionSeen &seen = actionsSeen_[name];
+            seen.down = action.down;
+            seen.starts += action.pressed ? 1u : 0u;
+        }
+    };
+    add(actions_);
+    for (const auto &monitor : monitors_)
+        add(monitor->actions_);
+    if (scene_)
+        add(scene_->actions_); // last : the scene hides a common action of the same name
+    board_.setActions(actionsSeen_);
+}
+
+const Actions::Action *Game::findAction(const Scene &owner, std::string_view name)
+{
+    if (const auto found = owner.actions_.actions_.find(name); found != owner.actions_.actions_.end())
+        return &found->second;
+    if (const auto found = actions_.actions_.find(name); found != actions_.actions_.end())
+        return &found->second;
+    const std::string message = "unknown action '" + std::string(name) + "' in scene '" + sceneName_ + "' (static void actions, game.actions())";
+    if (strictActions_)
+        fail(message);
+    else if (unknownActions_.emplace(name).second)
+        LOG_WARNING(message);
+    return nullptr;
 }
 
 Entity Game::track(Scene &owner, Entity entity)
@@ -672,6 +821,36 @@ ViewHost *Scene::overlayHost()
 }
 
 Scene *Monitor::currentScene() const { return game_->scene_.get(); }
+
+bool Scene::started(std::string_view name) const
+{
+    const Actions::Action *action = game_->findAction(*this, name);
+    return action != nullptr && (game_->inFixedStep_ ? action->latched : action->pressed);
+}
+
+bool Scene::active(std::string_view name) const
+{
+    const Actions::Action *action = game_->findAction(*this, name);
+    return action != nullptr && action->down;
+}
+
+bool Scene::ended(std::string_view name) const
+{
+    const Actions::Action *action = game_->findAction(*this, name);
+    return action != nullptr && (game_->inFixedStep_ ? action->latchedRelease : action->released);
+}
+
+float Scene::value(std::string_view name) const
+{
+    const Actions::Action *action = game_->findAction(*this, name);
+    return action != nullptr ? action->value : 0.0f;
+}
+
+void Scene::bind(const std::string &action, std::initializer_list<Input> inputs)
+{
+    Actions &target = actions_.actions_.contains(action) || !game_->actions_.actions_.contains(action) ? actions_ : game_->actions_;
+    target.add(action, inputs);
+}
 
 void Scene::changeScene(std::string name) { game_->nextScene_ = std::move(name); }
 void Scene::quit() { app().quit(); }

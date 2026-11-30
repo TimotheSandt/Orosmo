@@ -89,6 +89,36 @@ struct Save { int score = 0; };
 data<Save>().score += 10;
 ```
 
+## Actions
+
+Dire ce que le joueur veut faire, à part des touches qui le disent. Une scène déclare les siennes dans une fonction
+statique :
+
+```cpp
+struct Niveau : Scene
+{
+    static void actions(Actions &a)
+    {
+        a.add("sauter", {Key::Space, Pad::A});
+        a.axis("avancer", Stick::LeftX);
+        a.axis("avancer", Key::Left, Key::Right); // le même axe, au clavier aussi
+    }
+
+    void update(float) override
+    {
+        if (started("sauter")) { /* vient de commencer */ }
+        if (active("sauter")) { /* en cours */ }
+        if (ended("sauter")) { /* vient de finir */ }
+        const float x = value("avancer"); // -1 à 1
+    }
+};
+```
+
+Les actions communes se déclarent dans `main` (`game.actions().add("pause", {Key::Escape, Pad::Start})`) ; une action de
+scène de même nom la masque. `bind("sauter", {Key::J})` change les touches en cours de jeu. Un nom inconnu arrête le jeu en
+debug et en dev ; la version finale le note une fois et continue. Un `Monitor` a les mêmes appels et peut déclarer ses
+actions ; un `Service` a `active` et `started` (« a commencé depuis mon dernier passage »).
+
 ## Rythme de la physique
 
 60 pas par seconde par défaut. `game.setPhysicsRate(120)` change le rythme de toutes les scènes ; `setPhysicsRate(200)` dans

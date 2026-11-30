@@ -42,9 +42,11 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -121,8 +123,71 @@ enum class Pad : std::uint8_t
     kCount,
 };
 
+// ── Actions ──────────────────────────────────────────────────────────────────
+// What the player wants to do, apart from the keys that say it. A scene (or monitor) declares its own in a static function,
+// called by `addScene` / `addMonitor` :
+//
+//     static void actions(Actions &a)
+//     {
+//         a.add("jump", {Key::Space, Pad::A});
+//         a.axis("move", Stick::LeftX);
+//         a.axis("move", Key::Left, Key::Right);   // the same axis, from keys too
+//     }
+//
+// then asks `started("jump")`, `active("jump")`, `ended("jump")`, `value("move")`. Actions common to all scenes :
+// `game.actions().add(...)` ; a scene's own action of the same name hides the common one.
+enum class Stick : std::uint8_t
+{
+    LeftX,
+    LeftY, // positive downwards
+    RightX,
+    RightY,
+};
+
+// A key, a mouse button or a gamepad button.
+struct Input
+{
+    std::size_t index;
+    constexpr Input(Key key) : index(static_cast<std::size_t>(key)) {}
+    constexpr Input(Mouse button) : index(static_cast<std::size_t>(Key::kCount) + static_cast<std::size_t>(button)) {}
+    constexpr Input(Pad button)
+        : index(static_cast<std::size_t>(Key::kCount) + static_cast<std::size_t>(Mouse::kCount) + static_cast<std::size_t>(button))
+    {
+    }
+};
+
+class Actions
+{
+  public:
+    // Declares (or replaces the inputs of) a button action : any of the inputs does it.
+    Actions &add(const std::string &name, std::initializer_list<Input> inputs);
+    // An axis, -1 to 1. Both forms may be given to one name : the stronger one wins.
+    Actions &axis(const std::string &name, Stick stick);
+    Actions &axis(const std::string &name, Input negative, Input positive);
+
+  private:
+    friend class Game;
+    friend class Scene;
+    struct Action
+    {
+        std::vector<std::size_t> inputs;
+        std::vector<std::size_t> negative;
+        std::vector<std::size_t> positive;
+        std::vector<Stick> sticks;
+        float value = 0.0f;
+        bool down = false;
+        bool pressed = false;
+        bool released = false;
+        bool latched = false; // started, not yet seen by a fixed step
+        bool latchedRelease = false;
+        bool fresh = true; // declared, never sampled : what is already held did not just start
+    };
+    std::map<std::string, Action, std::less<>> actions_;
+};
+
 class Game;
 class Monitor;
+class Actions;
 
 // ── Threads ──────────────────────────────────────────────────────────────────
 // Given to the code of a thread : when to stop, and how to wait without delaying the stop.
@@ -186,11 +251,22 @@ class Board
     void setSceneName(std::string name);
     std::string sceneName() const;
 
+    // State of the actions at the last picture, for the services.
+    struct ActionSeen
+    {
+        bool down = false;
+        std::uint64_t starts = 0; // since the beginning of the game
+    };
+    using ActionsSeen = std::map<std::string, ActionSeen, std::less<>>;
+    void setActions(const ActionsSeen &actions);
+    ActionsSeen actions() const;
+
   private:
     template <class T> static inline const char kKey = 0;
     mutable std::mutex mutex_;
     std::map<const void *, std::shared_ptr<const void>> values_;
     std::string sceneName_;
+    ActionsSeen actions_;
 };
 
 // ── Service ──────────────────────────────────────────────────────────────────
@@ -219,11 +295,17 @@ class Service
     template <class T> void publish(T value) { board_->publish(std::move(value)); }
     template <class T> T read() const { return board_->read<T>(); }
     std::string sceneName() const { return board_->sceneName(); }
+    // Actions of the game and of the current scene. `started` : began since the previous `update` of this service, however
+    // short. An unknown name is simply false (another scene may declare it).
+    bool active(std::string_view action) const;
+    bool started(std::string_view action) const;
 
   private:
     friend class Game;
     Board *board_ = nullptr;
     std::atomic<float> interval_{0.1f};
+    Board::ActionsSeen seen_;     // taken before each `update`
+    Board::ActionsSeen previous_; // and the one before
 };
 
 // Picture rate, measured by the engine (zero without a window, except `low1`).
@@ -309,6 +391,16 @@ class Scene
     // Called outside `start`, it takes effect at the next picture. A game that changes rate cannot be replayed.
     void setPhysicsRate(int stepsPerSecond);
 
+    // ── Actions (declared by `static void actions(Actions &)`, or by `game.actions()`) ──
+    // In `fixedUpdate`, a start or an end is seen by exactly one step. An unknown name stops the game in debug and dev builds ;
+    // a final build logs it once and goes on (the action never happens).
+    bool started(std::string_view action) const;
+    bool active(std::string_view action) const;
+    bool ended(std::string_view action) const;
+    float value(std::string_view action) const; // axis : -1 to 1 ; button action : 0 or 1
+    // Changes the keys at run time (an options menu) : the scene's action if it has this name, else the common one.
+    void bind(const std::string &action, std::initializer_list<Input> inputs);
+
     // ── Game flow ──
     // Takes effect at the start of the next picture (never in the middle of this scene's code).
     void changeScene(std::string name);
@@ -342,6 +434,7 @@ class Scene
     bool monitor_ = false;
     ViewHost *overlay_ = nullptr;
     std::unique_ptr<Owned> owned_;
+    Actions actions_;
     Workers threads_;
 };
 
@@ -386,9 +479,18 @@ class Game
     // `game.addScene<Level>("level")` : the scene is built each time it is entered.
     template <class S> Game &addScene(std::string name)
     {
-        return addScene(std::move(name), [] { return std::unique_ptr<Scene>(std::make_unique<S>()); }, &kType<S>);
+        return addScene(std::move(name), [] { return std::unique_ptr<Scene>(std::make_unique<S>()); }, &kType<S>, declaredActions<S>());
     }
-    Game &addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type = nullptr);
+    Game &addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type = nullptr, Actions actions = {});
+
+    // Actions common to every scene.
+    Actions &actions() noexcept { return actions_; }
+    // Whether an unknown action stops the game (default : yes in debug and dev builds, no in the final build).
+    Game &setStrictActions(bool strict) noexcept
+    {
+        strictActions_ = strict;
+        return *this;
+    }
 
     // A service of type S, built now with `args` ; started by `run`. Several are fine, of the same type too.
     template <class S, class... Args> S &addService(Args &&...args)
@@ -401,7 +503,7 @@ class Game
     // A monitor, built when the game starts.
     template <class M> Game &addMonitor()
     {
-        monitorFactories_.push_back([] { return std::unique_ptr<Monitor>(std::make_unique<M>()); });
+        monitorFactories_.push_back({[] { return std::unique_ptr<Monitor>(std::make_unique<M>()); }, declaredActions<M>()});
         return *this;
     }
 
@@ -442,11 +544,27 @@ class Game
     friend class Monitor;
 
     template <class S> static inline const char kType = 0;
+    template <class S> static Actions declaredActions()
+    {
+        Actions actions;
+        if constexpr (requires { S::actions(actions); })
+            S::actions(actions);
+        return actions;
+    }
     struct SceneType
     {
         std::function<std::unique_ptr<Scene>()> make;
         const void *type = nullptr;
+        Actions actions;
     };
+    struct MonitorType
+    {
+        std::function<std::unique_ptr<Monitor>()> make;
+        Actions actions;
+    };
+    void sampleActions(Actions &actions);
+    void publishActions();
+    const Actions::Action *findAction(const Scene &owner, std::string_view name);
 
     static constexpr std::size_t kKeys = static_cast<std::size_t>(Key::kCount);
     static constexpr std::size_t kMice = static_cast<std::size_t>(Mouse::kCount);
@@ -500,7 +618,11 @@ class Game
 
     Board board_;
     std::vector<std::unique_ptr<Service>> services_;
-    std::vector<std::function<std::unique_ptr<Monitor>()>> monitorFactories_;
+    std::vector<MonitorType> monitorFactories_;
+    Actions actions_;
+    bool strictActions_ = true;
+    std::set<std::string, std::less<>> unknownActions_; // already logged
+    Board::ActionsSeen actionsSeen_;
     std::vector<std::unique_ptr<Monitor>> monitors_;
     std::unique_ptr<orosmo::ui::FrameHistory> history_;
     FrameStats stats_{};
