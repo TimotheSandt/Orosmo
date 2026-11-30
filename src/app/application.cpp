@@ -201,7 +201,7 @@ struct Application::Impl
         std::unique_ptr<ui::Ui> ui;
         std::unique_ptr<ViewHost> host; // détruit avant son `ui`
     };
-    std::vector<Overlay> overlays;
+    std::vector<std::unique_ptr<Overlay>> overlays; // par pointeur : un retrait ne réaffecte aucune couche
 
     renderer::RenderTarget composed;
     renderer::RenderTarget resized; // image en cours à une nouvelle taille : devient `composed` si elle réussit (revue PR #37)
@@ -625,7 +625,7 @@ core::Result<bool> Application::frame()
         {
             ui::InputFrame none; // affichage seul : aucune entrée
             none.deltaTime = dt;
-            overlay.ui->update(none, {static_cast<float>(viewW), static_cast<float>(viewH)});
+            overlay->ui->update(none, {static_cast<float>(viewW), static_cast<float>(viewH)});
         }
     }
     if (s.onUi)
@@ -684,7 +684,7 @@ core::Result<bool> Application::frame()
         renderer::DrawList list;
         s.ui->draw(list);
         for (const auto &overlay : s.overlays)
-            overlay.ui->draw(list);
+            overlay->ui->draw(list);
         ok = s.canvas->render(*encoder, list, {composed.color(0), rhi::Format::kRGBA8Unorm, size}, true);
     }
     if (ok)
@@ -739,29 +739,29 @@ core::Result<ViewHost *> Application::addOverlay()
         return makeError(ErrorCode::kUnsupported, "Application::addOverlay: created with settings.ui = false");
     if (s.ui->updating())
         return makeError(ErrorCode::kBusy, "Application::addOverlay during Ui::update");
-    Impl::Overlay overlay;
-    overlay.ui = std::make_unique<ui::Ui>(*s.font);
+    auto overlay = std::make_unique<Impl::Overlay>();
+    overlay->ui = std::make_unique<ui::Ui>(*s.font);
     if (!s.settings.theme.empty())
     {
-        if (auto theme = overlay.ui->themes().load(s.resourceDirectory / s.settings.theme); !theme)
+        if (auto theme = overlay->ui->themes().load(s.resourceDirectory / s.settings.theme); !theme)
             return std::unexpected(theme.error());
     }
-    overlay.host = std::make_unique<ViewHost>(*overlay.ui);
-    ViewHost *host = overlay.host.get();
+    overlay->host = std::make_unique<ViewHost>(*overlay->ui);
+    ViewHost *host = overlay->host.get();
     s.overlays.push_back(std::move(overlay));
     return host;
 }
 
 bool Application::removeOverlay(ViewHost *overlay)
 {
-    return std::erase_if(impl_->overlays, [overlay](const Impl::Overlay &o) { return o.host.get() == overlay; }) != 0;
+    return std::erase_if(impl_->overlays, [overlay](const std::unique_ptr<Impl::Overlay> &o) { return o->host.get() == overlay; }) != 0;
 }
 
 ui::Ui *Application::overlayUi(const ViewHost *overlay) noexcept
 {
     for (const auto &o : impl_->overlays)
-        if (o.host.get() == overlay)
-            return o.ui.get();
+        if (o->host.get() == overlay)
+            return o->ui.get();
     return nullptr;
 }
 

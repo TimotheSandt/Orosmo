@@ -79,6 +79,7 @@ core::Result<> ViewHost::clear()
     impl_->detachTree(); // l'arbre part avant la structure qu'il vise et le code qui l'a construit
     impl_->view.reset();
     impl_->code.reset();
+    impl_->name.clear(); // le prochain montage est un premier montage
     return {};
 }
 
