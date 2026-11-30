@@ -39,7 +39,7 @@ struct Level : Scene
         }
     }
 
-    void update([[maybe_unused]] float dt) override // une fois par image
+    void update(float) override // une fois par image
     {
         if (keyPressed(Key::Space) || padPressed(Pad::A))
             speedY = 5.0f;
@@ -98,6 +98,57 @@ une scène ne vaut que pour elle. Une partie qui change de rythme ne peut pas ê
 
 Avec une vue [`.cui`](/guides/interface/langage-cui/) : `showView(cui::HudView{.state = &state})` pour un affichage en jeu,
 `showMenu(...)` pour un menu que la manette parcourt (croix ou stick, A, B). `hideView()` la retire.
+
+## Couleur au hasard et mesure des images
+
+`Color::random()` rend une couleur vive différente à chaque appel ; la suite est la même d'un lancement à l'autre, sauf
+`game.setRandomSeed(n)`. `frameStats()` donne les images par seconde (instantané, moyenne, minimum, maximum), la durée d'une
+image et le « 1 % lent ». Sans fenêtre, ces valeurs sont nulles (sauf le 1 % lent).
+
+## Fils d'une scène
+
+```cpp
+every(1.0f, [this] { ++secondes; });                 // répété, toutes les secondes
+startThread([this](const StopSignal &signal) {       // une fois ; à vous de regarder `signal`
+    while (signal.wait(0.1f)) { /* ... */ }
+});
+```
+
+Ils sont arrêtés et attendus avant `stop()`. Un fil n'appelle **jamais** le moteur (objets, entrées, `changeScene`, `data`) :
+il écrit des `std::atomic`, ou utilise `publish` / `read`.
+
+## Service : à côté du jeu
+
+```cpp
+struct SauvegardeAuto : Service
+{
+    void start() override { setInterval(1.0f); }
+    void update() override { /* read<Score>(), sceneName() */ }
+    void stop() override { /* dernière écriture */ }
+};
+
+game.addService<SauvegardeAuto>(); // plusieurs possibles ; démarrés par run
+```
+
+Un service vit sur son propre fil. Il ne voit pas les scènes : seulement leur nom et ce qu'elles publient
+(`publish(Score{12})`, une valeur par type). Un singleton à vous reste possible, avec vos verrous.
+
+## Monitor : le surveillant
+
+```cpp
+struct Compteur : Monitor
+{
+    FpsState etat;
+    void start() override { showView(cui::FpsView{.state = &etat}); } // par-dessus tout
+    void update(float) override { etat.images = std::format("{:.0f}", frameStats().average); }
+};
+
+game.addMonitor<Compteur>();
+```
+
+Un `Monitor` est une scène qu'on ne quitte jamais : il passe après la scène à chaque image, voit `currentScene()` (ou
+`currentScene<Niveau>()`), et peut tout ce qu'une scène peut. Il ne tourne pas sur un fil : un traitement long retient
+l'image. Son interface est dessinée au-dessus mais ne reçoit pas encore les clics.
 
 ## Limites
 

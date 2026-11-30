@@ -819,3 +819,6 @@ publiés ensemble ; `init` rejeté : seule la file est remise (G405).
 | G603 | Scènes non rechargées à chaud | Elles vivent dans l'exécutable : modifier leur code demande de reconstruire et relancer. Piste : bibliothèque rechargée, valeurs recopiées par nom, à essayer à part. | Après API-01 |
 | G604 | Entrées de l'API simple essayées sans fenêtre seulement | Clavier simulé (`Game::simulateKey`) et manette simulée ; clavier et souris réels non essayés par un test. | — |
 | G605 | Pas d'ombres dans l'API simple | Les formes simples utilisent le programme par défaut, qui ne reçoit pas les ombres (G240) : aucune méthode ne les propose. | Lot suivant d'API-01 |
+| G606 | Interface d'un `Monitor` sans entrées | `Application::addOverlay` : couches d'affichage seulement (ni clic, ni clavier, ni manette), sans rechargement à chaud de leur `.cui`. | Lot suivant d'API |
+| G607 | Pas de temps GPU dans `frameStats` | La façade ne mesure pas la carte graphique (la démo le fait). | — |
+| G608 | Courses non détectées entre fils d'une scène et le moteur | Rien n'empêche un fil d'appeler le moteur ; seule la règle écrite l'interdit. Les tests ThreadSanitizer ne couvrent que `Workers` et `Board` (les tests de scènes sont des tests GPU). | — |

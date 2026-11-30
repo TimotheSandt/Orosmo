@@ -35,7 +35,10 @@ Mis à jour pour la fin de M8 (`v0.7.0` préparée, 2026-11-27), après la distr
 
 Branche `feat/API-01-scenes`. `include/orosmo/app/simple.hpp` (`oro::Game`, `oro::Scene`), `src/app/simple.cpp` ;
 `Simulation::setStep`, `Application::onFrameStart` / `onExit` / `gamepads` / `setGamepadNavigation`, `ViewHost::clear`,
-`MeshBuilder::addSphere`. Tests : `tests/app/simple_tests.cpp` (suite `app/simple/gpu`), `sim/simulation`. Manques : G600 à G604.
+`MeshBuilder::addSphere`. Tests : `tests/app/simple_tests.cpp` (suite `app/simple/gpu`), `sim/simulation`. Manques : G600 à G605.
+
+Lot 2 (branche du jalon `milestone/API`) : `Color::random`, `frameStats`, fils d'une scène, `publish` / `read`, `Service`,
+`Monitor` (`Application::addOverlay`) ; `~Game` sans `detach` rendu sûr. Manques : G606 à G608.
 
 ## M8 lot L15 : démo, documentation, release (A79)
 
