@@ -132,6 +132,8 @@ setStatic(sol);                              // il ne bouge pas...
 setShadowCached(soleil);                     // ...son ombre est gardée, seul ce qui bouge est redessiné
 setShadowResolution(soleil, 2048);           // finesse de cette lumière seulement (0 : celle de la qualité)
 setShadowPriority(soleil, 1);                // servie d'abord quand la place manque
+setShadowMaxDistance(caillou, 25.0f);        // au-delà de 25 m de la caméra, cet objet ne projette plus
+setShadowMaxDistance(80.0f);                 // tous les objets de la scène (game.setShadowMaxDistance : du jeu)
 ```
 
 ## Lissage

@@ -464,6 +464,10 @@ class Scene
     void setShadowCached(Entity light, bool cached = true); // only what moves is redrawn each picture
     void setShadowResolution(Entity light, std::uint32_t pixels); // 0 : the one of the quality
     void setShadowPriority(Entity light, int priority);          // higher : served first when there is no room for all
+    // Beyond this distance from the camera the shape or model casts no shadow (0 : no limit). With an object, its own limit,
+    // which wins over the one of the scene.
+    void setShadowMaxDistance(Entity object, float metres);
+    void setShadowMaxDistance(float metres); // every object of this scene without its own
 
     // ── Smoothing ──
     // Between two physics steps the picture shows each object between its previous and its new place (on by default,
@@ -605,6 +609,12 @@ class Game
     // Rate of every scene that does not ask for another (`Scene::setPhysicsRate`) : 60 by default ; 1 to 1000.
     Game &setPhysicsRate(int stepsPerSecond);
     Game &setWindowSize(int width, int height);
+    // Limit of every scene that sets none (`Scene::setShadowMaxDistance`) ; 0 : none.
+    Game &setShadowMaxDistance(float metres) noexcept
+    {
+        shadowMaxDistance_ = metres > 0.0f ? metres : 0.0f;
+        return *this;
+    }
     // The sun (`sunLight`) casts shadows : cubes and spheres cast them, every shape receives them.
     Game &enableShadows(ShadowQuality quality = ShadowQuality::High);
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
@@ -717,6 +727,8 @@ class Game
     int argc_ = 0;
     char **argv_ = nullptr;
     ShadowQuality shadowQuality_ = ShadowQuality::High;
+    float shadowMaxDistance_ = 0.0f;
+    void applyShadowDistances(Scene &scene);
     bool smoothing_ = true;
     std::unique_ptr<Smoothed> smoothed_;
     int physicsRate_ = 60; // of the game

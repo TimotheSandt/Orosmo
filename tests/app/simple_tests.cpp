@@ -1295,6 +1295,50 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("API-12 beyond its distance an object casts no shadow; its own limit wins over the one of the scene")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Far : Scene
+            {
+                Entity close{}, away{}, own{}, off{};
+                void start() override
+                {
+                    placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+                    close = cube({.position = {0.0f, 0.0f, -5.0f}});
+                    away = cube({.position = {0.0f, 0.0f, -50.0f}});
+                    own = cube({.position = {1.0f, 0.0f, -50.0f}});
+                    off = cube({.position = {1.0f, 0.0f, -5.0f}});
+                    setCastShadows(off, false);
+                    setShadowMaxDistance(20.0f);
+                    setShadowMaxDistance(own, 80.0f);
+                }
+                void update(float) override
+                {
+                    if (data<Log>().updates++ == 2)
+                        placeCamera({0.0f, 0.0f, -45.0f}, {0.0f, 0.0f, -60.0f});
+                }
+            };
+            Harness h(backend);
+            h.game.addScene<Far>("far").enableShadows();
+            h.start("far");
+            const auto *scene = static_cast<Far *>(h.game.scene());
+            const auto casts = [&](Entity e) { return h.application->world().get(e, h.application->components().mesh)->castShadows; };
+            h.frames(2);
+            CHECK(casts(scene->close));
+            CHECK_FALSE(casts(scene->away));
+            CHECK(casts(scene->own));
+            CHECK_FALSE(casts(scene->off));
+            h.frames(2); // the camera moved to the far side
+            CHECK_FALSE(casts(scene->close));
+            CHECK(casts(scene->away));
+            CHECK_FALSE(casts(scene->off)); // what was asked off stays off
+            CHECK(h.application->device().validationErrorCount() == 0);
+        }
+    }
+
     TEST_CASE("API-01 attach refuses an unknown first scene")
     {
         REQUIRE_GPU_ALLOWED();

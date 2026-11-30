@@ -62,6 +62,17 @@ struct Scene::Owned
     std::map<std::uint64_t, std::pair<Key, MeshHandle>> own; // by entity
     std::map<std::uint64_t, MeshHandle> textured;            // a textured shape : its own mesh and material
     std::map<std::uint64_t, orosmo::core::Handle<orosmo::anim::AnimatedModel>> models;
+
+    // What was asked about the shadow of an object ; the component follows it and the distance to the camera.
+    struct Shadow
+    {
+        Entity entity{};
+        bool casts = true;
+        bool tooFar = false;
+        float maxDistance = 0.0f; // 0 : the one of the scene
+    };
+    std::map<std::uint64_t, Shadow> shadows;
+    float shadowMaxDistance = -1.0f; // negative : the one of the game
 };
 
 Scene::Scene() : owned_(std::make_unique<Owned>()) {}
@@ -524,6 +535,11 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             scene_->update(static_cast<float>(time.dt));
         for (const auto &monitor : monitors_)
             monitor->update(static_cast<float>(time.dt));
+        // After the updates : the camera is where the picture will be taken from.
+        if (scene_)
+            applyShadowDistances(*scene_);
+        for (const auto &monitor : monitors_)
+            applyShadowDistances(*monitor);
     });
     app_->onExit([this, link](app::Application &) {
         if (link->game != nullptr)
@@ -629,6 +645,7 @@ void Game::release(Scene &scene)
     for (const auto &[entity, handle] : scene.owned_->models)
         (void)app_->resources().animatedModels.remove(handle);
     scene.owned_->models.clear();
+    scene.owned_->shadows.clear();
 }
 
 void Game::stopScene()
@@ -1542,7 +1559,11 @@ void Scene::setCastShadows(Entity shape, bool casts)
 {
     if (allowedHere("setCastShadows"))
         if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, shape, "setCastShadows"))
+        {
             mesh->castShadows = casts && app().shadows() != nullptr;
+            if (const auto found = owned_->shadows.find(keyOf(shape)); found != owned_->shadows.end())
+                found->second.casts = mesh->castShadows;
+        }
 }
 
 void Scene::setStatic(Entity shape, bool fixed)
@@ -1571,6 +1592,75 @@ void Scene::setShadowPriority(Entity light, int priority)
     if (allowedHere("setShadowPriority"))
         if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setShadowPriority"))
             component->shadowPriority = priority;
+}
+
+void Scene::setShadowMaxDistance(Entity object, float metres)
+{
+    if (!allowedHere("setShadowMaxDistance"))
+        return;
+    Owned::Shadow &shadow = owned_->shadows[keyOf(object)];
+    if (shadow.entity == scn::kNullEntity) // first thing asked about it : what it does now is what is wanted
+    {
+        shadow.entity = object;
+        if (const app::MeshRenderer *mesh = app().world().get(object, app().components().mesh))
+            shadow.casts = mesh->castShadows;
+    }
+    shadow.maxDistance = metres > 0.0f ? metres : 0.0f;
+}
+
+void Scene::setShadowMaxDistance(float metres)
+{
+    if (allowedHere("setShadowMaxDistance"))
+        owned_->shadowMaxDistance = metres > 0.0f ? metres : 0.0f;
+}
+
+void Game::applyShadowDistances(Scene &scene)
+{
+    if (app_->shadows() == nullptr)
+        return;
+    scn::World &world = app_->world();
+    const float common = scene.owned_->shadowMaxDistance >= 0.0f ? scene.owned_->shadowMaxDistance : shadowMaxDistance_;
+    // Objects under a common limit are followed from their first picture.
+    if (common > 0.0f)
+    {
+        for (const Entity entity : scene.owned_->entities)
+        {
+            const std::uint64_t key = keyOf(entity);
+            if (scene.owned_->shadows.contains(key))
+                continue;
+            if (const app::MeshRenderer *mesh = std::as_const(world).get(entity, app_->components().mesh))
+                scene.owned_->shadows.emplace(key, Scene::Owned::Shadow{entity, mesh->castShadows, false, 0.0f});
+            else if (const app::AnimatedModelComponent *model = std::as_const(world).get(entity, app_->components().animatedModel))
+                scene.owned_->shadows.emplace(key, Scene::Owned::Shadow{entity, model->castShadows, false, 0.0f});
+        }
+    }
+    const Position eye(app_->camera().position());
+    for (auto it = scene.owned_->shadows.begin(); it != scene.owned_->shadows.end();)
+    {
+        Scene::Owned::Shadow &shadow = it->second;
+        const scn::Transform *place = std::as_const(world).transform(shadow.entity);
+        if (place == nullptr) // destroyed
+        {
+            it = scene.owned_->shadows.erase(it);
+            continue;
+        }
+        const float limit = shadow.maxDistance > 0.0f ? shadow.maxDistance : common;
+        const double distance = glm::length(place->position - eye);
+        // Back only a little inside the limit : no flicker on the edge.
+        shadow.tooFar = limit > 0.0f && distance > static_cast<double>(shadow.tooFar ? limit * 0.95f : limit);
+        const bool casts = shadow.casts && !shadow.tooFar;
+        if (const app::MeshRenderer *mesh = std::as_const(world).get(shadow.entity, app_->components().mesh))
+        {
+            if (mesh->castShadows != casts)
+                world.get(shadow.entity, app_->components().mesh)->castShadows = casts;
+        }
+        else if (const app::AnimatedModelComponent *model = std::as_const(world).get(shadow.entity, app_->components().animatedModel))
+        {
+            if (model->castShadows != casts)
+                world.get(shadow.entity, app_->components().animatedModel)->castShadows = casts;
+        }
+        ++it;
+    }
 }
 
 void Scene::changeScene(std::string name)
