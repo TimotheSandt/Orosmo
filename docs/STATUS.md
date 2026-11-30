@@ -41,7 +41,9 @@ Lot 2 (branche du jalon `milestone/API`) : `Color::random`, `frameStats`, fils d
 `Monitor` (`Application::addOverlay`) ; `~Game` sans `detach` rendu sûr. Manques : G606 à G608.
 
 Lot 3 : actions (`Actions`, `started` / `active` / `ended` / `value`, `bind`, actions des services). Lot 4 : ombres
-(`Game::enableShadows`). Tests : cas `API-03` et `API-04` de `tests/app/simple_tests.cpp` (`make demo-test`, Linux ; entrées
+(`Game::enableShadows`). Lot 5 : `positionOf`, `setPosition` (`World::setPositionNow`), une file de transformations par fil
+(`scene::DirtyQueues`), `parallelFor` / `parallelForEven` / `setThreadCount`, `onMainThread`, refus des appels depuis un
+fil qui tourne seul ; tests `API-05` (`scene/world`, `app/simple/gpu`). Tests : cas `API-03` et `API-04` de `tests/app/simple_tests.cpp` (`make demo-test`, Linux ; entrées
 simulées seulement).
 
 ## M8 lot L15 : démo, documentation, release (A79)

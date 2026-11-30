@@ -152,6 +152,30 @@ startThread([this](const StopSignal &signal) {       // une fois ; à vous de re
 Ils sont arrêtés et attendus avant `stop()`. Un fil n'appelle **jamais** le moteur (objets, entrées, `changeScene`, `data`) :
 il écrit des `std::atomic`, ou utilise `publish` / `read`.
 
+## Lire et déplacer depuis plusieurs fils
+
+`position(objet)` donne accès à la position (et note que l'objet a bougé), `positionOf(objet)` en rend une copie sans rien
+noter, `setPosition(objet, p)` le place et le recalcule tout de suite. Dans une boucle parallèle que l'image attend
+(`parallelFor` dans `update` ou `fixedUpdate`), `position` et `setPosition` peuvent servir à plusieurs fils pour des objets
+**différents**, sans rien créer ni détruire pendant ce temps. Vos variables partagées restent à protéger
+(`std::atomic`).
+
+```cpp
+parallelFor(balles.size(), fn);       // petits paquets pris au fur et à mesure (3e paramètre : taille d'un paquet)
+parallelForEven(balles.size(), fn);   // parts égales (3e paramètre : nombre de parts)
+game.setThreadCount(4);               // dans main : fils gardés prêts (défaut : un par cœur, moins un)
+```
+
+Un fil qui tourne seul (`every`, `startThread`, `Service`) ne touche pas aux objets : l'appel est refusé, et le jeu s'arrête
+avec son nom en debug et dev. Il demande au fil principal :
+
+```cpp
+every(1.0f, [this] {
+    const Position cible = chercherChemin();
+    onMainThread([this, cible] { position(ennemi) = cible; }); // à l'image suivante
+});
+```
+
 ## Service : à côté du jeu
 
 ```cpp

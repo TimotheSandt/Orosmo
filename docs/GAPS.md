@@ -822,3 +822,5 @@ publiés ensemble ; `init` rejeté : seule la file est remise (G405).
 | G606 | Interface d'un `Monitor` sans entrées | `Application::addOverlay` : couches d'affichage seulement (ni clic, ni clavier, ni manette), sans rechargement à chaud de leur `.cui`. | Lot suivant d'API |
 | G607 | Pas de temps GPU dans `frameStats` | La façade ne mesure pas la carte graphique (la démo le fait). | — |
 | G608 | Courses non détectées entre fils d'une scène et le moteur | Rien n'empêche un fil d'appeler le moteur ; seule la règle écrite l'interdit. Les tests ThreadSanitizer ne couvrent que `Workers` et `Board` (les tests de scènes sont des tests GPU). | — |
+| G609 | Gain de la boucle parallèle non mesuré | `position()` depuis `parallelFor` est correct (file par fil) ; aucun banc ne compare à une boucle simple. | — |
+| G610 | Garde partielle contre les fils qui tournent seuls | Objets, lumières, caméra, `changeScene`, `quit` et boucles parallèles sont refusés avec un message ; les lectures d'entrées, `data`, `app()` et un `std::thread` créé à la main ne le sont pas. | — |

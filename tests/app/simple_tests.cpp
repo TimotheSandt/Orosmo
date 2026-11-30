@@ -6,6 +6,7 @@
 #include "rhi/backends.hpp"
 #include "support/test_support.hpp"
 
+#include <orosmo/core/tasks.hpp>
 #include <orosmo/core/time.hpp>
 #include <orosmo/orosmo.hpp>
 #include <orosmo/platform/gamepad.hpp>
@@ -798,6 +799,139 @@ TEST_SUITE("app/simple/gpu")
             CHECK_FALSE(failed.game.attach(*failed.application, "broken").has_value());
             CHECK(stops == starts.load()); // nothing left running
             CHECK(failed.application->world().entityCount() == 0);
+        }
+    }
+
+    TEST_CASE("API-05 positionOf reads without marking; setPosition places at once; position() in a parallel loop")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Many : Scene
+            {
+                std::vector<Entity> balls;
+                void start() override
+                {
+                    for (int i = 0; i < 300; ++i)
+                        balls.push_back(sphere({.position = {0.0f, 4.0f, 0.0f}}));
+                    app().world().updateTransforms();
+                    CHECK(positionOf(balls[0]).y == 4.0);
+                    CHECK(app().world().dirtyTransformCount() == 0);
+                    setPosition(balls[0], {1.0, 2.0, 3.0});
+                    CHECK(app().world().transform(balls[0])->worldPosition.z == 3.0);
+                    CHECK(app().world().dirtyTransformCount() == 0);
+                }
+                void fixedUpdate(float) override
+                {
+                    data<orosmo::core::TaskSystem>().parallelFor(balls.size(), 8, [&](std::size_t i) { position(balls[i]).y += 1.0; });
+                }
+            };
+            Harness h(backend);
+            h.game.addScene<Many>("many");
+            h.start("many");
+            h.frames(6);
+            const auto *scene = static_cast<Many *>(h.game.scene());
+            std::size_t wrong = 0;
+            for (std::size_t i = 1; i < scene->balls.size(); ++i)
+            {
+                const auto *t = h.application->world().transform(scene->balls[i]);
+                wrong += t->worldPosition.y == t->position.y ? 0u : 1u; // none left behind
+            }
+            CHECK(wrong == 0);
+        }
+    }
+
+    TEST_CASE("API-05 parallelFor and parallelForEven reach every element; onMainThread runs on the main thread, not after its scene")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Loops : Scene
+            {
+                void start() override
+                {
+                    Log &log = data<Log>();
+                    for (const std::size_t count : {0u, 1u, 7u, 1000u})
+                    {
+                        std::vector<std::atomic<int>> hits(count);
+                        parallelFor(count, [&](std::size_t i) { ++hits[i]; });
+                        parallelFor(count, [&](std::size_t i) { ++hits[i]; }, 3);
+                        parallelForEven(count, [&](std::size_t i) { ++hits[i]; });
+                        parallelForEven(count, [&](std::size_t i) { ++hits[i]; }, 2);
+                        for (const auto &hit : hits)
+                            log.fixed += hit == 4 ? 0 : 1; // wrong ones
+                    }
+                    const std::thread::id main = std::this_thread::get_id();
+                    startThread([this, main](const StopSignal &) {
+                        onMainThread([this, main] { data<Log>().updates += std::this_thread::get_id() == main ? 1 : 100; });
+                    });
+                }
+                void update(float) override
+                {
+                    if (data<Log>().updates > 0 && !asked)
+                    {
+                        changeScene("level");
+                        asked = true;
+                    }
+                }
+                void stop() override
+                {
+                    onMainThread([this] { data<Log>().pressesInUpdate += 1; }); // dropped : the scene is gone by then
+                }
+                bool asked = false;
+            };
+            Harness h(backend);
+            h.game.addScene<Loops>("loops").addScene<Level>("level").setThreadCount(3);
+            h.start("loops");
+            Log &log = h.game.data<Log>();
+            CHECK(log.fixed == 0);
+            for (int i = 0; i < 2000 && h.game.sceneName() != "level"; ++i)
+            {
+                h.frames(1);
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            h.frames(2);
+            CHECK(h.game.sceneName() == "level");
+            CHECK(log.pressesInUpdate == 0);
+            CHECK(h.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-05 an engine call from a thread of its own is refused: a strict game stops, the final build goes on")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Wrong : Scene
+            {
+                Entity ball{};
+                std::atomic<bool> done{false};
+                void start() override
+                {
+                    ball = sphere({.position = {0.0f, 2.0f, 0.0f}});
+                    startThread([this](const StopSignal &) {
+                        position(ball).y = 50.0; // refused
+                        (void)cube();
+                        done = true;
+                    });
+                }
+            };
+            for (const bool strict : {true, false})
+            {
+                Harness h(backend);
+                h.game.addScene<Wrong>("wrong").setStrictThreads(strict);
+                h.start("wrong");
+                auto *scene = static_cast<Wrong *>(h.game.scene());
+                REQUIRE(eventually([scene] { return scene->done.load(); }));
+                const bool running = h.frames(2);
+                CHECK(running == !strict);
+                CHECK((h.game.error().find("position") != std::string::npos) == strict);
+                CHECK(h.application->world().transform(scene->ball)->position.y == 2.0);
+                CHECK(h.application->world().entityCount() == 1);
+            }
         }
     }
 

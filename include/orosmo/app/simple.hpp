@@ -55,6 +55,10 @@
 #include <utility>
 #include <vector>
 
+namespace orosmo::core
+{
+class TaskSystem;
+}
 namespace orosmo::ui
 {
 class FrameHistory;
@@ -357,6 +361,12 @@ class Scene
     bool exists(Entity entity) const;
     // Read and write : `position(player).x += 1`. Do not keep the reference : creating or destroying objects moves it.
     Position &position(Entity entity);
+    // Read only : a copy, nothing is marked as moved. Several threads may read while none writes.
+    Position positionOf(Entity entity) const;
+    // Moves and places the object at once. `position()` and `setPosition` may be used by several threads for DIFFERENT objects,
+    // in a loop the picture waits for (`parallelFor` in `update` / `fixedUpdate`), with nothing created or destroyed meanwhile.
+    // Never from a thread that runs on its own (`every`, `startThread`, `Service`) : the picture reads while it would write.
+    void setPosition(Entity entity, Position where);
     void setScale(Entity entity, Vec3 scale);
     // Absolute rotation, in degrees around X, then Y, then Z.
     void setRotation(Entity entity, Vec3 degrees);
@@ -384,11 +394,25 @@ class Scene
 
     // ── Threads of the scene ──
     // They are stopped and waited for before `stop()`. A thread works on the members of the scene it alone writes, on
-    // `std::atomic`, or through `publish` : never on objects, input or other engine calls.
+    // `std::atomic`, through `publish`, or asks the main thread with `onMainThread` : never on objects or the flow of the game.
+    // Such a call is refused ; debug and dev builds then stop the game with its name, the final build logs it once.
     // `code` runs once on its own thread ; it looks at `signal.requested()` or `signal.wait(seconds)` to end.
     void startThread(std::function<void(const StopSignal &signal)> code);
     // `code` runs again and again on its own thread, `seconds` apart.
     void every(float seconds, std::function<void()> code);
+
+    // ── Parallel loops the picture waits for (call them from `update` or `fixedUpdate`) ──
+    // `fn(i)` for i in [0, count) on the threads of the game and this one ; returns when all is done. `fn` may use `position`,
+    // `setPosition` and `positionOf` for DIFFERENT objects ; nothing is created or destroyed meanwhile ; what it shares
+    // between elements is yours to protect (`std::atomic`).
+    // Small batches taken one after the other : right when elements cost differently. `grain` : elements per batch (0 : chosen,
+    // and fewer than 8 elements are done on the spot).
+    void parallelFor(std::size_t count, const std::function<void(std::size_t)> &fn, std::size_t grain = 0);
+    // Equal shares handed out at once : right for many cheap elements of equal cost. `parts` : 0 for one per thread.
+    void parallelForEven(std::size_t count, const std::function<void(std::size_t)> &fn, std::size_t parts = 0);
+    // Safe from any thread : `code` runs on the main thread at the start of the next picture, where the engine may be used.
+    // Dropped if this scene is gone by then.
+    void onMainThread(std::function<void()> code);
 
     // ── Messages (safe from any thread) ──
     template <class T> void publish(T value);
@@ -440,10 +464,13 @@ class Scene
     struct Owned; // objects and meshes this scene made, destroyed with it
 
     ViewHost *overlayHost(); // the layer of a monitor, above the view of the scene
+    // False on a thread that runs on its own (`every`, `startThread`, `Service`) : `call` is reported and must do nothing.
+    bool allowedHere(const char *call) const;
 
     Game *game_ = nullptr;
     bool monitor_ = false;
     ViewHost *overlay_ = nullptr;
+    std::uint64_t serial_ = 0; // which scene a request of `onMainThread` came from
     std::unique_ptr<Owned> owned_;
     Actions actions_;
     Workers threads_;
@@ -502,6 +529,12 @@ class Game
         strictActions_ = strict;
         return *this;
     }
+    // Same choice for an engine call made on a thread that runs on its own.
+    Game &setStrictThreads(bool strict) noexcept
+    {
+        strictThreads_ = strict;
+        return *this;
+    }
 
     // A service of type S, built now with `args` ; started by `run`. Several are fine, of the same type too.
     template <class S, class... Args> S &addService(Args &&...args)
@@ -525,6 +558,12 @@ class Game
     // The sun (`sunLight`) casts shadows : cubes and spheres cast them, every shape receives them.
     Game &enableShadows();
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
+    // Threads kept ready for the parallel loops (default : one per core, minus one). Before they are first used.
+    Game &setThreadCount(unsigned count) noexcept
+    {
+        threadCount_ = count;
+        return *this;
+    }
     // Messages, as in scenes.
     template <class T> void publish(T value) { board_.publish(std::move(value)); }
     template <class T> T read() const { return board_.read<T>(); }
@@ -577,6 +616,8 @@ class Game
     };
     void sampleActions(Actions &actions);
     void publishActions();
+    orosmo::core::TaskSystem &tasks();
+    void runRequests(); // `onMainThread`, and the calls refused on other threads
     const Actions::Action *findAction(const Scene &owner, std::string_view name);
 
     static constexpr std::size_t kKeys = static_cast<std::size_t>(Key::kCount);
@@ -634,8 +675,16 @@ class Game
     std::vector<MonitorType> monitorFactories_;
     Actions actions_;
     bool strictActions_ = true;
+    bool strictThreads_ = true;
     std::set<std::string, std::less<>> unknownActions_; // already logged
     Board::ActionsSeen actionsSeen_;
+    unsigned threadCount_ = 0;
+    std::unique_ptr<orosmo::core::TaskSystem> tasks_;
+    std::mutex requestMutex_; // protects the two lists below
+    std::vector<std::pair<std::uint64_t, std::function<void()>>> requests_;
+    std::vector<std::string> refused_;
+    std::set<std::string, std::less<>> refusedLogged_;
+    std::uint64_t nextSerial_ = 1;
     std::vector<std::unique_ptr<Monitor>> monitors_;
     std::unique_ptr<orosmo::ui::FrameHistory> history_;
     FrameStats stats_{};

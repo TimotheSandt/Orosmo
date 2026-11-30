@@ -6,6 +6,7 @@
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/math.hpp>
 #include <orosmo/core/random.hpp>
+#include <orosmo/core/tasks.hpp>
 #include <orosmo/platform/gamepad.hpp>
 #include <orosmo/platform/input_manager.hpp>
 #include <orosmo/platform/window.hpp>
@@ -35,6 +36,12 @@ namespace app = orosmo::app;
 namespace pf = orosmo::platform;
 namespace rd = orosmo::renderer;
 namespace scn = orosmo::scene;
+
+namespace
+{
+// True on the threads of `every`, `startThread` and `Service` : the engine is not theirs.
+thread_local bool freeThread = false;
+} // namespace
 
 // What a scene (or monitor) made : identical shapes share one mesh.
 struct Scene::Owned
@@ -75,7 +82,10 @@ void Workers::start(std::function<void(const StopSignal &)> code)
     auto worker = std::make_unique<Worker>();
     Worker *raw = worker.get();
     workers_.push_back(std::move(worker));
-    raw->thread = std::thread([raw, code = std::move(code)] { code(raw->signal); });
+    raw->thread = std::thread([raw, code = std::move(code)] {
+        freeThread = true;
+        code(raw->signal);
+    });
 }
 
 void Workers::stopAll()
@@ -267,6 +277,7 @@ Game::Game(app::ApplicationSettings settings, int argc, char **argv)
 #ifdef NDEBUG
     strictActions_ = false;
 #endif
+    strictThreads_ = strictActions_;
 }
 
 Game::~Game()
@@ -413,6 +424,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         if (link->game == nullptr || app_ == nullptr) // detached, the application still runs
             return;
         sampleInput();
+        runRequests(); // before anything of this picture : the requests of the previous one
         if (!nextScene_.empty())
             switchScene();
         applySceneRate();
@@ -448,6 +460,12 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     });
     startServices();
     unknownActions_.clear();
+    refusedLogged_.clear();
+    {
+        const std::lock_guard lock(requestMutex_);
+        requests_.clear();
+        refused_.clear();
+    }
     actionsSeen_.clear();
     board_.setActions(actionsSeen_); // a service of a new attach does not see the previous one
     for (auto &[name, action] : actions_.actions_)
@@ -461,6 +479,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         monitors_.push_back(type.make());
         monitors_.back()->actions_ = type.actions;
         monitors_.back()->game_ = this;
+        monitors_.back()->serial_ = nextSerial_++;
         monitors_.back()->start();
     }
     nextScene_ = firstScene;
@@ -556,6 +575,7 @@ void Game::switchScene()
     board_.setSceneName(name);
     scene_->actions_ = factory->second.actions;
     scene_->game_ = this;
+    scene_->serial_ = nextSerial_++;
     sceneRate_ = physicsRate_;
     scene_->start();
     applySceneRate();
@@ -706,6 +726,40 @@ const Actions::Action *Game::findAction(const Scene &owner, std::string_view nam
     return nullptr;
 }
 
+orosmo::core::TaskSystem &Game::tasks()
+{
+    if (!tasks_)
+        tasks_ = std::make_unique<orosmo::core::TaskSystem>(threadCount_);
+    return *tasks_;
+}
+
+void Game::runRequests()
+{
+    std::vector<std::pair<std::uint64_t, std::function<void()>>> requests;
+    std::vector<std::string> refused;
+    {
+        const std::lock_guard lock(requestMutex_);
+        requests.swap(requests_);
+        refused.swap(refused_);
+    }
+    for (const std::string &call : refused)
+    {
+        const std::string message = "'" + call + "' called from a thread of every / startThread / Service in scene '" + sceneName_ +
+                                    "' : refused (use onMainThread)";
+        if (strictThreads_)
+            fail(message);
+        else if (refusedLogged_.insert(call).second)
+            LOG_WARNING(message);
+    }
+    for (auto &[serial, code] : requests)
+    {
+        const bool alive = (scene_ && scene_->serial_ == serial) ||
+                           std::any_of(monitors_.begin(), monitors_.end(), [serial](const auto &m) { return m->serial_ == serial; });
+        if (alive && code)
+            code();
+    }
+}
+
 Entity Game::track(Scene &owner, Entity entity)
 {
     if (entity == scn::kNullEntity)
@@ -766,26 +820,74 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
 
 // ── Scene ────────────────────────────────────────────────────────────────────
 
+bool Scene::allowedHere(const char *call) const
+{
+    if (!freeThread)
+        return true;
+    const std::lock_guard lock(game_->requestMutex_);
+    game_->refused_.emplace_back(call);
+    return false;
+}
+
+void Scene::onMainThread(std::function<void()> code)
+{
+    const std::lock_guard lock(game_->requestMutex_);
+    game_->requests_.emplace_back(serial_, std::move(code));
+}
+
+void Scene::parallelFor(std::size_t count, const std::function<void(std::size_t)> &fn, std::size_t grain)
+{
+    if (!allowedHere("parallelFor") || count == 0)
+        return;
+    if (grain == 0 && count < 8)
+    {
+        for (std::size_t i = 0; i < count; ++i)
+            fn(i);
+        return;
+    }
+    orosmo::core::TaskSystem &tasks = game_->tasks();
+    if (grain == 0) // about four batches per thread, this one included
+        grain = std::max<std::size_t>(1, count / (4u * (tasks.threadCount() + 1u)));
+    tasks.parallelFor(count, grain, fn);
+}
+
+void Scene::parallelForEven(std::size_t count, const std::function<void(std::size_t)> &fn, std::size_t parts)
+{
+    if (!allowedHere("parallelForEven") || count == 0)
+        return;
+    orosmo::core::TaskSystem &tasks = game_->tasks();
+    if (parts == 0)
+        parts = tasks.threadCount() + 1u;
+    tasks.parallelFor(count, (count + parts - 1) / parts, fn);
+}
+
 app::Application &Scene::app()
 {
     assert(game_ != nullptr && game_->app_ != nullptr && "engine calls belong in start() or later, not in the constructor");
     return *game_->app_;
 }
 
-Entity Scene::cube(const Shape &shape) { return game_->spawnShape(*this, kCube, shape); }
-Entity Scene::sphere(const Shape &shape) { return game_->spawnShape(*this, kSphere, shape); }
-Entity Scene::plane(const Shape &shape) { return game_->spawnShape(*this, kPlane, shape); }
+Entity Scene::cube(const Shape &shape) { return allowedHere("cube") ? game_->spawnShape(*this, kCube, shape) : Entity{}; }
+Entity Scene::sphere(const Shape &shape) { return allowedHere("sphere") ? game_->spawnShape(*this, kSphere, shape) : Entity{}; }
+Entity Scene::plane(const Shape &shape) { return allowedHere("plane") ? game_->spawnShape(*this, kPlane, shape) : Entity{}; }
 
 void Scene::destroy(Entity entity)
 {
+    if (!allowedHere("destroy"))
+        return;
     (void)app().world().destroy(entity);
     std::erase(owned_->entities, entity);
 }
 
-bool Scene::exists(Entity entity) const { return game_->app_->world().alive(entity); }
+bool Scene::exists(Entity entity) const { return allowedHere("exists") && game_->app_->world().alive(entity); }
 
 Position &Scene::position(Entity entity)
 {
+    if (!allowedHere("position"))
+    {
+        thread_local Position refused{0.0}; // somewhere to write that nothing reads
+        return refused;
+    }
     if (scn::Transform *transform = app().world().editTransform(entity))
         return transform->position;
     LOG_WARNING("position: this object does not exist (destroyed ?)");
@@ -793,20 +895,45 @@ Position &Scene::position(Entity entity)
     return game_->nowhere_;
 }
 
+Position Scene::positionOf(Entity entity) const
+{
+    if (!allowedHere("positionOf"))
+        return Position{0.0};
+    const scn::World &world = std::as_const(game_->app_->world());
+    if (const scn::Transform *transform = world.transform(entity))
+        return transform->position;
+    LOG_WARNING("positionOf: this object does not exist (destroyed ?)");
+    return Position{0.0};
+}
+
+void Scene::setPosition(Entity entity, Position where)
+{
+    if (!allowedHere("setPosition"))
+        return;
+    if (!app().world().setPositionNow(entity, where))
+        LOG_WARNING("setPosition: this object does not exist (destroyed ?)");
+}
+
 void Scene::setScale(Entity entity, Vec3 scale)
 {
+    if (!allowedHere("setScale"))
+        return;
     if (scn::Transform *transform = app().world().editTransform(entity))
         transform->scale = Position(scale);
 }
 
 void Scene::setRotation(Entity entity, Vec3 degrees)
 {
+    if (!allowedHere("setRotation"))
+        return;
     if (scn::Transform *transform = app().world().editTransform(entity))
         transform->rotation = orosmo::core::DQuat(glm::radians(Position(degrees)));
 }
 
 Entity Scene::sunLight(Vec3 direction, Color color, float intensity)
 {
+    if (!allowedHere("sunLight"))
+        return Entity{};
     app::LightComponent light;
     light.type = rd::LightType::kDirectional;
     light.color = {color.r, color.g, color.b};
@@ -818,6 +945,8 @@ Entity Scene::sunLight(Vec3 direction, Color color, float intensity)
 
 Entity Scene::pointLight(Vec3 where, Color color, float intensity, float range)
 {
+    if (!allowedHere("pointLight"))
+        return Entity{};
     app::LightComponent light;
     light.type = rd::LightType::kPoint;
     light.color = {color.r, color.g, color.b};
@@ -828,6 +957,8 @@ Entity Scene::pointLight(Vec3 where, Color color, float intensity, float range)
 
 Entity Scene::ambientLight(float intensity, Color color)
 {
+    if (!allowedHere("ambientLight"))
+        return Entity{};
     app::LightComponent light;
     light.type = rd::LightType::kAmbient;
     light.color = {color.r, color.g, color.b};
@@ -837,6 +968,8 @@ Entity Scene::ambientLight(float intensity, Color color)
 
 void Scene::placeCamera(Vec3 where, Vec3 lookingAt)
 {
+    if (!allowedHere("placeCamera"))
+        return;
     app().camera().setPosition(where);
     app().camera().lookAt(lookingAt);
 }
@@ -929,8 +1062,16 @@ void Scene::bind(const std::string &action, std::initializer_list<Input> inputs)
     target.add(action, inputs);
 }
 
-void Scene::changeScene(std::string name) { game_->nextScene_ = std::move(name); }
-void Scene::quit() { app().quit(); }
+void Scene::changeScene(std::string name)
+{
+    if (allowedHere("changeScene"))
+        game_->nextScene_ = std::move(name);
+}
+void Scene::quit()
+{
+    if (allowedHere("quit"))
+        app().quit();
+}
 
 void Scene::hideView()
 {

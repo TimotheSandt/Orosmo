@@ -18,6 +18,7 @@
 #include <orosmo/scene/component.hpp>
 #include <orosmo/scene/component_migration.hpp>
 #include <orosmo/scene/component_pool.hpp>
+#include <orosmo/scene/dirty_queues.hpp>
 #include <orosmo/scene/entity.hpp>
 #include <orosmo/scene/transform.hpp>
 
@@ -172,13 +173,18 @@ class World
     core::Result<> setTransform(Entity entity, const Transform &local);
     // Accès en écriture qui marque l'entité sale ; nul si elle n'a pas de Transform.
     Transform *editTransform(Entity entity);
+    // API-05 : place l'entité et recalcule SA transformation monde (et celles de ses descendants) tout de suite, sans file. Si un
+    // ancêtre attend un recalcul, l'entité est seulement marquée (elle sera faite avec lui). Faux si elle n'a pas de Transform.
+    // Fils multiples : `editTransform` et `setPositionNow` sur des entités différentes, sans parent ni enfant en commun, et
+    // aucune création, destruction, ajout ou retrait de composant en même temps.
+    bool setPositionNow(Entity entity, const core::DVec3 &position);
     const Transform *transform(Entity entity) const noexcept;
     // À appeler après une écriture directe (get, view) dans un Transform.
     void markTransformDirty(Entity entity);
     // Recalcule la partie monde des entités sales et de leurs descendants ; rend le nombre de Transform recalculés. Une
     // entité sans Transform transmet à ses enfants la transformation de son plus proche ancêtre qui en a une.
     std::size_t updateTransforms();
-    std::size_t dirtyTransformCount() const noexcept { return dirty_.size(); }
+    std::size_t dirtyTransformCount() const noexcept { return dirty_.size() + queued_.size(); }
 
   private:
     template <typename... T>
@@ -249,7 +255,8 @@ class World
     std::size_t liveCount_ = 0;
     std::vector<Slot> slots_;
     ComponentType<Transform> transformType_;
-    std::vector<std::uint32_t> dirty_;
+    DirtyQueues queued_;               // entités marquées, une file par fil
+    std::vector<std::uint32_t> dirty_; // files réunies par `updateTransforms` (reprises s'il échoue)
     std::vector<std::pair<std::uint32_t, const Transform *>> stack_; // parcours de updateTransforms, réutilisé
     std::vector<std::uint32_t> path_;                                 // remontée des ancêtres de updateTransforms, réutilisée
     std::uint32_t coverPass_ = 0;
