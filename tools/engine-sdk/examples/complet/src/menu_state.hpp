@@ -1,0 +1,15 @@
+// Ce que MenuView.cui affiche et appelle. L'interface ne décide rien : un bouton appelle une fonction qui note la demande,
+// et la scène la traite dans `update`.
+#pragma once
+
+#include <string>
+
+struct MenuState
+{
+    std::string record = "Record : 0";
+    std::string demande; // nom de la scène demandée par un bouton ; "quitter" pour sortir
+
+    void jouerBalle() { demande = "balle"; }
+    void jouerCollecte() { demande = "collecte"; }
+    void quitter() { demande = "quitter"; }
+};
