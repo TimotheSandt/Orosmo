@@ -866,7 +866,10 @@ TEST_SUITE("app/simple/gpu")
                     }
                     const std::thread::id main = std::this_thread::get_id();
                     startThread([this, main](const StopSignal &) {
-                        onMainThread([this, main] { data<Log>().updates += std::this_thread::get_id() == main ? 1 : 100; });
+                        onMainThread([this, main] {
+                            data<Log>().pressesInFixed = std::this_thread::get_id() == main ? 1 : 100; // which thread ran it
+                            ++data<Log>().updates;
+                        });
                     });
                 }
                 void update(float) override
@@ -896,7 +899,45 @@ TEST_SUITE("app/simple/gpu")
             h.frames(2);
             CHECK(h.game.sceneName() == "level");
             CHECK(log.pressesInUpdate == 0);
+            CHECK(log.pressesInFixed == 1); // the request ran on the main thread
             CHECK(h.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-05 parallelForEven hands out exactly the parts asked for; a request may detach the game")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Parts : Scene
+            {
+                void start() override
+                {
+                    std::vector<std::thread::id> by(10);
+                    std::vector<std::atomic<int>> hits(10);
+                    parallelForEven(10, [&](std::size_t i) { ++hits[i]; by[i] = std::this_thread::get_id(); }, 6);
+                    parallelForEven(3, [&](std::size_t i) { ++hits[i]; }, 50);
+                    for (std::size_t i = 0; i < hits.size(); ++i)
+                        data<Log>().fixed += hits[i] == (i < 3 ? 2 : 1) ? 0 : 1;
+                    for (const std::size_t first : {0u, 2u, 4u, 6u}) // shares of 2, 2, 2, 2, 1, 1
+                        data<Log>().fixed += by[first] == by[first + 1] ? 0 : 1;
+                }
+            };
+            Harness h(backend);
+            h.game.addScene<Parts>("parts").setThreadCount(3);
+            h.start("parts");
+            CHECK(h.game.data<Log>().fixed == 0);
+            struct Leaves : Scene
+            {
+                void start() override { onMainThread([this] { data<Game *>()->detach(); }); }
+            };
+            Harness other(backend);
+            other.game.addScene<Leaves>("leaves").setPhysicsRate(100);
+            other.game.data<Game *>() = &other.game;
+            other.start("leaves");
+            other.frames(3);
+            CHECK(other.game.sceneName().empty());
         }
     }
 

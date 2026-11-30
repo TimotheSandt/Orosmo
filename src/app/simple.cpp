@@ -451,6 +451,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             return;
         sampleInput();
         runRequests(); // before anything of this picture : the requests of the previous one
+        if (link->game == nullptr || app_ == nullptr) // a request detached the game
+            return;
         if (!nextScene_.empty())
             switchScene();
         applySceneRate();
@@ -922,7 +924,16 @@ void Scene::parallelForEven(std::size_t count, const std::function<void(std::siz
     orosmo::core::TaskSystem &tasks = game_->tasks();
     if (parts == 0)
         parts = tasks.threadCount() + 1u;
-    tasks.parallelFor(count, (count + parts - 1) / parts, fn);
+    parts = std::min(parts, count);
+    // Exactly `parts` shares, whose sizes differ by one at most.
+    const std::size_t share = count / parts;
+    const std::size_t larger = count % parts;
+    tasks.parallelFor(parts, 1, [&](std::size_t part) {
+        const std::size_t begin = part * share + std::min(part, larger);
+        const std::size_t end = begin + share + (part < larger ? 1u : 0u);
+        for (std::size_t i = begin; i < end; ++i)
+            fn(i);
+    });
 }
 
 app::Application &Scene::app()
@@ -960,8 +971,9 @@ Position &Scene::position(Entity entity)
     if (scn::Transform *transform = app().world().editTransform(entity))
         return transform->position;
     LOG_WARNING("position: this object does not exist (destroyed ?)");
-    game_->nowhere_ = Position{0.0};
-    return game_->nowhere_;
+    thread_local Position nowhere{0.0}; // one per thread : a parallel loop may get here from several
+    nowhere = Position{0.0};
+    return nowhere;
 }
 
 Position Scene::positionOf(Entity entity) const

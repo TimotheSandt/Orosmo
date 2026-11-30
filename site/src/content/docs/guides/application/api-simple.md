@@ -167,7 +167,7 @@ il écrit des `std::atomic`, ou utilise `publish` / `read`.
 `position(objet)` donne accès à la position (et note que l'objet a bougé), `positionOf(objet)` en rend une copie sans rien
 noter, `setPosition(objet, p)` le place et le recalcule tout de suite. Dans une boucle parallèle que l'image attend
 (`parallelFor` dans `update` ou `fixedUpdate`), `position` et `setPosition` peuvent servir à plusieurs fils pour des objets
-**différents**, sans rien créer ni détruire pendant ce temps. Vos variables partagées restent à protéger
+**différents** (ni parent ni enfant l'un de l'autre), sans rien créer ni détruire pendant ce temps. Vos variables partagées restent à protéger
 (`std::atomic`).
 
 ```cpp
@@ -177,7 +177,8 @@ game.setThreadCount(4);               // dans main : fils gardés prêts (défau
 ```
 
 Un fil qui tourne seul (`every`, `startThread`, `Service`) ne touche pas aux objets : l'appel est refusé, et le jeu s'arrête
-avec son nom en debug et dev. Il demande au fil principal :
+avec son nom en debug et dev. Les fils d'une scène (`every`, `startThread`) demandent au fil principal ; un `Service`, lui,
+publie ses résultats (`publish`), que la scène lit.
 
 ```cpp
 every(1.0f, [this] {
