@@ -331,6 +331,14 @@ e2e-init:
 	        --capture "$(abspath $(E2E_RUN))/capture-exemple" --capture-frames 5 \
 	      && test -s "$(abspath $(E2E_RUN))/capture-exemple/ui.png"; \
 	  fi
+	@# API-09 : le programme de départ de `orosmo init --simple` se construit (et se lance avec un GPU).
+	cd $(E2E_RUN) && $(E2E_SH) orosmo init simplegame --simple
+	cd $(E2E_RUN)/simplegame && $(E2E_ENV) $(MAKE) release
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    cd $(E2E_RUN)/simplegame && ./bin/release/simplegame$(E2E_EXE) --api opengl --headless \
+	        --capture "$(abspath $(E2E_RUN))/capture-simple" --capture-frames 5 \
+	      && test -s "$(abspath $(E2E_RUN))/capture-simple/ui.png"; \
+	  fi
 	@# A79 L5 : `make debug` construit la logique de jeu (src/game/) en bibliothèque rechargeable, à côté de l'exécutable.
 	test -n "$$(find $(E2E_RUN)/mygame/bin/debug \( -name 'game.so' -o -name 'game.dylib' -o -name 'game.dll' \) -print)"
 	@# `make release` la lie statiquement, sans code de rechargement (GAME-07).
