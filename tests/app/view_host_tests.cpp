@@ -12,6 +12,7 @@
 #include "rhi/backends.hpp"
 #include "ui/ui_harness.hpp"
 
+#include <orosmo/orosmo.hpp>
 #include <orosmo/app/application.hpp>
 #include <orosmo/app/default_game.hpp>
 #include <orosmo/app/game_module.hpp>
@@ -529,5 +530,8 @@ TEST_SUITE("app/view_host")
         CHECK_FALSE(settings.validation);
         CHECK(settings.logFile.empty());
 #endif
+        // API-01 : le test du jeu simple est ICI, dans l'unité qui définit les mêmes macros que `defaultSettings` ci-dessus
+        // (fonctions inline : une autre unité aux macros différentes donnerait deux définitions).
+        CHECK_FALSE(oro::Game("no game library").settings().game.has_value());
     }
 }

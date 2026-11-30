@@ -121,6 +121,9 @@ class Simulation
     core::Random &random() noexcept { return random_; }
     const SimulationSettings &settings() const noexcept { return settings_; }
     double stepSeconds() const noexcept { return dt_; }
+    // Change la durée du pas entre deux pas (le temps déjà cumulé est abandonné). Refusé pendant un pas ou l'`init` d'un module de jeu (kBusy), ou si la durée
+    // ou le plafond n'est pas positif. Un rejeu ne porte qu'UNE durée : une partie qui en change n'est pas rejouable (G600).
+    core::Result<> setStep(core::Nanoseconds step, int maxStepsPerFrame);
 
     // ── Systèmes ──────────────────────────────────────────────────────────────
     // kInvalidArgument : nom vide ou fonction vide, ou appel pendant un pas ; kAlreadyExists : nom déjà pris.

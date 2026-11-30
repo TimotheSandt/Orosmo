@@ -31,6 +31,19 @@ Mis à jour pour la fin de M8 (`v0.7.0` préparée, 2026-11-27), après la distr
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
 
+## API-01, lot 1 : API simple et scènes (A100)
+
+Branche `feat/API-01-scenes`. `include/orosmo/app/simple.hpp` (`oro::Game`, `oro::Scene`), `src/app/simple.cpp` ;
+`Simulation::setStep`, `Application::onFrameStart` / `onExit` / `gamepads` / `setGamepadNavigation`, `ViewHost::clear`,
+`MeshBuilder::addSphere`. Tests : `tests/app/simple_tests.cpp` (suite `app/simple/gpu`), `sim/simulation`. Manques : G600 à G605.
+
+Lot 2 (branche du jalon `milestone/API`) : `Color::random`, `frameStats`, fils d'une scène, `publish` / `read`, `Service`,
+`Monitor` (`Application::addOverlay`) ; `~Game` sans `detach` rendu sûr. Manques : G606 à G608.
+
+Lot 3 : actions (`Actions`, `started` / `active` / `ended` / `value`, `bind`, actions des services). Lot 4 : ombres
+(`Game::enableShadows`). Tests : cas `API-03` et `API-04` de `tests/app/simple_tests.cpp` (`make demo-test`, Linux ; entrées
+simulées seulement).
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

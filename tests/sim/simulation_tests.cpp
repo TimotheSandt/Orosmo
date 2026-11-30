@@ -111,6 +111,32 @@ TEST_SUITE("sim/simulation")
         CHECK(splitSteps == 10);
     }
 
+    TEST_CASE("API-01 Simulation::setStep changes the rate between steps; refused during a step or with a null duration")
+    {
+        Simulation sim({.step = 10ms, .maxStepsPerFrame = 100});
+        bool refused = false;
+        REQUIRE(sim.addSystem({"try", orosmo::sim::Phase::kUpdate, 0, [&](orosmo::sim::StepContext &) {
+                                   refused = !sim.setStep(1ms, 10).has_value();
+                               }})
+                    .has_value());
+        CHECK(sim.advance(40ms) == 4);
+        CHECK(refused);
+        CHECK_FALSE(sim.setStep(0ms, 10).has_value());
+        CHECK_FALSE(sim.setStep(5ms, 0).has_value());
+        CHECK(sim.setStep(5ms, 100).has_value());
+        CHECK(sim.stepSeconds() == doctest::Approx(0.005));
+        CHECK(sim.advance(40ms) == 8);
+        CHECK(sim.stepIndex() == 12);
+        CHECK(sim.setStep(10ms, 100).has_value());
+        CHECK(sim.advance(4ms) == 0); // a remainder...
+        CHECK(sim.setStep(5ms, 100).has_value());
+        CHECK(sim.advance(1ms) == 0); // ...dropped by a change of rate
+        CHECK(sim.advance(4ms) == 1);
+        sim.setFrozen(true);
+        CHECK_FALSE(sim.setStep(1ms, 10).has_value());
+        CHECK(sim.stepSeconds() == doctest::Approx(0.005));
+    }
+
     TEST_CASE("Simulation: systems by name, ordered by phase, order and name")
     {
         Simulation sim;

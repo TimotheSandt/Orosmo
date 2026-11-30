@@ -13,6 +13,8 @@
 #include <orosmo/renderer/render_target.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
+#include <orosmo/platform/gamepad.hpp>
+#include <orosmo/ui/gamepad_navigation.hpp>
 #include <orosmo/ui/font.hpp>
 #include <orosmo/ui/text_renderer.hpp>
 #include <orosmo/ui/ui.hpp>
@@ -22,6 +24,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
+#include <vector>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -193,6 +196,13 @@ struct Application::Impl
     std::unique_ptr<ui::Ui> ui;
     std::optional<GameModule> game;
     std::unique_ptr<ViewHost> views; // après le jeu et l'interface : détruit avant eux
+    struct Overlay
+    {
+        std::unique_ptr<ui::Ui> ui;
+        std::unique_ptr<ViewHost> host; // détruit avant son `ui`
+    };
+    std::vector<std::unique_ptr<Overlay>> overlays; // par pointeur : un retrait ne réaffecte aucune couche
+    bool walkingOverlays = false;                   // parcours en cours : ni ajout ni retrait
 
     renderer::RenderTarget composed;
     renderer::RenderTarget resized; // image en cours à une nouvelle taille : devient `composed` si elle réussit (revue PR #37)
@@ -202,6 +212,11 @@ struct Application::Impl
 
     UpdateCallback onUpdate;
     UiCallback onUi;
+    UpdateCallback onFrameStart;
+    std::function<void(Application &)> onExit;
+    platform::Gamepads gamepads;
+    bool gamepadNavigation = false;
+    ui::GamepadNavigator gamepadNavigator;
     RenderCallback onRender;
 
     bool quit = false;
@@ -219,8 +234,11 @@ struct Application::Impl
             device->waitIdle();
         // Les rappels d'abord : leurs captures peuvent tenir des ressources du périphérique.
         onRender = nullptr;
+        onFrameStart = nullptr;
+        onExit = nullptr;
         onUi = nullptr;
         onUpdate = nullptr;
+        overlays.clear();
         views.reset(); // l'arbre de la vue part avant la bibliothèque de jeu qui a pu le construire
         game.reset();  // retire ses actions de l'interface et ses systèmes de la simulation
         ui.reset();
@@ -417,6 +435,7 @@ core::Result<std::unique_ptr<Application>> Application::create(ApplicationSettin
     auto impl = std::make_unique<Impl>();
     impl->settings = std::move(settings);
     ApplicationSettings &s = impl->settings;
+    impl->gamepadNavigation = s.gamepadNavigation;
     impl->resourceDirectory = s.resourceDirectory.empty() ? defaultResourceDirectory() : s.resourceDirectory;
 
     if (auto graphics = impl->createGraphics(); !graphics)
@@ -512,6 +531,8 @@ bool Application::run()
         if (!*continued)
             break;
     }
+    if (impl_->onExit)
+        impl_->onExit(*this);
     impl_->device->waitIdle();
     // Boucle arrêtée (fenêtre fermée) avant l'image de la capture demandée : échec, comme une limite d'images trop basse.
     if (ok && impl_->captureOk && !impl_->settings.captureDirectory.empty() && !impl_->captureAttempted)
@@ -538,10 +559,21 @@ core::Result<bool> Application::frame()
             return false; // fermée, ou inutilisable (A75.16)
     }
 
+    if (s.window)
+        s.gamepads.poll();
+    if (s.onFrameStart)
+    {
+        FrameTime start;
+        start.fixedStep = s.simulation->stepSeconds();
+        start.frame = s.frame;
+        start.simulationStep = s.simulation->stepIndex();
+        s.onFrameStart(*this, start);
+    }
+
     // 1. Temps : delta réel borné, ou un pas fixe (sans fenêtre, capture : même image à chaque exécution).
     core::Nanoseconds delta = s.timer->tick();
     if (fixed)
-        delta = cfg.simulation.step;
+        delta = s.simulation->settings().step; // le pas courant (`setStep`)
     FrameTime time;
     time.dt = std::chrono::duration<double>(delta).count();
     time.fixedStep = s.simulation->stepSeconds();
@@ -585,7 +617,19 @@ core::Result<bool> Application::frame()
                                      static_cast<float>(viewH) / static_cast<float>(s.window->getHeight()));
         }
         input.deltaTime = dt;
+        // Toujours suivi (un bouton tenu à l'activation n'est pas un nouvel appui) ; transmis seulement si la navigation est active.
+        s.gamepadNavigator.apply(s.gamepads.first(), input);
+        if (!s.gamepadNavigation)
+            input.navigation.clear();
         s.ui->update(input, {static_cast<float>(viewW), static_cast<float>(viewH)});
+        s.walkingOverlays = true;
+        for (const auto &overlay : s.overlays)
+        {
+            ui::InputFrame none; // affichage seul : aucune entrée
+            none.deltaTime = dt;
+            overlay->ui->update(none, {static_cast<float>(viewW), static_cast<float>(viewH)});
+        }
+        s.walkingOverlays = false;
     }
     if (s.onUi)
         s.onUi(*this, time);
@@ -642,6 +686,8 @@ core::Result<bool> Application::frame()
     {
         renderer::DrawList list;
         s.ui->draw(list);
+        for (const auto &overlay : s.overlays)
+            overlay->ui->draw(list);
         ok = s.canvas->render(*encoder, list, {composed.color(0), rhi::Format::kRGBA8Unorm, size}, true);
     }
     if (ok)
@@ -689,11 +735,55 @@ core::Result<bool> Application::frame()
     return !s.quit;
 }
 
+core::Result<ViewHost *> Application::addOverlay()
+{
+    Impl &s = *impl_;
+    if (!s.ui)
+        return makeError(ErrorCode::kUnsupported, "Application::addOverlay: created with settings.ui = false");
+    const auto updating = [](const std::unique_ptr<Impl::Overlay> &o) { return o->ui->updating(); };
+    if (s.ui->updating() || s.walkingOverlays || std::any_of(s.overlays.begin(), s.overlays.end(), updating))
+        return makeError(ErrorCode::kBusy, "Application::addOverlay during Ui::update");
+    auto overlay = std::make_unique<Impl::Overlay>();
+    overlay->ui = std::make_unique<ui::Ui>(*s.font);
+    if (!s.settings.theme.empty())
+    {
+        if (auto theme = overlay->ui->themes().load(s.resourceDirectory / s.settings.theme); !theme)
+            return std::unexpected(theme.error());
+    }
+    overlay->host = std::make_unique<ViewHost>(*overlay->ui);
+    ViewHost *host = overlay->host.get();
+    s.overlays.push_back(std::move(overlay));
+    return host;
+}
+
+bool Application::removeOverlay(ViewHost *overlay)
+{
+    if (impl_->walkingOverlays)
+        return false;
+    for (const auto &o : impl_->overlays)
+        if (o->ui->updating())
+            return false;
+    return std::erase_if(impl_->overlays, [overlay](const std::unique_ptr<Impl::Overlay> &o) { return o->host.get() == overlay; }) != 0;
+}
+
+ui::Ui *Application::overlayUi(const ViewHost *overlay) noexcept
+{
+    for (const auto &o : impl_->overlays)
+        if (o->host.get() == overlay)
+            return o->ui.get();
+    return nullptr;
+}
+
 void Application::quit() noexcept { impl_->quit = true; }
 bool Application::quitting() const noexcept { return impl_->quit; }
 void Application::onUpdate(UpdateCallback callback) { impl_->onUpdate = std::move(callback); }
 void Application::onUi(UiCallback callback) { impl_->onUi = std::move(callback); }
 void Application::onRender(RenderCallback callback) { impl_->onRender = std::move(callback); }
+void Application::onFrameStart(UpdateCallback callback) { impl_->onFrameStart = std::move(callback); }
+void Application::onExit(std::function<void(Application &)> callback) { impl_->onExit = std::move(callback); }
+platform::Gamepads &Application::gamepads() noexcept { return impl_->gamepads; }
+void Application::setGamepadNavigation(bool enabled) noexcept { impl_->gamepadNavigation = enabled; }
+bool Application::gamepadNavigation() const noexcept { return impl_->gamepadNavigation; }
 void Application::pauseSimulation(bool paused) noexcept { impl_->paused = paused; }
 bool Application::simulationPaused() const noexcept { return impl_->paused; }
 void Application::pauseAnimations(bool paused) noexcept { impl_->animationsPaused = paused; }

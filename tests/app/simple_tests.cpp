@@ -1,0 +1,926 @@
+// Simple API (`oro::Game`, `oro::Scene`) : scene changes and what they clean up, persistent data, fixed updates independent of the
+// picture rate, a press seen once, errors that stop the game. GPU tests, headless, skipped without a device.
+#include <doctest/doctest.h>
+
+#include "renderer/repo_paths.hpp"
+#include "rhi/backends.hpp"
+#include "support/test_support.hpp"
+
+#include <orosmo/core/time.hpp>
+#include <orosmo/orosmo.hpp>
+#include <orosmo/platform/gamepad.hpp>
+#include <orosmo/renderer/image.hpp>
+#include <orosmo/scene/world.hpp>
+#include <orosmo/ui/ui.hpp>
+#include <orosmo/ui/widgets.hpp>
+#include <orosmo/ui/layout.hpp>
+#include <orosmo/app/scene_render_system.hpp>
+
+#include <atomic>
+#include <chrono>
+#include <memory>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace oro;
+namespace app = orosmo::app;
+namespace rhi = orosmo::rhi;
+
+namespace
+{
+
+struct Log
+{
+    std::vector<std::string> events;
+    int fixed = 0;
+    int updates = 0;
+    int pressesInFixed = 0;
+    int pressesInUpdate = 0;
+    int releasesInFixed = 0;
+    int padPresses = 0;
+};
+
+struct Menu : Scene
+{
+    void start() override
+    {
+        data<Log>().events.push_back("menu.start");
+        cube({.color = Color::red});
+        cube({.position = {2, 0, 0}, .color = Color::red}); // same shape : one mesh
+        sphere({.position = {-2, 0, 0}});
+        plane({.position = {0, -1, 0}, .size = {10, 1, 10}, .color = Color::green});
+        sunLight({-0.6f, -0.8f, -0.5f});
+        ambientLight(0.3f);
+        pointLight({0, 3, 0});
+    }
+    void update(float) override
+    {
+        if (keyPressed(Key::Enter))
+            changeScene("level");
+    }
+    void stop() override { data<Log>().events.push_back("menu.stop"); }
+};
+
+struct Level : Scene
+{
+    Entity ball{};
+    void start() override
+    {
+        data<Log>().events.push_back("level.start");
+        ball = sphere({.position = {0, 5, 0}});
+        ambientLight(0.5f);
+    }
+    void fixedUpdate(float dt) override
+    {
+        ++data<Log>().fixed;
+        position(ball).y -= dt;
+        data<Log>().pressesInFixed += keyPressed(Key::Space) ? 1 : 0;
+        data<Log>().releasesInFixed += keyReleased(Key::Space) ? 1 : 0;
+    }
+    void update(float) override
+    {
+        ++data<Log>().updates;
+        data<Log>().pressesInUpdate += keyPressed(Key::Space) ? 1 : 0;
+        data<Log>().padPresses += padPressed(Pad::A) ? 1 : 0;
+    }
+    void stop() override { data<Log>().events.push_back("level.stop"); }
+};
+
+struct Counted
+{
+    int scene = 0;
+};
+struct FromService
+{
+    std::string scene;
+    int seen = 0;
+};
+
+struct Listener : Service
+{
+    std::atomic<int> *starts;
+    std::atomic<int> *stops;
+    Listener(std::atomic<int> *started, std::atomic<int> *stopped) : starts(started), stops(stopped) { setInterval(0.001f); }
+    void start() override { ++*starts; }
+    void update() override { publish(FromService{sceneName(), read<Counted>().scene}); }
+    void stop() override { ++*stops; }
+};
+
+struct Threaded : Scene
+{
+    std::atomic<int> ticks{0};
+    std::atomic<bool> ended{false};
+    void start() override
+    {
+        every(0.001f, [this] { ++ticks; });
+        startThread([this](const StopSignal &signal) {
+            while (signal.wait(0.001f))
+            {
+            }
+            ended = true;
+        });
+        publish(Counted{7});
+        cube({.color = Color::random()});
+    }
+    void stop() override
+    {
+        data<Log>().events.push_back(ended ? "threads ended before stop" : "threads still running");
+        data<Log>().fixed = ticks;
+    }
+};
+
+struct Watch : Monitor
+{
+    Entity mark{};
+    void start() override { mark = cube({.size = {0.5f, 0.5f, 0.5f}}); }
+    void update(float) override
+    {
+        Log &log = data<Log>();
+        ++log.updates;
+        log.events.push_back("watch:" + sceneName() + (currentScene<Level>() != nullptr ? ":level" : "") + (exists(mark) ? "" : ":lost"));
+    }
+    void stop() override { data<Log>().events.push_back("watch.stop"); }
+};
+
+// Waits (in real time) for another thread, without a fixed delay.
+template <class Condition> bool eventually(Condition condition)
+{
+    for (int i = 0; i < 20000 && !condition(); ++i) // generous : a loaded machine
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return condition();
+}
+
+app::ApplicationSettings testSettings(rhi::Backend backend, const orosmo::core::IClock *clock)
+{
+    app::ApplicationSettings s;
+    s.title = "simple api test";
+    s.width = 64;
+    s.height = 64;
+    s.backend = backend;
+    s.backendFallback = false;
+    s.headless = true;
+    s.resourceDirectory = tests::repoRoot(__FILE__) / "res";
+    s.shaderDirectory = tests::repoRoot(__FILE__) / "shaders" / "rhi";
+    s.ui = false;
+    s.frames = 1000;
+    s.clock = clock;
+    return s;
+}
+
+// An application driven picture by picture, the picture lasting what the test says.
+struct Harness
+{
+    orosmo::core::ManualClock clock;
+    Game game;
+    std::unique_ptr<app::Application> application;
+
+    explicit Harness(rhi::Backend backend) : game(testSettings(backend, &clock)) {}
+    ~Harness() { game.detach(); }
+
+    void start(const std::string &scene)
+    {
+        auto created = app::Application::create(game.settings());
+        INFO((created ? std::string() : created.error().message));
+        REQUIRE(created.has_value());
+        application = std::move(*created);
+        auto attached = game.attach(*application, scene);
+        INFO((attached ? std::string() : attached.error().message));
+        REQUIRE(attached.has_value());
+    }
+
+    bool frames(int count, std::chrono::microseconds picture = std::chrono::microseconds(16667))
+    {
+        bool running = true;
+        for (int i = 0; i < count; ++i)
+        {
+            clock.advance(picture);
+            auto frame = application->frame();
+            INFO((frame ? std::string() : frame.error().message));
+            REQUIRE(frame.has_value());
+            running = *frame;
+        }
+        return running;
+    }
+};
+
+} // namespace
+
+// Without a GPU : also run under ThreadSanitizer.
+TEST_SUITE("app/simple")
+{
+    TEST_CASE("API-02 Workers stop every thread and wait for it; a StopSignal cuts a long wait short")
+    {
+        std::atomic<int> running{0};
+        std::atomic<int> ended{0};
+        Workers workers;
+        for (int i = 0; i < 3; ++i)
+            workers.start([&](const StopSignal &signal) {
+                ++running;
+                while (signal.wait(3600.0f))
+                {
+                }
+                CHECK(signal.requested());
+                ++ended;
+            });
+        CHECK(eventually([&] { return running == 3; }));
+        workers.stopAll();
+        CHECK(ended == 3);
+    }
+
+    TEST_CASE("API-02 Board hands out whole values while another thread publishes")
+    {
+        struct Pair
+        {
+            int a = 0;
+            int b = 0;
+        };
+        Board board;
+        CHECK(board.read<Pair>().a == 0);
+        Workers workers;
+        workers.start([&](const StopSignal &signal) {
+            for (int i = 1; !signal.requested() && i < 100000; ++i)
+            {
+                board.publish(Pair{i, -i});
+                board.setSceneName(std::to_string(i));
+            }
+        });
+        for (int i = 0; i < 2000; ++i)
+        {
+            const Pair seen = board.read<Pair>();
+            CHECK(seen.b == -seen.a);
+            (void)board.sceneName();
+        }
+        workers.stopAll();
+    }
+}
+
+TEST_SUITE("app/simple/gpu")
+{
+    TEST_CASE("API-01 a scene change happens at the next picture, frees what the scene made and keeps data<T>()")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.addScene<Menu>("menu").addScene<Level>("level");
+            h.start("menu");
+            Log &log = h.game.data<Log>();
+            h.frames(3);
+            CHECK(h.game.sceneName() == "menu");
+            CHECK(h.application->world().entityCount() == 7);
+            CHECK(h.application->resources().meshes.size() == 3); // the two red cubes share one mesh
+
+            h.game.simulateKey(Key::Enter, true);
+            h.frames(1); // `update` asks for the level
+            CHECK(h.game.sceneName() == "menu");
+            h.frames(1);
+            CHECK(h.game.sceneName() == "level");
+            CHECK(h.application->world().entityCount() == 2);
+            CHECK(h.application->resources().meshes.size() == 1);
+            CHECK(log.events == std::vector<std::string>{"menu.start", "menu.stop", "level.start"});
+
+            h.frames(3);
+            CHECK(h.game.error().empty());
+            h.game.detach();
+            CHECK(log.events.back() == "level.stop");
+            CHECK(h.application->world().entityCount() == 0);
+            CHECK(h.application->resources().meshes.empty());
+        }
+    }
+
+    TEST_CASE("API-01 fixedUpdate runs at the physics rate whatever the picture rate, and sees each press once")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.addScene<Level>("level").setPhysicsRate(100);
+            h.start("level");
+            Log &log = h.game.data<Log>();
+            h.frames(1); // the first picture of an application lasts nothing
+            log = {};
+
+            h.frames(10, std::chrono::milliseconds(40)); // 25 pictures per second : 4 steps each
+            CHECK(log.updates == 10);
+            CHECK(log.fixed == 40);
+
+            h.game.simulateKey(Key::Space, true);
+            h.frames(5, std::chrono::milliseconds(40));
+            CHECK(log.pressesInFixed == 1);
+            CHECK(log.pressesInUpdate == 1);
+
+            // Fast pictures (400 per second) : most have no step, the press waits for the next one.
+            h.game.simulateKey(Key::Space, false);
+            h.frames(1, std::chrono::microseconds(2500));
+            h.game.simulateKey(Key::Space, true);
+            h.frames(8, std::chrono::microseconds(2500));
+            CHECK(log.pressesInFixed == 2);
+            CHECK(log.pressesInUpdate == 2);
+            CHECK(log.releasesInFixed == 1); // released during a picture without a step : seen once, by the next step
+        }
+    }
+
+    TEST_CASE("API-01 a scene may choose its physics rate ; the next one gets the rate of the game back")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Fast : Scene
+            {
+                void start() override { setPhysicsRate(200); }
+                void fixedUpdate(float dt) override
+                {
+                    ++data<Log>().fixed;
+                    CHECK(dt == doctest::Approx(0.005f));
+                    if (data<Log>().fixed == 8)
+                        changeScene("level");
+                }
+            };
+            Harness h(backend);
+            h.game.addScene<Fast>("fast").addScene<Level>("level").setPhysicsRate(50);
+            h.start("fast");
+            Log &log = h.game.data<Log>();
+            h.frames(1);
+            log = {};
+            h.frames(2, std::chrono::milliseconds(20)); // 4 steps of 5 ms each
+            CHECK(log.fixed == 8);
+            h.frames(1, std::chrono::milliseconds(20)); // the level starts : 50 steps per second again
+            CHECK(h.game.sceneName() == "level");
+            CHECK(h.application->simulation().stepSeconds() == doctest::Approx(0.02));
+        }
+    }
+
+    TEST_CASE("API-01 without a clock (headless, capture) a picture stays one step after a rate change; frames may follow detach")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Slow : Scene
+            {
+                void start() override { setPhysicsRate(30); }
+                void fixedUpdate(float) override { ++data<Log>().fixed; }
+            };
+            Game game(testSettings(backend, nullptr));
+            game.addScene<Slow>("slow");
+            auto created = app::Application::create(game.settings());
+            REQUIRE(created.has_value());
+            REQUIRE(game.attach(**created, "slow").has_value());
+            for (int i = 0; i < 6; ++i)
+                REQUIRE((*created)->frame().has_value());
+            CHECK(game.data<Log>().fixed == 6);
+            game.detach();
+            CHECK((*created)->frame().has_value());
+        }
+    }
+
+    TEST_CASE("API-01 scene changes leave no validation error")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.addScene<Menu>("menu").addScene<Level>("level");
+            h.start("menu");
+            h.frames(2);
+            h.game.simulateKey(Key::Enter, true);
+            h.frames(3);
+            CHECK(h.game.sceneName() == "level");
+            REQUIRE(h.game.error().empty());
+            h.game.detach();
+            CHECK(h.application->device().validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("API-01 the gamepad moves in a menu only : a display shown while playing keeps its buttons alone")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            auto settings = h.game.settings();
+            settings.ui = true;
+            auto created = app::Application::create(settings);
+            INFO((created ? std::string() : created.error().message));
+            REQUIRE(created.has_value());
+            h.application = std::move(*created);
+            h.game.addScene<Level>("level");
+            REQUIRE(h.game.attach(*h.application, "level").has_value());
+            auto root = std::make_unique<orosmo::ui::VBox>();
+            root->emplace<orosmo::ui::Button>("Quit");
+            h.application->ui().setRoot(std::move(root));
+
+            orosmo::platform::GamepadState pad;
+            pad.connected = true;
+            const auto tapDown = [&] {
+                pad.setButton(orosmo::platform::GamepadButton::kDpadDown, true);
+                h.application->gamepads().simulate(0, pad);
+                h.frames(2);
+                pad.setButton(orosmo::platform::GamepadButton::kDpadDown, false);
+                h.application->gamepads().simulate(0, pad);
+                h.frames(2);
+            };
+            tapDown();
+            CHECK(h.application->ui().focused() == nullptr);
+            h.application->setGamepadNavigation(true);
+            tapDown();
+            CHECK(h.application->ui().focused() != nullptr);
+        }
+    }
+
+    TEST_CASE("API-01 the gamepad is read by the scene")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.addScene<Level>("level");
+            h.start("level");
+            orosmo::platform::GamepadState pad;
+            pad.connected = true;
+            pad.setButton(orosmo::platform::GamepadButton::kA, true);
+            h.application->gamepads().simulate(0, pad);
+            h.frames(3);
+            CHECK(h.game.data<Log>().padPresses == 1);
+        }
+    }
+
+    TEST_CASE("API-01 an unknown scene fails with its name and stops the game")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Lost : Scene
+            {
+                void update(float) override { changeScene("nowhere"); }
+            };
+            Harness h(backend);
+            h.game.addScene<Lost>("lost");
+            h.start("lost");
+            CHECK_FALSE(h.frames(2));
+            CHECK(h.game.error().find("nowhere") != std::string::npos);
+        }
+    }
+
+    TEST_CASE("API-02 a game destroyed without detach leaves the application running, empty and safe")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            orosmo::core::ManualClock clock;
+            std::unique_ptr<app::Application> application;
+            {
+                Game game(testSettings(backend, &clock));
+                game.addScene<Menu>("menu").addMonitor<Watch>();
+                auto created = app::Application::create(game.settings());
+                REQUIRE(created.has_value());
+                application = std::move(*created);
+                REQUIRE(game.attach(*application, "menu").has_value());
+                REQUIRE(application->frame().has_value());
+            }
+            CHECK(application->world().entityCount() == 0);
+            for (int i = 0; i < 3; ++i)
+            {
+                clock.advance(std::chrono::milliseconds(40));
+                CHECK(application->frame().has_value());
+            }
+        }
+    }
+
+    TEST_CASE("API-02 attach twice is refused; after detach the same application takes a game again")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.addScene<Level>("level");
+            h.start("level");
+            const auto again = h.game.attach(*h.application, "level");
+            REQUIRE_FALSE(again.has_value());
+            CHECK((again.error().code == orosmo::core::ErrorCode::kBusy));
+            h.frames(2);
+            h.game.detach();
+            REQUIRE(h.game.attach(*h.application, "level").has_value());
+            h.frames(1);
+            h.game.data<Log>() = {};
+            h.frames(2);
+            CHECK(h.game.data<Log>().fixed == 2); // one fixed system, not two
+            h.game.detach();
+            Game other(h.game.settings());
+            other.addScene<Level>("level");
+            CHECK(other.attach(*h.application, "level").has_value());
+            other.detach();
+        }
+    }
+
+    TEST_CASE("API-03 actions: started, active, ended, axes, common ones, rebinding, and one start per fixed step")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Seen
+            {
+                int started = 0, active = 0, ended = 0, fixedStarted = 0, pause = 0;
+                float move = 0.0f;
+                bool rebind = false;
+            };
+            struct Play : Scene
+            {
+                static void actions(Actions &a)
+                {
+                    a.add("jump", {Key::Space, Pad::A});
+                    a.axis("move", Stick::LeftX);
+                    a.axis("move", Key::Left, Key::Right);
+                }
+                void update(float) override
+                {
+                    Seen &s = data<Seen>();
+                    s.started += started("jump") ? 1 : 0;
+                    s.active += active("jump") ? 1 : 0;
+                    s.ended += ended("jump") ? 1 : 0;
+                    s.pause += started("pause") ? 1 : 0;
+                    s.move = value("move");
+                    if (s.rebind)
+                    {
+                        bind("jump", {Key::J});
+                        s.rebind = false;
+                    }
+                }
+                void fixedUpdate(float) override { data<Seen>().fixedStarted += started("jump") ? 1 : 0; }
+            };
+            Harness h(backend);
+            h.game.addScene<Play>("play").setPhysicsRate(100).setStrictActions(true);
+            h.game.actions().add("pause", {Key::P});
+            h.start("play");
+            h.frames(1);
+            Seen &seen = h.game.data<Seen>();
+
+            h.game.simulateKey(Key::Space, true);
+            h.frames(3, std::chrono::milliseconds(40));
+            CHECK(seen.started == 1);
+            CHECK(seen.active == 3);
+            CHECK(seen.fixedStarted == 1);
+            h.game.simulateKey(Key::Space, false);
+            h.frames(2);
+            CHECK(seen.ended == 1);
+
+            h.game.simulateKey(Key::Left, true);
+            h.frames(1);
+            CHECK(seen.move == -1.0f);
+            h.game.simulateKey(Key::Left, false);
+            orosmo::platform::GamepadState pad;
+            pad.connected = true;
+            pad.setAxis(orosmo::platform::GamepadAxis::kLeftX, 0.6f);
+            h.application->gamepads().simulate(0, pad);
+            h.frames(1);
+            CHECK(seen.move == doctest::Approx(0.6f));
+
+            // Two keys of one way count once : with the opposite key, the axis is at rest.
+            h.application->gamepads().stopSimulation(0);
+            h.game.simulateKey(Key::Left, true);
+            h.game.simulateKey(Key::Right, true);
+            h.frames(1);
+            CHECK(seen.move == 0.0f);
+            h.game.simulateKey(Key::Left, false);
+            h.game.simulateKey(Key::Right, false);
+            h.game.simulateKey(Key::P, true);
+            h.frames(2);
+            CHECK(seen.pause == 1);
+
+            seen.rebind = true;
+            h.frames(1);
+            h.game.simulateKey(Key::Space, true);
+            h.frames(2);
+            CHECK(seen.started == 1); // Space no longer jumps
+            h.game.simulateKey(Key::J, true);
+            h.frames(2);
+            CHECK(seen.started == 2);
+            CHECK(h.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-03 an unknown action stops a strict game with its name; the final build goes on")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Typo : Scene
+            {
+                void update(float) override { CHECK_FALSE(started("jmup")); }
+            };
+            Harness strict(backend);
+            strict.game.addScene<Typo>("typo").setStrictActions(true);
+            strict.start("typo");
+            CHECK_FALSE(strict.frames(2));
+            CHECK(strict.game.error().find("jmup") != std::string::npos);
+
+            Harness released(backend);
+            released.game.addScene<Typo>("typo").setStrictActions(false);
+            released.start("typo");
+            CHECK(released.frames(3));
+            CHECK(released.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-03 a service sees an action that started since its previous update, however short")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Counter : Service
+            {
+                std::atomic<int> *count;
+                explicit Counter(std::atomic<int> *c) : count(c) { setInterval(0.02f); }
+                void update() override { *count += started("shoot") ? 1 : 0; }
+            };
+            std::atomic<int> count{0};
+            Harness h(backend);
+            h.game.addScene<Level>("level");
+            h.game.actions().add("shoot", {Key::F});
+            h.game.addService<Counter>(&count);
+            h.start("level");
+            h.frames(1);
+            h.game.simulateKey(Key::F, true);
+            h.frames(1);
+            h.game.simulateKey(Key::F, false); // released at once, long before the service looks again
+            h.frames(1);
+            CHECK(eventually([&] { return count == 1; }));
+            std::this_thread::sleep_for(std::chrono::milliseconds(60));
+            CHECK(count == 1);
+        }
+    }
+
+    TEST_CASE("API-04 enableShadows darkens the ground under a shape, with no validation error")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Over : Scene
+            {
+                void start() override
+                {
+                    plane({.size = {12.0f, 1.0f, 12.0f}});
+                    cube({.position = {0.0f, 2.0f, 0.0f}, .size = {2.0f, 0.5f, 2.0f}});
+                    sunLight({-0.5f, -1.0f, 0.0f}); // the shadow falls beside the cube, on the left
+                    ambientLight(0.2f);
+                    placeCamera({0.0f, 10.0f, 6.0f}, {0.0f, 0.0f, 0.0f});
+                }
+            };
+            const auto picture = [&](bool shadows) {
+                orosmo::core::ManualClock clock;
+                auto settings = testSettings(backend, &clock);
+                settings.width = settings.height = 128;
+                Game game(settings);
+                game.addScene<Over>("over");
+                if (shadows)
+                    game.enableShadows();
+                auto created = app::Application::create(game.settings());
+                REQUIRE(created.has_value());
+                auto attached = game.attach(**created, "over");
+                INFO((attached ? std::string() : attached.error().message));
+                REQUIRE(attached.has_value());
+                for (int i = 0; i < 4; ++i)
+                    REQUIRE((*created)->frame().has_value());
+                auto image = (*created)->readOutput();
+                REQUIRE(image.has_value());
+                CHECK((*created)->device().validationErrorCount() == 0);
+                CHECK(game.error().empty());
+                game.detach();
+                return *image;
+            };
+            const auto without = picture(false);
+            const auto with = picture(true);
+            REQUIRE(without.rgba.size() == with.rgba.size());
+            std::size_t darker = 0;
+            std::size_t brighter = 0;
+            std::size_t columns = 0; // sum of the columns of the darker pixels
+            for (std::size_t i = 0; i < with.rgba.size(); i += 4)
+            {
+                const bool shadowed = with.rgba[i] + 20 < without.rgba[i];
+                darker += shadowed ? 1u : 0u;
+                columns += shadowed ? (i / 4) % with.width : 0u;
+                brighter += with.rgba[i] > without.rgba[i] + 20 ? 1u : 0u;
+            }
+            CHECK(darker > 100); // the shadow beside the cube, on a 128 x 128 picture
+            CHECK(brighter == 0);
+            REQUIRE(darker > 0);
+            CHECK(columns / darker < with.width / 2); // on the left : where the light carries it
+        }
+    }
+
+    TEST_CASE("API-03 review: first press after start, hidden common action, latches across scenes, failed start undone")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Second : Scene
+            {
+                void fixedUpdate(float) override { data<Log>().fixed += started("next") ? 1 : 0; }
+            };
+            struct First : Scene
+            {
+                static void actions(Actions &a) { a.add("jump", {Key::J}); }
+                void update(float) override
+                {
+                    data<Log>().updates += started("jump") ? 1 : 0;
+                    if (started("next"))
+                        changeScene("second");
+                }
+            };
+            std::atomic<int> count{0};
+            struct Counter : Service
+            {
+                std::atomic<int> *count;
+                std::atomic<int> passes{0};
+                explicit Counter(std::atomic<int> *c) : count(c) { setInterval(0.001f); }
+                void update() override
+                {
+                    *count += started("jump") ? 1 : 0;
+                    ++passes;
+                }
+            };
+            Harness h(backend);
+            h.game.addScene<First>("first").addScene<Second>("second").setStrictActions(true);
+            h.game.actions().add("jump", {Key::E}).add("next", {Key::N}).add("never", {Key::kCount});
+            const Counter &service = h.game.addService<Counter>(&count);
+            // Two more passes : the second one began after the state was published.
+            const auto looked = [&service] {
+                const int before = service.passes;
+                return eventually([&] { return service.passes >= before + 2; });
+            };
+            h.start("first");
+            h.game.simulateKey(Key::J, true); // pressed before the first picture
+            h.frames(1);
+            CHECK(h.game.data<Log>().updates == 1);
+            h.game.simulateKey(Key::J, false);
+            h.frames(1);
+            REQUIRE(looked());
+            count = 0;
+            h.game.simulateKey(Key::E, true); // the common "jump", hidden by the scene's
+            h.frames(3);
+            REQUIRE(looked()); // the service has seen the state of that press
+            CHECK(count == 0);
+            // "next" starts during a picture without a step : the new scene does not see it.
+            h.game.simulateKey(Key::N, true);
+            h.frames(1, std::chrono::microseconds(100));
+            h.frames(3);
+            CHECK(h.game.sceneName() == "second");
+            CHECK(h.game.data<Log>().fixed == 0);
+            h.game.detach();
+
+            struct Broken : Scene
+            {
+                void start() override { (void)started("nothing"); }
+            };
+            std::atomic<int> starts{0};
+            std::atomic<int> stops{0};
+            Harness failed(backend);
+            failed.game.addScene<Broken>("broken").addScene<Level>("level").setStrictActions(true);
+            failed.game.addService<Listener>(&starts, &stops);
+            auto created = app::Application::create(failed.game.settings());
+            REQUIRE(created.has_value());
+            failed.application = std::move(*created);
+            CHECK_FALSE(failed.game.attach(*failed.application, "broken").has_value());
+            CHECK(stops == starts.load()); // nothing left running
+            CHECK(failed.application->world().entityCount() == 0);
+        }
+    }
+
+    TEST_CASE("API-01 attach refuses an unknown first scene")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            Harness h(backend);
+            auto created = app::Application::create(h.game.settings());
+            REQUIRE(created.has_value());
+            h.application = std::move(*created);
+            auto attached = h.game.attach(*h.application, "none");
+            REQUIRE_FALSE(attached.has_value());
+            CHECK((attached.error().code == orosmo::core::ErrorCode::kNotFound));
+        }
+    }
+
+    TEST_CASE("API-02 services run beside the game on their own thread; scene threads end before stop()")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            std::atomic<int> starts{0};
+            std::atomic<int> stops{0};
+            {
+                Harness h(backend);
+                h.game.addScene<Threaded>("threaded").addScene<Level>("level");
+                h.game.addService<Listener>(&starts, &stops);
+                h.game.addService<Listener>(&starts, &stops); // several of one type are fine
+                CHECK(starts == 0);                           // nothing runs before the game does
+                h.start("threaded");
+                CHECK(eventually([&] { return starts == 2; }));
+                CHECK(eventually([&] {
+                    const FromService got = h.game.read<FromService>();
+                    return got.scene == "threaded" && got.seen == 7;
+                }));
+                h.frames(2);
+                CHECK(eventually([&] { return static_cast<Threaded *>(h.game.scene())->ticks > 0; })); // `every` has run
+                h.game.detach();
+                CHECK(stops == 2);
+                Log &log = h.game.data<Log>();
+                CHECK(log.events == std::vector<std::string>{"threads ended before stop"});
+                CHECK(log.fixed > 0); // `every` ran
+            }
+            CHECK(starts == 2);
+        }
+    }
+
+    TEST_CASE("API-02 a monitor outlives scene changes, sees the current scene, and its objects stay")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.addScene<Menu>("menu").addScene<Level>("level").addMonitor<Watch>();
+            h.start("menu");
+            Log &log = h.game.data<Log>();
+            h.frames(1);
+            CHECK(log.events.back() == "watch:menu");
+            h.game.simulateKey(Key::Enter, true);
+            h.frames(2);
+            CHECK(log.events.back() == "watch:level:level"); // the cube of the monitor survived the change
+            CHECK(h.application->world().entityCount() == 3);
+            h.game.detach();
+            CHECK(log.events.back() == "watch.stop");
+            CHECK(h.application->world().entityCount() == 0);
+            CHECK(h.application->resources().meshes.empty());
+            CHECK(h.application->device().validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("API-02 random colours differ, repeat with the same seed, and an overlay is drawn above the view")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            static std::vector<float> colours; // test only : read after the scene is gone
+            struct Colours : Scene
+            {
+                void start() override
+                {
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        const Color c = Color::random();
+                        colours.insert(colours.end(), {c.r, c.g, c.b});
+                    }
+                }
+            };
+            const auto draw = [&](std::uint64_t seed) {
+                colours.clear();
+                Harness h(backend);
+                h.game.addScene<Colours>("colours").setRandomSeed(seed);
+                h.start("colours");
+                return colours;
+            };
+            const auto first = draw(5);
+            CHECK(first == draw(5));
+            CHECK(first != draw(6));
+            CHECK(std::vector<float>(first.begin(), first.begin() + 3) != std::vector<float>(first.begin() + 3, first.begin() + 6));
+
+            Harness h(backend);
+            auto settings = h.game.settings();
+            settings.ui = true;
+            auto created = app::Application::create(settings);
+            REQUIRE(created.has_value());
+            h.application = std::move(*created);
+            auto layer = h.application->addOverlay();
+            auto second = h.application->addOverlay();
+            REQUIRE(layer.has_value());
+            REQUIRE(second.has_value());
+            REQUIRE(h.application->overlayUi(*layer) != nullptr);
+            h.application->overlayUi(*layer)->setRoot(std::make_unique<orosmo::ui::Button>("above"));
+            h.frames(2);
+            CHECK(h.application->removeOverlay(*layer)); // the first of two : the other one is left as it was
+            CHECK_FALSE(h.application->removeOverlay(*layer));
+            CHECK(h.application->overlayUi(*second) != nullptr);
+            h.frames(1);
+            h.frames(1);
+            CHECK(h.application->device().validationErrorCount() == 0);
+        }
+    }
+}

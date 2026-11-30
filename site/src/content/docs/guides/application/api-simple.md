@@ -1,0 +1,192 @@
+---
+title: "L'API simple : un jeu en scènes"
+description: "Écrire un jeu avec oro::Game et oro::Scene : formes, lumières, clavier et manette, physique à rythme fixe, changement de scène et données conservées."
+sidebar:
+  order: 1
+---
+
+La façon la plus courte d'écrire un jeu : un seul en-tête, `<orosmo/orosmo.hpp>`, et des **scènes**. Cette couche s'appuie
+sur [`app::Application`](/guides/application/facade/), qui reste accessible par `app()` pour les besoins précis.
+
+## Un jeu complet
+
+```cpp
+#include <orosmo/orosmo.hpp>
+using namespace oro;
+
+struct Level : Scene
+{
+    Entity ball{};
+    float speedY = 0.0f;
+
+    void start() override // une fois, à l'entrée dans la scène
+    {
+        ball = sphere({.position = {0, 3, 0}, .color = Color::orange});
+        plane({.size = {10, 1, 10}, .color = Color::green});
+        sunLight({-0.6f, -0.8f, -0.5f});
+        ambientLight(0.3f);
+        placeCamera({0, 3, 8}, {0, 1, 0});
+    }
+
+    void fixedUpdate(float dt) override // la physique : rythme fixe, quel que soit l'affichage
+    {
+        speedY -= 9.81f * dt;
+        position(ball).y += speedY * dt;
+        if (position(ball).y < 0.5)
+        {
+            position(ball).y = 0.5;
+            speedY = -speedY * 0.8f;
+        }
+    }
+
+    void update(float) override // une fois par image
+    {
+        if (keyPressed(Key::Space) || padPressed(Pad::A))
+            speedY = 5.0f;
+        if (keyPressed(Key::Escape))
+            quit();
+    }
+};
+
+int main(int argc, char **argv)
+{
+    Game game("Balle", argc, argv);
+    game.addScene<Level>("level");
+    return game.run("level");
+}
+```
+
+Le moteur n'a pas de moteur physique : la gravité et les collisions sont les vôtres, comme ci-dessus.
+
+## Une scène
+
+| Fonction | Quand |
+| --- | --- |
+| `start()` | une fois, à l'entrée : créer les objets (pas dans le constructeur) |
+| `fixedUpdate(dt)` | à rythme fixe : mouvements, collisions, règles |
+| `update(dt)` | une fois par image : caméra, effets, interface |
+| `stop()` | une fois, avant la destruction |
+
+- **Objets** : `cube`, `sphere`, `plane` (`position`, `size`, `color`), `position(e)`, `setRotation`, `setScale`, `destroy`.
+  Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace.
+- **Lumières et caméra** : `sunLight`, `pointLight`, `ambientLight`, `placeCamera`.
+- **Entrées** : `keyDown` / `keyPressed` / `keyReleased`, `mouseDown`, `mousePosition`, `padDown` / `padPressed`,
+  `leftStick`, `rightStick`. Un appui lu dans `fixedUpdate` n'est vu que par un seul pas.
+
+## Plusieurs scènes
+
+```cpp
+game.addScene<Menu>("menu");
+game.addScene<Level>("level");
+return game.run("menu");
+```
+
+`changeScene("level")` prend effet au début de l'image suivante. La scène quittée est détruite avec ses objets, ses lumières
+et sa vue. Ce qui doit survivre (score, inventaire, réglages) va dans `data<T>()` :
+
+```cpp
+struct Save { int score = 0; };
+data<Save>().score += 10;
+```
+
+## Actions
+
+Dire ce que le joueur veut faire, à part des touches qui le disent. Une scène déclare les siennes dans une fonction
+statique :
+
+```cpp
+struct Niveau : Scene
+{
+    static void actions(Actions &a)
+    {
+        a.add("sauter", {Key::Space, Pad::A});
+        a.axis("avancer", Stick::LeftX);
+        a.axis("avancer", Key::Left, Key::Right); // le même axe, au clavier aussi
+    }
+
+    void update(float) override
+    {
+        if (started("sauter")) { /* vient de commencer */ }
+        if (active("sauter")) { /* en cours */ }
+        if (ended("sauter")) { /* vient de finir */ }
+        const float x = value("avancer"); // -1 à 1
+    }
+};
+```
+
+Les actions communes se déclarent dans `main` (`game.actions().add("pause", {Key::Escape, Pad::Start})`) ; une action de
+scène de même nom la masque. `bind("sauter", {Key::J})` change les touches en cours de jeu. Un nom inconnu arrête le jeu en
+debug et en dev ; la version finale le note une fois et continue. Un `Monitor` a les mêmes appels et peut déclarer ses
+actions ; un `Service` a `active` et `started` (« a commencé depuis mon dernier passage »).
+
+## Ombres
+
+`game.enableShadows()` dans `main` : le soleil (`sunLight`) projette des ombres. Les cubes et les sphères en projettent,
+toutes les formes en reçoivent.
+
+## Rythme de la physique
+
+60 pas par seconde par défaut. `game.setPhysicsRate(120)` change le rythme de toutes les scènes ; `setPhysicsRate(200)` dans
+une scène ne vaut que pour elle. Une partie qui change de rythme ne peut pas être rejouée à l'identique.
+
+## Interface
+
+Avec une vue [`.cui`](/guides/interface/langage-cui/) : `showView(cui::HudView{.state = &state})` pour un affichage en jeu,
+`showMenu(...)` pour un menu que la manette parcourt (croix ou stick, A, B). `hideView()` la retire.
+
+## Couleur au hasard et mesure des images
+
+`Color::random()` rend une couleur vive différente à chaque appel ; la suite est la même d'un lancement à l'autre, sauf
+`game.setRandomSeed(n)`. `frameStats()` donne les images par seconde (instantané, moyenne, minimum, maximum), la durée d'une
+image et le « 1 % lent ». Sans fenêtre, ces valeurs sont nulles (sauf le 1 % lent).
+
+## Fils d'une scène
+
+```cpp
+every(1.0f, [this] { ++secondes; });                 // répété, toutes les secondes
+startThread([this](const StopSignal &signal) {       // une fois ; à vous de regarder `signal`
+    while (signal.wait(0.1f)) { /* ... */ }
+});
+```
+
+Ils sont arrêtés et attendus avant `stop()`. Un fil n'appelle **jamais** le moteur (objets, entrées, `changeScene`, `data`) :
+il écrit des `std::atomic`, ou utilise `publish` / `read`.
+
+## Service : à côté du jeu
+
+```cpp
+struct SauvegardeAuto : Service
+{
+    void start() override { setInterval(1.0f); }
+    void update() override { /* read<Score>(), sceneName() */ }
+    void stop() override { /* dernière écriture */ }
+};
+
+game.addService<SauvegardeAuto>(); // plusieurs possibles ; démarrés par run
+```
+
+Un service vit sur son propre fil. Il ne voit pas les scènes : seulement leur nom et ce qu'elles publient
+(`publish(Score{12})`, une valeur par type). Un singleton à vous reste possible, avec vos verrous.
+
+## Monitor : le surveillant
+
+```cpp
+struct Compteur : Monitor
+{
+    FpsState etat;
+    void start() override { showView(cui::FpsView{.state = &etat}); } // par-dessus tout
+    void update(float) override { etat.images = std::format("{:.0f}", frameStats().average); }
+};
+
+game.addMonitor<Compteur>();
+```
+
+Un `Monitor` est une scène qu'on ne quitte jamais : il passe après la scène à chaque image, voit `currentScene()` (ou
+`currentScene<Niveau>()`), et peut tout ce qu'une scène peut. Il ne tourne pas sur un fil : un traitement long retient
+l'image. Son interface est dessinée au-dessus mais ne reçoit pas encore les clics.
+
+## Limites
+
+- Pas de lissage entre deux pas de physique : un écran plus rapide montre de petits à-coups.
+- Modèles animés, textures et sauvegarde passent encore par `app()`.
+- Modifier le code d'une scène demande de reconstruire et relancer le programme.

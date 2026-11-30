@@ -808,3 +808,17 @@ publiés ensemble ; `init` rejeté : seule la file est remise (G405).
 | G420 | Glissement de l'application qui traverse les outils de debug | L'exemple du site (`guides/interface/outils-debug.md`) et la démo (`Game.cpp`) mettent `mouseDown` à faux quand `DebugTools::wantsMouse()` : un glissement commencé dans l'interface de l'application qui passe sur le panneau reçoit un faux relâchement, puis un nouvel appui en revenant. Garder le destinataire du geste jusqu'au relâchement physique demande une capture du pointeur entre deux `Ui` (non faite). | M10 |
 | G421 | `saveSceneFile` : erreur de vidange sans test automatisé | Le test qui forçait l'échec à la fermeture passait par un lien `<chemin>.tmp` vers `/dev/full` ; le temporaire n'ouvre plus de fichier existant, ce chemin (`out.close()` en échec → `kIo`, temporaire supprimé) n'a plus de test. Sans `std::ios::noreplace` (bibliothèque sans `__cpp_lib_ios_noreplace`), la création reste précédée d'un simple test d'existence (course possible avec un autre processus). | — |
 | G422 | Entrées mises en file pendant un pas invisibles jusqu'à sa fin | Pour qu'un pas interrompu ne laisse rien en file, `queueInput` appelé par un système les garde à part : `pendingInputs()`, `fingerprint()`, `capture()` lus pendant le pas ne les voient pas (ces deux derniers sont déjà partiels pendant un pas). | — |
+
+## Ajouts de l'API simple (API-01, A100)
+
+| ID | Manque | Détail | Jalon |
+| --- | --- | --- | --- |
+| G600 | Rythme de la physique changé : partie non rejouable | `Simulation::setStep` (utilisé par `oro::Scene::setPhysicsRate`) change la durée du pas ; un `Replay` n'en porte qu'une. | — |
+| G601 | Pas d'interpolation de l'affichage entre deux pas | Avec `fixedUpdate`, un écran plus rapide que la physique montre des mouvements par à-coups. | Lot suivant d'API-01 |
+| G602 | API simple incomplète | Pas de modèles animés, de textures ni de matériaux PBR, ni de sauvegarde sans passer par `app()`. Pas encore d'exemple complet ni de projet de départ `orosmo init` dans ce style. | Lots suivants d'API-01 |
+| G603 | Scènes non rechargées à chaud | Elles vivent dans l'exécutable : modifier leur code demande de reconstruire et relancer. Piste : bibliothèque rechargée, valeurs recopiées par nom, à essayer à part. | Après API-01 |
+| G604 | Entrées de l'API simple essayées sans fenêtre seulement | Clavier simulé (`Game::simulateKey`) et manette simulée ; clavier et souris réels non essayés par un test. | — |
+| G605 | ~~Pas d'ombres dans l'API simple~~ (fait au lot 4 : `enableShadows`) | `src/app/simple.cpp` `Game::spawnShape` donne aux formes le programme récepteur ; cas `API-04` de `tests/app/simple_tests.cpp`. | — |
+| G606 | Interface d'un `Monitor` sans entrées | `Application::addOverlay` : couches d'affichage seulement (ni clic, ni clavier, ni manette), sans rechargement à chaud de leur `.cui`. | Lot suivant d'API |
+| G607 | Pas de temps GPU dans `frameStats` | La façade ne mesure pas la carte graphique (la démo le fait). | — |
+| G608 | Courses non détectées entre fils d'une scène et le moteur | Rien n'empêche un fil d'appeler le moteur ; seule la règle écrite l'interdit. Les tests ThreadSanitizer ne couvrent que `Workers` et `Board` (les tests de scènes sont des tests GPU). | — |

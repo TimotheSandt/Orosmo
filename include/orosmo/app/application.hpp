@@ -18,7 +18,8 @@
 //     }
 //
 // Une image (`frame`, appelée par `run`), dans cet ordre :
-//   1. événements de la fenêtre ; delta d'image réel BORNÉ (`maxFrameDelta`, `core::FrameTimer`), ou fixe (un pas de
+//   0. événements de la fenêtre, manettes relues, puis `onFrameStart(app, temps)` (avant la simulation : `steps` pas encore connu) ;
+//   1. delta d'image réel BORNÉ (`maxFrameDelta`, `core::FrameTimer`), ou fixe (un pas de
 //      simulation) sans fenêtre ou en capture, sauf horloge fournie (`settings.clock`) : même image d'une exécution à l'autre ;
 //   2. module de jeu (`GameModule::update` : rechargement à chaud en développement), puis `Simulation::advance` (pas fixe ; sauf
 //      `pauseSimulation`) ;
@@ -71,6 +72,7 @@
 namespace orosmo::platform
 {
 class Window;
+class Gamepads;
 }
 namespace orosmo::renderer
 {
@@ -165,6 +167,10 @@ struct ApplicationSettings
     std::filesystem::path shaderDirectory;
 
     std::array<float, 4> clearColor{0.10f, 0.13f, 0.18f, 1.0f};
+    // Une manette navigue dans l'interface (croix, stick, A, B, LB / RB : `ui::GamepadNavigator`). Faux par défaut : en jeu,
+    // la croix et A servent au jeu et ne doivent pas activer un bouton de l'affichage. `setGamepadNavigation` le change.
+    bool gamepadNavigation = false;
+
     bool shadows = false; // plugin d'ombres (ShadowFeature) : `castShadows` des composants
     bool hdr = false;     // couleur de scène RGBA16F + tonemapping (TonemapFeature)
 
@@ -258,6 +264,10 @@ class Application
     void onUpdate(UpdateCallback callback);
     void onUi(UiCallback callback);
     void onRender(RenderCallback callback);
+    // Début d'image, avant les pas de simulation (échantillonner des entrées, changer de scène).
+    void onFrameStart(UpdateCallback callback);
+    // Fin de `run`, avant la destruction (l'application existe encore).
+    void onExit(std::function<void(Application &)> callback);
 
     // Arrête l'avance de la simulation (`steps` = 0) ; le rendu et les rappels continuent.
     void pauseSimulation(bool paused) noexcept;
@@ -308,6 +318,16 @@ class Application
     // Hôte de la vue racine ; `views()` sans interface : assertion (ENGINE_ASSERT).
     ViewHost &views() noexcept;
 
+    // ── Couches d'interface par-dessus la racine ──────────────────────────────
+    // Une `Ui` de plus (même police et thème), dessinée après la racine, dans l'ordre d'ajout : un affichage qui reste quelle que
+    // soit la vue en dessous (compteur d'images…). Elle ne reçoit ni souris, ni clavier, ni manette. kUnsupported sans interface ;
+    // kBusy pendant une mise à jour de l'interface. L'hôte rendu vit jusqu'à `removeOverlay` ou la fin de l'application.
+    core::Result<ViewHost *> addOverlay();
+    // Faux si `overlay` n'est pas (ou plus) une couche de cette application, ou pendant la mise à jour d'une couche.
+    bool removeOverlay(ViewHost *overlay);
+    // `Ui` d'une couche (nul si inconnue).
+    ui::Ui *overlayUi(const ViewHost *overlay) noexcept;
+
     // ── Sous-systèmes (API bas niveau) ────────────────────────────────────────
     rhi::Device &device() noexcept;
     rhi::Backend backend() const noexcept;
@@ -324,6 +344,10 @@ class Application
     bool hasUi() const noexcept;
     ui::Ui &ui() noexcept;
     platform::Window *window() noexcept; // nul sans fenêtre
+    void setGamepadNavigation(bool enabled) noexcept;
+    bool gamepadNavigation() const noexcept;
+    // Manettes de l'application, relues à chaque image avec une fenêtre ; `simulate` marche aussi sans fenêtre (tests).
+    platform::Gamepads &gamepads() noexcept;
     GameModule *game() noexcept;         // nul sans jeu
     const ApplicationSettings &settings() const noexcept;
 

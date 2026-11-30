@@ -13,6 +13,43 @@ namespace orosmo::renderer
 using core::ErrorCode;
 using core::makeError;
 
+MeshBuilder &MeshBuilder::addSphere(const glm::vec3 &radii, const glm::vec4 &color, const glm::vec3 &center, std::uint32_t rings,
+                                    std::uint32_t segments)
+{
+    rings = std::max(rings, 2u);
+    segments = std::max(segments, 3u);
+    const auto first = static_cast<std::uint32_t>(vertices_.size());
+    constexpr float kPi = 3.14159265358979323846f;
+    for (std::uint32_t r = 0; r <= rings; ++r)
+    {
+        const float v = static_cast<float>(r) / static_cast<float>(rings);
+        const float theta = v * kPi; // 0 : pôle haut
+        for (std::uint32_t s = 0; s <= segments; ++s)
+        {
+            const float u = static_cast<float>(s) / static_cast<float>(segments);
+            const float phi = u * 2.0f * kPi;
+            const glm::vec3 unit{std::sin(theta) * std::cos(phi), std::cos(theta), -std::sin(theta) * std::sin(phi)};
+            // Normale d'un ellipsoïde : direction unité divisée par les demi-axes.
+            const glm::vec3 normal = glm::normalize(unit / glm::max(radii, glm::vec3(1.0e-6f)));
+            addVertex({center + unit * radii, normal, {u, v}, color});
+        }
+    }
+    const std::uint32_t row = segments + 1;
+    for (std::uint32_t r = 0; r < rings; ++r)
+    {
+        for (std::uint32_t s = 0; s < segments; ++s)
+        {
+            const std::uint32_t a = first + r * row + s; // haut gauche
+            const std::uint32_t b = a + row;             // bas gauche
+            if (r + 1 < rings)
+                addTriangle(a, b, b + 1);
+            if (r > 0)
+                addTriangle(a, b + 1, a + 1);
+        }
+    }
+    return *this;
+}
+
 std::uint32_t MeshBuilder::addVertex(const MeshVertex &vertex)
 {
     vertices_.push_back(vertex);
