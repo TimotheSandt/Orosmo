@@ -49,6 +49,10 @@ fil qui tourne seul ; lot 12 : distance maximale des ombres (`setShadowMaxDistan
 simulées seulement). Résultats des lots 5 à 10 (Linux) : `make demo-test` 987 / 987 (1 ignoré) et `make check` au lot 10 ;
 `make e2e-init` aux lots 7 et 9.
 
+Lot 13 : maillages simplifiés selon la distance (`setLod`, `setShadowLod`, `mesh` ; `MeshRenderer::shadowModel`,
+`AnimatedModelComponent::shadowModel`, `RenderModel::placeMeshes`, `AnimatedModel::followPlayer` ; cas `API-13`, dont une
+preuve par pixels que la silhouette d'ombre projette à la place de l'objet). Manques : G612 à G614.
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

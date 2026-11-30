@@ -136,6 +136,8 @@ setShadowMaxDistance(caillou, 25.0f);        // au-delà de 25 m de la caméra, 
 setShadowMaxDistance(80.0f);                 // tous les objets de la scène (game.setShadowMaxDistance : du jeu)
 ```
 
+`setShadowLod` fait projeter l'ombre par un maillage plus simple au loin (voir [Détail selon la distance](#détail-selon-la-distance)).
+
 ## Lissage
 
 Ce que `fixedUpdate` déplace est affiché entre son ancienne et sa nouvelle place : le mouvement reste fluide sur un écran
@@ -165,6 +167,26 @@ for (const std::string &nom : animations(heros)) { }
 ```
 
 Les chemins relatifs sont cherchés depuis le programme, puis dans ses ressources.
+
+## Détail selon la distance
+
+Loin de la caméra, un maillage plus simple suffit. Chaque niveau donne un maillage et la distance (en mètres) à partir de
+laquelle il remplace le précédent ; les distances vont croissant.
+
+```cpp
+setLod(heros, {{mesh("heros_moyen.glb"), 20.0f}, {mesh("heros_loin.glb"), 60.0f}}); // ce qui est dessiné
+setShadowLod(heros, {{mesh("heros_ombre.glb"), 10.0f}});                            // ce qui projette l'ombre
+setShadowLod(caisse, {{mesh("caisse_ombre.glb"), 15.0f}});                          // aussi pour une forme
+setLod(heros, {});                                                                  // retire les niveaux
+```
+
+- `setLod` concerne les modèles (`model()`) ; `setShadowLod` les modèles et les formes, avec `enableShadows()`. Les deux
+  sont indépendants. Ils rendent `false` (avec un message) si la demande est refusée.
+- Le niveau est posé à la place, à la rotation et à l'échelle de l'objet. Pour une forme, il doit donc avoir la taille de
+  `Shape::size`.
+- Un niveau joue les animations qui portent le même nom que celles de l'objet.
+- `mesh(...)` prend un fichier glTF ou un modèle construit par le programme (`orosmo::assets::Model`).
+- Chaque objet charge ses propres niveaux : les demander au démarrage de la scène, pas à chaque image.
 
 ## Rythme de la physique
 
