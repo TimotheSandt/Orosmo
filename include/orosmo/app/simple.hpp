@@ -131,6 +131,27 @@ struct DetailLevel
     float distance = 0.0f;
 };
 
+// The shadow of one object : `Dedicated` gives it its own picture, framed on it : much sharper, for what matters.
+enum class Shadow : std::uint8_t
+{
+    Ordinary,
+    Dedicated,
+};
+// Ready-made settings, `setShadowImportance` : Hero has a dedicated shadow ; Minor casts none beyond 15 m of the camera.
+enum class ShadowImportance : std::uint8_t
+{
+    Hero,
+    Normal,
+    Minor,
+};
+// Two pictures for one light : what does not move (`setStatic`) is drawn once in a fine one, the rest in another, each time.
+// 0 : the one of the quality ; both 0 : one picture only.
+struct ShadowResolution
+{
+    std::uint32_t fixed = 0;
+    std::uint32_t moving = 0;
+};
+
 enum class ShadowQuality : std::uint8_t
 {
     Low,    // short range, small pictures of the shadows : weak machines
@@ -482,11 +503,19 @@ class Scene
     void setStatic(Entity shape, bool fixed = true);
     void setShadowCached(Entity light, bool cached = true); // only what moves is redrawn each picture
     void setShadowResolution(Entity light, std::uint32_t pixels); // 0 : the one of the quality
+    // `setShadowResolution(sun, {.fixed = 4096, .moving = 1024})`. Reduced when the shadows would not all fit.
+    void setShadowResolution(Entity light, ShadowResolution pixels);
     void setShadowPriority(Entity light, int priority);          // higher : served first when there is no room for all
     // Beyond this distance from the camera the shape or model casts no shadow (0 : no limit). With an object, its own limit,
     // which wins over the one of the scene.
     void setShadowMaxDistance(Entity object, float metres);
     void setShadowMaxDistance(float metres); // every object of this scene without its own
+    // The shadow of the sun for this shape or model. No limit of number (a warning beyond 8) ; when there is no room left,
+    // the object keeps the ordinary shadow.
+    void setShadow(Entity object, Shadow shadow);
+    // Hero : dedicated, no distance of its own. Normal : ordinary, no distance of its own. Minor : ordinary, none beyond 15 m.
+    // `setShadow` and `setShadowMaxDistance` called afterwards win.
+    void setShadowImportance(Entity object, ShadowImportance importance);
     // The shadow of a shape or model is cast by a simpler mesh far from the camera (closer than the first distance : by what
     // is drawn). Same rules as `setLod`, independent of it.
     bool setShadowLod(Entity object, std::vector<DetailLevel> levels);

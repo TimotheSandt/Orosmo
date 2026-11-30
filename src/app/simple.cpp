@@ -34,7 +34,9 @@
 #include <utility>
 #include <unordered_map>
 #include <iterator>
+#include <limits>
 #include <mutex>
+#include <set>
 
 namespace oro
 {
@@ -63,15 +65,20 @@ struct Scene::Owned
     std::map<std::uint64_t, MeshHandle> textured;            // a textured shape : its own mesh and material
     std::map<std::uint64_t, orosmo::core::Handle<orosmo::anim::AnimatedModel>> models;
 
+    // The sphere of each shape and model, in its own frame : what a dedicated shadow is framed on.
+    std::map<std::uint64_t, glm::vec4> spheres;
+    std::set<std::uint64_t> dedicated; // objects with a dedicated shadow
+    bool dedicatedWarned = false;
+
     // What was asked about the shadow of an object ; the component follows it and the distance to the camera.
-    struct Shadow
+    struct ShadowState
     {
         Entity entity{};
         bool casts = true;
         bool tooFar = false;
         float maxDistance = 0.0f; // 0 : the one of the scene
     };
-    std::map<std::uint64_t, Shadow> shadows;
+    std::map<std::uint64_t, ShadowState> shadows;
 
     // The levels of `setLod` and `setShadowLod` : models loaded for one object.
     using ModelHandle = orosmo::core::Handle<orosmo::anim::AnimatedModel>;
@@ -217,6 +224,41 @@ const char *const kFixedSystem = "oro.fixedUpdate";
 
 std::uint64_t keyOf(Entity entity) { return (static_cast<std::uint64_t>(entity.generation) << 32) | entity.index; }
 
+// Centre and radius of the sphere around a shape (the sizes `spawnShape` builds).
+glm::vec4 sphereOfShape(int kind, const Vec3 &size)
+{
+    const Vec3 half = size * 0.5f;
+    if (kind == 1) // sphere (an ellipsoid)
+        return {0.0f, 0.0f, 0.0f, std::max({std::abs(half.x), std::abs(half.y), std::abs(half.z)})};
+    return {0.0f, 0.0f, 0.0f, glm::length(kind == 2 ? Vec3{half.x, 0.0f, half.z} : half)};
+}
+
+// Sphere around a model at rest ; an animated one is given half as much again.
+glm::vec4 sphereOfModel(const orosmo::assets::Model &model)
+{
+    Vec3 low{std::numeric_limits<float>::max()};
+    Vec3 high{std::numeric_limits<float>::lowest()};
+    const auto worlds = model.worldMatrices();
+    for (std::size_t n = 0; n < model.nodes.size(); ++n)
+    {
+        const auto &node = model.nodes[n];
+        if (node.mesh < 0)
+            continue;
+        const glm::mat4 world = node.skin >= 0 ? glm::mat4(1.0f) : worlds[n]; // glTF : a skinned mesh ignores its node
+        for (const auto &primitive : model.meshes[static_cast<std::size_t>(node.mesh)].primitives)
+            for (const auto &p : primitive.positions)
+            {
+                const Vec3 q(world * glm::vec4(p, 1.0f));
+                low = glm::min(low, q);
+                high = glm::max(high, q);
+            }
+    }
+    if (!(low.x <= high.x))
+        return {0.0f, 0.0f, 0.0f, 1.0f};
+    const float margin = model.animations.empty() ? 1.0f : 1.5f;
+    return glm::vec4((low + high) * 0.5f, std::max(glm::length(high - low) * 0.5f * margin, 0.01f));
+}
+
 rd::ShadowSettings shadowSettings(ShadowQuality quality)
 {
     rd::ShadowSettings settings{};
@@ -224,6 +266,7 @@ rd::ShadowSettings shadowSettings(ShadowQuality quality)
         return settings;
     const bool low = quality == ShadowQuality::Low;
     settings.cascadeResolution = settings.spotResolution = low ? 256 : 512;
+    settings.dedicatedResolution = low ? 256 : 512;
     settings.cascadeCount = low ? 2 : 3;
     settings.atlasSize = low ? 1024 : 2048;
     settings.pcfRadius = low ? 0 : 1;
@@ -674,6 +717,8 @@ void Game::release(Scene &scene)
                 (void)app_->resources().animatedModels.remove(level.model);
     scene.owned_->details.clear();
     scene.owned_->shadows.clear();
+    scene.owned_->spheres.clear();
+    scene.owned_->dedicated.clear();
 }
 
 void Game::stopScene()
@@ -1050,7 +1095,10 @@ Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape)
     if (entity == scn::kNullEntity)
         (void)app_->resources().meshes.remove(*mesh);
     else
+    {
         owner.owned_->textured.emplace(keyOf(entity), *mesh);
+        owner.owned_->spheres.emplace(keyOf(entity), sphereOfShape(kind, shape.size));
+    }
     return entity;
 }
 
@@ -1122,6 +1170,8 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
     renderer.mesh = handle;
     renderer.castShadows = casts;
     const Entity entity = track(owner, app_->spawn(renderer, at(shape.position)));
+    if (entity != scn::kNullEntity)
+        owner.owned_->spheres.emplace(keyOf(entity), sphereOfShape(kind, shape.size));
     if (shadowed)
     {
         if (entity == scn::kNullEntity)
@@ -1221,7 +1271,11 @@ Entity Scene::model(const std::string &path, const ModelDesc &desc)
     if (entity == scn::kNullEntity)
         (void)app().resources().animatedModels.remove(*loaded);
     else
+    {
         owned_->models.emplace(keyOf(entity), *loaded);
+        if (const orosmo::anim::AnimatedModel *made = app().animatedModel(*loaded))
+            owned_->spheres.emplace(keyOf(entity), sphereOfModel(made->model()));
+    }
     return entity;
 }
 
@@ -1239,7 +1293,11 @@ Entity Scene::model(orosmo::assets::Model data, const ModelDesc &desc)
     if (entity == scn::kNullEntity)
         (void)app().resources().animatedModels.remove(*added);
     else
+    {
         owned_->models.emplace(keyOf(entity), *added);
+        if (const orosmo::anim::AnimatedModel *made = app().animatedModel(*added))
+            owned_->spheres.emplace(keyOf(entity), sphereOfModel(made->model()));
+    }
     return entity;
 }
 
@@ -1454,6 +1512,8 @@ void Scene::destroy(Entity entity)
     (void)app().world().destroy(entity);
     std::erase(owned_->entities, entity);
     dropDetails(entity);
+    owned_->spheres.erase(keyOf(entity));
+    owned_->dedicated.erase(keyOf(entity));
     if (const auto found = owned_->textured.find(keyOf(entity)); found != owned_->textured.end())
     {
         app().device().waitIdle(); // the GPU may still read it
@@ -1785,7 +1845,69 @@ void Scene::setShadowResolution(Entity light, std::uint32_t pixels)
 {
     if (allowedHere("setShadowResolution"))
         if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setShadowResolution"))
+        {
             component->shadowResolution = pixels;
+            component->shadowSplit = false;
+        }
+}
+
+void Scene::setShadowResolution(Entity light, ShadowResolution pixels)
+{
+    if (allowedHere("setShadowResolution"))
+        if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setShadowResolution"))
+        {
+            component->shadowResolution = pixels.fixed;
+            component->shadowMovingResolution = pixels.moving;
+            component->shadowSplit = pixels.fixed > 0 || pixels.moving > 0;
+        }
+}
+
+void Scene::setShadow(Entity object, Shadow shadow)
+{
+    if (!allowedHere("setShadow"))
+        return;
+    const auto sphere = owned_->spheres.find(keyOf(object));
+    if (sphere == owned_->spheres.end() || !app().world().alive(object))
+    {
+        LOG_WARNING("setShadow: this object is not a shape or model of this scene");
+        return;
+    }
+    if (app().shadows() == nullptr)
+        return;
+    const bool dedicated = shadow == Shadow::Dedicated;
+    const Vec3 center(sphere->second);
+    const float radius = dedicated ? sphere->second.w : 0.0f;
+    if (app::MeshRenderer *shape = app().world().get(object, app().components().mesh))
+    {
+        shape->dedicatedCenter = center;
+        shape->dedicatedRadius = radius;
+    }
+    else if (app::AnimatedModelComponent *model = app().world().get(object, app().components().animatedModel))
+    {
+        model->dedicatedCenter = center;
+        model->dedicatedRadius = radius;
+    }
+    if (!dedicated)
+        owned_->dedicated.erase(keyOf(object));
+    else if (owned_->dedicated.insert(keyOf(object)).second && owned_->dedicated.size() > 8 && !owned_->dedicatedWarned)
+    {
+        owned_->dedicatedWarned = true;
+        LOG_WARNING("setShadow: more than 8 objects with a dedicated shadow : each one costs a picture, and those without room "
+                    "keep the ordinary shadow");
+    }
+}
+
+void Scene::setShadowImportance(Entity object, ShadowImportance importance)
+{
+    if (!allowedHere("setShadowImportance"))
+        return;
+    if (!owned_->spheres.contains(keyOf(object)) || !app().world().alive(object))
+    {
+        LOG_WARNING("setShadowImportance: this object is not a shape or model of this scene");
+        return;
+    }
+    setShadow(object, importance == ShadowImportance::Hero ? Shadow::Dedicated : Shadow::Ordinary);
+    setShadowMaxDistance(object, importance == ShadowImportance::Minor ? 15.0f : 0.0f);
 }
 
 void Scene::setShadowPriority(Entity light, int priority)
@@ -1799,7 +1921,7 @@ void Scene::setShadowMaxDistance(Entity object, float metres)
 {
     if (!allowedHere("setShadowMaxDistance"))
         return;
-    Owned::Shadow &shadow = owned_->shadows[keyOf(object)];
+    Owned::ShadowState &shadow = owned_->shadows[keyOf(object)];
     if (shadow.entity == scn::kNullEntity) // first thing asked about it : what it does now is what is wanted
     {
         shadow.entity = object;
@@ -1830,15 +1952,15 @@ void Game::applyShadowDistances(Scene &scene)
             if (scene.owned_->shadows.contains(key))
                 continue;
             if (const app::MeshRenderer *mesh = std::as_const(world).get(entity, app_->components().mesh))
-                scene.owned_->shadows.emplace(key, Scene::Owned::Shadow{entity, mesh->castShadows, false, 0.0f});
+                scene.owned_->shadows.emplace(key, Scene::Owned::ShadowState{entity, mesh->castShadows, false, 0.0f});
             else if (const app::AnimatedModelComponent *model = std::as_const(world).get(entity, app_->components().animatedModel))
-                scene.owned_->shadows.emplace(key, Scene::Owned::Shadow{entity, model->castShadows, false, 0.0f});
+                scene.owned_->shadows.emplace(key, Scene::Owned::ShadowState{entity, model->castShadows, false, 0.0f});
         }
     }
     const Position eye(app_->camera().position());
     for (auto it = scene.owned_->shadows.begin(); it != scene.owned_->shadows.end();)
     {
-        Scene::Owned::Shadow &shadow = it->second;
+        Scene::Owned::ShadowState &shadow = it->second;
         const scn::Transform *place = std::as_const(world).transform(shadow.entity);
         if (place == nullptr) // destroyed
         {
