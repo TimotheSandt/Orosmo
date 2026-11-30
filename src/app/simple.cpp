@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <iterator>
 #include <mutex>
 
 namespace oro
@@ -133,7 +134,8 @@ Actions &Actions::add(const std::string &name, std::initializer_list<Input> inpu
     Action &action = actions_[name];
     action.inputs.clear();
     for (const Input input : inputs)
-        action.inputs.push_back(input.index);
+        if (input.index_ != Input::kNone)
+            action.inputs.push_back(input.index_);
     action.fresh = true;
     return *this;
 }
@@ -147,8 +149,10 @@ Actions &Actions::axis(const std::string &name, Stick stick)
 Actions &Actions::axis(const std::string &name, Input negative, Input positive)
 {
     Action &action = actions_[name];
-    action.negative.push_back(negative.index);
-    action.positive.push_back(positive.index);
+    if (negative.index_ != Input::kNone)
+        action.negative.push_back(negative.index_);
+    if (positive.index_ != Input::kNone)
+        action.positive.push_back(positive.index_);
     return *this;
 }
 
@@ -398,7 +402,11 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
                                                        seen(monitor->actions_);
                                                }});
     if (!added)
+    {
+        app_ = nullptr; // nothing was attached
+        link->game = nullptr;
         return std::unexpected(added.error());
+    }
     app_->onFrameStart([this, link](app::Application &, const app::FrameTime &) {
         if (link->game == nullptr || app_ == nullptr) // detached, the application still runs
             return;
@@ -439,6 +447,13 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     startServices();
     unknownActions_.clear();
     actionsSeen_.clear();
+    board_.setActions(actionsSeen_); // a service of a new attach does not see the previous one
+    for (auto &[name, action] : actions_.actions_)
+    {
+        action.down = action.pressed = action.released = action.latched = action.latchedRelease = false;
+        action.value = 0.0f;
+        action.fresh = true;
+    }
     for (const MonitorType &type : monitorFactories_)
     {
         monitors_.push_back(type.make());
@@ -449,7 +464,10 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     nextScene_ = firstScene;
     switchScene();
     if (!error_.empty())
+    {
+        detach(); // services and scene stopped : a refused attach leaves nothing running
         return orosmo::core::makeError(ErrorCode::kInvalidArgument, error_);
+    }
     return {};
 }
 
@@ -523,6 +541,13 @@ void Game::switchScene()
     app_->camera().lookAt({0.0f, 0.0f, 0.0f});
     for (Button &b : buttons_)
         b.latched = b.latchedRelease = false; // the key that asked for the change does not act again in the new scene
+    const auto forget = [](Actions &actions) {
+        for (auto &[name, action] : actions.actions_)
+            action.latched = action.latchedRelease = false;
+    };
+    forget(actions_);
+    for (const auto &monitor : monitors_)
+        forget(monitor->actions_);
     scene_ = factory->second.make();
     sceneType_ = factory->second.type;
     sceneName_ = name;
@@ -622,7 +647,8 @@ void Game::sampleActions(Actions &actions)
         held = held || value != 0.0f;
         const bool before = action.down;
         // A tap between two pictures starts (and ends) an action that was not held.
-        action.pressed = !action.fresh && !before && (held || tapped);
+        // `fresh` : what was already held when the action was declared did not just start ; a press of this picture did.
+        action.pressed = !before && (action.fresh ? tapped : held || tapped);
         action.released = !action.fresh && !held && (before || tapped);
         action.down = held;
         action.value = value != 0.0f ? std::clamp(value, -1.0f, 1.0f) : (held ? 1.0f : 0.0f);
@@ -636,19 +662,23 @@ void Game::publishActions()
 {
     for (auto &[name, seen] : actionsSeen_)
         seen.down = false;
-    const auto add = [this](const Actions &actions) {
+    // One declaration per name : the scene hides a monitor's, which hides the common one, starts included.
+    std::map<std::string_view, const Actions::Action *> visible;
+    const auto add = [&visible](const Actions &actions) {
         for (const auto &[name, action] : actions.actions_)
-        {
-            Board::ActionSeen &seen = actionsSeen_[name];
-            seen.down = action.down;
-            seen.starts += action.pressed ? 1u : 0u;
-        }
+            visible.insert_or_assign(name, &action);
     };
     add(actions_);
     for (const auto &monitor : monitors_)
         add(monitor->actions_);
     if (scene_)
-        add(scene_->actions_); // last : the scene hides a common action of the same name
+        add(scene_->actions_);
+    for (const auto &[name, action] : visible)
+    {
+        Board::ActionSeen &seen = actionsSeen_[std::string(name)];
+        seen.down = action->down;
+        seen.starts += action->pressed ? 1u : 0u;
+    }
     board_.setActions(actionsSeen_);
 }
 
@@ -677,6 +707,13 @@ Entity Game::track(Scene &owner, Entity entity)
 
 Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
 {
+    const float values[] = {shape.position.x, shape.position.y, shape.position.z, shape.size.x,  shape.size.y,
+                            shape.size.z,     shape.color.r,    shape.color.g,    shape.color.b, shape.color.a};
+    if (!std::all_of(std::begin(values), std::end(values), [](float v) { return std::isfinite(v); }))
+    {
+        fail("shape: position, size and colour must be finite numbers");
+        return scn::kNullEntity;
+    }
     const Scene::Owned::Key key{kind, shape.size.x, shape.size.y, shape.size.z, shape.color.r, shape.color.g, shape.color.b, shape.color.a};
     auto found = owner.owned_->meshes.find(key);
     if (found == owner.owned_->meshes.end())

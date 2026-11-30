@@ -145,15 +145,23 @@ enum class Stick : std::uint8_t
 };
 
 // A key, a mouse button or a gamepad button.
-struct Input
+class Input
 {
-    std::size_t index;
-    constexpr Input(Key key) : index(static_cast<std::size_t>(key)) {}
-    constexpr Input(Mouse button) : index(static_cast<std::size_t>(Key::kCount) + static_cast<std::size_t>(button)) {}
-    constexpr Input(Pad button)
-        : index(static_cast<std::size_t>(Key::kCount) + static_cast<std::size_t>(Mouse::kCount) + static_cast<std::size_t>(button))
+  public:
+    // `Key::kCount` and the like are no input : such a value never does anything.
+    constexpr Input(Key key) : index_(key < Key::kCount ? static_cast<std::size_t>(key) : kNone) {}
+    constexpr Input(Mouse button)
+        : index_(button < Mouse::kCount ? kKeys + static_cast<std::size_t>(button) : kNone)
     {
     }
+    constexpr Input(Pad button) : index_(button < Pad::kCount ? kKeys + kMice + static_cast<std::size_t>(button) : kNone) {}
+
+  private:
+    friend class Actions;
+    static constexpr std::size_t kKeys = static_cast<std::size_t>(Key::kCount);
+    static constexpr std::size_t kMice = static_cast<std::size_t>(Mouse::kCount);
+    static constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+    std::size_t index_;
 };
 
 class Actions
@@ -233,9 +241,12 @@ class Board
   public:
     template <class T> void publish(T value)
     {
-        auto stored = std::make_shared<const T>(std::move(value));
-        const std::lock_guard lock(mutex_);
-        values_[&kKey<T>] = std::move(stored);
+        std::shared_ptr<const void> stored = std::make_shared<const T>(std::move(value));
+        {
+            const std::lock_guard lock(mutex_);
+            values_[&kKey<T>].swap(stored);
+        }
+        // `stored` holds the previous value : destroyed here, its destructor may use the board.
     }
     // The last value published, or `T{}` if none was.
     template <class T> T read() const

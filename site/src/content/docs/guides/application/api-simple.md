@@ -119,6 +119,11 @@ scène de même nom la masque. `bind("sauter", {Key::J})` change les touches en 
 debug et en dev ; la version finale le note une fois et continue. Un `Monitor` a les mêmes appels et peut déclarer ses
 actions ; un `Service` a `active` et `started` (« a commencé depuis mon dernier passage »).
 
+## Ombres
+
+`game.enableShadows()` dans `main` : le soleil (`sunLight`) projette des ombres. Les cubes et les sphères en projettent,
+toutes les formes en reçoivent.
+
 ## Rythme de la physique
 
 60 pas par seconde par défaut. `game.setPhysicsRate(120)` change le rythme de toutes les scènes ; `setPhysicsRate(200)` dans

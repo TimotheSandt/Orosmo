@@ -323,7 +323,7 @@ class Application
     // soit la vue en dessous (compteur d'images…). Elle ne reçoit ni souris, ni clavier, ni manette. kUnsupported sans interface ;
     // kBusy pendant une mise à jour de l'interface. L'hôte rendu vit jusqu'à `removeOverlay` ou la fin de l'application.
     core::Result<ViewHost *> addOverlay();
-    // Faux si `overlay` n'est pas (ou plus) une couche de cette application.
+    // Faux si `overlay` n'est pas (ou plus) une couche de cette application, ou pendant la mise à jour d'une couche.
     bool removeOverlay(ViewHost *overlay);
     // `Ui` d'une couche (nul si inconnue).
     ui::Ui *overlayUi(const ViewHost *overlay) noexcept;

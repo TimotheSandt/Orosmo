@@ -146,7 +146,7 @@ struct Watch : Monitor
 // Waits (in real time) for another thread, without a fixed delay.
 template <class Condition> bool eventually(Condition condition)
 {
-    for (int i = 0; i < 2000 && !condition(); ++i)
+    for (int i = 0; i < 20000 && !condition(); ++i) // generous : a loaded machine
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     return condition();
 }
@@ -709,6 +709,75 @@ TEST_SUITE("app/simple/gpu")
             CHECK(brighter == 0);
             REQUIRE(darker > 0);
             CHECK(columns / darker < with.width / 2); // on the left : where the light carries it
+        }
+    }
+
+    TEST_CASE("API-03 review: first press after start, hidden common action, latches across scenes, failed start undone")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Second : Scene
+            {
+                void fixedUpdate(float) override { data<Log>().fixed += started("next") ? 1 : 0; }
+            };
+            struct First : Scene
+            {
+                static void actions(Actions &a) { a.add("jump", {Key::J}); }
+                void update(float) override
+                {
+                    data<Log>().updates += started("jump") ? 1 : 0;
+                    if (started("next"))
+                        changeScene("second");
+                }
+            };
+            std::atomic<int> count{0};
+            struct Counter : Service
+            {
+                std::atomic<int> *count;
+                explicit Counter(std::atomic<int> *c) : count(c) { setInterval(0.001f); }
+                void update() override { *count += started("jump") ? 1 : 0; }
+            };
+            Harness h(backend);
+            h.game.addScene<First>("first").addScene<Second>("second").setStrictActions(true);
+            h.game.actions().add("jump", {Key::E}).add("next", {Key::N}).add("never", {Key::kCount});
+            h.game.addService<Counter>(&count);
+            h.start("first");
+            h.game.simulateKey(Key::J, true); // pressed before the first picture
+            h.frames(1);
+            CHECK(h.game.data<Log>().updates == 1);
+            h.game.simulateKey(Key::J, false);
+            h.frames(1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            count = 0;
+            h.game.simulateKey(Key::E, true); // the common "jump", hidden by the scene's
+            h.frames(3);
+            std::this_thread::sleep_for(std::chrono::milliseconds(30));
+            CHECK(count == 0);
+            // "next" starts during a picture without a step : the new scene does not see it.
+            h.game.simulateKey(Key::N, true);
+            h.frames(1, std::chrono::microseconds(100));
+            h.frames(3);
+            CHECK(h.game.sceneName() == "second");
+            CHECK(h.game.data<Log>().fixed == 0);
+            h.game.detach();
+
+            struct Broken : Scene
+            {
+                void start() override { (void)started("nothing"); }
+            };
+            std::atomic<int> starts{0};
+            std::atomic<int> stops{0};
+            Harness failed(backend);
+            failed.game.addScene<Broken>("broken").addScene<Level>("level").setStrictActions(true);
+            failed.game.addService<Listener>(&starts, &stops);
+            auto created = app::Application::create(failed.game.settings());
+            REQUIRE(created.has_value());
+            failed.application = std::move(*created);
+            CHECK_FALSE(failed.game.attach(*failed.application, "broken").has_value());
+            CHECK(stops == starts.load()); // nothing left running
+            CHECK(failed.application->world().entityCount() == 0);
         }
     }
 

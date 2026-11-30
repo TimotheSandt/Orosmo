@@ -127,6 +127,11 @@ TEST_SUITE("sim/simulation")
         CHECK(sim.stepSeconds() == doctest::Approx(0.005));
         CHECK(sim.advance(40ms) == 8);
         CHECK(sim.stepIndex() == 12);
+        CHECK(sim.setStep(10ms, 100).has_value());
+        CHECK(sim.advance(4ms) == 0); // a remainder...
+        CHECK(sim.setStep(5ms, 100).has_value());
+        CHECK(sim.advance(1ms) == 0); // ...dropped by a change of rate
+        CHECK(sim.advance(4ms) == 1);
         sim.setFrozen(true);
         CHECK_FALSE(sim.setStep(1ms, 10).has_value());
         CHECK(sim.stepSeconds() == doctest::Approx(0.005));

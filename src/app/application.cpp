@@ -737,7 +737,8 @@ core::Result<ViewHost *> Application::addOverlay()
     Impl &s = *impl_;
     if (!s.ui)
         return makeError(ErrorCode::kUnsupported, "Application::addOverlay: created with settings.ui = false");
-    if (s.ui->updating())
+    const auto updating = [](const std::unique_ptr<Impl::Overlay> &o) { return o->ui->updating(); };
+    if (s.ui->updating() || std::any_of(s.overlays.begin(), s.overlays.end(), updating))
         return makeError(ErrorCode::kBusy, "Application::addOverlay during Ui::update");
     auto overlay = std::make_unique<Impl::Overlay>();
     overlay->ui = std::make_unique<ui::Ui>(*s.font);
@@ -754,6 +755,9 @@ core::Result<ViewHost *> Application::addOverlay()
 
 bool Application::removeOverlay(ViewHost *overlay)
 {
+    for (const auto &o : impl_->overlays)
+        if (o->ui->updating()) // the list is being walked
+            return false;
     return std::erase_if(impl_->overlays, [overlay](const std::unique_ptr<Impl::Overlay> &o) { return o->host.get() == overlay; }) != 0;
 }
 
