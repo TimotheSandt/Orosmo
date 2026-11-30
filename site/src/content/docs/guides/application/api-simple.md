@@ -138,6 +138,40 @@ setShadowMaxDistance(80.0f);                 // tous les objets de la scène (ga
 
 `setShadowLod` fait projeter l'ombre par un maillage plus simple au loin (voir [Détail selon la distance](#détail-selon-la-distance)).
 
+### Ombres dédiées et importance
+
+L'ombre ordinaire partage ses images entre tous les objets. Un objet important peut avoir la sienne, cadrée sur lui, bien
+plus nette :
+
+```cpp
+setShadow(heros, Shadow::Dedicated);                       // Shadow::Ordinary pour revenir
+setShadowImportance(heros, ShadowImportance::Hero);        // ombre dédiée
+setShadowImportance(caisse, ShadowImportance::Normal);     // ombre ordinaire, sans distance à elle
+setShadowImportance(caillou, ShadowImportance::Minor);     // plus d'ombre au-delà de 15 m
+```
+
+- Pour les formes et les modèles, avec l'ombre du soleil (`sunLight`). Les projecteurs gardent l'ombre ordinaire.
+- Pas de limite de nombre, mais chaque ombre dédiée est une image de plus à dessiner : un avertissement est noté au-delà
+  de 8. Quand la place manque (environ 12 en qualité `High`, 13 en `Medium`, 14 en `Low`, moins avec des projecteurs ombrés), les objets les plus loin de la
+  caméra gardent l'ombre ordinaire.
+- `ShadowImportance` est un raccourci : `setShadow` ou `setShadowMaxDistance` appelés ensuite l'emportent. Il ne choisit
+  pas de maillage simplifié (`setShadowLod`).
+- La sphère qui cadre l'image est calculée sur l'objet au repos (agrandie de moitié pour un modèle animé) : une animation
+  qui en sort voit son ombre coupée.
+
+### Deux résolutions pour une lumière
+
+```cpp
+setStatic(sol);                                             // ce qui ne bouge pas : maisons, rochers...
+setShadowResolution(soleil, {.fixed = 4096, .moving = 1024});
+```
+
+Le décor fixe (`setStatic`) est dessiné une fois dans une image fine, gardée ; le reste est redessiné à chaque fois dans une
+seconde image, plus grossière. Un point est à l'ombre si l'une des deux le dit. Sans `setStatic`, tout va dans l'image
+grossière. `0` (ou un champ omis) : la résolution de la qualité ; `setShadowResolution(soleil, 2048)` revient à une seule
+image. Les tailles sont réduites, d'abord au loin, pour que tout tienne dans la réserve d'images de la qualité : en `High`,
+`.fixed = 4096` donne en pratique 2048 près de la caméra et 1024 au loin. La carte lit une image d'ombre de plus par pixel.
+
 ## Lissage
 
 Ce que `fixedUpdate` déplace est affiché entre son ancienne et sa nouvelle place : le mouvement reste fluide sur un écran

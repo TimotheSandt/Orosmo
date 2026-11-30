@@ -561,3 +561,10 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
   *À confirmer par l'auteur* : `showMenu` (la manette y navigue) distinct de `showView` (affichage en jeu, manette laissée au jeu), et `ApplicationSettings::gamepadNavigation` désactivée par défaut.
 
 - **A101. Programme de départ de l'API simple : défaut ou option ? (2026-11-30, à trancher par l'auteur).** Appliqué : `orosmo init --simple`, le départ ordinaire inchangé. En faire le défaut retirerait des nouveaux projets la logique rechargée à chaud (`src/game/`) et le rechargement des `.cui`, et demanderait de revoir le tutoriel du site et `make e2e-init`.
+
+- **A102. Ombres dédiées et deux résolutions (lot 14 de l'API simple, 2026-11-30, choix pris à confirmer par l'auteur ; répond aux questions d'A80).**
+  1. **Taille de la réserve d'images** : elle reste celle de la qualité (4096 en `High`). `{.fixed = 4096, .moving = 1024}` ne peut pas tenir pour quatre cascades : les tailles sont réduites (les plus grandes, les plus loin d'abord), soit 2048 près et 1024 au loin. Alternative non faite : agrandir la réserve à 8192 à la demande (256 Mo par image, deux images, liaisons des matériaux à refaire).
+  2. **Résolution d'une ombre dédiée** : fixée par la qualité (1024 / 512 / 256), jamais réduite ; sans place, ombre ordinaire. Pas de réglage par objet dans l'API simple.
+  3. **`ShadowImportance`** : `Hero` = ombre dédiée sans distance propre (la distance commune de la scène reste), `Normal` = ordinaire, `Minor` = ordinaire et 15 m.
+  4. **Soleil seulement** pour les ombres dédiées (les projecteurs gardent l'ombre ordinaire de l'objet).
+
