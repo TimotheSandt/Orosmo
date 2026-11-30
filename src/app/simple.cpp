@@ -26,6 +26,8 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <utility>
+#include <unordered_map>
 #include <iterator>
 #include <mutex>
 
@@ -296,9 +298,39 @@ Color Color::random()
 
 // ── Game ─────────────────────────────────────────────────────────────────────
 
+struct Game::Smoothed
+{
+    struct Place
+    {
+        Position position{0.0};
+        orosmo::core::DQuat rotation{1.0, 0.0, 0.0, 0.0};
+        Position scale{1.0};
+        bool operator==(const Place &) const = default;
+    };
+    struct Object
+    {
+        Entity entity{};
+        Place previous;      // before the last step
+        Place current;       // after it : the exact state
+        Place shown;         // what was written for the picture
+        bool applied = false;
+        bool stepped = false; // seen by the step being played
+    };
+    std::unordered_map<std::uint64_t, Object> objects;
+
+    static Place of(const scn::Transform &t) { return {t.position, t.rotation, t.scale}; }
+    static void write(scn::Transform &t, const Place &p)
+    {
+        t.position = p.position;
+        t.rotation = p.rotation;
+        t.scale = p.scale;
+    }
+};
+
 Game::Game(app::ApplicationSettings settings, int argc, char **argv)
     : settings_(std::move(settings)), argc_(argc), argv_(argv), history_(std::make_unique<orosmo::ui::FrameHistory>())
 {
+    smoothed_ = std::make_unique<Smoothed>();
 #ifdef NDEBUG
     strictActions_ = false;
 #endif
@@ -423,11 +455,13 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     auto added = app_->simulation().addSystem({kFixedSystem, orosmo::sim::Phase::kUpdate, 0, [this, link](orosmo::sim::StepContext &step) {
                                                    if (link->game == nullptr || !scene_)
                                                        return;
+                                                   beforeStep();
                                                    inFixedStep_ = true;
                                                    scene_->fixedUpdate(static_cast<float>(step.dt));
                                                    for (const auto &monitor : monitors_)
                                                        monitor->fixedUpdate(static_cast<float>(step.dt));
                                                    inFixedStep_ = false;
+                                                   afterStep();
                                                    for (Button &b : buttons_) // a press or release is seen by one step only
                                                        b.latched = b.latchedRelease = false;
                                                    const auto seen = [](Actions &actions) {
@@ -449,6 +483,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     app_->onFrameStart([this, link](app::Application &, const app::FrameTime &) {
         if (link->game == nullptr || app_ == nullptr) // detached, the application still runs
             return;
+        showExact(); // the places of the last picture are put back before anything runs
         sampleInput();
         runRequests(); // before anything of this picture : the requests of the previous one
         if (link->game == nullptr || app_ == nullptr) // a request detached the game
@@ -477,6 +512,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             stats_.max = window->getMaxFPS();
             stats_.milliseconds = window->getElapseTimeMillisecond();
         }
+        showBetween(time.alpha);
         if (scene_)
             scene_->update(static_cast<float>(time.dt));
         for (const auto &monitor : monitors_)
@@ -581,6 +617,7 @@ void Game::stopScene()
     if (!scene_ || app_ == nullptr)
         return;
     release(*scene_);
+    smoothed_->objects.clear(); // monitors' objects are seen again at the next step
     scene_.reset();
     sceneName_.clear();
     sceneType_ = nullptr;
@@ -800,6 +837,84 @@ void Game::runRequests()
     }
 }
 
+void Game::beforeStep()
+{
+    if (!smoothing_)
+        return;
+    scn::World &world = app_->world();
+    const auto see = [&](const Scene &owner) {
+        for (const Entity entity : owner.owned_->entities)
+        {
+            const scn::Transform *t = std::as_const(world).transform(entity);
+            if (t == nullptr)
+                continue;
+            Smoothed::Object &object = smoothed_->objects[keyOf(entity)];
+            object.entity = entity;
+            object.previous = Smoothed::of(*t);
+            object.stepped = true;
+        }
+    };
+    if (scene_)
+        see(*scene_);
+    for (const auto &monitor : monitors_)
+        see(*monitor);
+}
+
+void Game::afterStep()
+{
+    if (!smoothing_)
+        return;
+    const scn::World &world = app_->world();
+    for (auto it = smoothed_->objects.begin(); it != smoothed_->objects.end();)
+    {
+        const scn::Transform *t = world.transform(it->second.entity);
+        if (t == nullptr || !it->second.stepped) // gone
+        {
+            it = smoothed_->objects.erase(it);
+            continue;
+        }
+        it->second.current = Smoothed::of(*t);
+        it->second.stepped = false;
+        ++it;
+    }
+}
+
+void Game::showBetween(double alpha)
+{
+    if (!smoothing_)
+        return;
+    scn::World &world = app_->world();
+    const double a = std::clamp(alpha, 0.0, 1.0);
+    for (auto &[key, object] : smoothed_->objects)
+    {
+        if (object.previous == object.current)
+            continue; // the physics did not move it
+        const scn::Transform *now = std::as_const(world).transform(object.entity);
+        if (now == nullptr || !(Smoothed::of(*now) == object.current))
+            continue; // gone, or moved since the step : left where it was put
+        object.shown.position = object.previous.position + (object.current.position - object.previous.position) * a;
+        object.shown.rotation = glm::slerp(object.previous.rotation, object.current.rotation, a);
+        object.shown.scale = object.previous.scale + (object.current.scale - object.previous.scale) * a;
+        Smoothed::write(*world.editTransform(object.entity), object.shown);
+        object.applied = true;
+    }
+}
+
+void Game::showExact()
+{
+    scn::World &world = app_->world();
+    for (auto &[key, object] : smoothed_->objects)
+    {
+        if (!object.applied)
+            continue;
+        object.applied = false;
+        const scn::Transform *now = std::as_const(world).transform(object.entity);
+        // Changed by `update` since : that change wins.
+        if (now != nullptr && Smoothed::of(*now) == object.shown)
+            Smoothed::write(*world.editTransform(object.entity), object.current);
+    }
+}
+
 Entity Game::track(Scene &owner, Entity entity)
 {
     if (entity == scn::kNullEntity)
@@ -985,6 +1100,18 @@ Position Scene::positionOf(Entity entity) const
         return transform->position;
     LOG_WARNING("positionOf: this object does not exist (destroyed ?)");
     return Position{0.0};
+}
+
+void Scene::teleport(Entity entity, Position where)
+{
+    if (!allowedHere("teleport"))
+        return;
+    setPosition(entity, where);
+    if (const auto found = game_->smoothed_->objects.find(keyOf(entity)); found != game_->smoothed_->objects.end())
+    {
+        found->second.previous.position = found->second.current.position = where; // no way to glide from
+        found->second.applied = false;
+    }
 }
 
 void Scene::setPosition(Entity entity, Position where)

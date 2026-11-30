@@ -1060,6 +1060,70 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("API-08 between two steps the picture shows objects in between; the physics sees exact places")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Seen
+            {
+                std::vector<double> shown, exact, alone;
+                bool jump = false;
+            };
+            struct Glide : Scene
+            {
+                Entity moved{}, still{};
+                void start() override
+                {
+                    moved = cube();
+                    still = cube({.position = {0.0f, 3.0f, 0.0f}});
+                }
+                void fixedUpdate(float) override
+                {
+                    data<Seen>().exact.push_back(positionOf(moved).x);
+                    position(moved).x += 1.0;
+                    if (data<Seen>().jump)
+                    {
+                        teleport(moved, {100.0, 0.0, 0.0});
+                        data<Seen>().jump = false;
+                    }
+                }
+                void update(float) override
+                {
+                    data<Seen>().shown.push_back(positionOf(moved).x);
+                    position(still).x += 0.5; // moved by update only : never smoothed
+                    data<Seen>().alone.push_back(positionOf(still).x);
+                }
+            };
+            for (const bool smooth : {true, false})
+            {
+                Harness h(backend);
+                h.game.addScene<Glide>("glide").setPhysicsRate(10).setSmoothing(smooth);
+                h.start("glide");
+                h.frames(1);
+                Seen &seen = h.game.data<Seen>();
+                seen = {};
+                h.frames(12, std::chrono::milliseconds(25)); // 4 pictures per step
+                REQUIRE(seen.exact.size() == 3);
+                CHECK(seen.exact[1] - seen.exact[0] == doctest::Approx(1.0)); // whole steps, never a shown place
+                CHECK(seen.exact[2] - seen.exact[1] == doctest::Approx(1.0));
+                double largest = 0.0;
+                for (std::size_t i = 5; i < seen.shown.size(); ++i)
+                    largest = std::max(largest, seen.shown[i] - seen.shown[i - 1]);
+                CHECK(largest == doctest::Approx(smooth ? 0.25 : 1.0));
+                for (std::size_t i = 1; i < seen.alone.size(); ++i)
+                    CHECK(seen.alone[i] - seen.alone[i - 1] == doctest::Approx(0.5));
+                seen.jump = true;
+                seen.shown.clear();
+                h.frames(8, std::chrono::milliseconds(25));
+                for (const double x : seen.shown)
+                    CHECK((x < 10.0 || x >= 100.0)); // never on the way of a teleport
+                CHECK(seen.shown.back() >= 100.0);
+            }
+        }
+    }
+
     TEST_CASE("API-01 attach refuses an unknown first scene")
     {
         REQUIRE_GPU_ALLOWED();

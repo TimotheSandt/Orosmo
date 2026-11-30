@@ -134,6 +134,13 @@ setShadowResolution(soleil, 2048);           // finesse de cette lumière seulem
 setShadowPriority(soleil, 1);                // servie d'abord quand la place manque
 ```
 
+## Lissage
+
+Ce que `fixedUpdate` déplace est affiché entre son ancienne et sa nouvelle place : le mouvement reste fluide sur un écran
+plus rapide que la physique. `update` et l'écran voient cette place intermédiaire, `fixedUpdate` toujours la place exacte :
+les règles du jeu vont donc dans `fixedUpdate`. `teleport(objet, place)` déplace sans glissement ;
+`game.setSmoothing(false)` désactive le lissage (une image de retard au plus avec lui).
+
 ## Rythme de la physique
 
 60 pas par seconde par défaut. `game.setPhysicsRate(120)` change le rythme de toutes les scènes ; `setPhysicsRate(200)` dans
@@ -222,6 +229,5 @@ l'image. Son interface est dessinée au-dessus mais ne reçoit pas encore les cl
 
 ## Limites
 
-- Pas de lissage entre deux pas de physique : un écran plus rapide montre de petits à-coups.
 - Modèles animés, textures et sauvegarde passent encore par `app()`.
 - Modifier le code d'une scène demande de reconstruire et relancer le programme.

@@ -436,6 +436,12 @@ class Scene
     void setShadowResolution(Entity light, std::uint32_t pixels); // 0 : the one of the quality
     void setShadowPriority(Entity light, int priority);          // higher : served first when there is no room for all
 
+    // ── Smoothing ──
+    // Between two physics steps the picture shows each object between its previous and its new place (on by default,
+    // `game.setSmoothing`) : `update` and the display see that in-between place, `fixedUpdate` always sees the exact one.
+    // `teleport` moves without gliding there.
+    void teleport(Entity entity, Position where);
+
     // ── Physics rate ──
     // Steps of `fixedUpdate` per second (1 to 1000) for THIS scene ; the next scene starts again at the rate of the game.
     // Called outside `start`, it takes effect at the next picture. A game that changes rate cannot be replayed.
@@ -573,6 +579,12 @@ class Game
     // The sun (`sunLight`) casts shadows : cubes and spheres cast them, every shape receives them.
     Game &enableShadows(ShadowQuality quality = ShadowQuality::High);
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
+    // Smooth display of what `fixedUpdate` moves (default : on). At most one step of delay on the picture.
+    Game &setSmoothing(bool smooth) noexcept
+    {
+        smoothing_ = smooth;
+        return *this;
+    }
     // Threads kept ready for the parallel loops (default : one per core, minus one). Before they are first used.
     Game &setThreadCount(unsigned count) noexcept
     {
@@ -631,6 +643,12 @@ class Game
     };
     void sampleActions(Actions &actions);
     void publishActions();
+    // The places of the objects of the scene and the monitors, around the physics steps, to show them in between.
+    struct Smoothed;
+    void beforeStep();
+    void afterStep();
+    void showBetween(double alpha); // for `update` and the picture
+    void showExact();               // before anything reads the state again
     orosmo::core::TaskSystem &tasks();
     void runRequests(); // `onMainThread`, and the calls refused on other threads
     const Actions::Action *findAction(const Scene &owner, std::string_view name);
@@ -669,6 +687,8 @@ class Game
     int argc_ = 0;
     char **argv_ = nullptr;
     ShadowQuality shadowQuality_ = ShadowQuality::High;
+    bool smoothing_ = true;
+    std::unique_ptr<Smoothed> smoothed_;
     int physicsRate_ = 60; // of the game
     int sceneRate_ = 60;   // asked by the current scene
     orosmo::app::Application *app_ = nullptr;
