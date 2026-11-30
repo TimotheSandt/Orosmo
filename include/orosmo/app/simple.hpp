@@ -115,6 +115,22 @@ struct ModelDesc
     Vec3 scale{1.0f};
 };
 
+// Another shape for an object, from a glTF file or a model built by the program : `mesh("tree_far.glb")`.
+struct MeshSource
+{
+    std::string file{};
+    std::shared_ptr<const orosmo::assets::Model> data{};
+};
+inline MeshSource mesh(std::string file) { return {std::move(file), nullptr}; }
+MeshSource mesh(orosmo::assets::Model data);
+
+// `mesh` from `distance` metres of the camera on : `setLod(tree, {{mesh("medium.glb"), 20}, {mesh("far.glb"), 60}})`.
+struct DetailLevel
+{
+    MeshSource mesh;
+    float distance = 0.0f;
+};
+
 enum class ShadowQuality : std::uint8_t
 {
     Low,    // short range, small pictures of the shadows : weak machines
@@ -383,6 +399,9 @@ class Scene
     // Plays the animation `clip` of a model ; false (and logged) if it has none of that name.
     bool play(Entity model, const std::string &clip, bool loop = true, float speed = 1.0f);
     std::vector<std::string> animations(Entity model); // names of its clips
+    // A model (`model()`) drawn with simpler meshes far from the camera ; distances grow from one level to the next, `{}`
+    // removes them. Each object loads its own levels. A level plays the clips of the same names. False (and logged) when refused.
+    bool setLod(Entity model, std::vector<DetailLevel> levels);
     void destroy(Entity entity);
     bool exists(Entity entity) const;
     // Read and write : `position(player).x += 1`. Do not keep the reference : creating or destroying objects moves it.
@@ -468,6 +487,9 @@ class Scene
     // which wins over the one of the scene.
     void setShadowMaxDistance(Entity object, float metres);
     void setShadowMaxDistance(float metres); // every object of this scene without its own
+    // The shadow of a shape or model is cast by a simpler mesh far from the camera (closer than the first distance : by what
+    // is drawn). Same rules as `setLod`, independent of it.
+    bool setShadowLod(Entity object, std::vector<DetailLevel> levels);
 
     // ── Smoothing ──
     // Between two physics steps the picture shows each object between its previous and its new place (on by default,
@@ -516,6 +538,8 @@ class Scene
     friend class Game;
     friend class Monitor;
     struct Owned; // objects and meshes this scene made, destroyed with it
+    bool setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow);
+    void dropDetails(Entity object); // frees the levels of a destroyed object
 
     ViewHost *overlayHost(); // the layer of a monitor, above the view of the scene
     // False on a thread that runs on its own (`every`, `startThread`, `Service`) : `call` is reported and must do nothing.
@@ -729,6 +753,7 @@ class Game
     ShadowQuality shadowQuality_ = ShadowQuality::High;
     float shadowMaxDistance_ = 0.0f;
     void applyShadowDistances(Scene &scene);
+    void applyDetails(Scene &scene); // the level of `setLod` and `setShadowLod` for the distance to the camera
     bool smoothing_ = true;
     std::unique_ptr<Smoothed> smoothed_;
     int physicsRate_ = 60; // of the game

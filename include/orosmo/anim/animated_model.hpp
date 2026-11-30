@@ -83,6 +83,9 @@ class AnimatedModel
     // Avance le lecteur de `dt` secondes (temps fourni : déterministe) et envoie la pose. Sans clip joué : pose de repos.
     // kInvalidArgument pour un `dt` non fini (comme une vitesse ou une durée de fondu non finie dans `play` / `crossFade`).
     core::Result<> update(float dt);
+    // Reprend le clip, le temps et la vitesse de `other` (même noms de clips : niveaux de détail d'un même objet), sans fondu.
+    // Rien si `other` ne joue rien ou si ce modèle n'a pas ce clip.
+    core::Result<> followPlayer(const AnimatedModel &other);
     // Impose une pose (une transformation par nœud du modèle) ; le lecteur est arrêté (le prochain `play` le relance).
     core::Result<> setPose(const Pose &pose);
 

@@ -278,6 +278,21 @@ core::Result<> AnimatedModel::crossFade(std::string_view clip, float seconds, Pl
     return applyPose();
 }
 
+core::Result<> AnimatedModel::followPlayer(const AnimatedModel &other)
+{
+    const int clip = other.currentClip_ >= 0 ? clipIndex(other.current()) : -1;
+    if (clip < 0)
+    {
+        return {};
+    }
+    if (auto played = play(other.current(), other.currentOptions_); !played)
+    {
+        return played;
+    }
+    currentTime_ = std::min(other.currentTime_, clips_[static_cast<std::size_t>(clip)].duration());
+    return update(0.0f);
+}
+
 core::Result<> AnimatedModel::update(float dt)
 {
     if (!std::isfinite(dt))

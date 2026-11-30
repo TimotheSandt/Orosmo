@@ -1370,6 +1370,72 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("API-13 simpler meshes far from the camera, for the picture and for the shadow")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Trees : Scene
+            {
+                Entity tree{}, box{};
+                void start() override
+                {
+                    placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+                    sunLight({0.0f, -1.0f, 0.0f});
+                    tree = model(makeSimpleArm(), {.position = {0.0f, 0.0f, -5.0f}});
+                    box = cube({.position = {2.0f, 0.0f, -5.0f}});
+                    CHECK(setLod(tree, {{mesh(makeSimpleArm()), 20.0f}, {mesh(makeSimpleArm()), 60.0f}}));
+                    CHECK(setShadowLod(tree, {{mesh(makeSimpleArm()), 30.0f}}));
+                    CHECK(setShadowLod(box, {{mesh(makeSimpleArm()), 30.0f}}));
+                    CHECK_FALSE(setLod(box, {{mesh(makeSimpleArm()), 20.0f}}));                                  // not a model
+                    CHECK_FALSE(setLod(tree, {{mesh(makeSimpleArm()), 20.0f}, {mesh(makeSimpleArm()), 10.0f}})); // order
+                    CHECK(play(tree, animations(tree).front()));
+                }
+                void update(float) override
+                {
+                    const int picture = data<Log>().updates++;
+                    if (picture == 3)
+                        placeCamera({0.0f, 0.0f, 40.0f}, {0.0f, 0.0f, 0.0f}); // 45 m
+                    if (picture == 6)
+                        placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+                    if (picture == 9)
+                    {
+                        destroy(tree);
+                        CHECK(setShadowLod(box, {}));
+                    }
+                }
+            };
+            Harness h(backend);
+            h.game.addScene<Trees>("trees").addScene<Level>("level").enableShadows();
+            h.start("trees");
+            const auto *scene = static_cast<Trees *>(h.game.scene());
+            const auto &types = h.application->components();
+            const auto tree = [&] { return *h.application->world().get(scene->tree, types.animatedModel); };
+            const auto box = [&] { return *h.application->world().get(scene->box, types.mesh); };
+            auto &models = h.application->resources().animatedModels;
+            CHECK(models.size() == 5); // the tree, its three levels, the one of the box
+            h.frames(3);
+            const auto near = tree().model;
+            CHECK_FALSE(models.contains(tree().shadowModel));
+            CHECK_FALSE(models.contains(box().shadowModel));
+            h.frames(3);
+            CHECK(tree().model != near);
+            CHECK(models.contains(tree().model));
+            CHECK(models.contains(tree().shadowModel));
+            CHECK(models.contains(box().shadowModel));
+            CHECK(h.application->animatedModel(tree().model)->current() == h.application->animatedModel(near)->current());
+            h.frames(3);
+            CHECK(tree().model == near);
+            CHECK_FALSE(models.contains(tree().shadowModel));
+            h.frames(3);
+            CHECK(models.empty());
+            CHECK_FALSE(models.contains(box().shadowModel));
+            CHECK(h.game.error().empty());
+            CHECK(h.application->device().validationErrorCount() == 0);
+        }
+    }
+
     TEST_CASE("API-01 attach refuses an unknown first scene")
     {
         REQUIRE_GPU_ALLOWED();

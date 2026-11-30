@@ -72,6 +72,23 @@ struct Scene::Owned
         float maxDistance = 0.0f; // 0 : the one of the scene
     };
     std::map<std::uint64_t, Shadow> shadows;
+
+    // The levels of `setLod` and `setShadowLod` : models loaded for one object.
+    using ModelHandle = orosmo::core::Handle<orosmo::anim::AnimatedModel>;
+    struct Level
+    {
+        ModelHandle model;
+        float distance = 0.0f;
+    };
+    struct Details
+    {
+        Entity entity{};
+        std::vector<Level> drawn;
+        std::vector<Level> cast;
+        std::size_t drawnNow = 0; // 0 : the object itself, i : level i - 1
+        std::size_t castNow = 0;
+    };
+    std::map<std::uint64_t, Details> details;
     float shadowMaxDistance = -1.0f; // negative : the one of the game
 };
 
@@ -537,9 +554,15 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             monitor->update(static_cast<float>(time.dt));
         // After the updates : the camera is where the picture will be taken from.
         if (scene_)
+        {
+            applyDetails(*scene_);
             applyShadowDistances(*scene_);
+        }
         for (const auto &monitor : monitors_)
+        {
+            applyDetails(*monitor);
             applyShadowDistances(*monitor);
+        }
     });
     app_->onExit([this, link](app::Application &) {
         if (link->game != nullptr)
@@ -645,6 +668,11 @@ void Game::release(Scene &scene)
     for (const auto &[entity, handle] : scene.owned_->models)
         (void)app_->resources().animatedModels.remove(handle);
     scene.owned_->models.clear();
+    for (const auto &[entity, details] : scene.owned_->details)
+        for (const auto *levels : {&details.drawn, &details.cast})
+            for (const auto &level : *levels)
+                (void)app_->resources().animatedModels.remove(level.model);
+    scene.owned_->details.clear();
     scene.owned_->shadows.clear();
 }
 
@@ -1215,6 +1243,163 @@ Entity Scene::model(orosmo::assets::Model data, const ModelDesc &desc)
     return entity;
 }
 
+MeshSource mesh(orosmo::assets::Model data) { return {{}, std::make_shared<const orosmo::assets::Model>(std::move(data))}; }
+
+namespace
+{
+// Level for `distance`, from the one shown : back only a little inside a limit, no flicker on the edge.
+template <class Level> std::size_t levelFor(const std::vector<Level> &levels, double distance, std::size_t now)
+{
+    std::size_t level = 0;
+    while (level < levels.size() &&
+           distance > static_cast<double>(levels[level].distance) * (now > level ? 0.95 : 1.0))
+        ++level;
+    return level;
+}
+} // namespace
+
+bool Scene::setLod(Entity model, std::vector<DetailLevel> levels)
+{
+    return allowedHere("setLod") && setDetails(model, std::move(levels), false);
+}
+
+bool Scene::setShadowLod(Entity object, std::vector<DetailLevel> levels)
+{
+    return allowedHere("setShadowLod") && setDetails(object, std::move(levels), true);
+}
+
+bool Scene::setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow)
+{
+    const char *const call = shadow ? "setShadowLod" : "setLod";
+    const app::RenderComponentTypes &types = app().components();
+    const bool isModel = owned_->models.contains(keyOf(object)) && app().world().alive(object);
+    const bool isShape = std::as_const(app().world()).get(object, types.mesh) != nullptr;
+    if (!isModel && !(shadow && isShape))
+    {
+        LOG_WARNING(std::string(call) + (shadow ? ": this object is not a shape or model of this scene" : ": this object is not a model of this scene"));
+        return false;
+    }
+    float previous = 0.0f;
+    for (const DetailLevel &level : levels)
+    {
+        if (!std::isfinite(level.distance) || !(level.distance > previous) || (level.mesh.file.empty() && !level.mesh.data))
+        {
+            LOG_WARNING(std::string(call) + ": each level needs a mesh and a distance greater than the one before");
+            return false;
+        }
+        previous = level.distance;
+    }
+    if (shadow && app().shadows() == nullptr)
+        return true; // no shadows in this game : nothing to load
+
+    std::vector<Owned::Level> loaded;
+    for (DetailLevel &level : levels)
+    {
+        auto handle = level.mesh.data ? app().addAnimatedModel(orosmo::assets::Model(*level.mesh.data))
+                                      : app().loadAnimatedModel(assetPath(app(), level.mesh.file));
+        if (!handle)
+        {
+            for (const Owned::Level &made : loaded)
+                (void)app().resources().animatedModels.remove(made.model);
+            game_->fail(std::string(call) + " " + level.mesh.file + ": " + handle.error().message);
+            return false;
+        }
+        loaded.push_back({*handle, level.distance});
+    }
+
+    Owned::Details &details = owned_->details[keyOf(object)];
+    details.entity = object;
+    std::vector<Owned::Level> &slot = shadow ? details.cast : details.drawn;
+    // Back to the object itself before the previous levels go.
+    if (shadow)
+    {
+        if (app::MeshRenderer *shape = app().world().get(object, types.mesh))
+            shape->shadowModel = {};
+        else if (app::AnimatedModelComponent *model = app().world().get(object, types.animatedModel))
+            model->shadowModel = {};
+        details.castNow = 0;
+    }
+    else
+    {
+        if (app::AnimatedModelComponent *model = app().world().get(object, types.animatedModel))
+        {
+            const Owned::ModelHandle base = owned_->models.at(keyOf(object));
+            if (model->model != base)
+                if (auto *from = app().animatedModel(model->model))
+                    if (auto followed = app().animatedModel(base)->followPlayer(*from); !followed)
+                        LOG_WARNING("setLod: ", followed.error().message);
+            model->model = base;
+        }
+        details.drawnNow = 0;
+    }
+    if (!slot.empty())
+    {
+        app().device().waitIdle(); // the GPU may still read them
+        for (const Owned::Level &old : slot)
+            (void)app().resources().animatedModels.remove(old.model);
+    }
+    slot = std::move(loaded);
+    return true;
+}
+
+void Scene::dropDetails(Entity object)
+{
+    const auto found = owned_->details.find(keyOf(object));
+    if (found == owned_->details.end())
+        return;
+    app().device().waitIdle();
+    for (const auto *levels : {&found->second.drawn, &found->second.cast})
+        for (const Owned::Level &level : *levels)
+            (void)app().resources().animatedModels.remove(level.model);
+    owned_->details.erase(found);
+}
+
+void Game::applyDetails(Scene &scene)
+{
+    if (scene.owned_->details.empty())
+        return;
+    scn::World &world = app_->world();
+    const app::RenderComponentTypes &types = app_->components();
+    const Position eye(app_->camera().position());
+    for (auto &[key, details] : scene.owned_->details)
+    {
+        const scn::Transform *place = std::as_const(world).transform(details.entity);
+        if (place == nullptr)
+            continue;
+        const double distance = glm::length(place->position - eye);
+        const std::size_t drawn = levelFor(details.drawn, distance, details.drawnNow);
+        const std::size_t cast = levelFor(details.cast, distance, details.castNow);
+        app::AnimatedModelComponent *model =
+            std::as_const(world).get(details.entity, types.animatedModel) != nullptr ? world.get(details.entity, types.animatedModel) : nullptr;
+        const auto follow = [this](Scene::Owned::ModelHandle to, Scene::Owned::ModelHandle from) {
+            orosmo::anim::AnimatedModel *next = app_->animatedModel(to);
+            const orosmo::anim::AnimatedModel *last = app_->animatedModel(from);
+            if (next != nullptr && last != nullptr && next != last)
+                if (auto followed = next->followPlayer(*last); !followed)
+                    LOG_WARNING("level of detail: ", followed.error().message);
+        };
+        if (drawn != details.drawnNow && model != nullptr)
+        {
+            const Scene::Owned::ModelHandle next = drawn == 0 ? scene.owned_->models.at(key) : details.drawn[drawn - 1].model;
+            follow(next, model->model);
+            model->model = next;
+            details.drawnNow = drawn;
+        }
+        if (cast != details.castNow)
+        {
+            const Scene::Owned::ModelHandle next = cast == 0 ? Scene::Owned::ModelHandle{} : details.cast[cast - 1].model;
+            if (model != nullptr)
+            {
+                follow(next, model->model);
+                model->shadowModel = next;
+            }
+            else if (std::as_const(world).get(details.entity, types.mesh) != nullptr)
+                world.get(details.entity, types.mesh)->shadowModel = next;
+            details.castNow = cast;
+        }
+    }
+}
+
 bool Scene::play(Entity entity, const std::string &clip, bool loop, float speed)
 {
     if (!allowedHere("play"))
@@ -1234,6 +1419,13 @@ bool Scene::play(Entity entity, const std::string &clip, bool loop, float speed)
         LOG_WARNING("play " + clip + ": " + played.error().message);
         return false;
     }
+    // Its levels of detail play along ; one without this clip keeps its rest pose.
+    if (const auto levels = owned_->details.find(keyOf(entity)); levels != owned_->details.end())
+        for (const auto *list : {&levels->second.drawn, &levels->second.cast})
+            for (const Owned::Level &level : *list)
+                if (orosmo::anim::AnimatedModel *other = app().animatedModel(level.model); other != nullptr && other->clipIndex(clip) >= 0)
+                    if (auto played = other->play(clip, options); !played)
+                        LOG_WARNING("play " + clip + " (level of detail): " + played.error().message);
     return true;
 }
 
@@ -1256,6 +1448,7 @@ void Scene::destroy(Entity entity)
         return;
     (void)app().world().destroy(entity);
     std::erase(owned_->entities, entity);
+    dropDetails(entity);
     if (const auto found = owned_->textured.find(keyOf(entity)); found != owned_->textured.end())
     {
         app().device().waitIdle(); // the GPU may still read it
