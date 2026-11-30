@@ -5,6 +5,7 @@
 #include <orosmo/app/scene_render_system.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/math.hpp>
+#include <orosmo/core/random.hpp>
 #include <orosmo/platform/gamepad.hpp>
 #include <orosmo/platform/input_manager.hpp>
 #include <orosmo/platform/window.hpp>
@@ -12,6 +13,7 @@
 #include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/scene/world.hpp>
 #include <orosmo/sim/simulation.hpp>
+#include <orosmo/ui/frame_history.hpp>
 #include <orosmo/ui/ui.hpp>
 
 #include <algorithm>
@@ -20,6 +22,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <mutex>
 
 namespace oro
 {
@@ -29,18 +32,87 @@ namespace pf = orosmo::platform;
 namespace rd = orosmo::renderer;
 namespace scn = orosmo::scene;
 
-// Meshes of the current scene : identical shapes share one mesh.
-struct Game::Meshes
+// What a scene (or monitor) made : identical shapes share one mesh.
+struct Scene::Owned
 {
     using Key = std::tuple<int, float, float, float, float, float, float, float>;
-    std::map<Key, orosmo::core::Handle<rd::Mesh>> byShape;
+    std::vector<Entity> entities;
+    std::map<Key, orosmo::core::Handle<rd::Mesh>> meshes;
 };
+
+Scene::Scene() : owned_(std::make_unique<Owned>()) {}
+Scene::~Scene() = default;
+
+// ── Threads and messages ─────────────────────────────────────────────────────
+
+bool StopSignal::requested() const
+{
+    const std::lock_guard lock(mutex_);
+    return stop_;
+}
+
+bool StopSignal::wait(float seconds) const
+{
+    std::unique_lock lock(mutex_);
+    return !wake_.wait_for(lock, std::chrono::duration<float>(seconds), [this] { return stop_; });
+}
+
+void StopSignal::request()
+{
+    {
+        const std::lock_guard lock(mutex_);
+        stop_ = true;
+    }
+    wake_.notify_all();
+}
+
+void Workers::start(std::function<void(const StopSignal &)> code)
+{
+    auto worker = std::make_unique<Worker>();
+    Worker *raw = worker.get();
+    workers_.push_back(std::move(worker));
+    raw->thread = std::thread([raw, code = std::move(code)] { code(raw->signal); });
+}
+
+void Workers::stopAll()
+{
+    for (const auto &worker : workers_)
+        worker->signal.request();
+    for (const auto &worker : workers_)
+        if (worker->thread.joinable())
+            worker->thread.join();
+    workers_.clear();
+}
+
+void Board::setSceneName(std::string name)
+{
+    const std::lock_guard lock(mutex_);
+    sceneName_ = std::move(name);
+}
+
+std::string Board::sceneName() const
+{
+    const std::lock_guard lock(mutex_);
+    return sceneName_;
+}
 
 namespace
 {
 constexpr float kDeadZone = 0.2f;
 constexpr int kCube = 0, kSphere = 1, kPlane = 2;
 const char *const kFixedSystem = "oro.fixedUpdate";
+
+// The generator of `Color::random()`, one for the program.
+struct ColorSource
+{
+    std::mutex mutex;
+    orosmo::core::Random random{1};
+};
+ColorSource &colorSource()
+{
+    static ColorSource source;
+    return source;
+}
 
 int clampRate(int stepsPerSecond) { return std::clamp(stepsPerSecond, 1, 1000); }
 std::chrono::nanoseconds stepOf(int rate) { return std::chrono::nanoseconds(1'000'000'000LL / rate); }
@@ -99,18 +171,58 @@ scn::Transform at(const Vec3 &position)
 }
 } // namespace
 
+// ── Colour ───────────────────────────────────────────────────────────────────
+
+Color Color::random()
+{
+    float hue = 0.0f;
+    {
+        ColorSource &source = colorSource();
+        const std::lock_guard lock(source.mutex);
+        hue = source.random.nextFloat() * 6.0f;
+    }
+    // Hue at random, saturation and value fixed : always bright, never mud.
+    const float value = 0.9f;
+    const float low = value * 0.25f;
+    const float rise = low + (value - low) * (hue - std::floor(hue));
+    const float fall = value - (rise - low);
+    switch (static_cast<int>(hue))
+    {
+    case 0: return {value, rise, low, 1.0f};
+    case 1: return {fall, value, low, 1.0f};
+    case 2: return {low, value, rise, 1.0f};
+    case 3: return {low, fall, value, 1.0f};
+    case 4: return {rise, low, value, 1.0f};
+    default: return {value, low, fall, 1.0f};
+    }
+}
+
 // ── Game ─────────────────────────────────────────────────────────────────────
 
 Game::Game(app::ApplicationSettings settings, int argc, char **argv)
-    : settings_(std::move(settings)), argc_(argc), argv_(argv), meshes_(std::make_unique<Meshes>())
+    : settings_(std::move(settings)), argc_(argc), argv_(argv), history_(std::make_unique<orosmo::ui::FrameHistory>())
 {
 }
 
-Game::~Game() = default; // `app_` may already be gone : nothing of it is touched here
-
-Game &Game::addScene(std::string name, std::function<std::unique_ptr<Scene>()> make)
+Game::~Game()
 {
-    factories_[std::move(name)] = std::move(make);
+    // The application still alive (a program driving its own loop, `detach` forgotten) : leave it cleanly, and cut the link so
+    // its callbacks do nothing more. Gone already : only the threads are stopped, before the objects they use are destroyed.
+    if (const std::shared_ptr<Link> link = link_.lock())
+    {
+        detach();
+        link->game = nullptr;
+    }
+    serviceThreads_.stopAll();
+    if (scene_)
+        scene_->threads_.stopAll();
+    for (const auto &monitor : monitors_)
+        monitor->threads_.stopAll();
+}
+
+Game &Game::addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type)
+{
+    factories_[std::move(name)] = {std::move(make), type};
     return *this;
 }
 
@@ -140,6 +252,35 @@ Game &Game::setWindowSize(int width, int height)
     return *this;
 }
 
+Game &Game::setRandomSeed(std::uint64_t seed)
+{
+    ColorSource &source = colorSource();
+    const std::lock_guard lock(source.mutex);
+    source.random.reseed(seed);
+    return *this;
+}
+
+void Game::keep(std::unique_ptr<Service> service)
+{
+    service->board_ = &board_;
+    services_.push_back(std::move(service));
+}
+
+void Game::startServices()
+{
+    for (const auto &owned : services_)
+    {
+        Service *service = owned.get();
+        serviceThreads_.start([service](const StopSignal &signal) {
+            service->start();
+            do
+                service->update();
+            while (signal.wait(service->interval_.load()));
+            service->stop();
+        });
+    }
+}
+
 int Game::run(const std::string &firstScene)
 {
     if (!factories_.contains(firstScene))
@@ -162,30 +303,61 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         return orosmo::core::makeError(ErrorCode::kNotFound, "no scene named '" + firstScene + "' (see addScene)");
     app_ = &application;
     error_.clear();
-    auto added = app_->simulation().addSystem({kFixedSystem, orosmo::sim::Phase::kUpdate, 0, [this](orosmo::sim::StepContext &step) {
-                                                   if (!scene_)
+    if (const std::shared_ptr<Link> previous = link_.lock())
+        previous->game = nullptr;
+    auto link = std::make_shared<Link>(Link{this});
+    link_ = link;
+    auto added = app_->simulation().addSystem({kFixedSystem, orosmo::sim::Phase::kUpdate, 0, [this, link](orosmo::sim::StepContext &step) {
+                                                   if (link->game == nullptr || !scene_)
                                                        return;
                                                    inFixedStep_ = true;
                                                    scene_->fixedUpdate(static_cast<float>(step.dt));
+                                                   for (const auto &monitor : monitors_)
+                                                       monitor->fixedUpdate(static_cast<float>(step.dt));
                                                    inFixedStep_ = false;
                                                    for (Button &b : buttons_) // a press or release is seen by one step only
                                                        b.latched = b.latchedRelease = false;
                                                }});
     if (!added)
         return std::unexpected(added.error());
-    app_->onFrameStart([this](app::Application &, const app::FrameTime &) {
-        if (app_ == nullptr) // detached, the application still runs
+    app_->onFrameStart([this, link](app::Application &, const app::FrameTime &) {
+        if (link->game == nullptr || app_ == nullptr) // detached, the application still runs
             return;
         sampleInput();
         if (!nextScene_.empty())
             switchScene();
         applySceneRate();
     });
-    app_->onUpdate([this](app::Application &, const app::FrameTime &time) {
+    app_->onUpdate([this, link](app::Application &a, const app::FrameTime &time) {
+        if (link->game == nullptr || app_ == nullptr)
+            return;
+        history_->push(0.0f, 0.0f, static_cast<float>(time.dt * 1000.0));
+        stats_ = {};
+        stats_.low1 = history_->fps().low1;
+        if (pf::Window *window = a.window())
+        {
+            stats_.fps = window->getFPS();
+            stats_.average = window->getAverageFPS();
+            stats_.min = window->getMinFPS();
+            stats_.max = window->getMaxFPS();
+            stats_.milliseconds = window->getElapseTimeMillisecond();
+        }
         if (scene_)
             scene_->update(static_cast<float>(time.dt));
+        for (const auto &monitor : monitors_)
+            monitor->update(static_cast<float>(time.dt));
     });
-    app_->onExit([this](app::Application &) { detach(); });
+    app_->onExit([this, link](app::Application &) {
+        if (link->game != nullptr)
+            detach();
+    });
+    startServices();
+    for (const auto &make : monitorFactories_)
+    {
+        monitors_.push_back(make());
+        monitors_.back()->game_ = this;
+        monitors_.back()->start();
+    }
     nextScene_ = firstScene;
     switchScene();
     if (!error_.empty())
@@ -196,33 +368,54 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
 void Game::detach()
 {
     stopScene();
+    if (app_ != nullptr)
+    {
+        for (std::size_t i = monitors_.size(); i-- > 0;)
+            release(*monitors_[i]);
+        monitors_.clear();
+    }
+    serviceThreads_.stopAll(); // after the scene : a service sees what `stop()` published
     app_ = nullptr;
+}
+
+void Game::release(Scene &scene)
+{
+    scene.threads_.stopAll(); // before `stop()` : nothing else writes the scene any more
+    scene.stop();
+    app_->device().waitIdle(); // its meshes may still be in use by the GPU
+    // The view first : its widgets and bindings may point into the scene.
+    if (scene.monitor_)
+    {
+        if (scene.overlay_ != nullptr)
+            (void)app_->removeOverlay(scene.overlay_);
+        scene.overlay_ = nullptr;
+    }
+    else if (app_->hasUi())
+    {
+        app_->setGamepadNavigation(false);
+        if (auto cleared = app_->views().clear(); !cleared)
+            LOG_WARNING("scene change: ", cleared.error().message);
+        app_->ui().setRoot(nullptr);
+    }
+    scn::World &world = app_->world();
+    for (const Entity entity : scene.owned_->entities)
+        if (world.alive(entity))
+            (void)world.destroy(entity);
+    scene.owned_->entities.clear();
+    for (const auto &[shape, handle] : scene.owned_->meshes)
+        (void)app_->resources().meshes.remove(handle);
+    scene.owned_->meshes.clear();
 }
 
 void Game::stopScene()
 {
     if (!scene_ || app_ == nullptr)
         return;
-    scene_->stop();
-    app_->device().waitIdle(); // meshes of this scene may still be in use by the GPU
-    app_->setGamepadNavigation(false);
-    // The view first : its widgets and bindings may point into the scene.
-    if (app_->hasUi())
-    {
-        if (auto cleared = app_->views().clear(); !cleared)
-            LOG_WARNING("scene change: ", cleared.error().message);
-        app_->ui().setRoot(nullptr);
-    }
-    scn::World &world = app_->world();
-    for (const Entity entity : entities_)
-        if (world.alive(entity))
-            (void)world.destroy(entity);
-    entities_.clear();
-    for (const auto &[shape, handle] : meshes_->byShape)
-        (void)app_->resources().meshes.remove(handle);
-    meshes_->byShape.clear();
+    release(*scene_);
     scene_.reset();
     sceneName_.clear();
+    sceneType_ = nullptr;
+    board_.setSceneName({});
 }
 
 void Game::switchScene()
@@ -240,8 +433,10 @@ void Game::switchScene()
     app_->camera().lookAt({0.0f, 0.0f, 0.0f});
     for (Button &b : buttons_)
         b.latched = b.latchedRelease = false; // the key that asked for the change does not act again in the new scene
-    scene_ = factory->second();
+    scene_ = factory->second.make();
+    sceneType_ = factory->second.type;
     sceneName_ = name;
+    board_.setSceneName(name);
     scene_->game_ = this;
     sceneRate_ = physicsRate_;
     scene_->start();
@@ -309,20 +504,20 @@ void Game::sampleInput()
         set(kKeys + kMice + i, pad != nullptr && pad->pressed(static_cast<pf::GamepadButton>(i)), false);
 }
 
-Entity Game::track(Entity entity)
+Entity Game::track(Scene &owner, Entity entity)
 {
     if (entity == scn::kNullEntity)
         fail("the object could not be created");
     else
-        entities_.push_back(entity);
+        owner.owned_->entities.push_back(entity);
     return entity;
 }
 
-Entity Game::spawnShape(int kind, const Shape &shape)
+Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
 {
-    const Meshes::Key key{kind, shape.size.x, shape.size.y, shape.size.z, shape.color.r, shape.color.g, shape.color.b, shape.color.a};
-    auto found = meshes_->byShape.find(key);
-    if (found == meshes_->byShape.end())
+    const Scene::Owned::Key key{kind, shape.size.x, shape.size.y, shape.size.z, shape.color.r, shape.color.g, shape.color.b, shape.color.a};
+    auto found = owner.owned_->meshes.find(key);
+    if (found == owner.owned_->meshes.end())
     {
         const glm::vec4 color{shape.color.r, shape.color.g, shape.color.b, shape.color.a};
         rd::MeshBuilder builder(rd::MeshLayout::kColored);
@@ -338,11 +533,11 @@ Entity Game::spawnShape(int kind, const Shape &shape)
             fail("shape: " + mesh.error().message);
             return scn::kNullEntity;
         }
-        found = meshes_->byShape.emplace(key, *mesh).first;
+        found = owner.owned_->meshes.emplace(key, *mesh).first;
     }
     app::MeshRenderer renderer;
     renderer.mesh = found->second;
-    return track(app_->spawn(renderer, at(shape.position)));
+    return track(owner, app_->spawn(renderer, at(shape.position)));
 }
 
 // ── Scene ────────────────────────────────────────────────────────────────────
@@ -353,14 +548,14 @@ app::Application &Scene::app()
     return *game_->app_;
 }
 
-Entity Scene::cube(const Shape &shape) { return game_->spawnShape(kCube, shape); }
-Entity Scene::sphere(const Shape &shape) { return game_->spawnShape(kSphere, shape); }
-Entity Scene::plane(const Shape &shape) { return game_->spawnShape(kPlane, shape); }
+Entity Scene::cube(const Shape &shape) { return game_->spawnShape(*this, kCube, shape); }
+Entity Scene::sphere(const Shape &shape) { return game_->spawnShape(*this, kSphere, shape); }
+Entity Scene::plane(const Shape &shape) { return game_->spawnShape(*this, kPlane, shape); }
 
 void Scene::destroy(Entity entity)
 {
     (void)app().world().destroy(entity);
-    std::erase(game_->entities_, entity);
+    std::erase(owned_->entities, entity);
 }
 
 bool Scene::exists(Entity entity) const { return game_->app_->world().alive(entity); }
@@ -393,7 +588,7 @@ Entity Scene::sunLight(Vec3 direction, Color color, float intensity)
     light.color = {color.r, color.g, color.b};
     light.intensity = intensity;
     light.direction = direction;
-    return game_->track(app().spawn(light));
+    return game_->track(*this, app().spawn(light));
 }
 
 Entity Scene::pointLight(Vec3 where, Color color, float intensity, float range)
@@ -403,7 +598,7 @@ Entity Scene::pointLight(Vec3 where, Color color, float intensity, float range)
     light.color = {color.r, color.g, color.b};
     light.intensity = intensity;
     light.range = range;
-    return game_->track(app().spawn(light, at(where)));
+    return game_->track(*this, app().spawn(light, at(where)));
 }
 
 Entity Scene::ambientLight(float intensity, Color color)
@@ -412,7 +607,7 @@ Entity Scene::ambientLight(float intensity, Color color)
     light.type = rd::LightType::kAmbient;
     light.color = {color.r, color.g, color.b};
     light.intensity = intensity;
-    return game_->track(app().spawn(light));
+    return game_->track(*this, app().spawn(light));
 }
 
 void Scene::placeCamera(Vec3 where, Vec3 lookingAt)
@@ -448,6 +643,36 @@ Vec2 Scene::rightStick() const
 }
 
 void Scene::setPhysicsRate(int stepsPerSecond) { game_->sceneRate_ = clampRate(stepsPerSecond); }
+void Scene::startThread(std::function<void(const StopSignal &)> code) { threads_.start(std::move(code)); }
+
+void Scene::every(float seconds, std::function<void()> code)
+{
+    const float pause = std::max(seconds, 0.001f);
+    threads_.start([pause, code = std::move(code)](const StopSignal &signal) {
+        while (signal.wait(pause))
+            code();
+    });
+}
+
+FrameStats Scene::frameStats() const { return game_->stats_; }
+const std::string &Scene::sceneName() const { return game_->sceneName_; }
+
+ViewHost *Scene::overlayHost()
+{
+    if (overlay_ != nullptr)
+        return overlay_;
+    auto added = app().addOverlay();
+    if (!added)
+    {
+        game_->fail("showView: " + added.error().message);
+        return nullptr;
+    }
+    overlay_ = *added;
+    return overlay_;
+}
+
+Scene *Monitor::currentScene() const { return game_->scene_.get(); }
+
 void Scene::changeScene(std::string name) { game_->nextScene_ = std::move(name); }
 void Scene::quit() { app().quit(); }
 
@@ -455,6 +680,13 @@ void Scene::hideView()
 {
     if (!app().hasUi())
         return;
+    if (monitor_)
+    {
+        if (overlay_ != nullptr)
+            (void)app().removeOverlay(overlay_);
+        overlay_ = nullptr;
+        return;
+    }
     if (auto cleared = app().views().clear(); !cleared)
         LOG_WARNING("hideView: ", cleared.error().message);
 }

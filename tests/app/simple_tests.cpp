@@ -15,9 +15,11 @@
 #include <orosmo/ui/layout.hpp>
 #include <orosmo/app/scene_render_system.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace oro;
@@ -84,6 +86,70 @@ struct Level : Scene
     void stop() override { data<Log>().events.push_back("level.stop"); }
 };
 
+struct Counted
+{
+    int scene = 0;
+};
+struct FromService
+{
+    std::string scene;
+    int seen = 0;
+};
+
+struct Listener : Service
+{
+    std::atomic<int> *starts;
+    std::atomic<int> *stops;
+    Listener(std::atomic<int> *started, std::atomic<int> *stopped) : starts(started), stops(stopped) { setInterval(0.001f); }
+    void start() override { ++*starts; }
+    void update() override { publish(FromService{sceneName(), read<Counted>().scene}); }
+    void stop() override { ++*stops; }
+};
+
+struct Threaded : Scene
+{
+    std::atomic<int> ticks{0};
+    std::atomic<bool> ended{false};
+    void start() override
+    {
+        every(0.001f, [this] { ++ticks; });
+        startThread([this](const StopSignal &signal) {
+            while (signal.wait(0.001f))
+            {
+            }
+            ended = true;
+        });
+        publish(Counted{7});
+        cube({.color = Color::random()});
+    }
+    void stop() override
+    {
+        data<Log>().events.push_back(ended ? "threads ended before stop" : "threads still running");
+        data<Log>().fixed = ticks;
+    }
+};
+
+struct Watch : Monitor
+{
+    Entity mark{};
+    void start() override { mark = cube({.size = {0.5f, 0.5f, 0.5f}}); }
+    void update(float) override
+    {
+        Log &log = data<Log>();
+        ++log.updates;
+        log.events.push_back("watch:" + sceneName() + (currentScene<Level>() != nullptr ? ":level" : "") + (exists(mark) ? "" : ":lost"));
+    }
+    void stop() override { data<Log>().events.push_back("watch.stop"); }
+};
+
+// Waits (in real time) for another thread, without a fixed delay.
+template <class Condition> bool eventually(Condition condition)
+{
+    for (int i = 0; i < 2000 && !condition(); ++i)
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return condition();
+}
+
 app::ApplicationSettings testSettings(rhi::Backend backend, const orosmo::core::IClock *clock)
 {
     app::ApplicationSettings s;
@@ -138,6 +204,55 @@ struct Harness
 };
 
 } // namespace
+
+// Without a GPU : also run under ThreadSanitizer.
+TEST_SUITE("app/simple")
+{
+    TEST_CASE("API-02 Workers stop every thread and wait for it; a StopSignal cuts a long wait short")
+    {
+        std::atomic<int> running{0};
+        std::atomic<int> ended{0};
+        Workers workers;
+        for (int i = 0; i < 3; ++i)
+            workers.start([&](const StopSignal &signal) {
+                ++running;
+                while (signal.wait(3600.0f))
+                {
+                }
+                CHECK(signal.requested());
+                ++ended;
+            });
+        CHECK(eventually([&] { return running == 3; }));
+        workers.stopAll();
+        CHECK(ended == 3);
+    }
+
+    TEST_CASE("API-02 Board hands out whole values while another thread publishes")
+    {
+        struct Pair
+        {
+            int a = 0;
+            int b = 0;
+        };
+        Board board;
+        CHECK(board.read<Pair>().a == 0);
+        Workers workers;
+        workers.start([&](const StopSignal &signal) {
+            for (int i = 1; !signal.requested() && i < 100000; ++i)
+            {
+                board.publish(Pair{i, -i});
+                board.setSceneName(std::to_string(i));
+            }
+        });
+        for (int i = 0; i < 2000; ++i)
+        {
+            const Pair seen = board.read<Pair>();
+            CHECK(seen.b == -seen.a);
+            (void)board.sceneName();
+        }
+        workers.stopAll();
+    }
+}
 
 TEST_SUITE("app/simple/gpu")
 {
@@ -354,6 +469,32 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("API-02 a game destroyed without detach leaves the application running, empty and safe")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            orosmo::core::ManualClock clock;
+            std::unique_ptr<app::Application> application;
+            {
+                Game game(testSettings(backend, &clock));
+                game.addScene<Menu>("menu").addMonitor<Watch>();
+                auto created = app::Application::create(game.settings());
+                REQUIRE(created.has_value());
+                application = std::move(*created);
+                REQUIRE(game.attach(*application, "menu").has_value());
+                REQUIRE(application->frame().has_value());
+            }
+            CHECK(application->world().entityCount() == 0);
+            for (int i = 0; i < 3; ++i)
+            {
+                clock.advance(std::chrono::milliseconds(40));
+                CHECK(application->frame().has_value());
+            }
+        }
+    }
+
     TEST_CASE("API-01 attach refuses an unknown first scene")
     {
         REQUIRE_GPU_ALLOWED();
@@ -366,6 +507,110 @@ TEST_SUITE("app/simple/gpu")
             auto attached = h.game.attach(*h.application, "none");
             REQUIRE_FALSE(attached.has_value());
             CHECK((attached.error().code == orosmo::core::ErrorCode::kNotFound));
+        }
+    }
+
+    TEST_CASE("API-02 services run beside the game on their own thread; scene threads end before stop()")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            std::atomic<int> starts{0};
+            std::atomic<int> stops{0};
+            {
+                Harness h(backend);
+                h.game.addScene<Threaded>("threaded").addScene<Level>("level");
+                h.game.addService<Listener>(&starts, &stops);
+                h.game.addService<Listener>(&starts, &stops); // several of one type are fine
+                CHECK(starts == 0);                           // nothing runs before the game does
+                h.start("threaded");
+                CHECK(eventually([&] { return starts == 2; }));
+                CHECK(eventually([&] {
+                    const FromService got = h.game.read<FromService>();
+                    return got.scene == "threaded" && got.seen == 7;
+                }));
+                h.frames(2);
+                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                h.game.detach();
+                CHECK(stops == 2);
+                Log &log = h.game.data<Log>();
+                CHECK(log.events == std::vector<std::string>{"threads ended before stop"});
+                CHECK(log.fixed > 0); // `every` ran
+            }
+            CHECK(starts == 2);
+        }
+    }
+
+    TEST_CASE("API-02 a monitor outlives scene changes, sees the current scene, and its objects stay")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.addScene<Menu>("menu").addScene<Level>("level").addMonitor<Watch>();
+            h.start("menu");
+            Log &log = h.game.data<Log>();
+            h.frames(1);
+            CHECK(log.events.back() == "watch:menu");
+            h.game.simulateKey(Key::Enter, true);
+            h.frames(2);
+            CHECK(log.events.back() == "watch:level:level"); // the cube of the monitor survived the change
+            CHECK(h.application->world().entityCount() == 3);
+            h.game.detach();
+            CHECK(log.events.back() == "watch.stop");
+            CHECK(h.application->world().entityCount() == 0);
+            CHECK(h.application->resources().meshes.empty());
+            CHECK(h.application->device().validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("API-02 random colours differ, repeat with the same seed, and an overlay is drawn above the view")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            static std::vector<float> colours; // test only : read after the scene is gone
+            struct Colours : Scene
+            {
+                void start() override
+                {
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        const Color c = Color::random();
+                        colours.insert(colours.end(), {c.r, c.g, c.b});
+                    }
+                }
+            };
+            const auto draw = [&](std::uint64_t seed) {
+                colours.clear();
+                Harness h(backend);
+                h.game.addScene<Colours>("colours").setRandomSeed(seed);
+                h.start("colours");
+                return colours;
+            };
+            const auto first = draw(5);
+            CHECK(first == draw(5));
+            CHECK(first != draw(6));
+            CHECK(std::vector<float>(first.begin(), first.begin() + 3) != std::vector<float>(first.begin() + 3, first.begin() + 6));
+
+            Harness h(backend);
+            auto settings = h.game.settings();
+            settings.ui = true;
+            auto created = app::Application::create(settings);
+            REQUIRE(created.has_value());
+            h.application = std::move(*created);
+            auto layer = h.application->addOverlay();
+            REQUIRE(layer.has_value());
+            REQUIRE(h.application->overlayUi(*layer) != nullptr);
+            h.application->overlayUi(*layer)->setRoot(std::make_unique<orosmo::ui::Button>("above"));
+            h.frames(2);
+            CHECK(h.application->removeOverlay(*layer));
+            CHECK_FALSE(h.application->removeOverlay(*layer));
+            h.frames(1);
+            CHECK(h.application->device().validationErrorCount() == 0);
         }
     }
 }

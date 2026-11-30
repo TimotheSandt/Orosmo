@@ -21,6 +21,10 @@
 // once, then the interface and the picture. A scene is destroyed on change together with the entities, meshes and view it made ;
 // what must survive goes in `data<T>()`.
 //
+// Alongside the scenes, for the whole game (added in main, started by `run`) :
+//   - `Service` : its own thread, never touches a scene ; talks through `publish` / `read` (autosave, network...) ;
+//   - `Monitor` : runs after the scene at each picture, sees it, and shows an interface above everything (counter, console...).
+//
 // No error to check : a call that fails is logged, and the game stops with the message. Engine side (rules 10 and 13) : no
 // exception, no global state. Scenes live in the executable : changing their code needs a rebuild and a restart (the hot
 // reloaded logic stays in src/game/).
@@ -32,22 +36,32 @@
 #include <orosmo/scene/entity.hpp>
 
 #include <array>
+#include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
 
+namespace orosmo::ui
+{
+class FrameHistory;
+}
+
 namespace oro
 {
 
+using ViewHost = orosmo::app::ViewHost;
 using Entity = orosmo::scene::Entity;
 using Vec2 = orosmo::core::Vec2;
 using Vec3 = orosmo::core::Vec3;
@@ -59,6 +73,9 @@ struct Color
     float r = 1.0f, g = 1.0f, b = 1.0f, a = 1.0f;
 
     static const Color white, black, grey, red, green, blue, yellow, orange, purple, brown;
+
+    // A bright colour, different at each call ; the same sequence at each run unless `Game::setRandomSeed`. Safe from any thread.
+    static Color random();
 };
 inline constexpr Color Color::white{1.0f, 1.0f, 1.0f, 1.0f};
 inline constexpr Color Color::black{0.02f, 0.02f, 0.02f, 1.0f};
@@ -105,15 +122,129 @@ enum class Pad : std::uint8_t
 };
 
 class Game;
+class Monitor;
+
+// ── Threads ──────────────────────────────────────────────────────────────────
+// Given to the code of a thread : when to stop, and how to wait without delaying the stop.
+class StopSignal
+{
+  public:
+    bool requested() const;
+    // Waits `seconds`, less if a stop is asked. True while the thread should go on.
+    bool wait(float seconds) const;
+
+  private:
+    friend class Workers;
+    void request();
+    mutable std::mutex mutex_;
+    mutable std::condition_variable wake_;
+    bool stop_ = false;
+};
+
+// Threads owned together : all asked to stop, then all waited for.
+class Workers
+{
+  public:
+    Workers() = default;
+    Workers(const Workers &) = delete;
+    Workers &operator=(const Workers &) = delete;
+    ~Workers() { stopAll(); }
+    void start(std::function<void(const StopSignal &)> code);
+    void stopAll();
+
+  private:
+    struct Worker
+    {
+        StopSignal signal;
+        std::thread thread;
+    };
+    std::vector<std::unique_ptr<Worker>> workers_;
+};
+
+// ── Messages between scenes, monitors, services and threads ──────────────────
+// One value per type, copied in and out under a lock : safe from any thread.
+class Board
+{
+  public:
+    template <class T> void publish(T value)
+    {
+        auto stored = std::make_shared<const T>(std::move(value));
+        const std::lock_guard lock(mutex_);
+        values_[&kKey<T>] = std::move(stored);
+    }
+    // The last value published, or `T{}` if none was.
+    template <class T> T read() const
+    {
+        std::shared_ptr<const void> stored;
+        {
+            const std::lock_guard lock(mutex_);
+            if (const auto found = values_.find(&kKey<T>); found != values_.end())
+                stored = found->second;
+        }
+        return stored ? *static_cast<const T *>(stored.get()) : T{};
+    }
+    void setSceneName(std::string name);
+    std::string sceneName() const;
+
+  private:
+    template <class T> static inline const char kKey = 0;
+    mutable std::mutex mutex_;
+    std::map<const void *, std::shared_ptr<const void>> values_;
+    std::string sceneName_;
+};
+
+// ── Service ──────────────────────────────────────────────────────────────────
+// Runs on its own thread from `run` to the end of the game. It never touches scenes or the engine : `publish` / `read` only.
+class Service
+{
+  public:
+    Service() = default;
+    Service(const Service &) = delete;
+    Service &operator=(const Service &) = delete;
+    virtual ~Service() = default;
+
+    // All three run on the thread of the service.
+    virtual void start() {}
+    virtual void update() {} // again and again, `interval` seconds apart
+    virtual void stop() {}
+
+    // Pause between two `update` : 0.1 s by default.
+    Service &setInterval(float seconds)
+    {
+        interval_ = seconds > 0.001f ? seconds : 0.001f;
+        return *this;
+    }
+
+  protected:
+    template <class T> void publish(T value) { board_->publish(std::move(value)); }
+    template <class T> T read() const { return board_->read<T>(); }
+    std::string sceneName() const { return board_->sceneName(); }
+
+  private:
+    friend class Game;
+    Board *board_ = nullptr;
+    std::atomic<float> interval_{0.1f};
+};
+
+// Picture rate, measured by the engine (zero without a window, except `low1`).
+struct FrameStats
+{
+    double fps = 0.0;          // last picture
+    double average = 0.0;      // pictures per second
+    double min = 0.0;
+    double max = 0.0;
+    double milliseconds = 0.0; // duration of the last picture
+    double low1 = 0.0;         // pictures per second of the slowest 1 % : stutters
+};
 
 // ── Scene ────────────────────────────────────────────────────────────────────
 class Scene
 {
   public:
-    Scene() = default;
+    Scene();
     Scene(const Scene &) = delete;
     Scene &operator=(const Scene &) = delete;
-    virtual ~Scene() = default;
+    virtual ~Scene();
 
     // Once, when the scene is entered : create objects, lights, the camera. Not in the constructor.
     virtual void start() {}
@@ -158,6 +289,21 @@ class Scene
     Vec2 leftStick() const;
     Vec2 rightStick() const;
 
+    // ── Threads of the scene ──
+    // They are stopped and waited for before `stop()`. A thread works on the members of the scene it alone writes, on
+    // `std::atomic`, or through `publish` : never on objects, input or other engine calls.
+    // `code` runs once on its own thread ; it looks at `signal.requested()` or `signal.wait(seconds)` to end.
+    void startThread(std::function<void(const StopSignal &signal)> code);
+    // `code` runs again and again on its own thread, `seconds` apart.
+    void every(float seconds, std::function<void()> code);
+
+    // ── Messages (safe from any thread) ──
+    template <class T> void publish(T value);
+    template <class T> T read() const;
+
+    FrameStats frameStats() const;
+    const std::string &sceneName() const; // name of the current scene
+
     // ── Physics rate ──
     // Steps of `fixedUpdate` per second (1 to 1000) for THIS scene ; the next scene starts again at the rate of the game.
     // Called outside `start`, it takes effect at the next picture. A game that changes rate cannot be replayed.
@@ -177,7 +323,8 @@ class Scene
     template <class View> void showMenu(View view)
     {
         showView(std::move(view));
-        app().setGamepadNavigation(true);
+        if (!monitor_) // the layer of a monitor takes no input
+            app().setGamepadNavigation(true);
     }
     void hideView();
 
@@ -186,7 +333,29 @@ class Scene
 
   private:
     friend class Game;
+    friend class Monitor;
+    struct Owned; // objects and meshes this scene made, destroyed with it
+
+    ViewHost *overlayHost(); // the layer of a monitor, above the view of the scene
+
     Game *game_ = nullptr;
+    bool monitor_ = false;
+    ViewHost *overlay_ = nullptr;
+    std::unique_ptr<Owned> owned_;
+    Workers threads_;
+};
+
+// ── Monitor ──────────────────────────────────────────────────────────────────
+// A scene that is never left : it runs after the current one (`update`, `fixedUpdate`), for the whole game. Everything a scene
+// can do, it can do ; what it creates stays when the scene changes. Its `showView` draws ABOVE the view of the scene (display
+// only : no click yet). Long work belongs in a `Service` or a thread : a monitor holds up the picture.
+class Monitor : public Scene
+{
+  protected:
+    Monitor() { monitor_ = true; }
+    // The current scene (null between two scenes) ; the template gives it only if it is of that type.
+    Scene *currentScene() const;
+    template <class S> S *currentScene() const;
 };
 
 // ── Game ─────────────────────────────────────────────────────────────────────
@@ -217,14 +386,33 @@ class Game
     // `game.addScene<Level>("level")` : the scene is built each time it is entered.
     template <class S> Game &addScene(std::string name)
     {
-        return addScene(std::move(name), [] { return std::unique_ptr<Scene>(std::make_unique<S>()); });
+        return addScene(std::move(name), [] { return std::unique_ptr<Scene>(std::make_unique<S>()); }, &kType<S>);
     }
-    Game &addScene(std::string name, std::function<std::unique_ptr<Scene>()> make);
+    Game &addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type = nullptr);
+
+    // A service of type S, built now with `args` ; started by `run`. Several are fine, of the same type too.
+    template <class S, class... Args> S &addService(Args &&...args)
+    {
+        auto service = std::make_unique<S>(std::forward<Args>(args)...);
+        S &reference = *service;
+        keep(std::move(service));
+        return reference;
+    }
+    // A monitor, built when the game starts.
+    template <class M> Game &addMonitor()
+    {
+        monitorFactories_.push_back([] { return std::unique_ptr<Monitor>(std::make_unique<M>()); });
+        return *this;
+    }
 
     // Before `run` / `attach`.
     // Rate of every scene that does not ask for another (`Scene::setPhysicsRate`) : 60 by default ; 1 to 1000.
     Game &setPhysicsRate(int stepsPerSecond);
     Game &setWindowSize(int width, int height);
+    Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
+    // Messages, as in scenes.
+    template <class T> void publish(T value) { board_.publish(std::move(value)); }
+    template <class T> T read() const { return board_.read<T>(); }
 
     // Runs the game from `firstScene` until `quit` or the window closes. Returns the exit code for `main`.
     int run(const std::string &firstScene);
@@ -251,6 +439,14 @@ class Game
 
   private:
     friend class Scene;
+    friend class Monitor;
+
+    template <class S> static inline const char kType = 0;
+    struct SceneType
+    {
+        std::function<std::unique_ptr<Scene>()> make;
+        const void *type = nullptr;
+    };
 
     static constexpr std::size_t kKeys = static_cast<std::size_t>(Key::kCount);
     static constexpr std::size_t kMice = static_cast<std::size_t>(Mouse::kCount);
@@ -269,6 +465,9 @@ class Game
     void sampleInput();
     void switchScene();
     void stopScene();
+    void release(Scene &scene); // threads, `stop()`, view, objects, meshes
+    void keep(std::unique_ptr<Service> service);
+    void startServices();
     void fail(std::string message);
     void applySceneRate(); // never during a step
     Button &button(std::size_t index) noexcept { return buttons_[index]; }
@@ -276,8 +475,8 @@ class Game
     bool pressed(std::size_t index) const noexcept { return inFixedStep_ ? buttons_[index].latched : buttons_[index].pressed; }
     bool released(std::size_t index) const noexcept { return inFixedStep_ ? buttons_[index].latchedRelease : buttons_[index].released; }
 
-    Entity spawnShape(int kind, const Shape &shape);
-    Entity track(Entity entity);
+    Entity spawnShape(Scene &owner, int kind, const Shape &shape);
+    Entity track(Scene &owner, Entity entity);
 
     orosmo::app::ApplicationSettings settings_;
     int argc_ = 0;
@@ -285,17 +484,27 @@ class Game
     int physicsRate_ = 60; // of the game
     int sceneRate_ = 60;   // asked by the current scene
     orosmo::app::Application *app_ = nullptr;
+    // Held by the callbacks installed on the application : alive as long as the application is, and told when the game goes.
+    struct Link
+    {
+        Game *game = nullptr;
+    };
+    std::weak_ptr<Link> link_;
 
-    std::map<std::string, std::function<std::unique_ptr<Scene>()>, std::less<>> factories_;
+    std::map<std::string, SceneType, std::less<>> factories_;
+    const void *sceneType_ = nullptr;
     std::unique_ptr<Scene> scene_;
     std::string sceneName_;
     std::string nextScene_;
     std::string error_;
 
-    // What the current scene made, destroyed with it.
-    std::vector<Entity> entities_;
-    struct Meshes;
-    std::unique_ptr<Meshes> meshes_;
+    Board board_;
+    std::vector<std::unique_ptr<Service>> services_;
+    std::vector<std::function<std::unique_ptr<Monitor>()>> monitorFactories_;
+    std::vector<std::unique_ptr<Monitor>> monitors_;
+    std::unique_ptr<orosmo::ui::FrameHistory> history_;
+    FrameStats stats_{};
+    Workers serviceThreads_; // last : stopped first, before what the services use
 
     std::array<Button, kButtons> buttons_{};
     std::array<bool, kKeys> simulated_{};
@@ -314,9 +523,31 @@ template <class T> T &Scene::data()
 
 template <class View> void Scene::showView(View view)
 {
+    if (monitor_)
+    {
+        if (ViewHost *host = overlayHost())
+            if (auto shown = host->setLinkedRoot(std::move(view)); !shown)
+                game_->fail("showView: " + shown.error().message);
+        return;
+    }
     app().setGamepadNavigation(false);
     if (auto shown = app().setView(std::move(view)); !shown)
         game_->fail("showView: " + shown.error().message);
+}
+
+template <class T> void Scene::publish(T value)
+{
+    game_->board_.publish(std::move(value));
+}
+
+template <class T> T Scene::read() const
+{
+    return game_->board_.template read<T>();
+}
+
+template <class S> S *Monitor::currentScene() const
+{
+    return game_->sceneType_ == &Game::kType<S> ? static_cast<S *>(game_->scene_.get()) : nullptr;
 }
 
 } // namespace oro
