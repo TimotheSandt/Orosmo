@@ -285,11 +285,14 @@ core::Result<> AnimatedModel::followPlayer(const AnimatedModel &other)
     {
         return {};
     }
-    if (auto played = play(other.current(), other.currentOptions_); !played)
+    const std::string name = other.current(); // `other` peut être ce modèle : lu avant que `play` ne remette le temps à zéro
+    const PlayOptions options = other.currentOptions_;
+    const float time = other.currentTime_;
+    if (auto played = play(name, options); !played)
     {
         return played;
     }
-    currentTime_ = std::min(other.currentTime_, clips_[static_cast<std::size_t>(clip)].duration());
+    currentTime_ = std::min(time, clips_[static_cast<std::size_t>(clip)].duration());
     return update(0.0f);
 }
 

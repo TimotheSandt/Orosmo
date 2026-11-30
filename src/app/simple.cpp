@@ -1305,12 +1305,18 @@ MeshSource mesh(orosmo::assets::Model data) { return {{}, std::make_shared<const
 
 namespace
 {
+// Where the object is in the world : its own place, or the computed one when it hangs on a parent.
+Position placeOf(const orosmo::scene::World &world, Entity entity, const orosmo::scene::Transform &transform)
+{
+    return world.parent(entity) == orosmo::scene::kNullEntity ? transform.position : Position(transform.worldPosition);
+}
+
 // Level for `distance`, from the one shown : back only a little inside a limit, no flicker on the edge.
 template <class Level> std::size_t levelFor(const std::vector<Level> &levels, double distance, std::size_t now)
 {
     std::size_t level = 0;
     while (level < levels.size() &&
-           distance > static_cast<double>(levels[level].distance) * (now > level ? 0.95 : 1.0))
+           distance >= static_cast<double>(levels[level].distance) * (now > level ? 0.95 : 1.0))
         ++level;
     return level;
 }
@@ -1385,8 +1391,10 @@ bool Scene::setDetails(Entity object, std::vector<DetailLevel> levels, bool shad
             const Owned::ModelHandle base = owned_->models.at(keyOf(object));
             if (model->model != base)
                 if (auto *from = app().animatedModel(model->model))
-                    if (auto followed = app().animatedModel(base)->followPlayer(*from); !followed)
-                        LOG_WARNING("setLod: ", followed.error().message);
+                    // Only the clip asked by `play` : a level without it must not bring an older one back.
+                    if (auto *own = app().animatedModel(base); own->current() == from->current())
+                        if (auto followed = own->followPlayer(*from); !followed)
+                            LOG_WARNING("setLod: ", followed.error().message);
             model->model = base;
         }
         details.drawnNow = 0;
@@ -1425,7 +1433,7 @@ void Game::applyDetails(Scene &scene)
         const scn::Transform *place = std::as_const(world).transform(details.entity);
         if (place == nullptr)
             continue;
-        const double distance = glm::length(place->position - eye);
+        const double distance = glm::length(placeOf(world, details.entity, *place) - eye);
         const std::size_t drawn = levelFor(details.drawn, distance, details.drawnNow);
         const std::size_t cast = levelFor(details.cast, distance, details.castNow);
         app::AnimatedModelComponent *model =
@@ -1482,7 +1490,7 @@ bool Scene::play(Entity entity, const std::string &clip, bool loop, float speed)
         LOG_WARNING("play " + clip + ": " + played.error().message);
         return false;
     }
-    // Its levels of detail play along ; one without this clip keeps its rest pose.
+    // Its levels of detail play along ; one without this clip is left as it is.
     if (const auto levels = owned_->details.find(keyOf(entity)); levels != owned_->details.end())
         for (const auto *list : {&levels->second.drawn, &levels->second.cast})
             for (const Owned::Level &level : *list)
@@ -1968,7 +1976,7 @@ void Game::applyShadowDistances(Scene &scene)
             continue;
         }
         const float limit = shadow.maxDistance > 0.0f ? shadow.maxDistance : common;
-        const double distance = glm::length(place->position - eye);
+        const double distance = glm::length(placeOf(world, shadow.entity, *place) - eye);
         // Back only a little inside the limit : no flicker on the edge.
         shadow.tooFar = limit > 0.0f && distance > static_cast<double>(shadow.tooFar ? limit * 0.95f : limit);
         const bool casts = shadow.casts && !shadow.tooFar;

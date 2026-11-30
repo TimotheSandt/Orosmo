@@ -286,7 +286,11 @@ struct SceneRenderSystem::Impl
                 break;
             }
         ModelCasters casters{handle, &model.renderModel(), {}, mobility};
-        for (std::size_t i = 0; i < model.renderModel().meshCount(); ++i)
+        std::vector<std::size_t> drawn; // les maillages de la scène choisie, une fois chacun
+        for (const auto &item : model.renderModel().items())
+            if (std::find(drawn.begin(), drawn.end(), item.mesh) == drawn.end())
+                drawn.push_back(item.mesh);
+        for (const std::size_t i : drawn)
         {
             auto id = shadows->addMeshCaster(model.renderModel().mesh(i), renderer::Aabb::empty(), mobility);
             if (!id)
