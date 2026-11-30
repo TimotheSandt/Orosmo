@@ -1273,7 +1273,8 @@ bool Scene::setDetails(Entity object, std::vector<DetailLevel> levels, bool shad
     const char *const call = shadow ? "setShadowLod" : "setLod";
     const app::RenderComponentTypes &types = app().components();
     const bool isModel = owned_->models.contains(keyOf(object)) && app().world().alive(object);
-    const bool isShape = std::as_const(app().world()).get(object, types.mesh) != nullptr;
+    const bool isShape = std::ranges::find(owned_->entities, object) != owned_->entities.end() &&
+                         std::as_const(app().world()).get(object, types.mesh) != nullptr;
     if (!isModel && !(shadow && isShape))
     {
         LOG_WARNING(std::string(call) + (shadow ? ": this object is not a shape or model of this scene" : ": this object is not a model of this scene"));
@@ -1371,9 +1372,13 @@ void Game::applyDetails(Scene &scene)
         const std::size_t cast = levelFor(details.cast, distance, details.castNow);
         app::AnimatedModelComponent *model =
             std::as_const(world).get(details.entity, types.animatedModel) != nullptr ? world.get(details.entity, types.animatedModel) : nullptr;
-        const auto follow = [this](Scene::Owned::ModelHandle to, Scene::Owned::ModelHandle from) {
+        const auto follow = [this, &scene, &key](Scene::Owned::ModelHandle to, Scene::Owned::ModelHandle from) {
             orosmo::anim::AnimatedModel *next = app_->animatedModel(to);
             const orosmo::anim::AnimatedModel *last = app_->animatedModel(from);
+            // The object holds the clip asked by `play` : a level without it must not bring an older one back.
+            if (const auto base = scene.owned_->models.find(key); base != scene.owned_->models.end() && last != nullptr)
+                if (const orosmo::anim::AnimatedModel *own = app_->animatedModel(base->second); own != nullptr && own->current() != last->current())
+                    last = own;
             if (next != nullptr && last != nullptr && next != last)
                 if (auto followed = next->followPlayer(*last); !followed)
                     LOG_WARNING("level of detail: ", followed.error().message);

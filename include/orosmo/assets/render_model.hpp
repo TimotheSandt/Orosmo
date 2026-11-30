@@ -61,6 +61,8 @@ class RenderModel
     void setRootTransform(const glm::mat4 &root) noexcept { root_ = root; }
     // Matrices monde des nœuds à utiliser (pose animée, `Model::worldMatrices` d'un modèle modifié) ; taille = nombre de nœuds.
     core::Result<> setNodeMatrices(std::vector<glm::mat4> world);
+    // Place les maillages (racine × nœud) sans rien dessiner : pour un modèle qui ne fait que projeter une ombre.
+    void placeMeshes() noexcept;
     // Enregistre un dessin par (nœud, primitive) de la scène choisie.
     core::Result<> draw(renderer::SceneRenderer &scene, const renderer::Camera &camera);
     // Recrée le groupe 1 de chaque matériau (`PbrMaterial::rebuild` : nouvel atlas d'ombres après `ShadowFeature::setSettings`,
