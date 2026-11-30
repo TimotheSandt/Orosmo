@@ -1034,7 +1034,7 @@ TEST_SUITE("app/simple/gpu")
                     REQUIRE(attached.has_value());
                     for (int i = 0; i < 4; ++i)
                         REQUIRE((*created)->frame().has_value());
-                    CHECK((*created)->resources().meshes.size() == (on ? 4u : 2u)); // ground, two cubes, one spare
+                    CHECK((*created)->resources().meshes.size() == (on ? 4u : 2u)); // with shadows : ground, two cubes, one spare
                     auto image = (*created)->readOutput();
                     REQUIRE(image.has_value());
                     images[on ? 1 : 0] = *image;

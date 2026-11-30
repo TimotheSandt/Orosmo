@@ -370,7 +370,7 @@ class Scene
     Position &position(Entity entity);
     // Read only : a copy, nothing is marked as moved. Several threads may read while none writes.
     Position positionOf(Entity entity) const;
-    // Moves and places the object at once. `position()` and `setPosition` may be used by several threads for DIFFERENT objects,
+    // Moves and places the object at once (if an object it is attached to has not been recomputed yet, with it, later). `position()` and `setPosition` may be used by several threads for DIFFERENT objects,
     // in a loop the picture waits for (`parallelFor` in `update` / `fixedUpdate`), with nothing created or destroyed meanwhile.
     // Never from a thread that runs on its own (`every`, `startThread`, `Service`) : the picture reads while it would write.
     void setPosition(Entity entity, Position where);

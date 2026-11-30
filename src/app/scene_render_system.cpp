@@ -144,7 +144,8 @@ struct SceneRenderSystem::Impl
         core::Handle<renderer::Mesh> handle;
         renderer::ShadowFeature::CasterId id = 0;
         renderer::CasterMobility mobility = renderer::CasterMobility::kMovable;
-        bool used = true; // demandé par une entité pendant le `draw` en cours
+        bool used = true;   // demandé par une entité pendant le `draw` en cours
+        bool mixed = false; // des entités fixes et mobiles le partagent
     };
     std::vector<MeshCaster> meshCasters;
     std::vector<std::pair<std::uint32_t, std::int32_t>> appliedShadows;
@@ -237,14 +238,18 @@ struct SceneRenderSystem::Impl
         if (shadows == nullptr)
             return {};
         const auto mobility = fixed ? renderer::CasterMobility::kStatic : renderer::CasterMobility::kMovable;
+        bool mixed = false;
         for (auto it = meshCasters.begin(); it != meshCasters.end(); ++it)
             if (it->handle == handle)
             {
-                if (it->mobility == mobility)
+                // Maillage partagé entre entités fixes et mobiles : « mobile » l'emporte, sans refaire le caster à chaque image.
+                it->mixed = it->mixed || (it->used && it->mobility != mobility);
+                if (it->mobility == mobility || (it->mixed && it->mobility == renderer::CasterMobility::kMovable))
                 {
                     it->used = true;
                     return {};
                 }
+                mixed = it->mixed;
                 shadows->removeCaster(it->id); // mobilité changée : caster refait
                 meshCasters.erase(it);
                 break;
@@ -252,7 +257,7 @@ struct SceneRenderSystem::Impl
         auto id = shadows->addMeshCaster(mesh, renderer::Aabb::empty(), mobility);
         if (!id)
             return std::unexpected(id.error());
-        meshCasters.push_back({handle, *id, mobility});
+        meshCasters.push_back({handle, *id, mobility, true, mixed});
         return {};
     }
 

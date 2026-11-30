@@ -485,11 +485,11 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             return;
         showExact(); // the places of the last picture are put back before anything runs
         sampleInput();
-        runRequests(); // before anything of this picture : the requests of the previous one
+        if (!nextScene_.empty())
+            switchScene(); // first : the requests of the scene being left are dropped
+        runRequests();     // before the rest of this picture
         if (link->game == nullptr || app_ == nullptr) // a request detached the game
             return;
-        if (!nextScene_.empty())
-            switchScene();
         applySceneRate();
         sampleActions(actions_);
         if (scene_)
@@ -522,7 +522,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         if (link->game != nullptr)
             detach();
     });
-    if (rd::ShadowFeature *shadows = app_->shadows())
+    // Only when this game asked for shadows : an application given with its own settings keeps them.
+    if (rd::ShadowFeature *shadows = settings_.shadows ? app_->shadows() : nullptr)
     {
         if (auto set = shadows->setSettings(shadowSettings(shadowQuality_)); !set) // before any shape reads the receiver group
             fail("shadows: " + set.error().message);
@@ -934,10 +935,11 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
         return scn::kNullEntity;
     }
     const Scene::Owned::Key key{kind, shape.size.x, shape.size.y, shape.size.z, shape.color.r, shape.color.g, shape.color.b, shape.color.a};
-    const bool casts = app_->shadows() != nullptr && kind != kPlane; // a ground only receives
+    const bool shadowed = app_->shadows() != nullptr;
+    const bool casts = shadowed && kind != kPlane; // a ground only receives
     Scene::Owned::MeshHandle handle{};
     bool have = false;
-    if (casts)
+    if (shadowed) // its own mesh : a shadow is cast per mesh, and any shape may be asked to cast one
     {
         if (auto &spare = owner.owned_->spare[key]; !spare.empty())
         {
@@ -982,14 +984,14 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
             made->setMaterialGroup(shadows->receiverGroup());
         }
         handle = *mesh;
-        if (!casts)
+        if (!shadowed)
             owner.owned_->meshes.emplace(key, handle);
     }
     app::MeshRenderer renderer;
     renderer.mesh = handle;
     renderer.castShadows = casts;
     const Entity entity = track(owner, app_->spawn(renderer, at(shape.position)));
-    if (casts)
+    if (shadowed)
     {
         if (entity == scn::kNullEntity)
             owner.owned_->spare[key].push_back(handle);

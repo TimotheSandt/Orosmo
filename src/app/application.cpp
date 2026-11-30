@@ -531,8 +531,9 @@ bool Application::run()
         if (!*continued)
             break;
     }
-    if (impl_->onExit)
-        impl_->onExit(*this);
+    // Copies : un rappel peut en installer un autre à sa place sans se détruire pendant son exécution.
+    if (const auto callback = impl_->onExit)
+        callback(*this);
     impl_->device->waitIdle();
     // Boucle arrêtée (fenêtre fermée) avant l'image de la capture demandée : échec, comme une limite d'images trop basse.
     if (ok && impl_->captureOk && !impl_->settings.captureDirectory.empty() && !impl_->captureAttempted)
@@ -567,7 +568,7 @@ core::Result<bool> Application::frame()
         start.fixedStep = s.simulation->stepSeconds();
         start.frame = s.frame;
         start.simulationStep = s.simulation->stepIndex();
-        s.onFrameStart(*this, start);
+        UpdateCallback(s.onFrameStart)(*this, start);
     }
 
     // 1. Temps : delta réel borné, ou un pas fixe (sans fenêtre, capture : même image à chaque exécution).
@@ -589,7 +590,7 @@ core::Result<bool> Application::frame()
 
     // 3. Logique de l'application.
     if (s.onUpdate)
-        s.onUpdate(*this, time);
+        UpdateCallback(s.onUpdate)(*this, time);
 
     // Taille de l'image : fenêtre (tampon d'image), ou fixe.
     int viewW = cfg.width;
@@ -632,7 +633,7 @@ core::Result<bool> Application::frame()
         s.walkingOverlays = false;
     }
     if (s.onUi)
-        s.onUi(*this, time);
+        UiCallback(s.onUi)(*this, time);
 
     // 5. Rendu.
     auto backbuffer = s.device->beginFrame();
