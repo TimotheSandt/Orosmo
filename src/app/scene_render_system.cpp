@@ -72,7 +72,8 @@ renderer::Light toLight(const LightComponent &c, const scene::Transform &t)
         light = renderer::directionalLight({.direction = direction, .color = c.color, .intensity = c.intensity});
         break;
     }
-    light.shadowMode = c.castShadows ? renderer::ShadowMode::kDynamic : renderer::ShadowMode::kNone;
+    const renderer::ShadowMode mode = c.shadowCached ? renderer::ShadowMode::kCached : renderer::ShadowMode::kDynamic;
+    light.shadowMode = c.castShadows ? mode : renderer::ShadowMode::kNone;
     return light;
 }
 
@@ -142,9 +143,11 @@ struct SceneRenderSystem::Impl
     {
         core::Handle<renderer::Mesh> handle;
         renderer::ShadowFeature::CasterId id = 0;
+        renderer::CasterMobility mobility = renderer::CasterMobility::kMovable;
         bool used = true; // demandé par une entité pendant le `draw` en cours
     };
     std::vector<MeshCaster> meshCasters;
+    std::vector<std::pair<std::uint32_t, std::int32_t>> appliedShadows;
     struct ModelCasters
     {
         core::Handle<anim::AnimatedModel> handle;
@@ -229,20 +232,27 @@ struct SceneRenderSystem::Impl
                       });
     }
 
-    core::Result<> ensureMeshCaster(core::Handle<renderer::Mesh> handle, const renderer::Mesh &mesh)
+    core::Result<> ensureMeshCaster(core::Handle<renderer::Mesh> handle, const renderer::Mesh &mesh, bool fixed)
     {
         if (shadows == nullptr)
             return {};
-        for (MeshCaster &c : meshCasters)
-            if (c.handle == handle)
+        const auto mobility = fixed ? renderer::CasterMobility::kStatic : renderer::CasterMobility::kMovable;
+        for (auto it = meshCasters.begin(); it != meshCasters.end(); ++it)
+            if (it->handle == handle)
             {
-                c.used = true;
-                return {};
+                if (it->mobility == mobility)
+                {
+                    it->used = true;
+                    return {};
+                }
+                shadows->removeCaster(it->id); // mobilité changée : caster refait
+                meshCasters.erase(it);
+                break;
             }
-        auto id = shadows->addMeshCaster(mesh, renderer::Aabb::empty(), renderer::CasterMobility::kMovable);
+        auto id = shadows->addMeshCaster(mesh, renderer::Aabb::empty(), mobility);
         if (!id)
             return std::unexpected(id.error());
-        meshCasters.push_back({handle, *id});
+        meshCasters.push_back({handle, *id, mobility});
         return {};
     }
 
@@ -316,6 +326,7 @@ struct SceneRenderSystem::Impl
     core::Result<> syncLights()
     {
         std::vector<renderer::Light> wanted;
+        std::vector<std::pair<std::uint32_t, std::int32_t>> shadowed; // résolution et priorité, par index de lumière
         renderer::Light ambient = renderer::ambientLight(glm::vec3(1.0f), 0.0f);
         world->view(world->transformType(), types.light)
             .each(
@@ -329,6 +340,7 @@ struct SceneRenderSystem::Impl
                         return;
                     }
                     wanted.push_back(toLight(c, t));
+                    shadowed.emplace_back(c.shadowResolution, c.shadowPriority);
                 });
         if (!(lights.ambient() == ambient))
             lights.setAmbientLight(ambient.color, ambient.strength);
@@ -346,6 +358,22 @@ struct SceneRenderSystem::Impl
         for (std::size_t i = common; i < wanted.size(); ++i)
             lights.addLight(wanted[i]);
         stats.lights = static_cast<std::uint32_t>(wanted.size());
+        // Réglages d'ombre par lumière : transmis seulement quand un composant les change (un réglage posé à la main reste).
+        if (shadows != nullptr)
+        {
+            appliedShadows.resize(std::max(appliedShadows.size(), shadowed.size()));
+            for (std::size_t i = 0; i < appliedShadows.size(); ++i)
+            {
+                const auto value = i < shadowed.size() ? shadowed[i] : std::pair<std::uint32_t, std::int32_t>{0, 0};
+                if (value == appliedShadows[i])
+                    continue;
+                renderer::LightShadowParams params;
+                params.maxResolution = value.first;
+                params.priority = value.second;
+                shadows->setLightParams(i, params);
+                appliedShadows[i] = value;
+            }
+        }
         if (lights.dirty())
             return lights.upload();
         return {};
@@ -476,7 +504,7 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                 }
                 if (c.castShadows)
                 {
-                    if (auto added = s.ensureMeshCaster(c.mesh, *mesh); !added)
+                    if (auto added = s.ensureMeshCaster(c.mesh, *mesh, c.staticShadow); !added)
                     {
                         failure = added;
                         return;

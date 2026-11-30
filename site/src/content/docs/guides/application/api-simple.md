@@ -124,6 +124,16 @@ actions ; un `Service` a `active` et `started` (« a commencé depuis mon dernie
 `game.enableShadows()` dans `main` : le soleil (`sunLight`) projette des ombres. Les cubes et les sphères en projettent,
 toutes les formes en reçoivent.
 
+```cpp
+game.enableShadows(ShadowQuality::Medium);   // Low, Medium, High (défaut)
+
+setCastShadows(caisse, false);               // cet objet n'en projette pas
+setStatic(sol);                              // il ne bouge pas...
+setShadowCached(soleil);                     // ...son ombre est gardée, seul ce qui bouge est redessiné
+setShadowResolution(soleil, 2048);           // finesse de cette lumière seulement (0 : celle de la qualité)
+setShadowPriority(soleil, 1);                // servie d'abord quand la place manque
+```
+
 ## Rythme de la physique
 
 60 pas par seconde par défaut. `game.setPhysicsRate(120)` change le rythme de toutes les scènes ; `setPhysicsRate(200)` dans

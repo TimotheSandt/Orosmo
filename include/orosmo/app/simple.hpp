@@ -102,6 +102,13 @@ struct Shape
     Color color = Color::white;
 };
 
+enum class ShadowQuality : std::uint8_t
+{
+    Low,    // short range, small pictures of the shadows : weak machines
+    Medium,
+    High,   // the defaults of the engine
+};
+
 // ── Input ────────────────────────────────────────────────────────────────────
 enum class Key : std::uint8_t
 {
@@ -421,6 +428,14 @@ class Scene
     FrameStats frameStats() const;
     const std::string &sceneName() const; // name of the current scene
 
+    // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
+    void setCastShadows(Entity shape, bool casts); // cubes and spheres cast by default, planes do not
+    // A shape that does not move : lights with cached shadows draw its shadow once and keep it.
+    void setStatic(Entity shape, bool fixed = true);
+    void setShadowCached(Entity light, bool cached = true); // only what moves is redrawn each picture
+    void setShadowResolution(Entity light, std::uint32_t pixels); // 0 : the one of the quality
+    void setShadowPriority(Entity light, int priority);          // higher : served first when there is no room for all
+
     // ── Physics rate ──
     // Steps of `fixedUpdate` per second (1 to 1000) for THIS scene ; the next scene starts again at the rate of the game.
     // Called outside `start`, it takes effect at the next picture. A game that changes rate cannot be replayed.
@@ -556,7 +571,7 @@ class Game
     Game &setPhysicsRate(int stepsPerSecond);
     Game &setWindowSize(int width, int height);
     // The sun (`sunLight`) casts shadows : cubes and spheres cast them, every shape receives them.
-    Game &enableShadows();
+    Game &enableShadows(ShadowQuality quality = ShadowQuality::High);
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
     // Threads kept ready for the parallel loops (default : one per core, minus one). Before they are first used.
     Game &setThreadCount(unsigned count) noexcept
@@ -653,6 +668,7 @@ class Game
     orosmo::app::ApplicationSettings settings_;
     int argc_ = 0;
     char **argv_ = nullptr;
+    ShadowQuality shadowQuality_ = ShadowQuality::High;
     int physicsRate_ = 60; // of the game
     int sceneRate_ = 60;   // asked by the current scene
     orosmo::app::Application *app_ = nullptr;

@@ -17,6 +17,7 @@
 #include <orosmo/ui/layout.hpp>
 #include <orosmo/app/scene_render_system.hpp>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -932,6 +933,89 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(h.application->world().transform(scene->ball)->position.y == 2.0);
                 CHECK(h.application->world().entityCount() == 1);
             }
+        }
+    }
+
+    TEST_CASE("API-06 identical shapes each cast their shadow; setCastShadows; cached lights; qualities")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Two : Scene
+            {
+                void start() override
+                {
+                    const Entity ground = plane({.size = {14.0f, 1.0f, 14.0f}});
+                    // Two identical cubes : one on each side.
+                    const Entity left = cube({.position = {-3.0f, 2.0f, 0.0f}, .size = {2.0f, 0.5f, 2.0f}});
+                    const Entity right = cube({.position = {3.0f, 2.0f, 0.0f}, .size = {2.0f, 0.5f, 2.0f}});
+                    const Entity sun = sunLight({-0.5f, -1.0f, 0.0f});
+                    ambientLight(0.2f);
+                    placeCamera({0.0f, 12.0f, 7.0f}, {0.0f, 0.0f, 0.0f});
+                    const int variant = data<Log>().fixed;
+                    if (variant == 1)
+                        setCastShadows(right, false);
+                    if (variant == 2)
+                    {
+                        setStatic(ground);
+                        setStatic(left);
+                        setStatic(right);
+                        setShadowCached(sun);
+                        setShadowResolution(sun, 512);
+                        setShadowPriority(sun, 3);
+                    }
+                    // Destroyed and made again : the mesh is taken back.
+                    destroy(cube({.position = {0.0f, 20.0f, 0.0f}, .size = {2.0f, 0.5f, 2.0f}}));
+                    destroy(cube({.position = {0.0f, 20.0f, 0.0f}, .size = {2.0f, 0.5f, 2.0f}}));
+                }
+            };
+            struct Seen
+            {
+                std::size_t left = 0, right = 0;
+            };
+            const auto shadows = [&](int variant, ShadowQuality quality) {
+                std::array<orosmo::renderer::Image, 2> images;
+                for (const bool on : {false, true})
+                {
+                    orosmo::core::ManualClock clock;
+                    auto settings = testSettings(backend, &clock);
+                    settings.width = settings.height = 128;
+                    Game game(settings);
+                    game.addScene<Two>("two");
+                    if (on)
+                        game.enableShadows(quality);
+                    game.data<Log>().fixed = variant;
+                    auto created = app::Application::create(game.settings());
+                    REQUIRE(created.has_value());
+                    auto attached = game.attach(**created, "two");
+                    INFO((attached ? std::string() : attached.error().message));
+                    REQUIRE(attached.has_value());
+                    for (int i = 0; i < 4; ++i)
+                        REQUIRE((*created)->frame().has_value());
+                    CHECK((*created)->resources().meshes.size() == (on ? 4u : 2u)); // ground, two cubes, one spare
+                    auto image = (*created)->readOutput();
+                    REQUIRE(image.has_value());
+                    images[on ? 1 : 0] = *image;
+                    CHECK((*created)->device().validationErrorCount() == 0);
+                    CHECK(game.error().empty());
+                    game.detach();
+                }
+                Seen seen;
+                for (std::size_t i = 0; i < images[0].rgba.size(); i += 4)
+                    if (images[1].rgba[i] + 20 < images[0].rgba[i])
+                        ((i / 4) % images[0].width < images[0].width / 2 ? seen.left : seen.right) += 1;
+                return seen;
+            };
+            const Seen both = shadows(0, ShadowQuality::High);
+            CHECK(both.left > 50);
+            CHECK(both.right > 50);
+            const Seen one = shadows(1, ShadowQuality::Medium);
+            CHECK(one.left > 50);
+            CHECK(one.right < 10);
+            const Seen cached = shadows(2, ShadowQuality::Low);
+            CHECK(cached.left > 30);
+            CHECK(cached.right > 30);
         }
     }
 

@@ -53,6 +53,9 @@ struct MeshRenderer
     DrawMode mode = DrawMode::kSingle;
     bool visible = true;
     bool castShadows = false; // caster mobile du plugin d'ombres de l'application (s'il y en a un)
+    // Ne bouge pas : son ombre reste dans le cache des lumières `shadowCached` (la déplacer reste permis, le cache est refait).
+    // Le caster est par maillage : toutes les entités qui le partagent suivent le choix de la dernière.
+    bool staticShadow = false;
 };
 
 // Lumière. Position : celle de l'entité (Transform monde) ; `direction` (sens de PROPAGATION, comme les fabriques d'A75.10) est
@@ -67,6 +70,9 @@ struct LightComponent
     float outerAngleDegrees = 30.0f; // projecteur
     float innerAngleDegrees = 25.0f;
     bool castShadows = false; // `ShadowMode::kDynamic` (ombres de l'application activées)
+    bool shadowCached = false;           // `ShadowMode::kCached` : casters fixes gardés en cache
+    std::uint32_t shadowResolution = 0;  // résolution maximale de ses ombres (0 : celle des réglages)
+    std::int32_t shadowPriority = 0;     // plus grand : servi d'abord (atlas et budget)
 };
 
 // Caméra : position de l'entité ; `forward` et `up` tournés par sa rotation monde. La première caméra `active` (ordre dense du
@@ -131,7 +137,7 @@ template <> struct orosmo::core::Reflect<orosmo::app::MeshRenderer>
     {
         using T = orosmo::app::MeshRenderer;
         return std::make_tuple(field("mesh", &T::mesh), field("mode", &T::mode), field("visible", &T::visible),
-                               field("castShadows", &T::castShadows));
+                               field("castShadows", &T::castShadows), field("staticShadow", &T::staticShadow));
     }
 };
 
@@ -145,7 +151,8 @@ template <> struct orosmo::core::Reflect<orosmo::app::LightComponent>
                                field("direction", &T::direction, {}, "propagation direction, rotated by the entity"),
                                field("range", &T::range), field("outerAngleDegrees", &T::outerAngleDegrees, range(0.0, 180.0)),
                                field("innerAngleDegrees", &T::innerAngleDegrees, range(0.0, 180.0)),
-                               field("castShadows", &T::castShadows));
+                               field("castShadows", &T::castShadows), field("shadowCached", &T::shadowCached),
+                               field("shadowResolution", &T::shadowResolution), field("shadowPriority", &T::shadowPriority));
     }
 };
 

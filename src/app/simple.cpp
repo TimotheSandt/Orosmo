@@ -47,8 +47,12 @@ thread_local bool freeThread = false;
 struct Scene::Owned
 {
     using Key = std::tuple<int, float, float, float, float, float, float, float>;
+    using MeshHandle = orosmo::core::Handle<rd::Mesh>;
     std::vector<Entity> entities;
-    std::map<Key, orosmo::core::Handle<rd::Mesh>> meshes;
+    std::map<Key, MeshHandle> meshes; // shared : shapes that cast no shadow
+    // A shadow is cast per mesh : a casting shape has its own, taken back for the next identical one when it is destroyed.
+    std::map<Key, std::vector<MeshHandle>> spare;
+    std::map<std::uint64_t, std::pair<Key, MeshHandle>> own; // by entity
 };
 
 Scene::Scene() : owned_(std::make_unique<Owned>()) {}
@@ -173,6 +177,27 @@ namespace
 constexpr float kDeadZone = 0.2f;
 constexpr int kCube = 0, kSphere = 1, kPlane = 2;
 const char *const kFixedSystem = "oro.fixedUpdate";
+
+std::uint64_t keyOf(Entity entity) { return (static_cast<std::uint64_t>(entity.generation) << 32) | entity.index; }
+
+rd::ShadowSettings shadowSettings(ShadowQuality quality)
+{
+    rd::ShadowSettings settings{};
+    if (quality == ShadowQuality::High)
+        return settings;
+    const bool low = quality == ShadowQuality::Low;
+    settings.cascadeResolution = settings.spotResolution = low ? 256 : 512;
+    settings.cascadeCount = low ? 2 : 3;
+    settings.atlasSize = low ? 1024 : 2048;
+    settings.pcfRadius = low ? 0 : 1;
+    settings.maxDistance = low ? 40.0f : 60.0f;
+    if (low)
+        settings.cascadeUpdateInterval = {1, 4, 8, 16};
+    else
+        settings.cascadeUpdateInterval = {1, 2, 4, 8};
+    settings.maxViewUpdatesPerFrame = low ? 4 : 6;
+    return settings;
+}
 
 // The generator of `Color::random()`, one for the program.
 struct ColorSource
@@ -328,9 +353,10 @@ Game &Game::setWindowSize(int width, int height)
     return *this;
 }
 
-Game &Game::enableShadows()
+Game &Game::enableShadows(ShadowQuality quality)
 {
     settings_.shadows = true;
+    shadowQuality_ = quality;
     return *this;
 }
 
@@ -458,6 +484,11 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         if (link->game != nullptr)
             detach();
     });
+    if (rd::ShadowFeature *shadows = app_->shadows())
+    {
+        if (auto set = shadows->setSettings(shadowSettings(shadowQuality_)); !set) // before any shape reads the receiver group
+            fail("shadows: " + set.error().message);
+    }
     startServices();
     unknownActions_.clear();
     refusedLogged_.clear();
@@ -534,6 +565,13 @@ void Game::release(Scene &scene)
     for (const auto &[shape, handle] : scene.owned_->meshes)
         (void)app_->resources().meshes.remove(handle);
     scene.owned_->meshes.clear();
+    for (const auto &[shape, handles] : scene.owned_->spare)
+        for (const auto handle : handles)
+            (void)app_->resources().meshes.remove(handle);
+    scene.owned_->spare.clear();
+    for (const auto &[entity, mesh] : scene.owned_->own)
+        (void)app_->resources().meshes.remove(mesh.second);
+    scene.owned_->own.clear();
 }
 
 void Game::stopScene()
@@ -779,8 +817,24 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
         return scn::kNullEntity;
     }
     const Scene::Owned::Key key{kind, shape.size.x, shape.size.y, shape.size.z, shape.color.r, shape.color.g, shape.color.b, shape.color.a};
-    auto found = owner.owned_->meshes.find(key);
-    if (found == owner.owned_->meshes.end())
+    const bool casts = app_->shadows() != nullptr && kind != kPlane; // a ground only receives
+    Scene::Owned::MeshHandle handle{};
+    bool have = false;
+    if (casts)
+    {
+        if (auto &spare = owner.owned_->spare[key]; !spare.empty())
+        {
+            handle = spare.back();
+            spare.pop_back();
+            have = true;
+        }
+    }
+    else if (const auto found = owner.owned_->meshes.find(key); found != owner.owned_->meshes.end())
+    {
+        handle = found->second;
+        have = true;
+    }
+    if (!have)
     {
         const glm::vec4 color{shape.color.r, shape.color.g, shape.color.b, shape.color.a};
         rd::MeshBuilder builder(rd::MeshLayout::kColored);
@@ -810,12 +864,22 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
             made->setProgram(*receiver);
             made->setMaterialGroup(shadows->receiverGroup());
         }
-        found = owner.owned_->meshes.emplace(key, *mesh).first;
+        handle = *mesh;
+        if (!casts)
+            owner.owned_->meshes.emplace(key, handle);
     }
     app::MeshRenderer renderer;
-    renderer.mesh = found->second;
-    renderer.castShadows = app_->shadows() != nullptr && kind != kPlane; // a ground only receives
-    return track(owner, app_->spawn(renderer, at(shape.position)));
+    renderer.mesh = handle;
+    renderer.castShadows = casts;
+    const Entity entity = track(owner, app_->spawn(renderer, at(shape.position)));
+    if (casts)
+    {
+        if (entity == scn::kNullEntity)
+            owner.owned_->spare[key].push_back(handle);
+        else
+            owner.owned_->own.emplace(keyOf(entity), std::pair{key, handle});
+    }
+    return entity;
 }
 
 // ── Scene ────────────────────────────────────────────────────────────────────
@@ -877,6 +941,11 @@ void Scene::destroy(Entity entity)
         return;
     (void)app().world().destroy(entity);
     std::erase(owned_->entities, entity);
+    if (const auto found = owned_->own.find(keyOf(entity)); found != owned_->own.end())
+    {
+        owned_->spare[found->second.first].push_back(found->second.second);
+        owned_->own.erase(found);
+    }
 }
 
 bool Scene::exists(Entity entity) const { return allowedHere("exists") && game_->app_->world().alive(entity); }
@@ -1060,6 +1129,53 @@ void Scene::bind(const std::string &action, std::initializer_list<Input> inputs)
 {
     Actions &target = actions_.actions_.contains(action) || !game_->actions_.actions_.contains(action) ? actions_ : game_->actions_;
     target.add(action, inputs);
+}
+
+namespace
+{
+// The component `type` of `entity`, to change ; null with a warning when the entity has none.
+template <class T> T *componentOf(app::Application &application, scn::ComponentType<T> type, Entity entity, const char *call)
+{
+    T *component = application.world().get(entity, type);
+    if (component == nullptr)
+        LOG_WARNING(std::string(call) + ": this object does not exist or is not of that kind");
+    return component;
+}
+} // namespace
+
+void Scene::setCastShadows(Entity shape, bool casts)
+{
+    if (allowedHere("setCastShadows"))
+        if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, shape, "setCastShadows"))
+            mesh->castShadows = casts && app().shadows() != nullptr;
+}
+
+void Scene::setStatic(Entity shape, bool fixed)
+{
+    if (allowedHere("setStatic"))
+        if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, shape, "setStatic"))
+            mesh->staticShadow = fixed;
+}
+
+void Scene::setShadowCached(Entity light, bool cached)
+{
+    if (allowedHere("setShadowCached"))
+        if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setShadowCached"))
+            component->shadowCached = cached;
+}
+
+void Scene::setShadowResolution(Entity light, std::uint32_t pixels)
+{
+    if (allowedHere("setShadowResolution"))
+        if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setShadowResolution"))
+            component->shadowResolution = pixels;
+}
+
+void Scene::setShadowPriority(Entity light, int priority)
+{
+    if (allowedHere("setShadowPriority"))
+        if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setShadowPriority"))
+            component->shadowPriority = priority;
 }
 
 void Scene::changeScene(std::string name)
