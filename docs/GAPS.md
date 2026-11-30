@@ -825,3 +825,10 @@ publiés ensemble ; `init` rejeté : seule la file est remise (G405).
 | G609 | Gain de la boucle parallèle non mesuré | `position()` depuis `parallelFor` est correct (file par fil) ; aucun banc ne compare à une boucle simple. | — |
 | G610 | Garde partielle contre les fils qui tournent seuls | Objets, lumières, caméra, `changeScene`, `quit` et boucles parallèles sont refusés avec un message ; les lectures d'entrées, `data`, `app()` et un `std::thread` créé à la main ne le sont pas. | — |
 | G611 | Ombres : une forme = un maillage ; pas de résolution par objet ni d'ombres précalculées | Les formes qui projettent ne partagent plus leur maillage (le caster est par maillage). Qualité par objet : à confirmer par l'auteur ; deux résolutions pour une lumière : lot « ombres » ; précalcul : REN-16. | Lots suivants |
+| G640 | Son lu en entier en mémoire | `audio::loadClip` décode tout le fichier au premier appel, sur le fil principal (environ 23 Mo par minute de stéréo), et le garde jusqu'à `detach` ; ni lecture en continu ni préchargement. | Son avancé |
+| G641 | Son non écouté sur une carte son | Les tests (`tests/audio`, `tests/app/simple_sound_tests.cpp`) vérifient les échantillons, sans carte son ; `audio::Device` n'est pas couvert par un test automatique. Windows et macOS : compilation par la CI seulement. | Essai de l'auteur |
+| G642 | Obstacles : approximation | Pas d'échos ni de diffraction ; 5 rayons, boîte, ellipsoïde ou triangles (sans arbre : un maillage lourd coûte cher) ; la boîte d'un modèle animé est celle de sa pose de repos. | Son avancé |
+| G643 | Placement simple | Atténuation en 1/distance et balance gauche-droite : ni devant/derrière, ni effet Doppler, ni sortie à plus de deux canaux ; l'appareil qui disparaît n'est pas rouvert avant le prochain `attach`. | Son avancé |
+| G644 | Appels du son limités aux scènes | Un `Service` ou un fil ne joue pas de son (refusé comme le reste) : il le demande par `onMainThread` ou `publish`. | — |
+| G645 | Pause et volumes d'un coup | `pauseSounds` n'agit que sur les sons en cours ; une pause coupe sans fondu. | — |
+

@@ -136,6 +136,75 @@ setShadowMaxDistance(caillou, 25.0f);        // au-delà de 25 m de la caméra, 
 setShadowMaxDistance(80.0f);                 // tous les objets de la scène (game.setShadowMaxDistance : du jeu)
 ```
 
+## Son
+
+Fichiers WAV, MP3, FLAC et OGG ; chemins relatifs comme pour les textures. Sans carte son (serveur de construction,
+exécution sans fenêtre), tout marche en silence.
+
+```cpp
+playSound("saut.wav");                                   // non placé : entendu pareil partout
+playSoundAt("choc.wav", positionOf(balle));              // en 3D : plus faible au loin, d'un côté ou de l'autre
+Sound moteur = playSoundOn("moteur.wav", voiture, Loop); // part de l'objet et le suit
+Sound musique = playMusic("theme.mp3");                  // en boucle, mix Music
+
+musique.setVolume(0.5f);                                 // aussi pause(), resume(), stop(), playing()
+musique.fadeOut(2.0f);
+playSound("tir.wav", {.volume = 0.7f, .range = 40.0f});  // aussi .loop, .fadeIn, .mix, .distance
+```
+
+Un `Sound` peut être gardé ou ignoré ; une fois fini, ses appels ne font rien. Un fichier illisible arrête le jeu avec son
+nom. `.distance` (2 m par défaut) est la distance jusqu'à laquelle un son placé garde son volume, qui est ensuite divisé
+par deux à chaque doublement ; au-delà de `.range`, il est muet (0 : pas de limite).
+
+### Volumes et catégories
+
+```cpp
+game.setVolume(Mix::Master, 0.8f);                       // Master, Music, Effects, Voice (ou setVolume dans une scène)
+createSoundCategory("pas", Mix::Effects);                // une catégorie, avec son volume
+playSound("pas.wav", {.category = "pas"});
+setVolume("pas", 0.5f);
+
+for (Sound &s : playingSounds()) { }                     // aussi playingSounds("pas"), (Mix::Music), playingSoundsOf(voiture)
+stopSounds("pas");                                       // aussi pauseSounds, resumeSounds : tout, catégorie ou mix
+pauseSoundsOf(voiture);                                  // aussi resumeSoundsOf, stopSoundsOf
+setSoundsVolumeOf(voiture, 0.3f);                        // ses sons, présents et à venir
+```
+
+Les volumes et les catégories sont ceux du jeu : ils restent d'une scène à l'autre. **Un changement de scène arrête tous
+les sons**, ceux des `Monitor` compris.
+
+### Auditeur
+
+La caméra par défaut. `setListener(position, direction)` le place ailleurs (jusqu'à la fin de la scène),
+`listenWithCamera()` revient à la caméra.
+
+### Obstacles
+
+Un obstacle déclaré arrête et étouffe le son qui doit le traverser. Il n'y a pas d'échos. Les autres objets ne comptent
+pas.
+
+```cpp
+setAcoustic(mur, Acoustic::Concrete);                    // Concrete, Wood, Glass, Cloth
+setAcoustic(porte, {.transmission = 0.4f, .muffle = 0.6f}); // part qui traverse ; part des aigus retirée
+setAcousticShape(statue, AcousticShape::Sphere);         // Box par défaut, à la taille de l'objet
+setAcousticShape(statue, mesh("statue_simple.glb"));     // ou les triangles d'un maillage simple
+removeAcoustic(porte);
+```
+
+Le calcul (quelques rayons de la source vers l'auditeur) est fait sur un fil à part, 30 fois par seconde au plus, à partir
+d'une copie des positions. L'objet qui émet un son ne l'étouffe pas.
+
+### Objet détruit
+
+Par défaut, les sons d'un objet détruit continuent à sa dernière place, sans limite. Cela se règle pour le jeu, par objet
+ou par son ; le plus précis l'emporte.
+
+```cpp
+game.setSoundsAfterDestroy({.keep = true, .maxSeconds = 0.0f});  // 0 : sans limite
+setSoundsAfterDestroy(voiture, {.keep = false});
+playSoundOn("klaxon.wav", voiture, {.afterDestroy = {{.keep = true, .maxSeconds = 2.0f}}});
+```
+
 ## Lissage
 
 Ce que `fixedUpdate` déplace est affiché entre son ancienne et sa nouvelle place : le mouvement reste fluide sur un écran
@@ -254,5 +323,7 @@ l'image. Son interface est dessinée au-dessus mais ne reçoit pas encore les cl
 
 ## Limites
 
+- Son : les fichiers sont lus en entier en mémoire au premier appel (environ 23 Mo par minute de stéréo), sans lecture en
+  continu ; pas d'échos, pas d'effet Doppler.
 - Matériaux PBR complets (relief, métal...) et sauvegarde d'une scène passent encore par `app()`.
 - Modifier le code d'une scène demande de reconstruire et relancer le programme.

@@ -561,3 +561,12 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
   *À confirmer par l'auteur* : `showMenu` (la manette y navigue) distinct de `showView` (affichage en jeu, manette laissée au jeu), et `ApplicationSettings::gamepadNavigation` désactivée par défaut.
 
 - **A101. Programme de départ de l'API simple : défaut ou option ? (2026-11-30, à trancher par l'auteur).** Appliqué : `orosmo init --simple`, le départ ordinaire inchangé. En faire le défaut retirerait des nouveaux projets la logique rechargée à chaud (`src/game/`) et le rechargement des `.cui`, et demanderait de revoir le tutoriel du site et `make e2e-init`.
+
+- **A103. Son (API-15, 2026-11-30) : choix de réalisation à confirmer.** Forme et réponses de l'auteur appliquées (`PROPOSITIONS-ombres-et-son.md` §2 à §4 ; décision de périmètre notée dans `docs/01`). Choix pris, non prévus par `docs/03` ou par la proposition :
+  1. **Place du module** : `include/orosmo/audio`, `src/audio`, `libaudio.a`, niveau 1 de `tools/layers.json` (à côté de `platform`), ne dépend que de `core` ; la façade (`app`) est au-dessus. Le schéma de `docs/03` §1 n'est pas modifié tant que ce n'est pas confirmé.
+  2. **Bibliothèque** : miniaudio 0.11.26 par vcpkg (licence vérifiée : au choix Unlicense ou MIT-0), pour les fichiers WAV, MP3, FLAC et la carte son. Le mixage, le placement et l'étouffement sont écrits dans le module (pas `ma_engine`) pour être testés sur les échantillons. OGG : miniaudio ne le lit pas ; stb_vorbis (paquet `stb`, déjà une dépendance, domaine public ou MIT).
+  3. **Nom** : `playSoundOn` (et non `playOn`), comme au §4, à côté de `playSound` et `playSoundAt`.
+  4. **Obstacles** : `removeAcoustic` ajouté ; l'objet qui émet n'étouffe pas son propre son ; un objet invisible compte encore.
+  5. **Changement de scène** : il arrête tous les sons, **y compris ceux d'un `Monitor`** (une musique commune à toutes les scènes doit être relancée). À confirmer.
+  6. **Sans carte son ou sans fenêtre** : silence, les sons avancent au temps des images. La carte son n'est ouverte qu'au premier son.
+

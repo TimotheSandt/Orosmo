@@ -49,6 +49,13 @@ fil qui tourne seul ; lot 12 : distance maximale des ombres (`setShadowMaxDistan
 simulées seulement). Résultats des lots 5 à 10 (Linux) : `make demo-test` 987 / 987 (1 ignoré) et `make check` au lot 10 ;
 `make e2e-init` aux lots 7 et 9.
 
+Lot 15, son (branche `feat/API-15-son`) : module `audio` (`include/orosmo/audio`, `src/audio` : `loadClip`, `Mixer`,
+`Device`, `OcclusionWorker` ; miniaudio et stb_vorbis) et façade (`app/simple_audio.hpp`, `src/app/simple_audio.cpp` :
+`playSound`, `playSoundAt`, `playSoundOn`, `playMusic`, `Sound`, volumes et catégories, auditeur, `setAcoustic` /
+`setAcousticShape`, `setSoundsAfterDestroy`). Tests : cas `API-15` de `tests/audio/audio_tests.cpp` (sans GPU ni carte
+son) et de `tests/app/simple_sound_tests.cpp`. Démo : l'exemple de `site/.../api-simple.md`, section Son. Manques : G640 à
+G645 ; choix à confirmer : A103.
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

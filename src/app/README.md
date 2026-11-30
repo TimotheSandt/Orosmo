@@ -6,7 +6,7 @@ assemble les modules pour une application. Archive : `libapp.a` (`src/app/`), AP
 lot L13.
 
 Dépend de `sim` (systèmes), `scene` (composants, migration, lecture JSON des champs), `ui` (`ActionRegistry`, `Ui`, police),
-`anim` (`AnimatedModel`, `CrowdRenderer`), `assets` (`ModelLoader`), `renderer` (scène, 2D, lumières, ombres, tonemapping,
+`audio` (mixage, carte son, obstacles : API-15), `anim` (`AnimatedModel`, `CrowdRenderer`), `assets` (`ModelLoader`), `renderer` (scène, 2D, lumières, ombres, tonemapping,
 instanciation), `rhi` (périphérique), `platform` (`Window`, `DynamicLibrary`) et `core` (`FileWatcher`, `FrameTimer`, `Handle`,
 JSON, erreurs, journal).
 
@@ -18,6 +18,7 @@ JSON, erreurs, journal).
 | `default_game.hpp` | `defaultGame()` : table liée (`OROSMO_GAME_STATIC`) ou bibliothèque `game` rechargée ; **L14** `defaultViews()` (`.cui` de `<projet>/src`, `make game BUILD_TYPE=<type>`, en développement) et `defaultSettings(titre)` (jeu, vues, validation et journal `logs/log.log` en debug) ; à inclure par le seul fichier qui crée l'application |
 | `render_components.hpp` | **L13** composants de rendu définis par le moteur : `MeshRenderer`, `LightComponent`, `CameraComponent`, `AnimatedModelComponent`, mode de dessin `DrawMode` (seul, instancié, foule : A73 point 3) ; ressources par `core::Handle<T>` ; réflexion |
 | `simple.hpp` (`<orosmo/orosmo.hpp>`) | **API-01** couche simple `oro` au-dessus d'`Application` (A100) : `Game` (`addScene<S>(nom)`, `run`, rythme de la physique, ombres ; `attach` / `detach` pour piloter la boucle soi-même) et `Scene` (`start`, `update`, `fixedUpdate`, `stop` ; formes, lumières, caméra, clavier / souris / manette, `changeScene`, `data<T>()`, `showView` / `showMenu`, `Color::random`, `frameStats`, fils `every` / `startThread`, `publish` / `read`) ; `Service` (fil propre), `Monitor` (après la scène, interface au-dessus par `Application::addOverlay`). Guide : `site/.../guides/application/api-simple.md` |
+| `simple_audio.hpp` (inclus par `simple.hpp`) | **API-15** son de la couche simple : `Sound`, `SoundOptions`, `Loop`, `Mix`, `AfterDestroy`, `Acoustic`, `AcousticShape` ; membres de `Scene` et `Game` (`playSound`, `playSoundAt`, `playSoundOn`, `playMusic`, volumes, catégories, auditeur, obstacles) ; `src/app/simple_audio.cpp` sur le module [`audio`](../audio/README.md) |
 | `resource_pool.hpp` | `ResourcePool<T>` : objets possédés désignés par `core::Handle<T>` (génération : une poignée retirée ne retombe jamais sur un autre objet) |
 | `scene_render_system.hpp` | `SceneRenderSystem` : `update` (transformations, lecteurs, lumières), `applyCamera`, `dispatch` (skinning hors passe, A75.2), `draw` ; `SceneResources`, `registerRenderComponents`, `SceneRenderStats` |
 | `game_module.hpp` | `GameModule` : `load(settings)` (développement, rechargement à chaud), `fromApi(api, cibles)` (version finale statique), `update(dt)`, `reload()`, `replace(api)` (statique), `stop()`, état (`version`, `failedReloads`, `lastError`, `systems`, `actions`, `components`, `params`, `orphanComponents`, `removeOrphanComponents`, `lastMigrations`, `missingActions`) |
