@@ -431,6 +431,7 @@ ifeq ($(DETECTED_OS),Windows)
 	@powershell -NoProfile -Command "Copy-Item -Path 'shaders' -Destination '$(DIST_PKG_DIR)/shaders' -Recurse -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'res/fonts','res/themes' -Destination '$(DIST_PKG_DIR)/res' -Recurse -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/engine-sdk/examples/minimal/main.cpp','tools/engine-sdk/examples/minimal/Makefile' -Destination '$(DIST_PKG_DIR)/examples/minimal' -Force"
+	@powershell -NoProfile -Command "Remove-Item -Recurse -Force -ErrorAction SilentlyContinue '$(DIST_PKG_DIR)/examples/complet'; Copy-Item -Path 'tools/engine-sdk/examples/complet' -Destination '$(DIST_PKG_DIR)/examples' -Recurse -Force"
 else
 	@rm -rf "$(_DIST_STAGING)"
 	@mkdir -p "$(DIST_PKG_DIR)/includes" "$(DIST_PKG_DIR)/lib/debug" "$(DIST_PKG_DIR)/lib/release" \
@@ -455,6 +456,7 @@ else
 	@mkdir -p "$(DIST_PKG_DIR)/res" "$(DIST_PKG_DIR)/examples/minimal"
 	@cp -r res/fonts res/themes "$(DIST_PKG_DIR)/res/"
 	@cp tools/engine-sdk/examples/minimal/main.cpp tools/engine-sdk/examples/minimal/Makefile "$(DIST_PKG_DIR)/examples/minimal/"
+	@rm -rf "$(DIST_PKG_DIR)/examples/complet" && cp -r tools/engine-sdk/examples/complet "$(DIST_PKG_DIR)/examples/complet"
 endif
 	@# deps/ : bibliothèques tierces du moteur (celles de ce build), statiques, sans chargeur Vulkan ni OpenGL (contrat A76).
 	@sh tools/package-deps.sh "$(VCPKG_INSTALLED_DIR)" "$(DIST_PKG_DIR)/deps"
