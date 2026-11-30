@@ -262,14 +262,15 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-01 shadows and scene changes leave no validation error")
+    TEST_CASE("API-01 scene changes leave no validation error; without a game library none is asked for")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(rhi::toString(backend));
             Harness h(backend);
-            h.game.addScene<Menu>("menu").addScene<Level>("level").enableShadows();
+            h.game.addScene<Menu>("menu").addScene<Level>("level");
+            CHECK_FALSE(Game("no game library").settings().game.has_value());
             h.start("menu");
             h.frames(2);
             h.game.simulateKey(Key::Enter, true);

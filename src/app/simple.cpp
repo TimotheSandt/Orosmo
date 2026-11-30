@@ -140,12 +140,6 @@ Game &Game::setWindowSize(int width, int height)
     return *this;
 }
 
-Game &Game::enableShadows()
-{
-    settings_.shadows = true;
-    return *this;
-}
-
 int Game::run(const std::string &firstScene)
 {
     if (!factories_.contains(firstScene))
@@ -348,7 +342,6 @@ Entity Game::spawnShape(int kind, const Shape &shape)
     }
     app::MeshRenderer renderer;
     renderer.mesh = found->second;
-    renderer.castShadows = settings_.shadows && kind != kPlane;
     return track(app_->spawn(renderer, at(shape.position)));
 }
 
@@ -400,7 +393,6 @@ Entity Scene::sunLight(Vec3 direction, Color color, float intensity)
     light.color = {color.r, color.g, color.b};
     light.intensity = intensity;
     light.direction = direction;
-    light.castShadows = game_->settings_.shadows;
     return game_->track(app().spawn(light));
 }
 

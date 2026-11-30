@@ -40,6 +40,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -194,10 +195,21 @@ class Game
   public:
     // `argc` / `argv` give the command line options (--help lists them).
     explicit Game(std::string title, int argc = 0, char **argv = nullptr)
-        : Game(orosmo::app::defaultSettings(std::move(title)), argc, argv)
+        : Game(simpleSettings(std::move(title)), argc, argv)
     {
     }
     explicit Game(orosmo::app::ApplicationSettings settings, int argc = 0, char **argv = nullptr);
+    // `defaultSettings`, without the game library when the project has none (no src/game/) : nothing to warn about.
+    static orosmo::app::ApplicationSettings simpleSettings(std::string title)
+    {
+        orosmo::app::ApplicationSettings settings = orosmo::app::defaultSettings(std::move(title));
+#if !defined(OROSMO_GAME_STATIC)
+        std::error_code ignored;
+        if (!std::filesystem::exists(orosmo::app::GameSource::resolveGameLibrary("game"), ignored))
+            settings.game.reset();
+#endif
+        return settings;
+    }
     Game(const Game &) = delete;
     Game &operator=(const Game &) = delete;
     ~Game();
@@ -213,7 +225,6 @@ class Game
     // Rate of every scene that does not ask for another (`Scene::setPhysicsRate`) : 60 by default ; 1 to 1000.
     Game &setPhysicsRate(int stepsPerSecond);
     Game &setWindowSize(int width, int height);
-    Game &enableShadows();
 
     // Runs the game from `firstScene` until `quit` or the window closes. Returns the exit code for `main`.
     int run(const std::string &firstScene);

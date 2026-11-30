@@ -818,3 +818,4 @@ publiés ensemble ; `init` rejeté : seule la file est remise (G405).
 | G602 | API simple incomplète | Pas de modèles animés, de textures ni de matériaux PBR, ni de sauvegarde sans passer par `app()`. Pas encore d'exemple complet ni de projet de départ `orosmo init` dans ce style. | Lots suivants d'API-01 |
 | G603 | Scènes non rechargées à chaud | Elles vivent dans l'exécutable : modifier leur code demande de reconstruire et relancer. Piste : bibliothèque rechargée, valeurs recopiées par nom, à essayer à part. | Après API-01 |
 | G604 | Entrées de l'API simple essayées sans fenêtre seulement | Clavier simulé (`Game::simulateKey`) et manette simulée ; clavier et souris réels non essayés par un test. | — |
+| G605 | Pas d'ombres dans l'API simple | Les formes simples utilisent le programme par défaut, qui ne reçoit pas les ombres (G240) : aucune méthode ne les propose. | Lot suivant d'API-01 |
