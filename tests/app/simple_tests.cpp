@@ -1253,6 +1253,48 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("API-11 size, rotation and visibility are read and changed like the position")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Turned : Scene
+            {
+                void start() override
+                {
+                    const Entity box = cube();
+                    CHECK(scaleOf(box) == Vec3{1.0f});
+                    scale(box).y = 3.0;
+                    CHECK(scaleOf(box) == Vec3{1.0f, 3.0f, 1.0f});
+                    setScale(box, 2.0f);
+                    CHECK(scaleOf(box) == Vec3{2.0f});
+                    setRotation(box, {0.0f, 30.0f, 0.0f});
+                    CHECK(rotationOf(box).y == doctest::Approx(30.0f).epsilon(0.001));
+                    rotate(box, {0.0f, 15.0f, 0.0f});
+                    CHECK(rotationOf(box).y == doctest::Approx(45.0f).epsilon(0.001));
+                    CHECK(visibleOf(box));
+                    setVisible(box, false);
+                    CHECK_FALSE(visibleOf(box));
+                    const Entity arm = model(makeSimpleArm());
+                    setVisible(arm, false);
+                    CHECK_FALSE(visibleOf(arm));
+                    destroy(box);
+                    CHECK(scaleOf(box) == Vec3{1.0f}); // gone : a warning, and nothing breaks
+                    scale(box).x = 5.0;
+                    setVisible(box, true);
+                    data<Log>().updates = 1;
+                }
+            };
+            Harness h(backend);
+            h.game.addScene<Turned>("turned");
+            h.start("turned");
+            h.frames(2);
+            CHECK(h.game.data<Log>().updates == 1);
+            CHECK(h.game.error().empty());
+        }
+    }
+
     TEST_CASE("API-01 attach refuses an unknown first scene")
     {
         REQUIRE_GPU_ALLOWED();

@@ -1314,6 +1314,70 @@ void Scene::setPosition(Entity entity, Position where)
         LOG_WARNING("setPosition: this object does not exist (destroyed ?)");
 }
 
+Position &Scene::scale(Entity entity)
+{
+    thread_local Position nothing{1.0}; // somewhere to write that nothing reads
+    nothing = Position{1.0};
+    if (!allowedHere("scale"))
+        return nothing;
+    if (scn::Transform *transform = app().world().editTransform(entity))
+        return transform->scale;
+    LOG_WARNING("scale: this object does not exist (destroyed ?)");
+    return nothing;
+}
+
+Vec3 Scene::scaleOf(Entity entity) const
+{
+    if (!allowedHere("scaleOf"))
+        return Vec3{1.0f};
+    if (const scn::Transform *transform = std::as_const(game_->app_->world()).transform(entity))
+        return Vec3(transform->scale);
+    LOG_WARNING("scaleOf: this object does not exist (destroyed ?)");
+    return Vec3{1.0f};
+}
+
+Vec3 Scene::rotationOf(Entity entity) const
+{
+    if (!allowedHere("rotationOf"))
+        return Vec3{0.0f};
+    if (const scn::Transform *transform = std::as_const(game_->app_->world()).transform(entity))
+        return Vec3(glm::degrees(glm::eulerAngles(transform->rotation)));
+    LOG_WARNING("rotationOf: this object does not exist (destroyed ?)");
+    return Vec3{0.0f};
+}
+
+void Scene::rotate(Entity entity, Vec3 degrees)
+{
+    if (!allowedHere("rotate"))
+        return;
+    if (scn::Transform *transform = app().world().editTransform(entity))
+        transform->rotation = glm::normalize(orosmo::core::DQuat(glm::radians(Position(degrees))) * transform->rotation);
+}
+
+void Scene::setVisible(Entity entity, bool visible)
+{
+    if (!allowedHere("setVisible"))
+        return;
+    scn::World &world = app().world();
+    if (app::MeshRenderer *mesh = world.get(entity, app().components().mesh))
+        mesh->visible = visible;
+    else if (app::AnimatedModelComponent *model = world.get(entity, app().components().animatedModel))
+        model->visible = visible;
+    else
+        LOG_WARNING("setVisible: this object does not exist or cannot be seen");
+}
+
+bool Scene::visibleOf(Entity entity) const
+{
+    if (!allowedHere("visibleOf"))
+        return false;
+    const scn::World &world = std::as_const(game_->app_->world());
+    if (const app::MeshRenderer *mesh = world.get(entity, game_->app_->components().mesh))
+        return mesh->visible;
+    const app::AnimatedModelComponent *model = world.get(entity, game_->app_->components().animatedModel);
+    return model != nullptr && model->visible;
+}
+
 void Scene::setScale(Entity entity, Vec3 scale)
 {
     if (!allowedHere("setScale"))

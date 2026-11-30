@@ -141,6 +141,18 @@ plus rapide que la physique. `update` et l'écran voient cette place intermédia
 les règles du jeu vont donc dans `fixedUpdate`. `teleport(objet, place)` déplace sans glissement ;
 `game.setSmoothing(false)` désactive le lissage (avec lui, l'affichage a au plus un pas de physique de retard).
 
+## Taille, rotation, visibilité
+
+Comme la position, chaque valeur se lit et se change :
+
+```cpp
+scale(caisse).y = 2.0;            // ou setScale(caisse, 2.0f) ; scaleOf(caisse) pour lire
+setRotation(caisse, {0, 45, 0});  // degrés ; rotate(caisse, {0, 10, 0}) tourne davantage ; rotationOf(caisse)
+setVisible(caisse, false);        // plus dessinée ni ombre ; visibleOf(caisse)
+```
+
+La rotation lue peut s'écrire autrement que celle donnée (plusieurs triplets d'angles décrivent la même).
+
 ## Textures et modèles 3D
 
 ```cpp

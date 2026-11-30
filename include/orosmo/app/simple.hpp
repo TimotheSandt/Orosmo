@@ -393,9 +393,19 @@ class Scene
     // in a loop the picture waits for (`parallelFor` in `update` / `fixedUpdate`), with nothing created or destroyed meanwhile.
     // Never from a thread that runs on its own (`every`, `startThread`, `Service`) : the picture reads while it would write.
     void setPosition(Entity entity, Position where);
+    // Size factor (1 : as created), like `position` : `scale(e).y = 2`, `scaleOf(e)` to read, `setScale(e, 2.0f)`.
+    Position &scale(Entity entity);
+    Vec3 scaleOf(Entity entity) const;
     void setScale(Entity entity, Vec3 scale);
+    void setScale(Entity entity, float uniform) { setScale(entity, Vec3{uniform}); }
     // Absolute rotation, in degrees around X, then Y, then Z.
     void setRotation(Entity entity, Vec3 degrees);
+    // The rotation in degrees. Several triplets describe one rotation : the one read may differ from the one set.
+    Vec3 rotationOf(Entity entity) const;
+    void rotate(Entity entity, Vec3 degrees); // turns further, around the axes of the world
+    // A hidden shape or model is not drawn and casts no shadow ; it keeps its place.
+    void setVisible(Entity entity, bool visible);
+    bool visibleOf(Entity entity) const;
 
     // ── Lights and camera ──
     // `direction` : where the light goes (from the sun to the ground).
