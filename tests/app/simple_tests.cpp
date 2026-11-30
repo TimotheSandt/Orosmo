@@ -242,6 +242,32 @@ orosmo::assets::Model makeSimpleArm()
     return m;
 }
 
+// A horizontal square of side `side`, around its origin : a model that is not a skinned one.
+orosmo::assets::Model makePlate(float side)
+{
+    namespace as = orosmo::assets;
+    as::Model m;
+    as::MeshPrimitive prim;
+    const float h = side * 0.5f;
+    for (const auto &[x, z] : {std::pair{-h, -h}, std::pair{h, -h}, std::pair{h, h}, std::pair{-h, h}})
+    {
+        prim.positions.emplace_back(x, 0.0f, z);
+        prim.normals.emplace_back(0.0f, 1.0f, 0.0f);
+        prim.uv0.emplace_back(0.0f, 0.0f);
+    }
+    prim.indices = {0, 2, 1, 0, 3, 2};
+    prim.material = 0;
+    m.meshes.push_back({"plate", {prim}});
+    m.materials.push_back({});
+    m.materials.back().doubleSided = true;
+    m.nodes.resize(1);
+    m.nodes[0].name = "plate";
+    m.nodes[0].mesh = 0;
+    m.scenes.push_back({"s", {0}});
+    m.defaultScene = 0;
+    return m;
+}
+
 // An application driven picture by picture, the picture lasting what the test says.
 struct Harness
 {
@@ -1433,6 +1459,60 @@ TEST_SUITE("app/simple/gpu")
             CHECK_FALSE(models.contains(box().shadowModel));
             CHECK(h.game.error().empty());
             CHECK(h.application->device().validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("API-13 the simpler mesh of a shadow casts where the object is")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Over : Scene
+            {
+                void start() override
+                {
+                    plane({.size = {14.0f, 1.0f, 14.0f}});
+                    // A small cube whose shadow is cast by a wide plate : the dark area grows, beside the cube.
+                    const Entity box = cube({.position = {3.0f, 2.0f, 0.0f}, .size = {0.5f, 0.5f, 0.5f}});
+                    sunLight({-0.5f, -1.0f, 0.0f});
+                    ambientLight(0.2f);
+                    placeCamera({0.0f, 12.0f, 7.0f}, {0.0f, 0.0f, 0.0f});
+                    if (data<Log>().fixed == 1)
+                        CHECK(setShadowLod(box, {{mesh(makePlate(2.5f)), 1.0f}}));
+                }
+            };
+            const auto picture = [&](int variant) {
+                orosmo::core::ManualClock clock;
+                auto settings = testSettings(backend, &clock);
+                settings.width = settings.height = 128;
+                Game game(settings);
+                game.addScene<Over>("over").enableShadows();
+                game.data<Log>().fixed = variant;
+                auto created = app::Application::create(game.settings());
+                REQUIRE(created.has_value());
+                REQUIRE(game.attach(**created, "over").has_value());
+                for (int i = 0; i < 4; ++i)
+                    REQUIRE((*created)->frame().has_value());
+                auto image = (*created)->readOutput();
+                REQUIRE(image.has_value());
+                CHECK((*created)->device().validationErrorCount() == 0);
+                CHECK(game.error().empty());
+                game.detach();
+                return *image;
+            };
+            const auto small = picture(0);
+            const auto wide = picture(1);
+            std::size_t added = 0;
+            std::size_t right = 0;
+            for (std::size_t i = 0; i < wide.rgba.size(); i += 4)
+                if (wide.rgba[i] + 20 < small.rgba[i])
+                {
+                    ++added;
+                    right += (i / 4) % wide.width > wide.width / 2 ? 1u : 0u;
+                }
+            CHECK(added > 100);
+            CHECK(right * 10 > added * 9); // where the cube is, not at the origin of the world
         }
     }
 

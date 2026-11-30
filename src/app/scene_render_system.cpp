@@ -344,6 +344,7 @@ struct SceneRenderSystem::Impl
         if (proxy == nullptr)
             return false;
         proxy->setTransform(world);
+        proxy->renderModel().placeMeshes(); // jamais dessiné : ses casters lisent la matrice des maillages
         if (auto added = ensureModelCasters(handle, *proxy, fixed); !added)
             return std::unexpected(added.error());
         return true;
@@ -464,8 +465,7 @@ core::Result<> SceneRenderSystem::update(float dt)
                 if (!c.visible || c.mode != DrawMode::kSingle)
                     return;
                 play(c.model);
-                if (c.castShadows)
-                    play(c.shadowModel);
+                play(c.shadowModel); // avance même sans projeter : il reste à l'heure du modèle
             });
     s.world->view(s.types.mesh)
         .each(
