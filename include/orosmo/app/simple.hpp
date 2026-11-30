@@ -41,7 +41,6 @@
 #include <string>
 #include <string_view>
 #include <tuple>
-#include <typeindex>
 #include <utility>
 #include <vector>
 
@@ -229,7 +228,7 @@ class Game
     // Same objects as `Scene::data<T>()` (to set them before `run`).
     template <class T> T &data()
     {
-        auto &slot = data_[std::type_index(typeid(T))];
+        auto &slot = data_[&kDataKey<T>];
         if (!slot)
             slot = std::make_shared<T>();
         return *static_cast<T *>(slot.get());
@@ -292,7 +291,9 @@ class Game
     bool inFixedStep_ = false;
     Position nowhere_{0.0}; // what `position` of a missing entity refers to
 
-    std::map<std::type_index, std::shared_ptr<void>> data_;
+    // One address per type, without RTTI (docs/03 §7) : `data<T>()` may be called at every physics step.
+    template <class T> static inline const char kDataKey = 0;
+    std::map<const void *, std::shared_ptr<void>> data_;
 };
 
 template <class T> T &Scene::data()
