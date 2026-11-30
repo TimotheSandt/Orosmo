@@ -1339,6 +1339,37 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("API-08 update changing one coordinate leaves the others exact for the physics")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Half : Scene
+            {
+                Entity box{};
+                void start() override { box = cube(); }
+                void fixedUpdate(float) override
+                {
+                    const Position here = positionOf(box);
+                    data<std::vector<double>>().push_back(here.x);
+                    position(box).x += 1.0;
+                }
+                void update(float) override { position(box).y += 0.125; } // another coordinate than the physics moves
+            };
+            Harness h(backend);
+            h.game.addScene<Half>("half").setPhysicsRate(10);
+            h.start("half");
+            h.frames(1);
+            auto &exact = h.game.data<std::vector<double>>();
+            exact.clear();
+            h.frames(16, std::chrono::milliseconds(25));
+            REQUIRE(exact.size() == 4);
+            for (std::size_t i = 1; i < exact.size(); ++i)
+                CHECK(exact[i] - exact[i - 1] == doctest::Approx(1.0));
+        }
+    }
+
     TEST_CASE("API-01 attach refuses an unknown first scene")
     {
         REQUIRE_GPU_ALLOWED();

@@ -947,15 +947,18 @@ void Game::showExact()
         const scn::Transform *now = std::as_const(world).transform(object.entity);
         if (now == nullptr)
             continue;
-        // Each part on its own : what `update` changed since wins, the rest goes back to the exact state.
+        // Each coordinate on its own : what `update` changed since wins, the rest goes back to the exact state.
         const Smoothed::Place seen = Smoothed::of(*now);
         scn::Transform *t = world.editTransform(object.entity);
-        if (seen.position == object.shown.position)
-            t->position = object.current.position;
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            if (seen.position[axis] == object.shown.position[axis])
+                t->position[axis] = object.current.position[axis];
+            if (seen.scale[axis] == object.shown.scale[axis])
+                t->scale[axis] = object.current.scale[axis];
+        }
         if (seen.rotation == object.shown.rotation)
             t->rotation = object.current.rotation;
-        if (seen.scale == object.shown.scale)
-            t->scale = object.current.scale;
     }
 }
 

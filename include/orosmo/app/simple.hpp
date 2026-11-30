@@ -439,7 +439,7 @@ class Scene
 
     // ── Parallel loops the picture waits for (call them from `update` or `fixedUpdate`) ──
     // `fn(i)` for i in [0, count) on the threads of the game and this one ; returns when all is done. `fn` may use `position`,
-    // `setPosition` and `positionOf` for DIFFERENT objects, none of them parent or child of another of the loop ; nothing is created or destroyed meanwhile ; what it shares
+    // `setPosition` and `positionOf` for DIFFERENT objects, none of them an ancestor of another of the loop ; nothing is created or destroyed meanwhile ; what it shares
     // between elements is yours to protect (`std::atomic`).
     // Small batches taken one after the other : right when elements cost differently. `grain` : elements per batch (0 : chosen,
     // and fewer than 8 elements are done on the spot).
