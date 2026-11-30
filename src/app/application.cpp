@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
+#include <vector>
 #include <string>
 #include <system_error>
 #include <utility>
@@ -195,6 +196,12 @@ struct Application::Impl
     std::unique_ptr<ui::Ui> ui;
     std::optional<GameModule> game;
     std::unique_ptr<ViewHost> views; // après le jeu et l'interface : détruit avant eux
+    struct Overlay
+    {
+        std::unique_ptr<ui::Ui> ui;
+        std::unique_ptr<ViewHost> host; // détruit avant son `ui`
+    };
+    std::vector<Overlay> overlays;
 
     renderer::RenderTarget composed;
     renderer::RenderTarget resized; // image en cours à une nouvelle taille : devient `composed` si elle réussit (revue PR #37)
@@ -230,6 +237,7 @@ struct Application::Impl
         onExit = nullptr;
         onUi = nullptr;
         onUpdate = nullptr;
+        overlays.clear();
         views.reset(); // l'arbre de la vue part avant la bibliothèque de jeu qui a pu le construire
         game.reset();  // retire ses actions de l'interface et ses systèmes de la simulation
         ui.reset();
@@ -613,6 +621,12 @@ core::Result<bool> Application::frame()
         if (!s.gamepadNavigation)
             input.navigation.clear();
         s.ui->update(input, {static_cast<float>(viewW), static_cast<float>(viewH)});
+        for (const auto &overlay : s.overlays)
+        {
+            ui::InputFrame none; // affichage seul : aucune entrée
+            none.deltaTime = dt;
+            overlay.ui->update(none, {static_cast<float>(viewW), static_cast<float>(viewH)});
+        }
     }
     if (s.onUi)
         s.onUi(*this, time);
@@ -669,6 +683,8 @@ core::Result<bool> Application::frame()
     {
         renderer::DrawList list;
         s.ui->draw(list);
+        for (const auto &overlay : s.overlays)
+            overlay.ui->draw(list);
         ok = s.canvas->render(*encoder, list, {composed.color(0), rhi::Format::kRGBA8Unorm, size}, true);
     }
     if (ok)
@@ -714,6 +730,39 @@ core::Result<bool> Application::frame()
     if (auto presented = s.device->present(); !presented && presented.error().code != ErrorCode::kBusy)
         return std::unexpected(presented.error());
     return !s.quit;
+}
+
+core::Result<ViewHost *> Application::addOverlay()
+{
+    Impl &s = *impl_;
+    if (!s.ui)
+        return makeError(ErrorCode::kUnsupported, "Application::addOverlay: created with settings.ui = false");
+    if (s.ui->updating())
+        return makeError(ErrorCode::kBusy, "Application::addOverlay during Ui::update");
+    Impl::Overlay overlay;
+    overlay.ui = std::make_unique<ui::Ui>(*s.font);
+    if (!s.settings.theme.empty())
+    {
+        if (auto theme = overlay.ui->themes().load(s.resourceDirectory / s.settings.theme); !theme)
+            return std::unexpected(theme.error());
+    }
+    overlay.host = std::make_unique<ViewHost>(*overlay.ui);
+    ViewHost *host = overlay.host.get();
+    s.overlays.push_back(std::move(overlay));
+    return host;
+}
+
+bool Application::removeOverlay(ViewHost *overlay)
+{
+    return std::erase_if(impl_->overlays, [overlay](const Impl::Overlay &o) { return o.host.get() == overlay; }) != 0;
+}
+
+ui::Ui *Application::overlayUi(const ViewHost *overlay) noexcept
+{
+    for (const auto &o : impl_->overlays)
+        if (o.host.get() == overlay)
+            return o.ui.get();
+    return nullptr;
 }
 
 void Application::quit() noexcept { impl_->quit = true; }

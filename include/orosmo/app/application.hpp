@@ -318,6 +318,16 @@ class Application
     // Hôte de la vue racine ; `views()` sans interface : assertion (ENGINE_ASSERT).
     ViewHost &views() noexcept;
 
+    // ── Couches d'interface par-dessus la racine ──────────────────────────────
+    // Une `Ui` de plus (même police et thème), dessinée après la racine, dans l'ordre d'ajout : un affichage qui reste quelle que
+    // soit la vue en dessous (compteur d'images…). Elle ne reçoit ni souris, ni clavier, ni manette. kUnsupported sans interface ;
+    // kBusy pendant une mise à jour de l'interface. L'hôte rendu vit jusqu'à `removeOverlay` ou la fin de l'application.
+    core::Result<ViewHost *> addOverlay();
+    // Faux si `overlay` n'est pas (ou plus) une couche de cette application.
+    bool removeOverlay(ViewHost *overlay);
+    // `Ui` d'une couche (nul si inconnue).
+    ui::Ui *overlayUi(const ViewHost *overlay) noexcept;
+
     // ── Sous-systèmes (API bas niveau) ────────────────────────────────────────
     rhi::Device &device() noexcept;
     rhi::Backend backend() const noexcept;
