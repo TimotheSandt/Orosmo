@@ -495,6 +495,31 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("API-02 attach twice is refused; after detach the same application takes a game again")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.addScene<Level>("level");
+            h.start("level");
+            CHECK((h.game.attach(*h.application, "level").error().code == orosmo::core::ErrorCode::kBusy));
+            h.frames(2);
+            h.game.detach();
+            REQUIRE(h.game.attach(*h.application, "level").has_value());
+            h.frames(1);
+            h.game.data<Log>() = {};
+            h.frames(2);
+            CHECK(h.game.data<Log>().fixed == 2); // one fixed system, not two
+            h.game.detach();
+            Game other(h.game.settings());
+            other.addScene<Level>("level");
+            CHECK(other.attach(*h.application, "level").has_value());
+            other.detach();
+        }
+    }
+
     TEST_CASE("API-01 attach refuses an unknown first scene")
     {
         REQUIRE_GPU_ALLOWED();
@@ -531,7 +556,7 @@ TEST_SUITE("app/simple/gpu")
                     return got.scene == "threaded" && got.seen == 7;
                 }));
                 h.frames(2);
-                std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                CHECK(eventually([&] { return static_cast<Threaded *>(h.game.scene())->ticks > 0; })); // `every` has run
                 h.game.detach();
                 CHECK(stops == 2);
                 Log &log = h.game.data<Log>();
@@ -603,12 +628,16 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(created.has_value());
             h.application = std::move(*created);
             auto layer = h.application->addOverlay();
+            auto second = h.application->addOverlay();
             REQUIRE(layer.has_value());
+            REQUIRE(second.has_value());
             REQUIRE(h.application->overlayUi(*layer) != nullptr);
             h.application->overlayUi(*layer)->setRoot(std::make_unique<orosmo::ui::Button>("above"));
             h.frames(2);
-            CHECK(h.application->removeOverlay(*layer));
+            CHECK(h.application->removeOverlay(*layer)); // the first of two : the other one is left as it was
             CHECK_FALSE(h.application->removeOverlay(*layer));
+            CHECK(h.application->overlayUi(*second) != nullptr);
+            h.frames(1);
             h.frames(1);
             CHECK(h.application->device().validationErrorCount() == 0);
         }

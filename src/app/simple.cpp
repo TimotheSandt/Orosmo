@@ -301,6 +301,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     using orosmo::core::ErrorCode;
     if (!factories_.contains(firstScene))
         return orosmo::core::makeError(ErrorCode::kNotFound, "no scene named '" + firstScene + "' (see addScene)");
+    if (app_ != nullptr) // its objects and meshes belong to that application : detach first
+        return orosmo::core::makeError(ErrorCode::kBusy, "Game::attach: already attached (detach first)");
     app_ = &application;
     error_.clear();
     if (const std::shared_ptr<Link> previous = link_.lock())
@@ -375,6 +377,8 @@ void Game::detach()
         monitors_.clear();
     }
     serviceThreads_.stopAll(); // after the scene : a service sees what `stop()` published
+    if (app_ != nullptr)
+        (void)app_->simulation().removeSystem(kFixedSystem); // another attach registers it again
     app_ = nullptr;
 }
 
