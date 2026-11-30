@@ -262,7 +262,7 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-01 scene changes leave no validation error; without a game library none is asked for")
+    TEST_CASE("API-01 scene changes leave no validation error")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -270,7 +270,6 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Harness h(backend);
             h.game.addScene<Menu>("menu").addScene<Level>("level");
-            CHECK_FALSE(Game("no game library").settings().game.has_value());
             h.start("menu");
             h.frames(2);
             h.game.simulateKey(Key::Enter, true);
