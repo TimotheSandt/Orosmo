@@ -1191,6 +1191,7 @@ TEST_SUITE("app/simple/gpu")
                 h.frames(8, std::chrono::milliseconds(25));
                 for (const double x : seen.shown)
                     CHECK((x < 10.0 || x >= 100.0)); // never on the way of a teleport
+                REQUIRE_FALSE(seen.shown.empty());
                 CHECK(seen.shown.back() >= 100.0);
             }
         }

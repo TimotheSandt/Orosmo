@@ -923,9 +923,17 @@ void Game::showExact()
             continue;
         object.applied = false;
         const scn::Transform *now = std::as_const(world).transform(object.entity);
-        // Changed by `update` since : that change wins.
-        if (now != nullptr && Smoothed::of(*now) == object.shown)
-            Smoothed::write(*world.editTransform(object.entity), object.current);
+        if (now == nullptr)
+            continue;
+        // Each part on its own : what `update` changed since wins, the rest goes back to the exact state.
+        const Smoothed::Place seen = Smoothed::of(*now);
+        scn::Transform *t = world.editTransform(object.entity);
+        if (seen.position == object.shown.position)
+            t->position = object.current.position;
+        if (seen.rotation == object.shown.rotation)
+            t->rotation = object.current.rotation;
+        if (seen.scale == object.shown.scale)
+            t->scale = object.current.scale;
     }
 }
 
@@ -1266,6 +1274,17 @@ void Scene::teleport(Entity entity, Position where)
 {
     if (!allowedHere("teleport"))
         return;
+    // Rotation and scale shown in between go back to their exact values first.
+    if (const auto found = game_->smoothed_->objects.find(keyOf(entity)); found != game_->smoothed_->objects.end() && found->second.applied)
+    {
+        if (scn::Transform *t = app().world().editTransform(entity))
+        {
+            if (t->rotation == found->second.shown.rotation)
+                t->rotation = found->second.current.rotation;
+            if (t->scale == found->second.shown.scale)
+                t->scale = found->second.current.scale;
+        }
+    }
     setPosition(entity, where);
     if (const auto found = game_->smoothed_->objects.find(keyOf(entity)); found != game_->smoothed_->objects.end())
     {

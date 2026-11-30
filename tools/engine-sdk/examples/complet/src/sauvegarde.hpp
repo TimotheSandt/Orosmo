@@ -2,6 +2,7 @@
 // Pour la garder entre deux lancements, c'est du C++ normal (un fichier texte).
 #pragma once
 
+#include <cstdio>
 #include <fstream>
 
 struct Sauvegarde
@@ -19,6 +20,7 @@ struct Sauvegarde
     void enregistrer() const
     {
         std::ofstream fichier("record.txt");
-        fichier << record << '\n';
+        if (!(fichier << record << '\n') || !fichier.flush())
+            std::fputs("record.txt : le record n'a pas pu être enregistré\n", stderr);
     }
 };

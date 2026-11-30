@@ -139,7 +139,7 @@ setShadowPriority(soleil, 1);                // servie d'abord quand la place ma
 Ce que `fixedUpdate` déplace est affiché entre son ancienne et sa nouvelle place : le mouvement reste fluide sur un écran
 plus rapide que la physique. `update` et l'écran voient cette place intermédiaire, `fixedUpdate` toujours la place exacte :
 les règles du jeu vont donc dans `fixedUpdate`. `teleport(objet, place)` déplace sans glissement ;
-`game.setSmoothing(false)` désactive le lissage (une image de retard au plus avec lui).
+`game.setSmoothing(false)` désactive le lissage (avec lui, l'affichage a au plus un pas de physique de retard).
 
 ## Textures et modèles 3D
 

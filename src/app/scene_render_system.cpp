@@ -372,7 +372,7 @@ struct SceneRenderSystem::Impl
                 const auto value = i < shadowed.size() ? shadowed[i] : std::pair<std::uint32_t, std::int32_t>{0, 0};
                 if (value == appliedShadows[i])
                     continue;
-                renderer::LightShadowParams params;
+                renderer::LightShadowParams params = shadows->lightParams(i); // plans et fondu d'un projecteur gardés
                 params.maxResolution = value.first;
                 params.priority = value.second;
                 shadows->setLightParams(i, params);

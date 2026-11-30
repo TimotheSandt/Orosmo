@@ -147,6 +147,8 @@ class ShadowFeature : public RenderFeature
     // Lumières lues à chaque image (mobilité, mode, position, direction) ; non possédé.
     void setLights(const LightManager *lights) noexcept { lights_ = lights; }
     void setLightParams(std::size_t lightIndex, const LightShadowParams &params);
+    // Réglages actuels de cette lumière (valeurs par défaut s'il n'y en a pas).
+    LightShadowParams lightParams(std::size_t lightIndex) const { return paramsFor(lightIndex); }
     // Change les réglages ; un changement de taille d'atlas recrée les atlas (le groupe récepteur change : relire receiverGroup).
     core::Result<> setSettings(const ShadowSettings &settings);
     const ShadowSettings &settings() const noexcept { return settings_; }
