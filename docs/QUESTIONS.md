@@ -575,4 +575,5 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
   4. **Obstacles** : `removeAcoustic` ajouté ; l'objet qui émet n'étouffe pas son propre son ; un objet invisible compte encore.
   5. **Changement de scène** : il arrête tous les sons, **y compris ceux d'un `Monitor`** (une musique commune à toutes les scènes doit être relancée). À confirmer.
   6. **Sans carte son ou sans fenêtre** : silence, les sons avancent au temps des images. La carte son n'est ouverte qu'au premier son.
+  7. **Rendu du son par le programme (revue de la PR #67, 2026-12-01)** : ajout de `Game::setManualSoundRendering(bool)`. Sans elle, une application sans fenêtre avançait les sons à chaque image **et** par les appels à `mixer().render`, soit deux fois. En mode manuel : aucune carte son ouverte, aucune avance par les images. Défaut inchangé. Alternative écartée : deviner à partir des appels à `render` (une lecture de contrôle suffirait à changer le comportement).
 

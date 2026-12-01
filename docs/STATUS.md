@@ -78,6 +78,16 @@ Deux points de G625 faits ensuite : `Scene::destroy` d'un parent libère ce qui 
 niveaux de détail, maillages texturés, réglages d'ombre ; sons selon `setSoundsAfterDestroy`), et `Scene::bind` est
 refusé depuis un fil qui tourne seul (`src/app/simple.cpp`, deux cas `API review` de `tests/app/simple_tests.cpp`).
 
+Deuxième revue de la PR #67 (2026-12-01) : `castShadows` écrit par le jeu gardé sous une distance d'ombre ;
+`Game::setManualSoundRendering` pour un programme qui produit les échantillons ; un changement de scène libère ce que les
+moniteurs gardent des objets accrochés à ceux de la scène ; un jeu passé à une autre application depuis un pas physique
+arrête ce pas ; `setLod` sans le modèle de base ; clip bouclé plus court repris à la même phase ; sphère d'une ombre dédiée
+sous une échelle parentale non uniforme ; une ombre dédiée plus proche prend la tuile d'une plus lointaine, et les cascades
+sont redessinées l'image où un objet perd la sienne ; image des casters mobiles d'un projecteur comparée dans sa pose
+(`shadow_receiver.glsl`, Vulkan et OpenGL) ; fermeture vérifiée dans la sauvegarde de l'exemple complet. Tests : cas
+`API review` de `tests/app/simple_tests.cpp` et `simple_sound_tests.cpp`, `followPlayer` de
+`tests/anim/animated_model_tests.cpp`, deux cas `API-14` de `tests/renderer/shadow_tests.cpp`. Reste : G626, G646, G647.
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

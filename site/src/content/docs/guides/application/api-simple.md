@@ -153,7 +153,7 @@ setShadowImportance(caillou, ShadowImportance::Minor);     // plus d'ombre au-de
 - Pour les formes et les modèles, avec l'ombre du soleil (`sunLight`). Les projecteurs gardent l'ombre ordinaire.
 - Pas de limite de nombre, mais chaque ombre dédiée est une image de plus à dessiner : un avertissement est noté au-delà
   de 8. Quand la place manque (environ 12 en qualité `High`, 13 en `Medium`, 14 en `Low`, moins avec des projecteurs ombrés), les objets les plus loin de la
-  caméra gardent l'ombre ordinaire.
+  caméra gardent l'ombre ordinaire (un objet qui s'approche reprend l'image du plus loin).
 - `ShadowImportance` est un raccourci : `setShadow` ou `setShadowMaxDistance` appelés ensuite l'emportent. Il ne choisit
   pas de maillage simplifié (`setShadowLod`).
 - La sphère qui cadre l'image est calculée sur l'objet au repos (agrandie de moitié pour un modèle animé) : une animation
@@ -175,7 +175,9 @@ image. Les tailles sont réduites, d'abord au loin, pour que tout tienne dans la
 ## Son
 
 Fichiers WAV, MP3, FLAC et OGG ; chemins relatifs comme pour les textures. Sans carte son (serveur de construction,
-exécution sans fenêtre), tout marche en silence.
+exécution sans fenêtre), tout marche en silence : les sons avancent au temps des images. Un programme qui produit
+lui-même les échantillons (`game.mixer().render(...)`) l'annonce avec `game.setManualSoundRendering()` : aucune carte son
+n'est ouverte et seuls ses appels font avancer les sons.
 
 ```cpp
 playSound("saut.wav");                                   // non placé : entendu pareil partout
