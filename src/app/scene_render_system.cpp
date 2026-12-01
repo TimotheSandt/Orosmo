@@ -371,6 +371,8 @@ struct SceneRenderSystem::Impl
         if (!(radius > 0.0f))
             return {};
         const float scale = std::max({glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2]))});
+        if (!(radius * scale > 0.0f)) // objet réduit à un point : rien à cadrer
+            return {};
         return {((static_cast<std::uint64_t>(entity.generation) << 32) | entity.index) + 1, glm::vec3(world * glm::vec4(center, 1.0f)), radius * scale};
     }
 

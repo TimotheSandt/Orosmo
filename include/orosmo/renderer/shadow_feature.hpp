@@ -81,6 +81,7 @@ static_assert(offsetof(ShadowGpuData, cascadeRect) == 256 && offsetof(ShadowGpuD
 static_assert(offsetof(ShadowGpuData, directional) == 384 && offsetof(ShadowGpuData, filter) == 400 && offsetof(ShadowGpuData, atlas) == 416);
 static_assert(offsetof(ShadowGpuData, spotMatrix) == 432 && offsetof(ShadowGpuData, spotRect) == 944 && offsetof(ShadowGpuData, spotParams) == 1072);
 static_assert(offsetof(ShadowGpuData, spotPosition) == 1200 && offsetof(ShadowGpuData, spotDirection) == 1328);
+static_assert(offsetof(ShadowTileData, rect) == 64 && offsetof(ShadowTileData, params) == 80);
 static_assert(sizeof(ShadowTileData) == 96 && offsetof(ShadowGpuData, cascadeMoving) == 1456 && offsetof(ShadowGpuData, spotMoving) == 1840);
 static_assert(offsetof(ShadowGpuData, dedicated) == 2608 && sizeof(ShadowGpuData) == 14896 && sizeof(ShadowGpuData) <= 16384);
 

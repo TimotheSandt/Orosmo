@@ -1639,6 +1639,11 @@ TEST_SUITE("app/simple/gpu")
                         setShadowImportance(arm, ShadowImportance::Normal);
                         destroy(first);
                     }
+                    if (picture == 9)
+                    {
+                        setShadow(arm, Shadow::Dedicated);
+                        setScale(arm, 0.0f); // nothing to frame : the pictures go on
+                    }
                 }
             };
             const auto picture = [&](int variant) {
@@ -1706,6 +1711,9 @@ TEST_SUITE("app/simple/gpu")
             CHECK(box().castShadows);
             h.frames(3);
             CHECK(arm().dedicatedRadius == 0.0f);
+            CHECK(h.application->shadows()->stats().dedicatedViews == 0);
+            h.frames(3);
+            CHECK(arm().dedicatedRadius > 0.0f);
             CHECK(h.application->shadows()->stats().dedicatedViews == 0);
             CHECK(h.application->device().validationErrorCount() == 0);
             CHECK(h.game.error().empty());

@@ -102,13 +102,23 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
             }
             coord.z -= shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * params.x * params.y;
             visibility = shadowPcf(orosmoShadowAtlas, coord, texel, radius);
-            // Deux résolutions : à l'ombre si l'une des deux images le dit.
+            break;
+        }
+        // Deux résolutions : à l'ombre si l'une des deux images le dit. L'image des casters mobiles a son propre cadrage : la
+        // première cascade qui contient le point dans la sienne.
+        for (int c = 0; c < count; ++c)
+        {
             const OrosmoShadowTile moving = orosmoShadows.cascadeMoving[c];
-            if (moving.params.z != 0.0)
+            if (moving.params.z == 0.0)
+            {
+                continue;
+            }
+            const vec3 coord = (moving.matrix * vec4(position + n * (orosmoShadows.filtering.w * moving.params.x), 1.0)).xyz;
+            if (orosmoInsideTile(coord.xy, moving.rect, margin) && coord.z >= 0.0 && coord.z <= 1.0)
             {
                 visibility = min(visibility, orosmoOrthoTile(moving.matrix, moving.rect, moving.params, position, n, nDotL, margin, false));
+                break;
             }
-            break;
         }
         const int dedicated = int(orosmoShadows.atlas.w);
         for (int d = 0; d < dedicated; ++d)
