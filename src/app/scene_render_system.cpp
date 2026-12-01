@@ -381,7 +381,14 @@ struct SceneRenderSystem::Impl
     {
         if (!(radius > 0.0f))
             return {};
-        const float scale = std::max({glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2]))});
+        // Borne supérieure de l'étirement maximal : plus grande somme de ligne de MᵀM (exacte sans cisaillement ; une échelle
+        // parentale non uniforme suivie d'une rotation étire plus que la norme de chaque colonne).
+        const glm::mat3 linear(world);
+        const glm::mat3 gram = glm::transpose(linear) * linear;
+        float stretch = 0.0f;
+        for (int i = 0; i < 3; ++i)
+            stretch = std::max(stretch, std::abs(gram[i][0]) + std::abs(gram[i][1]) + std::abs(gram[i][2]));
+        const float scale = std::sqrt(stretch);
         if (!(radius * scale > 0.0f)) // objet réduit à un point : rien à cadrer
             return {};
         return {((static_cast<std::uint64_t>(entity.generation) << 32) | entity.index) + 1, glm::vec3(world * glm::vec4(center, 1.0f)), radius * scale};

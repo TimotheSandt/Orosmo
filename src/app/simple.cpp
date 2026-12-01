@@ -52,6 +52,18 @@ namespace
 {
 // True on the threads of `every`, `startThread` and `Service` : the engine is not theirs.
 thread_local bool freeThread = false;
+
+// An object and all that hangs on it : what destroying it takes away.
+std::vector<Entity> family(const orosmo::scene::World &world, Entity entity)
+{
+    std::vector<Entity> found{entity};
+    for (std::size_t i = 0; i < found.size(); ++i)
+    {
+        const std::vector<Entity> children = world.children(found[i]);
+        found.insert(found.end(), children.begin(), children.end());
+    }
+    return found;
+}
 } // namespace
 
 // What a scene (or monitor) made : identical shapes share one mesh.
@@ -76,7 +88,8 @@ struct Scene::Owned
     struct ShadowState
     {
         Entity entity{};
-        bool casts = true;
+        bool casts = true;   // asked by the game
+        bool written = true; // what the component was last given : another value there is a new choice of the game
         bool tooFar = false;
         float maxDistance = -1.0f; // negative : the one of the scene ; 0 : no limit
     };
@@ -552,10 +565,12 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
                                                    beforeStep();
                                                    inFixedStep_ = true;
                                                    scene_->fixedUpdate(static_cast<float>(step.dt));
-                                                   for (std::size_t i = 0; app_ != nullptr && i < monitors_.size(); ++i)
+                                                   // `link` : cut by a reattach, `app_` : null after a detach.
+                                                   const auto left = [this, &link] { return link->game == nullptr || app_ == nullptr; };
+                                                   for (std::size_t i = 0; !left() && i < monitors_.size(); ++i)
                                                        monitors_[i]->fixedUpdate(static_cast<float>(step.dt));
                                                    inFixedStep_ = false;
-                                                   if (app_ == nullptr) // detached from a fixed step
+                                                   if (left()) // detached or reattached from a fixed step
                                                        return;
                                                    afterStep();
                                                    for (Button &b : buttons_) // a press or release is seen by one step only
@@ -720,10 +735,17 @@ void Game::release(Scene &scene)
         app_->ui().setRoot(nullptr);
     }
     scn::World &world = app_->world();
+    // The world takes the descendants with them : what a monitor (or the scene) keeps about those goes too.
+    std::vector<Entity> gone;
     for (const Entity entity : scene.owned_->entities)
         if (world.alive(entity))
+        {
+            const std::vector<Entity> taken = family(world, entity);
+            gone.insert(gone.end(), taken.begin(), taken.end());
             (void)world.destroy(entity);
+        }
     scene.owned_->entities.clear();
+    forgetDestroyed(gone, &scene);
     for (const auto &[shape, handle] : scene.owned_->meshes)
         (void)app_->resources().meshes.remove(handle);
     scene.owned_->meshes.clear();
@@ -1435,7 +1457,7 @@ bool Scene::setDetails(Entity object, std::vector<DetailLevel> levels, bool shad
             if (model->model != base)
                 if (auto *from = app().animatedModel(model->model))
                     // Only the clip asked by `play` : a level without it must not bring an older one back.
-                    if (auto *own = app().animatedModel(base); own->current() == from->current())
+                    if (auto *own = app().animatedModel(base); own != nullptr && own->current() == from->current())
                         if (auto followed = own->followPlayer(*from); !followed)
                             LOG_WARNING("setLod: ", followed.error().message);
             model->model = base;
@@ -1569,20 +1591,21 @@ void Scene::destroy(Entity entity)
     scn::World &world = app().world();
     // The world takes the descendants with it : what is kept about each of them goes too, whoever made it (this scene, or a
     // monitor whose object hangs on one of the scene). Their sounds follow the settings of destroyed objects (`updateAudio`).
-    std::vector<Entity> gone{entity};
-    for (std::size_t i = 0; i < gone.size(); ++i)
-    {
-        const std::vector<Entity> children = world.children(gone[i]);
-        gone.insert(gone.end(), children.begin(), children.end());
-    }
+    const std::vector<Entity> gone = family(world, entity);
     (void)world.destroy(entity);
+    game_->forgetDestroyed(gone, nullptr);
+}
+
+void Game::forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasing)
+{
     for (const Entity one : gone)
     {
-        if (game_->scene_)
-            game_->scene_->forget(one);
-        for (const auto &monitor : game_->monitors_)
-            monitor->forget(one);
-        game_->smoothed_->objects.erase(keyOf(one));
+        if (scene_ && scene_.get() != releasing)
+            scene_->forget(one);
+        for (const auto &monitor : monitors_)
+            if (monitor.get() != releasing) // the one being released frees everything itself
+                monitor->forget(one);
+        smoothed_->objects.erase(keyOf(one));
     }
 }
 
@@ -1933,7 +1956,7 @@ void Scene::setCastShadows(Entity shape, bool casts)
         {
             mesh->castShadows = casts && app().shadows() != nullptr;
             if (const auto found = owned_->shadows.find(keyOf(shape)); found != owned_->shadows.end())
-                found->second.casts = mesh->castShadows;
+                found->second.casts = found->second.written = mesh->castShadows;
         }
 }
 
@@ -2042,9 +2065,9 @@ float &Scene::shadowDistance(Entity object)
         shadow.entity = object;
         const scn::World &world = std::as_const(app().world());
         if (const app::MeshRenderer *mesh = world.get(object, app().components().mesh))
-            shadow.casts = mesh->castShadows;
+            shadow.casts = shadow.written = mesh->castShadows;
         else if (const app::AnimatedModelComponent *model = world.get(object, app().components().animatedModel))
-            shadow.casts = model->castShadows;
+            shadow.casts = shadow.written = model->castShadows;
     }
     return shadow.maxDistance;
 }
@@ -2070,9 +2093,9 @@ void Game::applyShadowDistances(Scene &scene)
             if (scene.owned_->shadows.contains(key))
                 continue;
             if (const app::MeshRenderer *mesh = std::as_const(world).get(entity, app_->components().mesh))
-                scene.owned_->shadows.emplace(key, Scene::Owned::ShadowState{entity, mesh->castShadows, false, -1.0f});
+                scene.owned_->shadows.emplace(key, Scene::Owned::ShadowState{entity, mesh->castShadows, mesh->castShadows, false, -1.0f});
             else if (const app::AnimatedModelComponent *model = std::as_const(world).get(entity, app_->components().animatedModel))
-                scene.owned_->shadows.emplace(key, Scene::Owned::ShadowState{entity, model->castShadows, false, -1.0f});
+                scene.owned_->shadows.emplace(key, Scene::Owned::ShadowState{entity, model->castShadows, model->castShadows, false, -1.0f});
         }
     }
     const Position eye(app_->camera().position());
@@ -2089,17 +2112,18 @@ void Game::applyShadowDistances(Scene &scene)
         const double distance = glm::length(Position(place->worldPosition) - eye);
         // Back only a little inside the limit : no flicker on the edge.
         shadow.tooFar = limit > 0.0f && distance > static_cast<double>(shadow.tooFar ? limit * 0.95f : limit);
-        const bool casts = shadow.casts && !shadow.tooFar;
+        // The choice of the game stays apart from what the distance hides.
+        const auto apply = [&shadow](bool now, auto &&component) {
+            if (now != shadow.written) // written by the game on the component since
+                shadow.casts = now;
+            shadow.written = shadow.casts && !shadow.tooFar;
+            if (now != shadow.written)
+                component()->castShadows = shadow.written;
+        };
         if (const app::MeshRenderer *mesh = std::as_const(world).get(shadow.entity, app_->components().mesh))
-        {
-            if (mesh->castShadows != casts)
-                world.get(shadow.entity, app_->components().mesh)->castShadows = casts;
-        }
+            apply(mesh->castShadows, [&] { return world.get(shadow.entity, app_->components().mesh); });
         else if (const app::AnimatedModelComponent *model = std::as_const(world).get(shadow.entity, app_->components().animatedModel))
-        {
-            if (model->castShadows != casts)
-                world.get(shadow.entity, app_->components().animatedModel)->castShadows = casts;
-        }
+            apply(model->castShadows, [&] { return world.get(shadow.entity, app_->components().animatedModel); });
         ++it;
     }
 }

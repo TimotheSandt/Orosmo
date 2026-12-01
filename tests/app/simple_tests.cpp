@@ -1788,6 +1788,7 @@ TEST_SUITE("app/simple/gpu")
             CHECK(shadowedFine[0] > 100);
             CHECK(shadowedFine[1] > 100);
             CHECK(shadowedCoarse[0] > 100);
+            CHECK(shadowedCoarse[1] > 100); // coarse, but still there
             CHECK(changed[0] < 20);  // the fine picture of the fixed one did not change
             CHECK(changed[1] > 50);  // the coarse one of the moving one did
         }
@@ -1951,6 +1952,9 @@ struct Probe : Scene
     using Scene::setLod;
     using Scene::setPhysicsRate;
     using Scene::setPosition;
+    using Scene::setRotation;
+    using Scene::setScale;
+    using Scene::setShadow;
     using Scene::setShadowImportance;
     using Scene::setShadowMaxDistance;
     using Scene::setShadowResolution;
@@ -2276,6 +2280,12 @@ struct Hanger : Monitor
 {
     void start() override { data<Entity>() = model(makeSimpleArm()); }
 };
+
+// A monitor that counts its fixed steps.
+struct Stepping : Monitor
+{
+    void fixedUpdate(float) override { ++data<Log>().fixed; }
+};
 } // namespace
 
 TEST_SUITE("app/simple/gpu")
@@ -2360,5 +2370,150 @@ TEST_SUITE("app/simple/gpu")
             CHECK(scene.active("jump")); // the keys are still those of the game
         }
     }
-}
 
+    TEST_CASE("API review: a scene change frees what a monitor keeps about its objects hung on the scene")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                if (h.game.sceneName() == "first")
+                    REQUIRE(s.app().world().setParent(s.data<Entity>(), s.cube()).has_value());
+            };
+            h.game.addMonitor<Hanger>();
+            h.game.addScene<Probe>("first").addScene<Probe>("second");
+            h.start("first");
+            h.frames(1);
+            CHECK(h.application->resources().animatedModels.size() == 1);
+            static_cast<Probe *>(h.game.scene())->changeScene("second");
+            h.frames(1);
+            CHECK(h.game.sceneName() == "second");
+            CHECK(h.application->resources().animatedModels.size() == 0);
+            CHECK(h.application->device().validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("API review: a game moved to another application from a fixed step ends that step")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            std::unique_ptr<app::Application> second; // outlives the harness, which detaches
+            Harness h(backend);
+            auto created = app::Application::create(h.game.settings());
+            REQUIRE(created.has_value());
+            second = std::move(*created);
+            int atMove = -1;
+            h.game.data<Hooks>().fixed = [&](Probe &) {
+                if (atMove >= 0)
+                    return;
+                atMove = h.game.data<Log>().fixed;
+                h.game.detach(); // the scene is gone from here on
+                REQUIRE(h.game.attach(*second, "probe").has_value());
+            };
+            h.game.addMonitor<Stepping>();
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            for (int i = 0; i < 3 && atMove < 0; ++i)
+                h.frames(1);
+            REQUIRE(atMove >= 0);
+            CHECK(h.game.data<Log>().fixed == atMove); // no step of the first application reaches the monitors of the second
+            h.game.detach();
+        }
+    }
+
+    TEST_CASE("API review: castShadows written by the game stays under a shadow distance")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low).setShadowMaxDistance(20.0f);
+            Entity box{}, arm{};
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+                box = s.cube({.position = {0.0f, 0.0f, -5.0f}});
+                arm = s.model(makeSimpleArm(), {.position = {1.0f, 0.0f, -5.0f}});
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            h.frames(2);
+            const auto write = [&](bool value) {
+                orosmo::scene::World &world = h.application->world();
+                world.get(box, h.application->components().mesh)->castShadows = value;
+                world.get(arm, h.application->components().animatedModel)->castShadows = value;
+            };
+            for (const bool value : {false, true})
+            {
+                CAPTURE(value);
+                write(value);
+                h.frames(2);
+                CHECK(casts(*h.application, box) == value);
+                CHECK(casts(*h.application, arm) == value);
+            }
+            Probe &scene = *static_cast<Probe *>(h.game.scene());
+            scene.placeCamera({0.0f, 0.0f, 100.0f}, {0.0f, 0.0f, 0.0f}); // hidden by the distance, then back
+            h.frames(2);
+            CHECK_FALSE(casts(*h.application, box));
+            scene.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+            h.frames(2);
+            CHECK(casts(*h.application, box));
+        }
+    }
+
+    TEST_CASE("API review: a dedicated shadow frames all of an object stretched by its parent then turned")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                s.sunLight({-0.2f, -1.0f, -0.1f});
+                s.placeCamera({0.0f, 6.0f, 8.0f}, {0.0f, 0.0f, 0.0f});
+                const Entity parent = s.cube();
+                s.setScale(parent, Vec3{4.0f, 1.0f, 1.0f});
+                const Entity child = s.cube();
+                s.setRotation(child, {0.0f, 0.0f, 45.0f});
+                REQUIRE(s.app().world().setParent(child, parent).has_value());
+                s.setShadow(child, Shadow::Dedicated);
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            h.frames(2);
+            const auto &data = h.application->shadows()->gpuData();
+            REQUIRE(data.atlas.w == 1.0f);
+            const float side = data.dedicated[0].params.x * static_cast<float>(h.application->shadows()->settings().dedicatedResolution);
+            CHECK(side >= 2.0f * 4.0f * std::sqrt(0.75f)); // the sphere of a unit cube, stretched four times
+        }
+    }
+
+    TEST_CASE("API review: setLod copes with the base model taken away by the program")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            Entity tree{};
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+                tree = s.model(makeSimpleArm(), {.position = {0.0f, 0.0f, -5.0f}});
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            Probe &scene = *static_cast<Probe *>(h.game.scene());
+            const auto base = std::as_const(h.application->world()).get(tree, h.application->components().animatedModel)->model;
+            CHECK(scene.setLod(tree, {{mesh(makeSimpleArm()), 2.0f}}));
+            h.frames(2); // the level is shown
+            CHECK(h.application->resources().animatedModels.remove(base));
+            CHECK(scene.setLod(tree, {}));
+            h.frames(1);
+        }
+    }
+}
