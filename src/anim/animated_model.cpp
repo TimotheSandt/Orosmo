@@ -325,6 +325,12 @@ core::Result<> AnimatedModel::update(float dt)
     return applyPose();
 }
 
+core::Result<> AnimatedModel::stop()
+{
+    currentTime_ = 0.0f;
+    return setPose(rest_);
+}
+
 core::Result<> AnimatedModel::setPose(const Pose &pose)
 {
     if (pose.nodes.size() != rest_.nodes.size())

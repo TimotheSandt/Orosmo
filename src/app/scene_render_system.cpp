@@ -286,13 +286,10 @@ struct SceneRenderSystem::Impl
                 break;
             }
         ModelCasters casters{handle, &model.renderModel(), {}, mobility};
-        std::vector<std::size_t> drawn; // les maillages de la scène choisie, une fois chacun
+        // Un caster par dessin (nœud, primitive) : une géométrie partagée par plusieurs nœuds projette depuis chacun.
         for (const auto &item : model.renderModel().items())
-            if (std::find(drawn.begin(), drawn.end(), item.mesh) == drawn.end())
-                drawn.push_back(item.mesh);
-        for (const std::size_t i : drawn)
         {
-            auto id = shadows->addMeshCaster(model.renderModel().mesh(i), renderer::Aabb::empty(), mobility);
+            auto id = shadows->addMeshCaster(model.renderModel().mesh(item.mesh), renderer::Aabb::empty(), mobility);
             if (!id)
             {
                 for (const auto added : casters.ids)
@@ -346,6 +343,17 @@ struct SceneRenderSystem::Impl
         return &it->second;
     }
 
+    // Chaque caster d'un modèle à la place de son dessin, telle que le modèle est posé maintenant.
+    core::Result<> placeModelCasters(core::Handle<anim::AnimatedModel> handle, const anim::AnimatedModel &model)
+    {
+        for (const ModelCasters &c : modelCasters)
+            if (c.handle == handle)
+                for (std::size_t i = 0; i < c.ids.size() && i < model.renderModel().drawCount(); ++i)
+                    if (auto set = shadows->setCasterPlacement(c.ids[i], model.renderModel().itemMatrix(i)); !set)
+                        return set;
+        return {};
+    }
+
     // Casters du modèle d'ombre d'une entité, posé à `world` ; faux si l'entité n'en a pas (ou plus).
     core::Result<bool> castFromProxy(core::Handle<anim::AnimatedModel> handle, const glm::mat4 &world, bool fixed)
     {
@@ -356,6 +364,9 @@ struct SceneRenderSystem::Impl
         proxy->renderModel().placeMeshes(); // jamais dessiné : ses casters lisent la matrice des maillages
         if (auto added = ensureModelCasters(handle, *proxy, fixed); !added)
             return std::unexpected(added.error());
+        if (shadows != nullptr)
+            if (auto placed = placeModelCasters(handle, *proxy); !placed)
+                return std::unexpected(placed.error());
         return true;
     }
 
@@ -722,6 +733,12 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                         }
                 }
                 model->setTransform(world);
+                if (c.castShadows && s.shadows != nullptr) // a proxy has placed its own
+                    if (auto placed = s.placeModelCasters(c.model, *model); !placed)
+                    {
+                        failure = placed;
+                        return;
+                    }
                 if (auto drawn = model->draw(scene, camera); !drawn)
                 {
                     failure = drawn;

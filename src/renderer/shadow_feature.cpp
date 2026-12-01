@@ -313,6 +313,19 @@ core::Result<> ShadowFeature::setCasterTransparency(CasterId id, const Transpare
     return makeError(ErrorCode::kNotFound, "ShadowFeature::setCasterTransparency: unknown caster");
 }
 
+core::Result<> ShadowFeature::setCasterPlacement(CasterId id, const glm::mat4 &model)
+{
+    for (Caster &c : casters_)
+    {
+        if (c.id == id && !c.object)
+        {
+            c.mesh.placement = model;
+            return {};
+        }
+    }
+    return makeError(ErrorCode::kNotFound, "ShadowFeature::setCasterPlacement: unknown mesh caster");
+}
+
 core::Result<> ShadowFeature::setCasterDedicated(CasterId id, std::uint64_t group, const glm::vec3 &center, float radius)
 {
     for (Caster &c : casters_)
@@ -749,7 +762,7 @@ std::uint64_t ShadowFeature::gatherCasters(const ShadowViewFit &fit, const glm::
             {
                 continue; // REN-39 : ne projette aucune ombre (ni dessin, ni empreinte)
             }
-            const glm::mat4 model = caster.mesh.mesh->modelMatrix();
+            const glm::mat4 model = caster.mesh.placement ? *caster.mesh.placement : caster.mesh.mesh->modelMatrix();
             if (caster.mesh.localBounds.valid() && frustum.test(caster.mesh.localBounds.transformed(model)) == CullResult::kOutside)
             {
                 continue;

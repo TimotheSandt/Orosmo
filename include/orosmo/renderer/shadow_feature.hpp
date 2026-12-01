@@ -187,6 +187,9 @@ class ShadowFeature : public RenderFeature
     // ombrée, dans une vue à eux cadrée sur la sphère (monde ; plusieurs casters : sphères réunies) au lieu des cascades. Les
     // projecteurs les gardent. Sans place dans l'atlas : ombre ordinaire. À redonner quand l'objet bouge. Casters d'un ObjectSet :
     // kUnsupported.
+    // Place de CE caster, à la place de celle du maillage : un maillage partagé par plusieurs nœuds projette depuis chacun
+    // (un caster par place). Casters de maillage seulement. kNotFound.
+    core::Result<> setCasterPlacement(CasterId id, const glm::mat4 &model);
     core::Result<> setCasterDedicated(CasterId id, std::uint64_t group, const glm::vec3 &center, float radius);
     // REN-39 : mode d'ombre d'un caster maillage transparent (défaut : kFull, ombre pleine). kNone : plus dessiné ; kMasked / kDithered :
     // `alpha` et `cutoff` sont lus à chaque image, et leur changement invalide la vue (cache compris) de ce caster. Casters d'un ObjectSet :
@@ -221,6 +224,7 @@ class ShadowFeature : public RenderFeature
         Aabb localBounds;
         CasterMobility mobility = CasterMobility::kStatic;
         TransparentShadow transparency; // REN-39
+        std::optional<glm::mat4> placement{}; // sinon la matrice du maillage
         std::uint64_t group = 0;        // ombre dédiée (0 : aucune) et sphère monde qui la cadre
         glm::vec3 center{0.0f};
         float radius = 0.0f;
