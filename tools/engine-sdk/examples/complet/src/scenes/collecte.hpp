@@ -111,8 +111,10 @@ struct Collecte : oro::Scene
         if (score > sauvegarde.record)
         {
             sauvegarde.record = score;
-            sauvegarde.enregistrer();
+            sauvegarde.aEnregistrer = true;
         }
+        if (sauvegarde.aEnregistrer) // réessayé à la partie suivante tant que l'écriture échoue
+            sauvegarde.aEnregistrer = !sauvegarde.enregistrer();
     }
 
     // Une fonction à vous, comme dans n'importe quelle classe.

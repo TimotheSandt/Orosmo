@@ -9,6 +9,7 @@ struct Sauvegarde
 {
     int record = 0;      // meilleur score de la collecte
     int dernier = 0;     // score de la dernière partie
+    bool aEnregistrer = false; // le record n'est pas encore sur le disque
 
     void charger()
     {
@@ -17,10 +18,15 @@ struct Sauvegarde
             fichier >> record;
     }
 
-    void enregistrer() const
+    // Faux (et un message) si le fichier n'a pas pu être écrit.
+    bool enregistrer() const
     {
         std::ofstream fichier("record.txt");
         if (!(fichier << record << '\n') || !fichier.flush())
+        {
             std::fputs("record.txt : le record n'a pas pu être enregistré\n", stderr);
+            return false;
+        }
+        return true;
     }
 };
