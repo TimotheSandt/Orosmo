@@ -74,6 +74,10 @@ résolution d'ombre arrondie vers le bas, réglages d'ombre d'une application fo
 après rotation. Tests : cas `API review` de `tests/app/simple_tests.cpp`, `API-15 review` de `tests/audio/audio_tests.cpp`.
 Reste : G625, G646.
 
+Deux points de G625 faits ensuite : `Scene::destroy` d'un parent libère ce qui est gardé pour ses descendants (modèles,
+niveaux de détail, maillages texturés, réglages d'ombre ; sons selon `setSoundsAfterDestroy`), et `Scene::bind` est
+refusé depuis un fil qui tourne seul (`src/app/simple.cpp`, deux cas `API review` de `tests/app/simple_tests.cpp`).
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

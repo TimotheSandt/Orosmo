@@ -115,7 +115,7 @@ struct Niveau : Scene
 ```
 
 Les actions communes se déclarent dans `main` (`game.actions().add("pause", {Key::Escape, Pad::Start})`) ; une action de
-scène de même nom la masque. `bind("sauter", {Key::J})` change les touches en cours de jeu. Un nom inconnu arrête le jeu en
+scène de même nom la masque. `bind("sauter", {Key::J})` change les touches en cours de jeu (depuis le fil principal). Un nom inconnu arrête le jeu en
 debug et en dev ; la version finale le note une fois et continue. Un `Monitor` a les mêmes appels et peut déclarer ses
 actions ; un `Service` a `active` et `started` (« a commencé depuis mon dernier passage »).
 
@@ -248,6 +248,9 @@ plus rapide que la physique. `update` et l'écran voient cette place intermédia
 les règles du jeu vont donc dans `fixedUpdate`. ce que `update` écrit par `setPosition`, `setScale` ou `setRotation` reste, même égal à ce qui est
 affiché. `teleport(objet, place)` déplace sans glissement ;
 `game.setSmoothing(false)` désactive le lissage (avec lui, l'affichage a au plus un pas de physique de retard).
+
+`destroy(objet)` détruit aussi ce qui lui est rattaché (`app().world().setParent`) et libère leurs modèles, niveaux,
+textures et réglages ; leurs sons suivent la règle des objets détruits.
 
 ## Taille, rotation, visibilité
 
