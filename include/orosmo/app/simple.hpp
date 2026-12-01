@@ -888,6 +888,8 @@ class Game
     struct Link
     {
         Game *game = nullptr;
+        const orosmo::app::Application *application = nullptr;
+        bool leftSystem = false; // detached during a step : the fixed system is still registered
     };
     std::weak_ptr<Link> link_;
 

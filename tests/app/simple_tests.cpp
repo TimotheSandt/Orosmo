@@ -2061,6 +2061,61 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("API review: after a detach from a fixed step, the same application takes a game again (G647)")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            // 0 : the same game, before any other frame ; 1 : the same game, one frame later ; 2 : another game, one frame
+            // later ; 3 : another game, the first one being destroyed.
+            for (const int again : {0, 1, 2, 3})
+            {
+                CAPTURE(again);
+                orosmo::core::ManualClock clock;
+                auto created = app::Application::create(testSettings(backend, &clock));
+                REQUIRE(created.has_value());
+                app::Application &application = **created;
+                const auto frames = [&](int count) {
+                    for (int i = 0; i < count; ++i)
+                    {
+                        clock.advance(std::chrono::microseconds(16667));
+                        REQUIRE(application.frame().has_value());
+                    }
+                };
+                auto first = std::make_unique<Game>(testSettings(backend, &clock));
+                bool asked = false;
+                first->data<Hooks>().fixed = [&](Probe &) {
+                    if (!asked)
+                    {
+                        asked = true;
+                        first->detach();
+                    }
+                };
+                first->addScene<Probe>("probe");
+                first->addScene<Level>("level");
+                REQUIRE(first->attach(application, "probe").has_value());
+                frames(3);
+                REQUIRE(asked);
+                Game other(testSettings(backend, &clock));
+                other.addScene<Level>("level");
+                if (again == 3)
+                    first.reset();
+                if (again == 1)
+                    frames(1);
+                Game &game = again < 2 ? *first : other;
+                const auto attached = game.attach(application, "level");
+                INFO((attached ? std::string() : attached.error().message));
+                REQUIRE(attached.has_value());
+                frames(1);
+                game.data<Log>() = {};
+                frames(2);
+                CHECK(game.data<Log>().fixed == 2); // one fixed system, and it is the new one
+                game.detach();
+            }
+        }
+    }
+
     TEST_CASE("API review: what update writes on purpose stays, even equal to what is shown ; teleport keeps the scale axis by axis")
     {
         REQUIRE_GPU_ALLOWED();

@@ -556,8 +556,13 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     app_ = &application;
     error_.clear();
     if (const std::shared_ptr<Link> previous = link_.lock())
+    {
         previous->game = nullptr;
-    auto link = std::make_shared<Link>(Link{this});
+        // Detached from a fixed step, and no picture since : the system it left there is removed now.
+        if (previous->leftSystem && previous->application == &application && application.simulation().removeSystem(kFixedSystem))
+            previous->leftSystem = false;
+    }
+    auto link = std::make_shared<Link>(Link{.game = this, .application = &application});
     link_ = link;
     auto added = app_->simulation().addSystem({kFixedSystem, orosmo::sim::Phase::kUpdate, 0, [this, link](orosmo::sim::StepContext &step) {
                                                    if (link->game == nullptr || !scene_)
@@ -591,7 +596,10 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         link->game = nullptr;
         return std::unexpected(added.error());
     }
-    app_->onFrameStart([this, link](app::Application &, const app::FrameTime &) {
+    app_->onFrameStart([this, link](app::Application &running, const app::FrameTime &) {
+        // Outside any step : what a detach from a fixed step could not remove goes now, and another game may attach.
+        if (link->leftSystem && running.simulation().removeSystem(kFixedSystem))
+            link->leftSystem = false;
         if (link->game == nullptr || app_ == nullptr) // detached, the application still runs
             return;
         showExact(); // the places of the last picture are put back before anything runs
@@ -705,8 +713,10 @@ void Game::detach()
     }
     closeAudio();
     serviceThreads_.stopAll(); // after the scene : a service sees what `stop()` published
-    if (app_ != nullptr)
-        (void)app_->simulation().removeSystem(kFixedSystem); // another attach registers it again
+    // Another attach registers it again. Refused during a step : removed at the next picture, or by the next attach.
+    if (app_ != nullptr && !app_->simulation().removeSystem(kFixedSystem))
+        if (const std::shared_ptr<Link> link = link_.lock())
+            link->leftSystem = true;
     {
         const std::lock_guard lock(requestMutex_); // what they captured is released now
         requests_.clear();
