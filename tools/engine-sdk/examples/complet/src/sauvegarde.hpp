@@ -22,7 +22,9 @@ struct Sauvegarde
     bool enregistrer() const
     {
         std::ofstream fichier("record.txt");
-        if (!(fichier << record << '\n') || !fichier.flush())
+        fichier << record << '\n';
+        fichier.close(); // positionne l'échec si l'écriture ou la fermeture a échoué
+        if (!fichier)
         {
             std::fputs("record.txt : le record n'a pas pu être enregistré\n", stderr);
             return false;
