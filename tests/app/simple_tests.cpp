@@ -11,6 +11,7 @@
 #include <orosmo/orosmo.hpp>
 #include <orosmo/platform/gamepad.hpp>
 #include <orosmo/renderer/image.hpp>
+#include <orosmo/renderer/shadow_feature.hpp>
 #include <orosmo/scene/world.hpp>
 #include <orosmo/ui/ui.hpp>
 #include <orosmo/ui/widgets.hpp>
@@ -1513,6 +1514,279 @@ TEST_SUITE("app/simple/gpu")
                 }
             CHECK(added > 100);
             CHECK(right * 10 > added * 9); // where the cube is, not at the origin of the world
+        }
+    }
+
+    TEST_CASE("API-14 a dedicated shadow is sharper than the ordinary one")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Post : Scene
+            {
+                void start() override
+                {
+                    plane({.size = {40.0f, 1.0f, 40.0f}});
+                    const Entity post = cube({.position = {0.0f, 1.2f, 0.0f}, .size = {0.35f, 2.0f, 0.35f}});
+                    sunLight({-0.8f, -1.0f, 0.0f});
+                    ambientLight(0.2f);
+                    placeCamera({0.0f, 9.0f, 6.0f}, {-0.5f, 0.0f, 0.0f});
+                    if (data<Log>().fixed == 1)
+                        setShadow(post, Shadow::Dedicated);
+                }
+            };
+            std::uint32_t views = 0;
+            const auto picture = [&](int variant, bool shadows) {
+                orosmo::core::ManualClock clock;
+                auto settings = testSettings(backend, &clock);
+                settings.width = settings.height = 256;
+                Game game(settings);
+                game.addScene<Post>("post");
+                if (shadows)
+                    game.enableShadows(ShadowQuality::Low); // coarse cascades
+                game.data<Log>().fixed = variant;
+                auto created = app::Application::create(game.settings());
+                REQUIRE(created.has_value());
+                REQUIRE(game.attach(**created, "post").has_value());
+                for (int i = 0; i < 4; ++i)
+                    REQUIRE((*created)->frame().has_value());
+                auto image = (*created)->readOutput();
+                REQUIRE(image.has_value());
+                if (shadows)
+                    views = (*created)->shadows()->stats().dedicatedViews;
+                CHECK((*created)->device().validationErrorCount() == 0);
+                CHECK(game.error().empty());
+                game.detach();
+                return *image;
+            };
+            const auto lit = picture(0, false);
+            const auto ordinary = picture(0, true);
+            CHECK(views == 0);
+            const auto dedicated = picture(1, true);
+            CHECK(views == 1);
+            // How dark each pixel became : a sharp shadow is mostly full or nothing, a coarse one mostly in between.
+            const auto measure = [&](const orosmo::renderer::Image &image) {
+                int darkest = 1;
+                for (std::size_t i = 0; i < image.rgba.size(); i += 4)
+                    darkest = std::max(darkest, lit.rgba[i] - image.rgba[i]);
+                std::pair<std::size_t, std::size_t> seen{0, 0}; // full, partial
+                for (std::size_t i = 0; i < image.rgba.size(); i += 4)
+                {
+                    const int lost = lit.rgba[i] - image.rgba[i];
+                    if (lost * 10 > darkest * 8)
+                        ++seen.first;
+                    else if (lost * 10 > darkest * 2)
+                        ++seen.second;
+                }
+                return seen;
+            };
+            const auto [fullOrdinary, partialOrdinary] = measure(ordinary);
+            const auto [full, partial] = measure(dedicated);
+            CAPTURE(fullOrdinary);
+            CAPTURE(partialOrdinary);
+            CAPTURE(full);
+            CAPTURE(partial);
+            CHECK(full > 100);
+            CHECK(partial * fullOrdinary < partialOrdinary * full);
+            std::size_t changed = 0;
+            for (std::size_t i = 0; i < dedicated.rgba.size(); i += 4)
+                changed += std::abs(dedicated.rgba[i] - ordinary.rgba[i]) > 20 ? 1u : 0u;
+            CHECK(changed > 25);
+        }
+    }
+
+    TEST_CASE("API-14 many dedicated shadows : those without room keep the ordinary one ; importances")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Many : Scene
+            {
+                Entity first{}, arm{};
+                void start() override
+                {
+                    placeCamera({0.0f, 14.0f, 6.0f}, {0.0f, 0.0f, 0.0f});
+                    plane({.size = {30.0f, 1.0f, 30.0f}});
+                    sunLight({-0.5f, -1.0f, 0.0f});
+                    ambientLight(0.2f);
+                    for (int i = 0; i < 20; ++i)
+                    {
+                        const Entity box = cube({.position = {static_cast<float>(i % 5) * 2.5f - 5.0f, 1.0f, static_cast<float>(i / 5) * 2.5f - 3.75f},
+                                                 .size = {1.0f, 0.4f, 1.0f}});
+                        if (i == 0)
+                            first = box;
+                        if (data<Log>().fixed == 1)
+                            setShadow(box, Shadow::Dedicated);
+                    }
+                    if (data<Log>().fixed == 2)
+                    {
+                        arm = model(makeSimpleArm(), {.position = {0.0f, 0.0f, 4.0f}});
+                        setShadowImportance(arm, ShadowImportance::Hero);
+                        setShadowImportance(first, ShadowImportance::Minor); // about 15.7 m away
+                    }
+                }
+                void update(float) override
+                {
+                    const int picture = data<Log>().updates++;
+                    if (data<Log>().fixed != 2)
+                        return;
+                    if (picture == 3)
+                        placeCamera({-5.0f, 6.0f, 0.0f}, {-5.0f, 0.0f, -3.75f}); // near the first cube
+                    if (picture == 6)
+                    {
+                        setShadowImportance(arm, ShadowImportance::Normal);
+                        destroy(first);
+                    }
+                    if (picture == 9)
+                    {
+                        setShadow(arm, Shadow::Dedicated);
+                        setScale(arm, 0.0f); // nothing to frame : the pictures go on
+                    }
+                }
+            };
+            const auto picture = [&](int variant) {
+                orosmo::core::ManualClock clock;
+                auto settings = testSettings(backend, &clock);
+                settings.width = settings.height = 256;
+                Game game(settings);
+                game.addScene<Many>("many").enableShadows(ShadowQuality::Low); // an atlas with room for 14 dedicated shadows
+                game.data<Log>().fixed = variant;
+                auto created = app::Application::create(game.settings());
+                REQUIRE(created.has_value());
+                REQUIRE(game.attach(**created, "many").has_value());
+                for (int i = 0; i < 4; ++i)
+                    REQUIRE((*created)->frame().has_value());
+                auto image = (*created)->readOutput();
+                REQUIRE(image.has_value());
+                const auto &stats = (*created)->shadows()->stats();
+                CHECK(stats.dedicatedViews + stats.dedicatedDropped == (variant == 1 ? 20u : 0u));
+                if (variant == 1)
+                {
+                    CHECK(stats.dedicatedViews > 8);
+                    CHECK(stats.dedicatedDropped > 0);
+                }
+                CHECK((*created)->device().validationErrorCount() == 0);
+                CHECK(game.error().empty());
+                game.detach();
+                return *image;
+            };
+            const auto ordinary = picture(0);
+            const auto dedicated = picture(1);
+            // Every shadow of the ordinary picture is still there (a dropped object keeps it) : dark pixels stay dark nearby.
+            const auto dark = [](const orosmo::renderer::Image &image, int x, int y) { return image.rgba[(static_cast<std::size_t>(y) * image.width + static_cast<std::size_t>(x)) * 4] < 60; };
+            std::size_t all = 0, kept = 0;
+            for (int y = 4; y < 252; ++y)
+                for (int x = 4; x < 252; ++x)
+                {
+                    if (!dark(ordinary, x, y))
+                        continue;
+                    ++all;
+                    bool near = false;
+                    for (int dy = -4; dy <= 4 && !near; ++dy)
+                        for (int dx = -4; dx <= 4 && !near; ++dx)
+                            near = dark(dedicated, x + dx, y + dy);
+                    kept += near ? 1u : 0u;
+                }
+            CAPTURE(all);
+            CAPTURE(kept);
+            CHECK(all > 200);
+            CHECK(kept * 10 > all * 9);
+
+            Harness h(backend);
+            h.game.addScene<Many>("many").enableShadows();
+            h.game.data<Log>().fixed = 2;
+            h.start("many");
+            const auto *scene = static_cast<Many *>(h.game.scene());
+            const auto &types = h.application->components();
+            const auto box = [&] { return *h.application->world().get(scene->first, types.mesh); };
+            const auto arm = [&] { return *h.application->world().get(scene->arm, types.animatedModel); };
+            h.frames(2);
+            CHECK(arm().dedicatedRadius > 0.0f);
+            CHECK(box().dedicatedRadius == 0.0f);
+            CHECK_FALSE(box().castShadows); // Minor, beyond 15 m
+            CHECK(h.application->shadows()->stats().dedicatedViews == 1);
+            h.frames(3);
+            CHECK(box().castShadows);
+            h.frames(3);
+            CHECK(arm().dedicatedRadius == 0.0f);
+            CHECK(h.application->shadows()->stats().dedicatedViews == 0);
+            h.frames(3);
+            CHECK(arm().dedicatedRadius > 0.0f);
+            CHECK(h.application->shadows()->stats().dedicatedViews == 0);
+            CHECK(h.application->device().validationErrorCount() == 0);
+            CHECK(h.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-14 two resolutions for one light : fine for what does not move, coarse for the rest, both seen")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            struct Both : Scene
+            {
+                void start() override
+                {
+                    plane({.size = {14.0f, 1.0f, 14.0f}});
+                    const Entity fixed = cube({.position = {-3.0f, 1.5f, 0.0f}, .size = {1.5f, 0.3f, 1.5f}});
+                    const Entity moving = cube({.position = {3.0f, 1.5f, 0.0f}, .size = {1.5f, 0.3f, 1.5f}});
+                    setRotation(fixed, {0.0f, 30.0f, 0.0f});
+                    setRotation(moving, {0.0f, 30.0f, 0.0f});
+                    setStatic(fixed);
+                    const Entity sun = sunLight({-0.5f, -1.0f, 0.0f});
+                    ambientLight(0.2f);
+                    placeCamera({0.0f, 11.0f, 7.0f}, {0.0f, 0.0f, 0.0f});
+                    setShadowResolution(sun, {.fixed = 1024, .moving = static_cast<std::uint32_t>(data<Log>().fixed)});
+                }
+            };
+            orosmo::renderer::ShadowStats stats;
+            const auto picture = [&](int moving, bool shadows) {
+                orosmo::core::ManualClock clock;
+                auto settings = testSettings(backend, &clock);
+                settings.width = settings.height = 256;
+                Game game(settings);
+                game.addScene<Both>("both");
+                if (shadows)
+                    game.enableShadows();
+                game.data<Log>().fixed = moving;
+                auto created = app::Application::create(game.settings());
+                REQUIRE(created.has_value());
+                REQUIRE(game.attach(**created, "both").has_value());
+                for (int i = 0; i < 12; ++i)
+                    REQUIRE((*created)->frame().has_value());
+                auto image = (*created)->readOutput();
+                REQUIRE(image.has_value());
+                if (shadows)
+                    stats = (*created)->shadows()->stats();
+                CHECK((*created)->device().validationErrorCount() == 0);
+                CHECK(game.error().empty());
+                game.detach();
+                return *image;
+            };
+            const auto lit = picture(64, false);
+            const auto fine = picture(1024, true);
+            const auto coarse = picture(64, true);
+            CHECK(stats.views == 8);         // four cascades, two pictures each
+            CHECK(stats.dropped == 0);
+            CHECK(stats.staticRedraws == 0); // nothing moves : the fine picture is kept
+            std::array<std::size_t, 2> changed{}, shadowedFine{}, shadowedCoarse{}; // left : fixed ; right : moving
+            for (std::size_t i = 0; i < coarse.rgba.size(); i += 4)
+            {
+                const std::size_t side = (i / 4) % coarse.width < coarse.width / 2 ? 0 : 1;
+                changed[side] += std::abs(coarse.rgba[i] - fine.rgba[i]) > 20 ? 1u : 0u;
+                shadowedFine[side] += fine.rgba[i] + 20 < lit.rgba[i] ? 1u : 0u;
+                shadowedCoarse[side] += coarse.rgba[i] + 20 < lit.rgba[i] ? 1u : 0u;
+            }
+            CAPTURE(changed[0]);
+            CAPTURE(changed[1]);
+            CHECK(shadowedFine[0] > 100);
+            CHECK(shadowedFine[1] > 100);
+            CHECK(shadowedCoarse[0] > 100);
+            CHECK(changed[0] < 20);  // the fine picture of the fixed one did not change
+            CHECK(changed[1] > 50);  // the coarse one of the moving one did
         }
     }
 

@@ -59,6 +59,10 @@ struct MeshRenderer
     // Valide : l'ombre est projetée par ce modèle (maillage simplifié), posé à la transformation de l'entité, à la place du
     // maillage ci-dessus. Il doit vivre dans la réserve et n'être donné qu'à UNE entité (la dernière transformation l'emporte).
     core::Handle<anim::AnimatedModel> shadowModel{};
+    // > 0 : ombre dédiée (`ShadowFeature::setCasterDedicated`), cadrée sur la sphère de centre `dedicatedCenter` et de ce rayon,
+    // dans le repère de l'entité. Le maillage ne doit être donné qu'à UNE entité.
+    core::Vec3 dedicatedCenter{0.0f};
+    float dedicatedRadius = 0.0f;
 };
 
 // Lumière. Position : celle de l'entité (Transform monde) ; `direction` (sens de PROPAGATION, comme les fabriques d'A75.10) est
@@ -76,6 +80,9 @@ struct LightComponent
     bool shadowCached = false;           // `ShadowMode::kCached` : casters fixes gardés en cache
     std::uint32_t shadowResolution = 0;  // résolution maximale de ses ombres (0 : celle des réglages)
     std::int32_t shadowPriority = 0;     // plus grand : servi d'abord (atlas et budget)
+    // Deux résolutions : casters fixes gardés dans une image (`shadowResolution`), mobiles redessinés dans une autre.
+    bool shadowSplit = false;
+    std::uint32_t shadowMovingResolution = 0; // 0 : celle des réglages
 };
 
 // Caméra : position de l'entité ; `forward` et `up` tournés par sa rotation monde. La première caméra `active` (ordre dense du
@@ -103,6 +110,8 @@ struct AnimatedModelComponent
     bool visible = true;
     bool castShadows = false;
     core::Handle<anim::AnimatedModel> shadowModel{}; // comme `MeshRenderer::shadowModel` (`kSingle` seulement)
+    core::Vec3 dedicatedCenter{0.0f};                // comme `MeshRenderer` : ombre dédiée si `dedicatedRadius` > 0
+    float dedicatedRadius = 0.0f;
 };
 
 // Noms d'enregistrement dans le `scene::World` (registerRenderComponents).
@@ -142,7 +151,8 @@ template <> struct orosmo::core::Reflect<orosmo::app::MeshRenderer>
         using T = orosmo::app::MeshRenderer;
         return std::make_tuple(field("mesh", &T::mesh), field("mode", &T::mode), field("visible", &T::visible),
                                field("castShadows", &T::castShadows), field("staticShadow", &T::staticShadow),
-                               field("shadowModel", &T::shadowModel));
+                               field("shadowModel", &T::shadowModel), field("dedicatedCenter", &T::dedicatedCenter),
+                               field("dedicatedRadius", &T::dedicatedRadius));
     }
 };
 
@@ -157,7 +167,8 @@ template <> struct orosmo::core::Reflect<orosmo::app::LightComponent>
                                field("range", &T::range), field("outerAngleDegrees", &T::outerAngleDegrees, range(0.0, 180.0)),
                                field("innerAngleDegrees", &T::innerAngleDegrees, range(0.0, 180.0)),
                                field("castShadows", &T::castShadows), field("shadowCached", &T::shadowCached),
-                               field("shadowResolution", &T::shadowResolution), field("shadowPriority", &T::shadowPriority));
+                               field("shadowResolution", &T::shadowResolution), field("shadowPriority", &T::shadowPriority),
+                               field("shadowSplit", &T::shadowSplit), field("shadowMovingResolution", &T::shadowMovingResolution));
     }
 };
 
@@ -180,6 +191,7 @@ template <> struct orosmo::core::Reflect<orosmo::app::AnimatedModelComponent>
     {
         using T = orosmo::app::AnimatedModelComponent;
         return std::make_tuple(field("model", &T::model), field("mode", &T::mode), field("clip", &T::clip), field("time", &T::time),
-                               field("visible", &T::visible), field("castShadows", &T::castShadows), field("shadowModel", &T::shadowModel));
+                               field("visible", &T::visible), field("castShadows", &T::castShadows), field("shadowModel", &T::shadowModel),
+                               field("dedicatedCenter", &T::dedicatedCenter), field("dedicatedRadius", &T::dedicatedRadius));
     }
 };

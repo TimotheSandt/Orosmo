@@ -562,6 +562,12 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
 
 - **A101. Programme de départ de l'API simple : défaut ou option ? (2026-11-30, à trancher par l'auteur).** Appliqué : `orosmo init --simple`, le départ ordinaire inchangé. En faire le défaut retirerait des nouveaux projets la logique rechargée à chaud (`src/game/`) et le rechargement des `.cui`, et demanderait de revoir le tutoriel du site et `make e2e-init`.
 
+- **A102. Ombres dédiées et deux résolutions (lot 14 de l'API simple, 2026-11-30, choix pris à confirmer par l'auteur ; répond aux questions d'A80).**
+  1. **Taille de la réserve d'images** : elle reste celle de la qualité (4096 en `High`). `{.fixed = 4096, .moving = 1024}` ne peut pas tenir pour quatre cascades : les tailles sont réduites (les plus grandes, les plus loin d'abord), soit 2048 près et 1024 au loin. Alternative non faite : agrandir la réserve à 8192 à la demande (256 Mo par image, deux images, liaisons des matériaux à refaire).
+  2. **Résolution d'une ombre dédiée** : fixée par la qualité (1024 / 512 / 256), jamais réduite ; sans place, ombre ordinaire. Pas de réglage par objet dans l'API simple.
+  3. **`ShadowImportance`** : `Hero` = ombre dédiée sans distance propre (la distance commune de la scène reste), `Normal` = ordinaire, `Minor` = ordinaire et 15 m.
+  4. **Soleil seulement** pour les ombres dédiées (les projecteurs gardent l'ombre ordinaire de l'objet).
+
 - **A103. Son (API-15, 2026-11-30) : choix de réalisation à confirmer.** Forme et réponses de l'auteur appliquées (`PROPOSITIONS-ombres-et-son.md` §2 à §4 ; décision de périmètre notée dans `docs/01`). Choix pris, non prévus par `docs/03` ou par la proposition :
   1. **Place du module** : `include/orosmo/audio`, `src/audio`, `libaudio.a`, niveau 1 de `tools/layers.json` (à côté de `platform`), ne dépend que de `core` ; la façade (`app`) est au-dessus. Le schéma de `docs/03` §1 n'est pas modifié tant que ce n'est pas confirmé.
   2. **Bibliothèque** : miniaudio 0.11.26 par vcpkg (licence vérifiée : au choix Unlicense ou MIT-0), pour les fichiers WAV, MP3, FLAC et la carte son. Le mixage, le placement et l'étouffement sont écrits dans le module (pas `ma_engine`) pour être testés sur les échantillons. OGG : miniaudio ne le lit pas ; stb_vorbis (paquet `stb`, déjà une dépendance, domaine public ou MIT).

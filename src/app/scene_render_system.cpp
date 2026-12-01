@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -146,9 +147,12 @@ struct SceneRenderSystem::Impl
         renderer::CasterMobility mobility = renderer::CasterMobility::kMovable;
         bool used = true;   // demandé par une entité pendant le `draw` en cours
         bool mixed = false; // des entités fixes et mobiles le partagent
+        std::uint64_t group = 0; // ombre dédiée donnée au plugin
     };
     std::vector<MeshCaster> meshCasters;
-    std::vector<std::pair<std::uint32_t, std::int32_t>> appliedShadows;
+    // Réglages d'ombre d'une lumière : résolution, priorité, deux résolutions, résolution des mobiles.
+    using LightShadow = std::tuple<std::uint32_t, std::int32_t, bool, std::uint32_t>;
+    std::vector<LightShadow> appliedShadows;
     struct ModelCasters
     {
         core::Handle<anim::AnimatedModel> handle;
@@ -156,6 +160,7 @@ struct SceneRenderSystem::Impl
         std::vector<renderer::ShadowFeature::CasterId> ids;
         renderer::CasterMobility mobility = renderer::CasterMobility::kMovable;
         bool used = true;
+        std::uint64_t group = 0; // ombre dédiée donnée au plugin
     };
     std::vector<ModelCasters> modelCasters;
 
@@ -281,7 +286,11 @@ struct SceneRenderSystem::Impl
                 break;
             }
         ModelCasters casters{handle, &model.renderModel(), {}, mobility};
-        for (std::size_t i = 0; i < model.renderModel().meshCount(); ++i)
+        std::vector<std::size_t> drawn; // les maillages de la scène choisie, une fois chacun
+        for (const auto &item : model.renderModel().items())
+            if (std::find(drawn.begin(), drawn.end(), item.mesh) == drawn.end())
+                drawn.push_back(item.mesh);
+        for (const std::size_t i : drawn)
         {
             auto id = shadows->addMeshCaster(model.renderModel().mesh(i), renderer::Aabb::empty(), mobility);
             if (!id)
@@ -350,10 +359,51 @@ struct SceneRenderSystem::Impl
         return true;
     }
 
+    // Ombre dédiée d'une entité : sa sphère (repère de l'entité) portée dans le monde, donnée à ses casters.
+    struct Dedicated
+    {
+        std::uint64_t group = 0;
+        glm::vec3 center{0.0f};
+        float radius = 0.0f;
+    };
+    static Dedicated dedicatedOf(scene::Entity entity, const glm::mat4 &world, const core::Vec3 &center, float radius)
+    {
+        if (!(radius > 0.0f))
+            return {};
+        const float scale = std::max({glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2]))});
+        if (!(radius * scale > 0.0f)) // objet réduit à un point : rien à cadrer
+            return {};
+        return {((static_cast<std::uint64_t>(entity.generation) << 32) | entity.index) + 1, glm::vec3(world * glm::vec4(center, 1.0f)), radius * scale};
+    }
+
+    core::Result<> dedicateMesh(core::Handle<renderer::Mesh> handle, const Dedicated &d)
+    {
+        for (MeshCaster &c : meshCasters)
+            if (c.handle == handle && (d.group != 0 || c.group != 0)) // rien à dire d'un caster qui n'en a jamais eu
+            {
+                c.group = d.group;
+                return shadows->setCasterDedicated(c.id, d.group, d.center, d.radius);
+            }
+        return {};
+    }
+
+    core::Result<> dedicateModel(core::Handle<anim::AnimatedModel> handle, const Dedicated &d)
+    {
+        for (ModelCasters &c : modelCasters)
+            if (c.handle == handle && (d.group != 0 || c.group != 0))
+            {
+                c.group = d.group;
+                for (const auto id : c.ids)
+                    if (auto set = shadows->setCasterDedicated(id, d.group, d.center, d.radius); !set)
+                        return set;
+            }
+        return {};
+    }
+
     core::Result<> syncLights()
     {
         std::vector<renderer::Light> wanted;
-        std::vector<std::pair<std::uint32_t, std::int32_t>> shadowed; // résolution et priorité, par index de lumière
+        std::vector<LightShadow> shadowed; // par index de lumière
         renderer::Light ambient = renderer::ambientLight(glm::vec3(1.0f), 0.0f);
         world->view(world->transformType(), types.light)
             .each(
@@ -367,7 +417,7 @@ struct SceneRenderSystem::Impl
                         return;
                     }
                     wanted.push_back(toLight(c, t));
-                    shadowed.emplace_back(c.shadowResolution, c.shadowPriority);
+                    shadowed.emplace_back(c.shadowResolution, c.shadowPriority, c.shadowSplit, c.shadowMovingResolution);
                 });
         if (!(lights.ambient() == ambient))
             lights.setAmbientLight(ambient.color, ambient.strength);
@@ -391,12 +441,11 @@ struct SceneRenderSystem::Impl
             appliedShadows.resize(std::max(appliedShadows.size(), shadowed.size()));
             for (std::size_t i = 0; i < appliedShadows.size(); ++i)
             {
-                const auto value = i < shadowed.size() ? shadowed[i] : std::pair<std::uint32_t, std::int32_t>{0, 0};
+                const auto value = i < shadowed.size() ? shadowed[i] : LightShadow{};
                 if (value == appliedShadows[i])
                     continue;
                 renderer::LightShadowParams params = shadows->lightParams(i); // plans et fondu d'un projecteur gardés
-                params.maxResolution = value.first;
-                params.priority = value.second;
+                std::tie(params.maxResolution, params.priority, params.splitMoving, params.movingResolution) = value;
                 shadows->setLightParams(i, params);
                 appliedShadows[i] = value;
             }
@@ -533,7 +582,7 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
     // ── Maillages ─────────────────────────────────────────────────────────────
     s.world->view(s.world->transformType(), s.types.mesh)
         .each(
-            [&](scene::Entity, scene::Transform &t, MeshRenderer &c)
+            [&](scene::Entity entity, scene::Transform &t, MeshRenderer &c)
             {
                 if (!failure || !c.visible)
                     return;
@@ -554,6 +603,15 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                         return;
                     }
                     ownShadow = !*proxied;
+                    if (*proxied)
+                    {
+                        const auto d = Impl::dedicatedOf(entity, model, c.dedicatedCenter, c.dedicatedRadius);
+                        if (auto set = s.dedicateModel(c.shadowModel, d); !set)
+                        {
+                            failure = set;
+                            return;
+                        }
+                    }
                 }
                 if (ownShadow)
                 {
@@ -562,6 +620,12 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                         failure = added;
                         return;
                     }
+                    if (s.shadows != nullptr)
+                        if (auto set = s.dedicateMesh(c.mesh, Impl::dedicatedOf(entity, model, c.dedicatedCenter, c.dedicatedRadius)); !set)
+                        {
+                            failure = set;
+                            return;
+                        }
                 }
                 if (c.mode != DrawMode::kSingle)
                 {
@@ -609,7 +673,7 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
     }
     s.world->view(s.world->transformType(), s.types.animatedModel)
         .each(
-            [&](scene::Entity, scene::Transform &t, AnimatedModelComponent &c)
+            [&](scene::Entity entity, scene::Transform &t, AnimatedModelComponent &c)
             {
                 if (!failure || !c.visible)
                     return;
@@ -646,6 +710,14 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                         if (auto added = s.ensureModelCasters(c.model, *model); !added)
                         {
                             failure = added;
+                            return;
+                        }
+                    if (s.shadows != nullptr)
+                        if (auto set = s.dedicateModel(*proxied ? c.shadowModel : c.model,
+                                                       Impl::dedicatedOf(entity, world, c.dedicatedCenter, c.dedicatedRadius));
+                            !set)
+                        {
+                            failure = set;
                             return;
                         }
                 }

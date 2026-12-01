@@ -53,6 +53,12 @@ Lot 13 : maillages simplifiés selon la distance (`setLod`, `setShadowLod`, `mes
 `AnimatedModelComponent::shadowModel`, `RenderModel::placeMeshes`, `AnimatedModel::followPlayer` ; cas `API-13`, dont une
 preuve par pixels que la silhouette d'ombre projette à la place de l'objet). Manques : G612 à G614.
 
+Lot 14 : ombres dédiées et deux résolutions (`setShadow`, `Shadow`, `setShadowImportance`, `ShadowImportance`,
+`setShadowResolution(lumière, ShadowResolution)` ; `ShadowFeature::setCasterDedicated`, `LightShadowParams::splitMoving`,
+`fitSphere`, `shadow_receiver.glsl` ; Vulkan et OpenGL). Cas `API-14` (preuves par pixels) et `fitSphere` dans
+`tests/renderer/shadow_tests.cpp`. Manques : G620 à G625. Résultat (Linux, arbre propre, 2026-11-30, lots 13 et 14) :
+`make all-debug` sans avertissement, `make demo-test` 997 / 997 (1 ignoré), `make check`.
+
 Lot 15, son (branche `feat/API-15-son`) : module `audio` (`include/orosmo/audio`, `src/audio` : `loadClip`, `Mixer`,
 `Device`, `OcclusionWorker` ; miniaudio et stb_vorbis) et façade (`app/simple_audio.hpp`, `src/app/simple_audio.cpp` :
 `playSound`, `playSoundAt`, `playSoundOn`, `playMusic`, `Sound`, volumes et catégories, auditeur, `setAcoustic` /
