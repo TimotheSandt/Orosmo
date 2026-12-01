@@ -130,9 +130,9 @@ game.enableShadows(ShadowQuality::Medium);   // Low, Medium, High (défaut)
 setCastShadows(caisse, false);               // cet objet n'en projette pas
 setStatic(sol);                              // il ne bouge pas...
 setShadowCached(soleil);                     // ...son ombre est gardée, seul ce qui bouge est redessiné
-setShadowResolution(soleil, 2048);           // finesse de cette lumière seulement (0 : celle de la qualité)
+setShadowResolution(soleil, 2048);           // au plus 2048 px de côté, puissance de deux (0 : celle de la qualité)
 setShadowPriority(soleil, 1);                // servie d'abord quand la place manque
-setShadowMaxDistance(caillou, 25.0f);        // au-delà de 25 m de la caméra, cet objet ne projette plus
+setShadowMaxDistance(caillou, 25.0f);        // au-delà de 25 m de la caméra, cet objet ne projette plus (0 : sans limite)
 setShadowMaxDistance(80.0f);                 // tous les objets de la scène (game.setShadowMaxDistance : du jeu)
 ```
 
@@ -245,7 +245,8 @@ playSoundOn("klaxon.wav", voiture, {.afterDestroy = {{.keep = true, .maxSeconds 
 
 Ce que `fixedUpdate` déplace est affiché entre son ancienne et sa nouvelle place : le mouvement reste fluide sur un écran
 plus rapide que la physique. `update` et l'écran voient cette place intermédiaire, `fixedUpdate` toujours la place exacte :
-les règles du jeu vont donc dans `fixedUpdate`. `teleport(objet, place)` déplace sans glissement ;
+les règles du jeu vont donc dans `fixedUpdate`. ce que `update` écrit par `setPosition`, `setScale` ou `setRotation` reste, même égal à ce qui est
+affiché. `teleport(objet, place)` déplace sans glissement ;
 `game.setSmoothing(false)` désactive le lissage (avec lui, l'affichage a au plus un pas de physique de retard).
 
 ## Taille, rotation, visibilité
@@ -287,7 +288,8 @@ setLod(heros, {});                                                              
   sont indépendants. Ils rendent `false` (avec un message) si la demande est refusée.
 - Le niveau est posé à la place, à la rotation et à l'échelle de l'objet. Pour une forme, il doit donc avoir la taille de
   `Shape::size`.
-- Un niveau joue les animations qui portent le même nom que celles de l'objet.
+- Un niveau joue les animations qui portent le même nom que celles de l'objet ; sans l'animation demandée, il reste au
+  repos.
 - `mesh(...)` prend un fichier glTF ou un modèle construit par le programme (`orosmo::assets::Model`).
 - Chaque objet charge ses propres niveaux : les demander au démarrage de la scène, pas à chaque image.
 

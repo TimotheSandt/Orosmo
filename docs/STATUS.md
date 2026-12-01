@@ -66,6 +66,14 @@ Lot 15, son (branche `feat/API-15-son`) : module `audio` (`include/orosmo/audio`
 son) et de `tests/app/simple_sound_tests.cpp`. Démo : l'exemple de `site/.../api-simple.md`, section Son. Manques : G640 à
 G645 ; choix à confirmer : A103.
 
+Revue de la PR #67 (lots 14 et 15 réunis, 2026-11-30) : distances mesurées depuis la caméra et les places monde de l'image
+dessinée, `detach` depuis `update` ou un pas physique, écritures de `update` gardées malgré le lissage, niveau de détail
+sans le clip au repos (`AnimatedModel::stop`), une ombre par nœud glTF (`ShadowFeature::setCasterPlacement`),
+`setPhysicsRate` refusé hors du fil principal, `onMainThread` demandé dans `start` à l'image suivante, distance d'ombre 0,
+résolution d'ombre arrondie vers le bas, réglages d'ombre d'une application fournie gardés, fondus longs, obstacle aplati
+après rotation. Tests : cas `API review` de `tests/app/simple_tests.cpp`, `API-15 review` de `tests/audio/audio_tests.cpp`.
+Reste : G625, G646.
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de
