@@ -422,4 +422,25 @@ TEST_SUITE("app/simple/gpu")
             CHECK(h.game.error().find("no_such_sound.wav") != std::string::npos);
         }
     }
+
+    TEST_CASE("API review: a program that renders the sound itself is the only one to move it on")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            SoundHarness h(backend);
+            h.game.setManualSoundRendering();
+            Open &room = h.start();
+            Sound tone = room.playSound(h.game.data<Files>().tone); // a tenth of a second
+            h.frames(30);
+            CHECK(tone.playing()); // the pictures took nothing of it
+            (void)tests::rendered(h.game.mixer(), 6000);
+            CHECK_FALSE(tone.playing());
+            h.game.setManualSoundRendering(false); // back to going on in silence
+            tone = room.playSound(h.game.data<Files>().tone);
+            h.frames(30);
+            CHECK_FALSE(tone.playing());
+        }
+    }
 }

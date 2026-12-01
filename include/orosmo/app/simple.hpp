@@ -748,6 +748,9 @@ class Game
     void setSoundsAfterDestroy(AfterDestroy after);
     // The mixer, for tests and for programs that render the sound themselves.
     orosmo::audio::Mixer &mixer() noexcept;
+    // The program renders the sound itself (`mixer().render`) : no sound card is opened and the pictures no longer move the
+    // sounds on in silence (default : false, they do when there is no device). From the main thread.
+    Game &setManualSoundRendering(bool manual = true) noexcept;
     std::uint64_t occlusionsComputed() const noexcept; // times the obstacles were computed on their thread
 
     // Messages, as in scenes.
@@ -853,6 +856,8 @@ class Game
     void switchScene();
     void stopScene();
     void release(Scene &scene); // threads, `stop()`, view, objects, meshes
+    // What the scene and the monitors keep about destroyed objects goes (`releasing` frees its own).
+    void forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasing);
     void keep(std::unique_ptr<Service> service);
     void startServices();
     void fail(std::string message);

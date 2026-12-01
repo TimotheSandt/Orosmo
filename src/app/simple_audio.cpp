@@ -33,6 +33,7 @@ struct SoundState
     std::shared_ptr<au::Mixer> mixer = std::make_shared<au::Mixer>();
     std::unique_ptr<au::Device> device;
     bool deviceTried = false;
+    bool manual = false; // the program renders the samples itself
     std::unique_ptr<au::OcclusionWorker> worker;
     std::map<std::string, std::shared_ptr<const au::Clip>, std::less<>> clips; // by path
 
@@ -356,7 +357,7 @@ Sound Game::startSound(Scene &owner, const std::string &file, const SoundOptions
         clip = std::move(*loaded);
     }
 
-    if (!state.deviceTried && app_->window() != nullptr) // without a window (tests, captures) : silence
+    if (!state.manual && !state.deviceTried && app_->window() != nullptr) // without a window (tests, captures) : silence
     {
         state.deviceTried = true;
         if (auto opened = au::Device::open(state.mixer))
@@ -448,7 +449,7 @@ void Game::updateAudio(float dt)
         state.worker->submit(std::move(scene));
     }
 
-    if (!state.device || !state.device->running())
+    if (!state.manual && (!state.device || !state.device->running()))
         state.mixer->advance(static_cast<double>(dt));
 }
 
@@ -507,6 +508,16 @@ void Game::setSoundsAfterDestroy(AfterDestroy after)
 }
 
 orosmo::audio::Mixer &Game::mixer() noexcept { return *sounds_->mixer; }
+
+Game &Game::setManualSoundRendering(bool manual) noexcept
+{
+    State &state = *sounds_;
+    state.manual = manual;
+    if (manual) // only one producer
+        state.device.reset();
+    state.deviceTried = false;
+    return *this;
+}
 std::uint64_t Game::occlusionsComputed() const noexcept { return sounds_->worker ? sounds_->worker->computed() : 0u; }
 
 // ── Scene ────────────────────────────────────────────────────────────────────
