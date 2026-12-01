@@ -66,7 +66,30 @@ Pour le son : l'exemple de la section « Son » du guide (aucun des deux program
 
 ## Preuves
 
-CLONE_RESULTS
+Clone neuf de `feat/API-15-son` à `e3905088` (depuis GitHub, dans un dossier vide sous `/mnt/data`, supprimé ensuite),
+2026-12-01, Linux x64, g++ 13.3.0, Mesa, Intel (Core Ultra 7 155H), session COSMIC (Wayland, fenêtres pavées
+automatiquement). Trois cœurs (`taskset -c 0-2`, `-j3`), machine chargée par d'autres programmes (charge moyenne 6 à 15
+pour 6 cœurs). Dépendances : paquets apt déjà installés sur la machine (la commande `apt install` n'a pas été rejouée),
+puis `~/vcpkg/vcpkg install` à la racine (archives en cache). Les commits qui suivent `e3905088` ne changent que `docs/`.
+
+| Commande | Résultat |
+| --- | --- |
+| `~/vcpkg/vcpkg install` | OK (6 s) |
+| `make -j3 all-debug` | OK, aucun avertissement (`-Werror`) |
+| `make -j3 demo-test` | **échec : 1030 / 1031** (1 ignoré, 385 843 assertions dont 2 en échec) : seul le cas de fenêtre `PLAT-01 … framebuffer size and the cursor` (G648) |
+| suite `platform/window` relancée seule | sur Wayland natif : même échec (10 / 11) ; avec `env -u WAYLAND_DISPLAY` (XWayland) : **11 / 11** |
+| `bin/tests/test_game_static` (lancé à la main, `make` s'étant arrêté avant) | OK |
+| `make check` | OK : `check-repo`, 322 fichiers sans violation de couche, 0 appel d'API graphique hors zone, 148 en-têtes autonomes, déterminisme, `check_game_static` |
+| `make -j3 demo-vulkan-check` | OK (images dans la tolérance, validation Vulkan silencieuse) ; porte sur `apps/demo`, pas sur l'API simple |
+| `make -j3 e2e-init` (limite de 5 s) | **échec deux fois** : vue `.cui` recréée en 5,73 s puis 6,11 s, au-delà de la limite (rechargement du code : 4,10 s et 3,97 s) ; étapes suivantes non exécutées |
+| `make -j3 e2e-init E2E_RELOAD_MAX=10` | **OK** jusqu'au bout (code rechargé en 3,78 s, vue en 5,63 s) ; exemple complet et `--simple` construits, `scene.png` et `ui.png` écrits hors écran (non regardés) |
+
+Sur le temps de la vue : la même machine a mesuré 2,77 s et 3,08 s sur cette branche les 2026-11-30 et 2026-12-01 (runs
+`e2e-init` du dossier de travail), et des valeurs de 2,57 à 5,32 s sur des branches antérieures. La charge est la cause
+probable ; ce n'est **pas démontré** (pas de mesure à machine libre depuis ce clone).
+
+CI de la PR #67 à `e3905088` : verte (Linux x64 build, tests, contrôles et capture ; ASan + UBSan ; TSan des tests sans
+GPU ; Linux arm64 ; Windows MinGW ; macOS arm64 ; site). CodeRabbit : pas de revue de ce commit (« skipping »).
 
 ## À confirmer par l'auteur
 
@@ -112,4 +135,6 @@ Choix pris sans réponse de l'auteur ; le détail est dans `docs/QUESTIONS.md`.
   et manette réels non essayés : entrées simulées (G604).
 - Windows (MinGW) et macOS : par la CI seulement (compilation et tests de cette CI) ; ombres dédiées et son non vérifiés par
   pixels ni sur carte son hors Linux (G624, G641).
-- Un seul GPU (Intel Arc, Mesa).
+- Un seul GPU (Intel, Mesa).
+- `make cui-test` et les tests Python n'ont pas été rejoués depuis le clone (la CI de la PR les exécute selon `ci.yml`).
+- ASan + UBSan et TSan : par la CI seulement pour ce dernier état.

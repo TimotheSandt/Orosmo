@@ -27,12 +27,16 @@ make all-debug && make e2e-init   # exemple complet et « orosmo init --simple �
 
 ## Tests
 
-MR_TESTS
+Clone neuf à `e3905088`, Linux x64, g++ 13.3, 3 cœurs, machine chargée : `make all-debug` sans avertissement ;
+`make demo-test` **1030 / 1031** (1 ignoré) : le seul échec est un cas de fenêtre (G648), vert (11 / 11 pour la suite)
+sous XWayland ; `make check` et `make demo-vulkan-check` verts. `make e2e-init` **échoue à la limite de 5 s** sur la
+recréation d'une vue (5,73 puis 6,11 s ; 2,77 s mesurés la veille sur la même machine) et passe jusqu'au bout avec
+`E2E_RELOAD_MAX=10`. CI de la PR #67 verte au même commit (ASan + UBSan, TSan, Linux x64 et arm64, MinGW, macOS).
 
 ## Non prouvé
 
 **Aucun son écouté** (échantillons vérifiés, carte son ouverte avec un silence seulement) ; **aucun essai visuel dans une
 fenêtre** ; clavier, souris et manette réels non essayés (G604) ; Windows et macOS par la CI seulement ; un seul GPU
-(Intel, Mesa) ; coût GPU des ombres dédiées non mesuré (G622). Limites : G600 à G647 de `docs/GAPS.md`.
+(Intel, Mesa) ; coût GPU des ombres dédiées non mesuré (G622). Limites : G600 à G648 de `docs/GAPS.md`.
 
 🤖 Generated with [Claude Code](https://claude.com/claude-code)
