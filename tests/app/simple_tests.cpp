@@ -2,6 +2,7 @@
 // picture rate, a press seen once, errors that stop the game. GPU tests, headless, skipped without a device.
 #include <doctest/doctest.h>
 
+#include "audio/test_sounds.hpp"
 #include "renderer/repo_paths.hpp"
 #include "rhi/backends.hpp"
 #include "support/temp_dir.hpp"
@@ -1928,8 +1929,15 @@ struct Hooks
 };
 struct Probe : Scene
 {
+    using Scene::active;
     using Scene::ambientLight;
     using Scene::app;
+    using Scene::bind;
+    using Scene::data;
+    using Scene::destroy;
+    using Scene::playingSounds;
+    using Scene::playSoundOn;
+    using Scene::setSoundsAfterDestroy;
     using Scene::changeScene;
     using Scene::cube;
     using Scene::model;
@@ -2260,3 +2268,97 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 }
+
+namespace
+{
+// A monitor that makes one model, for a scene to hang on one of its own objects.
+struct Hanger : Monitor
+{
+    void start() override { data<Entity>() = model(makeSimpleArm()); }
+};
+} // namespace
+
+TEST_SUITE("app/simple/gpu")
+{
+    TEST_CASE("API review: destroying a parent frees what is kept for all that hangs on it, sounds included")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            const tests::TempDir directory("simple_destroy");
+            orosmo::renderer::Image red;
+            red.width = red.height = 4;
+            red.rgba.assign(4 * 16, 255);
+            const std::filesystem::path image = directory.path / "texture.png";
+            REQUIRE(orosmo::renderer::savePng(red, image).has_value());
+            const std::filesystem::path tone = directory.path / "tone.wav";
+            tests::writeConstantWav(tone, 0.5f);
+
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity parent{}, child{}, grandchild{};
+            std::size_t meshes = 0, models = 0;
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                s.sunLight({-0.2f, -1.0f, -0.1f});
+                parent = s.cube();
+                meshes = s.app().resources().meshes.size();
+                models = s.app().resources().animatedModels.size(); // the one of the monitor
+                child = s.model(makeSimpleArm());
+                CHECK(s.setLod(child, {{mesh(makeSimpleArm()), 20.0f}}));
+                grandchild = s.cube({.texture = image.string()});
+                s.setShadowMaxDistance(grandchild, 5.0f);
+                orosmo::scene::World &world = s.app().world();
+                REQUIRE(world.setParent(child, parent).has_value());
+                REQUIRE(world.setParent(grandchild, child).has_value());
+                REQUIRE(world.setParent(s.data<Entity>(), child).has_value()); // the object of the monitor hangs there too
+                s.setSoundsAfterDestroy(grandchild, {.keep = false});
+                CHECK(s.playSoundOn(tone.string(), grandchild, {.loop = true}).playing());
+                CHECK(s.playSoundOn(tone.string(), child, {.loop = true}).playing()); // default : goes on
+            };
+            h.game.addMonitor<Hanger>();
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            h.frames(2);
+            CHECK(models == 1);
+            CHECK(h.application->resources().animatedModels.size() == 3); // monitor, child, its level
+            CHECK(h.application->resources().meshes.size() == meshes + 1);
+            Probe &scene = *static_cast<Probe *>(h.game.scene());
+            scene.destroy(parent);
+            CHECK_FALSE(h.application->world().alive(grandchild));
+            CHECK(h.application->resources().animatedModels.size() == 0);
+            CHECK(h.application->resources().meshes.size() == meshes); // the textured one is gone
+            h.frames(2);
+            CHECK(scene.playingSounds().size() == 1); // the grandchild asked for silence
+            CHECK(h.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API review: bind is refused from a thread of its own")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.setStrictThreads(false);
+            h.game.actions().add("jump", {Key::Enter});
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            Probe &scene = *static_cast<Probe *>(h.game.scene());
+            const auto done = std::make_shared<std::atomic<bool>>(false);
+            scene.startThread([done, &scene](const StopSignal &) {
+                scene.bind("jump", {Key::Space});
+                *done = true;
+            });
+            REQUIRE(eventually([&] { return done->load(); }));
+            h.game.simulateKey(Key::Space, true);
+            h.frames(2);
+            CHECK_FALSE(scene.active("jump"));
+            h.game.simulateKey(Key::Enter, true);
+            h.frames(2);
+            CHECK(scene.active("jump")); // the keys are still those of the game
+        }
+    }
+}
+

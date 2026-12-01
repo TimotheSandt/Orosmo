@@ -1566,9 +1566,31 @@ void Scene::destroy(Entity entity)
 {
     if (!allowedHere("destroy"))
         return;
-    (void)app().world().destroy(entity);
+    scn::World &world = app().world();
+    // The world takes the descendants with it : what is kept about each of them goes too, whoever made it (this scene, or a
+    // monitor whose object hangs on one of the scene). Their sounds follow the settings of destroyed objects (`updateAudio`).
+    std::vector<Entity> gone{entity};
+    for (std::size_t i = 0; i < gone.size(); ++i)
+    {
+        const std::vector<Entity> children = world.children(gone[i]);
+        gone.insert(gone.end(), children.begin(), children.end());
+    }
+    (void)world.destroy(entity);
+    for (const Entity one : gone)
+    {
+        if (game_->scene_)
+            game_->scene_->forget(one);
+        for (const auto &monitor : game_->monitors_)
+            monitor->forget(one);
+        game_->smoothed_->objects.erase(keyOf(one));
+    }
+}
+
+void Scene::forget(Entity entity)
+{
     std::erase(owned_->entities, entity);
     dropDetails(entity);
+    owned_->shadows.erase(keyOf(entity));
     owned_->spheres.erase(keyOf(entity));
     owned_->dedicated.erase(keyOf(entity));
     if (const auto found = owned_->textured.find(keyOf(entity)); found != owned_->textured.end())
@@ -1886,6 +1908,8 @@ float Scene::value(std::string_view name) const
 
 void Scene::bind(const std::string &action, std::initializer_list<Input> inputs)
 {
+    if (!allowedHere("bind"))
+        return;
     Actions &target = actions_.actions_.contains(action) || !game_->actions_.actions_.contains(action) ? actions_ : game_->actions_;
     target.add(action, inputs);
 }

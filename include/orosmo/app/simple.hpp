@@ -426,6 +426,7 @@ class Scene
     // A model (`model()`) drawn with simpler meshes far from the camera ; distances grow from one level to the next, `{}`
     // removes them. Each object loads its own levels. A level plays the clips of the same names. False (and logged) when refused.
     bool setLod(Entity model, std::vector<DetailLevel> levels);
+    // With what hangs on it (`app().world().setParent`), and what the engine keeps for each of them.
     void destroy(Entity entity);
     bool exists(Entity entity) const;
     // Read and write : `position(player).x += 1`. Do not keep the reference : creating or destroying objects moves it.
@@ -622,6 +623,7 @@ class Scene
     bool setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow);
     float &shadowDistance(Entity object); // its own limit : negative for none of its own
     void dropDetails(Entity object); // frees the levels of a destroyed object
+    void forget(Entity gone);        // frees what this scene keeps about a destroyed object
 
     ViewHost *overlayHost(); // the layer of a monitor, above the view of the scene
     // False on a thread that runs on its own (`every`, `startThread`, `Service`) : `call` is reported and must do nothing.
