@@ -42,8 +42,8 @@ Mixer::Id Mixer::play(std::shared_ptr<const Clip> clip, const PlayDesc &desc)
     voice.desc.volume = sane(desc.volume);
     if (const std::int64_t frames = framesIn(desc.fadeIn); frames > 0)
     {
-        voice.fade = 0.0f;
-        voice.fadeStep = 1.0f / static_cast<float>(frames);
+        voice.fade = 0.0;
+        voice.fadeStep = 1.0 / static_cast<double>(frames);
     }
     voices_.push_back(std::move(voice));
     return voices_.back().id;
@@ -89,7 +89,7 @@ void Mixer::fadeOut(Id id, float seconds)
     if (frames == 0 || voice->paused) // a paused sound would never reach the end of its fade
         voice->releasing = true;
     else
-        voice->fadeStep = -std::max(voice->fade, 1.0e-6f) / static_cast<float>(frames);
+        voice->fadeStep = -std::max(voice->fade, 1.0e-6) / static_cast<double>(frames);
     std::erase_if(voices_, [](const Voice &v) { return v.releasing && (!v.started || v.paused); });
 }
 
@@ -310,17 +310,18 @@ void Mixer::mix(Voice &voice, std::span<float> stereo)
             // The low part whole, the rest (the treble) less `muffle` of it.
             out[c] = in[c] - muffle * (in[c] - voice.low[c]);
         }
-        stereo[played * 2] += out[0] * left * voice.fade;
-        stereo[played * 2 + 1] += out[1] * right * voice.fade;
+        const auto fade = static_cast<float>(voice.fade);
+        stereo[played * 2] += out[0] * left * fade;
+        stereo[played * 2 + 1] += out[1] * right * fade;
         ++voice.cursor;
         if (voice.limit > 0)
             --voice.limit;
-        if (voice.fadeStep != 0.0f)
+        if (voice.fadeStep != 0.0)
         {
-            voice.fade = std::clamp(voice.fade + voice.fadeStep, 0.0f, 1.0f);
-            if (voice.fade >= 1.0f && voice.fadeStep > 0.0f)
-                voice.fadeStep = 0.0f;
-            else if (voice.fade <= 0.0f && voice.fadeStep < 0.0f)
+            voice.fade = std::clamp(voice.fade + voice.fadeStep, 0.0, 1.0);
+            if (voice.fade >= 1.0 && voice.fadeStep > 0.0)
+                voice.fadeStep = 0.0;
+            else if (voice.fade <= 0.0 && voice.fadeStep < 0.0)
             {
                 voice.releasing = true;
                 ++played;

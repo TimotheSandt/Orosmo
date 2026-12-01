@@ -180,6 +180,20 @@ TEST_SUITE("audio/mixer")
         CHECK(mixer.play(nullptr) == 0);
     }
 
+    TEST_CASE("API-15 review: a very long fade still ends, at the right rate")
+    {
+        Mixer mixer;
+        const auto id = mixer.play(constant(0.8f, 4800), {.loop = true});
+        rendered(mixer, 8);
+        mixer.fadeOut(id, 800.0f); // a step per frame below what a float next to 1 holds
+        for (int i = 0; i < 40; ++i)
+            mixer.advance(10.0);
+        CHECK(rendered(mixer, 8).back() == doctest::Approx(0.4f).epsilon(0.01));
+        for (int i = 0; i < 41; ++i)
+            mixer.advance(10.0);
+        CHECK_FALSE(mixer.alive(id));
+    }
+
     TEST_CASE("API-15 WAV, FLAC, MP3 and Ogg Vorbis are read, at the rate of the mixer ; the rest is refused")
     {
         tests::TempDir directory("audio");
@@ -223,6 +237,12 @@ TEST_SUITE("audio/mixer")
         CHECK(audio::crosses(box, from + core::DVec3(0, 2, 0), to + core::DVec3(0, 2, 0)));
         box.linear[1][1] = 0.0; // flat : still there
         CHECK(audio::crosses(box, core::DVec3(0, -1, 0), core::DVec3(0, 1, 0)));
+
+        // Flattened after a turn : the null column does not fall on another one, the shape stays, turned.
+        audio::Occluder flat;
+        flat.linear = core::DMat3(core::DVec3(0, 0, 0), core::DVec3(0, 1, 0), core::DVec3(1, 0, 0));
+        CHECK(audio::crosses(flat, core::DVec3(0, 0, -5), core::DVec3(0, 0, 5)));
+        CHECK_FALSE(audio::crosses(flat, core::DVec3(2, 0, -5), core::DVec3(2, 0, 5)));
 
         audio::Occluder ball;
         ball.shape = audio::OccluderShape::Sphere;

@@ -115,8 +115,8 @@ class Mixer
         std::shared_ptr<const Clip> clip;
         PlayDesc desc;
         std::size_t cursor = 0;
-        float fade = 1.0f;
-        float fadeStep = 0.0f;    // per frame
+        double fade = 1.0;        // in double : the step of a long fade is below what a float next to 1 can hold
+        double fadeStep = 0.0;    // per frame
         std::int64_t limit = -1;  // frames left (-1 : no limit)
         bool paused = false;
         bool releasing = false;   // stopped : brought to silence over the next block, then gone

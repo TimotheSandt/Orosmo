@@ -79,13 +79,19 @@ bool meshCrossed(const core::DVec3 &from, const core::DVec3 &to, const AcousticM
 
 bool crosses(const Occluder &occluder, const core::DVec3 &from, const core::DVec3 &to)
 {
-    // In the space of the object. A scale of zero is thickened rather than inverted.
+    // In the space of the object. A scale of zero is thickened rather than inverted : across the two other axes, so that a
+    // turned shape keeps its direction (along the world axis when they do not tell).
     core::DMat3 linear = occluder.linear;
     for (int axis = 0; axis < 3; ++axis)
         if (glm::length(linear[axis]) < 1.0e-9)
         {
-            linear[axis] = core::DVec3(0.0);
-            linear[axis][axis] = 1.0e-3;
+            core::DVec3 across = glm::cross(linear[(axis + 1) % 3], linear[(axis + 2) % 3]);
+            if (!(glm::length(across) > 1.0e-12))
+            {
+                across = core::DVec3(0.0);
+                across[axis] = 1.0;
+            }
+            linear[axis] = glm::normalize(across) * 1.0e-3;
         }
     if (std::abs(glm::determinant(linear)) < 1.0e-18)
         return false;
