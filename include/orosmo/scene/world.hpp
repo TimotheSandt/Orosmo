@@ -184,6 +184,7 @@ class World
     // Recalcule la partie monde des entités sales et de leurs descendants ; rend le nombre de Transform recalculés. Une
     // entité sans Transform transmet à ses enfants la transformation de son plus proche ancêtre qui en a une.
     std::size_t updateTransforms();
+    // Comme `updateTransforms` : seulement quand aucun fil ne modifie de transformation.
     std::size_t dirtyTransformCount() const noexcept { return dirty_.size() + queued_.size(); }
 
   private:

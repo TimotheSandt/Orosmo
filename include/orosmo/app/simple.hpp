@@ -505,7 +505,8 @@ class Scene
     // A shape that does not move : lights with cached shadows draw its shadow once and keep it.
     void setStatic(Entity shape, bool fixed = true);
     void setShadowCached(Entity light, bool cached = true); // only what moves is redrawn each picture
-    void setShadowResolution(Entity light, std::uint32_t pixels); // 0 : the one of the quality
+    // At most that many pixels a side (a power of two, 64 at least) ; 0 : the one of the quality.
+    void setShadowResolution(Entity light, std::uint32_t pixels);
     // `setShadowResolution(sun, {.fixed = 4096, .moving = 1024})`. Reduced when the shadows would not all fit.
     void setShadowResolution(Entity light, ShadowResolution pixels);
     void setShadowPriority(Entity light, int priority);          // higher : served first when there is no room for all
@@ -619,6 +620,7 @@ class Scene
     friend class Monitor;
     struct Owned; // objects and meshes this scene made, destroyed with it
     bool setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow);
+    float &shadowDistance(Entity object); // its own limit : negative for none of its own
     void dropDetails(Entity object); // frees the levels of a destroyed object
 
     ViewHost *overlayHost(); // the layer of a monitor, above the view of the scene
@@ -820,7 +822,15 @@ class Game
     void showBetween(double alpha); // for `update` and the picture
     void showExact();               // before anything reads the state again
     orosmo::core::TaskSystem &tasks();
-    void runRequests(); // `onMainThread`, and the calls refused on other threads
+    struct Requests // `onMainThread`, and the calls refused on other threads
+    {
+        std::vector<std::pair<std::uint64_t, std::function<void()>>> asked;
+        std::vector<std::string> refused;
+    };
+    Requests takeRequests();
+    void runRequests(Requests requests);
+    // The parts of an object written on purpose since the picture was placed in between : smoothing leaves them.
+    void keepWritten(Entity entity, bool position, bool rotation, bool scale) noexcept;
     const Actions::Action *findAction(const Scene &owner, std::string_view name);
 
     static constexpr std::size_t kKeys = static_cast<std::size_t>(Key::kCount);
@@ -858,6 +868,7 @@ class Game
     int argc_ = 0;
     char **argv_ = nullptr;
     ShadowQuality shadowQuality_ = ShadowQuality::High;
+    bool shadowQualityAsked_ = false; // `enableShadows` was called
     float shadowMaxDistance_ = 0.0f;
     void applyShadowDistances(Scene &scene);
     void applyDetails(Scene &scene); // the level of `setLod` and `setShadowLod` for the distance to the camera

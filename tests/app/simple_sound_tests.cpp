@@ -399,17 +399,23 @@ TEST_SUITE("app/simple/gpu")
             Open &room = h.start();
             const std::string tone = h.game.data<Files>().tone;
             Sound music = room.playMusic(tone);
-            std::atomic<bool> done{false};
-            std::atomic<bool> refused{false};
-            room.startThread([&](const StopSignal &) {
-                refused = !room.playSound(tone).playing();
+            // Owned by the thread too : valid until it is joined, even if the wait gives up.
+            struct Seen
+            {
+                std::atomic<bool> done{false};
+                std::atomic<bool> refused{false};
+            };
+            const auto seen = std::make_shared<Seen>();
+            room.startThread([seen, &room, tone, music](const StopSignal &) mutable {
+                seen->refused = !room.playSound(tone).playing();
                 music.stop(); // refused too
-                done = true;
+                seen->done = true;
             });
-            for (int i = 0; i < 5000 && !done; ++i)
+            for (int i = 0; i < 5000 && !seen->done; ++i)
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            REQUIRE(seen->done);
             h.frames();
-            CHECK(refused);
+            CHECK(seen->refused);
             CHECK(music.playing());
             CHECK(h.game.mixer().ids().size() == 1);
             CHECK_FALSE(room.playSound("no_such_sound.wav").playing());
