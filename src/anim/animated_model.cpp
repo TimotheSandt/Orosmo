@@ -292,7 +292,8 @@ core::Result<> AnimatedModel::followPlayer(const AnimatedModel &other)
     {
         return played;
     }
-    currentTime_ = std::min(time, clips_[static_cast<std::size_t>(clip)].duration());
+    // Un clip bouclé plus court reprend à la même phase (`update` enroule) ; un clip joué une fois tient sa dernière pose.
+    currentTime_ = options.loop == LoopMode::kLoop ? time : std::min(time, clips_[static_cast<std::size_t>(clip)].duration());
     return update(0.0f);
 }
 

@@ -517,4 +517,34 @@ TEST_SUITE("anim/animated-model")
             CHECK(s.gpu->validationErrorCount() == 0);
         }
     }
+
+    TEST_CASE("followPlayer: a shorter looped clip resumes at the same phase, a clip played once holds its last pose")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            tests::TempDir dir("animated_model");
+            as::Model longer = makeArm();
+            longer.animations[0].duration = 2.0f;
+            for (float &time : longer.animations[0].channels[0].times)
+            {
+                time *= 2.0f;
+            }
+            const fs::path longPath = dir.path / "long_arm.gltf";
+            REQUIRE(as::saveGltf(longer, longPath).has_value());
+            Stage s(backend);
+            auto source = an::AnimatedModel::create(*s.context, longPath);
+            auto target = an::AnimatedModel::create(*s.context, writeArm(dir.path)); // le même clip en une seconde
+            REQUIRE(source.has_value());
+            REQUIRE(target.has_value());
+            for (const an::LoopMode mode : {an::LoopMode::kLoop, an::LoopMode::kOnce})
+            {
+                an::PlayOptions options;
+                options.loop = mode;
+                REQUIRE((*source)->play("bend", options).has_value());
+                REQUIRE((*source)->update(1.5f).has_value());
+                REQUIRE((*target)->followPlayer(**source).has_value());
+                CHECK((*target)->currentTime() == doctest::Approx(mode == an::LoopMode::kLoop ? 0.5f : 1.0f));
+            }
+        }
+    }
 }
