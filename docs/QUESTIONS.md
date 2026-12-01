@@ -577,3 +577,13 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
   6. **Sans carte son ou sans fenêtre** : silence, les sons avancent au temps des images. La carte son n'est ouverte qu'au premier son.
   7. **Rendu du son par le programme (revue de la PR #67, 2026-12-01)** : ajout de `Game::setManualSoundRendering(bool)`. Sans elle, une application sans fenêtre avançait les sons à chaque image **et** par les appels à `mixer().render`, soit deux fois. En mode manuel : aucune carte son ouverte, aucune avance par les images. Défaut inchangé. Alternative écartée : deviner à partir des appels à `render` (une lecture de contrôle suffirait à changer le comportement).
 
+- **A104. M10, « qualité d'ombre selon l'importance des objets » (A80, G290) : couvert pour l'essentiel par l'API simple (2026-12-01, proposé, `docs/05` non modifié).** Proposition : remplacer la ligne de M10 par les restes ci-dessous, ou la retirer en les gardant dans `docs/GAPS.md`.
+  - *Couvert* : ombre dédiée aux objets importants (`setShadow`, `setShadowImportance`, lot 14 ; moteur : `ShadowFeature::setCasterDedicated`), maillage simplifié pour l'ombre (`setShadowLod`, lot 13 ; moteur : `MeshRenderer::shadowModel`), distance d'ombre par objet (`setShadowMaxDistance`, lot 12). Cas `API-12` à `API-14` et `tests/renderer/shadow_tests.cpp` ; résultats : `docs/releases/API.md`.
+  - *Reste* :
+    1. la **distance d'ombre par caster** n'existe que dans la façade `oro` (`Game::applyShadowDistances`) : ni `ShadowFeature` ni `app::Application` ne la proposent ;
+    2. les **classes d'importance** et le réglage par objet n'existent pas dans le bas niveau ; pas de résolution par objet dans l'API simple (A102.2) ;
+    3. ombres dédiées pour les **projecteurs**, les foules, les `ObjectSet` et les maillages partagés (G620) ;
+    4. cadre d'une ombre dédiée qui suit l'animation (G621) ;
+    5. **coût GPU non mesuré** et budget des ombres dédiées (G622) ; avertissement au-delà de 8 sans test (G624) ;
+    6. tailles réduites en silence par l'atlas (G623, A102.1) et limites sous budget (G626) ;
+    7. vérification par pixels hors Linux (G624).
