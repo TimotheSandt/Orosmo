@@ -440,8 +440,9 @@ traînée pendant le TAA.
 
 **Ombres dédiées et deux résolutions (API, lot 14).** `ShadowFeature::setCasterDedicated(caster, groupe, centre, rayon)` : les
 casters d'un groupe ont, pour la lumière directionnelle ombrée, une tuile cadrée sur leur sphère (`fitSphere`, côté
-`ShadowSettings::dedicatedResolution`, hors budget, redessinée à chaque image) et quittent les cascades ; sans place, ils y
-restent (`ShadowStats::dedicatedDropped`). `LightShadowParams::splitMoving` : deux vues par cascade ou projecteur, casters fixes
+`ShadowSettings::dedicatedResolution`, hors budget, redessinée à chaque image) et quittent les cascades ; sans place, une
+ombre plus proche prend la tuile d'une plus lointaine, qui reste dans les cascades (`ShadowStats::dedicatedDropped`) ;
+l'image où un groupe perd sa tuile, les cascades sont redessinées hors amortissement et budget. `LightShadowParams::splitMoving` : deux vues par cascade ou projecteur, casters fixes
 gardés (`maxResolution`) et mobiles (`movingResolution`) ; les tailles sont réduites jusqu'à tenir dans l'atlas. Le récepteur
 prend le minimum des visibilités ; données : `ShadowTileData` à la suite de `ShadowGpuData` (même atlas, mêmes liaisons).
 

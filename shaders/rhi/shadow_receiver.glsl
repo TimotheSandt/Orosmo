@@ -163,14 +163,17 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
         const float ref = params.z * (d - params.y) / (d * (params.z - params.y));
         float visibility = shadowPcf(orosmoShadowAtlas, vec3(uv, ref), texel, radius);
         const OrosmoShadowTile moving = orosmoShadows.spotMoving[s];
-        if (moving.params.w != 0.0) // deux résolutions : image des casters mobiles
+        // Deux résolutions : image des casters mobiles, comparée dans SA pose (sous budget, les deux images peuvent dater
+        // d'instants différents) : le w de son clip est la profondeur le long de son axe.
+        const float movingDepth = moving.params.w != 0.0 ? (moving.matrix * vec4(position, 1.0)).w : 0.0;
+        if (movingDepth > moving.params.y && movingDepth < moving.params.z)
         {
-            const float movingTexel = moving.params.x * depth;
+            const float movingTexel = moving.params.x * movingDepth;
             const vec3 q = position + n * (orosmoShadows.filtering.w * movingTexel);
             const vec4 movingClip = moving.matrix * vec4(q, 1.0);
             if (movingClip.w > 0.0 && orosmoInsideTile(movingClip.xy / movingClip.w, moving.rect, margin))
             {
-                const float dm = max(dot(q - origin, axis) - shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * movingTexel,
+                const float dm = max(movingClip.w - shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * movingTexel,
                                      moving.params.y);
                 const float movingRef = moving.params.z * (dm - moving.params.y) / (dm * (moving.params.z - moving.params.y));
                 visibility = min(visibility, shadowPcf(orosmoShadowAtlas, vec3(movingClip.xy / movingClip.w, movingRef), texel, radius));

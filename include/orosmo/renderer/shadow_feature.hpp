@@ -185,7 +185,9 @@ class ShadowFeature : public RenderFeature
     void removeCaster(CasterId id);
     // Ombre dédiée : les casters maillage d'un même `group` (non nul ; 0 : ordinaire) sont dessinés, pour la lumière directionnelle
     // ombrée, dans une vue à eux cadrée sur la sphère (monde ; plusieurs casters : sphères réunies) au lieu des cascades. Les
-    // projecteurs les gardent. Sans place dans l'atlas : ombre ordinaire. À redonner quand l'objet bouge. Casters d'un ObjectSet :
+    // projecteurs les gardent. Sans place dans l'atlas, une ombre dédiée prend la
+    // tuile d'une plus lointaine, sinon : ombre ordinaire (quand un groupe perd sa tuile, les cascades sont redessinées la même image,
+    // hors amortissement et budget). À redonner quand l'objet bouge. Casters d'un ObjectSet :
     // kUnsupported.
     // Place de CE caster, à la place de celle du maillage : un maillage partagé par plusieurs nœuds projette depuis chacun
     // (un caster par place). Casters de maillage seulement. kNotFound.

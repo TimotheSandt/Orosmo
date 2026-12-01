@@ -658,16 +658,13 @@ void ShadowFeature::allocateTiles(std::vector<Request> &requests)
                 state.cacheValid = false;
                 break;
             }
-            if (requests[i].key.group != 0)
-            {
-                break; // ombre dédiée : ni réduite, ni prise à une autre ; l'objet garde l'ombre ordinaire
-            }
-            // Place prise à une vue moins prioritaire (la dernière servie), qui retentera à son tour.
+            // Place prise à une vue moins prioritaire (la dernière servie), qui retentera à son tour. Une ombre dédiée n'est jamais
+            // réduite et ne prend qu'à une ombre dédiée plus lointaine (toutes à la fin, de la plus proche à la plus lointaine).
             bool evicted = false;
             for (std::size_t j = requests.size(); j-- > i + 1;)
             {
                 ViewState &other = views_[requests[j].key];
-                if (other.tile)
+                if (other.tile && (requests[i].key.group == 0 || (requests[j].key.group != 0 && other.tile->size >= size)))
                 {
                     allocator_.release(*other.tile);
                     other.tile.reset();
@@ -680,6 +677,10 @@ void ShadowFeature::allocateTiles(std::vector<Request> &requests)
             if (evicted)
             {
                 continue;
+            }
+            if (requests[i].key.group != 0)
+            {
+                break; // aucune plus lointaine à qui prendre : l'objet garde l'ombre ordinaire
             }
             if (size > settings_.minTileSize)
             {
@@ -817,6 +818,7 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     invalidatePending(); // l'image précédente n'a pas validé ses mises à jour (échec avant la fin de l'enregistrement) : à redessiner
     planned_.clear();
     frameInstances_.clear();
+    const std::vector<std::uint64_t> servedBefore = std::move(served_);
     served_.clear();
     const glm::dvec3 world = glm::dvec3(frame.cameraWorldHigh) + glm::dvec3(frame.cameraWorldLow);
     const glm::vec3 origin = glm::vec3(world - glm::dvec3(frame.cameraRelativeOrigin));
@@ -871,6 +873,9 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         collectRequests(frame, requests);
     }
     allocateTiles(requests);
+    // Une ombre dédiée perdue : son objet revient dans les cascades, redessinées dès cette image (ni amortissement, ni budget),
+    // sinon il n'aurait aucune ombre directionnelle jusqu'à leur échéance.
+    const bool dedicatedLost = !std::includes(served_.begin(), served_.end(), servedBefore.begin(), servedBefore.end());
 
     // Vues à mettre à jour (et dues) : jamais dessinées d'abord, puis par priorité de la lumière, puis la plus ancienne (pas de
     // famine sous un budget serré) ; le budget coupe le reste, reporté à l'image suivante.
@@ -879,6 +884,7 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         const Request *request = nullptr;
         ShadowViewFit fit; // à la résolution de la tuile réellement allouée
         Action action = Action::kNone;
+        bool forced = false; // ni amortie, ni comptée dans le budget
         std::vector<CasterDraw> staticDraws;
         std::vector<CasterDraw> movableDraws;
         std::uint64_t staticHash = 0;
@@ -934,7 +940,9 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
             frameInstances_.resize(mark);
             continue;
         }
-        if (state.rendered && frame_ - state.lastUpdate < r.interval)
+        // Les ombres dédiées (un objet chacune) sont hors budget : différées, leur objet n'aurait aucune ombre.
+        c.forced = group != 0 || (dedicatedLost && !r.spot);
+        if (state.rendered && !c.forced && frame_ - state.lastUpdate < r.interval)
         {
             ++stats_.deferred; // amortissement : la vue garde son contenu et sa matrice précédents
             frameInstances_.resize(mark);
@@ -954,7 +962,7 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     {
         const Request &r = *c.request;
         ViewState &state = views_[r.key];
-        if (r.key.group == 0) // les ombres dédiées (un objet chacune) sont hors budget : différées, leur objet n'aurait aucune ombre
+        if (!c.forced)
         {
             if (budget == 0)
             {
