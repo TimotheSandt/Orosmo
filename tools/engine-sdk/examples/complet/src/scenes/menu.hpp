@@ -30,6 +30,7 @@ struct Menu : oro::Scene
         placeCamera({0.0f, 1.5f, 6.0f}, {0.0f, 0.0f, 0.0f});
 
         etat.record = "Record : " + std::to_string(data<Sauvegarde>().record);
+        playMusic("sons/menu.ogg"); // en boucle ; arrêtée toute seule quand on change de scène (res/sons/LICENCES.md)
         showMenu(cui::MenuView{.state = &etat}); // showMenu : la manette se déplace entre les boutons
     }
 
