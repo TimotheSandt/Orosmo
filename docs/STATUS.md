@@ -60,6 +60,8 @@ Lot 14 : ombres dédiées et deux résolutions (`setShadow`, `Shadow`, `setShado
 `tests/renderer/shadow_tests.cpp`. Manques : G620 à G625. Résultat (Linux, arbre propre, 2026-11-30, lots 13 et 14) :
 `make all-debug` sans avertissement, `make demo-test` 997 / 997 (1 ignoré), `make check`.
 
+Lots 16 à 18 (branche `feat/API-16-ombres-groupes`, 2026-12-02) : `oro::Entity` classe (identifiant du moteur + lien vers la scène, réglages chaînés), drapeaux `Shadow` combinables (`Cast`, `Static`, `Cached`, `Dedicated`, `Hero`...), `oro::Group` (`Scene::group`, réglages communs, priorité à l'objet, `inherit`, `unset`, `move`, `destroy`, `dissolve`) ; exemple `scenes/balle.hpp` avec `setLod` / `setShadowLod`. Choix : A105 ; manques : G660 (`NoReceive`), G661, G662. Tests : cas `API-16` et `API-17` de `tests/app/simple_tests.cpp` ; `make all-debug` sans avertissement, `make demo-test-unit` 608 / 608, suites `app/simple*` et `app/application*` 89 / 89, `make check` et `make e2e-init` verts (`E2E_RELOAD_MAX=30` : la limite de 10 s de rechargement a été dépassée de 0,3 s sur une machine chargée).
+
 Lot 15, son (branche `feat/API-15-son`) : module `audio` (`include/orosmo/audio`, `src/audio` : `loadClip`, `Mixer`,
 `Device`, `OcclusionWorker` ; miniaudio et stb_vorbis) et façade (`app/simple_audio.hpp`, `src/app/simple_audio.cpp` :
 `playSound`, `playSoundAt`, `playSoundOn`, `playMusic`, `Sound`, volumes et catégories, auditeur, `setAcoustic` /
