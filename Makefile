@@ -325,6 +325,9 @@ e2e-init:
 	@# API-07 : l'exemple complet de l'API simple, livré dans le paquet, se construit comme un projet (et se lance avec un GPU).
 	cd $(E2E_RUN) && $(E2E_SH) orosmo init exemple
 	rm -rf $(E2E_RUN)/exemple/src && cp -r "$(E2E_ENGINE)/examples/complet/src" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/src
+	@# API-17 : les sons de l'exemple (res/sons) ; un `res/` de projet remplace celui du paquet : on y remet la police et les thèmes.
+	cp -r "$(E2E_ENGINE)/examples/complet/res" $(E2E_RUN)/exemple/ && cp -rn "$(E2E_ENGINE)/res/." $(E2E_RUN)/exemple/res/ && chmod -R u+w $(E2E_RUN)/exemple/res
+	test -s $(E2E_RUN)/exemple/res/sons/rebond.ogg && test -s $(E2E_RUN)/exemple/res/sons/menu.ogg
 	cd $(E2E_RUN)/exemple && $(E2E_ENV) $(MAKE) release
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
 	    cd $(E2E_RUN)/exemple && ./bin/release/exemple$(E2E_EXE) --api opengl --headless \

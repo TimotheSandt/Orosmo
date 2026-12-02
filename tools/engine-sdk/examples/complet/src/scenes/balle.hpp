@@ -17,6 +17,7 @@ struct Balle : oro::Scene
     HudState hud;
     std::vector<oro::Entity> balles{};
     std::vector<float> vitesseY {}; // vitesse verticale de chaque balle
+    std::vector<char> choc {}; // 1 : cette balle vient de rebondir (le son se joue dans `update`)
     std::atomic<int> rebonds{0}; // compté par plusieurs fils pendant la physique
     std::atomic<int> secondes{0}; // écrit par un autre fil : atomique
 
@@ -36,6 +37,7 @@ struct Balle : oro::Scene
 
         balles.push_back(sphere({.position = {0.0f, 4.0f, 0.0f}, .color = Color::orange}));
         vitesseY.push_back(0.0f);
+        choc.push_back(0);
         const Entity sol = plane({.size = {12.0f, 1.0f, 12.0f}, .color = Color::green});
         const Entity bleue = cube({.position = {-3.0f, 0.5f, -2.0f}, .color = Color::blue});
         const Entity violette = cube({.position = {3.0f, 0.75f, -1.0f}, .size = {1.0f, 1.5f, 1.0f}, .color = Color::purple});
@@ -70,7 +72,10 @@ struct Balle : oro::Scene
             {
                 p.y = 0.5;
                 if (vitesseY[i] < -1.0f)
+                {
                     ++rebonds;
+                    choc[i] = 1; // un son ne se joue pas depuis ce fil : on le note, `update` le jouera
+                }
                 vitesseY[i] = -vitesseY[i] * 0.8f; // le rebond perd de l'énergie
             }
         });
@@ -82,6 +87,12 @@ struct Balle : oro::Scene
         using namespace oro;
         if (started("sauter")) // started : une seule fois par appui
             std::fill(vitesseY.begin(), vitesseY.end(), 6.0f);
+        for (std::size_t i = 0; i < choc.size(); ++i) // le son du rebond, à l'endroit de la balle (res/sons/LICENCES.md)
+            if (choc[i])
+            {
+                choc[i] = 0;
+                playSoundAt("sons/rebond.ogg", positionOf(balles[i]), {.volume = 0.6f});
+            }
         if (started("retour")) // action commune, déclarée dans main
             changeScene("menu");
         if (started("caisse")) // une caisse de couleur au hasard
@@ -89,6 +100,7 @@ struct Balle : oro::Scene
         if (started("ajouter")) { // Ajouter une balle
             balles.push_back(sphere({.position = {0.0f, 4.0f, 0.0f}, .color = Color::random()}));
             vitesseY.push_back(0.0f);
+            choc.push_back(0);
         }
         hud.ligne = "Rebonds : " + std::to_string(rebonds.load()) + 
                 "    Temps : " + std::to_string(secondes.load()) + " s"

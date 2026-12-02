@@ -29,6 +29,7 @@ fait de scènes (une classe, une chargée à la fois). Guide : `site/src/content
 | 13 | Niveaux de détail | `setLod`, `setShadowLod` | `API-13` |
 | 14 | Ombres dédiées | `setShadow`, `setShadowImportance`, deux résolutions ; plugin d'ombres et shader récepteur (Vulkan et OpenGL) | `API-14` (`tests/app/simple_tests.cpp`, `tests/renderer/shadow_tests.cpp`) |
 | 15 | Son | module `audio` (WAV, MP3, FLAC, OGG, mixeur, carte son, obstacles) et façade (`playSound`, `playSoundAt`, `playSoundOn`, `playMusic`) | `API-15` (`tests/audio/audio_tests.cpp`, `tests/app/simple_sound_tests.cpp`) |
+| 17 | Sons de l'exemple | `examples/complet` : rebond de la balle (`playSoundAt`, joué dans `update`, le son n'étant pas permis depuis `parallelFor`) et musique du menu (`playMusic`) ; `res/sons/` (Kenney et isaiah658, CC0, `LICENCES.md`) | `API-17` (`make e2e-init` : construit l'exemple et le lance avec ses sons ; aucun son écouté) |
 
 Les noms `API-nn` sont des numéros de lot de ce jalon, pas des identifiants de `docs/02` : aucun état de `docs/02` n'est
 modifié ici.
