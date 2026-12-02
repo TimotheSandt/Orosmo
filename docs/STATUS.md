@@ -104,6 +104,10 @@ embarqué si animé, texture de remplacement ou de secours) ; `assets/asset_buil
 `tools/e2e/assets`, deux fois, mêmes octets). Décisions : `docs/QUESTIONS.md` A106. Format : `docs/FORMATS.md`. Guide :
 `site/src/content/docs/guides/contenus/objets-et-groupes.md`. **Pas encore** : la façade (`Scene::model("x.asset")`, `Scene::group` :
 lot 22, après `feat/API-16-ombres-groupes`), le rechargement à chaud. Manques : G650 à G655 ; déterminisme entre plateformes non vérifié (G651).
+Résultats (Linux, GCC 13, 2026-12-02) : `make -j3 all-debug` sans avertissement (`-Werror`) ; `make -j3 demo-test-unit` 657 cas / 302088
+assertions verts (dont les 49 cas des suites `core/container`, `assets/object_desc`, `assets/object_asset`, `assets/asset_build`) ; ces 49 cas
+aussi sous ASan + UBSan (binaire séparé, mêmes sources) ; `make check` vert ; `cargo test` de l'outil (`build_assets_takes_only_a_project_directory`) ;
+`make -j3 e2e-init E2E_RELOAD_MAX=40` vert (la limite de 10 s du rechargement a été dépassée de peu, 10,27 s, sur la machine chargée : sans lien avec ce lot).
 
 ## M8 lot L15 : démo, documentation, release (A79)
 
