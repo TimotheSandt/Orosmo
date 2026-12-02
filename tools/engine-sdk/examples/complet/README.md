@@ -10,7 +10,10 @@ d'abord : il donne l'ordre de lecture.
 | interface `.cui`, boutons | `src/MenuView.cui`, `src/menu_state.hpp`, `src/scenes/menu.hpp` |
 | physique à rythme fixe en parallèle (`parallelFor`), fil propre à une scène (`every`) | `src/scenes/balle.hpp` |
 | actions et axes (clavier, souris, manette) | `src/main.cpp`, `src/scenes/balle.hpp`, `src/scenes/collecte.hpp` |
-| ombres : qualité, décor fixe en cache, résolution d'une lumière | `src/main.cpp`, `src/scenes/balle.hpp` |
+| ombres : qualité, drapeaux combinés (`Shadow::Static \| Shadow::Dedicated`), décor fixe en cache, résolution d'une lumière | `src/main.cpp`, `src/scenes/balle.hpp` |
+| réglages chaînés sur l'objet (`sphere({...}).setShadow(...)`) | `src/scenes/balle.hpp` |
+| groupes d'objets : réglages communs, un objet qui choisit autrement (`group("decor")`) | `src/scenes/balle.hpp` |
+| niveaux de détail : maillage (`setLod`) et ombre (`setShadowLod`), maillages fabriqués avec `MeshBuilder` | `src/scenes/balle.hpp` (`sphereModel`) |
 | `Monitor` : compteur d'images par-dessus tout | `src/compteur.hpp`, `src/FpsView.cui` |
 | `Service` : travail à part, messages | `src/sauvegarde_auto.hpp` |
 | clavier, souris, manette, objets, caméra, lumières, affichage en jeu | `src/scenes/collecte.hpp` |
@@ -27,5 +30,5 @@ make run
 
 ## Pas montré ici
 
-Textures (`.texture` sur une forme) et modèles animés (`model`, `play`) : voir le guide de l'API simple. Matériaux PBR complets
+Textures (`.texture` sur une forme) et modèles animés (`model`, `play`, avec des fichiers glTF) : voir le guide de l'API simple. Matériaux PBR complets
 et sauvegarde d'une scène entière : par `app()`. Modifier une scène ou une vue demande de relancer (`make run`).
