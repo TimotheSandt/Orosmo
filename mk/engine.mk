@@ -435,6 +435,7 @@ ifeq ($(DETECTED_OS),Windows)
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/build_progress.py' -Destination '$(DIST_PKG_DIR)/tools' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/check_game_static.py' -Destination '$(DIST_PKG_DIR)/tools' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/gen_compile_commands.py' -Destination '$(DIST_PKG_DIR)/tools' -Force"
+	@mkdir -p "$(DIST_PKG_DIR)/tools/assets" && powershell -NoProfile -Command "Copy-Item -Path 'tools/assets/orosmo_assets.cpp' -Destination '$(DIST_PKG_DIR)/tools/assets' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'vcpkg.json' -Destination '$(DIST_PKG_DIR)' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/engine-sdk/dist.gitignore' -Destination '$(DIST_PKG_DIR)/.gitignore' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/engine-sdk/dist-README.md' -Destination '$(DIST_PKG_DIR)/README.md' -Force"
@@ -459,6 +460,7 @@ else
 	@cp tools/build_progress.py   "$(DIST_PKG_DIR)/tools/"   # barre de progression des projets (Makefile du modèle)
 	@cp tools/check_game_static.py "$(DIST_PKG_DIR)/tools/"  # règle 13 sur la bibliothèque de jeu (A79 L5, Makefile du modèle)
 	@cp tools/gen_compile_commands.py "$(DIST_PKG_DIR)/tools/"
+	@mkdir -p "$(DIST_PKG_DIR)/tools/assets" && cp tools/assets/orosmo_assets.cpp "$(DIST_PKG_DIR)/tools/assets/"   # outil `orosmo-assets` (API-21), construit par le Makefile du projet
 	@cp vcpkg.json      "$(DIST_PKG_DIR)/vcpkg.json"
 	@cp tools/engine-sdk/dist.gitignore "$(DIST_PKG_DIR)/.gitignore"
 	@cp tools/engine-sdk/dist-README.md "$(DIST_PKG_DIR)/README.md"
@@ -570,12 +572,14 @@ ifeq ($(DETECTED_OS),Windows)
 	@powershell -NoProfile -Command "Copy-Item -Path '$(_CUI_INSTALLED)' -Destination 'apps/demo/orosmo/tools' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/build_progress.py' -Destination 'apps/demo/orosmo/tools' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/check_game_static.py' -Destination 'apps/demo/orosmo/tools' -Force"
+	@mkdir -p apps/demo/orosmo/tools/assets && powershell -NoProfile -Command "Copy-Item -Path 'tools/assets/orosmo_assets.cpp' -Destination 'apps/demo/orosmo/tools/assets' -Force"
 else
 	@cp -p $(ENGINE_LIBS) apps/demo/orosmo/lib/$(BUILD_TYPE)/
 	@cp -p tools/engine-sdk/engine.mk apps/demo/orosmo/make/
 	@cp -p "$(_CUI_INSTALLED)" apps/demo/orosmo/tools/
 	@cp -p tools/build_progress.py apps/demo/orosmo/tools/
 	@cp -p tools/check_game_static.py apps/demo/orosmo/tools/
+	@mkdir -p apps/demo/orosmo/tools/assets && cp -p tools/assets/orosmo_assets.cpp apps/demo/orosmo/tools/assets/
 endif
 	@if [ ! -e apps/demo/orosmo/vcpkg_installed ]; then \
 	    if [ "$(DETECTED_OS)" = "Windows" ]; then \

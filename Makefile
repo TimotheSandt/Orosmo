@@ -334,6 +334,16 @@ e2e-init:
 	        --capture "$(abspath $(E2E_RUN))/capture-exemple" --capture-frames 5 \
 	      && test -s "$(abspath $(E2E_RUN))/capture-exemple/ui.png"; \
 	  fi
+	@# API-21 : le dossier assets/ du projet (un objet, un groupe, un LOD) n'est compilé qu'en release (`orosmo build-assets` ou
+	@# `make release`) ; debug ne compile rien ; deux compilations donnent les mêmes octets.
+	rm -rf $(E2E_RUN)/exemple/assets && cp -r tools/e2e/assets $(E2E_RUN)/exemple/assets
+	cd $(E2E_RUN)/exemple && $(E2E_ENV) $(MAKE) debug && test ! -e bin/debug/assets
+	cd $(E2E_RUN)/exemple && $(E2E_SH) orosmo build-assets
+	cd $(E2E_RUN)/exemple && test -s bin/release/assets/scene.asset && test -s bin/release/assets/props/quad.asset && test -s bin/release/assets/props/cube.asset
+	cd $(E2E_RUN)/exemple && rm -rf "$(abspath $(E2E_RUN))/assets-1" && cp -r bin/release/assets "$(abspath $(E2E_RUN))/assets-1" \
+	    && rm -rf bin/release/assets obj/release/assets.stamp && $(E2E_SH) orosmo build-assets && diff -r bin/release/assets "$(abspath $(E2E_RUN))/assets-1"
+	cd $(E2E_RUN)/exemple && printf '{"version":1,"mesh":"props/ghost.glb"}' > assets/broken.object.json \
+	    && { ! $(E2E_ENV) $(MAKE) assets 2>"$(abspath $(E2E_RUN))/assets-error.txt"; } && grep -q "broken.object.json" "$(abspath $(E2E_RUN))/assets-error.txt" && rm assets/broken.object.json
 	@# API-09 : le programme de départ de `orosmo init --simple` se construit (et se lance avec un GPU).
 	cd $(E2E_RUN) && $(E2E_SH) orosmo init simplegame --simple
 	cd $(E2E_RUN)/simplegame && $(E2E_ENV) $(MAKE) release

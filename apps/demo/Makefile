@@ -83,6 +83,8 @@ else ifneq ($(findstring dev,$(MAKECMDGOALS)),)
     BUILD_TYPE := dev
 else ifneq ($(findstring release,$(MAKECMDGOALS)),)
     BUILD_TYPE := release
+else ifneq ($(filter assets,$(MAKECMDGOALS)),)
+    BUILD_TYPE := release
 endif
 
 _ENGINE_MK_FOUND := $(wildcard $(_ENGINE_MK))
@@ -303,7 +305,39 @@ endif
 .DEFAULT_GOAL := all
 .PHONY: all debug dev release run run-debug run-dev run-release
 
-all debug dev release: $(TARGET) $(GAME_MODULE)
+all debug dev release: $(TARGET) $(GAME_MODULE) $(ASSETS_GOAL)
+
+# ── Assets compilés (API-21) ──────────────────────────────────────────────────
+# Les sources (*.object.json, *.group.json, maillages glTF, images) sont rangées dans $(ASSETS_DIR) (assets/ à la racine du projet).
+# Le développement (debug, dev) ne compile rien : le jeu lit ces fichiers tels quels. Seul le build RELEASE (ou `make assets`, toujours
+# en release) les compile en fichiers `.asset`, en miroir sous $(ASSETS_OUT) (bin/release/assets/ : à côté du programme et de res/).
+# L'outil est construit ici depuis $(ENGINE_DIR)/tools/assets/orosmo_assets.cpp avec le moteur du projet ; sans assets/ rien ne change.
+ASSETS_DIR      ?= assets
+ASSETS_OUT      ?= $(BIN_DIR)/assets
+ASSETS_TOOL_SRC := $(wildcard $(ENGINE_DIR)/tools/assets/orosmo_assets.cpp)
+ASSETS_TOOL     := $(OBJ_DIR)/tools/orosmo-assets$(ENGINE_EXE_EXT)
+ASSETS_STAMP    := $(OBJ_DIR)/assets.stamp
+ASSETS_FILES    := $(shell find $(ASSETS_DIR) -type f 2>/dev/null)
+_ASSETS_READY   := $(and $(wildcard $(ASSETS_DIR)),$(ASSETS_TOOL_SRC))
+ASSETS_GOAL     := $(if $(filter release,$(BUILD_TYPE)),$(if $(_ASSETS_READY),assets))
+
+.PHONY: assets
+ifneq ($(_ASSETS_READY),)
+assets: $(ASSETS_STAMP)
+
+$(ASSETS_TOOL): $(ASSETS_TOOL_SRC) $(ENGINE_LIBS)
+	@mkdir -p "$(dir $@)"
+	$(call ors_compile,CXX)
+	$(ORS_Q)$(CXX) $(ENGINE_CXXFLAGS) $(ENGINE_INCLUDES) $< $(ENGINE_LINK_LIBS) $(ENGINE_LDFLAGS) -o $@
+	$(ors_end)
+
+$(ASSETS_STAMP): $(ASSETS_TOOL) $(ASSETS_FILES)
+	@./$(ASSETS_TOOL) "$(ASSETS_DIR)" "$(ASSETS_OUT)"
+	@mkdir -p "$(dir $@)" && touch "$@"
+else
+assets:
+	@echo "assets: no $(ASSETS_DIR)/ folder in this project (or this engine has no tools/assets): nothing to compile" >&2; exit 1
+endif
 
 # run-debug / run-dev / run-release: build the requested variant if needed, then run it.
 # BUILD_TYPE is set at parse time via the findstring block above, so $(TARGET) already

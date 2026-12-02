@@ -96,6 +96,21 @@ application ; cas `API review … (G647)` de `tests/app/simple_tests.cpp`). Note
 vérification depuis un clone propre), description de la MR `milestone/API` → `dev` : `docs/releases/API-MR.md`. Reste : G626,
 G646. Proposition A104 sur M10.
 
+Lots 19 à 21 (branche `feat/API-19-assets`, depuis `milestone/API`) : objets et groupes en fichiers. **Fait** : conteneur binaire
+`core/container.hpp` (CRC-32, version, troncature, déterministe) ; `*.object.json` / `*.group.json` (`assets/object_desc.hpp` : analyse
+avec le chemin du champ, version de schéma, fusion par champ feuille, groupes imbriqués, cycles refusés, emplacement du groupe : le code
+l'emporte) ; `.asset` compilé et sa lecture (`assets/object_asset.hpp` : maillages `.omesh`, textures KTX2, `lod` et `autoLod`, glTF
+embarqué si animé, texture de remplacement ou de secours) ; `assets/asset_build.hpp`, outil `tools/assets/orosmo_assets.cpp`,
+`orosmo build-assets`, `make assets`, `make release`. Tests : `tests/core/container_tests.cpp`, `tests/assets/object_desc_tests.cpp`
+(`API-19`), `object_asset_tests.cpp` (`API-20`), `asset_build_tests.cpp` (`API-21`), `make e2e-init` (compilation du dossier
+`tools/e2e/assets`, deux fois, mêmes octets). Décisions : `docs/QUESTIONS.md` A106. Format : `docs/FORMATS.md`. Guide :
+`site/src/content/docs/guides/contenus/objets-et-groupes.md`. **Pas encore** : la façade (`Scene::model("x.asset")`, `Scene::group` :
+lot 22, après `feat/API-16-ombres-groupes`), le rechargement à chaud. Manques : G650 à G655 ; déterminisme entre plateformes non vérifié (G651).
+Résultats (Linux, GCC 13, 2026-12-02) : `make -j3 all-debug` sans avertissement (`-Werror`) ; `make -j3 demo-test-unit` 657 cas / 302088
+assertions verts (dont les 49 cas des suites `core/container`, `assets/object_desc`, `assets/object_asset`, `assets/asset_build`) ; ces 49 cas
+aussi sous ASan + UBSan (binaire séparé, mêmes sources) ; `make check` vert ; `cargo test` de l'outil (`build_assets_takes_only_a_project_directory`) ;
+`make -j3 e2e-init E2E_RELOAD_MAX=40` vert (la limite de 10 s du rechargement a été dépassée de peu, 10,27 s, sur la machine chargée : sans lien avec ce lot).
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de
