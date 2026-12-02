@@ -278,6 +278,25 @@ core::Result<> AnimatedModel::crossFade(std::string_view clip, float seconds, Pl
     return applyPose();
 }
 
+core::Result<> AnimatedModel::followPlayer(const AnimatedModel &other)
+{
+    const int clip = other.currentClip_ >= 0 ? clipIndex(other.current()) : -1;
+    if (clip < 0)
+    {
+        return {};
+    }
+    const std::string name = other.current(); // `other` peut être ce modèle : lu avant que `play` ne remette le temps à zéro
+    const PlayOptions options = other.currentOptions_;
+    const float time = other.currentTime_;
+    if (auto played = play(name, options); !played)
+    {
+        return played;
+    }
+    // Un clip bouclé plus court reprend à la même phase (`update` enroule) ; un clip joué une fois tient sa dernière pose.
+    currentTime_ = options.loop == LoopMode::kLoop ? time : std::min(time, clips_[static_cast<std::size_t>(clip)].duration());
+    return update(0.0f);
+}
+
 core::Result<> AnimatedModel::update(float dt)
 {
     if (!std::isfinite(dt))
@@ -305,6 +324,12 @@ core::Result<> AnimatedModel::update(float dt)
         }
     }
     return applyPose();
+}
+
+core::Result<> AnimatedModel::stop()
+{
+    currentTime_ = 0.0f;
+    return setPose(rest_);
 }
 
 core::Result<> AnimatedModel::setPose(const Pose &pose)

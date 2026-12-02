@@ -1,11 +1,17 @@
 // Simple game API (`oro::Game`, `oro::Scene`) over `app::Application`.
 #include <orosmo/app/simple.hpp>
 
+#include <orosmo/anim/animated_model.hpp>
 #include <orosmo/app/render_components.hpp>
+#include <orosmo/assets/model.hpp>
+#include <orosmo/assets/model_loader.hpp>
+#include <orosmo/assets/texture_cache.hpp>
+#include <orosmo/renderer/material.hpp>
 #include <orosmo/app/scene_render_system.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/math.hpp>
 #include <orosmo/core/random.hpp>
+#include <orosmo/core/tasks.hpp>
 #include <orosmo/platform/gamepad.hpp>
 #include <orosmo/platform/input_manager.hpp>
 #include <orosmo/platform/window.hpp>
@@ -20,13 +26,19 @@
 #include <orosmo/ui/ui.hpp>
 
 #include <algorithm>
+#include <bit>
+#include <limits>
 #include <cassert>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <utility>
+#include <unordered_map>
 #include <iterator>
+#include <limits>
 #include <mutex>
+#include <set>
 
 namespace oro
 {
@@ -36,12 +48,70 @@ namespace pf = orosmo::platform;
 namespace rd = orosmo::renderer;
 namespace scn = orosmo::scene;
 
+namespace
+{
+// True on the threads of `every`, `startThread` and `Service` : the engine is not theirs.
+thread_local bool freeThread = false;
+
+// An object and all that hangs on it : what destroying it takes away.
+std::vector<Entity> family(const orosmo::scene::World &world, Entity entity)
+{
+    std::vector<Entity> found{entity};
+    for (std::size_t i = 0; i < found.size(); ++i)
+    {
+        const std::vector<Entity> children = world.children(found[i]);
+        found.insert(found.end(), children.begin(), children.end());
+    }
+    return found;
+}
+} // namespace
+
 // What a scene (or monitor) made : identical shapes share one mesh.
 struct Scene::Owned
 {
     using Key = std::tuple<int, float, float, float, float, float, float, float>;
+    using MeshHandle = orosmo::core::Handle<rd::Mesh>;
     std::vector<Entity> entities;
-    std::map<Key, orosmo::core::Handle<rd::Mesh>> meshes;
+    std::map<Key, MeshHandle> meshes; // shared : shapes that cast no shadow
+    // A shadow is cast per mesh : a casting shape has its own, taken back for the next identical one when it is destroyed.
+    std::map<Key, std::vector<MeshHandle>> spare;
+    std::map<std::uint64_t, std::pair<Key, MeshHandle>> own; // by entity
+    std::map<std::uint64_t, MeshHandle> textured;            // a textured shape : its own mesh and material
+    std::map<std::uint64_t, orosmo::core::Handle<orosmo::anim::AnimatedModel>> models;
+
+    // The sphere of each shape and model, in its own frame : what a dedicated shadow is framed on.
+    std::map<std::uint64_t, glm::vec4> spheres;
+    std::set<std::uint64_t> dedicated; // objects with a dedicated shadow
+    bool dedicatedWarned = false;
+
+    // What was asked about the shadow of an object ; the component follows it and the distance to the camera.
+    struct ShadowState
+    {
+        Entity entity{};
+        bool casts = true;   // asked by the game
+        bool written = true; // what the component was last given : another value there is a new choice of the game
+        bool tooFar = false;
+        float maxDistance = -1.0f; // negative : the one of the scene ; 0 : no limit
+    };
+    std::map<std::uint64_t, ShadowState> shadows;
+
+    // The levels of `setLod` and `setShadowLod` : models loaded for one object.
+    using ModelHandle = orosmo::core::Handle<orosmo::anim::AnimatedModel>;
+    struct Level
+    {
+        ModelHandle model;
+        float distance = 0.0f;
+    };
+    struct Details
+    {
+        Entity entity{};
+        std::vector<Level> drawn;
+        std::vector<Level> cast;
+        std::size_t drawnNow = 0; // 0 : the object itself, i : level i - 1
+        std::size_t castNow = 0;
+    };
+    std::map<std::uint64_t, Details> details;
+    float shadowMaxDistance = -1.0f; // negative : the one of the game
 };
 
 Scene::Scene() : owned_(std::make_unique<Owned>()) {}
@@ -75,7 +145,10 @@ void Workers::start(std::function<void(const StopSignal &)> code)
     auto worker = std::make_unique<Worker>();
     Worker *raw = worker.get();
     workers_.push_back(std::move(worker));
-    raw->thread = std::thread([raw, code = std::move(code)] { code(raw->signal); });
+    raw->thread = std::thread([raw, code = std::move(code)] {
+        freeThread = true;
+        code(raw->signal);
+    });
 }
 
 void Workers::stopAll()
@@ -164,6 +237,63 @@ constexpr float kDeadZone = 0.2f;
 constexpr int kCube = 0, kSphere = 1, kPlane = 2;
 const char *const kFixedSystem = "oro.fixedUpdate";
 
+std::uint64_t keyOf(Entity entity) { return (static_cast<std::uint64_t>(entity.generation) << 32) | entity.index; }
+
+// Centre and radius of the sphere around a shape (the sizes `spawnShape` builds).
+glm::vec4 sphereOfShape(int kind, const Vec3 &size)
+{
+    const Vec3 half = size * 0.5f;
+    if (kind == 1) // sphere (an ellipsoid)
+        return {0.0f, 0.0f, 0.0f, std::max({std::abs(half.x), std::abs(half.y), std::abs(half.z)})};
+    return {0.0f, 0.0f, 0.0f, glm::length(kind == 2 ? Vec3{half.x, 0.0f, half.z} : half)};
+}
+
+// Sphere around a model at rest ; an animated one is given half as much again.
+glm::vec4 sphereOfModel(const orosmo::assets::Model &model)
+{
+    Vec3 low{std::numeric_limits<float>::max()};
+    Vec3 high{std::numeric_limits<float>::lowest()};
+    const auto worlds = model.worldMatrices();
+    for (std::size_t n = 0; n < model.nodes.size(); ++n)
+    {
+        const auto &node = model.nodes[n];
+        if (node.mesh < 0)
+            continue;
+        const glm::mat4 world = node.skin >= 0 ? glm::mat4(1.0f) : worlds[n]; // glTF : a skinned mesh ignores its node
+        for (const auto &primitive : model.meshes[static_cast<std::size_t>(node.mesh)].primitives)
+            for (const auto &p : primitive.positions)
+            {
+                const Vec3 q(world * glm::vec4(p, 1.0f));
+                low = glm::min(low, q);
+                high = glm::max(high, q);
+            }
+    }
+    if (!(low.x <= high.x))
+        return {0.0f, 0.0f, 0.0f, 1.0f};
+    const float margin = model.animations.empty() ? 1.0f : 1.5f;
+    return glm::vec4((low + high) * 0.5f, std::max(glm::length(high - low) * 0.5f * margin, 0.01f));
+}
+
+rd::ShadowSettings shadowSettings(ShadowQuality quality)
+{
+    rd::ShadowSettings settings{};
+    if (quality == ShadowQuality::High)
+        return settings;
+    const bool low = quality == ShadowQuality::Low;
+    settings.cascadeResolution = settings.spotResolution = low ? 256 : 512;
+    settings.dedicatedResolution = low ? 256 : 512;
+    settings.cascadeCount = low ? 2 : 3;
+    settings.atlasSize = low ? 1024 : 2048;
+    settings.pcfRadius = low ? 0 : 1;
+    settings.maxDistance = low ? 40.0f : 60.0f;
+    if (low)
+        settings.cascadeUpdateInterval = {1, 4, 8, 16};
+    else
+        settings.cascadeUpdateInterval = {1, 2, 4, 8};
+    settings.maxViewUpdatesPerFrame = low ? 4 : 6;
+    return settings;
+}
+
 // The generator of `Color::random()`, one for the program.
 struct ColorSource
 {
@@ -225,6 +355,17 @@ Vec2 deadZoned(float x, float y)
     return {std::abs(x) > kDeadZone ? x : 0.0f, std::abs(y) > kDeadZone ? y : 0.0f};
 }
 
+// The side of a shadow picture within `pixels` : the renderer takes powers of two and would round up. 0 : the quality's.
+// Its smallest picture has 64 pixels a side.
+std::uint32_t tileWithin(std::uint32_t pixels)
+{
+    if (pixels == 0)
+        return 0;
+    if (pixels < 64)
+        LOG_WARNING("setShadowResolution: the smallest shadow picture has 64 pixels a side");
+    return std::bit_floor(std::max(pixels, 64u));
+}
+
 scn::Transform at(const Vec3 &position)
 {
     scn::Transform transform;
@@ -261,12 +402,44 @@ Color Color::random()
 
 // ── Game ─────────────────────────────────────────────────────────────────────
 
+struct Game::Smoothed
+{
+    struct Place
+    {
+        Position position{0.0};
+        orosmo::core::DQuat rotation{1.0, 0.0, 0.0, 0.0};
+        Position scale{1.0};
+        bool operator==(const Place &) const = default;
+    };
+    struct Object
+    {
+        Entity entity{};
+        Place previous;      // before the last step
+        Place current;       // after it : the exact state
+        Place shown;         // what was written for the picture
+        bool applied = false;
+        bool stepped = false; // seen by the step being played
+    };
+    std::unordered_map<std::uint64_t, Object> objects;
+
+    static Place of(const scn::Transform &t) { return {t.position, t.rotation, t.scale}; }
+    static void write(scn::Transform &t, const Place &p)
+    {
+        t.position = p.position;
+        t.rotation = p.rotation;
+        t.scale = p.scale;
+    }
+};
+
 Game::Game(app::ApplicationSettings settings, int argc, char **argv)
     : settings_(std::move(settings)), argc_(argc), argv_(argv), history_(std::make_unique<orosmo::ui::FrameHistory>())
 {
+    smoothed_ = std::make_unique<Smoothed>();
+    initAudio();
 #ifdef NDEBUG
     strictActions_ = false;
 #endif
+    strictThreads_ = strictActions_;
 }
 
 Game::~Game()
@@ -278,6 +451,7 @@ Game::~Game()
         detach();
         link->game = nullptr;
     }
+    releaseAudio(); // before the scenes and monitors are destroyed
     serviceThreads_.stopAll();
     if (scene_)
         scene_->threads_.stopAll();
@@ -317,9 +491,11 @@ Game &Game::setWindowSize(int width, int height)
     return *this;
 }
 
-Game &Game::enableShadows()
+Game &Game::enableShadows(ShadowQuality quality)
 {
     settings_.shadows = true;
+    shadowQuality_ = quality;
+    shadowQualityAsked_ = true;
     return *this;
 }
 
@@ -380,17 +556,28 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     app_ = &application;
     error_.clear();
     if (const std::shared_ptr<Link> previous = link_.lock())
+    {
         previous->game = nullptr;
-    auto link = std::make_shared<Link>(Link{this});
+        // Detached from a fixed step, and no picture since : the system it left there is removed now.
+        if (previous->leftSystem && previous->application == &application && application.simulation().removeSystem(kFixedSystem))
+            previous->leftSystem = false;
+    }
+    auto link = std::make_shared<Link>(Link{.game = this, .application = &application});
     link_ = link;
     auto added = app_->simulation().addSystem({kFixedSystem, orosmo::sim::Phase::kUpdate, 0, [this, link](orosmo::sim::StepContext &step) {
                                                    if (link->game == nullptr || !scene_)
                                                        return;
+                                                   beforeStep();
                                                    inFixedStep_ = true;
                                                    scene_->fixedUpdate(static_cast<float>(step.dt));
-                                                   for (const auto &monitor : monitors_)
-                                                       monitor->fixedUpdate(static_cast<float>(step.dt));
+                                                   // `link` : cut by a reattach, `app_` : null after a detach.
+                                                   const auto left = [this, &link] { return link->game == nullptr || app_ == nullptr; };
+                                                   for (std::size_t i = 0; !left() && i < monitors_.size(); ++i)
+                                                       monitors_[i]->fixedUpdate(static_cast<float>(step.dt));
                                                    inFixedStep_ = false;
+                                                   if (left()) // detached or reattached from a fixed step
+                                                       return;
+                                                   afterStep();
                                                    for (Button &b : buttons_) // a press or release is seen by one step only
                                                        b.latched = b.latchedRelease = false;
                                                    const auto seen = [](Actions &actions) {
@@ -409,12 +596,21 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         link->game = nullptr;
         return std::unexpected(added.error());
     }
-    app_->onFrameStart([this, link](app::Application &, const app::FrameTime &) {
+    app_->onFrameStart([this, link](app::Application &running, const app::FrameTime &) {
+        // Outside any step : what a detach from a fixed step could not remove goes now, and another game may attach.
+        if (link->leftSystem && running.simulation().removeSystem(kFixedSystem))
+            link->leftSystem = false;
         if (link->game == nullptr || app_ == nullptr) // detached, the application still runs
             return;
+        showExact(); // the places of the last picture are put back before anything runs
         sampleInput();
+        // Taken before the change of scene : what a scene asks while it starts waits for the next picture.
+        Requests requests = takeRequests();
         if (!nextScene_.empty())
-            switchScene();
+            switchScene(); // first : the requests of the scene being left are dropped
+        runRequests(std::move(requests)); // before the rest of this picture
+        if (link->game == nullptr || app_ == nullptr) // a request detached the game
+            return;
         applySceneRate();
         sampleActions(actions_);
         if (scene_)
@@ -437,17 +633,49 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             stats_.max = window->getMaxFPS();
             stats_.milliseconds = window->getElapseTimeMillisecond();
         }
+        showBetween(time.alpha);
+        // Any of these may detach the game : nothing of it is touched afterwards.
+        const auto detached = [this, &link] { return link->game == nullptr || app_ == nullptr; };
         if (scene_)
             scene_->update(static_cast<float>(time.dt));
+        for (std::size_t i = 0; !detached() && i < monitors_.size(); ++i)
+            monitors_[i]->update(static_cast<float>(time.dt));
+        if (detached())
+            return;
+        // After the updates : places and camera of the picture about to be taken (the application sets them again later, when
+        // drawing ; asked now so that distances are measured from what is drawn, parents included).
+        app_->world().updateTransforms();
+        (void)app_->sceneSystem().applyCamera(app_->camera()); // no camera in the scene : the one of the application
+        if (scene_)
+        {
+            applyDetails(*scene_);
+            applyShadowDistances(*scene_);
+        }
         for (const auto &monitor : monitors_)
-            monitor->update(static_cast<float>(time.dt));
+        {
+            applyDetails(*monitor);
+            applyShadowDistances(*monitor);
+        }
+        updateAudio(static_cast<float>(time.dt)); // after the updates : the objects and the camera are in their places
     });
     app_->onExit([this, link](app::Application &) {
         if (link->game != nullptr)
             detach();
     });
+    // Only when this game asked for a quality (`enableShadows`) : an application given with its own settings keeps them.
+    if (rd::ShadowFeature *shadows = shadowQualityAsked_ ? app_->shadows() : nullptr)
+    {
+        if (auto set = shadows->setSettings(shadowSettings(shadowQuality_)); !set) // before any shape reads the receiver group
+            fail("shadows: " + set.error().message);
+    }
     startServices();
     unknownActions_.clear();
+    refusedLogged_.clear();
+    {
+        const std::lock_guard lock(requestMutex_);
+        requests_.clear();
+        refused_.clear();
+    }
     actionsSeen_.clear();
     board_.setActions(actionsSeen_); // a service of a new attach does not see the previous one
     for (auto &[name, action] : actions_.actions_)
@@ -461,6 +689,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         monitors_.push_back(type.make());
         monitors_.back()->actions_ = type.actions;
         monitors_.back()->game_ = this;
+        monitors_.back()->serial_ = nextSerial_++;
         monitors_.back()->start();
     }
     nextScene_ = firstScene;
@@ -482,9 +711,17 @@ void Game::detach()
             release(*monitors_[i]);
         monitors_.clear();
     }
+    closeAudio();
     serviceThreads_.stopAll(); // after the scene : a service sees what `stop()` published
-    if (app_ != nullptr)
-        (void)app_->simulation().removeSystem(kFixedSystem); // another attach registers it again
+    // Another attach registers it again. Refused during a step : removed at the next picture, or by the next attach.
+    if (app_ != nullptr && !app_->simulation().removeSystem(kFixedSystem))
+        if (const std::shared_ptr<Link> link = link_.lock())
+            link->leftSystem = true;
+    {
+        const std::lock_guard lock(requestMutex_); // what they captured is released now
+        requests_.clear();
+        refused_.clear();
+    }
     app_ = nullptr;
 }
 
@@ -508,13 +745,41 @@ void Game::release(Scene &scene)
         app_->ui().setRoot(nullptr);
     }
     scn::World &world = app_->world();
+    // The world takes the descendants with them : what a monitor (or the scene) keeps about those goes too.
+    std::vector<Entity> gone;
     for (const Entity entity : scene.owned_->entities)
         if (world.alive(entity))
+        {
+            const std::vector<Entity> taken = family(world, entity);
+            gone.insert(gone.end(), taken.begin(), taken.end());
             (void)world.destroy(entity);
+        }
     scene.owned_->entities.clear();
+    forgetDestroyed(gone, &scene);
     for (const auto &[shape, handle] : scene.owned_->meshes)
         (void)app_->resources().meshes.remove(handle);
     scene.owned_->meshes.clear();
+    for (const auto &[shape, handles] : scene.owned_->spare)
+        for (const auto handle : handles)
+            (void)app_->resources().meshes.remove(handle);
+    scene.owned_->spare.clear();
+    for (const auto &[entity, mesh] : scene.owned_->own)
+        (void)app_->resources().meshes.remove(mesh.second);
+    scene.owned_->own.clear();
+    for (const auto &[entity, handle] : scene.owned_->textured)
+        (void)app_->resources().meshes.remove(handle);
+    scene.owned_->textured.clear();
+    for (const auto &[entity, handle] : scene.owned_->models)
+        (void)app_->resources().animatedModels.remove(handle);
+    scene.owned_->models.clear();
+    for (const auto &[entity, details] : scene.owned_->details)
+        for (const auto *levels : {&details.drawn, &details.cast})
+            for (const auto &level : *levels)
+                (void)app_->resources().animatedModels.remove(level.model);
+    scene.owned_->details.clear();
+    scene.owned_->shadows.clear();
+    scene.owned_->spheres.clear();
+    scene.owned_->dedicated.clear();
 }
 
 void Game::stopScene()
@@ -522,6 +787,8 @@ void Game::stopScene()
     if (!scene_ || app_ == nullptr)
         return;
     release(*scene_);
+    stopAllSounds(); // after `stop()` : what it played too
+    smoothed_->objects.clear(); // monitors' objects are seen again at the next step
     scene_.reset();
     sceneName_.clear();
     sceneType_ = nullptr;
@@ -556,6 +823,7 @@ void Game::switchScene()
     board_.setSceneName(name);
     scene_->actions_ = factory->second.actions;
     scene_->game_ = this;
+    scene_->serial_ = nextSerial_++;
     sceneRate_ = physicsRate_;
     scene_->start();
     applySceneRate();
@@ -706,12 +974,195 @@ const Actions::Action *Game::findAction(const Scene &owner, std::string_view nam
     return nullptr;
 }
 
+orosmo::core::TaskSystem &Game::tasks()
+{
+    if (!tasks_)
+        tasks_ = std::make_unique<orosmo::core::TaskSystem>(threadCount_);
+    return *tasks_;
+}
+
+Game::Requests Game::takeRequests()
+{
+    Requests taken;
+    const std::lock_guard lock(requestMutex_);
+    taken.asked.swap(requests_);
+    taken.refused.swap(refused_);
+    return taken;
+}
+
+void Game::runRequests(Requests requests)
+{
+    for (const std::string &call : requests.refused)
+    {
+        const std::string message = "'" + call + "' called from a thread of every / startThread / Service in scene '" + sceneName_ +
+                                    "' : refused (use onMainThread)";
+        if (strictThreads_)
+            fail(message);
+        else if (refusedLogged_.insert(call).second)
+            LOG_WARNING(message);
+    }
+    for (auto &[serial, code] : requests.asked)
+    {
+        const bool alive = (scene_ && scene_->serial_ == serial) ||
+                           std::any_of(monitors_.begin(), monitors_.end(), [serial](const auto &m) { return m->serial_ == serial; });
+        if (alive && code)
+            code();
+    }
+}
+
+void Game::beforeStep()
+{
+    if (!smoothing_)
+        return;
+    scn::World &world = app_->world();
+    const auto see = [&](const Scene &owner) {
+        for (const Entity entity : owner.owned_->entities)
+        {
+            const scn::Transform *t = std::as_const(world).transform(entity);
+            if (t == nullptr)
+                continue;
+            Smoothed::Object &object = smoothed_->objects[keyOf(entity)];
+            object.entity = entity;
+            object.previous = Smoothed::of(*t);
+            object.stepped = true;
+        }
+    };
+    if (scene_)
+        see(*scene_);
+    for (const auto &monitor : monitors_)
+        see(*monitor);
+}
+
+void Game::afterStep()
+{
+    if (!smoothing_)
+        return;
+    const scn::World &world = app_->world();
+    for (auto it = smoothed_->objects.begin(); it != smoothed_->objects.end();)
+    {
+        const scn::Transform *t = world.transform(it->second.entity);
+        if (t == nullptr || !it->second.stepped) // gone
+        {
+            it = smoothed_->objects.erase(it);
+            continue;
+        }
+        it->second.current = Smoothed::of(*t);
+        it->second.stepped = false;
+        ++it;
+    }
+}
+
+void Game::showBetween(double alpha)
+{
+    if (!smoothing_)
+        return;
+    scn::World &world = app_->world();
+    const double a = std::clamp(alpha, 0.0, 1.0);
+    for (auto &[key, object] : smoothed_->objects)
+    {
+        if (object.previous == object.current)
+            continue; // the physics did not move it
+        const scn::Transform *now = std::as_const(world).transform(object.entity);
+        if (now == nullptr || !(Smoothed::of(*now) == object.current))
+            continue; // gone, or moved since the step : left where it was put
+        object.shown.position = object.previous.position + (object.current.position - object.previous.position) * a;
+        object.shown.rotation = glm::slerp(object.previous.rotation, object.current.rotation, a);
+        object.shown.scale = object.previous.scale + (object.current.scale - object.previous.scale) * a;
+        Smoothed::write(*world.editTransform(object.entity), object.shown);
+        object.applied = true;
+    }
+}
+
+void Game::showExact()
+{
+    scn::World &world = app_->world();
+    for (auto &[key, object] : smoothed_->objects)
+    {
+        if (!object.applied)
+            continue;
+        object.applied = false;
+        const scn::Transform *now = std::as_const(world).transform(object.entity);
+        if (now == nullptr)
+            continue;
+        // Each coordinate on its own : what `update` changed since wins, the rest goes back to the exact state.
+        const Smoothed::Place seen = Smoothed::of(*now);
+        scn::Transform *t = world.editTransform(object.entity);
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            if (seen.position[axis] == object.shown.position[axis])
+                t->position[axis] = object.current.position[axis];
+            if (seen.scale[axis] == object.shown.scale[axis])
+                t->scale[axis] = object.current.scale[axis];
+        }
+        if (seen.rotation == object.shown.rotation)
+            t->rotation = object.current.rotation;
+    }
+}
+
 Entity Game::track(Scene &owner, Entity entity)
 {
     if (entity == scn::kNullEntity)
         fail("the object could not be created");
     else
         owner.owned_->entities.push_back(entity);
+    return entity;
+}
+
+namespace
+{
+// `path` as given if it exists, else among the resources of the application.
+std::filesystem::path assetPath(const app::Application &application, const std::string &path)
+{
+    std::error_code ignored;
+    const std::filesystem::path given(path);
+    return given.is_absolute() || std::filesystem::exists(given, ignored) ? given : application.resourcePath(given);
+}
+} // namespace
+
+Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape)
+{
+    auto loader = app_->modelLoader();
+    if (!loader)
+    {
+        fail("texture: " + loader.error().message);
+        return scn::kNullEntity;
+    }
+    auto texture = (*loader)->textures().load(assetPath(*app_, shape.texture));
+    if (!texture)
+    {
+        fail("texture " + shape.texture + ": " + texture.error().message);
+        return scn::kNullEntity;
+    }
+    rd::MeshBuilder builder(rd::MeshLayout::kPbr);
+    if (kind == kCube)
+        builder.addBox(shape.size * 0.5f);
+    else if (kind == kSphere)
+        builder.addSphere(shape.size * 0.5f);
+    else
+        builder.addPlane({shape.size.x, shape.size.z});
+    rd::PbrMaterialDesc material;
+    material.name = shape.texture;
+    material.params.baseColorFactor = {shape.color.r, shape.color.g, shape.color.b, shape.color.a};
+    material.params.metallic = 0.0f;
+    material.params.roughness = 0.8f;
+    material.maps[static_cast<std::size_t>(rd::PbrMap::kBaseColor)] = *texture;
+    auto mesh = app_->addMesh(builder, material);
+    if (!mesh)
+    {
+        fail("textured shape: " + mesh.error().message);
+        return scn::kNullEntity;
+    }
+    app::MeshRenderer renderer;
+    renderer.mesh = *mesh;
+    renderer.castShadows = app_->shadows() != nullptr && kind != kPlane;
+    const Entity entity = track(owner, app_->spawn(renderer, at(shape.position)));
+    if (entity == scn::kNullEntity)
+        (void)app_->resources().meshes.remove(*mesh);
+    else
+    {
+        owner.owned_->textured.emplace(keyOf(entity), *mesh);
+        owner.owned_->spheres.emplace(keyOf(entity), sphereOfShape(kind, shape.size));
+    }
     return entity;
 }
 
@@ -724,9 +1175,28 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
         fail("shape: position, size and colour must be finite numbers");
         return scn::kNullEntity;
     }
+    if (!shape.texture.empty())
+        return spawnTextured(owner, kind, shape);
     const Scene::Owned::Key key{kind, shape.size.x, shape.size.y, shape.size.z, shape.color.r, shape.color.g, shape.color.b, shape.color.a};
-    auto found = owner.owned_->meshes.find(key);
-    if (found == owner.owned_->meshes.end())
+    const bool shadowed = app_->shadows() != nullptr;
+    const bool casts = shadowed && kind != kPlane; // a ground only receives
+    Scene::Owned::MeshHandle handle{};
+    bool have = false;
+    if (shadowed) // its own mesh : a shadow is cast per mesh, and any shape may be asked to cast one
+    {
+        if (auto &spare = owner.owned_->spare[key]; !spare.empty())
+        {
+            handle = spare.back();
+            spare.pop_back();
+            have = true;
+        }
+    }
+    else if (const auto found = owner.owned_->meshes.find(key); found != owner.owned_->meshes.end())
+    {
+        handle = found->second;
+        have = true;
+    }
+    if (!have)
     {
         const glm::vec4 color{shape.color.r, shape.color.g, shape.color.b, shape.color.a};
         rd::MeshBuilder builder(rd::MeshLayout::kColored);
@@ -756,15 +1226,79 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
             made->setProgram(*receiver);
             made->setMaterialGroup(shadows->receiverGroup());
         }
-        found = owner.owned_->meshes.emplace(key, *mesh).first;
+        handle = *mesh;
+        if (!shadowed)
+            owner.owned_->meshes.emplace(key, handle);
     }
     app::MeshRenderer renderer;
-    renderer.mesh = found->second;
-    renderer.castShadows = app_->shadows() != nullptr && kind != kPlane; // a ground only receives
-    return track(owner, app_->spawn(renderer, at(shape.position)));
+    renderer.mesh = handle;
+    renderer.castShadows = casts;
+    const Entity entity = track(owner, app_->spawn(renderer, at(shape.position)));
+    if (entity != scn::kNullEntity)
+        owner.owned_->spheres.emplace(keyOf(entity), sphereOfShape(kind, shape.size));
+    if (shadowed)
+    {
+        if (entity == scn::kNullEntity)
+            owner.owned_->spare[key].push_back(handle);
+        else
+            owner.owned_->own.emplace(keyOf(entity), std::pair{key, handle});
+    }
+    return entity;
 }
 
 // ── Scene ────────────────────────────────────────────────────────────────────
+
+bool Game::allowedOnThread(const char *call)
+{
+    if (!freeThread)
+        return true;
+    const std::lock_guard lock(requestMutex_);
+    refused_.emplace_back(call);
+    return false;
+}
+
+bool Scene::allowedHere(const char *call) const { return game_->allowedOnThread(call); }
+
+void Scene::onMainThread(std::function<void()> code)
+{
+    const std::lock_guard lock(game_->requestMutex_);
+    game_->requests_.emplace_back(serial_, std::move(code));
+}
+
+void Scene::parallelFor(std::size_t count, const std::function<void(std::size_t)> &fn, std::size_t grain)
+{
+    if (!allowedHere("parallelFor") || count == 0)
+        return;
+    if (grain == 0 && count < 8)
+    {
+        for (std::size_t i = 0; i < count; ++i)
+            fn(i);
+        return;
+    }
+    orosmo::core::TaskSystem &tasks = game_->tasks();
+    if (grain == 0) // about four batches per thread, this one included
+        grain = std::max<std::size_t>(1, count / (4u * (tasks.threadCount() + 1u)));
+    tasks.parallelFor(count, grain, fn);
+}
+
+void Scene::parallelForEven(std::size_t count, const std::function<void(std::size_t)> &fn, std::size_t parts)
+{
+    if (!allowedHere("parallelForEven") || count == 0)
+        return;
+    orosmo::core::TaskSystem &tasks = game_->tasks();
+    if (parts == 0)
+        parts = tasks.threadCount() + 1u;
+    parts = std::min(parts, count);
+    // Exactly `parts` shares, whose sizes differ by one at most.
+    const std::size_t share = count / parts;
+    const std::size_t larger = count % parts;
+    tasks.parallelFor(parts, 1, [&](std::size_t part) {
+        const std::size_t begin = part * share + std::min(part, larger);
+        const std::size_t end = begin + share + (part < larger ? 1u : 0u);
+        for (std::size_t i = begin; i < end; ++i)
+            fn(i);
+    });
+}
 
 app::Application &Scene::app()
 {
@@ -772,41 +1306,513 @@ app::Application &Scene::app()
     return *game_->app_;
 }
 
-Entity Scene::cube(const Shape &shape) { return game_->spawnShape(*this, kCube, shape); }
-Entity Scene::sphere(const Shape &shape) { return game_->spawnShape(*this, kSphere, shape); }
-Entity Scene::plane(const Shape &shape) { return game_->spawnShape(*this, kPlane, shape); }
+Entity Scene::cube(const Shape &shape)
+{
+    const Entity entity = allowedHere("cube") ? game_->spawnShape(*this, kCube, shape) : Entity{};
+    game_->noteShape(entity, shape.size * 0.5f);
+    return entity;
+}
+Entity Scene::sphere(const Shape &shape)
+{
+    const Entity entity = allowedHere("sphere") ? game_->spawnShape(*this, kSphere, shape) : Entity{};
+    game_->noteShape(entity, shape.size * 0.5f);
+    return entity;
+}
+Entity Scene::plane(const Shape &shape)
+{
+    const Entity entity = allowedHere("plane") ? game_->spawnShape(*this, kPlane, shape) : Entity{};
+    game_->noteShape(entity, {shape.size.x * 0.5f, 0.0f, shape.size.z * 0.5f});
+    return entity;
+}
+
+namespace
+{
+Entity placeModel(app::Application &application, orosmo::core::Handle<orosmo::anim::AnimatedModel> handle, const ModelDesc &desc)
+{
+    app::AnimatedModelComponent component;
+    component.model = handle;
+    component.castShadows = application.shadows() != nullptr;
+    scn::Transform transform = at(desc.position);
+    transform.scale = Position(desc.scale);
+    return application.spawn(component, transform);
+}
+} // namespace
+
+Entity Scene::model(const std::string &path, const ModelDesc &desc)
+{
+    if (!allowedHere("model"))
+        return Entity{};
+    auto loaded = app().loadAnimatedModel(assetPath(app(), path));
+    if (!loaded)
+    {
+        game_->fail("model " + path + ": " + loaded.error().message);
+        return Entity{};
+    }
+    const Entity entity = game_->track(*this, placeModel(app(), *loaded, desc));
+    if (entity == scn::kNullEntity)
+        (void)app().resources().animatedModels.remove(*loaded);
+    else
+    {
+        owned_->models.emplace(keyOf(entity), *loaded);
+        if (const orosmo::anim::AnimatedModel *made = app().animatedModel(*loaded))
+            owned_->spheres.emplace(keyOf(entity), sphereOfModel(made->model()));
+    }
+    return entity;
+}
+
+Entity Scene::model(orosmo::assets::Model data, const ModelDesc &desc)
+{
+    if (!allowedHere("model"))
+        return Entity{};
+    auto added = app().addAnimatedModel(std::move(data));
+    if (!added)
+    {
+        game_->fail("model: " + added.error().message);
+        return Entity{};
+    }
+    const Entity entity = game_->track(*this, placeModel(app(), *added, desc));
+    if (entity == scn::kNullEntity)
+        (void)app().resources().animatedModels.remove(*added);
+    else
+    {
+        owned_->models.emplace(keyOf(entity), *added);
+        if (const orosmo::anim::AnimatedModel *made = app().animatedModel(*added))
+            owned_->spheres.emplace(keyOf(entity), sphereOfModel(made->model()));
+    }
+    return entity;
+}
+
+MeshSource mesh(orosmo::assets::Model data) { return {{}, std::make_shared<const orosmo::assets::Model>(std::move(data))}; }
+
+namespace
+{
+// Level for `distance`, from the one shown : back only a little inside a limit, no flicker on the edge.
+template <class Level> std::size_t levelFor(const std::vector<Level> &levels, double distance, std::size_t now)
+{
+    std::size_t level = 0;
+    while (level < levels.size() &&
+           distance >= static_cast<double>(levels[level].distance) * (now > level ? 0.95 : 1.0))
+        ++level;
+    return level;
+}
+} // namespace
+
+bool Scene::setLod(Entity model, std::vector<DetailLevel> levels)
+{
+    return allowedHere("setLod") && setDetails(model, std::move(levels), false);
+}
+
+bool Scene::setShadowLod(Entity object, std::vector<DetailLevel> levels)
+{
+    return allowedHere("setShadowLod") && setDetails(object, std::move(levels), true);
+}
+
+bool Scene::setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow)
+{
+    const char *const call = shadow ? "setShadowLod" : "setLod";
+    const app::RenderComponentTypes &types = app().components();
+    const bool isModel = owned_->models.contains(keyOf(object)) && app().world().alive(object);
+    const bool isShape = std::ranges::find(owned_->entities, object) != owned_->entities.end() &&
+                         std::as_const(app().world()).get(object, types.mesh) != nullptr;
+    if (!isModel && !(shadow && isShape))
+    {
+        LOG_WARNING(std::string(call) + (shadow ? ": this object is not a shape or model of this scene" : ": this object is not a model of this scene"));
+        return false;
+    }
+    float previous = 0.0f;
+    for (const DetailLevel &level : levels)
+    {
+        if (!std::isfinite(level.distance) || !(level.distance > previous) || (level.mesh.file.empty() && !level.mesh.data))
+        {
+            LOG_WARNING(std::string(call) + ": each level needs a mesh and a distance greater than the one before");
+            return false;
+        }
+        previous = level.distance;
+    }
+    if (shadow && app().shadows() == nullptr)
+        return true; // no shadows in this game : nothing to load
+
+    std::vector<Owned::Level> loaded;
+    for (DetailLevel &level : levels)
+    {
+        auto handle = level.mesh.data ? app().addAnimatedModel(orosmo::assets::Model(*level.mesh.data))
+                                      : app().loadAnimatedModel(assetPath(app(), level.mesh.file));
+        if (!handle)
+        {
+            for (const Owned::Level &made : loaded)
+                (void)app().resources().animatedModels.remove(made.model);
+            game_->fail(std::string(call) + " " + level.mesh.file + ": " + handle.error().message);
+            return false;
+        }
+        loaded.push_back({*handle, level.distance});
+    }
+
+    Owned::Details &details = owned_->details[keyOf(object)];
+    details.entity = object;
+    std::vector<Owned::Level> &slot = shadow ? details.cast : details.drawn;
+    // Back to the object itself before the previous levels go.
+    if (shadow)
+    {
+        if (app::MeshRenderer *shape = app().world().get(object, types.mesh))
+            shape->shadowModel = {};
+        else if (app::AnimatedModelComponent *model = app().world().get(object, types.animatedModel))
+            model->shadowModel = {};
+        details.castNow = 0;
+    }
+    else
+    {
+        if (app::AnimatedModelComponent *model = app().world().get(object, types.animatedModel))
+        {
+            const Owned::ModelHandle base = owned_->models.at(keyOf(object));
+            if (model->model != base)
+                if (auto *from = app().animatedModel(model->model))
+                    // Only the clip asked by `play` : a level without it must not bring an older one back.
+                    if (auto *own = app().animatedModel(base); own != nullptr && own->current() == from->current())
+                        if (auto followed = own->followPlayer(*from); !followed)
+                            LOG_WARNING("setLod: ", followed.error().message);
+            model->model = base;
+        }
+        details.drawnNow = 0;
+    }
+    if (!slot.empty())
+    {
+        app().device().waitIdle(); // the GPU may still read them
+        for (const Owned::Level &old : slot)
+            (void)app().resources().animatedModels.remove(old.model);
+    }
+    slot = std::move(loaded);
+    return true;
+}
+
+void Scene::dropDetails(Entity object)
+{
+    const auto found = owned_->details.find(keyOf(object));
+    if (found == owned_->details.end())
+        return;
+    app().device().waitIdle();
+    for (const auto *levels : {&found->second.drawn, &found->second.cast})
+        for (const Owned::Level &level : *levels)
+            (void)app().resources().animatedModels.remove(level.model);
+    owned_->details.erase(found);
+}
+
+void Game::applyDetails(Scene &scene)
+{
+    if (scene.owned_->details.empty())
+        return;
+    scn::World &world = app_->world();
+    const app::RenderComponentTypes &types = app_->components();
+    const Position eye(app_->camera().position());
+    for (auto &[key, details] : scene.owned_->details)
+    {
+        const scn::Transform *place = std::as_const(world).transform(details.entity);
+        if (place == nullptr)
+            continue;
+        const double distance = glm::length(Position(place->worldPosition) - eye);
+        const std::size_t drawn = levelFor(details.drawn, distance, details.drawnNow);
+        const std::size_t cast = levelFor(details.cast, distance, details.castNow);
+        app::AnimatedModelComponent *model =
+            std::as_const(world).get(details.entity, types.animatedModel) != nullptr ? world.get(details.entity, types.animatedModel) : nullptr;
+        const auto follow = [this, &scene, &key](Scene::Owned::ModelHandle to, Scene::Owned::ModelHandle from) {
+            orosmo::anim::AnimatedModel *next = app_->animatedModel(to);
+            const orosmo::anim::AnimatedModel *last = app_->animatedModel(from);
+            // The object holds the clip asked by `play` : a level without it must not bring an older one back.
+            if (const auto base = scene.owned_->models.find(key); base != scene.owned_->models.end() && last != nullptr)
+                if (const orosmo::anim::AnimatedModel *own = app_->animatedModel(base->second); own != nullptr && own->current() != last->current())
+                    last = own;
+            if (next != nullptr && last != nullptr && next != last)
+            {
+                // A level without the clip being played is shown at rest, not in an older one.
+                const bool lacks = !last->current().empty() && next->clipIndex(last->current()) < 0;
+                if (auto followed = lacks ? next->stop() : next->followPlayer(*last); !followed)
+                    LOG_WARNING("level of detail: ", followed.error().message);
+            }
+        };
+        if (drawn != details.drawnNow && model != nullptr)
+        {
+            const Scene::Owned::ModelHandle next = drawn == 0 ? scene.owned_->models.at(key) : details.drawn[drawn - 1].model;
+            follow(next, model->model);
+            model->model = next;
+            details.drawnNow = drawn;
+        }
+        if (cast != details.castNow)
+        {
+            const Scene::Owned::ModelHandle next = cast == 0 ? Scene::Owned::ModelHandle{} : details.cast[cast - 1].model;
+            if (model != nullptr)
+            {
+                follow(next, model->model);
+                model->shadowModel = next;
+            }
+            else if (std::as_const(world).get(details.entity, types.mesh) != nullptr)
+                world.get(details.entity, types.mesh)->shadowModel = next;
+            details.castNow = cast;
+        }
+    }
+}
+
+bool Scene::play(Entity entity, const std::string &clip, bool loop, float speed)
+{
+    if (!allowedHere("play"))
+        return false;
+    const auto found = owned_->models.find(keyOf(entity));
+    orosmo::anim::AnimatedModel *animated = found != owned_->models.end() ? app().animatedModel(found->second) : nullptr;
+    if (animated == nullptr)
+    {
+        LOG_WARNING("play: this object is not a model of this scene");
+        return false;
+    }
+    orosmo::anim::PlayOptions options;
+    options.loop = loop ? orosmo::anim::LoopMode::kLoop : orosmo::anim::LoopMode::kOnce;
+    options.speed = speed;
+    if (auto played = animated->play(clip, options); !played)
+    {
+        LOG_WARNING("play " + clip + ": " + played.error().message);
+        return false;
+    }
+    // Its levels of detail play along ; one without this clip goes to rest rather than keep an older one.
+    if (const auto levels = owned_->details.find(keyOf(entity)); levels != owned_->details.end())
+        for (const auto *list : {&levels->second.drawn, &levels->second.cast})
+            for (const Owned::Level &level : *list)
+                if (orosmo::anim::AnimatedModel *other = app().animatedModel(level.model); other != nullptr)
+                {
+                    if (auto done = other->clipIndex(clip) >= 0 ? other->play(clip, options) : other->stop(); !done)
+                        LOG_WARNING("play " + clip + " (level of detail): " + done.error().message);
+                }
+    return true;
+}
+
+std::vector<std::string> Scene::animations(Entity entity)
+{
+    std::vector<std::string> names;
+    if (!allowedHere("animations"))
+        return names;
+    const auto found = owned_->models.find(keyOf(entity));
+    if (found != owned_->models.end())
+        if (const orosmo::anim::AnimatedModel *animated = app().animatedModel(found->second))
+            for (const auto &clip : animated->clips())
+                names.push_back(clip.name());
+    return names;
+}
 
 void Scene::destroy(Entity entity)
 {
-    (void)app().world().destroy(entity);
-    std::erase(owned_->entities, entity);
+    if (!allowedHere("destroy"))
+        return;
+    scn::World &world = app().world();
+    // The world takes the descendants with it : what is kept about each of them goes too, whoever made it (this scene, or a
+    // monitor whose object hangs on one of the scene). Their sounds follow the settings of destroyed objects (`updateAudio`).
+    const std::vector<Entity> gone = family(world, entity);
+    (void)world.destroy(entity);
+    game_->forgetDestroyed(gone, nullptr);
 }
 
-bool Scene::exists(Entity entity) const { return game_->app_->world().alive(entity); }
+void Game::forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasing)
+{
+    for (const Entity one : gone)
+    {
+        if (scene_ && scene_.get() != releasing)
+            scene_->forget(one);
+        for (const auto &monitor : monitors_)
+            if (monitor.get() != releasing) // the one being released frees everything itself
+                monitor->forget(one);
+        smoothed_->objects.erase(keyOf(one));
+    }
+}
+
+void Scene::forget(Entity entity)
+{
+    std::erase(owned_->entities, entity);
+    dropDetails(entity);
+    owned_->shadows.erase(keyOf(entity));
+    owned_->spheres.erase(keyOf(entity));
+    owned_->dedicated.erase(keyOf(entity));
+    if (const auto found = owned_->textured.find(keyOf(entity)); found != owned_->textured.end())
+    {
+        app().device().waitIdle(); // the GPU may still read it
+        (void)app().resources().meshes.remove(found->second);
+        owned_->textured.erase(found);
+    }
+    if (const auto found = owned_->models.find(keyOf(entity)); found != owned_->models.end())
+    {
+        app().device().waitIdle();
+        (void)app().resources().animatedModels.remove(found->second);
+        owned_->models.erase(found);
+    }
+    if (const auto found = owned_->own.find(keyOf(entity)); found != owned_->own.end())
+    {
+        owned_->spare[found->second.first].push_back(found->second.second);
+        owned_->own.erase(found);
+    }
+}
+
+bool Scene::exists(Entity entity) const { return allowedHere("exists") && game_->app_->world().alive(entity); }
 
 Position &Scene::position(Entity entity)
 {
+    if (!allowedHere("position"))
+    {
+        thread_local Position refused{0.0}; // somewhere to write that nothing reads
+        return refused;
+    }
     if (scn::Transform *transform = app().world().editTransform(entity))
         return transform->position;
     LOG_WARNING("position: this object does not exist (destroyed ?)");
-    game_->nowhere_ = Position{0.0};
-    return game_->nowhere_;
+    thread_local Position nowhere{0.0}; // one per thread : a parallel loop may get here from several
+    nowhere = Position{0.0};
+    return nowhere;
+}
+
+Position Scene::positionOf(Entity entity) const
+{
+    if (!allowedHere("positionOf"))
+        return Position{0.0};
+    const scn::World &world = std::as_const(game_->app_->world());
+    if (const scn::Transform *transform = world.transform(entity))
+        return transform->position;
+    LOG_WARNING("positionOf: this object does not exist (destroyed ?)");
+    return Position{0.0};
+}
+
+void Scene::teleport(Entity entity, Position where)
+{
+    if (!allowedHere("teleport"))
+        return;
+    // Rotation and scale shown in between go back to their exact values first.
+    if (const auto found = game_->smoothed_->objects.find(keyOf(entity)); found != game_->smoothed_->objects.end() && found->second.applied)
+    {
+        if (scn::Transform *t = app().world().editTransform(entity))
+        {
+            if (t->rotation == found->second.shown.rotation)
+                t->rotation = found->second.current.rotation;
+            for (int axis = 0; axis < 3; ++axis)
+                if (t->scale[axis] == found->second.shown.scale[axis])
+                    t->scale[axis] = found->second.current.scale[axis];
+        }
+    }
+    setPosition(entity, where);
+    if (const auto found = game_->smoothed_->objects.find(keyOf(entity)); found != game_->smoothed_->objects.end())
+    {
+        found->second.previous.position = found->second.current.position = where; // no way to glide from
+        found->second.applied = false;
+    }
+}
+
+void Scene::setPosition(Entity entity, Position where)
+{
+    if (!allowedHere("setPosition"))
+        return;
+    if (!app().world().setPositionNow(entity, where))
+        LOG_WARNING("setPosition: this object does not exist (destroyed ?)");
+    else
+        game_->keepWritten(entity, true, false, false); // even equal to what is shown : it was asked for
+}
+
+void Game::keepWritten(Entity entity, bool position, bool rotation, bool scale) noexcept
+{
+    // What is shown is forgotten for the parts written : `showExact` then leaves them. Objects of a parallel loop are
+    // different, hence so are the entries written ; the map itself does not change.
+    const auto found = smoothed_->objects.find(keyOf(entity));
+    if (found == smoothed_->objects.end() || !found->second.applied)
+        return;
+    constexpr double none = std::numeric_limits<double>::quiet_NaN(); // equal to nothing
+    if (position)
+        found->second.shown.position = Position(none);
+    if (rotation)
+        found->second.shown.rotation = orosmo::core::DQuat(none, none, none, none);
+    if (scale)
+        found->second.shown.scale = Position(none);
+}
+
+Position &Scene::scale(Entity entity)
+{
+    thread_local Position nothing{1.0}; // somewhere to write that nothing reads
+    nothing = Position{1.0};
+    if (!allowedHere("scale"))
+        return nothing;
+    if (scn::Transform *transform = app().world().editTransform(entity))
+        return transform->scale;
+    LOG_WARNING("scale: this object does not exist (destroyed ?)");
+    return nothing;
+}
+
+Vec3 Scene::scaleOf(Entity entity) const
+{
+    if (!allowedHere("scaleOf"))
+        return Vec3{1.0f};
+    if (const scn::Transform *transform = std::as_const(game_->app_->world()).transform(entity))
+        return Vec3(transform->scale);
+    LOG_WARNING("scaleOf: this object does not exist (destroyed ?)");
+    return Vec3{1.0f};
+}
+
+Vec3 Scene::rotationOf(Entity entity) const
+{
+    if (!allowedHere("rotationOf"))
+        return Vec3{0.0f};
+    if (const scn::Transform *transform = std::as_const(game_->app_->world()).transform(entity))
+        return Vec3(glm::degrees(glm::eulerAngles(transform->rotation)));
+    LOG_WARNING("rotationOf: this object does not exist (destroyed ?)");
+    return Vec3{0.0f};
+}
+
+void Scene::rotate(Entity entity, Vec3 degrees)
+{
+    if (!allowedHere("rotate"))
+        return;
+    if (scn::Transform *transform = app().world().editTransform(entity))
+        transform->rotation = glm::normalize(orosmo::core::DQuat(glm::radians(Position(degrees))) * transform->rotation);
+}
+
+void Scene::setVisible(Entity entity, bool visible)
+{
+    if (!allowedHere("setVisible"))
+        return;
+    scn::World &world = app().world();
+    if (app::MeshRenderer *mesh = world.get(entity, app().components().mesh))
+        mesh->visible = visible;
+    else if (app::AnimatedModelComponent *model = world.get(entity, app().components().animatedModel))
+        model->visible = visible;
+    else
+        LOG_WARNING("setVisible: this object does not exist or cannot be seen");
+}
+
+bool Scene::visibleOf(Entity entity) const
+{
+    if (!allowedHere("visibleOf"))
+        return false;
+    const scn::World &world = std::as_const(game_->app_->world());
+    if (const app::MeshRenderer *mesh = world.get(entity, game_->app_->components().mesh))
+        return mesh->visible;
+    const app::AnimatedModelComponent *model = world.get(entity, game_->app_->components().animatedModel);
+    return model != nullptr && model->visible;
 }
 
 void Scene::setScale(Entity entity, Vec3 scale)
 {
+    if (!allowedHere("setScale"))
+        return;
     if (scn::Transform *transform = app().world().editTransform(entity))
+    {
         transform->scale = Position(scale);
+        game_->keepWritten(entity, false, false, true);
+    }
 }
 
 void Scene::setRotation(Entity entity, Vec3 degrees)
 {
+    if (!allowedHere("setRotation"))
+        return;
     if (scn::Transform *transform = app().world().editTransform(entity))
+    {
         transform->rotation = orosmo::core::DQuat(glm::radians(Position(degrees)));
+        game_->keepWritten(entity, false, true, false);
+    }
 }
 
 Entity Scene::sunLight(Vec3 direction, Color color, float intensity)
 {
+    if (!allowedHere("sunLight"))
+        return Entity{};
     app::LightComponent light;
     light.type = rd::LightType::kDirectional;
     light.color = {color.r, color.g, color.b};
@@ -818,6 +1824,8 @@ Entity Scene::sunLight(Vec3 direction, Color color, float intensity)
 
 Entity Scene::pointLight(Vec3 where, Color color, float intensity, float range)
 {
+    if (!allowedHere("pointLight"))
+        return Entity{};
     app::LightComponent light;
     light.type = rd::LightType::kPoint;
     light.color = {color.r, color.g, color.b};
@@ -828,6 +1836,8 @@ Entity Scene::pointLight(Vec3 where, Color color, float intensity, float range)
 
 Entity Scene::ambientLight(float intensity, Color color)
 {
+    if (!allowedHere("ambientLight"))
+        return Entity{};
     app::LightComponent light;
     light.type = rd::LightType::kAmbient;
     light.color = {color.r, color.g, color.b};
@@ -837,6 +1847,8 @@ Entity Scene::ambientLight(float intensity, Color color)
 
 void Scene::placeCamera(Vec3 where, Vec3 lookingAt)
 {
+    if (!allowedHere("placeCamera"))
+        return;
     app().camera().setPosition(where);
     app().camera().lookAt(lookingAt);
 }
@@ -868,7 +1880,11 @@ Vec2 Scene::rightStick() const
     return pad != nullptr ? deadZoned(pad->axis(pf::GamepadAxis::kRightX), pad->axis(pf::GamepadAxis::kRightY)) : Vec2{0.0f};
 }
 
-void Scene::setPhysicsRate(int stepsPerSecond) { game_->sceneRate_ = clampRate(stepsPerSecond); }
+void Scene::setPhysicsRate(int stepsPerSecond)
+{
+    if (allowedHere("setPhysicsRate"))
+        game_->sceneRate_ = clampRate(stepsPerSecond);
+}
 void Scene::startThread(std::function<void(const StopSignal &)> code) { threads_.start(std::move(code)); }
 
 void Scene::every(float seconds, std::function<void()> code)
@@ -925,12 +1941,213 @@ float Scene::value(std::string_view name) const
 
 void Scene::bind(const std::string &action, std::initializer_list<Input> inputs)
 {
+    if (!allowedHere("bind"))
+        return;
     Actions &target = actions_.actions_.contains(action) || !game_->actions_.actions_.contains(action) ? actions_ : game_->actions_;
     target.add(action, inputs);
 }
 
-void Scene::changeScene(std::string name) { game_->nextScene_ = std::move(name); }
-void Scene::quit() { app().quit(); }
+namespace
+{
+// The component `type` of `entity`, to change ; null with a warning when the entity has none.
+template <class T> T *componentOf(app::Application &application, scn::ComponentType<T> type, Entity entity, const char *call)
+{
+    T *component = application.world().get(entity, type);
+    if (component == nullptr)
+        LOG_WARNING(std::string(call) + ": this object does not exist or is not of that kind");
+    return component;
+}
+} // namespace
+
+void Scene::setCastShadows(Entity shape, bool casts)
+{
+    if (allowedHere("setCastShadows"))
+        if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, shape, "setCastShadows"))
+        {
+            mesh->castShadows = casts && app().shadows() != nullptr;
+            if (const auto found = owned_->shadows.find(keyOf(shape)); found != owned_->shadows.end())
+                found->second.casts = found->second.written = mesh->castShadows;
+        }
+}
+
+void Scene::setStatic(Entity shape, bool fixed)
+{
+    if (allowedHere("setStatic"))
+        if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, shape, "setStatic"))
+            mesh->staticShadow = fixed;
+}
+
+void Scene::setShadowCached(Entity light, bool cached)
+{
+    if (allowedHere("setShadowCached"))
+        if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setShadowCached"))
+            component->shadowCached = cached;
+}
+
+void Scene::setShadowResolution(Entity light, std::uint32_t pixels)
+{
+    if (allowedHere("setShadowResolution"))
+        if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setShadowResolution"))
+        {
+            component->shadowResolution = tileWithin(pixels);
+            component->shadowSplit = false;
+        }
+}
+
+void Scene::setShadowResolution(Entity light, ShadowResolution pixels)
+{
+    if (allowedHere("setShadowResolution"))
+        if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setShadowResolution"))
+        {
+            component->shadowResolution = tileWithin(pixels.fixed);
+            component->shadowMovingResolution = tileWithin(pixels.moving);
+            component->shadowSplit = pixels.fixed > 0 || pixels.moving > 0;
+        }
+}
+
+void Scene::setShadow(Entity object, Shadow shadow)
+{
+    if (!allowedHere("setShadow"))
+        return;
+    const auto sphere = owned_->spheres.find(keyOf(object));
+    if (sphere == owned_->spheres.end() || !app().world().alive(object))
+    {
+        LOG_WARNING("setShadow: this object is not a shape or model of this scene");
+        return;
+    }
+    if (app().shadows() == nullptr)
+        return;
+    const bool dedicated = shadow == Shadow::Dedicated;
+    const Vec3 center(sphere->second);
+    const float radius = dedicated ? sphere->second.w : 0.0f;
+    if (app::MeshRenderer *shape = app().world().get(object, app().components().mesh))
+    {
+        shape->dedicatedCenter = center;
+        shape->dedicatedRadius = radius;
+    }
+    else if (app::AnimatedModelComponent *model = app().world().get(object, app().components().animatedModel))
+    {
+        model->dedicatedCenter = center;
+        model->dedicatedRadius = radius;
+    }
+    if (!dedicated)
+        owned_->dedicated.erase(keyOf(object));
+    else if (owned_->dedicated.insert(keyOf(object)).second && owned_->dedicated.size() > 8 && !owned_->dedicatedWarned)
+    {
+        owned_->dedicatedWarned = true;
+        LOG_WARNING("setShadow: more than 8 objects with a dedicated shadow : each one costs a picture, and those without room "
+                    "keep the ordinary shadow");
+    }
+}
+
+void Scene::setShadowImportance(Entity object, ShadowImportance importance)
+{
+    if (!allowedHere("setShadowImportance"))
+        return;
+    if (!owned_->spheres.contains(keyOf(object)) || !app().world().alive(object))
+    {
+        LOG_WARNING("setShadowImportance: this object is not a shape or model of this scene");
+        return;
+    }
+    setShadow(object, importance == ShadowImportance::Hero ? Shadow::Dedicated : Shadow::Ordinary);
+    // Hero and Normal have no distance of their own : the one of the scene or of the game applies to them.
+    shadowDistance(object) = importance == ShadowImportance::Minor ? 15.0f : -1.0f;
+}
+
+void Scene::setShadowPriority(Entity light, int priority)
+{
+    if (allowedHere("setShadowPriority"))
+        if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setShadowPriority"))
+            component->shadowPriority = priority;
+}
+
+void Scene::setShadowMaxDistance(Entity object, float metres)
+{
+    if (allowedHere("setShadowMaxDistance"))
+        shadowDistance(object) = metres > 0.0f ? metres : 0.0f;
+}
+
+float &Scene::shadowDistance(Entity object)
+{
+    Owned::ShadowState &shadow = owned_->shadows[keyOf(object)];
+    if (shadow.entity == scn::kNullEntity) // first thing asked about it : what it does now is what is wanted
+    {
+        shadow.entity = object;
+        const scn::World &world = std::as_const(app().world());
+        if (const app::MeshRenderer *mesh = world.get(object, app().components().mesh))
+            shadow.casts = shadow.written = mesh->castShadows;
+        else if (const app::AnimatedModelComponent *model = world.get(object, app().components().animatedModel))
+            shadow.casts = shadow.written = model->castShadows;
+    }
+    return shadow.maxDistance;
+}
+
+void Scene::setShadowMaxDistance(float metres)
+{
+    if (allowedHere("setShadowMaxDistance"))
+        owned_->shadowMaxDistance = metres > 0.0f ? metres : 0.0f;
+}
+
+void Game::applyShadowDistances(Scene &scene)
+{
+    if (app_->shadows() == nullptr)
+        return;
+    scn::World &world = app_->world();
+    const float common = scene.owned_->shadowMaxDistance >= 0.0f ? scene.owned_->shadowMaxDistance : shadowMaxDistance_;
+    // Objects under a common limit are followed from their first picture.
+    if (common > 0.0f)
+    {
+        for (const Entity entity : scene.owned_->entities)
+        {
+            const std::uint64_t key = keyOf(entity);
+            if (scene.owned_->shadows.contains(key))
+                continue;
+            if (const app::MeshRenderer *mesh = std::as_const(world).get(entity, app_->components().mesh))
+                scene.owned_->shadows.emplace(key, Scene::Owned::ShadowState{entity, mesh->castShadows, mesh->castShadows, false, -1.0f});
+            else if (const app::AnimatedModelComponent *model = std::as_const(world).get(entity, app_->components().animatedModel))
+                scene.owned_->shadows.emplace(key, Scene::Owned::ShadowState{entity, model->castShadows, model->castShadows, false, -1.0f});
+        }
+    }
+    const Position eye(app_->camera().position());
+    for (auto it = scene.owned_->shadows.begin(); it != scene.owned_->shadows.end();)
+    {
+        Scene::Owned::ShadowState &shadow = it->second;
+        const scn::Transform *place = std::as_const(world).transform(shadow.entity);
+        if (place == nullptr) // destroyed
+        {
+            it = scene.owned_->shadows.erase(it);
+            continue;
+        }
+        const float limit = shadow.maxDistance >= 0.0f ? shadow.maxDistance : common;
+        const double distance = glm::length(Position(place->worldPosition) - eye);
+        // Back only a little inside the limit : no flicker on the edge.
+        shadow.tooFar = limit > 0.0f && distance > static_cast<double>(shadow.tooFar ? limit * 0.95f : limit);
+        // The choice of the game stays apart from what the distance hides.
+        const auto apply = [&shadow](bool now, auto &&component) {
+            if (now != shadow.written) // written by the game on the component since
+                shadow.casts = now;
+            shadow.written = shadow.casts && !shadow.tooFar;
+            if (now != shadow.written)
+                component()->castShadows = shadow.written;
+        };
+        if (const app::MeshRenderer *mesh = std::as_const(world).get(shadow.entity, app_->components().mesh))
+            apply(mesh->castShadows, [&] { return world.get(shadow.entity, app_->components().mesh); });
+        else if (const app::AnimatedModelComponent *model = std::as_const(world).get(shadow.entity, app_->components().animatedModel))
+            apply(model->castShadows, [&] { return world.get(shadow.entity, app_->components().animatedModel); });
+        ++it;
+    }
+}
+
+void Scene::changeScene(std::string name)
+{
+    if (allowedHere("changeScene"))
+        game_->nextScene_ = std::move(name);
+}
+void Scene::quit()
+{
+    if (allowedHere("quit"))
+        app().quit();
+}
 
 void Scene::hideView()
 {

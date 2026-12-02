@@ -30,7 +30,7 @@ Contraintes de base : C++23, GLFW pour la fenêtre et les entrées, GLSL comme l
 
 ## Hors périmètre (pour l'instant)
 
-- Éditeur de scène complet, réseau, audio (priorité 3, voir checklist). Pas de langage de script embarqué pour l'instant : la logique est en C++ rechargeable (voir `03` §13), un script type Lua restant une option si les temps de compilation deviennent un frein.
+- Éditeur de scène complet, réseau (priorité 3, voir checklist). *(Décision de l'auteur du 2026-11-30 : le **son de base** entre dans le périmètre, au jalon « API simple », lot 15 : lecture, volumes, 3D, obstacles qui étouffent ; le son avancé, dont les échos, vient après la fin du moteur.)* Pas de langage de script embarqué pour l'instant : la logique est en C++ rechargeable (voir `03` §13), un script type Lua restant une option si les temps de compilation deviennent un frein.
 - Implémentation des voxels et du ray tracing : seules les extensions de l'architecture sont prévues (`03` §14).
 - Physique complète. Seuls le lancer de rayon et la collision avec le terrain sont prévus.
 - Mobile, consoles, WebGPU (l'architecture ne doit pas les empêcher, rien de plus).

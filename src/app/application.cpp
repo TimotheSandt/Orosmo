@@ -210,10 +210,12 @@ struct Application::Impl
     core::SteadyClock steadyClock;
     std::optional<core::FrameTimer> timer;
 
-    UpdateCallback onUpdate;
-    UiCallback onUi;
-    UpdateCallback onFrameStart;
-    std::function<void(Application &)> onExit;
+    std::shared_ptr<UpdateCallback> onUpdate;
+    // Par pointeur partagé : l'appelant en tient une référence, un rappel peut se remplacer sans se détruire en cours d'appel,
+    // et son état (lambda `mutable`) reste d'une image à l'autre.
+    std::shared_ptr<UiCallback> onUi;
+    std::shared_ptr<UpdateCallback> onFrameStart;
+    std::shared_ptr<std::function<void(Application &)>> onExit;
     platform::Gamepads gamepads;
     bool gamepadNavigation = false;
     ui::GamepadNavigator gamepadNavigator;
@@ -531,8 +533,8 @@ bool Application::run()
         if (!*continued)
             break;
     }
-    if (impl_->onExit)
-        impl_->onExit(*this);
+    if (const auto callback = impl_->onExit)
+        (*callback)(*this);
     impl_->device->waitIdle();
     // Boucle arrêtée (fenêtre fermée) avant l'image de la capture demandée : échec, comme une limite d'images trop basse.
     if (ok && impl_->captureOk && !impl_->settings.captureDirectory.empty() && !impl_->captureAttempted)
@@ -567,7 +569,7 @@ core::Result<bool> Application::frame()
         start.fixedStep = s.simulation->stepSeconds();
         start.frame = s.frame;
         start.simulationStep = s.simulation->stepIndex();
-        s.onFrameStart(*this, start);
+        (*std::shared_ptr(s.onFrameStart))(*this, start);
     }
 
     // 1. Temps : delta réel borné, ou un pas fixe (sans fenêtre, capture : même image à chaque exécution).
@@ -589,7 +591,7 @@ core::Result<bool> Application::frame()
 
     // 3. Logique de l'application.
     if (s.onUpdate)
-        s.onUpdate(*this, time);
+        (*std::shared_ptr(s.onUpdate))(*this, time);
 
     // Taille de l'image : fenêtre (tampon d'image), ou fixe.
     int viewW = cfg.width;
@@ -632,7 +634,7 @@ core::Result<bool> Application::frame()
         s.walkingOverlays = false;
     }
     if (s.onUi)
-        s.onUi(*this, time);
+        (*std::shared_ptr(s.onUi))(*this, time);
 
     // 5. Rendu.
     auto backbuffer = s.device->beginFrame();
@@ -776,11 +778,23 @@ ui::Ui *Application::overlayUi(const ViewHost *overlay) noexcept
 
 void Application::quit() noexcept { impl_->quit = true; }
 bool Application::quitting() const noexcept { return impl_->quit; }
-void Application::onUpdate(UpdateCallback callback) { impl_->onUpdate = std::move(callback); }
-void Application::onUi(UiCallback callback) { impl_->onUi = std::move(callback); }
+void Application::onUpdate(UpdateCallback callback)
+{
+    impl_->onUpdate = callback ? std::make_shared<UpdateCallback>(std::move(callback)) : nullptr;
+}
+void Application::onUi(UiCallback callback)
+{
+    impl_->onUi = callback ? std::make_shared<UiCallback>(std::move(callback)) : nullptr;
+}
 void Application::onRender(RenderCallback callback) { impl_->onRender = std::move(callback); }
-void Application::onFrameStart(UpdateCallback callback) { impl_->onFrameStart = std::move(callback); }
-void Application::onExit(std::function<void(Application &)> callback) { impl_->onExit = std::move(callback); }
+void Application::onFrameStart(UpdateCallback callback)
+{
+    impl_->onFrameStart = callback ? std::make_shared<UpdateCallback>(std::move(callback)) : nullptr;
+}
+void Application::onExit(std::function<void(Application &)> callback)
+{
+    impl_->onExit = callback ? std::make_shared<std::function<void(Application &)>>(std::move(callback)) : nullptr;
+}
 platform::Gamepads &Application::gamepads() noexcept { return impl_->gamepads; }
 void Application::setGamepadNavigation(bool enabled) noexcept { impl_->gamepadNavigation = enabled; }
 bool Application::gamepadNavigation() const noexcept { return impl_->gamepadNavigation; }

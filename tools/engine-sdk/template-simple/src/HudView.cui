@@ -1,0 +1,19 @@
+// The display of the game : its structure only, the look comes from the theme.
+import "orosmo/ui"
+import "hud_state.hpp"
+
+view HudView {
+    @Mutable var state: HudState
+
+    Overlay {
+        Panel {
+            Label("\(state.title)").variant("title").id("title")
+            Label("\(state.line)").id("line")
+            Label("Space / A: jump   Escape / Start: quit").variant("caption")
+        }
+        .width(320)
+        .height(.fit)
+        .margin(12)
+        .align(.start)
+    }
+}

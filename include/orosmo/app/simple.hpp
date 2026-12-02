@@ -21,6 +21,8 @@
 // once, then the interface and the picture. A scene is destroyed on change together with the entities, meshes and view it made ;
 // what must survive goes in `data<T>()`.
 //
+// Sound : `playSound`, `playSoundAt`, `playSoundOn`, `playMusic` ; volumes, categories and obstacles (simple_audio.hpp).
+//
 // Alongside the scenes, for the whole game (added in main, started by `run`) :
 //   - `Service` : its own thread, never touches a scene ; talks through `publish` / `read` (autosave, network...) ;
 //   - `Monitor` : runs after the scene at each picture, sees it, and shows an interface above everything (counter, console...).
@@ -32,6 +34,7 @@
 
 #include <orosmo/app/application.hpp>
 #include <orosmo/app/default_game.hpp>
+#include <orosmo/app/simple_audio.hpp>
 #include <orosmo/core/math_types.hpp>
 #include <orosmo/scene/entity.hpp>
 
@@ -55,6 +58,14 @@
 #include <utility>
 #include <vector>
 
+namespace orosmo::assets
+{
+struct Model;
+}
+namespace orosmo::core
+{
+class TaskSystem;
+}
 namespace orosmo::ui
 {
 class FrameHistory;
@@ -96,6 +107,59 @@ struct Shape
     Vec3 position{0.0f};
     Vec3 size{1.0f}; // full size (metres) ; a plane uses x and z
     Color color = Color::white;
+    // An image (PNG, JPEG, KTX2) laid on the shape ; `color` tints it. Relative paths : from the program, then its resources.
+    std::string texture{}; // a default initializer : `{.color = ...}` alone must not warn
+};
+
+// A model to place : `model("hero.glb", {.position = {0, 0, 0}})`.
+struct ModelDesc
+{
+    Vec3 position{0.0f};
+    Vec3 scale{1.0f};
+};
+
+// Another shape for an object, from a glTF file or a model built by the program : `mesh("tree_far.glb")`.
+struct MeshSource
+{
+    std::string file{};
+    std::shared_ptr<const orosmo::assets::Model> data{};
+};
+inline MeshSource mesh(std::string file) { return {std::move(file), nullptr}; }
+MeshSource mesh(orosmo::assets::Model data);
+
+// `mesh` from `distance` metres of the camera on : `setLod(tree, {{mesh("medium.glb"), 20}, {mesh("far.glb"), 60}})`.
+struct DetailLevel
+{
+    MeshSource mesh;
+    float distance = 0.0f;
+};
+
+// The shadow of one object : `Dedicated` gives it its own picture, framed on it : much sharper, for what matters.
+enum class Shadow : std::uint8_t
+{
+    Ordinary,
+    Dedicated,
+};
+// Ready-made settings, `setShadowImportance` : Hero has a dedicated shadow ; Minor casts none beyond 15 m of the camera.
+enum class ShadowImportance : std::uint8_t
+{
+    Hero,
+    Normal,
+    Minor,
+};
+// Two pictures for one light : what does not move (`setStatic`) is drawn once in a fine one, the rest in another, each time.
+// 0 : the one of the quality ; both 0 : one picture only.
+struct ShadowResolution
+{
+    std::uint32_t fixed = 0;
+    std::uint32_t moving = 0;
+};
+
+enum class ShadowQuality : std::uint8_t
+{
+    Low,    // short range, small pictures of the shadows : weak machines
+    Medium,
+    High,   // the defaults of the engine
 };
 
 // ── Input ────────────────────────────────────────────────────────────────────
@@ -353,13 +417,39 @@ class Scene
     Entity cube(const Shape &shape = {});
     Entity sphere(const Shape &shape = {});
     Entity plane(const Shape &shape = {}); // horizontal (ground)
+    // A glTF model (.gltf, .glb) with its textures and animations. Each call makes its own, animated on its own.
+    Entity model(const std::string &path, const ModelDesc &desc = {});
+    Entity model(orosmo::assets::Model data, const ModelDesc &desc = {}); // built or loaded by the program
+    // Plays the animation `clip` of a model ; false (and logged) if it has none of that name.
+    bool play(Entity model, const std::string &clip, bool loop = true, float speed = 1.0f);
+    std::vector<std::string> animations(Entity model); // names of its clips
+    // A model (`model()`) drawn with simpler meshes far from the camera ; distances grow from one level to the next, `{}`
+    // removes them. Each object loads its own levels. A level plays the clips of the same names. False (and logged) when refused.
+    bool setLod(Entity model, std::vector<DetailLevel> levels);
+    // With what hangs on it (`app().world().setParent`), and what the engine keeps for each of them.
     void destroy(Entity entity);
     bool exists(Entity entity) const;
     // Read and write : `position(player).x += 1`. Do not keep the reference : creating or destroying objects moves it.
     Position &position(Entity entity);
+    // Read only : a copy, nothing is marked as moved. Several threads may read while none writes.
+    Position positionOf(Entity entity) const;
+    // Moves and places the object at once (if an object it is attached to has not been recomputed yet, with it, later). `position()` and `setPosition` may be used by several threads for DIFFERENT objects,
+    // in a loop the picture waits for (`parallelFor` in `update` / `fixedUpdate`), with nothing created or destroyed meanwhile.
+    // Never from a thread that runs on its own (`every`, `startThread`, `Service`) : the picture reads while it would write.
+    void setPosition(Entity entity, Position where);
+    // Size factor (1 : as created), like `position` : `scale(e).y = 2`, `scaleOf(e)` to read, `setScale(e, 2.0f)`.
+    Position &scale(Entity entity);
+    Vec3 scaleOf(Entity entity) const;
     void setScale(Entity entity, Vec3 scale);
+    void setScale(Entity entity, float uniform) { setScale(entity, Vec3{uniform}); }
     // Absolute rotation, in degrees around X, then Y, then Z.
     void setRotation(Entity entity, Vec3 degrees);
+    // The rotation in degrees. Several triplets describe one rotation : the one read may differ from the one set.
+    Vec3 rotationOf(Entity entity) const;
+    void rotate(Entity entity, Vec3 degrees); // turns further, around the axes of the world
+    // A hidden shape or model is not drawn and casts no shadow ; it keeps its place.
+    void setVisible(Entity entity, bool visible);
+    bool visibleOf(Entity entity) const;
 
     // ── Lights and camera ──
     // `direction` : where the light goes (from the sun to the ground).
@@ -384,11 +474,25 @@ class Scene
 
     // ── Threads of the scene ──
     // They are stopped and waited for before `stop()`. A thread works on the members of the scene it alone writes, on
-    // `std::atomic`, or through `publish` : never on objects, input or other engine calls.
+    // `std::atomic`, through `publish`, or asks the main thread with `onMainThread` : never on objects or the flow of the game.
+    // Such a call is refused ; debug and dev builds then stop the game with its name, the final build logs it once.
     // `code` runs once on its own thread ; it looks at `signal.requested()` or `signal.wait(seconds)` to end.
     void startThread(std::function<void(const StopSignal &signal)> code);
     // `code` runs again and again on its own thread, `seconds` apart.
     void every(float seconds, std::function<void()> code);
+
+    // ── Parallel loops the picture waits for (call them from `update` or `fixedUpdate`) ──
+    // `fn(i)` for i in [0, count) on the threads of the game and this one ; returns when all is done. `fn` may use `position`,
+    // `setPosition` and `positionOf` for DIFFERENT objects, none of them an ancestor of another of the loop ; nothing is created or destroyed meanwhile ; what it shares
+    // between elements is yours to protect (`std::atomic`).
+    // Small batches taken one after the other : right when elements cost differently. `grain` : elements per batch (0 : chosen,
+    // and fewer than 8 elements are done on the spot).
+    void parallelFor(std::size_t count, const std::function<void(std::size_t)> &fn, std::size_t grain = 0);
+    // Equal shares handed out at once : right for many cheap elements of equal cost. `parts` : 0 for one per thread.
+    void parallelForEven(std::size_t count, const std::function<void(std::size_t)> &fn, std::size_t parts = 0);
+    // Safe from any thread : `code` runs on the main thread at the start of the next picture, where the engine may be used.
+    // Dropped if this scene is gone by then.
+    void onMainThread(std::function<void()> code);
 
     // ── Messages (safe from any thread) ──
     template <class T> void publish(T value);
@@ -396,6 +500,84 @@ class Scene
 
     FrameStats frameStats() const;
     const std::string &sceneName() const; // name of the current scene
+
+    // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
+    void setCastShadows(Entity shape, bool casts); // cubes and spheres cast by default, planes do not
+    // A shape that does not move : lights with cached shadows draw its shadow once and keep it.
+    void setStatic(Entity shape, bool fixed = true);
+    void setShadowCached(Entity light, bool cached = true); // only what moves is redrawn each picture
+    // At most that many pixels a side (a power of two, 64 at least) ; 0 : the one of the quality.
+    void setShadowResolution(Entity light, std::uint32_t pixels);
+    // `setShadowResolution(sun, {.fixed = 4096, .moving = 1024})`. Reduced when the shadows would not all fit.
+    void setShadowResolution(Entity light, ShadowResolution pixels);
+    void setShadowPriority(Entity light, int priority);          // higher : served first when there is no room for all
+    // Beyond this distance from the camera the shape or model casts no shadow (0 : no limit). With an object, its own limit,
+    // which wins over the one of the scene.
+    void setShadowMaxDistance(Entity object, float metres);
+    void setShadowMaxDistance(float metres); // every object of this scene without its own
+    // The shadow of the sun for this shape or model. No limit of number (a warning beyond 8) ; when there is no room left,
+    // the object keeps the ordinary shadow.
+    void setShadow(Entity object, Shadow shadow);
+    // Hero : dedicated, no distance of its own. Normal : ordinary, no distance of its own. Minor : ordinary, none beyond 15 m.
+    // `setShadow` and `setShadowMaxDistance` called afterwards win.
+    void setShadowImportance(Entity object, ShadowImportance importance);
+    // The shadow of a shape or model is cast by a simpler mesh far from the camera (closer than the first distance : by what
+    // is drawn). Same rules as `setLod`, independent of it.
+    bool setShadowLod(Entity object, std::vector<DetailLevel> levels);
+
+    // ── Sound (simple_audio.hpp) ──
+    // Files : WAV, MP3, FLAC, OGG ; relative paths from the program, then its resources. A change of scene stops everything.
+    // A file that cannot be played stops the game with its name. `Sound` may be kept or ignored.
+    Sound playSound(const std::string &file, const SoundOptions &options = {}); // not placed : heard the same everywhere
+    Sound playSoundAt(const std::string &file, Position where, const SoundOptions &options = {});
+    // From the object, which it follows. What happens when the object is destroyed : `setSoundsAfterDestroy`.
+    Sound playSoundOn(const std::string &file, Entity object, const SoundOptions &options = {});
+    Sound playMusic(const std::string &file, const SoundOptions &options = {}); // not placed, loops, mix `Music`
+
+    // Volumes (0 to 4, 1 : as recorded), of the whole game : they stay from one scene to the next.
+    void createSoundCategory(std::string_view name, Mix parent = Mix::Effects); // again : the volume stays
+    void setVolume(Mix mix, float volume);
+    void setVolume(std::string_view category, float volume);
+    float volumeOf(Mix mix) const;
+    float volumeOf(std::string_view category) const; // 0 : no such category
+
+    // The sounds being played (paused ones included) : all, of a category, of a mix, or of an object.
+    std::vector<Sound> playingSounds() const;
+    std::vector<Sound> playingSounds(std::string_view category) const;
+    std::vector<Sound> playingSounds(Mix mix) const; // `Master` : all
+    std::vector<Sound> playingSoundsOf(Entity object) const;
+    void stopSounds();
+    void stopSounds(std::string_view category);
+    void stopSounds(Mix mix);
+    void stopSoundsOf(Entity object);
+    void pauseSounds(); // those being played now : one started afterwards is heard
+    void pauseSounds(std::string_view category);
+    void pauseSounds(Mix mix);
+    void pauseSoundsOf(Entity object);
+    void resumeSounds();
+    void resumeSounds(std::string_view category);
+    void resumeSounds(Mix mix);
+    void resumeSoundsOf(Entity object);
+    void setSoundsVolumeOf(Entity object, float volume); // of its sounds, present and to come
+    void setSoundsAfterDestroy(Entity object, AfterDestroy after);
+
+    // Who listens : the camera, until `setListener` says otherwise (until the end of the scene).
+    void setListener(Position position, Vec3 direction);
+    void listenWithCamera();
+
+    // Obstacles : a shape or model declared here muffles the sounds whose way to the listener it crosses (no echo). The other
+    // objects do not count. A hidden object still counts.
+    void setAcoustic(Entity object, Acoustic acoustic);
+    void removeAcoustic(Entity object);
+    void setAcousticShape(Entity object, AcousticShape shape); // default : `Box`, of the size of the object
+    // Instead, the triangles of a mesh, in the space of the object : `setAcousticShape(statue, mesh("statue_simple.glb"))`.
+    void setAcousticShape(Entity object, MeshSource mesh);
+
+    // ── Smoothing ──
+    // Between two physics steps the picture shows each object between its previous and its new place (on by default,
+    // `game.setSmoothing`) : `update` and the display see that in-between place, `fixedUpdate` always sees the exact one.
+    // `teleport` moves without gliding there.
+    void teleport(Entity entity, Position where);
 
     // ── Physics rate ──
     // Steps of `fixedUpdate` per second (1 to 1000) for THIS scene ; the next scene starts again at the rate of the game.
@@ -438,12 +620,19 @@ class Scene
     friend class Game;
     friend class Monitor;
     struct Owned; // objects and meshes this scene made, destroyed with it
+    bool setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow);
+    float &shadowDistance(Entity object); // its own limit : negative for none of its own
+    void dropDetails(Entity object); // frees the levels of a destroyed object
+    void forget(Entity gone);        // frees what this scene keeps about a destroyed object
 
     ViewHost *overlayHost(); // the layer of a monitor, above the view of the scene
+    // False on a thread that runs on its own (`every`, `startThread`, `Service`) : `call` is reported and must do nothing.
+    bool allowedHere(const char *call) const;
 
     Game *game_ = nullptr;
     bool monitor_ = false;
     ViewHost *overlay_ = nullptr;
+    std::uint64_t serial_ = 0; // which scene a request of `onMainThread` came from
     std::unique_ptr<Owned> owned_;
     Actions actions_;
     Workers threads_;
@@ -502,6 +691,12 @@ class Game
         strictActions_ = strict;
         return *this;
     }
+    // Same choice for an engine call made on a thread that runs on its own.
+    Game &setStrictThreads(bool strict) noexcept
+    {
+        strictThreads_ = strict;
+        return *this;
+    }
 
     // A service of type S, built now with `args` ; started by `run`. Several are fine, of the same type too.
     template <class S, class... Args> S &addService(Args &&...args)
@@ -522,9 +717,42 @@ class Game
     // Rate of every scene that does not ask for another (`Scene::setPhysicsRate`) : 60 by default ; 1 to 1000.
     Game &setPhysicsRate(int stepsPerSecond);
     Game &setWindowSize(int width, int height);
+    // Limit of every scene that sets none (`Scene::setShadowMaxDistance`) ; 0 : none.
+    Game &setShadowMaxDistance(float metres) noexcept
+    {
+        shadowMaxDistance_ = metres > 0.0f ? metres : 0.0f;
+        return *this;
+    }
     // The sun (`sunLight`) casts shadows : cubes and spheres cast them, every shape receives them.
-    Game &enableShadows();
+    Game &enableShadows(ShadowQuality quality = ShadowQuality::High);
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
+    // Smooth display of what `fixedUpdate` moves (default : on). At most one step of delay on the picture.
+    Game &setSmoothing(bool smooth) noexcept
+    {
+        smoothing_ = smooth;
+        return *this;
+    }
+    // Threads kept ready for the parallel loops (default : one per core, minus one). Before they are first used.
+    Game &setThreadCount(unsigned count) noexcept
+    {
+        threadCount_ = count;
+        return *this;
+    }
+    // Sound : the same volumes as in the scenes (`Scene::setVolume`), settable from `main`.
+    void createSoundCategory(std::string_view name, Mix parent = Mix::Effects);
+    void setVolume(Mix mix, float volume);
+    void setVolume(std::string_view category, float volume);
+    float volumeOf(Mix mix) const;
+    float volumeOf(std::string_view category) const;
+    // For the sounds of destroyed objects, unless the object or the sound says otherwise (default : they go on, no limit).
+    void setSoundsAfterDestroy(AfterDestroy after);
+    // The mixer, for tests and for programs that render the sound themselves.
+    orosmo::audio::Mixer &mixer() noexcept;
+    // The program renders the sound itself (`mixer().render`) : no sound card is opened and the pictures no longer move the
+    // sounds on in silence (default : false, they do when there is no device). From the main thread.
+    Game &setManualSoundRendering(bool manual = true) noexcept;
+    std::uint64_t occlusionsComputed() const noexcept; // times the obstacles were computed on their thread
+
     // Messages, as in scenes.
     template <class T> void publish(T value) { board_.publish(std::move(value)); }
     template <class T> T read() const { return board_.read<T>(); }
@@ -556,6 +784,21 @@ class Game
     friend class Scene;
     friend class Monitor;
 
+    // Sound (simple_audio.cpp).
+    friend class Sound;
+    friend struct detail::SoundState;
+    bool allowedOnThread(const char *call); // false : refused and reported (simple.cpp)
+    Sound startSound(Scene &owner, const std::string &file, const SoundOptions &options, const Position *where, const Entity *object,
+                     bool music);
+    void noteShape(Entity shape, Vec3 halfExtents); // the size of an obstacle
+    void updateAudio(float dt);                     // places, obstacles, destroyed objects ; without a device, time goes by
+    void stopAllSounds();                           // change of scene
+    void closeAudio();                              // detach
+    std::shared_ptr<detail::SoundState> sounds_;
+    void initAudio();
+    void releaseAudio(); // end of the game : device and thread stopped, the `Sound`s still held do nothing
+    std::vector<Sound> soundsMatching(const char *call, const std::string_view *category, const Mix *mix, const Entity *object);
+
     template <class S> static inline const char kType = 0;
     template <class S> static Actions declaredActions()
     {
@@ -577,6 +820,22 @@ class Game
     };
     void sampleActions(Actions &actions);
     void publishActions();
+    // The places of the objects of the scene and the monitors, around the physics steps, to show them in between.
+    struct Smoothed;
+    void beforeStep();
+    void afterStep();
+    void showBetween(double alpha); // for `update` and the picture
+    void showExact();               // before anything reads the state again
+    orosmo::core::TaskSystem &tasks();
+    struct Requests // `onMainThread`, and the calls refused on other threads
+    {
+        std::vector<std::pair<std::uint64_t, std::function<void()>>> asked;
+        std::vector<std::string> refused;
+    };
+    Requests takeRequests();
+    void runRequests(Requests requests);
+    // The parts of an object written on purpose since the picture was placed in between : smoothing leaves them.
+    void keepWritten(Entity entity, bool position, bool rotation, bool scale) noexcept;
     const Actions::Action *findAction(const Scene &owner, std::string_view name);
 
     static constexpr std::size_t kKeys = static_cast<std::size_t>(Key::kCount);
@@ -597,6 +856,8 @@ class Game
     void switchScene();
     void stopScene();
     void release(Scene &scene); // threads, `stop()`, view, objects, meshes
+    // What the scene and the monitors keep about destroyed objects goes (`releasing` frees its own).
+    void forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasing);
     void keep(std::unique_ptr<Service> service);
     void startServices();
     void fail(std::string message);
@@ -607,11 +868,19 @@ class Game
     bool released(std::size_t index) const noexcept { return inFixedStep_ ? buttons_[index].latchedRelease : buttons_[index].released; }
 
     Entity spawnShape(Scene &owner, int kind, const Shape &shape);
+    Entity spawnTextured(Scene &owner, int kind, const Shape &shape);
     Entity track(Scene &owner, Entity entity);
 
     orosmo::app::ApplicationSettings settings_;
     int argc_ = 0;
     char **argv_ = nullptr;
+    ShadowQuality shadowQuality_ = ShadowQuality::High;
+    bool shadowQualityAsked_ = false; // `enableShadows` was called
+    float shadowMaxDistance_ = 0.0f;
+    void applyShadowDistances(Scene &scene);
+    void applyDetails(Scene &scene); // the level of `setLod` and `setShadowLod` for the distance to the camera
+    bool smoothing_ = true;
+    std::unique_ptr<Smoothed> smoothed_;
     int physicsRate_ = 60; // of the game
     int sceneRate_ = 60;   // asked by the current scene
     orosmo::app::Application *app_ = nullptr;
@@ -619,6 +888,8 @@ class Game
     struct Link
     {
         Game *game = nullptr;
+        const orosmo::app::Application *application = nullptr;
+        bool leftSystem = false; // detached during a step : the fixed system is still registered
     };
     std::weak_ptr<Link> link_;
 
@@ -634,8 +905,16 @@ class Game
     std::vector<MonitorType> monitorFactories_;
     Actions actions_;
     bool strictActions_ = true;
+    bool strictThreads_ = true;
     std::set<std::string, std::less<>> unknownActions_; // already logged
     Board::ActionsSeen actionsSeen_;
+    unsigned threadCount_ = 0;
+    std::unique_ptr<orosmo::core::TaskSystem> tasks_;
+    std::mutex requestMutex_; // protects the two lists below
+    std::vector<std::pair<std::uint64_t, std::function<void()>>> requests_;
+    std::vector<std::string> refused_;
+    std::set<std::string, std::less<>> refusedLogged_;
+    std::uint64_t nextSerial_ = 1;
     std::vector<std::unique_ptr<Monitor>> monitors_;
     std::unique_ptr<orosmo::ui::FrameHistory> history_;
     FrameStats stats_{};
@@ -644,7 +923,6 @@ class Game
     std::array<Button, kButtons> buttons_{};
     std::array<bool, kKeys> simulated_{};
     bool inFixedStep_ = false;
-    Position nowhere_{0.0}; // what `position` of a missing entity refers to
 
     // One address per type, without RTTI (docs/03 §7) : `data<T>()` may be called at every physics step.
     template <class T> static inline const char kDataKey = 0;

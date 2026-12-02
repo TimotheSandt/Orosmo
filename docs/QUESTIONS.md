@@ -559,3 +559,31 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
 
 - **A100. API simple pour les jeux (demande de l'auteur, 2026-11-28 ; style validé).** La ligne de démarrage de la façade (`app::Application::main(..., [](app::Application &a) -> core::Result<> {...})`) est trop lourde à lire et à écrire. Validé par l'auteur : une couche au-dessus de la façade, namespace court `oro` (`using namespace oro;`, écart voulu avec `orosmo::<module>` de `docs/03` §7), un seul en-tête `<orosmo/orosmo.hpp>`, un jeu fait de scènes (une classe, une chargée à la fois, changement à l'image suivante, `data<T>()` conservées), `fixedUpdate` à rythme réglable par jeu et par scène ; aucune erreur à vérifier (échec journalisé, jeu arrêté ; ni exception ni état global). Les scènes ne sont pas rechargées à chaud pour l'instant (G603). Rust comme langage de jeu : écarté pour le moment. Ensuite : exemple complet compilé par la CI, projet de départ et documentation.
   *À confirmer par l'auteur* : `showMenu` (la manette y navigue) distinct de `showView` (affichage en jeu, manette laissée au jeu), et `ApplicationSettings::gamepadNavigation` désactivée par défaut.
+
+- **A101. Programme de départ de l'API simple : défaut ou option ? (2026-11-30, à trancher par l'auteur).** Appliqué : `orosmo init --simple`, le départ ordinaire inchangé. En faire le défaut retirerait des nouveaux projets la logique rechargée à chaud (`src/game/`) et le rechargement des `.cui`, et demanderait de revoir le tutoriel du site et `make e2e-init`.
+
+- **A102. Ombres dédiées et deux résolutions (lot 14 de l'API simple, 2026-11-30, choix pris à confirmer par l'auteur ; répond aux questions d'A80).**
+  1. **Taille de la réserve d'images** : elle reste celle de la qualité (4096 en `High`). `{.fixed = 4096, .moving = 1024}` ne peut pas tenir pour quatre cascades : les tailles sont réduites (les plus grandes, les plus loin d'abord), soit 2048 près et 1024 au loin. Alternative non faite : agrandir la réserve à 8192 à la demande (256 Mo par image, deux images, liaisons des matériaux à refaire).
+  2. **Résolution d'une ombre dédiée** : fixée par la qualité (1024 / 512 / 256), jamais réduite ; sans place, ombre ordinaire. Pas de réglage par objet dans l'API simple.
+  3. **`ShadowImportance`** : `Hero` = ombre dédiée sans distance propre (la distance commune de la scène reste), `Normal` = ordinaire, `Minor` = ordinaire et 15 m.
+  4. **Soleil seulement** pour les ombres dédiées (les projecteurs gardent l'ombre ordinaire de l'objet).
+
+- **A103. Son (API-15, 2026-11-30) : choix de réalisation à confirmer.** Forme et réponses de l'auteur appliquées (`PROPOSITIONS-ombres-et-son.md` §2 à §4 ; décision de périmètre notée dans `docs/01`). Choix pris, non prévus par `docs/03` ou par la proposition :
+  1. **Place du module** : `include/orosmo/audio`, `src/audio`, `libaudio.a`, niveau 1 de `tools/layers.json` (à côté de `platform`), ne dépend que de `core` ; la façade (`app`) est au-dessus. Le schéma de `docs/03` §1 n'est pas modifié tant que ce n'est pas confirmé.
+  2. **Bibliothèque** : miniaudio 0.11.26 par vcpkg (licence vérifiée : au choix Unlicense ou MIT-0), pour les fichiers WAV, MP3, FLAC et la carte son. Le mixage, le placement et l'étouffement sont écrits dans le module (pas `ma_engine`) pour être testés sur les échantillons. OGG : miniaudio ne le lit pas ; stb_vorbis (paquet `stb`, déjà une dépendance, domaine public ou MIT).
+  3. **Nom** : `playSoundOn` (et non `playOn`), comme au §4, à côté de `playSound` et `playSoundAt`.
+  4. **Obstacles** : `removeAcoustic` ajouté ; l'objet qui émet n'étouffe pas son propre son ; un objet invisible compte encore.
+  5. **Changement de scène** : il arrête tous les sons, **y compris ceux d'un `Monitor`** (une musique commune à toutes les scènes doit être relancée). À confirmer.
+  6. **Sans carte son ou sans fenêtre** : silence, les sons avancent au temps des images. La carte son n'est ouverte qu'au premier son.
+  7. **Rendu du son par le programme (revue de la PR #67, 2026-12-01)** : ajout de `Game::setManualSoundRendering(bool)`. Sans elle, une application sans fenêtre avançait les sons à chaque image **et** par les appels à `mixer().render`, soit deux fois. En mode manuel : aucune carte son ouverte, aucune avance par les images. Défaut inchangé. Alternative écartée : deviner à partir des appels à `render` (une lecture de contrôle suffirait à changer le comportement).
+
+- **A104. M10, « qualité d'ombre selon l'importance des objets » (A80, G290) : couvert pour l'essentiel par l'API simple (2026-12-01, proposé, `docs/05` non modifié).** Proposition : remplacer la ligne de M10 par les restes ci-dessous, ou la retirer en les gardant dans `docs/GAPS.md`.
+  - *Couvert* : ombre dédiée aux objets importants (`setShadow`, `setShadowImportance`, lot 14 ; moteur : `ShadowFeature::setCasterDedicated`), maillage simplifié pour l'ombre (`setShadowLod`, lot 13 ; moteur : `MeshRenderer::shadowModel`), distance d'ombre par objet (`setShadowMaxDistance`, lot 12). Cas `API-12` à `API-14` et `tests/renderer/shadow_tests.cpp` ; résultats : `docs/releases/API.md`.
+  - *Reste* :
+    1. la **distance d'ombre par caster** n'existe que dans la façade `oro` (`Game::applyShadowDistances`) : ni `ShadowFeature` ni `app::Application` ne la proposent ;
+    2. les **classes d'importance** et le réglage par objet n'existent pas dans le bas niveau ; pas de résolution par objet dans l'API simple (A102.2) ;
+    3. ombres dédiées pour les **projecteurs**, les foules, les `ObjectSet` et les maillages partagés (G620) ;
+    4. cadre d'une ombre dédiée qui suit l'animation (G621) ;
+    5. **coût GPU non mesuré** et budget des ombres dédiées (G622) ; avertissement au-delà de 8 sans test (G624) ;
+    6. tailles réduites en silence par l'atlas (G623, A102.1) et limites sous budget (G626) ;
+    7. vérification par pixels hors Linux (G624).
