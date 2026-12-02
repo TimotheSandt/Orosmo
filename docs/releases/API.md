@@ -29,6 +29,9 @@ fait de scènes (une classe, une chargée à la fois). Guide : `site/src/content
 | 13 | Niveaux de détail | `setLod`, `setShadowLod` | `API-13` |
 | 14 | Ombres dédiées | `setShadow`, `setShadowImportance`, deux résolutions ; plugin d'ombres et shader récepteur (Vulkan et OpenGL) | `API-14` (`tests/app/simple_tests.cpp`, `tests/renderer/shadow_tests.cpp`) |
 | 15 | Son | module `audio` (WAV, MP3, FLAC, OGG, mixeur, carte son, obstacles) et façade (`playSound`, `playSoundAt`, `playSoundOn`, `playMusic`) | `API-15` (`tests/audio/audio_tests.cpp`, `tests/app/simple_sound_tests.cpp`) |
+| 16 | Réglages chaînés, drapeaux d'ombre | `oro::Entity` devient une classe (identifiant du moteur + scène, copiable, convertible depuis et vers l'ancien identifiant) : `cube({...}).setShadow(Shadow::Static \| Shadow::Dedicated).setPosition(...)` ; drapeaux `Shadow` (`Cast`, `Receive`, `Static`, `Dynamic`, `Cached`, `Dedicated`, `Hero`...) ; les anciens appels de `Scene` restent (A105, G660, G662) | `API-16` (`tests/app/simple_tests.cpp`) |
+| 17 | Groupes | `oro::Group` (`group("decor")`) : créer ou ajouter des objets, réglages communs (ombres, distance, niveaux de détail, visibilité, `move`) ; l'objet qui règle lui-même l'emporte (`inherit`, `unset`) ; `destroy`, `dissolve`, sortie, changement de scène (A105, G661) | `API-17` |
+| 18 | Exemple de niveaux de détail | `scenes/balle.hpp` de l'exemple complet : `setLod` (maillage) et `setShadowLod` (ombre) avec des sphères fabriquées par `MeshBuilder`, sans fichier ; réécrit avec la syntaxe chaînée et un groupe | `make e2e-init` |
 
 Les noms `API-nn` sont des numéros de lot de ce jalon, pas des identifiants de `docs/02` : aucun état de `docs/02` n'est
 modifié ici.

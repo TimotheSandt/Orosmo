@@ -68,7 +68,9 @@ Le moteur n'a pas de moteur physique : la gravité et les collisions sont les v�
 | `stop()` | une fois, avant la destruction |
 
 - **Objets** : `cube`, `sphere`, `plane` (`position`, `size`, `color`), `position(e)`, `setRotation`, `setScale`, `destroy`.
-  Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace.
+  Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace. Chaque objet créé se règle aussi
+  en chaîne (`cube({...}).setShadow(...)`, voir [Objets chaînés](#objets-chaînés--entity)) et peut entrer dans un groupe
+  (`group("decor")`).
 - **Lumières et caméra** : `sunLight`, `pointLight`, `ambientLight`, `placeCamera`.
 - **Entrées** : `keyDown` / `keyPressed` / `keyReleased`, `mouseDown`, `mousePosition`, `padDown` / `padPressed`,
   `leftStick`, `rightStick`. Un appui lu dans `fixedUpdate` n'est vu que par un seul pas.
@@ -127,14 +129,82 @@ toutes les formes en reçoivent.
 ```cpp
 game.enableShadows(ShadowQuality::Medium);   // Low, Medium, High (défaut)
 
-setCastShadows(caisse, false);               // cet objet n'en projette pas
-setStatic(sol);                              // il ne bouge pas...
-setShadowCached(soleil);                     // ...son ombre est gardée, seul ce qui bouge est redessiné
-setShadowResolution(soleil, 2048);           // au plus 2048 px de côté, puissance de deux (0 : celle de la qualité)
-setShadowPriority(soleil, 1);                // servie d'abord quand la place manque
-setShadowMaxDistance(caillou, 25.0f);        // au-delà de 25 m de la caméra, cet objet ne projette plus (0 : sans limite)
+caisse.setShadow(Shadow::NoCast);            // cet objet n'en projette pas
+sol.setShadow(Shadow::Static);               // il ne bouge pas...
+soleil.setShadow(Shadow::Cached);            // ...son ombre est gardée, seul ce qui bouge est redessiné
+soleil.setShadowResolution(2048);            // au plus 2048 px de côté, puissance de deux (0 : celle de la qualité)
+soleil.setShadowPriority(1);                 // servie d'abord quand la place manque
+caillou.setShadowMaxDistance(25.0f);         // au-delà de 25 m de la caméra, cet objet ne projette plus (0 : sans limite)
 setShadowMaxDistance(80.0f);                 // tous les objets de la scène (game.setShadowMaxDistance : du jeu)
 ```
+
+### Drapeaux d'ombre
+
+`setShadow` prend des drapeaux que l'on combine avec `|`. **Seul ce qui est nommé change** : une sphère projette déjà son
+ombre, un sol non ; `Shadow::Static` seul ne touche pas à cela.
+
+| Sujet | Drapeaux | Pour |
+| --- | --- | --- |
+| projette une ombre | `Cast`, `NoCast` | formes, modèles, lumières (cubes et sphères : oui par défaut, sols : non) |
+| reçoit les ombres | `Receive`, `NoReceive` | `Receive` : ce que fait tout objet ; `NoReceive` est refusé (G660) |
+| ne bouge pas | `Static`, `Dynamic` | formes : l'ombre est dessinée une fois par une lumière en cache |
+| cache d'une lumière | `Cached`, `Uncached` | lumières |
+| image à soi | `Dedicated`, `Ordinary` | formes et modèles |
+| réglages prêts | `Hero`, `Normal`, `Minor` | formes et modèles (voir plus bas) |
+
+```cpp
+const Entity soleil = sunLight({-0.5f, -0.8f, -0.4f}).setShadow(Shadow::Cached).setShadowResolution(2048);
+balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic | Shadow::Receive));
+const Entity sol = plane({.size = {12, 1, 12}}).setShadow(Shadow::Static);       // reçoit seulement
+sol.setShadow(Shadow::Cast);                                                       // en projette aussi
+```
+
+Deux drapeaux contraires dans un appel (`Cast | NoCast`), un drapeau qui ne convient pas à l'objet (`Cached` sur une forme,
+`Static` sur un modèle ou une lumière) : l'appel entier est refusé, un message est écrit et rien ne change.
+
+### Objets chaînés : `Entity`
+
+Ce que `cube`, `sphere`, `plane`, `model` et les lumières rendent est un `oro::Entity` : l'identifiant du moteur plus la
+scène d'où il vient. Tous ses réglages se chaînent et rendent l'objet : `setPosition`, `teleport`, `setScale`,
+`setRotation`, `rotate`, `setVisible`, `setShadow`, `setShadowImportance`, `setShadowResolution`, `setShadowPriority`,
+`setShadowMaxDistance`, `setLod`, `setShadowLod`. À lire : `position()`, `scale()`, `rotation()`, `visible()`, `exists()`.
+`destroy()` le détruit. Les anciens appels de la scène (`setPosition(e, ...)`, `setCastShadows`, `setStatic`,
+`setShadowCached`...) existent toujours et font la même chose.
+
+- Un `Entity` se copie (24 octets) et se garde (`std::vector<Entity>`), comme avant. Il se convertit sans effort depuis et
+  vers l'identifiant du moteur (`orosmo::scene::Entity`) ; celui venu d'ailleurs ne connaît aucune scène : ses réglages
+  chaînés ne font rien (un message est écrit), utilisez ceux de la scène.
+- Quand la scène de l'objet est partie (changement de scène), ses réglages ne font rien non plus : jamais de pointeur qui
+  pend. `exists()` dit `false`. Un `Entity` ne doit pas survivre à son `Game`.
+- Ne pas écrire `liste.push_back(sphere(...)).setShadow(...)` : `push_back` ne rend rien. Réglez avant :
+  `liste.push_back(sphere(...).setShadow(...))`, ou utilisez `emplace_back`.
+
+### Groupes d'objets : `Group`
+
+Un groupe réunit des objets d'une scène avec des réglages communs (rien à voir avec la scène du jeu, `oro::Scene`).
+
+```cpp
+Group decor = group("decor");                                 // le même nom rend le même groupe
+decor.setShadow(Shadow::Static).setShadowMaxDistance(60.0f);  // pour tous ses objets
+decor.plane({.size = {12, 1, 12}, .color = Color::green});    // créé dans le groupe : il a ses réglages
+decor.cube({.position = {3, 0.75f, -1}}).setShadow(Shadow::Dedicated);   // son choix : le groupe n'y touche plus
+decor.add(vieilArbre);                                        // un objet de la scène fait ailleurs
+decor.setVisible(false);                                      // cache tout le décor, sauf ce qui a choisi autrement
+decor.move({0, 0, -5});                                       // décale tout le groupe
+```
+
+- Le groupe peut ne pas définir un réglage (ombres : `Cast`, `Static`, `Dedicated`, `Hero`... ; `setShadowMaxDistance` ;
+  `setLod` ; `setShadowLod` ; `setVisible`). Ce qu'il ne définit pas, les objets le gardent. `decor.unset(GroupSetting::Visible)`
+  : le groupe arrête de le définir, les objets gardent ce qu'ils ont.
+- **Un objet qui règle lui-même une valeur la garde**, quoi que le groupe fasse ensuite. `objet.inherit(GroupSetting::Visible)`
+  (ou `objet.inherit()` pour tout) lui fait reprendre celle du groupe.
+- Un niveau seulement : un groupe contient des objets, pas des groupes. Un objet est dans un groupe au plus (l'ajouter à un autre
+  l'y déplace). Lumières : `Group::add` accepte une lumière, mais le groupe ne règle pas leurs ombres.
+- Sortir d'un groupe (`remove`, `dissolve`) : l'objet garde ce qu'il a à ce moment. Un objet détruit sort du groupe.
+  `decor.destroy()` détruit les objets et le groupe ; `decor.dissolve()` ne retire que le groupe. Un groupe disparaît avec sa
+  scène ; son `Group` ne fait plus rien (message écrit).
+- `move` décale les objets du groupe, sauf ceux accrochés à un autre objet du groupe, qui le suivent.
+- Pas de position ni d'échelle relatives au groupe : plusieurs sens possibles (pivot), voir G661.
 
 `setShadowLod` fait projeter l'ombre par un maillage plus simple au loin (voir [Détail selon la distance](#détail-selon-la-distance)).
 
@@ -144,17 +214,17 @@ L'ombre ordinaire partage ses images entre tous les objets. Un objet important p
 plus nette :
 
 ```cpp
-setShadow(heros, Shadow::Dedicated);                       // Shadow::Ordinary pour revenir
-setShadowImportance(heros, ShadowImportance::Hero);        // ombre dédiée
-setShadowImportance(caisse, ShadowImportance::Normal);     // ombre ordinaire, sans distance à elle
-setShadowImportance(caillou, ShadowImportance::Minor);     // plus d'ombre au-delà de 15 m
+heros.setShadow(Shadow::Dedicated);        // Shadow::Ordinary pour revenir
+heros.setShadow(Shadow::Hero);             // ombre dédiée, sans distance à elle
+caisse.setShadow(Shadow::Normal);          // ombre ordinaire, sans distance à elle
+caillou.setShadow(Shadow::Minor);          // ombre ordinaire, plus d'ombre au-delà de 15 m
 ```
 
 - Pour les formes et les modèles, avec l'ombre du soleil (`sunLight`). Les projecteurs gardent l'ombre ordinaire.
 - Pas de limite de nombre, mais chaque ombre dédiée est une image de plus à dessiner : un avertissement est noté au-delà
   de 8. Quand la place manque (environ 12 en qualité `High`, 13 en `Medium`, 14 en `Low`, moins avec des projecteurs ombrés), les objets les plus loin de la
   caméra gardent l'ombre ordinaire (un objet qui s'approche reprend l'image du plus loin).
-- `ShadowImportance` est un raccourci : `setShadow` ou `setShadowMaxDistance` appelés ensuite l'emportent. Il ne choisit
+- `Hero`, `Normal` et `Minor` (ou `setShadowImportance(e, ShadowImportance::Hero)`) sont des raccourcis : `setShadow` ou `setShadowMaxDistance` appelés ensuite l'emportent (dans un même appel, `Minor | Dedicated` est dédiée, avec la distance de `Minor`). Il ne choisit
   pas de maillage simplifié (`setShadowLod`).
 - La sphère qui cadre l'image est calculée sur l'objet au repos (agrandie de moitié pour un modèle animé) : une animation
   qui en sort voit son ombre coupée.
@@ -162,13 +232,13 @@ setShadowImportance(caillou, ShadowImportance::Minor);     // plus d'ombre au-de
 ### Deux résolutions pour une lumière
 
 ```cpp
-setStatic(sol);                                             // ce qui ne bouge pas : maisons, rochers...
-setShadowResolution(soleil, {.fixed = 4096, .moving = 1024});
+sol.setShadow(Shadow::Static);                              // ce qui ne bouge pas : maisons, rochers...
+soleil.setShadowResolution({.fixed = 4096, .moving = 1024});
 ```
 
-Le décor fixe (`setStatic`) est dessiné une fois dans une image fine, gardée ; le reste est redessiné à chaque fois dans une
-seconde image, plus grossière. Un point est à l'ombre si l'une des deux le dit. Sans `setStatic`, tout va dans l'image
-grossière. `0` (ou un champ omis) : la résolution de la qualité ; `setShadowResolution(soleil, 2048)` revient à une seule
+Le décor fixe (`Shadow::Static`) est dessiné une fois dans une image fine, gardée ; le reste est redessiné à chaque fois dans une
+seconde image, plus grossière. Un point est à l'ombre si l'une des deux le dit. Sans `Static`, tout va dans l'image
+grossière. `0` (ou un champ omis) : la résolution de la qualité ; `soleil.setShadowResolution(2048)` revient à une seule
 image. Les tailles sont réduites, d'abord au loin, pour que tout tienne dans la réserve d'images de la qualité : en `High`,
 `.fixed = 4096` donne en pratique 2048 près de la caméra et 1024 au loin. La carte lit une image d'ombre de plus par pixel.
 
@@ -264,6 +334,8 @@ setRotation(caisse, {0, 45, 0});  // degrés ; rotate(caisse, {0, 10, 0}) tourne
 setVisible(caisse, false);        // plus dessinée ni ombre ; visibleOf(caisse)
 ```
 
+Chaînés sur l'objet : `caisse.setScale(2.0f).setRotation({0, 45, 0}).setVisible(false)` ; lus : `caisse.scale()`, `caisse.visible()`.
+
 La rotation lue peut s'écrire autrement que celle donnée (plusieurs triplets d'angles décrivent la même).
 
 ## Textures et modèles 3D
@@ -283,19 +355,32 @@ Loin de la caméra, un maillage plus simple suffit. Chaque niveau donne un maill
 laquelle il remplace le précédent ; les distances vont croissant.
 
 ```cpp
-setLod(heros, {{mesh("heros_moyen.glb"), 20.0f}, {mesh("heros_loin.glb"), 60.0f}}); // ce qui est dessiné
-setShadowLod(heros, {{mesh("heros_ombre.glb"), 10.0f}});                            // ce qui projette l'ombre
-setShadowLod(caisse, {{mesh("caisse_ombre.glb"), 15.0f}});                          // aussi pour une forme
-setLod(heros, {});                                                                  // retire les niveaux
+heros.setLod({{mesh("heros_moyen.glb"), 20.0f}, {mesh("heros_loin.glb"), 60.0f}}); // ce qui est dessiné
+heros.setShadowLod({{mesh("heros_ombre.glb"), 10.0f}});                            // ce qui projette l'ombre
+caisse.setShadowLod({{mesh("caisse_ombre.glb"), 15.0f}});                          // aussi pour une forme
+heros.setLod({});                                                                  // retire les niveaux
 ```
 
 - `setLod` concerne les modèles (`model()`) ; `setShadowLod` les modèles et les formes, avec `enableShadows()`. Les deux
-  sont indépendants. Ils rendent `false` (avec un message) si la demande est refusée.
+  sont indépendants. `Scene::setLod` et `Scene::setShadowLod` rendent `false` (avec un message) si la demande est refusée ; chaînés sur l'objet, ils l'écrivent seulement.
 - Le niveau est posé à la place, à la rotation et à l'échelle de l'objet. Pour une forme, il doit donc avoir la taille de
   `Shape::size`.
 - Un niveau joue les animations qui portent le même nom que celles de l'objet ; sans l'animation demandée, il reste au
   repos.
 - `mesh(...)` prend un fichier glTF ou un modèle construit par le programme (`orosmo::assets::Model`).
+- Une forme (`cube`, `sphere`, `plane`) n'a pas de niveaux pour l'image (`setLod` refuse) : pour avoir un maillage plus simple au
+  loin, créez-la en `model(...)`. Son ombre, elle, peut avoir ses niveaux (`setShadowLod`).
+- Pas de fichier à télécharger : l'exemple complet (`scenes/balle.hpp`, `sphereModel`) fabrique des sphères de plus en plus
+  grossières avec `MeshBuilder::addSphere` et les range dans un `orosmo::assets::Model` ; un groupe donne les mêmes niveaux à
+  toutes les bornes :
+
+```cpp
+Group bornes = group("bornes");
+bornes.setLod({{mesh(sphereModel(Color::red, 8, 12)), 12.0f}, {mesh(sphereModel(Color::red, 4, 6)), 25.0f}})
+      .setShadowLod({{mesh(sphereModel(Color::red, 4, 6)), 10.0f}});
+bornes.model(sphereModel(Color::red, 24, 48), {.position = {0, 0.5f, -10}});   // fin de près, grossier au loin
+balle.setShadowLod({{mesh(sphereModel(Color::white, 6, 8)), 20.0f}});          // une forme : seulement son ombre
+```
 - Chaque objet charge ses propres niveaux : les demander au démarrage de la scène, pas à chaque image.
 
 ## Rythme de la physique
