@@ -1300,11 +1300,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("orosmo_assets_args_{}", std::process::id()));
         fs::create_dir_all(&dir).unwrap();
         fs::write(dir.join("Makefile"), "assets:\n\t@true\n").unwrap();
-        let d = dir.to_str().unwrap();
-        assert!(cmd_build_assets(&args(&["-C", d, "--release"])).is_err());
-        assert!(cmd_build_assets(&args(&["-C", d, "--", "x"])).is_err());
-        assert!(cmd_build_assets(&args(&["-C", d, "--game"])).is_err());
-        assert!(cmd_build_assets(&args(&["-C", "/nonexistent-orosmo-dir"])).is_err());
+        let with = |a: &[&str]| -> Vec<String> {
+            ["-C".to_string(), dir.display().to_string()].into_iter().chain(a.iter().map(|s| s.to_string())).collect()
+        };
+        assert!(cmd_build_assets(&with(&["--release"])).is_err());
+        assert!(cmd_build_assets(&with(&["--", "x"])).is_err());
+        assert!(cmd_build_assets(&with(&["--game"])).is_err());
+        assert!(cmd_build_assets(&["-C".to_string(), "/nonexistent-orosmo-dir".to_string()]).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 

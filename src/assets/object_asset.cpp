@@ -291,6 +291,8 @@ core::Result<Model> decodeStructure(const Json &s, std::span<const BakedPrimitiv
         for (std::size_t i = 0; i < n; ++i, ++next)
         {
             const BakedPrimitive &b = prims[next];
+            if (b.lods.empty())
+                return makeError(ErrorCode::kParse, "mesh section has a primitive without indices");
             auto p = unbake(b, std::min(lod, b.lods.size() - 1));
             if (!p)
                 return std::unexpected(p.error());
