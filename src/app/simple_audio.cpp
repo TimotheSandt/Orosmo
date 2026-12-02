@@ -274,7 +274,7 @@ std::string Sound::category() const
     const auto found = state->sounds.find(id_);
     return found != state->sounds.end() ? found->second.category : std::string{};
 }
-Entity Sound::object() const
+orosmo::scene::Entity Sound::object() const
 {
     const auto state = use("Sound::object");
     if (!state)

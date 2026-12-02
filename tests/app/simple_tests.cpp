@@ -1941,7 +1941,15 @@ struct Probe : Scene
     using Scene::setSoundsAfterDestroy;
     using Scene::changeScene;
     using Scene::cube;
+    using Scene::exists;
+    using Scene::group;
     using Scene::model;
+    using Scene::plane;
+    using Scene::setCastShadows;
+    using Scene::setStatic;
+    using Scene::setVisible;
+    using Scene::sphere;
+    using Scene::visibleOf;
     using Scene::onMainThread;
     using Scene::placeCamera;
     using Scene::play;
@@ -2569,6 +2577,473 @@ TEST_SUITE("app/simple/gpu")
             CHECK(h.application->resources().animatedModels.remove(base));
             CHECK(scene.setLod(tree, {}));
             h.frames(1);
+        }
+    }
+}
+
+// ── API-16 : chained setters and shadow flags ; API-17 : groups ──────────────
+namespace
+{
+const app::MeshRenderer *shapeOf(Harness &h, Entity entity)
+{
+    return std::as_const(h.application->world()).get(entity, h.application->components().mesh);
+}
+const app::LightComponent *lightOf(Harness &h, Entity entity)
+{
+    return std::as_const(h.application->world()).get(entity, h.application->components().light);
+}
+} // namespace
+
+TEST_SUITE("app/simple/gpu")
+{
+    TEST_CASE("API-16 chained setters change the object and give it back ; shadow flags name only what changes")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity ball{}, ground{}, wall{}, sun{}, hero{};
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                ball = s.sphere({.position = {0.0f, 4.0f, 0.0f}}).setShadow(Shadow::Dynamic | Shadow::Receive);
+                ground = s.plane({.size = {12.0f, 1.0f, 12.0f}}).setShadow(Shadow::Static);
+                wall = s.cube({.position = {3.0f, 0.0f, 0.0f}}).setShadow(Shadow::Static | Shadow::NoCast);
+                hero = s.cube({.position = {-3.0f, 0.0f, 0.0f}}).setShadow(Shadow::Hero).setPosition({-3.0, 1.0, 0.0}).setScale(2.0f);
+                sun = s.sunLight({-0.5f, -0.8f, -0.4f}).setShadow(Shadow::Cached).setShadowResolution(2048).setShadowPriority(7);
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            h.frames(1);
+            CHECK(shapeOf(h, ball)->castShadows);   // a sphere casts by default : not named, not changed
+            CHECK_FALSE(shapeOf(h, ball)->staticShadow);
+            CHECK_FALSE(shapeOf(h, ground)->castShadows); // a plane does not, and `Static` alone leaves it so
+            CHECK(shapeOf(h, ground)->staticShadow);
+            CHECK_FALSE(shapeOf(h, wall)->castShadows);
+            CHECK(shapeOf(h, wall)->staticShadow);
+            CHECK(shapeOf(h, hero)->dedicatedRadius > 0.0f);
+            CHECK(shapeOf(h, hero)->castShadows);
+            CHECK(hero.position().y == doctest::Approx(1.0));
+            CHECK(hero.scale().x == doctest::Approx(2.0f));
+            CHECK(lightOf(h, sun)->shadowCached);
+            CHECK(lightOf(h, sun)->shadowResolution == 2048);
+            CHECK(lightOf(h, sun)->shadowPriority == 7);
+
+            // The plane may cast when asked ; the others come back.
+            ground.setShadow(Shadow::Cast).setShadow(Shadow::Ordinary).setVisible(false);
+            CHECK(shapeOf(h, ground)->castShadows);
+            CHECK_FALSE(ground.visible());
+            wall.setShadow(Shadow::Dynamic | Shadow::Cast | Shadow::Dedicated);
+            CHECK(shapeOf(h, wall)->castShadows);
+            CHECK_FALSE(shapeOf(h, wall)->staticShadow);
+            CHECK(shapeOf(h, wall)->dedicatedRadius > 0.0f);
+            hero.setShadow(Shadow::Minor); // ordinary again, no shadow beyond 15 m
+            CHECK(shapeOf(h, hero)->dedicatedRadius == 0.0f);
+            sun.setShadow(Shadow::Uncached);
+            CHECK_FALSE(lightOf(h, sun)->shadowCached);
+        }
+    }
+
+    TEST_CASE("API-16 a refused flag changes nothing : opposite flags, a flag that does not suit, NoReceive")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity box{}, sun{};
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                box = s.cube();
+                sun = s.sunLight({-0.5f, -0.8f, -0.4f});
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            box.setShadow(Shadow::Cast | Shadow::NoCast | Shadow::Static);
+            CHECK_FALSE(shapeOf(h, box)->staticShadow);
+            box.setShadow(Shadow::Static | Shadow::Cached); // Cached is for lights : the whole call is refused
+            CHECK_FALSE(shapeOf(h, box)->staticShadow);
+            box.setShadow(Shadow::NoReceive | Shadow::Static);
+            CHECK_FALSE(shapeOf(h, box)->staticShadow);
+            box.setShadow(Shadow::Hero | Shadow::Minor | Shadow::Static);
+            CHECK_FALSE(shapeOf(h, box)->staticShadow);
+            sun.setShadow(Shadow::Static); // not for a light
+            sun.setShadow(Shadow::Dedicated);
+            CHECK_FALSE(lightOf(h, sun)->shadowCached);
+            sun.setShadow(Shadow::Cached | Shadow::Cast | Shadow::Receive); // a mix that suits a light
+            CHECK(lightOf(h, sun)->shadowCached);
+            box.setShadow(Shadow::Receive); // what every object does : accepted, nothing to change
+            CHECK(shapeOf(h, box)->castShadows);
+        }
+    }
+
+    TEST_CASE("API-16 the old Scene setters still work and the chained ones do the same")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity a{}, b{};
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                a = s.cube();
+                b = s.cube();
+                s.setCastShadows(a, false);
+                s.setStatic(a, true);
+                s.setShadow(b, Shadow::Dedicated);
+                s.setShadowImportance(b, ShadowImportance::Minor);
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            CHECK_FALSE(shapeOf(h, a)->castShadows);
+            CHECK(shapeOf(h, a)->staticShadow);
+            CHECK(shapeOf(h, b)->dedicatedRadius == 0.0f); // Minor : ordinary
+            Entity c = a;
+            c.setShadow(Shadow::Cast | Shadow::Dynamic);
+            CHECK(shapeOf(h, a)->castShadows);
+            CHECK_FALSE(shapeOf(h, a)->staticShadow);
+        }
+    }
+
+    TEST_CASE("API-16 a handle does not dangle : after a change of scene, a destroyed object, a raw or empty handle")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity first{}, second{}, kept{};
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                if (h.game.sceneName() == "one")
+                    kept = first = s.cube({.position = {1.0f, 0.0f, 0.0f}});
+                else
+                    second = s.cube({.position = {2.0f, 0.0f, 0.0f}});
+            };
+            h.game.addScene<Probe>("one");
+            h.game.addScene<Probe>("two");
+            h.start("one");
+            REQUIRE(first.exists());
+            Entity mine = first;
+            mine.destroy(); // the object is gone : its handle says so and does nothing
+            h.frames(1);
+            CHECK_FALSE(first.exists());
+            first.setPosition({9.0, 9.0, 9.0}).setShadow(Shadow::Static).setVisible(false);
+            CHECK(first.position().x == 0.0);
+
+            static_cast<Probe *>(h.game.scene())->changeScene("two");
+            h.frames(2);
+            REQUIRE(h.game.sceneName() == "two");
+            REQUIRE(second.exists());
+            // The handle of the scene that went : no effect, not on the new scene's objects either, even if its link was reused.
+            kept.setPosition({7.0, 7.0, 7.0}).setScale(3.0f).setShadow(Shadow::Static);
+            CHECK_FALSE(kept.exists());
+            CHECK(second.position().x == doctest::Approx(2.0));
+            CHECK(second.scale().x == doctest::Approx(1.0f));
+            CHECK_FALSE(shapeOf(h, second)->staticShadow);
+
+            // A raw engine handle and an empty one know no scene : the setters do nothing.
+            Entity raw = orosmo::scene::Entity{second.index, second.generation};
+            raw.setPosition({5.0, 5.0, 5.0});
+            CHECK(second.position().x == doctest::Approx(2.0));
+            CHECK(raw == second);
+            Entity none;
+            none.setShadow(Shadow::Static).setScale(2.0f).destroy();
+            CHECK(none.isNull());
+            CHECK(second.exists());
+        }
+    }
+
+    TEST_CASE("API-16 the chained LOD setters give the same levels as the Scene calls")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity tree{};
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+                tree = s.model(makeSimpleArm(), {.position = {0.0f, 0.0f, -5.0f}})
+                           .setLod({{mesh(makeSimpleArm()), 2.0f}})
+                           .setShadowLod({{mesh(makeSimpleArm()), 3.0f}});
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            const auto animated = [&] { return std::as_const(h.application->world()).get(tree, h.application->components().animatedModel); };
+            const auto base = animated()->model;
+            h.frames(2);
+            CHECK(animated()->model != base); // beyond 2 m : the simpler model is drawn
+            CHECK(animated()->shadowModel != orosmo::core::Handle<orosmo::anim::AnimatedModel>{});
+        }
+    }
+}
+
+TEST_SUITE("app/simple/gpu")
+{
+    TEST_CASE("API-17 a group applies its settings to the objects it holds, and an object keeps its own choices")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity a{}, b{}, own{}, late{}, outside{};
+            Group decor;
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                decor = s.group("decor");
+                outside = s.cube();
+                a = decor.cube({.position = {1.0f, 0.0f, 0.0f}});
+                b = decor.sphere({.position = {2.0f, 0.0f, 0.0f}});
+                own = decor.cube({.position = {3.0f, 0.0f, 0.0f}}).setShadow(Shadow::Dynamic); // its own choice
+                decor.setShadow(Shadow::Static | Shadow::NoCast).setVisible(false);
+                late = decor.cube({.position = {4.0f, 0.0f, 0.0f}}); // made after : same settings
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            h.frames(1);
+            REQUIRE(decor);
+            CHECK(decor.name() == "decor");
+            CHECK(decor.members().size() == 4);
+            for (const Entity e : {a, b, late})
+            {
+                CHECK(shapeOf(h, e)->staticShadow);
+                CHECK_FALSE(shapeOf(h, e)->castShadows);
+                CHECK_FALSE(e.visible());
+            }
+            CHECK_FALSE(shapeOf(h, own)->staticShadow); // kept its own Dynamic
+            CHECK_FALSE(shapeOf(h, own)->castShadows);  // but took what it did not decide
+            CHECK_FALSE(own.visible());
+            CHECK(outside.visible()); // not in the group
+            CHECK(shapeOf(h, outside)->castShadows);
+            CHECK(a.group() == decor);
+
+            // Changing the group later reaches everyone without their own value.
+            decor.setVisible(true).setShadow(Shadow::Cast);
+            CHECK(a.visible());
+            CHECK(shapeOf(h, a)->castShadows);
+            CHECK(shapeOf(h, own)->castShadows);
+            own.setVisible(false); // its own now
+            decor.setVisible(true);
+            CHECK_FALSE(own.visible());
+            CHECK(a.visible());
+            // Back to the group's value.
+            own.inherit(GroupSetting::Visible);
+            CHECK(own.visible());
+            own.setShadow(Shadow::Static);
+            decor.setShadow(Shadow::Dynamic);
+            CHECK(shapeOf(h, own)->staticShadow);   // chosen
+            CHECK_FALSE(shapeOf(h, a)->staticShadow);
+            own.inherit();
+            CHECK_FALSE(shapeOf(h, own)->staticShadow);
+
+            // A setting the group stops defining : the objects keep what they have.
+            decor.setVisible(false);
+            decor.unset(GroupSetting::Visible);
+            decor.setVisible(true).unset(GroupSetting::Visible);
+            decor.setShadowMaxDistance(50.0f).unset(GroupSetting::ShadowDistance);
+            CHECK(a.visible());
+        }
+    }
+
+    TEST_CASE("API-17 a group distance, importance and shadow LOD reach its objects ; move shifts them together")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity far{}, near{}, tree{}, plain{}, child{}, parent{};
+            Group crowd;
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+                crowd = s.group("crowd");
+                far = crowd.cube({.position = {0.0f, 0.0f, -60.0f}});
+                near = crowd.cube({.position = {0.0f, 0.0f, -5.0f}});
+                plain = crowd.cube({.position = {0.0f, 0.0f, -70.0f}}).setShadowMaxDistance(0.0f); // no limit : its own
+                tree = crowd.model(makeSimpleArm(), {.position = {1.0f, 0.0f, -5.0f}});
+                parent = crowd.cube({.position = {9.0f, 0.0f, 0.0f}});
+                child = crowd.cube({.position = {1.0f, 0.0f, 0.0f}});
+                REQUIRE(s.app().world().setParent(child, parent).has_value());
+                crowd.setShadowMaxDistance(30.0f);
+                crowd.setShadowLod({{mesh(makeSimpleArm()), 3.0f}});
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            h.frames(2);
+            CHECK_FALSE(shapeOf(h, far)->castShadows);   // beyond the group's 30 m
+            CHECK(shapeOf(h, near)->castShadows);
+            CHECK(shapeOf(h, plain)->castShadows);       // its own : no limit
+            const auto *model = std::as_const(h.application->world()).get(tree, h.application->components().animatedModel);
+            CHECK(model->shadowModel != orosmo::core::Handle<orosmo::anim::AnimatedModel>{});
+            CHECK(shapeOf(h, near)->shadowModel != orosmo::core::Handle<orosmo::anim::AnimatedModel>{});
+
+            crowd.setShadow(Shadow::Hero);
+            CHECK(shapeOf(h, near)->dedicatedRadius > 0.0f);
+            CHECK(shapeOf(h, far)->dedicatedRadius > 0.0f);
+            crowd.setShadow(Shadow::Ordinary);
+            CHECK(shapeOf(h, near)->dedicatedRadius == 0.0f);
+
+            // `move` : the child follows its parent, which is moved once.
+            const double before = parent.position().x;
+            crowd.move({2.0, 0.0, 0.0});
+            CHECK(parent.position().x == doctest::Approx(before + 2.0));
+            CHECK(child.position().x == doctest::Approx(1.0));
+            CHECK(near.position().x == doctest::Approx(2.0));
+        }
+    }
+
+    TEST_CASE("API-17 adding, leaving, moving between groups, destroying and dissolving a group")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity a{}, b{}, c{}, stranger{};
+            Group one, two, again;
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                one = s.group("one");
+                two = s.group("two");
+                again = s.group("one");
+                a = s.cube();
+                b = s.cube();
+                c = s.cube();
+                stranger = s.app().spawn(app::LightComponent{}); // not made by the scene
+                one.setVisible(false);
+                two.setVisible(true).setShadow(Shadow::Static);
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            auto &probe = *static_cast<Probe *>(h.game.scene());
+            CHECK(again == one); // same name : the same group
+            CHECK(one != two);
+            CHECK(one.add(a));
+            CHECK(one.add(a)); // twice : still one
+            CHECK(one.add(b));
+            CHECK(one.members().size() == 2);
+            CHECK_FALSE(a.visible());
+            CHECK_FALSE(one.add(stranger)); // not made by the scene
+            CHECK_FALSE(one.add(Entity{}));
+
+            // One group at most : the object moves and takes the new group's values for what the new group defines.
+            CHECK(two.add(a));
+            CHECK(one.members().size() == 1);
+            CHECK_FALSE(one.contains(a));
+            CHECK(two.contains(a));
+            CHECK(a.visible());
+            CHECK(shapeOf(h, a)->staticShadow);
+            CHECK_FALSE(b.visible());
+
+            // Leaving : it keeps what it has now.
+            CHECK(two.remove(a));
+            CHECK_FALSE(two.remove(a));
+            CHECK(a.visible());
+            CHECK_FALSE(a.group());
+            two.setVisible(false);
+            CHECK(a.visible());
+
+            // A destroyed object leaves its group.
+            CHECK(one.add(c));
+            c.destroy();
+            h.frames(1);
+            CHECK(one.members().size() == 1);
+
+            // dissolve : the objects stay, the handle goes.
+            one.dissolve();
+            CHECK_FALSE(one);
+            CHECK_FALSE(again);
+            CHECK(b.exists());
+            CHECK_FALSE(b.group());
+            one.setVisible(true); // no effect, no crash
+            CHECK_FALSE(b.visible());
+            Group fresh = probe.group("one"); // the name is free again, and it is not the old one
+            CHECK(fresh);
+            CHECK(fresh != one);
+            CHECK(fresh.members().empty());
+
+            // destroy : the objects and the group.
+            Entity x = fresh.cube(), y = fresh.sphere();
+            REQUIRE(fresh.members().size() == 2);
+            fresh.destroy();
+            h.frames(1);
+            CHECK_FALSE(x.exists());
+            CHECK_FALSE(y.exists());
+            CHECK_FALSE(fresh);
+            CHECK(fresh.cube().isNull()); // a gone group makes nothing
+            CHECK(b.exists());
+        }
+    }
+
+    TEST_CASE("API-17 a group goes with its scene ; the handle of an old scene does nothing in the next")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Group old, now;
+            Entity inOld{}, inNow{};
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                if (h.game.sceneName() == "one")
+                {
+                    old = s.group("g");
+                    inOld = old.cube();
+                }
+                else
+                {
+                    now = s.group("g");
+                    inNow = now.cube();
+                }
+            };
+            h.game.addScene<Probe>("one");
+            h.game.addScene<Probe>("two");
+            h.start("one");
+            REQUIRE(old);
+            static_cast<Probe *>(h.game.scene())->changeScene("two");
+            h.frames(2);
+            REQUIRE(h.game.sceneName() == "two");
+            CHECK_FALSE(old);
+            CHECK(now);
+            old.setVisible(false).setShadow(Shadow::Static).move({5.0, 0.0, 0.0});
+            old.destroy();
+            CHECK(old.cube().isNull());
+            CHECK(inNow.visible());
+            CHECK(inNow.position().x == doctest::Approx(0.0));
+            CHECK(now.members().size() == 1);
+            CHECK_FALSE(now.add(inOld)); // an object of another scene
+        }
+    }
+
+    TEST_CASE("API-17 a group refuses a flag it cannot spread and a bad level list, and changes nothing")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity a{};
+            Group g;
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                g = s.group("g");
+                a = g.cube();
+                g.setShadow(Shadow::Cached | Shadow::Static);
+                g.setShadow(Shadow::NoReceive | Shadow::Static);
+                g.setShadow(Shadow::Cast | Shadow::NoCast | Shadow::Static);
+                g.setShadowLod({{mesh(makeSimpleArm()), 5.0f}, {mesh(makeSimpleArm()), 2.0f}}); // not increasing
+                g.setLod({{MeshSource{}, 5.0f}}); // no mesh
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            CHECK_FALSE(shapeOf(h, a)->staticShadow);
+            CHECK(shapeOf(h, a)->shadowModel == orosmo::core::Handle<orosmo::anim::AnimatedModel>{});
         }
     }
 }

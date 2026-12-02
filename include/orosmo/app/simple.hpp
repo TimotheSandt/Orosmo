@@ -41,6 +41,7 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -49,6 +50,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -75,7 +77,6 @@ namespace oro
 {
 
 using ViewHost = orosmo::app::ViewHost;
-using Entity = orosmo::scene::Entity;
 using Vec2 = orosmo::core::Vec2;
 using Vec3 = orosmo::core::Vec3;
 using Position = orosmo::core::DVec3; // world positions are in double precision (metres)
@@ -134,13 +135,49 @@ struct DetailLevel
     float distance = 0.0f;
 };
 
-// The shadow of one object : `Dedicated` gives it its own picture, framed on it : much sharper, for what matters.
-enum class Shadow : std::uint8_t
+// Shadow flags, combined with `|` : `object.setShadow(Shadow::Static | Shadow::Dedicated)`. Only what is named changes ; what is not
+// named stays as it is. Two opposite flags in one call (`Cast | NoCast`) are a mistake : the call is refused and logged.
+//
+//   what it is about        names                          for
+//   casts a shadow          Cast, NoCast                   shapes, models, lights (cubes and spheres cast by default, planes do not)
+//   receives shadows        Receive, NoReceive             `Receive` is what every object does ; `NoReceive` is refused (G660)
+//   does not move           Static, Dynamic                shapes : lights with `Cached` draw its shadow once and keep it
+//   cache of a light        Cached, Uncached               lights : only what moves is redrawn each picture
+//   own picture             Dedicated, Ordinary            shapes and models : `Dedicated` is much sharper, for what matters
+//   ready-made settings     Hero, Normal, Minor            shapes and models : Hero = Dedicated, no distance of its own ; Normal =
+//                                                          Ordinary, none ; Minor = Ordinary, no shadow beyond 15 m
+// In one call the ready-made setting is applied first : `Minor | Dedicated` is Dedicated, with the distance of Minor.
+enum class Shadow : std::uint16_t
 {
-    Ordinary,
-    Dedicated,
+    None = 0, // nothing named : nothing changes
+    Ordinary = 1u << 0,
+    Dedicated = 1u << 1,
+    Cast = 1u << 2,
+    NoCast = 1u << 3,
+    Receive = 1u << 4,
+    NoReceive = 1u << 5,
+    Static = 1u << 6,
+    Dynamic = 1u << 7,
+    Cached = 1u << 8,
+    Uncached = 1u << 9,
+    Hero = 1u << 10,
+    Normal = 1u << 11,
+    Minor = 1u << 12,
 };
-// Ready-made settings, `setShadowImportance` : Hero has a dedicated shadow ; Minor casts none beyond 15 m of the camera.
+constexpr Shadow operator|(Shadow a, Shadow b) noexcept
+{
+    return static_cast<Shadow>(static_cast<std::uint16_t>(a) | static_cast<std::uint16_t>(b));
+}
+constexpr Shadow operator&(Shadow a, Shadow b) noexcept
+{
+    return static_cast<Shadow>(static_cast<std::uint16_t>(a) & static_cast<std::uint16_t>(b));
+}
+constexpr Shadow &operator|=(Shadow &a, Shadow b) noexcept { return a = a | b; }
+// True when `set` names every flag of `flags`.
+constexpr bool has(Shadow set, Shadow flags) noexcept { return (set & flags) == flags && flags != Shadow::None; }
+
+// Ready-made settings, `setShadowImportance` (the same as the flags `Hero`, `Normal`, `Minor`) : Hero has a dedicated shadow ;
+// Minor casts none beyond 15 m of the camera.
 enum class ShadowImportance : std::uint8_t
 {
     Hero,
@@ -160,6 +197,155 @@ enum class ShadowQuality : std::uint8_t
     Low,    // short range, small pictures of the shadows : weak machines
     Medium,
     High,   // the defaults of the engine
+};
+
+// ── Objects, chained : `Entity` ──────────────────────────────────────────────
+class Scene;
+class Group;
+
+namespace detail
+{
+// Where a scene is, for the handles it gave : a handle outliving its scene finds `scene == nullptr` or another `serial`.
+struct SceneLink
+{
+    Scene *scene = nullptr;
+    std::uint64_t serial = 0;
+};
+} // namespace detail
+
+// What a group can define for its objects (`Group::unset`, `Entity::inherit`).
+enum class GroupSetting : std::uint8_t
+{
+    Cast,           // casts a shadow or not
+    Static,         // does not move (shapes)
+    Dedicated,      // own shadow picture
+    ShadowDistance, // no shadow beyond this distance
+    ShadowLod,      // simpler meshes for the shadow
+    Lod,            // simpler meshes for the picture (models)
+    Visible,
+};
+
+// An object, a light : the handle every creation call gives, and the way to set it. Every setter returns the object, so they chain :
+//
+//     const Entity sun = sunLight({-0.5f, -0.8f, -0.4f}).setShadow(Shadow::Cached).setShadowResolution(2048);
+//
+// It is the engine handle (`index`, `generation`, `==`, `std::hash`, `world.get(entity, ...)`) plus the scene it came from, so a
+// copy is cheap (24 bytes) and may be kept. The setters do what `Scene::setXxx(entity, ...)` does (both stay). The scene given to
+// the handle is checked at each call : once that scene is gone (change of scene, end of the game) or when the handle comes from a
+// raw `orosmo::scene::Entity`, a setter logs a warning, does nothing and returns the object as it was. A handle must not outlive
+// its `Game`. Setters are `const` : the handle does not change, the object does.
+class Entity : public orosmo::scene::Entity
+{
+  public:
+    constexpr Entity() noexcept = default;
+    // From the engine handle : it knows no scene, its setters do nothing (use the `Scene` ones with it).
+    constexpr Entity(const orosmo::scene::Entity &handle) noexcept : orosmo::scene::Entity(handle) {}
+    constexpr Entity(const orosmo::scene::Entity &handle, const detail::SceneLink *link, std::uint64_t serial) noexcept
+        : orosmo::scene::Entity(handle), link_(link), serial_(serial)
+    {
+    }
+
+    // ── Place (`Scene::setPosition`, `setScale`, `setRotation`, `rotate`, `teleport`) ──
+    Entity setPosition(Position where) const;
+    Entity teleport(Position where) const;
+    Entity setScale(Vec3 scale) const;
+    Entity setScale(float uniform) const;
+    Entity setRotation(Vec3 degrees) const;
+    Entity rotate(Vec3 degrees) const;
+    Entity setVisible(bool visible) const;
+
+    // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
+    // Flags : see `Shadow`. Replaces `setCastShadows`, `setStatic`, `setShadowCached` and the older `setShadow`.
+    Entity setShadow(Shadow flags) const;
+    Entity setShadowImportance(ShadowImportance importance) const;
+    Entity setShadowResolution(std::uint32_t pixels) const;      // lights
+    Entity setShadowResolution(ShadowResolution pixels) const;   // lights
+    Entity setShadowPriority(int priority) const;                // lights
+    Entity setShadowMaxDistance(float metres) const;             // shapes and models ; 0 : no limit
+    Entity setLod(std::vector<DetailLevel> levels) const;        // models
+    Entity setShadowLod(std::vector<DetailLevel> levels) const;  // shapes and models
+
+    // ── Group (see `Group`) ──
+    // The group of the object (an empty `Group` when it is in none).
+    Group group() const;
+    // What the object set itself is its own and wins over its group. After this, the group's value (if it defines one) applies.
+    Entity inherit(GroupSetting setting) const;
+    Entity inherit() const; // every setting
+
+    // ── Reading and the rest ──
+    bool exists() const;
+    Position position() const; // a copy
+    Vec3 scale() const;
+    Vec3 rotation() const;     // degrees
+    bool visible() const;
+    void destroy() const;      // with what hangs on it
+
+  private:
+    friend class Scene;
+    friend class Group;
+    Scene *scene(const char *call) const; // null (and a warning) when the scene is gone or unknown
+    const detail::SceneLink *link_ = nullptr;
+    std::uint64_t serial_ = 0;
+};
+
+// ── Groups of objects : `Group` ──────────────────────────────────────────────
+// A set of the objects of one scene with settings in common (not the scene of the game : `oro::Scene`) :
+//
+//     Group decor = group("decor");
+//     decor.setShadow(Shadow::Static).setShadowMaxDistance(80.0f);
+//     decor.cube({...});                                      // made in the group, with its settings
+//     decor.add(oldTree);                                     // an object made elsewhere, the settings apply to it too
+//     decor.cube({...}).setShadow(Shadow::Dynamic);           // its own choice : the group does not change it
+//
+// The group defines a setting or does not (`std::optional` inside) : what it does not define, its objects keep. An object that
+// set a value itself (`Entity::setXxx`, `Scene::setXxx(entity, ...)`) keeps it whatever the group does later ; `Entity::inherit`
+// gives it back to the group. One level only : a group holds objects, not groups, and an object is in one group at most
+// (adding it to another one moves it). When the object leaves its group (`remove`, `dissolve`) it keeps what it has now.
+// A destroyed object leaves its group. A group goes with its scene ; a `Group` handle whose group is gone does nothing and logs.
+// Same call rules as `Scene` (never from a thread that runs on its own).
+class Group
+{
+  public:
+    Group() noexcept = default;
+    explicit operator bool() const; // the group exists
+    std::string name() const;
+
+    // ── Objects (the same as the `Scene` calls, made in the group) ──
+    Entity cube(const Shape &shape = {}) const;
+    Entity sphere(const Shape &shape = {}) const;
+    Entity plane(const Shape &shape = {}) const;
+    Entity model(const std::string &path, const ModelDesc &desc = {}) const;
+    Entity model(orosmo::assets::Model data, const ModelDesc &desc = {}) const;
+    // An object of this scene made elsewhere. False (and logged) for another scene's object or one that does not exist.
+    bool add(Entity object) const;
+    bool remove(Entity object) const; // it keeps what it has now
+    bool contains(Entity object) const;
+    std::vector<Entity> members() const;
+    friend bool operator==(const Group &, const Group &) = default; // the same group (not two of the same name in different scenes)
+
+    // ── Settings of every object that did not set its own ──
+    Group setShadow(Shadow flags) const; // Cast, NoCast, Static, Dynamic, Ordinary, Dedicated, Hero, Normal, Minor
+    Group setShadowMaxDistance(float metres) const; // 0 : no limit
+    Group setLod(std::vector<DetailLevel> levels) const;       // models ; each object loads its own levels
+    Group setShadowLod(std::vector<DetailLevel> levels) const; // shapes and models
+    Group setVisible(bool visible) const;
+    // The group no longer defines this setting : the objects keep what they have now.
+    Group unset(GroupSetting setting) const;
+    // Shifts every object by `delta` (not the ones that hang on another object of the group : they follow it).
+    Group move(Position delta) const;
+
+    // ── End ──
+    void destroy() const;  // the objects and the group
+    void dissolve() const; // the group only : the objects stay as they are
+
+  private:
+    friend class Scene;
+    friend class Entity;
+    Scene *scene(const char *call) const;
+    const detail::SceneLink *link_ = nullptr;
+    std::uint64_t serial_ = 0;
+    std::uint32_t id_ = 0;
+    std::uint32_t generation_ = 0;
 };
 
 // ── Input ────────────────────────────────────────────────────────────────────
@@ -414,6 +600,8 @@ class Scene
 
   protected:
     // ── Objects ──
+    // A group of objects with settings in common ; the same name gives the same group (an empty name : a new one each time).
+    Group group(std::string name);
     Entity cube(const Shape &shape = {});
     Entity sphere(const Shape &shape = {});
     Entity plane(const Shape &shape = {}); // horizontal (ground)
@@ -502,6 +690,7 @@ class Scene
     const std::string &sceneName() const; // name of the current scene
 
     // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
+    // The chained form on the object (`Entity::setShadow`, ...) does the same ; both stay.
     void setCastShadows(Entity shape, bool casts); // cubes and spheres cast by default, planes do not
     // A shape that does not move : lights with cached shadows draw its shadow once and keep it.
     void setStatic(Entity shape, bool fixed = true);
@@ -515,9 +704,10 @@ class Scene
     // which wins over the one of the scene.
     void setShadowMaxDistance(Entity object, float metres);
     void setShadowMaxDistance(float metres); // every object of this scene without its own
-    // The shadow of the sun for this shape or model. No limit of number (a warning beyond 8) ; when there is no room left,
-    // the object keeps the ordinary shadow.
-    void setShadow(Entity object, Shadow shadow);
+    // Flags (`Shadow`) : what is named changes for this object or light, the rest stays. `Shadow::Dedicated` : the shadow of the sun
+    // has its own picture. No limit of number (a warning beyond 8) ; when there is no room left, the object keeps the ordinary one.
+    // A flag that does not suit the object, or two opposite ones : refused (and logged), nothing changes.
+    void setShadow(Entity object, Shadow flags);
     // Hero : dedicated, no distance of its own. Normal : ordinary, no distance of its own. Minor : ordinary, none beyond 15 m.
     // `setShadow` and `setShadowMaxDistance` called afterwards win.
     void setShadowImportance(Entity object, ShadowImportance importance);
@@ -619,8 +809,27 @@ class Scene
   private:
     friend class Game;
     friend class Monitor;
+    friend class Entity;
+    friend class Group;
     struct Owned; // objects and meshes this scene made, destroyed with it
     bool setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow);
+    // Entity and Group handles of this scene.
+    Entity handle(Entity entity) const;
+    // What a flag or a setting does on an object, without marking it as chosen by the object (what a group does) : false when it
+    // does not suit the object. The public calls log, mark and call these.
+    bool applyShadow(Entity object, Shadow flags, bool mark, bool log);
+    bool applyVisible(Entity object, bool visible);
+    bool applyCast(Entity object, bool casts);
+    bool applyStatic(Entity object, bool fixed);
+    bool applyDedicated(Entity object, bool dedicated);
+    void choose(Entity object, std::uint32_t settings); // the object sets these itself : they win over its group
+    struct GroupState;
+    GroupState *groupState(const Group &group, const char *call);
+    void joinGroup(GroupState &state, std::uint32_t id, Entity object, std::uint32_t only);
+    void leaveGroup(Entity object);
+    void applyGroup(GroupState &state, Entity object, std::uint32_t settings);
+    Group groupHandle(std::uint32_t id) const;
+    Entity joinNew(const Group &group, Entity made); // an object just made, into the group
     float &shadowDistance(Entity object); // its own limit : negative for none of its own
     void dropDetails(Entity object); // frees the levels of a destroyed object
     void forget(Entity gone);        // frees what this scene keeps about a destroyed object
@@ -630,9 +839,10 @@ class Scene
     bool allowedHere(const char *call) const;
 
     Game *game_ = nullptr;
+    detail::SceneLink *link_ = nullptr; // what the handles of this scene look at
     bool monitor_ = false;
     ViewHost *overlay_ = nullptr;
-    std::uint64_t serial_ = 0; // which scene a request of `onMainThread` came from
+    std::uint64_t serial_ = 0; // which scene a request of `onMainThread` came from, and of the handles it gave
     std::unique_ptr<Owned> owned_;
     Actions actions_;
     Workers threads_;
@@ -878,6 +1088,11 @@ class Game
     bool shadowQualityAsked_ = false; // `enableShadows` was called
     float shadowMaxDistance_ = 0.0f;
     void applyShadowDistances(Scene &scene);
+    // Where the handles of a scene look : one per scene while it lives, kept for reuse (the serial tells a reused one apart).
+    std::deque<detail::SceneLink> links_;
+    std::vector<detail::SceneLink *> freeLinks_;
+    void openLink(Scene &scene);
+    void closeLink(Scene &scene);
     void applyDetails(Scene &scene); // the level of `setLod` and `setShadowLod` for the distance to the camera
     bool smoothing_ = true;
     std::unique_ptr<Smoothed> smoothed_;

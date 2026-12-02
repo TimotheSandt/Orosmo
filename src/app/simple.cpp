@@ -38,6 +38,7 @@
 #include <iterator>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <set>
 
 namespace oro
@@ -59,12 +60,30 @@ std::vector<Entity> family(const orosmo::scene::World &world, Entity entity)
     std::vector<Entity> found{entity};
     for (std::size_t i = 0; i < found.size(); ++i)
     {
-        const std::vector<Entity> children = world.children(found[i]);
+        const std::vector<orosmo::scene::Entity> children = world.children(found[i]);
         found.insert(found.end(), children.begin(), children.end());
     }
     return found;
 }
 } // namespace
+
+namespace
+{
+constexpr std::uint32_t bitOf(GroupSetting setting) { return 1u << static_cast<unsigned>(setting); }
+constexpr std::uint32_t kEverySetting = (1u << (static_cast<unsigned>(GroupSetting::Visible) + 1)) - 1;
+} // namespace
+
+// A group of the scene : what it defines (`optional` : not defined) and who is in it.
+struct Scene::GroupState
+{
+    std::string name;
+    std::uint32_t generation = 1; // changes when the group goes : the handles of the old one see it
+    bool alive = false;
+    std::vector<Entity> members;
+    std::optional<bool> cast, fixed, dedicated, visible;
+    std::optional<float> maxDistance; // negative : the one of the scene ; 0 : no limit
+    std::optional<std::vector<DetailLevel>> lod, shadowLod;
+};
 
 // What a scene (or monitor) made : identical shapes share one mesh.
 struct Scene::Owned
@@ -112,10 +131,48 @@ struct Scene::Owned
     };
     std::map<std::uint64_t, Details> details;
     float shadowMaxDistance = -1.0f; // negative : the one of the game
+
+    std::vector<Scene::GroupState> groups; // by id
+    std::map<std::uint64_t, std::uint32_t> groupOf; // by entity : id of its group
+    std::map<std::uint64_t, std::uint32_t> chosen;  // by entity : the settings it set itself (bits of `GroupSetting`)
 };
 
 Scene::Scene() : owned_(std::make_unique<Owned>()) {}
-Scene::~Scene() = default;
+Scene::~Scene()
+{
+    if (link_ != nullptr) // not released by its game : its handles must not look at a dead scene
+        link_->scene = nullptr;
+}
+
+Entity Scene::handle(Entity entity) const
+{
+    return entity.isNull() || link_ == nullptr ? entity : Entity(entity, link_, serial_);
+}
+
+void Game::openLink(Scene &scene)
+{
+    detail::SceneLink *link = nullptr;
+    if (!freeLinks_.empty())
+    {
+        link = freeLinks_.back();
+        freeLinks_.pop_back();
+    }
+    else
+        link = &links_.emplace_back();
+    link->scene = &scene;
+    link->serial = scene.serial_;
+    scene.link_ = link;
+}
+
+void Game::closeLink(Scene &scene)
+{
+    if (scene.link_ == nullptr)
+        return;
+    scene.link_->scene = nullptr;
+    scene.link_->serial = 0; // never the serial of a scene : a handle of the gone scene finds nothing in a reused link
+    freeLinks_.push_back(scene.link_);
+    scene.link_ = nullptr;
+}
 
 // ── Threads and messages ─────────────────────────────────────────────────────
 
@@ -690,6 +747,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         monitors_.back()->actions_ = type.actions;
         monitors_.back()->game_ = this;
         monitors_.back()->serial_ = nextSerial_++;
+        openLink(*monitors_.back());
         monitors_.back()->start();
     }
     nextScene_ = firstScene;
@@ -780,6 +838,10 @@ void Game::release(Scene &scene)
     scene.owned_->shadows.clear();
     scene.owned_->spheres.clear();
     scene.owned_->dedicated.clear();
+    scene.owned_->groups.clear();
+    scene.owned_->groupOf.clear();
+    scene.owned_->chosen.clear();
+    closeLink(scene); // the handles it gave stop here
 }
 
 void Game::stopScene()
@@ -824,6 +886,7 @@ void Game::switchScene()
     scene_->actions_ = factory->second.actions;
     scene_->game_ = this;
     scene_->serial_ = nextSerial_++;
+    openLink(*scene_);
     sceneRate_ = physicsRate_;
     scene_->start();
     applySceneRate();
@@ -1105,7 +1168,7 @@ Entity Game::track(Scene &owner, Entity entity)
         fail("the object could not be created");
     else
         owner.owned_->entities.push_back(entity);
-    return entity;
+    return owner.handle(entity);
 }
 
 namespace
@@ -1399,12 +1462,18 @@ template <class Level> std::size_t levelFor(const std::vector<Level> &levels, do
 
 bool Scene::setLod(Entity model, std::vector<DetailLevel> levels)
 {
-    return allowedHere("setLod") && setDetails(model, std::move(levels), false);
+    if (!allowedHere("setLod") || !setDetails(model, std::move(levels), false))
+        return false;
+    choose(model, bitOf(GroupSetting::Lod));
+    return true;
 }
 
 bool Scene::setShadowLod(Entity object, std::vector<DetailLevel> levels)
 {
-    return allowedHere("setShadowLod") && setDetails(object, std::move(levels), true);
+    if (!allowedHere("setShadowLod") || !setDetails(object, std::move(levels), true))
+        return false;
+    choose(object, bitOf(GroupSetting::ShadowLod));
+    return true;
 }
 
 bool Scene::setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow)
@@ -1622,6 +1691,8 @@ void Game::forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasi
 void Scene::forget(Entity entity)
 {
     std::erase(owned_->entities, entity);
+    leaveGroup(entity);
+    owned_->chosen.erase(keyOf(entity));
     dropDetails(entity);
     owned_->shadows.erase(keyOf(entity));
     owned_->spheres.erase(keyOf(entity));
@@ -1763,17 +1834,26 @@ void Scene::rotate(Entity entity, Vec3 degrees)
         transform->rotation = glm::normalize(orosmo::core::DQuat(glm::radians(Position(degrees))) * transform->rotation);
 }
 
-void Scene::setVisible(Entity entity, bool visible)
+bool Scene::applyVisible(Entity entity, bool visible)
 {
-    if (!allowedHere("setVisible"))
-        return;
     scn::World &world = app().world();
     if (app::MeshRenderer *mesh = world.get(entity, app().components().mesh))
         mesh->visible = visible;
     else if (app::AnimatedModelComponent *model = world.get(entity, app().components().animatedModel))
         model->visible = visible;
     else
+        return false;
+    return true;
+}
+
+void Scene::setVisible(Entity entity, bool visible)
+{
+    if (!allowedHere("setVisible"))
+        return;
+    if (!applyVisible(entity, visible))
         LOG_WARNING("setVisible: this object does not exist or cannot be seen");
+    else
+        choose(entity, bitOf(GroupSetting::Visible));
 }
 
 bool Scene::visibleOf(Entity entity) const
@@ -1959,22 +2039,48 @@ template <class T> T *componentOf(app::Application &application, scn::ComponentT
 }
 } // namespace
 
+bool Scene::applyCast(Entity object, bool casts)
+{
+    scn::World &world = app().world();
+    const app::RenderComponentTypes &types = app().components();
+    const bool on = casts && app().shadows() != nullptr;
+    if (app::MeshRenderer *mesh = world.get(object, types.mesh))
+        mesh->castShadows = on;
+    else if (app::AnimatedModelComponent *model = world.get(object, types.animatedModel))
+        model->castShadows = on;
+    else if (app::LightComponent *light = world.get(object, types.light))
+        light->castShadows = on;
+    else
+        return false;
+    if (const auto found = owned_->shadows.find(keyOf(object)); found != owned_->shadows.end())
+        found->second.casts = found->second.written = on;
+    return true;
+}
+
+bool Scene::applyStatic(Entity object, bool fixed)
+{
+    app::MeshRenderer *mesh = app().world().get(object, app().components().mesh);
+    if (mesh != nullptr)
+        mesh->staticShadow = fixed;
+    return mesh != nullptr;
+}
+
+void Scene::choose(Entity object, std::uint32_t settings)
+{
+    if (settings != 0 && !object.isNull())
+        owned_->chosen[keyOf(object)] |= settings;
+}
+
 void Scene::setCastShadows(Entity shape, bool casts)
 {
     if (allowedHere("setCastShadows"))
-        if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, shape, "setCastShadows"))
-        {
-            mesh->castShadows = casts && app().shadows() != nullptr;
-            if (const auto found = owned_->shadows.find(keyOf(shape)); found != owned_->shadows.end())
-                found->second.casts = found->second.written = mesh->castShadows;
-        }
+        setShadow(shape, casts ? Shadow::Cast : Shadow::NoCast);
 }
 
 void Scene::setStatic(Entity shape, bool fixed)
 {
     if (allowedHere("setStatic"))
-        if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, shape, "setStatic"))
-            mesh->staticShadow = fixed;
+        setShadow(shape, fixed ? Shadow::Static : Shadow::Dynamic);
 }
 
 void Scene::setShadowCached(Entity light, bool cached)
@@ -2005,19 +2111,13 @@ void Scene::setShadowResolution(Entity light, ShadowResolution pixels)
         }
 }
 
-void Scene::setShadow(Entity object, Shadow shadow)
+bool Scene::applyDedicated(Entity object, bool dedicated)
 {
-    if (!allowedHere("setShadow"))
-        return;
     const auto sphere = owned_->spheres.find(keyOf(object));
     if (sphere == owned_->spheres.end() || !app().world().alive(object))
-    {
-        LOG_WARNING("setShadow: this object is not a shape or model of this scene");
-        return;
-    }
+        return false;
     if (app().shadows() == nullptr)
-        return;
-    const bool dedicated = shadow == Shadow::Dedicated;
+        return true;
     const Vec3 center(sphere->second);
     const float radius = dedicated ? sphere->second.w : 0.0f;
     if (app::MeshRenderer *shape = app().world().get(object, app().components().mesh))
@@ -2038,20 +2138,87 @@ void Scene::setShadow(Entity object, Shadow shadow)
         LOG_WARNING("setShadow: more than 8 objects with a dedicated shadow : each one costs a picture, and those without room "
                     "keep the ordinary shadow");
     }
+    return true;
+}
+
+void Scene::setShadow(Entity object, Shadow flags)
+{
+    if (allowedHere("setShadow"))
+        (void)applyShadow(object, flags, true, true);
+}
+
+// All or nothing : a flag that does not suit the object, or two that contradict, change nothing.
+bool Scene::applyShadow(Entity object, Shadow flags, bool mark, bool log)
+{
+    const auto refuse = [log](const char *why) {
+        if (log)
+            LOG_WARNING(std::string("setShadow: ") + why);
+        return false;
+    };
+    const auto named = [flags](Shadow one) { return has(flags, one); };
+    if ((named(Shadow::Ordinary) && named(Shadow::Dedicated)) || (named(Shadow::Cast) && named(Shadow::NoCast)) ||
+        (named(Shadow::Receive) && named(Shadow::NoReceive)) || (named(Shadow::Static) && named(Shadow::Dynamic)) ||
+        (named(Shadow::Cached) && named(Shadow::Uncached)))
+        return refuse("two opposite flags in one call (nothing changed)");
+    const int ranks = static_cast<int>(named(Shadow::Hero)) + static_cast<int>(named(Shadow::Normal)) + static_cast<int>(named(Shadow::Minor));
+    if (ranks > 1)
+        return refuse("Hero, Normal and Minor exclude each other (nothing changed)");
+    if (named(Shadow::NoReceive))
+        return refuse("NoReceive is not available : every object receives shadows (docs/GAPS.md G660)");
+    const scn::World &world = std::as_const(app().world());
+    const app::RenderComponentTypes &types = app().components();
+    const bool shape = world.get(object, types.mesh) != nullptr;
+    const bool model = world.get(object, types.animatedModel) != nullptr;
+    const bool light = world.get(object, types.light) != nullptr;
+    if (!shape && !model && !light)
+        return refuse("this object does not exist or is not a shape, a model or a light");
+    const bool picture = named(Shadow::Ordinary) || named(Shadow::Dedicated) || ranks == 1;
+    if (light && (picture || named(Shadow::Static) || named(Shadow::Dynamic)))
+        return refuse("Static, Dynamic, Ordinary, Dedicated, Hero, Normal and Minor concern shapes and models, not lights");
+    if (!light && (named(Shadow::Cached) || named(Shadow::Uncached)))
+        return refuse("Cached and Uncached concern lights");
+    if (model && (named(Shadow::Static) || named(Shadow::Dynamic)))
+        return refuse("Static and Dynamic concern shapes, not models");
+    if (picture && !owned_->spheres.contains(keyOf(object)))
+        return refuse("this object is not a shape or model of this scene");
+
+    std::uint32_t chosenNow = 0;
+    if (named(Shadow::Cast) || named(Shadow::NoCast))
+    {
+        (void)applyCast(object, named(Shadow::Cast));
+        chosenNow |= bitOf(GroupSetting::Cast);
+    }
+    if (named(Shadow::Static) || named(Shadow::Dynamic))
+    {
+        (void)applyStatic(object, named(Shadow::Static));
+        chosenNow |= bitOf(GroupSetting::Static);
+    }
+    if (light && (named(Shadow::Cached) || named(Shadow::Uncached)))
+        if (app::LightComponent *component = app().world().get(object, types.light))
+            component->shadowCached = named(Shadow::Cached);
+    if (ranks == 1) // first : `Minor | Dedicated` is Dedicated, with the distance of Minor
+    {
+        (void)applyDedicated(object, named(Shadow::Hero));
+        // Hero and Normal have no distance of their own : the one of the scene or of the game applies to them.
+        shadowDistance(object) = named(Shadow::Minor) ? 15.0f : -1.0f;
+        chosenNow |= bitOf(GroupSetting::Dedicated) | bitOf(GroupSetting::ShadowDistance);
+    }
+    if (named(Shadow::Ordinary) || named(Shadow::Dedicated))
+    {
+        (void)applyDedicated(object, named(Shadow::Dedicated));
+        chosenNow |= bitOf(GroupSetting::Dedicated);
+    }
+    if (mark)
+        choose(object, chosenNow);
+    return true;
 }
 
 void Scene::setShadowImportance(Entity object, ShadowImportance importance)
 {
     if (!allowedHere("setShadowImportance"))
         return;
-    if (!owned_->spheres.contains(keyOf(object)) || !app().world().alive(object))
-    {
-        LOG_WARNING("setShadowImportance: this object is not a shape or model of this scene");
-        return;
-    }
-    setShadow(object, importance == ShadowImportance::Hero ? Shadow::Dedicated : Shadow::Ordinary);
-    // Hero and Normal have no distance of their own : the one of the scene or of the game applies to them.
-    shadowDistance(object) = importance == ShadowImportance::Minor ? 15.0f : -1.0f;
+    const Shadow flag = importance == ShadowImportance::Hero ? Shadow::Hero : importance == ShadowImportance::Minor ? Shadow::Minor : Shadow::Normal;
+    (void)applyShadow(object, flag, true, true);
 }
 
 void Scene::setShadowPriority(Entity light, int priority)
@@ -2064,7 +2231,10 @@ void Scene::setShadowPriority(Entity light, int priority)
 void Scene::setShadowMaxDistance(Entity object, float metres)
 {
     if (allowedHere("setShadowMaxDistance"))
+    {
         shadowDistance(object) = metres > 0.0f ? metres : 0.0f;
+        choose(object, bitOf(GroupSetting::ShadowDistance));
+    }
 }
 
 float &Scene::shadowDistance(Entity object)
@@ -2163,5 +2333,560 @@ void Scene::hideView()
     if (auto cleared = app().views().clear(); !cleared)
         LOG_WARNING("hideView: ", cleared.error().message);
 }
+
+// ── Groups ───────────────────────────────────────────────────────────────────
+
+Group Scene::group(std::string name)
+{
+    if (!allowedHere("group"))
+        return {};
+    if (link_ == nullptr)
+    {
+        LOG_WARNING("group: a group belongs in start() or later, not in the constructor");
+        return {};
+    }
+    if (!name.empty())
+        for (std::size_t i = 0; i < owned_->groups.size(); ++i)
+            if (owned_->groups[i].alive && owned_->groups[i].name == name)
+                return groupHandle(static_cast<std::uint32_t>(i));
+    std::size_t id = 0;
+    while (id < owned_->groups.size() && owned_->groups[id].alive)
+        ++id;
+    if (id == owned_->groups.size())
+        owned_->groups.emplace_back();
+    GroupState &made = owned_->groups[id];
+    made.alive = true;
+    made.name = std::move(name);
+    return groupHandle(static_cast<std::uint32_t>(id));
+}
+
+Group Scene::groupHandle(std::uint32_t id) const
+{
+    Group group;
+    group.link_ = link_;
+    group.serial_ = serial_;
+    group.id_ = id;
+    group.generation_ = owned_->groups[id].generation;
+    return group;
+}
+
+Scene::GroupState *Scene::groupState(const Group &group, const char *call)
+{
+    if (group.id_ < owned_->groups.size() && owned_->groups[group.id_].alive && owned_->groups[group.id_].generation == group.generation_)
+        return &owned_->groups[group.id_];
+    if (call != nullptr)
+        LOG_WARNING(std::string("Group::") + call + ": this group no longer exists (destroyed, dissolved, or never made)");
+    return nullptr;
+}
+
+void Scene::joinGroup(GroupState &state, std::uint32_t id, Entity object, std::uint32_t only)
+{
+    state.members.push_back(handle(object));
+    owned_->groupOf[keyOf(object)] = id;
+    applyGroup(state, object, only);
+}
+
+void Scene::leaveGroup(Entity object)
+{
+    const auto found = owned_->groupOf.find(keyOf(object));
+    if (found == owned_->groupOf.end())
+        return;
+    if (found->second < owned_->groups.size())
+        std::erase(owned_->groups[found->second].members, object);
+    owned_->groupOf.erase(found);
+}
+
+Entity Scene::joinNew(const Group &group, Entity made)
+{
+    if (!made.isNull())
+        if (GroupState *state = groupState(group, nullptr))
+            joinGroup(*state, group.id_, made, kEverySetting);
+    return made;
+}
+
+// What the group defines, for the settings asked, except the ones the object chose itself.
+void Scene::applyGroup(GroupState &state, Entity object, std::uint32_t settings)
+{
+    const auto own = owned_->chosen.find(keyOf(object));
+    const std::uint32_t mine = own != owned_->chosen.end() ? own->second : 0;
+    const auto wants = [&](GroupSetting one) { return (settings & bitOf(one)) != 0 && (mine & bitOf(one)) == 0; };
+    const bool known = owned_->spheres.contains(keyOf(object)); // a shape or a model of this scene
+    if (wants(GroupSetting::Cast) && state.cast)
+        (void)applyCast(object, *state.cast);
+    if (wants(GroupSetting::Static) && state.fixed)
+        (void)applyStatic(object, *state.fixed);
+    if (wants(GroupSetting::Dedicated) && state.dedicated)
+        (void)applyDedicated(object, *state.dedicated);
+    if (wants(GroupSetting::ShadowDistance) && state.maxDistance && known)
+        shadowDistance(object) = *state.maxDistance;
+    if (wants(GroupSetting::Visible) && state.visible)
+        (void)applyVisible(object, *state.visible);
+    if (wants(GroupSetting::ShadowLod) && state.shadowLod && known)
+        (void)setDetails(object, *state.shadowLod, true);
+    if (wants(GroupSetting::Lod) && state.lod && owned_->models.contains(keyOf(object)))
+        (void)setDetails(object, *state.lod, false);
+}
+
+namespace
+{
+bool levelsAreValid(const std::vector<DetailLevel> &levels, const char *call)
+{
+    float previous = 0.0f;
+    for (const DetailLevel &level : levels)
+    {
+        if (!std::isfinite(level.distance) || !(level.distance > previous) || (level.mesh.file.empty() && !level.mesh.data))
+        {
+            LOG_WARNING(std::string(call) + ": each level needs a mesh and a distance greater than the one before");
+            return false;
+        }
+        previous = level.distance;
+    }
+    return true;
+}
+
+// The call is checked here once for a whole group ; `Scene::applyShadow` checks it for one object.
+bool groupFlagsAreValid(Shadow flags)
+{
+    const auto named = [flags](Shadow one) { return has(flags, one); };
+    const auto refuse = [](const char *why) {
+        LOG_WARNING(std::string("Group::setShadow: ") + why);
+        return false;
+    };
+    if ((named(Shadow::Ordinary) && named(Shadow::Dedicated)) || (named(Shadow::Cast) && named(Shadow::NoCast)) ||
+        (named(Shadow::Static) && named(Shadow::Dynamic)) || (named(Shadow::Receive) && named(Shadow::NoReceive)))
+        return refuse("two opposite flags in one call (nothing changed)");
+    if (static_cast<int>(named(Shadow::Hero)) + static_cast<int>(named(Shadow::Normal)) + static_cast<int>(named(Shadow::Minor)) > 1)
+        return refuse("Hero, Normal and Minor exclude each other (nothing changed)");
+    if (named(Shadow::NoReceive))
+        return refuse("NoReceive is not available : every object receives shadows (docs/GAPS.md G660)");
+    if (named(Shadow::Cached) || named(Shadow::Uncached))
+        return refuse("Cached and Uncached concern lights, which a group does not set (use the light's own setShadow)");
+    return true;
+}
+} // namespace
+
+// ── Entity ───────────────────────────────────────────────────────────────────
+
+Scene *Entity::scene(const char *call) const
+{
+    if (link_ != nullptr && link_->scene != nullptr && link_->serial == serial_)
+        return link_->scene;
+    LOG_WARNING(std::string(call) + ": the scene of this object is gone, or the handle did not come from a scene (use the Scene call)");
+    return nullptr;
+}
+
+Entity Entity::setPosition(Position where) const
+{
+    if (Scene *s = scene("setPosition"))
+        s->setPosition(*this, where);
+    return *this;
+}
+Entity Entity::teleport(Position where) const
+{
+    if (Scene *s = scene("teleport"))
+        s->teleport(*this, where);
+    return *this;
+}
+Entity Entity::setScale(Vec3 scale) const
+{
+    if (Scene *s = scene("setScale"))
+        s->setScale(*this, scale);
+    return *this;
+}
+Entity Entity::setScale(float uniform) const { return setScale(Vec3{uniform}); }
+Entity Entity::setRotation(Vec3 degrees) const
+{
+    if (Scene *s = scene("setRotation"))
+        s->setRotation(*this, degrees);
+    return *this;
+}
+Entity Entity::rotate(Vec3 degrees) const
+{
+    if (Scene *s = scene("rotate"))
+        s->rotate(*this, degrees);
+    return *this;
+}
+Entity Entity::setVisible(bool visible) const
+{
+    if (Scene *s = scene("setVisible"))
+        s->setVisible(*this, visible);
+    return *this;
+}
+Entity Entity::setShadow(Shadow flags) const
+{
+    if (Scene *s = scene("setShadow"))
+        s->setShadow(*this, flags);
+    return *this;
+}
+Entity Entity::setShadowImportance(ShadowImportance importance) const
+{
+    if (Scene *s = scene("setShadowImportance"))
+        s->setShadowImportance(*this, importance);
+    return *this;
+}
+Entity Entity::setShadowResolution(std::uint32_t pixels) const
+{
+    if (Scene *s = scene("setShadowResolution"))
+        s->setShadowResolution(*this, pixels);
+    return *this;
+}
+Entity Entity::setShadowResolution(ShadowResolution pixels) const
+{
+    if (Scene *s = scene("setShadowResolution"))
+        s->setShadowResolution(*this, pixels);
+    return *this;
+}
+Entity Entity::setShadowPriority(int priority) const
+{
+    if (Scene *s = scene("setShadowPriority"))
+        s->setShadowPriority(*this, priority);
+    return *this;
+}
+Entity Entity::setShadowMaxDistance(float metres) const
+{
+    if (Scene *s = scene("setShadowMaxDistance"))
+        s->setShadowMaxDistance(*this, metres);
+    return *this;
+}
+Entity Entity::setLod(std::vector<DetailLevel> levels) const
+{
+    if (Scene *s = scene("setLod"))
+        (void)s->setLod(*this, std::move(levels));
+    return *this;
+}
+Entity Entity::setShadowLod(std::vector<DetailLevel> levels) const
+{
+    if (Scene *s = scene("setShadowLod"))
+        (void)s->setShadowLod(*this, std::move(levels));
+    return *this;
+}
+
+Group Entity::group() const
+{
+    Scene *s = scene("group");
+    if (s == nullptr || !s->allowedHere("group"))
+        return {};
+    const auto found = s->owned_->groupOf.find(keyOf(*this));
+    return found != s->owned_->groupOf.end() ? s->groupHandle(found->second) : Group{};
+}
+
+Entity Entity::inherit(GroupSetting setting) const
+{
+    Scene *s = scene("inherit");
+    if (s == nullptr || !s->allowedHere("inherit"))
+        return *this;
+    const std::uint32_t bits = bitOf(setting);
+    if (const auto found = s->owned_->chosen.find(keyOf(*this)); found != s->owned_->chosen.end())
+    {
+        found->second &= ~bits;
+        if (found->second == 0)
+            s->owned_->chosen.erase(found);
+    }
+    if (const auto in = s->owned_->groupOf.find(keyOf(*this)); in != s->owned_->groupOf.end())
+        s->applyGroup(s->owned_->groups[in->second], *this, bits);
+    return *this;
+}
+
+Entity Entity::inherit() const
+{
+    Scene *s = scene("inherit");
+    if (s == nullptr || !s->allowedHere("inherit"))
+        return *this;
+    s->owned_->chosen.erase(keyOf(*this));
+    if (const auto in = s->owned_->groupOf.find(keyOf(*this)); in != s->owned_->groupOf.end())
+        s->applyGroup(s->owned_->groups[in->second], *this, kEverySetting);
+    return *this;
+}
+
+bool Entity::exists() const
+{
+    Scene *s = scene("exists");
+    return s != nullptr && s->exists(*this);
+}
+Position Entity::position() const
+{
+    Scene *s = scene("position");
+    return s != nullptr ? s->positionOf(*this) : Position{0.0};
+}
+Vec3 Entity::scale() const
+{
+    Scene *s = scene("scale");
+    return s != nullptr ? s->scaleOf(*this) : Vec3{1.0f};
+}
+Vec3 Entity::rotation() const
+{
+    Scene *s = scene("rotation");
+    return s != nullptr ? s->rotationOf(*this) : Vec3{0.0f};
+}
+bool Entity::visible() const
+{
+    Scene *s = scene("visible");
+    return s != nullptr && s->visibleOf(*this);
+}
+void Entity::destroy() const
+{
+    if (Scene *s = scene("destroy"))
+        s->destroy(*this);
+}
+
+// ── Group ────────────────────────────────────────────────────────────────────
+
+Scene *Group::scene(const char *call) const
+{
+    if (link_ != nullptr && link_->scene != nullptr && link_->serial == serial_)
+        return link_->scene;
+    LOG_WARNING(std::string("Group::") + call + ": the scene of this group is gone, or this is no group (`Scene::group`)");
+    return nullptr;
+}
+
+Group::operator bool() const
+{
+    return link_ != nullptr && link_->scene != nullptr && link_->serial == serial_ && link_->scene->groupState(*this, nullptr) != nullptr;
+}
+
+std::string Group::name() const
+{
+    if (Scene *s = scene("name"))
+        if (const Scene::GroupState *state = s->groupState(*this, "name"))
+            return state->name;
+    return {};
+}
+
+Entity Group::cube(const Shape &shape) const
+{
+    Scene *s = scene("cube");
+    return s != nullptr && s->groupState(*this, "cube") != nullptr ? s->joinNew(*this, s->cube(shape)) : Entity{};
+}
+Entity Group::sphere(const Shape &shape) const
+{
+    Scene *s = scene("sphere");
+    return s != nullptr && s->groupState(*this, "sphere") != nullptr ? s->joinNew(*this, s->sphere(shape)) : Entity{};
+}
+Entity Group::plane(const Shape &shape) const
+{
+    Scene *s = scene("plane");
+    return s != nullptr && s->groupState(*this, "plane") != nullptr ? s->joinNew(*this, s->plane(shape)) : Entity{};
+}
+Entity Group::model(const std::string &path, const ModelDesc &desc) const
+{
+    Scene *s = scene("model");
+    return s != nullptr && s->groupState(*this, "model") != nullptr ? s->joinNew(*this, s->model(path, desc)) : Entity{};
+}
+Entity Group::model(orosmo::assets::Model data, const ModelDesc &desc) const
+{
+    Scene *s = scene("model");
+    return s != nullptr && s->groupState(*this, "model") != nullptr ? s->joinNew(*this, s->model(std::move(data), desc)) : Entity{};
+}
+
+bool Group::add(Entity object) const
+{
+    Scene *s = scene("add");
+    if (s == nullptr || !s->allowedHere("Group::add"))
+        return false;
+    Scene::GroupState *state = s->groupState(*this, "add");
+    if (state == nullptr)
+        return false;
+    if (object.isNull() || !s->app().world().alive(object) || std::ranges::find(s->owned_->entities, object) == s->owned_->entities.end())
+    {
+        LOG_WARNING("Group::add: this object does not exist, or was not made by the scene of the group");
+        return false;
+    }
+    if (const auto in = s->owned_->groupOf.find(keyOf(object)); in != s->owned_->groupOf.end() && in->second == id_)
+        return true;
+    s->leaveGroup(object); // one group at most
+    s->joinGroup(*state, id_, object, kEverySetting);
+    return true;
+}
+
+bool Group::remove(Entity object) const
+{
+    Scene *s = scene("remove");
+    if (s == nullptr || !s->allowedHere("Group::remove") || s->groupState(*this, "remove") == nullptr)
+        return false;
+    const auto in = s->owned_->groupOf.find(keyOf(object));
+    if (in == s->owned_->groupOf.end() || in->second != id_)
+        return false;
+    s->leaveGroup(object);
+    return true;
+}
+
+bool Group::contains(Entity object) const
+{
+    Scene *s = scene("contains");
+    if (s == nullptr || s->groupState(*this, "contains") == nullptr)
+        return false;
+    const auto in = s->owned_->groupOf.find(keyOf(object));
+    return in != s->owned_->groupOf.end() && in->second == id_;
+}
+
+std::vector<Entity> Group::members() const
+{
+    Scene *s = scene("members");
+    if (s == nullptr)
+        return {};
+    const Scene::GroupState *state = s->groupState(*this, "members");
+    return state != nullptr ? state->members : std::vector<Entity>{};
+}
+
+Group Group::setShadow(Shadow flags) const
+{
+    Scene *s = scene("setShadow");
+    if (s == nullptr || !s->allowedHere("Group::setShadow"))
+        return *this;
+    Scene::GroupState *state = s->groupState(*this, "setShadow");
+    if (state == nullptr || !groupFlagsAreValid(flags))
+        return *this;
+    const auto named = [flags](Shadow one) { return has(flags, one); };
+    std::uint32_t changed = 0;
+    if (named(Shadow::Cast) || named(Shadow::NoCast))
+    {
+        state->cast = named(Shadow::Cast);
+        changed |= bitOf(GroupSetting::Cast);
+    }
+    if (named(Shadow::Static) || named(Shadow::Dynamic))
+    {
+        state->fixed = named(Shadow::Static);
+        changed |= bitOf(GroupSetting::Static);
+    }
+    if (named(Shadow::Hero) || named(Shadow::Normal) || named(Shadow::Minor))
+    {
+        state->dedicated = named(Shadow::Hero);
+        state->maxDistance = named(Shadow::Minor) ? 15.0f : -1.0f;
+        changed |= bitOf(GroupSetting::Dedicated) | bitOf(GroupSetting::ShadowDistance);
+    }
+    if (named(Shadow::Ordinary) || named(Shadow::Dedicated))
+    {
+        state->dedicated = named(Shadow::Dedicated);
+        changed |= bitOf(GroupSetting::Dedicated);
+    }
+    const std::vector<Entity> members = state->members;
+    for (const Entity &member : members)
+        s->applyGroup(*state, member, changed);
+    return *this;
+}
+
+Group Group::setShadowMaxDistance(float metres) const
+{
+    Scene *s = scene("setShadowMaxDistance");
+    if (s == nullptr || !s->allowedHere("Group::setShadowMaxDistance"))
+        return *this;
+    if (Scene::GroupState *state = s->groupState(*this, "setShadowMaxDistance"))
+    {
+        state->maxDistance = metres > 0.0f ? metres : 0.0f;
+        const std::vector<Entity> members = state->members;
+        for (const Entity &member : members)
+            s->applyGroup(*state, member, bitOf(GroupSetting::ShadowDistance));
+    }
+    return *this;
+}
+
+Group Group::setLod(std::vector<DetailLevel> levels) const
+{
+    Scene *s = scene("setLod");
+    if (s == nullptr || !s->allowedHere("Group::setLod"))
+        return *this;
+    if (Scene::GroupState *state = s->groupState(*this, "setLod"); state != nullptr && levelsAreValid(levels, "Group::setLod"))
+    {
+        state->lod = std::move(levels);
+        const std::vector<Entity> members = state->members;
+        for (const Entity &member : members)
+            s->applyGroup(*state, member, bitOf(GroupSetting::Lod));
+    }
+    return *this;
+}
+
+Group Group::setShadowLod(std::vector<DetailLevel> levels) const
+{
+    Scene *s = scene("setShadowLod");
+    if (s == nullptr || !s->allowedHere("Group::setShadowLod"))
+        return *this;
+    if (Scene::GroupState *state = s->groupState(*this, "setShadowLod"); state != nullptr && levelsAreValid(levels, "Group::setShadowLod"))
+    {
+        state->shadowLod = std::move(levels);
+        const std::vector<Entity> members = state->members;
+        for (const Entity &member : members)
+            s->applyGroup(*state, member, bitOf(GroupSetting::ShadowLod));
+    }
+    return *this;
+}
+
+Group Group::setVisible(bool visible) const
+{
+    Scene *s = scene("setVisible");
+    if (s == nullptr || !s->allowedHere("Group::setVisible"))
+        return *this;
+    if (Scene::GroupState *state = s->groupState(*this, "setVisible"))
+    {
+        state->visible = visible;
+        const std::vector<Entity> members = state->members;
+        for (const Entity &member : members)
+            s->applyGroup(*state, member, bitOf(GroupSetting::Visible));
+    }
+    return *this;
+}
+
+Group Group::unset(GroupSetting setting) const
+{
+    Scene *s = scene("unset");
+    if (s == nullptr || !s->allowedHere("Group::unset"))
+        return *this;
+    if (Scene::GroupState *state = s->groupState(*this, "unset"))
+        switch (setting)
+        {
+        case GroupSetting::Cast: state->cast.reset(); break;
+        case GroupSetting::Static: state->fixed.reset(); break;
+        case GroupSetting::Dedicated: state->dedicated.reset(); break;
+        case GroupSetting::ShadowDistance: state->maxDistance.reset(); break;
+        case GroupSetting::ShadowLod: state->shadowLod.reset(); break;
+        case GroupSetting::Lod: state->lod.reset(); break;
+        case GroupSetting::Visible: state->visible.reset(); break;
+        }
+    return *this;
+}
+
+Group Group::move(Position delta) const
+{
+    Scene *s = scene("move");
+    if (s == nullptr || !s->allowedHere("Group::move"))
+        return *this;
+    Scene::GroupState *state = s->groupState(*this, "move");
+    if (state == nullptr)
+        return *this;
+    const std::vector<Entity> members = state->members;
+    for (const Entity &member : members)
+    {
+        const scn::Entity parent = s->app().world().parent(member);
+        if (parent != scn::kNullEntity && s->owned_->groupOf.contains(keyOf(parent)) && s->owned_->groupOf.at(keyOf(parent)) == id_)
+            continue; // follows its parent
+        s->setPosition(member, s->positionOf(member) + delta);
+    }
+    return *this;
+}
+
+void Group::destroy() const
+{
+    Scene *s = scene("destroy");
+    if (s == nullptr || !s->allowedHere("Group::destroy") || s->groupState(*this, "destroy") == nullptr)
+        return;
+    const std::vector<Entity> members = s->owned_->groups[id_].members;
+    for (const Entity &member : members)
+        if (s->app().world().alive(member)) // the child of an earlier member is gone with it
+            s->destroy(member);
+    dissolve();
+}
+
+void Group::dissolve() const
+{
+    Scene *s = scene("dissolve");
+    if (s == nullptr || !s->allowedHere("Group::dissolve") || s->groupState(*this, "dissolve") == nullptr)
+        return;
+    Scene::GroupState &state = s->owned_->groups[id_];
+    for (const Entity &member : state.members)
+        s->owned_->groupOf.erase(keyOf(member));
+    const std::uint32_t next = state.generation + 1;
+    state = Scene::GroupState{};
+    state.generation = next; // the handles of this group see another one
+}
+
 
 } // namespace oro
