@@ -115,7 +115,7 @@ class DevReloader final : public ViewHost::Reloader
         // Pendant une construction, la bibliothèque peut déjà être liée et chargée sans que la construction ait réussi : on
         // attend sa fin avant de recréer l'arbre.
         GameModule *game = impl.settings.game;
-        if (!build_.valid() && game != nullptr && game->running() && game->version() != impl.builtVersion)
+        if (!build_.valid() && impl.view != nullptr && game != nullptr && game->running() && game->version() != impl.builtVersion)
         {
             if (auto rebuilt = buildFromLibrary(impl); rebuilt)
             {

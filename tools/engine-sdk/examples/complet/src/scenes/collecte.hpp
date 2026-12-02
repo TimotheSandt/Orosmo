@@ -1,0 +1,129 @@
+// Un petit jeu complet : ramasser les pièces avant la fin du temps.
+#pragma once
+
+#include <orosmo/orosmo.hpp>
+
+#include "HudView.gen.h"
+#include "hud_state.hpp"
+#include "sauvegarde.hpp"
+#include "sauvegarde_auto.hpp"
+
+#include <algorithm>
+#include <string>
+#include <vector>
+
+struct Collecte : oro::Scene
+{
+    static constexpr float kVitesse = 6.0f; // mètres par seconde
+    static constexpr float kDuree = 30.0f;  // secondes
+
+    HudState hud;
+    oro::Entity joueur{};
+    oro::Entity lampe{};
+    std::vector<oro::Entity> pieces;
+    float temps = kDuree;
+    int score = 0;
+    int posees = 0; // pour placer la pièce suivante
+
+    static void actions(oro::Actions &a)
+    {
+        using namespace oro;
+        // Un axe vaut de -1 à 1 ; plusieurs façons de le dire peuvent être données au même nom.
+        a.axis("gauche-droite", Stick::LeftX);
+        a.axis("gauche-droite", Key::Left, Key::Right);
+        a.axis("gauche-droite", Key::A, Key::D);
+        a.axis("avant-arriere", Stick::LeftY); // positif vers nous
+        a.axis("avant-arriere", Key::Up, Key::Down);
+        a.axis("avant-arriere", Key::W, Key::S);
+        a.add("piece", {Mouse::Left, Pad::X});
+    }
+
+    void start() override
+    {
+        using namespace oro;
+        joueur = cube({.position = {0.0f, 0.5f, 0.0f}, .color = Color::blue});
+        plane({.size = {16.0f, 1.0f, 16.0f}, .color = Color::grey});
+        sunLight({-0.4f, -0.9f, -0.3f}, Color::white, 0.6f);
+        ambientLight(0.25f);
+        lampe = pointLight({0.0f, 2.0f, 0.0f}, Color::yellow, 1.5f, 6.0f); // suit le joueur
+
+        for (int i = 0; i < 6; ++i)
+            poserPiece();
+
+        hud.titre = "La collecte";
+        hud.aide = "Flèches / stick : bouger  Clic : pièce  Échap : menu";
+        showView(cui::HudView{.state = &hud});
+    }
+
+    // Les mouvements dans la physique : même vitesse sur toutes les machines.
+    void fixedUpdate(float dt) override
+    {
+        using namespace oro;
+        const float x = value("gauche-droite");
+        const float z = value("avant-arriere");
+
+        Position &p = position(joueur); // à ne pas garder : créer ou détruire un objet la déplace
+        p.x = std::clamp(p.x + x * kVitesse * dt, -7.5, 7.5);
+        p.z = std::clamp(p.z + z * kVitesse * dt, -7.5, 7.5);
+    }
+
+    void update(float dt) override
+    {
+        using namespace oro;
+        const Position moi = positionOf(joueur); // positionOf : une copie, sans marquer l'objet comme déplacé
+
+        // Ramasser : détruire les pièces assez proches.
+        for (std::size_t i = pieces.size(); i-- > 0;)
+        {
+            const Position piece = positionOf(pieces[i]);
+            const double dx = piece.x - moi.x;
+            const double dz = piece.z - moi.z;
+            if (dx * dx + dz * dz < 0.8 * 0.8)
+            {
+                destroy(pieces[i]);
+                pieces.erase(pieces.begin() + static_cast<std::ptrdiff_t>(i));
+                ++score;
+                poserPiece();
+            }
+        }
+
+        if (started("piece"))
+            poserPiece();
+
+        // La caméra et la lampe suivent le joueur.
+        const Vec3 ici{static_cast<float>(moi.x), static_cast<float>(moi.y), static_cast<float>(moi.z)};
+        placeCamera(ici + Vec3{0.0f, 9.0f, 8.0f}, ici);
+        setPosition(lampe, {moi.x, 2.0, moi.z});
+
+        publish(ScoreEnCours{score}); // lu par le service de sauvegarde, sur son fil
+
+        temps -= dt;
+        hud.ligne = "Score : " + std::to_string(score) + "    Temps : " + std::to_string(static_cast<int>(temps) + 1);
+        if (temps <= 0.0f || started("retour"))
+            changeScene("menu");
+    }
+
+    // Une fois, en quittant la scène (changement de scène ou fin du jeu).
+    void stop() override
+    {
+        Sauvegarde &sauvegarde = data<Sauvegarde>();
+        sauvegarde.dernier = score;
+        if (score > sauvegarde.record)
+        {
+            sauvegarde.record = score;
+            sauvegarde.aEnregistrer = true;
+        }
+        if (sauvegarde.aEnregistrer) // réessayé à la partie suivante tant que l'écriture échoue
+            sauvegarde.aEnregistrer = !sauvegarde.enregistrer();
+    }
+
+    // Une fonction à vous, comme dans n'importe quelle classe.
+    void poserPiece()
+    {
+        // Positions régulières mais dispersées, sans hasard.
+        const float x = static_cast<float>((posees * 7) % 13) - 6.0f;
+        const float z = static_cast<float>((posees * 5) % 11) - 5.0f;
+        ++posees;
+        pieces.push_back(sphere({.position = {x, 0.4f, z}, .size = {0.6f, 0.6f, 0.6f}, .color = oro::Color::random()}));
+    }
+};

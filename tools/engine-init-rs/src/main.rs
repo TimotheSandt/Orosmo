@@ -21,6 +21,7 @@ thread_local! {
 // The engine package itself is never embedded: `orosmo install` downloads it (or `--package <zip>` offline).
 
 const TPL_SRC_ZIP:   &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/templates/src.zip"));
+const TPL_SIMPLE_ZIP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/templates/simple.zip"));
 const TPL_MAKEFILE:  &str  = include_str!(concat!(env!("OUT_DIR"), "/templates/Makefile"));
 const TPL_CONFIG_MK: &str  = include_str!(concat!(env!("OUT_DIR"), "/templates/config.mk"));
 const TPL_GITIGNORE: &str  = include_str!(concat!(env!("OUT_DIR"), "/templates/gitignore"));
@@ -350,11 +351,12 @@ fn latest_engine(home: &Path) -> Result<(String, PathBuf), String> {
     }
 }
 
-// ── orosmo init [project-name] [--vendor] ─────────────────────────────────────
+// ── orosmo init [project-name] [--vendor] [--simple] ─────────────────────────────
 
 fn cmd_init(args: &[String]) -> Result<(), String> {
     let mut args = args.to_vec();
     let vendor = take_flag(&mut args, "--vendor");
+    let simple = take_flag(&mut args, "--simple");
     reject_unknown_options(&args, "init")?;
     let (name, dir, in_place) = match args.first() {
         Some(n) => {
@@ -394,7 +396,7 @@ fn cmd_init(args: &[String]) -> Result<(), String> {
         (v.clone(), format!("{v}, {}", p.display()))
     };
 
-    create_sources(&dir, &name)?;
+    create_sources(&dir, &name, if simple { TPL_SIMPLE_ZIP } else { TPL_SRC_ZIP })?;
     write_tracked_file(&dir.join("Makefile"),     &render(TPL_MAKEFILE,  &name), TPL_MAKEFILE)?;
     write_tracked_file(&dir.join(".gitignore"),   &render(TPL_GITIGNORE, &name), TPL_GITIGNORE)?;
     let config = project::set_orosmo_version(&render_version(TPL_CONFIG_MK, &name, &version), &version);
@@ -1016,8 +1018,8 @@ fn update_tool_binary(project_dir: &Path, release: Option<&Release>) -> Result<(
 
 // ── Source files ──────────────────────────────────────────────────────────────
 
-fn create_sources(project_dir: &Path, name: &str) -> Result<(), String> {
-    let cursor = Cursor::new(TPL_SRC_ZIP);
+fn create_sources(project_dir: &Path, name: &str, template: &[u8]) -> Result<(), String> {
+    let cursor = Cursor::new(template);
     let mut archive = ZipArchive::new(cursor)
         .map_err(|e| format!("failed to read embedded src template: {e}"))?;
 
@@ -1235,7 +1237,7 @@ fn print_usage() {
     eprintln!("  orosmo path <version>             print the engine directory (exit code 1 if not installed)");
     eprintln!();
     eprintln!("Projects:");
-    eprintln!("  orosmo init [name] [--vendor]     create a project (current directory if no name); installs the engine if needed");
+    eprintln!("  orosmo init [name] [--vendor] [--simple]   create a project (--simple: scenes with the simple API)");
     eprintln!("  orosmo update [path]              move the project to the latest engine, refresh Makefile and .gitignore");
     eprintln!("  orosmo migrate [path]             old project with orosmo/ -> shared engine (orosmo/ removed after a successful build)");
     eprintln!("  orosmo build [--release] [--json] [-C dir]   build with make (debug by default)");

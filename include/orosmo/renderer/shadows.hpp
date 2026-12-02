@@ -112,6 +112,10 @@ inline constexpr float kMaxSpotShadowHalfAngle = 1.4835299f; // 85 degrés
 ShadowViewFit fitSpot(const glm::vec3 &position, const glm::vec3 &direction, float halfAngle, float nearPlane, float farPlane,
                       std::uint32_t resolution) noexcept;
 
+// Ombre dédiée à un objet : projection orthographique cadrée sur sa sphère englobante (monde), vue depuis la lumière
+// directionnelle (`toLight`). Bord de 5 texels autour de la sphère (PCF et ancrage), centre ancré sur la grille de texels.
+ShadowViewFit fitSphere(const glm::vec3 &center, float radius, const glm::vec3 &toLight, std::uint32_t resolution) noexcept;
+
 // ── Atlas (REN-08) ─────────────────────────────────────────────────────────────────────────────────────────────────
 struct AtlasTile
 {

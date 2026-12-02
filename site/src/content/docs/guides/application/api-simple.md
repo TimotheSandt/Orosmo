@@ -1,0 +1,392 @@
+---
+title: "L'API simple : un jeu en scènes"
+description: "Écrire un jeu avec oro::Game et oro::Scene : formes, lumières, clavier et manette, physique à rythme fixe, changement de scène et données conservées."
+sidebar:
+  order: 1
+---
+
+La façon la plus courte d'écrire un jeu : un seul en-tête, `<orosmo/orosmo.hpp>`, et des **scènes**. Cette couche s'appuie
+sur [`app::Application`](/guides/application/facade/), qui reste accessible par `app()` pour les besoins précis.
+
+## Un jeu complet
+
+```cpp
+#include <orosmo/orosmo.hpp>
+using namespace oro;
+
+struct Level : Scene
+{
+    Entity ball{};
+    float speedY = 0.0f;
+
+    void start() override // une fois, à l'entrée dans la scène
+    {
+        ball = sphere({.position = {0, 3, 0}, .color = Color::orange});
+        plane({.size = {10, 1, 10}, .color = Color::green});
+        sunLight({-0.6f, -0.8f, -0.5f});
+        ambientLight(0.3f);
+        placeCamera({0, 3, 8}, {0, 1, 0});
+    }
+
+    void fixedUpdate(float dt) override // la physique : rythme fixe, quel que soit l'affichage
+    {
+        speedY -= 9.81f * dt;
+        position(ball).y += speedY * dt;
+        if (position(ball).y < 0.5)
+        {
+            position(ball).y = 0.5;
+            speedY = -speedY * 0.8f;
+        }
+    }
+
+    void update(float) override // une fois par image
+    {
+        if (keyPressed(Key::Space) || padPressed(Pad::A))
+            speedY = 5.0f;
+        if (keyPressed(Key::Escape))
+            quit();
+    }
+};
+
+int main(int argc, char **argv)
+{
+    Game game("Balle", argc, argv);
+    game.addScene<Level>("level");
+    return game.run("level");
+}
+```
+
+Le moteur n'a pas de moteur physique : la gravité et les collisions sont les vôtres, comme ci-dessus.
+
+## Une scène
+
+| Fonction | Quand |
+| --- | --- |
+| `start()` | une fois, à l'entrée : créer les objets (pas dans le constructeur) |
+| `fixedUpdate(dt)` | à rythme fixe : mouvements, collisions, règles |
+| `update(dt)` | une fois par image : caméra, effets, interface |
+| `stop()` | une fois, avant la destruction |
+
+- **Objets** : `cube`, `sphere`, `plane` (`position`, `size`, `color`), `position(e)`, `setRotation`, `setScale`, `destroy`.
+  Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace.
+- **Lumières et caméra** : `sunLight`, `pointLight`, `ambientLight`, `placeCamera`.
+- **Entrées** : `keyDown` / `keyPressed` / `keyReleased`, `mouseDown`, `mousePosition`, `padDown` / `padPressed`,
+  `leftStick`, `rightStick`. Un appui lu dans `fixedUpdate` n'est vu que par un seul pas.
+
+## Plusieurs scènes
+
+```cpp
+game.addScene<Menu>("menu");
+game.addScene<Level>("level");
+return game.run("menu");
+```
+
+`changeScene("level")` prend effet au début de l'image suivante. La scène quittée est détruite avec ses objets, ses lumières
+et sa vue. Ce qui doit survivre (score, inventaire, réglages) va dans `data<T>()` :
+
+```cpp
+struct Save { int score = 0; };
+data<Save>().score += 10;
+```
+
+## Actions
+
+Dire ce que le joueur veut faire, à part des touches qui le disent. Une scène déclare les siennes dans une fonction
+statique :
+
+```cpp
+struct Niveau : Scene
+{
+    static void actions(Actions &a)
+    {
+        a.add("sauter", {Key::Space, Pad::A});
+        a.axis("avancer", Stick::LeftX);
+        a.axis("avancer", Key::Left, Key::Right); // le même axe, au clavier aussi
+    }
+
+    void update(float) override
+    {
+        if (started("sauter")) { /* vient de commencer */ }
+        if (active("sauter")) { /* en cours */ }
+        if (ended("sauter")) { /* vient de finir */ }
+        const float x = value("avancer"); // -1 à 1
+    }
+};
+```
+
+Les actions communes se déclarent dans `main` (`game.actions().add("pause", {Key::Escape, Pad::Start})`) ; une action de
+scène de même nom la masque. `bind("sauter", {Key::J})` change les touches en cours de jeu (depuis le fil principal). Un nom inconnu arrête le jeu en
+debug et en dev ; la version finale le note une fois et continue. Un `Monitor` a les mêmes appels et peut déclarer ses
+actions ; un `Service` a `active` et `started` (« a commencé depuis mon dernier passage »).
+
+## Ombres
+
+`game.enableShadows()` dans `main` : le soleil (`sunLight`) projette des ombres. Les cubes et les sphères en projettent,
+toutes les formes en reçoivent.
+
+```cpp
+game.enableShadows(ShadowQuality::Medium);   // Low, Medium, High (défaut)
+
+setCastShadows(caisse, false);               // cet objet n'en projette pas
+setStatic(sol);                              // il ne bouge pas...
+setShadowCached(soleil);                     // ...son ombre est gardée, seul ce qui bouge est redessiné
+setShadowResolution(soleil, 2048);           // au plus 2048 px de côté, puissance de deux (0 : celle de la qualité)
+setShadowPriority(soleil, 1);                // servie d'abord quand la place manque
+setShadowMaxDistance(caillou, 25.0f);        // au-delà de 25 m de la caméra, cet objet ne projette plus (0 : sans limite)
+setShadowMaxDistance(80.0f);                 // tous les objets de la scène (game.setShadowMaxDistance : du jeu)
+```
+
+`setShadowLod` fait projeter l'ombre par un maillage plus simple au loin (voir [Détail selon la distance](#détail-selon-la-distance)).
+
+### Ombres dédiées et importance
+
+L'ombre ordinaire partage ses images entre tous les objets. Un objet important peut avoir la sienne, cadrée sur lui, bien
+plus nette :
+
+```cpp
+setShadow(heros, Shadow::Dedicated);                       // Shadow::Ordinary pour revenir
+setShadowImportance(heros, ShadowImportance::Hero);        // ombre dédiée
+setShadowImportance(caisse, ShadowImportance::Normal);     // ombre ordinaire, sans distance à elle
+setShadowImportance(caillou, ShadowImportance::Minor);     // plus d'ombre au-delà de 15 m
+```
+
+- Pour les formes et les modèles, avec l'ombre du soleil (`sunLight`). Les projecteurs gardent l'ombre ordinaire.
+- Pas de limite de nombre, mais chaque ombre dédiée est une image de plus à dessiner : un avertissement est noté au-delà
+  de 8. Quand la place manque (environ 12 en qualité `High`, 13 en `Medium`, 14 en `Low`, moins avec des projecteurs ombrés), les objets les plus loin de la
+  caméra gardent l'ombre ordinaire (un objet qui s'approche reprend l'image du plus loin).
+- `ShadowImportance` est un raccourci : `setShadow` ou `setShadowMaxDistance` appelés ensuite l'emportent. Il ne choisit
+  pas de maillage simplifié (`setShadowLod`).
+- La sphère qui cadre l'image est calculée sur l'objet au repos (agrandie de moitié pour un modèle animé) : une animation
+  qui en sort voit son ombre coupée.
+
+### Deux résolutions pour une lumière
+
+```cpp
+setStatic(sol);                                             // ce qui ne bouge pas : maisons, rochers...
+setShadowResolution(soleil, {.fixed = 4096, .moving = 1024});
+```
+
+Le décor fixe (`setStatic`) est dessiné une fois dans une image fine, gardée ; le reste est redessiné à chaque fois dans une
+seconde image, plus grossière. Un point est à l'ombre si l'une des deux le dit. Sans `setStatic`, tout va dans l'image
+grossière. `0` (ou un champ omis) : la résolution de la qualité ; `setShadowResolution(soleil, 2048)` revient à une seule
+image. Les tailles sont réduites, d'abord au loin, pour que tout tienne dans la réserve d'images de la qualité : en `High`,
+`.fixed = 4096` donne en pratique 2048 près de la caméra et 1024 au loin. La carte lit une image d'ombre de plus par pixel.
+
+## Son
+
+Fichiers WAV, MP3, FLAC et OGG ; chemins relatifs comme pour les textures. Sans carte son (serveur de construction,
+exécution sans fenêtre), tout marche en silence : les sons avancent au temps des images. Un programme qui produit
+lui-même les échantillons (`game.mixer().render(...)`) l'annonce avec `game.setManualSoundRendering()` : aucune carte son
+n'est ouverte et seuls ses appels font avancer les sons.
+
+```cpp
+playSound("saut.wav");                                   // non placé : entendu pareil partout
+playSoundAt("choc.wav", positionOf(balle));              // en 3D : plus faible au loin, d'un côté ou de l'autre
+Sound moteur = playSoundOn("moteur.wav", voiture, Loop); // part de l'objet et le suit
+Sound musique = playMusic("theme.mp3");                  // en boucle, mix Music
+
+musique.setVolume(0.5f);                                 // aussi pause(), resume(), stop(), playing()
+musique.fadeOut(2.0f);
+playSound("tir.wav", {.volume = 0.7f, .range = 40.0f});  // aussi .loop, .fadeIn, .mix, .distance
+```
+
+Un `Sound` peut être gardé ou ignoré ; une fois fini, ses appels ne font rien. Un fichier illisible arrête le jeu avec son
+nom. `.distance` (2 m par défaut) est la distance jusqu'à laquelle un son placé garde son volume, qui est ensuite divisé
+par deux à chaque doublement ; au-delà de `.range`, il est muet (0 : pas de limite).
+
+### Volumes et catégories
+
+```cpp
+game.setVolume(Mix::Master, 0.8f);                       // Master, Music, Effects, Voice (ou setVolume dans une scène)
+createSoundCategory("pas", Mix::Effects);                // une catégorie, avec son volume
+playSound("pas.wav", {.category = "pas"});
+setVolume("pas", 0.5f);
+
+for (Sound &s : playingSounds()) { }                     // aussi playingSounds("pas"), (Mix::Music), playingSoundsOf(voiture)
+stopSounds("pas");                                       // aussi pauseSounds, resumeSounds : tout, catégorie ou mix
+pauseSoundsOf(voiture);                                  // aussi resumeSoundsOf, stopSoundsOf
+setSoundsVolumeOf(voiture, 0.3f);                        // ses sons, présents et à venir
+```
+
+Les volumes et les catégories sont ceux du jeu : ils restent d'une scène à l'autre. **Un changement de scène arrête tous
+les sons**, ceux des `Monitor` compris.
+
+### Auditeur
+
+La caméra par défaut. `setListener(position, direction)` le place ailleurs (jusqu'à la fin de la scène),
+`listenWithCamera()` revient à la caméra.
+
+### Obstacles
+
+Un obstacle déclaré arrête et étouffe le son qui doit le traverser. Il n'y a pas d'échos. Les autres objets ne comptent
+pas.
+
+```cpp
+setAcoustic(mur, Acoustic::Concrete);                    // Concrete, Wood, Glass, Cloth
+setAcoustic(porte, {.transmission = 0.4f, .muffle = 0.6f}); // part qui traverse ; part des aigus retirée
+setAcousticShape(statue, AcousticShape::Sphere);         // Box par défaut, à la taille de l'objet
+setAcousticShape(statue, mesh("statue_simple.glb"));     // ou les triangles d'un maillage simple
+removeAcoustic(porte);
+```
+
+Le calcul (quelques rayons de la source vers l'auditeur) est fait sur un fil à part, 30 fois par seconde au plus, à partir
+d'une copie des positions. L'objet qui émet un son ne l'étouffe pas.
+
+### Objet détruit
+
+Par défaut, les sons d'un objet détruit continuent à sa dernière place, sans limite. Cela se règle pour le jeu, par objet
+ou par son ; le plus précis l'emporte.
+
+```cpp
+game.setSoundsAfterDestroy({.keep = true, .maxSeconds = 0.0f});  // 0 : sans limite
+setSoundsAfterDestroy(voiture, {.keep = false});
+playSoundOn("klaxon.wav", voiture, {.afterDestroy = {{.keep = true, .maxSeconds = 2.0f}}});
+```
+
+## Lissage
+
+Ce que `fixedUpdate` déplace est affiché entre son ancienne et sa nouvelle place : le mouvement reste fluide sur un écran
+plus rapide que la physique. `update` et l'écran voient cette place intermédiaire, `fixedUpdate` toujours la place exacte :
+les règles du jeu vont donc dans `fixedUpdate`. ce que `update` écrit par `setPosition`, `setScale` ou `setRotation` reste, même égal à ce qui est
+affiché. `teleport(objet, place)` déplace sans glissement ;
+`game.setSmoothing(false)` désactive le lissage (avec lui, l'affichage a au plus un pas de physique de retard).
+
+`destroy(objet)` détruit aussi ce qui lui est rattaché (`app().world().setParent`) et libère leurs modèles, niveaux,
+textures et réglages ; leurs sons suivent la règle des objets détruits.
+
+## Taille, rotation, visibilité
+
+Comme la position, chaque valeur se lit et se change :
+
+```cpp
+scale(caisse).y = 2.0;            // ou setScale(caisse, 2.0f) ; scaleOf(caisse) pour lire
+setRotation(caisse, {0, 45, 0});  // degrés ; rotate(caisse, {0, 10, 0}) tourne davantage ; rotationOf(caisse)
+setVisible(caisse, false);        // plus dessinée ni ombre ; visibleOf(caisse)
+```
+
+La rotation lue peut s'écrire autrement que celle donnée (plusieurs triplets d'angles décrivent la même).
+
+## Textures et modèles 3D
+
+```cpp
+cube({.position = {0, 1, 0}, .texture = "caisse.png"});          // PNG, JPEG ou KTX2 ; `color` la teinte
+const Entity heros = model("heros.glb", {.position = {2, 0, 0}}); // glTF, avec ses textures et animations
+play(heros, "marche");                                            // en boucle ; play(heros, "saut", false) : une fois
+for (const std::string &nom : animations(heros)) { }
+```
+
+Les chemins relatifs sont cherchés depuis le programme, puis dans ses ressources.
+
+## Détail selon la distance
+
+Loin de la caméra, un maillage plus simple suffit. Chaque niveau donne un maillage et la distance (en mètres) à partir de
+laquelle il remplace le précédent ; les distances vont croissant.
+
+```cpp
+setLod(heros, {{mesh("heros_moyen.glb"), 20.0f}, {mesh("heros_loin.glb"), 60.0f}}); // ce qui est dessiné
+setShadowLod(heros, {{mesh("heros_ombre.glb"), 10.0f}});                            // ce qui projette l'ombre
+setShadowLod(caisse, {{mesh("caisse_ombre.glb"), 15.0f}});                          // aussi pour une forme
+setLod(heros, {});                                                                  // retire les niveaux
+```
+
+- `setLod` concerne les modèles (`model()`) ; `setShadowLod` les modèles et les formes, avec `enableShadows()`. Les deux
+  sont indépendants. Ils rendent `false` (avec un message) si la demande est refusée.
+- Le niveau est posé à la place, à la rotation et à l'échelle de l'objet. Pour une forme, il doit donc avoir la taille de
+  `Shape::size`.
+- Un niveau joue les animations qui portent le même nom que celles de l'objet ; sans l'animation demandée, il reste au
+  repos.
+- `mesh(...)` prend un fichier glTF ou un modèle construit par le programme (`orosmo::assets::Model`).
+- Chaque objet charge ses propres niveaux : les demander au démarrage de la scène, pas à chaque image.
+
+## Rythme de la physique
+
+60 pas par seconde par défaut. `game.setPhysicsRate(120)` change le rythme de toutes les scènes ; `setPhysicsRate(200)` dans
+une scène ne vaut que pour elle. Une partie qui change de rythme ne peut pas être rejouée à l'identique.
+
+## Interface
+
+Avec une vue [`.cui`](/guides/interface/langage-cui/) : `showView(cui::HudView{.state = &state})` pour un affichage en jeu,
+`showMenu(...)` pour un menu que la manette parcourt (croix ou stick, A, B). `hideView()` la retire.
+
+## Couleur au hasard et mesure des images
+
+`Color::random()` rend une couleur vive différente à chaque appel ; la suite est la même d'un lancement à l'autre, sauf
+`game.setRandomSeed(n)`. `frameStats()` donne les images par seconde (instantané, moyenne, minimum, maximum), la durée d'une
+image et le « 1 % lent ». Sans fenêtre, ces valeurs sont nulles (sauf le 1 % lent).
+
+## Fils d'une scène
+
+```cpp
+every(1.0f, [this] { ++secondes; });                 // répété, toutes les secondes
+startThread([this](const StopSignal &signal) {       // une fois ; à vous de regarder `signal`
+    while (signal.wait(0.1f)) { /* ... */ }
+});
+```
+
+Ils sont arrêtés et attendus avant `stop()`. Un fil n'appelle **jamais** le moteur (objets, entrées, `changeScene`, `data`) :
+il écrit des `std::atomic`, ou utilise `publish` / `read`.
+
+## Lire et déplacer depuis plusieurs fils
+
+`position(objet)` donne accès à la position (et note que l'objet a bougé), `positionOf(objet)` en rend une copie sans rien
+noter, `setPosition(objet, p)` le place et le recalcule tout de suite. (Si un objet auquel il est attaché attend encore son recalcul, il sera refait avec lui.) Dans une boucle parallèle que l'image attend
+(`parallelFor` dans `update` ou `fixedUpdate`), `position` et `setPosition` peuvent servir à plusieurs fils pour des objets
+**différents** (ni parent ni enfant l'un de l'autre), sans rien créer ni détruire pendant ce temps. Vos variables partagées restent à protéger
+(`std::atomic`).
+
+```cpp
+parallelFor(balles.size(), fn);       // petits paquets pris au fur et à mesure (3e paramètre : taille d'un paquet)
+parallelForEven(balles.size(), fn);   // parts égales (3e paramètre : nombre de parts)
+game.setThreadCount(4);               // dans main : fils gardés prêts (défaut : un par cœur, moins un)
+```
+
+Un fil qui tourne seul (`every`, `startThread`, `Service`) ne touche pas aux objets : l'appel est refusé, et le jeu s'arrête
+avec son nom en debug et dev. Les fils d'une scène (`every`, `startThread`) demandent au fil principal ; un `Service`, lui,
+publie ses résultats (`publish`), que la scène lit.
+
+```cpp
+every(1.0f, [this] {
+    const Position cible = chercherChemin();
+    onMainThread([this, cible] { position(ennemi) = cible; }); // à l'image suivante
+});
+```
+
+## Service : à côté du jeu
+
+```cpp
+struct SauvegardeAuto : Service
+{
+    void start() override { setInterval(1.0f); }
+    void update() override { /* read<Score>(), sceneName() */ }
+    void stop() override { /* dernière écriture */ }
+};
+
+game.addService<SauvegardeAuto>(); // plusieurs possibles ; démarrés par run
+```
+
+Un service vit sur son propre fil. Il ne voit pas les scènes : seulement leur nom et ce qu'elles publient
+(`publish(Score{12})`, une valeur par type). Un singleton à vous reste possible, avec vos verrous.
+
+## Monitor : le surveillant
+
+```cpp
+struct Compteur : Monitor
+{
+    FpsState etat;
+    void start() override { showView(cui::FpsView{.state = &etat}); } // par-dessus tout
+    void update(float) override { etat.images = std::format("{:.0f}", frameStats().average); }
+};
+
+game.addMonitor<Compteur>();
+```
+
+Un `Monitor` est une scène qu'on ne quitte jamais : il passe après la scène à chaque image, voit `currentScene()` (ou
+`currentScene<Niveau>()`), et peut tout ce qu'une scène peut. Il ne tourne pas sur un fil : un traitement long retient
+l'image. Son interface est dessinée au-dessus mais ne reçoit pas encore les clics.
+
+## Limites
+
+- Son : les fichiers sont lus en entier en mémoire au premier appel (environ 23 Mo par minute de stéréo), sans lecture en
+  continu ; pas d'échos, pas d'effet Doppler.
+- Matériaux PBR complets (relief, métal...) et sauvegarde d'une scène passent encore par `app()`.
+- Modifier le code d'une scène demande de reconstruire et relancer le programme.

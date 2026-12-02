@@ -1,7 +1,7 @@
 {
   "_doc": "Couches de docs/03 §1, du bas (0) vers le haut. Un fichier ne doit inclure que des fichiers de sa couche ou d'une couche inférieure. 'rules' : premier motif (fnmatch, chemins relatifs à la racine) qui correspond. Niveau 'app' (Application, GameModule : assemble platform, renderer, assets, anim, scene, ui et sim) : A79, à confirmer par l'auteur ; 'game' = logique de jeu (dossier game/ ou bibliothèque d'un projet). Cette table décrit la CIBLE appliquée au code ACTUEL (avant migration) : elle sera remplacée par include/orosmo/<module>/ au fil des jalons.",
   "levels": {
-    "core": 0, "platform": 1, "rhi": 2, "renderer": 3, "assets": 4, "anim": 5,
+    "core": 0, "audio": 1, "platform": 1, "rhi": 2, "renderer": 3, "assets": 4, "anim": 5,
     "scene": 6, "ui": 7, "world": 8, "sim": 9, "app": 10, "game": 11, "apps": 12
   },
   "rules": [
@@ -9,6 +9,8 @@
     ["src/core/*", "core"],
     ["include/orosmo/platform/*", "platform"],
     ["src/platform/*", "platform"],
+    ["include/orosmo/audio/*", "audio"],
+    ["src/audio/*", "audio"],
     ["include/orosmo/rhi/*", "rhi"],
     ["src/rhi/*", "rhi"],
     ["include/orosmo/renderer/*", "renderer"],
@@ -26,6 +28,7 @@
     ["include/orosmo/app/*", "app"],
     ["src/app/*", "app"],
     ["include/orosmo/game.hpp", "game"],
+    ["include/orosmo/orosmo.hpp", "app"],
     ["game/*", "game"],
     ["src/ThirdParty/*", "core"],
     ["apps/*", "apps"]

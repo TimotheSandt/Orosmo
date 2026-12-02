@@ -197,7 +197,7 @@ demo-test:
 # `* doctest::test_suite("<suite>/gpu")` quand le reste de la suite n'a pas besoin de GPU. `demo-test-unit` pose
 # ENGINE_TEST_NO_GPU=1 : les aides de création de périphérique des tests (tests/rhi/backends.hpp, gpu_fixture.hpp,
 # tests/app/application_tests.cpp) y échouent au lieu d'ouvrir un pilote (A79 L15).
-GPU_TEST_SUITES := rhi/opengl*,rhi/vulkan*,rhi/backend*,renderer/*,platform/window,ui/render,*/gpu,app/application-gpu,anim/animated-model,anim/crowd,assets/texture
+GPU_TEST_SUITES := rhi/opengl*,rhi/vulkan*,rhi/backend*,renderer/*,platform/window,ui/render,*/gpu,app/application-gpu,app/simple/gpu,anim/animated-model,anim/crowd,assets/texture
 .PHONY: demo-test-unit demo-test-gpu
 demo-test-unit: export ENGINE_TEST_NO_GPU := 1
 demo-test-unit:
@@ -322,6 +322,23 @@ e2e-init:
 	@# Sans ENGINE_DIR : le Makefile du projet appelle `orosmo path $(OROSMO_VERSION)` (outil trouvé dans le PATH).
 	cd $(E2E_RUN)/mygame && $(E2E_ENV) $(MAKE) debug
 	test -n "$$(find $(E2E_RUN)/mygame/Generated -name '*.gen.cpp')"   # sortie de cui dans le projet
+	@# API-07 : l'exemple complet de l'API simple, livré dans le paquet, se construit comme un projet (et se lance avec un GPU).
+	cd $(E2E_RUN) && $(E2E_SH) orosmo init exemple
+	rm -rf $(E2E_RUN)/exemple/src && cp -r "$(E2E_ENGINE)/examples/complet/src" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/src
+	cd $(E2E_RUN)/exemple && $(E2E_ENV) $(MAKE) release
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    cd $(E2E_RUN)/exemple && ./bin/release/exemple$(E2E_EXE) --api opengl --headless \
+	        --capture "$(abspath $(E2E_RUN))/capture-exemple" --capture-frames 5 \
+	      && test -s "$(abspath $(E2E_RUN))/capture-exemple/ui.png"; \
+	  fi
+	@# API-09 : le programme de départ de `orosmo init --simple` se construit (et se lance avec un GPU).
+	cd $(E2E_RUN) && $(E2E_SH) orosmo init simplegame --simple
+	cd $(E2E_RUN)/simplegame && $(E2E_ENV) $(MAKE) release
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    cd $(E2E_RUN)/simplegame && ./bin/release/simplegame$(E2E_EXE) --api opengl --headless \
+	        --capture "$(abspath $(E2E_RUN))/capture-simple" --capture-frames 5 \
+	      && test -s "$(abspath $(E2E_RUN))/capture-simple/ui.png"; \
+	  fi
 	@# A79 L5 : `make debug` construit la logique de jeu (src/game/) en bibliothèque rechargeable, à côté de l'exécutable.
 	test -n "$$(find $(E2E_RUN)/mygame/bin/debug \( -name 'game.so' -o -name 'game.dylib' -o -name 'game.dll' \) -print)"
 	@# `make release` la lie statiquement, sans code de rechargement (GAME-07).

@@ -27,9 +27,72 @@ Mis à jour pour la fin de M8 (`v0.7.0` préparée, 2026-11-27), après la distr
 | **M5 Cœur du rendu** | **Livré côté code, sur `milestone/M5` ; à proposer à `main`** | `docs/releases/M5.md` : graphe de passes et plugins, `FrameData`, forward+ clusterisé, ombres en cascade avec cache, HDR et post-traitements, anticrénelage (FXAA, SMAA 1x, TAA), AOV à la demande, instancing, culling CPU et GPU (Hi-Z, multi-draw indirect), LOD, transparents triés, modes de fusion, batch 2D, mélange 2D/3D, interface économe, roue de couleur ; RHI : ajouts `Capabilities::drawIndirectFirstInstance` et `CommandEncoder::id()` (revue). Linux x64, g++ 13.3, Mesa, Intel Arc : `make demo-test` **545 / 545**, suites GPU en Vulkan **229 / 229** (316 cas hors GPU ignorés), `make check`, `make demo-vulkan-check` (validation à 0 message), `make demo-capture` verts ; ASan + UBSan : 545 / 545 sans signalement ; clone propre (`df005c7`) : tout vert. Après la revue de la PR #12 (`9423484`) : `make demo-test` **582 / 582**, GPU Vulkan **244 / 244**, GPU sur rasteriseurs logiciels **244 / 244**, `make check`, `make demo-capture`, `make demo-vulkan-check` verts. Après les optimisations (A61) : `make demo-test` **611 / 611**, GPU Vulkan **265 / 265**, GPU logiciel **265 / 265**, tout vert ; Vulkan par défaut ; 0,49 → 0,26 ms par image (Vulkan, release). 17 identifiants passent à Fait, 5 d'Absent à Partiel (G151 à G188) |
 | **M14 Site vitrine et wiki** | **Livré côté code, sur `milestone/M14` ; rien n'est publié (publication après M6, au premier tag `v*` sur `main`)** | `docs/releases/M14.md` : `site/` (Astro 7 + Starlight ; **après la refonte : 64 pages**, couvrant M6 ; première livraison : 16 pages), `npm ci && npm run build && npm run check-links && npm run check-anchors` (après la refonte : 5375 liens internes, 1659 ancres, 0 cassé ; première livraison : 470 liens), `docker build` + `docker run` + `curl` (200, santé `healthy`), `.github/workflows/site.yml` (actionlint 0 erreur, jamais exécuté sur GitHub), `docs/DEPLOIEMENT_SITE.md` ; hébergement proposé en A74 |
 | **M8 Interface avancée, scène, simulation, logique rechargeable** | **Livré côté code, dans `dev` (18 lots, A79) ; `v0.7.0` préparée, ni tag ni release ; à proposer à `main`** | `docs/releases/M8.md`, `docs/releases/M8-MR.md` : modules `scene`, `sim`, `app` ; clone propre (`8b255e6`) : `make all-debug` sans avertissement, `make demo-test` **924 / 924**, `make check`, `make e2e-init` (logique rechargée en 1,80 s sans perte d'état, `.cui` → vue recréée en 2,65 s), démo OpenGL et Vulkan sans message de validation, `--sim-agents 500 --seed 42` : même empreinte deux fois ; ASan + UBSan et TSan : voir « M8 lot L15 ». Totaux `docs/02` : Fait 68, Partiel 45, Absent 35 |
+| **API simple** (jeux en scènes, `oro::` ; A100, hors des jalons de `docs/05`) | **Livré côté code, sur `milestone/API` après la fusion de la PR #67 ; à proposer à `dev`** ; aucun son écouté, aucun essai en fenêtre | `docs/releases/API.md`, `docs/releases/API-MR.md` |
 | **M15 Façade du projet** | **Planifié (A78, 2026-11-26)** : site vitrine soigné et documentation simplifiée, en fin de plan, après la charte et le wireframe de l'auteur ; la simplicité de l'API est planifiée en M8 (A77) | `docs/05` M15 et M8 |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+
+## API-01, lot 1 : API simple et scènes (A100)
+
+Branche `feat/API-01-scenes`. `include/orosmo/app/simple.hpp` (`oro::Game`, `oro::Scene`), `src/app/simple.cpp` ;
+`Simulation::setStep`, `Application::onFrameStart` / `onExit` / `gamepads` / `setGamepadNavigation`, `ViewHost::clear`,
+`MeshBuilder::addSphere`. Tests : `tests/app/simple_tests.cpp` (suite `app/simple/gpu`), `sim/simulation`. Manques : G600 à G605.
+
+Lot 2 (branche du jalon `milestone/API`) : `Color::random`, `frameStats`, fils d'une scène, `publish` / `read`, `Service`,
+`Monitor` (`Application::addOverlay`) ; `~Game` sans `detach` rendu sûr. Manques : G606 à G608.
+
+Lot 3 : actions (`Actions`, `started` / `active` / `ended` / `value`, `bind`, actions des services). Lot 4 : ombres
+(`Game::enableShadows`). Lot 5 : `positionOf`, `setPosition` (`World::setPositionNow`), une file de transformations par fil
+(`scene::DirtyQueues`), `parallelFor` / `parallelForEven` / `setThreadCount`, `onMainThread`, refus des appels depuis un
+fil qui tourne seul ; lot 12 : distance maximale des ombres (`setShadowMaxDistance`, cas `API-12`) ; lot 11 : taille, rotation et visibilité (`scale`, `scaleOf`, `rotationOf`, `rotate`, `setVisible`, cas
+`API-11`) ; lot 10 : `Shape::texture`, `model`, `play`, `animations` (cas `API-10`) ; lot 9 : `orosmo init --simple` (`tools/engine-sdk/template-simple`, construit par `make e2e-init`) ; lot 8 : lissage entre deux pas (`setSmoothing`, `teleport`, cas `API-08`) ; lot 6 : qualité des ombres, `setCastShadows`, `setStatic`, `setShadowCached` / `Resolution` /
+`Priority` (champs ajoutés à `MeshRenderer` et `LightComponent`), une ombre par forme (cas `API-06`) ; tests `API-05` (`scene/world`, `app/simple/gpu`). Tests : cas `API-03` et `API-04` de `tests/app/simple_tests.cpp` (`make demo-test`, Linux ; entrées
+simulées seulement). Résultats des lots 5 à 10 (Linux) : `make demo-test` 987 / 987 (1 ignoré) et `make check` au lot 10 ;
+`make e2e-init` aux lots 7 et 9.
+
+Lot 13 : maillages simplifiés selon la distance (`setLod`, `setShadowLod`, `mesh` ; `MeshRenderer::shadowModel`,
+`AnimatedModelComponent::shadowModel`, `RenderModel::placeMeshes`, `AnimatedModel::followPlayer` ; cas `API-13`, dont une
+preuve par pixels que la silhouette d'ombre projette à la place de l'objet). Manques : G612 à G614.
+
+Lot 14 : ombres dédiées et deux résolutions (`setShadow`, `Shadow`, `setShadowImportance`, `ShadowImportance`,
+`setShadowResolution(lumière, ShadowResolution)` ; `ShadowFeature::setCasterDedicated`, `LightShadowParams::splitMoving`,
+`fitSphere`, `shadow_receiver.glsl` ; Vulkan et OpenGL). Cas `API-14` (preuves par pixels) et `fitSphere` dans
+`tests/renderer/shadow_tests.cpp`. Manques : G620 à G625. Résultat (Linux, arbre propre, 2026-11-30, lots 13 et 14) :
+`make all-debug` sans avertissement, `make demo-test` 997 / 997 (1 ignoré), `make check`.
+
+Lot 15, son (branche `feat/API-15-son`) : module `audio` (`include/orosmo/audio`, `src/audio` : `loadClip`, `Mixer`,
+`Device`, `OcclusionWorker` ; miniaudio et stb_vorbis) et façade (`app/simple_audio.hpp`, `src/app/simple_audio.cpp` :
+`playSound`, `playSoundAt`, `playSoundOn`, `playMusic`, `Sound`, volumes et catégories, auditeur, `setAcoustic` /
+`setAcousticShape`, `setSoundsAfterDestroy`). Tests : cas `API-15` de `tests/audio/audio_tests.cpp` (sans GPU ni carte
+son) et de `tests/app/simple_sound_tests.cpp`. Démo : l'exemple de `site/.../api-simple.md`, section Son. Manques : G640 à
+G645 ; choix à confirmer : A103.
+
+Revue de la PR #67 (lots 14 et 15 réunis, 2026-11-30) : distances mesurées depuis la caméra et les places monde de l'image
+dessinée, `detach` depuis `update` ou un pas physique, écritures de `update` gardées malgré le lissage, niveau de détail
+sans le clip au repos (`AnimatedModel::stop`), une ombre par nœud glTF (`ShadowFeature::setCasterPlacement`),
+`setPhysicsRate` refusé hors du fil principal, `onMainThread` demandé dans `start` à l'image suivante, distance d'ombre 0,
+résolution d'ombre arrondie vers le bas, réglages d'ombre d'une application fournie gardés, fondus longs, obstacle aplati
+après rotation. Tests : cas `API review` de `tests/app/simple_tests.cpp`, `API-15 review` de `tests/audio/audio_tests.cpp`.
+Reste : G625, G646.
+
+Deux points de G625 faits ensuite : `Scene::destroy` d'un parent libère ce qui est gardé pour ses descendants (modèles,
+niveaux de détail, maillages texturés, réglages d'ombre ; sons selon `setSoundsAfterDestroy`), et `Scene::bind` est
+refusé depuis un fil qui tourne seul (`src/app/simple.cpp`, deux cas `API review` de `tests/app/simple_tests.cpp`).
+
+Deuxième revue de la PR #67 (2026-12-01) : `castShadows` écrit par le jeu gardé sous une distance d'ombre ;
+`Game::setManualSoundRendering` pour un programme qui produit les échantillons ; un changement de scène libère ce que les
+moniteurs gardent des objets accrochés à ceux de la scène ; un jeu passé à une autre application depuis un pas physique
+arrête ce pas ; `setLod` sans le modèle de base ; clip bouclé plus court repris à la même phase ; sphère d'une ombre dédiée
+sous une échelle parentale non uniforme ; une ombre dédiée plus proche prend la tuile d'une plus lointaine, et les cascades
+sont redessinées l'image où un objet perd la sienne ; image des casters mobiles d'un projecteur comparée dans sa pose
+(`shadow_receiver.glsl`, Vulkan et OpenGL) ; fermeture vérifiée dans la sauvegarde de l'exemple complet. Tests : cas
+`API review` de `tests/app/simple_tests.cpp` et `simple_sound_tests.cpp`, `followPlayer` de
+`tests/anim/animated_model_tests.cpp`, deux cas `API-14` de `tests/renderer/shadow_tests.cpp`. Reste : G626, G646, G647.
+
+Fin du jalon « API simple » (2026-12-01) : G647 corrigé (`Game::detach` depuis un pas physique puis `attach` à la même
+application ; cas `API review … (G647)` de `tests/app/simple_tests.cpp`). Note de jalon : `docs/releases/API.md` (avec la
+vérification depuis un clone propre), description de la MR `milestone/API` → `dev` : `docs/releases/API-MR.md`. Reste : G626,
+G646. Proposition A104 sur M10.
 
 ## M8 lot L15 : démo, documentation, release (A79)
 

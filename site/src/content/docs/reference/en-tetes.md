@@ -10,7 +10,7 @@ en-tête se compile seul (`make check-headers`). Les modules sont rangés en cou
 (`core` → `platform` → `rhi` → `renderer` → `assets` → `anim` → `scene` → `ui` → `sim` → `app`, voir [Couches et modules](/interne/couches/)).
 
 Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::renderer`, `orosmo::assets`, `orosmo::anim`,
-`orosmo::ui`, `orosmo::scene`, `orosmo::sim`, `orosmo::app`.
+`orosmo::ui`, `orosmo::scene`, `orosmo::sim`, `orosmo::audio`, `orosmo::app`.
 
 ## Logique de jeu
 
@@ -146,6 +146,14 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `simulation.hpp`, `system.hpp` | `Simulation`, `SimulationSettings`, `SystemDesc`, `StepContext`, `Phase`, `Input`, `Event`, `Snapshot`, `Replay` | [Simulation à pas fixe](/guides/scene/simulation/) |
 | `simulation_thread.hpp`, `snapshot_buffer.hpp` | `SimulationThread`, `ThreadSettings`, `Cadence`, `RenderSnapshot`, `SnapshotBuffer<T>` | [Simulation à pas fixe](/guides/scene/simulation/#thread-de-simulation) |
 
+## audio
+
+Namespace `orosmo::audio` (`src/audio/README.md`). Un jeu passe plutôt par les appels de l'[API simple](/guides/application/api-simple/#son).
+
+| En-tête | Types et fonctions principaux | Page |
+| --- | --- | --- |
+| `clip.hpp`, `mixer.hpp`, `device.hpp`, `occlusion.hpp` | `Clip`, `loadClip`, `Mixer`, `Mix`, `PlayDesc`, `Device`, `Occluder`, `OcclusionWorker` | [Son](/guides/application/api-simple/#son) |
+
 ## app
 
 | En-tête | Types et fonctions principaux | Page |
@@ -159,4 +167,4 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 
 Le détail de chaque module est dans son `README.md` : `src/core/README.md`, `src/platform/README.md`, `src/rhi/README.md`,
 `src/renderer/README.md`, `src/assets/README.md`, `src/anim/README.md`, `src/ui/README.md`, `src/scene/README.md`,
-`src/sim/README.md`, `src/app/README.md`.
+`src/sim/README.md`, `src/app/README.md`, `src/audio/README.md`.

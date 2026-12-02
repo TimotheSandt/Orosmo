@@ -18,6 +18,7 @@ inférieur.
 | --- | --- | --- | --- |
 | 0 | `core` | erreurs, journal, tâches, temps, événements, maths, ressources, VFS, réflexion, sérialisation | présent |
 | 1 | `platform` | fenêtre et entrées (GLFW caché), services du système déclarés par `core` | présent |
+| 1 | `audio` | lecture de fichiers son, mixage, obstacles, carte son (miniaudio caché) ; ne dépend que de `core` | présent (API-15, place **à confirmer par l'auteur**) |
 | 2 | `rhi` | interface graphique abstraite ; backends dans `src/rhi/opengl/` et `src/rhi/vulkan/` | présent (Metal absent) |
 | 3 | `renderer` | graphe de passes, plugins, scène, matériaux, lumières, ombres, effets, 2D | présent |
 | 4 | `assets` | import glTF, textures, cuisson | présent |
@@ -31,7 +32,7 @@ inférieur.
 | 12 | `apps` | la démo `apps/demo`, les jeux | présent |
 
 Chaque module présent est une bibliothèque statique : `libcore.a`, `libplatform.a`, `librhi.a`, `librenderer.a`,
-`libassets.a`, `libanim.a`, `libscene.a`, `libui.a`, `libsim.a`, `libapp.a`, plus `libthirdparty.a`. `ui` produit des listes de dessin (`renderer::DrawList`) que
+`libassets.a`, `libanim.a`, `libscene.a`, `libui.a`, `libsim.a`, `libaudio.a`, `libapp.a`, plus `libthirdparty.a`. `ui` produit des listes de dessin (`renderer::DrawList`) que
 le renderer affiche. `platform` et `rhi` ne se rencontrent qu'à la création de la surface : la fenêtre donne un pointeur
 opaque (`Window::getWindow()`) que `rhi::SurfaceDesc::nativeWindow` reçoit.
 

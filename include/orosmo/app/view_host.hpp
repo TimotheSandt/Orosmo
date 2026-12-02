@@ -91,6 +91,10 @@ class ViewHost
     // le même hôte en développement. kBusy pendant `Ui::update`.
     template <class View> core::Result<> setLinkedRoot(View view);
 
+    // Retire l'arbre et relâche la structure de la vue (son état lié peut alors être détruit) ; plus rien n'est reconstruit
+    // jusqu'au prochain `setRoot`. kBusy pendant `Ui::update`.
+    core::Result<> clear();
+
     // Une image (hors de `Ui::update`) : observe les `.cui`, lance et suit la construction, recrée l'arbre après un rechargement
     // de la bibliothèque de jeu. Sans effet en version finale.
     void update();
