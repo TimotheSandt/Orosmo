@@ -167,6 +167,7 @@ fn run() -> Result<i32, String> {
         "update"        => ok(cmd_update(rest)),
         "migrate"       => cmd_migrate(rest),
         "build"         => cmd_build(rest),
+        "build-assets"  => cmd_build_assets(rest),
         "run"           => cmd_run(rest),
         "clean"         => cmd_clean(rest),
         "self-update"   => ok(cmd_self_update(rest)),
@@ -733,6 +734,16 @@ fn cmd_build(args: &[String]) -> Result<i32, String> {
     makerun::run_make(&o.dir, &goals, if o.json { Output::Json } else { Output::Human })
 }
 
+/// `orosmo build-assets [-C dir]` (API-21) : compile le dossier d'assets du projet (`assets/`) en fichiers `.asset` sous
+/// `bin/release/assets/` (`make assets` : toujours en release, jamais en debug ; le développement lit les JSON tels quels).
+fn cmd_build_assets(args: &[String]) -> Result<i32, String> {
+    let o = parse_build_options(args, "build-assets", false)?;
+    if !o.program_args.is_empty() || o.release || o.game {
+        return Err("build-assets takes only -C <dir> (assets are always compiled for release)".to_string());
+    }
+    makerun::run_make(&o.dir, &make_goals("assets"), Output::Human)
+}
+
 fn cmd_run(args: &[String]) -> Result<i32, String> {
     let o = parse_build_options(args, "run", false)?;
     let code = makerun::run_make(&o.dir, &build_goals(o.release), Output::Human)?;
@@ -1242,6 +1253,7 @@ fn print_usage() {
     eprintln!("  orosmo migrate [path]             old project with orosmo/ -> shared engine (orosmo/ removed after a successful build)");
     eprintln!("  orosmo build [--release] [--json] [-C dir]   build with make (debug by default)");
     eprintln!("  orosmo build --game [--json] [-C dir]        rebuild only the game library (reloaded by the running program)");
+    eprintln!("  orosmo build-assets [-C dir]      compile assets/ (*.object.json, *.group.json) into bin/release/assets/*.asset (release only)");
     eprintln!("  orosmo run [--release] [-C dir] [-- args...] build, then run the program with args");
     eprintln!("  orosmo clean [-C dir]             make clean");
     eprintln!();
@@ -1280,6 +1292,20 @@ mod tests {
         assert!(parse_build_options(&args(&["--game"]), "run", false).is_err()); // build seulement
         assert_eq!(make_goals("game").last().map(String::as_str), Some("game"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn build_assets_takes_only_a_project_directory() {
+        // API-21 : toujours en release ; --release, --game et les arguments du programme n'ont pas de sens ici.
+        let dir = std::env::temp_dir().join(format!("orosmo_assets_args_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Makefile"), "assets:\n\t@true\n").unwrap();
+        let d = dir.to_str().unwrap();
+        assert!(cmd_build_assets(&args(&["-C", d, "--release"])).is_err());
+        assert!(cmd_build_assets(&args(&["-C", d, "--", "x"])).is_err());
+        assert!(cmd_build_assets(&args(&["-C", d, "--game"])).is_err());
+        assert!(cmd_build_assets(&args(&["-C", "/nonexistent-orosmo-dir"])).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
