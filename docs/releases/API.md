@@ -29,6 +29,7 @@ fait de scènes (une classe, une chargée à la fois). Guide : `site/src/content
 | 13 | Niveaux de détail | `setLod`, `setShadowLod` | `API-13` |
 | 14 | Ombres dédiées | `setShadow`, `setShadowImportance`, deux résolutions ; plugin d'ombres et shader récepteur (Vulkan et OpenGL) | `API-14` (`tests/app/simple_tests.cpp`, `tests/renderer/shadow_tests.cpp`) |
 | 15 | Son | module `audio` (WAV, MP3, FLAC, OGG, mixeur, carte son, obstacles) et façade (`playSound`, `playSoundAt`, `playSoundOn`, `playMusic`) | `API-15` (`tests/audio/audio_tests.cpp`, `tests/app/simple_sound_tests.cpp`) |
+| 19-21 | Objets et groupes en fichiers | conteneur binaire `core/container.hpp` ; `*.object.json` / `*.group.json` (analyse, erreurs avec le chemin du champ, fusion par champ feuille, groupes imbriqués) ; `.asset` compilé (maillages `.omesh`, textures KTX2, LOD explicites et `autoLod`, glTF embarqué si animé) et sa lecture ; outil `orosmo-assets`, `orosmo build-assets`, `make release` ; guide `site/…/guides/contenus/objets-et-groupes.md` (la façade `Scene::group` : lot 22) | `API-19` (`tests/core/container_tests.cpp`, `tests/assets/object_desc_tests.cpp`), `API-20` (`tests/assets/object_asset_tests.cpp`), `API-21` (`tests/assets/asset_build_tests.cpp`, `make e2e-init`) |
 
 Les noms `API-nn` sont des numéros de lot de ce jalon, pas des identifiants de `docs/02` : aucun état de `docs/02` n'est
 modifié ici.

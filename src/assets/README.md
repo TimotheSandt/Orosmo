@@ -13,6 +13,9 @@ Couche 4 de `docs/03` §1 : import et préparation des contenus (images, glTF, c
 | `render_model.hpp` | `RenderModel` : un `Model` prêt à dessiner (une `renderer::Mesh` aux sommets PBR par primitive, un `PbrMaterial` par matériau, plus le matériau par défaut de glTF ; un dessin par nœud et primitive de la scène ; `setRootTransform`, `setNodeMatrices`, `draw`) ; `pbrMaterialDesc`, `pbrVertices` (normales et tangentes calculées si absentes), `blendModeForAlpha` |
 | `texture_cache.hpp` | `createTexture` (image décodée → `renderer::Texture` au format de l'usage, mips générés sur le GPU) ; `TextureCache` : une texture partagée par (chemin normalisé, usage, filtre, adressage), `loadFromMemory` pour les images incluses dans un fichier, `purgeUnused` |
 | `bake.hpp` | Cuisson de maillages (ASSET-04) : `bakePrimitive` (dédoublonnage, cache de sommets, surdessin, ordre mémoire, quantification normales/tangentes snorm16 et UV half, LOD par simplification), `unbake`, conteneur `.omesh` (`writeBakedMesh`, `readBakedMesh`, bornes vérifiées) ; les textures se cuisent avec `encodeKtx2` |
+| `object_desc.hpp` | API-19 : fichiers d'objet (`*.object.json`) et de groupe (`*.group.json`) : `ObjectDesc` / `GroupDesc` (champs facultatifs), `parseObject` / `parseGroup` (version de schéma, erreur avec le chemin du champ), `mergeObjectDesc` / `resolveObject` (priorité par champ feuille objet > groupe > moteur, tableaux remplacés), `resolveGroup` (groupes imbriqués, cycles et profondeur refusés), `entryWorldTransform` (emplacement du groupe : le code l'emporte sur le JSON) |
+| `object_asset.hpp` | API-20 : `.asset` compilés (un suffixe, octet `kind` : objet ou groupe) : `compileObject`, `compileGroup`, `loadObject`, `loadGroup`, `readGroupIndex`, `assetKind`, et `loadObjectSource` / `loadGroupSource` (développement, sans compiler) ; `applyMaterialOverride` (texture de remplacement ou de secours, teinte) |
+| `asset_build.hpp` | API-21 : `buildAssets` (parcourt un dossier d'assets, sortie en miroir) ; l'outil `tools/assets/orosmo_assets.cpp` n'en est qu'une enveloppe |
 
 Exemple :
 
@@ -35,3 +38,5 @@ Limites du rendu (`RenderModel`) : un seul jeu d'UV (une carte qui demande `TEXC
 Limites des textures : images 8 bits par canal seulement (les PNG 16 bits sont réduits à 8 bits par stb) ; pas de HDR ici (IBL, lot D) ; KTX2 2D seulement (`ktx2.hpp`, G200).
 
 Limites de la cuisson : les LOD sont guidés par les positions seules (coutures d'UV ou de normales non protégées) et partagent les sommets du LOD 0 ; pas de cibles de forme.
+
+Objets et groupes en fichiers (API-19 à 21) : guide `site/src/content/docs/guides/contenus/objets-et-groupes.md`, format dans `docs/FORMATS.md`. Dépendances du module inchangées : `object_*` et `asset_build` n'utilisent que `core`, `model`, `bake`, `ktx2` et `image_loader` (aucun appel graphique). Limites : G650 à G654.

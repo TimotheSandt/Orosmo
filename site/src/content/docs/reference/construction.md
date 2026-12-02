@@ -17,6 +17,7 @@ installé (`$OROSMO_HOME/engines/<version>/make/engine.mk`, `cmake/`).
 |---|---|---|
 | `orosmo build` | `make debug` | `bin/debug/main` (`-O1 -g -DDEBUG`) |
 | `orosmo build --release` | `make release` | `bin/release/<PROJECT_NAME>` (`-O3 -DNDEBUG`) |
+| `orosmo build-assets` | `make assets` | `bin/release/assets/**.asset` : le dossier `assets/` du projet compilé (toujours en release, jamais en debug) ; `make release` le fait aussi. [Objets et groupes en fichiers](/guides/contenus/objets-et-groupes/) |
 | `orosmo build --game` | `make game` | bibliothèque de jeu seule (`bin/debug/game.so`, `.dylib` ou `.dll`) |
 | `orosmo run [-- args]` | `make run-debug` | compile si besoin, puis lance le programme |
 | `orosmo clean` | `make clean` | supprime `obj/` et `Generated/` |

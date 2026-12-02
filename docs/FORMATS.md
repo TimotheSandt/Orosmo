@@ -66,6 +66,28 @@ de sommets, surdessin, ordre mémoire, LOD par simplification. Erreurs : `kParse
 Limites (G200) : bibliothèque seulement (pas d'exécutable `orosmo-bake`) ; LOD guidés par les positions (coutures d'UV ou de
 normales possibles) et partageant les sommets du LOD 0 ; peaux non reconstruites ; flottants IEEE supposés.
 
+## Objets et groupes : `*.object.json`, `*.group.json`, `.asset` (API-19 à 21, `object_desc.hpp`, `object_asset.hpp`)
+
+**Sources JSON** (schéma `version: 1`) : champs et priorité dans `object_desc.hpp` (en-tête) et dans le guide
+`site/src/content/docs/guides/contenus/objets-et-groupes.md`. Champ absent = non défini ; `null` refusé ; champ inconnu ignoré avec
+un avertissement ; `version` plus récente que le moteur : `kVersionMismatch`. Chemins relatifs au fichier, `/`, jamais hors du
+dossier d'assets.
+
+**Fichier compilé `.asset`** (conteneur de `core/container.hpp`, petit-boutiste, déterministe) :
+
+| Octets | Contenu |
+| --- | --- |
+| 0 à 63 | en-tête : `OROASSET`, `formatVersion` u32 (1), `minReader` u32, `kind` u8 (1 objet, 2 groupe), drapeaux u32 (0), nombre de sections u32, CRC-32 de la table, décalage de la table (64), taille de la table, taille du fichier, CRC-32 des 56 premiers octets |
+| 64 + 32 x i | table : étiquette u32, drapeaux u32 (bit 0 : optionnelle), décalage u64, taille u64, CRC-32 de la section |
+| ensuite | sections alignées sur 16 octets, remplissage à zéro |
+
+Sections d'un objet : `META` (JSON compact, clés triées : nom, échelle, réglages d'ombre, structure du modèle, niveaux `lod` / `shadowLod`
+avec leur distance), `MESH` (un `.omesh` par niveau source), `TEXT` (une texture KTX2 par image et par usage : couleur sRGB, données et
+normales linéaires), `GLTF` (objet animé : le glTF d'origine en `.glb`). Un groupe n'a que `META` : index (nom, emplacement, entrées avec
+chemin du `.asset`, empreinte FNV-1a 64 bits et taille du fichier, repère local, réglages d'objet fixés par le groupe). Lecture : tout est
+vérifié avant usage (magie, CRC, tailles, indices) ; aucune lecture hors tampon (tests de troncature à chaque octet).
+Même plateforme, mêmes sources : mêmes octets (`tests/assets/object_asset_tests.cpp`) ; entre plateformes, non vérifié (G651).
+
 ## Limites liées
 
 G195 (PBR : un jeu d'UV, un adressage par texture, chemins instanciés hors PBR), G196 (pas de constantes de spécialisation),
