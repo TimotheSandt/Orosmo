@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "name": "quad",
+  "mesh": "quad.glb",
+  "material": {
+    "texture": "tex.png",
+    "tint": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  "lod": [
+    {
+      "mesh": "quad_lod.glb",
+      "distance": 20
+    }
+  ],
+  "autoLod": {
+    "ratios": [
+      0.25
+    ],
+    "distances": [
+      60
+    ]
+  },
+  "shadow": {
+    "cast": true,
+    "mode": "ordinary",
+    "importance": "normal",
+    "maxDistance": 50
+  }
+}
