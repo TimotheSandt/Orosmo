@@ -152,7 +152,7 @@ Le constructeur d'une scène ne doit appeler aucun appel du moteur (`app()` y d�
 3. **`fixedUpdate` 0 à n fois** (selon le temps écoulé) : la scène, puis chaque monitor. Un appui ou un relâché est vu par
    exactement un pas.
 4. Places affichées « entre deux pas » (lissage), statistiques d'images.
-5. **`update(dt)`** : la scène, puis chaque monitor. `dt` réel, borné à 250 ms.
+5. Scène ou monitor rechargé remplacé par sa nouvelle version (lot 29), puis **`update(dt)`** : la scène, puis chaque monitor. `dt` réel, borné à 250 ms.
 6. Transformations recalculées, caméra appliquée, choix des niveaux de détail et distances d'ombre, son (places, obstacles).
 7. Interface (`.cui`) mise à jour, puis rendu.
 
@@ -238,6 +238,33 @@ plus tard en profite) et est libéré à sa fin. Une scène préparée et jamais
 fin du jeu. Une préparation n'est jamais une erreur du jeu : un fichier manquant donne `Failed` et un avertissement ; `changeScene`
 vers cette scène charge alors comme sans préparation (et l'erreur arrête le jeu comme avant). Pas d'écran d'attente fourni : la
 scène actuelle continue et peut afficher `sceneProgress`. Limites : G699 à G703.
+
+### Modifier les scènes en direct (lot 29)
+
+En debug et dev, les scènes et `Monitor` listés par `OROSMO_SCENES` dans `src/game/scenes.cpp` sont compilés dans la
+bibliothèque de jeu (`bin/<type>/game.so`), reconstruite (`make game BUILD_TYPE=<type>`, lancé par le programme) et rechargée
+sans fermer le programme ; en version finale (`OROSMO_GAME_STATIC`), la même liste est liée dans l'exécutable, sans code de
+rechargement. En-tête : `orosmo/app/simple_reload.hpp` (inclus par `orosmo/orosmo.hpp`).
+
+| Signature | Rôle / contraintes |
+| --- | --- |
+| `OROSMO_SCENES(list) { list.addScene<S>("nom"); list.addMonitor<M>(); }` | Dans **un seul** fichier de `src/game/` : la liste des scènes et des monitors (`SceneList::addScene`, `addMonitor`, comme sur `Game`). |
+| `ProjectScenes projectScenes()` ; `Game &Game::addScenes(const ProjectScenes &scenes)` | Dans `main`, avant `run` / `attach` : `game.addScenes(projectScenes())`. `ProjectScenes::fromLibrary` vaut vrai en debug et dev. Sans bibliothèque chargée au lancement : erreur « build it (`make`) ». |
+| `OROSMO_KEEP(champ, ...)` | Dans une scène, un monitor ou une structure : les champs relus par nom après un rechargement gardé. Types : `bool`, entiers, réels, `enum class`, `std::string`, `Vec2`/`Vec3`/`Vec4`, `Position`, `Quat`, `Color`, `Entity`, `Group`, `std::atomic`, `std::vector` / `std::array` / `std::optional` de ces types, structures à `OROSMO_KEEP`. Autre type : erreur de compilation. |
+| `virtual void Scene::reloaded()` | Appelée après un rechargement gardé (valeurs relues) : relancer les fils (`every`, `startThread`), arrêtés avant le remplacement. |
+| `Game &Game::setHotReload(HotReload when)` ; `HotReload hotReload() const` | `HotReload::Manual` (défaut : touche, commande `reload` de la console, `make game` à la main), `Auto` (un fichier de `src/` enregistré : construction après 1 s sans changement, une à la fois, une seule de plus si des fichiers changent pendant la construction), `Off`. L'option `--reload auto\|manual\|off` l'emporte. |
+| `Game &Game::setReloadScene(ReloadScene how)` ; `ReloadScene reloadScene() const` | `ReloadScene::KeepState` (défaut : valeurs, objets et vues gardés) ou `Restart` (`stop` puis `start`, `data<T>()` reste). L'option `--reload-scene keep\|restart` l'emporte. |
+| `Game &Game::setReloadKey(Key key)` | Touche qui demande une construction (F5 par défaut) ; le jeu ne voit pas cet appui. |
+| `void Game::reloadNow()` | Comme la touche. |
+| `ReloadStats Game::reloadStats() const` | `builds`, `failedBuilds`, `reloads`, `failedReloads`, `kept`, `restarted`, `lastBuildMilliseconds`, `lastReloadMilliseconds`, `lastTotalMilliseconds`, `lastError`, `lastMessages`. |
+
+Rechargement gardé : la nouvelle version est construite à la place de l'ancienne (chaque scène réserve 1,5 fois sa taille plus
+256 octets), juste avant `update` ; les objets, lumières, caméra et vue de la scène restent ; actions et sons déclarés sont repris
+du nouveau code ; les demandes `onMainThread` en attente de l'ancienne version sont retirées. Un champ nouveau ou de type changé
+prend sa valeur par défaut, un champ disparu est signalé (`lastMessages`). Relance à la place (message) : pas d'`OROSMO_KEEP`
+sur l'une des deux versions, classe renommée, vue montrée qui pointe vers un champ qui n'a plus la même place, ou scène trop
+grande pour sa place alors qu'une vue y pointe. Erreur de compilation ou bibliothèque invalide : l'ancien code continue, erreur
+affichée en haut à droite et écrite au journal. Chaque version chargée le reste jusqu'à la fin du jeu. Limites : G720 à G729.
 
 ---
 
@@ -797,7 +824,7 @@ Compilation non incrémentale (G653). Un index de groupe du lot 21 doit être re
 
 | Signature | Rôle |
 | --- | --- |
-| `template <class T> T &data()` [S] / `Game::data<T>()` | Un objet de type `T` qui survit aux changements de scène, créé (par `T{}`) au premier usage ; toujours le même. Rapide (une clé par type, sans RTTI) : appelable à chaque pas. **Non gardé contre les fils** (G610) : seulement depuis le fil principal. |
+| `template <class T> T &data()` [S] / `Game::data<T>()` | Un objet de type `T` qui survit aux changements de scène, créé (par `T{}`) au premier usage ; toujours le même. Rapide (une clé par nom de type et taille, sans RTTI : la même dans l'exécutable et dans chaque version de la bibliothèque de jeu, G725) : appelable à chaque pas. **Non gardé contre les fils** (G610) : seulement depuis le fil principal. |
 
 ```cpp
 struct Sauvegarde { int record = 0; void charger(); bool enregistrer() const; };
