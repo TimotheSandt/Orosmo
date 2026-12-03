@@ -642,7 +642,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
                                                    inFixedStep_ = true;
                                                    stepClock_ += step.dt; // the sounds of this step are at its end
                                                    const auto began = std::chrono::steady_clock::now();
-                                                   scene_->fixedUpdate(static_cast<float>(step.dt));
+                                                   if (scene_->started_) // API-28 : not while it waits for its preparation
+                                                       scene_->fixedUpdate(static_cast<float>(step.dt));
                                                    // `link` : cut by a reattach, `app_` : null after a detach.
                                                    const auto left = [this, &link] { return link->game == nullptr || app_ == nullptr; };
                                                    for (std::size_t i = 0; !left() && i < monitors_.size(); ++i)
@@ -687,8 +688,10 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         // Taken before the change of scene : what a scene asks while it starts waits for the next picture.
         Requests requests = takeRequests();
         pumpPreparations(); // API-27 : the scenes being prepared go on, within their time
-        if (!nextScene_.empty() && !waitingFor(nextScene_)) // being prepared : the current scene goes on until it is ready
-            switchScene(); // first : the requests of the scene being left are dropped
+        noticeReady();      // API-28 : `onSceneReady` of those that just became ready (they may ask for a change)
+        if (link->game == nullptr || app_ == nullptr)
+            return;
+        advanceScenes(); // first : the requests of the scene being left are dropped ; API-28 : the waits
         runRequests(std::move(requests)); // before the rest of this picture
         if (link->game == nullptr || app_ == nullptr) // a request detached the game
             return;
@@ -730,8 +733,10 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         // Any of these may detach the game : nothing of it is touched afterwards.
         const auto detached = [this, &link] { return link->game == nullptr || app_ == nullptr; };
         const auto updating = std::chrono::steady_clock::now();
-        if (scene_)
+        if (scene_ && scene_->started_)
             scene_->update(static_cast<float>(time.dt));
+        else if (scene_) // API-28 : started anyway, waiting for its preparation
+            scene_->loading(sceneProgress(sceneName_), static_cast<float>(time.dt));
         for (std::size_t i = 0; !detached() && i < monitors_.size(); ++i)
             monitors_[i]->update(static_cast<float>(time.dt));
         if (detached())
@@ -807,10 +812,15 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         monitors_.back()->serial_ = nextSerial_++;
         openLink(*monitors_.back());
         prepareShapes(*monitors_.back());
+        monitors_.back()->started_ = true;
         monitors_.back()->start();
     }
-    nextScene_ = firstScene;
-    switchScene();
+    nextScene_.clear();
+    nextChange_ = {};
+    nextPrepare_ = false;
+    loadingTarget_.clear();
+    readyNotices_.clear();
+    switchScene(firstScene); // the first scene : at once, whatever `WhileLoading` says
     if (!error_.empty())
     {
         detach(); // services and scene stopped : a refused attach leaves nothing running
@@ -847,7 +857,8 @@ void Game::detach()
 void Game::release(Scene &scene)
 {
     scene.threads_.stopAll(); // before `stop()` : nothing else writes the scene any more
-    scene.stop();
+    if (std::exchange(scene.started_, false)) // API-28 : a scene that never started is not stopped
+        scene.stop();
     app_->device().waitIdle(); // its meshes may still be in use by the GPU
     // The view first : its widgets and bindings may point into the scene.
     if (scene.monitor_)
@@ -924,9 +935,8 @@ void Game::stopScene()
     board_.setSceneName({});
 }
 
-void Game::switchScene()
+void Game::switchScene(const std::string &name, bool start)
 {
-    const std::string name = std::exchange(nextScene_, {});
     const auto factory = factories_.find(name);
     if (factory == factories_.end())
     {
@@ -952,14 +962,22 @@ void Game::switchScene()
     board_.setSceneName(name);
     scene_->actions_ = factory->second.actions;
     scene_->sounds_ = factory->second.sounds; // a fresh count each time it is entered
-    (void)preloadSounds(scene_->sounds_, "scene '" + name + "'");
     scene_->game_ = this;
     scene_->serial_ = nextSerial_++;
     openLink(*scene_);
     sceneRate_ = physicsRate_;
-    takePreparation(*scene_, name); // API-27 : what was prepared for it, used by `start` instead of reading the files
-    prepareShapes(*scene_);
-    scene_->start();
+    if (start)
+        startScene();
+}
+
+void Game::startScene()
+{
+    Scene &scene = *scene_;
+    (void)preloadSounds(scene.sounds_, "scene '" + sceneName_ + "'"); // prepared : already read
+    takePreparation(scene, sceneName_); // API-27 : what was prepared for it, used by `start` instead of reading the files
+    prepareShapes(scene);
+    scene.started_ = true;
+    scene.start();
     applySceneRate();
 }
 
@@ -1450,7 +1468,12 @@ void Game::adoptUnits(Scene &scene, std::array<orosmo::core::Handle<rd::Mesh>, 3
 {
     for (std::size_t kind = 0; kind < units.size(); ++kind) // made by a preparation (API-27) : the scene's own from now on
         if (const Scene::Owned::MeshHandle unit = std::exchange(units[kind], {}); unit.valid() && app_->resources().meshes.contains(unit))
-            scene.owned_->units[kind] = unit;
+        {
+            if (scene.owned_->units[kind].valid()) // API-28 : made already (shapes of `loading`) : that one stays
+                (void)app_->resources().meshes.remove(unit);
+            else
+                scene.owned_->units[kind] = unit;
+        }
 }
 
 bool Game::setShapeInstanced(Scene &owner, Entity shape, bool instanced)
@@ -2430,7 +2453,7 @@ ViewHost *Scene::overlayHost()
     return overlay_;
 }
 
-Scene *Monitor::currentScene() const { return game_->scene_.get(); }
+Scene *Monitor::currentScene() const { return game_->scene_ && game_->scene_->started_ ? game_->scene_.get() : nullptr; }
 
 bool Scene::started(std::string_view name) const
 {
@@ -2763,11 +2786,27 @@ void Game::applyShadowDistances(Scene &scene)
     }
 }
 
-void Scene::changeScene(std::string name)
+void Scene::changeScene(std::string name, SceneChange change)
 {
-    if (allowedHere("changeScene"))
-        game_->nextScene_ = std::move(name);
+    if (!allowedHere("changeScene"))
+        return;
+    game_->nextScene_ = std::move(name);
+    game_->nextChange_ = std::move(change);
+    game_->nextPrepare_ = false;
 }
+
+void Scene::changeSceneWhenReady(std::string name)
+{
+    if (!allowedHere("changeSceneWhenReady"))
+        return;
+    game_->nextScene_ = std::move(name);
+    game_->nextChange_ = {.whileLoading = WhileLoading::Stay};
+    game_->nextPrepare_ = true;
+}
+
+bool Scene::sceneReady(std::string_view name) const { return game_->sceneReady(name); }
+
+const std::string &Scene::loadingTarget() const { return game_->loadingTarget_; }
 
 void Scene::prepareScene(const std::string &name)
 {

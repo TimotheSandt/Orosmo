@@ -296,6 +296,8 @@ void Game::updateDebugTools()
                 if (args.size() != 1 || !factories_.contains(args[0]))
                     return orosmo::core::makeError(orosmo::core::ErrorCode::kInvalidArgument, "usage: scene <name of a scene of addScene>");
                 nextScene_ = args[0]; // at the start of the next picture, as `changeScene`
+                nextChange_ = {};
+                nextPrepare_ = false;
                 return "changing to " + args[0];
             }));
             keep(console.add("quit", "quit : end the game", [this](std::span<const std::string>) -> orosmo::core::Result<std::string> {

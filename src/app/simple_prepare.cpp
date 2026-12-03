@@ -535,8 +535,10 @@ void Game::pumpPreparations()
     // One at a time : the one `changeScene` waits for, else the first being prepared (the texture cache holds the images of
     // one job only).
     Preparation *p = nullptr;
-    if (const auto wanted = preparations_.find(nextScene_); wanted != preparations_.end() && wanted->second->state == PrepareState::Preparing)
-        p = wanted->second.get();
+    for (const std::string *name : {&loadingTarget_, &nextScene_}) // API-28 : the one a change waits for, or is about to
+        if (const auto wanted = preparations_.find(*name); p == nullptr && wanted != preparations_.end() &&
+                                                           wanted->second->state == PrepareState::Preparing)
+            p = wanted->second.get();
     for (auto it = preparations_.begin(); p == nullptr && it != preparations_.end(); ++it)
         if (it->second->state == PrepareState::Preparing)
             p = it->second.get();
@@ -660,6 +662,7 @@ void Game::pumpPreparations()
         q.join(); // finished : nothing left to wait for
         q.state = PrepareState::Ready;
         q.fraction = 1.0f;
+        readyNotices_.push_back(q.scene); // API-28 : `onSceneReady`
         return false;
     };
 
@@ -691,6 +694,109 @@ void Game::pumpPreparations()
         const double done = static_cast<double>(read + p->jobsMade + (p->warmed ? 1 : 0)) + partial;
         p->fraction = std::max(p->fraction, static_cast<float>(std::min(done / static_cast<double>(p->total()), 0.999)));
     }
+}
+
+// ── Changing to a scene that is not ready (API-28) ───────────────────────────
+
+Game &Game::setLoadingScene(std::string scene)
+{
+    loadingScene_ = std::move(scene);
+    whileLoading_ = loadingScene_.empty() ? WhileLoading::Stay : WhileLoading::LoadingScene;
+    return *this;
+}
+
+WhileLoading Game::whileLoading() const noexcept
+{
+    if (whileLoading_ != WhileLoading::Default)
+        return whileLoading_;
+    return loadingScene_.empty() ? WhileLoading::Stay : WhileLoading::LoadingScene;
+}
+
+bool Game::hasToPrepare(const std::string &name) const
+{
+    const auto factory = factories_.find(name);
+    if (factory == factories_.end())
+        return false;
+    if (!factory->second.preload.items().empty())
+        return true;
+    for (const auto &[sound, entry] : factory->second.sounds.sounds_) // its declared sounds, unless already read
+        if (!hasClip(soundPath(entry.file)))
+            return true;
+    return false;
+}
+
+void Game::noticeReady()
+{
+    for (const std::string &name : std::exchange(readyNotices_, {}))
+    {
+        if (scene_ && scene_->started_)
+            scene_->onSceneReady(name);
+        for (std::size_t i = 0; app_ != nullptr && i < monitors_.size(); ++i)
+            monitors_[i]->onSceneReady(name);
+        if (app_ == nullptr) // detached by one of them
+            return;
+    }
+}
+
+void Game::beginChange(const std::string &name, const SceneChange &change, bool prepareFirst)
+{
+    loadingTarget_.clear(); // a new request replaces the wait (the scene waited for goes on being prepared)
+    if (!factories_.contains(name))
+    {
+        fail("changeScene: no scene named '" + name + "' (see addScene)");
+        return;
+    }
+    WhileLoading mode = change.whileLoading;
+    if (mode == WhileLoading::Default)
+        mode = !change.loadingScene.empty() ? WhileLoading::LoadingScene : whileLoading();
+    const std::string &loading = change.loadingScene.empty() ? loadingScene_ : change.loadingScene;
+    if (mode == WhileLoading::LoadingScene && (loading.empty() || loading == name))
+        mode = WhileLoading::Stay; // no loading scene, or a loading scene does not wait for itself
+    if (mode == WhileLoading::LoadingScene && !factories_.contains(loading))
+    {
+        fail("changeScene: no loading scene named '" + loading + "' (see addScene, setLoadingScene)");
+        return;
+    }
+    // Stay prepares nothing by itself (API-27) ; the others, and `changeSceneWhenReady`, start the preparation.
+    if ((mode != WhileLoading::Stay || prepareFirst) && sceneProgress(name).state == PrepareState::None && hasToPrepare(name))
+        prepareScene(name);
+    if (!waitingFor(name))
+    {
+        switchScene(name); // ready, failed, or nothing to prepare : at once
+        return;
+    }
+    loadingTarget_ = name;
+    waitMode_ = mode;
+    switch (mode)
+    {
+    case WhileLoading::LoadingScene:
+        if (sceneName_ != loading || !scene_ || !scene_->started_) // already shown : it stays
+            switchScene(loading);
+        break;
+    case WhileLoading::StartAnyway:
+        if (sceneName_ != name || !scene_ || scene_->started_) // the same one, already waiting : it goes on waiting
+            switchScene(name, false);
+        break;
+    default: // Stay : the current scene goes on
+        break;
+    }
+}
+
+void Game::advanceScenes()
+{
+    if (!nextScene_.empty())
+    {
+        const std::string name = std::exchange(nextScene_, {});
+        const SceneChange change = std::exchange(nextChange_, {});
+        beginChange(name, change, std::exchange(nextPrepare_, false));
+    }
+    if (loadingTarget_.empty() || app_ == nullptr || waitingFor(loadingTarget_))
+        return;
+    const std::string target = std::exchange(loadingTarget_, {});
+    if (waitMode_ == WhileLoading::StartAnyway && scene_ && sceneName_ == target && !scene_->started_)
+        startScene(); // ready (or failed : it reads its files)
+    else
+        switchScene(target);
 }
 
 // ── What a scene takes ───────────────────────────────────────────────────────

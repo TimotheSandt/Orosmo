@@ -25,6 +25,8 @@
 // Sounds declared by name like the actions (`static void sounds(Sounds &)`, `game.sounds()`), with rules against repetition and
 // a limit of voices, played by the same calls : `playSound("bounce")` ; `soundStats`. Does the physics keep up : `physicsStats`.
 // A scene prepared in advance (`static void preload(Preload &)`, `prepareScene`, `sceneProgress`) starts without freezing.
+// While it is being prepared (`WhileLoading`) : the current scene goes on, a loading scene is shown (`setLoadingScene`), or the
+// new scene starts with its own `loading` ; a scene may also prepare the next one and leave when it wants (`changeSceneWhenReady`).
 //
 // Alongside the scenes, for the whole game (added in main, started by `run`) :
 //   - `Service` : its own thread, never touches a scene ; talks through `publish` / `read` (autosave, network...) ;
@@ -684,6 +686,32 @@ struct LoadStats
     std::uint64_t preparations = 0; // `prepareScene` started
 };
 
+// ── Changing to a scene that is not ready (API-28) ───────────────────────────
+// What is shown while the scene asked by `changeScene` is being prepared. Only for a scene that has something to prepare (a
+// `static void preload`, or declared sounds not read yet) and is not ready : any other starts at once, as always.
+//   - Stay : the current scene goes on ; the change happens at the picture where the new one is ready. A scene not being
+//     prepared is not prepared : it starts at once and reads its files (as before API-28). `changeSceneWhenReady` prepares it.
+//   - LoadingScene : the loading scene (`Game::setLoadingScene`, or `SceneChange::loadingScene`), an ordinary scene, is shown
+//     until the new one is ready ; it reads `loadingTarget()` and `sceneProgress(loadingTarget())`. Its preparation is started.
+//   - StartAnyway : the new scene is made at once, but its `start` waits : its `loading(progress, dt)` is called at each picture
+//     instead of `update` (no `fixedUpdate`) ; `start` when it is ready. Its preparation is started.
+// A preparation that fails (a missing file) ends the wait : the scene starts and reads its files as if nothing had been
+// prepared (a missing file then stops the game, as it always did).
+enum class WhileLoading : std::uint8_t
+{
+    Default,      // the game's choice (`Game::setWhileLoading`, `Game::setLoadingScene`) ; nothing set : Stay
+    Stay,         // the current scene goes on
+    LoadingScene, // the loading scene is shown
+    StartAnyway,  // the new scene, with its `loading` until it is ready
+};
+
+// `changeScene("level", {.loadingScene = "loading"})`, `changeScene("level", {.whileLoading = WhileLoading::StartAnyway})`.
+struct SceneChange
+{
+    WhileLoading whileLoading = WhileLoading::Default;
+    std::string loadingScene{}; // instead of the game's ; given alone : `LoadingScene`
+};
+
 class Game;
 class Monitor;
 class Actions;
@@ -862,8 +890,14 @@ class Scene
     virtual void update([[maybe_unused]] float dt) {}
     // At the physics rate (60 per second by default), whatever the display does : movement, collisions, rules.
     virtual void fixedUpdate([[maybe_unused]] float dt) {}
-    // Once, before the scene is destroyed (change of scene, end of the game).
+    // Once, before the scene is destroyed (change of scene, end of the game) ; not if `start` was never called.
     virtual void stop() {}
+    // API-28 : a scene started with `WhileLoading::StartAnyway` : at each picture while it is being prepared, instead of
+    // `update` (it may show a view, a bar) ; `start` comes when it is ready.
+    virtual void loading([[maybe_unused]] const SceneProgress &progress, [[maybe_unused]] float dt) {}
+    // API-28 : a scene prepared by `prepareScene` is ready (called once, on the current scene and the monitors). Not called
+    // when its preparation failed (`sceneProgress(scene).error`).
+    virtual void onSceneReady([[maybe_unused]] std::string_view scene) {}
 
     // ── What the scene made (API-25) ──
     // Public, so that a monitor reads them : `currentScene()->objects()`. Only what this scene made (shapes, models, objects
@@ -1084,14 +1118,21 @@ class Scene
     void bind(const std::string &action, std::initializer_list<Input> inputs);
 
     // ── Game flow ──
-    // Takes effect at the start of the next picture (never in the middle of this scene's code). A scene being prepared
-    // (`prepareScene`) : the current one goes on until it is ready, then it starts at once.
-    void changeScene(std::string name);
+    // Takes effect at the start of the next picture (never in the middle of this scene's code). A scene that is not ready :
+    // see `WhileLoading` (by default, the current one goes on until a scene being prepared is ready). Asked again before it
+    // happens : the last request wins (the scene waited for goes on being prepared, see `dropPreparedScene`).
+    void changeScene(std::string name, SceneChange change = {});
+    // API-28 : prepares `name` if it is not, the current scene goes on, and changes to it at the picture where it is ready.
+    void changeSceneWhenReady(std::string name);
     void quit();
     // API-27 : the same as `Game::prepareScene`, `sceneProgress` and `dropPreparedScene`.
     void prepareScene(const std::string &name);
     SceneProgress sceneProgress(std::string_view name) const;
     void dropPreparedScene(std::string_view name);
+    // API-28 : `sceneProgress(name).ready()`.
+    bool sceneReady(std::string_view name) const;
+    // API-28 : the scene a change waits for (a loading scene reads it ; a scene started anyway : its own name) ; empty : none.
+    const std::string &loadingTarget() const;
     // An object of type T that survives scene changes (score, inventory, settings), created on first use.
     template <class T> T &data();
 
@@ -1152,6 +1193,7 @@ class Scene
 
     // API-27 : what its preparation made (null : none) ; kept while the scene lives, the rest freed with it.
     std::shared_ptr<detail::Prepared> prepared_;
+    bool started_ = false; // API-28 : `start` was called (a scene started anyway waits for its preparation)
     Entity placeLoaded(orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> loaded, const ModelDesc &desc,
                       const std::string &file, const std::string &call);
 
@@ -1174,7 +1216,8 @@ class Monitor : public Scene
 {
   protected:
     Monitor() { monitor_ = true; }
-    // The current scene (null between two scenes) ; the template gives it only if it is of that type.
+    // The current scene (null between two scenes, and while a scene started anyway waits for its preparation) ; the template
+    // gives it only if it is of that type.
     Scene *currentScene() const;
     template <class S> S *currentScene() const;
 };
@@ -1351,6 +1394,22 @@ class Game
     }
     float prepareBudget() const noexcept { return prepareBudget_; }
     LoadStats loadStats() const noexcept { return loads_; }
+    bool sceneReady(std::string_view scene) const { return sceneProgress(scene).ready(); }
+
+    // ── Changing to a scene that is not ready (API-28, see `WhileLoading`) ──
+    // The loading scene of the game (one of `addScene`) : shown by every `changeScene` that asks nothing else, while the scene
+    // asked is being prepared. Empty : none (back to `WhileLoading::Stay`). Before `run` / `attach`, or later.
+    Game &setLoadingScene(std::string scene);
+    const std::string &loadingScene() const noexcept { return loadingScene_; }
+    // What `changeScene` does by default (`Default` : `Stay`, or `LoadingScene` when a loading scene is set).
+    Game &setWhileLoading(WhileLoading whileLoading) noexcept
+    {
+        whileLoading_ = whileLoading;
+        return *this;
+    }
+    WhileLoading whileLoading() const noexcept;
+    // The scene a change waits for ; empty : none.
+    const std::string &loadingTarget() const noexcept { return loadingTarget_; }
 
     // ── Debug tools (API-25, simple_debug.cpp) ──
     // The engine's tools (orosmo/ui/debug_tools.hpp) in every game, opened and closed by a key (F12 by default) : console, the
@@ -1477,8 +1536,15 @@ class Game
     };
 
     void sampleInput();
-    void switchScene();
+    // `start` false (API-28, StartAnyway) : made, not started ; `startScene` later.
+    void switchScene(const std::string &name, bool start = true);
+    void startScene();
     void stopScene();
+    // API-28 : the request of `changeScene`, decided at the start of a picture ; the wait it leads to.
+    void advanceScenes();
+    void beginChange(const std::string &name, const SceneChange &change, bool prepareFirst);
+    bool hasToPrepare(const std::string &name) const; // something to read for it, not prepared yet
+    void noticeReady();                               // `onSceneReady` of the scenes prepared lately
     void release(Scene &scene); // threads, `stop()`, view, objects, meshes
     // What the scene and the monitors keep about destroyed objects goes (`releasing` frees its own).
     void forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasing);
@@ -1536,6 +1602,13 @@ class Game
     std::unique_ptr<Scene> scene_;
     std::string sceneName_;
     std::string nextScene_;
+    SceneChange nextChange_{};   // API-28 : options of the request
+    bool nextPrepare_ = false;   // `changeSceneWhenReady`
+    std::string loadingTarget_;  // the scene a change waits for
+    WhileLoading waitMode_ = WhileLoading::Stay;
+    std::string loadingScene_;
+    WhileLoading whileLoading_ = WhileLoading::Default;
+    std::vector<std::string> readyNotices_; // prepared lately : `onSceneReady`
     std::string error_;
 
     Board board_;
@@ -1648,7 +1721,7 @@ template <class T> T Scene::read() const
 
 template <class S> S *Monitor::currentScene() const
 {
-    return game_->sceneType_ == &Game::kType<S> ? static_cast<S *>(game_->scene_.get()) : nullptr;
+    return game_->sceneType_ == &Game::kType<S> && game_->scene_ && game_->scene_->started_ ? static_cast<S *>(game_->scene_.get()) : nullptr;
 }
 
 } // namespace oro
