@@ -696,13 +696,18 @@ Transform compose(const Transform &outer, const Transform &inner)
     return t;
 }
 
-Transform entryWorldTransform(const ResolvedGroup &group, const ResolvedEntry &entry, const Placement &fromCode)
+Transform placeEntry(const Placement &fromFile, const Transform &local, const Placement &fromCode)
 {
     Placement p;
-    p.position = fromCode.position ? fromCode.position : group.placement.position;
-    p.rotation = fromCode.rotation ? fromCode.rotation : group.placement.rotation;
-    p.scale = fromCode.scale ? fromCode.scale : group.placement.scale;
-    return compose(toTransform(p), entry.local);
+    p.position = fromCode.position ? fromCode.position : fromFile.position;
+    p.rotation = fromCode.rotation ? fromCode.rotation : fromFile.rotation;
+    p.scale = fromCode.scale ? fromCode.scale : fromFile.scale;
+    return compose(toTransform(p), local);
+}
+
+Transform entryWorldTransform(const ResolvedGroup &group, const ResolvedEntry &entry, const Placement &fromCode)
+{
+    return placeEntry(group.placement, entry.local, fromCode);
 }
 
 ReadText fileReader(std::string root)
@@ -751,6 +756,7 @@ struct Walk
             out.name = group->name.value_or("");
             out.path = groupPath;
             out.placement = group->placement;
+            out.defaults = group->defaults;
         }
         std::vector<const ObjectDesc *> chain;
         chain.push_back(&group->defaults);

@@ -84,7 +84,9 @@ dossier d'assets.
 Sections d'un objet : `META` (JSON compact, clés triées : nom, échelle, réglages d'ombre, structure du modèle, niveaux `lod` / `shadowLod`
 avec leur distance), `MESH` (un `.omesh` par niveau source), `TEXT` (une texture KTX2 par image et par usage : couleur sRGB, données et
 normales linéaires), `GLTF` (objet animé : le glTF d'origine en `.glb`). Un groupe n'a que `META` : index (nom, emplacement, entrées avec
-chemin du `.asset`, empreinte FNV-1a 64 bits et taille du fichier, repère local, réglages d'objet fixés par le groupe). Lecture : tout est
+chemin du `.asset`, empreinte FNV-1a 64 bits et taille du fichier, repère local, réglages d'objet fixés par le groupe `params` et, depuis
+le lot 22, `own` : les réglages d'ombre que le fichier de l'objet définit lui-même ; à la racine, `defaults` : ceux du groupe, qui deviennent
+les réglages du `oro::Group` chargé ; deux champs facultatifs, `formatVersion` inchangé, G667). Lecture : tout est
 vérifié avant usage (magie, CRC, tailles, indices) ; aucune lecture hors tampon (tests de troncature à chaque octet).
 Même plateforme, mêmes sources : mêmes octets (`tests/assets/object_asset_tests.cpp`) ; entre plateformes, non vérifié (G651).
 

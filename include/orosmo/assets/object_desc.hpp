@@ -228,6 +228,7 @@ struct ResolvedGroup
     std::string name;
     std::string path;
     Placement placement; // celui du JSON du groupe (rien : (0,0,0), échelle 1)
+    ObjectDesc defaults;  // API-22 : `defaults` du groupe racine, tels qu'écrits (réglages communs du `oro::Group` chargé)
     std::vector<ResolvedEntry> entries; // dans l'ordre : objets puis groupes imbriqués, chacun dans l'ordre du fichier
     bool operator==(const ResolvedGroup &) const = default;
 };
@@ -243,6 +244,8 @@ core::Result<ResolvedObject> resolveObjectFile(const std::string &path, const Re
 // Placement final d'une entrée : `fromCode` (donné par le jeu) l'emporte, champ par champ, sur le JSON du groupe ; ce qui manque
 // aux deux vaut (0,0,0), (0,0,0) et 1.
 Transform entryWorldTransform(const ResolvedGroup &group, const ResolvedEntry &entry, const Placement &fromCode = {});
+// La même règle à partir de l'emplacement écrit dans le fichier du groupe et du repère local d'une entrée (groupe compilé, API-22).
+Transform placeEntry(const Placement &fromFile, const Transform &local, const Placement &fromCode = {});
 
 // Lecteur sur disque : `root` + chemin ; kNotFound si le fichier n'existe pas, kIo sinon.
 ReadText fileReader(std::string root);

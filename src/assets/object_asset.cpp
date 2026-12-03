@@ -907,8 +907,35 @@ core::Result<LoadedObject> loadObjectSource(const ResolvedObject &r, const fs::p
 
 // ── Groupes ───────────────────────────────────────────────────────────────────
 
+ShadowParams shadowParamsOf(const ResolvedObject &o) { return ShadowParams{o.cast, o.mode, o.importance, o.maxDistance, o.isStatic}; }
+ShadowParams shadowParamsOf(const LoadedObject &o) { return ShadowParams{o.cast, o.mode, o.importance, o.maxDistance, o.isStatic}; }
+ShadowParams shadowParamsOf(const ShadowDesc &d) { return ShadowParams{d.cast, d.mode, d.importance, d.maxDistance, d.isStatic}; }
+
 namespace
 {
+Json shadowJson(const ShadowParams &o)
+{
+    Json p = Json::object();
+    if (o.cast)
+        p["cast"] = *o.cast;
+    if (o.mode)
+        p["mode"] = static_cast<int>(*o.mode);
+    if (o.importance)
+        p["importance"] = static_cast<int>(*o.importance);
+    if (o.maxDistance)
+        p["maxDistance"] = *o.maxDistance;
+    if (o.isStatic)
+        p["static"] = *o.isStatic;
+    return p;
+}
+
+ShadowParams readShadow(const Json &j)
+{
+    LoadedObject tmp;
+    readOptional(tmp, j);
+    return shadowParamsOf(tmp);
+}
+
 Json paramsJson(const ResolvedObject &o)
 {
     Json p = Json::object();
@@ -971,9 +998,11 @@ core::Result<CompiledGroup> compileGroup(const ResolvedGroup &group, const fs::p
                                {"position", jv(e.local.position)},
                                {"rotation", jv(e.local.rotation)},
                                {"scale", jv(e.local.scale)},
-                               {"params", paramsJson(e.object)}});
+                               {"params", paramsJson(e.object)},
+                               {"own", shadowJson(shadowParamsOf(e.standalone))}});
     }
     meta["entries"] = entries;
+    meta["defaults"] = shadowJson(shadowParamsOf(group.defaults.shadow));
     core::ContainerInfo info;
     info.formatVersion = kAssetFormatVersion;
     info.minReader = kAssetFormatVersion;
@@ -1030,8 +1059,12 @@ core::Result<GroupIndex> readGroupIndex(std::span<const std::byte> bytes, std::s
             x.params.importance = tmp.importance;
             x.params.maxDistance = tmp.maxDistance;
             x.params.isStatic = tmp.isStatic;
+            const auto own = e.find("own");
+            x.own = own != e.end() ? readShadow(*own) : shadowParamsOf(tmp);
             g.entries.push_back(std::move(x));
         }
+        if (const auto d = meta->find("defaults"); d != meta->end())
+            g.defaults = readShadow(*d);
         return g;
     });
 }

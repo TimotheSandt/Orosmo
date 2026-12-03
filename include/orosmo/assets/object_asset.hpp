@@ -103,6 +103,21 @@ struct CompiledGroup
 
 core::Result<CompiledGroup> compileGroup(const ResolvedGroup &group, const std::filesystem::path &root, const CompileOptions &options = {});
 
+// API-22 : réglages d'ombre facultatifs tels qu'un fichier les définit (absent : non défini). Sert à distinguer ce qu'un objet
+// définit lui-même (il l'emporte sur son groupe) de ce qu'il reçoit des `defaults` d'un groupe.
+struct ShadowParams
+{
+    std::optional<bool> cast;
+    std::optional<ShadowMode> mode;
+    std::optional<ShadowImportance> importance;
+    std::optional<float> maxDistance;
+    std::optional<bool> isStatic;
+    bool operator==(const ShadowParams &) const = default;
+};
+ShadowParams shadowParamsOf(const ResolvedObject &object);
+ShadowParams shadowParamsOf(const LoadedObject &object);
+ShadowParams shadowParamsOf(const ShadowDesc &shadow);
+
 // Réglages d'un objet que le groupe fixe pour chaque entrée (valeurs fusionnées) : ils s'appliquent par-dessus l'objet compilé.
 struct EntryParams
 {
@@ -122,12 +137,16 @@ struct GroupIndexEntry
     std::string name;
     Transform local;
     EntryParams params;
+    // API-22 : ce que le fichier de l'objet définit lui-même (sans les `defaults` des groupes). Clé `own` de l'index ; absente
+    // (index plus ancien) : les valeurs de `params`, comme si l'objet les avait toutes définies.
+    ShadowParams own;
 };
 
 struct GroupIndex
 {
     std::string name;
     Placement placement; // celui du JSON du groupe (le code du jeu l'emporte, `entryWorldTransform` côté desc)
+    ShadowParams defaults; // API-22 : réglages d'ombre des `defaults` du groupe racine (clé `defaults`, facultative)
     std::vector<GroupIndexEntry> entries;
 };
 
