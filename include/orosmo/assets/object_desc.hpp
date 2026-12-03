@@ -13,7 +13,7 @@
 //     "material": { "texture": "albedo.png", "textureMode": "override|fallback", "tint": [r,g,b,a] }, "scale": [x,y,z],
 //     "lod": [ { "mesh": "hero_lod1.glb", "distance": 20 } ], "autoLod": { "ratios": [0.5, 0.25], "distances": [20, 60], "error": 0.01 },
 //     "shadow": { "cast": true, "mode": "ordinary|dedicated", "importance": "hero|normal|minor", "maxDistance": 80, "static": false,
-//                 "lod": [ ... ], "autoLod": { ... } } }
+//                 "receive": true, "lod": [ ... ], "autoLod": { ... } } }    (`receive` : API-24, facultatif, défaut true)
 // Schéma 1 d'un groupe :
 //   { "version": 1, "name": "decor", "position": [..], "rotation": [degrés], "scale": [..], "defaults": { champs d'objet sans
 //     name/mesh/shape }, "objects": [ "a.object.json", { "ref": "b.object.json", "position": [..], "rotation": [..], "scale": [..] } ],
@@ -95,6 +95,7 @@ struct ShadowDesc
     std::optional<ShadowImportance> importance;
     std::optional<float> maxDistance; // mètres ; 0 : pas de limite
     std::optional<bool> isStatic;
+    std::optional<bool> receive; // reçoit les ombres (API-24) ; absent : oui
     std::optional<std::vector<LodEntry>> lod;
     AutoLodDesc autoLod;
     bool operator==(const ShadowDesc &) const = default;
@@ -182,6 +183,7 @@ struct ResolvedObject
     std::optional<ShadowImportance> importance;
     std::optional<float> maxDistance;
     std::optional<bool> isStatic;
+    std::optional<bool> receive; // absent : reçoit (défaut du moteur)
     std::vector<LodEntry> shadowLod;
     std::optional<ResolvedAutoLod> shadowAutoLod;
     bool operator==(const ResolvedObject &) const = default;

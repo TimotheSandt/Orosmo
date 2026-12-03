@@ -452,6 +452,8 @@ core::Result<Bytes> compileObject(const ResolvedObject &r, const fs::path &root,
         meta["maxDistance"] = *r.maxDistance;
     if (r.isStatic)
         meta["static"] = *r.isStatic;
+    if (r.receive)
+        meta["receive"] = *r.receive;
 
     std::vector<Bytes> meshes, gltfs;
     const auto texImage = [&]() -> core::Result<ImageData> {
@@ -653,6 +655,8 @@ void readOptional(LoadedObject &o, const Json &meta)
         o.maxDistance = num(*j);
     if (const Json *j = get("static"))
         o.isStatic = boolean(*j);
+    if (const Json *j = get("receive")) // API-24 : absent des fichiers plus anciens
+        o.receive = boolean(*j);
 }
 
 } // namespace
@@ -864,6 +868,7 @@ core::Result<LoadedObject> loadObjectSource(const ResolvedObject &r, const fs::p
     o.importance = r.importance;
     o.maxDistance = r.maxDistance;
     o.isStatic = r.isStatic;
+    o.receive = r.receive;
     if (r.shape)
     {
         o.shape = r.shape;
@@ -907,9 +912,9 @@ core::Result<LoadedObject> loadObjectSource(const ResolvedObject &r, const fs::p
 
 // ── Groupes ───────────────────────────────────────────────────────────────────
 
-ShadowParams shadowParamsOf(const ResolvedObject &o) { return ShadowParams{o.cast, o.mode, o.importance, o.maxDistance, o.isStatic}; }
-ShadowParams shadowParamsOf(const LoadedObject &o) { return ShadowParams{o.cast, o.mode, o.importance, o.maxDistance, o.isStatic}; }
-ShadowParams shadowParamsOf(const ShadowDesc &d) { return ShadowParams{d.cast, d.mode, d.importance, d.maxDistance, d.isStatic}; }
+ShadowParams shadowParamsOf(const ResolvedObject &o) { return ShadowParams{o.cast, o.mode, o.importance, o.maxDistance, o.isStatic, o.receive}; }
+ShadowParams shadowParamsOf(const LoadedObject &o) { return ShadowParams{o.cast, o.mode, o.importance, o.maxDistance, o.isStatic, o.receive}; }
+ShadowParams shadowParamsOf(const ShadowDesc &d) { return ShadowParams{d.cast, d.mode, d.importance, d.maxDistance, d.isStatic, d.receive}; }
 
 namespace
 {
@@ -926,6 +931,8 @@ Json shadowJson(const ShadowParams &o)
         p["maxDistance"] = *o.maxDistance;
     if (o.isStatic)
         p["static"] = *o.isStatic;
+    if (o.receive)
+        p["receive"] = *o.receive;
     return p;
 }
 
@@ -950,6 +957,8 @@ Json paramsJson(const ResolvedObject &o)
         p["maxDistance"] = *o.maxDistance;
     if (o.isStatic)
         p["static"] = *o.isStatic;
+    if (o.receive)
+        p["receive"] = *o.receive;
     return p;
 }
 } // namespace
@@ -1059,6 +1068,7 @@ core::Result<GroupIndex> readGroupIndex(std::span<const std::byte> bytes, std::s
             x.params.importance = tmp.importance;
             x.params.maxDistance = tmp.maxDistance;
             x.params.isStatic = tmp.isStatic;
+            x.params.receive = tmp.receive;
             const auto own = e.find("own");
             x.own = own != e.end() ? readShadow(*own) : shadowParamsOf(tmp);
             g.entries.push_back(std::move(x));
@@ -1103,6 +1113,7 @@ core::Result<LoadedGroup> loadGroup(std::span<const std::byte> bytes, const Read
         copy.importance = e.params.importance;
         copy.maxDistance = e.params.maxDistance;
         copy.isStatic = e.params.isStatic;
+        copy.receive = e.params.receive;
         out.objects.push_back(std::make_shared<const LoadedObject>(std::move(copy)));
     }
     out.index = std::move(*index);

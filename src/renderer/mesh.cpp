@@ -23,8 +23,9 @@ struct ModelBlock
     glm::mat4 model;
     glm::mat4 normalMatrix;
     glm::mat4 prevModel;
-    glm::uvec4 info; // x : identifiant d'objet
+    glm::uvec4 info; // x : identifiant d'objet ; y : réglages d'ombre (kNoReceiveBit)
 };
+constexpr std::uint32_t kNoReceiveBit = 1u; // shadow_receiver.glsl : le dessin ne reçoit pas d'ombre (API-24)
 static_assert(sizeof(glm::mat4) == 64);
 static_assert(offsetof(ModelBlock, model) == 0);
 static_assert(offsetof(ModelBlock, normalMatrix) == 64);
@@ -234,7 +235,7 @@ core::Result<> Mesh::prepareTransform(const glm::vec3 &origin, const TransformHi
     }
     // Les normales se transforment par l'inverse transposée de la partie 3x3 (juste aussi avec une échelle non uniforme) ; calculée
     // une fois par objet ici plutôt qu'à chaque sommet. Matrice non inversible (échelle nulle) : identité, la normale est inutile.
-    ModelBlock block{world, glm::mat4(1.0f), world, glm::uvec4(objectId_, 0u, 0u, 0u)};
+    ModelBlock block{world, glm::mat4(1.0f), world, glm::uvec4(objectId_, receivesShadows_ ? 0u : kNoReceiveBit, 0u, 0u)};
     block.model[3] -= glm::vec4(origin, 0.0f); // translation relative à `origin` (0 : repère monde)
     block.prevModel = block.model;
     if (history.frame != 0)

@@ -130,6 +130,19 @@ class Mesh
         transformDirty_ = true; // l'identifiant voyage dans le bloc du modèle
     }
     std::uint32_t objectId() const noexcept { return objectId_; }
+    // API-24 : le dessin reçoit-il les ombres du plugin d'ombres (défaut : oui) ? Un bit du bloc du modèle (`info.y`), lu par le
+    // programme récepteur (shadow_receiver.glsl) : faux, aucune image d'ombre n'assombrit ce maillage (cascades, deux résolutions,
+    // ombres dédiées, projecteurs), même pipeline. Comme la matrice, il voyage dans le bloc copié par CHAQUE dessin : un maillage
+    // partagé peut le changer entre deux `SceneRenderer::drawMesh`. Sans effet sur la projection d'ombre (caster) ni sans récepteur.
+    void setReceivesShadows(bool receives) noexcept
+    {
+        if (receives != receivesShadows_)
+        {
+            receivesShadows_ = receives;
+            transformDirty_ = true;
+        }
+    }
+    bool receivesShadows() const noexcept { return receivesShadows_; }
     // Matériau vu des AOV (REN-41) : mode de fusion (appliqué au pipeline : mélange sur la couleur, profondeur non écrite pour les
     // transparents) et AOV demandés explicitement ; un transparent n'écrit AUCUN AOV par défaut.
     void setAovMaterial(const AovMaterial &material) noexcept { aovMaterial_ = material; }
@@ -203,6 +216,7 @@ class Mesh
     std::vector<MotionHistory> history_ = std::vector<MotionHistory>(1);
     std::uint32_t historySlot_ = 0;
     std::uint32_t objectId_ = 0;
+    bool receivesShadows_ = true;
     AovMaterial aovMaterial_;
     std::array<std::byte, kModelBlockSize> modelBlock_{};
 };

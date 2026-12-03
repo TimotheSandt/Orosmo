@@ -62,6 +62,7 @@ struct LoadedObject
     std::optional<ShadowImportance> importance;
     std::optional<float> maxDistance;
     std::optional<bool> isStatic;
+    std::optional<bool> receive; // API-24 : reçoit les ombres ; absent : oui (anciens fichiers)
 };
 
 // Chemin du `.asset` d'un fichier source : `props/tree.object.json` -> `props/tree.asset` (même dossier, sortie en miroir).
@@ -112,6 +113,7 @@ struct ShadowParams
     std::optional<ShadowImportance> importance;
     std::optional<float> maxDistance;
     std::optional<bool> isStatic;
+    std::optional<bool> receive; // API-24 : reçoit les ombres ; absent : oui (anciens fichiers)
     bool operator==(const ShadowParams &) const = default;
 };
 ShadowParams shadowParamsOf(const ResolvedObject &object);
@@ -127,6 +129,7 @@ struct EntryParams
     std::optional<ShadowImportance> importance;
     std::optional<float> maxDistance;
     std::optional<bool> isStatic;
+    std::optional<bool> receive; // API-24 : reçoit les ombres ; absent : oui (anciens fichiers)
 };
 
 struct GroupIndexEntry

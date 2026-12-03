@@ -40,6 +40,10 @@ layout(set = 1, binding = 7, std140) uniform OrosmoShadowBlock
     OrosmoShadowTile dedicated[OROSMO_SHADOW_DEDICATED];
 } orosmoShadows;
 
+// API-24 : réglages d'ombre de l'objet (shadow_flags.glsl) ; bit 0 : l'objet ne reçoit pas d'ombre. Un bit par dessin, pas de
+// variante de pipeline.
+#include "shadow_flags.glsl"
+
 bool orosmoInsideTile(vec2 uv, vec4 rect, float margin)
 {
     return all(greaterThanEqual(uv, rect.xy + vec2(margin))) && all(lessThanEqual(uv, rect.zw - vec2(margin)));
@@ -72,6 +76,10 @@ float orosmoOrthoTile(mat4 matrix, vec4 rect, vec4 params, vec3 position, vec3 n
 // (normalisée) ; `toLight` : vers la lumière (directionnelle) ; `eye` : position de la caméra (repère des shaders).
 float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec3 eye)
 {
+    if ((shadowFlags & 1u) != 0u) // ne reçoit pas : aucune image d'ombre (cascades, deux résolutions, dédiées, projecteurs)
+    {
+        return 1.0;
+    }
     const int radius = int(orosmoShadows.filtering.x);
     const float margin = (float(radius) + 1.0) * orosmoShadows.atlas.x;
     const vec2 texel = vec2(orosmoShadows.atlas.x);

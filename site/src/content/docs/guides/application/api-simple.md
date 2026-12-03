@@ -146,7 +146,7 @@ ombre, un sol non ; `Shadow::Static` seul ne touche pas à cela.
 | Sujet | Drapeaux | Pour |
 | --- | --- | --- |
 | projette une ombre | `Cast`, `NoCast` | formes, modèles, lumières (cubes et sphères : oui par défaut, sols : non) |
-| reçoit les ombres | `Receive`, `NoReceive` | `Receive` : ce que fait tout objet ; `NoReceive` est refusé (G660) |
+| reçoit les ombres | `Receive`, `NoReceive` | formes et modèles (tous reçoivent par défaut) ; `NoReceive` : aucune ombre ne l'assombrit, il projette toujours la sienne |
 | ne bouge pas | `Static`, `Dynamic` | formes : l'ombre est dessinée une fois par une lumière en cache (voir plus bas) |
 | cache d'une lumière | `Cached`, `Uncached` | lumières |
 | image à soi | `Dedicated`, `Ordinary` | formes et modèles |
@@ -157,7 +157,13 @@ const Entity soleil = sunLight({-0.5f, -0.8f, -0.4f}).setShadow(Shadow::Cached).
 balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic | Shadow::Receive));
 const Entity sol = plane({.size = {12, 1, 12}}).setShadow(Shadow::Static);       // reçoit seulement
 sol.setShadow(Shadow::Cast);                                                       // en projette aussi
+const Entity eau = plane({.position = {0, 0.1, 0}}).setShadow(Shadow::NoReceive); // aucune ombre dessus
 ```
+
+`NoReceive` vaut pour toutes les ombres : cascades du soleil, ombres dédiées (`Hero`, `Dedicated`), lumières à deux images
+(`setShadowResolution({.fixed, .moving})`) et projecteurs. Le moteur ne fait pas un autre programme pour cela : c'est un
+bit de l'objet, lu par le shader qui reçoit les ombres, sur Vulkan comme sur OpenGL. Sur une lumière, `Receive` est
+accepté sans effet et `NoReceive` est refusé.
 
 Deux drapeaux contraires dans un appel (`Cast | NoCast`), un drapeau qui ne convient pas à l'objet (`Cached` sur une forme,
 `Static` sur un modèle ou une lumière) : l'appel entier est refusé, un message est écrit et rien ne change.
@@ -210,7 +216,7 @@ decor.setVisible(false);                                      // cache tout le d
 decor.move({0, 0, -5});                                       // décale tout le groupe
 ```
 
-- Le groupe peut ne pas définir un réglage (ombres : `Cast`, `Static`, `Dedicated`, `Hero`... ; `setShadowMaxDistance` ;
+- Le groupe peut ne pas définir un réglage (ombres : `Cast`, `Receive` / `NoReceive`, `Static`, `Dedicated`, `Hero`... ; `setShadowMaxDistance` ;
   `setLod` ; `setShadowLod` ; `setVisible`). Ce qu'il ne définit pas, les objets le gardent. `decor.unset(GroupSetting::Visible)`
   : le groupe arrête de le définir, les objets gardent ce qu'ils ont.
 - **Un objet qui règle lui-même une valeur la garde**, quoi que le groupe fasse ensuite. `objet.inherit(GroupSetting::Visible)`

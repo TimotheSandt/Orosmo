@@ -10,6 +10,8 @@ layout(set = 1, binding = 0) uniform sampler2D albedo;
 layout(location = 2) in vec3 color;
 #endif
 
+#include "shadow_flags.glsl" // API-24 : entrée lue même sans ombres (validation Vulkan)
+
 layout(location = 0) out vec4 FragColor;
 
 layout(push_constant) uniform Push

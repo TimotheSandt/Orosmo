@@ -657,12 +657,15 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                     {
                         if (ownShadow)
                             mesh->setModelMatrix(model); // le caster suit la dernière transformation donnée au maillage
-                        s.batches.add({(*entry)->mesh, (*entry)->material}, model);
+                        renderer::GpuInstance instance = renderer::makeGpuInstance(model);
+                        renderer::setReceivesShadows(instance, c.receiveShadows);
+                        s.batches.add({(*entry)->mesh, (*entry)->material}, instance);
                         return;
                     }
                 }
                 mesh->setHistorySlot(drawsOfMesh[mesh]++);
                 mesh->setModelMatrix(model);
+                mesh->setReceivesShadows(c.receiveShadows); // par dessin : le maillage peut être partagé
                 if (auto drawn = scene.drawMesh(*mesh); !drawn)
                 {
                     failure = drawn;
@@ -740,6 +743,9 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                         }
                 }
                 model->setTransform(world);
+                assets::RenderModel &drawable = model->renderModel(); // par dessin : le modèle peut être partagé
+                for (std::size_t i = 0; i < drawable.meshCount(); ++i)
+                    drawable.mesh(i).setReceivesShadows(c.receiveShadows);
                 if (c.castShadows && s.shadows != nullptr) // a proxy has placed its own
                     if (auto placed = s.placeModelCasters(c.model, *model); !placed)
                     {

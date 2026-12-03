@@ -63,6 +63,9 @@ struct MeshRenderer
     // dans le repère de l'entité. Le maillage ne doit être donné qu'à UNE entité.
     core::Vec3 dedicatedCenter{0.0f};
     float dedicatedRadius = 0.0f;
+    // API-24 : reçoit les ombres du plugin d'ombres (défaut : oui). Par entité, même si le maillage est partagé
+    // (`Mesh::setReceivesShadows` avant chaque dessin ; instance : `renderer::setReceivesShadows`). Ne change pas `castShadows`.
+    bool receiveShadows = true;
 };
 
 // Lumière. Position : celle de l'entité (Transform monde) ; `direction` (sens de PROPAGATION, comme les fabriques d'A75.10) est
@@ -112,6 +115,7 @@ struct AnimatedModelComponent
     core::Handle<anim::AnimatedModel> shadowModel{}; // comme `MeshRenderer::shadowModel` (`kSingle` seulement)
     core::Vec3 dedicatedCenter{0.0f};                // comme `MeshRenderer` : ombre dédiée si `dedicatedRadius` > 0
     float dedicatedRadius = 0.0f;
+    bool receiveShadows = true; // comme `MeshRenderer` ; `kCrowd` : une foule reçoit toujours (G671)
 };
 
 // Noms d'enregistrement dans le `scene::World` (registerRenderComponents).
@@ -152,7 +156,7 @@ template <> struct orosmo::core::Reflect<orosmo::app::MeshRenderer>
         return std::make_tuple(field("mesh", &T::mesh), field("mode", &T::mode), field("visible", &T::visible),
                                field("castShadows", &T::castShadows), field("staticShadow", &T::staticShadow),
                                field("shadowModel", &T::shadowModel), field("dedicatedCenter", &T::dedicatedCenter),
-                               field("dedicatedRadius", &T::dedicatedRadius));
+                               field("dedicatedRadius", &T::dedicatedRadius), field("receiveShadows", &T::receiveShadows));
     }
 };
 
@@ -192,6 +196,7 @@ template <> struct orosmo::core::Reflect<orosmo::app::AnimatedModelComponent>
         using T = orosmo::app::AnimatedModelComponent;
         return std::make_tuple(field("model", &T::model), field("mode", &T::mode), field("clip", &T::clip), field("time", &T::time),
                                field("visible", &T::visible), field("castShadows", &T::castShadows), field("shadowModel", &T::shadowModel),
-                               field("dedicatedCenter", &T::dedicatedCenter), field("dedicatedRadius", &T::dedicatedRadius));
+                               field("dedicatedCenter", &T::dedicatedCenter), field("dedicatedRadius", &T::dedicatedRadius),
+                               field("receiveShadows", &T::receiveShadows));
     }
 };

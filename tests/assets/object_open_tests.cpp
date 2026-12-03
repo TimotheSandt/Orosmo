@@ -319,4 +319,36 @@ TEST_SUITE("assets/object_open")
         CHECK(*index.entries[0].own.maxDistance == 9.0f);
         CHECK(index.defaults == as::ShadowParams{});
     }
+
+    TEST_CASE("API-24 shadow.receive reads the same from the JSON and from the .asset ; a group's defaults give it, the object's wins")
+    {
+        tests::TempDir dir{"api24"};
+        const fs::path root = dir.path / "assets";
+        const fs::path out = dir.path / "bin" / "assets";
+        fs::create_directories(root);
+        writeText(root / "floor.object.json", R"({"version":1,"shape":"plane","shadow":{"receive":false}})");
+        writeText(root / "box.object.json", R"({"version":1,"shape":"cube","shadow":{"receive":true}})");
+        writeText(root / "plain.object.json", R"({"version":1,"shape":"cube"})");
+        writeText(root / "set.group.json", R"({"version":1,"defaults":{"shadow":{"receive":false}},
+            "objects":["box.object.json","plain.object.json"]})");
+        as::BuildOptions options;
+        options.root = root;
+        options.out = out;
+        REQUIRE(tests::valueOf(as::buildAssets(options)).ok());
+        for (const auto files : {as::AssetFiles::kSources, as::AssetFiles::kCompiled})
+        {
+            const fs::path where = files == as::AssetFiles::kSources ? root : out;
+            const auto floor = tests::valueOf(as::openObject(where, "floor", files));
+            REQUIRE(floor.receive.has_value());
+            CHECK_FALSE(*floor.receive);
+            CHECK_FALSE(tests::valueOf(as::openObject(where, "plain", files)).receive.has_value()); // old files : absent
+            const auto group = tests::valueOf(as::openGroup(where, "set", files));
+            CHECK_FALSE(*group.defaults.receive);
+            REQUIRE(group.entries.size() == 2);
+            CHECK(*group.entries[0].object->receive);  // its own value wins
+            CHECK(*group.entries[0].own.receive);
+            CHECK_FALSE(*group.entries[1].object->receive); // the group's
+            CHECK_FALSE(group.entries[1].own.receive.has_value());
+        }
+    }
 }
