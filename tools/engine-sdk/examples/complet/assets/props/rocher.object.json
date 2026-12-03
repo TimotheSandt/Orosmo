@@ -2,7 +2,7 @@
   "version": 1,
   "name": "rocher",
   "mesh": "rocher.glb",
-  "material": { "texture": "pierre.png", "textureMode": "fallback", "tint": [0.75, 0.7, 0.65, 1] },
+  "material": { "texture": "pierre.png", "textureMode": "fallback", "tint": [1, 0.95, 0.9, 1] },
   "lod": [ { "mesh": "rocher_loin.glb", "distance": 25 } ],
   "autoLod": { "ratios": [0.5], "distances": [12] },
   "shadow": {
