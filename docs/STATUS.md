@@ -206,8 +206,10 @@ dossier vide, 5,77 s et 5,72 s ensuite (24 fichiers). Résultats : `make -j8 all
 667 / 667 cas (302 339 assertions) ; suites GPU `app/*`, `renderer/*`, `assets/*`, `anim/*` (OpenGL et Vulkan, `ENGINE_TEST_REQUIRE_GPU=1`)
 493 / 493 cas (82 897 assertions), tests de pixels des lots 4, 13, 14 et 24 inchangés ; `make check` vert ; `make -j8 e2e-init
 E2E_RELOAD_MAX=30` vert (capture `capture-exemple-debug` regardée : « dessin : 4 appels (2 objets instanciés), ombres : 9 appels ») ; site :
-`npm run build` (79 pages), `check-links`, `check-anchors` verts. Non vérifié : ASan / UBSan, Windows et macOS, clang-format (absent du
-poste), essai dans une vraie fenêtre.
+`npm run build` (79 pages), `check-links`, `check-anchors` verts ; ASan + UBSan (après `make fclean` et `make demo-fclean`, cas
+`API-26`, `API-01`, `API-06`, `API-10`, `API-14`, `API-24`, `Shadow casters`) : 26 / 26 cas (1 427 assertions), aucun message (le build
+sanitizer a d'abord échoué sur un faux positif `-Warray-bounds` de GCC 13, corrigé). Non vérifié : ASan / UBSan de toute la suite,
+Windows et macOS, clang-format (absent du poste), essai dans une vraie fenêtre.
 
 ## M8 lot L15 : démo, documentation, release (A79)
 
