@@ -33,6 +33,7 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace orosmo::renderer
@@ -207,8 +208,12 @@ class ShadowFeature : public RenderFeature
     // Programmes récepteurs : mesh.vert + mesh.frag (ou mesh_instanced.vert + mesh.frag instancié) avec OROSMO_SHADOWS.
     const std::shared_ptr<ShaderProgram> &receiverProgram() const noexcept { return receiverProgram_; }
     const std::shared_ptr<ShaderProgram> &instancedReceiverProgram() const noexcept { return instancedReceiverProgram_; }
-    // Variante réceptrice avec des définitions en plus (ex. forwardPlusDefines() : forward+ et ombres ensemble).
+    // Variante réceptrice avec des définitions en plus (ex. forwardPlusDefines() : forward+ et ombres ensemble). API-26 : une variante
+    // par (définitions, instancié) est compilée une fois puis gardée par le plugin et rendue à chaque appel (même programme, donc même
+    // pipeline dans le PipelineCache) : ajouter un objet d'un genre déjà vu ne compile rien.
     core::Result<std::shared_ptr<ShaderProgram>> receiverProgramWith(const std::vector<Define> &extraDefines, bool instanced = false) const;
+    // Variantes réceptrices gardées (les deux programmes de base compris).
+    std::size_t receiverVariantCount() const noexcept { return receiverVariants_.size(); }
 
     const ShadowStats &stats() const noexcept { return stats_; }
     ShadowStatus lightStatus(std::size_t lightIndex) const noexcept;
@@ -351,6 +356,8 @@ class ShadowFeature : public RenderFeature
     std::shared_ptr<ShaderProgram> copyProgram_;
     std::shared_ptr<ShaderProgram> receiverProgram_;
     std::shared_ptr<ShaderProgram> instancedReceiverProgram_;
+    // API-26 : variantes de receiverProgramWith, par (définitions dans l'ordre donné, instancié).
+    mutable std::map<std::pair<std::vector<Define>, bool>, std::shared_ptr<ShaderProgram>> receiverVariants_;
 
     rhi::TextureHandle atlas_;
     rhi::TextureHandle cache_;
