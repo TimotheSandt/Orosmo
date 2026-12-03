@@ -339,7 +339,8 @@ struct SceneRenderSystem::Impl
             {
                 const renderer::Mesh *mesh = instancer->mesh(w.mesh);
                 renderer::ObjectDesc desc;
-                desc.lodMeshes = {w.mesh};
+                // `assign` plutôt que `= {w.mesh}` : GCC 13 avec -fsanitize voit à tort une lecture hors limites (-Warray-bounds).
+                desc.lodMeshes.assign(1, w.mesh);
                 desc.localBounds = mesh->localBounds();
                 desc.transform = w.model;
                 if (auto added = casters->set.add(desc); !added)
