@@ -120,7 +120,7 @@ void update(float) override
     const SceneProgress p = sceneProgress("level");   // p.fraction : 0 à 1 ; p.current : ce qui est lu ou fait
     etat.avancement = p.fraction;                      // la vue .cui ne fait que l'afficher
     if (etat.jouer)
-        changeScene("level");                          // prête : immédiat ; pas encore : le menu continue jusqu'à ce qu'elle le soit
+        changeScene("level");                          // prête : immédiat ; pas encore : voir « Changer vers une scène pas prête »
 }
 ```
 
@@ -130,6 +130,60 @@ changement, `start` reprend tout cela sans rien relire (`game.loadStats()` le co
 erreur (`p.state == PrepareState::Failed`, `p.error` donne le fichier) sans arrêter le jeu ; `changeScene` charge alors la scène
 comme avant, et l'erreur arrête le jeu comme avant. Une scène préparée et jamais lancée garde ce qui a été fait jusqu'à
 `dropPreparedScene("level")` ou la fin du jeu.
+
+### Changer vers une scène pas prête
+
+Quand `changeScene` vise une scène qui a quelque chose à préparer (un `preload`, ou des sons déclarés pas encore lus) et qui
+n'est pas prête, trois façons d'attendre, au choix (`WhileLoading`). Une scène prête, ou sans rien à préparer, démarre toujours
+tout de suite.
+
+**1. Un écran de chargement** : une scène ordinaire, montrée pendant la préparation. Le moteur passe à la scène attendue dès
+qu'elle est prête.
+
+```cpp
+game.addScene<Chargement>("chargement");
+game.setLoadingScene("chargement");         // pour tout le jeu ; ou par appel : changeScene("level", {.loadingScene = "chargement"})
+
+struct Chargement : Scene
+{
+    ChargementState etat;
+    void start() override { showView(cui::ChargementView{.state = &etat}); }
+    void update(float) override
+    {
+        const SceneProgress p = sceneProgress(loadingTarget()); // loadingTarget() : la scène attendue
+        etat.avancement = p.fraction;                           // la vue .cui ne fait que l'afficher
+    }
+};
+```
+
+**2. La scène lancée tout de suite, avec son propre chargement** : elle est faite, mais son `start` attend ; à chaque image,
+`loading` est appelée à la place d'`update` (pas de `fixedUpdate`), puis `start` quand tout est prêt.
+
+```cpp
+changeScene("level", {.whileLoading = WhileLoading::StartAnyway}); // ou game.setWhileLoading(WhileLoading::StartAnyway)
+
+struct Level : Scene
+{
+    void loading(const SceneProgress &p, float dt) override { /* une vue, une barre, une animation */ }
+    void start() override { /* tout est prêt : rien n'est relu */ }
+};
+```
+
+**3. La scène actuelle demande la suivante et choisit quand partir** (une porte qui s'ouvre, une fin de partie) :
+
+```cpp
+prepareScene("level");                       // elle se prépare, le jeu continue
+if (sceneReady("level")) { /* ... */ }       // ou le rappel ci-dessous
+void onSceneReady(std::string_view scene) override { porteOuverte = true; } // une fois, quand elle est prête
+changeSceneWhenReady("level");               // part dès qu'elle est prête (et la prépare si ce n'est pas fait)
+```
+
+Sans réglage, `changeScene` garde le comportement d'avant (`WhileLoading::Stay`) : une scène en préparation est attendue sans
+rien montrer, la scène actuelle continue ; une scène qui n'a pas été préparée démarre tout de suite et lit ses fichiers (le jeu
+fige ce temps). Un nouveau `changeScene` pendant l'attente la remplace (la scène attendue reste préparée). Si la préparation
+échoue (fichier manquant), l'attente s'arrête et la scène démarre comme sans préparation : l'erreur arrête le jeu, avec son
+message. Les `Monitor` continuent pendant l'attente ; `loadingTarget()` leur dit ce qui est attendu, et `currentScene()` est
+nul tant qu'une scène lancée tout de suite attend son `start`.
 
 ## Actions
 
@@ -325,14 +379,15 @@ musique.fadeOut(2.0f);
 playSound("tir.wav", {.volume = 0.7f, .range = 40.0f});  // aussi .loop, .fadeIn, .mix, .distance
 ```
 
-Un `Sound` peut être gardé ou ignoré ; une fois fini, ses appels ne font rien. Un fichier illisible arrête le jeu avec son
-nom. `.distance` (2 m par défaut) est la distance jusqu'à laquelle un son placé garde son volume, qui est ensuite divisé
+Un `Sound` peut être gardé ou ignoré ; une fois fini, ses appels ne font rien. Un fichier qui existe mais ne se lit pas
+arrête le jeu avec son nom ; un fichier absent (qui n'est pas non plus le nom d'un son déclaré) est signalé une fois dans le
+journal, rien n'est joué. `.distance` (2 m par défaut) est la distance jusqu'à laquelle un son placé garde son volume, qui est ensuite divisé
 par deux à chaque doublement ; au-delà de `.range`, il est muet (0 : pas de limite).
 
 ### Sons déclarés
 
 Comme les actions, une scène (ou un `Monitor`) peut déclarer ses sons par un nom, avec leurs réglages, puis les jouer par ce
-nom. C'est utile pour un son joué souvent : ses règles évitent qu'il devienne inaudible quand il est lancé beaucoup de fois en
+nom, avec les mêmes appels qu'un fichier. C'est utile pour un son joué souvent : ses règles évitent qu'il devienne inaudible quand il est lancé beaucoup de fois en
 même temps.
 
 ```cpp
@@ -340,34 +395,41 @@ struct Niveau : Scene
 {
     static void sounds(Sounds &s)
     {
-        s.add("rebond", "sons/rebond.ogg", {.volume = 0.6f, .cooldown = 0.05f, .radius = 1.0f, .maxVoices = 4});
+        s.add("rebond", "sons/rebond.ogg", {.volume = 0.6f, .cooldown = 0.05f, .radius = 1.0f, .maxVoices = 8, .maxPerCooldown = 3});
         s.add("alarme", "sons/alarme.wav", {.loop = true, .maxVoices = 1, .whenFull = WhenFull::Refuse});
     }
 
     void update(float) override
     {
-        play("alarme");                      // non placé
-        playAt("rebond", positionOf(balle)); // placé
-        playOn("rebond", caisse);            // part de l'objet et le suit
+        playSound("alarme");                      // non placé
+        playSoundAt("rebond", positionOf(balle)); // placé
+        playSoundOn("rebond", caisse);            // part de l'objet et le suit
+        playSoundAt("rebond", ici, {.volume = 0.3f}); // plus bas ; le reste et les règles comme déclarés
         const SoundStats n = soundStats("rebond"); // played, tooSoon, tooMany, cut, ignored()
     }
 };
 ```
 
-- **Anti-répétition** : un son lancé moins de `cooldown` secondes après un de ses lancements acceptés, à moins de `radius`
-  mètres de lui, est ignoré (`radius` à 0 : où qu'il soit ; un son non placé est proche de tous). Le temps est celui **du
+`playSound("x")` cherche d'abord un son déclaré nommé `x` (de la scène, puis commun) ; sinon, `x` est un fichier. Des options
+données avec un nom déclaré remplacent, champ par champ, celles de la déclaration (un champ laissé à sa valeur par défaut ne
+remplace rien).
+
+- **Anti-répétition** : un son lancé moins de `cooldown` secondes après `maxPerCooldown` de ses lancements acceptés (1 par
+  défaut), chacun à moins de `radius` mètres de lui, est ignoré (`radius` à 0 : où qu'il soit ; un son non placé est proche de
+  tous). Avec `.maxPerCooldown = 3`, dix balles qui rebondissent au même endroit dans la même image en font entendre trois ;
+  espacés de plus de `cooldown`, tous les lancements sont entendus. Le temps est celui **du
   jeu** (les pas de la physique, plus la part du pas suivant dans `update`), pas celui de l'horloge : un jeu ralenti ou mis en
   pause joue ses sons à son rythme. Les lancements ignorés ne comptent pas comme « derniers lancements ».
 - **Voix** : `maxVoices` sons de ce nom au plus en même temps (0 : sans limite). Plein : `WhenFull::StopOldest` (défaut)
   coupe le plus ancien (fondu de 10 ms) et joue le nouveau, `WhenFull::Refuse` ignore le nouveau.
 - **Fichiers lus au démarrage** de la scène (ceux de `game.sounds()` et des `Monitor` au démarrage du jeu) : un fichier absent
   arrête le jeu tout de suite, avec le nom du son et du fichier, et non au premier lancement.
-- **Nom inconnu** : un message (une fois par nom), rien n'est joué, le jeu continue.
+- **Ni nom déclaré ni fichier** : un message (une fois par nom), rien n'est joué, le jeu continue.
 - **Sons communs** : `game.sounds().add(...)` dans `main` ; un son de la scène du même nom le masque. Les comptes
   (`soundStats`) d'une scène repartent de zéro à chaque entrée ; ceux des sons communs et d'un `Monitor` valent pour tout le jeu.
 - Mêmes règles que `playSound` : depuis le fil principal (`update`, `fixedUpdate`, `start`) ; un changement de scène arrête
-  tout. `playSound`, `playSoundAt`, `playSoundOn` et `playMusic` avec un fichier restent là, sans règle. `play(objet, "clip")`
-  (deux arguments) reste l'animation d'un modèle.
+  tout. Un fichier donné directement (`playSound("sons/x.ogg")`, `playMusic`) se joue sans règle. `play(objet, "clip")` est
+  l'animation d'un modèle.
 
 ### Volumes et catégories
 
@@ -632,7 +694,8 @@ l'image. Son interface est dessinée au-dessus mais ne reçoit pas encore les cl
 | Entities | les entités du monde avec leurs composants (position, maillage, lumière...), modifiables ; un objet nommé montre son nom : « balle (sphere) » |
 | Profiler | la scène et son nombre d'objets, les monitors, la durée des images, le rythme de la physique, puis les mesures nommées du moteur |
 
-Ils sont là en debug et en dev, pas dans la version finale. Ce qu'ils prennent ne va pas au jeu : la souris au-dessus du
+Ils sont là en debug et en dev, pas dans la version finale : là, la touche n'ouvre rien et l'écrit une fois dans le journal
+(`make exemple-run` construit l'exemple en debug). Ce qu'ils prennent ne va pas au jeu : la souris au-dessus du
 panneau, le clavier pendant qu'on écrit dans la console, et la touche qui les ouvre.
 
 ```cpp

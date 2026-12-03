@@ -249,6 +249,43 @@ assertions) ; `make check` vert ; `make -j8 e2e-init E2E_RELOAD_MAX=30` vert (ca
 et « La balle est prête » sous le bouton) ; site : `npm run build` (79 pages), `check-links` (7 880 liens), `check-anchors` (2 335 ancres) verts. ASan + UBSan (après `make fclean` et `make demo-fclean`, cas `API-27`, `API-22`, `API-26` et de skinning, OpenGL et Vulkan) : 32 / 32 cas (4 527 assertions), aucun message (le build sanitizer a d'abord échoué sur un faux positif `-Wstringop-overflow` de GCC 13 dans le test, corrigé). Non vérifié : Windows et macOS, clang-format (absent du poste),
 essai dans une vraie fenêtre.
 
+Lot 28 (branche `feat/API-28-sons-transitions`, depuis `feat/API-27-prechargement`) : réponses de l'auteur (2026-12-03) à A108,
+A110 et A111 : noms des sons, salves de sons, transitions de scène, F12 et `make exemple-run`.
+**Fait** : les sons déclarés se jouent par `Scene::playSound` / `playSoundAt` / `playSoundOn` (`play` / `playAt` / `playOn` retirés) :
+nom déclaré cherché d'abord (scène ou `Monitor`, puis commun), sinon fichier ; ni l'un ni l'autre : avertissement une fois, rien
+n'est joué, le jeu continue (avant : un fichier absent arrêtait le jeu) ; un fichier qui existe mais ne se lit pas arrête le jeu ;
+options données avec un nom déclaré : leurs champs non par défaut l'emportent (`Game::playNamed`, `playDeclared`,
+`src/app/simple_audio.cpp`). `SoundDesc::maxPerCooldown` (défaut 1 = règle du lot 23) : lancements acceptés ensemble dans
+`cooldown` et `radius`, refusés comptés dans `tooSoon`. Transitions (`src/app/simple_prepare.cpp`, `src/app/simple.cpp`) :
+`changeScene(nom, SceneChange)`, `WhileLoading` (`Default`, `Stay`, `LoadingScene`, `StartAnyway`), `Game::setLoadingScene` /
+`setWhileLoading` / `whileLoading` / `loadingTarget` / `sceneReady`, `Scene::changeSceneWhenReady` / `sceneReady` / `loadingTarget`,
+`virtual Scene::loading(const SceneProgress &, float)`, `virtual Scene::onSceneReady(std::string_view)` (`Game::advanceScenes`,
+`beginChange`, `noticeReady`, `startScene`) ; une scène jamais démarrée ne reçoit pas `stop` ; `Monitor::currentScene()` nul tant
+qu'une scène lancée tout de suite attend. `make exemple` / `exemple-run` en debug par défaut (`EXEMPLE_TYPE ?= debug`) ; dans une
+version sans outils de debug, leur touche l'écrit une fois dans le journal (`simple_debug.cpp`). Exemple complet : écran de
+chargement (`scenes/chargement.hpp`, `ChargementView.cui`, `chargement_state.hpp`, `game.setLoadingScene("chargement")`),
+`Menu::preload`, fin de la collecte en « porte » (`prepareScene("menu")`, animation, `onSceneReady`, `changeSceneWhenReady`),
+Échap de la balle et de la collecte par `changeSceneWhenReady("menu")`, compteur avec la scène attendue, rebond
+`maxVoices = 8, maxPerCooldown = 3`. A110 confirmé. Décisions : A112. Manques : G704 à G707 ; G701 en partie corrigé.
+Tests : 9 cas `API-28` : 3 dans `tests/app/simple_declared_sound_tests.cpp` (nom d'abord puis fichier, options ; 10 lancements au
+même endroit et à la même image avec `maxPerCooldown = 3` : 3 acceptés, refusés comptés dans `tooSoon`, lancements espacés de plus
+que `cooldown` tous entendus ; `maxPerCooldown` sous 1 ramené à 1), 5 dans `tests/app/simple_transition_tests.cpp` (1 sans GPU ;
+choix du jeu : `Stay` par défaut, `LoadingScene` dès `setLoadingScene` ; 4 en `app/simple/gpu`, OpenGL et Vulkan : scène de
+chargement pendant la préparation puis `start` sans relire de fichier, scène de chargement donnée par l'appel, la scène de
+chargement qui part ailleurs, cible au fichier manquant, scène de chargement inconnue ; `StartAnyway` avec `loading` à chaque image
+jusqu'à `start` ; porte : `sceneReady`, `onSceneReady`, `changeSceneWhenReady`), 1 dans
+`tests/app/simple_debug_tests.cpp` (message une fois de la touche sans outils) ; le cas `API-15` du fichier manquant attend
+maintenant un message et pas d'erreur.
+Résultats : `make -j8 all-debug` sans avertissement (chaque commit du lot compilé à part) ; `make -j8 demo-test-unit` 671 / 671 cas
+(302 385 assertions) ; suites GPU `app/*`, `renderer/*`, `assets/*`, `anim/*` (OpenGL et Vulkan, `ENGINE_TEST_REQUIRE_GPU=1`) 511 / 511
+cas (84 403 assertions) ; `make check` vert ; `make -j8 e2e-init E2E_RELOAD_MAX=30` vert (captures `capture-exemple` et
+`capture-exemple-debug` regardées : menu, « La balle est prête », compteur) ; site : `npm run build` (79 pages), `check-links`
+(7 880 liens), `check-anchors` (2 341 ancres) verts ; ASan + UBSan (après `make fclean` et `make demo-fclean`, cas
+`API-28`, `API-23`, `API-15`, `API-25`, `API-27`, OpenGL et Vulkan) : 45 / 45 cas (4 278 assertions), aucun message (UBSan a d'abord
+signalé une conversion vers un mauvais type dans le harnais du test des sons déclarés, `Harness::start` sur la scène « shadowed » du
+lot 23 : corrigé par `Harness::open`). Non vérifié : Windows et macOS, clang-format
+(absent du poste), essai dans une vraie fenêtre (écran de chargement et porte vus par les tests, pas à l'œil).
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

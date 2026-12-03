@@ -7,7 +7,7 @@ sidebar:
 
 Toutes les fonctions de l'API simple (`oro`), avec leur signature et leur comportement. Pour apprendre pas à pas : le guide
 [API simple](/guides/application/api-simple/). Signatures : `include/orosmo/app/simple.hpp` et `simple_audio.hpp` ; état du
-lot 27 (scènes préparées à l'avance).
+lot 28 (sons joués par leur nom avec `playSound`, salves de sons, transitions de scène).
 
 Conventions de ce document :
 - **[FP]** : fil principal seulement. L'appel fait depuis un fil qui tourne seul (`every`, `startThread`, `Service`) est refusé :
@@ -137,7 +137,9 @@ struct Niveau : Scene
     void start() override;               // une fois à l'entrée : créer objets, lumières, caméra (PAS dans le constructeur)
     void fixedUpdate(float dt) override; // à rythme fixe (60/s par défaut) : mouvements, collisions, règles
     void update(float dt) override;      // une fois par image : caméra, effets, interface
-    void stop() override;                // une fois avant la destruction (changement de scène, fin du jeu)
+    void stop() override;                // une fois avant la destruction (changement de scène, fin du jeu) ; pas si start n'a pas eu lieu
+    void loading(const SceneProgress &p, float dt) override; // lot 28 : lancée par WhileLoading::StartAnyway, avant son start
+    void onSceneReady(std::string_view scene) override;       // lot 28 : une scène préparée par prepareScene est prête
 };
 ```
 
@@ -146,13 +148,15 @@ Le constructeur d'une scène ne doit appeler aucun appel du moteur (`app()` y d�
 ### Ordre exact dans une image (`Application::frame` + rappels de `Game::attach`)
 
 1. **Début d'image** (`onFrameStart`) : places exactes remises (fin du lissage précédent) → lecture clavier, souris, manette →
-   prise des demandes `onMainThread` → **changement de scène demandé** (stop de l'ancienne, `start` de la nouvelle) → exécution des
+   prise des demandes `onMainThread` → préparations (lot 27) → `onSceneReady` des scènes devenues prêtes (lot 28) → **changement
+   de scène demandé ou attente qui finit** (stop de l'ancienne, `start` de la nouvelle ; voir `WhileLoading`) → exécution des
    demandes `onMainThread` (celles de la scène quittée sont jetées) → rythme de physique de la scène appliqué → lecture des actions.
 2. Bibliothèque de jeu rechargeable (`src/game/`), si le projet en a une.
 3. **`fixedUpdate` 0 à n fois** (selon le temps écoulé) : la scène, puis chaque monitor. Un appui ou un relâché est vu par
    exactement un pas.
 4. Places affichées « entre deux pas » (lissage), statistiques d'images.
-5. **`update(dt)`** : la scène, puis chaque monitor. `dt` réel, borné à 250 ms.
+5. **`update(dt)`** : la scène (ou son `loading(progress, dt)` tant qu'une scène lancée tout de suite attend), puis chaque
+   monitor. `dt` réel, borné à 250 ms.
 6. Transformations recalculées, caméra appliquée, choix des niveaux de détail et distances d'ombre, son (places, obstacles).
 7. Interface (`.cui`) mise à jour, puis rendu.
 
@@ -182,7 +186,10 @@ reste (une écriture par la référence `position(e)` égale à la valeur affich
 
 | Signature | Rôle / contraintes |
 | --- | --- |
-| `void changeScene(std::string name)` [S, FP] | Au **début de l'image suivante**, jamais au milieu du code de la scène. Nom inconnu : le jeu s'arrête (« no scene named »). Scène en préparation (`prepareScene`) : la scène actuelle continue jusqu'à ce qu'elle soit prête, puis le changement se fait à cette image. |
+| `void changeScene(std::string name, SceneChange change = {})` [S, FP] | Au **début de l'image suivante**, jamais au milieu du code de la scène. Nom inconnu : le jeu s'arrête (« no scene named »). Scène pas prête : selon `change.whileLoading` (voir « Changer vers une scène pas prête » plus bas) ; par défaut, la scène actuelle continue jusqu'à ce qu'une scène en préparation soit prête. Une nouvelle demande avant le changement remplace la précédente. |
+| `void changeSceneWhenReady(std::string name)` [S, FP] | Lot 28 : la prépare si elle ne l'est pas, la scène actuelle continue, changement à l'image où elle est prête (en échec : changement, la scène lit ses fichiers). |
+| `bool sceneReady(std::string_view name) const` [S] ; `bool Game::sceneReady(std::string_view) const` | `sceneProgress(name).ready()`. |
+| `const std::string &loadingTarget() const` [S] ; `Game::loadingTarget()` | La scène qu'un changement attend (lue par une scène de chargement, un monitor ; une scène lancée tout de suite : son propre nom) ; vide sinon. |
 | `void quit()` [S, FP] | Fin du jeu (la scène reçoit `stop()`). |
 | `const std::string &sceneName() const` [S] | Nom de la scène courante. |
 | `template <class View> void showView(View view)` [S] | Affiche une vue `.cui` (affichage en jeu ; la manette reste au jeu). Dans un `Monitor` : par-dessus tout, sans entrées. |
@@ -236,8 +243,40 @@ de textures, les images décodées par le fil), les sons (dans le cache des sons
 avec `mesh("fichier")`, `Shape::texture` et les sons le trouvent. Ce qu'elle n'a pas pris reste tant qu'elle vit (un objet créé
 plus tard en profite) et est libéré à sa fin. Une scène préparée et jamais lancée garde tout jusqu'à `dropPreparedScene` ou la
 fin du jeu. Une préparation n'est jamais une erreur du jeu : un fichier manquant donne `Failed` et un avertissement ; `changeScene`
-vers cette scène charge alors comme sans préparation (et l'erreur arrête le jeu comme avant). Pas d'écran d'attente fourni : la
-scène actuelle continue et peut afficher `sceneProgress`. Limites : G699 à G703.
+vers cette scène charge alors comme sans préparation (et l'erreur arrête le jeu comme avant). Limites : G699 à G703.
+
+### Changer vers une scène pas prête (lot 28)
+
+```cpp
+enum class WhileLoading : std::uint8_t { Default, Stay, LoadingScene, StartAnyway };
+struct SceneChange {
+    WhileLoading whileLoading = WhileLoading::Default; // Default : le choix du jeu
+    std::string loadingScene{};                        // à la place de celle du jeu ; donnée seule : LoadingScene
+};
+changeScene("balle", {.loadingScene = "chargement"});
+changeScene("niveau", {.whileLoading = WhileLoading::StartAnyway});
+```
+
+| Signature | Rôle / contraintes |
+| --- | --- |
+| `Game &Game::setLoadingScene(std::string scene)` ; `const std::string &loadingScene() const` | La scène de chargement du jeu (une scène de `addScene`) ; choisit aussi `LoadingScene` par défaut. Vide : aucune (`Stay`). Avant ou après `run` / `attach`. Inconnue au moment de s'en servir : le jeu s'arrête (« no loading scene named »). |
+| `Game &Game::setWhileLoading(WhileLoading)` ; `WhileLoading whileLoading() const` | Le défaut de `changeScene` (`Default` : `Stay`, ou `LoadingScene` si une scène de chargement est réglée). |
+| `virtual void loading(const SceneProgress &progress, float dt)` | Scène lancée avec `StartAnyway` : à chaque image à la place d'`update`, jusqu'à ce qu'elle soit prête ; pas de `fixedUpdate`. Ce qu'elle crée reste. |
+| `virtual void onSceneReady(std::string_view scene)` | Une fois, au début de l'image où la préparation de `scene` devient prête, sur la scène en cours (si elle a démarré) et les monitors, avant le changement de scène. Pas appelé en cas d'échec. |
+
+Seulement pour une scène qui a quelque chose à préparer (un `preload` non vide, ou des sons déclarés pas encore lus) et qui
+n'est pas prête ; sinon (rien à préparer, prête, en échec), le changement est immédiat quel que soit le mode.
+
+| Mode | Pendant la préparation | Prépare d'office |
+| --- | --- | --- |
+| `Stay` (défaut sans réglage) | la scène actuelle continue ; changement à l'image où c'est prêt | non (une scène non préparée démarre tout de suite et lit ses fichiers, G706) ; `changeSceneWhenReady` : oui |
+| `LoadingScene` | la scène de chargement (scène ordinaire, démarrée tout de suite ; déjà affichée : elle reste) lit `loadingTarget()` et `sceneProgress(loadingTarget())` ; le moteur part dès que c'est prêt | oui |
+| `StartAnyway` | la scène est faite, son `start` attend ; `loading(progress, dt)` à chaque image ; `Monitor::currentScene()` nul | oui |
+
+Cas : un changement demandé pendant l'attente (par la scène de chargement aussi) la remplace, la scène attendue reste préparée ;
+préparation en échec : l'attente finit, la scène démarre en lisant ses fichiers (un fichier manquant arrête le jeu, comme
+avant) ; une scène quittée avant son `start` ne reçoit pas `stop` ; la première scène (`run`) démarre toujours tout de suite.
+Limites : G705, G706. Décisions : A112.
 
 ---
 
@@ -603,10 +642,15 @@ tout marche en silence et les sons avancent au temps des images. **Un fichier il
 
 | Signature | Rôle |
 | --- | --- |
-| `Sound playSound(const std::string &file, const SoundOptions &options = {})` | Non placé, entendu pareil partout. |
-| `Sound playSoundAt(const std::string &file, Position where, const SoundOptions &options = {})` | Placé en 3D (plus faible au loin, gauche/droite). |
-| `Sound playSoundOn(const std::string &file, Entity object, const SoundOptions &options = {})` | Part de l'objet et le suit. |
-| `Sound playMusic(const std::string &file, const SoundOptions &options = {})` | Non placé, en boucle, mix `Music`. |
+| `Sound playSound(const std::string &sound)` ; `Sound playSound(const std::string &sound, const SoundOptions &options)` | Non placé, entendu pareil partout. |
+| `Sound playSoundAt(const std::string &sound, Position where)` ; `(..., Position where, const SoundOptions &options)` | Placé en 3D (plus faible au loin, gauche/droite). |
+| `Sound playSoundOn(const std::string &sound, Entity object)` ; `(..., Entity object, const SoundOptions &options)` | Part de l'objet et le suit. |
+| `Sound playMusic(const std::string &file, const SoundOptions &options = {})` | Un fichier ; non placé, en boucle, mix `Music`. |
+
+`sound` (lot 28) : le nom d'un son déclaré (scène ou monitor, puis commun) est cherché d'abord, joué avec ses règles ; sinon c'est
+un fichier. Ni l'un ni l'autre : message une fois, `Sound` vide, le jeu continue. Un fichier qui existe mais ne se lit pas : arrêt
+du jeu avec son nom. Des options données avec un nom déclaré remplacent, champ par champ, celles de la déclaration (un champ à sa
+valeur par défaut ne remplace rien, G704) ; les règles restent.
 
 ```cpp
 struct SoundOptions {
@@ -669,16 +713,15 @@ Comme les actions : une scène (ou un monitor) déclare ses sons par un nom dans
 ```cpp
 static void sounds(Sounds &s)
 {
-    s.add("rebond", "sons/rebond.ogg", {.volume = 0.6f, .cooldown = 0.05f, .radius = 1.0f, .maxVoices = 4});
+    s.add("rebond", "sons/rebond.ogg", {.volume = 0.6f, .cooldown = 0.05f, .radius = 1.0f, .maxVoices = 8, .maxPerCooldown = 3});
 }
+// joué par son nom (lot 28) : playSound("rebond"), playSoundAt("rebond", position), playSoundOn("rebond", objet)
 ```
 
 | Signature | Rôle |
 | --- | --- |
 | `Sounds &Sounds::add(const std::string &name, const std::string &file, const SoundDesc &desc = {})` | Déclare (ou remplace) un son. Nom ou fichier vide : message, rien. |
-| `Sound play(const std::string &sound)` [S, FP] | Non placé. |
-| `Sound playAt(const std::string &sound, Position where)` [S, FP] | Placé. |
-| `Sound playOn(const std::string &sound, Entity object)` [S, FP] | Part de l'objet et le suit. |
+| `playSound`, `playSoundAt`, `playSoundOn` (voir « Jouer ») [S, FP] | Un nom déclaré est cherché d'abord (scène ou monitor, puis commun) ; joué avec ses règles. |
 | `SoundStats soundStats(std::string_view sound) const` [S, FP] | Ce que sont devenus ses lancements ; zéro pour un nom inconnu. |
 
 ```cpp
@@ -695,20 +738,23 @@ struct SoundDesc {
     float cooldown = 0.0f;                        // secondes du jeu
     float radius = 0.0f;                          // mètres ; 0 : où qu'il soit
     int maxVoices = 0;                            // 0 : sans limite
+    int maxPerCooldown = 1;                       // lot 28 : lancements acceptés ensemble (moins de 1 : 1)
     WhenFull whenFull = WhenFull::StopOldest;
 };
 struct SoundStats { std::uint64_t played, tooSoon, tooMany, cut; std::uint64_t ignored() const noexcept; };
 ```
 
-- **Anti-répétition** : ignoré (`tooSoon`) s'il a été accepté il y a moins de `cooldown` secondes à moins de `radius` mètres ; un son
-  non placé est proche de tous. Temps **du jeu** (pas de la physique, plus la part du pas suivant dans `update`), pas l'horloge.
+- **Anti-répétition** : ignoré (`tooSoon`) si `maxPerCooldown` lancements (1 par défaut) ont été acceptés il y a moins de
+  `cooldown` secondes, chacun à moins de `radius` mètres ; un son non placé est proche de tous. Dix lancements au même endroit dans
+  la même image avec `maxPerCooldown = 3` : trois joués, sept dans `tooSoon`. Temps **du jeu** (pas de la physique, plus la part du pas suivant dans `update`), pas l'horloge.
 - **Voix** : au plus `maxVoices` de ce nom à la fois. Plein : `StopOldest` coupe le plus ancien (fondu de 10 ms, compté dans
   `cut`), `Refuse` ignore le nouveau (`tooMany`).
 - **Fichiers lus au démarrage** de la scène (communs et monitors : à `run` / `attach`) : un fichier absent arrête le jeu à ce
   moment, avec le nom du son.
-- **Nom inconnu** : message une fois par nom, `Sound` vide, le jeu continue.
+- **Ni nom déclaré ni fichier existant** : message une fois par nom, `Sound` vide, le jeu continue.
 - Comptes et historique d'une scène : remis à zéro à chaque entrée ; ceux des sons communs et des monitors : pour tout le jeu.
-- `play(nom)` (un argument) est le son ; `play(modèle, "clip", ...)` reste l'animation (§5).
+- `play(modèle, "clip", ...)` est l'animation (§5) ; `play` / `playAt` / `playOn` du lot 23 sont devenus `playSound` /
+  `playSoundAt` / `playSoundOn` (lot 28).
 
 Avancé (`Game`) : `orosmo::audio::Mixer &mixer() noexcept`, `Game &setManualSoundRendering(bool manual = true) noexcept`
 (le programme rend lui-même le son : aucune carte ouverte), `std::uint64_t occlusionsComputed() const noexcept`.
@@ -1007,8 +1053,8 @@ exception ni état global.
 | Situation | Effet |
 | --- | --- |
 | `run("x")` avec une scène inconnue | Message sur `stderr`, `run` rend `EXIT_FAILURE` sans ouvrir de fenêtre. |
-| `changeScene` vers un nom inconnu | Arrêt du jeu. |
-| Fichier de modèle, de texture ou de son illisible | Poignée vide (son : `Sound` vide) et **arrêt du jeu** avec le nom du fichier. |
+| `changeScene` vers un nom inconnu, ou une scène de chargement inconnue | Arrêt du jeu. |
+| Fichier de modèle, de texture ou de son illisible | Poignée vide (son : `Sound` vide) et **arrêt du jeu** avec le nom du fichier. Son : un fichier **absent** (et qui n'est pas un nom déclaré) est seulement signalé une fois (lot 28). |
 | `object` / `loadGroup` : fichier absent, JSON invalide, version trop récente, `.asset` non compilé | Poignée vide, message (fichier, dossier, « lancez `orosmo build-assets` ») et arrêt (G664 : pas de variante « essayer »). |
 | `showView` / `showMenu` refusé | Arrêt du jeu. |
 | Action inconnue | Arrêt en debug/dev ; message une fois et faux en version finale. |
@@ -1021,5 +1067,5 @@ exception ni état global.
 | `position(e)` / `scale(e)` d'un objet détruit | Avertissement, référence vers une valeur factice (l'écriture est perdue). |
 | `setPhysicsRate` hors de 1..1000 | Borné en silence. |
 | Son déclaré : fichier illisible | **Arrêt du jeu** au démarrage de la scène (commun : `attach` échoue). |
-| Son déclaré : nom inconnu | Message une fois, `Sound` vide, le jeu continue. |
+| `playSound` : ni nom déclaré ni fichier existant | Message une fois, `Sound` vide, le jeu continue. |
 | Son déclaré ignoré par ses règles | `Sound` vide, compté dans `soundStats`. |
