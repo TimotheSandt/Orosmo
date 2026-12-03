@@ -5,6 +5,7 @@
 #include "audio/test_sounds.hpp"
 #include "renderer/repo_paths.hpp"
 #include "rhi/backends.hpp"
+#include "support/result_support.hpp"
 #include "support/temp_dir.hpp"
 #include "support/test_support.hpp"
 
@@ -20,12 +21,14 @@
 #include <orosmo/ui/layout.hpp>
 #include <orosmo/anim/animated_model.hpp>
 #include <orosmo/app/scene_render_system.hpp>
+#include <orosmo/assets/asset_build.hpp>
 #include <orosmo/assets/model.hpp>
 #include <orosmo/renderer/camera.hpp>
 
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -1943,6 +1946,8 @@ struct Probe : Scene
     using Scene::cube;
     using Scene::exists;
     using Scene::group;
+    using Scene::loadGroup;
+    using Scene::object;
     using Scene::model;
     using Scene::plane;
     using Scene::setCastShadows;
@@ -3045,5 +3050,229 @@ TEST_SUITE("app/simple/gpu")
             CHECK_FALSE(shapeOf(h, a)->staticShadow);
             CHECK(shapeOf(h, a)->shadowModel == orosmo::core::Handle<orosmo::anim::AnimatedModel>{});
         }
+    }
+}
+
+// ── API-22 : objects and groups described by files, read as JSON (development) or as .asset (final build) ─────────
+namespace
+{
+// A project's assets folder (`root`) and its compiled copy (`out`), as `make release` writes it.
+struct AssetsProject
+{
+    tests::TempDir dir{"api22_gpu"};
+    std::filesystem::path root = dir.path / "assets";
+    std::filesystem::path out = dir.path / "bin" / "assets";
+
+    AssetsProject()
+    {
+        namespace as = orosmo::assets;
+        std::filesystem::create_directories(root / "props");
+        REQUIRE(as::saveGltf(makePlate(1.0f), root / "props" / "plate.glb").has_value());
+        REQUIRE(as::saveGltf(makePlate(0.5f), root / "props" / "plate_far.glb").has_value());
+        REQUIRE(as::saveGltf(makePlate(0.25f), root / "props" / "plate_shadow.glb").has_value());
+        orosmo::renderer::Image image;
+        image.width = image.height = 4;
+        image.rgba.assign(64, std::uint8_t{180});
+        REQUIRE(orosmo::renderer::savePng(image, root / "props" / "wood.png").has_value());
+        const auto write = [this](const char *file, const char *text) { std::ofstream(root / file, std::ios::binary) << text; };
+        write("props/plate.object.json", R"({"version":1,"mesh":"plate.glb","scale":[2,2,2],
+            "lod":[{"mesh":"plate_far.glb","distance":2}],
+            "shadow":{"cast":true,"importance":"hero","lod":[{"mesh":"plate_shadow.glb","distance":3}]}})");
+        write("props/box.object.json", R"({"version":1,"shape":"cube","scale":[1,2,1],
+            "material":{"texture":"wood.png","tint":[0.9,0.4,0.2,1]},"shadow":{"static":false,"maxDistance":5}})");
+        write("props/crate.object.json", R"({"version":1,"shape":"cube"})");
+        write("decor.group.json", R"({"version":1,"name":"decor","position":[10,0,0],
+            "defaults":{"shadow":{"cast":false,"static":true}},
+            "objects":[{"ref":"props/box.object.json","position":[1,0,0]},
+                       {"ref":"props/crate.object.json","position":[0,0,2],"scale":[2,2,2]}]})");
+        as::BuildOptions options;
+        options.root = root;
+        options.out = out;
+        options.compile.texture.uastcLevel = 0;
+        options.compile.texture.zstd = false;
+        const auto report = tests::valueOf(as::buildAssets(options));
+        REQUIRE(report.ok());
+    }
+};
+
+// What a test sees of an object, to compare the two kinds of files.
+struct Seen
+{
+    bool casts = false, fixed = false, dedicated = false, lodSwitched = false, shadowLod = false;
+    Vec3 scale{0.0f};
+    bool operator==(const Seen &) const = default;
+};
+} // namespace
+
+TEST_SUITE("app/simple/gpu")
+{
+    TEST_CASE("API-22 object() reads the JSON in development and the .asset in the final build : same mesh, levels and shadows")
+    {
+        REQUIRE_GPU_ALLOWED();
+        AssetsProject project;
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            std::vector<std::pair<Seen, Seen>> results;
+            for (const AssetFiles files : {AssetFiles::Sources, AssetFiles::Compiled})
+            {
+                CAPTURE(static_cast<int>(files));
+                Harness h(backend);
+                h.game.enableShadows(ShadowQuality::Low);
+                h.game.setAssetFiles(files).setAssetDirectory(files == AssetFiles::Sources ? project.root : project.out);
+                CHECK(h.game.assetFiles() == files);
+                Entity plate{}, box{}, far{};
+                h.game.data<Hooks>().start = [&](Probe &s) {
+                    s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+                    plate = s.object("props/plate", {.position = {0.0f, 0.0f, -5.0f}});
+                    box = s.object("props/box", {.position = {0.0f, 0.0f, -1.0f}});
+                    far = s.object("props/box.object.json", {.position = {0.0f, 0.0f, -10.0f}}); // a suffix is fine
+                };
+                h.game.addScene<Probe>("probe");
+                h.start("probe");
+                REQUIRE(h.game.error().empty());
+                REQUIRE(plate.exists());
+                REQUIRE(box.exists());
+                const auto animated = [&] { return std::as_const(h.application->world()).get(plate, h.application->components().animatedModel); };
+                REQUIRE(animated() != nullptr);
+                const auto base = animated()->model;
+                h.frames(2);
+                Seen p;
+                p.casts = animated()->castShadows;
+                p.dedicated = animated()->dedicatedRadius > 0.0f; // importance hero
+                p.lodSwitched = animated()->model != base;        // 5 m > 2 m : the simpler mesh of the file
+                p.shadowLod = animated()->shadowModel != orosmo::core::Handle<orosmo::anim::AnimatedModel>{};
+                p.scale = plate.scale();
+                Seen b;
+                b.casts = shapeOf(h, box)->castShadows; // within its 5 m
+                b.fixed = shapeOf(h, box)->staticShadow;
+                b.scale = box.scale();
+                CHECK(p.casts);
+                CHECK(p.dedicated);
+                CHECK(p.lodSwitched);
+                CHECK(p.shadowLod);
+                CHECK(p.scale == Vec3{2.0f});
+                CHECK(b.scale == Vec3{1.0f, 2.0f, 1.0f});
+                CHECK(b.casts);
+                CHECK_FALSE(b.fixed);
+                CHECK_FALSE(shapeOf(h, far)->castShadows); // beyond the 5 m of its file
+                results.emplace_back(p, b);
+            }
+            REQUIRE(results.size() == 2);
+            CHECK(results[0].first == results[1].first);
+            CHECK(results[0].second == results[1].second);
+        }
+    }
+
+    TEST_CASE("API-22 loadGroup : objects placed in the group, the file's defaults are the group's, the object's own wins ; the code places it")
+    {
+        REQUIRE_GPU_ALLOWED();
+        AssetsProject project;
+        for (const rhi::Backend backend : tests::backendsToRun())
+            for (const AssetFiles files : {AssetFiles::Sources, AssetFiles::Compiled})
+            {
+                CAPTURE(rhi::toString(backend));
+                CAPTURE(static_cast<int>(files));
+                Harness h(backend);
+                h.game.enableShadows(ShadowQuality::Low);
+                h.game.setAssetFiles(files).setAssetDirectory(files == AssetFiles::Sources ? project.root : project.out);
+                Group decor, moved;
+                Entity extra{};
+                h.game.data<Hooks>().start = [&](Probe &s) {
+                    decor = s.loadGroup("decor");
+                    moved = s.loadGroup("decor", {.position = Vec3{0.0f, 5.0f, 0.0f}});
+                    extra = decor.object("props/crate", {.position = {0.0f, 0.0f, 30.0f}});
+                };
+                h.game.addScene<Probe>("probe");
+                h.start("probe");
+                h.frames(1);
+                REQUIRE(h.game.error().empty());
+                REQUIRE(decor);
+                CHECK(decor.name() == "decor");
+                CHECK(decor != moved); // each call : a new group
+                const std::vector<Entity> members = decor.members();
+                REQUIRE(members.size() == 3);
+                const Entity box = members[0], crate = members[1];
+                // Placed relative to the group, which stands where its file says.
+                CHECK(decor.position() == Position{10.0, 0.0, 0.0});
+                CHECK(box.position() == Position{11.0, 0.0, 0.0});
+                CHECK(crate.position() == Position{10.0, 0.0, 2.0});
+                CHECK(crate.scale() == Vec3{2.0f});
+                CHECK(box.scale() == Vec3{1.0f, 2.0f, 1.0f});
+                // The group's settings : no shadow, static ; the box set `static: false` itself and keeps it.
+                CHECK_FALSE(shapeOf(h, crate)->castShadows);
+                CHECK(shapeOf(h, crate)->staticShadow);
+                CHECK_FALSE(shapeOf(h, box)->castShadows);
+                CHECK_FALSE(shapeOf(h, box)->staticShadow);
+                CHECK_FALSE(shapeOf(h, extra)->castShadows); // made in the group later : its settings too
+                // The code changes the group : what an object did not set follows, its own choice stays.
+                decor.setShadow(Shadow::Cast | Shadow::Dynamic);
+                CHECK(shapeOf(h, crate)->castShadows);
+                CHECK_FALSE(shapeOf(h, crate)->staticShadow);
+                CHECK(shapeOf(h, box)->castShadows);
+                decor.setShadow(Shadow::Static);
+                CHECK(shapeOf(h, crate)->staticShadow);
+                CHECK_FALSE(shapeOf(h, box)->staticShadow);
+                box.inherit(GroupSetting::Static); // back to the group's value
+                CHECK(shapeOf(h, box)->staticShadow);
+                // The place given by the code wins over the file's ; the group moves as a whole.
+                REQUIRE(moved.members().size() == 2);
+                CHECK(moved.position() == Position{0.0, 5.0, 0.0});
+                CHECK(moved.members()[0].position() == Position{1.0, 5.0, 0.0});
+                moved.setPosition({20.0, 5.0, 0.0});
+                CHECK(moved.members()[0].position() == Position{21.0, 5.0, 0.0});
+                CHECK(moved.members()[1].position() == Position{20.0, 5.0, 2.0});
+                CHECK(moved.position() == Position{20.0, 5.0, 0.0});
+            }
+    }
+
+    TEST_CASE("API-22 a missing or broken file : an empty handle, the message names the file and the folder, the game stops")
+    {
+        REQUIRE_GPU_ALLOWED();
+        AssetsProject project;
+        std::ofstream(project.root / "props" / "bad.object.json", std::ios::binary) << R"({"version":1,"shape":)";
+        std::ofstream(project.root / "props" / "new.object.json", std::ios::binary) << R"({"version":42,"shape":"cube"})";
+        struct Case
+        {
+            AssetFiles files;
+            std::filesystem::path folder;
+            bool group;
+            std::string name, expected;
+        };
+        const std::vector<Case> cases{
+            {AssetFiles::Sources, project.root, false, "props/ghost", "props/ghost.object.json not found in"},
+            {AssetFiles::Sources, project.root, false, "props/bad", "props/bad.object.json"},
+            {AssetFiles::Sources, project.root, false, "props/new", "version"},
+            {AssetFiles::Compiled, project.out, false, "props/ghost", "build-assets"},
+            {AssetFiles::Compiled, project.dir.path / "nowhere", true, "decor", "nowhere"},
+            {AssetFiles::Sources, project.root, true, "missing", "missing.group.json not found in"},
+        };
+        for (const rhi::Backend backend : tests::backendsToRun())
+            for (const Case &c : cases)
+            {
+                CAPTURE(rhi::toString(backend));
+                CAPTURE(c.name);
+                Harness h(backend);
+                h.game.setAssetFiles(c.files).setAssetDirectory(c.folder);
+                Entity made{};
+                Group group;
+                h.game.data<Hooks>().start = [&](Probe &s) {
+                    if (c.group)
+                        group = s.loadGroup(c.name);
+                    else
+                        made = s.object(c.name);
+                };
+                h.game.addScene<Probe>("probe");
+                auto created = app::Application::create(h.game.settings());
+                REQUIRE(created.has_value());
+                h.application = std::move(*created);
+                // The failure happens in start() : the game stops at once, attach reports it.
+                const auto attached = h.game.attach(*h.application, "probe");
+                CHECK_FALSE(attached.has_value());
+                CHECK(made.isNull());
+                CHECK_FALSE(group);
+                CHECK(h.game.error().find(c.expected) != std::string::npos);
+                CHECK(h.game.error().find(c.name) != std::string::npos);
+            }
     }
 }

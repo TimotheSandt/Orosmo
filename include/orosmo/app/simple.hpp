@@ -52,6 +52,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -117,6 +118,26 @@ struct ModelDesc
 {
     Vec3 position{0.0f};
     Vec3 scale{1.0f};
+};
+
+// Objects and groups described by files (`Scene::object`, `Scene::loadGroup`) : which files are read.
+//   Sources  : the JSON files of the project's `assets/` folder (`props/tree.object.json`, `decor.group.json`), as written ;
+//   Compiled : the `.asset` files `orosmo build-assets` (or `make release`) wrote, in the same tree (`props/tree.asset`) ;
+//   Auto     : Sources in the debug and dev builds, Compiled in the final build (the default).
+enum class AssetFiles : std::uint8_t
+{
+    Auto,
+    Sources,
+    Compiled,
+};
+
+// Where a group loaded from a file stands : what is given wins, field by field, over its file ; what neither gives is (0, 0, 0),
+// no turn (degrees, as `setRotation`), size 1. `loadGroup("decor", {.position = Vec3{100, 0, 0}})`.
+struct Placement
+{
+    std::optional<Vec3> position{};
+    std::optional<Vec3> rotation{};
+    std::optional<Vec3> scale{};
 };
 
 // Another shape for an object, from a glTF file or a model built by the program : `mesh("tree_far.glb")`.
@@ -316,6 +337,7 @@ class Group
     Entity plane(const Shape &shape = {}) const;
     Entity model(const std::string &path, const ModelDesc &desc = {}) const;
     Entity model(orosmo::assets::Model data, const ModelDesc &desc = {}) const;
+    Entity object(const std::string &name, const ModelDesc &desc = {}) const; // `Scene::object`, in the group
     // An object of this scene made elsewhere. False (and logged) for another scene's object or one that does not exist.
     bool add(Entity object) const;
     bool remove(Entity object) const; // it keeps what it has now
@@ -333,6 +355,10 @@ class Group
     Group unset(GroupSetting setting) const;
     // Shifts every object by `delta` (not the ones that hang on another object of the group : they follow it).
     Group move(Position delta) const;
+    // Where the group stands : (0, 0, 0) when made by `group`, the place of `loadGroup` for a group read from a file. Changing it
+    // moves every object by the difference (`move`). Turning or resizing a group after it is made is not available (G661).
+    Group setPosition(Position where) const;
+    Position position() const;
 
     // ── End ──
     void destroy() const;  // the objects and the group
@@ -608,6 +634,17 @@ class Scene
     // A glTF model (.gltf, .glb) with its textures and animations. Each call makes its own, animated on its own.
     Entity model(const std::string &path, const ModelDesc &desc = {});
     Entity model(orosmo::assets::Model data, const ModelDesc &desc = {}); // built or loaded by the program
+    // An object described by a file of the assets folder, by its name (path in the folder, without extension) : `object("props/tree")`
+    // reads `props/tree.object.json` in the debug and dev builds, `props/tree.asset` in the final build (`Game::setAssetFiles`).
+    // Mesh or shape, texture, levels of detail and shadows come from the file, through `setLod`, `setShadowLod`, `setShadow`... :
+    // what the file sets is the object's own choice (it wins over a group). `desc` places it ; its scale multiplies the file's.
+    // A missing or wrong file : an empty handle, the message logged with the file and the folder, and the game stops.
+    Entity object(const std::string &name, const ModelDesc &desc = {});
+    // A group described by a file (`loadGroup("decor")` : `decor.group.json`, or `decor.asset`) : its objects are made and placed
+    // in it (each relative to the group), the `defaults` of the file become the settings of the returned `Group`, and what an
+    // object's own file sets wins over them. `where` places the group : it wins, field by field, over the place in the file.
+    // Each call makes new objects and a new group, named as in the file (`group(name)` finds the first one). Errors : as `object`.
+    Group loadGroup(const std::string &name, const Placement &where = {});
     // Plays the animation `clip` of a model ; false (and logged) if it has none of that name.
     bool play(Entity model, const std::string &clip, bool loop = true, float speed = 1.0f);
     std::vector<std::string> animations(Entity model); // names of its clips
@@ -830,6 +867,8 @@ class Scene
     void applyGroup(GroupState &state, Entity object, std::uint32_t settings);
     Group groupHandle(std::uint32_t id) const;
     Entity joinNew(const Group &group, Entity made); // an object just made, into the group
+    struct FileObject; // an object read from a file, and what its own file sets (simple.cpp)
+    Entity spawnFile(const FileObject &file, GroupState *group, std::uint32_t id);
     float &shadowDistance(Entity object); // its own limit : negative for none of its own
     void dropDetails(Entity object); // frees the levels of a destroyed object
     void forget(Entity gone);        // frees what this scene keeps about a destroyed object
@@ -985,6 +1024,20 @@ class Game
             slot = std::make_shared<T>();
         return *static_cast<T *>(slot.get());
     }
+    // Files of `Scene::object` and `Scene::loadGroup`. Before `run` / `attach` or later : each load reads them again.
+    // The folder : given here, else found (see `assetDirectory`).
+    Game &setAssetDirectory(std::filesystem::path directory);
+    Game &setAssetFiles(AssetFiles files) noexcept
+    {
+        assetFiles_ = files;
+        return *this;
+    }
+    // Sources or Compiled (Auto resolved for this build).
+    AssetFiles assetFiles() const noexcept;
+    // The folder read : the one given ; else, for Compiled, `assets/` beside the program (bin/release/assets) ; for Sources, the
+    // project's `assets/` (two levels above a program in bin/<build>/), else `assets/` in the working folder.
+    std::filesystem::path assetDirectory() const;
+
     // Empty while all is well ; else the first failure (the game is quitting).
     const std::string &error() const noexcept { return error_; }
     // Holds a key down (or lets it go) as if the player did, from the next picture on.
@@ -1077,11 +1130,14 @@ class Game
     bool pressed(std::size_t index) const noexcept { return inFixedStep_ ? buttons_[index].latched : buttons_[index].pressed; }
     bool released(std::size_t index) const noexcept { return inFixedStep_ ? buttons_[index].latchedRelease : buttons_[index].released; }
 
-    Entity spawnShape(Scene &owner, int kind, const Shape &shape);
-    Entity spawnTextured(Scene &owner, int kind, const Shape &shape);
+    // `encoded` : an image already read (the texture of an object file) instead of the file `shape.texture`, which then names it.
+    Entity spawnShape(Scene &owner, int kind, const Shape &shape, std::span<const std::byte> encoded = {});
+    Entity spawnTextured(Scene &owner, int kind, const Shape &shape, std::span<const std::byte> encoded);
     Entity track(Scene &owner, Entity entity);
 
     orosmo::app::ApplicationSettings settings_;
+    std::filesystem::path assetDirectory_;
+    AssetFiles assetFiles_ = AssetFiles::Auto;
     int argc_ = 0;
     char **argv_ = nullptr;
     ShadowQuality shadowQuality_ = ShadowQuality::High;

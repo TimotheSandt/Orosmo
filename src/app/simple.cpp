@@ -5,12 +5,14 @@
 #include <orosmo/app/render_components.hpp>
 #include <orosmo/assets/model.hpp>
 #include <orosmo/assets/model_loader.hpp>
+#include <orosmo/assets/object_open.hpp>
 #include <orosmo/assets/texture_cache.hpp>
 #include <orosmo/renderer/material.hpp>
 #include <orosmo/app/scene_render_system.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/math.hpp>
 #include <orosmo/core/random.hpp>
+#include <orosmo/core/system.hpp>
 #include <orosmo/core/tasks.hpp>
 #include <orosmo/platform/gamepad.hpp>
 #include <orosmo/platform/input_manager.hpp>
@@ -83,6 +85,7 @@ struct Scene::GroupState
     std::optional<bool> cast, fixed, dedicated, visible;
     std::optional<float> maxDistance; // negative : the one of the scene ; 0 : no limit
     std::optional<std::vector<DetailLevel>> lod, shadowLod;
+    Position origin{0.0}; // where the group stands (`Group::setPosition`) : moved with it
 };
 
 // What a scene (or monitor) made : identical shapes share one mesh.
@@ -1182,7 +1185,7 @@ std::filesystem::path assetPath(const app::Application &application, const std::
 }
 } // namespace
 
-Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape)
+Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape, std::span<const std::byte> encoded)
 {
     auto loader = app_->modelLoader();
     if (!loader)
@@ -1190,7 +1193,8 @@ Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape)
         fail("texture: " + loader.error().message);
         return scn::kNullEntity;
     }
-    auto texture = (*loader)->textures().load(assetPath(*app_, shape.texture));
+    auto texture = encoded.empty() ? (*loader)->textures().load(assetPath(*app_, shape.texture))
+                                   : (*loader)->textures().loadFromMemory(shape.texture, encoded);
     if (!texture)
     {
         fail("texture " + shape.texture + ": " + texture.error().message);
@@ -1229,7 +1233,7 @@ Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape)
     return entity;
 }
 
-Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
+Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<const std::byte> encoded)
 {
     const float values[] = {shape.position.x, shape.position.y, shape.position.z, shape.size.x,  shape.size.y,
                             shape.size.z,     shape.color.r,    shape.color.g,    shape.color.b, shape.color.a};
@@ -1238,8 +1242,8 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
         fail("shape: position, size and colour must be finite numbers");
         return scn::kNullEntity;
     }
-    if (!shape.texture.empty())
-        return spawnTextured(owner, kind, shape);
+    if (!shape.texture.empty() || !encoded.empty())
+        return spawnTextured(owner, kind, shape, encoded);
     const Scene::Owned::Key key{kind, shape.size.x, shape.size.y, shape.size.z, shape.color.r, shape.color.g, shape.color.b, shape.color.a};
     const bool shadowed = app_->shadows() != nullptr;
     const bool casts = shadowed && kind != kPlane; // a ground only receives
@@ -1446,6 +1450,193 @@ Entity Scene::model(orosmo::assets::Model data, const ModelDesc &desc)
 }
 
 MeshSource mesh(orosmo::assets::Model data) { return {{}, std::make_shared<const orosmo::assets::Model>(std::move(data))}; }
+
+// ── Objects and groups described by files (API-22) ───────────────────────────
+
+namespace as = orosmo::assets;
+
+// An object read from a file (`object`, or an entry of `loadGroup`), where it goes, and what its own file sets.
+struct Scene::FileObject
+{
+    std::string name; // its file : messages, and the key of its texture
+    const as::LoadedObject *object = nullptr;
+    as::ShadowParams own;
+    as::Transform place; // world : position, rotation (degrees), scale (multiplies the file's)
+};
+
+namespace
+{
+as::AssetFiles toAssets(AssetFiles files) { return files == AssetFiles::Compiled ? as::AssetFiles::kCompiled : as::AssetFiles::kSources; }
+
+std::vector<DetailLevel> levelsOf(const std::vector<as::LoadedLevel> &levels)
+{
+    std::vector<DetailLevel> out;
+    out.reserve(levels.size());
+    for (const as::LoadedLevel &level : levels)
+        out.push_back({MeshSource{{}, level.model}, level.distance});
+    return out;
+}
+
+Shadow importanceFlag(as::ShadowImportance importance)
+{
+    return importance == as::ShadowImportance::kHero ? Shadow::Hero : importance == as::ShadowImportance::kMinor ? Shadow::Minor : Shadow::Normal;
+}
+} // namespace
+
+AssetFiles Game::assetFiles() const noexcept
+{
+    if (assetFiles_ != AssetFiles::Auto)
+        return assetFiles_;
+#if defined(NDEBUG)
+    return AssetFiles::Compiled; // the final build : what `make release` compiled
+#else
+    return AssetFiles::Sources;
+#endif
+}
+
+Game &Game::setAssetDirectory(std::filesystem::path directory)
+{
+    assetDirectory_ = std::move(directory);
+    return *this;
+}
+
+std::filesystem::path Game::assetDirectory() const
+{
+    if (!assetDirectory_.empty())
+        return assetDirectory_;
+    // Like the resources : beside the program for the final build (bin/release/assets, mirrored by `make assets`) ; the sources
+    // of the project for the others (the program is in <project>/bin/<debug|dev>/), else `assets/` where the program is started.
+    const std::filesystem::path bin = orosmo::core::system::executablePath().parent_path();
+    if (assetFiles() == AssetFiles::Compiled)
+        return bin / "assets";
+    std::error_code ignored;
+    const std::filesystem::path project = bin.parent_path().parent_path() / "assets";
+    if (std::filesystem::is_directory(project, ignored) || !std::filesystem::is_directory("assets", ignored))
+        return project;
+    return std::filesystem::absolute("assets", ignored);
+}
+
+Entity Scene::spawnFile(const FileObject &file, GroupState *group, std::uint32_t id)
+{
+    const as::LoadedObject &o = *file.object;
+    const Vec3 scale = file.place.scale * o.scale;
+    Entity made{};
+    if (o.shape)
+    {
+        const int kind = *o.shape == as::ShapeKind::kCube ? kCube : *o.shape == as::ShapeKind::kSphere ? kSphere : kPlane;
+        // A shape of size 1, scaled as a model is : `scale()` reads what the file says, and shadows and sounds follow the scale.
+        Shape shape{.position = file.place.position, .size = Vec3{1.0f}, .color = {o.tint.x, o.tint.y, o.tint.z, o.tint.w}};
+        if (!o.shapeTexture.empty())
+            shape.texture = "asset:" + file.name; // names the image read with the file, in the cache of the textures
+        made = game_->spawnShape(*this, kind, shape, o.shapeTexture);
+        game_->noteShape(made, kind == kPlane ? Vec3{0.5f, 0.0f, 0.5f} : Vec3{0.5f});
+        if (!made.isNull() && scale != Vec3{1.0f})
+            setScale(made, scale);
+    }
+    else if (o.model)
+        made = model(as::Model(*o.model), ModelDesc{file.place.position, scale});
+    else
+        game_->fail("object " + file.name + ": the file gives no mesh and no shape");
+    if (made.isNull())
+        return Entity{};
+    if (file.place.rotation != Vec3{0.0f})
+        setRotation(made, file.place.rotation);
+    if (group != nullptr)
+        joinGroup(*group, id, made, kEverySetting);
+
+    // What the object's own file sets is its choice (it wins over the group) ; the rest came from the `defaults` of the groups
+    // that hold it, applied as a group does. The ready-made setting first : `mode` and `maxDistance` written beside win.
+    const auto part = [&](Shadow flags, bool own) { (void)applyShadow(made, flags, own, true); };
+    if (o.cast)
+        part(*o.cast ? Shadow::Cast : Shadow::NoCast, file.own.cast.has_value());
+    if (o.isStatic)
+    {
+        if (o.shape)
+            part(*o.isStatic ? Shadow::Static : Shadow::Dynamic, file.own.isStatic.has_value());
+        else if (file.own.isStatic) // from a group's `defaults` : what a group does with a model (nothing), silently
+            LOG_WARNING("object ", file.name, ": shadow.static concerns shapes, not models (ignored)");
+    }
+    if (o.importance)
+        part(importanceFlag(*o.importance), file.own.importance.has_value());
+    if (o.mode)
+        part(*o.mode == as::ShadowMode::kDedicated ? Shadow::Dedicated : Shadow::Ordinary, file.own.mode.has_value());
+    if (o.maxDistance)
+    {
+        shadowDistance(made) = *o.maxDistance > 0.0f ? *o.maxDistance : 0.0f;
+        if (file.own.maxDistance)
+            choose(made, bitOf(GroupSetting::ShadowDistance));
+    }
+    if (!o.lod.empty() && setDetails(made, levelsOf(o.lod), false))
+        choose(made, bitOf(GroupSetting::Lod));
+    if (!o.shadowLod.empty() && setDetails(made, levelsOf(o.shadowLod), true))
+        choose(made, bitOf(GroupSetting::ShadowLod));
+    return handle(made);
+}
+
+Entity Scene::object(const std::string &name, const ModelDesc &desc)
+{
+    if (!allowedHere("object"))
+        return Entity{};
+    const std::filesystem::path root = game_->assetDirectory();
+    auto opened = as::openObject(root, name, toAssets(game_->assetFiles()));
+    if (!opened)
+    {
+        game_->fail("object \"" + name + "\": " + opened.error().message);
+        return Entity{};
+    }
+    FileObject file{name, &*opened, as::shadowParamsOf(*opened), as::Transform{desc.position, Vec3{0.0f}, desc.scale}};
+    return spawnFile(file, nullptr, 0);
+}
+
+Group Scene::loadGroup(const std::string &name, const Placement &where)
+{
+    if (!allowedHere("loadGroup"))
+        return {};
+    if (link_ == nullptr)
+    {
+        LOG_WARNING("loadGroup: a group belongs in start() or later, not in the constructor");
+        return {};
+    }
+    auto opened = as::openGroup(game_->assetDirectory(), name, toAssets(game_->assetFiles()));
+    if (!opened)
+    {
+        game_->fail("group \"" + name + "\": " + opened.error().message);
+        return {};
+    }
+    const Group made = group(""); // a new one each time, named below
+    const std::uint32_t id = made.id_;
+    {
+        GroupState &state = owned_->groups[id];
+        state.name = opened->name;
+        // The `defaults` of the file : the settings of the group, the same as `Group::setShadow` / `setShadowMaxDistance`.
+        const as::ShadowParams &common = opened->defaults;
+        if (common.cast)
+            state.cast = *common.cast;
+        if (common.isStatic)
+            state.fixed = *common.isStatic;
+        if (common.importance)
+        {
+            state.dedicated = *common.importance == as::ShadowImportance::kHero;
+            state.maxDistance = *common.importance == as::ShadowImportance::kMinor ? 15.0f : -1.0f;
+        }
+        if (common.mode)
+            state.dedicated = *common.mode == as::ShadowMode::kDedicated;
+        if (common.maxDistance)
+            state.maxDistance = *common.maxDistance > 0.0f ? *common.maxDistance : 0.0f;
+    }
+    const as::Placement fromCode{where.position, where.rotation, where.scale};
+    owned_->groups[id].origin = Position(as::placeEntry(opened->placement, as::Transform{}, fromCode).position);
+    for (const as::OpenedEntry &entry : opened->entries)
+    {
+        const FileObject file{entry.path, entry.object.get(), entry.own, as::placeEntry(opened->placement, entry.local, fromCode)};
+        if (spawnFile(file, &owned_->groups[id], id).isNull())
+        {
+            made.destroy(); // what was made goes ; the failure is reported
+            return {};
+        }
+    }
+    return made;
+}
 
 namespace
 {
@@ -2852,6 +3043,7 @@ Group Group::move(Position delta) const
     Scene::GroupState *state = s->groupState(*this, "move");
     if (state == nullptr)
         return *this;
+    state->origin += delta;
     const std::vector<Entity> members = state->members;
     for (const Entity &member : members)
     {
@@ -2861,6 +3053,30 @@ Group Group::move(Position delta) const
         s->setPosition(member, s->positionOf(member) + delta);
     }
     return *this;
+}
+
+Group Group::setPosition(Position where) const
+{
+    Scene *s = scene("setPosition");
+    if (s == nullptr || !s->allowedHere("Group::setPosition"))
+        return *this;
+    if (const Scene::GroupState *state = s->groupState(*this, "setPosition"))
+        move(where - state->origin);
+    return *this;
+}
+
+Position Group::position() const
+{
+    if (Scene *s = scene("position"))
+        if (const Scene::GroupState *state = s->groupState(*this, "position"))
+            return state->origin;
+    return Position{0.0};
+}
+
+Entity Group::object(const std::string &name, const ModelDesc &desc) const
+{
+    Scene *s = scene("object");
+    return s != nullptr && s->groupState(*this, "object") != nullptr ? s->joinNew(*this, s->object(name, desc)) : Entity{};
 }
 
 void Group::destroy() const
