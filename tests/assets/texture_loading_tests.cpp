@@ -12,6 +12,9 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <memory>
+#include <thread>
+#include <vector>
 
 namespace as = orosmo::assets;
 namespace rd = orosmo::renderer;
@@ -84,8 +87,73 @@ TEST_SUITE("assets/image")
     }
 }
 
+TEST_SUITE("assets/image")
+{
+    TEST_CASE("API-27 decodeTexture decodes like the cache, from several threads at once; errors name the source")
+    {
+        tests::TempDir dir("engine_assets");
+        REQUIRE(rd::savePng(checker(), dir.path / "c.png").has_value());
+        const std::vector<std::byte> bytes = fileBytes(dir.path / "c.png");
+        const orosmo::rhi::Capabilities caps{};
+        std::vector<orosmo::core::Result<as::DecodedTexture>> results(4, orosmo::core::makeError(ErrorCode::kIo, "not run"));
+        {
+            std::vector<std::jthread> threads;
+            for (std::size_t i = 0; i < results.size(); ++i)
+                threads.emplace_back([&, i] { results[i] = as::decodeTexture(bytes, caps, "c.png"); });
+        }
+        for (const auto &result : results)
+        {
+            REQUIRE(result.has_value());
+            REQUIRE(result->image.has_value());
+            CHECK_FALSE(result->levels.has_value());
+            CHECK(result->image->width == 2);
+            CHECK(result->image->rgba8.size() == 16);
+        }
+        const std::vector<std::byte> junk(8, std::byte{7});
+        const auto bad = as::decodeTexture(junk, caps, "junk.png");
+        REQUIRE_FALSE(bad.has_value());
+        CHECK(bad.error().message.find("junk.png") != std::string::npos);
+    }
+}
+
 TEST_SUITE("assets/texture")
 {
+    TEST_CASE("API-27 TextureCache makes a provided image without reading the file or decoding the bytes, for any use")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            tests::TempDir dir("engine_assets");
+            REQUIRE(rd::savePng(checker(), dir.path / "c.png").has_value());
+            const std::vector<std::byte> bytes = fileBytes(dir.path / "c.png");
+            auto decoded = as::decodeTexture(bytes, gpu.device->capabilities(), "c.png");
+            REQUIRE(decoded.has_value());
+            const auto shared = std::make_shared<const as::DecodedTexture>(std::move(*decoded));
+            {
+                as::TextureCache cache(*gpu.device);
+                // A file that is not on the disk : only the provided image can make it.
+                cache.provide(dir.path / "absent.png", shared);
+                cache.provide(bytes, shared);
+                auto file = cache.load(dir.path / "sub" / ".." / "absent.png");
+                REQUIRE(file.has_value());
+                auto linear = cache.load(dir.path / "absent.png", {as::TextureRole::kData});
+                REQUIRE(linear.has_value());
+                CHECK(((*linear)->format() == Format::kRGBA8Unorm));
+                auto memory = cache.loadFromMemory("model.glb#image0", bytes);
+                REQUIRE(memory.has_value());
+                CHECK(cache.providedUsed() == 3);
+                CHECK(rgba(gpu.pixel((*file)->handle(), 1, 0))[0] == 255);
+                cache.withdrawProvided();
+                CHECK(cache.load(dir.path / "absent.png")->get() == file->get()); // kept in the cache
+                CHECK((tests::errorOf(cache.load(dir.path / "absent.png", {as::TextureRole::kNormal})) == ErrorCode::kIo));
+                CHECK(cache.loadFromMemory("other#image0", bytes).has_value()); // decoded again
+                CHECK(cache.providedUsed() == 3);
+            }
+            gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("a colour texture is sRGB and its mips average in linear light; a data texture stays linear")
     {
         FOR_EACH_BACKEND(backend)
