@@ -67,6 +67,28 @@ struct SoundState
     bool obstaclesSent = false;
     std::set<std::string, std::less<>> unknownCategories; // already logged
 
+    // The clip of a file (relative : from the program, then its resources), read once ; null and `error` set if it cannot be.
+    std::shared_ptr<const au::Clip> clipOf(const std::string &file, std::string &error)
+    {
+        std::error_code ignored;
+        const std::filesystem::path given(file);
+        const std::filesystem::path path =
+            given.is_absolute() || std::filesystem::exists(given, ignored) ? given : game->app_->resourcePath(given);
+        auto &clip = clips[path.string()];
+        if (!clip)
+        {
+            auto loaded = au::loadClip(path);
+            if (!loaded)
+            {
+                clips.erase(path.string());
+                error = loaded.error().message;
+                return nullptr;
+            }
+            clip = std::move(*loaded);
+        }
+        return clip;
+    }
+
     static std::uint64_t ownerOf(Entity entity)
     {
         return (std::uint64_t{1} << 63) | (static_cast<std::uint64_t>(entity.generation) << 32) | entity.index;
@@ -340,21 +362,12 @@ Sound Game::startSound(Scene &owner, const std::string &file, const SoundOptions
         playing.placed = true;
     }
 
-    std::error_code ignored;
-    const std::filesystem::path given(file);
-    const std::filesystem::path path =
-        given.is_absolute() || std::filesystem::exists(given, ignored) ? given : app_->resourcePath(given);
-    auto &clip = state.clips[path.string()];
+    std::string error;
+    const std::shared_ptr<const au::Clip> clip = state.clipOf(file, error);
     if (!clip)
     {
-        auto loaded = au::loadClip(path);
-        if (!loaded)
-        {
-            state.clips.erase(path.string());
-            owner.game_->fail(loaded.error().message);
-            return {};
-        }
-        clip = std::move(*loaded);
+        owner.game_->fail(error);
+        return {};
     }
 
     if (!state.manual && !state.deviceTried && app_->window() != nullptr) // without a window (tests, captures) : silence
@@ -520,7 +533,154 @@ Game &Game::setManualSoundRendering(bool manual) noexcept
 }
 std::uint64_t Game::occlusionsComputed() const noexcept { return sounds_->worker ? sounds_->worker->computed() : 0u; }
 
+// ── Declared sounds ──────────────────────────────────────────────────────────
+
+Sounds &Sounds::add(const std::string &name, const std::string &file, const SoundDesc &desc)
+{
+    if (name.empty() || file.empty())
+    {
+        LOG_WARNING("Sounds::add: a name and a file are needed (sound '" + name + "', file '" + file + "')");
+        return *this;
+    }
+    Entry &entry = sounds_[name];
+    entry = {};
+    entry.file = file;
+    entry.desc = desc;
+    // Nonsense becomes no rule rather than a sound that is never heard.
+    entry.desc.cooldown = std::isfinite(desc.cooldown) && desc.cooldown > 0.0f ? desc.cooldown : 0.0f;
+    entry.desc.radius = std::isfinite(desc.radius) && desc.radius > 0.0f ? desc.radius : 0.0f;
+    entry.desc.maxVoices = std::max(desc.maxVoices, 0);
+    return *this;
+}
+
+bool Game::preloadSounds(Sounds &sounds, const std::string &owner)
+{
+    if (app_ == nullptr)
+        return false;
+    for (const auto &[name, entry] : sounds.sounds_)
+    {
+        std::string error;
+        if (!sounds_->clipOf(entry.file, error))
+        {
+            fail("sound '" + name + "' of " + owner + " : " + error);
+            return false;
+        }
+    }
+    return true;
+}
+
+double Game::soundClock() const noexcept { return inFixedStep_ ? stepClock_ : stepClock_ + frameAlpha_ * frameStep_; }
+
+Sounds::Entry *Game::findSound(Scene &owner, std::string_view name, const char *call)
+{
+    if (const auto found = owner.sounds_.sounds_.find(name); found != owner.sounds_.sounds_.end())
+        return &found->second;
+    if (const auto found = commonSounds_.sounds_.find(name); found != commonSounds_.sounds_.end())
+        return &found->second;
+    if (unknownSounds_.emplace(name).second)
+        LOG_WARNING(std::string(call) + ": no sound named '" + std::string(name) + "' in " +
+                    (owner.monitor_ ? std::string("this monitor") : "scene '" + sceneName_ + "'") + " (static void sounds, game.sounds())");
+    return nullptr;
+}
+
+Sound Game::playDeclared(Scene &owner, std::string_view name, const Position *where, const Entity *object, const char *call)
+{
+    State &state = *sounds_;
+    Sounds::Entry *entry = app_ != nullptr ? findSound(owner, name, call) : nullptr;
+    if (entry == nullptr)
+        return {};
+    const SoundDesc &desc = entry->desc;
+    // Where it would be heard from, for the rule of distance.
+    Position at{0.0};
+    bool placed = false;
+    if (object != nullptr)
+    {
+        orosmo::core::DMat3 linear{1.0};
+        placed = State::placeOf(std::as_const(app_->world()), *object, at, linear);
+    }
+    else if (where != nullptr && finite(*where))
+    {
+        at = *where;
+        placed = true;
+    }
+    if ((object != nullptr || where != nullptr) && !placed)
+        return startSound(owner, entry->file, {}, where, object, false); // refused there, with its message
+
+    const double now = soundClock();
+    if (desc.cooldown > 0.0f)
+    {
+        const double cooldown = desc.cooldown;
+        // Older plays no longer count ; a clock that went back (a new attach) forgets them all.
+        std::erase_if(entry->recent, [&](const Sounds::Recent &r) { return now - r.time >= cooldown || r.time > now; });
+        const double radius = desc.radius;
+        const bool nearby = std::any_of(entry->recent.begin(), entry->recent.end(), [&](const Sounds::Recent &r) {
+            return radius <= 0.0 || !r.placed || !placed || glm::length(r.where - at) < radius;
+        });
+        if (nearby)
+        {
+            ++entry->stats.tooSoon;
+            return {};
+        }
+    }
+    std::erase_if(entry->voices, [&](std::uint64_t id) { return !state.mixer->alive(id); });
+    if (desc.maxVoices > 0 && entry->voices.size() >= static_cast<std::size_t>(desc.maxVoices))
+    {
+        if (desc.whenFull == WhenFull::Refuse)
+        {
+            ++entry->stats.tooMany;
+            return {};
+        }
+        while (entry->voices.size() >= static_cast<std::size_t>(desc.maxVoices))
+        {
+            state.mixer->fadeOut(entry->voices.front(), 0.01f); // no click ; no longer one of its voices
+            entry->voices.erase(entry->voices.begin());
+            ++entry->stats.cut;
+        }
+    }
+
+    SoundOptions options;
+    options.category = desc.category;
+    options.mix = desc.mix;
+    options.volume = desc.volume;
+    options.loop = desc.loop;
+    options.fadeIn = desc.fadeIn;
+    options.distance = desc.distance;
+    options.range = desc.range;
+    options.afterDestroy = desc.afterDestroy;
+    Sound sound = startSound(owner, entry->file, options, where, object, false);
+    if (sound.id_ == 0)
+        return sound;
+    entry->voices.push_back(sound.id_);
+    if (desc.cooldown > 0.0f)
+        entry->recent.push_back({now, at, placed});
+    ++entry->stats.played;
+    return sound;
+}
+
 // ── Scene ────────────────────────────────────────────────────────────────────
+
+Sound Scene::play(const std::string &sound)
+{
+    return allowedHere("play") ? game_->playDeclared(*this, sound, nullptr, nullptr, "play") : Sound{};
+}
+Sound Scene::playAt(const std::string &sound, Position where)
+{
+    return allowedHere("playAt") ? game_->playDeclared(*this, sound, &where, nullptr, "playAt") : Sound{};
+}
+Sound Scene::playOn(const std::string &sound, Entity object)
+{
+    return allowedHere("playOn") ? game_->playDeclared(*this, sound, nullptr, &object, "playOn") : Sound{};
+}
+SoundStats Scene::soundStats(std::string_view sound) const
+{
+    if (!allowedHere("soundStats"))
+        return {};
+    if (const auto found = sounds_.sounds_.find(sound); found != sounds_.sounds_.end())
+        return found->second.stats;
+    if (const auto found = game_->commonSounds_.sounds_.find(sound); found != game_->commonSounds_.sounds_.end())
+        return found->second.stats;
+    return {};
+}
 
 Sound Scene::playSound(const std::string &file, const SoundOptions &options)
 {

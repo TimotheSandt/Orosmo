@@ -519,9 +519,9 @@ Game::~Game()
         monitor->threads_.stopAll();
 }
 
-Game &Game::addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type, Actions actions)
+Game &Game::addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type, Actions actions, Sounds sounds)
 {
-    factories_[std::move(name)] = {std::move(make), type, std::move(actions)};
+    factories_[std::move(name)] = {std::move(make), type, std::move(actions), std::move(sounds)};
     return *this;
 }
 
@@ -629,6 +629,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
                                                        return;
                                                    beforeStep();
                                                    inFixedStep_ = true;
+                                                   stepClock_ += step.dt; // the sounds of this step are at its end
+                                                   const auto began = std::chrono::steady_clock::now();
                                                    scene_->fixedUpdate(static_cast<float>(step.dt));
                                                    // `link` : cut by a reattach, `app_` : null after a detach.
                                                    const auto left = [this, &link] { return link->game == nullptr || app_ == nullptr; };
@@ -637,6 +639,10 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
                                                    inFixedStep_ = false;
                                                    if (left()) // detached or reattached from a fixed step
                                                        return;
+                                                   const double spent =
+                                                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+                                                   physicsNow_.stepSum += spent;
+                                                   physicsNow_.stepMax = std::max(physicsNow_.stepMax, spent);
                                                    afterStep();
                                                    for (Button &b : buttons_) // a press or release is seen by one step only
                                                        b.latched = b.latchedRelease = false;
@@ -662,6 +668,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             link->leftSystem = false;
         if (link->game == nullptr || app_ == nullptr) // detached, the application still runs
             return;
+        if (updated_ != std::chrono::steady_clock::time_point{}) // interface, drawing and wait since the end of `update`
+            stats_.drawMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - updated_).count();
         showExact(); // the places of the last picture are put back before anything runs
         sampleInput();
         // Taken before the change of scene : what a scene asks while it starts waits for the next picture.
@@ -678,12 +686,18 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         for (const auto &monitor : monitors_)
             sampleActions(monitor->actions_);
         publishActions();
+        frameStarted_ = std::chrono::steady_clock::now(); // the steps come next
     });
     app_->onUpdate([this, link](app::Application &a, const app::FrameTime &time) {
         if (link->game == nullptr || app_ == nullptr)
             return;
+        measureFrame(time);
         history_->push(0.0f, 0.0f, static_cast<float>(time.dt * 1000.0));
+        const double updated = stats_.updateMilliseconds;
+        const double drawn = stats_.drawMilliseconds;
         stats_ = {};
+        stats_.updateMilliseconds = updated;
+        stats_.drawMilliseconds = drawn;
         stats_.low1 = history_->fps().low1;
         if (pf::Window *window = a.window())
         {
@@ -696,12 +710,15 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         showBetween(time.alpha);
         // Any of these may detach the game : nothing of it is touched afterwards.
         const auto detached = [this, &link] { return link->game == nullptr || app_ == nullptr; };
+        const auto updating = std::chrono::steady_clock::now();
         if (scene_)
             scene_->update(static_cast<float>(time.dt));
         for (std::size_t i = 0; !detached() && i < monitors_.size(); ++i)
             monitors_[i]->update(static_cast<float>(time.dt));
         if (detached())
             return;
+        updated_ = std::chrono::steady_clock::now();
+        stats_.updateMilliseconds = std::chrono::duration<double, std::milli>(updated_ - updating).count();
         // After the updates : places and camera of the picture about to be taken (the application sets them again later, when
         // drawing ; asked now so that distances are measured from what is drawn, parents included).
         app_->world().updateTransforms();
@@ -744,10 +761,28 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         action.value = 0.0f;
         action.fresh = true;
     }
+    // Physics measures and declared sounds start again with this attach.
+    physicsFrames_.clear();
+    physicsNow_ = {};
+    physics_ = {};
+    stats_ = {};
+    droppedAtAttach_ = app_->simulation().droppedSteps();
+    frameStarted_ = updated_ = {};
+    frameStep_ = app_->simulation().stepSeconds();
+    frameAlpha_ = 0.0;
+    unknownSounds_.clear();
+    for (auto &[name, entry] : commonSounds_.sounds_)
+    {
+        entry.recent.clear();
+        entry.voices.clear();
+    }
+    (void)preloadSounds(commonSounds_, "game.sounds()");
     for (const MonitorType &type : monitorFactories_)
     {
         monitors_.push_back(type.make());
         monitors_.back()->actions_ = type.actions;
+        monitors_.back()->sounds_ = type.sounds;
+        (void)preloadSounds(monitors_.back()->sounds_, "a monitor");
         monitors_.back()->game_ = this;
         monitors_.back()->serial_ = nextSerial_++;
         openLink(*monitors_.back());
@@ -887,6 +922,8 @@ void Game::switchScene()
     sceneName_ = name;
     board_.setSceneName(name);
     scene_->actions_ = factory->second.actions;
+    scene_->sounds_ = factory->second.sounds; // a fresh count each time it is entered
+    (void)preloadSounds(scene_->sounds_, "scene '" + name + "'");
     scene_->game_ = this;
     scene_->serial_ = nextSerial_++;
     openLink(*scene_);
@@ -2168,6 +2205,48 @@ void Scene::every(float seconds, std::function<void()> code)
 }
 
 FrameStats Scene::frameStats() const { return game_->stats_; }
+PhysicsStats Scene::physicsStats() const { return game_->physics_; }
+
+void Game::measureFrame(const app::FrameTime &time)
+{
+    using Clock = std::chrono::steady_clock;
+    const auto now = Clock::now();
+    frameAlpha_ = time.alpha;
+    frameStep_ = time.fixedStep;
+    // The steps of this picture ran between the end of `onFrameStart` and now.
+    physics_.physicsMilliseconds =
+        frameStarted_ != Clock::time_point{} ? std::chrono::duration<double, std::milli>(now - frameStarted_).count() : 0.0;
+    physicsNow_.dt = time.dt;
+    physicsNow_.steps = time.steps;
+    physicsFrames_.push_back(std::exchange(physicsNow_, {}));
+    // The last second of the game (at least the last picture).
+    double span = 0.0;
+    for (const PhysicsFrame &frame : physicsFrames_)
+        span += frame.dt;
+    while (physicsFrames_.size() > 1 && span - physicsFrames_.front().dt >= 1.0)
+    {
+        span -= physicsFrames_.front().dt;
+        physicsFrames_.pop_front();
+    }
+    long long steps = 0;
+    double spent = 0.0;
+    double longest = 0.0;
+    for (const PhysicsFrame &frame : physicsFrames_)
+    {
+        steps += frame.steps;
+        spent += frame.stepSum;
+        longest = std::max(longest, frame.stepMax);
+    }
+    const orosmo::sim::Simulation &simulation = app_->simulation();
+    physics_.rate = sceneRate_;
+    physics_.stepsPerSecond = span > 0.0 ? static_cast<double>(steps) / span : 0.0;
+    physics_.stepsPerFrame = static_cast<double>(steps) / static_cast<double>(physicsFrames_.size());
+    physics_.stepsLastFrame = time.steps;
+    physics_.stepMilliseconds = steps > 0 ? spent / static_cast<double>(steps) : 0.0;
+    physics_.stepMaxMilliseconds = longest;
+    physics_.droppedSteps = simulation.droppedSteps() - droppedAtAttach_;
+    physics_.lagMilliseconds = time.alpha * time.fixedStep * 1000.0;
+}
 const std::string &Scene::sceneName() const { return game_->sceneName_; }
 
 ViewHost *Scene::overlayHost()

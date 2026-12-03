@@ -22,6 +22,8 @@
 // what must survive goes in `data<T>()`.
 //
 // Sound : `playSound`, `playSoundAt`, `playSoundOn`, `playMusic` ; volumes, categories and obstacles (simple_audio.hpp).
+// Sounds declared by name like the actions (`static void sounds(Sounds &)`, `game.sounds()`), with rules against repetition and
+// a limit of voices : `play`, `playAt`, `playOn`, `soundStats`. Does the physics keep up : `physicsStats`.
 //
 // Alongside the scenes, for the whole game (added in main, started by `run`) :
 //   - `Service` : its own thread, never touches a scene ; talks through `publish` / `read` (autosave, network...) ;
@@ -40,6 +42,7 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <cstddef>
@@ -469,6 +472,81 @@ class Actions
     std::map<std::string, Action, std::less<>> actions_;
 };
 
+// ── Declared sounds ──────────────────────────────────────────────────────────
+// Like the actions : a scene (or monitor) declares its sounds by name in a static function, called by `addScene` / `addMonitor` :
+//
+//     static void sounds(Sounds &s)
+//     {
+//         s.add("bounce", "sounds/bounce.ogg", {.volume = 0.6f, .cooldown = 0.05f, .radius = 1.0f, .maxVoices = 4});
+//     }
+//
+// then plays them : `play("bounce")`, `playAt("bounce", where)`, `playOn("bounce", object)`. Sounds common to all scenes :
+// `game.sounds().add(...)` ; a scene's own sound of the same name hides the common one. The files are read when the scene
+// starts (the common ones and the monitors' when the game starts) : a missing file stops the game then, not at the first play.
+// What happens when a sound has all its voices : `WhenFull`.
+enum class WhenFull : std::uint8_t
+{
+    StopOldest, // the oldest of its voices fades out in 10 ms, the new one is played
+    Refuse,     // the new one is ignored (counted in `SoundStats::tooMany`)
+};
+
+// `playSound` options, plus the rules of a declared sound. Distances in metres, times in seconds of the game (steps of the
+// physics : a paused or slowed game plays its sounds at its own pace).
+struct SoundDesc
+{
+    std::string category{};                     // one made by `createSoundCategory` : it then decides the mix
+    std::optional<Mix> mix{};                   // default : Effects
+    float volume = 1.0f;                        // 1 : as recorded
+    std::optional<bool> loop{};                 // default : once
+    float fadeIn = 0.0f;                        // seconds
+    float distance = 2.0f;                      // placed sounds : full volume up to there, half each time it doubles
+    float range = 0.0f;                         // placed sounds : silent beyond (0 : no limit)
+    std::optional<AfterDestroy> afterDestroy{}; // of `playOn`
+    // Against repetition : played again less than `cooldown` after one of its plays, less than `radius` from it, it is
+    // ignored (counted in `SoundStats::tooSoon`). `radius` 0 : wherever. A sound that is not placed is near every other.
+    float cooldown = 0.0f;
+    float radius = 0.0f;
+    int maxVoices = 0;                   // at most so many of it at once (0 : no limit)
+    WhenFull whenFull = WhenFull::StopOldest;
+};
+
+// What became of the plays of a declared sound : to tune `cooldown`, `radius` and `maxVoices`. Those of a scene start again
+// from zero each time it is entered ; the common ones and a monitor's count for the whole game.
+struct SoundStats
+{
+    std::uint64_t played = 0;
+    std::uint64_t tooSoon = 0; // ignored : `cooldown` and `radius`
+    std::uint64_t tooMany = 0; // ignored : `maxVoices` with `WhenFull::Refuse`
+    std::uint64_t cut = 0;     // voices stopped to make room (`WhenFull::StopOldest`)
+    std::uint64_t ignored() const noexcept { return tooSoon + tooMany; }
+};
+
+class Sounds
+{
+  public:
+    // Declares (or replaces) the sound `name`, played from `file` (relative paths : as `playSound`).
+    Sounds &add(const std::string &name, const std::string &file, const SoundDesc &desc = {});
+
+  private:
+    friend class Game;
+    friend class Scene;
+    struct Recent // a play accepted lately
+    {
+        double time = 0.0;
+        Position where{0.0};
+        bool placed = false;
+    };
+    struct Entry
+    {
+        std::string file;
+        SoundDesc desc;
+        std::deque<Recent> recent;
+        std::vector<std::uint64_t> voices; // ids in the mixer, oldest first
+        SoundStats stats;
+    };
+    std::map<std::string, Entry, std::less<>> sounds_;
+};
+
 class Game;
 class Monitor;
 class Actions;
@@ -595,7 +673,7 @@ class Service
     Board::ActionsSeen previous_; // and the one before
 };
 
-// Picture rate, measured by the engine (zero without a window, except `low1`).
+// Picture rate, measured by the engine (zero without a window, except `low1` and the last two).
 struct FrameStats
 {
     double fps = 0.0;          // last picture
@@ -604,6 +682,26 @@ struct FrameStats
     double max = 0.0;
     double milliseconds = 0.0; // duration of the last picture
     double low1 = 0.0;         // pictures per second of the slowest 1 % : stutters
+    // Of the previous picture : `update` of the scene and the monitors ; then the interface, the drawing and the wait for the
+    // screen (with vsync, a fast game waits there). The physics : `PhysicsStats`.
+    double updateMilliseconds = 0.0;
+    double drawMilliseconds = 0.0;
+};
+
+// The physics (`fixedUpdate`) : does it keep up ? Rates over the last second of the game.
+struct PhysicsStats
+{
+    int rate = 0;                     // steps per second asked (`setPhysicsRate`)
+    double stepsPerSecond = 0.0;      // steps played per second : below `rate`, steps were dropped
+    double stepsPerFrame = 0.0;       // on average per picture
+    int stepsLastFrame = 0;
+    double stepMilliseconds = 0.0;    // average duration of a step : `fixedUpdate` of the scene and the monitors
+    double stepMaxMilliseconds = 0.0; // the longest one
+    double physicsMilliseconds = 0.0; // all the steps of the last picture, systems of the engine included
+    // Steps owed and dropped since the game started : a picture plays at most `max(8, rate / 10)` steps, the rest is dropped
+    // (the game then slows down instead of freezing).
+    std::uint64_t droppedSteps = 0;
+    double lagMilliseconds = 0.0; // time owed to the physics, not played yet (less than one step)
 };
 
 // ── Scene ────────────────────────────────────────────────────────────────────
@@ -724,6 +822,7 @@ class Scene
     template <class T> T read() const;
 
     FrameStats frameStats() const;
+    PhysicsStats physicsStats() const;
     const std::string &sceneName() const; // name of the current scene
 
     // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
@@ -760,6 +859,12 @@ class Scene
     // From the object, which it follows. What happens when the object is destroyed : `setSoundsAfterDestroy`.
     Sound playSoundOn(const std::string &file, Entity object, const SoundOptions &options = {});
     Sound playMusic(const std::string &file, const SoundOptions &options = {}); // not placed, loops, mix `Music`
+    // A sound declared by `static void sounds(Sounds &)` or `game.sounds()`, by its name : the scene's (or the monitor's),
+    // else the common one. Ignored (an empty `Sound`) when its rules say so ; an unknown name is logged once and plays nothing.
+    Sound play(const std::string &sound);
+    Sound playAt(const std::string &sound, Position where);
+    Sound playOn(const std::string &sound, Entity object);
+    SoundStats soundStats(std::string_view sound) const; // zero for an unknown name
 
     // Volumes (0 to 4, 1 : as recorded), of the whole game : they stay from one scene to the next.
     void createSoundCategory(std::string_view name, Mix parent = Mix::Effects); // again : the volume stays
@@ -884,6 +989,7 @@ class Scene
     std::uint64_t serial_ = 0; // which scene a request of `onMainThread` came from, and of the handles it gave
     std::unique_ptr<Owned> owned_;
     Actions actions_;
+    Sounds sounds_;
     Workers threads_;
 };
 
@@ -928,12 +1034,16 @@ class Game
     // `game.addScene<Level>("level")` : the scene is built each time it is entered.
     template <class S> Game &addScene(std::string name)
     {
-        return addScene(std::move(name), [] { return std::unique_ptr<Scene>(std::make_unique<S>()); }, &kType<S>, declaredActions<S>());
+        return addScene(std::move(name), [] { return std::unique_ptr<Scene>(std::make_unique<S>()); }, &kType<S>, declaredActions<S>(),
+                        declaredSounds<S>());
     }
-    Game &addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type = nullptr, Actions actions = {});
+    Game &addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type = nullptr, Actions actions = {},
+                   Sounds sounds = {});
 
     // Actions common to every scene.
     Actions &actions() noexcept { return actions_; }
+    // Sounds common to every scene and monitor (before `run` / `attach` : their files are read then).
+    Sounds &sounds() noexcept { return commonSounds_; }
     // Whether an unknown action stops the game (default : yes in debug and dev builds, no in the final build).
     Game &setStrictActions(bool strict) noexcept
     {
@@ -958,7 +1068,7 @@ class Game
     // A monitor, built when the game starts.
     template <class M> Game &addMonitor()
     {
-        monitorFactories_.push_back({[] { return std::unique_ptr<Monitor>(std::make_unique<M>()); }, declaredActions<M>()});
+        monitorFactories_.push_back({[] { return std::unique_ptr<Monitor>(std::make_unique<M>()); }, declaredActions<M>(), declaredSounds<M>()});
         return *this;
     }
 
@@ -1061,6 +1171,17 @@ class Game
     void initAudio();
     void releaseAudio(); // end of the game : device and thread stopped, the `Sound`s still held do nothing
     std::vector<Sound> soundsMatching(const char *call, const std::string_view *category, const Mix *mix, const Entity *object);
+    // Declared sounds : read their files (false and the game stopped if one is missing), play one by its rules.
+    bool preloadSounds(Sounds &sounds, const std::string &owner);
+    Sound playDeclared(Scene &owner, std::string_view name, const Position *where, const Entity *object, const char *call);
+    Sounds::Entry *findSound(Scene &owner, std::string_view name, const char *call);
+    // Time of the game for the declared sounds : the steps of the physics, and the share of the next one in `update`.
+    double soundClock() const noexcept;
+    Sounds commonSounds_;
+    std::set<std::string, std::less<>> unknownSounds_; // already logged
+    double stepClock_ = 0.0;   // seconds of the steps played
+    double frameAlpha_ = 0.0;  // of the last picture
+    double frameStep_ = 0.0;   // seconds of a step, at the last picture
 
     template <class S> static inline const char kType = 0;
     template <class S> static Actions declaredActions()
@@ -1070,16 +1191,25 @@ class Game
             S::actions(actions);
         return actions;
     }
+    template <class S> static Sounds declaredSounds()
+    {
+        Sounds sounds;
+        if constexpr (requires { S::sounds(sounds); })
+            S::sounds(sounds);
+        return sounds;
+    }
     struct SceneType
     {
         std::function<std::unique_ptr<Scene>()> make;
         const void *type = nullptr;
         Actions actions;
+        Sounds sounds;
     };
     struct MonitorType
     {
         std::function<std::unique_ptr<Monitor>()> make;
         Actions actions;
+        Sounds sounds;
     };
     void sampleActions(Actions &actions);
     void publishActions();
@@ -1189,6 +1319,21 @@ class Game
     std::vector<std::unique_ptr<Monitor>> monitors_;
     std::unique_ptr<orosmo::ui::FrameHistory> history_;
     FrameStats stats_{};
+    // Physics measures (`physicsStats`) : per picture, over the last second of the game.
+    struct PhysicsFrame
+    {
+        double dt = 0.0;
+        int steps = 0;
+        double stepSum = 0.0; // milliseconds
+        double stepMax = 0.0;
+    };
+    std::deque<PhysicsFrame> physicsFrames_;
+    PhysicsFrame physicsNow_; // the steps of the picture being made
+    PhysicsStats physics_{};
+    std::uint64_t droppedAtAttach_ = 0;
+    std::chrono::steady_clock::time_point frameStarted_{}; // end of the start of the picture : the steps follow
+    std::chrono::steady_clock::time_point updated_{};      // end of `update` : the drawing follows
+    void measureFrame(const orosmo::app::FrameTime &time);
     Workers serviceThreads_; // last : stopped first, before what the services use
 
     std::array<Button, kButtons> buttons_{};
