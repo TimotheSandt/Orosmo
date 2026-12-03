@@ -19,6 +19,10 @@ struct Menu : oro::Scene
     void start() override
     {
         using namespace oro;
+        // La scène de la balle se prépare dès maintenant, pendant que le menu tourne : ses fichiers (déclarés par
+        // `Balle::preload`) sont lus sur un autre fil, ses modèles et textures faits peu à peu. Quand on clique, elle démarre
+        // sans figer ; si on clique avant la fin, le menu continue jusqu'à ce qu'elle soit prête.
+        prepareScene("balle");
         decor = cube(
             {
                 .position = {-3.0f, 0.0f, 0.0f}, 
@@ -40,8 +44,20 @@ struct Menu : oro::Scene
     // Une fois par image. `dt` : secondes écoulées depuis l'image précédente.
     void update(float dt) override
     {
+        using namespace oro;
         angle += 40.0f * dt;
         setRotation(decor, {20.0f, angle, 0.0f}); // degrés
+
+        // Où en est la préparation : la barre et le texte de la vue ne font que l'afficher.
+        const SceneProgress balle = sceneProgress("balle");
+        etat.avancement = balle.fraction;
+        if (balle.ready())
+            etat.preparation = "La balle est prête";
+        else if (balle.state == PrepareState::Failed)
+            etat.preparation = "Préparation impossible : " + balle.error;
+        else if (balle.state == PrepareState::Preparing)
+            etat.preparation = "Préparation de la balle : " + std::to_string(static_cast<int>(balle.fraction * 100.0f)) + " %" +
+                               (balle.current.empty() ? std::string() : " (" + balle.current + ")");
 
         if (etat.demande == "quitter" || started("retour")) // Échap : action commune
             quit();

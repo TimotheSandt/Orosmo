@@ -18,6 +18,7 @@ d'abord : il donne l'ordre de lecture.
 | sons : rebond de la balle déclaré comme une action (`static void sounds`, `playAt("rebond", ...)`, anti-répétition et voix limitées, sons ignorés comptés), musique du menu (`playMusic`) ; fichiers et licences dans `res/sons/` | `src/scenes/balle.hpp`, `src/scenes/menu.hpp`, `res/sons/LICENCES.md` |
 | `Monitor` : compteur d'images et de pas de physique (`frameStats`, `physicsStats`) par-dessus tout, nom de la scène et nombre de ses objets (`currentScene()->objectCount()`) | `src/compteur.hpp`, `src/FpsView.cui` |
 | objets nommés (`.setName("balle")`), retrouvés par `find` et montrés par les outils de debug | `src/scenes/balle.hpp` |
+| préparer une scène sans figer le jeu : `static void preload` de la balle, `prepareScene("balle")` dès l'ouverture du menu, barre et texte de progression (`sceneProgress`) | `src/scenes/balle.hpp`, `src/scenes/menu.hpp`, `src/MenuView.cui`, `src/menu_state.hpp` |
 | `Service` : travail à part, messages | `src/sauvegarde_auto.hpp` |
 | clavier, souris, manette, objets, caméra, lumières, affichage en jeu | `src/scenes/collecte.hpp` |
 
@@ -67,6 +68,15 @@ réglages communs (`defaults` : ordinaire, pas d'ombre au-delà de 50 m) ; la bo
 
 Les maillages sont de petits glTF (10 Ko et 3 Ko) et la texture une image de 16 x 16, écrits par un script de génération
 (rocher bosselé déterministe), sans licence tierce.
+
+## Préparer la scène suivante
+
+Le menu prépare la scène de la balle dès qu'il s'ouvre (`prepareScene("balle")`) : ce que `Balle::preload` déclare (le groupe
+`rochers`, l'objet `props/rocher`) et son son déclaré sont lus et décodés sur un autre fil, puis faits peu à peu (quelques
+millisecondes par image), pendant que le menu tourne. La barre et le texte sous le bouton « La balle » montrent où elle en est
+(`sceneProgress("balle")` : la scène écrit les valeurs dans `MenuState`, la vue ne fait que les afficher). Un clic quand elle est
+prête change de scène sans rien lire ; un clic avant : le menu continue jusqu'à ce qu'elle le soit. Les sphères fabriquées par le
+programme (`sphereModel`) ne sont pas des fichiers : elles sont encore faites au démarrage de la scène.
 
 ## Sons
 

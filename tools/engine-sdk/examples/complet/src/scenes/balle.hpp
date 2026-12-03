@@ -70,6 +70,15 @@ struct Balle : oro::Scene
         s.add("rebond", "sons/rebond.ogg", {.volume = 0.6f, .cooldown = 0.05f, .radius = 1.0f, .maxVoices = 4});
     }
 
+    // Ce que la scène utilisera, lu et fait à l'avance par `prepareScene("balle")` (le menu l'appelle dès son ouverture) : le
+    // changement de scène ne lit alors aucun fichier. Les sons déclarés plus haut sont ajoutés tout seuls. Les sphères
+    // fabriquées par le programme (`sphereModel`) ne sont pas des fichiers : elles sont faites au démarrage, comme avant.
+    static void preload(oro::Preload &p)
+    {
+        p.group("rochers");       // loadGroup("rochers")
+        p.object("props/rocher"); // object("props/rocher", ...)
+    }
+
     void start() override
     {
         using namespace oro;

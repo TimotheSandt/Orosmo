@@ -8,6 +8,9 @@ struct MenuState
 {
     std::string record = "Record : 0";
     std::string demande; // nom de la scène demandée par un bouton ; "quitter" pour sortir
+    // Préparation de la scène de la balle, lancée à l'ouverture du menu (écrites par la scène à chaque image, lues par la vue).
+    double avancement = 0.0; // 0 à 1
+    std::string preparation = "Préparation de la balle...";
 
     void jouerBalle() { demande = "balle"; }
     void jouerCollecte() { demande = "collecte"; }
