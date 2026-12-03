@@ -2,6 +2,8 @@
 // et la scène la traite dans `update`.
 #pragma once
 
+#include <orosmo/orosmo.hpp> // OROSMO_KEEP
+
 #include <string>
 
 struct MenuState
@@ -15,4 +17,6 @@ struct MenuState
     void jouerBalle() { demande = "balle"; }
     void jouerCollecte() { demande = "collecte"; }
     void quitter() { demande = "quitter"; }
+
+    OROSMO_KEEP(record, demande, avancement, preparation) // gardés avec la scène quand son code est rechargé
 };

@@ -51,6 +51,8 @@ struct Balle : oro::Scene
     std::vector<char> choc {}; // 1 : cette balle vient de rebondir (le son se joue dans `update`)
     std::atomic<int> rebonds{0}; // compté par plusieurs fils pendant la physique
     std::atomic<int> secondes{0}; // écrit par un autre fil : atomique
+    // Ce qui continue quand le code est rechargé (F5) ; le reste repart de sa valeur ci-dessus.
+    OROSMO_KEEP(hud, balles, vitesseY, choc, rebonds, secondes)
 
     // Les actions de la scène : ce que le joueur veut faire, à part des touches qui le disent.
     static void actions(oro::Actions &a)
@@ -157,6 +159,9 @@ struct Balle : oro::Scene
         every(1.0f, [this] { ++secondes; });
         showView(cui::HudView{.state = &hud}); // showView : un affichage, la manette reste au jeu
     }
+
+    // Après un rechargement qui a gardé les valeurs : les fils (`every`) ont été arrêtés, on relance celui-ci.
+    void reloaded() override { every(1.0f, [this] { ++secondes; }); }
 
 
     // La physique : toujours le même `dt` (ici 1/240 s). `parallelFor` répartit les balles entre plusieurs fils : chacun

@@ -12,6 +12,7 @@
 struct Compteur : oro::Monitor
 {
     FpsState etat;
+    OROSMO_KEEP(etat)
 
     void start() override { showView(cui::FpsView{.state = &etat}); }
 

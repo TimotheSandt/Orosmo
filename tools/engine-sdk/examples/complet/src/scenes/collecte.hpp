@@ -24,6 +24,7 @@ struct Collecte : oro::Scene
     float temps = kDuree;
     int score = 0;
     int posees = 0; // pour placer la pièce suivante
+    OROSMO_KEEP(hud, joueur, lampe, pieces, temps, score, posees) // gardés quand le code est rechargé
 
     static void actions(oro::Actions &a)
     {

@@ -14,6 +14,7 @@ struct Menu : oro::Scene
     MenuState etat;
     oro::Entity decor{};
     float angle = 0.0f;
+    OROSMO_KEEP(etat, decor, angle) // gardés quand le code est rechargé
 
     // Une fois, à l'entrée dans la scène. (Pas dans le constructeur : le moteur n'y est pas encore relié.)
     void start() override

@@ -19,6 +19,7 @@ d'abord : il donne l'ordre de lecture.
 | `Monitor` : compteur d'images et de pas de physique (`frameStats`, `physicsStats`) par-dessus tout, nom de la scène et nombre de ses objets (`currentScene()->objectCount()`) | `src/compteur.hpp`, `src/FpsView.cui` |
 | objets nommés (`.setName("balle")`), retrouvés par `find` et montrés par les outils de debug | `src/scenes/balle.hpp` |
 | préparer une scène sans figer le jeu : `static void preload` de la balle, `prepareScene("balle")` dès l'ouverture du menu, barre et texte de progression (`sceneProgress`) | `src/scenes/balle.hpp`, `src/scenes/menu.hpp`, `src/MenuView.cui`, `src/menu_state.hpp` |
+| modifier les scènes en direct : liste des scènes et du compteur dans la bibliothèque de jeu (`OROSMO_SCENES`), valeurs gardées (`OROSMO_KEEP`), fil relancé après un rechargement (`reloaded()`) | `src/game/scenes.cpp`, `src/main.cpp`, `src/scenes/*.hpp`, `src/*_state.hpp` |
 | `Service` : travail à part, messages | `src/sauvegarde_auto.hpp` |
 | clavier, souris, manette, objets, caméra, lumières, affichage en jeu | `src/scenes/collecte.hpp` |
 
@@ -78,6 +79,15 @@ millisecondes par image), pendant que le menu tourne. La barre et le texte sous 
 prête change de scène sans rien lire ; un clic avant : le menu continue jusqu'à ce qu'elle le soit. Les sphères fabriquées par le
 programme (`sphereModel`) ne sont pas des fichiers : elles sont encore faites au démarrage de la scène.
 
+## Modifier les scènes en direct
+
+En debug (`make exemple-run EXEMPLE_TYPE=debug ARGS="--reload auto"`), les scènes et le compteur sont dans la bibliothèque de
+jeu (`src/game/scenes.cpp`) : modifiez `src/scenes/balle.hpp` et enregistrez ; le programme recompile la bibliothèque (une seconde
+après le dernier enregistrement) et la recharge sans se fermer. La balle garde sa place, sa vitesse, ses rebonds et l'interface
+(`OROSMO_KEEP` de `Balle`, `HudState`) ; le fil qui compte les secondes est relancé dans `Balle::reloaded`. Sans `--reload auto` :
+F5. Une erreur de compilation s'affiche en haut à droite, le jeu continue avec l'ancien code. Mesure (Linux, Intel Arc) : 8 s de
+compilation machine au repos (19 à 21 s chargée), 0,1 ms de remplacement.
+
 ## Sons
 
 `res/sons/rebond.ogg` (un court choc, joué à la place de la balle à chaque rebond) et `res/sons/menu.ogg` (musique du menu,
@@ -92,4 +102,4 @@ Le rebond est déclaré dans `static void sounds(Sounds &s)` de `scenes/balle.hp
 ## Pas montré ici
 
 Textures dans le code (`.texture` sur une forme) et modèles animés (`model`, `play`, avec des fichiers glTF) : voir le guide de l'API simple. Matériaux PBR complets
-et sauvegarde d'une scène entière : par `app()`. Modifier une scène ou une vue demande de relancer (`make run`).
+et sauvegarde d'une scène entière : par `app()`. Les `Service` (`sauvegarde_auto.hpp`) ne sont pas rechargés : les modifier demande de relancer.

@@ -290,13 +290,23 @@ template <class T> void Keep::one(std::string_view name, T &value)
         std::size_t count = value.size();
         if (!beginList(name, count))
             return;
-        if (!saving())
+        if (saving())
+            for (auto &item : value)
+                one(std::string_view{}, item);
+        else
         {
-            value.clear();
-            value.resize(count);
+            // Item by item, not `resize` : GCC 13 at -O2 sees a write into a region of size 0 in `resize` of a
+            // `std::vector<char>` (-Wstringop-overflow, false positive).
+            T fresh;
+            fresh.reserve(count);
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                typename T::value_type item{};
+                one(std::string_view{}, item);
+                fresh.push_back(std::move(item));
+            }
+            value = std::move(fresh);
         }
-        for (auto &item : value)
-            one(std::string_view{}, item);
         endList();
     }
     else if constexpr (detail::IsStdArray<T>::value)
