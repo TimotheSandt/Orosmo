@@ -34,7 +34,7 @@ Conventions de ce document :
 13. [`Service`](#13-service)
 14. [`Monitor`](#14-monitor)
 15. [Fils : `every`, `startThread`, `parallelFor`, `onMainThread`, messages](#15-fils)
-16. [Statistiques : `frameStats`, `physicsStats`](#16-statistiques--framestats-physicsstats)
+16. [Statistiques : `frameStats`, `physicsStats`](#16-statistiques--framestats-physicsstats) ; [performances : appels de dessin](#performances--appels-de-dessin)
 17. [Accès avancé : `app()`](#17-accès-avancé--app)
 18. [Erreurs : que se passe-t-il quand un appel échoue](#18-erreurs)
 
@@ -107,6 +107,7 @@ Options de ligne de commande lues par `run` (`src/app/application.cpp`) : `--api
 | `template <class S, class... Args> S &addService(Args &&...args)` | Service construit tout de suite, démarré par `run` (§13). |
 | `template <class M> Game &addMonitor()` | Monitor construit au démarrage (§14). |
 | `Game &setAssetDirectory(std::filesystem::path directory)` / `Game &setAssetFiles(AssetFiles files) noexcept` | Fichiers d'objets et de groupes (§11). |
+| `Game &setWarmUp(bool on) noexcept` / `bool warmUp() const noexcept` | Préchauffage des formes au début de chaque scène et monitor (défaut : oui, §16). |
 | `template <class T> T &data()` | Mêmes objets que `Scene::data<T>()`, à préparer avant `run` (§12). |
 | Son : `createSoundCategory`, `setVolume`, `volumeOf`, `setSoundsAfterDestroy`, `mixer()`, `setManualSoundRendering`, `occlusionsComputed` | §10. |
 
@@ -313,6 +314,7 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Entity setRotation(Vec3 degrees) const` | `setRotation(e, d)` | Rotation absolue, degrés autour de X, puis Y, puis Z. |
 | `Entity rotate(Vec3 degrees) const` | `rotate(e, d)` | Tourne davantage, autour des axes du monde. |
 | `Entity setVisible(bool visible) const` | `setVisible(e, v)` | Caché : ni dessiné ni ombre ; garde sa place. Sans effet sur une lumière. |
+| `Entity setInstanced(bool instanced) const` | `setInstanced(e, i)`, `bool instancedOf(e) const` | Cubes, sphères, plans : dessinés avec les autres formes du même genre en un appel (défaut) ou seuls (`false`). Modèles et formes texturées : toujours seuls, `true` refusé (avertissement). §16. |
 | `Entity setShadow(Shadow flags) const` | `setShadow(e, f)` | Drapeaux d'ombre (§8). |
 | `Entity setShadowImportance(ShadowImportance importance) const` | `setShadowImportance(e, i)` | `Hero`/`Normal`/`Minor` (§8). |
 | `Entity setShadowResolution(std::uint32_t pixels) const` | idem | Lumières. |
@@ -349,11 +351,13 @@ Règles de la poignée :
 | `void setScale(Entity entity, Vec3 scale)` / `void setScale(Entity entity, float uniform)` | |
 | `void setRotation(Entity entity, Vec3 degrees)` / `Vec3 rotationOf(Entity entity) const` / `void rotate(Entity entity, Vec3 degrees)` | |
 | `void setVisible(Entity entity, bool visible)` / `bool visibleOf(Entity entity) const` | |
+| `void setInstanced(Entity shape, bool instanced)` / `bool instancedOf(Entity shape) const` | Forme dessinée avec les autres de son genre (défaut) ou seule (lot 26, §16). |
 | `void destroy(Entity entity)` | Avec ses enfants (`app().world().setParent`), et libère modèles, niveaux, textures, réglages ; il quitte son groupe ; ses sons suivent `setSoundsAfterDestroy`. Peut attendre le GPU si l'objet a des niveaux (G612). |
 | `bool exists(Entity entity) const` | |
 
-Coût : `position`/`setPosition`/`positionOf` sont bon marché. Créer un objet coûte une allocation de maillage par forme qui
-projette (G611) ; un modèle par appel de `model`.
+Coût : `position`/`setPosition`/`positionOf` sont bon marché. Créer une forme ne crée ni maillage, ni programme, ni pipeline
+(lot 26 : un maillage unité par genre et par scène, préparé au début de la scène, §16) ; une forme `setInstanced(false)` fait
+un maillage par taille et couleur ; un modèle par appel de `model`.
 
 ---
 
@@ -883,7 +887,10 @@ n'est pas refusé) ; partages à protéger (`std::atomic`). Pas de son depuis `f
 `FrameStats frameStats() const` [S] :
 
 ```cpp
-struct FrameStats { double fps, average, min, max, milliseconds, low1, updateMilliseconds, drawMilliseconds; };
+struct FrameStats {
+    double fps, average, min, max, milliseconds, low1, updateMilliseconds, drawMilliseconds;
+    std::uint32_t drawCalls, instances, shadowDrawCalls; // lot 26
+};
 ```
 
 `fps` (dernière image), `average`, `min`, `max` (images par seconde), `milliseconds` (durée de la dernière image), `low1`
@@ -910,6 +917,41 @@ struct PhysicsStats {
 `drawMilliseconds`. Bas niveau : `core::FixedStepper::droppedSteps()`, `sim::Simulation::droppedSteps()`.
 
 Sur cette machine, le vsync limite tout à environ 30 images/s (COSMIC) : mesurer sans vsync.
+
+### Performances : appels de dessin
+
+Lot 26 (A110, `src/app/simple.cpp`, `src/app/scene_render_system.cpp`).
+
+- **Ce qui est instancié** : les cubes, sphères et plans sans texture. Une scène (ou un monitor) a un maillage unité par genre ;
+  chaque forme est une instance qui porte sa taille et sa couleur (`app::MeshRenderer::size`, `color`, `DrawMode::kInstanced`).
+  Toutes les formes d'un genre sont dessinées en **un** appel, et leurs ombres en un appel par genre et par vue d'ombre (cascade,
+  projecteur), chacune à sa place. Une forme `Shadow::NoReceive` reste dans le même appel.
+- **Ce qui ne l'est pas** : les modèles (un appel par maillage du modèle), les formes texturées, les formes créées quand des AOV
+  sont demandés (G692), les formes `setInstanced(false)`. Une forme à ombre dédiée (`ShadowImportance::Hero`) est instanciée dans
+  la scène, mais son ombre reste un dessin à elle (G698).
+- **`Shadow::Static`** : les formes fixes forment un lot figé, refait seulement quand une forme fixe est ajoutée, retirée ou
+  déplacée ; tant que rien ne change, l'ombre d'une lumière `Shadow::Cached` n'est pas redessinée. Pas de fusion des maillages (G697).
+- **`setInstanced(false)`** : la forme a son propre maillage, à sa taille et sa couleur, et un appel à elle (programme et pipeline
+  restent partagés). Utile pour un test ou une forme à comparer aux autres.
+- **Préchauffage** (`Game::setWarmUp`, défaut : oui) : au début de chaque scène et monitor, les trois maillages unité, leur
+  pipeline et ceux de leurs ombres sont prêts avant la première forme. Ajouter une forme en jouant ne compile rien. Les modèles ne
+  sont pas préchauffés (G694).
+- **Cache des shaders** : les SPIR-V compilés sont gardés dans `<données utilisateur>/Orosmo/shader_cache` (Linux :
+  `~/.local/share/Orosmo/shader_cache`) ; autre dossier : `OROSMO_SHADER_CACHE_DIR`, ou `app::ApplicationSettings::shaderCacheDirectory`
+  (`shaderCache = false` : en mémoire seulement). Le premier lancement sur une machine compile encore (G693).
+
+Compteurs de `frameStats()` (image précédente) :
+
+| Champ | Compte |
+| --- | --- |
+| `drawCalls` | appels de dessin de la scène : un par genre de forme instanciée, un par forme seule, un par maillage de modèle, un par foule |
+| `instances` | formes dessinées par les appels instanciés |
+| `shadowDrawCalls` | appels des vues d'ombre redessinées (0 quand aucune ombre n'a eu à être redessinée) |
+
+Le profileur des outils de debug (F12) les affiche : `Draw calls: 2 (101 instanced objects)   shadows: 4`. Mesures (tests
+`API-26 a hundred shadowed balls` et `API-26 adding shadowed shapes`, OpenGL et Vulkan) : 100 balles et un sol donnaient 101
+appels et 400 appels d'ombre ; maintenant 2 appels (101 instances) et 4 appels d'ombre. L'image où l'on ajoute une balle ombrée
+prenait 120 à 270 ms (gel) ; maintenant moins de 7 ms.
 
 ---
 

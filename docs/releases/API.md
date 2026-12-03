@@ -38,6 +38,7 @@ fait de scènes (une classe, une chargée à la fois). Guide : `site/src/content
 | 23 | Sons déclarés, mesure de la physique, `make exemple` | `static void sounds(Sounds &)` et `game.sounds()` ; `play("rebond")`, `playAt`, `playOn`, `soundStats` ; anti-répétition (`cooldown` dans le temps du jeu, `radius`), `maxVoices` (`WhenFull::StopOldest` / `Refuse`), fichiers lus au démarrage de la scène ; `physicsStats()` (pas par seconde, durée d'un pas, pas abandonnés : `FixedStepper` / `Simulation::droppedSteps`), `FrameStats::updateMilliseconds` / `drawMilliseconds` ; exemple : rebond déclaré, ligne « physique » du compteur ; `make exemple` / `make exemple-run` ; guide : `Shadow::Static` qui bouge (A108, G668 à G670) | `API-23` (`tests/app/simple_declared_sound_tests.cpp`, `tests/core/time_tests.cpp`, `tests/sim/simulation_tests.cpp`, `tests/tools/test_sync_tree.py`), `make exemple` |
 | 24 | Objet qui ne reçoit pas d'ombre | `renderer::Mesh::setReceivesShadows` (bit du bloc du modèle) et `renderer::setReceivesShadows(GpuInstance&)` lus par `shadow_receiver.glsl` (cascades, deux résolutions, ombres dédiées, projecteurs ; Vulkan et OpenGL, même pipeline) ; `MeshRenderer` / `AnimatedModelComponent::receiveShadows` ; `Shadow::NoReceive` accepté sur formes et modèles, `GroupSetting::Receive` (l'objet l'emporte, `inherit`, `unset`) ; `shadow.receive` des fichiers d'objet et de groupe, `.asset` compris (A105.15 à A105.18, G660 fermé, G671) | `API-24` (`tests/app/simple_tests.cpp`, `tests/renderer/shadow_tests.cpp`, `tests/renderer/instancing_tests.cpp`, `tests/assets/object_desc_tests.cpp`, `tests/assets/object_open_tests.cpp`) |
 | 25 | Voir ce qui se passe : outils de debug et liste des objets | F12 dans tout `oro::Game` (outils du moteur réutilisés : console avec `objects`, `scene`, `quit` ; inspecteurs d'interface et d'entités, les objets nommés y montrent leur nom ; profileur avec la scène et le nombre d'objets), en debug et dev, `Game::setDebugTools`, `setDebugToolsKey` ; `Application::enableDebugTools` ; `Scene::objects()` / `objectCount()` / `find`, `ObjectInfo`, `Entity::setName` ; exemple complet : le compteur montre la scène et ses objets, objets nommés dans `balle.hpp` (A109, G690, G691) | `API-25` (`tests/app/simple_debug_tests.cpp`), `make e2e-init` |
+| 26 | Plus de gel, une forme = un appel de dessin | programmes récepteurs d'ombre partagés (`ShadowFeature`) ; cubes, sphères et plans instanciés (maillage unité par genre et par scène, `MeshRenderer::size` / `color`) : un appel par genre, ombres comprises (`ObjectSet` des casters `kInstanced`, chaque instance à sa place) ; `Shadow::Static` en lot instancié figé ; `Entity::setInstanced(false)`, `Scene::setInstanced` / `instancedOf` ; préchauffage (`Game::setWarmUp`, `SceneRenderSystem::prepare`, `InstanceRenderer::preparePipeline`, `ShadowFeature::prepareCasterPipelines`) ; `FrameStats::drawCalls` / `instances` / `shadowDrawCalls`, profileur F12 et compteur de l'exemple ; cache SPIR-V sur disque (`ApplicationSettings::shaderCache`). Ajouter une balle ombrée : 120 à 270 ms → moins de 7 ms ; 100 balles et un sol : 101 appels et 400 appels d'ombre → 2 et 4 (A110, G692 à G698) | `API-26` (`tests/app/simple_instancing_tests.cpp`), `make e2e-init` |
 
 Les noms `API-nn` sont des numéros de lot de ce jalon, pas des identifiants de `docs/02` : aucun état de `docs/02` n'est
 modifié ici.
@@ -132,6 +133,9 @@ Choix pris sans réponse de l'auteur ; le détail est dans `docs/QUESTIONS.md`.
 - **A108** (lot 23) : noms `play` / `playAt` / `playOn` (à côté de `play(modèle, clip)`), `WhenFull::StopOldest` par défaut,
   temps du jeu pour l'anti-répétition, nom de son inconnu non bloquant, mesures de `physicsStats`, `make exemple` sans
   `orosmo install` (recopie par contenu).
+- **A110** (lot 26) : taille et couleur dans `MeshRenderer`, maillages unité par scène, formes seules quand des AOV sont
+  demandés, préchauffage au début de chaque scène par défaut, formes fixes regroupées (pas fusionnées), cache SPIR-V dans le
+  dossier de l'utilisateur activé par défaut, compteurs de `FrameStats`.
 - **Module `app`** (A79, choix 3, déjà en attente depuis M8) : toute l'API simple y est.
 - **Numéro de version** de ce jalon, et `docs/releases` sous le nom `API`.
 
@@ -147,6 +151,7 @@ Choix pris sans réponse de l'auteur ; le détail est dans `docs/QUESTIONS.md`.
 | Niveaux de détail | une copie par objet, `setLod` pour les modèles seulement, bascule nette | G612 à G614 |
 | Ombres dédiées et deux résolutions | soleil seulement, cadre fixe, coût GPU non mesuré, bornées par l'atlas | G620 à G623, G626 |
 | Son | pas de lecture en continu, pas d'échos, ni Doppler, ni devant / derrière | G640 à G645 |
+| Appels de dessin (lot 26) | modèles et formes texturées ni instanciés ni préchauffés, pas d'AOV en instancié, pas de fusion des formes fixes, SPIR-V non compilés au build, pipelines de programmes morts gardés | G692 à G698 |
 | Remarques de revue non traitées | notées | G625 |
 | Tests liés à l'horloge réelle | peuvent échouer sur une machine très chargée | G646 |
 | Partie non rejouable si le rythme de physique change | limite | G600 |

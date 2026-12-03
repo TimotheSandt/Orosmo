@@ -176,6 +176,39 @@ scène, physique et temps par image ; le profileur de F12 montre `physicsStats` 
 Résultats (Linux, GCC 13) : `make -j8 all-debug` sans avertissement ; `make -j8 demo-test-unit` 667 / 667 cas ; suites GPU `app/*`,
 `renderer/*`, `assets/*`, `anim/*` (`ENGINE_TEST_REQUIRE_GPU=1`) 487 / 487 cas ; `make check` vert ; `make -j8 e2e-init E2E_RELOAD_MAX=30` vert.
 
+Lot 26 (branche `feat/API-26-instanciation`, depuis `feat/API-23-25-integration`) : plus de gel, une forme = un appel de dessin.
+**Fait** : programmes récepteurs d'ombre partagés par variante (`ShadowFeature::receiverProgramWith`, table `receiverVariants_`,
+`receiverVariantCount`) : ajouter une forme ombrée ne charge plus de programme ni de pipeline. Formes instanciées : un maillage unité
+par genre et par scène (`Game::unitMesh`), taille et couleur par instance (`app::MeshRenderer::size` / `color`, `DrawMode::kInstanced`,
+`Mesh::setInstancedProgram`) ; ombres des entités `kInstanced` réunies dans deux `ObjectSet` (fixes, mobiles) dessinés en instances
+par maillage et par vue, chacune à sa place (`SceneRenderSystem` `castInstance`, `syncInstanceCasters`, `Mesh::localBounds`) ;
+`Shadow::Static` : lot instancié figé, refait seulement quand son contenu change (pas de fusion de maillages). `Entity::setInstanced`,
+`Scene::setInstanced` / `instancedOf`. Préchauffage (`Game::setWarmUp`, défaut oui ; `SceneRenderSystem::prepare`,
+`InstanceRenderer::preparePipeline`, `ShadowFeature::prepareCasterPipelines`). Compteurs `FrameStats::drawCalls` / `instances` /
+`shadowDrawCalls`, ligne « Draw calls » du profileur F12, ligne « dessin » du compteur de l'exemple complet. Cache SPIR-V sur disque
+(`ApplicationSettings::shaderCache` / `shaderCacheDirectory`, `OROSMO_SHADER_CACHE_DIR`) ; le cache de pipelines Vulkan sur disque
+existait déjà (RHI-06). Décisions : A110. Manques : G692 à G698 ; G353 et G611 en partie corrigés, G352 (couleur par instance) corrigé.
+Tests : 6 cas `API-26` (`tests/app/simple_instancing_tests.cpp`, suite `app/simple/gpu`, OpenGL et Vulkan) ; cas modifiés, avec la
+raison en commentaire : `Shadow casters: an instanced mesh...` (`tests/app/application_tests.cpp` : chaque instance projette, le
+maillage partagé n'est plus déplacé) et le nombre de maillages des cas `API-01`, `API-06`, `API-10` (3 maillages unité par scène).
+Mesures (Linux, GCC 13, Intel Arc, Mesa, headless, 2026-12-03), image où l'on ajoute la 2e, la 3e et la 51e balle ombrée :
+
+| | OpenGL | Vulkan |
+| --- | --- | --- |
+| Avant | 133,75 / 120,02 / 128,86 ms (pire 185,49 ms) ; programmes 15 → 65, pipelines 6 → 56 | 134,28 / 132,02 / 199,18 ms (pire 272,30 ms) |
+| Programme récepteur partagé seul | 0,70 / 2,25 / 7,07 ms (pire 8,73 ms) ; programmes et pipelines constants | 1,50 / 0,84 / 3,01 ms (pire 4,47 ms) |
+| Lot 26 complet | 0,35 / 1,00 / 0,93 ms (pire 3,43 ms) ; programmes 14, pipelines 6, constants | 1,18 / 0,88 / 1,22 ms (pire 4,23 ms) |
+
+100 balles et un sol (les deux backends) : avant 101 dessins seuls et 400 dessins d'ombre ; après 0 seul, 2 appels instanciés
+(101 instances) et 4 appels d'ombre (332 instances de caster). Images instanciées et seules (6 formes, avec et sans ombres) : aucun
+canal à plus de 8 d'écart (pire écart 1). Cache SPIR-V : cas `API-26 a hundred shadowed balls` (deux applications) 8,07 s avec un
+dossier vide, 5,77 s et 5,72 s ensuite (24 fichiers). Résultats : `make -j8 all-debug` sans avertissement ; `make -j8 demo-test-unit`
+667 / 667 cas (302 339 assertions) ; suites GPU `app/*`, `renderer/*`, `assets/*`, `anim/*` (OpenGL et Vulkan, `ENGINE_TEST_REQUIRE_GPU=1`)
+493 / 493 cas (82 897 assertions), tests de pixels des lots 4, 13, 14 et 24 inchangés ; `make check` vert ; `make -j8 e2e-init
+E2E_RELOAD_MAX=30` vert (capture `capture-exemple-debug` regardée : « dessin : 4 appels (2 objets instanciés), ombres : 9 appels ») ; site :
+`npm run build` (79 pages), `check-links`, `check-anchors` verts. Non vérifié : ASan / UBSan, Windows et macOS, clang-format (absent du
+poste), essai dans une vraie fenêtre.
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

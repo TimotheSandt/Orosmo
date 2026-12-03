@@ -629,6 +629,31 @@ struct Compteur : Monitor
 };
 ```
 
+## Performances : une forme ne coûte pas un appel de dessin
+
+Les cubes, sphères et plans d'un même genre sont dessinés ensemble, en **un** appel de dessin, quelle que soit leur taille ou
+leur couleur, et leurs ombres en un appel par genre et par vue d'ombre. Ajouter une forme en jouant ne compile rien et ne gèle
+pas le jeu : au début de chaque scène, le moteur prépare d'avance ce qui les dessine (« préchauffage »).
+
+```cpp
+for (int i = 0; i < 100; ++i)
+    sphere({.position = {i * 1.5, 0.5, 0.0}, .color = Color::random()});   // 100 balles : 1 appel, 1 appel d'ombre par vue
+
+sol.setShadow(Shadow::Static);          // les formes fixes forment un lot figé : leur ombre reste en cache
+temoin.setInstanced(false);             // cette forme est dessinée seule (un appel à elle)
+game.setWarmUp(false);                  // pas de préchauffage (préparé à la première forme de chaque genre)
+```
+
+`frameStats()` compte les appels de l'image précédente, et le profileur des outils de debug (F12) les affiche :
+
+```cpp
+const FrameStats f = frameStats();
+std::println("{} appels ({} formes instanciées), ombres : {} appels", f.drawCalls, f.instances, f.shadowDrawCalls);
+```
+
+Dessinés seuls, un appel chacun : les modèles (un par maillage du modèle), les formes texturées, celles passées à
+`setInstanced(false)`. Le détail est dans la [référence](/reference/api-simple/#performances--appels-de-dessin).
+
 ## Limites
 
 - Son : les fichiers sont lus en entier en mémoire au premier appel (environ 23 Mo par minute de stéréo), sans lecture en
@@ -637,5 +662,8 @@ struct Compteur : Monitor
 - Modifier le code d'une scène demande de reconstruire et relancer le programme.
 - Outils de debug (F12) : le profileur reçoit la durée de chaque image, sans séparer processeur et carte graphique ; la
   liste des entités en montre 200 au plus ; un objet sans nom n'y est reconnu que par son genre (G690, G691).
+- Appels de dessin : les modèles et les formes texturées ne sont ni instanciés ni préchauffés ; les formes fixes ne sont pas
+  fusionnées en un maillage ; avec des sorties auxiliaires (AOV), les formes sont dessinées seules ; le cache des shaders compile
+  encore au premier lancement sur une machine (G692 à G698).
 - Objets et groupes en fichiers : relus à chaque appel (pas de cache), pas de rechargement à chaud des JSON ; un groupe de fichier
   imbriqué devient un seul `Group` (G663 à G665).
