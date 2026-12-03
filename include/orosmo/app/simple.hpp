@@ -24,6 +24,7 @@
 // Sound : `playSound`, `playSoundAt`, `playSoundOn`, `playMusic` ; volumes, categories and obstacles (simple_audio.hpp).
 // Sounds declared by name like the actions (`static void sounds(Sounds &)`, `game.sounds()`), with rules against repetition and
 // a limit of voices : `play`, `playAt`, `playOn`, `soundStats`. Does the physics keep up : `physicsStats`.
+// A scene prepared in advance (`static void preload(Preload &)`, `prepareScene`, `sceneProgress`) starts without freezing.
 //
 // Alongside the scenes, for the whole game (added in main, started by `run`) :
 //   - `Service` : its own thread, never touches a scene ; talks through `publish` / `read` (autosave, network...) ;
@@ -67,6 +68,16 @@
 namespace orosmo::assets
 {
 struct Model;
+struct LoadedObject;
+struct OpenedGroup;
+}
+namespace orosmo::anim
+{
+class AnimatedModel;
+}
+namespace orosmo::audio
+{
+struct Clip;
 }
 namespace orosmo::core
 {
@@ -241,6 +252,7 @@ struct SceneLink
     std::uint64_t serial = 0;
 };
 struct ObjectBook; // kind, name and file of each object of a scene (simple_debug.cpp, API-25)
+struct Prepared;   // what a preparation made, taken by the scene it was made for (simple_prepare.cpp, API-27)
 } // namespace detail
 
 // What a group can define for its objects (`Group::unset`, `Entity::inherit`).
@@ -587,6 +599,85 @@ class Sounds
         SoundStats stats;
     };
     std::map<std::string, Entry, std::less<>> sounds_;
+};
+
+// ── Preparing a scene in advance (API-27) ────────────────────────────────────
+// What a scene will use, read and made before it starts, so that changing scene does not freeze the game. Declared like the
+// actions and the sounds, in a static function called by `addScene` :
+//
+//     static void preload(Preload &p)
+//     {
+//         p.model("models/tree.glb");       // as `model("models/tree.glb")` and the levels `mesh("models/tree.glb")`
+//         p.object("props/rock", 2);        // as `object("props/rock")`, made twice
+//         p.group("rocks");                 // as `loadGroup("rocks")`
+//         p.texture("textures/ground.png"); // as `Shape::texture`
+//         p.sound("sounds/music.ogg");      // as `playSound` / `playMusic` (the declared sounds are added without asking)
+//     }
+//
+// then, from a menu, `prepareScene("level")` : the files are read and decoded on a thread of their own, the models, textures and
+// meshes are made on the main thread a few at a time (`Game::setPrepareBudget`), the programs and pipelines of the shapes are
+// made in advance (`Game::setWarmUp`) ; `sceneProgress("level")` tells how far it is. `changeScene("level")` then starts it at
+// once ; asked while it is being prepared, the current scene goes on until it is ready. `copies` : how many times the scene makes
+// it (each `model` / `object` call makes its own) : so many are made in advance, the next ones are made from what was read.
+class Preload
+{
+  public:
+    Preload &model(const std::string &path, int copies = 1);
+    Preload &object(const std::string &name, int copies = 1);
+    Preload &group(const std::string &name, int copies = 1);
+    Preload &texture(const std::string &path);
+    Preload &sound(const std::string &file);
+
+    // What was listed, in order (a name listed twice : once, with the larger `copies`).
+    enum class Kind : std::uint8_t
+    {
+        Model,
+        Object,
+        Group,
+        Texture,
+        Sound,
+    };
+    struct Item
+    {
+        Kind kind = Kind::Model;
+        std::string name;
+        int copies = 1;
+    };
+    const std::vector<Item> &items() const noexcept { return items_; }
+
+  private:
+    Preload &add(Kind kind, const std::string &name, int copies);
+    std::vector<Item> items_;
+};
+
+enum class PrepareState : std::uint8_t
+{
+    None,      // not asked ; or taken by the start of its scene, or dropped
+    Preparing, // files being read, or things being made
+    Ready,     // all made : `changeScene` starts the scene at once
+    Failed,    // a file missing or wrong (`SceneProgress::error`) : `changeScene` loads the scene as if nothing had been prepared
+};
+
+// How far the preparation of a scene is : `sceneProgress("level")`, for a bar in a menu.
+struct SceneProgress
+{
+    PrepareState state = PrepareState::None;
+    float fraction = 0.0f;   // 0 to 1 ; only grows ; 1 when ready
+    std::size_t done = 0;    // steps done : reading a file, making what it gives, the warm-up
+    std::size_t total = 0;
+    std::string current{};   // what is being read or made now (`props/rock`) ; empty when nothing is
+    std::string error{};     // `Failed` : the message, with the file and the folder
+    bool ready() const noexcept { return state == PrepareState::Ready; }
+};
+
+// What the scenes loaded : to check that a prepared scene read nothing when it started. From the attach of the game.
+struct LoadStats
+{
+    // Models, objects, groups, textures and sounds read from their files by the main thread (a scene, a monitor).
+    std::uint64_t fromFiles = 0;
+    // The same, taken from a preparation instead (files read, and models made, in advance).
+    std::uint64_t fromPreparation = 0;
+    std::uint64_t preparations = 0; // `prepareScene` started
 };
 
 class Game;
@@ -986,9 +1077,14 @@ class Scene
     void bind(const std::string &action, std::initializer_list<Input> inputs);
 
     // ── Game flow ──
-    // Takes effect at the start of the next picture (never in the middle of this scene's code).
+    // Takes effect at the start of the next picture (never in the middle of this scene's code). A scene being prepared
+    // (`prepareScene`) : the current one goes on until it is ready, then it starts at once.
     void changeScene(std::string name);
     void quit();
+    // API-27 : the same as `Game::prepareScene`, `sceneProgress` and `dropPreparedScene`.
+    void prepareScene(const std::string &name);
+    SceneProgress sceneProgress(std::string_view name) const;
+    void dropPreparedScene(std::string_view name);
     // An object of type T that survives scene changes (score, inventory, settings), created on first use.
     template <class T> T &data();
 
@@ -1047,6 +1143,11 @@ class Scene
     // False on a thread that runs on its own (`every`, `startThread`, `Service`) : `call` is reported and must do nothing.
     bool allowedHere(const char *call) const;
 
+    // API-27 : what its preparation made (null : none) ; kept while the scene lives, the rest freed with it.
+    std::shared_ptr<detail::Prepared> prepared_;
+    Entity placeLoaded(orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> loaded, const ModelDesc &desc,
+                      const std::string &file, const std::string &call);
+
     Game *game_ = nullptr;
     detail::SceneLink *link_ = nullptr; // what the handles of this scene look at
     bool monitor_ = false;
@@ -1100,10 +1201,10 @@ class Game
     template <class S> Game &addScene(std::string name)
     {
         return addScene(std::move(name), [] { return std::unique_ptr<Scene>(std::make_unique<S>()); }, &kType<S>, declaredActions<S>(),
-                        declaredSounds<S>());
+                        declaredSounds<S>(), declaredPreload<S>());
     }
     Game &addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type = nullptr, Actions actions = {},
-                   Sounds sounds = {});
+                   Sounds sounds = {}, Preload preload = {});
 
     // Actions common to every scene.
     Actions &actions() noexcept { return actions_; }
@@ -1224,6 +1325,26 @@ class Game
     }
     bool warmUp() const noexcept { return warmUp_; }
 
+    // ── Preparing scenes (API-27, see `Preload`) ──
+    // Starts preparing `scene` : what its `static void preload` lists, its declared sounds, the warm-up of the shapes. Nothing
+    // when it is being prepared or is ready ; prepared again after a failure. Several scenes may be prepared at once (one at a
+    // time on the main thread : the one `changeScene` waits for first). An unknown scene, or a game not attached : logged, nothing.
+    // A preparation is never an error of the game : a missing file sets `PrepareState::Failed`, the game goes on.
+    // What is made is kept until the scene starts (it takes it, and frees what it did not use when it ends), `dropPreparedScene`,
+    // or the end of the game. From the main thread.
+    Game &prepareScene(const std::string &scene);
+    SceneProgress sceneProgress(std::string_view scene) const;
+    void dropPreparedScene(std::string_view scene); // stops the thread, frees what was made
+    // Time of the main thread given to the preparations at each picture (milliseconds, default 4) ; at least one step is made
+    // per picture, and one step (a model, a texture) may take longer.
+    Game &setPrepareBudget(float milliseconds) noexcept
+    {
+        prepareBudget_ = milliseconds > 0.0f ? milliseconds : 0.0f;
+        return *this;
+    }
+    float prepareBudget() const noexcept { return prepareBudget_; }
+    LoadStats loadStats() const noexcept { return loads_; }
+
     // ── Debug tools (API-25, simple_debug.cpp) ──
     // The engine's tools (orosmo/ui/debug_tools.hpp) in every game, opened and closed by a key (F12 by default) : console, the
     // tree of the interface, the entities of the world with their components (the objects named by `Entity::setName` show
@@ -1290,12 +1411,20 @@ class Game
             S::sounds(sounds);
         return sounds;
     }
+    template <class S> static Preload declaredPreload()
+    {
+        Preload preload;
+        if constexpr (requires { S::preload(preload); })
+            S::preload(preload);
+        return preload;
+    }
     struct SceneType
     {
         std::function<std::unique_ptr<Scene>()> make;
         const void *type = nullptr;
         Actions actions;
         Sounds sounds;
+        Preload preload;
     };
     struct MonitorType
     {
@@ -1438,6 +1567,29 @@ class Game
     std::optional<bool> debugToolsWanted_; // empty : the default of the build
     bool warmUp_ = true;
     void prepareShapes(Scene &owner); // API-26 : warm-up of the shapes, before `start`
+
+    // API-27 (simple_prepare.cpp) : preparations of scenes, by name ; the thread of each reads the files, `pumpPreparations`
+    // makes the rest on the main thread at the start of each picture, within `prepareBudget_`.
+    struct Preparation;
+    std::map<std::string, std::shared_ptr<Preparation>, std::less<>> preparations_;
+    float prepareBudget_ = 4.0f;
+    LoadStats loads_{};
+    void pumpPreparations();
+    bool waitingFor(std::string_view scene) const; // `changeScene` to it waits
+    void takePreparation(Scene &scene, const std::string &name); // at its start : what was made, or nothing
+    void adoptUnits(Scene &scene, std::array<orosmo::core::Handle<orosmo::renderer::Mesh>, 3> &units); // the warm-up's meshes
+    void dropPreparations(bool engine); // detach ; end of the game (`engine` false : the application is gone, only the threads stop)
+    void releasePrepared(detail::Prepared &prepared); // what the scene did not take
+    void stopPreparation(Preparation &preparation, bool free, bool engine = true);
+    // Models : the one made in advance for `data` if any, else made from it (no file read) ; a file : the one prepared, else read.
+    orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelFromData(Scene &owner,
+                                                                                         const std::shared_ptr<const orosmo::assets::Model> &data);
+    orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelFromFile(Scene &owner, const std::filesystem::path &file);
+    std::shared_ptr<const orosmo::assets::LoadedObject> preparedObject(Scene &owner, const std::string &name);
+    std::shared_ptr<const orosmo::assets::OpenedGroup> preparedGroup(Scene &owner, const std::string &name);
+    std::filesystem::path soundPath(const std::string &file) const; // as `playSound` finds it (simple_audio.cpp)
+    bool hasClip(const std::filesystem::path &path) const;
+    void provideClip(const std::filesystem::path &path, std::shared_ptr<const orosmo::audio::Clip> clip);
     Key debugToolsKey_ = Key::F12;
     bool debugToolsMade_ = false;   // this game made them (the application had none) : it takes them back at detach
     bool debugToolsHooked_ = false; // names, lines and commands of this game installed on them

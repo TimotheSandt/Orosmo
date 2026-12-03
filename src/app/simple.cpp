@@ -520,6 +520,7 @@ Game::~Game()
         detach();
         link->game = nullptr;
     }
+    dropPreparations(false); // the application gone : the threads are stopped, nothing of the engine is touched
     releaseAudio(); // before the scenes and monitors are destroyed
     serviceThreads_.stopAll();
     if (scene_)
@@ -528,9 +529,10 @@ Game::~Game()
         monitor->threads_.stopAll();
 }
 
-Game &Game::addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type, Actions actions, Sounds sounds)
+Game &Game::addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type, Actions actions, Sounds sounds,
+                     Preload preload)
 {
-    factories_[std::move(name)] = {std::move(make), type, std::move(actions), std::move(sounds)};
+    factories_[std::move(name)] = {std::move(make), type, std::move(actions), std::move(sounds), std::move(preload)};
     return *this;
 }
 
@@ -684,7 +686,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         updateDebugTools(); // its key opens or closes them, and is not seen by the game
         // Taken before the change of scene : what a scene asks while it starts waits for the next picture.
         Requests requests = takeRequests();
-        if (!nextScene_.empty())
+        pumpPreparations(); // API-27 : the scenes being prepared go on, within their time
+        if (!nextScene_.empty() && !waitingFor(nextScene_)) // being prepared : the current scene goes on until it is ready
             switchScene(); // first : the requests of the scene being left are dropped
         runRequests(std::move(requests)); // before the rest of this picture
         if (link->game == nullptr || app_ == nullptr) // a request detached the game
@@ -783,6 +786,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     physics_ = {};
     stats_ = {};
     droppedAtAttach_ = app_->simulation().droppedSteps();
+    loads_ = {};
     frameStarted_ = updated_ = {};
     frameStep_ = app_->simulation().stepSeconds();
     frameAlpha_ = 0.0;
@@ -818,6 +822,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
 void Game::detach()
 {
     closeDebugTools(); // they read the scenes : gone before them
+    dropPreparations(app_ != nullptr); // before the application goes : what they made is freed
     stopScene();
     if (app_ != nullptr)
     {
@@ -901,6 +906,8 @@ void Game::release(Scene &scene)
     scene.owned_->groups.clear();
     scene.owned_->groupOf.clear();
     scene.owned_->chosen.clear();
+    if (scene.prepared_) // API-27 : what its preparation made and it did not use
+        releasePrepared(*std::exchange(scene.prepared_, {}));
     closeLink(scene); // the handles it gave stop here
 }
 
@@ -950,6 +957,7 @@ void Game::switchScene()
     scene_->serial_ = nextSerial_++;
     openLink(*scene_);
     sceneRate_ = physicsRate_;
+    takePreparation(*scene_, name); // API-27 : what was prepared for it, used by `start` instead of reading the files
     prepareShapes(*scene_);
     scene_->start();
     applySceneRate();
@@ -1254,8 +1262,11 @@ Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape, std::span
         fail("texture: " + loader.error().message);
         return scn::kNullEntity;
     }
+    const std::size_t cached = (*loader)->textures().size();
     auto texture = encoded.empty() ? (*loader)->textures().load(assetPath(*app_, shape.texture))
                                    : (*loader)->textures().loadFromMemory(shape.texture, encoded);
+    if (encoded.empty() && (*loader)->textures().size() > cached)
+        ++loads_.fromFiles; // API-27 : a file read now (a prepared one is in the cache already)
     if (!texture)
     {
         fail("texture " + shape.texture + ": " + texture.error().message);
@@ -1426,11 +1437,20 @@ void Game::prepareShapes(Scene &owner)
     // Not with auxiliary outputs : the shapes are then drawn alone (G692), each with a mesh at its size.
     if (!warmUp_ || app_ == nullptr || !app_->scene().aovShaderDefines().empty())
         return;
+    if (owner.owned_->units[0].valid() && owner.owned_->units[1].valid() && owner.owned_->units[2].valid())
+        return; // made and prepared by its preparation (API-27)
     std::array<Scene::Owned::MeshHandle, 3> units{};
     for (const int kind : {kCube, kSphere, kPlane})
         if (!(units[static_cast<std::size_t>(kind)] = unitMesh(owner, kind)).valid())
             return; // failed : the game stops
     app_->sceneSystem().prepare(units);
+}
+
+void Game::adoptUnits(Scene &scene, std::array<orosmo::core::Handle<rd::Mesh>, 3> &units)
+{
+    for (std::size_t kind = 0; kind < units.size(); ++kind) // made by a preparation (API-27) : the scene's own from now on
+        if (const Scene::Owned::MeshHandle unit = std::exchange(units[kind], {}); unit.valid() && app_->resources().meshes.contains(unit))
+            scene.owned_->units[kind] = unit;
 }
 
 bool Game::setShapeInstanced(Scene &owner, Entity shape, bool instanced)
@@ -1563,14 +1583,13 @@ Entity placeModel(app::Application &application, orosmo::core::Handle<orosmo::an
 }
 } // namespace
 
-Entity Scene::model(const std::string &path, const ModelDesc &desc)
+// A model made (or not : the failure stops the game with `call`), placed and kept by the scene.
+Entity Scene::placeLoaded(orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> loaded, const ModelDesc &desc,
+                          const std::string &file, const std::string &call)
 {
-    if (!allowedHere("model"))
-        return Entity{};
-    auto loaded = app().loadAnimatedModel(assetPath(app(), path));
     if (!loaded)
     {
-        game_->fail("model " + path + ": " + loaded.error().message);
+        game_->fail(call + ": " + loaded.error().message);
         return Entity{};
     }
     const Entity entity = game_->track(*this, placeModel(app(), *loaded, desc));
@@ -1582,29 +1601,21 @@ Entity Scene::model(const std::string &path, const ModelDesc &desc)
         if (const orosmo::anim::AnimatedModel *made = app().animatedModel(*loaded))
             owned_->spheres.emplace(keyOf(entity), sphereOfModel(made->model()));
     }
-    return note(entity, ObjectKind::Model, path);
+    return note(entity, ObjectKind::Model, file);
+}
+
+Entity Scene::model(const std::string &path, const ModelDesc &desc)
+{
+    if (!allowedHere("model"))
+        return Entity{};
+    return placeLoaded(game_->modelFromFile(*this, assetPath(app(), path)), desc, path, "model " + path);
 }
 
 Entity Scene::model(orosmo::assets::Model data, const ModelDesc &desc)
 {
     if (!allowedHere("model"))
         return Entity{};
-    auto added = app().addAnimatedModel(std::move(data));
-    if (!added)
-    {
-        game_->fail("model: " + added.error().message);
-        return Entity{};
-    }
-    const Entity entity = game_->track(*this, placeModel(app(), *added, desc));
-    if (entity == scn::kNullEntity)
-        (void)app().resources().animatedModels.remove(*added);
-    else
-    {
-        owned_->models.emplace(keyOf(entity), *added);
-        if (const orosmo::anim::AnimatedModel *made = app().animatedModel(*added))
-            owned_->spheres.emplace(keyOf(entity), sphereOfModel(made->model()));
-    }
-    return note(entity, ObjectKind::Model);
+    return placeLoaded(app().addAnimatedModel(std::move(data)), desc, {}, "model");
 }
 
 MeshSource mesh(orosmo::assets::Model data) { return {{}, std::make_shared<const orosmo::assets::Model>(std::move(data))}; }
@@ -1691,8 +1702,8 @@ Entity Scene::spawnFile(const FileObject &file, GroupState *group, std::uint32_t
         if (!made.isNull() && scale != Vec3{1.0f})
             setScale(made, scale);
     }
-    else if (o.model)
-        made = model(as::Model(*o.model), ModelDesc{file.place.position, scale});
+    else if (o.model) // the one made in advance by a preparation, if any (API-27)
+        made = placeLoaded(game_->modelFromData(*this, o.model), ModelDesc{file.place.position, scale}, {}, "model");
     else
         game_->fail("object " + file.name + ": the file gives no mesh and no shape");
     if (made.isNull())
@@ -1738,14 +1749,19 @@ Entity Scene::object(const std::string &name, const ModelDesc &desc)
 {
     if (!allowedHere("object"))
         return Entity{};
-    const std::filesystem::path root = game_->assetDirectory();
-    auto opened = as::openObject(root, name, toAssets(game_->assetFiles()));
+    std::shared_ptr<const as::LoadedObject> opened = game_->preparedObject(*this, name); // read in advance (API-27)
     if (!opened)
     {
-        game_->fail("object \"" + name + "\": " + opened.error().message);
-        return Entity{};
+        ++game_->loads_.fromFiles;
+        auto read = as::openObject(game_->assetDirectory(), name, toAssets(game_->assetFiles()));
+        if (!read)
+        {
+            game_->fail("object \"" + name + "\": " + read.error().message);
+            return Entity{};
+        }
+        opened = std::make_shared<const as::LoadedObject>(std::move(*read));
     }
-    FileObject file{name, &*opened, as::shadowParamsOf(*opened), as::Transform{desc.position, Vec3{0.0f}, desc.scale}};
+    FileObject file{name, opened.get(), as::shadowParamsOf(*opened), as::Transform{desc.position, Vec3{0.0f}, desc.scale}};
     return spawnFile(file, nullptr, 0);
 }
 
@@ -1758,11 +1774,17 @@ Group Scene::loadGroup(const std::string &name, const Placement &where)
         LOG_WARNING("loadGroup: a group belongs in start() or later, not in the constructor");
         return {};
     }
-    auto opened = as::openGroup(game_->assetDirectory(), name, toAssets(game_->assetFiles()));
+    std::shared_ptr<const as::OpenedGroup> opened = game_->preparedGroup(*this, name); // read in advance (API-27)
     if (!opened)
     {
-        game_->fail("group \"" + name + "\": " + opened.error().message);
-        return {};
+        ++game_->loads_.fromFiles;
+        auto read = as::openGroup(game_->assetDirectory(), name, toAssets(game_->assetFiles()));
+        if (!read)
+        {
+            game_->fail("group \"" + name + "\": " + read.error().message);
+            return {};
+        }
+        opened = std::make_shared<const as::OpenedGroup>(std::move(*read));
     }
     const Group made = group(""); // a new one each time, named below
     const std::uint32_t id = made.id_;
@@ -1858,8 +1880,8 @@ bool Scene::setDetails(Entity object, std::vector<DetailLevel> levels, bool shad
     std::vector<Owned::Level> loaded;
     for (DetailLevel &level : levels)
     {
-        auto handle = level.mesh.data ? app().addAnimatedModel(orosmo::assets::Model(*level.mesh.data))
-                                      : app().loadAnimatedModel(assetPath(app(), level.mesh.file));
+        auto handle = level.mesh.data ? game_->modelFromData(*this, level.mesh.data) // made in advance, or from the data (API-27)
+                                      : game_->modelFromFile(*this, assetPath(app(), level.mesh.file));
         if (!handle)
         {
             for (const Owned::Level &made : loaded)
@@ -2745,6 +2767,20 @@ void Scene::changeScene(std::string name)
 {
     if (allowedHere("changeScene"))
         game_->nextScene_ = std::move(name);
+}
+
+void Scene::prepareScene(const std::string &name)
+{
+    if (allowedHere("prepareScene"))
+        game_->prepareScene(name);
+}
+
+SceneProgress Scene::sceneProgress(std::string_view name) const { return game_->sceneProgress(name); }
+
+void Scene::dropPreparedScene(std::string_view name)
+{
+    if (allowedHere("dropPreparedScene"))
+        game_->dropPreparedScene(name);
 }
 void Scene::quit()
 {

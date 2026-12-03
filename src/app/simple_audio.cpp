@@ -70,13 +70,11 @@ struct SoundState
     // The clip of a file (relative : from the program, then its resources), read once ; null and `error` set if it cannot be.
     std::shared_ptr<const au::Clip> clipOf(const std::string &file, std::string &error)
     {
-        std::error_code ignored;
-        const std::filesystem::path given(file);
-        const std::filesystem::path path =
-            given.is_absolute() || std::filesystem::exists(given, ignored) ? given : game->app_->resourcePath(given);
+        const std::filesystem::path path = game->soundPath(file);
         auto &clip = clips[path.string()];
         if (!clip)
         {
+            ++game->loads_.fromFiles; // API-27 : not prepared in advance
             auto loaded = au::loadClip(path);
             if (!loaded)
             {
@@ -306,6 +304,21 @@ orosmo::scene::Entity Sound::object() const
 }
 
 // ── Game ─────────────────────────────────────────────────────────────────────
+
+std::filesystem::path Game::soundPath(const std::string &file) const
+{
+    std::error_code ignored;
+    const std::filesystem::path given(file);
+    return given.is_absolute() || std::filesystem::exists(given, ignored) || app_ == nullptr ? given : app_->resourcePath(given);
+}
+
+bool Game::hasClip(const std::filesystem::path &path) const { return sounds_->clips.contains(path.string()); }
+
+void Game::provideClip(const std::filesystem::path &path, std::shared_ptr<const au::Clip> clip)
+{
+    if (clip)
+        sounds_->clips[path.string()] = std::move(clip);
+}
 
 void Game::initAudio()
 {

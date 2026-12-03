@@ -1,0 +1,754 @@
+// API-27 : a scene prepared in advance (`Preload`, `Game::prepareScene`, `sceneProgress`). A thread of the preparation reads and
+// decodes the files (glTF, object and group files, images, sounds) ; the main thread makes the models, textures and meshes at
+// the start of each picture, a few steps at a time within `prepareBudget_`, and warms the pipelines of the shapes up. The scene
+// takes what was made when it starts (`takePreparation`) and frees what it did not use when it ends (`releasePrepared`).
+#include <orosmo/app/simple.hpp>
+
+#include <orosmo/anim/animated_model.hpp>
+#include <orosmo/app/scene_render_system.hpp>
+#include <orosmo/assets/model.hpp>
+#include <orosmo/assets/model_loader.hpp>
+#include <orosmo/assets/object_open.hpp>
+#include <orosmo/assets/texture_cache.hpp>
+#include <orosmo/audio/clip.hpp>
+#include <orosmo/core/log.hpp>
+#include <orosmo/renderer/mesh.hpp>
+#include <orosmo/renderer/scene_renderer.hpp>
+#include <orosmo/renderer/texture.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <deque>
+#include <fstream>
+#include <iterator>
+#include <set>
+#include <utility>
+
+namespace oro
+{
+
+namespace as = orosmo::assets;
+namespace au = orosmo::audio;
+namespace rd = orosmo::renderer;
+using ModelHandle = orosmo::core::Handle<orosmo::anim::AnimatedModel>;
+using MeshHandle = orosmo::core::Handle<rd::Mesh>;
+
+namespace detail
+{
+// What a preparation made, for the scene it was made for. Main thread only.
+struct Prepared
+{
+    std::filesystem::path root; // the assets folder and the kind of files read : objects and groups are used only if they match
+    as::AssetFiles files = as::AssetFiles::kSources;
+    std::map<std::string, std::shared_ptr<const as::Model>, std::less<>> models;        // by file (resolved, generic)
+    std::map<std::string, std::shared_ptr<const as::LoadedObject>, std::less<>> objects; // by logical name
+    std::map<std::string, std::shared_ptr<const as::OpenedGroup>, std::less<>> groups;   // by logical name
+    std::map<const as::Model *, std::vector<ModelHandle>> ready;                        // models made in advance, by their data
+    std::vector<std::shared_ptr<rd::Texture>> textures;                                 // the cache keeps them too
+    std::array<MeshHandle, 3> units{};                                                  // warm-up : cube, sphere, plane
+};
+} // namespace detail
+
+namespace
+{
+// `path` as given if it exists, else among the resources of the application (as `Scene::model` and `Shape::texture` find it).
+std::filesystem::path resolved(const orosmo::app::Application &application, const std::string &path)
+{
+    std::error_code ignored;
+    const std::filesystem::path given(path);
+    return given.is_absolute() || std::filesystem::exists(given, ignored) ? given : application.resourcePath(given);
+}
+
+as::AssetFiles toAssets(AssetFiles files) { return files == AssetFiles::Compiled ? as::AssetFiles::kCompiled : as::AssetFiles::kSources; }
+
+orosmo::core::Result<std::vector<std::byte>> readBytes(const std::filesystem::path &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+        return orosmo::core::makeError(orosmo::core::ErrorCode::kIo, "cannot open " + path.generic_string());
+    std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (in.bad())
+        return orosmo::core::makeError(orosmo::core::ErrorCode::kIo, "cannot read " + path.generic_string());
+    const auto *p = reinterpret_cast<const std::byte *>(raw.data());
+    return std::vector<std::byte>(p, p + raw.size());
+}
+
+const char *kindName(Preload::Kind kind)
+{
+    switch (kind)
+    {
+    case Preload::Kind::Model: return "model";
+    case Preload::Kind::Object: return "object";
+    case Preload::Kind::Group: return "group";
+    case Preload::Kind::Texture: return "texture";
+    case Preload::Kind::Sound: return "sound";
+    }
+    return "?";
+}
+} // namespace
+
+// ── Preload ──────────────────────────────────────────────────────────────────
+
+Preload &Preload::add(Kind kind, const std::string &name, int copies)
+{
+    if (name.empty())
+    {
+        LOG_WARNING("Preload::", kindName(kind), ": an empty name (ignored)");
+        return *this;
+    }
+    const int wanted = copies < 0 ? 0 : copies;
+    for (Item &item : items_)
+        if (item.kind == kind && item.name == name)
+        {
+            item.copies = std::max(item.copies, wanted); // listed twice : the larger number
+            return *this;
+        }
+    items_.push_back({kind, name, wanted});
+    return *this;
+}
+
+Preload &Preload::model(const std::string &path, int copies) { return add(Kind::Model, path, copies); }
+Preload &Preload::object(const std::string &name, int copies) { return add(Kind::Object, name, copies); }
+Preload &Preload::group(const std::string &name, int copies) { return add(Kind::Group, name, copies); }
+Preload &Preload::texture(const std::string &path) { return add(Kind::Texture, path, 1); }
+Preload &Preload::sound(const std::string &file) { return add(Kind::Sound, file, 1); }
+
+// ── The preparation ──────────────────────────────────────────────────────────
+
+struct Game::Preparation
+{
+    // An image of a model or object, decoded on the thread : given to the texture cache while the models are made.
+    struct Image
+    {
+        std::filesystem::path file; // an image file
+        std::string encodedKey;     // or bytes inside a model (`TextureCache::encodedKey`)
+        std::shared_ptr<const as::DecodedTexture> decoded;
+    };
+    struct Job
+    {
+        Preload::Kind kind = Preload::Kind::Model;
+        std::string name;           // as written by the game : messages, progress
+        std::string key;            // resolved file, or logical name : where the scene finds it
+        std::filesystem::path path; // models, textures, sounds
+        int copies = 1;
+        // Written by the thread before it publishes `read` ; read by the main thread after.
+        std::string error;
+        std::shared_ptr<const as::Model> model;
+        std::shared_ptr<const as::LoadedObject> object;
+        std::shared_ptr<const as::OpenedGroup> group;
+        std::shared_ptr<const au::Clip> clip;
+        std::shared_ptr<const as::DecodedTexture> texture;
+        std::vector<Image> images;
+        std::vector<std::pair<const as::Model *, as::Model>> toMake; // copies made on the thread, moved into the models made
+        std::vector<std::pair<std::string, std::shared_ptr<const as::LoadedObject>>> shapeTextures; // `asset:<name>` of `spawnFile`
+    };
+
+    std::string scene;
+    std::vector<Job> jobs; // sized before the thread starts, never resized
+    std::filesystem::path root;
+    as::AssetFiles files = as::AssetFiles::kSources;
+    orosmo::rhi::Capabilities caps{};
+    bool shadows = false;
+    std::shared_ptr<detail::Prepared> made = std::make_shared<detail::Prepared>();
+    PrepareState state = PrepareState::Preparing;
+    std::string error;
+
+    // Between the thread and the main thread.
+    std::thread thread;
+    std::atomic<bool> cancel{false};
+    mutable std::mutex mutex;
+    std::size_t read = 0;  // jobs read (their results are complete)
+    bool finished = false; // the thread has nothing more to do
+    std::string reading;   // the job being read
+
+    // Main thread.
+    std::size_t next = 0;      // next job to make
+    std::size_t jobsMade = 0;
+    std::deque<std::function<orosmo::core::Result<>()>> steps; // of the job being made
+    std::size_t stepsOfJob = 0;
+    std::size_t stepsDone = 0;
+    std::string making;
+    bool warmQueued = false;
+    bool warmed = false;
+    float fraction = 0.0f;
+
+    Preparation() = default;
+    Preparation(const Preparation &) = delete;
+    Preparation &operator=(const Preparation &) = delete;
+    ~Preparation() { join(); }
+
+    void join()
+    {
+        cancel.store(true);
+        if (thread.joinable())
+            thread.join();
+    }
+
+    // ── The thread : reading and decoding, nothing of the engine ──
+    void decodeImages(Job &job, const as::Model &model) const
+    {
+        for (const as::ImageData &image : model.images)
+        {
+            if (!image.encoded.empty())
+            {
+                if (auto decoded = as::decodeTexture(image.encoded, caps, image.name))
+                    job.images.push_back({{}, as::TextureCache::encodedKey(image.encoded), std::make_shared<const as::DecodedTexture>(std::move(*decoded))});
+            }
+            else if (!image.path.empty())
+            {
+                // A failure here is not reported : the main thread reads it again when it makes the model, and reports it then.
+                if (auto bytes = readBytes(image.path))
+                    if (auto decoded = as::decodeTexture(*bytes, caps, image.path.filename().generic_string()))
+                        job.images.push_back({image.path, {}, std::make_shared<const as::DecodedTexture>(std::move(*decoded))});
+            }
+        }
+    }
+
+    // The models an object makes (itself, its levels, the levels of its shadow when there are shadows), `copies` times each.
+    void count(std::map<const as::Model *, std::pair<std::shared_ptr<const as::Model>, int>> &counts, const as::LoadedObject &object,
+               int copies) const
+    {
+        const auto add = [&](const std::shared_ptr<const as::Model> &model) {
+            if (model)
+            {
+                auto &[shared, n] = counts[model.get()];
+                shared = model;
+                n += copies;
+            }
+        };
+        add(object.model);
+        for (const as::LoadedLevel &level : object.lod)
+            add(level.model);
+        if (shadows)
+            for (const as::LoadedLevel &level : object.shadowLod)
+                add(level.model);
+    }
+
+    void makeLater(Job &job, const std::map<const as::Model *, std::pair<std::shared_ptr<const as::Model>, int>> &counts) const
+    {
+        for (const auto &[pointer, wanted] : counts)
+        {
+            decodeImages(job, *wanted.first);
+            for (int i = 0; i < wanted.second; ++i)
+                job.toMake.emplace_back(pointer, as::Model(*wanted.first));
+        }
+    }
+
+    void shapeTexture(Job &job, const std::string &name, const std::shared_ptr<const as::LoadedObject> &object) const
+    {
+        if (object->shapeTexture.empty())
+            return;
+        if (auto decoded = as::decodeTexture(object->shapeTexture, caps, name))
+            job.images.push_back({{}, as::TextureCache::encodedKey(object->shapeTexture), std::make_shared<const as::DecodedTexture>(std::move(*decoded))});
+        job.shapeTextures.emplace_back(name, object);
+    }
+
+    void readJob(Job &job) const
+    {
+        switch (job.kind)
+        {
+        case Preload::Kind::Model: {
+            auto loaded = as::loadGltf(job.path);
+            if (!loaded)
+            {
+                job.error = "model " + job.name + ": " + loaded.error().message;
+                return;
+            }
+            job.model = std::make_shared<const as::Model>(std::move(*loaded));
+            decodeImages(job, *job.model);
+            for (int i = 0; i < job.copies; ++i)
+                job.toMake.emplace_back(job.model.get(), as::Model(*job.model));
+            return;
+        }
+        case Preload::Kind::Object: {
+            auto opened = as::openObject(root, job.name, files);
+            if (!opened)
+            {
+                job.error = "object \"" + job.name + "\": " + opened.error().message;
+                return;
+            }
+            job.object = std::make_shared<const as::LoadedObject>(std::move(*opened));
+            std::map<const as::Model *, std::pair<std::shared_ptr<const as::Model>, int>> counts;
+            count(counts, *job.object, job.copies);
+            makeLater(job, counts);
+            shapeTexture(job, job.name, job.object);
+            return;
+        }
+        case Preload::Kind::Group: {
+            auto opened = as::openGroup(root, job.name, files);
+            if (!opened)
+            {
+                job.error = "group \"" + job.name + "\": " + opened.error().message;
+                return;
+            }
+            job.group = std::make_shared<const as::OpenedGroup>(std::move(*opened));
+            std::map<const as::Model *, std::pair<std::shared_ptr<const as::Model>, int>> counts;
+            std::set<const as::LoadedObject *> textured;
+            for (const as::OpenedEntry &entry : job.group->entries)
+                if (entry.object)
+                {
+                    count(counts, *entry.object, job.copies);
+                    if (textured.insert(entry.object.get()).second)
+                        shapeTexture(job, entry.path, entry.object);
+                }
+            makeLater(job, counts);
+            return;
+        }
+        case Preload::Kind::Texture: {
+            auto bytes = readBytes(job.path);
+            if (!bytes)
+            {
+                job.error = "texture " + job.name + ": " + bytes.error().message;
+                return;
+            }
+            auto decoded = as::decodeTexture(*bytes, caps, job.path.filename().generic_string());
+            if (!decoded)
+            {
+                job.error = "texture " + job.name + ": " + decoded.error().message;
+                return;
+            }
+            job.texture = std::make_shared<const as::DecodedTexture>(std::move(*decoded));
+            return;
+        }
+        case Preload::Kind::Sound: {
+            auto clip = au::loadClip(job.path);
+            if (!clip)
+            {
+                job.error = "sound " + job.name + ": " + clip.error().message;
+                return;
+            }
+            job.clip = std::move(*clip);
+            return;
+        }
+        }
+    }
+
+    void run()
+    {
+        for (std::size_t i = 0; i < jobs.size() && !cancel.load(); ++i)
+        {
+            {
+                const std::lock_guard lock(mutex);
+                reading = jobs[i].name;
+            }
+            readJob(jobs[i]);
+            const std::lock_guard lock(mutex);
+            read = i + 1;
+            if (!jobs[i].error.empty())
+                break; // the rest is not read : the preparation has failed
+        }
+        const std::lock_guard lock(mutex);
+        reading.clear();
+        finished = true;
+    }
+
+    std::size_t total() const noexcept { return 2 * jobs.size() + 1; }
+};
+
+// ── Starting, following, stopping ────────────────────────────────────────────
+
+Game &Game::prepareScene(const std::string &scene)
+{
+    if (!allowedOnThread("prepareScene"))
+        return *this;
+    if (app_ == nullptr)
+    {
+        LOG_WARNING("prepareScene: the game is not attached (run, attach) : '", scene, "' is not prepared");
+        return *this;
+    }
+    const auto factory = factories_.find(scene);
+    if (factory == factories_.end())
+    {
+        LOG_WARNING("prepareScene: no scene named '", scene, "' (see addScene)");
+        return *this;
+    }
+    if (const auto found = preparations_.find(scene); found != preparations_.end())
+    {
+        if (found->second->state != PrepareState::Failed)
+            return *this; // being prepared, or ready
+        preparations_.erase(found); // stopped and freed when it failed : again
+    }
+
+    auto preparation = std::make_shared<Preparation>();
+    Preparation &p = *preparation;
+    p.scene = scene;
+    p.root = assetDirectory();
+    p.files = toAssets(assetFiles());
+    p.caps = app_->device().capabilities();
+    p.shadows = app_->shadows() != nullptr;
+    p.made->root = p.root;
+    p.made->files = p.files;
+    std::set<std::pair<int, std::string>> seen;
+    const auto job = [&](Preload::Kind kind, const std::string &name, std::string key, std::filesystem::path path, int copies) {
+        if (!seen.emplace(static_cast<int>(kind), key).second)
+            return;
+        Preparation::Job entry;
+        entry.kind = kind;
+        entry.name = name;
+        entry.key = std::move(key);
+        entry.path = std::move(path);
+        entry.copies = copies;
+        p.jobs.push_back(std::move(entry));
+    };
+    for (const Preload::Item &item : factory->second.preload.items())
+    {
+        switch (item.kind)
+        {
+        case Preload::Kind::Model: {
+            const std::filesystem::path file = resolved(*app_, item.name);
+            job(item.kind, item.name, file.generic_string(), file, item.copies);
+            break;
+        }
+        case Preload::Kind::Object:
+        case Preload::Kind::Group: {
+            auto stem = as::assetStem(item.name); // a wrong name : the thread reports it
+            job(item.kind, item.name, stem ? *stem : item.name, {}, item.copies);
+            break;
+        }
+        case Preload::Kind::Texture: {
+            const std::filesystem::path file = resolved(*app_, item.name);
+            job(item.kind, item.name, file.generic_string(), file, 1);
+            break;
+        }
+        case Preload::Kind::Sound: {
+            const std::filesystem::path file = soundPath(item.name);
+            if (!hasClip(file)) // already read (common sounds, a scene before) : nothing to do
+                job(item.kind, item.name, file.string(), file, 1);
+            break;
+        }
+        }
+    }
+    for (const auto &[name, entry] : factory->second.sounds.sounds_) // its declared sounds, without asking
+    {
+        const std::filesystem::path file = soundPath(entry.file);
+        if (!hasClip(file))
+            job(Preload::Kind::Sound, entry.file, file.string(), file, 1);
+    }
+    ++loads_.preparations;
+    p.thread = std::thread([raw = preparation.get()] { raw->run(); });
+    preparations_.emplace(scene, std::move(preparation));
+    return *this;
+}
+
+SceneProgress Game::sceneProgress(std::string_view scene) const
+{
+    SceneProgress progress;
+    const auto found = preparations_.find(scene);
+    if (found == preparations_.end())
+        return progress;
+    const Preparation &p = *found->second;
+    std::size_t read = 0;
+    std::string reading;
+    {
+        const std::lock_guard lock(p.mutex);
+        read = p.read;
+        reading = p.reading;
+    }
+    progress.state = p.state;
+    progress.total = p.total();
+    progress.done = std::min(progress.total, read + p.jobsMade + (p.warmed ? 1 : 0));
+    progress.fraction = p.state == PrepareState::Ready ? 1.0f : p.fraction;
+    if (p.state == PrepareState::Preparing)
+        progress.current = !p.making.empty() ? p.making : reading;
+    progress.error = p.error;
+    return progress;
+}
+
+void Game::stopPreparation(Preparation &p, bool free, bool engine)
+{
+    p.join();
+    p.steps.clear();
+    if (engine && app_ != nullptr)
+    {
+        if (auto loader = app_->modelLoader())
+            (*loader)->textures().withdrawProvided();
+        if (free)
+            releasePrepared(*p.made);
+    }
+    p.made = std::make_shared<detail::Prepared>();
+}
+
+void Game::dropPreparedScene(std::string_view scene)
+{
+    if (!allowedOnThread("dropPreparedScene"))
+        return;
+    if (const auto found = preparations_.find(scene); found != preparations_.end())
+    {
+        const std::shared_ptr<Preparation> p = found->second;
+        preparations_.erase(found);
+        stopPreparation(*p, true);
+    }
+}
+
+void Game::dropPreparations(bool engine)
+{
+    for (auto &[name, p] : std::exchange(preparations_, {}))
+        stopPreparation(*p, engine, engine); // without the application, its pools are gone with it
+}
+
+void Game::releasePrepared(detail::Prepared &prepared)
+{
+    if (app_ != nullptr)
+    {
+        for (const auto &[data, handles] : prepared.ready)
+            for (const ModelHandle handle : handles)
+                (void)app_->resources().animatedModels.remove(handle);
+        for (MeshHandle &unit : prepared.units)
+            if (unit.valid())
+                (void)app_->resources().meshes.remove(std::exchange(unit, {}));
+    }
+    prepared.ready.clear();
+    prepared.models.clear();
+    prepared.objects.clear();
+    prepared.groups.clear();
+    prepared.textures.clear();
+}
+
+bool Game::waitingFor(std::string_view scene) const
+{
+    const auto found = preparations_.find(scene);
+    return found != preparations_.end() && found->second->state == PrepareState::Preparing && factories_.contains(scene);
+}
+
+void Game::takePreparation(Scene &scene, const std::string &name)
+{
+    const auto found = preparations_.find(name);
+    if (found == preparations_.end())
+        return;
+    const std::shared_ptr<Preparation> p = found->second;
+    preparations_.erase(found);
+    if (p->state != PrepareState::Ready)
+    {
+        stopPreparation(*p, true); // failed : the scene loads as if nothing had been prepared, and fails as it would
+        return;
+    }
+    scene.prepared_ = std::exchange(p->made, std::make_shared<detail::Prepared>());
+    adoptUnits(scene, scene.prepared_->units);
+}
+
+// ── The main thread's part ───────────────────────────────────────────────────
+
+void Game::pumpPreparations()
+{
+    if (app_ == nullptr || preparations_.empty())
+        return;
+    // One at a time : the one `changeScene` waits for, else the first being prepared (the texture cache holds the images of
+    // one job only).
+    Preparation *p = nullptr;
+    if (const auto wanted = preparations_.find(nextScene_); wanted != preparations_.end() && wanted->second->state == PrepareState::Preparing)
+        p = wanted->second.get();
+    for (auto it = preparations_.begin(); p == nullptr && it != preparations_.end(); ++it)
+        if (it->second->state == PrepareState::Preparing)
+            p = it->second.get();
+    if (p == nullptr)
+        return;
+
+    const auto failed = [this](Preparation &q, std::string message) {
+        LOG_WARNING("prepareScene '", q.scene, "': ", message, " (changeScene loads it as if nothing had been prepared)");
+        q.state = PrepareState::Failed;
+        q.error = std::move(message);
+        stopPreparation(q, true);
+    };
+    auto loader = app_->modelLoader();
+    if (!loader)
+    {
+        failed(*p, loader.error().message);
+        return;
+    }
+    as::TextureCache &textures = (*loader)->textures();
+
+    // The steps of the next job read by the thread ; false when there is none yet (or the preparation ended).
+    const auto queue = [&](Preparation &q) -> bool {
+        std::size_t read = 0;
+        bool finished = false;
+        {
+            const std::lock_guard lock(q.mutex);
+            read = q.read;
+            finished = q.finished;
+        }
+        if (q.next < read)
+        {
+            Preparation::Job &job = q.jobs[q.next++];
+            if (!job.error.empty())
+            {
+                failed(q, job.error);
+                return false;
+            }
+            q.making = job.name;
+            detail::Prepared &made = *q.made;
+            // First : the decoded images for the cache, and what the scene will find by name.
+            q.steps.emplace_back([&job, &made, &textures] {
+                for (const Preparation::Image &image : job.images)
+                    if (!image.file.empty())
+                        textures.provide(image.file, image.decoded);
+                    else
+                        textures.provideEncoded(image.encodedKey, image.decoded);
+                if (job.model)
+                    made.models[job.key] = job.model;
+                if (job.object)
+                    made.objects[job.key] = job.object;
+                if (job.group)
+                    made.groups[job.key] = job.group;
+                return orosmo::core::Result<>{};
+            });
+            for (auto &[data, copy] : job.toMake)
+                q.steps.emplace_back([this, &made, data, &copy, &job]() -> orosmo::core::Result<> {
+                    auto handle = app_->addAnimatedModel(std::move(copy));
+                    if (!handle)
+                        return orosmo::core::makeError(handle.error().code, std::string(kindName(job.kind)) + " " + job.name + ": " + handle.error().message);
+                    made.ready[data].push_back(*handle);
+                    return {};
+                });
+            for (const auto &[name, object] : job.shapeTextures)
+                q.steps.emplace_back([&textures, &made, name, object]() -> orosmo::core::Result<> {
+                    auto texture = textures.loadFromMemory("asset:" + name, object->shapeTexture);
+                    if (!texture)
+                        return orosmo::core::makeError(texture.error().code, "object " + name + ": " + texture.error().message);
+                    made.textures.push_back(*texture);
+                    return {};
+                });
+            if (job.texture)
+                q.steps.emplace_back([&textures, &made, &job]() -> orosmo::core::Result<> {
+                    textures.provide(job.path, job.texture);
+                    auto texture = textures.load(job.path);
+                    if (!texture)
+                        return orosmo::core::makeError(texture.error().code, "texture " + job.name + ": " + texture.error().message);
+                    made.textures.push_back(*texture);
+                    return {};
+                });
+            if (job.clip)
+                q.steps.emplace_back([this, &job] {
+                    provideClip(job.path, job.clip);
+                    return orosmo::core::Result<>{};
+                });
+            // Last : the cache forgets the images (the textures stay), the thread's copies go.
+            q.steps.emplace_back([&q, &job, &textures] {
+                textures.withdrawProvided();
+                job.images.clear();
+                job.toMake.clear();
+                ++q.jobsMade;
+                q.making.clear();
+                return orosmo::core::Result<>{};
+            });
+            q.stepsOfJob = q.steps.size();
+            q.stepsDone = 0;
+            return true;
+        }
+        if (q.next < q.jobs.size() || !finished)
+            return false; // the thread is reading
+        if (!q.warmQueued)
+        {
+            q.warmQueued = true;
+            q.making = "warm-up";
+            q.steps.emplace_back([this, &q] {
+                // The meshes of the shapes and their pipelines (`setWarmUp`, API-26) : made now, the scene takes them.
+                if (warmUp_ && app_->scene().aovShaderDefines().empty())
+                {
+                    for (const int kind : {0, 1, 2})
+                        if (!(q.made->units[static_cast<std::size_t>(kind)] = buildShapeMesh(kind, Vec3{1.0f}, glm::vec4(1.0f), true)).valid())
+                            return orosmo::core::Result<>{}; // failed : the game stops, as it would at the start of the scene
+                    app_->sceneSystem().prepare(q.made->units);
+                }
+                q.warmed = true;
+                q.making.clear();
+                return orosmo::core::Result<>{};
+            });
+            q.stepsOfJob = 1;
+            q.stepsDone = 0;
+            return true;
+        }
+        q.join(); // finished : nothing left to wait for
+        q.state = PrepareState::Ready;
+        q.fraction = 1.0f;
+        return false;
+    };
+
+    const auto began = std::chrono::steady_clock::now();
+    const std::chrono::duration<double, std::milli> budget(prepareBudget_);
+    bool first = true;
+    while (p->state == PrepareState::Preparing && (first || std::chrono::steady_clock::now() - began < budget))
+    {
+        if (p->steps.empty() && !queue(*p))
+            break;
+        auto step = std::move(p->steps.front());
+        p->steps.pop_front();
+        if (auto done = step(); !done)
+        {
+            failed(*p, done.error().message);
+            break;
+        }
+        ++p->stepsDone;
+        first = false;
+    }
+    if (p->state == PrepareState::Preparing)
+    {
+        std::size_t read = 0;
+        {
+            const std::lock_guard lock(p->mutex);
+            read = p->read;
+        }
+        const double partial = p->stepsOfJob > 0 && !p->steps.empty() ? static_cast<double>(p->stepsDone) / static_cast<double>(p->stepsOfJob) : 0.0;
+        const double done = static_cast<double>(read + p->jobsMade + (p->warmed ? 1 : 0)) + partial;
+        p->fraction = std::max(p->fraction, static_cast<float>(std::min(done / static_cast<double>(p->total()), 0.999)));
+    }
+}
+
+// ── What a scene takes ───────────────────────────────────────────────────────
+
+orosmo::core::Result<ModelHandle> Game::modelFromData(Scene &owner, const std::shared_ptr<const as::Model> &data)
+{
+    if (!data)
+        return orosmo::core::makeError(orosmo::core::ErrorCode::kInvalidArgument, "no model data");
+    if (owner.prepared_)
+        if (const auto found = owner.prepared_->ready.find(data.get()); found != owner.prepared_->ready.end() && !found->second.empty())
+        {
+            const ModelHandle handle = found->second.back();
+            found->second.pop_back();
+            if (app_->resources().animatedModels.contains(handle))
+            {
+                ++loads_.fromPreparation;
+                return handle;
+            }
+        }
+    return app_->addAnimatedModel(as::Model(*data));
+}
+
+orosmo::core::Result<ModelHandle> Game::modelFromFile(Scene &owner, const std::filesystem::path &file)
+{
+    if (owner.prepared_)
+        if (const auto found = owner.prepared_->models.find(file.generic_string()); found != owner.prepared_->models.end())
+        {
+            const std::size_t before = loads_.fromPreparation;
+            auto made = modelFromData(owner, found->second);
+            loads_.fromPreparation = before + 1; // read in advance : one thing taken, made in advance or not
+            return made;
+        }
+    ++loads_.fromFiles;
+    return app_->loadAnimatedModel(file);
+}
+
+std::shared_ptr<const as::LoadedObject> Game::preparedObject(Scene &owner, const std::string &name)
+{
+    if (!owner.prepared_ || owner.prepared_->root != assetDirectory() || owner.prepared_->files != toAssets(assetFiles()))
+        return nullptr;
+    const auto stem = as::assetStem(name);
+    const auto found = stem ? owner.prepared_->objects.find(*stem) : owner.prepared_->objects.end();
+    if (found == owner.prepared_->objects.end())
+        return nullptr;
+    ++loads_.fromPreparation;
+    return found->second;
+}
+
+std::shared_ptr<const as::OpenedGroup> Game::preparedGroup(Scene &owner, const std::string &name)
+{
+    if (!owner.prepared_ || owner.prepared_->root != assetDirectory() || owner.prepared_->files != toAssets(assetFiles()))
+        return nullptr;
+    const auto stem = as::assetStem(name);
+    const auto found = stem ? owner.prepared_->groups.find(*stem) : owner.prepared_->groups.end();
+    if (found == owner.prepared_->groups.end())
+        return nullptr;
+    ++loads_.fromPreparation;
+    return found->second;
+}
+
+} // namespace oro
