@@ -35,6 +35,7 @@ fait de scènes (une classe, une chargée à la fois). Guide : `site/src/content
 | 17 bis | Sons de l'exemple | `examples/complet` : rebond de la balle (`playSoundAt`, joué dans `update`, le son n'étant pas permis depuis `parallelFor`) et musique du menu (`playMusic`) ; `res/sons/` (Kenney et isaiah658, CC0, `LICENCES.md`) | `API-17` (`make e2e-init` : construit l'exemple et le lance avec ses sons ; aucun son écouté) |
 | 19-21 | Objets et groupes en fichiers | conteneur binaire `core/container.hpp` ; `*.object.json` / `*.group.json` (analyse, erreurs avec le chemin du champ, fusion par champ feuille, groupes imbriqués) ; `.asset` compilé (maillages `.omesh`, textures KTX2, LOD explicites et `autoLod`, glTF embarqué si animé) et sa lecture ; outil `orosmo-assets`, `orosmo build-assets`, `make release` ; guide `site/…/guides/contenus/objets-et-groupes.md` (la façade : lot 22) | `API-19` (`tests/core/container_tests.cpp`, `tests/assets/object_desc_tests.cpp`), `API-20` (`tests/assets/object_asset_tests.cpp`), `API-21` (`tests/assets/asset_build_tests.cpp`, `make e2e-init`) |
 | 22 | Objets et groupes en fichiers dans l'API simple | `Scene::object("props/rocher")`, `Scene::loadGroup("rochers", Placement)`, `Group::object`, `Group::setPosition` / `position` ; JSON en debug et dev, `.asset` en version finale (`Game::setAssetFiles`, `setAssetDirectory`, dossier trouvé comme `res/`) ; `defaults` du fichier de groupe = réglages du `Group`, ce que le fichier d'un objet définit l'emporte ; `assets::openObject` / `openGroup` ; champs `own` et `defaults` de l'index d'un groupe compilé ; exemple complet : dossier `assets/` (rochers glTF avec LOD et `autoLod`, borne, groupe) chargé par `scenes/menu.hpp` et `scenes/balle.hpp` ; correction : `make release` compile vraiment `assets/` (A107, G663 à G667) | `API-22` (`tests/assets/object_open_tests.cpp`, `tests/app/simple_tests.cpp`), `make e2e-init` (exemple lancé en debug sur les JSON et en release sur les `.asset`) |
+| 23 | Sons déclarés, mesure de la physique, `make exemple` | `static void sounds(Sounds &)` et `game.sounds()` ; `play("rebond")`, `playAt`, `playOn`, `soundStats` ; anti-répétition (`cooldown` dans le temps du jeu, `radius`), `maxVoices` (`WhenFull::StopOldest` / `Refuse`), fichiers lus au démarrage de la scène ; `physicsStats()` (pas par seconde, durée d'un pas, pas abandonnés : `FixedStepper` / `Simulation::droppedSteps`), `FrameStats::updateMilliseconds` / `drawMilliseconds` ; exemple : rebond déclaré, ligne « physique » du compteur ; `make exemple` / `make exemple-run` ; guide : `Shadow::Static` qui bouge (A108, G668 à G670) | `API-23` (`tests/app/simple_declared_sound_tests.cpp`, `tests/core/time_tests.cpp`, `tests/sim/simulation_tests.cpp`, `tests/tools/test_sync_tree.py`), `make exemple` |
 
 Les noms `API-nn` sont des numéros de lot de ce jalon, pas des identifiants de `docs/02` : aucun état de `docs/02` n'est
 modifié ici.
@@ -67,6 +68,18 @@ make all-debug && make e2e-init     # paquet, outil orosmo, exemple complet et �
 orosmo init depart --simple && cd depart && make run
 # exemple complet : orosmo init exemple && cd exemple && rm -rf src && cp -r <paquet>/examples/complet/src . && make run
 ```
+
+Lot 23, résultats (Linux, GCC 13, 2026-12-03) : `make -j3 all-debug` sans avertissement ; `make -j3 demo-test-unit` 663 / 663 cas (302 281
+assertions) ; suites `app/*` 130 / 130 cas (7 213 assertions), dont les 6 cas `API-23` (586 assertions, OpenGL et Vulkan) ; `make check`
+vert ; `python3 -m unittest discover -s tests/tools` vert ; site : `npm run build`, `check-links`, `check-anchors` verts ; `make -j3 e2e-init
+E2E_RELOAD_MAX=30` vert ; `make exemple` : 2 min la première fois, **6,6 s** la deuxième (rien recompilé ni relié) ; un fichier de l'exemple
+modifié : seul `src/main.cpp` recompilé puis relié (24 s) ; `src/app/simple_audio.cpp` du moteur modifié : `libapp.a` refaite, recopiée, jeu
+relié, la chaîne modifiée présente dans le programme (36 s) ; `make exemple-run ARGS="--api opengl --headless --capture ..."` : capture
+regardée, ligne « physique : 60/60 pas/s » du compteur affichée. Non vérifié : ASan / UBSan des nouveaux cas, Windows et macOS (G670),
+aucun son écouté, scène de la balle non capturée (le programme démarre au menu).
+
+Lot 23 : `make exemple-run ARGS="--api opengl"` construit l'exemple complet comme un projet (`build/exemple/projet`) et le
+lance ; le compteur en haut à droite affiche la ligne « physique », la scène de la balle compte les rebonds ignorés.
 
 Pour le son : l'exemple de la section « Son » du guide (aucun des deux programmes ci-dessus ne joue de son).
 
@@ -114,6 +127,9 @@ Choix pris sans réponse de l'auteur ; le détail est dans `docs/QUESTIONS.md`.
   à 14 ; `docs/05` n'est pas modifié.
 - **A107** (lot 22) : noms `object` / `loadGroup` (pas de surcharge de `group`), mode JSON ou `.asset` selon la compilation de
   `libapp`, dossier d'assets cherché comme `res/`, erreur de fichier qui arrête le jeu (comme `model`), groupes imbriqués aplatis.
+- **A108** (lot 23) : noms `play` / `playAt` / `playOn` (à côté de `play(modèle, clip)`), `WhenFull::StopOldest` par défaut,
+  temps du jeu pour l'anti-répétition, nom de son inconnu non bloquant, mesures de `physicsStats`, `make exemple` sans
+  `orosmo install` (recopie par contenu).
 - **Module `app`** (A79, choix 3, déjà en attente depuis M8) : toute l'API simple y est.
 - **Numéro de version** de ce jalon, et `docs/releases` sous le nom `API`.
 

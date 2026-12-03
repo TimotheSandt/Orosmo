@@ -1,0 +1,955 @@
+---
+title: API simple (oro)
+description: Toutes les fonctions de l'API simple d'Orosmo (Game, Scene, Entity, Group, son, ombres, fils), avec leur signature, leur rôle et ce qui se passe en cas d'erreur.
+sidebar:
+  order: 10
+---
+
+Toutes les fonctions de l'API simple (`oro`), avec leur signature et leur comportement. Pour apprendre pas à pas : le guide
+[API simple](/guides/application/api-simple/). Signatures : `include/orosmo/app/simple.hpp` et `simple_audio.hpp` ; état du
+lot 23 (sons déclarés, `physicsStats`).
+
+Conventions de ce document :
+- **[FP]** : fil principal seulement. L'appel fait depuis un fil qui tourne seul (`every`, `startThread`, `Service`) est refusé :
+  le jeu s'arrête en debug et en dev, la version finale le note une fois (`Game::setStrictThreads`).
+- **[S]** : membre `protected` de `Scene` (donc appelable dans une scène ou un `Monitor`, pas depuis `main`). **[S, FP]** : les deux.
+- `Position` = `glm::dvec3` (double, mètres) ; `Vec3` = `glm::vec3` (float) ; `Vec2` = `glm::vec2`.
+
+---
+
+## Sommaire
+
+1. [Démarrer : `Game` et `main`](#1-démarrer--game-et-main)
+2. [Cycle d'une scène et ordre dans une image](#2-cycle-dune-scène-et-ordre-dans-une-image)
+3. [Changer de scène, menus, vues `.cui`](#3-changer-de-scène-menus-vues-cui)
+4. [Entrées et actions](#4-entrées-et-actions)
+5. [Objets : formes, modèles, `Entity`](#5-objets--formes-modèles-entity)
+6. [Groupes : `Group`](#6-groupes--group)
+7. [Niveaux de détail : `setLod`, `setShadowLod`, `mesh`, `MeshBuilder`](#7-niveaux-de-détail)
+8. [Ombres](#8-ombres)
+9. [Lumières et caméra](#9-lumières-et-caméra)
+10. [Son](#10-son)
+11. [Objets et groupes en fichiers](#11-objets-et-groupes-en-fichiers)
+12. [Données entre scènes et sauvegarde](#12-données-entre-scènes-et-sauvegarde)
+13. [`Service`](#13-service)
+14. [`Monitor`](#14-monitor)
+15. [Fils : `every`, `startThread`, `parallelFor`, `onMainThread`, messages](#15-fils)
+16. [Statistiques : `frameStats`, `physicsStats`](#16-statistiques--framestats-physicsstats)
+17. [Accès avancé : `app()`](#17-accès-avancé--app)
+18. [Erreurs : que se passe-t-il quand un appel échoue](#18-erreurs)
+
+---
+
+## 1. Démarrer : `Game` et `main`
+
+Un seul en-tête : `#include <orosmo/orosmo.hpp>` (il inclut `orosmo/app/simple.hpp`), puis `using namespace oro;`.
+
+```cpp
+#include <orosmo/orosmo.hpp>
+using namespace oro;
+
+struct Level : Scene
+{
+    Entity player;
+    void start() override { player = cube({.color = Color::orange}); sunLight({-0.6f, -0.8f, -0.5f}); }
+    void update(float dt) override { if (keyDown(Key::Left)) position(player).x -= 2.0f * dt; }
+};
+
+int main(int argc, char **argv)
+{
+    Game game("Mon jeu", argc, argv);
+    game.addScene<Level>("level");
+    return game.run("level");
+}
+```
+
+### Construction
+
+| Signature | Rôle |
+| --- | --- |
+| `explicit Game(std::string title, int argc = 0, char **argv = nullptr)` | Jeu avec les réglages par défaut (`simpleSettings(title)`). `argc`/`argv` donnent les options de ligne de commande. |
+| `explicit Game(orosmo::app::ApplicationSettings settings, int argc = 0, char **argv = nullptr)` | Jeu avec des réglages complets de la façade : seule porte pour vsync, plein écran, HDR, API graphique, couleur de fond, thème, police… |
+| `static orosmo::app::ApplicationSettings simpleSettings(std::string title)` | `defaultSettings(title)` sans bibliothèque de jeu rechargée si le projet n'a pas de `src/game/`. Point de départ pour modifier un réglage. |
+
+Réglages qui n'ont **pas** de setter sur `Game` (passer par `ApplicationSettings`) :
+
+```cpp
+auto s = Game::simpleSettings("Mon jeu");
+s.vsync = true;          // défaut false
+s.windowed = true;       // défaut false : en fenêtre si le moteur est construit en debug, PLEIN ÉCRAN sinon
+s.hdr = true;            // couleur RGBA16F + tonemapping
+s.backend = orosmo::rhi::Backend::kOpenGL;   // défaut Vulkan, repli OpenGL (backendFallback)
+s.theme = "themes/light.json";
+Game game(std::move(s), argc, argv);
+```
+
+Options de ligne de commande lues par `run` (`src/app/application.cpp`) : `--api vulkan|opengl|metal`, `--strict-backend`,
+`--headless`, `--size WxH`, `--frames N`, `--capture DIR`, `--capture-frames N`, `--help`. **Pas de `--vsync`** dans un jeu
+(celle-là est propre à `apps/demo`).
+
+### Réglages du jeu (avant `run`)
+
+| Signature | Rôle / contraintes |
+| --- | --- |
+| `template <class S> Game &addScene(std::string name)` | Déclare une scène ; elle est **construite à chaque entrée**, détruite à la sortie. Un nom déjà pris est remplacé sans message. Appelle `S::actions(Actions&)` et `S::sounds(Sounds&)` si la scène en a. |
+| `Game &addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type = nullptr, Actions actions = {}, Sounds sounds = {})` | Forme bas niveau (fabrique à soi). |
+| `Game &setWindowSize(int width, int height)` | Taille de la fenêtre (défaut 1280 × 720). `--size` l'emporte s'il est donné. |
+| `Game &setPhysicsRate(int stepsPerSecond)` | Pas de `fixedUpdate` par seconde, borné à 1..1000, défaut 60. Au plus 100 ms de pas rattrapés par image (min 8 pas). |
+| `Game &enableShadows(ShadowQuality quality = ShadowQuality::High)` | Active le plugin d'ombres (voir §8). Sans lui, tous les réglages d'ombre ne font rien. |
+| `Game &setShadowMaxDistance(float metres) noexcept` | Distance d'ombre par défaut de chaque scène qui n'en fixe pas ; 0 : aucune. |
+| `Game &setRandomSeed(std::uint64_t seed)` | Graine de `Color::random()`. |
+| `Game &setSmoothing(bool smooth) noexcept` | Lissage de l'affichage entre deux pas (défaut : oui). |
+| `Game &setThreadCount(unsigned count) noexcept` | Fils prêts pour `parallelFor` (défaut : cœurs − 1). Avant la première boucle. |
+| `Game &setStrictActions(bool strict) noexcept` | Action inconnue = arrêt du jeu (défaut : oui en debug/dev, non en version finale). |
+| `Game &setStrictThreads(bool strict) noexcept` | Même choix pour un appel du moteur depuis un fil seul. |
+| `Actions &actions() noexcept` | Actions communes à toutes les scènes (§4). |
+| `Sounds &sounds() noexcept` | Sons déclarés communs à toutes les scènes et monitors (§10) ; leurs fichiers sont lus par `run` / `attach`. |
+| `template <class S, class... Args> S &addService(Args &&...args)` | Service construit tout de suite, démarré par `run` (§13). |
+| `template <class M> Game &addMonitor()` | Monitor construit au démarrage (§14). |
+| `Game &setAssetDirectory(std::filesystem::path directory)` / `Game &setAssetFiles(AssetFiles files) noexcept` | Fichiers d'objets et de groupes (§11). |
+| `template <class T> T &data()` | Mêmes objets que `Scene::data<T>()`, à préparer avant `run` (§12). |
+| Son : `createSoundCategory`, `setVolume`, `volumeOf`, `setSoundsAfterDestroy`, `mixer()`, `setManualSoundRendering`, `occlusionsComputed` | §10. |
+
+### Lancer et piloter
+
+| Signature | Rôle |
+| --- | --- |
+| `int run(const std::string &firstScene)` | Ouvre la fenêtre, démarre services, monitors puis la première scène ; tourne jusqu'à `quit` ou la fermeture. Rend le code de sortie (`EXIT_FAILURE` si une erreur a arrêté le jeu, ou si `firstScene` n'existe pas). |
+| `orosmo::core::Result<> attach(orosmo::app::Application &application, const std::string &firstScene)` / `void detach()` | Pour un programme qui conduit sa propre boucle, et pour les tests. `detach` avant de détruire l'application. |
+| `const std::string &error() const noexcept` | Vide si tout va bien, sinon la première erreur. |
+| `const std::string &sceneName() const noexcept`, `Scene *scene() noexcept`, `const ApplicationSettings &settings() const noexcept` | Lecture de l'état. |
+| `void simulateKey(Key key, bool down) noexcept` | Tient une touche comme le joueur, dès l'image suivante (tests). |
+| `template <class T> void publish(T value)` / `template <class T> T read() const` | Tableau de messages (§15). |
+
+### Couleurs
+
+`struct Color { float r, g, b, a; }` avec `Color::white, black, grey, red, green, blue, yellow, orange, purple, brown` et
+`static Color random()` (couleur vive, suite identique d'un lancement à l'autre ; sûre depuis tout fil).
+
+---
+
+## 2. Cycle d'une scène et ordre dans une image
+
+```cpp
+struct Niveau : Scene
+{
+    void start() override;               // une fois à l'entrée : créer objets, lumières, caméra (PAS dans le constructeur)
+    void fixedUpdate(float dt) override; // à rythme fixe (60/s par défaut) : mouvements, collisions, règles
+    void update(float dt) override;      // une fois par image : caméra, effets, interface
+    void stop() override;                // une fois avant la destruction (changement de scène, fin du jeu)
+};
+```
+
+Le constructeur d'une scène ne doit appeler aucun appel du moteur (`app()` y déclenche une assertion).
+
+### Ordre exact dans une image (`Application::frame` + rappels de `Game::attach`)
+
+1. **Début d'image** (`onFrameStart`) : places exactes remises (fin du lissage précédent) → lecture clavier, souris, manette →
+   prise des demandes `onMainThread` → **changement de scène demandé** (stop de l'ancienne, `start` de la nouvelle) → exécution des
+   demandes `onMainThread` (celles de la scène quittée sont jetées) → rythme de physique de la scène appliqué → lecture des actions.
+2. Bibliothèque de jeu rechargeable (`src/game/`), si le projet en a une.
+3. **`fixedUpdate` 0 à n fois** (selon le temps écoulé) : la scène, puis chaque monitor. Un appui ou un relâché est vu par
+   exactement un pas.
+4. Places affichées « entre deux pas » (lissage), statistiques d'images.
+5. **`update(dt)`** : la scène, puis chaque monitor. `dt` réel, borné à 250 ms.
+6. Transformations recalculées, caméra appliquée, choix des niveaux de détail et distances d'ombre, son (places, obstacles).
+7. Interface (`.cui`) mise à jour, puis rendu.
+
+Démarrage : `run` → services démarrés → monitors construits et `start()` → première scène construite et `start()`.
+À chaque changement de scène : fils de la scène arrêtés → `stop()` → attente du GPU → vue retirée → objets, maillages, modèles,
+niveaux et groupes détruits → **tous les sons arrêtés** (ceux des monitors aussi) → caméra remise à (0, 2, 6) regardant l'origine.
+
+### Rythme de la physique
+
+| Signature | Rôle |
+| --- | --- |
+| `void setPhysicsRate(int stepsPerSecond)` [S, FP] | Pour cette scène seulement (1..1000) ; la suivante repart au rythme du jeu. Hors de `start`, à l'image suivante. Partie non rejouable (G600). |
+
+### Lissage
+
+Entre deux pas, `update` et l'écran voient chaque objet entre son ancienne et sa nouvelle place ; `fixedUpdate` voit toujours la
+place exacte. Les règles du jeu vont donc dans `fixedUpdate`. Ce que `update` écrit par `setPosition`/`setScale`/`setRotation`
+reste (une écriture par la référence `position(e)` égale à la valeur affichée n'est pas distinguée, G625).
+
+| Signature | Rôle |
+| --- | --- |
+| `void teleport(Entity entity, Position where)` [S, FP] | Déplace sans glisser jusque-là. Aussi `Entity::teleport(Position)`. |
+
+---
+
+## 3. Changer de scène, menus, vues `.cui`
+
+| Signature | Rôle / contraintes |
+| --- | --- |
+| `void changeScene(std::string name)` [S, FP] | Au **début de l'image suivante**, jamais au milieu du code de la scène. Nom inconnu : le jeu s'arrête (« no scene named »). |
+| `void quit()` [S, FP] | Fin du jeu (la scène reçoit `stop()`). |
+| `const std::string &sceneName() const` [S] | Nom de la scène courante. |
+| `template <class View> void showView(View view)` [S] | Affiche une vue `.cui` (affichage en jeu ; la manette reste au jeu). Dans un `Monitor` : par-dessus tout, sans entrées. |
+| `template <class View> void showMenu(View view)` [S] | Même chose, et la manette navigue entre les widgets (croix/stick, A, B). Dans un monitor, pas de navigation. |
+| `void hideView()` [S] | Retire la vue. |
+
+Le principe (règle 12) : la vue `.cui` **décrit**, la scène **décide**. Un bouton appelle une fonction C++ de l'état qui note la
+demande ; la scène la traite dans `update`.
+
+```cpp
+// MenuView.cui
+view MenuView {
+    @Mutable var state: MenuState
+    Overlay { Panel {
+        Label("\(state.record)").variant("caption")
+        Button("Jouer").onClick(state.jouerBalle).id("balle")
+    } }
+}
+// menu_state.hpp
+struct MenuState { std::string record; std::string demande; void jouerBalle() { demande = "balle"; } };
+// scenes/menu.hpp
+#include "MenuView.gen.h"          // généré à la compilation depuis MenuView.cui
+void start() override { showMenu(cui::MenuView{.state = &etat}); }
+void update(float) override { if (!etat.demande.empty()) changeScene(etat.demande); etat.demande.clear(); }
+```
+
+L'état peut être un membre de la scène : la vue est retirée avant la destruction de la scène.
+
+---
+
+## 4. Entrées et actions
+
+### Entrées brutes [S]
+
+| Signature | Rôle |
+| --- | --- |
+| `bool keyDown(Key key) const` | Tenue. |
+| `bool keyPressed(Key key) const` / `bool keyReleased(Key key) const` | Vrai une fois, au changement ; dans `fixedUpdate`, vu par un seul pas. |
+| `bool mouseDown(Mouse button) const` / `bool mousePressed(Mouse button) const` | `Mouse::Left, Right, Middle`. Pas de `mouseReleased`. |
+| `Vec2 mousePosition() const` | En pixels ; (0, 0) sans fenêtre. |
+| `bool padDown(Pad button) const` / `bool padPressed(Pad button) const` | Noms Xbox : `A, B, X, Y, LB, RB, Back, Start, Guide, LeftStick, RightStick, Up, Right, Down, Left`. Pas de `padReleased`. |
+| `Vec2 leftStick() const` / `Vec2 rightStick() const` | −1..1, **y positif vers le bas**, zéro dans la zone morte ; zéro sans manette. |
+
+`Key` : `A`..`Z`, `Num0`..`Num9`, `F1`..`F12`, `Left, Right, Up, Down`, `Space, Enter, Escape, Tab, Backspace`,
+`Shift, Control, Alt` (les deux côtés). `Key::kCount` (et les autres `kCount`) ne sont pas des entrées : rien ne se passe.
+Quand un champ de texte de l'interface a le clavier, le jeu ne le voit pas.
+
+### Actions
+
+Ce que le joueur veut faire, séparé des touches. Une scène (ou un monitor) les déclare dans une **fonction statique**
+appelée par `addScene` / `addMonitor` :
+
+```cpp
+static void actions(Actions &a)
+{
+    a.add("sauter", {Key::Space, Pad::A});
+    a.add("piece", {Mouse::Left, Pad::X});
+    a.axis("gauche-droite", Stick::LeftX);
+    a.axis("gauche-droite", Key::Left, Key::Right);   // même axe, au clavier aussi
+}
+```
+
+| Signature (`Actions`) | Rôle |
+| --- | --- |
+| `Actions &add(const std::string &name, std::initializer_list<Input> inputs)` | Action bouton (déclare ou remplace les entrées) ; une entrée quelconque la déclenche. `Input` se construit implicitement depuis `Key`, `Mouse` ou `Pad`. |
+| `Actions &axis(const std::string &name, Stick stick)` | Axe −1..1 d'un stick (`Stick::LeftX, LeftY, RightX, RightY` ; Y positif vers le bas). |
+| `Actions &axis(const std::string &name, Input negative, Input positive)` | Axe par deux entrées. Plusieurs formes sur un même nom : la plus forte gagne. |
+
+| Signature (lecture, [S]) | Rôle |
+| --- | --- |
+| `bool started(std::string_view action) const` | Vient de commencer (un pas dans `fixedUpdate`). |
+| `bool active(std::string_view action) const` | En cours. |
+| `bool ended(std::string_view action) const` | Vient de finir. |
+| `float value(std::string_view action) const` | Axe : −1..1 ; bouton : 0 ou 1. |
+| `void bind(const std::string &action, std::initializer_list<Input> inputs)` [FP] | Change les entrées en jeu (menu d'options) : l'action de la scène si elle a ce nom, sinon la commune. |
+
+- Actions communes : `game.actions().add("retour", {Key::Escape, Pad::Start})` ; une action de scène de même nom la masque.
+- Nom inconnu : arrêt du jeu en debug/dev, message une fois et action jamais vraie en version finale (`setStrictActions`).
+- Une action déjà tenue au moment de sa déclaration ne « commence » pas. La touche qui a demandé un changement de scène n'agit
+  pas une seconde fois dans la nouvelle.
+- `Service` : `active` et `started` seulement (« a commencé depuis mon `update` précédent »), nom inconnu = faux.
+
+---
+
+## 5. Objets : formes, modèles, `Entity`
+
+### Créer [S, FP]
+
+```cpp
+struct Shape     { Vec3 position{0}; Vec3 size{1}; Color color = Color::white; std::string texture{}; };
+struct ModelDesc { Vec3 position{0}; Vec3 scale{1}; };
+```
+
+| Signature | Rôle |
+| --- | --- |
+| `Entity cube(const Shape &shape = {})` | Cube (`size` = taille complète en mètres). Projette une ombre par défaut. |
+| `Entity sphere(const Shape &shape = {})` | Sphère. Projette par défaut. |
+| `Entity plane(const Shape &shape = {})` | Plan horizontal (sol) ; utilise `size.x` et `size.z`. Ne projette pas par défaut. |
+| `Entity model(const std::string &path, const ModelDesc &desc = {})` | glTF (`.gltf`, `.glb`) avec textures et animations ; chaque appel fait sa propre copie, animée à part. |
+| `Entity model(orosmo::assets::Model data, const ModelDesc &desc = {})` | Modèle construit ou chargé par le programme (inclure `<orosmo/assets/model.hpp>`). |
+| `Entity object(const std::string &name, const ModelDesc &desc = {})` | Objet décrit par un fichier (§11). |
+| `Group group(std::string name)` | Groupe (§6). |
+
+`Shape::texture` : PNG, JPEG ou KTX2, teinté par `color`. Chemins relatifs : depuis le programme, puis ses ressources.
+Aucune rotation à la création (ni `Shape` ni `ModelDesc`) : `cube({...}).setRotation({0, 45, 0})`.
+
+Animations [S, FP] :
+
+| Signature | Rôle |
+| --- | --- |
+| `bool play(Entity model, const std::string &clip, bool loop = true, float speed = 1.0f)` | Joue le clip ; faux (et message) s'il n'existe pas. |
+| `std::vector<std::string> animations(Entity model)` | Noms des clips. |
+
+### `Entity` : la poignée chaînable
+
+`class Entity : public orosmo::scene::Entity` : l'identifiant du moteur (`index`, `generation`, `==`, `std::hash`) plus un lien
+vers sa scène ; 24 octets, se copie et se garde. **Tous les setters sont `const` et rendent l'objet par valeur.**
+
+```cpp
+const Entity sun = sunLight({-0.5f, -0.8f, -0.4f}).setShadow(Shadow::Cached).setShadowResolution(2048);
+balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));   // pas push_back(...).setShadow(...)
+```
+
+| Méthode | Équivalent `Scene` | Rôle |
+| --- | --- | --- |
+| `Entity setPosition(Position where) const` | `setPosition(e, p)` | Place l'objet et le recalcule tout de suite. |
+| `Entity teleport(Position where) const` | `teleport(e, p)` | Place sans lissage. |
+| `Entity setScale(Vec3 scale) const` / `Entity setScale(float uniform) const` | `setScale(e, …)` | Facteur de taille (1 : tel que créé). |
+| `Entity setRotation(Vec3 degrees) const` | `setRotation(e, d)` | Rotation absolue, degrés autour de X, puis Y, puis Z. |
+| `Entity rotate(Vec3 degrees) const` | `rotate(e, d)` | Tourne davantage, autour des axes du monde. |
+| `Entity setVisible(bool visible) const` | `setVisible(e, v)` | Caché : ni dessiné ni ombre ; garde sa place. Sans effet sur une lumière. |
+| `Entity setShadow(Shadow flags) const` | `setShadow(e, f)` | Drapeaux d'ombre (§8). |
+| `Entity setShadowImportance(ShadowImportance importance) const` | `setShadowImportance(e, i)` | `Hero`/`Normal`/`Minor` (§8). |
+| `Entity setShadowResolution(std::uint32_t pixels) const` | idem | Lumières. |
+| `Entity setShadowResolution(ShadowResolution pixels) const` | idem | Lumières, deux images (§8). |
+| `Entity setShadowPriority(int priority) const` | idem | Lumières. |
+| `Entity setShadowMaxDistance(float metres) const` | `setShadowMaxDistance(e, m)` | Formes et modèles ; 0 : sans limite. |
+| `Entity setLod(std::vector<DetailLevel> levels) const` | `bool setLod(e, l)` | Modèles (§7). |
+| `Entity setShadowLod(std::vector<DetailLevel> levels) const` | `bool setShadowLod(e, l)` | Formes et modèles (§7). |
+| `Group group() const` | — | Son groupe (un `Group` vide s'il n'en a pas). |
+| `Entity inherit(GroupSetting setting) const` / `Entity inherit() const` | — | Rend un réglage (ou tous) au groupe (§6). |
+| `bool exists() const` | `exists(e)` | L'objet existe encore. |
+| `Position position() const` | `positionOf(e)` | **Copie** (attention : `Scene::position(e)` rend une référence). |
+| `Vec3 scale() const` | `scaleOf(e)` | Échelle. |
+| `Vec3 rotation() const` | `rotationOf(e)` | Degrés ; peut différer du triplet donné (même rotation). |
+| `bool visible() const` | `visibleOf(e)` | |
+| `void destroy() const` | `destroy(e)` | Détruit l'objet et ce qui lui est rattaché. |
+
+Règles de la poignée :
+- Scène partie (changement, fin du jeu) : chaque setter **écrit un avertissement, ne fait rien** et rend l'objet ; `exists()` est faux.
+  Le numéro de scène est vérifié, même si le lien a été réutilisé.
+- `Entity` fait d'un `orosmo::scene::Entity` brut : ne connaît aucune scène, setters sans effet (avertissement) ; utiliser les
+  appels de `Scene`.
+- Ne doit pas survivre à son `Game` (G662).
+
+### Lire, écrire, détruire depuis la scène [S, FP]
+
+| Signature | Rôle / contraintes |
+| --- | --- |
+| `Position &position(Entity entity)` | Lecture-écriture : `position(joueur).x += 1`. **Ne pas garder la référence** (créer ou détruire un objet la déplace). Objet absent : avertissement et référence factice. Marque l'objet comme déplacé. |
+| `Position positionOf(Entity entity) const` | Copie, rien n'est marqué ; plusieurs fils peuvent lire tant qu'aucun n'écrit. |
+| `void setPosition(Entity entity, Position where)` | Place et recalcule tout de suite. |
+| `Position &scale(Entity entity)` | Lecture-écriture de l'échelle (type `Position`, soit un `dvec3`). |
+| `Vec3 scaleOf(Entity entity) const` | |
+| `void setScale(Entity entity, Vec3 scale)` / `void setScale(Entity entity, float uniform)` | |
+| `void setRotation(Entity entity, Vec3 degrees)` / `Vec3 rotationOf(Entity entity) const` / `void rotate(Entity entity, Vec3 degrees)` | |
+| `void setVisible(Entity entity, bool visible)` / `bool visibleOf(Entity entity) const` | |
+| `void destroy(Entity entity)` | Avec ses enfants (`app().world().setParent`), et libère modèles, niveaux, textures, réglages ; il quitte son groupe ; ses sons suivent `setSoundsAfterDestroy`. Peut attendre le GPU si l'objet a des niveaux (G612). |
+| `bool exists(Entity entity) const` | |
+
+Coût : `position`/`setPosition`/`positionOf` sont bon marché. Créer un objet coûte une allocation de maillage par forme qui
+projette (G611) ; un modèle par appel de `model`.
+
+---
+
+## 6. Groupes : `Group`
+
+Un ensemble d'objets **d'une même scène** avec des réglages communs (rien à voir avec `oro::Scene`).
+
+```cpp
+Group decor = group("decor");                                   // même nom -> même groupe ; "" -> un nouveau à chaque fois
+decor.setShadow(Shadow::Static).setShadowMaxDistance(60.0f);    // pour tous ses objets
+decor.plane({.size = {12, 1, 12}, .color = Color::green});      // créé dans le groupe
+decor.cube({.position = {3, 0.75f, -1}}).setShadow(Shadow::Dedicated);   // son choix : le groupe n'y touche plus
+decor.add(vieilArbre);                                          // un objet de la scène fait ailleurs
+```
+
+| Signature | Rôle |
+| --- | --- |
+| `Group() noexcept` / `explicit operator bool() const` | Poignée vide ; vrai si le groupe existe. |
+| `std::string name() const` | |
+| `Entity cube(const Shape &shape = {}) const`, `sphere`, `plane` | Créés dans le groupe. |
+| `Entity model(const std::string &path, const ModelDesc &desc = {}) const` / `Entity model(orosmo::assets::Model data, const ModelDesc &desc = {}) const` | |
+| `Entity object(const std::string &name, const ModelDesc &desc = {}) const` | Objet de fichier créé dans ce groupe. |
+| `bool add(Entity object) const` | Objet de cette scène fait ailleurs ; faux (et message) pour un objet d'une autre scène ou absent. L'ajouter à un autre groupe le **déplace**. |
+| `bool remove(Entity object) const` | Il garde ce qu'il a. |
+| `bool contains(Entity object) const` / `std::vector<Entity> members() const` | |
+| `Group setShadow(Shadow flags) const` | `Cast, NoCast, Static, Dynamic, Ordinary, Dedicated, Hero, Normal, Minor`. |
+| `Group setShadowMaxDistance(float metres) const` | 0 : sans limite. |
+| `Group setLod(std::vector<DetailLevel> levels) const` | Modèles ; chaque objet charge ses propres niveaux. |
+| `Group setShadowLod(std::vector<DetailLevel> levels) const` | Formes et modèles. |
+| `Group setVisible(bool visible) const` | |
+| `Group unset(GroupSetting setting) const` | Le groupe ne définit plus ce réglage ; les objets **gardent** leur valeur du moment. |
+| `Group move(Position delta) const` | Décale chaque objet (sauf ceux accrochés à un autre objet du groupe, qui le suivent). |
+| `Group setPosition(Position where) const` / `Position position() const` | Origine du groupe ((0, 0, 0) pour `group`, emplacement de `loadGroup`) ; la changer déplace tout de la différence. |
+| `void destroy() const` | Objets (et leurs enfants) et groupe. |
+| `void dissolve() const` | Le groupe seulement ; les objets restent tels quels. |
+| `friend bool operator==(const Group &, const Group &)` | Même groupe (pas deux homonymes de scènes différentes). |
+
+`GroupSetting` : `Cast, Static, Dedicated, ShadowDistance, ShadowLod, Lod, Visible`.
+
+**Priorité objet > groupe.** Un réglage du groupe est « défini ou non » (`std::optional` interne) ; ce qu'il ne définit pas,
+l'objet le garde. Ce qu'un objet règle lui-même (par `Entity::setXxx`, `Scene::setXxx(e, …)`, un drapeau d'ombre, ou son fichier
+`.object.json`) **lui appartient** et l'emporte sur le groupe, maintenant et plus tard. `objet.inherit(GroupSetting::Visible)`
+(ou `inherit()` pour tout) le rend au groupe : la valeur du groupe s'applique s'il en définit une.
+
+Limites : un seul niveau (pas de groupe dans un groupe), un groupe par objet, pas de rotation ni d'échelle de groupe après coup
+(G661). Lumières : acceptées par `add`, mais visibilité sans effet et ombres non réglées par le groupe. Un `Group` dont le
+groupe est parti (avec sa scène) ne fait rien et écrit un message. [FP] pour tous les appels.
+
+---
+
+## 7. Niveaux de détail
+
+```cpp
+struct MeshSource  { std::string file{}; std::shared_ptr<const orosmo::assets::Model> data{}; };
+inline MeshSource mesh(std::string file);
+MeshSource mesh(orosmo::assets::Model data);
+struct DetailLevel { MeshSource mesh; float distance = 0.0f; };
+```
+
+| Signature | Rôle |
+| --- | --- |
+| `bool setLod(Entity model, std::vector<DetailLevel> levels)` [S, FP] | Ce qui est **dessiné** loin de la caméra. Modèles seulement (une forme : refus). Distances croissantes ; `{}` retire. Faux (et message) si refusé. |
+| `bool setShadowLod(Entity object, std::vector<DetailLevel> levels)` [S, FP] | Ce qui **projette l'ombre** loin de la caméra ; formes et modèles, avec `enableShadows()`. Indépendant de `setLod`. |
+| `Entity::setLod` / `Entity::setShadowLod`, `Group::setLod` / `Group::setShadowLod` | Mêmes effets, chaînés (l'échec est seulement écrit). |
+
+```cpp
+heros.setLod({{mesh("heros_moyen.glb"), 20.0f}, {mesh("heros_loin.glb"), 60.0f}});
+heros.setShadowLod({{mesh("heros_ombre.glb"), 10.0f}});
+heros.setLod({});   // retire
+```
+
+- Le niveau est posé à la place, la rotation et l'échelle de l'objet : pour une forme, il doit avoir la taille de `Shape::size`.
+- Un niveau joue les clips de même nom ; sans le clip, il reste au repos ; un fondu n'est pas repris (G614).
+- Bascule nette, distance mesurée de la caméra à l'origine de l'objet, pas de taille à l'écran (G613).
+- **Coût** : chaque objet charge ses propres niveaux (un modèle par niveau et par objet, G612) : à demander dans `start`, pas à
+  chaque image. Retirer ou remplacer des niveaux attend le GPU.
+
+### Fabriquer un maillage avec `MeshBuilder`
+
+`orosmo::renderer::MeshBuilder` (déjà inclus par `orosmo.hpp`) construit sommets et triangles :
+`addVertex`, `addTriangle`, `addQuad`, `addBox(halfExtents, color, center)`, `addPlane(size, color, center, uvScale)`,
+`addSphere(const glm::vec3 &radii, const glm::vec4 &color = glm::vec4(1.0f), const glm::vec3 &center = glm::vec3(0.0f), std::uint32_t rings = 16, std::uint32_t segments = 24)`,
+puis `vertices()` / `indices()`. **Il n'existe pas de passage direct `MeshBuilder` → `mesh()`** : il faut recopier dans un
+`orosmo::assets::Model`, comme `sphereModel` de l'exemple (`scenes/balle.hpp`) :
+
+```cpp
+#include <orosmo/assets/model.hpp>
+inline orosmo::assets::Model sphereModel(oro::Color color, std::uint32_t rings, std::uint32_t segments)
+{
+    namespace as = orosmo::assets;
+    orosmo::renderer::MeshBuilder builder;
+    builder.addSphere(glm::vec3(0.5f), glm::vec4(1.0f), glm::vec3(0.0f), rings, segments); // diamètre 1 m
+    as::MeshPrimitive primitive;
+    for (const auto &v : builder.vertices())
+    { primitive.positions.push_back(v.position); primitive.normals.push_back(v.normal); primitive.uv0.push_back(v.uv); }
+    primitive.indices = builder.indices();
+    primitive.material = 0;
+    as::Model model;
+    model.meshes.push_back({"sphere", {primitive}});
+    model.materials.push_back({});
+    model.materials.back().baseColorFactor = {color.r, color.g, color.b, color.a};
+    model.materials.back().metallicFactor = 0.0f;
+    model.nodes.resize(1); model.nodes[0].mesh = 0;
+    model.scenes.push_back({"scene", {0}}); model.defaultScene = 0;
+    return model;
+}
+
+Group bornes = group("bornes");
+bornes.setLod({{mesh(sphereModel(Color::red, 8, 12)), 12.0f}, {mesh(sphereModel(Color::red, 4, 6)), 25.0f}})
+      .setShadowLod({{mesh(sphereModel(Color::red, 4, 6)), 10.0f}});
+bornes.model(sphereModel(Color::red, 24, 48), {.position = {0, 0.5f, -10}});
+balle.setShadowLod({{mesh(sphereModel(Color::white, 6, 8)), 20.0f}});   // une forme : son ombre seulement
+```
+
+Dans un fichier d'objet, `lod[]` et `autoLod` (simplification automatique) font la même chose sans code (§11).
+
+---
+
+## 8. Ombres
+
+Rien ne marche sans `game.enableShadows(...)` dans `main` : le soleil (`sunLight`) projette alors, cubes et sphères projettent,
+toutes les formes reçoivent.
+
+### Qualité (`ShadowQuality`, `src/app/simple.cpp` `shadowSettings`)
+
+| | `High` (défaut) | `Medium` | `Low` |
+| --- | --- | --- | --- |
+| Cascades / résolution d'une cascade | 4 / 1024 | 3 / 512 | 2 / 256 |
+| Réserve (atlas) | 4096 | 2048 | 1024 |
+| Ombre dédiée | 1024 | 512 | 256 |
+| Portée des ombres du soleil | 80 m | 60 m | 40 m |
+| Filtrage PCF | rayon 1 | rayon 1 | aucun |
+| Vues redessinées par image au plus | 8 | 6 | 4 |
+
+### Drapeaux `Shadow` (combinés avec `|`)
+
+Règle : **seul ce qui est nommé change**. Deux contraires dans un appel, ou un drapeau qui ne convient pas à l'objet : **l'appel
+entier est refusé** (message), rien ne change. `Shadow::None` ne change rien. `has(Shadow set, Shadow flags)` teste.
+
+| Drapeau | Pour | Effet précis |
+| --- | --- | --- |
+| `Cast` / `NoCast` | formes, modèles, lumières | Projette une ombre ou non (lumière : elle produit des ombres ou non). Défaut : cubes et sphères oui, plans non. |
+| `Receive` | formes, modèles | Accepté, ne fait rien (tout objet reçoit déjà). |
+| `NoReceive` | — | **Toujours refusé** (G660) : le moteur n'a pas de réception par objet. |
+| `Static` / `Dynamic` | **formes** seulement | Ne bouge pas : une lumière `Cached` dessine son ombre une fois et la garde ; avec deux résolutions, elle va dans l'image fine. Refusé sur un modèle ou une lumière. |
+| `Cached` / `Uncached` | **lumières** | Cache : seul ce qui bouge est redessiné à chaque image. Refusé sur une forme. |
+| `Dedicated` / `Ordinary` | formes, modèles | Ombre du **soleil** dans une image à soi, cadrée sur l'objet, bien plus nette (résolution fixée par la qualité, jamais réduite). Pas pour les projecteurs (G620). |
+| `Hero` | formes, modèles | = `Dedicated`, sans distance propre (celle de la scène reste). |
+| `Normal` | formes, modèles | = `Ordinary`, sans distance propre. |
+| `Minor` | formes, modèles | = `Ordinary`, pas d'ombre au-delà de 15 m. |
+
+Dans un même appel, le réglage prêt (`Hero`/`Normal`/`Minor`) passe d'abord : `Minor | Dedicated` est dédiée avec la distance
+de `Minor`. Deux réglages prêts ensemble : refus. `setShadow` ou `setShadowMaxDistance` appelés ensuite l'emportent.
+
+Ombres dédiées : pas de limite de nombre, avertissement au-delà de 8 ; quand l'atlas est plein (environ 12 en `High`, 13 en
+`Medium`, 14 en `Low`, moins avec des projecteurs ombrés), les plus loin de la caméra gardent l'ombre ordinaire. Cadre calculé sur
+l'objet au repos, agrandi de moitié pour un modèle animé (G621). Coût GPU non mesuré (G622).
+
+### Appels d'ombre
+
+| Signature | Rôle |
+| --- | --- |
+| `void setShadow(Entity object, Shadow flags)` [S, FP] | Drapeaux (forme non chaînée). |
+| `void setShadowImportance(Entity object, ShadowImportance importance)` [S, FP] | `ShadowImportance::Hero, Normal, Minor` : identique aux drapeaux. |
+| `void setShadowResolution(Entity light, std::uint32_t pixels)` [S, FP] | Au plus tant de pixels de côté (puissance de deux, ≥ 64) ; 0 : celle de la qualité. |
+| `void setShadowResolution(Entity light, ShadowResolution pixels)` [S, FP] | `{.fixed = 4096, .moving = 1024}` : le décor `Static` dans une image fine gardée, le reste redessiné dans une plus grossière. 0 : celle de la qualité ; les deux à 0 : une seule image. **Réduit en silence** pour tenir dans l'atlas (`High` : 4096 → 2048 près, 1024 loin ; G623). |
+| `void setShadowPriority(Entity light, int priority)` [S, FP] | Plus haut : servie d'abord quand la place ou le budget manque. |
+| `void setShadowMaxDistance(Entity object, float metres)` [S, FP] | Distance propre de l'objet (0 : sans limite), l'emporte sur celle de la scène. |
+| `void setShadowMaxDistance(float metres)` [S, FP] | Tous les objets de la scène sans distance propre. |
+| `bool setShadowLod(Entity object, std::vector<DetailLevel> levels)` [S, FP] | §7. |
+| Anciens : `void setCastShadows(Entity shape, bool casts)`, `void setStatic(Entity shape, bool fixed = true)`, `void setShadowCached(Entity light, bool cached = true)` | = `Cast`/`NoCast`, `Static`/`Dynamic`, `Cached`/`Uncached`. Toujours là. |
+
+Hiérarchie des distances : objet (`Entity`/`Scene::setShadowMaxDistance(e, m)`, fichier) > groupe > scène
+(`setShadowMaxDistance(m)`) > jeu (`game.setShadowMaxDistance`) > portée de la qualité.
+
+```cpp
+game.enableShadows(ShadowQuality::Medium);
+const Entity soleil = sunLight({-0.5f, -0.8f, -0.4f}).setShadow(Shadow::Cached).setShadowResolution({.fixed = 4096, .moving = 1024});
+plane({.size = {12, 1, 12}}).setShadow(Shadow::Static);          // reçoit seulement, dessiné une fois
+heros.setShadow(Shadow::Hero);
+caillou.setShadow(Shadow::Minor);
+```
+
+---
+
+## 9. Lumières et caméra
+
+| Signature | Rôle |
+| --- | --- |
+| `Entity sunLight(Vec3 direction, Color color = Color::white, float intensity = 0.85f)` [S, FP] | Lumière directionnelle ; `direction` va du soleil vers le sol. Projette des ombres si `enableShadows`. |
+| `Entity pointLight(Vec3 position, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` [S, FP] | Lumière ponctuelle ; se déplace par `setPosition(lampe, …)`. |
+| `Entity ambientLight(float intensity, Color color = Color::white)` [S, FP] | Lumière ambiante. |
+| `void placeCamera(Vec3 position, Vec3 lookingAt)` [S, FP] | Place la caméra (pas une `Entity`). Remise à (0, 2, 6) → origine à chaque changement de scène. |
+
+Pas de projecteur (`spotLight`), pas de changement de direction du soleil, pas de lecture de la caméra (position, angle de vue)
+dans l'API simple : `app().camera()` (§17). Les lumières sont détruites avec la scène.
+
+```cpp
+lampe = pointLight({0, 2, 0}, Color::yellow, 1.5f, 6.0f);
+const Position moi = positionOf(joueur);
+const Vec3 ici{float(moi.x), float(moi.y), float(moi.z)};   // Position (double) -> Vec3 (float) à la main
+placeCamera(ici + Vec3{0, 9, 8}, ici);
+setPosition(lampe, {moi.x, 2.0, moi.z});
+```
+
+---
+
+## 10. Son
+
+Fichiers WAV, MP3, FLAC, OGG ; chemins relatifs depuis le programme, puis ses ressources. Sans carte son (CI, `--headless`),
+tout marche en silence et les sons avancent au temps des images. **Un fichier illisible arrête le jeu.** Tous les appels sont
+[S, FP] (un `Service` ou un fil ne joue pas de son, G644).
+
+### Jouer
+
+| Signature | Rôle |
+| --- | --- |
+| `Sound playSound(const std::string &file, const SoundOptions &options = {})` | Non placé, entendu pareil partout. |
+| `Sound playSoundAt(const std::string &file, Position where, const SoundOptions &options = {})` | Placé en 3D (plus faible au loin, gauche/droite). |
+| `Sound playSoundOn(const std::string &file, Entity object, const SoundOptions &options = {})` | Part de l'objet et le suit. |
+| `Sound playMusic(const std::string &file, const SoundOptions &options = {})` | Non placé, en boucle, mix `Music`. |
+
+```cpp
+struct SoundOptions {
+    std::string_view category{};   // une catégorie de createSoundCategory : elle décide du mix
+    std::optional<Mix> mix{};      // défaut Effects (playMusic : Music)
+    float volume = 1.0f;           // 1 : tel qu'enregistré
+    std::optional<bool> loop{};    // défaut : une fois (playMusic : en boucle)
+    float fadeIn = 0.0f;           // secondes
+    float distance = 2.0f;         // sons placés : plein volume jusque-là, moitié à chaque doublement
+    float range = 0.0f;            // sons placés : muet au-delà (0 : sans limite)
+    std::optional<AfterDestroy> afterDestroy{};   // pour playSoundOn
+};
+inline constexpr SoundOptions Loop{.loop = true};   // playSoundOn("moteur.wav", voiture, Loop)
+```
+
+`Sound` (copiable, à garder ou ignorer ; une fois fini, chaque appel ne fait rien) : `bool playing() const`,
+`explicit operator bool() const`, `void setVolume(float)`, `float volume() const`, `void pause()`, `void resume()`,
+`bool paused() const`, `void stop()`, `void fadeOut(float seconds)`, `std::string file() const`, `std::string category() const`,
+`orosmo::scene::Entity object() const`.
+
+### Volumes, catégories, gestion de groupe
+
+`Mix` : `Master, Music, Effects, Voice`. Volumes de 0 à 4 (1 : tel qu'enregistré), **du jeu entier** (restent d'une scène à
+l'autre) ; aussi sur `Game` depuis `main`.
+
+| Signature | Rôle |
+| --- | --- |
+| `void createSoundCategory(std::string_view name, Mix parent = Mix::Effects)` | Rappelée : le volume reste. |
+| `void setVolume(Mix mix, float volume)` / `void setVolume(std::string_view category, float volume)` | |
+| `float volumeOf(Mix mix) const` / `float volumeOf(std::string_view category) const` | 0 : pas de telle catégorie. |
+| `std::vector<Sound> playingSounds() const` / `(std::string_view category)` / `(Mix mix)` / `playingSoundsOf(Entity object)` | En pause comprises ; `Master` : tous. |
+| `stopSounds()`, `stopSounds(std::string_view)`, `stopSounds(Mix)`, `stopSoundsOf(Entity)` | |
+| `pauseSounds(...)`, `pauseSoundsOf(Entity)` | Ceux en cours seulement ; un son lancé après s'entend. Coupure sans fondu (G645). |
+| `resumeSounds(...)`, `resumeSoundsOf(Entity)` | |
+| `void setSoundsVolumeOf(Entity object, float volume)` | Ses sons, présents et à venir. |
+| `void setSoundsAfterDestroy(Entity object, AfterDestroy after)` | `AfterDestroy{bool keep = true; float maxSeconds = 0}` ; jeu < objet < son : le plus précis gagne. `game.setSoundsAfterDestroy(...)` pour le jeu. |
+
+### Auditeur et obstacles
+
+| Signature | Rôle |
+| --- | --- |
+| `void setListener(Position position, Vec3 direction)` / `void listenWithCamera()` | Auditeur = caméra par défaut ; `setListener` vaut jusqu'à la fin de la scène. |
+| `void setAcoustic(Entity object, Acoustic acoustic)` / `void removeAcoustic(Entity object)` | Obstacle : `Acoustic::Concrete, Wood, Glass, Cloth` ou `{.transmission, .muffle}`. Les autres objets ne comptent pas ; un objet caché compte. |
+| `void setAcousticShape(Entity object, AcousticShape shape)` | `Box` (défaut) ou `Sphere`, à la taille de l'objet. |
+| `void setAcousticShape(Entity object, MeshSource mesh)` | Triangles d'un maillage (`mesh("statue_simple.glb")`). |
+
+Obstacles calculés sur un fil à part, au plus 30 fois par seconde, 5 rayons, sans écho ni Doppler (G642, G643).
+
+### Ce qui s'arrête
+
+**Un changement de scène arrête tous les sons, y compris ceux des monitors** (A103.5) : une musique commune doit être relancée
+par chaque scène. Fichiers lus en entier en mémoire au premier appel, sur le fil principal (~23 Mo par minute de stéréo, G640).
+
+### Sons déclarés (lot 23)
+
+Comme les actions : une scène (ou un monitor) déclare ses sons par un nom dans une **fonction statique** appelée par `addScene` /
+`addMonitor`, puis les joue par ce nom. Sons communs : `game.sounds().add(...)` ; un son de la scène du même nom masque le commun
+(un monitor voit les siens puis les communs).
+
+```cpp
+static void sounds(Sounds &s)
+{
+    s.add("rebond", "sons/rebond.ogg", {.volume = 0.6f, .cooldown = 0.05f, .radius = 1.0f, .maxVoices = 4});
+}
+```
+
+| Signature | Rôle |
+| --- | --- |
+| `Sounds &Sounds::add(const std::string &name, const std::string &file, const SoundDesc &desc = {})` | Déclare (ou remplace) un son. Nom ou fichier vide : message, rien. |
+| `Sound play(const std::string &sound)` [S, FP] | Non placé. |
+| `Sound playAt(const std::string &sound, Position where)` [S, FP] | Placé. |
+| `Sound playOn(const std::string &sound, Entity object)` [S, FP] | Part de l'objet et le suit. |
+| `SoundStats soundStats(std::string_view sound) const` [S, FP] | Ce que sont devenus ses lancements ; zéro pour un nom inconnu. |
+
+```cpp
+enum class WhenFull : std::uint8_t { StopOldest, Refuse };
+struct SoundDesc {
+    std::string category{};                       // comme SoundOptions (gardée : une std::string)
+    std::optional<Mix> mix{};
+    float volume = 1.0f;
+    std::optional<bool> loop{};
+    float fadeIn = 0.0f;
+    float distance = 2.0f;
+    float range = 0.0f;
+    std::optional<AfterDestroy> afterDestroy{};
+    float cooldown = 0.0f;                        // secondes du jeu
+    float radius = 0.0f;                          // mètres ; 0 : où qu'il soit
+    int maxVoices = 0;                            // 0 : sans limite
+    WhenFull whenFull = WhenFull::StopOldest;
+};
+struct SoundStats { std::uint64_t played, tooSoon, tooMany, cut; std::uint64_t ignored() const noexcept; };
+```
+
+- **Anti-répétition** : ignoré (`tooSoon`) s'il a été accepté il y a moins de `cooldown` secondes à moins de `radius` mètres ; un son
+  non placé est proche de tous. Temps **du jeu** (pas de la physique, plus la part du pas suivant dans `update`), pas l'horloge.
+- **Voix** : au plus `maxVoices` de ce nom à la fois. Plein : `StopOldest` coupe le plus ancien (fondu de 10 ms, compté dans
+  `cut`), `Refuse` ignore le nouveau (`tooMany`).
+- **Fichiers lus au démarrage** de la scène (communs et monitors : à `run` / `attach`) : un fichier absent arrête le jeu à ce
+  moment, avec le nom du son.
+- **Nom inconnu** : message une fois par nom, `Sound` vide, le jeu continue.
+- Comptes et historique d'une scène : remis à zéro à chaque entrée ; ceux des sons communs et des monitors : pour tout le jeu.
+- `play(nom)` (un argument) est le son ; `play(modèle, "clip", ...)` reste l'animation (§5).
+
+Avancé (`Game`) : `orosmo::audio::Mixer &mixer() noexcept`, `Game &setManualSoundRendering(bool manual = true) noexcept`
+(le programme rend lui-même le son : aucune carte ouverte), `std::uint64_t occlusionsComputed() const noexcept`.
+
+---
+
+## 11. Objets et groupes en fichiers
+
+Un objet se décrit dans `assets/` du projet (maillage ou forme, texture, niveaux, ombres) et se crée par son **nom** = chemin dans
+`assets/` sans extension.
+
+| Signature | Rôle |
+| --- | --- |
+| `Entity object(const std::string &name, const ModelDesc &desc = {})` [S, FP] | `object("props/rocher")` lit `props/rocher.object.json` (debug, dev) ou `props/rocher.asset` (version finale). `desc` place ; son `scale` **multiplie** celle du fichier. |
+| `Group loadGroup(const std::string &name, const Placement &where = {})` [S, FP] | `loadGroup("rochers")` : `rochers.group.json` ou `rochers.asset`. Crée **un groupe neuf et de nouveaux objets à chaque appel**, nommé comme le fichier (`group(nom)` trouve le premier). |
+| `Entity Group::object(const std::string &name, const ModelDesc &desc = {}) const` | Objet de fichier dans un groupe du code. |
+| `Game &setAssetFiles(AssetFiles files) noexcept` / `AssetFiles assetFiles() const noexcept` | `Auto` (défaut : JSON en debug/dev, `.asset` en version finale, selon `NDEBUG` de `libapp`), `Sources`, `Compiled`. Pas de repli silencieux. |
+| `Game &setAssetDirectory(std::filesystem::path directory)` / `std::filesystem::path assetDirectory() const` | Dossier : celui donné ; sinon `Compiled` : `assets/` à côté du programme (`bin/release/assets`) ; `Sources` : `<projet>/assets` (deux niveaux au-dessus de `bin/<type>/`), sinon `assets/` du dossier courant. Linux seul vérifié (G666). |
+
+```cpp
+struct Placement { std::optional<Vec3> position{}; std::optional<Vec3> rotation{}; std::optional<Vec3> scale{}; };
+Entity rocher = object("props/rocher", {.position = {4.5f, 0.3f, -3.0f}, .scale = Vec3{0.8f}});
+Group rochers = loadGroup("rochers");                                    // à l'emplacement du fichier
+Group ailleurs = loadGroup("rochers", {.position = Vec3{3, -0.8f, -1}}); // le code l'emporte, champ par champ
+rochers.setPosition(rochers.position() + Position{0, 0, -1});
+```
+
+Règles :
+- Ce que le fichier d'un objet règle (ombre, distance, niveaux…) est **son choix** : il l'emporte sur le groupe, comme un
+  `setShadow` dans le code ; `inherit()` le rend au groupe.
+- Les `defaults` d'ombre d'un fichier de groupe (`cast`, `static`, `mode`, `importance`, `maxDistance`) deviennent les **réglages
+  du `Group`** rendu. Les `defaults` qui touchent la géométrie (`lod`, `autoLod`, matériau, échelle) sont fusionnés dans chaque
+  objet.
+- Chaque objet est placé, tourné et mis à l'échelle relativement au groupe ; le groupe est à (0, 0, 0) si ni le fichier ni le
+  code ne le placent. Groupes imbriqués : aplatis en un seul `Group` (G665).
+- Une forme de fichier est créée de taille 1 puis mise à l'échelle : `scale()` rend l'échelle du fichier.
+- Relus à **chaque appel**, sans cache (cent rochers = cent lectures et cent copies GPU, G663) ; pas de rechargement à chaud.
+
+### Schéma JSON (résumé)
+
+Objet (`*.object.json` ; les commentaires `//` et les `a|b` ne sont là que pour la lecture, le JSON réel n'en a pas) :
+
+```json
+{ "version": 1, "name": "rocher",
+  "mesh": "rocher.glb",                  // ou "shape": "cube" | "sphere" | "plane" (l'un des deux)
+  "material": { "texture": "pierre.png", "textureMode": "override|fallback", "tint": [1, 1, 1, 1] },
+  "scale": [1, 1, 1],
+  "lod": [ { "mesh": "rocher_loin.glb", "distance": 25 } ],
+  "autoLod": { "ratios": [0.5], "distances": [12], "error": 0.01 },
+  "shadow": { "cast": true, "static": false, "mode": "ordinary|dedicated", "importance": "hero|normal|minor",
+              "maxDistance": 50, "lod": [ ... ], "autoLod": { ... } } }
+```
+
+Groupe (`*.group.json`) :
+
+```json
+{ "version": 1, "name": "rochers", "position": [-4.5, 0, -8], "rotation": [0, 0, 0], "scale": [1, 1, 1],
+  "defaults": { "shadow": { "maxDistance": 50, "mode": "ordinary" } },
+  "objects": [ "props/a.object.json",
+               { "ref": "props/rocher.object.json", "position": [0, 0.3, 0], "rotation": [0, 40, 0], "scale": [1.6, 1.6, 1.6] } ],
+  "groups":  [ { "ref": "details.group.json", "position": [0, 0, 10] } ] }
+```
+
+- Chemins relatifs au fichier, `/` partout ; `..` ne sort pas de `assets/` ; chemins absolus refusés.
+- Champ absent : non défini (le moteur choisit) ; `null` refusé ; champ inconnu : avertissement.
+- Priorité champ par champ : objet > `defaults` du groupe le plus proche > groupe qui le contient > moteur ; un tableau remplace
+  en entier. `name`, `mesh`, `shape` interdits dans `defaults`. Entrées : seulement `position`, `rotation`, `scale`. Huit niveaux
+  d'imbrication au plus, cycles refusés.
+- `importance` appliquée d'abord, `mode` et `maxDistance` l'emportent. `autoLod` interdit pour un objet animé.
+
+### Compiler pour la version finale
+
+```bash
+make release           # le programme, puis assets/ -> bin/release/assets/ (.asset, en miroir)
+orosmo build-assets    # compile assets/ seul (toujours en release) ; code 1 si un fichier est en erreur
+make assets            # idem depuis make
+```
+
+Un `.asset` contient maillages cuits (`.omesh`), textures KTX2 (UASTC + zstd), réglages ; un objet animé embarque son glTF. Un
+groupe compilé est un index. Mêmes octets pour mêmes sources sur la même plateforme (G651 : entre plateformes, non vérifié).
+Compilation non incrémentale (G653). Un index de groupe du lot 21 doit être recompilé pour avoir `own`/`defaults` (G667).
+
+---
+
+## 12. Données entre scènes et sauvegarde
+
+| Signature | Rôle |
+| --- | --- |
+| `template <class T> T &data()` [S] / `Game::data<T>()` | Un objet de type `T` qui survit aux changements de scène, créé (par `T{}`) au premier usage ; toujours le même. Rapide (une clé par type, sans RTTI) : appelable à chaque pas. **Non gardé contre les fils** (G610) : seulement depuis le fil principal. |
+
+```cpp
+struct Sauvegarde { int record = 0; void charger(); bool enregistrer() const; };
+game.data<Sauvegarde>().charger();                   // dans main, avant run
+void stop() override { data<Sauvegarde>().record = std::max(data<Sauvegarde>().record, score); }
+```
+
+Sauvegarde sur disque : **aucun appel dédié** dans l'API simple ; c'est du C++ ordinaire (fichier texte dans l'exemple
+`sauvegarde.hpp`), ou un `Service` qui écrit sur son fil (`sauvegarde_auto.hpp`). La sauvegarde d'une scène entière passe par
+`app()` (G602).
+
+---
+
+## 13. `Service`
+
+Un travail à côté du jeu, sur **son propre fil**, de `run` à la fin du jeu. Ne touche jamais aux scènes ni au moteur.
+
+```cpp
+struct SauvegardeAuto : Service
+{
+    void start() override { setInterval(1.0f); }
+    void update() override { const int s = read<ScoreEnCours>().score; /* écrire */ }
+    void stop() override { /* dernière écriture */ }
+};
+game.addService<SauvegardeAuto>();    // plusieurs possibles, même du même type ; arguments du constructeur passés
+```
+
+| Signature | Rôle |
+| --- | --- |
+| `virtual void start()` / `virtual void update()` / `virtual void stop()` | Sur le fil du service ; `update` encore et encore, `interval` secondes d'écart. |
+| `Service &setInterval(float seconds)` | Défaut 0,1 s ; au moins 0,001 s. |
+| `template <class T> void publish(T value)` / `template <class T> T read() const` (protégés) | Tableau de messages. |
+| `std::string sceneName() const` | Nom de la scène courante. |
+| `bool active(std::string_view action) const` / `bool started(std::string_view action) const` | État des actions à la dernière image ; `started` : depuis l'`update` précédent du service, même très court. |
+
+Arrêté après la scène (`detach`) : il voit ce que `stop()` de la scène a publié. Pas de son (G644).
+
+---
+
+## 14. `Monitor`
+
+Une scène qu'on ne quitte jamais : construite au démarrage, `start()` avant la première scène, son `fixedUpdate` et son `update`
+passent **après** ceux de la scène à chaque image. Peut tout ce qu'une scène peut (ses objets survivent aux changements de scène).
+Sa vue (`showView`) est dessinée **au-dessus** de celle de la scène, **sans entrées** (G606). Tourne sur le fil principal : un
+traitement long retient l'image.
+
+| Signature | Rôle |
+| --- | --- |
+| `Scene *currentScene() const` (protégé) | La scène courante (null entre deux scènes). |
+| `template <class S> S *currentScene() const` | Seulement si elle est de type `S` (sans RTTI). |
+
+```cpp
+struct Compteur : Monitor
+{
+    FpsState etat;
+    void start() override { showView(cui::FpsView{.state = &etat}); }
+    void update(float) override { etat.images = std::format("{:.0f} images/s", frameStats().average); }
+};
+game.addMonitor<Compteur>();
+```
+
+Ses sons sont arrêtés à chaque changement de scène comme les autres (A103.5). Il peut déclarer ses sons
+(`static void sounds`, §10) ; leurs comptes valent pour tout le jeu.
+
+---
+
+## 15. Fils
+
+### Fils d'une scène [S]
+
+| Signature | Rôle / contraintes |
+| --- | --- |
+| `void startThread(std::function<void(const StopSignal &signal)> code)` | `code` une fois sur son fil ; regarder `signal.requested()` ou `while (signal.wait(0.1f))`. |
+| `void every(float seconds, std::function<void()> code)` | `code` répété sur son fil, `seconds` d'écart (≥ 0,001 s) ; **le premier appel a lieu après `seconds`**. |
+
+Arrêtés et attendus **avant** `stop()`. `StopSignal` : `bool requested() const`, `bool wait(float seconds) const` (vrai tant que
+le fil doit continuer). `Workers` (`start`, `stopAll`) est la même mécanique, disponible pour soi.
+
+Un fil qui tourne seul n'écrit que les membres de la scène qu'il est seul à écrire, des `std::atomic`, `publish`, ou demande au
+fil principal :
+
+| Signature | Rôle |
+| --- | --- |
+| `void onMainThread(std::function<void()> code)` [S] | Sûr depuis tout fil : `code` sur le fil principal **au début de l'image suivante** ; jeté si la scène est partie. |
+| `template <class T> void publish(T value)` / `template <class T> T read() const` [S] | Une valeur par type, copiée sous verrou ; `T{}` si rien n'a été publié. Sûrs partout (aussi `Game`, `Service`). |
+
+```cpp
+every(1.0f, [this] {
+    const Position cible = chercherChemin();
+    onMainThread([this, cible] { position(ennemi) = cible; });
+});
+```
+
+Ce que la garde refuse depuis un fil seul (liste de `allowedHere` dans `simple.cpp`) : création d'objets, lumières, caméra,
+`position`/`positionOf`/`setPosition`/échelle/rotation/visibilité, ombres, niveaux, groupes, `changeScene`, `quit`, `bind`,
+`setPhysicsRate`, boucles parallèles, sons. **Non gardés** (G610) : lectures d'entrées, `data<T>()`, `app()`, un `std::thread`
+créé à la main.
+
+### Boucles parallèles que l'image attend [S, FP]
+
+| Signature | Rôle |
+| --- | --- |
+| `void parallelFor(std::size_t count, const std::function<void(std::size_t)> &fn, std::size_t grain = 0)` | Petits paquets pris au fur et à mesure (coûts inégaux). `grain` 0 : choisi (environ 4 paquets par fil), et moins de 8 éléments sont faits sur place. |
+| `void parallelForEven(std::size_t count, const std::function<void(std::size_t)> &fn, std::size_t parts = 0)` | Parts égales d'un coup (éléments bon marché, coût égal) ; `parts` 0 : une par fil. |
+
+Depuis `update` ou `fixedUpdate`. Dans `fn` : `position`, `setPosition`, `positionOf` pour des objets **différents**, aucun
+ancêtre d'un autre de la boucle ; rien créé ni détruit pendant la boucle (règle écrite, **non vérifiée** : un `cube()` dans `fn`
+n'est pas refusé) ; partages à protéger (`std::atomic`). Pas de son depuis `fn` : le noter, le jouer dans `update` (exemple
+`balle.hpp`). Gain non mesuré (G609).
+
+---
+
+## 16. Statistiques : `frameStats`, `physicsStats`
+
+`FrameStats frameStats() const` [S] :
+
+```cpp
+struct FrameStats { double fps, average, min, max, milliseconds, low1, updateMilliseconds, drawMilliseconds; };
+```
+
+`fps` (dernière image), `average`, `min`, `max` (images par seconde), `milliseconds` (durée de la dernière image), `low1`
+(images par seconde du 1 % le plus lent : saccades). Lot 23 : `updateMilliseconds` (`update` de la scène et des monitors) et
+`drawMilliseconds` (interface, dessin et attente de l'écran), de l'image précédente. Sans fenêtre, tout est nul sauf `low1` et ces
+deux durées. Pas de temps GPU (G607).
+`PhysicsStats physicsStats() const` [S] (lot 23) : la physique suit-elle ?
+
+```cpp
+struct PhysicsStats {
+    int rate;                    // pas par seconde demandés
+    double stepsPerSecond;       // joués, sur la dernière seconde du jeu
+    double stepsPerFrame;        // en moyenne par image
+    int stepsLastFrame;
+    double stepMilliseconds;     // durée moyenne d'un pas : fixedUpdate de la scène et des monitors
+    double stepMaxMilliseconds;  // le plus long
+    double physicsMilliseconds;  // tous les pas de la dernière image, systèmes du moteur compris
+    std::uint64_t droppedSteps;  // pas dus et abandonnés depuis le démarrage (au plus max(8, rythme / 10) par image)
+    double lagMilliseconds;      // temps dû pas encore joué (moins d'un pas)
+};
+```
+
+`stepsPerSecond` sous `rate`, ou `droppedSteps` qui monte : la physique ne suit pas. Sinon, comparer `updateMilliseconds` et
+`drawMilliseconds`. Bas niveau : `core::FixedStepper::droppedSteps()`, `sim::Simulation::droppedSteps()`.
+
+Sur cette machine, le vsync limite tout à environ 30 images/s (COSMIC) : mesurer sans vsync.
+
+---
+
+## 17. Accès avancé : `app()`
+
+`orosmo::app::Application &app()` [S] : la façade complète (matériaux PBR, `world()`, `camera()`, `resources()`,
+`setParent`, `shadows()`, sauvegarde de scène…). Pas dans le constructeur (assertion). Non gardé contre les fils (G610).
+
+```cpp
+app().world().setParent(enfant, parent);        // destroy(parent) prendra l'enfant
+app().camera().lookAt({0, 0, 0});
+```
+
+Les objets créés par `app()` directement ne sont pas suivis par la scène (pas détruits avec elle, pas de lissage, pas de groupe).
+Un `Entity` fait d'un identifiant brut ne connaît pas sa scène : utiliser les appels de `Scene` avec lui.
+
+---
+
+## 18. Erreurs
+
+Principe (A100) : **aucune erreur à vérifier**. Un appel qui échoue écrit un message ; s'il est grave, le jeu s'arrête avec ce
+message (`Game::fail` : journal + `stderr`, `Application::quit`, `Game::error()` le garde, `run` rend `EXIT_FAILURE`). Ni
+exception ni état global.
+
+| Situation | Effet |
+| --- | --- |
+| `run("x")` avec une scène inconnue | Message sur `stderr`, `run` rend `EXIT_FAILURE` sans ouvrir de fenêtre. |
+| `changeScene` vers un nom inconnu | Arrêt du jeu. |
+| Fichier de modèle, de texture ou de son illisible | Poignée vide (son : `Sound` vide) et **arrêt du jeu** avec le nom du fichier. |
+| `object` / `loadGroup` : fichier absent, JSON invalide, version trop récente, `.asset` non compilé | Poignée vide, message (fichier, dossier, « lancez `orosmo build-assets` ») et arrêt (G664 : pas de variante « essayer »). |
+| `showView` / `showMenu` refusé | Arrêt du jeu. |
+| Action inconnue | Arrêt en debug/dev ; message une fois et faux en version finale. |
+| Appel du moteur depuis un fil seul | Refusé (ne fait rien) ; arrêt en debug/dev, message une fois en version finale. |
+| Drapeaux d'ombre contraires ou inadaptés, `NoReceive` | Appel entier refusé, message, rien ne change. |
+| `setLod` sur une forme, niveaux refusés | `Scene::setLod` rend `false` + message ; `Entity::setLod` écrit seulement. |
+| `play` d'un clip absent | `false` + message. |
+| `Group::add` d'un objet d'une autre scène | `false` + message. |
+| Setter d'un `Entity` / `Group` dont la scène est partie, ou d'un `Entity` brut | Avertissement, rien ne change, l'objet est rendu tel quel. |
+| `position(e)` / `scale(e)` d'un objet détruit | Avertissement, référence vers une valeur factice (l'écriture est perdue). |
+| `setPhysicsRate` hors de 1..1000 | Borné en silence. |
+| Son déclaré : fichier illisible | **Arrêt du jeu** au démarrage de la scène (commun : `attach` échoue). |
+| Son déclaré : nom inconnu | Message une fois, `Sound` vide, le jeu continue. |
+| Son déclaré ignoré par ses règles | `Sound` vide, compté dans `soundStats`. |

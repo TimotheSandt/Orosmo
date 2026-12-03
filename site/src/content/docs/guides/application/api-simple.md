@@ -6,7 +6,7 @@ sidebar:
 ---
 
 La façon la plus courte d'écrire un jeu : un seul en-tête, `<orosmo/orosmo.hpp>`, et des **scènes**. Cette couche s'appuie
-sur [`app::Application`](/guides/application/facade/), qui reste accessible par `app()` pour les besoins précis.
+sur [`app::Application`](/guides/application/facade/), qui reste accessible par `app()` pour les besoins précis. Toutes les fonctions, avec leur signature : [Référence de l'API simple](/reference/api-simple/).
 
 ## Un jeu complet
 
@@ -147,7 +147,7 @@ ombre, un sol non ; `Shadow::Static` seul ne touche pas à cela.
 | --- | --- | --- |
 | projette une ombre | `Cast`, `NoCast` | formes, modèles, lumières (cubes et sphères : oui par défaut, sols : non) |
 | reçoit les ombres | `Receive`, `NoReceive` | `Receive` : ce que fait tout objet ; `NoReceive` est refusé (G660) |
-| ne bouge pas | `Static`, `Dynamic` | formes : l'ombre est dessinée une fois par une lumière en cache |
+| ne bouge pas | `Static`, `Dynamic` | formes : l'ombre est dessinée une fois par une lumière en cache (voir plus bas) |
 | cache d'une lumière | `Cached`, `Uncached` | lumières |
 | image à soi | `Dedicated`, `Ordinary` | formes et modèles |
 | réglages prêts | `Hero`, `Normal`, `Minor` | formes et modèles (voir plus bas) |
@@ -161,6 +161,23 @@ sol.setShadow(Shadow::Cast);                                                    
 
 Deux drapeaux contraires dans un appel (`Cast | NoCast`), un drapeau qui ne convient pas à l'objet (`Cached` sur une forme,
 `Static` sur un modèle ou une lumière) : l'appel entier est refusé, un message est écrit et rien ne change.
+
+**Ce que font `Cached`, `Static`, `Dedicated` et `Hero` / `Normal` / `Minor`, et ce qu'ils coûtent :**
+
+- `Cached` (sur une lumière) : ses images d'ombre gardent la géométrie fixe dans une image à part ; à chaque mise à jour, cette
+  image est recopiée et seuls les objets mobiles sont redessinés par-dessus. Rien ne bouge : rien n'est redessiné. La lumière
+  ou la caméra bouge assez pour changer le cadrage : tout est redessiné, puis gardé de nouveau. Sans `Cached` (défaut), tout
+  est redessiné à chaque mise à jour, et `Static` ne change rien.
+- `Static` (sur une forme) : l'objet compte dans la géométrie fixe des lumières `Cached`. **S'il bouge quand même**, son ombre
+  reste juste : le moteur garde une empreinte des objets fixes (identifiant et matrice de chacun), la voit changer, et
+  **redessine toute la géométrie fixe** des images d'ombre concernées (chaque cascade du soleil qui le voit), à chaque image où
+  il bouge. Aucun avertissement n'est écrit. C'est donc correct mais cher : un objet fixe qui bouge souvent annule le bénéfice
+  du cache (et, avec deux résolutions, redessine l'image fine). Pour un objet qui bouge, gardez `Dynamic` (preuve :
+  `tests/renderer/shadow_tests.cpp`, « ShadowFeature cache », où un objet fixe déplacé fait redessiner les deux vues).
+- `Dedicated` : l'ombre du soleil de cet objet a sa propre image (voir plus bas) : une vue d'ombre de plus à dessiner, chaque
+  fois que l'objet ou la lumière bouge.
+- `Hero` / `Normal` / `Minor` : des raccourcis (ombre dédiée, ordinaire, ordinaire jusqu'à 15 m) ; `Minor` fait économiser
+  au loin.
 
 ### Objets chaînés : `Entity`
 
@@ -265,6 +282,46 @@ playSound("tir.wav", {.volume = 0.7f, .range = 40.0f});  // aussi .loop, .fadeIn
 Un `Sound` peut être gardé ou ignoré ; une fois fini, ses appels ne font rien. Un fichier illisible arrête le jeu avec son
 nom. `.distance` (2 m par défaut) est la distance jusqu'à laquelle un son placé garde son volume, qui est ensuite divisé
 par deux à chaque doublement ; au-delà de `.range`, il est muet (0 : pas de limite).
+
+### Sons déclarés
+
+Comme les actions, une scène (ou un `Monitor`) peut déclarer ses sons par un nom, avec leurs réglages, puis les jouer par ce
+nom. C'est utile pour un son joué souvent : ses règles évitent qu'il devienne inaudible quand il est lancé beaucoup de fois en
+même temps.
+
+```cpp
+struct Niveau : Scene
+{
+    static void sounds(Sounds &s)
+    {
+        s.add("rebond", "sons/rebond.ogg", {.volume = 0.6f, .cooldown = 0.05f, .radius = 1.0f, .maxVoices = 4});
+        s.add("alarme", "sons/alarme.wav", {.loop = true, .maxVoices = 1, .whenFull = WhenFull::Refuse});
+    }
+
+    void update(float) override
+    {
+        play("alarme");                      // non placé
+        playAt("rebond", positionOf(balle)); // placé
+        playOn("rebond", caisse);            // part de l'objet et le suit
+        const SoundStats n = soundStats("rebond"); // played, tooSoon, tooMany, cut, ignored()
+    }
+};
+```
+
+- **Anti-répétition** : un son lancé moins de `cooldown` secondes après un de ses lancements acceptés, à moins de `radius`
+  mètres de lui, est ignoré (`radius` à 0 : où qu'il soit ; un son non placé est proche de tous). Le temps est celui **du
+  jeu** (les pas de la physique, plus la part du pas suivant dans `update`), pas celui de l'horloge : un jeu ralenti ou mis en
+  pause joue ses sons à son rythme. Les lancements ignorés ne comptent pas comme « derniers lancements ».
+- **Voix** : `maxVoices` sons de ce nom au plus en même temps (0 : sans limite). Plein : `WhenFull::StopOldest` (défaut)
+  coupe le plus ancien (fondu de 10 ms) et joue le nouveau, `WhenFull::Refuse` ignore le nouveau.
+- **Fichiers lus au démarrage** de la scène (ceux de `game.sounds()` et des `Monitor` au démarrage du jeu) : un fichier absent
+  arrête le jeu tout de suite, avec le nom du son et du fichier, et non au premier lancement.
+- **Nom inconnu** : un message (une fois par nom), rien n'est joué, le jeu continue.
+- **Sons communs** : `game.sounds().add(...)` dans `main` ; un son de la scène du même nom le masque. Les comptes
+  (`soundStats`) d'une scène repartent de zéro à chaque entrée ; ceux des sons communs et d'un `Monitor` valent pour tout le jeu.
+- Mêmes règles que `playSound` : depuis le fil principal (`update`, `fixedUpdate`, `start`) ; un changement de scène arrête
+  tout. `playSound`, `playSoundAt`, `playSoundOn` et `playMusic` avec un fichier restent là, sans règle. `play(objet, "clip")`
+  (deux arguments) reste l'animation d'un modèle.
 
 ### Volumes et catégories
 
@@ -419,6 +476,23 @@ balle.setShadowLod({{mesh(sphereModel(Color::white, 6, 8)), 20.0f}});          /
 60 pas par seconde par défaut. `game.setPhysicsRate(120)` change le rythme de toutes les scènes ; `setPhysicsRate(200)` dans
 une scène ne vaut que pour elle. Une partie qui change de rythme ne peut pas être rejouée à l'identique.
 
+Une image joue au plus `max(8, rythme / 10)` pas (100 ms de physique) ; au-delà, les pas dus sont **abandonnés** : le jeu
+ralentit au lieu de se figer. `physicsStats()` dit si la physique suit, pour savoir si un ralentissement vient d'elle ou de
+l'affichage :
+
+```cpp
+const PhysicsStats p = physicsStats();
+// p.rate : pas par seconde demandés ; p.stepsPerSecond : joués (sur la dernière seconde du jeu)
+// p.stepMilliseconds, p.stepMaxMilliseconds : durée moyenne et maximale d'un pas (fixedUpdate de la scène et des Monitor)
+// p.stepsPerFrame, p.stepsLastFrame ; p.physicsMilliseconds : tous les pas de la dernière image (systèmes du moteur compris)
+// p.droppedSteps : pas abandonnés depuis le début ; p.lagMilliseconds : temps dû, pas encore joué (moins d'un pas)
+const FrameStats f = frameStats();  // f.updateMilliseconds, f.drawMilliseconds : update, puis interface, dessin et attente de l'écran
+```
+
+`stepsPerSecond` sous `rate` ou des pas abandonnés : la physique ne suit pas (un pas trop long, ou des images trop longues).
+Sinon, comparez `update` et l'affichage ; avec la synchronisation verticale, l'attente de l'écran compte dans l'affichage.
+L'exemple complet l'affiche dans son `Monitor` (`compteur.hpp`).
+
 ## Interface
 
 Avec une vue [`.cui`](/guides/interface/langage-cui/) : `showView(cui::HudView{.state = &state})` pour un affichage en jeu,
@@ -428,7 +502,8 @@ Avec une vue [`.cui`](/guides/interface/langage-cui/) : `showView(cui::HudView{.
 
 `Color::random()` rend une couleur vive différente à chaque appel ; la suite est la même d'un lancement à l'autre, sauf
 `game.setRandomSeed(n)`. `frameStats()` donne les images par seconde (instantané, moyenne, minimum, maximum), la durée d'une
-image et le « 1 % lent ». Sans fenêtre, ces valeurs sont nulles (sauf le 1 % lent).
+image et le « 1 % lent ». Sans fenêtre, ces valeurs sont nulles (sauf le 1 % lent et les durées d'`update` et de l'affichage).
+La physique : `physicsStats()`, plus haut.
 
 ## Fils d'une scène
 

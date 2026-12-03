@@ -128,6 +128,25 @@ les deux modes, priorité, `inherit`, emplacement du code, erreurs qui arrêtent
 Résultats (Linux, GCC 13, 2026-12-02) : `make -j3 all-debug` sans avertissement ; `make -j3 demo-test-unit` 663 / 663 cas (302 272
 assertions) ; suites `app/*` 124 / 124 cas (6 627 assertions) ; `make check` vert ; `make -j3 e2e-init E2E_RELOAD_MAX=30` vert (exemple : `make release` écrit 3 `.asset`, le programme final les lit, celui de debug lit les JSON ; captures `capture-exemple` et `capture-exemple-debug` écrites et regardées : groupe de rochers et borne visibles dans le menu). Non vérifié : ASan / UBSan des nouveaux cas, Windows et macOS, clang-format (absent du poste).
 
+Lot 23 (branche `feat/API-23-sons-declares`, depuis `feat/API-22-assets-jeu`) : sons déclarés, mesure de la physique, `make exemple`.
+**Fait** : sons déclarés comme les actions (`static void sounds(Sounds &)`, `Game::sounds()`, `Sounds::add(nom, fichier, SoundDesc)`,
+`Scene::play` / `playAt` / `playOn` / `soundStats` ; `include/orosmo/app/simple.hpp`, `src/app/simple_audio.cpp`) : anti-répétition
+(`cooldown` dans le temps du jeu, `radius`), plafond de voix (`maxVoices`, `WhenFull::StopOldest` par défaut ou `Refuse`), fichiers lus au
+démarrage de la scène (commun et `Monitor` : à `attach`), nom inconnu signalé une fois, comptes `SoundStats`. `Scene::physicsStats()`
+(`PhysicsStats`) et `FrameStats::updateMilliseconds` / `drawMilliseconds` (`src/app/simple.cpp`) ; dans le moteur,
+`core::FixedStepper::droppedSteps` et `sim::Simulation::droppedSteps`. Exemple complet : rebond déclaré (`scenes/balle.hpp`, sons ignorés
+affichés), ligne « physique » du `Monitor` (`compteur.hpp`, `FpsView.cui`). `make exemple` / `make exemple-run` (`Makefile`,
+`tools/sync_tree.py`, `DIST_TYPES` de `mk/engine.mk`). Guide : ce que coûte un objet `Shadow::Static` qui bouge (vérifié par un test).
+Décisions : A108. Manques : G668 à G670. Tests : `tests/app/simple_declared_sound_tests.cpp` (cas `API-23`, suite `app/simple/gpu`),
+`tests/core/time_tests.cpp`, `tests/sim/simulation_tests.cpp`, `tests/tools/test_sync_tree.py`. Résultats (Linux, GCC 13, 2026-12-03) : `make -j3 all-debug` sans avertissement ; `make -j3 demo-test-unit` 663 / 663 cas (302 281
+assertions) ; suites `app/*` 130 / 130 cas (7 213 assertions), dont les 6 cas `API-23` (586 assertions, OpenGL et Vulkan) ; `make check`
+vert ; `python3 -m unittest discover -s tests/tools` vert ; site : `npm run build`, `check-links`, `check-anchors` verts ; `make -j3 e2e-init
+E2E_RELOAD_MAX=30` vert ; `make exemple` : 2 min la première fois, **6,6 s** la deuxième (rien recompilé ni relié) ; un fichier de l'exemple
+modifié : seul `src/main.cpp` recompilé puis relié (24 s) ; `src/app/simple_audio.cpp` du moteur modifié : `libapp.a` refaite, recopiée, jeu
+relié, la chaîne modifiée présente dans le programme (36 s) ; `make exemple-run ARGS="--api opengl --headless --capture ..."` : capture
+regardée, ligne « physique : 60/60 pas/s » du compteur affichée. Non vérifié : ASan / UBSan des nouveaux cas, Windows et macOS (G670),
+aucun son écouté, scène de la balle non capturée (le programme démarre au menu).
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de
