@@ -114,6 +114,17 @@ struct Balle : oro::Scene
                 .position = {-5.0f + 3.0f * static_cast<float>(i), 0.5f, -5.0f - 8.0f * static_cast<float>(i)}
             });
 
+        // Objets et groupes décrits par des FICHIERS (dossier assets/ du projet) : un seul appel règle maillage, texture, niveaux
+        // de détail et ombres. En debug, le jeu lit les JSON tels quels (on les modifie, on relance) ; en release (`make release`),
+        // les fichiers `.asset` compilés, rangés de la même façon à côté du programme (bin/release/assets/).
+        //   - rochers.group.json : trois rochers et une borne, placés dans le groupe ; ses `defaults` (pas d'ombre au-delà de 50 m)
+        //     deviennent les réglages du `Group` rendu, sauf ce qu'un objet écrit lui-même (la borne : une ombre dédiée) ;
+        //   - props/rocher.object.json : un glTF, une texture de secours, un niveau de détail en fichier et un fabriqué
+        //     (`autoLod`), un maillage plus simple pour l'ombre.
+        Group rochers = loadGroup("rochers"); // à l'emplacement écrit dans le fichier
+        rochers.setPosition(rochers.position() + Position{0.0, 0.0, -1.0}); // le code peut le déplacer ensuite
+        object("props/rocher", {.position = {4.5f, 0.3f, -3.0f}, .scale = Vec3{0.8f}}); // un objet seul, hors groupe
+
         // Ombres en cache : celles du décor fixe sont dessinées une fois et gardées, seules les balles sont redessinées.
         sunLight({-0.5f, -0.8f, -0.4f})
             .setShadow(Shadow::Cached)

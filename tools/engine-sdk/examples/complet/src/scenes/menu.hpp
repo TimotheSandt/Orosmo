@@ -25,6 +25,9 @@ struct Menu : oro::Scene
                 .size = {1.5f, 1.5f, 1.5f}, 
                 .color = Color::orange
             });
+        // Un groupe décrit par un fichier (assets/rochers.group.json) : ses objets, leurs maillages, textures, niveaux de détail
+        // et ombres viennent des fichiers. Le code ne donne que l'emplacement, qui l'emporte sur celui écrit dans le fichier.
+        loadGroup("rochers", {.position = Vec3{3.0f, -0.8f, -1.0f}});
         sunLight({-0.6f, -0.8f, -0.5f});
         ambientLight(0.35f);
         placeCamera({0.0f, 1.5f, 6.0f}, {0.0f, 0.0f, 0.0f});

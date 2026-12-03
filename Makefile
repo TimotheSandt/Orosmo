@@ -328,7 +328,10 @@ e2e-init:
 	@# API-17 : les sons de l'exemple (res/sons) ; un `res/` de projet remplace celui du paquet : on y remet la police et les thèmes.
 	cp -r "$(E2E_ENGINE)/examples/complet/res" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/res && cp -rn "$(E2E_ENGINE)/res/." $(E2E_RUN)/exemple/res/ && chmod -R u+w $(E2E_RUN)/exemple/res
 	test -s $(E2E_RUN)/exemple/res/sons/rebond.ogg && test -s $(E2E_RUN)/exemple/res/sons/menu.ogg
+	@# API-22 : les objets et le groupe de l'exemple (assets/) ; `make release` les compile, le programme final lit les `.asset`.
+	cp -r "$(E2E_ENGINE)/examples/complet/assets" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/assets
 	cd $(E2E_RUN)/exemple && $(E2E_ENV) $(MAKE) release
+	cd $(E2E_RUN)/exemple && test -s bin/release/assets/rochers.asset && test -s bin/release/assets/props/rocher.asset && test -s bin/release/assets/props/borne.asset
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
 	    cd $(E2E_RUN)/exemple && ./bin/release/exemple$(E2E_EXE) --api opengl --headless \
 	        --capture "$(abspath $(E2E_RUN))/capture-exemple" --capture-frames 5 \
@@ -336,8 +339,14 @@ e2e-init:
 	  fi
 	@# API-21 : le dossier assets/ du projet (un objet, un groupe, un LOD) n'est compilé qu'en release (`orosmo build-assets` ou
 	@# `make release`) ; debug ne compile rien ; deux compilations donnent les mêmes octets.
-	rm -rf $(E2E_RUN)/exemple/assets && cp -r tools/e2e/assets $(E2E_RUN)/exemple/assets
+	cp -r tools/e2e/assets/. $(E2E_RUN)/exemple/assets/
 	cd $(E2E_RUN)/exemple && $(E2E_ENV) $(MAKE) debug && test ! -e bin/debug/assets
+	@# API-22 : le programme de debug lit les JSON de assets/ (le menu charge le groupe `rochers` ; une erreur arrête le jeu, code 1).
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    cd $(E2E_RUN)/exemple && ./bin/debug/main$(E2E_EXE) --api opengl --headless \
+	        --capture "$(abspath $(E2E_RUN))/capture-exemple-debug" --capture-frames 5 \
+	      && test -s "$(abspath $(E2E_RUN))/capture-exemple-debug/ui.png"; \
+	  fi
 	cd $(E2E_RUN)/exemple && $(E2E_SH) orosmo build-assets
 	cd $(E2E_RUN)/exemple && test -s bin/release/assets/scene.asset && test -s bin/release/assets/props/quad.asset && test -s bin/release/assets/props/cube.asset
 	cd $(E2E_RUN)/exemple && rm -rf "$(abspath $(E2E_RUN))/assets-1" && cp -r bin/release/assets "$(abspath $(E2E_RUN))/assets-1" \
