@@ -135,6 +135,12 @@ struct Harness
 
     Room &start(const std::string &scene)
     {
+        open(scene);
+        return room();
+    }
+    // For a scene that is not a `Room` : `start` would cast it to one (UBSan : downcast to a wrong type).
+    void open(const std::string &scene)
+    {
         auto created = app::Application::create(game.settings());
         INFO((created ? std::string() : created.error().message));
         REQUIRE(created.has_value());
@@ -142,7 +148,6 @@ struct Harness
         auto attached = game.attach(*application, scene);
         INFO((attached ? std::string() : attached.error().message));
         REQUIRE(attached.has_value());
-        return room();
     }
     Room &room() { return *static_cast<Room *>(game.scene()); }
     void frames(int count, std::chrono::microseconds picture = std::chrono::microseconds(16667))
@@ -453,7 +458,7 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Harness h(backend);
             h.game.enableShadows();
-            h.start("shadowed");
+            h.open("shadowed");
             auto &scene = *static_cast<Shadowed *>(h.game.scene());
             const auto redraws = [&](int frames) {
                 std::uint32_t fixed = 0;
