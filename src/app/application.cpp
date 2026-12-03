@@ -629,6 +629,8 @@ core::Result<bool> Application::frame()
     const float dt = static_cast<float>(time.dt);
     if (s.views)
         s.views->update(); // développement : vue reconstruite après un .cui enregistré (hors de Ui::update)
+    for (const auto &overlay : s.overlays)
+        overlay->host->update(); // API-29 : vue d'une couche construite par la bibliothèque de jeu, reconstruite de même
     if (s.ui)
     {
         ui::InputFrame input = s.window ? ui::readWindowInput(*s.window, dt) : ui::InputFrame{};
@@ -793,7 +795,8 @@ core::Result<ViewHost *> Application::addOverlay()
         if (auto theme = overlay->ui->themes().load(s.resourceDirectory / s.settings.theme); !theme)
             return std::unexpected(theme.error());
     }
-    overlay->host = std::make_unique<ViewHost>(*overlay->ui);
+    // API-29 : avec le module de jeu, une vue construite par sa bibliothèque (`setRoot`) est reconstruite après chaque version.
+    overlay->host = std::make_unique<ViewHost>(*overlay->ui, ViewHostSettings{.game = s.game ? &*s.game : nullptr});
     ViewHost *host = overlay->host.get();
     s.overlays.push_back(std::move(overlay));
     return host;
