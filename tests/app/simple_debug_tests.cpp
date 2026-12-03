@@ -6,6 +6,7 @@
 #include "rhi/backends.hpp"
 #include "support/temp_dir.hpp"
 
+#include <orosmo/core/log.hpp>
 #include <orosmo/core/time.hpp>
 #include <orosmo/orosmo.hpp>
 #include <orosmo/scene/world.hpp>
@@ -17,6 +18,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace oro;
@@ -389,6 +391,48 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(d.game.debugTools() == nullptr);
                 auto refused = d.application->enableDebugTools();
                 CHECK_FALSE(refused.has_value());
+            }
+        }
+    }
+
+    TEST_CASE("API-28 debug tools off: their key says once in the log why nothing opens (final build, or turned off)")
+    {
+        // Times `text` was logged so far : the logger merges a message identical to a recent one (its `repetition` grows).
+        const auto said = [](std::string_view text) {
+            std::size_t count = 0;
+            for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(0))
+                count += record.message.find(text) != std::string::npos ? record.repetition : 0;
+            return count;
+        };
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            for (const bool byDefault : {false, true})
+            {
+                Driven25 d(backend, true);
+                if (!byDefault)
+                    d.game.setDebugTools(false);
+                else if (d.game.debugToolsEnabled())
+                    continue; // a debug or dev build of the engine library : they are on, nothing to say
+                d.game.addScene<Probe25>("probe");
+                d.start("probe");
+                d.frames(1);
+                const std::string_view text = byDefault ? "not in the final build" : "turned off by Game::setDebugTools(false)";
+                const std::size_t before = said(text);
+                const std::size_t hint = said("Game::setDebugTools(true) keeps");
+                d.frames(2);
+                CHECK(said(text) == before); // nothing while the key is not pressed
+                for (int i = 0; i < 3; ++i)
+                {
+                    d.game.simulateKey(Key::F12, true);
+                    d.frames(1);
+                    d.game.simulateKey(Key::F12, false);
+                    d.frames(1);
+                }
+                CHECK(said(text) == before + 1);
+                if (byDefault)
+                    CHECK(said("Game::setDebugTools(true) keeps") == hint + 1);
+                CHECK(d.game.debugTools() == nullptr);
             }
         }
     }

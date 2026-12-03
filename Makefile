@@ -27,7 +27,7 @@
 #   make demo-clean / fclean   remove demo build artifacts
 #
 # ── Simple API example (tools/engine-sdk/examples/complet) ─────────────────────────
-#   make exemple               build it as a user project (build/exemple/projet), only what changed ; EXEMPLE_TYPE=debug
+#   make exemple               build it as a user project (build/exemple/projet), only what changed ; EXEMPLE_TYPE=release
 #   make exemple-run           same, then run it : ARGS="--api opengl"
 #
 # ── Architecture checks (docs/03 §8) — all blocking since M2: layers, API isolation (graphics APIs, GLFW, <windows.h>),
@@ -458,8 +458,9 @@ e2e-init:
 #                      inchangés gardent leur date : un fichier de l'exemple modifié ne recompile que le jeu, le moteur modifié
 #                      est repris (en-têtes et archives qui ont changé).
 #   make exemple-run   pareil, puis lance le jeu depuis le projet : `make exemple-run ARGS="--api opengl"`.
-#   EXEMPLE_TYPE=debug (défaut : release). Le projet se garde ; effacer build/exemple pour repartir de zéro.
-EXEMPLE_TYPE    ?= release
+#   EXEMPLE_TYPE=release (défaut : debug, API-28 : les outils de debug, F12, n'existent qu'en debug et dev). Le projet se
+#   garde ; effacer build/exemple pour repartir de zéro.
+EXEMPLE_TYPE    ?= debug
 EXEMPLE_DIR     := build/exemple
 EXEMPLE_SOURCE  := tools/engine-sdk/examples/complet
 EXEMPLE_HOME     = $(abspath $(EXEMPLE_DIR))/home

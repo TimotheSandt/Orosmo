@@ -27,8 +27,12 @@ d'abord : il donne l'ordre de lecture.
 Depuis le dépôt du moteur, une commande construit l'exemple comme un projet d'utilisateur, puis le lance :
 
 ```bash
-make exemple-run ARGS="--api opengl"     # ou `make exemple` pour seulement construire ; EXEMPLE_TYPE=debug pour le debug
+make exemple-run ARGS="--api opengl"     # ou `make exemple` pour seulement construire ; EXEMPLE_TYPE=release pour la version finale
 ```
+
+L'exemple est construit en **debug** par défaut : les outils de debug (F12 : console, objets, profileur) n'existent qu'en debug
+et en dev. Dans la version finale (`EXEMPLE_TYPE=release`), F12 n'ouvre rien et le dit une fois dans le journal
+(`Game::setDebugTools(true)` les garde).
 
 Le projet est dans `build/exemple/projet` (créé une fois par `orosmo init`) et le moteur dans `build/exemple/home`. À chaque appel,
 `src/`, `assets/` et `res/` de ce dossier y sont recopiés, et le moteur aussi s'il a changé, fichier par fichier : un fichier

@@ -1415,7 +1415,8 @@ class Game
     // The engine's tools (orosmo/ui/debug_tools.hpp) in every game, opened and closed by a key (F12 by default) : console, the
     // tree of the interface, the entities of the world with their components (the objects named by `Entity::setName` show
     // their name), the time of each picture. What they take (mouse over them, keyboard while typing in them) does not reach the
-    // game. Default : on in the debug and dev builds, off in the final build. Before `run` / `attach`, or later (next picture).
+    // game. Default : on in the debug and dev builds, off in the final build (their key then logs once why nothing opens).
+    // Before `run` / `attach`, or later (next picture).
     Game &setDebugTools(bool enabled) noexcept
     {
         debugToolsWanted_ = enabled;
@@ -1676,6 +1677,7 @@ class Game
     Key debugToolsKey_ = Key::F12;
     bool debugToolsMade_ = false;   // this game made them (the application had none) : it takes them back at detach
     bool debugToolsHooked_ = false; // names, lines and commands of this game installed on them
+    bool debugToolsKeyLogged_ = false; // API-28 : their key pressed while they are off, said once
     void updateDebugTools();      // start of a picture, after `sampleInput`
     void feedDebugTools(double dt);
     void closeDebugTools();

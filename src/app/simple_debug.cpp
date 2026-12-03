@@ -210,6 +210,16 @@ void Game::updateDebugTools()
     if (!debugToolsEnabled())
     {
         closeDebugTools();
+        // API-28 : the key pressed in a build without them says why nothing opens (once) ; the game still sees the key.
+        if (buttons_[static_cast<std::size_t>(debugToolsKey_)].pressed && !debugToolsKeyLogged_)
+        {
+            debugToolsKeyLogged_ = true;
+            if (debugToolsWanted_)
+                LOG_WARNING("debug tools: turned off by Game::setDebugTools(false), the key opens nothing");
+            else
+                LOG_WARNING("debug tools: not in the final build (release), the key opens nothing ; Game::setDebugTools(true) keeps "
+                            "them, or build in debug (make debug, make exemple-run)");
+        }
         return;
     }
     if (!app_->hasUi())
