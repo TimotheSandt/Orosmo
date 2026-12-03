@@ -451,7 +451,12 @@ void DebugTools::refreshEntities()
     }
     entityText_.resize(entities_.size());
     for (std::size_t i = 0; i < entities_.size(); ++i)
+    {
         entityText_[i] = describeEntity(*world_, entities_[i]);
+        if (entityLabel_)
+            if (std::string label = entityLabel_(entities_[i]); !label.empty())
+                entityText_[i] = label + "  " + entityText_[i];
+    }
     if (entityList_->children().size() != entities_.size())
     {
         entityList_->clearChildren();
@@ -477,7 +482,13 @@ void DebugTools::refreshEntities()
         selectedSignature_ = signature;
         entityBody_->clearChildren();
         if (world_ != nullptr && !selected.isNull())
+        {
+            if (entityLabel_) // API-25 : le nom donné par l'application, relu à chaque image
+                entityBody_->emplace<Label>(std::string(), "debugText").bindText([this, selected] {
+                    return entityLabel_ ? entityLabel_(selected) : std::string();
+                });
             entityBody_->add(entityPanel(*world_, selected));
+        }
     }
 }
 
@@ -491,17 +502,17 @@ void DebugTools::refreshProfiler(float deltaTime)
     frameText_ = frames_.size() == 0 ? std::string("Frame: no sample")
                                      : formatMs("Frame CPU %.2f ms   FPS %.0f", frames_.averageCpuMs(), fps.average);
     const std::vector<std::string> names = core::Profiler::Names();
-    profilerText_.resize(names.size());
-    for (std::size_t i = 0; i < names.size(); ++i)
+    profilerText_ = profilerLines_ ? profilerLines_() : std::vector<std::string>{}; // API-25 : lignes de l'application d'abord
+    for (const std::string &name : names)
     {
-        const double average = core::Profiler::GetAverageTimeMs(names[i]);
-        const double max = static_cast<double>(core::Profiler::GetMaxTime(names[i]).count()) * 1e-6;
-        profilerText_[i] = names[i] + formatMs("   avg %.3f ms   max %.3f ms", average, max);
+        const double average = core::Profiler::GetAverageTimeMs(name);
+        const double max = static_cast<double>(core::Profiler::GetMaxTime(name).count()) * 1e-6;
+        profilerText_.push_back(name + formatMs("   avg %.3f ms   max %.3f ms", average, max));
     }
-    if (profilerList_->children().size() != names.size())
+    if (profilerList_->children().size() != profilerText_.size())
     {
         profilerList_->clearChildren();
-        for (std::size_t i = 0; i < names.size(); ++i)
+        for (std::size_t i = 0; i < profilerText_.size(); ++i)
             profilerList_->emplace<Label>(std::string(), "debugText").bindText([this, i] { return i < profilerText_.size() ? profilerText_[i] : std::string(); });
     }
 }
