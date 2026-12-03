@@ -91,6 +91,46 @@ struct Save { int score = 0; };
 data<Save>().score += 10;
 ```
 
+## Préparer une scène sans figer le jeu
+
+Sans rien de plus, une scène lit ses fichiers (modèles, objets, groupes, textures, sons) dans son `start` : le jeu fige le temps
+du changement. Pour l'éviter, la scène déclare ce qu'elle utilisera, comme ses actions et ses sons :
+
+```cpp
+struct Level : Scene
+{
+    static void preload(Preload &p)
+    {
+        p.model("modeles/arbre.glb", 3);   // model("modeles/arbre.glb") appelé 3 fois : 3 faits d'avance
+        p.object("props/rocher");          // object("props/rocher")
+        p.group("rochers");                // loadGroup("rochers")
+        p.texture("textures/sol.png");     // Shape::texture
+        p.sound("sons/musique.ogg");       // playMusic ; les sons de `static void sounds` sont ajoutés tout seuls
+    }
+    void start() override { /* les mêmes appels qu'avant, rien à changer */ }
+};
+```
+
+puis un menu la prépare pendant qu'il tourne, et montre où elle en est :
+
+```cpp
+void start() override { prepareScene("level"); showMenu(cui::MenuView{.state = &etat}); }
+void update(float) override
+{
+    const SceneProgress p = sceneProgress("level");   // p.fraction : 0 à 1 ; p.current : ce qui est lu ou fait
+    etat.avancement = p.fraction;                      // la vue .cui ne fait que l'afficher
+    if (etat.jouer)
+        changeScene("level");                          // prête : immédiat ; pas encore : le menu continue jusqu'à ce qu'elle le soit
+}
+```
+
+Les fichiers sont lus et décodés sur un fil à part ; les modèles et textures sont faits sur le fil principal, quelques
+millisecondes par image (`game.setPrepareBudget(4.0f)`, en millisecondes) ; le préchauffage des formes est fait aussi. Au
+changement, `start` reprend tout cela sans rien relire (`game.loadStats()` le compte). Un fichier manquant met la préparation en
+erreur (`p.state == PrepareState::Failed`, `p.error` donne le fichier) sans arrêter le jeu ; `changeScene` charge alors la scène
+comme avant, et l'erreur arrête le jeu comme avant. Une scène préparée et jamais lancée garde ce qui a été fait jusqu'à
+`dropPreparedScene("level")` ou la fin du jeu.
+
 ## Actions
 
 Dire ce que le joueur veut faire, à part des touches qui le disent. Une scène déclare les siennes dans une fonction
@@ -667,3 +707,7 @@ Dessinés seuls, un appel chacun : les modèles (un par maillage du modèle), le
   encore au premier lancement sur une machine (G692 à G698).
 - Objets et groupes en fichiers : relus à chaque appel (pas de cache), pas de rechargement à chaud des JSON ; un groupe de fichier
   imbriqué devient un seul `Group` (G663 à G665).
+- Préparer une scène : un modèle ou une texture est fait d'un coup sur le fil principal (une image peut dépasser le budget de
+  la durée d'un modèle) ; les pipelines des modèles sont encore construits à la première image de la scène ; les modèles fabriqués
+  par le programme (`model(Model)`, `mesh(Model)`) ne se préparent pas ; pas de préparation avant `run` ; pas d'écran
+  d'attente tout fait : la scène actuelle continue (G699 à G703).

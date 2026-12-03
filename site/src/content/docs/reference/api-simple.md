@@ -7,7 +7,7 @@ sidebar:
 
 Toutes les fonctions de l'API simple (`oro`), avec leur signature et leur comportement. Pour apprendre pas à pas : le guide
 [API simple](/guides/application/api-simple/). Signatures : `include/orosmo/app/simple.hpp` et `simple_audio.hpp` ; état du
-lot 23 (sons déclarés, `physicsStats`).
+lot 27 (scènes préparées à l'avance).
 
 Conventions de ce document :
 - **[FP]** : fil principal seulement. L'appel fait depuis un fil qui tourne seul (`every`, `startThread`, `Service`) est refusé :
@@ -182,7 +182,7 @@ reste (une écriture par la référence `position(e)` égale à la valeur affich
 
 | Signature | Rôle / contraintes |
 | --- | --- |
-| `void changeScene(std::string name)` [S, FP] | Au **début de l'image suivante**, jamais au milieu du code de la scène. Nom inconnu : le jeu s'arrête (« no scene named »). |
+| `void changeScene(std::string name)` [S, FP] | Au **début de l'image suivante**, jamais au milieu du code de la scène. Nom inconnu : le jeu s'arrête (« no scene named »). Scène en préparation (`prepareScene`) : la scène actuelle continue jusqu'à ce qu'elle soit prête, puis le changement se fait à cette image. |
 | `void quit()` [S, FP] | Fin du jeu (la scène reçoit `stop()`). |
 | `const std::string &sceneName() const` [S] | Nom de la scène courante. |
 | `template <class View> void showView(View view)` [S] | Affiche une vue `.cui` (affichage en jeu ; la manette reste au jeu). Dans un `Monitor` : par-dessus tout, sans entrées. |
@@ -210,6 +210,34 @@ void update(float) override { if (!etat.demande.empty()) changeScene(etat.demand
 ```
 
 L'état peut être un membre de la scène : la vue est retirée avant la destruction de la scène.
+
+### Préparer une scène à l'avance (lot 27)
+
+Une scène déclare ce qu'elle utilisera dans `static void preload(Preload &p)`, appelée par `addScene<S>` (comme `actions` et
+`sounds`). Préparée (`prepareScene`), elle démarre sans lire de fichier ; non préparée, rien ne change.
+
+| Signature | Rôle / contraintes |
+| --- | --- |
+| `Preload &Preload::model(const std::string &path, int copies = 1)` | Un glTF, trouvé comme `model(path)` et les niveaux `mesh(path)`. `copies` : modèles faits d'avance (chaque appel `model` fait le sien) ; au-delà, faits depuis le fichier déjà lu. |
+| `Preload &Preload::object(const std::string &name, int copies = 1)` | Comme `object(name)` (ses niveaux de détail et ceux de son ombre compris). |
+| `Preload &Preload::group(const std::string &name, int copies = 1)` | Comme `loadGroup(name)`. |
+| `Preload &Preload::texture(const std::string &path)` | Comme `Shape::texture`. |
+| `Preload &Preload::sound(const std::string &file)` | Comme `playSound` / `playMusic`. Les sons de `static void sounds` sont ajoutés sans le dire ; ceux déjà lus (sons communs) sont sautés. |
+| `const std::vector<Preload::Item> &Preload::items() const` | Ce qui est listé, dans l'ordre ; un nom deux fois : une fois, avec le plus grand `copies`. |
+| `Game &Game::prepareScene(const std::string &scene)` [FP] ; `void prepareScene(const std::string &name)` [S, FP] | Lance la préparation : un fil lit et décode (glTF, JSON et `.asset`, images PNG/JPG/KTX2, sons) ; le fil principal fait le reste au début de chaque image. Déjà en préparation ou prête : rien. Après un échec : recommence. Scène inconnue, ou jeu pas encore lancé (`run` / `attach`) : journalisé, rien. Plusieurs scènes peuvent se préparer ; une seule avance à la fois sur le fil principal (celle que `changeScene` attend d'abord). |
+| `SceneProgress Game::sceneProgress(std::string_view scene) const` ; `SceneProgress sceneProgress(std::string_view name) const` [S] | `state` (`PrepareState::None`, `Preparing`, `Ready`, `Failed`), `fraction` (0 à 1, ne fait que croître, 1 quand prête), `done` / `total` (étapes : chaque élément lu puis fait, et le préchauffage), `current` (ce qui est lu ou fait), `error` (le message, avec le fichier et le dossier), `ready()`. |
+| `void Game::dropPreparedScene(std::string_view scene)` [FP] ; même nom sur `Scene` [S, FP] | Arrête le fil (même en pleine lecture) et libère ce qui a été fait. |
+| `Game &Game::setPrepareBudget(float milliseconds)` ; `float prepareBudget() const` | Temps du fil principal donné aux préparations à chaque image (4 ms par défaut, 0 : une étape par image). Au moins une étape par image ; une étape (un modèle, une texture) peut durer plus. |
+| `LoadStats Game::loadStats() const` | Depuis `attach` : `fromFiles` (modèles, objets, groupes, textures, sons lus depuis leur fichier par le fil principal), `fromPreparation` (pris d'une préparation à la place), `preparations`. |
+
+Ce qui est fait : les modèles (`addAnimatedModel`, autant que `copies`, niveaux de détail compris), les textures (dans le cache
+de textures, les images décodées par le fil), les sons (dans le cache des sons), puis le préchauffage des formes
+(`Game::setWarmUp`). La scène le prend à son démarrage, avant `start` : `model`, `object`, `loadGroup`, `setLod` / `setShadowLod`
+avec `mesh("fichier")`, `Shape::texture` et les sons le trouvent. Ce qu'elle n'a pas pris reste tant qu'elle vit (un objet créé
+plus tard en profite) et est libéré à sa fin. Une scène préparée et jamais lancée garde tout jusqu'à `dropPreparedScene` ou la
+fin du jeu. Une préparation n'est jamais une erreur du jeu : un fichier manquant donne `Failed` et un avertissement ; `changeScene`
+vers cette scène charge alors comme sans préparation (et l'erreur arrête le jeu comme avant). Pas d'écran d'attente fourni : la
+scène actuelle continue et peut afficher `sceneProgress`. Limites : G699 à G703.
 
 ---
 

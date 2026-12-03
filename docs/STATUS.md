@@ -211,6 +211,44 @@ E2E_RELOAD_MAX=30` vert (capture `capture-exemple-debug` regardée : « dessin :
 sanitizer a d'abord échoué sur un faux positif `-Warray-bounds` de GCC 13, corrigé). Non vérifié : ASan / UBSan de toute la suite,
 Windows et macOS, clang-format (absent du poste), essai dans une vraie fenêtre.
 
+Lot 27 (branche `feat/API-27-prechargement`, depuis `feat/API-26-instanciation`) : préparer une scène sans figer le jeu.
+**Fait** : déclaration `static void preload(oro::Preload &p)` détectée par `addScene<S>` (`Game::declaredPreload<S>` ; `Preload::model`,
+`object`, `group`, `texture`, `sound`, `copies` ; sons de `sounds` ajoutés) ; `Game::prepareScene` / `sceneProgress` / `dropPreparedScene`
+(et sur `Scene`), `SceneProgress`, `PrepareState`, `Game::setPrepareBudget` (4 ms par défaut), `Game::loadStats` (`LoadStats`) ;
+un fil par préparation lit et décode (`src/app/simple_prepare.cpp`, `Game::Preparation`), le fil principal fait le reste au début de
+l'image dans le budget (`Game::pumpPreparations`), puis le préchauffage du lot 26 ; `changeScene` attend une scène en préparation
+(`Game::waitingFor`, la scène actuelle continue), la scène prend la préparation (`Game::takePreparation`, `detail::Prepared`) et son
+`start` ne relit rien ; ce qui n'est pas pris est libéré à la fin de la scène, une scène jamais lancée garde tout jusqu'à
+`dropPreparedScene` ou `detach`. Moteur : `assets::decodeTexture`, `TextureCache::provide` / `provideEncoded` / `encodedKey` /
+`withdrawProvided` / `providedUsed`, premier transcodage KTX2 seul (`ktx2.cpp`). Correction trouvée en mesurant :
+`anim::SkinnedModel::create` ne charge plus `skin.comp` pour un modèle sans peau (environ 90 ms par modèle, l'essentiel du gel).
+Exemple complet : le menu prépare `balle` dès son ouverture et montre la progression (barre et texte, `MenuState`), `Balle::preload`.
+Décisions : A111. Manques : G699 à G703.
+Tests : 7 cas `API-27` dans `tests/app/simple_prepare_tests.cpp` (2 sans GPU, suite `app/simple` ; 5 en `app/simple/gpu`, OpenGL et
+Vulkan : progression jusqu'à 1 et changement sans relecture, attente sans gel, fichier manquant, scène jamais lancée, scène lourde) et
+2 dans `tests/assets/texture_loading_tests.cpp` (`decodeTexture` sur plusieurs fils ; image fournie au cache).
+Mesures (Linux, GCC 13, Intel Arc, Mesa, headless, 2026-12-03), passage menu → jeu avec les fichiers de l'exemple complet (modèle,
+objet, groupe de rochers, texture, son) et une scène lourde (6 sphères denses à texture 1024² intégrée, 4 textures 1024²) :
+
+| | OpenGL | Vulkan |
+| --- | --- | --- |
+| Avant (sans préparation ni correction du skinning), exemple | 2 202 ms | 2 100 ms |
+| Lot 27, exemple, sans préparation | 635 ms | 560–590 ms |
+| Lot 27, exemple, préparé : images de préparation | 4–5 images, pire 190–220 ms | 4–6 images, pire 190–200 ms |
+| Lot 27, exemple, préparé : image du changement | 240–325 ms (les suivantes 1–3 ms) | 185 ms |
+| Avant (sans préparation ni correction du skinning), scène lourde | 1 255 ms | 1 216 ms |
+| Lot 27, scène lourde, sans préparation | 690–770 ms | 605–655 ms |
+| Lot 27, scène lourde, préparée | 44–63 images, médiane 0,7–1,1 ms, pire 388 ms (une seule) | 38–47 images, médiane 1,0–2,5 ms, pire 400 ms (une seule) |
+| Lot 27, scène lourde, image du changement | 228–252 ms | 198–206 ms |
+
+Le pire de la préparation est la première compilation du programme PBR d'une variante de matériau, une étape qui ne se coupe pas
+(G699) ; l'image du changement préparé paie les pipelines du premier dessin des modèles (G700). 19 éléments pris à la préparation,
+0 fichier relu. Résultats : `make -j8 all-debug` sans avertissement ; `make -j8 demo-test-unit` 670 / 670 cas (302 375 assertions) ;
+suites GPU `app/*`, `renderer/*`, `assets/*`, `anim/*` (OpenGL et Vulkan, `ENGINE_TEST_REQUIRE_GPU=1`) 502 / 502 cas (83 754
+assertions) ; `make check` vert ; `make -j8 e2e-init E2E_RELOAD_MAX=30` vert (capture `capture-exemple-debug` regardée : barre pleine
+et « La balle est prête » sous le bouton) ; site : `npm run build` (79 pages), `check-links` (7 880 liens), `check-anchors` (2 335 ancres) verts. ASan + UBSan (après `make fclean` et `make demo-fclean`, cas `API-27`, `API-22`, `API-26` et de skinning, OpenGL et Vulkan) : 32 / 32 cas (4 527 assertions), aucun message (le build sanitizer a d'abord échoué sur un faux positif `-Wstringop-overflow` de GCC 13 dans le test, corrigé). Non vérifié : Windows et macOS, clang-format (absent du poste),
+essai dans une vraie fenêtre.
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de
