@@ -7,4 +7,6 @@ struct FpsState
 {
     std::string images;
     std::string details;
+    std::string physique;
+    std::string temps;
 };

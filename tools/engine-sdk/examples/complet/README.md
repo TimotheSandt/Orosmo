@@ -15,14 +15,25 @@ d'abord : il donne l'ordre de lecture.
 | groupes d'objets : réglages communs, un objet qui choisit autrement (`group("decor")`) | `src/scenes/balle.hpp` |
 | niveaux de détail : maillage (`setLod`) et ombre (`setShadowLod`), maillages fabriqués avec `MeshBuilder` | `src/scenes/balle.hpp` (`sphereModel`) |
 | objets et groupes décrits par des fichiers (`object("props/rocher")`, `loadGroup("rochers")`) : maillage glTF, texture, niveaux de détail (fichier et `autoLod`) et ombres dans le JSON ; JSON en debug, `.asset` compilés en release | `assets/`, `src/scenes/menu.hpp`, `src/scenes/balle.hpp` |
-| sons : rebond de la balle (`playSoundAt`), musique du menu (`playMusic`) ; fichiers et licences dans `res/sons/` | `src/scenes/balle.hpp`, `src/scenes/menu.hpp`, `res/sons/LICENCES.md` |
-| `Monitor` : compteur d'images par-dessus tout | `src/compteur.hpp`, `src/FpsView.cui` |
+| sons : rebond de la balle déclaré comme une action (`static void sounds`, `playAt("rebond", ...)`, anti-répétition et voix limitées, sons ignorés comptés), musique du menu (`playMusic`) ; fichiers et licences dans `res/sons/` | `src/scenes/balle.hpp`, `src/scenes/menu.hpp`, `res/sons/LICENCES.md` |
+| `Monitor` : compteur d'images et de pas de physique (`frameStats`, `physicsStats`) par-dessus tout | `src/compteur.hpp`, `src/FpsView.cui` |
 | `Service` : travail à part, messages | `src/sauvegarde_auto.hpp` |
 | clavier, souris, manette, objets, caméra, lumières, affichage en jeu | `src/scenes/collecte.hpp` |
 
 ## Lancer
 
-Créez un projet, puis remplacez son dossier `src/` par celui-ci (sans `src/game/`, le projet se construit en release) :
+Depuis le dépôt du moteur, une commande construit l'exemple comme un projet d'utilisateur, puis le lance :
+
+```bash
+make exemple-run ARGS="--api opengl"     # ou `make exemple` pour seulement construire ; EXEMPLE_TYPE=debug pour le debug
+```
+
+Le projet est dans `build/exemple/projet` (créé une fois par `orosmo init`) et le moteur dans `build/exemple/home`. À chaque appel,
+`src/`, `assets/` et `res/` de ce dossier y sont recopiés, et le moteur aussi s'il a changé, fichier par fichier : un fichier
+inchangé garde sa date, donc modifier une scène ne recompile que le jeu, et modifier le moteur le reprend. Rien n'a changé : quelques
+secondes.
+
+Sans le dépôt, créez un projet, puis remplacez son dossier `src/` par celui-ci (sans `src/game/`, le projet se construit en release) :
 
 ```bash
 orosmo init exemple && cd exemple
@@ -52,7 +63,12 @@ Les maillages sont de petits glTF (10 Ko et 3 Ko) et la texture une image de 16 
 
 `res/sons/rebond.ogg` (un court choc, joué à la place de la balle à chaque rebond) et `res/sons/menu.ogg` (musique du menu,
 en boucle). Les deux sont CC0 : auteurs, sources et dates dans `res/sons/LICENCES.md`. Sans le dossier `res/`, le jeu s'arrête
-au premier son avec le nom du fichier manquant.
+avec le nom du fichier manquant : au premier son pour la musique (`playMusic`), dès l'entrée dans la scène pour le rebond (son
+déclaré, lu au démarrage de la scène).
+
+Le rebond est déclaré dans `static void sounds(Sounds &s)` de `scenes/balle.hpp` : ignoré s'il a été lancé il y a moins de
+50 ms à moins d'un mètre (une balle qui rebondit sur place, beaucoup de balles au même endroit), quatre au plus en même temps
+(le plus ancien est coupé). La ligne du haut de la scène compte les sons ignorés (`soundStats("rebond").ignored()`).
 
 ## Pas montré ici
 

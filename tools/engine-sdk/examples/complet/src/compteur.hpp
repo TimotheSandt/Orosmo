@@ -20,5 +20,12 @@ struct Compteur : oro::Monitor
         const oro::FrameStats s = frameStats(); // mesuré par le moteur
         etat.images = std::format("{:.0f} images/s  ({:.2f} ms)", s.average, s.milliseconds);
         etat.details = std::format("min {:.0f}  max {:.0f}  1 % lent {:.0f}  [{}]", s.min, s.max, s.low1, sceneName());
+        // La physique suit-elle ? Moins de pas par seconde que demandé, ou des pas abandonnés : c'est elle qui ralentit.
+        // Sinon, comparer `update` et l'affichage (l'attente de l'écran, avec vsync, y est comptée).
+        const oro::PhysicsStats p = physicsStats();
+        etat.physique = std::format("physique : {:.0f}/{} pas/s, {:.2f} ms/pas (max {:.2f}), {} abandonné(s)", p.stepsPerSecond,
+                                    p.rate, p.stepMilliseconds, p.stepMaxMilliseconds, p.droppedSteps);
+        etat.temps = std::format("par image : physique {:.2f} ms, update {:.2f} ms, affichage {:.2f} ms", p.physicsMilliseconds,
+                                 s.updateMilliseconds, s.drawMilliseconds);
     }
 };

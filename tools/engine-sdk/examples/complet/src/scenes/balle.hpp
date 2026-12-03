@@ -61,6 +61,15 @@ struct Balle : oro::Scene
         a.add("ajouter", {Key::Enter, Pad::Y});
     }
 
+    // Les sons de la scène, déclarés comme les actions et lus au démarrage de la scène (un fichier absent arrête le jeu tout
+    // de suite, pas au premier rebond). Le rebond se joue souvent, et parfois pour beaucoup de balles en même temps : il est
+    // ignoré s'il a déjà été lancé il y a moins de 50 ms à moins d'un mètre, et quatre au plus s'entendent à la fois (le plus
+    // ancien est coupé). `soundStats("rebond")` dit combien ont été ignorés, pour régler ces valeurs.
+    static void sounds(oro::Sounds &s)
+    {
+        s.add("rebond", "sons/rebond.ogg", {.volume = 0.6f, .cooldown = 0.05f, .radius = 1.0f, .maxVoices = 4});
+    }
+
     void start() override
     {
         using namespace oro;
@@ -171,7 +180,7 @@ struct Balle : oro::Scene
             if (choc[i])
             {
                 choc[i] = 0;
-                playSoundAt("sons/rebond.ogg", positionOf(balles[i]), {.volume = 0.6f});
+                playAt("rebond", positionOf(balles[i])); // le son déclaré plus haut, avec ses règles
             }
         if (started("retour")) // action commune, déclarée dans main
             changeScene("menu");
@@ -184,6 +193,7 @@ struct Balle : oro::Scene
         }
         hud.ligne = "Rebonds : " + std::to_string(rebonds.load()) + 
                 "    Temps : " + std::to_string(secondes.load()) + " s"
-                "    Balle(s) : " + std::to_string(balles.size());
+                "    Balle(s) : " + std::to_string(balles.size()) +
+                "    Sons ignorés : " + std::to_string(soundStats("rebond").ignored());
     }
 };
