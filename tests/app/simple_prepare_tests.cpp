@@ -216,12 +216,15 @@ orosmo::renderer::Image noise(std::uint32_t size, std::uint32_t seed)
 {
     orosmo::renderer::Image image;
     image.width = image.height = size;
-    image.rgba.resize(static_cast<std::size_t>(size) * size * 4);
+    // Filled by push_back, not resize : GCC 13 with -fsanitize sees a memset into a region of size 0 (-Wstringop-overflow,
+    // false positive) after resize.
+    const std::size_t bytes = static_cast<std::size_t>(size) * size * 4;
+    image.rgba.reserve(bytes);
     std::uint32_t state = seed * 2654435761u + 1u;
-    for (std::uint8_t &byte : image.rgba)
+    for (std::size_t i = 0; i < bytes; ++i)
     {
         state = state * 1664525u + 1013904223u;
-        byte = static_cast<std::uint8_t>(state >> 24);
+        image.rgba.push_back(static_cast<std::uint8_t>(state >> 24));
     }
     return image;
 }
