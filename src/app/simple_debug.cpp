@@ -2,6 +2,7 @@
 // réutilisés tels quels) et la liste des objets d'une scène (`Scene::objects`, noms des objets).
 #include <orosmo/app/simple.hpp>
 
+#include <orosmo/assets/object_open.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/scene/world.hpp>
 #include <orosmo/sim/simulation.hpp>
@@ -74,6 +75,9 @@ Entity Scene::note(Entity made, ObjectKind kind, std::string file)
     detail::ObjectBook::Note &n = book_->notes[keyOf(made)];
     n.kind = kind; // an object of a file was first noted as the shape or model it is made of
     n.file = std::move(file);
+    if (kind == ObjectKind::File) // as `object` takes it : `props/tree`, also for an entry of a group (`props/tree.object.json`)
+        if (auto stem = orosmo::assets::assetStem(n.file))
+            n.file = std::move(*stem);
     return made;
 }
 
