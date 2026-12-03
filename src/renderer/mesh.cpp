@@ -158,6 +158,15 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
     }
     mesh.modelGroup_ = *group;
     mesh.indexCount_ = static_cast<std::uint32_t>(data.indices.size());
+    if (data.attributeSizes.front() >= 3) // position : attribut 0, au début de chaque sommet
+    {
+        const std::size_t floats = vertexStride / 4;
+        for (std::size_t v = 0; v < vertexCount; ++v)
+        {
+            const float *p = data.vertices.data() + v * floats;
+            mesh.localBounds_.merge(Aabb{{p[0], p[1], p[2]}, {p[0], p[1], p[2]}});
+        }
+    }
     mesh.device_ = &device;
     if (auto r = mesh.uploadTransform(); !r)
     {
@@ -359,6 +368,8 @@ void Mesh::reset() noexcept
     indexCount_ = 0;
     instanceCount_ = 1;
     program_.reset();
+    instancedProgram_.reset();
+    localBounds_ = Aabb::empty();
     material_.reset();
     pushConstants_.clear();
     device_ = nullptr;
@@ -392,6 +403,8 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(indexCount_, other.indexCount_);
     std::swap(instanceCount_, other.instanceCount_);
     std::swap(program_, other.program_);
+    std::swap(instancedProgram_, other.instancedProgram_);
+    std::swap(localBounds_, other.localBounds_);
     std::swap(material_, other.material_);
     std::swap(pushConstants_, other.pushConstants_);
     std::swap(position_, other.position_);
@@ -410,6 +423,7 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(history_, other.history_);
     std::swap(historySlot_, other.historySlot_);
     std::swap(objectId_, other.objectId_);
+    std::swap(receivesShadows_, other.receivesShadows_);
     std::swap(aovMaterial_, other.aovMaterial_);
     std::swap(modelBlock_, other.modelBlock_);
 }

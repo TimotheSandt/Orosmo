@@ -4,6 +4,7 @@
 
 #include "orosmo/core/error.hpp"
 #include "orosmo/renderer/aov.hpp"
+#include "orosmo/renderer/culling.hpp"
 #include "orosmo/renderer/gpu_buffer.hpp"
 #include "orosmo/renderer/shader_library.hpp"
 #include "orosmo/rhi/device.hpp"
@@ -76,6 +77,10 @@ class Mesh
     // matériau (`setMaterial`), sinon le programme par défaut de la scène pour la disposition kColored (`MeshBuilder`), compilés
     // avec `SceneRenderer::shaderDefines()` et recompilés quand ces définitions changent.
     void setProgram(std::shared_ptr<ShaderProgram> program) { program_ = std::move(program); }
+    // API-26 : programme de ses dessins INSTANCIÉS (`InstanceRenderer` par `app::SceneRenderSystem`, entités `kInstanced`), à la place
+    // du programme par défaut de l'InstanceRenderer ; ex. la variante instanciée réceptrice d'ombres. Nul : le défaut.
+    void setInstancedProgram(std::shared_ptr<ShaderProgram> program) { instancedProgram_ = std::move(program); }
+    const std::shared_ptr<ShaderProgram> &instancedProgram() const noexcept { return instancedProgram_; }
     // A75.5 : matériau PBR partagé, gardé vivant par le maillage. Son groupe 1 (`PbrMaterial::group`, suivi même après
     // `PbrMaterial::rebuild`) remplace les textures et le groupe donné par `setMaterialGroup` ; sa variante choisit le programme
     // au dessin (sauf programme imposé par `setProgram`). Règle aussi les faces éliminées (A75.15 : kBack, kNone si le matériau est
@@ -154,6 +159,9 @@ class Mesh
 
     void reset() noexcept;
     bool valid() const noexcept { return device_ != nullptr && vertexBuffer_.valid(); }
+    // API-26 : boîte des positions des sommets (attribut 0, dans le repère du maillage), calculée par `create` ; vide (non `valid`)
+    // quand l'attribut 0 a moins de trois composantes. Sert au rejet des casters instanciés par vue d'ombre.
+    const Aabb &localBounds() const noexcept { return localBounds_; }
     const std::shared_ptr<ShaderProgram> &program() const noexcept { return program_; }
     std::uint32_t indexCount() const noexcept { return indexCount_; }
     std::uint32_t instanceCount() const noexcept { return instanceCount_; }
@@ -190,6 +198,8 @@ class Mesh
     std::uint32_t indexCount_ = 0;
     std::uint32_t instanceCount_ = 1;
     std::shared_ptr<ShaderProgram> program_;
+    std::shared_ptr<ShaderProgram> instancedProgram_;
+    Aabb localBounds_ = Aabb::empty();
     std::shared_ptr<PbrMaterial> material_;
     std::vector<std::byte> pushConstants_;
     glm::vec3 position_{0.0f};
