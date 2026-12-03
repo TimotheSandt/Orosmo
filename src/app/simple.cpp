@@ -1,6 +1,8 @@
 // Simple game API (`oro::Game`, `oro::Scene`) over `app::Application`.
 #include <orosmo/app/simple.hpp>
 
+#include "simple_reload_impl.hpp" // API-29
+
 #include <orosmo/anim/animated_model.hpp>
 #include <orosmo/app/render_components.hpp>
 #include <orosmo/assets/model.hpp>
@@ -604,15 +606,24 @@ void Game::startServices()
 
 int Game::run(const std::string &firstScene)
 {
-    if (!factories_.contains(firstScene))
+    // API-29 : --reload and --reload-scene taken out ; the scenes of the game library are known once it is loaded (attach).
+    const detail::Keeper::Arguments arguments = detail::Keeper::takeOptions(*this);
+    if (!arguments.error.empty())
+    {
+        std::cerr << arguments.error << '\n';
+        return EXIT_FAILURE;
+    }
+    if (!detail::Keeper::fromLibrary(*this) && !factories_.contains(firstScene))
     {
         std::cerr << "run: no scene named '" << firstScene << "' (see addScene)\n";
         return EXIT_FAILURE;
     }
     static char fallbackName[] = "game";
     char *fallback[] = {fallbackName, nullptr};
-    const int code = app::Application::main(argc_ > 0 ? argc_ : 1, argc_ > 0 ? argv_ : fallback, settings_,
-                                            [this, &firstScene](app::Application &a) { return attach(a, firstScene); });
+    const int code = app::Application::main(arguments.argc > 0 ? arguments.argc : 1, arguments.argc > 0 ? arguments.argv : fallback,
+                                            settings_, [this, &firstScene](app::Application &a) { return attach(a, firstScene); });
+    if (arguments.help)
+        detail::Keeper::printHelp();
     app_ = nullptr;
     return error_.empty() ? code : EXIT_FAILURE;
 }
@@ -620,6 +631,8 @@ int Game::run(const std::string &firstScene)
 orosmo::core::Result<> Game::attach(app::Application &application, const std::string &firstScene)
 {
     using orosmo::core::ErrorCode;
+    if (auto listed = detail::Keeper::attaching(*this, application); !listed) // API-29 : the scenes of the game library
+        return std::unexpected(listed.error());
     if (!factories_.contains(firstScene))
         return orosmo::core::makeError(ErrorCode::kNotFound, "no scene named '" + firstScene + "' (see addScene)");
     if (app_ != nullptr) // its objects and meshes belong to that application : detach first
@@ -692,6 +705,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         runRequests(std::move(requests)); // before the rest of this picture
         if (link->game == nullptr || app_ == nullptr) // a request detached the game
             return;
+        detail::Keeper::frameStart(*this); // API-29 : the reload key, the compilation of the scenes
         applySceneRate();
         sampleActions(actions_);
         if (scene_)
@@ -704,6 +718,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     app_->onUpdate([this, link](app::Application &a, const app::FrameTime &time) {
         if (link->game == nullptr || app_ == nullptr)
             return;
+        detail::Keeper::beforeUpdate(*this); // API-29 : a new version of the scenes, after the steps of the old one
         measureFrame(time);
         history_->push(0.0f, 0.0f, static_cast<float>(time.dt * 1000.0));
         feedDebugTools(time.dt);
@@ -816,11 +831,13 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         detach(); // services and scene stopped : a refused attach leaves nothing running
         return orosmo::core::makeError(ErrorCode::kInvalidArgument, error_);
     }
+    detail::Keeper::attached(*this); // API-29
     return {};
 }
 
 void Game::detach()
 {
+    detail::Keeper::detaching(*this); // API-29 : a compilation still running is waited for
     closeDebugTools(); // they read the scenes : gone before them
     dropPreparations(app_ != nullptr); // before the application goes : what they made is freed
     stopScene();

@@ -2,6 +2,8 @@
 // réutilisés tels quels) et la liste des objets d'une scène (`Scene::objects`, noms des objets).
 #include <orosmo/app/simple.hpp>
 
+#include "simple_reload_impl.hpp" // API-29 : the `reload` command
+
 #include <orosmo/assets/object_open.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/scene/world.hpp>
@@ -298,6 +300,8 @@ void Game::updateDebugTools()
                 nextScene_ = args[0]; // at the start of the next picture, as `changeScene`
                 return "changing to " + args[0];
             }));
+            keep(console.add("reload", "reload : rebuild and reload the scenes of the game library (API-29)",
+                             [this](std::span<const std::string>) -> orosmo::core::Result<std::string> { return detail::Keeper::consoleReload(*this); }));
             keep(console.add("quit", "quit : end the game", [this](std::span<const std::string>) -> orosmo::core::Result<std::string> {
                 if (app_ != nullptr)
                     app_->quit();
@@ -336,7 +340,7 @@ void Game::closeDebugTools()
         if (debugToolsMade_ && !app_->disableDebugTools())
         {
             // During an update of the interface (a command of the console) : closed now, destroyed with the application.
-            for (const char *command : {"objects", "scene", "quit"})
+            for (const char *command : {"objects", "scene", "reload", "quit"})
                 (void)tools->console().remove(command);
             tools->close();
         }
