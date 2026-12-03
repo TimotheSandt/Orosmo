@@ -344,4 +344,26 @@ TEST_SUITE("assets/object_desc")
         REQUIRE_FALSE(r2.has_value());
         CHECK(has(r2.error().message, "bad.object.json: mesh: expected a non-empty string"));
     }
+
+    TEST_CASE("API-24 shadow.receive is optional : absent it is undefined (receives), a group's value is inherited, the object's wins")
+    {
+        const auto old = tests::valueOf(as::parseObject(kMinimal, "old.object.json")); // a file written before API-24
+        CHECK_FALSE(old.shadow.receive.has_value());
+        CHECK_FALSE(tests::valueOf(as::resolveObject(old)).receive.has_value());
+        const auto off = tests::valueOf(as::parseObject(R"({"version":1,"shape":"plane","shadow":{"receive":false}})", "floor.object.json"));
+        CHECK(*off.shadow.receive == false);
+        CHECK(*tests::valueOf(as::resolveObject(off)).receive == false);
+        auto wrong = as::parseObject(R"({"version":1,"shape":"plane","shadow":{"receive":"no"}})", "floor.object.json");
+        REQUIRE_FALSE(wrong.has_value());
+        CHECK((wrong.error().code == ErrorCode::kParse));
+        CHECK(has(wrong.error().message, "shadow.receive"));
+        // Group defaults : inherited when the object says nothing, replaced when it does.
+        as::ObjectDesc defaults;
+        defaults.shadow.receive = false;
+        const as::ObjectDesc *chain[] = {&defaults};
+        CHECK(*tests::valueOf(as::resolveObject(old, chain)).receive == false);
+        const auto on = tests::valueOf(as::parseObject(R"({"version":1,"mesh":"a.glb","shadow":{"receive":true}})", "a.object.json"));
+        CHECK(*tests::valueOf(as::resolveObject(on, chain)).receive == true);
+        CHECK(*as::mergeObjectDesc(on, defaults).shadow.receive == true);
+    }
 }

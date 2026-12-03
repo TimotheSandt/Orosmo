@@ -323,7 +323,7 @@ core::Result<ShadowDesc> getShadow(const Ctx &c, const Json &obj, const std::str
     if (!*f)
         return out;
     const std::string p = sub(path, "shadow");
-    checkKeys(c, **f, p, {"cast", "mode", "importance", "maxDistance", "static", "lod", "autoLod"});
+    checkKeys(c, **f, p, {"cast", "mode", "importance", "maxDistance", "static", "receive", "lod", "autoLod"});
     auto cast = getBool(c, **f, "cast", p);
     if (!cast)
         return std::unexpected(cast.error());
@@ -340,6 +340,9 @@ core::Result<ShadowDesc> getShadow(const Ctx &c, const Json &obj, const std::str
     auto st = getBool(c, **f, "static", p);
     if (!st)
         return std::unexpected(st.error());
+    auto receive = getBool(c, **f, "receive", p);
+    if (!receive)
+        return std::unexpected(receive.error());
     auto lod = getLod(c, **f, p);
     if (!lod)
         return std::unexpected(lod.error());
@@ -351,6 +354,7 @@ core::Result<ShadowDesc> getShadow(const Ctx &c, const Json &obj, const std::str
     out.importance = *imp;
     out.maxDistance = *maxd;
     out.isStatic = *st;
+    out.receive = *receive;
     out.lod = std::move(*lod);
     out.autoLod = std::move(*autoLod);
     return out;
@@ -631,6 +635,7 @@ ObjectDesc mergeObjectDesc(const ObjectDesc &h, const ObjectDesc &l)
     o.shadow.importance = pick(h.shadow.importance, l.shadow.importance);
     o.shadow.maxDistance = pick(h.shadow.maxDistance, l.shadow.maxDistance);
     o.shadow.isStatic = pick(h.shadow.isStatic, l.shadow.isStatic);
+    o.shadow.receive = pick(h.shadow.receive, l.shadow.receive);
     o.shadow.lod = pick(h.shadow.lod, l.shadow.lod);
     o.shadow.autoLod = mergeAuto(h.shadow.autoLod, l.shadow.autoLod);
     return o;
@@ -660,6 +665,7 @@ core::Result<ResolvedObject> resolveObject(const ObjectDesc &object, std::span<c
     r.importance = m.shadow.importance;
     r.maxDistance = m.shadow.maxDistance;
     r.isStatic = m.shadow.isStatic;
+    r.receive = m.shadow.receive;
     r.shadowLod = m.shadow.lod.value_or(std::vector<LodEntry>{});
     if (r.shape && (!r.lod.empty() || m.autoLod.ratios || m.autoLod.distances))
         return makeError(ErrorCode::kInvalidArgument, w + ": a primitive shape has no levels of detail (lod / autoLod need a \"mesh\")");

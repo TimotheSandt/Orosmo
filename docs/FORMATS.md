@@ -86,7 +86,9 @@ avec leur distance), `MESH` (un `.omesh` par niveau source), `TEXT` (une texture
 normales linéaires), `GLTF` (objet animé : le glTF d'origine en `.glb`). Un groupe n'a que `META` : index (nom, emplacement, entrées avec
 chemin du `.asset`, empreinte FNV-1a 64 bits et taille du fichier, repère local, réglages d'objet fixés par le groupe `params` et, depuis
 le lot 22, `own` : les réglages d'ombre que le fichier de l'objet définit lui-même ; à la racine, `defaults` : ceux du groupe, qui deviennent
-les réglages du `oro::Group` chargé ; deux champs facultatifs, `formatVersion` inchangé, G667). Lecture : tout est
+les réglages du `oro::Group` chargé ; deux champs facultatifs, `formatVersion` inchangé, G667). Depuis le lot 24, la clé facultative
+`receive` (booléen : l'objet reçoit les ombres, `shadow.receive` de la source) peut figurer parmi les réglages d'ombre de `META`, de
+`params`, de `own` et de `defaults` ; absente (fichier plus ancien) : l'objet reçoit, `formatVersion` inchangé. Lecture : tout est
 vérifié avant usage (magie, CRC, tailles, indices) ; aucune lecture hors tampon (tests de troncature à chaque octet).
 Même plateforme, mêmes sources : mêmes octets (`tests/assets/object_asset_tests.cpp`) ; entre plateformes, non vérifié (G651).
 
