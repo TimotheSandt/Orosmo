@@ -104,7 +104,7 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `render_model.hpp` | `RenderModel`, `RenderModelOptions` | [Importer un glTF](/guides/contenus/gltf/) |
 | `texture_cache.hpp`, `image_loader.hpp`, `ktx2.hpp` | `TextureCache`, `TextureRequest`, `DecodedImage` | [Textures](/guides/contenus/textures/) |
 | `bake.hpp` | `BakeOptions`, `BakedPrimitive` | [Cuire les maillages](/guides/contenus/cuisson/) |
-| `object_desc.hpp`, `object_asset.hpp`, `asset_build.hpp` | `ObjectDesc`, `GroupDesc`, `parseObject`, `resolveGroup`, `compileObject`, `loadObject`, `loadGroup`, `buildAssets` | [Objets et groupes en fichiers](/guides/contenus/objets-et-groupes/) |
+| `object_desc.hpp`, `object_asset.hpp`, `asset_build.hpp`, `object_open.hpp` | `ObjectDesc`, `GroupDesc`, `parseObject`, `resolveGroup`, `compileObject`, `loadObject`, `loadGroup`, `buildAssets`, `openObject`, `openGroup` (par nom, JSON ou `.asset`) | [Objets et groupes en fichiers](/guides/contenus/objets-et-groupes/) |
 
 ## anim
 

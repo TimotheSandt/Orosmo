@@ -111,6 +111,23 @@ assertions verts (dont les 49 cas des suites `core/container`, `assets/object_de
 aussi sous ASan + UBSan (binaire séparé, mêmes sources) ; `make check` vert ; `cargo test` de l'outil (`build_assets_takes_only_a_project_directory`) ;
 `make -j3 e2e-init E2E_RELOAD_MAX=40` vert (la limite de 10 s du rechargement a été dépassée de peu, 10,27 s, sur la machine chargée : sans lien avec ce lot).
 
+Lot 22 (branche `feat/API-22-assets-jeu`, depuis `feat/API-16-21-integration`) : objets et groupes en fichiers dans l'API simple.
+**Fait** : `Scene::object("props/rocher", ModelDesc)`, `Scene::loadGroup("rochers", Placement)`, `Group::object`, `Group::setPosition` /
+`position` (`include/orosmo/app/simple.hpp`, `src/app/simple.cpp`) ; JSON en debug et dev, `.asset` en version finale
+(`Game::setAssetFiles`, `AssetFiles::Auto` suit `NDEBUG` de `libapp`), dossier `assets/` cherché comme `res/` (`Game::assetDirectory`) ;
+maillage ou forme, texture (y compris d'une forme, depuis la mémoire), LOD et `autoLod`, ombres (drapeaux, distance, LOD d'ombre) par les
+mécanismes existants ; `defaults` du fichier de groupe = réglages du `Group`, ce que le fichier de l'objet définit est son choix (il
+l'emporte) ; emplacement du groupe : fichier, ou code champ par champ. Sous la façade, `assets::openObject` / `openGroup`
+(`include/orosmo/assets/object_open.hpp`, `std::expected`, messages avec fichier et dossier) et les champs `own` / `defaults` de l'index
+d'un groupe compilé. Correction : `make release` d'un projet ne compilait pas `assets/` (prérequis lu avant la définition de
+`ASSETS_GOAL`, `apps/demo/Makefile`). Exemple complet : dossier `assets/` (rocher glTF avec LOD en fichier, `autoLod`, LOD d'ombre,
+texture de secours ; borne ; groupe `rochers`), chargé par `scenes/menu.hpp` et `scenes/balle.hpp`. Décisions : A107. Manques : G663 à
+G667 ; G650 fermé. Tests : cas `API-22` de `tests/assets/object_open_tests.cpp` (sans GPU : mêmes résultats JSON et `.asset`, priorité
+objet > groupe, emplacement, erreurs) et de `tests/app/simple_tests.cpp` (suite `app/simple/gpu`, OpenGL et Vulkan : objet et groupe dans
+les deux modes, priorité, `inherit`, emplacement du code, erreurs qui arrêtent le jeu).
+Résultats (Linux, GCC 13, 2026-12-02) : `make -j3 all-debug` sans avertissement ; `make -j3 demo-test-unit` 663 / 663 cas (302 272
+assertions) ; suites `app/*` 124 / 124 cas (6 627 assertions) ; `make check` vert ; `make -j3 e2e-init E2E_RELOAD_MAX=30` vert (exemple : `make release` écrit 3 `.asset`, le programme final les lit, celui de debug lit les JSON ; captures `capture-exemple` et `capture-exemple-debug` écrites et regardées : groupe de rochers et borne visibles dans le menu). Non vérifié : ASan / UBSan des nouveaux cas, Windows et macOS, clang-format (absent du poste).
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

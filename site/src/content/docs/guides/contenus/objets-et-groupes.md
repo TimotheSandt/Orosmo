@@ -7,7 +7,9 @@ sidebar:
 
 Un **objet** décrit tout ce qu'il faut pour le placer dans un jeu : le maillage, la texture, les niveaux de détail et les réglages d'ombre. Un **groupe** réunit plusieurs objets, avec des valeurs communes. Les deux s'écrivent dans des fichiers JSON ; le développeur ne règle plus ces choses ligne par ligne dans le code. Les fichiers ne contiennent aucune logique : ils décrivent, le jeu décide.
 
-Ce guide présente les fichiers et leur compilation. Les lire depuis `Scene::model("x.asset")` et `Scene::group(...)` viendra avec un lot suivant de l'API simple ; les structures de données et les lecteurs, eux, sont déjà là (`include/orosmo/assets/object_desc.hpp`, `object_asset.hpp`, sans GPU).
+Ce guide présente les fichiers et leur compilation. Dans un jeu de l'API simple, un appel suffit pour les lire (voir
+[Les lire depuis le jeu](#les-lire-depuis-le-jeu)) ; les structures de données et les lecteurs sont dans
+`include/orosmo/assets/object_desc.hpp`, `object_asset.hpp` et `object_open.hpp` (sans GPU).
 
 ## Où ranger les fichiers
 
@@ -118,6 +120,35 @@ error: scene.group.json: group cycle: a.group.json -> b.group.json -> a.group.js
 
 Les autres fichiers sont compilés malgré tout ; l'outil rend le code 1 s'il y a eu une erreur.
 
+## Les lire depuis le jeu
+
+Avec l'API simple (`<orosmo/orosmo.hpp>`), un objet ou un groupe se crée par son **nom** : son chemin dans `assets/`, sans
+extension (`props/quad`, `scene`). Le même code lit les JSON en debug et en dev, et les `.asset` en version finale.
+
+```cpp
+Entity quad = object("props/quad", {.position = {0, 0, -5}});    // props/quad.object.json ou props/quad.asset
+Group decor = loadGroup("scene");                                // scene.group.json ou scene.asset
+Group autre = loadGroup("scene", {.position = Vec3{0, 0, -20}}); // le code l'emporte sur l'emplacement du fichier
+```
+
+- **Ce que règle le fichier d'un objet est son choix** (comme `setShadow` dans le code) : il l'emporte sur son groupe.
+- Les **`defaults` du groupe** (ombre : `cast`, `static`, `mode`, `importance`, `maxDistance`) deviennent les réglages du
+  `Group` rendu : `decor.setShadow(...)` les change ensuite pour tous les objets qui ne les ont pas écrits eux-mêmes. Les
+  `defaults` qui touchent la géométrie (niveaux de détail, matériau, échelle) sont fusionnés dans chaque objet.
+- Le groupe est à (0, 0, 0) si ni le fichier ni le code ne le placent ; ses objets y sont placés par leur entrée.
+  `decor.setPosition(...)` le déplace ensuite d'un bloc. Des groupes imbriqués donnent un seul `Group`.
+- **Dossier** : en version finale, `assets/` à côté du programme (`bin/release/assets/`) ; en debug et dev, le dossier `assets/`
+  du projet. `game.setAssetDirectory(...)` et `game.setAssetFiles(AssetFiles::Sources | Compiled)` les imposent.
+- **Erreurs** (fichier absent, JSON invalide, version trop récente, `.asset` non compilé) : le message nomme le fichier et le
+  dossier, l'appel rend une poignée vide et le jeu s'arrête.
+
+```text
+group "scene": props/ghost.object.json: cannot read .../assets/props/ghost.object.json
+object "props/arbre": props/arbre.asset not found in .../bin/release/assets (compile the assets : orosmo build-assets, or make release)
+```
+
+L'exemple complet du paquet (`examples/complet`, dossier `assets/`) le montre : `scenes/menu.hpp` et `scenes/balle.hpp`.
+
 ## Lire un fichier compilé depuis son code
 
 ```cpp
@@ -130,5 +161,8 @@ auto object = as::loadObject(*bytes, "props/quad.asset");
 if (!object) { /* object.error().message nomme le fichier */ }
 // object->model : maillage de base ; object->lod, object->shadowLod : niveaux triés, prêts pour setLod / setShadowLod.
 ```
+
+Sans l'API simple, `orosmo::assets::openObject(dossier, "props/quad", AssetFiles::kCompiled)` et `openGroup` donnent les mêmes
+structures, depuis les sources ou les fichiers compilés.
 
 Voir aussi : [Cuire les maillages](/guides/contenus/cuisson/), [Niveaux de détail](/guides/rendu-3d/lod/).

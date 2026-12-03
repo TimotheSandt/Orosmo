@@ -203,8 +203,10 @@ decor.move({0, 0, -5});                                       // décale tout le
 - Sortir d'un groupe (`remove`, `dissolve`) : l'objet garde ce qu'il a à ce moment. Un objet détruit sort du groupe.
   `decor.destroy()` détruit les objets et le groupe ; `decor.dissolve()` ne retire que le groupe. Un groupe disparaît avec sa
   scène ; son `Group` ne fait plus rien (message écrit).
-- `move` décale les objets du groupe, sauf ceux accrochés à un autre objet du groupe, qui le suivent.
-- Pas de position ni d'échelle relatives au groupe : plusieurs sens possibles (pivot), voir G661.
+- `move` décale les objets du groupe, sauf ceux accrochés à un autre objet du groupe, qui le suivent. `setPosition` place
+  l'origine du groupe (où il est : `position()`, (0, 0, 0) pour un groupe fait par `group`) et déplace tout de la différence.
+- Pas de rotation ni d'échelle d'un groupe après coup : plusieurs sens possibles (pivot), voir G661. Un groupe lu dans un
+  fichier (`loadGroup`, plus bas) les prend au chargement.
 
 `setShadowLod` fait projeter l'ombre par un maillage plus simple au loin (voir [Détail selon la distance](#détail-selon-la-distance)).
 
@@ -349,6 +351,35 @@ for (const std::string &nom : animations(heros)) { }
 
 Les chemins relatifs sont cherchés depuis le programme, puis dans ses ressources.
 
+## Objets et groupes décrits par des fichiers
+
+Un objet peut se décrire dans un fichier du dossier `assets/` du projet : maillage ou forme, texture, niveaux de détail et
+ombres. Le jeu le crée par son **nom** (le chemin dans `assets/`, sans extension), en un seul appel :
+
+```cpp
+Entity rocher = object("props/rocher", {.position = {4, 0, -3}});   // assets/props/rocher.object.json
+Group rochers = loadGroup("rochers");                                // assets/rochers.group.json, à l'emplacement du fichier
+Group ailleurs = loadGroup("rochers", {.position = Vec3{0, 0, -20}}); // le code l'emporte sur le fichier, champ par champ
+rochers.setPosition({-4, 0, -10});                                   // le groupe se déplace d'un bloc
+decor.object("props/borne", {.position = {1, 0, 0}});                // un objet de fichier dans un groupe du code
+```
+
+- **Debug et dev** : le jeu lit les JSON tels quels (on les modifie, on relance). **Version finale** (`make release`) : les
+  fichiers `.asset` compilés, rangés de la même façon à côté du programme (`bin/release/assets/props/rocher.asset`). Le code ne
+  change pas. `game.setAssetFiles(AssetFiles::Sources)` ou `Compiled` force un mode ; `game.setAssetDirectory("...")` un dossier.
+- **Dossier** : en version finale, `assets/` à côté du programme ; en debug et dev, `assets/` du projet (le programme est dans
+  `bin/debug/`), sinon `assets/` du dossier où l'on lance le jeu. `game.assetDirectory()` le dit.
+- Ce que le fichier de l'objet règle (ombre, distance, niveaux...) est **son choix** : il l'emporte sur un groupe, comme
+  `setShadow` écrit dans le code. Les `defaults` d'un fichier de groupe deviennent les **réglages du `Group`** rendu ; un objet qui
+  écrit lui-même la valeur la garde. `objet.inherit()` lui rend celles du groupe.
+- Chaque objet d'un groupe est placé, tourné et mis à l'échelle **relativement au groupe**, qui est à (0, 0, 0) si ni le fichier
+  ni le code ne le placent.
+- `rocher.scale()` rend l'échelle du fichier (multipliée par celle de `ModelDesc`), même pour une forme.
+- Fichier absent, JSON invalide, version trop récente, `.asset` non compilé : poignée vide, message qui nomme le fichier et le
+  dossier (« lancez `orosmo build-assets` » pour un `.asset`), et le jeu s'arrête, comme pour `model("x.glb")`.
+
+Le format des fichiers et leur compilation : [Objets et groupes en fichiers](/guides/contenus/objets-et-groupes/).
+
 ## Détail selon la distance
 
 Loin de la caméra, un maillage plus simple suffit. Chaque niveau donne un maillage et la distance (en mètres) à partir de
@@ -475,3 +506,5 @@ l'image. Son interface est dessinée au-dessus mais ne reçoit pas encore les cl
   continu ; pas d'échos, pas d'effet Doppler.
 - Matériaux PBR complets (relief, métal...) et sauvegarde d'une scène passent encore par `app()`.
 - Modifier le code d'une scène demande de reconstruire et relancer le programme.
+- Objets et groupes en fichiers : relus à chaque appel (pas de cache), pas de rechargement à chaud des JSON ; un groupe de fichier
+  imbriqué devient un seul `Group` (G663 à G665).
