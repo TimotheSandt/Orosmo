@@ -161,7 +161,8 @@ struct DetailLevel
 //
 //   what it is about        names                          for
 //   casts a shadow          Cast, NoCast                   shapes, models, lights (cubes and spheres cast by default, planes do not)
-//   receives shadows        Receive, NoReceive             `Receive` is what every object does ; `NoReceive` is refused (G660)
+//   receives shadows        Receive, NoReceive             shapes and models (all receive by default) ; `NoReceive` : no shadow
+//                                                          darkens it, its own shadow is still cast (lights : `NoReceive` refused)
 //   does not move           Static, Dynamic                shapes : lights with `Cached` draw its shadow once and keep it
 //   cache of a light        Cached, Uncached               lights : only what moves is redrawn each picture
 //   own picture             Dedicated, Ordinary            shapes and models : `Dedicated` is much sharper, for what matters
@@ -244,6 +245,7 @@ enum class GroupSetting : std::uint8_t
     ShadowLod,      // simpler meshes for the shadow
     Lod,            // simpler meshes for the picture (models)
     Visible,
+    Receive,        // receives shadows or not (API-24)
 };
 
 // An object, a light : the handle every creation call gives, and the way to set it. Every setter returns the object, so they chain :
@@ -858,6 +860,7 @@ class Scene
     bool applyVisible(Entity object, bool visible);
     bool applyCast(Entity object, bool casts);
     bool applyStatic(Entity object, bool fixed);
+    bool applyReceive(Entity object, bool receives);
     bool applyDedicated(Entity object, bool dedicated);
     void choose(Entity object, std::uint32_t settings); // the object sets these itself : they win over its group
     struct GroupState;

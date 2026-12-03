@@ -72,7 +72,7 @@ std::vector<Entity> family(const orosmo::scene::World &world, Entity entity)
 namespace
 {
 constexpr std::uint32_t bitOf(GroupSetting setting) { return 1u << static_cast<unsigned>(setting); }
-constexpr std::uint32_t kEverySetting = (1u << (static_cast<unsigned>(GroupSetting::Visible) + 1)) - 1;
+constexpr std::uint32_t kEverySetting = (1u << (static_cast<unsigned>(GroupSetting::Receive) + 1)) - 1;
 } // namespace
 
 // A group of the scene : what it defines (`optional` : not defined) and who is in it.
@@ -82,7 +82,7 @@ struct Scene::GroupState
     std::uint32_t generation = 1; // changes when the group goes : the handles of the old one see it
     bool alive = false;
     std::vector<Entity> members;
-    std::optional<bool> cast, fixed, dedicated, visible;
+    std::optional<bool> cast, fixed, dedicated, visible, receive;
     std::optional<float> maxDistance; // negative : the one of the scene ; 0 : no limit
     std::optional<std::vector<DetailLevel>> lod, shadowLod;
     Position origin{0.0}; // where the group stands (`Group::setPosition`) : moved with it
@@ -1556,6 +1556,8 @@ Entity Scene::spawnFile(const FileObject &file, GroupState *group, std::uint32_t
         else if (file.own.isStatic) // from a group's `defaults` : what a group does with a model (nothing), silently
             LOG_WARNING("object ", file.name, ": shadow.static concerns shapes, not models (ignored)");
     }
+    if (o.receive)
+        part(*o.receive ? Shadow::Receive : Shadow::NoReceive, file.own.receive.has_value());
     if (o.importance)
         part(importanceFlag(*o.importance), file.own.importance.has_value());
     if (o.mode)
@@ -1614,6 +1616,8 @@ Group Scene::loadGroup(const std::string &name, const Placement &where)
             state.cast = *common.cast;
         if (common.isStatic)
             state.fixed = *common.isStatic;
+        if (common.receive)
+            state.receive = *common.receive;
         if (common.importance)
         {
             state.dedicated = *common.importance == as::ShadowImportance::kHero;
@@ -2302,6 +2306,19 @@ void Scene::setShadowResolution(Entity light, ShadowResolution pixels)
         }
 }
 
+bool Scene::applyReceive(Entity object, bool receives)
+{
+    scn::World &world = app().world();
+    const app::RenderComponentTypes &types = app().components();
+    if (app::MeshRenderer *mesh = world.get(object, types.mesh))
+        mesh->receiveShadows = receives;
+    else if (app::AnimatedModelComponent *model = world.get(object, types.animatedModel))
+        model->receiveShadows = receives;
+    else
+        return false;
+    return true;
+}
+
 bool Scene::applyDedicated(Entity object, bool dedicated)
 {
     const auto sphere = owned_->spheres.find(keyOf(object));
@@ -2354,8 +2371,6 @@ bool Scene::applyShadow(Entity object, Shadow flags, bool mark, bool log)
     const int ranks = static_cast<int>(named(Shadow::Hero)) + static_cast<int>(named(Shadow::Normal)) + static_cast<int>(named(Shadow::Minor));
     if (ranks > 1)
         return refuse("Hero, Normal and Minor exclude each other (nothing changed)");
-    if (named(Shadow::NoReceive))
-        return refuse("NoReceive is not available : every object receives shadows (docs/GAPS.md G660)");
     const scn::World &world = std::as_const(app().world());
     const app::RenderComponentTypes &types = app().components();
     const bool shape = world.get(object, types.mesh) != nullptr;
@@ -2364,6 +2379,8 @@ bool Scene::applyShadow(Entity object, Shadow flags, bool mark, bool log)
     if (!shape && !model && !light)
         return refuse("this object does not exist or is not a shape, a model or a light");
     const bool picture = named(Shadow::Ordinary) || named(Shadow::Dedicated) || ranks == 1;
+    if (light && named(Shadow::NoReceive)) // `Receive` on a light : accepted, as before (nothing to change)
+        return refuse("NoReceive concerns shapes and models, not lights");
     if (light && (picture || named(Shadow::Static) || named(Shadow::Dynamic)))
         return refuse("Static, Dynamic, Ordinary, Dedicated, Hero, Normal and Minor concern shapes and models, not lights");
     if (!light && (named(Shadow::Cached) || named(Shadow::Uncached)))
@@ -2383,6 +2400,11 @@ bool Scene::applyShadow(Entity object, Shadow flags, bool mark, bool log)
     {
         (void)applyStatic(object, named(Shadow::Static));
         chosenNow |= bitOf(GroupSetting::Static);
+    }
+    if (!light && (named(Shadow::Receive) || named(Shadow::NoReceive)))
+    {
+        (void)applyReceive(object, named(Shadow::Receive));
+        chosenNow |= bitOf(GroupSetting::Receive);
     }
     if (light && (named(Shadow::Cached) || named(Shadow::Uncached)))
         if (app::LightComponent *component = app().world().get(object, types.light))
@@ -2612,6 +2634,8 @@ void Scene::applyGroup(GroupState &state, Entity object, std::uint32_t settings)
         shadowDistance(object) = *state.maxDistance;
     if (wants(GroupSetting::Visible) && state.visible)
         (void)applyVisible(object, *state.visible);
+    if (wants(GroupSetting::Receive) && state.receive)
+        (void)applyReceive(object, *state.receive);
     if (wants(GroupSetting::ShadowLod) && state.shadowLod && known)
         (void)setDetails(object, *state.shadowLod, true);
     if (wants(GroupSetting::Lod) && state.lod && owned_->models.contains(keyOf(object)))
@@ -2648,8 +2672,6 @@ bool groupFlagsAreValid(Shadow flags)
         return refuse("two opposite flags in one call (nothing changed)");
     if (static_cast<int>(named(Shadow::Hero)) + static_cast<int>(named(Shadow::Normal)) + static_cast<int>(named(Shadow::Minor)) > 1)
         return refuse("Hero, Normal and Minor exclude each other (nothing changed)");
-    if (named(Shadow::NoReceive))
-        return refuse("NoReceive is not available : every object receives shadows (docs/GAPS.md G660)");
     if (named(Shadow::Cached) || named(Shadow::Uncached))
         return refuse("Cached and Uncached concern lights, which a group does not set (use the light's own setShadow)");
     return true;
@@ -2939,6 +2961,11 @@ Group Group::setShadow(Shadow flags) const
         state->fixed = named(Shadow::Static);
         changed |= bitOf(GroupSetting::Static);
     }
+    if (named(Shadow::Receive) || named(Shadow::NoReceive))
+    {
+        state->receive = named(Shadow::Receive);
+        changed |= bitOf(GroupSetting::Receive);
+    }
     if (named(Shadow::Hero) || named(Shadow::Normal) || named(Shadow::Minor))
     {
         state->dedicated = named(Shadow::Hero);
@@ -3031,6 +3058,7 @@ Group Group::unset(GroupSetting setting) const
         case GroupSetting::ShadowLod: state->shadowLod.reset(); break;
         case GroupSetting::Lod: state->lod.reset(); break;
         case GroupSetting::Visible: state->visible.reset(); break;
+        case GroupSetting::Receive: state->receive.reset(); break;
         }
     return *this;
 }

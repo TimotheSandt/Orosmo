@@ -2649,7 +2649,7 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-16 a refused flag changes nothing : opposite flags, a flag that does not suit, NoReceive")
+    TEST_CASE("API-16 a refused flag changes nothing : opposite flags, a flag that does not suit, NoReceive on a light")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -2668,12 +2668,14 @@ TEST_SUITE("app/simple/gpu")
             CHECK_FALSE(shapeOf(h, box)->staticShadow);
             box.setShadow(Shadow::Static | Shadow::Cached); // Cached is for lights : the whole call is refused
             CHECK_FALSE(shapeOf(h, box)->staticShadow);
-            box.setShadow(Shadow::NoReceive | Shadow::Static);
+            box.setShadow(Shadow::NoReceive | Shadow::Receive | Shadow::Static);
             CHECK_FALSE(shapeOf(h, box)->staticShadow);
+            CHECK(shapeOf(h, box)->receiveShadows);
             box.setShadow(Shadow::Hero | Shadow::Minor | Shadow::Static);
             CHECK_FALSE(shapeOf(h, box)->staticShadow);
             sun.setShadow(Shadow::Static); // not for a light
             sun.setShadow(Shadow::Dedicated);
+            sun.setShadow(Shadow::NoReceive | Shadow::Cached); // API-24 : a light receives nothing, NoReceive is a mistake
             CHECK_FALSE(lightOf(h, sun)->shadowCached);
             sun.setShadow(Shadow::Cached | Shadow::Cast | Shadow::Receive); // a mix that suits a light
             CHECK(lightOf(h, sun)->shadowCached);
@@ -3040,7 +3042,7 @@ TEST_SUITE("app/simple/gpu")
                 g = s.group("g");
                 a = g.cube();
                 g.setShadow(Shadow::Cached | Shadow::Static);
-                g.setShadow(Shadow::NoReceive | Shadow::Static);
+                g.setShadow(Shadow::NoReceive | Shadow::Receive | Shadow::Static);
                 g.setShadow(Shadow::Cast | Shadow::NoCast | Shadow::Static);
                 g.setShadowLod({{mesh(makeSimpleArm()), 5.0f}, {mesh(makeSimpleArm()), 2.0f}}); // not increasing
                 g.setLod({{MeshSource{}, 5.0f}}); // no mesh
@@ -3274,5 +3276,213 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(h.game.error().find(c.expected) != std::string::npos);
                 CHECK(h.game.error().find(c.name) != std::string::npos);
             }
+    }
+}
+
+// ── API-24 : an object that receives no shadow (`Shadow::NoReceive`, `shadow.receive`) ─────────────────────────────
+namespace
+{
+const app::AnimatedModelComponent *modelOf(Harness &h, Entity entity)
+{
+    return std::as_const(h.application->world()).get(entity, h.application->components().animatedModel);
+}
+
+// Variants of the picture : bits.
+struct ReceiveCase
+{
+    int variant = 0;
+};
+constexpr int kFloorNoReceive = 1;
+constexpr int kBoxHero = 2;  // dedicated shadow
+constexpr int kTwoPictures = 4; // the light keeps a fixed picture and a moving one ; the box is in the fixed one
+constexpr int kFloorInGroup = 8; // the floor takes NoReceive from its group
+
+struct ReceiveScene : Scene
+{
+    void start() override
+    {
+        const int v = data<ReceiveCase>().variant;
+        Entity ground{};
+        if ((v & kFloorInGroup) != 0)
+        {
+            Group floor = group("floor");
+            ground = floor.plane({.size = {12.0f, 1.0f, 12.0f}});
+            floor.setShadow(Shadow::NoReceive);
+        }
+        else
+            ground = plane({.size = {12.0f, 1.0f, 12.0f}});
+        const Entity box = cube({.position = {0.0f, 2.0f, 0.0f}, .size = {2.0f, 0.5f, 2.0f}});
+        const Entity sun = sunLight({-0.5f, -1.0f, 0.0f}); // the shadow falls beside the box, on the left
+        ambientLight(0.2f);
+        placeCamera({0.0f, 10.0f, 6.0f}, {0.0f, 0.0f, 0.0f});
+        if ((v & kFloorNoReceive) != 0)
+            ground.setShadow(Shadow::NoReceive);
+        if ((v & kBoxHero) != 0)
+            box.setShadow(Shadow::Hero);
+        if ((v & kTwoPictures) != 0)
+        {
+            box.setShadow(Shadow::Static);
+            sun.setShadowResolution(ShadowResolution{.fixed = 1024, .moving = 512});
+        }
+    }
+};
+} // namespace
+
+TEST_SUITE("app/simple/gpu")
+{
+    TEST_CASE("API-24 NoReceive / Receive on shapes, models and groups : the object wins, inherit and unset give the group's back")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity box{}, arm{}, a{}, b{}, sun{};
+            Group g;
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                box = s.cube();
+                arm = s.model(makeSimpleArm(), {.position = {0.0f, 0.0f, -5.0f}});
+                sun = s.sunLight({-0.5f, -0.8f, -0.4f});
+                g = s.group("g");
+                a = g.cube();
+                b = g.cube({.position = {3.0f, 0.0f, 0.0f}});
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            CHECK(shapeOf(h, box)->receiveShadows); // the default
+            CHECK(modelOf(h, arm)->receiveShadows);
+            box.setShadow(Shadow::NoReceive);
+            CHECK_FALSE(shapeOf(h, box)->receiveShadows);
+            CHECK(shapeOf(h, box)->castShadows); // casting is another setting
+            box.setShadow(Shadow::Static);       // not named : unchanged
+            CHECK_FALSE(shapeOf(h, box)->receiveShadows);
+            box.setShadow(Shadow::Receive);
+            CHECK(shapeOf(h, box)->receiveShadows);
+            arm.setShadow(Shadow::NoReceive | Shadow::Hero);
+            CHECK_FALSE(modelOf(h, arm)->receiveShadows);
+            CHECK(modelOf(h, arm)->dedicatedRadius > 0.0f);
+            sun.setShadow(Shadow::Receive); // accepted on a light, nothing to change (as before API-24)
+
+            // A group : common setting ; an object's own choice wins ; inherit takes the group's back.
+            b.setShadow(Shadow::Receive);
+            g.setShadow(Shadow::NoReceive);
+            CHECK_FALSE(shapeOf(h, a)->receiveShadows);
+            CHECK(shapeOf(h, b)->receiveShadows);
+            b.inherit(GroupSetting::Receive);
+            CHECK_FALSE(shapeOf(h, b)->receiveShadows);
+            const Entity c = g.cube({.position = {6.0f, 0.0f, 0.0f}}); // a newcomer takes it at once
+            CHECK_FALSE(shapeOf(h, c)->receiveShadows);
+            g.unset(GroupSetting::Receive);
+            const Entity d = g.cube({.position = {9.0f, 0.0f, 0.0f}});
+            CHECK(shapeOf(h, d)->receiveShadows);   // nothing defined any more
+            CHECK_FALSE(shapeOf(h, a)->receiveShadows); // the members keep what they had
+            g.setShadow(Shadow::Receive);
+            CHECK(shapeOf(h, a)->receiveShadows);
+            h.frames(2);
+            CHECK(h.game.error().empty());
+            CHECK(h.application->device().validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("API-24 shadow.receive of an object file and of a group's defaults, from the JSON and from the .asset")
+    {
+        REQUIRE_GPU_ALLOWED();
+        tests::TempDir dir{"api24_gpu"};
+        const std::filesystem::path root = dir.path / "assets";
+        const std::filesystem::path out = dir.path / "bin" / "assets";
+        std::filesystem::create_directories(root);
+        const auto write = [&](const char *file, const char *text) { std::ofstream(root / file, std::ios::binary) << text; };
+        write("floor.object.json", R"({"version":1,"shape":"plane","shadow":{"receive":false}})");
+        write("crate.object.json", R"({"version":1,"shape":"cube"})");
+        write("lit.object.json", R"({"version":1,"shape":"cube","shadow":{"receive":true}})");
+        write("set.group.json", R"({"version":1,"defaults":{"shadow":{"receive":false}},"objects":["crate.object.json","lit.object.json"]})");
+        orosmo::assets::BuildOptions options;
+        options.root = root;
+        options.out = out;
+        options.compile.texture.uastcLevel = 0;
+        options.compile.texture.zstd = false;
+        REQUIRE(tests::valueOf(orosmo::assets::buildAssets(options)).ok());
+        for (const rhi::Backend backend : tests::backendsToRun())
+            for (const AssetFiles files : {AssetFiles::Sources, AssetFiles::Compiled})
+            {
+                CAPTURE(rhi::toString(backend));
+                CAPTURE(static_cast<int>(files));
+                Harness h(backend);
+                h.game.enableShadows(ShadowQuality::Low);
+                h.game.setAssetFiles(files).setAssetDirectory(files == AssetFiles::Sources ? root : out);
+                Entity floor{}, crate{};
+                Group set;
+                h.game.data<Hooks>().start = [&](Probe &s) {
+                    floor = s.object("floor");
+                    crate = s.object("crate");
+                    set = s.loadGroup("set");
+                };
+                h.game.addScene<Probe>("probe");
+                h.start("probe");
+                REQUIRE(h.game.error().empty());
+                CHECK_FALSE(shapeOf(h, floor)->receiveShadows);
+                CHECK(shapeOf(h, crate)->receiveShadows); // a file that does not say : receives
+                const std::vector<Entity> members = set.members();
+                REQUIRE(members.size() == 2);
+                CHECK_FALSE(shapeOf(h, members[0])->receiveShadows); // the group's defaults
+                CHECK(shapeOf(h, members[1])->receiveShadows);       // its own value wins
+                members[1].inherit(GroupSetting::Receive);
+                CHECK_FALSE(shapeOf(h, members[1])->receiveShadows);
+            }
+    }
+
+    TEST_CASE("API-24 a floor with NoReceive shows no shadow (cascades, dedicated, two pictures) ; with Receive it does")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            const auto picture = [&](bool shadows, int variant) {
+                orosmo::core::ManualClock clock;
+                auto settings = testSettings(backend, &clock);
+                settings.width = settings.height = 128;
+                Game game(settings);
+                game.addScene<ReceiveScene>("floor");
+                game.data<ReceiveCase>().variant = variant;
+                if (shadows)
+                    game.enableShadows();
+                auto created = app::Application::create(game.settings());
+                REQUIRE(created.has_value());
+                auto attached = game.attach(**created, "floor");
+                INFO((attached ? std::string() : attached.error().message));
+                REQUIRE(attached.has_value());
+                for (int i = 0; i < 4; ++i)
+                {
+                    clock.advance(std::chrono::microseconds(16667));
+                    REQUIRE((*created)->frame().has_value());
+                }
+                auto image = (*created)->readOutput();
+                REQUIRE(image.has_value());
+                CHECK((*created)->device().validationErrorCount() == 0);
+                CHECK(game.error().empty());
+                game.detach();
+                return *image;
+            };
+            const auto unlit = picture(false, 0); // no shadow at all
+            const auto darker = [&](const orosmo::renderer::Image &image) {
+                REQUIRE(image.rgba.size() == unlit.rgba.size());
+                std::size_t count = 0;
+                for (std::size_t i = 0; i < image.rgba.size(); i += 4)
+                    count += image.rgba[i] + 20 < unlit.rgba[i] ? 1u : 0u;
+                return count;
+            };
+            for (const int extra : {0, kBoxHero, kTwoPictures})
+            {
+                CAPTURE(extra);
+                const std::size_t received = darker(picture(true, extra));
+                const std::size_t refused = darker(picture(true, extra | kFloorNoReceive));
+                CAPTURE(received);
+                CAPTURE(refused);
+                CHECK(received > 100); // the shadow beside the box, on a 128 x 128 picture
+                CHECK(refused < 5);    // the floor stays lit ; the box still casts (the Receive picture proves it)
+            }
+            CHECK(darker(picture(true, kFloorInGroup)) < 5); // from the group
+        }
     }
 }
