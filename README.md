@@ -93,6 +93,7 @@ make all-debug
 | `make sync-demo` | Copie le moteur construit dans `apps/demo/orosmo/` |
 | `make dist` / `make engine-tool` | Paquet du moteur (`dist/orosmo-pkg-<plateforme>.zip`, avec `deps/`) / outil `orosmo` |
 | `make cui-test` | Tests du compilateur du langage d'interface (cargo test + entrées invalides de bout en bout) |
+| `make exemple` / `make exemple-run ARGS="--api opengl"` | Exemple complet de l'API simple construit comme un projet d'utilisateur (`build/exemple/projet`, moteur dans `build/exemple/home`) ; seul ce qui a changé (exemple ou moteur) est refait ; `EXEMPLE_TYPE=debug` |
 | `make e2e-init` | De bout en bout depuis le paquet extrait en lecture seule : `orosmo init`, compilation sans vcpkg, lancement, exemple `minimal`, CMake (BLD-02) |
 | `make clean` / `make fclean` / `make demo-fclean` | Nettoyage |
 | `sh tools/check-repo.sh` | Contrôle d'hygiène du dépôt (binaires, casse, CRLF) |

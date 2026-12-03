@@ -102,10 +102,11 @@ bibliothèque installée autrement.
 | `demo-test-unit`, `demo-test-gpu` | tests sans GPU ni fenêtre / seulement l'intégration graphique |
 | `check` | `check-repo`, `check-layers`, `check-api`, `check-headers` : bloquants |
 | `cui-test` | tests du compilateur `.cui` |
+| `exemple`, `exemple-run` | exemple complet de l'API simple construit comme un projet (`build/exemple/projet`, moteur dans `build/exemple/home`), seul ce qui a changé ; `EXEMPLE_TYPE=debug`, `ARGS="--api opengl"` |
 | `e2e-init` | paquet extrait en lecture seule, `orosmo init`, compilation sans vcpkg, lancement, exemple minimal, CMake |
 | `demo-capture` | captures hors écran de la démo, comparées aux références |
 | `demo-vulkan-check` | parité OpenGL / Vulkan et validation Vulkan à zéro message |
-| `dist` | paquet `dist/orosmo-pkg-<plateforme>.zip`, avec `deps/` (bibliothèques tierces copiées par `tools/package-deps.sh`) et `VERSION` |
+| `dist` | paquet `dist/orosmo-pkg-<plateforme>.zip`, avec `deps/` (bibliothèques tierces copiées par `tools/package-deps.sh`) et `VERSION` ; `DIST_TYPES=release` : archives d'un seul type (paquet incomplet, pour `make exemple`) |
 | `engine-tool` | outil `orosmo` (`dist/orosmo-<plateforme>`) |
 | `compile-commands` | `compile_commands.json` pour clangd |
 | `install-deps`, `install-deps-demo`, `install-deps-all` | dépendances vcpkg du dépôt (le dépôt en a besoin ; un projet de jeu, non) |

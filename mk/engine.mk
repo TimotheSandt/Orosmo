@@ -416,18 +416,18 @@ cui-tool: $(_CUI_INSTALLED)
 # Builds debug+release archives, packages headers, engine.mk, CUI, and vcpkg.json
 # into $(DIST_PKG_DIR)/ then zips it as $(ENGINE_PKG_ZIP).
 
+# DIST_TYPES : the archives packaged (debug and release ; `make exemple` asks for one only, which is not a complete package).
+DIST_TYPES ?= debug release
 dist: $(_CUI_INSTALLED)
-	@$(MAKE) -f mk/engine.mk BUILD_TYPE=debug debug
-	@$(MAKE) -f mk/engine.mk BUILD_TYPE=release release
+	@for t in $(DIST_TYPES); do $(MAKE) -f mk/engine.mk BUILD_TYPE=$$t $$t || exit 1; done
 ifeq ($(DETECTED_OS),Windows)
 	@powershell -NoProfile -Command "if (Test-Path '$(_DIST_STAGING)') { Remove-Item -Path '$(_DIST_STAGING)' -Recurse -Force }"  # comme Unix : pas de fichier d'un paquet précédent
 	@mkdir -p "$(DIST_PKG_DIR)/includes" "$(DIST_PKG_DIR)/lib/debug" "$(DIST_PKG_DIR)/lib/release" \
 	          "$(DIST_PKG_DIR)/make" "$(DIST_PKG_DIR)/cmake" "$(DIST_PKG_DIR)/tools"
 	@powershell -NoProfile -Command "Copy-Item -Path '$(INCLUDES_BASE)/orosmo' -Destination '$(DIST_PKG_DIR)/includes' -Recurse -Force"
-	@for f in $(ENGINE_LIB_NAMES); do \
-	    powershell -NoProfile -Command "Copy-Item -Path 'lib/debug/$$f' -Destination '$(DIST_PKG_DIR)/lib/debug' -Force"; \
-	    powershell -NoProfile -Command "Copy-Item -Path 'lib/release/$$f' -Destination '$(DIST_PKG_DIR)/lib/release' -Force"; \
-	done
+	@for f in $(ENGINE_LIB_NAMES); do for t in $(DIST_TYPES); do \
+	    powershell -NoProfile -Command "Copy-Item -Path 'lib/$$t/$$f' -Destination '$(DIST_PKG_DIR)/lib/$$t' -Force"; \
+	done; done
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/engine-sdk/engine.mk' -Destination '$(DIST_PKG_DIR)/make' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/engine-sdk/cmake/OrosmoConfig.cmake' -Destination '$(DIST_PKG_DIR)/cmake' -Force"
 	@powershell -NoProfile -Command "(Get-Content 'tools/engine-sdk/cmake/OrosmoConfigVersion.cmake.in') -replace '@ENGINE_VERSION@','$(ENGINE_VERSION)' | Set-Content '$(DIST_PKG_DIR)/cmake/OrosmoConfigVersion.cmake'"
@@ -449,10 +449,9 @@ else
 	@mkdir -p "$(DIST_PKG_DIR)/includes" "$(DIST_PKG_DIR)/lib/debug" "$(DIST_PKG_DIR)/lib/release" \
 	          "$(DIST_PKG_DIR)/make" "$(DIST_PKG_DIR)/cmake" "$(DIST_PKG_DIR)/tools"
 	@cp -r $(INCLUDES_BASE)/orosmo "$(DIST_PKG_DIR)/includes/"
-	@for f in $(ENGINE_LIB_NAMES); do \
-	    cp "lib/debug/$$f"   "$(DIST_PKG_DIR)/lib/debug/"; \
-	    cp "lib/release/$$f" "$(DIST_PKG_DIR)/lib/release/"; \
-	done
+	@for f in $(ENGINE_LIB_NAMES); do for t in $(DIST_TYPES); do \
+	    cp "lib/$$t/$$f" "$(DIST_PKG_DIR)/lib/$$t/"; \
+	done; done
 	@cp tools/engine-sdk/engine.mk      "$(DIST_PKG_DIR)/make/"
 	@cp tools/engine-sdk/cmake/OrosmoConfig.cmake "$(DIST_PKG_DIR)/cmake/"
 	@sed 's/@ENGINE_VERSION@/$(ENGINE_VERSION)/g' tools/engine-sdk/cmake/OrosmoConfigVersion.cmake.in > "$(DIST_PKG_DIR)/cmake/OrosmoConfigVersion.cmake"
