@@ -7,4 +7,5 @@ struct FpsState
 {
     std::string images;
     std::string details;
+    std::string scene; // la scène en cours et ses objets
 };

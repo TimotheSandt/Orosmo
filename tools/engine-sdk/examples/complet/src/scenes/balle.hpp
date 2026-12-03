@@ -74,6 +74,7 @@ struct Balle : oro::Scene
                 .color = Color::orange
             })
             .setShadow(Shadow::Dynamic | Shadow::Receive)
+            .setName("balle") // un nom : `objects()`, `find("balle")` et les outils de debug (F12) le montrent
             // Niveau de détail de l'OMBRE d'une forme : au-delà de 20 m, un maillage plus grossier la projette.
             .setShadowLod({{mesh(sphereModel(Color::white, 6, 8)), 20.0f}})
         );
@@ -101,7 +102,7 @@ struct Balle : oro::Scene
             .position = {3.0f, 0.75f, -1.0f},
             .size = {1.0f, 1.5f, 1.0f},
             .color = Color::purple
-        }).setShadow(Shadow::Dedicated); // son choix à lui : une ombre plus nette, malgré le groupe
+        }).setShadow(Shadow::Dedicated).setName("tour"); // son choix à lui : une ombre plus nette, malgré le groupe
 
         // Niveaux de détail du MAILLAGE : seuls les `model` en ont (une forme n'a qu'un maillage, sauf pour son ombre, plus haut).
         // Le groupe donne les mêmes niveaux à toutes les bornes : plus de 12 m, un maillage moyen ; plus de 25 m, un grossier.
@@ -123,7 +124,7 @@ struct Balle : oro::Scene
         //     (`autoLod`), un maillage plus simple pour l'ombre.
         Group rochers = loadGroup("rochers"); // à l'emplacement écrit dans le fichier
         rochers.setPosition(rochers.position() + Position{0.0, 0.0, -1.0}); // le code peut le déplacer ensuite
-        object("props/rocher", {.position = {4.5f, 0.3f, -3.0f}, .scale = Vec3{0.8f}}); // un objet seul, hors groupe
+        object("props/rocher", {.position = {4.5f, 0.3f, -3.0f}, .scale = Vec3{0.8f}}).setName("gros rocher"); // un objet seul, hors groupe
 
         // Ombres en cache : celles du décor fixe sont dessinées une fois et gardées, seules les balles sont redessinées.
         sunLight({-0.5f, -0.8f, -0.4f})
@@ -176,7 +177,7 @@ struct Balle : oro::Scene
         if (started("retour")) // action commune, déclarée dans main
             changeScene("menu");
         if (started("caisse")) // une caisse de couleur au hasard
-            cube({.position = {static_cast<float>(secondes % 7) - 3.0f, 0.5f, 2.0f}, .color = Color::random()});
+            cube({.position = {static_cast<float>(secondes % 7) - 3.0f, 0.5f, 2.0f}, .color = Color::random()}).setName("caisse");
         if (started("ajouter")) { // Ajouter une balle
             balles.push_back(sphere({.position = {0.0f, 4.0f, 0.0f}, .color = Color::random()}).setShadow(Shadow::Dynamic));
             vitesseY.push_back(0.0f);

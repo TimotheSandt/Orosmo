@@ -19,6 +19,12 @@ struct Compteur : oro::Monitor
     {
         const oro::FrameStats s = frameStats(); // mesuré par le moteur
         etat.images = std::format("{:.0f} images/s  ({:.2f} ms)", s.average, s.milliseconds);
-        etat.details = std::format("min {:.0f}  max {:.0f}  1 % lent {:.0f}  [{}]", s.min, s.max, s.low1, sceneName());
+        etat.details = std::format("min {:.0f}  max {:.0f}  1 % lent {:.0f}", s.min, s.max, s.low1);
+        // La scène en cours et ce qu'elle contient : `objects()` donne chaque objet (genre, nom, position, groupe, fichier).
+        // F12 ouvre les outils de debug du moteur (console, entités et leurs composants, profileur) : en debug seulement.
+        if (const oro::Scene *scene = currentScene())
+            etat.scene = std::format("scène {} : {} objets", sceneName(), scene->objectCount());
+        else
+            etat.scene = "pas de scène";
     }
 };

@@ -16,7 +16,8 @@ d'abord : il donne l'ordre de lecture.
 | niveaux de détail : maillage (`setLod`) et ombre (`setShadowLod`), maillages fabriqués avec `MeshBuilder` | `src/scenes/balle.hpp` (`sphereModel`) |
 | objets et groupes décrits par des fichiers (`object("props/rocher")`, `loadGroup("rochers")`) : maillage glTF, texture, niveaux de détail (fichier et `autoLod`) et ombres dans le JSON ; JSON en debug, `.asset` compilés en release | `assets/`, `src/scenes/menu.hpp`, `src/scenes/balle.hpp` |
 | sons : rebond de la balle (`playSoundAt`), musique du menu (`playMusic`) ; fichiers et licences dans `res/sons/` | `src/scenes/balle.hpp`, `src/scenes/menu.hpp`, `res/sons/LICENCES.md` |
-| `Monitor` : compteur d'images par-dessus tout | `src/compteur.hpp`, `src/FpsView.cui` |
+| `Monitor` : compteur d'images par-dessus tout, nom de la scène et nombre de ses objets (`currentScene()->objectCount()`) | `src/compteur.hpp`, `src/FpsView.cui` |
+| objets nommés (`.setName("balle")`), retrouvés par `find` et montrés par les outils de debug | `src/scenes/balle.hpp` |
 | `Service` : travail à part, messages | `src/sauvegarde_auto.hpp` |
 | clavier, souris, manette, objets, caméra, lumières, affichage en jeu | `src/scenes/collecte.hpp` |
 
@@ -32,6 +33,14 @@ cp -r <ce dossier>/assets .                   # les objets et le groupe décrits
 cp -rn "$(orosmo path "$(sed -n 's/^OROSMO_VERSION *:= *//p' config.mk)")"/res/. res/ && chmod -R u+w res   # ...on y remet la police et les thèmes
 make run
 ```
+
+## Voir ce qui se passe
+
+**F12 ouvre les outils de debug** du moteur (en debug ; pas dans la version finale) : console (`objects` liste les objets de
+la scène, `scene menu` change de scène, `help`), arbre de l'interface, entités du monde avec leurs composants (les objets
+nommés par `setName` montrent leur nom : « balle (sphere) »), et profileur (durée des images, scène, nombre d'objets). Ce que
+les outils prennent (la souris au-dessus d'eux, le clavier dans la console) ne va pas au jeu. Le compteur en haut à droite
+affiche aussi la scène et son nombre d'objets.
 
 ## Objets et groupes en fichiers
 

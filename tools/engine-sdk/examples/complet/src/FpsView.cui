@@ -9,6 +9,7 @@ view FpsView {
         Panel {
             Label("\(state.images)").id("images")
             Label("\(state.details)").variant("caption").id("details")
+            Label("\(state.scene)").variant("caption").id("scene")
         }
         .width(300)
         .height(.fit)
