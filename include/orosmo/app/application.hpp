@@ -169,6 +169,12 @@ struct ApplicationSettings
     std::filesystem::path resourceDirectory;
     // Shaders du moteur ; vide : `resourceDirectory / "shader/rhi"`.
     std::filesystem::path shaderDirectory;
+    // API-26 : SPIR-V compilés gardés sur disque (`renderer::ShaderLibraryConfig::cacheDirectory`) : une variante de shader n'est
+    // compilée (GLSL -> SPIR-V) qu'une fois par machine, les lancements suivants la relisent. Dossier vide : la variable
+    // d'environnement `OROSMO_SHADER_CACHE_DIR` si elle est donnée, sinon `<données utilisateur>/Orosmo/shader_cache` (à côté du
+    // cache de pipelines Vulkan, `pipeline_cache`). Fichier illisible ou corrompu : recompilé. `shaderCache = false` : en mémoire seulement.
+    bool shaderCache = true;
+    std::filesystem::path shaderCacheDirectory;
 
     std::array<float, 4> clearColor{0.10f, 0.13f, 0.18f, 1.0f};
     // Une manette navigue dans l'interface (croix, stick, A, B, LB / RB : `ui::GamepadNavigator`). Faux par défaut : en jeu,

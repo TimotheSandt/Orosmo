@@ -6,6 +6,7 @@
 #include <orosmo/assets/model_loader.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/paths.hpp>
+#include <orosmo/core/system.hpp>
 #include <orosmo/platform/window.hpp>
 #include <orosmo/renderer/canvas_renderer.hpp>
 #include <orosmo/renderer/draw_list.hpp>
@@ -68,6 +69,19 @@ fs::path defaultResourceDirectory()
 {
     std::error_code ec;
     return fs::is_directory(fs::path("res") / "shader" / "rhi", ec) ? fs::path("res") : fs::path(".");
+}
+
+// API-26 : dossier du cache SPIR-V sur disque ; vide : en mémoire seulement (ApplicationSettings::shaderCache).
+fs::path shaderCacheDirectory(const ApplicationSettings &settings)
+{
+    if (!settings.shaderCache)
+        return {};
+    if (!settings.shaderCacheDirectory.empty())
+        return settings.shaderCacheDirectory;
+    if (const char *dir = std::getenv("OROSMO_SHADER_CACHE_DIR"); dir != nullptr && *dir != '\0')
+        return fs::path(dir);
+    const fs::path base = core::system::userDataDirectory();
+    return base.empty() ? base : base / "Orosmo" / "shader_cache";
 }
 
 } // namespace
@@ -314,7 +328,10 @@ struct Application::Impl
         }
         LOG_INFO("Graphics device: ", backendName(backend), " ", device->capabilities().deviceName);
 
-        context = renderer::RenderContext::create(*device, settings.shaderDirectory.empty() ? resourceDirectory / "shader" / "rhi" : settings.shaderDirectory);
+        renderer::ShaderLibraryConfig shaderConfig;
+        shaderConfig.cacheDirectory = shaderCacheDirectory(settings);
+        context = renderer::RenderContext::create(*device, settings.shaderDirectory.empty() ? resourceDirectory / "shader" / "rhi" : settings.shaderDirectory,
+                                                  std::move(shaderConfig));
         auto createdScene = renderer::SceneRenderer::create(*context);
         if (!createdScene)
             return makeError(createdScene.error().code, "scene renderer: " + createdScene.error().message);
