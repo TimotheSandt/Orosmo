@@ -145,6 +145,23 @@ core::Result<> InstanceRenderer::upload(const InstanceBatchBuilder &batches, con
     return instanceBuffer_.update(0, std::as_bytes(instances));
 }
 
+core::Result<> InstanceRenderer::preparePipeline(const SceneDrawInfo &info, std::uint32_t mesh, std::uint32_t material)
+{
+    if (mesh >= meshes_.size() || !meshes_[mesh]->valid() || material >= materials_.size())
+    {
+        return makeError(ErrorCode::kNotFound, "InstanceRenderer::preparePipeline: unknown mesh or material");
+    }
+    const ShaderProgram &program = materials_[material].program ? *materials_[material].program : *defaultProgram_;
+    GraphicsState state = instancedGraphicsState(*meshes_[mesh], materials_[material].cull, info, false);
+    state.debugName = program.name() + ".instanced"; // comme `draw` (le nom n'entre pas dans la clé du cache)
+    auto pipeline = pipelines_.graphics(program, state);
+    if (!pipeline)
+    {
+        return std::unexpected(pipeline.error());
+    }
+    return {};
+}
+
 core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, const InstanceBatchBuilder &batches, bool wireframe)
 {
     InstanceDrawStats stats;

@@ -368,6 +368,22 @@ void ShadowFeature::removeCaster(CasterId id)
     std::erase_if(casters_, [&](const Caster &c) { return c.id == id; });
 }
 
+core::Result<> ShadowFeature::prepareCasterPipelines(const Mesh &mesh)
+{
+    if (!mesh.valid())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "ShadowFeature::prepareCasterPipelines: empty mesh");
+    }
+    for (const bool instanced : {false, true})
+    {
+        if (auto pipeline = casterPipeline(mesh, instanced, false); !pipeline)
+        {
+            return std::unexpected(pipeline.error());
+        }
+    }
+    return {};
+}
+
 // ── Préparation de l'image (CPU) ───────────────────────────────────────────────────────────────────────────────────
 
 ShadowViewFit ShadowFeature::fitFor(const Request &request, std::uint32_t resolution) const

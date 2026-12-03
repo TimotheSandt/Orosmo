@@ -184,6 +184,9 @@ class ShadowFeature : public RenderFeature
     // Tous les objets de `objects` (culling et LOD par vue d'ombre ; LOD choisi depuis la caméra), maillages de `meshes`.
     CasterId addObjectCasters(ObjectSet &objects, const InstanceRenderer &meshes, CasterMobility mobility);
     void removeCaster(CasterId id);
+    // API-26 (préchauffage) : construit d'avance les pipelines qui dessinent `mesh` dans les vues d'ombre (seul et instancié) : son
+    // premier caster ne crée plus rien. Sans effet sur les casters inscrits.
+    core::Result<> prepareCasterPipelines(const Mesh &mesh);
     // Ombre dédiée : les casters maillage d'un même `group` (non nul ; 0 : ordinaire) sont dessinés, pour la lumière directionnelle
     // ombrée, dans une vue à eux cadrée sur la sphère (monde ; plusieurs casters : sphères réunies) au lieu des cascades. Les
     // projecteurs les gardent. Sans place dans l'atlas, une ombre dédiée prend la
