@@ -128,6 +128,18 @@ les deux modes, priorité, `inherit`, emplacement du code, erreurs qui arrêtent
 Résultats (Linux, GCC 13, 2026-12-02) : `make -j3 all-debug` sans avertissement ; `make -j3 demo-test-unit` 663 / 663 cas (302 272
 assertions) ; suites `app/*` 124 / 124 cas (6 627 assertions) ; `make check` vert ; `make -j3 e2e-init E2E_RELOAD_MAX=30` vert (exemple : `make release` écrit 3 `.asset`, le programme final les lit, celui de debug lit les JSON ; captures `capture-exemple` et `capture-exemple-debug` écrites et regardées : groupe de rochers et borne visibles dans le menu). Non vérifié : ASan / UBSan des nouveaux cas, Windows et macOS, clang-format (absent du poste).
 
+Lot 24 (branche `feat/API-24-sans-ombre-recue`, depuis `feat/API-22-assets-jeu`) : un objet qui ne reçoit pas d'ombre (réponse de
+l'auteur à A105.4). **Fait** : `renderer::Mesh::setReceivesShadows` (bit 0 de `ModelBlock.info.y`) et `renderer::setReceivesShadows(GpuInstance&)`
+(`normal[1].w`) ; les vertex shaders des maillages éclairés passent le bit (`shadowFlags`, `shaders/rhi/shadow_flags.glsl`) et
+`orosmoLightShadow` (`shadow_receiver.glsl`) rend 1 d'emblée : cascades, deux résolutions, ombres dédiées et projecteurs, Vulkan et OpenGL,
+même pipeline. `MeshRenderer` / `AnimatedModelComponent::receiveShadows` (posé à chaque dessin : maillage partagé) ; façade :
+`Shadow::NoReceive` sur formes et modèles, `GroupSetting::Receive` (l'objet l'emporte, `inherit`, `unset`), `NoReceive` refusé sur une
+lumière ; `shadow.receive` des fichiers d'objet et de groupe (JSON et `.asset`, champ facultatif). Décisions : A105.15 à A105.18 ;
+G660 fermé ; manque : G668 (foules, GPU-driven). Tests : cas `API-24` de `tests/app/simple_tests.cpp` (pixels : sol `NoReceive` sans
+ombre, `Receive` avec, en cascades, ombre dédiée et deux images, et par un groupe ; drapeaux, groupe, fichiers), `tests/renderer/shadow_tests.cpp`,
+`tests/renderer/instancing_tests.cpp`, `tests/assets/object_desc_tests.cpp`, `tests/assets/object_open_tests.cpp`.
+Résultats (Linux, GCC 13, 2026-12-03) : `make -j8 all-debug` sans avertissement ; `make -j8 demo-test-unit` 665 / 665 cas (302 315 assertions) ; suites GPU `renderer/*`, `app/*`, `assets/*`, `anim/*` (OpenGL et Vulkan, `ENGINE_TEST_REQUIRE_GPU=1`) 474 / 474 cas (81 657 assertions) ; `make check` vert ; `make demo-vulkan-check` vert (validation Vulkan silencieuse, images dans la tolérance) ; `make -j8 e2e-init E2E_RELOAD_MAX=30` vert. Non vérifié : ASan / UBSan des nouveaux cas, Windows et macOS, clang-format (absent du poste).
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de
