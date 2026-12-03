@@ -15,6 +15,7 @@ struct Chargement : oro::Scene
     ChargementState etat;
     oro::Entity signe{}; // un cube qui tourne pendant l'attente
     float angle = 0.0f;
+    OROSMO_KEEP(etat, signe, angle) // gardés quand le code est rechargé
 
     void start() override
     {

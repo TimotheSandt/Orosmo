@@ -286,6 +286,44 @@ signalé une conversion vers un mauvais type dans le harnais du test des sons d�
 lot 23 : corrigé par `Harness::open`). Non vérifié : Windows et macOS, clang-format
 (absent du poste), essai dans une vraie fenêtre (écran de chargement et porte vus par les tests, pas à l'œil).
 
+Lot 29 (branche `feat/API-29-rechargement`, depuis `feat/API-27-prechargement`) : modifier les scènes en direct (G603 fermé).
+**Fait** : en debug et dev, scènes et `Monitor` d'un projet de l'API simple dans la bibliothèque de jeu (`OROSMO_SCENES` dans
+`src/game/scenes.cpp`, `Game::addScenes(oro::projectScenes())`, `include/orosmo/app/simple_reload.hpp`) ; en version finale
+(`OROSMO_GAME_STATIC`) liés dans l'exécutable, sans constructeur ni chargeur. Construction lancée par le programme
+(`make game BUILD_TYPE=<type>`, `app::BuildScheduler` : 1 s de calme, une à la fois, une seule de plus si des fichiers changent
+pendant l'une ; `src/app/simple_reload_dev.cpp`) ; `--reload auto|manual|off` et `Game::setHotReload` (défaut `manual` : F5,
+commande `reload` de la console, `make game` à la main), `setReloadKey`, `reloadNow`, `reloadStats` (`ReloadStats`) ;
+`--reload-scene keep|restart` et `Game::setReloadScene`. Rechargement gardé (`detail::Keeper`, `src/app/simple_reload.cpp`) :
+valeurs nommées par `OROSMO_KEEP` écrites par l'ancien code dans un arbre de valeurs et relues par nom par le nouveau (`oro::Keep`,
+conversions de nombres, messages pour les champs nouveaux, changés ou disparus), scène reconstruite à la même place
+(`Scene::operator new` : 1,5 fois la taille plus 256 octets) pour que les vues gardent leurs pointeurs (`ViewHost::addressesInto`
+vérifie où elles pointent), état du moteur de la scène gardé (`swapBase`), fils arrêtés avant, demandes `onMainThread` de
+l'ancienne version retirées, `Scene::reloaded()` ensuite ; sinon relance avec message. Toutes les versions de la bibliothèque
+restent chargées (`GameModule::retainCode`). Erreur de compilation ou bibliothèque invalide : l'ancien code continue, erreur
+en notification (haut à droite) et au journal. `data<T>()` et `Board` rangés par nom de type et taille (`detail::typeKey`).
+Vues `.cui` d'un `Monitor` reconstruites après un rechargement (`setRoot`, couches mises à jour à chaque image). Modèle
+`orosmo init --simple` et exemple complet passés à `src/game/scenes.cpp`. Décisions : A113. Manques : G720 à G729.
+Tests : `tests/app/simple_reload_tests.cpp` (suite `app/simple` : `projectScenes`, options de lancement, `data<T>` par nom ;
+suite `app/simple/gpu`, OpenGL et Vulkan, bibliothèque de scènes `tests/app/scene_module/scenes.cpp` en trois versions :
+(a) logique changée et valeurs gardées, monitor et `std::atomic` compris, fil de la scène arrêté avant, `reloaded` appelée ; (b) `restart` rappelle `start`, version
+sans `OROSMO_KEEP` relancée ; (c) compilation en erreur (faux compilateur), bibliothèque sans scènes, fichier abîmé : l'ancien
+code continue, puis la bonne version est prise) ; `tests/app/build_scheduler_tests.cpp` (suite `app/build`, (d) : dix
+enregistrements rapprochés donnent une construction, fausse horloge et faux compilateur ; jamais deux à la fois) ;
+`make e2e-init` : `tools/e2e_simple_reload.py` (projet `--simple`, `--reload auto`, `Level::update` modifié, même processus,
+`hud.line` gardé, exécutable intact) et contrôle GAME-07 de la version finale `--simple`.
+Mesures (Linux, GCC 13, Intel Arc, Mesa, headless, 2026-12-03) : remplacement dans le jeu 0,07 à 0,17 ms (tests, OpenGL et
+Vulkan) ; projet `--simple` de `make e2e-init` : enregistrement → nouveau code en marche 7,0 s (construction 5,5 s) ; exemple
+complet (`menu.hpp` modifié, `etat.record` gardé) : 9,5 s machine au repos (construction 8,1 s), 20 à 23 s machine chargée par
+d'autres constructions (19 à 21 s), remplacement 0,1 ms. Corrections trouvées en construisant l'exemple : champs de type
+caractère (`std::in_range` refuse `char` : `detail::fitsIn`), `ViewHost::mountFromLibrary` absent de l'exécutable d'un projet
+simple (`ViewHost::keepLibraryViews`), faux positif `-Wstringop-overflow` de GCC 13 sur `resize` d'un `std::vector<char>` en
+release. Résultats : `make -j8 all-debug` sans avertissement ; `make -j8 demo-test-unit` 677 / 677 cas (302 446 assertions) ;
+suites GPU `app/*`, `renderer/*`, `assets/*`, `anim/*` (OpenGL et Vulkan, `ENGINE_TEST_REQUIRE_GPU=1`) 512 / 512 cas
+(83 924 assertions) ; `make check` vert ; `make -j8 e2e-init E2E_RELOAD_MAX=30` vert ; site : `npm run build` (79 pages),
+`check-links` (7 882 liens), `check-anchors` (2 343 ancres) verts ; ASan + UBSan (après `make fclean` et `make demo-fclean`, cas `API-29`, `API-25`, `API-27` et du
+rechargement des vues `.cui`, OpenGL et Vulkan) : 29 / 29 cas (2 415 assertions), aucun message. Non vérifié : Windows (MinGW) et macOS (G724),
+clang-format (absent du poste), essai dans une vraie fenêtre (F5 au clavier réel).
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

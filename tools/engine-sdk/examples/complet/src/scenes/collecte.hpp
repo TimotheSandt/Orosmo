@@ -27,6 +27,7 @@ struct Collecte : oro::Scene
     int posees = 0; // pour placer la pièce suivante
     float fin = -1.0f; // secondes depuis la fin de la partie ; négatif : on joue
     bool partir = false; // le départ vers le menu est demandé
+    OROSMO_KEEP(hud, joueur, lampe, pieces, temps, score, posees, fin, partir) // gardés quand le code est rechargé
 
     static void actions(oro::Actions &a)
     {

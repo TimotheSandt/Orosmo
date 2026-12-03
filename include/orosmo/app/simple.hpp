@@ -33,8 +33,8 @@
 //   - `Monitor` : runs after the scene at each picture, sees it, and shows an interface above everything (counter, console...).
 //
 // No error to check : a call that fails is logged, and the game stops with the message. Engine side (rules 10 and 13) : no
-// exception, no global state. Scenes live in the executable : changing their code needs a rebuild and a restart (the hot
-// reloaded logic stays in src/game/).
+// exception, no global state. Scenes listed by `OROSMO_SCENES` (src/game/scenes.cpp) are rebuilt and reloaded while the game runs
+// in the debug and dev builds (API-29, simple_reload.hpp) ; those added by `addScene<S>` in `main` live in the executable.
 #pragma once
 
 #include <orosmo/app/application.hpp>
@@ -56,6 +56,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <set>
 #include <span>
@@ -255,6 +256,39 @@ struct SceneLink
 };
 struct ObjectBook; // kind, name and file of each object of a scene (simple_debug.cpp, API-25)
 struct Prepared;   // what a preparation made, taken by the scene it was made for (simple_prepare.cpp, API-27)
+
+// API-29 : a name for a type, the same in the executable and in every version of the game library built by the same compiler
+// (an address per type would differ from one to the other). Without RTTI (docs/03 §7).
+template <class T> const char *typeSignature() noexcept
+{
+#if defined(_MSC_VER) && !defined(__clang__)
+    return __FUNCSIG__;
+#else
+    return __PRETTY_FUNCTION__;
+#endif
+}
+// The key of `data<T>()` and of the board : the name and the size of the type (one changed by a reload is another value, never
+// the old one read with the new layout).
+struct TypeKey
+{
+    std::string name;
+    std::size_t size = 0;
+};
+struct TypeKeyView
+{
+    std::string_view name;
+    std::size_t size = 0;
+};
+struct TypeKeyLess
+{
+    using is_transparent = void;
+    template <class A, class B> bool operator()(const A &a, const B &b) const noexcept
+    {
+        const int order = std::string_view(a.name).compare(std::string_view(b.name));
+        return order != 0 ? order < 0 : a.size < b.size;
+    }
+};
+template <class T> TypeKeyView typeKey() noexcept { return {typeSignature<T>(), sizeof(T)}; }
 } // namespace detail
 
 // What a group can define for its objects (`Group::unset`, `Entity::inherit`).
@@ -715,6 +749,18 @@ struct SceneChange
 class Game;
 class Monitor;
 class Actions;
+// API-29 (simple_reload.hpp) : scenes reloaded while the game runs.
+class Keep;
+class SceneList;
+struct ProjectScenes;
+struct ReloadStats;
+enum class HotReload : std::uint8_t;
+enum class ReloadScene : std::uint8_t;
+namespace detail
+{
+class Keeper;
+struct Reloading;
+} // namespace detail
 
 // ── Threads ──────────────────────────────────────────────────────────────────
 // Given to the code of a thread : when to stop, and how to wait without delaying the stop.
@@ -763,7 +809,7 @@ class Board
         std::shared_ptr<const void> stored = std::make_shared<const T>(std::move(value));
         {
             const std::lock_guard lock(mutex_);
-            values_[&kKey<T>].swap(stored);
+            slot(detail::typeKey<T>()).swap(stored);
         }
         // `stored` holds the previous value : destroyed here, its destructor may use the board.
     }
@@ -773,7 +819,7 @@ class Board
         std::shared_ptr<const void> stored;
         {
             const std::lock_guard lock(mutex_);
-            if (const auto found = values_.find(&kKey<T>); found != values_.end())
+            if (const auto found = values_.find(detail::typeKey<T>()); found != values_.end())
                 stored = found->second;
         }
         return stored ? *static_cast<const T *>(stored.get()) : T{};
@@ -792,9 +838,9 @@ class Board
     ActionsSeen actions() const;
 
   private:
-    template <class T> static inline const char kKey = 0;
+    std::shared_ptr<const void> &slot(detail::TypeKeyView key); // under the lock
     mutable std::mutex mutex_;
-    std::map<const void *, std::shared_ptr<const void>> values_;
+    std::map<detail::TypeKey, std::shared_ptr<const void>, detail::TypeKeyLess> values_; // API-29 : by name, see `typeKey`
     std::string sceneName_;
     ActionsSeen actions_;
 };
@@ -898,6 +944,17 @@ class Scene
     // API-28 : a scene prepared by `prepareScene` is ready (called once, on the current scene and the monitors). Not called
     // when its preparation failed (`sceneProgress(scene).error`).
     virtual void onSceneReady([[maybe_unused]] std::string_view scene) {}
+
+    // API-29 : on the new code, after a reload that kept the values of the scene (`OROSMO_KEEP`, simple_reload.hpp). The threads of
+    // `every` / `startThread` were stopped by the reload : start them again here.
+    virtual void reloaded() {}
+
+    // API-29 : a scene is given room to spare, so that the next version of its code can be built in the same place (the views
+    // that point to its fields go on). Used by `new` and `delete` of every scene ; nothing to call.
+    static void *operator new(std::size_t size);
+    static void *operator new(std::size_t size, std::align_val_t align);
+    static void operator delete(void *object) noexcept;
+    static void operator delete(void *object, std::align_val_t align) noexcept;
 
     // ── What the scene made (API-25) ──
     // Public, so that a monitor reads them : `currentScene()->objects()`. Only what this scene made (shapes, models, objects
@@ -1156,6 +1213,7 @@ class Scene
     friend class Monitor;
     friend class Entity;
     friend class Group;
+    friend class detail::Keeper; // API-29 : a new version of the code takes over what the scene made
     struct Owned; // objects and meshes this scene made, destroyed with it
     bool setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow);
     // Entity and Group handles of this scene.
@@ -1345,7 +1403,7 @@ class Game
     // Same objects as `Scene::data<T>()` (to set them before `run`).
     template <class T> T &data()
     {
-        auto &slot = data_[&kDataKey<T>];
+        auto &slot = dataSlot(detail::typeKey<T>());
         if (!slot)
             slot = std::make_shared<T>();
         return *static_cast<T *>(slot.get());
@@ -1428,6 +1486,21 @@ class Game
     // The tools themselves (open, tab, console commands of your own) ; null when off, not attached, or without interface.
     orosmo::ui::debug::DebugTools *debugTools() noexcept;
 
+    // ── Scenes reloaded while the game runs (API-29, orosmo/app/simple_reload.hpp) ──
+    // The scenes and monitors listed by `OROSMO_SCENES` : `game.addScenes(oro::projectScenes())`, before `run` / `attach`.
+    Game &addScenes(const ProjectScenes &scenes);
+    // When they are rebuilt and reloaded (default : `HotReload::Manual`) ; `--reload auto|manual|off` wins. Later too.
+    Game &setHotReload(HotReload when);
+    HotReload hotReload() const noexcept;
+    // What becomes of the running scene (default : `ReloadScene::KeepState`) ; `--reload-scene keep|restart` wins.
+    Game &setReloadScene(ReloadScene how);
+    ReloadScene reloadScene() const noexcept;
+    // The key that rebuilds and reloads (default F5) : not seen by the game while its scenes come from the game library.
+    Game &setReloadKey(Key key);
+    // Rebuild and reload now (as the key) ; nothing in the final build or with `HotReload::Off`.
+    void reloadNow();
+    ReloadStats reloadStats() const;
+
     // Empty while all is well ; else the first failure (the game is quitting).
     const std::string &error() const noexcept { return error_; }
     // Holds a key down (or lets it go) as if the player did, from the next picture on.
@@ -1436,6 +1509,11 @@ class Game
   private:
     friend class Scene;
     friend class Monitor;
+    friend class SceneList;      // API-29 : declared actions, sounds, preload and type of a listed scene
+    friend class detail::Keeper; // API-29 (simple_reload.cpp)
+    // API-29 : first member, so destroyed last : it keeps every version of the game library loaded whose code made something
+    // still alive (scenes, `data<T>()`, published values) until all of it is gone.
+    std::shared_ptr<detail::Reloading> reload_;
 
     // Sound (simple_audio.cpp).
     friend class Sound;
@@ -1687,9 +1765,9 @@ class Game
     std::array<bool, kKeys> simulated_{};
     bool inFixedStep_ = false;
 
-    // One address per type, without RTTI (docs/03 §7) : `data<T>()` may be called at every physics step.
-    template <class T> static inline const char kDataKey = 0;
-    std::map<const void *, std::shared_ptr<void>> data_;
+    // API-29 : by the name of the type (`detail::typeKey`), the same in the executable and the game library ; without RTTI.
+    std::shared_ptr<void> &dataSlot(detail::TypeKeyView key);
+    std::map<detail::TypeKey, std::shared_ptr<void>, detail::TypeKeyLess> data_;
 };
 
 template <class T> T &Scene::data()
@@ -1702,8 +1780,17 @@ template <class View> void Scene::showView(View view)
     if (monitor_)
     {
         if (ViewHost *host = overlayHost())
-            if (auto shown = host->setLinkedRoot(std::move(view)); !shown)
+        {
+#if defined(OROSMO_CUI_RELOADABLE)
+            // API-29 : built by the game library and rebuilt after each version of it, as the view of a scene.
+            const bool reloadable = app().game() != nullptr && app().game()->hotReloadable();
+            auto shown = reloadable ? host->setRoot(std::move(view)) : host->setLinkedRoot(std::move(view));
+#else
+            auto shown = host->setLinkedRoot(std::move(view));
+#endif
+            if (!shown)
                 game_->fail("showView: " + shown.error().message);
+        }
         return;
     }
     app().setGamepadNavigation(false);
@@ -1727,3 +1814,5 @@ template <class S> S *Monitor::currentScene() const
 }
 
 } // namespace oro
+
+#include <orosmo/app/simple_reload.hpp> // API-29 : `OROSMO_SCENES`, `OROSMO_KEEP`, `projectScenes`

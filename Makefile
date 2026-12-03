@@ -365,6 +365,18 @@ e2e-init:
 	        --capture "$(abspath $(E2E_RUN))/capture-simple" --capture-frames 5 \
 	      && test -s "$(abspath $(E2E_RUN))/capture-simple/ui.png"; \
 	  fi
+	@# API-29 : scènes dans la bibliothèque de jeu (src/game/scenes.cpp) ; la version finale n'a ni constructeur ni chargeur.
+	@syms=$$(nm -C $(E2E_RUN)/simplegame/bin/release/simplegame$(E2E_EXE)) || { echo "e2e-init : nm a échoué, contrôle GAME-07 impossible"; exit 1; }; \
+	    ! printf '%s\n' "$$syms" | grep -E 'orosmo::platform::DynamicLibrary|GameModule::load\(|BuildScheduler|makeProjectBuilder|ViewHost::mountFromLibrary' \
+	    || { echo "e2e-init : code de rechargement dans la version finale (--simple)"; exit 1; }
+	@# API-29 : en debug, programme lancé avec --reload auto, une scène modifiée est recompilée (par le programme) et rechargée sans
+	@# fermer, ses valeurs gardées ; temps mesuré (même limite que GAME-06).
+	cd $(E2E_RUN)/simplegame && $(E2E_ENV) $(MAKE) debug
+	test -n "$$(find $(E2E_RUN)/simplegame/bin/debug \( -name 'game.so' -o -name 'game.dylib' -o -name 'game.dll' \) -print)"
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    $(E2E_SH) python3 tools/e2e_simple_reload.py --project $(E2E_RUN)/simplegame --exe bin/debug/main$(E2E_EXE) \
+	        --max $(E2E_RELOAD_MAX) --record $(E2E_RUN)/simple-reload.txt; \
+	  fi
 	@# A79 L5 : `make debug` construit la logique de jeu (src/game/) en bibliothèque rechargeable, à côté de l'exécutable.
 	test -n "$$(find $(E2E_RUN)/mygame/bin/debug \( -name 'game.so' -o -name 'game.dylib' -o -name 'game.dll' \) -print)"
 	@# `make release` la lie statiquement, sans code de rechargement (GAME-07).
@@ -447,7 +459,7 @@ e2e-init:
 	fi
 	@# Lecture seule tenue jusqu'ici ; droits rendus pour pouvoir effacer build/.
 	chmod -R u+w "$(E2E_ENGINE)"
-	@echo "e2e-init : OK ($(E2E_RUN) : orosmo install --package, moteur en lecture seule dans OROSMO_HOME, orosmo init, make sans ENGINE_DIR (orosmo path), orosmo build --json, orosmo run headless si E2E_RUN_GRAPHICS=1, doctor, Make + CMake, compile_commands.json, exemple minimal)"
+	@echo "e2e-init : OK ($(E2E_RUN) : orosmo install --package, moteur en lecture seule dans OROSMO_HOME, orosmo init, make sans ENGINE_DIR (orosmo path), orosmo build --json, orosmo run headless si E2E_RUN_GRAPHICS=1, scènes --simple rechargées, doctor, Make + CMake, compile_commands.json, exemple minimal)"
 
 # ── API-23 : l'exemple complet de l'API simple, reconstruit vite après une modification ──
 #   make exemple       paquet du moteur (archives de EXEMPLE_TYPE seulement, incrémental) et outil `orosmo` construits ; paquet

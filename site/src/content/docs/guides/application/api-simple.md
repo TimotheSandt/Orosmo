@@ -185,6 +185,74 @@ fige ce temps). Un nouveau `changeScene` pendant l'attente la remplace (la scèn
 message. Les `Monitor` continuent pendant l'attente ; `loadingTarget()` leur dit ce qui est attendu, et `currentScene()` est
 nul tant qu'une scène lancée tout de suite attend son `start`.
 
+## Modifier les scènes en direct
+
+En debug et dev, les scènes d'un projet `orosmo init --simple` sont dans la **bibliothèque de jeu** (`bin/debug/game.so`) :
+le programme la reconstruit et la recharge **sans se fermer**. La liste des scènes s'écrit une fois, dans `src/game/scenes.cpp`,
+et `main` la prend :
+
+```cpp
+// src/game/scenes.cpp : compilé dans la bibliothèque de jeu (lié dans l'exécutable en version finale)
+#include "scenes/level.hpp"
+
+OROSMO_SCENES(scenes)
+{
+    scenes.addScene<Level>("level");
+    scenes.addMonitor<Counter>(); // les Monitor aussi
+}
+```
+
+```cpp
+// src/main.cpp
+int main(int argc, char **argv)
+{
+    Game game("Balle", argc, argv);
+    game.addScenes(projectScenes()); // pas d'addScene<Level> ici : l'exécutable garderait ce code
+    return game.run("level");
+}
+```
+
+**Quand** : `--reload manual` (par défaut) : F5, la commande `reload` de la console (F12) ou `make game` lancé à la main ;
+`--reload auto` : un fichier de `src/` enregistré est recompilé après une seconde sans changement, puis rechargé ; `--reload off`.
+Dans le code : `game.setHotReload(HotReload::Auto)`, `setReloadKey(Key::F6)`.
+
+**Comment** : `--reload-scene keep` (par défaut) : la scène continue avec le nouveau code et garde ses objets, sa vue et les
+valeurs qu'elle nomme ; `--reload-scene restart` : `stop`, puis `start` avec le nouveau code (`data<T>()` reste). Dans le code :
+`game.setReloadScene(ReloadScene::Restart)`.
+
+Une scène nomme ce qu'elle garde avec `OROSMO_KEEP` ; une structure gardée nomme aussi ses champs :
+
+```cpp
+struct HudState
+{
+    std::string line;
+    int score = 0;
+    OROSMO_KEEP(line, score)
+};
+
+struct Level : Scene
+{
+    HudState hud; // montré par la vue : en premier, il ne bouge pas quand on ajoute un champ plus bas
+    Entity ball{};
+    float speedY = 0.0f;
+    OROSMO_KEEP(hud, ball, speedY)
+
+    void reloaded() override { /* après un rechargement gardé : relancer every / startThread */ }
+    // ...
+};
+```
+
+Les valeurs sont recopiées **par nom**, jamais octet par octet : un champ nouveau ou dont le type a changé prend sa valeur par
+défaut (avec un message), un nombre se convertit (`int` en `float`...). Types gardés : booléens, entiers, réels, `enum class`,
+`std::string`, `Vec2`/`Vec3`/`Vec4`, `Position`, `Quat`, `Color`, `Entity`, `Group`, `std::atomic`, `std::vector` /
+`std::array` / `std::optional` de ces types, et structures qui ont leur `OROSMO_KEEP`. Une scène sans `OROSMO_KEEP`, dont la
+classe a changé de nom, ou dont la vue pointe vers un champ qui a bougé, est relancée, avec un message.
+
+Les fils de la scène (`every`, `startThread`) sont arrêtés avant le remplacement : relancez-les dans `reloaded()`. Si la
+compilation échoue, l'ancien code continue ; l'erreur s'affiche en haut à droite et dans le journal, et la correction suivante
+recharge. Les vues `.cui` enregistrées sont reconstruites de la même façon. `game.reloadStats()` donne le nombre de
+constructions et de rechargements et les durées (sur l'exemple complet : 8 s de compilation, 0,1 ms de remplacement).
+
 ## Actions
 
 Dire ce que le joueur veut faire, à part des touches qui le disent. Une scène déclare les siennes dans une fonction
@@ -762,7 +830,9 @@ Dessinés seuls, un appel chacun : les modèles (un par maillage du modèle), le
 - Son : les fichiers sont lus en entier en mémoire au premier appel (environ 23 Mo par minute de stéréo), sans lecture en
   continu ; pas d'échos, pas d'effet Doppler.
 - Matériaux PBR complets (relief, métal...) et sauvegarde d'une scène passent encore par `app()`.
-- Modifier le code d'une scène demande de reconstruire et relancer le programme.
+- Scènes en direct : les `Service` ne sont pas rechargés ; pas de pointeurs, de `map` ni de poignées autres qu'`Entity` et
+  `Group` dans `OROSMO_KEEP` ; chaque version de la bibliothèque reste chargée jusqu'à la fin ; un `Monitor` ajouté par `main` ne
+  voit pas les scènes de la bibliothèque ; Windows et macOS non vérifiés (G720 à G729).
 - Outils de debug (F12) : le profileur reçoit la durée de chaque image, sans séparer processeur et carte graphique ; la
   liste des entités en montre 200 au plus ; un objet sans nom n'y est reconnu que par son genre (G690, G691).
 - Appels de dessin : les modèles et les formes texturées ne sont ni instanciés ni préchauffés ; les formes fixes ne sont pas

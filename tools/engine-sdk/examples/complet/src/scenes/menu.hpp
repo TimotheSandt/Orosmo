@@ -14,6 +14,7 @@ struct Menu : oro::Scene
     MenuState etat;
     oro::Entity decor{};
     float angle = 0.0f;
+    OROSMO_KEEP(etat, decor, angle) // gardés quand le code est rechargé
 
     // Ce que le menu lit : préparé par les scènes qui y reviennent (`changeSceneWhenReady("menu")`, collecte.hpp).
     static void preload(oro::Preload &p)

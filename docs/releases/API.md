@@ -41,6 +41,7 @@ fait de scènes (une classe, une chargée à la fois). Guide : `site/src/content
 | 26 | Plus de gel, une forme = un appel de dessin | programmes récepteurs d'ombre partagés (`ShadowFeature`) ; cubes, sphères et plans instanciés (maillage unité par genre et par scène, `MeshRenderer::size` / `color`) : un appel par genre, ombres comprises (`ObjectSet` des casters `kInstanced`, chaque instance à sa place) ; `Shadow::Static` en lot instancié figé ; `Entity::setInstanced(false)`, `Scene::setInstanced` / `instancedOf` ; préchauffage (`Game::setWarmUp`, `SceneRenderSystem::prepare`, `InstanceRenderer::preparePipeline`, `ShadowFeature::prepareCasterPipelines`) ; `FrameStats::drawCalls` / `instances` / `shadowDrawCalls`, profileur F12 et compteur de l'exemple ; cache SPIR-V sur disque (`ApplicationSettings::shaderCache`). Ajouter une balle ombrée : 120 à 270 ms → moins de 7 ms ; 100 balles et un sol : 101 appels et 400 appels d'ombre → 2 et 4 (A110, G692 à G698) | `API-26` (`tests/app/simple_instancing_tests.cpp`), `make e2e-init` |
 | 27 | Préparer une scène sans figer le jeu | `static void preload(Preload &)` (`model`, `object`, `group`, `texture`, `sound`, `copies`) ; `prepareScene` / `sceneProgress` / `dropPreparedScene` (sur `Game` et `Scene`), `SceneProgress`, `PrepareState`, `Game::setPrepareBudget`, `Game::loadStats` ; un fil lit et décode, le fil principal fait modèles, textures et préchauffage dans un budget par image ; `changeScene` attend une scène en préparation (la scène actuelle continue), puis `start` ne relit rien ; moteur : `assets::decodeTexture`, `TextureCache::provide` ; exemple : le menu prépare la balle et montre la progression ; correction : un modèle sans peau ne charge plus `skin.comp` (A111, G699 à G703) | `API-27` (`tests/app/simple_prepare_tests.cpp`, `tests/assets/texture_loading_tests.cpp`), `make e2e-init` |
 | 28 | Réponses de l'auteur : noms des sons, salves de sons, transitions de scène | sons déclarés joués par `playSound("rebond")`, `playSoundAt`, `playSoundOn` (nom déclaré d'abord, sinon fichier ; ni l'un ni l'autre : message une fois ; `play` / `playAt` / `playOn` retirés) ; `SoundDesc::maxPerCooldown` ; `changeScene(nom, SceneChange)`, `WhileLoading` (`Stay`, `LoadingScene`, `StartAnyway`), `Game::setLoadingScene` / `setWhileLoading` / `loadingTarget`, `Scene::loading`, `onSceneReady`, `sceneReady`, `changeSceneWhenReady` ; exemple complet : écran de chargement (`scenes/chargement.hpp`), fin de la collecte en « porte », `maxPerCooldown = 3` ; `make exemple` en debug par défaut, touche des outils dans une version finale : un message ; A110 confirmé | `tests/app/simple_declared_sound_tests.cpp`, `simple_transition_tests.cpp`, `simple_debug_tests.cpp` (`API-28`) ; A112 ; G704 à G707 |
+| 29 | Modifier les scènes en direct | scènes et `Monitor` d'un projet de l'API simple dans la bibliothèque de jeu en debug et dev (`OROSMO_SCENES`, `Game::addScenes(oro::projectScenes())`, liées dans l'exécutable en version finale) ; construction lancée par le programme (`make game`, `app::BuildScheduler` : 1 s de calme, une à la fois) ; `--reload auto\|manual\|off` / `Game::setHotReload` (défaut `manual` : F5, commande `reload`, `make game` à la main) ; `--reload-scene keep\|restart` / `Game::setReloadScene` ; valeurs nommées par `OROSMO_KEEP` relues par nom (`oro::Keep`), scène reconstruite à la même place, vues gardées, `Scene::reloaded()` ; erreur de compilation : l'ancien code continue, erreur à l'écran et au journal ; `data<T>()` rangé par nom de type ; `Game::reloadStats` ; modèle `--simple` et exemple complet passés à `src/game/scenes.cpp` (A113, G603 fermé, G720 à G729) | `API-29` (`tests/app/simple_reload_tests.cpp`, `tests/app/build_scheduler_tests.cpp`), `make e2e-init` (`tools/e2e_simple_reload.py`) |
 
 Les noms `API-nn` sont des numéros de lot de ce jalon, pas des identifiants de `docs/02` : aucun état de `docs/02` n'est
 modifié ici.
@@ -141,6 +142,9 @@ Choix pris sans réponse de l'auteur ; le détail est dans `docs/QUESTIONS.md`.
 - **A111** (lot 27) : noms de `Preload`, un fil par préparation, budget de 4 ms par image, la scène actuelle continue pendant
   l'attente (pas d'écran d'attente), ce qui est préparé gardé jusqu'à la fin de la scène (ou du jeu si jamais lancée), une
   préparation n'arrête jamais le jeu, verrou du premier transcodage KTX2.
+- **A113** (lot 29) : rechargement `manual` par défaut (F5), `keep` par défaut, transfert par nom (`OROSMO_KEEP`) jamais
+  par copie de mémoire, scène reconstruite à la même place (1,5 fois sa taille réservée), relance avec message sinon, toutes
+  les versions de la bibliothèque gardées chargées, `data<T>()` par nom de type, `Service` non rechargés.
 - **Module `app`** (A79, choix 3, déjà en attente depuis M8) : toute l'API simple y est.
 - **Numéro de version** de ce jalon, et `docs/releases` sous le nom `API`.
 
@@ -148,9 +152,8 @@ Choix pris sans réponse de l'auteur ; le détail est dans `docs/QUESTIONS.md`.
 
 | Sujet | État | Manque |
 | --- | --- | --- |
-| Rechargement à chaud des scènes | non fait, reporté | G603 |
 | Matériaux PBR complets, sauvegarde d'une scène | passent encore par `app()` | G602 |
-| Interface d'un `Monitor` sans entrées ni rechargement | non fait | G606 |
+| Interface d'un `Monitor` sans entrées (rechargée depuis le lot 29) | non fait | G606 |
 | Temps GPU dans `frameStats` | non fait | G607 |
 | Garde contre les fils qui tournent seuls | partielle | G608, G610 |
 | Niveaux de détail | une copie par objet, `setLod` pour les modèles seulement, bascule nette | G612 à G614 |
@@ -158,6 +161,7 @@ Choix pris sans réponse de l'auteur ; le détail est dans `docs/QUESTIONS.md`.
 | Son | pas de lecture en continu, pas d'échos, ni Doppler, ni devant / derrière | G640 à G645 |
 | Appels de dessin (lot 26) | modèles et formes texturées ni instanciés ni préchauffés, pas d'AOV en instancié, pas de fusion des formes fixes, SPIR-V non compilés au build, pipelines de programmes morts gardés | G692 à G698 |
 | Préparer une scène (lot 27) | une étape (un modèle) d'un coup, pipelines des modèles non préchauffés, pas de préparation avant `run` ni des modèles fabriqués par le programme, pas d'écran d'attente fourni, un programme de calcul par modèle à peau | G699 à G703 |
+| Modifier les scènes en direct (lot 29) | `Service` non rechargés, types gardés limités, pointeurs des vues vérifiés en partie, versions de la bibliothèque gardées en mémoire, Windows et macOS non vérifiés, `data<T>()` par nom, actions et sons remis, `Monitor` de l'exécutable aveugle aux scènes de la bibliothèque, un seul fichier compilé | G720 à G729 |
 | Remarques de revue non traitées | notées | G625 |
 | Tests liés à l'horloge réelle | peuvent échouer sur une machine très chargée | G646 |
 | Partie non rejouable si le rythme de physique change | limite | G600 |

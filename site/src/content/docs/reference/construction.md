@@ -42,6 +42,14 @@ enregistré, puis recrée l'interface en gardant focus, défilement et sections 
 s'affiche en notification. Si les champs d'une vue changent (`@Mutable`, `@Snapshot`, `@cui-cpp`), relancez le programme
 reconstruit. `make CUI_IN_GAME=0` garde les vues dans l'exécutable seulement.
 
+Projet de l'API simple (`orosmo init --simple`, lot 29) : `src/game/scenes.cpp` (`OROSMO_SCENES`) met les scènes et les
+`Monitor` dans cette bibliothèque. Le programme lance lui-même `make game BUILD_TYPE=<type>` dans son projet
+(`<projet>/bin/<type>/<programme>`) : sur F5 ou la commande `reload` (`--reload manual`, par défaut), sur un enregistrement
+dans `src/` après une seconde sans changement (`--reload auto`), jamais deux à la fois ; il observe alors aussi les `.cui` et
+ne lance pas de seconde construction pour eux ; une bibliothèque refaite à la main (`make game`) est prise aussi. `--reload off` :
+rien n'est observé. La version finale (`make release`) lie les scènes dans l'exécutable, sans `make` ni chargeur. Voir
+[Modifier les scènes en direct](/guides/application/api-simple/#modifier-les-scènes-en-direct).
+
 ### Trouver le moteur
 
 Le `Makefile` choisit `ENGINE_DIR` dans cet ordre :
