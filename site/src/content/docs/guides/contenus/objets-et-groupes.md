@@ -42,6 +42,7 @@ assets/
     "importance": "normal",
     "maxDistance": 50,
     "static": false,
+    "receive": true,
     "lod": [ { "mesh": "quad_shadow.glb", "distance": 15 } ]
   }
 }
@@ -59,6 +60,7 @@ assets/
 | `lod[]` | Autres maillages à partir d'une distance (strictement croissante). | `setLod` |
 | `autoLod` | Niveaux fabriqués par simplification du maillage de base : `ratios` (part des triangles gardée, décroissante), `distances` (même nombre), `error` (facultatif). | `setLod` |
 | `shadow.cast`, `shadow.static` | L'objet projette une ombre ; il ne bouge pas. | `setCastShadows`, `setStatic` |
+| `shadow.receive` | L'objet reçoit les ombres (défaut : oui) ; `false` : aucune ombre ne l'assombrit, il projette toujours la sienne. Facultatif : un fichier qui ne le dit pas (écrit avant) reçoit. | `setShadow(Shadow::NoReceive)` |
 | `shadow.mode` | `ordinary` ou `dedicated`. | `setShadow` |
 | `shadow.importance` | `hero`, `normal`, `minor`. Appliquée d'abord : `mode` et `maxDistance` écrits à côté l'emportent. | `setShadowImportance` |
 | `shadow.maxDistance` | Distance maximale de l'ombre, en mètres (`0` : pas de limite). | `setShadowMaxDistance` |
@@ -132,7 +134,7 @@ Group autre = loadGroup("scene", {.position = Vec3{0, 0, -20}}); // le code l'em
 ```
 
 - **Ce que règle le fichier d'un objet est son choix** (comme `setShadow` dans le code) : il l'emporte sur son groupe.
-- Les **`defaults` du groupe** (ombre : `cast`, `static`, `mode`, `importance`, `maxDistance`) deviennent les réglages du
+- Les **`defaults` du groupe** (ombre : `cast`, `static`, `receive`, `mode`, `importance`, `maxDistance`) deviennent les réglages du
   `Group` rendu : `decor.setShadow(...)` les change ensuite pour tous les objets qui ne les ont pas écrits eux-mêmes. Les
   `defaults` qui touchent la géométrie (niveaux de détail, matériau, échelle) sont fusionnés dans chaque objet.
 - Le groupe est à (0, 0, 0) si ni le fichier ni le code ne le placent ; ses objets y sont placés par leur entrée.
