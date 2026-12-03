@@ -171,6 +171,11 @@ la scène et son nombre d'objets, objets nommés dans `balle.hpp`, README « F12
 Tests : 7 cas `API-25` (`tests/app/simple_debug_tests.cpp` : 2 sans GPU, 5 dans `app/simple/gpu`, OpenGL et Vulkan).
 Résultats (Linux, GCC 13, 2026-12-03) : `make -j8 all-debug` sans avertissement ; `make -j8 demo-test-unit` 665 / 665 cas (302 287 assertions) ; suites `app/*` 131 / 131 cas (6 871 assertions, OpenGL et Vulkan, `ENGINE_TEST_REQUIRE_GPU=1`) ; `make check` vert ; `make -j8 e2e-init E2E_RELOAD_MAX=30` vert (capture `capture-exemple-debug` regardée : le compteur affiche « scène menu : 7 objets »). Non vérifié : outils ouverts dans une vraie fenêtre (souris et clavier pris, G690), ASan / UBSan des nouveaux cas, Windows et macOS, clang-format (absent du poste).
 
+Réunion des lots 23 à 25 (branche `feat/API-23-25-integration`, 2026-12-03) : documents fusionnés, compteur de l'exemple avec les lignes
+scène, physique et temps par image ; le profileur de F12 montre `physicsStats` et les durées `update` / affichage (G690 corrigé en partie).
+Résultats (Linux, GCC 13) : `make -j8 all-debug` sans avertissement ; `make -j8 demo-test-unit` 667 / 667 cas ; suites GPU `app/*`,
+`renderer/*`, `assets/*`, `anim/*` (`ENGINE_TEST_REQUIRE_GPU=1`) 487 / 487 cas ; `make check` vert ; `make -j8 e2e-init E2E_RELOAD_MAX=30` vert.
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de
