@@ -500,11 +500,61 @@ Un `Monitor` est une scène qu'on ne quitte jamais : il passe après la scène �
 `currentScene<Niveau>()`), et peut tout ce qu'une scène peut. Il ne tourne pas sur un fil : un traitement long retient
 l'image. Son interface est dessinée au-dessus mais ne reçoit pas encore les clics.
 
+## Voir ce qui se passe : outils de debug et liste des objets
+
+**F12** ouvre les outils de debug du moteur dans tout jeu `Game` (ceux de la démo, [Outils de debug](/guides/interface/outils-debug/)) :
+
+| Onglet | Ce qu'on y voit |
+| --- | --- |
+| Console | le journal du moteur ; commandes `help`, `objects` (les objets de la scène), `scene` (son nom) et `scene menu` (en changer), `quit` |
+| Widgets | l'arbre de l'interface affichée (`showView`) |
+| Entities | les entités du monde avec leurs composants (position, maillage, lumière...), modifiables ; un objet nommé montre son nom : « balle (sphere) » |
+| Profiler | la scène et son nombre d'objets, les monitors, la durée des images, le rythme de la physique, puis les mesures nommées du moteur |
+
+Ils sont là en debug et en dev, pas dans la version finale. Ce qu'ils prennent ne va pas au jeu : la souris au-dessus du
+panneau, le clavier pendant qu'on écrit dans la console, et la touche qui les ouvre.
+
+```cpp
+game.setDebugTools(true);          // aussi dans la version finale (false : jamais)
+game.setDebugToolsKey(Key::F9);    // une autre touche
+game.debugTools()->console().add("vie", "vie : remet la vie à 100", ...); // une commande à vous
+```
+
+Depuis le code, la scène dit ce qu'elle contient : seulement ce qu'elle a créé (formes, modèles, objets de fichiers,
+lumières), dans l'ordre de création, sans les entités internes du moteur.
+
+```cpp
+cube({.position = {0, 1, 0}}).setName("caisse");    // un nom à vous
+Entity caisse = find("caisse");                     // le premier objet de ce nom (vide : aucun)
+
+for (const ObjectInfo &o : objects())               // une copie de l'état actuel
+    std::println("{} {} à {} {}", o.name, kindName(o.kind), o.position.x, o.group);
+std::size_t n = objectCount();
+```
+
+`ObjectInfo` donne la poignée (`entity`), le genre (`kind` : `Cube`, `Sphere`, `Plane`, `Model`, `File`, `SunLight`,
+`PointLight`, `AmbientLight`), le nom, la position, la visibilité (une lumière : toujours vraie), le nom du groupe et le fichier
+(`model("hero.glb")` : le chemin ; `object("props/rocher")` : le nom). `objects`, `objectCount` et `find` sont publics : un
+`Monitor` les lit sur la scène en cours.
+
+```cpp
+struct Compteur : Monitor
+{
+    void update(float) override
+    {
+        if (const Scene *scene = currentScene())
+            etat.scene = std::format("{} : {} objets", sceneName(), scene->objectCount());
+    }
+};
+```
+
 ## Limites
 
 - Son : les fichiers sont lus en entier en mémoire au premier appel (environ 23 Mo par minute de stéréo), sans lecture en
   continu ; pas d'échos, pas d'effet Doppler.
 - Matériaux PBR complets (relief, métal...) et sauvegarde d'une scène passent encore par `app()`.
 - Modifier le code d'une scène demande de reconstruire et relancer le programme.
+- Outils de debug (F12) : le profileur reçoit la durée de chaque image, sans séparer processeur et carte graphique ; la
+  liste des entités en montre 200 au plus ; un objet sans nom n'y est reconnu que par son genre (G690, G691).
 - Objets et groupes en fichiers : relus à chaque appel (pas de cache), pas de rechargement à chaud des JSON ; un groupe de fichier
   imbriqué devient un seul `Group` (G663 à G665).

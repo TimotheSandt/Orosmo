@@ -25,7 +25,21 @@ apps/demo/bin/debug/main --debug-tools --debug-tab entities   # ouverts au déma
 
 F12 ouvre et ferme les outils. La console a toujours la commande `help` ; celle de la démo y ajoute `hud`, `ui`, `camera` et `quit`.
 
-## Dans une application
+## Dans un jeu de l'API simple
+
+Tout jeu `oro::Game` les a, ouverts par F12, en debug et en dev (`Game::setDebugTools`, `setDebugToolsKey`) : voir
+[API simple](/guides/application/api-simple/), « Voir ce qui se passe ». Les entités nommées par `Entity::setName` montrent leur
+nom, l'onglet Profiler commence par la scène et son nombre d'objets, et la console a `objects`, `scene` et `quit`.
+
+## Avec `app::Application`
+
+`Application::enableDebugTools()` les crée (police et thème de l'application), inspectant `world()` et l'interface racine. Ouverts
+(`debugTools()->open()` ou `toggle()` sur une touche de votre choix), ils passent avant l'interface : la souris et le clavier
+qu'ils prennent ne lui vont pas, et ils sont dessinés au-dessus de tout. `disableDebugTools()` les détruit. Deux appels de plus
+pour une application : `setEntityLabel` (un nom par entité, en tête de sa ligne) et `setProfilerLines` (lignes en tête de l'onglet
+Profiler).
+
+## Dans une application (à la main)
 
 ```cpp
 #include <orosmo/ui/debug_tools.hpp>
