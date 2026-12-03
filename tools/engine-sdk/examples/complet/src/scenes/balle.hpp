@@ -62,12 +62,13 @@ struct Balle : oro::Scene
     }
 
     // Les sons de la scène, déclarés comme les actions et lus au démarrage de la scène (un fichier absent arrête le jeu tout
-    // de suite, pas au premier rebond). Le rebond se joue souvent, et parfois pour beaucoup de balles en même temps : il est
-    // ignoré s'il a déjà été lancé il y a moins de 50 ms à moins d'un mètre, et quatre au plus s'entendent à la fois (le plus
-    // ancien est coupé). `soundStats("rebond")` dit combien ont été ignorés, pour régler ces valeurs.
+    // de suite, pas au premier rebond), puis joués par leur nom : `playSoundAt("rebond", ...)`. Le rebond se joue souvent, et
+    // parfois pour beaucoup de balles en même temps : au même endroit (moins d'un mètre), trois au plus sont lancés en 50 ms,
+    // les suivants sont ignorés ; huit au plus s'entendent à la fois (le plus ancien est coupé). `soundStats("rebond")` dit
+    // combien ont été ignorés, pour régler ces valeurs.
     static void sounds(oro::Sounds &s)
     {
-        s.add("rebond", "sons/rebond.ogg", {.volume = 0.6f, .cooldown = 0.05f, .radius = 1.0f, .maxVoices = 4});
+        s.add("rebond", "sons/rebond.ogg", {.volume = 0.6f, .cooldown = 0.05f, .radius = 1.0f, .maxVoices = 8, .maxPerCooldown = 3});
     }
 
     // Ce que la scène utilisera, lu et fait à l'avance par `prepareScene("balle")` (le menu l'appelle dès son ouverture) : le
@@ -190,7 +191,7 @@ struct Balle : oro::Scene
             if (choc[i])
             {
                 choc[i] = 0;
-                playAt("rebond", positionOf(balles[i])); // le son déclaré plus haut, avec ses règles
+                playSoundAt("rebond", positionOf(balles[i])); // le son déclaré plus haut (son nom), avec ses règles
             }
         if (started("retour")) // action commune, déclarée dans main
             changeScene("menu");

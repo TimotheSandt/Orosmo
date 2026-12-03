@@ -23,7 +23,7 @@
 //
 // Sound : `playSound`, `playSoundAt`, `playSoundOn`, `playMusic` ; volumes, categories and obstacles (simple_audio.hpp).
 // Sounds declared by name like the actions (`static void sounds(Sounds &)`, `game.sounds()`), with rules against repetition and
-// a limit of voices : `play`, `playAt`, `playOn`, `soundStats`. Does the physics keep up : `physicsStats`.
+// a limit of voices, played by the same calls : `playSound("bounce")` ; `soundStats`. Does the physics keep up : `physicsStats`.
 // A scene prepared in advance (`static void preload(Preload &)`, `prepareScene`, `sceneProgress`) starts without freezing.
 //
 // Alongside the scenes, for the whole game (added in main, started by `run`) :
@@ -534,7 +534,8 @@ class Actions
 //         s.add("bounce", "sounds/bounce.ogg", {.volume = 0.6f, .cooldown = 0.05f, .radius = 1.0f, .maxVoices = 4});
 //     }
 //
-// then plays them : `play("bounce")`, `playAt("bounce", where)`, `playOn("bounce", object)`. Sounds common to all scenes :
+// then plays them by the calls that play a file : `playSound("bounce")`, `playSoundAt("bounce", where)`,
+// `playSoundOn("bounce", object)` (a declared name is looked for first ; else it is a file). Sounds common to all scenes :
 // `game.sounds().add(...)` ; a scene's own sound of the same name hides the common one. The files are read when the scene
 // starts (the common ones and the monitors' when the game starts) : a missing file stops the game then, not at the first play.
 // What happens when a sound has all its voices : `WhenFull`.
@@ -556,20 +557,23 @@ struct SoundDesc
     float distance = 2.0f;                      // placed sounds : full volume up to there, half each time it doubles
     float range = 0.0f;                         // placed sounds : silent beyond (0 : no limit)
     std::optional<AfterDestroy> afterDestroy{}; // of `playOn`
-    // Against repetition : played again less than `cooldown` after one of its plays, less than `radius` from it, it is
-    // ignored (counted in `SoundStats::tooSoon`). `radius` 0 : wherever. A sound that is not placed is near every other.
+    // Against repetition : played again less than `cooldown` after `maxPerCooldown` of its plays, less than `radius` from
+    // each, it is ignored (counted in `SoundStats::tooSoon`). `radius` 0 : wherever. A sound that is not placed is near every
+    // other. `maxPerCooldown` (1 by default, less : 1) : so many plays are heard together in the same place before the rest is
+    // ignored (ten balls bouncing on the same spot : three are heard with 3).
     float cooldown = 0.0f;
     float radius = 0.0f;
     int maxVoices = 0;                   // at most so many of it at once (0 : no limit)
+    int maxPerCooldown = 1;              // plays accepted within `cooldown` and `radius` of each other
     WhenFull whenFull = WhenFull::StopOldest;
 };
 
-// What became of the plays of a declared sound : to tune `cooldown`, `radius` and `maxVoices`. Those of a scene start again
+// What became of the plays of a declared sound : to tune `cooldown`, `radius`, `maxVoices` and `maxPerCooldown`. Those of a scene start again
 // from zero each time it is entered ; the common ones and a monitor's count for the whole game.
 struct SoundStats
 {
     std::uint64_t played = 0;
-    std::uint64_t tooSoon = 0; // ignored : `cooldown` and `radius`
+    std::uint64_t tooSoon = 0; // ignored : `cooldown`, `radius` and `maxPerCooldown`
     std::uint64_t tooMany = 0; // ignored : `maxVoices` with `WhenFull::Refuse`
     std::uint64_t cut = 0;     // voices stopped to make room (`WhenFull::StopOldest`)
     std::uint64_t ignored() const noexcept { return tooSoon + tooMany; }
@@ -1002,19 +1006,22 @@ class Scene
     bool setShadowLod(Entity object, std::vector<DetailLevel> levels);
 
     // ── Sound (simple_audio.hpp) ──
-    // Files : WAV, MP3, FLAC, OGG ; relative paths from the program, then its resources. A change of scene stops everything.
-    // A file that cannot be played stops the game with its name. `Sound` may be kept or ignored.
-    Sound playSound(const std::string &file, const SoundOptions &options = {}); // not placed : heard the same everywhere
-    Sound playSoundAt(const std::string &file, Position where, const SoundOptions &options = {});
+    // `sound` : the name of a sound declared by `static void sounds(Sounds &)` or `game.sounds()` (the scene's or the
+    // monitor's, else the common one), looked for first : played with its rules (an empty `Sound` when they ignore it) ;
+    // else a file : WAV, MP3, FLAC, OGG, relative paths from the program, then its resources. Neither a declared name nor an
+    // existing file : logged once, nothing is played, the game goes on. A file that exists but cannot be played stops the
+    // game with its name. `options` given with a declared name : its fields that are not the defaults replace the
+    // declaration's (`{.volume = 0.3f}` : quieter, the rest and the rules as declared). A change of scene stops everything.
+    // `Sound` may be kept or ignored.
+    Sound playSound(const std::string &sound); // not placed : heard the same everywhere
+    Sound playSound(const std::string &sound, const SoundOptions &options);
+    Sound playSoundAt(const std::string &sound, Position where);
+    Sound playSoundAt(const std::string &sound, Position where, const SoundOptions &options);
     // From the object, which it follows. What happens when the object is destroyed : `setSoundsAfterDestroy`.
-    Sound playSoundOn(const std::string &file, Entity object, const SoundOptions &options = {});
-    Sound playMusic(const std::string &file, const SoundOptions &options = {}); // not placed, loops, mix `Music`
-    // A sound declared by `static void sounds(Sounds &)` or `game.sounds()`, by its name : the scene's (or the monitor's),
-    // else the common one. Ignored (an empty `Sound`) when its rules say so ; an unknown name is logged once and plays nothing.
-    Sound play(const std::string &sound);
-    Sound playAt(const std::string &sound, Position where);
-    Sound playOn(const std::string &sound, Entity object);
-    SoundStats soundStats(std::string_view sound) const; // zero for an unknown name
+    Sound playSoundOn(const std::string &sound, Entity object);
+    Sound playSoundOn(const std::string &sound, Entity object, const SoundOptions &options);
+    Sound playMusic(const std::string &file, const SoundOptions &options = {}); // a file ; not placed, loops, mix `Music`
+    SoundStats soundStats(std::string_view sound) const; // of a declared sound ; zero for an unknown name
 
     // Volumes (0 to 4, 1 : as recorded), of the whole game : they stay from one scene to the next.
     void createSoundCategory(std::string_view name, Mix parent = Mix::Effects); // again : the volume stays
@@ -1386,8 +1393,11 @@ class Game
     std::vector<Sound> soundsMatching(const char *call, const std::string_view *category, const Mix *mix, const Entity *object);
     // Declared sounds : read their files (false and the game stopped if one is missing), play one by its rules.
     bool preloadSounds(Sounds &sounds, const std::string &owner);
-    Sound playDeclared(Scene &owner, std::string_view name, const Position *where, const Entity *object, const char *call);
-    Sounds::Entry *findSound(Scene &owner, std::string_view name, const char *call);
+    // `playSound` (API-28) : a declared name first, else a file ; neither : logged once.
+    Sound playNamed(Scene &owner, const std::string &sound, const SoundOptions *options, const Position *where, const Entity *object,
+                    const char *call);
+    Sound playDeclared(Scene &owner, Sounds::Entry &entry, const SoundOptions *options, const Position *where, const Entity *object);
+    Sounds::Entry *findSound(Scene &owner, std::string_view name);
     // Time of the game for the declared sounds : the steps of the physics, and the share of the next one in `update`.
     double soundClock() const noexcept;
     Sounds commonSounds_;

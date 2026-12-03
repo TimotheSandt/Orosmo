@@ -1,4 +1,5 @@
-// API-23 : declared sounds (`static void sounds`, `game.sounds()`, `play` / `playAt` / `playOn`) and `physicsStats`.
+// API-23 : declared sounds (`static void sounds`, `game.sounds()`, played by `playSound` / `playSoundAt` / `playSoundOn` since
+// API-28) and `physicsStats`. API-28 : a declared name first, else a file ; `maxPerCooldown`.
 // Driven by a manual clock (no real time) ; no sound card (headless). GPU tests, skipped without a device.
 #include <doctest/doctest.h>
 
@@ -14,6 +15,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <utility>
@@ -32,9 +34,9 @@ struct Room : Scene
     using Scene::changeScene;
     using Scene::frameStats;
     using Scene::physicsStats;
-    using Scene::play;
-    using Scene::playAt;
-    using Scene::playOn;
+    using Scene::playSound;
+    using Scene::playSoundAt;
+    using Scene::playSoundOn;
     using Scene::position;
     using Scene::soundStats;
     using Scene::stopSounds;
@@ -57,6 +59,8 @@ struct Declared : Room
         s.add("engine", tone, {.loop = true, .maxVoices = 2});
         s.add("alarm", tone, {.loop = true, .maxVoices = 1, .whenFull = WhenFull::Refuse});
         s.add("shared", tone, {.volume = 0.25f}); // hides the common one
+        // API-28 : ten balls on the same spot, three heard.
+        s.add("burst", tone, {.cooldown = 0.05f, .radius = 1.0f, .maxVoices = 8, .maxPerCooldown = 3});
     }
 };
 
@@ -164,29 +168,29 @@ TEST_SUITE("app/simple/gpu")
             Harness h(backend);
             Room &room = h.start("declared");
             h.frames(1);
-            Sound first = room.playAt("tick", {0, 0, -8});
+            Sound first = room.playSoundAt("tick", {0, 0, -8});
             CHECK(first.playing());
             CHECK(first.volume() == doctest::Approx(0.8f));
-            CHECK_FALSE(room.playAt("tick", {0.5, 0, -8}).playing()); // same picture, 0.5 m away : too near
-            CHECK(room.playAt("tick", {3, 0, -8}).playing());          // 3 m away : heard
-            CHECK_FALSE(room.play("tick").playing());                  // not placed : near every other
-            CHECK_FALSE(room.playOn("tick", room.car).playing());      // the car is at (0, 0, -8)
+            CHECK_FALSE(room.playSoundAt("tick", {0.5, 0, -8}).playing()); // same picture, 0.5 m away : too near
+            CHECK(room.playSoundAt("tick", {3, 0, -8}).playing());          // 3 m away : heard
+            CHECK_FALSE(room.playSound("tick").playing());                  // not placed : near every other
+            CHECK_FALSE(room.playSoundOn("tick", room.car).playing());      // the car is at (0, 0, -8)
             SoundStats stats = room.soundStats("tick");
             CHECK(stats.played == 2);
             CHECK(stats.tooSoon == 3);
             CHECK(stats.ignored() == 3);
 
             h.frames(2); // 33 ms of the game : still too soon
-            CHECK_FALSE(room.playAt("tick", {0.2, 0, -8}).playing());
+            CHECK_FALSE(room.playSoundAt("tick", {0.2, 0, -8}).playing());
             h.frames(2); // 67 ms : again
-            CHECK(room.playAt("tick", {0.2, 0, -8}).playing());
+            CHECK(room.playSoundAt("tick", {0.2, 0, -8}).playing());
             CHECK(room.soundStats("tick").played == 3);
             CHECK(room.soundStats("tick").tooSoon == 4);
             // Real time does not count : many quick plays in one picture, one only is heard.
             h.frames(10);
             int heard = 0;
             for (int i = 0; i < 20; ++i)
-                heard += room.playAt("tick", {0, 0, -8}).playing() ? 1 : 0;
+                heard += room.playSoundAt("tick", {0, 0, -8}).playing() ? 1 : 0;
             CHECK(heard == 1);
             CHECK(h.game.error().empty());
         }
@@ -200,9 +204,9 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Harness h(backend);
             Room &room = h.start("declared");
-            Sound a = room.play("engine");
-            Sound b = room.play("engine");
-            Sound c = room.play("engine"); // a fades out in 10 ms
+            Sound a = room.playSound("engine");
+            Sound b = room.playSound("engine");
+            Sound c = room.playSound("engine"); // a fades out in 10 ms
             CHECK(c.playing());
             CHECK(room.soundStats("engine").cut == 1);
             h.frames(2);
@@ -211,13 +215,13 @@ TEST_SUITE("app/simple/gpu")
             CHECK(c.playing());
             CHECK(room.soundStats("engine").played == 3);
 
-            Sound alarm = room.play("alarm");
+            Sound alarm = room.playSound("alarm");
             CHECK(alarm.playing());
-            CHECK_FALSE(room.play("alarm").playing());
+            CHECK_FALSE(room.playSound("alarm").playing());
             CHECK(room.soundStats("alarm").tooMany == 1);
             CHECK(alarm.playing());
             alarm.stop();
-            CHECK(room.play("alarm").playing()); // room again
+            CHECK(room.playSound("alarm").playing()); // room again
             CHECK(room.soundStats("alarm").played == 2);
         }
     }
@@ -230,21 +234,21 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Harness h(backend);
             Room &room = h.start("declared");
-            CHECK(room.play("shared").volume() == doctest::Approx(0.25f)); // the scene's
-            CHECK(room.play("common").volume() == doctest::Approx(0.75f)); // the game's
-            CHECK_FALSE(room.play("nothing").playing());
-            CHECK_FALSE(room.playAt("nothing", {0, 0, 0}).playing());
+            CHECK(room.playSound("shared").volume() == doctest::Approx(0.25f)); // the scene's
+            CHECK(room.playSound("common").volume() == doctest::Approx(0.75f)); // the game's
+            CHECK_FALSE(room.playSound("nothing").playing());
+            CHECK_FALSE(room.playSoundAt("nothing", {0, 0, 0}).playing());
             CHECK(room.soundStats("nothing").played == 0);
             CHECK(h.game.error().empty()); // logged, the game goes on
-            CHECK(room.play("tick").playing());
+            CHECK(room.playSound("tick").playing());
             CHECK(room.soundStats("tick").played == 1);
             CHECK(room.soundStats("common").played == 1);
 
             room.changeScene("plain");
             h.frames(1);
             Room &plain = h.room();
-            CHECK(plain.play("shared").volume() == doctest::Approx(0.5f)); // the common one now
-            CHECK_FALSE(plain.play("tick").playing());                     // of the other scene
+            CHECK(plain.playSound("shared").volume() == doctest::Approx(0.5f)); // the common one now
+            CHECK_FALSE(plain.playSound("tick").playing());                     // of the other scene
             CHECK(plain.soundStats("common").played == 1);                 // the game's count goes on
             CHECK(plain.soundStats("shared").played == 1);
 
@@ -253,7 +257,7 @@ TEST_SUITE("app/simple/gpu")
             Room &again = h.room();
             CHECK(again.soundStats("tick").played == 0); // a new visit, a new count
             CHECK(again.soundStats("shared").played == 0);
-            CHECK(again.play("tick").playing()); // the cooldown of the previous visit is gone too
+            CHECK(again.playSound("tick").playing()); // the cooldown of the previous visit is gone too
             CHECK(h.game.error().empty());
         }
     }
@@ -281,6 +285,120 @@ TEST_SUITE("app/simple/gpu")
             const auto attached = other.game.attach(*other.application, "plain");
             REQUIRE_FALSE(attached.has_value());
             CHECK(attached.error().message.find("no_such_common_sound.wav") != std::string::npos);
+        }
+    }
+
+    TEST_CASE("API-28 playSound : a declared name first, else a file ; neither : nothing, the game goes on ; options given win")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            const std::string tone = Declared::tone;
+            // A declared name that is also a file : the declaration wins (its volume).
+            h.game.sounds().add(tone, tone, {.volume = 0.3f});
+            const std::string other = (h.directory.path / "other.wav").string();
+            tests::writeConstantWav(other, 0.25f);
+            const std::string broken = (h.directory.path / "broken.wav").string();
+            {
+                std::ofstream out(broken, std::ios::binary);
+                out << "not a sound";
+            }
+            Room &room = h.start("declared");
+            h.frames(1);
+            CHECK(room.playSound(tone).volume() == doctest::Approx(0.3f)); // declared
+            CHECK(room.soundStats(tone).played == 1);
+            Sound file = room.playSound(other); // not declared : the file, without rules
+            CHECK(file.playing());
+            CHECK(file.volume() == doctest::Approx(1.0f));
+            CHECK(room.playSoundAt(other, {0, 0, -8}).playing());
+            CHECK(room.playSoundOn(other, room.car, {.volume = 0.5f}).volume() == doctest::Approx(0.5f));
+            CHECK(room.soundStats(other).played == 0); // a file has no count
+
+            // Neither declared nor a file : nothing, logged once, the game goes on (as an unknown name before).
+            CHECK_FALSE(room.playSound("sons/nowhere.ogg").playing());
+            CHECK_FALSE(room.playSoundAt("nowhere", {0, 0, 0}).playing());
+            CHECK_FALSE(room.playSound("").playing());
+            CHECK(h.game.error().empty());
+
+            // Options given with a declared name : what is not a default wins, the rules stay.
+            Sound quiet = room.playSoundAt("tick", {0, 0, -8}, {.volume = 0.2f});
+            CHECK(quiet.volume() == doctest::Approx(0.2f));
+            CHECK_FALSE(room.playSoundAt("tick", {0, 0, -8}, {.volume = 0.2f}).playing()); // cooldown of the declaration
+            CHECK(room.soundStats("tick").played == 1);
+            CHECK(room.soundStats("tick").tooSoon == 1);
+            CHECK(room.playSound("shared", {.loop = true}).volume() == doctest::Approx(0.25f)); // the declared volume stays
+
+            // A file that exists but cannot be played : the game stops with its name, as before.
+            CHECK_FALSE(room.playSound(broken).playing());
+            CHECK(h.game.error().find("broken.wav") != std::string::npos);
+        }
+    }
+
+    TEST_CASE("API-28 maxPerCooldown : so many plays together in the same place, the rest ignored and counted")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            Room &room = h.start("declared");
+            h.frames(1);
+            // Ten at the same place in the same picture : three heard.
+            int heard = 0;
+            for (int i = 0; i < 10; ++i)
+                heard += room.playSoundAt("burst", {0, 0, -8}).playing() ? 1 : 0;
+            CHECK(heard == 3);
+            CHECK(room.soundStats("burst").played == 3);
+            CHECK(room.soundStats("burst").tooSoon == 7);
+            CHECK(room.soundStats("burst").ignored() == 7);
+            // Elsewhere (5 m away) : three more.
+            heard = 0;
+            for (int i = 0; i < 10; ++i)
+                heard += room.playSoundAt("burst", {5, 0, -8}).playing() ? 1 : 0;
+            CHECK(heard == 3);
+            // The same spot later than `cooldown` (67 ms of the game) : three again.
+            h.frames(4);
+            heard = 0;
+            for (int i = 0; i < 10; ++i)
+                heard += room.playSoundAt("burst", {0, 0, -8}).playing() ? 1 : 0;
+            CHECK(heard == 3);
+            CHECK(room.soundStats("burst").tooSoon == 21);
+
+            // Plays further apart than `cooldown` : all heard.
+            h.frames(4);
+            const std::uint64_t before = room.soundStats("burst").played;
+            for (int i = 0; i < 6; ++i)
+            {
+                CHECK(room.playSoundAt("burst", {0, 0, -8}).playing());
+                h.frames(4); // 67 ms
+            }
+            CHECK(room.soundStats("burst").played == before + 6);
+            CHECK(room.soundStats("burst").tooSoon == 21);
+            // The default (1) is the rule of API-23 : one per cooldown.
+            CHECK(room.playSoundAt("tick", {0, 0, -8}).playing());
+            CHECK_FALSE(room.playSoundAt("tick", {0, 0, -8}).playing());
+            CHECK(h.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-28 Sounds::add : maxPerCooldown below 1 is 1")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.sounds().add("zero", Declared::tone, {.cooldown = 1.0f, .maxPerCooldown = 0});
+            h.game.sounds().add("minus", Declared::tone, {.cooldown = 1.0f, .maxPerCooldown = -4});
+            Room &room = h.start("plain");
+            h.frames(1);
+            CHECK(room.playSound("zero").playing());
+            CHECK_FALSE(room.playSound("zero").playing());
+            CHECK(room.playSound("minus").playing());
+            CHECK_FALSE(room.playSound("minus").playing());
+            CHECK(h.game.error().empty());
         }
     }
 
