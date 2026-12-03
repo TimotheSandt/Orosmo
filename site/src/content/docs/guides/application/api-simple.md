@@ -141,7 +141,7 @@ tout de suite.
 qu'elle est prête.
 
 ```cpp
-game.addScene<Chargement>("chargement");
+game.addScene<Chargement>("chargement");     // dans un projet --simple : scenes.addScene<Chargement> dans src/game/scenes.cpp
 game.setLoadingScene("chargement");         // pour tout le jeu ; ou par appel : changeScene("level", {.loadingScene = "chargement"})
 
 struct Chargement : Scene
