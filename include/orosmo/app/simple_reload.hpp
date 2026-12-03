@@ -179,6 +179,17 @@ class Keep
     detail::KeepState *state_;
 };
 
+namespace detail
+{
+// `std::in_range` refuses the character types (char, wchar_t, char8_t...) : the standard integer of the same size and sign.
+template <class T>
+using StandardInteger = std::conditional_t<std::is_signed_v<T>, std::make_signed_t<T>, std::make_unsigned_t<T>>;
+template <class T, class V> constexpr bool fitsIn(V v) noexcept
+{
+    return std::in_range<StandardInteger<T>>(v);
+}
+} // namespace detail
+
 template <class T> void Keep::one(std::string_view name, T &value)
 {
     if constexpr (std::is_const_v<T>)
@@ -198,7 +209,7 @@ template <class T> void Keep::one(std::string_view name, T &value)
             std::int64_t v = static_cast<std::int64_t>(value);
             if (io(name, v) && !saving())
             {
-                if (std::in_range<U>(v))
+                if (detail::fitsIn<U>(v))
                     value = static_cast<T>(static_cast<U>(v));
                 else
                     outOfRange(name);
@@ -209,7 +220,7 @@ template <class T> void Keep::one(std::string_view name, T &value)
             std::uint64_t v = static_cast<std::uint64_t>(value);
             if (io(name, v) && !saving())
             {
-                if (std::in_range<U>(v))
+                if (detail::fitsIn<U>(v))
                     value = static_cast<T>(static_cast<U>(v));
                 else
                     outOfRange(name);
@@ -221,7 +232,7 @@ template <class T> void Keep::one(std::string_view name, T &value)
         std::int64_t v = value;
         if (io(name, v) && !saving())
         {
-            if (std::in_range<T>(v))
+            if (detail::fitsIn<T>(v))
                 value = static_cast<T>(v);
             else
                 outOfRange(name);
@@ -232,7 +243,7 @@ template <class T> void Keep::one(std::string_view name, T &value)
         std::uint64_t v = value;
         if (io(name, v) && !saving())
         {
-            if (std::in_range<T>(v))
+            if (detail::fitsIn<T>(v))
                 value = static_cast<T>(v);
             else
                 outOfRange(name);

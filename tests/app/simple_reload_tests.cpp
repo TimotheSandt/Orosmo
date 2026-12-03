@@ -30,6 +30,12 @@
 
 using namespace oro;
 namespace app = orosmo::app;
+
+// Les champs de type caractère (`std::vector<char>` de l'exemple complet) : `std::in_range` les refuse, `fitsIn` passe par l'entier
+// standard de même taille.
+static_assert(oro::detail::fitsIn<char>(std::int64_t{65}) && !oro::detail::fitsIn<char>(std::int64_t{1000}));
+static_assert(oro::detail::fitsIn<char8_t>(std::uint64_t{255}) && !oro::detail::fitsIn<char8_t>(std::uint64_t{256}));
+static_assert(oro::detail::fitsIn<char32_t>(std::uint64_t{0x10FFFF}));
 namespace fs = std::filesystem;
 namespace rhi = orosmo::rhi;
 

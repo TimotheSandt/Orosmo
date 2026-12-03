@@ -2,6 +2,7 @@
 // `oro::projectScenes()` without `OROSMO_GAME_STATIC` ; a final build links none of it (no `make`, no loader : GAME-07).
 #include <orosmo/app/build_scheduler.hpp>
 #include <orosmo/app/simple.hpp>
+#include <orosmo/app/view_host.hpp>
 
 #include <orosmo/core/system.hpp>
 
@@ -70,6 +71,9 @@ std::unique_ptr<SceneBuilder> makeProjectBuilder()
 
 void watchProjectLibrary(orosmo::app::ApplicationSettings &settings, bool watch)
 {
+    // The views compiled into the library (`.cui`, OROSMO_CUI_RELOADABLE) call `ViewHost::mountFromLibrary`, resolved in the
+    // executable when the library is loaded ; `main` of the simple API mounts no view itself : the linker must still take it.
+    orosmo::app::ViewHost::keepLibraryViews();
     if (settings.game)
         settings.game = orosmo::app::GameSource::fromLibrary("game", watch);
 }

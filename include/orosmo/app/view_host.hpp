@@ -114,6 +114,9 @@ class ViewHost
     // API-29 (scènes rechargées) : décalages, depuis `begin`, des adresses de [begin, begin + size) que contient la structure de la
     // vue gardée par l'hôte (mots alignés de la taille d'un pointeur, lus sans être modifiés). Vide sans vue.
     std::vector<std::size_t> addressesInto(const void *begin, std::size_t size) const;
+    // API-29 : appelée par un exécutable dont toutes les vues sont dans la bibliothèque de jeu (API simple) ; ne fait rien, mais
+    // l'éditeur de liens garde alors ce qu'elles appellent au chargement (`mountFromLibrary`, src/app/view_reloader.cpp).
+    static void keepLibraryViews() noexcept;
 
     struct Impl;
     class Reloader; // développement : src/app/view_reloader.cpp
