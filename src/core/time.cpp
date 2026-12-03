@@ -44,7 +44,10 @@ int FixedStepper::advance(Nanoseconds frameDelta)
         ++steps;
     }
     if (mAccumulator >= mStep) // trop de retard : on abandonne le surplus
+    {
+        mDroppedSteps += static_cast<std::uint64_t>(mAccumulator / mStep);
         mAccumulator = Nanoseconds{0};
+    }
     mTotalSteps += static_cast<std::uint64_t>(steps);
     return steps;
 }
