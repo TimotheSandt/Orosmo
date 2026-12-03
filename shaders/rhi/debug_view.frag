@@ -10,6 +10,10 @@ layout(set = 1, binding = 0) uniform sampler2D albedo;
 layout(location = 2) in vec3 color;
 #endif
 
+// API-24 : réglages d'ombre du dessin, écrits par tout vertex shader de maillage éclairé (bit 0 : ne reçoit pas) ; déclarés
+// ici sans usage pour que chaque sortie du vertex shader soit lue (couche de validation Vulkan).
+layout(location = 9) flat in uint shadowFlags;
+
 layout(location = 0) out vec4 FragColor;
 
 layout(push_constant) uniform Push

@@ -45,6 +45,13 @@ bloc `IblBlock` (7).
 
 Dans un programme de maillage, le premier entier des push constants est le drapeau fil de fer de `mesh.frag`.
 
+Réglages d'ombre d'un dessin (API-24) : chaque vertex shader de maillage éclairé (`mesh.vert`, `mesh_textured.vert`,
+`mesh_instanced.vert`, `mesh_pbr.vert`, `mesh_pbr_crowd.vert`) écrit `layout(location = 9) flat out uint shadowFlags`, lu par
+`shadow_receiver.glsl` (bit 0 : le dessin ne reçoit pas d'ombre, `orosmoLightShadow` rend 1). Source : `ModelBlock.info.y`
+(`Mesh::setReceivesShadows`) ou `GpuInstance::normal[1].w` (`renderer::setReceivesShadows`). Un nouveau vertex shader associé à
+`mesh.frag` ou `mesh_pbr.frag` doit l'écrire, et tout fragment shader associé à ces vertex shaders (`mesh.frag`, `mesh_pbr.frag`,
+`debug_view.frag`) déclare l'entrée, même sans s'en servir : la couche de validation Vulkan signale une sortie non lue.
+
 ## Bloc FrameData
 
 `#include "frame_data.glsl"` (dans `shaders/rhi/`) déclare `frame` au groupe 0, liaison 2, en std140. Même disposition que
