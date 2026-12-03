@@ -29,6 +29,10 @@ struct Compteur : oro::Monitor
                                  s.updateMilliseconds, s.drawMilliseconds);
         // La scène en cours et ce qu'elle contient : `objects()` donne chaque objet (genre, nom, position, groupe, fichier).
         // F12 ouvre les outils de debug du moteur (console, entités et leurs composants, profileur) : en debug seulement.
+        // Ce que coûte l'image : chaque forme d'un même genre (cubes, sphères, plans) est dessinée avec les autres en UN appel,
+        // son ombre aussi ; un modèle compte un appel par maillage. Les ombres ne sont redessinées que si quelque chose a bougé.
+        etat.dessins = std::format("dessin : {} appels ({} objets instanciés), ombres : {} appels", s.drawCalls, s.instances,
+                                   s.shadowDrawCalls);
         if (const oro::Scene *scene = currentScene())
             etat.scene = std::format("scène {} : {} objets", sceneName(), scene->objectCount());
         else

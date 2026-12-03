@@ -10,6 +10,7 @@ view FpsView {
             Label("\(state.images)").id("images")
             Label("\(state.details)").variant("caption").id("details")
             Label("\(state.scene)").variant("caption").id("scene")
+            Label("\(state.dessins)").variant("caption").id("dessins")
             Label("\(state.physique)").variant("caption").id("physique")
             Label("\(state.temps)").variant("caption").id("temps")
         }

@@ -10,4 +10,5 @@ struct FpsState
     std::string physique;
     std::string temps;
     std::string scene; // la scène en cours et ses objets
+    std::string dessins; // appels de dessin de la dernière image
 };
