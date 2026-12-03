@@ -40,9 +40,9 @@ layout(set = 1, binding = 7, std140) uniform OrosmoShadowBlock
     OrosmoShadowTile dedicated[OROSMO_SHADOW_DEDICATED];
 } orosmoShadows;
 
-// API-24 : `shadowFlags` (entrée flat, emplacement 9) doit être déclaré par le fragment shader qui inclut ce fichier : réglages
-// d'ombre de l'objet, écrits par le vertex shader (ModelBlock.info.y, ou GpuInstance::normal[1].w pour une instance) ; bit 0 :
-// l'objet ne reçoit pas d'ombre (Mesh::setReceivesShadows). Un bit par dessin, pas de variante de pipeline.
+// API-24 : réglages d'ombre de l'objet (shadow_flags.glsl) ; bit 0 : l'objet ne reçoit pas d'ombre. Un bit par dessin, pas de
+// variante de pipeline.
+#include "shadow_flags.glsl"
 
 bool orosmoInsideTile(vec2 uv, vec4 rect, float margin)
 {

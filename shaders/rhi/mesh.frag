@@ -39,9 +39,7 @@ layout(location = 5) in vec4 previousClip;
 #ifdef OROSMO_AOV_OBJECT_ID
 layout(location = 6) flat in uint objectId;
 #endif
-// API-24 : réglages d'ombre du dessin, écrits par tout vertex shader de maillage éclairé (bit 0 : ne reçoit pas) ; déclarés
-// même sans OROSMO_SHADOWS pour que chaque sortie du vertex shader soit lue (couche de validation Vulkan).
-layout(location = 9) flat in uint shadowFlags;
+#include "shadow_flags.glsl" // API-24 : entrée lue même sans ombres (validation Vulkan)
 
 layout(location = 0) out vec4 FragColor;
 

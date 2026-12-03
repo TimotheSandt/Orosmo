@@ -49,8 +49,9 @@ Réglages d'ombre d'un dessin (API-24) : chaque vertex shader de maillage éclai
 `mesh_instanced.vert`, `mesh_pbr.vert`, `mesh_pbr_crowd.vert`) écrit `layout(location = 9) flat out uint shadowFlags`, lu par
 `shadow_receiver.glsl` (bit 0 : le dessin ne reçoit pas d'ombre, `orosmoLightShadow` rend 1). Source : `ModelBlock.info.y`
 (`Mesh::setReceivesShadows`) ou `GpuInstance::normal[1].w` (`renderer::setReceivesShadows`). Un nouveau vertex shader associé à
-`mesh.frag` ou `mesh_pbr.frag` doit l'écrire, et tout fragment shader associé à ces vertex shaders (`mesh.frag`, `mesh_pbr.frag`,
-`debug_view.frag`) déclare l'entrée, même sans s'en servir : la couche de validation Vulkan signale une sortie non lue.
+`mesh.frag` ou `mesh_pbr.frag` doit l'écrire, et tout fragment shader associé à ces vertex shaders inclut `shadow_flags.glsl`
+(déclaration de l'entrée, gardée contre une double inclusion ; `shadow_receiver.glsl` l'inclut aussi), même sans s'en servir :
+la couche de validation Vulkan signale une sortie non lue.
 
 ## Bloc FrameData
 
@@ -105,7 +106,7 @@ compiler les programmes de maillage.
 
 | Dossier | Contenu |
 |---|---|
-| `shaders/rhi/` | Shaders des maillages, ombres, clusters, culling GPU, 2D, interface ; `frame_data.glsl`, `aov.glsl`, `clusters.glsl`, `ibl.glsl`, `shadow_receiver.glsl`, `light_block.glsl` ; `post/` pour les post-traitements. |
+| `shaders/rhi/` | Shaders des maillages, ombres, clusters, culling GPU, 2D, interface ; `frame_data.glsl`, `aov.glsl`, `clusters.glsl`, `ibl.glsl`, `shadow_receiver.glsl`, `shadow_flags.glsl`, `light_block.glsl` ; `post/` pour les post-traitements. |
 | `shaders/include/orosmo/` | Boîte à outils : `math`, `coords`, `depth`, `noise`, `pbr`, `lights`, `shadow` (`.glsl`). |
 
 Deux triangles plein écran de référence : `blit.vert` (uv avec v = 0 en haut) et le sommet `gl_VertexIndex` de
