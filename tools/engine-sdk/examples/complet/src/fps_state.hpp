@@ -9,4 +9,5 @@ struct FpsState
     std::string details;
     std::string physique;
     std::string temps;
+    std::string scene; // la scène en cours et ses objets
 };

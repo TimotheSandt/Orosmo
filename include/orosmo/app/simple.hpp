@@ -75,7 +75,11 @@ class TaskSystem;
 namespace orosmo::ui
 {
 class FrameHistory;
+namespace debug
+{
+class DebugTools;
 }
+} // namespace orosmo::ui
 
 namespace oro
 {
@@ -236,6 +240,7 @@ struct SceneLink
     Scene *scene = nullptr;
     std::uint64_t serial = 0;
 };
+struct ObjectBook; // kind, name and file of each object of a scene (simple_debug.cpp, API-25)
 } // namespace detail
 
 // What a group can define for its objects (`Group::unset`, `Entity::inherit`).
@@ -305,6 +310,10 @@ class Entity : public orosmo::scene::Entity
     Vec3 rotation() const;     // degrees
     bool visible() const;
     void destroy() const;      // with what hangs on it
+    // A name of your own (API-25) : shown by `Scene::objects()` and the debug tools (F12), found by `Scene::find`. Several
+    // objects may share one ; an empty name removes it.
+    Entity setName(std::string name) const;
+    std::string name() const;  // empty : none
 
   private:
     friend class Scene;
@@ -377,6 +386,33 @@ class Group
     std::uint64_t serial_ = 0;
     std::uint32_t id_ = 0;
     std::uint32_t generation_ = 0;
+};
+
+// ── What a scene made : `Scene::objects()` (API-25) ─────────────────────────
+enum class ObjectKind : std::uint8_t
+{
+    Cube,
+    Sphere,
+    Plane,
+    Model,  // `model(...)`
+    File,   // `object(...)`, or an object of `loadGroup(...)`
+    SunLight,
+    PointLight,
+    AmbientLight,
+};
+// "cube", "sphere", "plane", "model", "file", "sun light", "point light", "ambient light".
+std::string_view kindName(ObjectKind kind) noexcept;
+
+// One object of a scene, as it is now (a copy : read it again to see it change).
+struct ObjectInfo
+{
+    Entity entity{};    // the handle : `info.entity.setPosition(...)`
+    ObjectKind kind = ObjectKind::Cube;
+    std::string name{}; // `Entity::setName` ; empty : none
+    Position position{0.0};
+    bool visible = true; // `setVisible` ; a light is always true
+    std::string group{}; // name of its group (`Scene::group`, `loadGroup`) ; empty : none, or a group without a name
+    std::string file{};  // `model("hero.glb")` : the path given ; `object("props/tree")` : the name given ; else empty
 };
 
 // ── Input ────────────────────────────────────────────────────────────────────
@@ -724,6 +760,14 @@ class Scene
     // Once, before the scene is destroyed (change of scene, end of the game).
     virtual void stop() {}
 
+    // ── What the scene made (API-25) ──
+    // Public, so that a monitor reads them : `currentScene()->objects()`. Only what this scene made (shapes, models, objects
+    // of files, lights), in the order of creation, not what the engine keeps for itself. From the main thread.
+    std::vector<ObjectInfo> objects() const;
+    std::size_t objectCount() const;
+    // The first object of that name (`Entity::setName`) ; an empty handle when there is none.
+    Entity find(std::string_view name) const;
+
   protected:
     // ── Objects ──
     // A group of objects with settings in common ; the same name gives the same group (an empty name : a new one each time).
@@ -980,6 +1024,11 @@ class Scene
     float &shadowDistance(Entity object); // its own limit : negative for none of its own
     void dropDetails(Entity object); // frees the levels of a destroyed object
     void forget(Entity gone);        // frees what this scene keeps about a destroyed object
+    // API-25 (simple_debug.cpp) : what an object is, noted when it is made ; `made` : the objects of the scene, in order.
+    Entity note(Entity made, ObjectKind kind, std::string file = {});
+    void forgetNote(Entity gone);
+    const std::vector<Entity> &made() const;
+    std::shared_ptr<detail::ObjectBook> book_;
 
     ViewHost *overlayHost(); // the layer of a monitor, above the view of the scene
     // False on a thread that runs on its own (`every`, `startThread`, `Service`) : `call` is reported and must do nothing.
@@ -1150,6 +1199,22 @@ class Game
     // The folder read : the one given ; else, for Compiled, `assets/` beside the program (bin/release/assets) ; for Sources, the
     // project's `assets/` (two levels above a program in bin/<build>/), else `assets/` in the working folder.
     std::filesystem::path assetDirectory() const;
+
+    // ── Debug tools (API-25, simple_debug.cpp) ──
+    // The engine's tools (orosmo/ui/debug_tools.hpp) in every game, opened and closed by a key (F12 by default) : console, the
+    // tree of the interface, the entities of the world with their components (the objects named by `Entity::setName` show
+    // their name), the time of each picture. What they take (mouse over them, keyboard while typing in them) does not reach the
+    // game. Default : on in the debug and dev builds, off in the final build. Before `run` / `attach`, or later (next picture).
+    Game &setDebugTools(bool enabled) noexcept
+    {
+        debugToolsWanted_ = enabled;
+        return *this;
+    }
+    bool debugToolsEnabled() const noexcept;
+    Game &setDebugToolsKey(Key key) noexcept; // a key outside `Key` (kCount) is refused and logged
+    Key debugToolsKey() const noexcept { return debugToolsKey_; }
+    // The tools themselves (open, tab, console commands of your own) ; null when off, not attached, or without interface.
+    orosmo::ui::debug::DebugTools *debugTools() noexcept;
 
     // Empty while all is well ; else the first failure (the game is quitting).
     const std::string &error() const noexcept { return error_; }
@@ -1338,6 +1403,16 @@ class Game
     std::chrono::steady_clock::time_point updated_{};      // end of `update` : the drawing follows
     void measureFrame(const orosmo::app::FrameTime &time);
     Workers serviceThreads_; // last : stopped first, before what the services use
+
+    // Debug tools (simple_debug.cpp) : made, opened and fed at each picture ; they take the mouse or the keyboard from the game.
+    std::optional<bool> debugToolsWanted_; // empty : the default of the build
+    Key debugToolsKey_ = Key::F12;
+    bool debugToolsMade_ = false;   // this game made them (the application had none) : it takes them back at detach
+    bool debugToolsHooked_ = false; // names, lines and commands of this game installed on them
+    void updateDebugTools();      // start of a picture, after `sampleInput`
+    void feedDebugTools(double dt);
+    void closeDebugTools();
+    bool debugToolsTake(bool keyboard) const; // the tools have the keyboard (true) or the mouse (false)
 
     std::array<Button, kButtons> buttons_{};
     std::array<bool, kKeys> simulated_{};

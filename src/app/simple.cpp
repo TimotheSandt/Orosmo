@@ -147,6 +147,8 @@ Scene::~Scene()
         link_->scene = nullptr;
 }
 
+const std::vector<Entity> &Scene::made() const { return owned_->entities; }
+
 Entity Scene::handle(Entity entity) const
 {
     return entity.isNull() || link_ == nullptr ? entity : Entity(entity, link_, serial_);
@@ -672,6 +674,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             stats_.drawMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - updated_).count();
         showExact(); // the places of the last picture are put back before anything runs
         sampleInput();
+        updateDebugTools(); // its key opens or closes them, and is not seen by the game
         // Taken before the change of scene : what a scene asks while it starts waits for the next picture.
         Requests requests = takeRequests();
         if (!nextScene_.empty())
@@ -693,6 +696,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             return;
         measureFrame(time);
         history_->push(0.0f, 0.0f, static_cast<float>(time.dt * 1000.0));
+        feedDebugTools(time.dt);
         const double updated = stats_.updateMilliseconds;
         const double drawn = stats_.drawMilliseconds;
         stats_ = {};
@@ -800,6 +804,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
 
 void Game::detach()
 {
+    closeDebugTools(); // they read the scenes : gone before them
     stopScene();
     if (app_ != nullptr)
     {
@@ -952,7 +957,7 @@ void Game::sampleInput()
 {
     pf::Window *window = app_->window();
     // The interface keeps the keyboard while a field is being typed in.
-    const bool typing = app_->hasUi() && app_->ui().wantsKeyboard();
+    const bool typing = (app_->hasUi() && app_->ui().wantsKeyboard()) || debugToolsTake(true);
     const auto set = [this](std::size_t index, bool down, bool pressedByDevice) {
         Button &b = buttons_[index];
         // `pressedByDevice` : a press and release between two pictures still counts.
@@ -966,7 +971,8 @@ void Game::sampleInput()
     {
         bool down = simulated_[i];
         bool just = false;
-        if (window != nullptr && !typing)
+        // The key of the debug tools is read while typing too : it closes them from their console.
+        if (window != nullptr && (!typing || (static_cast<Key>(i) == debugToolsKey_ && debugToolsEnabled())))
         {
             for (const pf::KeyButton key : platformKeys(static_cast<Key>(i)))
             {
@@ -980,7 +986,7 @@ void Game::sampleInput()
     {
         bool down = false;
         bool just = false;
-        if (window != nullptr)
+        if (window != nullptr && !debugToolsTake(false)) // over the debug tools : theirs
         {
             const pf::MouseButton button = platformMouse(static_cast<Mouse>(i));
             just = window->input().isMouseButtonJustPressed(button);
@@ -1414,19 +1420,19 @@ Entity Scene::cube(const Shape &shape)
 {
     const Entity entity = allowedHere("cube") ? game_->spawnShape(*this, kCube, shape) : Entity{};
     game_->noteShape(entity, shape.size * 0.5f);
-    return entity;
+    return note(entity, ObjectKind::Cube);
 }
 Entity Scene::sphere(const Shape &shape)
 {
     const Entity entity = allowedHere("sphere") ? game_->spawnShape(*this, kSphere, shape) : Entity{};
     game_->noteShape(entity, shape.size * 0.5f);
-    return entity;
+    return note(entity, ObjectKind::Sphere);
 }
 Entity Scene::plane(const Shape &shape)
 {
     const Entity entity = allowedHere("plane") ? game_->spawnShape(*this, kPlane, shape) : Entity{};
     game_->noteShape(entity, {shape.size.x * 0.5f, 0.0f, shape.size.z * 0.5f});
-    return entity;
+    return note(entity, ObjectKind::Plane);
 }
 
 namespace
@@ -1461,7 +1467,7 @@ Entity Scene::model(const std::string &path, const ModelDesc &desc)
         if (const orosmo::anim::AnimatedModel *made = app().animatedModel(*loaded))
             owned_->spheres.emplace(keyOf(entity), sphereOfModel(made->model()));
     }
-    return entity;
+    return note(entity, ObjectKind::Model, path);
 }
 
 Entity Scene::model(orosmo::assets::Model data, const ModelDesc &desc)
@@ -1483,7 +1489,7 @@ Entity Scene::model(orosmo::assets::Model data, const ModelDesc &desc)
         if (const orosmo::anim::AnimatedModel *made = app().animatedModel(*added))
             owned_->spheres.emplace(keyOf(entity), sphereOfModel(made->model()));
     }
-    return entity;
+    return note(entity, ObjectKind::Model);
 }
 
 MeshSource mesh(orosmo::assets::Model data) { return {{}, std::make_shared<const orosmo::assets::Model>(std::move(data))}; }
@@ -1576,6 +1582,7 @@ Entity Scene::spawnFile(const FileObject &file, GroupState *group, std::uint32_t
         game_->fail("object " + file.name + ": the file gives no mesh and no shape");
     if (made.isNull())
         return Entity{};
+    note(made, ObjectKind::File, file.name);
     if (file.place.rotation != Vec3{0.0f})
         setRotation(made, file.place.rotation);
     if (group != nullptr)
@@ -1923,6 +1930,7 @@ void Game::forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasi
 void Scene::forget(Entity entity)
 {
     std::erase(owned_->entities, entity);
+    forgetNote(entity);
     leaveGroup(entity);
     owned_->chosen.erase(keyOf(entity));
     dropDetails(entity);
@@ -2131,7 +2139,7 @@ Entity Scene::sunLight(Vec3 direction, Color color, float intensity)
     light.intensity = intensity;
     light.direction = direction;
     light.castShadows = app().shadows() != nullptr;
-    return game_->track(*this, app().spawn(light));
+    return note(game_->track(*this, app().spawn(light)), ObjectKind::SunLight);
 }
 
 Entity Scene::pointLight(Vec3 where, Color color, float intensity, float range)
@@ -2143,7 +2151,7 @@ Entity Scene::pointLight(Vec3 where, Color color, float intensity, float range)
     light.color = {color.r, color.g, color.b};
     light.intensity = intensity;
     light.range = range;
-    return game_->track(*this, app().spawn(light, at(where)));
+    return note(game_->track(*this, app().spawn(light, at(where))), ObjectKind::PointLight);
 }
 
 Entity Scene::ambientLight(float intensity, Color color)
@@ -2154,7 +2162,7 @@ Entity Scene::ambientLight(float intensity, Color color)
     light.type = rd::LightType::kAmbient;
     light.color = {color.r, color.g, color.b};
     light.intensity = intensity;
-    return game_->track(*this, app().spawn(light));
+    return note(game_->track(*this, app().spawn(light)), ObjectKind::AmbientLight);
 }
 
 void Scene::placeCamera(Vec3 where, Vec3 lookingAt)

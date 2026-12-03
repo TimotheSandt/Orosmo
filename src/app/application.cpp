@@ -15,6 +15,7 @@
 #include <orosmo/renderer/shadow_feature.hpp>
 #include <orosmo/platform/gamepad.hpp>
 #include <orosmo/ui/gamepad_navigation.hpp>
+#include <orosmo/ui/debug_tools.hpp>
 #include <orosmo/ui/font.hpp>
 #include <orosmo/ui/text_renderer.hpp>
 #include <orosmo/ui/ui.hpp>
@@ -203,6 +204,7 @@ struct Application::Impl
     };
     std::vector<std::unique_ptr<Overlay>> overlays; // par pointeur : un retrait ne réaffecte aucune couche
     bool walkingOverlays = false;                   // parcours en cours : ni ajout ni retrait
+    std::unique_ptr<ui::debug::DebugTools> debugTools; // API-25 : outils de debug (F12), avant l'interface et le monde
 
     renderer::RenderTarget composed;
     renderer::RenderTarget resized; // image en cours à une nouvelle taille : devient `composed` si elle réussit (revue PR #37)
@@ -240,6 +242,7 @@ struct Application::Impl
         onExit = nullptr;
         onUi = nullptr;
         onUpdate = nullptr;
+        debugTools.reset(); // tient la police et regarde le monde et l'interface
         overlays.clear();
         views.reset(); // l'arbre de la vue part avant la bibliothèque de jeu qui a pu le construire
         game.reset();  // retire ses actions de l'interface et ses systèmes de la simulation
@@ -619,6 +622,25 @@ core::Result<bool> Application::frame()
                                      static_cast<float>(viewH) / static_cast<float>(s.window->getHeight()));
         }
         input.deltaTime = dt;
+        if (s.debugTools && s.debugTools->isOpen())
+        {
+            // API-25 : les outils de debug d'abord (dessinés au-dessus) ; l'interface ne reçoit pas ce qu'ils prennent.
+            s.debugTools->inspect(s.ui.get());
+            s.debugTools->update(input, {static_cast<float>(viewW), static_cast<float>(viewH)});
+            if (s.debugTools->wantsMouse())
+            {
+                input.mouse = glm::vec2(-1.0e9f);
+                input.mouseDown = input.secondaryDown = false;
+                input.wheel = glm::vec2(0.0f);
+            }
+            if (s.debugTools->wantsKeyboard())
+            {
+                input.text.clear();
+                input.keys.clear();
+                input.events.clear();
+                input.shortcuts.clear();
+            }
+        }
         // Toujours suivi (un bouton tenu à l'activation n'est pas un nouvel appui) ; transmis seulement si la navigation est active.
         s.gamepadNavigator.apply(s.gamepads.first(), input);
         if (!s.gamepadNavigation)
@@ -690,6 +712,8 @@ core::Result<bool> Application::frame()
         s.ui->draw(list);
         for (const auto &overlay : s.overlays)
             overlay->ui->draw(list);
+        if (s.debugTools && s.debugTools->isOpen())
+            s.debugTools->draw(list); // au-dessus de tout ; fermés : rien
         ok = s.canvas->render(*encoder, list, {composed.color(0), rhi::Format::kRGBA8Unorm, size}, true);
     }
     if (ok)
@@ -757,6 +781,38 @@ core::Result<ViewHost *> Application::addOverlay()
     s.overlays.push_back(std::move(overlay));
     return host;
 }
+
+core::Result<ui::debug::DebugTools *> Application::enableDebugTools()
+{
+    Impl &s = *impl_;
+    if (s.debugTools)
+        return s.debugTools.get();
+    if (!s.ui)
+        return makeError(ErrorCode::kUnsupported, "Application::enableDebugTools: created with settings.ui = false");
+    if (s.ui->updating() || s.walkingOverlays)
+        return makeError(ErrorCode::kBusy, "Application::enableDebugTools during Ui::update");
+    auto tools = std::make_unique<ui::debug::DebugTools>(*s.font);
+    const fs::path theme = s.settings.theme.empty() ? fs::path("themes/dark.json") : s.settings.theme;
+    if (auto loaded = tools->ui().themes().load(s.resourceDirectory / theme); !loaded)
+        return makeError(loaded.error().code, "debug tools: " + loaded.error().message);
+    if (s.window)
+        ui::useSystemClipboard(tools->ui(), *s.window);
+    tools->inspectWorld(&s.simulation->world());
+    tools->inspect(s.ui.get());
+    s.debugTools = std::move(tools);
+    return s.debugTools.get();
+}
+
+bool Application::disableDebugTools()
+{
+    Impl &s = *impl_;
+    if ((s.ui && (s.ui->updating() || s.walkingOverlays)) || (s.debugTools && s.debugTools->ui().updating()))
+        return false; // une commande de la console ne détruit pas les outils qui l'appellent
+    s.debugTools.reset();
+    return true;
+}
+
+ui::debug::DebugTools *Application::debugTools() noexcept { return impl_->debugTools.get(); }
 
 bool Application::removeOverlay(ViewHost *overlay)
 {

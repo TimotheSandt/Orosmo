@@ -159,6 +159,18 @@ ombre, `Receive` avec, en cascades, ombre dédiée et deux images, et par un gro
 `tests/renderer/instancing_tests.cpp`, `tests/assets/object_desc_tests.cpp`, `tests/assets/object_open_tests.cpp`.
 Résultats (Linux, GCC 13, 2026-12-03) : `make -j8 all-debug` sans avertissement ; `make -j8 demo-test-unit` 665 / 665 cas (302 315 assertions) ; suites GPU `renderer/*`, `app/*`, `assets/*`, `anim/*` (OpenGL et Vulkan, `ENGINE_TEST_REQUIRE_GPU=1`) 474 / 474 cas (81 657 assertions) ; `make check` vert ; `make demo-vulkan-check` vert (validation Vulkan silencieuse, images dans la tolérance) ; `make -j8 e2e-init E2E_RELOAD_MAX=30` vert. Non vérifié : ASan / UBSan des nouveaux cas, Windows et macOS, clang-format (absent du poste).
 
+Lot 25 (branche `feat/API-25-outils-debug`, depuis `feat/API-22-assets-jeu`) : voir ce qui se passe dans un jeu de l'API simple.
+**Fait** : outils de debug du moteur (F12 : console, inspecteurs d'interface et d'entités, profileur, réutilisés tels quels) dans tout
+`oro::Game`, en debug et dev (`Game::setDebugTools`, `setDebugToolsKey`, `debugTools()`, `src/app/simple_debug.cpp`), tenus par
+`app::Application` (`enableDebugTools`, `disableDebugTools`, `debugTools` : passent avant l'interface, dessinés au-dessus) ; la touche
+n'est pas vue par le jeu, ni la souris et le clavier pris par les outils ; console `objects`, `scene`, `quit` ; ajouts à `DebugTools` :
+`setEntityLabel` (« balle (sphere) ») et `setProfilerLines` (scène, objets, durée d'image, physique ; place des `physicsStats` du lot 23).
+Liste des objets : `Scene::objects()` / `objectCount()` / `find(nom)` (publics, lus par un `Monitor`), `ObjectInfo` (poignée, genre,
+nom, position, visibilité, groupe, fichier), `ObjectKind`, `kindName`, `Entity::setName` / `name`. Exemple complet : le compteur montre
+la scène et son nombre d'objets, objets nommés dans `balle.hpp`, README « F12 ». Décisions : A109. Manques : G690, G691.
+Tests : 7 cas `API-25` (`tests/app/simple_debug_tests.cpp` : 2 sans GPU, 5 dans `app/simple/gpu`, OpenGL et Vulkan).
+Résultats (Linux, GCC 13, 2026-12-03) : `make -j8 all-debug` sans avertissement ; `make -j8 demo-test-unit` 665 / 665 cas (302 287 assertions) ; suites `app/*` 131 / 131 cas (6 871 assertions, OpenGL et Vulkan, `ENGINE_TEST_REQUIRE_GPU=1`) ; `make check` vert ; `make -j8 e2e-init E2E_RELOAD_MAX=30` vert (capture `capture-exemple-debug` regardée : le compteur affiche « scène menu : 7 objets »). Non vérifié : outils ouverts dans une vraie fenêtre (souris et clavier pris, G690), ASan / UBSan des nouveaux cas, Windows et macOS, clang-format (absent du poste).
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de
