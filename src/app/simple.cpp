@@ -91,11 +91,16 @@ struct Scene::GroupState
 // What a scene (or monitor) made : identical shapes share one mesh.
 struct Scene::Owned
 {
-    using Key = std::tuple<int, float, float, float, float, float, float, float>;
+    using Key = std::tuple<int, float, float, float, float, float, float, float>; // kind, size, colour
     using MeshHandle = orosmo::core::Handle<rd::Mesh>;
     std::vector<Entity> entities;
+    // API-26 : a mesh of size 1 per kind of shape (cube, sphere, plane), drawn instanced : size, colour and place go by the
+    // instance, one draw call per kind (shadows too). Made at the first shape of the kind (or by `prepareShapes`).
+    std::array<MeshHandle, 3> units{};
+    std::map<std::uint64_t, Key> shapes; // by entity : what each untextured shape is (to draw it alone, `setInstanced(false)`)
+    // Shapes drawn alone (`setInstanced(false)`, or auxiliary outputs asked) : a mesh at their size and colour.
     std::map<Key, MeshHandle> meshes; // shared : shapes that cast no shadow
-    // A shadow is cast per mesh : a casting shape has its own, taken back for the next identical one when it is destroyed.
+    // A shadow is cast per mesh : a casting shape drawn alone has its own, taken back for the next identical one when it is destroyed.
     std::map<Key, std::vector<MeshHandle>> spare;
     std::map<std::uint64_t, std::pair<Key, MeshHandle>> own; // by entity
     std::map<std::uint64_t, MeshHandle> textured;            // a textured shape : its own mesh and material
@@ -297,6 +302,8 @@ namespace
 {
 constexpr float kDeadZone = 0.2f;
 constexpr int kCube = 0, kSphere = 1, kPlane = 2;
+// API-26 : what a shape is, for its mesh : kind, size, colour (`Scene::Owned::Key`).
+using ShapeKey = std::tuple<int, float, float, float, float, float, float, float>;
 const char *const kFixedSystem = "oro.fixedUpdate";
 
 std::uint64_t keyOf(Entity entity) { return (static_cast<std::uint64_t>(entity.generation) << 32) | entity.index; }
@@ -703,6 +710,11 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         stats_.updateMilliseconds = updated;
         stats_.drawMilliseconds = drawn;
         stats_.low1 = history_->fps().low1;
+        const app::SceneRenderStats &picture = a.sceneSystem().stats(); // the last `draw`
+        stats_.drawCalls = picture.meshDraws + picture.instancedBatches + picture.modelDraws + picture.crowds;
+        stats_.instances = picture.instances;
+        if (const rd::ShadowFeature *shadows = a.shadows())
+            stats_.shadowDrawCalls = shadows->stats().drawCalls;
         if (pf::Window *window = a.window())
         {
             stats_.fps = window->getFPS();
@@ -790,6 +802,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         monitors_.back()->game_ = this;
         monitors_.back()->serial_ = nextSerial_++;
         openLink(*monitors_.back());
+        prepareShapes(*monitors_.back());
         monitors_.back()->start();
     }
     nextScene_ = firstScene;
@@ -860,6 +873,10 @@ void Game::release(Scene &scene)
     for (const auto &[shape, handle] : scene.owned_->meshes)
         (void)app_->resources().meshes.remove(handle);
     scene.owned_->meshes.clear();
+    for (auto &unit : scene.owned_->units)
+        if (unit.valid())
+            (void)app_->resources().meshes.remove(std::exchange(unit, {}));
+    scene.owned_->shapes.clear();
     for (const auto &[shape, handles] : scene.owned_->spare)
         for (const auto handle : handles)
             (void)app_->resources().meshes.remove(handle);
@@ -933,6 +950,7 @@ void Game::switchScene()
     scene_->serial_ = nextSerial_++;
     openLink(*scene_);
     sceneRate_ = physicsRate_;
+    prepareShapes(*scene_);
     scene_->start();
     applySceneRate();
 }
@@ -1276,6 +1294,94 @@ Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape, std::span
     return entity;
 }
 
+namespace
+{
+ShapeKey shapeKey(int kind, const Shape &shape)
+{
+    return {kind, shape.size.x, shape.size.y, shape.size.z, shape.color.r, shape.color.g, shape.color.b, shape.color.a};
+}
+} // namespace
+
+orosmo::core::Handle<rd::Mesh> Game::buildShapeMesh(int kind, Vec3 size, const glm::vec4 &color, bool instanced)
+{
+    rd::MeshBuilder builder(rd::MeshLayout::kColored);
+    if (kind == kCube)
+        builder.addBox(size * 0.5f, color);
+    else if (kind == kSphere)
+        builder.addSphere(size * 0.5f, color);
+    else
+        builder.addPlane({size.x, size.z}, color);
+    auto mesh = app_->addMesh(builder);
+    if (!mesh)
+    {
+        fail("shape: " + mesh.error().message);
+        return {};
+    }
+    // The default programs do not read shadows : the shapes get the receiving variants, one per set of definitions, made once
+    // (`ShadowFeature::receiverProgramWith`, API-26) : a shape of a kind already seen compiles nothing.
+    if (rd::ShadowFeature *shadows = app_->shadows())
+    {
+        const std::vector<rd::Define> defines = app_->scene().shaderDefines();
+        auto receiver = shadows->receiverProgramWith(defines);
+        auto instancedReceiver = instanced ? shadows->receiverProgramWith(defines, true) : receiver;
+        rd::Mesh *made = app_->mesh(*mesh);
+        if (!receiver || !instancedReceiver || made == nullptr)
+        {
+            fail("shadows: " + (!receiver ? receiver.error().message : !instancedReceiver ? instancedReceiver.error().message : std::string("the mesh is gone")));
+            (void)app_->resources().meshes.remove(*mesh);
+            return {};
+        }
+        made->setProgram(*receiver);
+        if (instanced)
+            made->setInstancedProgram(*instancedReceiver);
+        made->setMaterialGroup(shadows->receiverGroup());
+    }
+    return *mesh;
+}
+
+orosmo::core::Handle<rd::Mesh> Game::unitMesh(Scene &owner, int kind)
+{
+    Scene::Owned::MeshHandle &unit = owner.owned_->units[static_cast<std::size_t>(kind)];
+    if (!unit.valid() || !app_->resources().meshes.contains(unit))
+        unit = buildShapeMesh(kind, Vec3{1.0f}, glm::vec4(1.0f), true);
+    return unit;
+}
+
+orosmo::core::Handle<rd::Mesh> Game::singleMesh(Scene &owner, const Scene::Owned::Key &key)
+{
+    const int kind = std::get<0>(key);
+    const Vec3 size{std::get<1>(key), std::get<2>(key), std::get<3>(key)};
+    const glm::vec4 color{std::get<4>(key), std::get<5>(key), std::get<6>(key), std::get<7>(key)};
+    if (app_->shadows() != nullptr) // its own mesh : a shadow is cast per mesh, and any shape may be asked to cast one
+    {
+        if (auto &spare = owner.owned_->spare[key]; !spare.empty())
+        {
+            const Scene::Owned::MeshHandle handle = spare.back();
+            spare.pop_back();
+            return handle;
+        }
+        return buildShapeMesh(kind, size, color, false);
+    }
+    if (const auto found = owner.owned_->meshes.find(key); found != owner.owned_->meshes.end())
+        return found->second;
+    const Scene::Owned::MeshHandle made = buildShapeMesh(kind, size, color, false);
+    if (made.valid())
+        owner.owned_->meshes.emplace(key, made);
+    return made;
+}
+
+namespace
+{
+// What `MeshRenderer` gives an instanced shape : the unit mesh, its size (a plane : x and z) and colour.
+void drawInstanced(app::MeshRenderer &renderer, orosmo::core::Handle<rd::Mesh> unit, int kind, const ShapeKey &key)
+{
+    renderer.mesh = unit;
+    renderer.mode = app::DrawMode::kInstanced;
+    renderer.size = {std::get<1>(key), kind == kPlane ? 1.0f : std::get<2>(key), std::get<3>(key)};
+    renderer.color = {std::get<4>(key), std::get<5>(key), std::get<6>(key), std::get<7>(key)};
+}
+} // namespace
+
 Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<const std::byte> encoded)
 {
     const float values[] = {shape.position.x, shape.position.y, shape.position.z, shape.size.x,  shape.size.y,
@@ -1287,73 +1393,82 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
     }
     if (!shape.texture.empty() || !encoded.empty())
         return spawnTextured(owner, kind, shape, encoded);
-    const Scene::Owned::Key key{kind, shape.size.x, shape.size.y, shape.size.z, shape.color.r, shape.color.g, shape.color.b, shape.color.a};
+    const Scene::Owned::Key key = shapeKey(kind, shape);
     const bool shadowed = app_->shadows() != nullptr;
     const bool casts = shadowed && kind != kPlane; // a ground only receives
-    Scene::Owned::MeshHandle handle{};
-    bool have = false;
-    if (shadowed) // its own mesh : a shadow is cast per mesh, and any shape may be asked to cast one
-    {
-        if (auto &spare = owner.owned_->spare[key]; !spare.empty())
-        {
-            handle = spare.back();
-            spare.pop_back();
-            have = true;
-        }
-    }
-    else if (const auto found = owner.owned_->meshes.find(key); found != owner.owned_->meshes.end())
-    {
-        handle = found->second;
-        have = true;
-    }
-    if (!have)
-    {
-        const glm::vec4 color{shape.color.r, shape.color.g, shape.color.b, shape.color.a};
-        rd::MeshBuilder builder(rd::MeshLayout::kColored);
-        if (kind == kCube)
-            builder.addBox(shape.size * 0.5f, color);
-        else if (kind == kSphere)
-            builder.addSphere(shape.size * 0.5f, color);
-        else
-            builder.addPlane({shape.size.x, shape.size.z}, color);
-        auto mesh = app_->addMesh(builder);
-        if (!mesh)
-        {
-            fail("shape: " + mesh.error().message);
-            return scn::kNullEntity;
-        }
-        // The default program of the scene does not read shadows : the shapes get the receiving variant.
-        if (rd::ShadowFeature *shadows = app_->shadows())
-        {
-            auto receiver = shadows->receiverProgramWith(app_->scene().shaderDefines());
-            rd::Mesh *made = app_->mesh(*mesh);
-            if (!receiver || made == nullptr)
-            {
-                fail("shadows: " + (receiver ? std::string("the mesh is gone") : receiver.error().message));
-                (void)app_->resources().meshes.remove(*mesh);
-                return scn::kNullEntity;
-            }
-            made->setProgram(*receiver);
-            made->setMaterialGroup(shadows->receiverGroup());
-        }
-        handle = *mesh;
-        if (!shadowed)
-            owner.owned_->meshes.emplace(key, handle);
-    }
+    // API-26 : drawn with the others of its kind, in one call, unless the scene asks for auxiliary outputs (motion, object
+    // identifier...) that the instanced program does not write (G692) : then alone, as before.
+    const bool instanced = app_->scene().aovShaderDefines().empty();
+    const Scene::Owned::MeshHandle handle = instanced ? unitMesh(owner, kind) : singleMesh(owner, key);
+    if (!handle.valid())
+        return scn::kNullEntity;
     app::MeshRenderer renderer;
     renderer.mesh = handle;
     renderer.castShadows = casts;
+    if (instanced)
+        drawInstanced(renderer, handle, kind, key);
     const Entity entity = track(owner, app_->spawn(renderer, at(shape.position)));
-    if (entity != scn::kNullEntity)
-        owner.owned_->spheres.emplace(keyOf(entity), sphereOfShape(kind, shape.size));
-    if (shadowed)
+    if (entity == scn::kNullEntity)
     {
-        if (entity == scn::kNullEntity)
+        if (!instanced && shadowed)
             owner.owned_->spare[key].push_back(handle);
-        else
-            owner.owned_->own.emplace(keyOf(entity), std::pair{key, handle});
+        return entity;
     }
+    owner.owned_->spheres.emplace(keyOf(entity), sphereOfShape(kind, shape.size));
+    owner.owned_->shapes.emplace(keyOf(entity), key);
+    if (!instanced && shadowed)
+        owner.owned_->own.emplace(keyOf(entity), std::pair{key, handle});
     return entity;
+}
+
+void Game::prepareShapes(Scene &owner)
+{
+    // Not with auxiliary outputs : the shapes are then drawn alone (G692), each with a mesh at its size.
+    if (!warmUp_ || app_ == nullptr || !app_->scene().aovShaderDefines().empty())
+        return;
+    std::array<Scene::Owned::MeshHandle, 3> units{};
+    for (const int kind : {kCube, kSphere, kPlane})
+        if (!(units[static_cast<std::size_t>(kind)] = unitMesh(owner, kind)).valid())
+            return; // failed : the game stops
+    app_->sceneSystem().prepare(units);
+}
+
+bool Game::setShapeInstanced(Scene &owner, Entity shape, bool instanced)
+{
+    app::MeshRenderer *renderer = app_->world().get(shape, app_->components().mesh);
+    const auto found = owner.owned_->shapes.find(keyOf(shape));
+    if (renderer == nullptr || found == owner.owned_->shapes.end())
+        return false; // a model, a light, a textured shape (drawn alone, G352), or not of this scene
+    const Scene::Owned::Key key = found->second;
+    const int kind = std::get<0>(key);
+    const bool now = renderer->mode == app::DrawMode::kInstanced;
+    if (now == instanced)
+        return true;
+    if (instanced)
+    {
+        const Scene::Owned::MeshHandle unit = unitMesh(owner, kind);
+        if (!unit.valid())
+            return true; // failed : the game stops
+        renderer = app_->world().get(shape, app_->components().mesh); // read again once the mesh is made
+        drawInstanced(*renderer, unit, kind, key);
+        if (const auto own = owner.owned_->own.find(keyOf(shape)); own != owner.owned_->own.end())
+        {
+            owner.owned_->spare[own->second.first].push_back(own->second.second); // for the next identical one
+            owner.owned_->own.erase(own);
+        }
+        return true;
+    }
+    const Scene::Owned::MeshHandle single = singleMesh(owner, key);
+    if (!single.valid())
+        return true;
+    renderer = app_->world().get(shape, app_->components().mesh);
+    renderer->mesh = single;
+    renderer->mode = app::DrawMode::kSingle;
+    renderer->size = Vec3{1.0f}; // the size and colour are in its own mesh
+    renderer->color = glm::vec4(1.0f);
+    if (app_->shadows() != nullptr)
+        owner.owned_->own.emplace(keyOf(shape), std::pair{key, single});
+    return true;
 }
 
 // ── Scene ────────────────────────────────────────────────────────────────────
@@ -1954,6 +2069,7 @@ void Scene::forget(Entity entity)
         owned_->spare[found->second.first].push_back(found->second.second);
         owned_->own.erase(found);
     }
+    owned_->shapes.erase(keyOf(entity));
 }
 
 bool Scene::exists(Entity entity) const { return allowedHere("exists") && game_->app_->world().alive(entity); }
@@ -2094,6 +2210,23 @@ void Scene::setVisible(Entity entity, bool visible)
         LOG_WARNING("setVisible: this object does not exist or cannot be seen");
     else
         choose(entity, bitOf(GroupSetting::Visible));
+}
+
+void Scene::setInstanced(Entity shape, bool instanced)
+{
+    if (!allowedHere("setInstanced"))
+        return;
+    if (!app().world().alive(shape) || !game_->setShapeInstanced(*this, shape, instanced))
+        LOG_WARNING("setInstanced: only the cubes, spheres and planes of this scene without a texture can be drawn with others "
+                    "(models and textured shapes are always drawn alone)");
+}
+
+bool Scene::instancedOf(Entity shape) const
+{
+    if (!allowedHere("instancedOf"))
+        return false;
+    const app::MeshRenderer *mesh = std::as_const(game_->app_->world()).get(shape, game_->app_->components().mesh);
+    return mesh != nullptr && mesh->mode == app::DrawMode::kInstanced;
 }
 
 bool Scene::visibleOf(Entity entity) const
@@ -2810,6 +2943,12 @@ Entity Entity::setVisible(bool visible) const
 {
     if (Scene *s = scene("setVisible"))
         s->setVisible(*this, visible);
+    return *this;
+}
+Entity Entity::setInstanced(bool instanced) const
+{
+    if (Scene *s = scene("setInstanced"))
+        s->setInstanced(*this, instanced);
     return *this;
 }
 Entity Entity::setShadow(Shadow flags) const

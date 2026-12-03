@@ -259,6 +259,8 @@ void Game::updateDebugTools()
                             std::to_string(p.droppedSteps));
             lines.push_back("Per picture: physics " + number(p.physicsMilliseconds) + " ms   update " +
                             number(stats_.updateMilliseconds) + " ms   draw " + number(stats_.drawMilliseconds) + " ms");
+            lines.push_back("Draw calls: " + std::to_string(stats_.drawCalls) + " (" + std::to_string(stats_.instances) +
+                            " instanced objects)   shadows: " + std::to_string(stats_.shadowDrawCalls)); // API-26
             return lines;
         });
         // Console commands of the game, on tools it made (those of the program keep their own commands).

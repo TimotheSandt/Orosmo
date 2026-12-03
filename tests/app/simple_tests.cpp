@@ -376,7 +376,8 @@ TEST_SUITE("app/simple/gpu")
             h.frames(3);
             CHECK(h.game.sceneName() == "menu");
             CHECK(h.application->world().entityCount() == 7);
-            CHECK(h.application->resources().meshes.size() == 3); // the two red cubes share one mesh
+            // API-26 : one unit mesh per kind (cube, sphere, plane), made by the warm-up when the scene starts, shared by its shapes.
+            CHECK(h.application->resources().meshes.size() == 3);
 
             h.game.simulateKey(Key::Enter, true);
             h.frames(1); // `update` asks for the level
@@ -384,7 +385,7 @@ TEST_SUITE("app/simple/gpu")
             h.frames(1);
             CHECK(h.game.sceneName() == "level");
             CHECK(h.application->world().entityCount() == 2);
-            CHECK(h.application->resources().meshes.size() == 1);
+            CHECK(h.application->resources().meshes.size() == 3); // those of the menu freed, the level's own three unit meshes (API-26)
             CHECK(log.events == std::vector<std::string>{"menu.start", "menu.stop", "level.start"});
 
             h.frames(3);
@@ -1139,7 +1140,9 @@ TEST_SUITE("app/simple/gpu")
                     REQUIRE(attached.has_value());
                     for (int i = 0; i < 4; ++i)
                         REQUIRE((*created)->frame().has_value());
-                    CHECK((*created)->resources().meshes.size() == (on ? 4u : 2u)); // with shadows : ground, two cubes, one spare
+                    // API-26 : the three unit meshes of the warm-up (cube, sphere, plane), shared by every shape, shadows or not
+                    // (before : 2 meshes, and 4 with shadows : ground, two cubes, one spare).
+                    CHECK((*created)->resources().meshes.size() == 3u);
                     auto image = (*created)->readOutput();
                     REQUIRE(image.has_value());
                     images[on ? 1 : 0] = *image;
@@ -1271,7 +1274,7 @@ TEST_SUITE("app/simple/gpu")
             CHECK(log.updates == 1);
             CHECK(log.padPresses == 0);
             CHECK(h.application->resources().animatedModels.size() == 1);
-            CHECK(h.application->resources().meshes.size() == 1);
+            CHECK(h.application->resources().meshes.size() == 4); // the textured cube, and the three unit meshes of the warm-up (API-26)
             auto shown = h.application->readOutput();
             REQUIRE(shown.has_value());
             const std::size_t centre = (static_cast<std::size_t>(shown->height / 2) * shown->width + shown->width / 2) * 4;

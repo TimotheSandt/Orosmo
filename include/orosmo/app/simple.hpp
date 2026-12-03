@@ -284,6 +284,10 @@ class Entity : public orosmo::scene::Entity
     Entity setRotation(Vec3 degrees) const;
     Entity rotate(Vec3 degrees) const;
     Entity setVisible(bool visible) const;
+    // Cubes, spheres and planes (API-26) : drawn with every other shape of their kind in ONE draw call, shadows too (the default).
+    // `false` : drawn alone, with a mesh of its own (one more call ; for a test, or a shape you compare with the others).
+    // Models and textured shapes are always drawn alone : refused and logged.
+    Entity setInstanced(bool instanced) const;
 
     // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
     // Flags : see `Shadow`. Replaces `setCastShadows`, `setStatic`, `setShadowCached` and the older `setShadow`.
@@ -724,6 +728,12 @@ struct FrameStats
     // screen (with vsync, a fast game waits there). The physics : `PhysicsStats`.
     double updateMilliseconds = 0.0;
     double drawMilliseconds = 0.0;
+    // API-26 : draw calls of the previous picture. `drawCalls` : the scene (a call per kind of shape however many there are, a
+    // call per mesh of a model, a call per shape drawn alone) ; `instances` : the shapes drawn by those calls of a kind ;
+    // `shadowDrawCalls` : the pictures of the shadows (0 when nothing had to be redrawn : a cached light and nothing moved).
+    std::uint32_t drawCalls = 0;
+    std::uint32_t instances = 0;
+    std::uint32_t shadowDrawCalls = 0;
 };
 
 // The physics (`fixedUpdate`) : does it keep up ? Rates over the last second of the game.
@@ -819,6 +829,9 @@ class Scene
     // A hidden shape or model is not drawn and casts no shadow ; it keeps its place.
     void setVisible(Entity entity, bool visible);
     bool visibleOf(Entity entity) const;
+    // A shape drawn with the others of its kind in one draw call (the default), or alone (API-26, `Entity::setInstanced`).
+    void setInstanced(Entity shape, bool instanced);
+    bool instancedOf(Entity shape) const;
 
     // ── Lights and camera ──
     // `direction` : where the light goes (from the sun to the ground).
@@ -1200,6 +1213,17 @@ class Game
     // project's `assets/` (two levels above a program in bin/<build>/), else `assets/` in the working folder.
     std::filesystem::path assetDirectory() const;
 
+    // ── Drawing (API-26) ──
+    // Warm-up : when a scene (or a monitor) starts, the meshes of the cubes, spheres and planes and the programs and pipelines that
+    // draw them and their shadows are made in advance : adding a shape while playing compiles nothing and does not freeze the
+    // game (the default). Off : made at the first shape of each kind, as before.
+    Game &setWarmUp(bool on) noexcept
+    {
+        warmUp_ = on;
+        return *this;
+    }
+    bool warmUp() const noexcept { return warmUp_; }
+
     // ── Debug tools (API-25, simple_debug.cpp) ──
     // The engine's tools (orosmo/ui/debug_tools.hpp) in every game, opened and closed by a key (F12 by default) : console, the
     // tree of the interface, the entities of the world with their components (the objects named by `Entity::setName` show
@@ -1331,6 +1355,12 @@ class Game
     // `encoded` : an image already read (the texture of an object file) instead of the file `shape.texture`, which then names it.
     Entity spawnShape(Scene &owner, int kind, const Shape &shape, std::span<const std::byte> encoded = {});
     Entity spawnTextured(Scene &owner, int kind, const Shape &shape, std::span<const std::byte> encoded);
+    // API-26 : the mesh of a shape : the unit mesh of its kind (instanced, made once per scene) or one at its size and colour
+    // (drawn alone) ; an empty handle when it failed (the game stops).
+    orosmo::core::Handle<orosmo::renderer::Mesh> buildShapeMesh(int kind, Vec3 size, const glm::vec4 &color, bool instanced);
+    orosmo::core::Handle<orosmo::renderer::Mesh> unitMesh(Scene &owner, int kind);
+    orosmo::core::Handle<orosmo::renderer::Mesh> singleMesh(Scene &owner, const std::tuple<int, float, float, float, float, float, float, float> &key);
+    bool setShapeInstanced(Scene &owner, Entity shape, bool instanced); // false : not a shape of `owner` without a texture
     Entity track(Scene &owner, Entity entity);
 
     orosmo::app::ApplicationSettings settings_;
@@ -1406,6 +1436,8 @@ class Game
 
     // Debug tools (simple_debug.cpp) : made, opened and fed at each picture ; they take the mouse or the keyboard from the game.
     std::optional<bool> debugToolsWanted_; // empty : the default of the build
+    bool warmUp_ = true;
+    void prepareShapes(Scene &owner); // API-26 : warm-up of the shapes, before `start`
     Key debugToolsKey_ = Key::F12;
     bool debugToolsMade_ = false;   // this game made them (the application had none) : it takes them back at detach
     bool debugToolsHooked_ = false; // names, lines and commands of this game installed on them
