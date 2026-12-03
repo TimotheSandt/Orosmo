@@ -305,7 +305,7 @@ endif
 .DEFAULT_GOAL := all
 .PHONY: all debug dev release run run-debug run-dev run-release
 
-all debug dev release: $(TARGET) $(GAME_MODULE) $(ASSETS_GOAL)
+all debug dev release: $(TARGET) $(GAME_MODULE)
 
 # ── Assets compilés (API-21) ──────────────────────────────────────────────────
 # Les sources (*.object.json, *.group.json, maillages glTF, images) sont rangées dans $(ASSETS_DIR) (assets/ à la racine du projet).
@@ -320,6 +320,8 @@ ASSETS_STAMP    := $(OBJ_DIR)/assets.stamp
 ASSETS_FILES    := $(shell find $(ASSETS_DIR) -type f 2>/dev/null)
 _ASSETS_READY   := $(and $(wildcard $(ASSETS_DIR)),$(ASSETS_TOOL_SRC))
 ASSETS_GOAL     := $(if $(filter release,$(BUILD_TYPE)),$(if $(_ASSETS_READY),assets))
+# Les prérequis d'une règle sont lus tout de suite : celle de `all debug dev release` (plus haut) a vu ASSETS_GOAL vide (API-22).
+all debug dev release: $(ASSETS_GOAL)
 
 .PHONY: assets
 ifneq ($(_ASSETS_READY),)
