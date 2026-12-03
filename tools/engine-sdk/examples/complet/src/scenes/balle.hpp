@@ -194,7 +194,7 @@ struct Balle : oro::Scene
                 playSoundAt("rebond", positionOf(balles[i])); // le son déclaré plus haut (son nom), avec ses règles
             }
         if (started("retour")) // action commune, déclarée dans main
-            changeScene("menu");
+            changeSceneWhenReady("menu"); // le menu se prépare, la balle continue de rebondir, puis on y va
         if (started("caisse")) // une caisse de couleur au hasard
             cube({.position = {static_cast<float>(secondes % 7) - 3.0f, 0.5f, 2.0f}, .color = Color::random()}).setName("caisse");
         if (started("ajouter")) { // Ajouter une balle

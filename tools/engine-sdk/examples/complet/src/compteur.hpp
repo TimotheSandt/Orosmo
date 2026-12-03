@@ -37,5 +37,7 @@ struct Compteur : oro::Monitor
             etat.scene = std::format("scène {} : {} objets", sceneName(), scene->objectCount());
         else
             etat.scene = "pas de scène";
+        if (!loadingTarget().empty()) // un changement de scène attend que la suivante soit prête
+            etat.scene += std::format(" (attend {} : {:.0f} %)", loadingTarget(), sceneProgress(loadingTarget()).fraction * 100.0f);
     }
 };

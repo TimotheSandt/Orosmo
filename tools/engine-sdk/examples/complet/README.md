@@ -1,6 +1,6 @@
 # Exemple complet de l'API simple
 
-Un menu et deux scènes qui montrent tout ce que l'API simple (`<orosmo/orosmo.hpp>`) sait faire. Lisez `src/main.cpp`
+Un menu, deux scènes et un écran de chargement qui montrent tout ce que l'API simple (`<orosmo/orosmo.hpp>`) sait faire. Lisez `src/main.cpp`
 d'abord : il donne l'ordre de lecture.
 
 | Sujet | Fichier |
@@ -19,6 +19,7 @@ d'abord : il donne l'ordre de lecture.
 | `Monitor` : compteur d'images et de pas de physique (`frameStats`, `physicsStats`) par-dessus tout, nom de la scène et nombre de ses objets (`currentScene()->objectCount()`) | `src/compteur.hpp`, `src/FpsView.cui` |
 | objets nommés (`.setName("balle")`), retrouvés par `find` et montrés par les outils de debug | `src/scenes/balle.hpp` |
 | préparer une scène sans figer le jeu : `static void preload` de la balle, `prepareScene("balle")` dès l'ouverture du menu, barre et texte de progression (`sceneProgress`) | `src/scenes/balle.hpp`, `src/scenes/menu.hpp`, `src/MenuView.cui`, `src/menu_state.hpp` |
+| changer vers une scène pas prête : écran de chargement (`game.setLoadingScene("chargement")`, `loadingTarget()`, barre en `.cui`) quand on lance la balle avant la fin de sa préparation ; fin de la collecte « en porte » (`prepareScene("menu")`, animation, `onSceneReady`, `changeSceneWhenReady("menu")`) ; le compteur montre la scène attendue | `src/main.cpp`, `src/scenes/chargement.hpp`, `src/ChargementView.cui`, `src/chargement_state.hpp`, `src/scenes/collecte.hpp`, `src/scenes/menu.hpp`, `src/compteur.hpp` |
 | `Service` : travail à part, messages | `src/sauvegarde_auto.hpp` |
 | clavier, souris, manette, objets, caméra, lumières, affichage en jeu | `src/scenes/collecte.hpp` |
 

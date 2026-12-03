@@ -15,13 +15,20 @@ struct Menu : oro::Scene
     oro::Entity decor{};
     float angle = 0.0f;
 
+    // Ce que le menu lit : préparé par les scènes qui y reviennent (`changeSceneWhenReady("menu")`, collecte.hpp).
+    static void preload(oro::Preload &p)
+    {
+        p.group("rochers");
+        p.sound("sons/menu.ogg");
+    }
+
     // Une fois, à l'entrée dans la scène. (Pas dans le constructeur : le moteur n'y est pas encore relié.)
     void start() override
     {
         using namespace oro;
         // La scène de la balle se prépare dès maintenant, pendant que le menu tourne : ses fichiers (déclarés par
         // `Balle::preload`) sont lus sur un autre fil, ses modèles et textures faits peu à peu. Quand on clique, elle démarre
-        // sans figer ; si on clique avant la fin, le menu continue jusqu'à ce qu'elle soit prête.
+        // sans figer ; si on clique avant la fin, l'écran de chargement (scenes/chargement.hpp) la montre se finir.
         prepareScene("balle");
         decor = cube(
             {
