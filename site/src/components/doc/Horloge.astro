@@ -1,0 +1,50 @@
+---
+// Horloge à pas fixe (M15) : schéma calculé au build (60 i/s, 60 Hz), recalculé dans le navigateur quand on change les
+// réglages. Sans JavaScript, le schéma par défaut reste lisible et les réglages sont masqués. Calcul : src/scripts/horloge.ts.
+import { calculer, svg, texte, DUREE } from '../../scripts/horloge';
+
+interface Props { name?: string }
+const { name = 'hd' } = Astro.props;
+const r = calculer('60', 60);
+const graduations = [0, 50, 100, 150, 200, 250].map((ms) => ({ ms, x: (70 + (550 * ms) / DUREE).toFixed(1) }));
+---
+
+<div class="callout callout--try horloge-note" role="note" id="horloge">
+  <p class="callout__title">Pour voir</p>
+  <p>
+    Quand <code>fixedUpdate</code> est-il appelé ? À chaque image, le moteur ajoute le temps écoulé à une réserve et exécute
+    un pas tant qu’elle en contient un entier (<code>FixedStepper::advance</code>, <code>src/core/time.cpp</code>). Autrement
+    dit : <strong>à une image d’instant t, tous les pas dont l’heure est ≤ t</strong>. Chaque pas (en bas, à son heure) est relié
+    à la première image qui le suit ; plusieurs pas peuvent aller à la même image, une image peut n’en avoir aucun (en
+    pointillés). Schéma calculé, rien ne bouge tout seul.
+  </p>
+  <div class="horloge" data-horloge data-name={name}>
+    <svg viewBox="0 0 640 160" role="img" aria-label="Schéma calculé : en haut, les images affichées (le nombre au-dessus d’une image : ses pas, s’il n’y en a pas exactement un) ; en bas, les pas de fixedUpdate placés à leur heure ; un trait relie chaque pas à la première image qui suit son heure, celle qui l’exécute.">
+      <text class="h-lab2" x="6" y="54">images</text><text class="h-lab2" x="6" y="125">pas fixes</text>
+      <line class="h-axis" x1="70" x2="620" y1="62" y2="62"></line><line class="h-axis" x1="70" x2="620" y1="130" y2="130"></line>
+      {graduations.map((g) => <text class="h-lab" x={g.x} y="152" text-anchor="middle">{g.ms} ms</text>)}
+      <g class="h-dyn" set:html={svg(r)} />
+    </svg>
+    <div class="horloge__ctl">
+      <fieldset>
+        <legend>Affichage</legend>
+        <label><input type="radio" name={`${name}-fps`} value="30" />30 i/s</label>
+        <label><input type="radio" name={`${name}-fps`} value="60" checked />60 i/s</label>
+        <label><input type="radio" name={`${name}-fps`} value="144" />144 i/s</label>
+        <label><input type="radio" name={`${name}-fps`} value="irr" />irrégulier</label>
+      </fieldset>
+      <fieldset>
+        <legend>fixedUpdate</legend>
+        <label><input type="radio" name={`${name}-hz`} value="60" checked />60 Hz</label>
+        <label><input type="radio" name={`${name}-hz`} value="240" />240 Hz</label>
+      </fieldset>
+    </div>
+    <output aria-live="polite">{texte(r, 60)}</output>
+  </div>
+</div>
+
+<script>
+  import { brancher } from '../../scripts/horloge';
+  document.documentElement.classList.add('horloge-js');
+  brancher();
+</script>

@@ -5,6 +5,8 @@ sidebar:
   order: 1
 ---
 
+import Horloge from '../../../../components/doc/Horloge.astro';
+
 La façon la plus courte d'écrire un jeu : un seul en-tête, `<orosmo/orosmo.hpp>`, et des **scènes**. Cette couche s'appuie
 sur [`app::Application`](/guides/application/facade/), qui reste accessible par `app()` pour les besoins précis. Toutes les fonctions, avec leur signature : [Référence de l'API simple](/reference/api-simple/).
 
@@ -668,6 +670,8 @@ const FrameStats f = frameStats();  // f.updateMilliseconds, f.drawMilliseconds 
 `stepsPerSecond` sous `rate` ou des pas abandonnés : la physique ne suit pas (un pas trop long, ou des images trop longues).
 Sinon, comparez `update` et l'affichage ; avec la synchronisation verticale, l'attente de l'écran compte dans l'affichage.
 L'exemple complet l'affiche dans son `Monitor` (`compteur.hpp`).
+
+<Horloge />
 
 ## Interface
 
