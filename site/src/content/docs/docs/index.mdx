@@ -16,15 +16,9 @@ de thèmes JSON.
 
 ## État
 
-La version courante est la 0.7.0 : le moteur s'installe une fois par machine, avec une commande, sans vcpkg. Le jalon M8
-est livré : scène à entités, simulation à pas fixe rejouable, logique de jeu et vues `.cui` rechargées à chaud sans redémarrage
-(le monde est conservé ; pour l'interface, voir [ce qui est gardé](/guides/interface/rechargement-vues/)), façade `app::Application`, navigation au clavier et à la manette, outils de debug ; en plus de M6 (glTF 2.0,
-matériaux PBR, éclairage par environnement, animation, foules) et du cœur du rendu de M5 (graphe de passes, forward+,
-ombres, HDR, anticrénelage, culling GPU, 2D). L'API peut encore changer entre deux versions mineures.
-
-Linux est la seule plateforme vérifiée. Windows et macOS sont compilés par la CI mais n'ont pas été observés pour le code
-récent. La liste complète, avec
-les preuves, est sur la page [État du moteur](/projet/etat/).
+Version 0.7.0, en développement : l'API peut encore changer entre deux versions mineures. Linux est la seule plateforme
+vérifiée ; Windows et macOS sont compilés par la CI. Ce qui est fait, partiel ou absent, avec les preuves :
+[État du moteur](/projet/etat/).
 
 <figure>
   <Image src={ombres} alt="Scène de démonstration : portique sur un dallage, ombres en cascade" />
@@ -33,13 +27,12 @@ les preuves, est sur la page [État du moteur](/projet/etat/).
 
 ## Commencer
 
-Pour écrire un jeu ou une application, lisez dans cet ordre :
-
 1. [Installer Orosmo](/demarrer/installation/) : une commande installe l'outil `orosmo` et le moteur précompilé.
-2. [Créer un projet](/demarrer/premier-projet/) : `orosmo init`, puis `orosmo run`.
-3. [Lire la boucle d'une application](/demarrer/premiere-application/) : les pièces du projet de départ et les conventions des exemples.
-4. [Un jeu 3D de bout en bout](/demarrer/tutoriel-jeu-3d/) : un programme complet qui assemble glTF, caméra, ombres et menu.
-5. [Explorer la démo](/demarrer/demo/) : une commande par fonction du moteur.
+2. [Créer un projet](/demarrer/premier-projet/) : `orosmo init mygame --simple`, puis `orosmo run`.
+3. [L'API simple](/guides/application/api-simple/) : un jeu en scènes (`oro::Game`, `oro::Scene`), sons, préparation des
+   scènes, scènes modifiées en direct (F5), outils de debug (F12). C'est le point d'entrée conseillé.
+4. Pour aller plus loin que l'API simple : [la boucle d'une application](/demarrer/premiere-application/),
+   [un jeu 3D de bout en bout](/demarrer/tutoriel-jeu-3d/) et [la démo](/demarrer/demo/).
 
 Pour modifier le moteur lui-même, [compilez le dépôt](/demarrer/compiler-le-moteur/).
 
