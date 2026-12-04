@@ -1,8 +1,9 @@
-# site : vitrine et wiki d'Orosmo (M14)
+# site : vitrine et documentation d'Orosmo (M14, M15)
 
-Site statique construit avec **Astro** et **Starlight** (`WEB-01`, `WEB-02`), servi par nginx dans une image Docker
-(`WEB-03`), publiée sur GHCR par `.github/workflows/site.yml` (`WEB-04`). Hébergement et procédure :
-[`docs/DEPLOIEMENT_SITE.md`](../docs/DEPLOIEMENT_SITE.md), décision `A74` (`docs/QUESTIONS.md`).
+Site statique construit avec **Astro** : une **vitrine** en pages Astro (charte « Argile », M15) et la **documentation**
+en **Starlight** (`WEB-01`, `WEB-02`), servi par nginx dans une image Docker (`WEB-03`), contrôlé par
+`.github/workflows/site.yml` (`WEB-04`). Hébergement et procédure : [`docs/DEPLOIEMENT_SITE.md`](../docs/DEPLOIEMENT_SITE.md),
+décision `A74` (`docs/QUESTIONS.md`). Charte graphique et règles de mouvement : [`CHARTE.md`](CHARTE.md).
 
 ## Commandes
 
@@ -16,41 +17,94 @@ npm run check-links    # liens internes de dist/ (après build)
 npm run check-anchors  # ancres (#id) des liens internes de dist/ (après build)
 npm run preview        # sert dist/
 docker build -t orosmo-site:test .   # image nginx (depuis ce dossier)
+
+# Depuis un clone complet du dépôt (l'image Docker ne contient que site/) :
+npm run etat             # recalcule src/data/etat.json (barre d'avancement) depuis docs/02-CHECKLIST_FONCTIONNALITES.md
+npm run check-etat       # échoue si src/data/etat.json n'est plus à jour (CI)
+npm run check-extraits   # vérifie les extraits de code de l'accueil contre l'exemple complet et l'API simple (CI)
 ```
+
+`etat.json` est commité (et non calculé au build) parce que le build Docker ne voit que `site/` : lancer `npm run etat`
+après chaque changement de `docs/02` ; la CI le vérifie.
 
 ## Organisation
 
 | Chemin | Rôle |
 | --- | --- |
-| `astro.config.mjs` | configuration : titre, langue (français), barre latérale, pied de page, `SITE_URL` |
-| `src/content/docs/index.mdx` | accueil : trois phrases, état, parcours « Commencer » et « Je veux… » |
+| `astro.config.mjs` | configuration : titre, langue (français), barre latérale, redirections, surcharges de Starlight, `SITE_URL` |
+| `src/config.ts` | constantes de la vitrine : nom de la mascotte (`MASCOTTE`, écrit une seule fois), dépôt, version, commandes d'installation (partagées par `Install` et `Terminal`) |
+| `src/pages/` | vitrine : accueil (`index.astro`), `fonctionnalites.astro`, `histoire.astro`, `installation.astro`, `404.astro` (servie par nginx pour toute adresse inconnue) |
+| `src/layouts/Vitrine.astro` | gabarit de la vitrine : en-tête, pied de page, thème (même clé que Starlight), favicon, image sociale |
+| `src/components/vitrine/` | composants de la vitrine (en-tête, logo, héros, étapes de code, captures, bande d'avancement, frise, installation, terminal) ; `MadeWith.astro` : emplacement « Fait avec Orosmo », à remonter quand il y aura des projets (mode d'emploi en commentaire dans le fichier) |
+| `src/scripts/` | scripts de la vitrine (`vitrine.ts`, `logo-anim.ts`, `filtre.ts`, `couture.ts`) et de la doc (`horloge.ts`) |
+| `src/data/` | données de la vitrine : `etat.json` (généré), `code-etapes.html` (9 étapes de code, vérifiées), `frise.ts` (dates), `fonctionnalites.ts` (domaines et liens vers les guides) |
+| `src/styles/` | `vitrine/argile.css` (charte, portée de la maquette), `vitrine/m15.css` (ajouts du portage), polices (`fonts-texte.css`, `vitrine/fonts-titres.css`), `custom.css` (habillage de Starlight) |
+| `src/content/docs/docs/index.mdx` | accueil de la documentation (`/docs/`) : état, parcours « Commencer » et « Je veux… » |
 | `src/content/docs/demarrer/` | parcours de départ : créer un projet, boucle d'une application et conventions des exemples, tutoriel, démo, compiler le moteur |
 | `src/content/docs/guides/<thème>/` | un guide par système : `application`, `rendu-3d`, `rendu-2d`, `contenus`, `animation`, `interface`, `noyau`, `avance` |
 | `src/content/docs/reference/` | listes exhaustives : options de la démo, commande `orosmo`, construction, variables d'environnement, formats, `.cui`, thèmes, GLSL, en-têtes |
 | `src/content/docs/interne/` | pour les contributeurs : couches, RHI, renderer, interface, compilateur `.cui`, shaders, tests |
-| `src/content/docs/projet/` | état du moteur, histoire et méthode, contribuer |
+| `src/content/docs/projet/` | état du moteur, à propos, contribuer (Histoire et Fonctionnalités sont des pages de la vitrine) |
 | `src/content/docs/guide-style.md` | page de style des rédacteurs, en brouillon (absente du build) ; règles : `CHARTE.md` |
-| `src/components/Footer.astro` | pied de page (lien « Histoire et méthode », releases, code) |
+| `src/components/` | surcharges de Starlight : `Footer.astro`, `SiteTitle.astro` (logo à visage, étiquette « Documentation »), `SocialIcons.astro` (liens vers la vitrine) ; `doc/Horloge.astro` (horloge à pas fixe du guide de l'API simple) |
 | `src/assets/captures/` | captures de la démo (images de référence de `docs/BASELINE/reference/`, en WebP) |
+| `src/assets/rendus/` | rendus d'Orosmo pour la vitrine (voir « Images ») |
+| `public/` | fichiers servis tels quels : polices et licences (`fonts/`), foule animée (`captures/`), favicons, image sociale, installeurs, `_redirects`, `robots.txt` |
 | `src/content/i18n/fr.json` | textes de l'interface de Starlight remplacés |
-| `scripts/check-links.mjs` | vérification des liens internes |
-| `scripts/check-anchors.mjs` | vérification des ancres des liens internes |
+| `scripts/check-links.mjs`, `scripts/check-anchors.mjs` | vérification des liens internes et de leurs ancres |
+| `scripts/etat.mjs` | totaux Fait / Partiel / Absent de `docs/02` vers `src/data/etat.json` |
+| `scripts/check-extraits.mjs` | chaque ligne des extraits de l'accueil existe dans l'exemple complet, dans l'ordre ; chaque nom de fonction existe dans `include/orosmo/app/simple*.hpp` ou dans l'exemple |
+| `scripts/reduire-webp-anime.py` | allège un WebP animé (Pillow) |
 | `Dockerfile`, `nginx.conf`, `.dockerignore` | image de production |
+
+## Adresses
+
+La vitrine est à la racine (`/`, `/fonctionnalites/`, `/histoire/`, `/installation/`) ; la documentation garde ses
+adresses (`/demarrer/…`, `/guides/…`, `/reference/…`) et son accueil est `/docs/`. Redirections (`astro.config.mjs`) :
+`/projet/histoire` → `/histoire/`, `/projet/fonctionnalites` → `/fonctionnalites/`, en plus de celles de M14.
 
 ## Règles de contenu
 
 - Une fonction n'apparaît comme disponible que si elle est « Fait » dans `docs/02` avec sa preuve (`docs/STATUS.md`) ;
   le reste est dit « partiel », « absent » ou « en préparation ».
+- Les nombres de la barre d'avancement viennent de `docs/02` (`npm run etat`), jamais recopiés à la main.
+- Les extraits de code de l'accueil sont des lignes de l'exemple complet (`tools/engine-sdk/examples/complet/`), coupées
+  par `// …` ; `npm run check-extraits` le vérifie.
 - Les exemples suivent les conventions de `demarrer/premiere-application.md` (noms, `Result`, chemins).
 - Les pages résument `docs/` et les `README.md` des modules, et citent leurs sources ; aucune API inventée.
-- Pas de gros binaires : captures en WebP de quelques dizaines de Ko.
+- Pas de faux projets, chiffres ou témoignages : « Fait avec Orosmo » reste un emplacement « bientôt ».
+- Pas de gros binaires : images en WebP, chacune sous 250 Ko environ (exception : la foule animée, allégée).
+
+## Images
+
+Toutes les images de la vitrine sont des **captures** : sorties du moteur Orosmo, sans retouche. Les illustrations
+(rendus Blender `blender-*` des propositions) ne sont pas utilisées.
+
+| Fichier | Provenance | Traitement |
+| --- | --- | --- |
+| `src/assets/rendus/orosmo-mascotte-{clair,sombre}-1600x900.webp` | rendus d'Oro par Orosmo 0.7.0 (paquet debug, commit `919a43cd`), Vulkan, Intel Arc, Mesa 26.1.6, dans un projet de l'API simple fait par `orosmo init` : `RENDU_THEME=clair RENDU_CADRAGE=large ./bin/debug/main --api vulkan --headless --size 1600x900 --capture DIR --capture-frames 8` (sources et commandes : `Orosmo-rapports/M15-propositions/commun/rendus/README.md`, hors du dépôt) | WebP qualité 90 d'origine, copié (21,9 et 16,5 Ko) |
+| `src/assets/rendus/orosmo-instances-{clair,sombre}-1600x900.webp` | même projet, scène `instances` (48 × 48 formes, compteur `frameStats()`), `--capture-frames 10`, fichier `ui.png` | ré-encodé depuis le PNG d'origine, Pillow, qualité 85 (202 et 209 Ko ; le WebP d'origine faisait 253 et 261 Ko) |
+| `src/assets/rendus/orosmo-foule-danse-{clair,sombre}-960x540-fixe.webp` | même projet, scène `anim` (15 cailloux à squelette, `model()` et `play`), image 20 de la série | copié ; montré sous `prefers-reduced-motion: reduce` |
+| `public/captures/orosmo-foule-danse-{clair,sombre}-800x450.webp` | WebP animés de la même série (960 × 540, 60 images, 2 s ; 1,19 et 0,91 Mo) | `python3 scripts/reduire-webp-anime.py <source>.webp <sortie>.webp 800 2 55` : 800 × 450, une image sur deux (30 images de 66 ms, 15 i/s), qualité 55, `method=6` → **330 et 244 Ko** ; chargés en `loading="lazy"` |
+| `src/assets/captures/ui-controls-focus.webp` | `docs/BASELINE/reference/ui-opengl-controls-focus-1280x720.png` (démo, `--ui full --tab controls`) | Pillow, qualité 82 (30,6 Ko) |
+| autres `src/assets/captures/*.webp` | images de référence de `docs/BASELINE/reference/` (M14) | — |
+| `public/favicon.svg`, `favicon-32.png` | logo à visage de la maquette Argile v3 (`logos/favicon-visage-32.*`) | copiés |
+| `public/apple-touch-icon.png` | `logos/caillou-visage-sur-clair.svg`, sans coins arrondis | rendu en 180 × 180 par Chrome sans tête |
+| `public/og-orosmo.png` | logo à visage et titre en Fraunces, sur le papier `#FBF6EF` | page HTML rendue en 1200 × 630 par Chrome sans tête (45 Ko) |
+
+## Polices
+
+Auto-hébergées dans `public/fonts/` : sous-ensemble latin des paquets Fontsource 5.3.0, toutes sous **SIL Open Font
+License 1.1** (licences à côté des fichiers). Fraunces (titres de la vitrine, 121 Ko), Atkinson Hyperlegible Next (texte,
+34 Ko), JetBrains Mono (code, 40 Ko). La documentation ne charge que les deux dernières.
 
 ## Dépendances
 
 `astro` 7.4.13, `@astrojs/starlight` 0.43.1, `sharp` 0.35.5 (optimisation des images), versions exactes ; images
-`node:24.20.0-alpine3.23` et `nginx:1.30.4-alpine`. Aucune dépendance vers le moteur C++.
+`node:24.20.0-alpine3.23` et `nginx:1.30.4-alpine`. Aucune dépendance vers le moteur C++. Les scripts `etat`,
+`check-etat` et `check-extraits` lisent `docs/`, `include/` et `tools/` du dépôt : à lancer depuis un clone complet.
 
 ## Limites
 
-Rien n'est publié avant le premier tag `v*` posé sur `main` après M6 (G203) ; pas de serveur ni de domaine choisis (G204) ;
-pas de prévisualisation sur PR (WEB-05, G205) ; contenu à relire à chaque jalon (G206).
+Rien n'est publié avant le premier tag `v*` posé sur `main` (G203) ; pas de prévisualisation sur PR (WEB-05, G205) ;
+contenu à relire à chaque jalon (G206). Limites propres à M15 : `docs/GAPS.md`, G731 et suivants.
