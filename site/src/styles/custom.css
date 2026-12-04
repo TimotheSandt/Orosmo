@@ -8,7 +8,7 @@
   --sl-text-body: 1.0625rem;
   --sl-line-height: 1.65;
 }
-/* Nuit chaude (thème sombre de Starlight) : charbon doux #1C1A18 et braise #EE9A68 (texte 14,6:1, liens 7,6:1). */
+/* Nuit chaude (thème sombre de Starlight) : charbon doux #1C1A18 et braise #EE9A68 (texte 11,9:1, liens 7,8:1). */
 :root,
 :root[data-theme='dark'] {
   --sl-color-white: #f7f2ec;
@@ -32,7 +32,7 @@
   --clay-1: #f5b597; --clay-2: #e88f68; --clay-3: #c9663e; --clay-4: #a04423; --clay-5: #86391c;
   --cheek: #f2a27e; --eye: #1a1410;
 }
-/* Clair : papier #FBF6EF, encre #2B2118, argile #A8401F (texte 15,2:1, liens 6,1:1). */
+/* Clair : papier #FBF6EF, encre #2B2118, argile #A8401F (texte 12,0:1, liens 5,7:1). */
 :root[data-theme='light'] {
   --sl-color-white: #2b2118;
   --sl-color-gray-1: #33271d;
@@ -64,7 +64,8 @@
 :focus-visible { outline: 3px solid var(--sl-color-text-accent); outline-offset: 2px; }
 
 /* En-tête : logo à visage, étiquette « Documentation », liens vers la vitrine (SiteTitle.astro, SocialIcons.astro). */
-.doc-brand { display: inline-flex; align-items: center; gap: 0.75rem; text-decoration: none; color: var(--sl-color-white); }
+.doc-title { display: inline-flex; align-items: center; gap: 0.75rem; min-width: 0; }
+.doc-brand { display: inline-flex; align-items: center; text-decoration: none; color: var(--sl-color-white); min-height: 44px; }
 .doc-brand .wordmark { height: 26px; width: auto; display: block; overflow: visible; }
 .doc-tag {
   font: 700 0.75rem/1 var(--sl-font-mono);
@@ -73,7 +74,12 @@
   padding-left: 0.75rem;
   text-transform: uppercase;
   letter-spacing: 0.06em;
+  text-decoration: none;
+  white-space: nowrap;
 }
+.doc-tag:hover { color: var(--sl-color-text-accent); }
+/* « Sombre » tient en entier dans le sélecteur de thème (Starlight le règle à 6,25 em). */
+starlight-theme-select label { --sl-select-width: 7.25em !important; }
 .doc-vitrine { display: flex; gap: 0.25rem; margin-right: 0.5rem; }
 .doc-vitrine a {
   color: var(--sl-color-white);
