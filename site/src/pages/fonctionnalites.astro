@@ -1,0 +1,161 @@
+---
+// Fonctionnalités (vitrine) : ce qui marche, avec sa preuve, et le guide de chaque fonction. Les données sont dans
+// src/data/fonctionnalites.ts ; la bande d'état en bas lit src/data/etat.json (docs/02).
+import Vitrine from '../layouts/Vitrine.astro';
+import Wave from '../components/vitrine/Wave.astro';
+import ProgressBand from '../components/vitrine/ProgressBand.astro';
+import { DOMAINES, ETATS, PREVU } from '../data/fonctionnalites';
+import { REPO, VERSION } from '../config';
+import '../styles/vitrine/m15.css';
+
+const plateformes = [
+  { nom: 'Linux', pill: 'pill--fait', etat: 'Vérifié', texte: 'La seule plateforme vérifiée (Ubuntu 24.04 et plus récent, glibc 2.39). Le mode sans fenêtre (<code>--headless</code>) y est vérifié.' },
+  { nom: 'Windows', pill: 'pill--partiel', etat: 'Compilé par la CI', texte: 'Compilé à chaque changement, mais le code récent n’y a pas été observé.' },
+  { nom: 'macOS', pill: 'pill--partiel', etat: 'Compilé par la CI', texte: 'Compilé à chaque changement, pas encore essayé. Metal : reconnu, refusé proprement, prévu au jalon M9.' },
+];
+const couches = [
+  { b: 'oro::', t: 'l’API simple : <code>Game</code>, <code>Scene</code>, un seul en-tête', r: '-3deg', c: 'slab--top' },
+  { b: 'app', t: '<code>Application</code> : assemble fenêtre, rendu, interface et boucle', r: '2deg', c: '' },
+  { b: 'modules', t: '<code>scene</code> · <code>sim</code> · <code>ui</code> · <code>anim</code> · <code>assets</code>', r: '-2deg', c: '' },
+  { b: 'renderer', t: 'graphe de passes, plugins de rendu, éclairage, ombres ; <code>renderer2d</code>', r: '3deg', c: '' },
+  { b: 'rhi', t: '<span class="be"><span>Vulkan</span><span>OpenGL</span><span class="prevu">Metal · prévu</span></span>', r: '-2deg', c: 'slab--rhi' },
+  { b: 'platform', t: 'fenêtre, entrées, fichiers, horloge', r: '2deg', c: '' },
+  { b: 'core', t: 'journal, erreurs, mémoire, tâches, maths, sérialisation', r: '0deg', c: '' },
+];
+---
+
+<Vitrine
+  title="Fonctionnalités · Orosmo"
+  description="Ce que fait le moteur de jeu Orosmo (C++23, Vulkan, OpenGL), avec sa preuve : rendu 3D et 2D, glTF, animation, interface .cui, API simple en scènes. Puis ce qui est prévu."
+  bodyClass="page-features"
+>
+  <section class="page-hero">
+    <div class="wrap">
+      <p class="eyebrow">Version {VERSION} · ce qui marche, avec sa preuve</p>
+      <h1>Fonctionnalités</h1>
+      <p class="page-hero__lead">
+        Une fonction n’est ici que si elle est « Fait » dans la checklist du dépôt : un test automatisé ou une commande de démo,
+        et son résultat. Ce qui est partiel ou absent est sur la page <a href="/projet/etat/">État du moteur</a>.
+      </p>
+      <div class="filter" role="group" aria-label="Filtrer par état" data-filter hidden>
+        <button type="button" data-value="tout" aria-pressed="true">Tout</button>
+        {
+          (['fait', 'partiel', 'inedit'] as const).map((e) => (
+            <button type="button" data-value={e} aria-pressed="false">
+              <span class={`pill ${ETATS[e].pill}`}>{ETATS[e].nom}</span>
+            </button>
+          ))
+        }
+        <output id="filter-count" aria-live="polite"></output>
+      </div>
+    </div>
+  </section>
+  <Wave />
+  <div class="wrap" style="padding-top:var(--s-6)">
+    <section class="couches" aria-labelledby="h-couches">
+      <div>
+        <p class="eyebrow"><span class="num">Fig. 1</span>Illustration · schéma</p>
+        <h2 id="h-couches">Des couches, de bas en haut</h2>
+        <p>
+          Chaque module ne dépend que de ceux d’en dessous ; une vérification automatique le contrôle à chaque changement. Les
+          appels Vulkan, OpenGL ou Metal n’existent que dans <code>rhi</code>.
+        </p>
+        <p class="muted" style="font-size:var(--t-sm)">
+          Schéma simplifié d’après <code>docs/03</code> §1 ; les dalles se posent de la base vers le haut, comme on construit le moteur.
+        </p>
+      </div>
+      <ol class="slabs" role="list" data-play="slabs" id="couches" aria-label="Couches du moteur, du haut (ce que vous écrivez) vers le bas">
+        {
+          couches.map((c, i) => (
+            <li class:list={['slab', c.c]} style={`--n:${couches.length - 1 - i};--r:${c.r}`}>
+              <b>{c.b}</b>
+              <span set:html={c.t} />
+            </li>
+          ))
+        }
+      </ol>
+    </section>
+  </div>
+  <div class="wrap features-layout">
+    <nav class="features-nav" aria-label="Domaines">
+      <p class="eyebrow">Domaines</p>
+      <ul role="list">
+        {DOMAINES.map((d) => <li><a href={`#${d.id}`}>{d.titre}</a></li>)}
+        <li><a href="#plateformes">Plateformes</a></li>
+        <li><a href="#prevu">Prévu</a></li>
+      </ul>
+    </nav>
+    <div class="features-body">
+      {
+        DOMAINES.map((d) => (
+          <section class="feat-domain reveal" data-filterable id={d.id} aria-labelledby={`h-${d.id}`}>
+            <div class="feat-domain__head">
+              <span class="tile" aria-hidden="true">
+                <svg viewBox="0 0 32 32" set:html={d.icone} />
+              </span>
+              <div>
+                <h2 id={`h-${d.id}`}>{d.titre}</h2>
+                {d.note && <p class="muted" set:html={d.note} />}
+              </div>
+            </div>
+            <ul class="feat" role="list" data-stamp>
+              {d.fonctions.map((f) => (
+                <li data-status={f.etat}>
+                  <span class="feat__txt" set:html={f.html} />
+                  <span class={`pill ${ETATS[f.etat].pill}`}>{ETATS[f.etat].nom}</span>
+                  <a class="feat__link" href={f.guide} aria-label={`Guide : ${d.titre}`}>
+                    Guide
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))
+      }
+
+      <section class="feat-domain reveal" id="plateformes" aria-labelledby="h-plat">
+        <div class="feat-domain__head">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 32 32"><rect x="4" y="6" width="24" height="16" rx="3"></rect><path d="M12 27h8M16 22v5"></path></svg></span>
+          <div><h2 id="h-plat">Plateformes</h2><p class="muted">Aucune plateforme n’est encore « Fait » dans la checklist.</p></div>
+        </div>
+        <ul class="platforms" role="list">
+          {
+            plateformes.map((p) => (
+              <li class="card">
+                <h3>{p.nom}</h3>
+                <span class={`pill ${p.pill}`}>{p.etat}</span>
+                <p set:html={p.texte} />
+              </li>
+            ))
+          }
+        </ul>
+      </section>
+      <section class="feat-domain reveal" id="prevu" aria-labelledby="h-prevu">
+        <div class="feat-domain__head">
+          <span class="tile" aria-hidden="true"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="11"></circle><path d="M16 9v7l5 3"></path></svg></span>
+          <div>
+            <h2 id="h-prevu">Prévu</h2>
+            <p class="muted">
+              Ces fonctions n’existent pas encore. Le plan est dans <a href={`${REPO}/blob/dev/docs/05-PLAN_PAR_JALONS.md`}><code>docs/05-PLAN_PAR_JALONS.md</code></a>,
+              les limites connues dans <a href={`${REPO}/blob/dev/docs/GAPS.md`}><code>docs/GAPS.md</code></a>.
+            </p>
+          </div>
+        </div>
+        <ol class="roadmap" role="list">
+          {PREVU.map((p) => <li><span class="roadmap__m">{p.m}</span><p>{p.texte}</p></li>)}
+        </ol>
+      </section>
+
+      <section class="feat-domain reveal" id="etat" aria-labelledby="h-etat">
+        <div class="state">
+          <h2 id="h-etat">État du moteur</h2>
+          <p>La checklist complète : chaque ligne de la page <a href="/projet/etat/">État du moteur</a> renvoie à son test ou à sa commande de démo.</p>
+          <ProgressBand id="bande-f" />
+        </div>
+      </section>
+    </div>
+  </div>
+  <script>
+    import '../scripts/filtre.ts';
+  </script>
+</Vitrine>

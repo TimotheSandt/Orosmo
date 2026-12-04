@@ -1,28 +1,6 @@
 ---
-title: Orosmo, moteur de jeu 2D et 3D en C++23
-description: "Orosmo, moteur de jeu 2D et 3D open source en C++23 : rendu Vulkan et OpenGL, Metal prévu, interface décrite en langage .cui. Licence Apache-2.0."
-head:
-  - tag: script
-    attrs:
-      type: application/ld+json
-    content: |
-      {
-        "@context": "https://schema.org",
-        "@type": "SoftwareApplication",
-        "name": "Orosmo",
-        "applicationCategory": "DeveloperApplication",
-        "operatingSystem": "Linux, Windows, macOS",
-        "description": "Moteur de jeu 2D et 3D open source écrit en C++23. Rendu Vulkan et OpenGL 4.3 derrière une même couche d'abstraction ; backend Metal prévu, pas encore disponible. Interface décrite dans un langage maison, le .cui, compilé en C++.",
-        "url": "https://orosmo.gasshog.fr/",
-        "codeRepository": "https://github.com/TimotheSandt/Orosmo",
-        "programmingLanguage": "C++",
-        "license": "https://github.com/TimotheSandt/Orosmo/blob/main/LICENSE",
-        "author": {
-          "@type": "Person",
-          "name": "Timothé Sandt",
-          "url": "https://github.com/TimotheSandt"
-        }
-      }
+title: Documentation d'Orosmo
+description: "Documentation d'Orosmo, moteur de jeu 2D et 3D en C++23 : installer, créer un projet, guides par domaine, référence, fonctionnement interne."
 ---
 
 import { Image } from 'astro:assets';
@@ -33,8 +11,8 @@ passe par une couche d'abstraction graphique (le RHI) qui a deux backends, Vulka
 prévu et n'existe pas encore. L'interface s'écrit dans un langage maison, le `.cui`, compilé en C++ ; son apparence vient
 de thèmes JSON.
 
-[Installer](/demarrer/installation/) · [Code sur GitHub](https://github.com/TimotheSandt/Orosmo) ·
-[À propos](/projet/a-propos/) · [Fonctionnalités](/projet/fonctionnalites/)
+[Accueil du site](/) · [Installer](/demarrer/installation/) · [Code sur GitHub](https://github.com/TimotheSandt/Orosmo) ·
+[À propos](/projet/a-propos/) · [Fonctionnalités](/fonctionnalites/)
 
 ## État
 
@@ -77,4 +55,4 @@ Pour modifier le moteur lui-même, [compilez le dépôt](/demarrer/compiler-le-m
 
 Le code est sur [GitHub](https://github.com/TimotheSandt/Orosmo), les paquets dans les
 [releases](https://github.com/TimotheSandt/Orosmo/releases). Le projet est écrit avec l'aide d'une IA ; voir
-[Histoire et méthode](/projet/histoire/).
+[Histoire et méthode](/histoire/).

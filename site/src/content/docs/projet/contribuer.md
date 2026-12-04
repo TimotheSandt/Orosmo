@@ -28,7 +28,7 @@ Pas de `git push --force`, de `--no-verify`, ni de réécriture de l'historique 
 
 Petits, un sujet chacun, qui compilent. Format `type(ID): résumé`, avec `feat`, `fix`, `refactor`, `perf`, `test`, `docs`,
 `build`, `ci`, `chore`. Les déplacements de fichiers (`git mv`) sont dans des commits séparés. Une partie du code est écrite
-avec une IA : ces commits portent une ligne `Co-Authored-By` (voir [Histoire et méthode](/projet/histoire/)).
+avec une IA : ces commits portent une ligne `Co-Authored-By` (voir [Histoire et méthode](/histoire/)).
 
 ## Avant d'ouvrir la pull request
 
