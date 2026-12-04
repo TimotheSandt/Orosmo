@@ -698,3 +698,24 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
   9. **Qui construit** : quand les scènes viennent de la bibliothèque, le programme lance `make game BUILD_TYPE=<type>` dans le projet (`<projet>/bin/<type>/<programme>`), qui refait aussi les vues `.cui` ; la commande de construction des vues (`settings.views.buildCommand`) est alors vidée pour ne pas construire deux fois. En `manual`, seuls les `.cui` sont observés (comme avant le lot) ; en `auto`, toutes les sources.
   10. **Hors du lot** : les `Service` ne sont pas rechargés (G720) ; un `Monitor` de l'exécutable ne voit pas les scènes de la bibliothèque (`currentScene<S>` rend nul : G728). Actions et sons de la scène sont repris des déclarations du nouveau code (G726).
   11. **Mesures** (Linux, Intel Arc, Mesa) : remplacement dans le jeu 0,07 à 0,17 ms (tests, OpenGL et Vulkan) ; projet `--simple` de `make e2e-init`, enregistrement → nouveau code en marche 7,0 s (construction 5,5 s) ; exemple complet, enregistrement → nouveau code en marche 9,5 s machine au repos (construction 8,1 s), 20 à 23 s machine chargée (construction 19 à 21 s), remplacement 0,1 ms.
+
+## Propositions de M15 (à confirmer par l'auteur)
+
+- **A114. Site vitrine « Argile » et documentation habillée (M15, 2026-12-04 ; décisions par défaut appliquées, à confirmer par l'auteur).** Constat : la maquette Argile v3 (`Orosmo-rapports/M15-propositions/F-argile-v3/`) a été retenue comme base du vrai site, avec les rendus d'Orosmo de `commun/rendus/`. Elle est portée dans `site/` (Astro 7, Starlight 0.43 gardé pour la doc) sur `feat/M15-site`. Choix faits par défaut, chacun réversible :
+  1. **Mascotte « Oro »** : nom provisoire, écrit une seule fois (`MASCOTTE` dans `site/src/config.ts`), injecté au build dans les textes, `alt` et `aria-label`.
+  2. **Barre d'avancement proportionnelle** aux vrais totaux de `docs/02`, calculés par `site/scripts/etat.mjs` (`src/data/etat.json`, vérifié en CI par `npm run check-etat`) : Fait 68, Partiel 45, Absent 35 sur 148 lignes suivies, soit **Fait à 46 %** de la bande. Le tampon « Approuvé » tombe à côté.
+  3. **Thème sombre : nuit chaude `#1C1A18`** seulement ; les variantes « cendre » `#1A1A19` et « veillée » `#23201E` ne sont pas portées. Le choix du thème est partagé avec Starlight (clé `starlight-theme`).
+  4. **Les 9 étapes de code** sur l'accueil, en onglets ; chaque ligne est une ligne de l'exemple complet et chaque nom de fonction existe dans `include/orosmo/app/simple*.hpp` ou dans l'exemple (`npm run check-extraits`, en CI).
+  5. **Logo « il roule »** : une fois par session (`sessionStorage`), sur la première page de la vitrine ; jamais dans la doc ; rien sous `prefers-reduced-motion`. Tout le texte se lit sans JavaScript.
+  6. **Adresses** : la vitrine à la racine (`/`, `/fonctionnalites/`, `/histoire/`, `/installation/`, 404), l'accueil de la doc en `/docs/` ; les pages de doc `projet/histoire` et `projet/fonctionnalites` sont retirées et redirigées vers la vitrine. Les autres adresses de la doc ne changent pas.
+  7. **Héros sombre** : la capture a un fond `#16120F`, la page `#1C1A18` ; le cadre de l'image prend le fond de l'image (`#16120F`) plutôt que de la fondre par un dégradé ou un masque (qui changerait l'image du moteur). Refaire la capture sur `#1C1A18` réglerait la question (G738).
+  8. **Foule qui danse** : WebP animé allégé (800 × 450, 15 i/s, 330 et 244 Ko, `loading="lazy"`), image fixe sous mouvement réduit.
+  9. **« Fait avec Orosmo »** : emplacement « bientôt », sans faux projet ; le remonter avant le code est un déplacement de bloc (commentaire dans `MadeWith.astro`).
+
+  Questions ouvertes (reprises de la maquette v3) :
+  - (a) **Barre à 46 % ou « vers les 3/4 »** : garder la proportion vraie (proposé), compter Partiel pour moitié (61 %), ou ne compter qu'un périmètre (l'API simple) ?
+  - (b) **Mot du tampon** : « Approuvé » (gardé) ou « Vérifié », qui dit mieux ce qui est contrôlé (chaque ligne Fait a son fichier, son test et son résultat) ?
+  - (c) **Dates de la frise** (`site/src/data/frise.ts`) : « mai 2026, arrêt » est la date du dernier commit avant la pause (tag `pre-cleanup`), pas forcément celle de l'arrêt ; la période « IA sans cadre » n'a pas de date ; « déc. 2026 » pour l'API simple alors que API-01 date du 29 novembre ; `v0.7.0` : un tag local existe mais `docs/STATUS.md` dit « préparée, ni tag ni release ».
+  - (d) **9 ou 5 étapes** de code sur l'accueil (jeu, scène, préparer, sons, en direct), les 9 allant dans la doc ?
+  - (e) **Le nom « Oro »** : le garder ?
+  - (f) **Sources des rendus** : les ranger dans le dépôt (`tools/site-rendus/`) pour qu'un clone puisse refaire les images (G737) ?
