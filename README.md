@@ -1,9 +1,76 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/rendus/orosmo-mascotte-sombre-1600x900.webp">
+    <img src="site/src/assets/rendus/orosmo-mascotte-clair-1600x900.webp" width="720" alt="Oro, le caillou mascotte d'Orosmo, posé au sol à côté d'une branche à grande feuille.">
+  </picture>
+</p>
+<p align="center"><sub>Capture : Oro rendu par Orosmo (Vulkan), sans retouche.</sub></p>
+
 # Orosmo
 
-**Orosmo** est un moteur 3D et 2D générique en **C++23** (rendu OpenGL et Vulkan, Metal prévu), avec une interface décrite dans un langage maison (`.cui`) précompilé en C++. *(Note A37 : le code procédural de génération de terrain est archivé dans la branche `archive/procedural-world` et poursuivra sa vie dans un projet séparé / addon M11.)*
+**Un en-tête, des scènes, un jeu.** Orosmo est un moteur de jeu 2D et 3D open source (Apache-2.0) écrit en **C++23**. Le
+rendu passe par une couche d'abstraction graphique (le RHI) avec deux backends, **Vulkan** et **OpenGL 4.3** ; Metal est
+prévu et n'existe pas encore. L'interface s'écrit dans un langage maison, le `.cui`, compilé en C++, et son apparence vient
+de thèmes JSON.
 
-> Première release utilisable : M3 (guide : [docs/USING_THE_ENGINE.md](docs/USING_THE_ENGINE.md)). L'architecture évolue encore ;
-> les changements incompatibles sont listés dans [docs/releases/](docs/releases/). Spécification, checklist et plan : [docs/](docs/README.md). Règles de travail : [CLAUDE.md](CLAUDE.md).
+**[Site](https://orosmo.gasshog.fr/)** · **[Documentation](https://orosmo.gasshog.fr/docs/)** ·
+**[Installer](https://orosmo.gasshog.fr/installation/)** · [Fonctionnalités](https://orosmo.gasshog.fr/fonctionnalites/) ·
+[État du moteur](docs/STATUS.md) · [Releases](https://github.com/TimotheSandt/Orosmo/releases)
+
+> En développement (version 0.x) : l'API peut changer entre deux versions mineures. Linux est la seule plateforme
+> vérifiée ; Windows et macOS sont compilés par la CI mais pas encore essayés. Le site public suit la branche `main`
+> (Cloudflare Pages) : en local, `cd site && npm ci && npm run dev`. Spécification, checklist et plan : [docs/](docs/README.md).
+> Règles de travail : [CLAUDE.md](CLAUDE.md).
+
+## Un jeu en quelques lignes
+
+L'API simple (`oro::Game`, `oro::Scene`, un seul en-tête) : extrait de l'exemple complet,
+[`tools/engine-sdk/examples/complet/src/main.cpp`](tools/engine-sdk/examples/complet/src/main.cpp) (les coupes sont
+marquées `// …`). Elle est développée et testée, mais pas encore dans une version publiée.
+
+```cpp
+#include <orosmo/orosmo.hpp> // le seul en-tête du moteur
+// …
+using namespace oro; // plus de préfixe : Game, Scene, Key, Color...
+
+int main(int argc, char **argv)
+{
+    Game game("Exemple Orosmo", argc, argv); // argc / argv : --help, --api opengl, --headless...
+
+    game.setWindowSize(1280, 720);
+    game.setPhysicsRate(60); // rythme de fixedUpdate, sauf si une scène en demande un autre
+
+    game.enableShadows(ShadowQuality::High); // Low, Medium, High ; le soleil projette, toutes les formes reçoivent
+
+    game.actions().add("retour", {Key::Escape, Pad::Start});
+
+    game.addScenes(projectScenes());
+
+    game.setLoadingScene("chargement");
+
+    game.addService<SauvegardeAuto>();
+
+    game.data<Sauvegarde>().charger();
+
+    return game.run("menu");
+}
+```
+
+Les scènes, les sons, la préparation à l'avance et le rechargement en direct : les 9 étapes de l'accueil du site, et le
+guide [L'API simple](site/src/content/docs/guides/application/api-simple.mdx).
+
+## Ce que le moteur dessine aujourd'hui
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/src/assets/rendus/orosmo-instances-sombre-1600x900.webp">
+    <img src="site/src/assets/rendus/orosmo-instances-clair-1600x900.webp" width="720" alt="Une grille de 48 par 48 colonnes et galets, dessinée en 3 appels, avec le compteur d'images du moteur.">
+  </picture>
+  <br><sub>Capture : 2 305 formes de l'API simple, dessinées en 3 appels (instanciation, OpenGL et Vulkan).</sub>
+</p>
+
+Ce que le moteur fait, avec les preuves : [docs/STATUS.md](docs/STATUS.md) et la checklist
+[docs/02-CHECKLIST_FONCTIONNALITES.md](docs/02-CHECKLIST_FONCTIONNALITES.md) ; ce qui manque : [docs/GAPS.md](docs/GAPS.md).
 
 ## Installer le SDK (écrire un jeu)
 
@@ -110,7 +177,7 @@ shaders/      shaders GLSL (copiés vers <bin>/res/shader/)
 res/          polices, thèmes, icône (copiés vers <bin>/res/)
 mk/           Makefile du moteur (engine.mk) et configuration (config.mk)
 tools/        précompilateur .cui (cui-rs), outil engine-init-rs, SDK (engine-sdk, dont examples/minimal/ et template/), scripts, extension VS Code
-site/         site vitrine et wiki (Astro + Starlight, image Docker nginx ; M14)
+site/         site vitrine (charte Argile, M15) et documentation (Starlight) ; image Docker nginx (M14)
 docs/         spécification, plan, rapports (voir docs/README.md)
 ```
 
@@ -123,11 +190,11 @@ Le moteur compile en bibliothèques statiques, une par module (`libcore.a`, `lib
 - **Utiliser le moteur depuis une release** (installation, commandes `orosmo`, paquet, projet minimal, stabilité de l'API) : [docs/USING_THE_ENGINE.md](docs/USING_THE_ENGINE.md)
 - Langage d'interface : [docs/UI_LANGUAGE.md](docs/UI_LANGUAGE.md) (cible `orosmo/ui`)
 - Nettoyage M00 : [docs/CLEANUP_PLAN.md](docs/CLEANUP_PLAN.md), [docs/releases/M00.md](docs/releases/M00.md)
-- Site vitrine et wiki (Astro, M14) : [site/](site/README.md) ; image Docker et publication : [docs/DEPLOIEMENT_SITE.md](docs/DEPLOIEMENT_SITE.md)
+- Site vitrine et documentation (Astro, M14 et M15) : [site/](site/README.md), charte : [site/CHARTE.md](site/CHARTE.md) ; image Docker et publication : [docs/DEPLOIEMENT_SITE.md](docs/DEPLOIEMENT_SITE.md)
 
 ## Origine et méthode de développement
 
-Orosmo a été **commencé par son auteur, avec OpenGL**. L'auteur a utilisé l'IA dès son apparition, mais **mal** à l'époque : sans plan ni structure clairs, en lui demandant simplement « fais tel truc », tout en continuant à coder lui-même un peu. Le projet a été **mis en pause, puis arrêté**. Il a **repris récemment** et utilise désormais **Claude** (assistant de programmation d'Anthropic) **correctement** : l'auteur décide de la direction, fixe les règles (`CLAUDE.md`, `docs/`), relit et fusionne ; l'IA écrit du code et des tests, que la CI et des preuves vérifient (aucune fonctionnalité n'est déclarée « Fait » sans test ni commande de démo). Les commits écrits avec l'IA portent la ligne `Co-Authored-By`. Version longue : la page « Histoire et méthode de développement » du site ([site/src/content/docs/projet/histoire.md](site/src/content/docs/projet/histoire.md)).
+Orosmo a été **commencé par son auteur, avec OpenGL**. L'auteur a utilisé l'IA dès son apparition, mais **mal** à l'époque : sans plan ni structure clairs, en lui demandant simplement « fais tel truc », tout en continuant à coder lui-même un peu. Le projet a été **mis en pause, puis arrêté**. Il a **repris récemment** et utilise désormais **Claude** (assistant de programmation d'Anthropic) **correctement** : l'auteur décide de la direction, fixe les règles (`CLAUDE.md`, `docs/`), relit et fusionne ; l'IA écrit du code et des tests, que la CI et des preuves vérifient (aucune fonctionnalité n'est déclarée « Fait » sans test ni commande de démo). Les commits écrits avec l'IA portent la ligne `Co-Authored-By`. Version longue : la page « Histoire et méthode de développement » du site ([site/src/pages/histoire.astro](site/src/pages/histoire.astro), `/histoire/`).
 
 ## Licence
 
