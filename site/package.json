@@ -2,7 +2,7 @@
   "name": "orosmo-site",
   "private": true,
   "version": "0.5.0",
-  "description": "Site vitrine et wiki du moteur Orosmo (Astro + Starlight), jalon M14",
+  "description": "Site vitrine (charte Argile, M15) et wiki (Starlight) du moteur Orosmo",
   "type": "module",
   "engines": {
     "node": ">=22.23.4"
@@ -12,7 +12,10 @@
     "build": "astro build",
     "preview": "astro preview",
     "check-links": "node scripts/check-links.mjs",
-    "check-anchors": "node scripts/check-anchors.mjs"
+    "check-anchors": "node scripts/check-anchors.mjs",
+    "etat": "node scripts/etat.mjs",
+    "check-etat": "node scripts/etat.mjs --check",
+    "check-extraits": "node scripts/check-extraits.mjs"
   },
   "dependencies": {
     "@astrojs/starlight": "0.43.1",
