@@ -1,0 +1,10 @@
+---
+// Titre de la documentation (surcharge de Starlight, M15) : le logo à visage de la vitrine, immobile (l'animation
+// « il roule » n'est jamais jouée dans la doc), mène à l'accueil du site ; l'étiquette « Documentation » mène à /docs/.
+import Wordmark from './vitrine/Wordmark.astro';
+---
+
+<a class="doc-brand" href="/" aria-label="Orosmo, accueil du site">
+  <Wordmark />
+</a>
+<a class="doc-tag" href="/docs/">Documentation</a>
