@@ -708,7 +708,7 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
   4. **Les 9 étapes de code** sur l'accueil, en onglets ; chaque ligne est une ligne de l'exemple complet et chaque nom de fonction existe dans `include/orosmo/app/simple*.hpp` ou dans l'exemple (`npm run check-extraits`, en CI).
   5. **Logo « il roule »** : une fois par session (`sessionStorage`), sur la première page de la vitrine ; jamais dans la doc ; rien sous `prefers-reduced-motion`. Tout le texte se lit sans JavaScript.
   6. **Adresses** : la vitrine à la racine (`/`, `/fonctionnalites/`, `/histoire/`, `/installation/`, 404), l'accueil de la doc en `/docs/` ; les pages de doc `projet/histoire` et `projet/fonctionnalites` sont retirées et redirigées vers la vitrine. Les autres adresses de la doc ne changent pas.
-  7. **Héros sombre** : la capture a un fond `#16120F`, la page `#1C1A18` ; le cadre de l'image prend le fond de l'image (`#16120F`) plutôt que de la fondre par un dégradé ou un masque (qui changerait l'image du moteur). Refaire la capture sur `#1C1A18` réglerait la question (G738).
+  7. **Héros sombre** : réglé : la capture sombre a été refaite sur le fond de la page (`#1C1A18`) ; G738 corrigé.
   8. **Foule qui danse** : WebP animé allégé (800 × 450, 15 i/s, 330 et 244 Ko, `loading="lazy"`), image fixe sous mouvement réduit.
   9. **« Fait avec Orosmo »** : emplacement « bientôt », sans faux projet ; le remonter avant le code est un déplacement de bloc (commentaire dans `MadeWith.astro`).
 

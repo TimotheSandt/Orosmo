@@ -105,10 +105,8 @@ l'en-tête est le seul dessin de la doc ; pas d'illustration ni d'image décorat
 ## Écarts avec la maquette Argile v3
 
 - **Rendus** : les emplacements « en attente » sont remplacés par les captures d'Orosmo (mascotte, instanciation, foule
-  qui danse). Le héros est en 16:9 (1600 × 900) et non en 4:3. La capture sombre a un fond `#16120F` (couleur de
-  `clearColor` au moment du rendu) alors que la page est en `#1C1A18` : le cadre du héros prend la couleur du fond de
-  l'image (`#16120F`), si bien que l'image se lit comme une figure posée sur la page, sans bord visible entre l'image et
-  son cadre.
+  qui danse). Le héros est en 16:9 (1600 × 900) et non en 4:3. Les captures sont rendues sur le fond exact de la page
+  (`#FBF6EF` en clair, `#1C1A18` en nuit chaude) : le cadre du héros a la même couleur, sans coupure.
 - **Fig. 6** : « animation par squelette » devient la foule de l'API simple (15 cailloux à squelette, WebP animé allégé et
   image fixe sous mouvement réduit).
 - **Logo** : seule la construction « il roule » est portée ; « départ » et « pose » restent dans la maquette.

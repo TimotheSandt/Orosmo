@@ -10,12 +10,11 @@
 }
 picture.vu-clair img, picture.vu-chaude img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 16px 12px 18px 12px; }
 
-/* Héros : le cadre prend la couleur exacte du sol de la capture (rendue sur #FBF6EF en clair, #16120F en sombre).
-   En nuit chaude, la page (#1C1A18) est un peu plus claire que l'image : le cadre bordé la montre comme une fenêtre,
-   sans coupure à l'intérieur. */
+/* Héros : le cadre prend la couleur exacte du sol de la capture, rendue sur le fond de la page (#FBF6EF en clair,
+   #1C1A18 en nuit chaude) : aucune coupure entre l'image et son cadre. */
 .mascotte__img { background: #FBF6EF; }
-:root[data-theme="chaude"] .mascotte__img { background: #16120F; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme]) .mascotte__img { background: #16120F; } }
+:root[data-theme="chaude"] .mascotte__img { background: #1C1A18; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .mascotte__img { background: #1C1A18; } }
 .mascotte__img img { object-position: 50% 55%; }
 
 /* Page Installation (absente de la maquette : composée des blocs de l'accueil). */
