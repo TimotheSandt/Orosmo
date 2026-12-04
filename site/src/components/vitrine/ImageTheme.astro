@@ -1,0 +1,19 @@
+---
+// Une image par thème (clair, nuit chaude) : les deux sont en loading="lazy" et l'une est masquée par CSS selon le thème
+// (src/styles/vitrine/m15.css, .vu-clair / .vu-chaude) ; le navigateur ne charge que celle qui s'affiche. Sans JavaScript,
+// le thème du système choisit. Les fichiers passent par l'optimisation d'Astro (WebP, plusieurs largeurs).
+import { Image } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+
+interface Props {
+  clair: ImageMetadata;
+  chaude: ImageMetadata;
+  alt: string;
+  widths: number[];
+  sizes: string;
+}
+const { clair, chaude, alt, widths, sizes } = Astro.props;
+---
+
+<Image class="vu-clair" src={clair} alt={alt} widths={widths} sizes={sizes} loading="lazy" decoding="async" format="webp" quality={82} />
+<Image class="vu-chaude" src={chaude} alt={alt} widths={widths} sizes={sizes} loading="lazy" decoding="async" format="webp" quality={82} />

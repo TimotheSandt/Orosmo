@@ -1,0 +1,36 @@
+---
+// Terminal (illustration, rien n'est exécuté) : il tape les commandes de l'onglet choisi dans le bloc Installer voisin.
+// Masqué aux lecteurs d'écran : les blocs à copier restent la source. Sans JavaScript ou sous mouvement réduit, le texte
+// complet de Linux est affiché d'emblée.
+import { INSTALLATIONS, PREMIER_PROJET, APRES_RUN } from '../../config';
+
+interface Props {
+  /** id de la liste d'onglets du bloc Installer à suivre. */
+  tabs: string;
+  id: string;
+}
+const { tabs, id } = Astro.props;
+const lignes = (installer: string) => [
+  { k: 'p', t: installer },
+  { k: 'c', t: 'dans un nouveau terminal (le PATH est relu) :' },
+  ...PREMIER_PROJET.map((t) => ({ k: 'p', t })),
+  { k: 'c', t: APRES_RUN },
+];
+const linux = lignes(INSTALLATIONS[0].installer);
+---
+
+<figure class="terminal" data-terminal={tabs} data-anim id={id}>
+  <div class="terminal__win" aria-hidden="true">
+    <div class="terminal__bar">
+      <i></i><i></i><i></i><span data-term-title>Terminal · Linux</span><button type="button" data-term-replay tabindex="-1">Rejouer</button>
+    </div>
+    <pre><code>{linux.map((l, i) => (
+      <Fragment>{l.k === 'c' ? <span class="t-c"># {l.t}</span> : <Fragment><span class="t-p">$ </span>{l.t}</Fragment>}{i < linux.length - 1 ? '\n' : ''}</Fragment>
+    ))}</code></pre>
+  </div>
+  <figcaption>
+    <span class="fig-label"><b>Fig. · Illustration</b>, rien n’est exécuté.</span> Le terminal tape les commandes de l’onglet
+    choisi à gauche. Ce qu’ouvre <code>orosmo run</code> est décrit dans <a href="/demarrer/premier-projet/">Créer un projet</a>.
+  </figcaption>
+</figure>
+{INSTALLATIONS.map((s) => <script is:inline type="application/json" id={`term-${s.sys}`} set:html={JSON.stringify(lignes(s.installer))} />)}

@@ -1,0 +1,91 @@
+---
+// Installer : un onglet par système, deux étapes chacun, chacune avec son bouton Copier. Les commandes viennent de
+// src/config.ts (partagées avec le terminal). Sans JavaScript, les trois systèmes sont listés l'un sous l'autre.
+import { INSTALLATIONS, PREMIER_PROJET } from '../../config';
+
+interface Props {
+  /** Préfixe des id (deux blocs sur la même page : i1, i2). */
+  prefix: string;
+  /** id du bloc (ancre « #installer »). */
+  id?: string;
+}
+const { prefix, id } = Astro.props;
+
+// Coloration simple : commande, options, adresses, tube.
+const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+function colorer(ligne: string): string {
+  let apresTube = true;
+  return ligne
+    .split(' ')
+    .map((mot) => {
+      let html: string;
+      if (mot === '|') {
+        html = `<span class="tok-kw">|</span>`;
+        apresTube = true;
+        return html;
+      }
+      if (apresTube) html = `<span class="tok-fn">${esc(mot)}</span>`;
+      else if (mot.startsWith('-')) html = `<span class="tok-nu">${esc(mot)}</span>`;
+      else if (mot.startsWith('http')) html = `<span class="tok-st">${esc(mot)}</span>`;
+      else html = esc(mot);
+      apresTube = false;
+      return html;
+    })
+    .join(' ');
+}
+const etape2 = PREMIER_PROJET.map(colorer).join('\n');
+---
+
+<div class="install" id={id}>
+  <div class="tabs__list" role="tablist" aria-label="Système" id={`${prefix}-tabs`}>
+    {
+      INSTALLATIONS.map((s, i) => (
+        <button
+          role="tab"
+          id={`${prefix}-t-${s.sys}`}
+          aria-controls={`${prefix}-p-${s.sys}`}
+          aria-selected={i === 0 ? 'true' : 'false'}
+          tabindex={i === 0 ? undefined : -1}
+          data-sys={s.sys}
+        >
+          {s.nom}
+        </button>
+      ))
+    }
+  </div>
+  {
+    INSTALLATIONS.map((s, i) => (
+      <div
+        class="tabs__panel"
+        id={`${prefix}-p-${s.sys}`}
+        role="tabpanel"
+        aria-labelledby={`${prefix}-t-${s.sys}`}
+        data-label={s.nom}
+        hidden={i !== 0}
+      >
+        <p class="install__etape">
+          <span class="n">1</span>
+          <span>Installer, {s.ou}</span>
+        </p>
+        <div class="code cmd">
+          <pre id={`${prefix}-${s.sys}-1`} tabindex="0"><code set:html={colorer(s.installer)} /></pre>
+          <button class="copy" type="button" data-copy={`${prefix}-${s.sys}-1`}>
+            <span>Copier</span>
+          </button>
+        </div>
+        <p class="install__etape">
+          <span class="n">2</span>
+          <span>
+            Dans un nouveau terminal (le <code>PATH</code> est relu)
+          </span>
+        </p>
+        <div class="code cmd">
+          <pre id={`${prefix}-${s.sys}-2`} tabindex="0"><code set:html={etape2} /></pre>
+          <button class="copy" type="button" data-copy={`${prefix}-${s.sys}-2`}>
+            <span>Copier</span>
+          </button>
+        </div>
+      </div>
+    ))
+  }
+</div>

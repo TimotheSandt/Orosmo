@@ -1,0 +1,95 @@
+---
+// « Ce que le moteur dessine aujourd'hui » : captures du moteur, sans retouche ; chaque légende donne l'option ou la
+// scène qui la reproduit. Fig. 2 à 4 : démo du dépôt (docs/BASELINE/README.md). Fig. 5 et 6 : projet de l'API simple fait
+// pour M15 (commun/rendus/README.md de la maquette, recopié dans site/README.md).
+// Fig. 6 : WebP animé (public/captures/, réduit : 800 × 450, 15 images/s) chargé en loading="lazy" ; sous
+// prefers-reduced-motion, l'image fixe le remplace (<picture>, sans JavaScript).
+import { Image, getImage } from 'astro:assets';
+import ImageTheme from './ImageTheme.astro';
+import post from '../../assets/captures/scene-post-traitement.webp';
+import ombres from '../../assets/captures/scene-ombres.webp';
+import focus from '../../assets/captures/ui-controls-focus.webp';
+import instClair from '../../assets/rendus/orosmo-instances-clair-1600x900.webp';
+import instChaude from '../../assets/rendus/orosmo-instances-sombre-1600x900.webp';
+import danseClair from '../../assets/rendus/orosmo-foule-danse-clair-960x540-fixe.webp';
+import danseChaude from '../../assets/rendus/orosmo-foule-danse-sombre-960x540-fixe.webp';
+
+const fixe = async (src: ImageMetadata) => (await getImage({ src, width: 800, format: 'webp', quality: 80 })).src;
+const danse = [
+  { classe: 'vu-clair', anime: '/captures/orosmo-foule-danse-clair-800x450.webp', fixe: await fixe(danseClair) },
+  { classe: 'vu-chaude', anime: '/captures/orosmo-foule-danse-sombre-800x450.webp', fixe: await fixe(danseChaude) },
+];
+const altDanse =
+  'Capture animée du moteur : quinze cailloux à visage dansent sur un sol uni, chacun avec une pousse sur la tête ; ils sautent, s’écrasent à l’atterrissage et se balancent, chacun décalé dans le temps.';
+---
+
+<section class="section section--tint section--num" aria-labelledby="h-shots">
+  <div class="wrap">
+    <div class="section__head reveal">
+      <p class="eyebrow"><span class="num num--auto"></span>Captures</p>
+      <h2 id="h-shots">Ce que le moteur dessine aujourd’hui</h2>
+      <p>Des images sorties du moteur, sans retouche. Chaque légende donne l’option qui la reproduit.</p>
+    </div>
+    <div class="shots">
+      <figure class="shot shot--big reveal">
+        <Image
+          src={post}
+          widths={[640, 1280]}
+          sizes="(max-width: 760px) 92vw, 44rem"
+          loading="lazy"
+          alt="Capture du moteur : un portique à colonnes sur un dallage en damier, avec des panneaux transparents colorés, rendu avec HDR, bloom et étalonnage."
+        />
+        <figcaption>
+          <span class="fig-label"><b>Fig. 2 · Capture</b></span><span>HDR, bloom et étalonnage : <code>--scene mixed --post full</code></span>
+        </figcaption>
+      </figure>
+      <figure class="shot reveal" style="--delay:90ms">
+        <Image src={ombres} widths={[640, 1280]} sizes="(max-width: 760px) 92vw, 28rem" loading="lazy" alt="Capture du moteur : le même portique, ses colonnes projettent des ombres nettes sur le dallage." />
+        <figcaption><span class="fig-label"><b>Fig. 3 · Capture</b></span><span>Ombres en cascade : <code>--shadows on</code></span></figcaption>
+      </figure>
+      <figure class="shot reveal" style="--delay:180ms">
+        <Image
+          src={focus}
+          widths={[640, 1280]}
+          sizes="(max-width: 760px) 92vw, 28rem"
+          loading="lazy"
+          alt="Capture de l’interface orosmo::ui en thème sombre : onglet Controls avec boutons radio, curseur double, champ de texte et éditeur multiligne ; l’option Medium porte l’anneau de focus."
+        />
+        <figcaption>
+          <span class="fig-label"><b>Fig. 4 · Capture</b></span><span>Interface <code>.cui</code>, thème sombre, anneau de focus : <code>--ui full --tab controls</code></span>
+        </figcaption>
+      </figure>
+    </div>
+    <div class="shots--more">
+      <figure class="shot reveal">
+        <div class="shot__frame">
+          <ImageTheme
+            clair={instClair}
+            chaude={instChaude}
+            widths={[800, 1200, 1600]}
+            sizes="(max-width: 760px) 92vw, 36rem"
+            alt="Capture du moteur : un relief de 48 × 48 colonnes cubiques teintées selon leur hauteur, des galets verts dans les creux ; en haut à gauche, le compteur du moteur affiche « dessin : 3 appels (2305 objets instanciés), ombres : 5 appels »."
+          />
+        </div>
+        <figcaption>
+          <span class="fig-label"><b>Fig. 5 · Capture</b></span><span>Instanciation : 2 305 formes en 3 appels de dessin, un par genre de forme (compteur du moteur, <code>frameStats()</code>)</span>
+        </figcaption>
+      </figure>
+      <figure class="shot reveal" style="--delay:90ms">
+        <div class="shot__frame">
+          {
+            danse.map((d) => (
+              <picture class={d.classe}>
+                <source media="(prefers-reduced-motion: reduce)" srcset={d.fixe} />
+                <img src={d.anime} width="800" height="450" loading="lazy" decoding="async" alt={altDanse} />
+              </picture>
+            ))
+          }
+        </div>
+        <figcaption>
+          <span class="fig-label"><b>Fig. 6 · Capture animée</b></span><span>Animation par squelette : un clip glTF joué par <code>play(e, "danse")</code>, skinning sur le GPU (2 s en boucle)</span>
+        </figcaption>
+      </figure>
+    </div>
+  </div>
+</section>

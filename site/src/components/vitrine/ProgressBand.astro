@@ -1,0 +1,46 @@
+---
+// État du moteur : une bande de papier qui se déroule depuis la gauche (Fait, puis Partiel, puis Absent, proportionnels
+// aux vrais nombres), puis le tampon « Approuvé » se pose. Les nombres viennent de src/data/etat.json, écrit par
+// `npm run etat` depuis docs/02 (une seule source ; la CI vérifie qu'il est à jour).
+import etat from '../../data/etat.json';
+
+interface Props {
+  id: string;
+  /** Lien « le détail » (la page État du moteur de la documentation). */
+  detail?: boolean;
+}
+const { id, detail = true } = Astro.props;
+const pct = (n: number): string => `${((100 * n) / etat.suivies).toFixed(1)}%`;
+const parts = [
+  { cle: 'fait', n: etat.fait, nom: 'Fait' },
+  { cle: 'partiel', n: etat.partiel, nom: 'Partiel' },
+  { cle: 'absent', n: etat.absent, nom: 'Absent' },
+];
+---
+
+<div class="etat3" data-play="bande" id={id}>
+  <div>
+    <div
+      class="bande"
+      role="img"
+      aria-label={`État du moteur : ${etat.fait} fonctions faites, ${etat.partiel} partielles, ${etat.absent} absentes, sur ${etat.suivies} suivies`}
+    >
+      <div class="bande__papier">
+        {
+          parts.map((p) => (
+            <div class={`bande__part bande__part--${p.cle}`} style={`flex:0 0 ${pct(p.n)}`}>
+              <b>{p.n}</b>
+              <span>{p.nom}</span>
+            </div>
+          ))
+        }
+      </div>
+      <div class="bande__rouleau"></div>
+    </div>
+    <p class="bande__source">
+      {etat.suivies} fonctions suivies dans <code>docs/02</code> · chaque « Fait » a sa preuve dans <code>docs/STATUS.md</code> · nombres
+      lus au build{detail && <Fragment> · <a href="/projet/etat/">le détail</a></Fragment>}
+    </p>
+  </div>
+  <span class="tampon approuve" data-stamp title="Chaque ligne « Fait » a son fichier, son test et son résultat">Approuvé</span>
+</div>
