@@ -1,6 +1,6 @@
 # STATUS
 
-Mis à jour pour la fin de M8 (`v0.7.0` préparée, 2026-11-27), après la distribution du SDK (`v0.6.2`, A76, 2026-11-25), après le jalon M14 (site vitrine et wiki, 2026-11-24, intégré à `dev` le 2026-11-25), après M6 (`v0.6.0`, 2026-11-24), après M5 (`v0.5.0`, 2026-11-22), après la `v0.4.1` (2026-11-21), après la fin de M4, après M3 (2026-11-19) et le nettoyage « Orosmo » (2026-11-20). États détaillés et preuves de l'audit : [AUDIT_REPORT.md](AUDIT_REPORT.md) (instantané du 2026-11-17, non régénéré). Liste de travail : [GAPS.md](GAPS.md).
+Mis à jour pour le site du jalon M15 (vitrine « Argile », 2026-12-04, `feat/M15-site`), pour la fin de M8 (`v0.7.0` préparée, 2026-11-27), après la distribution du SDK (`v0.6.2`, A76, 2026-11-25), après le jalon M14 (site vitrine et wiki, 2026-11-24, intégré à `dev` le 2026-11-25), après M6 (`v0.6.0`, 2026-11-24), après M5 (`v0.5.0`, 2026-11-22), après la `v0.4.1` (2026-11-21), après la fin de M4, après M3 (2026-11-19) et le nettoyage « Orosmo » (2026-11-20). États détaillés et preuves de l'audit : [AUDIT_REPORT.md](AUDIT_REPORT.md) (instantané du 2026-11-17, non régénéré). Liste de travail : [GAPS.md](GAPS.md).
 
 ## Jalons
 
@@ -28,9 +28,48 @@ Mis à jour pour la fin de M8 (`v0.7.0` préparée, 2026-11-27), après la distr
 | **M14 Site vitrine et wiki** | **Livré côté code, sur `milestone/M14` ; rien n'est publié (publication après M6, au premier tag `v*` sur `main`)** | `docs/releases/M14.md` : `site/` (Astro 7 + Starlight ; **après la refonte : 64 pages**, couvrant M6 ; première livraison : 16 pages), `npm ci && npm run build && npm run check-links && npm run check-anchors` (après la refonte : 5375 liens internes, 1659 ancres, 0 cassé ; première livraison : 470 liens), `docker build` + `docker run` + `curl` (200, santé `healthy`), `.github/workflows/site.yml` (actionlint 0 erreur, jamais exécuté sur GitHub), `docs/DEPLOIEMENT_SITE.md` ; hébergement proposé en A74 |
 | **M8 Interface avancée, scène, simulation, logique rechargeable** | **Livré côté code, dans `dev` (18 lots, A79) ; `v0.7.0` préparée, ni tag ni release ; à proposer à `main`** | `docs/releases/M8.md`, `docs/releases/M8-MR.md` : modules `scene`, `sim`, `app` ; clone propre (`8b255e6`) : `make all-debug` sans avertissement, `make demo-test` **924 / 924**, `make check`, `make e2e-init` (logique rechargée en 1,80 s sans perte d'état, `.cui` → vue recréée en 2,65 s), démo OpenGL et Vulkan sans message de validation, `--sim-agents 500 --seed 42` : même empreinte deux fois ; ASan + UBSan et TSan : voir « M8 lot L15 ». Totaux `docs/02` : Fait 68, Partiel 45, Absent 35 |
 | **API simple** (jeux en scènes, `oro::` ; A100, hors des jalons de `docs/05`) | **Livré côté code, sur `milestone/API` après la fusion de la PR #67 ; à proposer à `dev`** ; aucun son écouté, aucun essai en fenêtre | `docs/releases/API.md`, `docs/releases/API-MR.md` |
-| **M15 Façade du projet** | **Planifié (A78, 2026-11-26)** : site vitrine soigné et documentation simplifiée, en fin de plan, après la charte et le wireframe de l'auteur ; la simplicité de l'API est planifiée en M8 (A77) | `docs/05` M15 et M8 |
+| **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (194 lignes, 103 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+
+## M15 : site vitrine et documentation (A78, A114)
+
+Branche `feat/M15-site` (depuis `feat/API-28-29-integration`), 2026-12-04. Linux, Node 24.20.0, npm 11.19.0, Docker,
+Chrome sans tête 1255 (Playwright). Aucun code C++ touché ; `make check` vert (dépôt, couches, isolation des API, 155
+en-têtes autonomes, mathématiques déterministes, bibliothèque de jeu sans état). WEB-01 à WEB-05 gardent leur état de M14
+(publication et prévisualisation hors du périmètre de M15).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Vitrine (accueil, fonctionnalités, histoire, installation, 404) | Fait (à relire par l'auteur) | `site/src/pages/*.astro`, `site/src/components/vitrine/`, portage de la maquette Argile v3 (écarts : `site/CHARTE.md`) ; `npm run build` : 81 pages, **aucun avertissement** ; captures 1440 et 360 px, clair et nuit chaude : **aucun défilement horizontal, aucune erreur de console** (seule la 404 répond 404, voulu), aucun `id` en double, aucune image sans `alt`, toutes les cibles `aria-*` présentes, premier arrêt de tabulation « Aller au contenu », avec et sans JavaScript |
+| Barre d'avancement calculée | Fait | `site/scripts/etat.mjs` → `src/data/etat.json` : Fait 68, Partiel 45, Absent 35 (148 lignes suivies ; plus Archivé 11, Hors moteur 7, Incompatible 1), mêmes totaux que ci-dessus ; `npm run check-etat` (CI) échoue si `docs/02` change sans `npm run etat` |
+| Extraits de code vérifiés | Fait | `site/scripts/check-extraits.mjs` : « 15 blocs, 194 lignes et 103 noms vérifiés » contre `tools/engine-sdk/examples/complet/` et `include/orosmo/app/simple*.hpp` ; une ligne modifiée à la main a bien été refusée (essai, non commité) ; en CI |
+| Documentation séparée et habillée | Partiel | accueil de la doc en `/docs/` (`src/content/docs/docs/index.mdx`, déplacé par `git mv`) ; `src/styles/custom.css` (couleurs Argile sur les variables de Starlight, Atkinson et JetBrains Mono), `SiteTitle.astro`, `SocialIcons.astro`, `Footer.astro` ; aucune animation. Contenu non simplifié : G740 |
+| Horloge à pas fixe | Fait | `site/src/components/doc/Horloge.astro`, `src/scripts/horloge.ts` (même règle que `core::FixedStepper::advance`, `src/core/time.cpp` : chaque pas relié à la première image qui le suit), dans `guides/application/api-simple.mdx` (`#horloge`) ; essai Playwright : 60 i/s et 60 Hz → « 15 images après la première, 15 pas » ; irrégulier et 240 Hz → « 12 images, 51 pas, 12 images avec plusieurs pas » ; sans JavaScript : schéma par défaut, réglages masqués |
+| Adresses et redirections | Fait | `/projet/histoire` → `/histoire/`, `/projet/fonctionnalites` → `/fonctionnalites/` (pages de doc retirées, `git rm`) ; `check-links` : **8785 liens internes, aucun cassé** ; `check-anchors` : **2497 liens avec ancre, aucun cassé** |
+| Mouvement | Fait | classe `.motion-ok` seulement si le mouvement est permis ; logo « il roule » une fois par session (`sessionStorage`), jamais dans la doc ; capture de l'accueil sous `prefers-reduced-motion: reduce` (1440 et 360 px) : tout à l'état final ; foule animée remplacée par l'image fixe |
+| Polices auto-hébergées | Fait | `site/public/fonts/` (Fontsource 5.3.0, latin, OFL 1.1, licences jointes) : Fraunces 121 Ko, Atkinson Hyperlegible Next 34 Ko, JetBrains Mono 40 Ko |
+| Favicon et image sociale | Fait | `site/public/favicon.svg`, `favicon-32.png`, `apple-touch-icon.png` (180 px), `og-orosmo.png` (1200 × 630, 45 Ko) ; balises `og:` et `twitter:` sur la vitrine et la doc |
+| Image Docker | Fait (local) | `docker build -t orosmo-site:m15 site/` (1 min 39 s, 117 Mo) puis `docker run -p 8093:80` : `/`, `/fonctionnalites/`, `/histoire/`, `/installation/`, `/docs/`, un guide, l'image sociale, la foule, les polices → 200 ; `/projet/histoire/` → page de redirection vers `/histoire/` ; adresse inconnue → 404 (page de la vitrine) |
+| README du dépôt | Fait | `README.md` : Oro (capture clair et sombre selon le thème de GitHub), liens du site, extrait vérifié de l'exemple complet, capture d'instanciation |
+
+**Poids mesurés** (`dist/`, Chrome, 1440 px) :
+
+| Page | HTML (gzip -9) | JS minifié (gzip) | CSS | Reçu au chargement | Reçu après défilement |
+| --- | --- | --- | --- | --- | --- |
+| Accueil | 88,6 Ko (18,5 Ko) | **14,1 Ko** (5,6 Ko), plus 0,46 Ko en ligne (thème) : sous le plafond de 20 Ko | 50,8 Ko | 373 Ko (dont polices 191 Ko, images 28 Ko) | 773 Ko (images 429 Ko, dont la foule animée 330 Ko, chargée à l'approche) |
+| Doc (`/docs/`) | 53,4 Ko (10,2 Ko) | 6,3 Ko de Starlight, plus la recherche à la demande | 71,3 Ko | — | 323 Ko (polices 73 Ko) |
+
+Images de la vitrine (provenance et commandes : `site/README.md`) : mascotte 21,9 et 16,5 Ko ; instanciation 202 et 209 Ko
+(WebP qualité 85) ; foule animée 330 et 244 Ko (800 × 450, 15 i/s, qualité 55 ; 1,19 et 0,91 Mo à l'origine, G739) ;
+images fixes de la foule 29,6 et 23,1 Ko.
+
+**Contrastes de la documentation** (WCAG 2.x, calculés) : texte 12,0:1 (clair) et 11,9:1 (nuit chaude) ; titres 14,7 et
+15,6 ; texte secondaire 6,8 et 8,3 ; liens 5,7 et 7,8 (5,2 et 6,6 sur une surface) ; bouton 5,7 et 6,4 ; bords de contrôle
+4,0 et 4,1 (≥ 3). Vitrine : jetons de la maquette, plus petit ratio de texte 5,16:1 (clair) et 6,33:1 (nuit chaude).
+
+Non vérifié : Firefox, Safari, lecteurs d'écran et écrans tactiles réels (G741) ; la CI du site sur GitHub (les étapes
+ajoutées à `.github/workflows/site.yml` ont tourné en local seulement).
 
 ## API-01, lot 1 : API simple et scènes (A100)
 
