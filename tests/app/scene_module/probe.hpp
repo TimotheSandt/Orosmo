@@ -25,4 +25,9 @@ struct ReloadProbe29
     int monitorStarts = 0;
     int monitorTicks = 0;
     int monitorVersion = 0;
+    // API-31 : `after` and `Sound::onEnd` set by the scene, dropped by a reload ; `reloaded()` sets a wait again.
+    std::string tone; // a short sound, given by the test (empty : none played)
+    int waits = 0;
+    int soundEnds = 0;
+    int rearmed = 0;
 };

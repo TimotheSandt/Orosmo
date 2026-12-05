@@ -46,6 +46,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <concepts>
 #include <condition_variable>
 #include <deque>
 #include <cstddef>
@@ -123,6 +124,39 @@ inline constexpr Color Color::yellow{0.95f, 0.82f, 0.20f, 1.0f};
 inline constexpr Color Color::orange{0.92f, 0.50f, 0.18f, 1.0f};
 inline constexpr Color Color::purple{0.58f, 0.30f, 0.80f, 1.0f};
 inline constexpr Color Color::brown{0.48f, 0.30f, 0.16f, 1.0f};
+
+// ── Numbers at random (API-31) ───────────────────────────────────────────────
+namespace detail
+{
+// One 64-bit draw (more when it must be thrown away) of the generator of `Color::random`, under its lock (simple.cpp).
+std::uint64_t randomBelow(std::uint64_t span); // in [0, span) ; span 0 : the 64 bits as they are
+float randomBetween(float min, float max);
+double randomBetween(double min, double max);
+} // namespace detail
+
+// `random(1, 6)` : a whole number from `min` to `max`, both included. `random(20.0f, 60.0f)` : a real number from `min`
+// included to `max` excluded (`random(a, a)` gives `a`). Both bounds of the same type (`random(0.0f, 1.0f)`, not
+// `random(0, 1.0f)`) ; `min` above `max` : they are swapped ; a real bound that is not a finite number gives `min`.
+// The same generator as `Color::random` : the same sequence at each run, on every platform, unless `Game::setRandomSeed`
+// (its own conversion of the draws : no `std::uniform_*_distribution`, whose results differ from one library to the other).
+// Each call takes one draw (more, rarely, for a whole number). Safe from any thread ; several threads drawing at once share
+// the sequence in the order they come. Not reset by a reload of the scenes (the generator belongs to the engine).
+template <std::integral T>
+    requires(!std::same_as<T, bool>)
+T random(T min, T max)
+{
+    if (max < min)
+        std::swap(min, max);
+    const auto low = static_cast<std::uint64_t>(min);
+    const auto span = static_cast<std::uint64_t>(static_cast<std::uint64_t>(max) - low + 1u); // 0 : all 64 bits
+    return static_cast<T>(low + detail::randomBelow(span));
+}
+template <std::floating_point T>
+    requires(std::same_as<T, float> || std::same_as<T, double>)
+T random(T min, T max)
+{
+    return detail::randomBetween(min, max);
+}
 
 // A shape to create : `cube({.position = {0, 1, 0}, .color = Color::red})`.
 struct Shape
@@ -949,7 +983,8 @@ class Scene
     virtual void onSceneReady([[maybe_unused]] std::string_view scene) {}
 
     // API-29 : on the new code, after a reload that kept the values of the scene (`OROSMO_KEEP`, simple_reload.hpp). The threads of
-    // `every` / `startThread` were stopped by the reload : start them again here.
+    // `every` / `startThread` were stopped by the reload, the waits of `after` and the `Sound::onEnd` dropped (API-31) : start
+    // them again here.
     virtual void reloaded() {}
 
     // API-29 : a scene is given room to spare, so that the next version of its code can be built in the same place (the views
@@ -1049,8 +1084,18 @@ class Scene
     // Such a call is refused ; debug and dev builds then stop the game with its name, the final build logs it once.
     // `code` runs once on its own thread ; it looks at `signal.requested()` or `signal.wait(seconds)` to end.
     void startThread(std::function<void(const StopSignal &signal)> code);
-    // `code` runs again and again on its own thread, `seconds` apart.
+    // `code` runs again and again on its own thread, `seconds` apart (seconds of the clock, not of the game).
     void every(float seconds, std::function<void()> code);
+
+    // ── Waiting in the game (API-31) ──
+    // `code` runs once, `seconds` of game time from now, on the main thread : it may use the engine (`playMusic`, objects,
+    // `changeScene`...), unlike `every`. Game time is the time of the physics steps (`fixedUpdate`) : it runs at the end of the
+    // first step that reaches it, after `fixedUpdate` of the scene and the monitors (from `update` or `start`, `after(0, ...)`
+    // waits for the next step ; from `fixedUpdate`, it runs at the end of this one). Precise to a step (1/60 s by default),
+    // the same at each run whatever the picture rate. Several due at the same step : in the order of their time, then of the
+    // calls. Dropped, never run, when the scene is left (a monitor's go on) and when a reload of the scenes keeps its values
+    // (as `every` : start them again in `reloaded()`). Seconds below 0 (or not a number) : 0. Main thread only.
+    void after(float seconds, std::function<void()> code);
 
     // ── Parallel loops the picture waits for (call them from `update` or `fixedUpdate`) ──
     // `fn(i)` for i in [0, count) on the threads of the game and this one ; returns when all is done. `fn` may use `position`,
@@ -1268,6 +1313,13 @@ class Scene
     Actions actions_;
     Sounds sounds_;
     Workers threads_;
+    // API-31 : the waits of `after`, in the order of the calls. Not moved to the new code by a reload (`Keeper::swapBase`).
+    struct Wait
+    {
+        double due = 0.0; // on the clock of the steps (`Game::stepClock_`)
+        std::function<void()> code;
+    };
+    std::vector<Wait> waits_;
 };
 
 // ── Monitor ──────────────────────────────────────────────────────────────────
@@ -1528,6 +1580,11 @@ class Game
     void noteShape(Entity shape, Vec3 halfExtents); // the size of an obstacle
     void updateAudio(float dt);                     // places, obstacles, destroyed objects ; without a device, time goes by
     void stopAllSounds();                           // change of scene
+    // API-31 : the sounds over are forgotten and their `onEnd` called ; false when one of those detached the game.
+    bool endSounds();
+    void dropSoundCallbacks(); // reload of the scenes : no code of the old library is kept
+    // API-31 : the waits of `after` of `scene` that the clock of the steps reached ; false when one of those detached the game.
+    bool runWaits(Scene &scene);
     void closeAudio();                              // detach
     std::shared_ptr<detail::SoundState> sounds_;
     void initAudio();

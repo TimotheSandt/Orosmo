@@ -829,6 +829,9 @@ void Keeper::takeVersion(Game &game, Reloading &r, app::GameModule &module)
         notify(game, r.stats.lastError + "\nThe old scenes go on.", orosmo::ui::NotificationKind::kError);
         return;
     }
+    // API-31 : the `onEnd` of the sounds may run code of the old library : dropped, whoever set them (`reloaded()` sets them
+    // again). The waits of `after` go with the scenes rebuilt or restarted below.
+    game.dropSoundCallbacks();
     SceneList list;
     std::bit_cast<void (*)(SceneList &)>(*symbol)(list);
     if (std::shared_ptr<const void> code = module.retainCode())

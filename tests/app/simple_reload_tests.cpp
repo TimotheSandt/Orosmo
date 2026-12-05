@@ -8,6 +8,7 @@
 #include <doctest/doctest.h>
 
 #include "app/scene_module/probe.hpp"
+#include "audio/test_sounds.hpp"
 #include "renderer/repo_paths.hpp"
 #include "rhi/backends.hpp"
 #include "support/temp_dir.hpp"
@@ -296,6 +297,44 @@ TEST_SUITE("app/simple/gpu")
             CHECK(p.counter == 33);
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-31 a reload drops the waits of after and the onEnd of the sounds ; reloaded() sets them again")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            for (const bool reload : {false, true})
+            {
+                CAPTURE(reload);
+                Driven29 d(backend);
+                d.probe().tone = (d.dir.path / "tone.wav").string();
+                // One second : the first picture may count up to `maxFrameDelta` (2 s here) of sound, the steps at most 8.
+                tests::writeConstantWav(d.probe().tone, 0.5f, 48000);
+                d.install("test_scenes_v1");
+                d.game.addScenes({.fromLibrary = true});
+                d.start("level");
+                for (int i = 0; i < 3; ++i)
+                    d.frame();
+                ReloadProbe29 &p = d.probe();
+                REQUIRE(p.version == 1);
+                CHECK(p.waits == 0);
+                CHECK(p.soundEnds == 0);
+                if (reload)
+                {
+                    d.install("test_scenes_v2");
+                    REQUIRE(d.reload());
+                }
+                for (int i = 0; i < 90; ++i) // past the end of the sound and the 0.5 s of the wait
+                    d.frame();
+                // Without a reload, the code of v1 runs ; with one, none of it (it could be the code of a library gone).
+                CHECK(p.waits == (reload ? 0 : 1));
+                CHECK(p.soundEnds == (reload ? 0 : 1));
+                CHECK(p.rearmed == (reload ? 1 : 0));
+                CHECK(p.reloaded == (reload ? 1 : 0));
+                CHECK(d.game.error().empty());
+            }
         }
     }
 

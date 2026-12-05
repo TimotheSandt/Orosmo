@@ -14,8 +14,10 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <utility>
+#include <vector>
 
 namespace oro
 {
@@ -48,8 +50,12 @@ struct SoundState
         bool placed = false;
         orosmo::core::DVec3 position{0.0};
         std::optional<AfterDestroy> afterDestroy;
+        // API-31 : run when it is seen over (`Game::endSounds`) ; `stopped` : ended by the game, not by itself.
+        std::function<void(SoundEnd)> onEnd;
+        bool stopped = false;
     };
     std::map<au::Mixer::Id, Playing> sounds;
+    std::uint64_t drops = 0; // API-31 : callbacks dropped (change of scene, reload, detach) : those being run stop there
 
     AfterDestroy afterDestroy; // of the game
     struct Object              // what was asked about an object
@@ -271,12 +277,36 @@ bool Sound::paused() const
 void Sound::stop()
 {
     if (const auto state = use("Sound::stop"))
+    {
+        if (const auto found = state->sounds.find(id_); found != state->sounds.end() && state->mixer->alive(id_))
+            found->second.stopped = true;
         state->mixer->stop(id_);
+    }
 }
 void Sound::fadeOut(float seconds)
 {
     if (const auto state = use("Sound::fadeOut"))
+    {
+        if (const auto found = state->sounds.find(id_); found != state->sounds.end() && state->mixer->alive(id_))
+            found->second.stopped = true;
         state->mixer->fadeOut(id_, seconds);
+    }
+}
+Sound &Sound::onEnd(std::function<void()> code)
+{
+    if (!code)
+        return onEnd(std::function<void(SoundEnd)>{});
+    return onEnd([code = std::move(code)](SoundEnd why) {
+        if (why == SoundEnd::Finished)
+            code();
+    });
+}
+Sound &Sound::onEnd(std::function<void(SoundEnd why)> code)
+{
+    if (const auto state = use("Sound::onEnd"))
+        if (const auto found = state->sounds.find(id_); found != state->sounds.end())
+            found->second.onEnd = std::move(code);
+    return *this;
 }
 std::string Sound::file() const
 {
@@ -423,9 +453,10 @@ void Game::noteShape(Entity shape, Vec3 halfExtents)
 
 void Game::updateAudio(float dt)
 {
+    if (!endSounds()) // API-31 : those over since the last picture (stopped by the game, or played out on the sound card)
+        return;
     State &state = *sounds_;
     const scn::World &world = std::as_const(app_->world());
-    std::erase_if(state.sounds, [&](const auto &entry) { return !state.mixer->alive(entry.first); });
     const au::Listener listener = state.heardFrom();
     state.mixer->setListener(listener);
     for (auto &[id, sound] : state.sounds)
@@ -447,6 +478,8 @@ void Game::updateAudio(float dt)
             state.mixer->stop(id);
         else if (after.maxSeconds > 0.0f)
             state.mixer->stopAfter(id, after.maxSeconds);
+        if (!after.keep || after.maxSeconds > 0.0f) // API-31 : cut by the game (even if the limit is longer than what is left)
+            sound.stopped = true;
     }
     // What was asked about destroyed objects goes ; their volume stays while one of their sounds does.
     std::erase_if(state.objects, [&](const auto &entry) {
@@ -476,12 +509,52 @@ void Game::updateAudio(float dt)
     }
 
     if (!state.manual && (!state.device || !state.device->running()))
+    {
         state.mixer->advance(static_cast<double>(dt));
+        (void)endSounds(); // API-31 : those played out just now, in this picture
+    }
+}
+
+bool Game::endSounds()
+{
+    State &state = *sounds_;
+    std::vector<std::pair<std::function<void(SoundEnd)>, SoundEnd>> ended;
+    for (auto it = state.sounds.begin(); it != state.sounds.end();)
+    {
+        if (state.mixer->alive(it->first))
+        {
+            ++it;
+            continue;
+        }
+        if (it->second.onEnd)
+            ended.emplace_back(std::move(it->second.onEnd), it->second.stopped ? SoundEnd::Stopped : SoundEnd::Finished);
+        it = state.sounds.erase(it);
+    }
+    // In the order they were played. Held here : the code may play, stop, or change everything.
+    const std::uint64_t drops = state.drops;
+    const std::shared_ptr<Link> link = link_.lock();
+    for (auto &[code, why] : ended)
+    {
+        if (!link || link->game == nullptr || app_ == nullptr)
+            return false; // detached by the previous one
+        if (state.drops != drops)
+            break; // dropped meanwhile : what is left belongs to code that is gone
+        code(why);
+    }
+    return link && link->game != nullptr && app_ != nullptr;
+}
+
+void Game::dropSoundCallbacks()
+{
+    ++sounds_->drops;
+    for (auto &[id, sound] : sounds_->sounds)
+        sound.onEnd = nullptr;
 }
 
 void Game::stopAllSounds()
 {
     State &state = *sounds_;
+    ++state.drops; // API-31 : their `onEnd` is never run (the scene that set it is gone)
     state.mixer->stopAll();
     state.sounds.clear();
     state.listener.reset();
@@ -490,6 +563,7 @@ void Game::stopAllSounds()
 void Game::closeAudio()
 {
     State &state = *sounds_;
+    ++state.drops; // API-31
     state.worker.reset();
     state.device.reset(); // before the voices go
     state.deviceTried = false;
@@ -662,6 +736,8 @@ Sound Game::playDeclared(Scene &owner, Sounds::Entry &declared, const SoundOptio
         }
         while (entry->voices.size() >= static_cast<std::size_t>(desc.maxVoices))
         {
+            if (const auto cut = state.sounds.find(entry->voices.front()); cut != state.sounds.end())
+                cut->second.stopped = true; // API-31
             state.mixer->fadeOut(entry->voices.front(), 0.01f); // no click ; no longer one of its voices
             entry->voices.erase(entry->voices.begin());
             ++entry->stats.cut;
