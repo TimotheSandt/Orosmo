@@ -58,7 +58,7 @@ view DemoView {
                 Separator()
                 Label("Theme").variant("caption")
                 Dropdown(options: state.themes(), selected: $state.theme).onChange(state.applyTheme).id("theme")
-                    .tooltip("dark, light, or framed (nine-slice images). Themes reload live when edited.")
+                    .tooltip("dark, light, framed (nine-slice images) or argile (the site's warm night, its own fonts). Themes reload live when edited.")
                 Label("Frame pacing / FPS limit").variant("caption")
                 HBox {
                     Dropdown(options: state.pacingModes(), selected: $state.pacingMode).onChange(state.applyPacing).width(.fill).id("pacing")

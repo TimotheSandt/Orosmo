@@ -24,7 +24,7 @@ using orosmo::rhi::Backend;
 
 // Ordre d'affichage (menu, liste) : OpenGL d'abord, c'est le défaut.
 constexpr std::array<Backend, 3> kAllBackends = {Backend::kOpenGL, Backend::kVulkan, Backend::kMetal};
-constexpr std::array<std::string_view, 3> kValidThemes = {"dark", "light", "framed"};
+constexpr std::array<std::string_view, 4> kValidThemes = {"dark", "light", "framed", "argile"};
 constexpr std::array<std::string_view, 7> kValidTabs = {"scene", "widgets", "controls", "color", "windows", "layout", "themes"};
 constexpr std::uint32_t kMinWidth = 640;
 constexpr std::uint32_t kMinHeight = 400;
@@ -535,7 +535,7 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
             const auto theme = matchToken(*value, kValidThemes);
             if (!theme)
             {
-                return makeError(ErrorCode::kInvalidArgument, "Unknown theme (expected dark|light|framed): " + *value);
+                return makeError(ErrorCode::kInvalidArgument, "Unknown theme (expected dark|light|framed|argile): " + *value);
             }
             options.theme = std::string(*theme);
         }
@@ -801,7 +801,7 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
 void printUsage(std::ostream &out)
 {
     out << "Usage: Orosmo [--api|--backend <name>] [--strict-backend] [--choose-api] [--list-apis] [--ui off|hud|full] [--hud off|fps|full|graph]\n"
-        << "              [--theme dark|light|framed]"
+        << "              [--theme dark|light|framed|argile]"
         << " [--tab scene|widgets|controls|color|windows|layout|themes] [--size WxH]\n"
         << "              [--instances N] [--gpu-driven off|on] [--debug-view none|normals|albedo|overdraw|lod|wireframe|motion] [--freeze-frustum]\n"
         << "              [--shadows off|on] [--shadow-quality low|medium|high] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"

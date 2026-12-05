@@ -40,7 +40,7 @@ struct DemoUiState
     bool directPresentation = true; // Vulkan : dessin direct dans l'image de la fenêtre (G185)
     bool gpuTimingsRequested = false;
     int gpuTimings = 0; // 0=auto, 1=on, 2=off (ordre de demo::GpuTimingsMode)
-    int theme = 0; // 0=dark, 1=light, 2=framed
+    int theme = 0; // 0=dark, 1=light, 2=framed, 3=argile
     int tab = 0;   // 0=scene, 1=widgets, 2=controls, 3=color, 4=windows, 5=layout, 6=themes
     float cameraYawRadians = 0.0f;
     orosmo::ui::Ui *ui = nullptr;

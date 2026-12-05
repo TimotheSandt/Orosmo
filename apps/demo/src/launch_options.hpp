@@ -112,7 +112,7 @@ struct LaunchOptions
     UiMode uiMode = UiMode::kHud;
     // --hud off|fps|full|graph (défaut : full, le panneau complet comme avant ; Ctrl+F fait défiler les niveaux).
     HudLevel hudLevel = HudLevel::kFull;
-    // --theme dark|light|framed (défaut : dark).
+    // --theme dark|light|framed|argile (défaut : dark).
     std::string theme = "dark";
     // --tab scene|widgets|controls|color|windows|layout|themes (défaut : scene).
     std::string tab = "scene";

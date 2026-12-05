@@ -22,7 +22,7 @@ constexpr std::size_t kMaxLogLines = 12;
 std::string idOf(const orosmo::ui::Event &e) { return e.source != nullptr && !e.source->id().empty() ? e.source->id() : "?"; }
 } // namespace
 
-std::vector<std::string> DemoUiState::themes() const { return {"dark", "light", "framed"}; }
+std::vector<std::string> DemoUiState::themes() const { return {"dark", "light", "framed", "argile"}; }
 
 std::vector<std::string> DemoUiState::tabNames() { return {"scene", "widgets", "controls", "color", "windows", "layout", "themes"}; }
 
