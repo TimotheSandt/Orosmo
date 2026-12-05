@@ -53,6 +53,10 @@ struct SoundState
         // API-31 : run when it is seen over (`Game::endSounds`) ; `stopped` : ended by the game, not by itself.
         std::function<void(SoundEnd)> onEnd;
         bool stopped = false;
+        // API-34 : `held` while its object is inactive (paused for that) ; `paused` : asked by the game (`pause`, `pauseSounds...`).
+        // The mixer pauses it when either is true : each one is given back alone.
+        bool held = false;
+        bool paused = false;
     };
     std::map<au::Mixer::Id, Playing> sounds;
     std::uint64_t drops = 0; // API-31 : callbacks dropped (change of scene, reload, detach) : those being run stop there
@@ -67,6 +71,7 @@ struct SoundState
         AcousticShape shape = AcousticShape::Box;
         std::shared_ptr<const au::AcousticMesh> mesh;
         std::optional<std::pair<Vec3, Vec3>> bounds; // centre and half extents, in its space
+        bool inactive = false; // API-34 : `setActive(false)` : no obstacle, its sounds held
     };
     std::map<std::uint64_t, Object> objects; // by owner
     std::optional<au::Listener> listener;    // else the camera
@@ -140,7 +145,7 @@ struct SoundState
         for (const auto &[owner, object] : objects)
         {
             au::Occluder occluder;
-            if (!object.acoustic || !placeOf(world, object.entity, occluder.position, occluder.linear))
+            if (!object.acoustic || object.inactive || !placeOf(world, object.entity, occluder.position, occluder.linear))
                 continue;
             occluder.owner = owner;
             occluder.transmission = object.acoustic->transmission;
@@ -262,12 +267,24 @@ float Sound::volume() const
 void Sound::pause()
 {
     if (const auto state = use("Sound::pause"))
+    {
+        if (const auto found = state->sounds.find(id_); found != state->sounds.end())
+            found->second.paused = true;
         state->mixer->setPaused(id_, true);
+    }
 }
 void Sound::resume()
 {
     if (const auto state = use("Sound::resume"))
+    {
+        if (const auto found = state->sounds.find(id_); found != state->sounds.end())
+        {
+            found->second.paused = false;
+            if (found->second.held) // API-34 : its object is inactive : it goes on when the object is active again
+                return;
+        }
         state->mixer->setPaused(id_, false);
+    }
 }
 bool Sound::paused() const
 {
@@ -450,6 +467,12 @@ Sound Game::startSound(Scene &owner, const std::string &file, const SoundOptions
     const au::Mixer::Id id = state.mixer->play(clip, desc);
     if (id == 0)
         return {};
+    // API-34 : played on an inactive object : it waits, paused, for the object to be active again.
+    if (const auto found = state.objects.find(playing.owner); playing.owner != 0 && found != state.objects.end() && found->second.inactive)
+    {
+        state.mixer->setPaused(id, true);
+        playing.held = true;
+    }
     state.sounds.emplace(id, std::move(playing));
     return Sound(sounds_, id);
 }
@@ -458,6 +481,24 @@ void Game::noteShape(Entity shape, Vec3 halfExtents)
 {
     if (shape != scn::kNullEntity)
         sounds_->object(shape).bounds = std::pair{Vec3{0.0f}, glm::abs(halfExtents)};
+}
+
+void Game::holdSoundsOf(Entity object, bool hold)
+{
+    State &state = *sounds_;
+    const std::uint64_t owner = State::ownerOf(object);
+    if (hold)
+        state.object(object).inactive = true;
+    else if (const auto found = state.objects.find(owner); found != state.objects.end())
+        found->second.inactive = false;
+    for (auto &[id, sound] : state.sounds)
+    {
+        if (sound.owner != owner || !sound.follows || sound.held == hold || !state.mixer->alive(id))
+            continue;
+        sound.held = hold;
+        if (hold || !sound.paused)
+            state.mixer->setPaused(id, hold);
+    }
 }
 
 void Game::updateAudio(float dt)
@@ -479,6 +520,12 @@ void Game::updateAudio(float dt)
             continue;
         }
         sound.follows = false; // destroyed : it stays where it was, as long as asked
+        if (sound.held) // API-34 : its object was inactive : silent, it would never go on
+        {
+            state.mixer->stop(id);
+            sound.stopped = true;
+            continue;
+        }
         AfterDestroy after = state.afterDestroy;
         if (const auto found = state.objects.find(sound.owner); found != state.objects.end() && found->second.afterDestroy)
             after = *found->second.afterDestroy;
