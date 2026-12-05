@@ -94,7 +94,8 @@ data<Save>().score += 10;
 ## Préparer une scène sans figer le jeu
 
 Sans rien de plus, une scène lit ses fichiers (modèles, objets, groupes, textures, sons) dans son `start` : le jeu fige le temps
-du changement. Pour l'éviter, la scène déclare ce qu'elle utilisera, comme ses actions et ses sons.
+du changement. Pour l'éviter, la scène déclare ce qu'elle utilisera, comme ses actions et ses sons, ou le moteur l'apprend en
+jouant en debug ([préchargement appris](#sans-écrire-de-preload--le-préchargement-appris)).
 
 **À quoi sert `preload`** : c'est la liste des fichiers que la scène va demander. Elle ne crée rien et ne change rien au code de
 `start` ; elle dit seulement au moteur quoi lire et fabriquer **avant** que la scène en ait besoin. Le moteur s'en sert pour
@@ -139,7 +140,8 @@ comme avant, et l'erreur arrête le jeu comme avant. Une scène préparée et ja
 
 ### Changer vers une scène pas prête
 
-Quand `changeScene` vise une scène qui a quelque chose à préparer (un `preload`, ou des sons déclarés pas encore lus) et qui
+Quand `changeScene` vise une scène qui a quelque chose à préparer (un `preload`, un préchargement appris, ou des sons déclarés
+pas encore lus) et qui
 n'est pas prête, trois façons d'attendre, au choix (`WhileLoading`). Une scène prête, ou sans rien à préparer, démarre toujours
 tout de suite.
 
@@ -271,6 +273,49 @@ dans la version finale) :
 ```
 
 Le tirage est le même pour la même graine (`--desync-seed`, 1 par défaut), sur toutes les plateformes. `--help` les rappelle.
+
+### Sans écrire de `preload` : le préchargement appris
+
+Il suffit de **jouer en debug**. Pendant une partie (`make run`, `./bin/debug/main`), le moteur note ce que charge chaque scène
+(modèles, objets, groupes, textures, sons), dans `start`, dans `desyncStart` et plus tard dans `update`, dans l'ordre de première
+utilisation. Quand on quitte la scène, il l'ajoute au fichier `assets/preload.learned.json` du projet. Ensuite, en debug comme
+dans la version finale, une scène se prépare d'après ce fichier (`prepareScene`, `changeScene` avec un écran de chargement ou
+`StartAnyway`, `changeSceneWhenReady`), dans cet ordre de priorité : ce que `start` utilise d'abord, puis `desyncStart`, puis le
+reste. Le `static void preload` reste possible ; il s'ajoute à ce qui est appris.
+
+```json
+{
+  "version": 1,
+  "about": "...",
+  "scenes": {
+    "level": [
+      {"kind": "model", "name": "modeles/joueur.glb", "copies": 1, "when": "start"},
+      {"kind": "group", "name": "rochers", "copies": 1, "when": "desync"},
+      {"kind": "sound", "name": "sons/porte.ogg", "copies": 1, "when": "update"}
+    ],
+    "menu": []
+  }
+}
+```
+
+Le fichier se garde avec le projet (`git add assets/preload.learned.json`) : il n'a ni date ni compteur, ses scènes sont rangées
+par nom, et il n'est réécrit que s'il change. Chaque partie l'**affine** : ce qu'un joueur atteint plus tard s'ajoute, à sa place
+dans l'ordre ; un fichier qui n'existe plus en sort. Si plus de la moitié de ce que font `start` et `desyncStart` a changé (le code
+de la scène a été refait), la scène est apprise de nouveau depuis cette partie ; pour tout reprendre de zéro, supprimez le fichier.
+Au lancement, le journal nomme les scènes encore jamais analysées.
+
+**Test automatique** : `make test-scenes` joue chaque scène 120 images, sans fenêtre et sans entrée, et complète le fichier (même
+chose : `./bin/debug/main --test-scenes`, ou `game.testScenes()` dans le code). Il ne voit pas ce que seul un joueur atteint.
+Par défaut, `make release` le lance avant la version finale (un échec n'arrête pas le build), copie le fichier à côté du
+programme (`bin/release/assets/`) et nomme les scènes jamais analysées.
+
+Le réglage est dans `config.mk` du projet :
+
+```make
+OROSMO_PRELOAD ?= learn test   # learn : le debug apprend ; test : make release lance make test-scenes ; off : ni l'un ni l'autre
+```
+
+`make release OROSMO_PRELOAD=learn` saute le test une fois ; `game.setLearnPreload(false)` coupe l'apprentissage dans le code.
 
 ## Modifier les scènes en direct
 
