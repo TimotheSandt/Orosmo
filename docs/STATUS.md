@@ -452,7 +452,11 @@ avertissement ; `make -j8 demo-test-unit` 683 / 683 cas (312 688 assertions) ; s
 ASan + UBSan (après `make fclean` et `make demo-fclean`) sur `app/simple*` : 143 / 143 cas (25 152 assertions), aucun message ; `make check` vert ; site : `npm run build` (79 pages), `check-links` (7 883 liens), `check-anchors`
 (2 380 ancres) verts. Démo : `make exemple-run` puis F12, commande `objects`, sur un projet qui appelle `setActive(false)`.
 Non vérifié : Windows et macOS, clang-format (absent du poste), essai dans une vraie fenêtre avec une carte son,
-rechargement à chaud et `Monitor` (G795) ; pas d'usage dans l'exemple complet (d'autres lots le modifient).
+rechargement à chaud et `Monitor` (G795) ; pas d'usage dans l'exemple complet (d'autres lots le modifient). Après fusion de
+l'API-33 (`feat/API-28-29-integration` c3b889e0, depuis un arbre propre) : `make -j8 all-debug` sans avertissement ;
+`make -j8 demo-test-unit` 688 / 688 cas (312 753 assertions) ; suites GPU `app/simple*` 152 / 152 cas (25 662 assertions) ;
+`make check` vert ; site : 79 pages, `check-links` (7 884 liens), `check-anchors` (2 388 ancres) verts. ASan + UBSan : mesuré
+avant la fusion seulement.
 
 ## M8 lot L15 : démo, documentation, release (A79)
 
