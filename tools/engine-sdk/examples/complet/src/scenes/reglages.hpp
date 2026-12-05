@@ -36,15 +36,16 @@ struct EcranReglages : oro::Scene
         using namespace oro;
         // Le décor, à droite du panneau : un sol chaud, les rochers du menu, des galets aux couleurs du thème, le cube du menu.
         plane({.size = {80.0f, 1.0f, 80.0f}, .color = {0.27f, 0.21f, 0.17f}});
-        loadGroup("rochers", {.position = Vec3{3.0f, 0.0f, -3.0f}});
-        sphere({.position = {1.6f, 0.5f, 0.6f}, .size = Vec3{1.0f}, .color = {0.93f, 0.60f, 0.41f}});  // terre cuite
-        sphere({.position = {2.9f, 0.3f, 1.7f}, .size = Vec3{0.6f}, .color = {0.61f, 0.80f, 0.66f}});  // mousse
-        sphere({.position = {4.6f, 0.65f, 0.2f}, .size = Vec3{1.3f}, .color = {0.94f, 0.91f, 0.88f}}); // crème
-        sphere({.position = {3.6f, 0.2f, 2.6f}, .size = Vec3{0.4f}, .color = {0.93f, 0.60f, 0.41f}});
-        signe = cube({.position = {3.1f, 1.9f, 0.4f}, .size = Vec3{0.9f}, .color = Color::orange});
+        cube({.position = {0.0f, 15.0f, -16.0f}, .size = {200.0f, 40.0f, 1.0f}, .color = {0.20f, 0.16f, 0.13f}}); // le fond
+        loadGroup("rochers", {.position = Vec3{4.6f, 0.0f, -3.4f}});
+        sphere({.position = {3.0f, 0.55f, 0.6f}, .size = Vec3{1.1f}, .color = {0.93f, 0.60f, 0.41f}});  // terre cuite
+        sphere({.position = {4.4f, 0.3f, 1.8f}, .size = Vec3{0.6f}, .color = {0.61f, 0.80f, 0.66f}});  // mousse
+        sphere({.position = {6.1f, 0.7f, 0.0f}, .size = Vec3{1.4f}, .color = {0.94f, 0.91f, 0.88f}}); // crème
+        sphere({.position = {5.3f, 0.2f, 2.7f}, .size = Vec3{0.4f}, .color = {0.93f, 0.60f, 0.41f}});
+        signe = cube({.position = {4.6f, 2.0f, 0.3f}, .size = Vec3{0.9f}, .color = Color::orange});
         sunLight({-0.75f, -0.5f, -0.4f}, {1.0f, 0.86f, 0.70f}, 0.95f);
         ambientLight(0.32f, {0.85f, 0.82f, 0.95f});
-        placeCamera({-2.2f, 3.6f, 7.2f}, {1.2f, 0.6f, 0.4f});
+        placeCamera({0.4f, 2.7f, 6.2f}, {1.5f, 0.9f, 0.2f});
 
         // Les valeurs actuelles dans l'écran.
         const Reglages &r = data<Reglages>();
@@ -109,7 +110,7 @@ struct EcranReglages : oro::Scene
         }
         r = voulu;
 
-        if (etat.demande == "retour" || started("retour"))
+        if (etat.demande == "retour" || pressed("retour"))
         {
             r.enregistrer();
             changeScene("menu");

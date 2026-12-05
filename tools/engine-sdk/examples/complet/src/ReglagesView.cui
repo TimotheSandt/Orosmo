@@ -90,32 +90,32 @@ view ReglagesView {
                             Label("Flèches").variant("keycap")
                             Label("WASD").variant("keycap")
                         }
-                        Label("Stick gauche").variant("keycap")
+                        HBox { Label("Stick gauche").variant("keycap") }
                         Label("Sauter").variant("settingName")
-                        Label("Espace").variant("keycap")
-                        Label("A").variant("keycap")
+                        HBox { Label("Espace").variant("keycap") }
+                        HBox { Label("A").variant("keycap") }
                         Label("Poser une pièce").variant("settingName")
-                        Label("Clic gauche").variant("keycap")
-                        Label("X").variant("keycap")
+                        HBox { Label("Clic gauche").variant("keycap") }
+                        HBox { Label("X").variant("keycap") }
                         Label("Ajouter une balle").variant("settingName")
-                        Label("Entrée").variant("keycap")
-                        Label("Y").variant("keycap")
+                        HBox { Label("Entrée").variant("keycap") }
+                        HBox { Label("Y").variant("keycap") }
                         Label("Ajouter une caisse").variant("settingName")
-                        Label("C").variant("keycap")
-                        Label("X").variant("keycap")
+                        HBox { Label("C").variant("keycap") }
+                        HBox { Label("X").variant("keycap") }
                         Label("Retour, menu").variant("settingName")
-                        Label("Échap").variant("keycap")
+                        HBox { Label("Échap").variant("keycap") }
                         HBox {
                             Label("Start").variant("keycap")
                             Label("B").variant("keycap")
                         }
                         Label("Outils de debug").variant("settingName")
-                        Label("F12").variant("keycap")
+                        HBox { Label("F12").variant("keycap") }
                         Label("")
                     }
                 }
             }
-            .height(.fill)
+            .height(292)
             Separator()
             HBox {
                 Label("Échap").variant("keycap").align(y: .center)
@@ -127,8 +127,8 @@ view ReglagesView {
             }
         }
         .width(600)
-        .height(.fill)
-        .margin(28)
-        .align(x: .start, y: .stretch)
+        .height(.fit)
+        .margin(48)
+        .align(x: .start, y: .center)
     }
 }
