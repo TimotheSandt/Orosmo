@@ -1,7 +1,8 @@
 // Vérifie les extraits de code de l'accueil (src/data/code-etapes.html) contre l'exemple complet du dépôt
 // (tools/engine-sdk/examples/complet/) et les en-têtes de l'API simple (include/orosmo/app/simple*.hpp).
 //   1. Chaque ligne affichée (hors « // … », lignes omises) existe telle quelle (espaces de début ignorés) dans le fichier
-//      nommé par la barre du bloc, et les lignes se suivent dans le même ordre que dans ce fichier.
+//      nommé par la barre du bloc, et les lignes se suivent dans le même ordre que dans ce fichier. Le commentaire de fin
+//      de ligne peut être retiré ; « … » dans une ligne remplace du code omis (sur 12 lignes du fichier au plus).
 //   2. Chaque nom coloré comme fonction (tok-fn) dans un bloc C++ existe dans les en-têtes de l'API simple ou dans
 //      l'exemple (ou est un nom de la bibliothèque standard listé ici).
 //   3. Chaque renvoi (data-pre, data-lines) désigne des lignes qui existent dans son bloc.
@@ -45,6 +46,10 @@ for (const [, chemin, id, code] of blocs) {
     continue;
   }
   const lignesFichier = contenu.split('\n').map((l) => l.trim());
+  const joint = lignesFichier.join('\n');
+  const debuts = [];
+  lignesFichier.reduce((o, l) => (debuts.push(o), o + l.length + 1), 0);
+  const ligneDe = (offset) => debuts.findLastIndex((o) => o <= offset);
   const affichees = code.split('\n');
   lignesParBloc.set(id, affichees.length);
   let depuis = 0;
@@ -52,11 +57,28 @@ for (const [, chemin, id, code] of blocs) {
     const l = texte(brute).trim();
     if (l === '' || omise(l)) continue;
     lignes++;
-    const i = lignesFichier.indexOf(l, depuis);
+    // Sans « … » : la ligne exacte, ou la ligne suivie de son commentaire de fin.
+    const egale = (f) => f === l || (f.startsWith(l) && /^\s*\/\//.test(f.slice(l.length)));
+    let i = -1;
+    let fin = -1;
+    if (!l.includes('…')) {
+      i = lignesFichier.findIndex((f, k) => k >= depuis && egale(f));
+      fin = i;
+    } else {
+      const motif = l.split('…').map((p) => p.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s\\S]*?');
+      const re = new RegExp(`^${motif}(?:\\s*//.*)?$`, 'gm');
+      re.lastIndex = debuts[depuis] ?? joint.length;
+      const m = re.exec(joint);
+      if (m) {
+        i = ligneDe(m.index);
+        fin = ligneDe(m.index + m[0].length);
+        if (fin - i > 12) i = -1;
+      }
+    }
     if (i < 0) {
-      const ailleurs = lignesFichier.indexOf(l);
+      const ailleurs = l.includes('…') ? -1 : lignesFichier.findIndex(egale);
       erreurs.push(`${id} (${chemin}) : ${ailleurs < 0 ? 'ligne introuvable' : 'ligne hors d’ordre'} : ${l}`);
-    } else depuis = i + 1;
+    } else depuis = fin + 1;
   }
   if (/\.(hpp|cpp)$/.test(chemin)) {
     for (const [, nom] of code.matchAll(/<span class="tok-fn">([A-Za-z_][A-Za-z0-9_]*)<\/span>/g)) {
