@@ -112,6 +112,7 @@ std::vector<ObjectInfo> Scene::objects() const
         if (const scn::Transform *transform = world.transform(entity))
             info.position = transform->position;
         info.visible = isLight(info.kind) || visibleOf(entity);
+        info.active = isLight(info.kind) || activeOf(entity); // API-34
         if (const Group group = info.entity.group())
             info.group = group.name();
         out.push_back(std::move(info));
@@ -240,7 +241,7 @@ void Game::updateDebugTools()
         debugToolsMade_ = !had;
         debugToolsHooked_ = true;
         dbg::DebugTools &tools = **made;
-        // The name of an object of the scene or of a monitor, with what it is : « crate (cube) ».
+        // The name of an object of the scene or of a monitor, with what it is : « crate (cube) », « boss (model, inactive) ».
         tools.setEntityLabel([this](scn::Entity entity) -> std::string {
             const auto label = [&](const Scene &owner) -> std::string {
                 if (!owner.book_)
@@ -248,7 +249,9 @@ void Game::updateDebugTools()
                 const auto found = owner.book_->notes.find(keyOf(entity));
                 if (found == owner.book_->notes.end())
                     return {};
-                const std::string kind(kindName(found->second.kind));
+                std::string kind(kindName(found->second.kind));
+                if (!isLight(found->second.kind) && !owner.activeOf(entity))
+                    kind += ", inactive"; // API-34
                 return found->second.name.empty() ? "(" + kind + ")" : found->second.name + " (" + kind + ")";
             };
             std::string text = scene_ ? label(*scene_) : std::string();
@@ -296,6 +299,8 @@ void Game::updateDebugTools()
                     out += " at " + number(info.position.x) + ", " + number(info.position.y) + ", " + number(info.position.z);
                     if (!info.visible)
                         out += " (hidden)";
+                    if (!info.active)
+                        out += " (inactive)"; // API-34
                     if (!info.group.empty())
                         out += " group " + info.group;
                     if (!info.file.empty())
