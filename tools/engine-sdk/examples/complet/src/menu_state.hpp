@@ -16,6 +16,7 @@ struct MenuState
 
     void jouerBalle() { demande = "balle"; }
     void jouerCollecte() { demande = "collecte"; }
+    void reglages() { demande = "reglages"; } // l'écran de réglages (scenes/reglages.hpp)
     void quitter() { demande = "quitter"; }
 
     OROSMO_KEEP(record, demande, avancement, preparation) // gardés avec la scène quand son code est rechargé
