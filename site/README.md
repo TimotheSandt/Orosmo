@@ -83,6 +83,11 @@ adresses (`/demarrer/…`, `/guides/…`, `/reference/…`) et son accueil est `
 Toutes les images de la vitrine sont des **captures** : sorties du moteur Orosmo, sans retouche. Les illustrations
 (rendus Blender `blender-*` des propositions) ne sont pas utilisées.
 
+Légendes de la vitrine : une phrase qui dit l'effet à voir (HDR et bloom, ombres, interface, instanciation, squelette), sans
+commande ; les commandes qui refont chaque image sont dans ce tableau. Les numéros « Fig. N » ne servent qu'aux discussions :
+ils ne s'affichent qu'avec `npm run dev` (`src/components/vitrine/FigLabel.astro`) ; seul le mot « Illustration » reste
+dans le site construit, sous une image qui n'est pas une capture.
+
 | Fichier | Provenance | Traitement |
 | --- | --- | --- |
 | `src/assets/rendus/orosmo-mascotte-{clair,sombre}-1600x900.webp` | rendus d'Oro en low poly, version 3D du logo (14 faces planes, chaque facette peinte pour rendre l'un des 5 tons du logo sous l'éclairage du moteur ; sans branche : c'est le modèle de la foule, au repos, sans ses bras ni ses jambes, avec sa pousse : feuille plate de 2 facettes, tige à 3 pans ; 941 sommets, 480 triangles, dont 44 pour le caillou) par Orosmo 0.7.0 (paquet debug, commit `919a43cd`), Vulkan, Intel Arc, Mesa 26.1.6, dans un projet de l'API simple fait par `orosmo init` : `RENDU_THEME=clair RENDU_CADRAGE=large ./bin/debug/main --api vulkan --headless --size 1600x900 --capture DIR --capture-frames 8` (sources et commandes : `Orosmo-rapports/M15-propositions/commun/rendus/README.md`, hors du dépôt) | WebP sans perte d'origine, copié (7,0 et 5,6 Ko) |

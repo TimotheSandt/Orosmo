@@ -7,6 +7,7 @@ interface Props {
   id: string;
 }
 const { id } = Astro.props;
+import FigLabel from './FigLabel.astro';
 ---
 
 <figure class="frise3" id={id}>
@@ -31,7 +32,7 @@ const { id } = Astro.props;
     </ol>
   </div>
   <figcaption>
-    <span class="fig-label"><b>Fig. · Illustration</b></span> Le fil se trace de date en date et se relâche pendant la
+    <FigLabel genre="Illustration" /> Le fil se trace de date en date et se relâche pendant la
     pause. Repères tirés de l’historique Git. <button class="btn btn--ghost btn--small" type="button" data-replay={id}>Rejouer</button>
   </figcaption>
 </figure>

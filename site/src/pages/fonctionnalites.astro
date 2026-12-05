@@ -54,7 +54,7 @@ const couches = [
   <div class="wrap" style="padding-top:var(--s-6)">
     <section class="couches" aria-labelledby="h-couches">
       <div>
-        <p class="eyebrow"><span class="num">Fig. 1</span>Illustration · schéma</p>
+        <p class="eyebrow">{import.meta.env.DEV && <span class="num">Fig. 1</span>}Illustration · schéma</p>
         <h2 id="h-couches">Des couches, de bas en haut</h2>
         <p>
           Chaque module ne dépend que de ceux d’en dessous ; une vérification automatique le contrôle à chaque changement. Les

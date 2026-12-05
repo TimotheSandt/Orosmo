@@ -1,13 +1,16 @@
 ---
-// « Ce que le moteur dessine aujourd'hui » : captures du moteur, sans retouche ; chaque légende donne l'option ou la
-// scène qui la reproduit. Fig. 2 et 3 : paysage généré par le code dans la démo du dépôt (--scene valley-dusk et
-// valley, apps/demo/src/Scene/valley_layout.cpp). Fig. 4 : écran de réglages de l'exemple complet
-// (tools/engine-sdk/examples/complet/). Commandes complètes dans site/README.md. Fig. 5 et 6 : projet de l'API simple fait
-// pour M15 (commun/rendus/README.md de la maquette, recopié dans site/README.md).
+// « Ce que le moteur dessine aujourd'hui » : captures du moteur, sans retouche. Chaque légende dit seulement l'effet à
+// voir ; les commandes qui refont chaque image sont dans site/README.md (« Images »). Fig. 2 et 3 : paysage généré par
+// le code dans la démo du dépôt (apps/demo/src/Scene/valley_layout.cpp). Fig. 4 : écran de réglages de l'exemple complet
+// (tools/engine-sdk/examples/complet/). Fig. 5 et 6 : projet de l'API simple fait pour M15. Les numéros « Fig. N »
+// n'apparaissent qu'en développement (FigLabel.astro).
+// Disposition : deux colonnes ; à gauche Fig. 2 puis Fig. 6 (carrée, elle prend la hauteur qui reste), à droite
+// Fig. 3, 4 et 5. Sur mobile, une colonne dans l'ordre 2 à 6.
 // Fig. 6 : WebP animé (public/captures/, réduit : 800 × 450, 15 images/s) chargé en loading="lazy" ; sous
 // prefers-reduced-motion, l'image fixe le remplace (<picture>, sans JavaScript).
 import { Image, getImage } from 'astro:assets';
 import ImageTheme from './ImageTheme.astro';
+import FigLabel from './FigLabel.astro';
 import post from '../../assets/captures/vallee-crepuscule.webp';
 import ombres from '../../assets/captures/vallee-ombres.webp';
 import reglages from '../../assets/captures/ecran-reglages.webp';
@@ -30,76 +33,78 @@ const altDanse =
     <div class="section__head reveal">
       <p class="eyebrow"><span class="num num--auto"></span>Captures</p>
       <h2 id="h-shots">Ce que le moteur dessine aujourd’hui</h2>
-      <p>Des images sorties du moteur, sans retouche. Chaque légende donne l’option qui la reproduit.</p>
+      <p>Des images sorties du moteur, sans retouche.</p>
     </div>
     <div class="shots">
-      <figure class="shot shot--big reveal">
-        <Image
-          src={post}
-          widths={[640, 1280]}
-          sizes="(max-width: 760px) 92vw, 44rem"
-          loading="lazy"
-          alt="Capture du moteur : une vallée low poly au coucher du soleil. Le soleil passe derrière une colline boisée et son halo fleurit dans un ciel orangé, un reflet brille sur la rivière, les fenêtres d’un petit village aux toits de terre cuite et les lanternes d’un chemin de dalles sont allumées ; les arbres étirent de longues ombres."
-        />
-        <figcaption>
-          <span class="fig-label"><b>Fig. 2 · Capture</b></span><span>HDR, bloom et étalonnage : <code>--scene valley-dusk --shadows on --post full</code></span>
-        </figcaption>
-      </figure>
-      <figure class="shot reveal" style="--delay:90ms">
-        <Image
-          src={ombres}
-          widths={[640, 1280]}
-          sizes="(max-width: 760px) 92vw, 28rem"
-          loading="lazy"
-          alt="Capture du moteur : la même vallée en fin d’après-midi. Collines à facettes couvertes de sapins et d’arbres d’automne, champs ocre, rivière et village aux murs crème ; le soleil bas, à gauche, étire les ombres des sapins, des maisons et des arbres du premier plan jusqu’aux collines du fond."
-        />
-        <figcaption>
-          <span class="fig-label"><b>Fig. 3 · Capture</b></span><span>Ombres en cascade, du premier plan au lointain : <code>--scene valley --shadows on --post full</code></span>
-        </figcaption>
-      </figure>
-      <figure class="shot reveal" style="--delay:180ms">
-        <Image
-          src={reglages}
-          widths={[640, 1280]}
-          sizes="(max-width: 760px) 92vw, 28rem"
-          loading="lazy"
-          alt="Capture du moteur : l’écran de réglages d’un jeu, en thème argile. À gauche, un panneau brun chaud : titre « Réglages » en Fraunces, onglets Son, Image et Commandes ; onglet Son ouvert, trois curseurs terre cuite, Volume général à 80, Musique à 65, Effets à 90, le premier entouré de l’anneau de focus orangé ; en bas, les touches Échap et Tab et les boutons Par défaut et Retour. À droite, la scène 3D : un cube orange, des galets terre cuite, crème et vert mousse, des rochers et leurs ombres sur un sol brun."
-        />
-        <figcaption>
-          <span class="fig-label"><b>Fig. 4 · Capture</b></span><span>Écran de réglages en <code>.cui</code>, thème argile, sur la scène 3D de l’exemple complet : <code>make exemple-run ARGS="--scene reglages"</code>, <code>reglages.txt</code> : général 80, musique 65, effets 90, compteur 0</span>
-        </figcaption>
-      </figure>
-    </div>
-    <div class="shots--more">
-      <figure class="shot reveal">
-        <div class="shot__frame">
-          <ImageTheme
-            clair={instClair}
-            chaude={instChaude}
-            widths={[800, 1200, 1600]}
-            sizes="(max-width: 760px) 92vw, 36rem"
-            alt="Capture du moteur : un relief de 48 × 48 colonnes cubiques teintées selon leur hauteur, des galets verts dans les creux ; en haut à gauche, le compteur du moteur affiche « dessin : 3 appels (2305 objets instanciés), ombres : 5 appels »."
+      <div class="shots__col">
+        <figure class="shot shot--big reveal" style="--ordre:1">
+          <Image
+            src={post}
+            widths={[640, 1280]}
+            sizes="(max-width: 760px) 92vw, 40rem"
+            loading="lazy"
+            alt="Capture du moteur : une vallée low poly au coucher du soleil. Le soleil passe derrière une colline boisée et son halo fleurit dans un ciel orangé, un reflet brille sur la rivière, les fenêtres d’un petit village aux toits de terre cuite et les lanternes d’un chemin de dalles sont allumées ; les arbres étirent de longues ombres."
           />
-        </div>
-        <figcaption>
-          <span class="fig-label"><b>Fig. 5 · Capture</b></span><span>Instanciation : 2 305 formes en 3 appels de dessin, un par genre de forme (compteur du moteur, <code>frameStats()</code>)</span>
-        </figcaption>
-      </figure>
-      <figure class="shot reveal" style="--delay:90ms">
-        <div class="shot__frame">
-          {
-            danse.map((d) => (
-              <picture class={d.classe}>
-                <source media="(prefers-reduced-motion: reduce)" srcset={d.fixe} />
-                <img src={d.anime} width="800" height="450" loading="lazy" decoding="async" alt={altDanse} />
-              </picture>
-            ))
-          }
-        </div>
-        <figcaption>
-          <span class="fig-label"><b>Fig. 6 · Capture animée</b></span><span>Animation par squelette : un clip glTF joué par <code>play(e, "danse")</code>, skinning sur le GPU (2 s en boucle)</span>
-        </figcaption>
-      </figure>
+          <figcaption>
+            <FigLabel n={2} genre="Capture" /><span>HDR et bloom : le halo du soleil couchant, les fenêtres et les lanternes qui brillent.</span>
+          </figcaption>
+        </figure>
+        <figure class="shot shot--anime reveal" style="--ordre:5;--delay:90ms">
+          <div class="shot__frame">
+            {
+              danse.map((d) => (
+                <picture class={d.classe}>
+                  <source media="(prefers-reduced-motion: reduce)" srcset={d.fixe} />
+                  <img src={d.anime} width="800" height="450" loading="lazy" decoding="async" alt={altDanse} />
+                </picture>
+              ))
+            }
+          </div>
+          <figcaption>
+            <FigLabel n={6} genre="Capture animée" /><span>Animation par squelette : bras et jambes suivent les os, déformés sur le GPU.</span>
+          </figcaption>
+        </figure>
+      </div>
+      <div class="shots__col">
+        <figure class="shot reveal" style="--ordre:2;--delay:90ms">
+          <Image
+            src={ombres}
+            widths={[640, 1280]}
+            sizes="(max-width: 760px) 92vw, 32rem"
+            loading="lazy"
+            alt="Capture du moteur : la même vallée en fin d’après-midi. Collines à facettes couvertes de sapins et d’arbres d’automne, champs ocre, rivière et village aux murs crème ; le soleil bas, à gauche, étire les ombres des sapins, des maisons et des arbres du premier plan jusqu’aux collines du fond."
+          />
+          <figcaption>
+            <FigLabel n={3} genre="Capture" /><span>Ombres en cascade : nettes au premier plan, elles portent jusqu’aux collines du fond.</span>
+          </figcaption>
+        </figure>
+        <figure class="shot reveal" style="--ordre:3;--delay:180ms">
+          <Image
+            src={reglages}
+            widths={[640, 1280]}
+            sizes="(max-width: 760px) 92vw, 32rem"
+            loading="lazy"
+            alt="Capture du moteur : l’écran de réglages d’un jeu, en thème argile. À gauche, un panneau brun chaud : titre « Réglages » en Fraunces, onglets Son, Image et Commandes ; onglet Son ouvert, trois curseurs terre cuite, Volume général à 80, Musique à 65, Effets à 90, le premier entouré de l’anneau de focus orangé ; en bas, les touches Échap et Tab et les boutons Par défaut et Retour. À droite, la scène 3D : un cube orange, des galets terre cuite, crème et vert mousse, des rochers et leurs ombres sur un sol brun."
+          />
+          <figcaption>
+            <FigLabel n={4} genre="Capture" /><span>Interface de jeu : un écran de réglages décrit en <code>.cui</code> et habillé par un thème.</span>
+          </figcaption>
+        </figure>
+        <figure class="shot reveal" style="--ordre:4;--delay:270ms">
+          <div class="shot__frame">
+            <ImageTheme
+              clair={instClair}
+              chaude={instChaude}
+              widths={[800, 1200, 1600]}
+              sizes="(max-width: 760px) 92vw, 32rem"
+              alt="Capture du moteur : un relief de 48 × 48 colonnes cubiques teintées selon leur hauteur, des galets verts dans les creux ; en haut à gauche, le compteur du moteur affiche « dessin : 3 appels (2305 objets instanciés), ombres : 5 appels »."
+            />
+          </div>
+          <figcaption>
+            <FigLabel n={5} genre="Capture" /><span>Instanciation : 2 305 formes dessinées en 3 appels, comme l’affiche le compteur du moteur.</span>
+          </figcaption>
+        </figure>
+      </div>
     </div>
   </div>
 </section>

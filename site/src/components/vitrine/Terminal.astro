@@ -17,6 +17,7 @@ const lignes = (installer: string) => [
   { k: 'c', t: APRES_RUN },
 ];
 const linux = lignes(INSTALLATIONS[0].installer);
+import FigLabel from './FigLabel.astro';
 ---
 
 <figure class="terminal" data-terminal={tabs} data-anim id={id}>
@@ -29,7 +30,7 @@ const linux = lignes(INSTALLATIONS[0].installer);
     ))}</code></pre>
   </div>
   <figcaption>
-    <span class="fig-label"><b>Fig. · Illustration</b>, rien n’est exécuté.</span> Le terminal tape les commandes de l’onglet
+    <FigLabel genre="Illustration" suite=", rien n’est exécuté." /> Le terminal tape les commandes de l’onglet
     choisi à gauche. Ce qu’ouvre <code>orosmo run</code> est décrit dans <a href="/demarrer/premier-projet/">Créer un projet</a>.
   </figcaption>
 </figure>

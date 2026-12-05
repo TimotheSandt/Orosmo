@@ -2,6 +2,7 @@
 // Héros : la mascotte rendue par Orosmo (capture du moteur, Vulkan, sans retouche ; commun/rendus/README.md de la
 // maquette M15). Le sol de chaque image a la couleur du fond de la page : #FBF6EF en clair, #1C1A18 en nuit chaude (m15.css).
 import ImageTheme from './ImageTheme.astro';
+import FigLabel from './FigLabel.astro';
 import { MASCOTTE } from '../../config';
 import clair from '../../assets/rendus/orosmo-mascotte-clair-1600x900.webp';
 import chaude from '../../assets/rendus/orosmo-mascotte-sombre-1600x900.webp';
@@ -14,7 +15,7 @@ const alt = `${MASCOTTE}, le caillou à visage et à facettes du logo, rendu en 
     <ImageTheme clair={clair} chaude={chaude} alt={alt} widths={[640, 960, 1280, 1600]} sizes="(max-width: 860px) 92vw, 36rem" />
   </div>
   <figcaption>
-    <span class="fig-label"><b>Fig. 1 · Capture</b></span> {MASCOTTE} rendu par Orosmo (Vulkan), sans retouche : un modèle glTF,
+    <FigLabel n={1} genre="Capture" /> {MASCOTTE} rendu par Orosmo, sans retouche : un modèle glTF,
     le soleil, la lumière ambiante et les ombres de l’API simple.
   </figcaption>
 </figure>
