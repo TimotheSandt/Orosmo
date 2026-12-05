@@ -225,28 +225,85 @@ d.addEventListener('click', (ev) => {
 });
 
 /* ---------- Lectures uniques : bande d'état, tampons, couches, terre qui sèche ---------- */
+/* cubic-bezier(.3, .1, .2, 1) (--e-unroll) : le papier qui se déroule, freiné à la fin */
+function deroule(k: number): number {
+  const bz = (t: number, a: number, c: number): number => 3 * a * t * (1 - t) ** 2 + 3 * c * t * t * (1 - t) + t ** 3;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 24; i++) {
+    const m = (lo + hi) / 2;
+    if (bz(m, 0.3, 0.2) < k) lo = m;
+    else hi = m;
+  }
+  return bz((lo + hi) / 2, 0.1, 1);
+}
 const plays: Record<string, (el: HTMLElement) => void> = {
-  // La bande se déroule (1,9 s) ; chaque part s'encre quand le papier l'atteint ; puis le tampon se pose.
+  // Le rouleau se pose (260 ms), puis le parchemin se déroule (1,9 s) : texte et barres se découvrent avec le papier. Dans
+  // la même image, on place le bord découvert (polygone), le rouleau et les reflets : le papier ondule de 2 à 3 px près du
+  // rouleau, l'ondulation s'éteint en s'éloignant et à la fin (bords droits, le masque des bords irréguliers reste).
   bande(el) {
     const T = 1900;
-    let acc = 0;
-    el.querySelectorAll<HTMLElement>('.bande__part').forEach((p) => {
-      acc += parseFloat(p.style.flexBasis || p.style.width) || 0;
-      p.style.setProperty('--t', `${Math.round(T * Math.min(1, acc / 100) * 0.8)}ms`);
-    });
-    el.querySelector('.bande')?.classList.add('is-open');
+    const b = el.querySelector<HTMLElement>('.bande');
+    const pap = b?.querySelector<HTMLElement>('.bande__papier');
+    const rol = b?.querySelector<HTMLElement>('.bande__rouleau');
     const st = el.querySelector('[data-stamp]');
-    if (st)
-      setTimeout(
-        () => {
-          st.classList.add('is-stamped');
-          if (!reduced()) {
-            el.classList.add('is-thud');
-            setTimeout(() => el.classList.remove('is-thud'), 400);
-          }
-        },
-        reduced() ? 0 : T + 250,
-      );
+    const stamp = (): void => {
+      if (!st) return;
+      st.classList.add('is-stamped');
+      if (!reduced()) {
+        el.classList.add('is-thud');
+        setTimeout(() => el.classList.remove('is-thud'), 400);
+      }
+    };
+    if (!b || !pap || !rol || reduced()) {
+      b?.classList.add('is-landing', 'is-open');
+      stamp();
+      return;
+    }
+    b.classList.add('is-landing');
+    setTimeout(() => {
+      const W = pap.offsetWidth;
+      const H = pap.offsetHeight;
+      const N = 28;
+      const draw = (k: number, t: number): void => {
+        const p = deroule(k);
+        const x = p * W;
+        const A = 2.6 * Math.min(1, k / 0.1) * Math.pow(1 - k, 1.3); // amplitude (px), nulle au départ et à la fin
+        const ph = t * 0.006;
+        const haut: string[] = [];
+        const bas: string[] = [];
+        for (let i = 0; i <= N; i++) {
+          const xi = (x * i) / N;
+          const env = A * Math.exp(-(x - xi) / 220); // plus fort près du rouleau
+          haut.push(`${xi.toFixed(1)}px ${(env * (1 + Math.sin(xi / 34 - ph))).toFixed(2)}px`);
+          bas.push(`${xi.toFixed(1)}px ${(H - env * (1 + Math.sin(xi / 34 - ph + 1.1))).toFixed(2)}px`);
+        }
+        pap.style.clipPath = `polygon(${haut.join(',')},${bas.reverse().join(',')})`;
+        pap.style.setProperty('--onde-a', (A / 2.6).toFixed(3));
+        pap.style.setProperty('--onde-x', `${(ph * 34).toFixed(1)}px`);
+        pap.style.setProperty('--onde-m', `${x.toFixed(1)}px`);
+        rol.style.left = `${x.toFixed(1)}px`;
+        rol.style.transform = `scaleX(${(1.45 - 0.45 * p).toFixed(3)})`;
+      };
+      draw(0, 0);
+      b.classList.add('is-unrolling', 'is-open');
+      let t0 = 0;
+      const frame = (t: number): void => {
+        if (!t0) t0 = t;
+        const k = Math.min(1, (t - t0) / T);
+        draw(k, t - t0);
+        if (k < 1) requestAnimationFrame(frame);
+        else {
+          pap.style.clipPath = '';
+          ['--onde-a', '--onde-x', '--onde-m'].forEach((v) => pap.style.removeProperty(v));
+          rol.style.left = '';
+          rol.style.transform = '';
+          b.classList.remove('is-unrolling');
+          setTimeout(stamp, 250);
+        }
+      };
+      requestAnimationFrame(frame);
+    }, 260);
   },
   stamp: (el) => el.classList.add('is-stamped'),
   slabs: (el) => el.classList.add('is-played'),

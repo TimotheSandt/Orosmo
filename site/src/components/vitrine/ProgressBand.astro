@@ -1,6 +1,7 @@
 ---
-// État du moteur : une bande de papier qui se déroule depuis la gauche (Fait, puis Partiel, puis Absent, proportionnels
-// aux vrais nombres), puis le tampon « Approuvé » se pose. Les nombres viennent de src/data/etat.json, écrit par
+// État du moteur : un parchemin qui se déroule depuis la gauche (Fait, puis Partiel, puis Absent, proportionnels aux vrais
+// nombres) ; texte et barres se découvrent avec le papier, qui ondule très légèrement près du rouleau pendant qu'il s'ouvre
+// (bords et reflets pilotés par src/scripts/vitrine.ts), puis le tampon « Approuvé » se pose. Les nombres viennent de src/data/etat.json, écrit par
 // `npm run etat` depuis docs/02 (une seule source ; la CI vérifie qu'il est à jour).
 import etat from '../../data/etat.json';
 
@@ -25,7 +26,7 @@ const parts = [
       role="img"
       aria-label={`État du moteur : ${etat.fait} fonctions faites, ${etat.partiel} partielles, ${etat.absent} absentes, sur ${etat.suivies} suivies`}
     >
-      <div class="bande__papier">
+      <div class="bande__onde"><div class="bande__papier">
         {
           parts.map((p) => (
             <div class={`bande__part bande__part--${p.cle}`} style={`flex:0 0 ${pct(p.n)}`}>
@@ -34,8 +35,8 @@ const parts = [
             </div>
           ))
         }
-      </div>
-      <div class="bande__rouleau"></div>
+      </div></div>
+      <div class="bande__rouleau"><i class="bande__bout bande__bout--haut"></i><i class="bande__bout bande__bout--bas"></i></div>
     </div>
     <p class="bande__source">
       {etat.suivies} fonctions suivies dans <code>docs/02</code> · chaque « Fait » a sa preuve dans <code>docs/STATUS.md</code> · nombres

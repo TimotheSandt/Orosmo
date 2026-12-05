@@ -317,43 +317,62 @@ main { counter-reset: sec; } .section--num { counter-increment: sec; }
 @media (max-width: 960px) { .pillars { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 600px) { .pillars { grid-template-columns: 1fr; } }
 
-/* ---------- L'état du moteur : une bande de papier qui se déroule depuis la gauche, puis le tampon ---------- */
+/* ---------- L'état du moteur : un parchemin qui se déroule depuis la gauche, puis le tampon ----------
+   Le papier garde sa teinte de parchemin dans les deux thèmes (un peu plus sourde en Nuit chaude) ; les encres sont foncées
+   (contraste AA vérifié sur --parch et --parch-2). Bords irréguliers : masque SVG étiré ; le rouleau est un cylindre de
+   papier enroulé, avec ses deux embouts de bois. */
 .etat3 { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-5) var(--s-6); align-items: center; }
 @media (max-width: 760px) { .etat3 { grid-template-columns: minmax(0, 1fr); } }
-.bande { --h: 4.75rem; position: relative; padding-right: 1.4rem; }
-.bande__papier { position: relative; display: flex; height: var(--h); background: var(--paper); border: 1px solid color-mix(in srgb, var(--border) 55%, transparent); border-radius: 4px 0 0 4px; overflow: hidden;
-  background-image: linear-gradient(to bottom, rgb(255 255 255 / .06), transparent 40%, rgb(0 0 0 / .05)), var(--grain); box-shadow: 0 10px 18px -14px var(--shade); }
-.bande__part { position: relative; height: 100%; display: flex; flex-direction: column; justify-content: center; gap: .1rem; padding: 0 .7rem; min-width: 0; border-right: 2px dashed color-mix(in srgb, var(--border) 60%, transparent); }
+.bande { --h: 4.75rem; --rw: 1.5rem; --parch: #E9D4A7; --parch-2: #D4B985; --parch-ink: #3A2A1A; --i-fait: #2A5539; --i-partiel: #6E4A00; --i-absent: #5E4B37;
+  --parch-shade: rgb(70 42 18 / .34); position: relative; padding-right: var(--rw); }
+:root[data-theme="chaude"] .bande { --parch: #D8C6A0; --parch-2: #C3AB7E; --parch-ink: #2E2116; --i-fait: #24503A; --i-partiel: #5F3F00; --i-absent: #4F3F2F; --parch-shade: rgb(0 0 0 / .55); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .bande { --parch: #D8C6A0; --parch-2: #C3AB7E; --parch-ink: #2E2116; --i-fait: #24503A; --i-partiel: #5F3F00; --i-absent: #4F3F2F; --parch-shade: rgb(0 0 0 / .55); } }
+.bande__onde { filter: drop-shadow(0 7px 7px var(--parch-shade)); }
+.bande__papier { position: relative; display: flex; height: var(--h); color: var(--parch-ink);
+  background:
+    radial-gradient(10rem 3rem at 18% 30%, rgb(150 100 40 / .10), transparent 70%),
+    radial-gradient(7rem 2.4rem at 71% 72%, rgb(150 100 40 / .09), transparent 70%),
+    radial-gradient(130% 170% at 50% 50%, transparent 52%, var(--parch-2) 100%),
+    linear-gradient(to bottom, rgb(255 255 255 / .22), transparent 28%, transparent 74%, rgb(90 55 20 / .12)),
+    var(--grain), var(--parch);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 100' preserveAspectRatio='none'%3E%3Cpath d='M0 3.8 L25 3.4 L50 2.1 L75 1.1 L100 2.8 L125 1.9 L150 -0.2 L175 2.3 L200 3.4 L225 2.2 L250 2.4 L275 3.1 L300 3.6 L325 1.4 L350 0.4 L375 2.9 L400 1.7 L425 0.5 L450 2.7 L475 3.5 L500 3.1 L525 1.9 L550 2.6 L575 3.6 L600 0.5 L625 0.5 L650 2.9 L675 1.9 L700 1.6 L725 2.5 L750 3.9 L775 3.4 L800 0.9 L825 2.4 L850 3.0 L875 0.3 L900 1.0 L925 2.6 L950 2.9 L975 2.3 L1000 2.1 L1000 97.3 L975 97.7 L950 100.1 L925 98.5 L900 96.5 L875 98.5 L850 97.9 L825 96.3 L800 96.6 L775 97.9 L750 99.0 L725 97.4 L700 97.9 L675 100.2 L650 97.8 L625 96.5 L600 97.7 L575 97.6 L550 97.0 L525 96.4 L500 98.5 L475 99.8 L450 97.2 L425 98.1 L400 99.4 L375 97.4 L350 96.5 L325 96.8 L300 98.1 L275 97.6 L250 96.4 L225 99.3 L200 99.7 L175 97.2 L150 97.9 L125 98.3 L100 97.5 L75 96.2 L50 96.5 L25 99.1 L0 97.9Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 100' preserveAspectRatio='none'%3E%3Cpath d='M0 3.8 L25 3.4 L50 2.1 L75 1.1 L100 2.8 L125 1.9 L150 -0.2 L175 2.3 L200 3.4 L225 2.2 L250 2.4 L275 3.1 L300 3.6 L325 1.4 L350 0.4 L375 2.9 L400 1.7 L425 0.5 L450 2.7 L475 3.5 L500 3.1 L525 1.9 L550 2.6 L575 3.6 L600 0.5 L625 0.5 L650 2.9 L675 1.9 L700 1.6 L725 2.5 L750 3.9 L775 3.4 L800 0.9 L825 2.4 L850 3.0 L875 0.3 L900 1.0 L925 2.6 L950 2.9 L975 2.3 L1000 2.1 L1000 97.3 L975 97.7 L950 100.1 L925 98.5 L900 96.5 L875 98.5 L850 97.9 L825 96.3 L800 96.6 L775 97.9 L750 99.0 L725 97.4 L700 97.9 L675 100.2 L650 97.8 L625 96.5 L600 97.7 L575 97.6 L550 97.0 L525 96.4 L500 98.5 L475 99.8 L450 97.2 L425 98.1 L400 99.4 L375 97.4 L350 96.5 L325 96.8 L300 98.1 L275 97.6 L250 96.4 L225 99.3 L200 99.7 L175 97.2 L150 97.9 L125 98.3 L100 97.5 L75 96.2 L50 96.5 L25 99.1 L0 97.9Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
+/* reflets de l'ondulation pendant l'ouverture : bandes claires et sombres qui glissent, plus fortes près du rouleau */
+.bande__papier::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: var(--onde-a, 0);
+  background: repeating-linear-gradient(90deg, transparent 0 18px, rgb(255 248 230 / .38) 42px, transparent 66px, rgb(80 45 15 / .16) 92px, transparent 118px) var(--onde-x, 0px) 0 / auto;
+  -webkit-mask: linear-gradient(to right, transparent calc(var(--onde-m, 0px) - 300px), #000 var(--onde-m, 0px)); mask: linear-gradient(to right, transparent calc(var(--onde-m, 0px) - 300px), #000 var(--onde-m, 0px)); }
+.bande__part { position: relative; height: 100%; display: flex; flex-direction: column; justify-content: center; gap: .1rem; padding: 0 .7rem; min-width: 0; border-right: 2px dashed rgb(90 60 30 / .32); }
 .bande__part:last-child { border-right: 0; }
 .bande__part b { font: 650 clamp(1.4rem, 1.1rem + 1.2vw, 2rem)/1 var(--f-display); font-variation-settings: "SOFT" 100, "WONK" 1; font-variant-numeric: tabular-nums; }
 .bande__part span { font: 700 .72rem/1.2 var(--f-mono); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bande__part::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 9px; }
-.bande__part--fait { color: var(--second); } .bande__part--fait::after { background: currentColor; }
-.bande__part--partiel { color: var(--partiel); } .bande__part--partiel::after { background: repeating-linear-gradient(135deg, currentColor 0 4px, transparent 4px 8px); }
-.bande__part--absent { color: var(--muted); } .bande__part--absent::after { background: radial-gradient(circle, currentColor 1.4px, transparent 1.8px) 0 50% / 7px 7px; }
-/* le rouleau qui reste à dérouler */
-.bande__rouleau { position: absolute; top: -6px; bottom: -6px; left: calc(100% - 1.4rem); width: 1.4rem; border-radius: 10px;
-  background: linear-gradient(to right, var(--paper), color-mix(in srgb, var(--paper) 72%, var(--rod-2)) 55%, color-mix(in srgb, var(--paper) 55%, var(--rod-3)));
-  box-shadow: inset -2px 0 4px rgb(0 0 0 / .18), 4px 6px 10px -6px var(--shade); }
-.bande__rouleau::before, .bande__rouleau::after { content: ""; position: absolute; left: 50%; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--rod-2); }
-.bande__rouleau::before { top: -5px; } .bande__rouleau::after { bottom: -5px; }
+.bande__part::after { content: ""; position: absolute; left: 0; right: 0; bottom: 4px; height: 8px; opacity: .9; }
+.bande__part--fait { color: var(--i-fait); } .bande__part--fait::after { background: currentColor; }
+.bande__part--partiel { color: var(--i-partiel); } .bande__part--partiel::after { background: repeating-linear-gradient(135deg, currentColor 0 4px, transparent 4px 8px); }
+.bande__part--absent { color: var(--i-absent); } .bande__part--absent::after { background: radial-gradient(circle, currentColor 1.4px, transparent 1.8px) 0 50% / 7px 7px; }
+/* le rouleau : papier enroulé (cylindre éclairé de gauche), spirale visible en haut, embouts de bois */
+.bande__rouleau { position: absolute; top: -5px; bottom: -5px; left: calc(100% - var(--rw)); width: var(--rw); border-radius: 9px / 5px;
+  background: linear-gradient(to right, var(--parch-2), var(--parch) 28%, #FFF6E2 42%, var(--parch) 58%, color-mix(in srgb, var(--parch-2) 70%, #5A3A1E) 100%);
+  box-shadow: 3px 6px 9px -5px var(--parch-shade); transform-origin: left center; }
+.bande__rouleau::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 9px; border-radius: 50%;
+  background: repeating-radial-gradient(ellipse at 50% 50%, var(--parch) 0 1.5px, color-mix(in srgb, var(--parch-2) 60%, #6E4A28) 1.5px 2.5px); }
+.bande__bout { position: absolute; left: 50%; width: 9px; height: 9px; margin-left: -4.5px; border-radius: 45%; background: radial-gradient(circle at 35% 35%, var(--rod-1), var(--rod-2) 55%, var(--rod-3)); }
+.bande__bout--haut { top: -7px; } .bande__bout--bas { bottom: -7px; }
 .bande__source { margin: var(--s-3) 0 0; font: 500 .78rem/1.5 var(--f-mono); color: var(--muted); }
 .approuve { --ink: var(--accent-strong); justify-self: center; font-size: clamp(1rem, .8rem + .9vw, 1.35rem); padding: .55rem 1.1rem .5rem; border-width: 5px; letter-spacing: .14em; transform: rotate(-9deg); }
 .approuve small { display: block; font-size: .5em; letter-spacing: .08em; opacity: .85; }
 :root[data-theme="chaude"] .approuve { --ink: var(--accent); }
 @media (max-width: 760px) { .approuve { justify-self: end; margin-top: calc(-1 * var(--s-4)); } }
-/* l'animation : le papier se déroule (le rouleau glisse vers la droite), les parts s'encrent une à une, puis le tampon */
-.js.motion-ok .bande:not(.is-open) .bande__papier { clip-path: inset(0 100% 0 0); }
-.js.motion-ok .bande:not(.is-open) .bande__rouleau { left: 0; }
-.js.motion-ok .bande .bande__papier { transition: clip-path 1900ms var(--e-unroll); }
-.js.motion-ok .bande .bande__rouleau { transition: left 1900ms var(--e-unroll); }
-.js.motion-ok .bande:not(.is-open) .bande__part > * { opacity: 0; transform: translateY(6px); }
-.js.motion-ok .bande .bande__part > * { transition: opacity 400ms ease, transform 400ms var(--e-settle); transition-delay: var(--t, 0ms); }
-.js.motion-ok .bande:not(.is-open) .bande__part::after { transform: scaleX(0); }
-.js.motion-ok .bande .bande__part::after { transform-origin: left; transition: transform 500ms var(--e-settle); transition-delay: var(--t, 0ms); }
 .js.motion-ok .approuve[data-stamp]:not(.is-stamped) { opacity: 0; }
 .js.motion-ok .approuve[data-stamp].is-stamped { animation: stamp-big 620ms cubic-bezier(.2, 1.3, .4, 1) both; }
 @keyframes stamp-big { 0% { opacity: 0; transform: scale(2.2) rotate(-22deg); filter: blur(3px); } 55% { opacity: 1; transform: scale(.92) rotate(-7deg); filter: none; } 72% { transform: scale(1.04) rotate(-10deg); } 100% { opacity: 1; transform: rotate(-9deg); } }
+/* l'animation : le rouleau se pose, puis le papier se déroule ; texte et barres se découvrent avec lui (aucun fondu à part).
+   Pendant le déroulé, vitrine.ts pilote dans la même image le bord découvert (clip-path en polygone dont les bords haut et bas
+   ondulent de 2 à 3 px près du rouleau, puis s'aplatissent), la place du rouleau et les reflets. Avant le départ, rien n'est
+   visible. */
+.js.motion-ok .bande:not(.is-open) .bande__papier { clip-path: inset(0 100% 0 0); }
+.js.motion-ok .bande:not(.is-open) .bande__rouleau { left: 0; transform: scaleX(1.45); }
+.js.motion-ok .bande:not(.is-landing) .bande__rouleau { opacity: 0; transform: translateY(-14px) scaleX(1.45); }
+.js.motion-ok .bande .bande__rouleau { transition: transform 260ms var(--e-settle), opacity 200ms ease; }
+.js.motion-ok .bande.is-unrolling .bande__rouleau { transition: none; }
 .etat3.is-thud .bande { animation: thud 260ms ease-out 1; }
 @keyframes thud { 40% { transform: translateY(2px); } }
 
@@ -590,7 +609,7 @@ main { counter-reset: sec; } .section--num { counter-increment: sec; }
 @keyframes vt-in { from { opacity: 0; transform: translateY(10px); } }
 @media (prefers-reduced-motion: reduce) { ::view-transition-old(root), ::view-transition-new(root) { animation: none; } }
 :root:not(.motion-ok) .bande .bande__papier { clip-path: none !important; }
-:root:not(.motion-ok) .bande .bande__rouleau { left: calc(100% - 1.4rem) !important; }
+:root:not(.motion-ok) .bande .bande__rouleau { left: calc(100% - var(--rw)) !important; transform: none !important; opacity: 1 !important; }
 :root:not(.motion-ok) .approuve { opacity: 1 !important; }
 /* planche : les démonstrations gardent une taille de lecture */
 .demo .horloge, .demo .terminal { max-width: 44rem; margin-inline: auto; }

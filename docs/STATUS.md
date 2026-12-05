@@ -57,7 +57,7 @@ en-têtes autonomes, mathématiques déterministes, bibliothèque de jeu sans é
 
 | Page | HTML (gzip -9) | JS minifié (gzip) | CSS | Reçu au chargement | Reçu après défilement |
 | --- | --- | --- | --- | --- | --- |
-| Accueil | 88,6 Ko (18,5 Ko) | **14,1 Ko** (5,6 Ko), plus 0,46 Ko en ligne (thème) : sous le plafond de 20 Ko | 50,8 Ko | 373 Ko (dont polices 191 Ko, images 28 Ko) | 773 Ko (images 429 Ko, dont la foule animée 330 Ko, chargée à l'approche) |
+| Accueil | 88,6 Ko (18,4 Ko) | **14,9 Ko** (5,9 Ko), plus 0,46 Ko en ligne (thème) : sous le plafond de 20 Ko | 53,4 Ko | 373 Ko (dont polices 191 Ko, images 28 Ko) | 773 Ko (images 429 Ko, dont la foule animée 330 Ko, chargée à l'approche) |
 | Doc (`/docs/`) | 53,4 Ko (10,2 Ko) | 6,3 Ko de Starlight, plus la recherche à la demande | 71,3 Ko | — | 323 Ko (polices 73 Ko) |
 
 Images de la vitrine (provenance et commandes : `site/README.md`) : mascotte 21,9 et 16,5 Ko ; instanciation 202 et 209 Ko
