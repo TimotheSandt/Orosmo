@@ -39,6 +39,7 @@ layout(location = 5) in vec4 previousClip;
 #ifdef OROSMO_AOV_OBJECT_ID
 layout(location = 6) flat in uint objectId;
 #endif
+#include "shadow_flags.glsl" // API-24 : entrée lue même sans ombres (validation Vulkan)
 
 layout(location = 0) out vec4 FragColor;
 

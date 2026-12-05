@@ -221,9 +221,9 @@ TOOLS_BUILD_RS    := $(wildcard tools/cui-rs/build.rs tools/engine-init-rs/build
 # Manifests and lock file: a dependency change (e.g. ureq) must rerun Cargo too.
 TOOLS_MANIFESTS   := $(wildcard tools/Cargo.lock tools/*/Cargo.toml)
 TOOLS_RS_SRCS     := $(shell find tools/cui-rs/src tools/engine-init-rs/src -type f -name "*.rs" 2>/dev/null) $(TOOLS_BUILD_RS)
-# Project template embedded in the orosmo tool by its build.rs: a change must rebuild the tool too.
+# Project templates (`orosmo init`, `orosmo init --simple`) embedded in the orosmo tool by its build.rs: a change must rebuild it.
 TOOLS_TEMPLATE    := $(wildcard apps/demo/Makefile apps/demo/config.mk apps/demo/.gitignore) \
-                     $(shell find tools/engine-sdk/template/src -type f 2>/dev/null)
+                     $(shell find tools/engine-sdk/template/src tools/engine-sdk/template-simple/src -type f 2>/dev/null)
 CARGO_TARGET_DIR  ?= build/cargo-tools
 
 ifeq ($(DETECTED_OS),Windows)
@@ -416,18 +416,18 @@ cui-tool: $(_CUI_INSTALLED)
 # Builds debug+release archives, packages headers, engine.mk, CUI, and vcpkg.json
 # into $(DIST_PKG_DIR)/ then zips it as $(ENGINE_PKG_ZIP).
 
+# DIST_TYPES : the archives packaged (debug and release ; `make exemple` asks for one only, which is not a complete package).
+DIST_TYPES ?= debug release
 dist: $(_CUI_INSTALLED)
-	@$(MAKE) -f mk/engine.mk BUILD_TYPE=debug debug
-	@$(MAKE) -f mk/engine.mk BUILD_TYPE=release release
+	@for t in $(DIST_TYPES); do $(MAKE) -f mk/engine.mk BUILD_TYPE=$$t $$t || exit 1; done
 ifeq ($(DETECTED_OS),Windows)
 	@powershell -NoProfile -Command "if (Test-Path '$(_DIST_STAGING)') { Remove-Item -Path '$(_DIST_STAGING)' -Recurse -Force }"  # comme Unix : pas de fichier d'un paquet précédent
 	@mkdir -p "$(DIST_PKG_DIR)/includes" "$(DIST_PKG_DIR)/lib/debug" "$(DIST_PKG_DIR)/lib/release" \
 	          "$(DIST_PKG_DIR)/make" "$(DIST_PKG_DIR)/cmake" "$(DIST_PKG_DIR)/tools"
 	@powershell -NoProfile -Command "Copy-Item -Path '$(INCLUDES_BASE)/orosmo' -Destination '$(DIST_PKG_DIR)/includes' -Recurse -Force"
-	@for f in $(ENGINE_LIB_NAMES); do \
-	    powershell -NoProfile -Command "Copy-Item -Path 'lib/debug/$$f' -Destination '$(DIST_PKG_DIR)/lib/debug' -Force"; \
-	    powershell -NoProfile -Command "Copy-Item -Path 'lib/release/$$f' -Destination '$(DIST_PKG_DIR)/lib/release' -Force"; \
-	done
+	@for f in $(ENGINE_LIB_NAMES); do for t in $(DIST_TYPES); do \
+	    powershell -NoProfile -Command "Copy-Item -Path 'lib/$$t/$$f' -Destination '$(DIST_PKG_DIR)/lib/$$t' -Force"; \
+	done; done
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/engine-sdk/engine.mk' -Destination '$(DIST_PKG_DIR)/make' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/engine-sdk/cmake/OrosmoConfig.cmake' -Destination '$(DIST_PKG_DIR)/cmake' -Force"
 	@powershell -NoProfile -Command "(Get-Content 'tools/engine-sdk/cmake/OrosmoConfigVersion.cmake.in') -replace '@ENGINE_VERSION@','$(ENGINE_VERSION)' | Set-Content '$(DIST_PKG_DIR)/cmake/OrosmoConfigVersion.cmake'"
@@ -435,6 +435,7 @@ ifeq ($(DETECTED_OS),Windows)
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/build_progress.py' -Destination '$(DIST_PKG_DIR)/tools' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/check_game_static.py' -Destination '$(DIST_PKG_DIR)/tools' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/gen_compile_commands.py' -Destination '$(DIST_PKG_DIR)/tools' -Force"
+	@mkdir -p "$(DIST_PKG_DIR)/tools/assets" && powershell -NoProfile -Command "Copy-Item -Path 'tools/assets/orosmo_assets.cpp' -Destination '$(DIST_PKG_DIR)/tools/assets' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'vcpkg.json' -Destination '$(DIST_PKG_DIR)' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/engine-sdk/dist.gitignore' -Destination '$(DIST_PKG_DIR)/.gitignore' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/engine-sdk/dist-README.md' -Destination '$(DIST_PKG_DIR)/README.md' -Force"
@@ -448,10 +449,9 @@ else
 	@mkdir -p "$(DIST_PKG_DIR)/includes" "$(DIST_PKG_DIR)/lib/debug" "$(DIST_PKG_DIR)/lib/release" \
 	          "$(DIST_PKG_DIR)/make" "$(DIST_PKG_DIR)/cmake" "$(DIST_PKG_DIR)/tools"
 	@cp -r $(INCLUDES_BASE)/orosmo "$(DIST_PKG_DIR)/includes/"
-	@for f in $(ENGINE_LIB_NAMES); do \
-	    cp "lib/debug/$$f"   "$(DIST_PKG_DIR)/lib/debug/"; \
-	    cp "lib/release/$$f" "$(DIST_PKG_DIR)/lib/release/"; \
-	done
+	@for f in $(ENGINE_LIB_NAMES); do for t in $(DIST_TYPES); do \
+	    cp "lib/$$t/$$f" "$(DIST_PKG_DIR)/lib/$$t/"; \
+	done; done
 	@cp tools/engine-sdk/engine.mk      "$(DIST_PKG_DIR)/make/"
 	@cp tools/engine-sdk/cmake/OrosmoConfig.cmake "$(DIST_PKG_DIR)/cmake/"
 	@sed 's/@ENGINE_VERSION@/$(ENGINE_VERSION)/g' tools/engine-sdk/cmake/OrosmoConfigVersion.cmake.in > "$(DIST_PKG_DIR)/cmake/OrosmoConfigVersion.cmake"
@@ -459,6 +459,7 @@ else
 	@cp tools/build_progress.py   "$(DIST_PKG_DIR)/tools/"   # barre de progression des projets (Makefile du modèle)
 	@cp tools/check_game_static.py "$(DIST_PKG_DIR)/tools/"  # règle 13 sur la bibliothèque de jeu (A79 L5, Makefile du modèle)
 	@cp tools/gen_compile_commands.py "$(DIST_PKG_DIR)/tools/"
+	@mkdir -p "$(DIST_PKG_DIR)/tools/assets" && cp tools/assets/orosmo_assets.cpp "$(DIST_PKG_DIR)/tools/assets/"   # outil `orosmo-assets` (API-21), construit par le Makefile du projet
 	@cp vcpkg.json      "$(DIST_PKG_DIR)/vcpkg.json"
 	@cp tools/engine-sdk/dist.gitignore "$(DIST_PKG_DIR)/.gitignore"
 	@cp tools/engine-sdk/dist-README.md "$(DIST_PKG_DIR)/README.md"
@@ -570,12 +571,14 @@ ifeq ($(DETECTED_OS),Windows)
 	@powershell -NoProfile -Command "Copy-Item -Path '$(_CUI_INSTALLED)' -Destination 'apps/demo/orosmo/tools' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/build_progress.py' -Destination 'apps/demo/orosmo/tools' -Force"
 	@powershell -NoProfile -Command "Copy-Item -Path 'tools/check_game_static.py' -Destination 'apps/demo/orosmo/tools' -Force"
+	@mkdir -p apps/demo/orosmo/tools/assets && powershell -NoProfile -Command "Copy-Item -Path 'tools/assets/orosmo_assets.cpp' -Destination 'apps/demo/orosmo/tools/assets' -Force"
 else
 	@cp -p $(ENGINE_LIBS) apps/demo/orosmo/lib/$(BUILD_TYPE)/
 	@cp -p tools/engine-sdk/engine.mk apps/demo/orosmo/make/
 	@cp -p "$(_CUI_INSTALLED)" apps/demo/orosmo/tools/
 	@cp -p tools/build_progress.py apps/demo/orosmo/tools/
 	@cp -p tools/check_game_static.py apps/demo/orosmo/tools/
+	@mkdir -p apps/demo/orosmo/tools/assets && cp -p tools/assets/orosmo_assets.cpp apps/demo/orosmo/tools/assets/
 endif
 	@if [ ! -e apps/demo/orosmo/vcpkg_installed ]; then \
 	    if [ "$(DETECTED_OS)" = "Windows" ]; then \

@@ -388,7 +388,9 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-15 a missing file stops the game with its name ; a sound call from another thread is refused")
+    // API-28 : a file that does not exist (and is no declared name) is logged once and plays nothing ; one that exists but
+    // cannot be played still stops the game (simple_declared_sound_tests.cpp).
+    TEST_CASE("API-15 a missing file plays nothing and is logged ; a sound call from another thread is refused")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -419,7 +421,7 @@ TEST_SUITE("app/simple/gpu")
             CHECK(music.playing());
             CHECK(h.game.mixer().ids().size() == 1);
             CHECK_FALSE(room.playSound("no_such_sound.wav").playing());
-            CHECK(h.game.error().find("no_such_sound.wav") != std::string::npos);
+            CHECK(h.game.error().empty()); // API-28 : neither a declared name nor a file, the game goes on
         }
     }
 

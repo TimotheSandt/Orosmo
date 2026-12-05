@@ -26,6 +26,10 @@
 #   make demo-search kw        search vcpkg catalog
 #   make demo-clean / fclean   remove demo build artifacts
 #
+# ── Simple API example (tools/engine-sdk/examples/complet) ─────────────────────────
+#   make exemple               build it as a user project (build/exemple/projet), only what changed ; EXEMPLE_TYPE=release
+#   make exemple-run           same, then run it : ARGS="--api opengl"
+#
 # ── Architecture checks (docs/03 §8) — all blocking since M2: layers, API isolation (graphics APIs, GLFW, <windows.h>),
 #    self-contained headers. Each script exits 1 on a violation (same commands as the CI). ──
 # ── Affichage : dans un terminal, `make <buts>` passe par tools/build_progress.py (barre de progression, fichiers compilés, en
@@ -325,12 +329,34 @@ e2e-init:
 	@# API-07 : l'exemple complet de l'API simple, livré dans le paquet, se construit comme un projet (et se lance avec un GPU).
 	cd $(E2E_RUN) && $(E2E_SH) orosmo init exemple
 	rm -rf $(E2E_RUN)/exemple/src && cp -r "$(E2E_ENGINE)/examples/complet/src" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/src
+	@# API-17 : les sons de l'exemple (res/sons) ; un `res/` de projet remplace celui du paquet : on y remet la police et les thèmes.
+	cp -r "$(E2E_ENGINE)/examples/complet/res" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/res && cp -rn "$(E2E_ENGINE)/res/." $(E2E_RUN)/exemple/res/ && chmod -R u+w $(E2E_RUN)/exemple/res
+	test -s $(E2E_RUN)/exemple/res/sons/rebond.ogg && test -s $(E2E_RUN)/exemple/res/sons/menu.ogg
+	@# API-22 : les objets et le groupe de l'exemple (assets/) ; `make release` les compile, le programme final lit les `.asset`.
+	cp -r "$(E2E_ENGINE)/examples/complet/assets" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/assets
 	cd $(E2E_RUN)/exemple && $(E2E_ENV) $(MAKE) release
+	cd $(E2E_RUN)/exemple && test -s bin/release/assets/rochers.asset && test -s bin/release/assets/props/rocher.asset && test -s bin/release/assets/props/borne.asset
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
 	    cd $(E2E_RUN)/exemple && ./bin/release/exemple$(E2E_EXE) --api opengl --headless \
 	        --capture "$(abspath $(E2E_RUN))/capture-exemple" --capture-frames 5 \
 	      && test -s "$(abspath $(E2E_RUN))/capture-exemple/ui.png"; \
 	  fi
+	@# API-21 : le dossier assets/ du projet (un objet, un groupe, un LOD) n'est compilé qu'en release (`orosmo build-assets` ou
+	@# `make release`) ; debug ne compile rien ; deux compilations donnent les mêmes octets.
+	cp -r tools/e2e/assets/. $(E2E_RUN)/exemple/assets/
+	cd $(E2E_RUN)/exemple && $(E2E_ENV) $(MAKE) debug && test ! -e bin/debug/assets
+	@# API-22 : le programme de debug lit les JSON de assets/ (le menu charge le groupe `rochers` ; une erreur arrête le jeu, code 1).
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    cd $(E2E_RUN)/exemple && ./bin/debug/main$(E2E_EXE) --api opengl --headless \
+	        --capture "$(abspath $(E2E_RUN))/capture-exemple-debug" --capture-frames 5 \
+	      && test -s "$(abspath $(E2E_RUN))/capture-exemple-debug/ui.png"; \
+	  fi
+	cd $(E2E_RUN)/exemple && $(E2E_SH) orosmo build-assets
+	cd $(E2E_RUN)/exemple && test -s bin/release/assets/scene.asset && test -s bin/release/assets/props/quad.asset && test -s bin/release/assets/props/cube.asset
+	cd $(E2E_RUN)/exemple && rm -rf "$(abspath $(E2E_RUN))/assets-1" && cp -r bin/release/assets "$(abspath $(E2E_RUN))/assets-1" \
+	    && rm -rf bin/release/assets obj/release/assets.stamp && $(E2E_SH) orosmo build-assets && diff -r bin/release/assets "$(abspath $(E2E_RUN))/assets-1"
+	cd $(E2E_RUN)/exemple && printf '{"version":1,"mesh":"props/ghost.glb"}' > assets/broken.object.json \
+	    && { ! $(E2E_ENV) $(MAKE) assets 2>"$(abspath $(E2E_RUN))/assets-error.txt"; } && grep -q "broken.object.json" "$(abspath $(E2E_RUN))/assets-error.txt" && rm assets/broken.object.json
 	@# API-09 : le programme de départ de `orosmo init --simple` se construit (et se lance avec un GPU).
 	cd $(E2E_RUN) && $(E2E_SH) orosmo init simplegame --simple
 	cd $(E2E_RUN)/simplegame && $(E2E_ENV) $(MAKE) release
@@ -338,6 +364,18 @@ e2e-init:
 	    cd $(E2E_RUN)/simplegame && ./bin/release/simplegame$(E2E_EXE) --api opengl --headless \
 	        --capture "$(abspath $(E2E_RUN))/capture-simple" --capture-frames 5 \
 	      && test -s "$(abspath $(E2E_RUN))/capture-simple/ui.png"; \
+	  fi
+	@# API-29 : scènes dans la bibliothèque de jeu (src/game/scenes.cpp) ; la version finale n'a ni constructeur ni chargeur.
+	@syms=$$(nm -C $(E2E_RUN)/simplegame/bin/release/simplegame$(E2E_EXE)) || { echo "e2e-init : nm a échoué, contrôle GAME-07 impossible"; exit 1; }; \
+	    ! printf '%s\n' "$$syms" | grep -E 'orosmo::platform::DynamicLibrary|GameModule::load\(|BuildScheduler|makeProjectBuilder|ViewHost::mountFromLibrary' \
+	    || { echo "e2e-init : code de rechargement dans la version finale (--simple)"; exit 1; }
+	@# API-29 : en debug, programme lancé avec --reload auto, une scène modifiée est recompilée (par le programme) et rechargée sans
+	@# fermer, ses valeurs gardées ; temps mesuré (même limite que GAME-06).
+	cd $(E2E_RUN)/simplegame && $(E2E_ENV) $(MAKE) debug
+	test -n "$$(find $(E2E_RUN)/simplegame/bin/debug \( -name 'game.so' -o -name 'game.dylib' -o -name 'game.dll' \) -print)"
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    $(E2E_SH) python3 tools/e2e_simple_reload.py --project $(E2E_RUN)/simplegame --exe bin/debug/main$(E2E_EXE) \
+	        --max $(E2E_RELOAD_MAX) --record $(E2E_RUN)/simple-reload.txt; \
 	  fi
 	@# A79 L5 : `make debug` construit la logique de jeu (src/game/) en bibliothèque rechargeable, à côté de l'exécutable.
 	test -n "$$(find $(E2E_RUN)/mygame/bin/debug \( -name 'game.so' -o -name 'game.dylib' -o -name 'game.dll' \) -print)"
@@ -421,7 +459,50 @@ e2e-init:
 	fi
 	@# Lecture seule tenue jusqu'ici ; droits rendus pour pouvoir effacer build/.
 	chmod -R u+w "$(E2E_ENGINE)"
-	@echo "e2e-init : OK ($(E2E_RUN) : orosmo install --package, moteur en lecture seule dans OROSMO_HOME, orosmo init, make sans ENGINE_DIR (orosmo path), orosmo build --json, orosmo run headless si E2E_RUN_GRAPHICS=1, doctor, Make + CMake, compile_commands.json, exemple minimal)"
+	@echo "e2e-init : OK ($(E2E_RUN) : orosmo install --package, moteur en lecture seule dans OROSMO_HOME, orosmo init, make sans ENGINE_DIR (orosmo path), orosmo build --json, orosmo run headless si E2E_RUN_GRAPHICS=1, scènes --simple rechargées, doctor, Make + CMake, compile_commands.json, exemple minimal)"
+
+# ── API-23 : l'exemple complet de l'API simple, reconstruit vite après une modification ──
+#   make exemple       paquet du moteur (archives de EXEMPLE_TYPE seulement, incrémental) et outil `orosmo` construits ; paquet
+#                      recopié dans un OROSMO_HOME stable (build/exemple/home/engines/<version>), fichier par fichier et seulement
+#                      ce qui a changé ; projet créé UNE fois par `orosmo init` (build/exemple/projet), puis src/, assets/ et res/
+#                      synchronisés depuis tools/engine-sdk/examples/complet à chaque appel (res/ : celui du moteur + celui de
+#                      l'exemple) ; config.local.mk y donne ENGINE_DIR ; puis `make $(EXEMPLE_TYPE)` dans le projet. Les fichiers
+#                      inchangés gardent leur date : un fichier de l'exemple modifié ne recompile que le jeu, le moteur modifié
+#                      est repris (en-têtes et archives qui ont changé).
+#   make exemple-run   pareil, puis lance le jeu depuis le projet : `make exemple-run ARGS="--api opengl"`.
+#   EXEMPLE_TYPE=release (défaut : debug, API-28 : les outils de debug, F12, n'existent qu'en debug et dev). Le projet se
+#   garde ; effacer build/exemple pour repartir de zéro.
+EXEMPLE_TYPE    ?= debug
+EXEMPLE_DIR     := build/exemple
+EXEMPLE_SOURCE  := tools/engine-sdk/examples/complet
+EXEMPLE_HOME     = $(abspath $(EXEMPLE_DIR))/home
+EXEMPLE_PROJECT  = $(abspath $(EXEMPLE_DIR))/projet
+EXEMPLE_STAGING  = dist/pkg-$(E2E_PLATFORM)
+EXEMPLE_TOOL     = $(abspath dist)/orosmo-$(E2E_PLATFORM)$(E2E_EXE)
+EXEMPLE_BIN      = $(if $(filter debug,$(EXEMPLE_TYPE)),bin/debug/main,bin/$(EXEMPLE_TYPE)/projet)$(E2E_EXE)
+# Aucun réseau : `orosmo init` prend le moteur installé (dossier de release vide, l'outil retombe sur la version installée).
+EXEMPLE_SH       = env -u ENGINE_DIR -u MAKEFLAGS -u MFLAGS -u MAKELEVEL OROSMO_HOME="$(EXEMPLE_HOME)" \
+                   OROSMO_DOWNLOAD_BASE="$(abspath $(EXEMPLE_DIR))/release"
+.PHONY: exemple exemple-run
+exemple:
+	@case "$(EXEMPLE_TYPE)" in debug|dev|release) ;; *) echo "exemple : EXEMPLE_TYPE vaut debug, dev ou release"; exit 1 ;; esac
+	$(MAKE) -f $(ENGINE_MK) dist DIST_TYPES=$(EXEMPLE_TYPE)
+	$(MAKE) -f $(ENGINE_MK) "dist/orosmo-$(E2E_PLATFORM)$(E2E_EXE)"
+	@v=$$(cat "$(EXEMPLE_STAGING)/VERSION") && python3 tools/sync_tree.py --keep lib "$(EXEMPLE_HOME)/engines/$$v" "$(EXEMPLE_STAGING)"
+	@mkdir -p "$(EXEMPLE_DIR)/release"
+	@if [ ! -f "$(EXEMPLE_PROJECT)/Makefile" ]; then \
+	    test ! -e "$(EXEMPLE_PROJECT)" || { echo "exemple : $(EXEMPLE_PROJECT) existe sans Makefile : l'effacer"; exit 1; }; \
+	    cd "$(EXEMPLE_DIR)" && $(EXEMPLE_SH) "$(EXEMPLE_TOOL)" init projet || exit 1; fi
+	@python3 tools/sync_tree.py "$(EXEMPLE_PROJECT)/src" $(EXEMPLE_SOURCE)/src
+	@python3 tools/sync_tree.py "$(EXEMPLE_PROJECT)/assets" $(EXEMPLE_SOURCE)/assets
+	@v=$$(cat "$(EXEMPLE_STAGING)/VERSION") && python3 tools/sync_tree.py "$(EXEMPLE_PROJECT)/res" "$(EXEMPLE_HOME)/engines/$$v/res" $(EXEMPLE_SOURCE)/res
+	@v=$$(cat "$(EXEMPLE_STAGING)/VERSION") && printf 'ENGINE_DIR := %s\n' "$(EXEMPLE_HOME)/engines/$$v" > "$(EXEMPLE_DIR)/config.local.mk" \
+	    && { cmp -s "$(EXEMPLE_DIR)/config.local.mk" "$(EXEMPLE_PROJECT)/config.local.mk" || cp "$(EXEMPLE_DIR)/config.local.mk" "$(EXEMPLE_PROJECT)/config.local.mk"; }
+	cd "$(EXEMPLE_PROJECT)" && $(EXEMPLE_SH) $(MAKE) $(EXEMPLE_TYPE)
+	@echo "exemple : $(EXEMPLE_PROJECT)/$(EXEMPLE_BIN)  (make exemple-run ARGS=\"--api opengl\")"
+
+exemple-run: exemple
+	cd "$(EXEMPLE_PROJECT)" && ./$(EXEMPLE_BIN) $(ARGS)
 
 # ── UI-11 : tests du compilateur du langage d'interface ──
 #   make cui-test   tests unitaires (cargo test) + entrées invalides de bout en bout (binaire cui : messages fichier:ligne:colonne ;

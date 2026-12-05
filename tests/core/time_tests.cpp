@@ -50,7 +50,11 @@ TEST_SUITE("core/time")
         FixedStepper s(milliseconds(10), 4);
         CHECK(s.advance(std::chrono::seconds(10)) == 4);
         CHECK(s.alpha() == doctest::Approx(0.0));
+        CHECK(s.droppedSteps() == 996); // 1000 dus, 4 joués
         CHECK(s.advance(milliseconds(10)) == 1);
+        CHECK(s.droppedSteps() == 996);
+        CHECK(s.advance(milliseconds(45)) == 4); // 4,5 dus : rien d'abandonné
+        CHECK(s.droppedSteps() == 996);
     }
 
     TEST_CASE("SteadyClock is monotone")

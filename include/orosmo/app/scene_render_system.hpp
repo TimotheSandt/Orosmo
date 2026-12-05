@@ -15,9 +15,11 @@
 //
 // Ombres : avec un `renderer::ShadowFeature` (facultatif), un `castShadows` inscrit le maillage (ou ceux du modèle animé) comme
 // caster mobile ; le caster suit la DERNIÈRE transformation donnée au maillage dans l'image (un maillage partagé par plusieurs
-// entités projette à la place de la dernière, G353). En `kInstanced`, c'est celle de la dernière instance. Un caster qu'aucune
-// entité ne demande pendant un `draw` (détruite, `visible` ou `castShadows` faux, modèle passé en `kCrowd`) est retiré à la fin de
-// ce `draw`. La feature lit les lumières du système (`lights()`).
+// entités `kSingle` projette à la place de la dernière, G353). API-26 : en `kInstanced`, chaque entité projette SA propre ombre :
+// ses casters sont réunis dans deux `renderer::ObjectSet` (fixes, mobiles) que le plugin dessine en un appel instancié par
+// maillage et par vue ; une entité à ombre dédiée a un caster à elle, posé à sa place. Un caster qu'aucune entité ne demande
+// pendant un `draw` (détruite, `visible` ou `castShadows` faux, modèle passé en `kCrowd`) est retiré à la fin de ce `draw`. La
+// feature lit les lumières du système (`lights()`).
 #pragma once
 
 #include <orosmo/app/render_components.hpp>
@@ -32,6 +34,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <span>
 
 namespace orosmo::renderer
 {
@@ -79,11 +82,13 @@ struct SceneRenderStats
     std::uint32_t instancedBatches = 0; // dessins instanciés (un par maillage `kInstanced`)
     std::uint32_t instances = 0;        // entités dessinées par ces lots
     std::uint32_t animatedDraws = 0;    // dessins `kSingle` de modèles animés
+    std::uint32_t modelDraws = 0;       // API-26 : appels de dessin de ces modèles (un par nœud et primitive)
     std::uint32_t crowds = 0;           // foules dessinées (une par modèle `kCrowd`)
     std::uint32_t crowdAgents = 0;
     std::uint32_t lights = 0;      // lumières envoyées par le dernier `update` (ambiante non comptée)
     std::uint32_t skipped = 0;     // poignée vide ou périmée, clip hors limites, foule non prise en charge
-    std::uint32_t shadowCasters = 0; // casters inscrits par le système
+    std::uint32_t shadowCasters = 0; // casters inscrits par le système (une entité `kInstanced` compte pour un)
+    std::uint32_t instancedCasters = 0; // API-26 : entités `kInstanced` dont l'ombre est dessinée par instances
 };
 
 class SceneRenderSystem
@@ -107,6 +112,10 @@ class SceneRenderSystem
     core::Result<> dispatch(rhi::CommandEncoder &encoder);
     // Dessins de l'image, entre `SceneRenderer::setCamera` et `endFrame`.
     core::Result<SceneRenderStats> draw(renderer::SceneRenderer &scene, const renderer::Camera &camera);
+    // API-26 (préchauffage) : au prochain `draw`, avant les dessins, ces maillages sont préparés comme s'ils allaient être dessinés en
+    // `kInstanced` : entrée de l'InstanceRenderer, pipeline de la passe de la scène, pipelines des vues d'ombre. Leur première
+    // entité ne compile alors plus rien. Un maillage qui ne s'instancie pas ou un échec est passé (journalisé).
+    void prepare(std::span<const core::Handle<renderer::Mesh>> meshes);
 
     renderer::LightManager &lights() noexcept;
     const RenderComponentTypes &types() const noexcept;

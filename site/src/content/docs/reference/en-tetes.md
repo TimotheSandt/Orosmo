@@ -27,6 +27,7 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `config.hpp` | `Config` | [Configuration](/guides/noyau/configuration/) |
 | `reflection.hpp` | `Reflect<T>`, `field`, `range`, `EnumNames<E>`, `describeFields`, `forEachField` | [Configuration](/guides/noyau/configuration/) |
 | `serialization.hpp` | `Json`, `saveDocument`, `loadDocument`, `MigrationTable`, `parseJson`, `toBinary`, `fromBinary` | [Configuration](/guides/noyau/configuration/) |
+| `container.hpp` | `ContainerWriter`, `ContainerReader`, `crc32`, `fourcc` | [Objets et groupes en fichiers](/guides/contenus/objets-et-groupes/) |
 | `tasks.hpp` | `TaskSystem`, `TaskHandle`, `TaskGroup` | [Tâches](/guides/noyau/taches/) |
 | `time.hpp` | `IClock`, `SteadyClock`, `ManualClock`, `FrameTimer`, `FixedStepper` | [Temps et événements](/guides/noyau/temps-evenements/) |
 | `events.hpp` | `EventBus`, `Subscription` | [Temps et événements](/guides/noyau/temps-evenements/) |
@@ -103,6 +104,7 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `render_model.hpp` | `RenderModel`, `RenderModelOptions` | [Importer un glTF](/guides/contenus/gltf/) |
 | `texture_cache.hpp`, `image_loader.hpp`, `ktx2.hpp` | `TextureCache`, `TextureRequest`, `DecodedImage` | [Textures](/guides/contenus/textures/) |
 | `bake.hpp` | `BakeOptions`, `BakedPrimitive` | [Cuire les maillages](/guides/contenus/cuisson/) |
+| `object_desc.hpp`, `object_asset.hpp`, `asset_build.hpp`, `object_open.hpp` | `ObjectDesc`, `GroupDesc`, `parseObject`, `resolveGroup`, `compileObject`, `loadObject`, `loadGroup`, `buildAssets`, `openObject`, `openGroup` (par nom, JSON ou `.asset`) | [Objets et groupes en fichiers](/guides/contenus/objets-et-groupes/) |
 
 ## anim
 

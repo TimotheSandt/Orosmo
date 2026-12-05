@@ -83,6 +83,8 @@ else ifneq ($(findstring dev,$(MAKECMDGOALS)),)
     BUILD_TYPE := dev
 else ifneq ($(findstring release,$(MAKECMDGOALS)),)
     BUILD_TYPE := release
+else ifneq ($(filter assets,$(MAKECMDGOALS)),)
+    BUILD_TYPE := release
 endif
 
 _ENGINE_MK_FOUND := $(wildcard $(_ENGINE_MK))
@@ -246,7 +248,7 @@ endif
 # tests/**/test_module/ : sources de bibliothèques chargées par les tests (platform::DynamicLibrary), pas de l'exécutable.
 # tests/**/game_module/ : bibliothèque de jeu de test (A79 L5), construite en plusieurs versions, et sa version statique.
 # tests/**/view_module/ : bibliothèques de jeu de test qui contiennent une vue .cui (UI-08, A79 L8), voir plus bas.
-TEST_SRCS   := $(shell find $(TEST_DIR) -type f -name "*.cpp" -not -path "*/test_module/*" -not -path "*/game_module/*" -not -path "*/view_module/*" 2>/dev/null)
+TEST_SRCS   := $(shell find $(TEST_DIR) -type f -name "*.cpp" -not -path "*/test_module/*" -not -path "*/game_module/*" -not -path "*/view_module/*" -not -path "*/scene_module/*" 2>/dev/null)
 # UI-11 : les vues .cui des tests (sauf les cas d'erreur de cui_errors/) sont compilées par cui, puis avec les tests.
 TEST_CUI_SRCS := $(shell find $(TEST_DIR) -type f -name "*.cui" -not -path "*/cui_errors/*" -not -path "*/view_module/*" 2>/dev/null)
 TEST_GEN_CPP  := $(patsubst $(TEST_DIR)/%.cui,$(ENGINE_GEN_DIR)/tests/%.gen.cpp,$(TEST_CUI_SRCS))
@@ -266,6 +268,13 @@ TEST_GAME_SRC       := $(wildcard $(TEST_GAME_DIR)/game.cpp)
 TEST_GAME_VARIANTS  := v1 v2 v3 badabi failinit
 TEST_GAMELIB_OBJS   := $(if $(TEST_GAME_SRC),$(foreach v,$(TEST_GAME_VARIANTS),$(OBJ_DIR)/tests/app/game_module/game_$(v).o))
 TEST_GAMES          := $(if $(TEST_GAME_SRC),$(foreach v,$(TEST_GAME_VARIANTS),bin/tests/test_game_$(v)$(ENGINE_MODULE_EXT)))
+# API-29 : bibliothèque de scènes de test (tests/app/scene_module/scenes.cpp, OROSMO_SCENES), une par version (-DOROSMO_TEST_SCENES_<v>),
+# chargée et rechargée par tests/app/simple_reload_tests.cpp ; contrôlée comme celles du jeu (moteur non copié, règle 13).
+TEST_SCENES_DIR      := $(TEST_DIR)/app/scene_module
+TEST_SCENES_SRC      := $(wildcard $(TEST_SCENES_DIR)/scenes.cpp)
+TEST_SCENES_VARIANTS := v1 v2 v3
+TEST_SCENES_OBJS     := $(if $(TEST_SCENES_SRC),$(foreach v,$(TEST_SCENES_VARIANTS),$(OBJ_DIR)/tests/app/scene_module/scenes_$(v).o))
+TEST_SCENES          := $(if $(TEST_SCENES_SRC),$(foreach v,$(TEST_SCENES_VARIANTS),bin/tests/test_scenes_$(v)$(ENGINE_MODULE_EXT)))
 # UI-08 (A79 L8) : une bibliothèque de jeu de test par version de la vue tests/app/view_module/<v>/HotView.cui (son C++ généré
 # + tests/app/view_module/game.cpp), chargée et rechargée par tests/app/view_host_tests.cpp ; la v1 est aussi liée dans
 # bin/tests/test_game_static (forme liée de app::ViewHost, sans le code de rechargement des vues).
@@ -304,6 +313,40 @@ endif
 .PHONY: all debug dev release run run-debug run-dev run-release
 
 all debug dev release: $(TARGET) $(GAME_MODULE)
+
+# ── Assets compilés (API-21) ──────────────────────────────────────────────────
+# Les sources (*.object.json, *.group.json, maillages glTF, images) sont rangées dans $(ASSETS_DIR) (assets/ à la racine du projet).
+# Le développement (debug, dev) ne compile rien : le jeu lit ces fichiers tels quels. Seul le build RELEASE (ou `make assets`, toujours
+# en release) les compile en fichiers `.asset`, en miroir sous $(ASSETS_OUT) (bin/release/assets/ : à côté du programme et de res/).
+# L'outil est construit ici depuis $(ENGINE_DIR)/tools/assets/orosmo_assets.cpp avec le moteur du projet ; sans assets/ rien ne change.
+ASSETS_DIR      ?= assets
+ASSETS_OUT      ?= $(BIN_DIR)/assets
+ASSETS_TOOL_SRC := $(wildcard $(ENGINE_DIR)/tools/assets/orosmo_assets.cpp)
+ASSETS_TOOL     := $(OBJ_DIR)/tools/orosmo-assets$(ENGINE_EXE_EXT)
+ASSETS_STAMP    := $(OBJ_DIR)/assets.stamp
+ASSETS_FILES    := $(shell find $(ASSETS_DIR) -type f 2>/dev/null)
+_ASSETS_READY   := $(and $(wildcard $(ASSETS_DIR)),$(ASSETS_TOOL_SRC))
+ASSETS_GOAL     := $(if $(filter release,$(BUILD_TYPE)),$(if $(_ASSETS_READY),assets))
+# Les prérequis d'une règle sont lus tout de suite : celle de `all debug dev release` (plus haut) a vu ASSETS_GOAL vide (API-22).
+all debug dev release: $(ASSETS_GOAL)
+
+.PHONY: assets
+ifneq ($(_ASSETS_READY),)
+assets: $(ASSETS_STAMP)
+
+$(ASSETS_TOOL): $(ASSETS_TOOL_SRC) $(ENGINE_LIBS)
+	@mkdir -p "$(dir $@)"
+	$(call ors_compile,CXX)
+	$(ORS_Q)$(CXX) $(ENGINE_CXXFLAGS) $(ENGINE_INCLUDES) $< $(ENGINE_LINK_LIBS) $(ENGINE_LDFLAGS) -o $@
+	$(ors_end)
+
+$(ASSETS_STAMP): $(ASSETS_TOOL) $(ASSETS_FILES)
+	@./$(ASSETS_TOOL) "$(ASSETS_DIR)" "$(ASSETS_OUT)"
+	@mkdir -p "$(dir $@)" && touch "$@"
+else
+assets:
+	@echo "assets: no $(ASSETS_DIR)/ folder in this project (or this engine has no tools/assets): nothing to compile" >&2; exit 1
+endif
 
 # run-debug / run-dev / run-release: build the requested variant if needed, then run it.
 # BUILD_TYPE is set at parse time via the findstring block above, so $(TARGET) already
@@ -410,7 +453,7 @@ $(BIN_DIR)/icon.rc: $(ICON_NAME) | $(BIN_DIR)
 # ── Tests ─────────────────────────────────────────────────────────────────────
 .PHONY: test
 TEST_ARGS ?=
-test: $(TEST_TARGET) $(TEST_MODULE) $(TEST_GAMES) $(TEST_VIEW_LIBS) $(TEST_GAME_STATIC)
+test: $(TEST_TARGET) $(TEST_MODULE) $(TEST_GAMES) $(TEST_SCENES) $(TEST_VIEW_LIBS) $(TEST_GAME_STATIC)
 	@./$(TEST_TARGET) $(TEST_ARGS)
 	$(if $(TEST_GAME_STATIC),@./$(TEST_GAME_STATIC))
 
@@ -454,6 +497,22 @@ $(TEST_GAMELIB_OBJS): $(OBJ_DIR)/tests/app/game_module/game_%.o: $(TEST_GAME_DIR
 	@mkdir -p "$(dir $@)"
 	$(call ors_compile,CXX)
 	$(ORS_Q)$(CCACHE) $(CXX) $(ENGINE_CXXFLAGS) $(ENGINE_MODULE_CXXFLAGS) -DOROSMO_TEST_GAME_VARIANT_$* -MMD -MP $(ENGINE_INCLUDES) -I$(TEST_DIR) -c $< -o $@
+	$(ors_end)
+
+# API-29 : les bibliothèques de scènes de test, liées et contrôlées comme celles du jeu ci-dessus.
+$(TEST_SCENES): bin/tests/test_scenes_%$(ENGINE_MODULE_EXT): $(OBJ_DIR)/tests/app/scene_module/scenes_%.o $(if $(filter Windows,$(ENGINE_OS)),$(TEST_TARGET)) | bin/tests
+	$(call ors_link,LD)
+	$(ORS_Q)$(CXX) $(ENGINE_CXXFLAGS) $< $(call engine_module_ldflags,$(TEST_TARGET)) -o $@
+	$(ors_end)
+	$(if $(filter Linux,$(ENGINE_OS)),@syms=$$(nm -DC --defined-only $@) || { rm -f $@; exit 1; }; \
+	    ! printf '%s\n' "$$syms" | grep -E ' [TDBR] orosmo::' \
+	    || { echo "$@ : le moteur est copié dans la bibliothèque (symboles orosmo:: définis ci-dessus)"; rm -f $@; exit 1; })
+	$(if $(_GAME_STATIC_CHECK),@python3 "$(_GAME_STATIC_CHECK)" --quiet $(if $(filter Windows,$(ENGINE_OS)),$<,$@) || { rm -f $@; exit 1; })
+
+$(TEST_SCENES_OBJS): $(OBJ_DIR)/tests/app/scene_module/scenes_%.o: $(TEST_SCENES_DIR)/scenes.cpp
+	@mkdir -p "$(dir $@)"
+	$(call ors_compile,CXX)
+	$(ORS_Q)$(CCACHE) $(CXX) $(ENGINE_CXXFLAGS) $(ENGINE_MODULE_CXXFLAGS) -DOROSMO_TEST_SCENES_$* -MMD -MP $(ENGINE_INCLUDES) -I$(TEST_DIR) -c $< -o $@
 	$(ors_end)
 
 # UI-08 : bibliothèques de test avec une vue .cui, contrôlées comme celles du jeu (moteur non copié, aucun état : le C++ généré
@@ -739,7 +798,7 @@ info:
 -include $(wildcard $(TEST_OBJS:.o=.d))
 -include $(wildcard $(TEST_MODULE_OBJS:.o=.d))
 -include $(wildcard $(GAME_MODULE_OBJS:.o=.d))
--include $(wildcard $(TEST_GAMELIB_OBJS:.o=.d) $(TEST_GAME_STATIC_OBJS:.o=.d) $(TEST_VIEW_OBJS:.o=.d) $(TEST_VIEW_GAME_OBJ:.o=.d))
+-include $(wildcard $(TEST_GAMELIB_OBJS:.o=.d) $(TEST_SCENES_OBJS:.o=.d) $(TEST_GAME_STATIC_OBJS:.o=.d) $(TEST_VIEW_OBJS:.o=.d) $(TEST_VIEW_GAME_OBJ:.o=.d))
 -include $(wildcard $(BENCH_OBJS:.o=.d))
 
 # ── Installer (packaging) ─────────────────────────────────────────────────────

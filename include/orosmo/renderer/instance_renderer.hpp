@@ -86,6 +86,10 @@ class InstanceRenderer
     // Une seule fois par image et par InstanceRenderer : le tampon d'instances est réécrit à chaque appel, et les écritures d'une
     // image sont toutes visibles avant ses commandes (un second appel dans la même image remplacerait les instances du premier).
     core::Result<InstanceDrawStats> draw(SceneRenderer &scene, const InstanceBatchBuilder &batches, bool wireframe = false);
+    // API-26 (préchauffage) : construit d'avance, dans le PipelineCache, le pipeline des dessins de (`mesh`, `material`) vers une
+    // cible de scène `info` (`SceneRenderer::sceneDrawInfo`, image ouverte) : le premier `draw` de ce lot ne crée plus rien.
+    // kNotFound : identifiant inconnu.
+    core::Result<> preparePipeline(const SceneDrawInfo &info, std::uint32_t mesh, std::uint32_t material);
 
   private:
     InstanceRenderer(rhi::Device &device, PipelineCache &pipelines) : device_(device), pipelines_(pipelines) {}

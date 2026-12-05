@@ -6,7 +6,7 @@ sidebar:
 ---
 
 La façon la plus courte d'écrire un jeu : un seul en-tête, `<orosmo/orosmo.hpp>`, et des **scènes**. Cette couche s'appuie
-sur [`app::Application`](/guides/application/facade/), qui reste accessible par `app()` pour les besoins précis.
+sur [`app::Application`](/guides/application/facade/), qui reste accessible par `app()` pour les besoins précis. Toutes les fonctions, avec leur signature : [Référence de l'API simple](/reference/api-simple/).
 
 ## Un jeu complet
 
@@ -68,7 +68,9 @@ Le moteur n'a pas de moteur physique : la gravité et les collisions sont les v�
 | `stop()` | une fois, avant la destruction |
 
 - **Objets** : `cube`, `sphere`, `plane` (`position`, `size`, `color`), `position(e)`, `setRotation`, `setScale`, `destroy`.
-  Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace.
+  Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace. Chaque objet créé se règle aussi
+  en chaîne (`cube({...}).setShadow(...)`, voir [Objets chaînés](#objets-chaînés--entity)) et peut entrer dans un groupe
+  (`group("decor")`).
 - **Lumières et caméra** : `sunLight`, `pointLight`, `ambientLight`, `placeCamera`.
 - **Entrées** : `keyDown` / `keyPressed` / `keyReleased`, `mouseDown`, `mousePosition`, `padDown` / `padPressed`,
   `leftStick`, `rightStick`. Un appui lu dans `fixedUpdate` n'est vu que par un seul pas.
@@ -89,6 +91,256 @@ struct Save { int score = 0; };
 data<Save>().score += 10;
 ```
 
+## Préparer une scène sans figer le jeu
+
+Sans rien de plus, une scène lit ses fichiers (modèles, objets, groupes, textures, sons) dans son `start` : le jeu fige le temps
+du changement. Pour l'éviter, la scène déclare ce qu'elle utilisera, comme ses actions et ses sons.
+
+**À quoi sert `preload`** : c'est la liste des fichiers que la scène va demander. Elle ne crée rien et ne change rien au code de
+`start` ; elle dit seulement au moteur quoi lire et fabriquer **avant** que la scène en ait besoin. Le moteur s'en sert pour
+préparer la scène pendant qu'une autre tourne (`prepareScene`), pour savoir s'il y a quelque chose à attendre au changement
+(`WhileLoading`). Ce qui n'est pas dans la liste est lu au moment où `start` le demande, comme sans préparation : le jeu fige ce
+temps-là. Ce qui peut arriver un peu plus tard n'a pas besoin d'y être : il se demande dans `desyncStart` (plus bas).
+
+```cpp
+struct Level : Scene
+{
+    static void preload(Preload &p)
+    {
+        p.model("modeles/arbre.glb", 3);   // model("modeles/arbre.glb") appelé 3 fois : 3 faits d'avance
+        p.object("props/rocher");          // object("props/rocher")
+        p.group("rochers");                // loadGroup("rochers")
+        p.texture("textures/sol.png");     // Shape::texture
+        p.sound("sons/musique.ogg");       // playMusic ; les sons de `static void sounds` sont ajoutés tout seuls
+    }
+    void start() override { /* les mêmes appels qu'avant, rien à changer */ }
+};
+```
+
+puis un menu la prépare pendant qu'il tourne, et montre où elle en est :
+
+```cpp
+void start() override { prepareScene("level"); showMenu(cui::MenuView{.state = &etat}); }
+void update(float) override
+{
+    const SceneProgress p = sceneProgress("level");   // p.fraction : 0 à 1 ; p.current : ce qui est lu ou fait
+    etat.avancement = p.fraction;                      // la vue .cui ne fait que l'afficher
+    if (etat.jouer)
+        changeScene("level");                          // prête : immédiat ; pas encore : voir « Changer vers une scène pas prête »
+}
+```
+
+Les fichiers sont lus et décodés sur un fil à part ; les modèles et textures sont faits sur le fil principal, quelques
+millisecondes par image (`game.setPrepareBudget(4.0f)`, en millisecondes) ; le préchauffage des formes est fait aussi. Au
+changement, `start` reprend tout cela sans rien relire (`game.loadStats()` le compte). Un fichier manquant met la préparation en
+erreur (`p.state == PrepareState::Failed`, `p.error` donne le fichier) sans arrêter le jeu ; `changeScene` charge alors la scène
+comme avant, et l'erreur arrête le jeu comme avant. Une scène préparée et jamais lancée garde ce qui a été fait jusqu'à
+`dropPreparedScene("level")` ou la fin du jeu.
+
+### Changer vers une scène pas prête
+
+Quand `changeScene` vise une scène qui a quelque chose à préparer (un `preload`, ou des sons déclarés pas encore lus) et qui
+n'est pas prête, trois façons d'attendre, au choix (`WhileLoading`). Une scène prête, ou sans rien à préparer, démarre toujours
+tout de suite.
+
+**1. Un écran de chargement** : une scène ordinaire, montrée pendant la préparation. Le moteur passe à la scène attendue dès
+qu'elle est prête.
+
+```cpp
+game.addScene<Chargement>("chargement");     // dans un projet --simple : scenes.addScene<Chargement> dans src/game/scenes.cpp
+game.setLoadingScene("chargement");         // pour tout le jeu ; ou par appel : changeScene("level", {.loadingScene = "chargement"})
+
+struct Chargement : Scene
+{
+    ChargementState etat;
+    void start() override { showView(cui::ChargementView{.state = &etat}); }
+    void update(float) override
+    {
+        const SceneProgress p = sceneProgress(loadingTarget()); // loadingTarget() : la scène attendue
+        etat.avancement = p.fraction;                           // la vue .cui ne fait que l'afficher
+    }
+};
+```
+
+**2. La scène lancée tout de suite, avec son propre chargement** : elle est faite, mais son `start` attend ; à chaque image,
+`loading` est appelée à la place d'`update` (pas de `fixedUpdate`), puis `start` quand tout est prêt.
+
+```cpp
+changeScene("level", {.whileLoading = WhileLoading::StartAnyway}); // ou game.setWhileLoading(WhileLoading::StartAnyway)
+
+struct Level : Scene
+{
+    void loading(const SceneProgress &p, float dt) override { /* une vue, une barre, une animation */ }
+    void start() override { /* tout est prêt : rien n'est relu */ }
+};
+```
+
+**3. La scène actuelle demande la suivante et choisit quand partir** (une porte qui s'ouvre, une fin de partie) :
+
+```cpp
+prepareScene("level");                       // elle se prépare, le jeu continue
+if (sceneReady("level")) { /* ... */ }       // ou le rappel ci-dessous
+void onSceneReady(std::string_view scene) override { porteOuverte = true; } // une fois, quand elle est prête
+changeSceneWhenReady("level");               // part dès qu'elle est prête (et la prépare si ce n'est pas fait)
+```
+
+Sans réglage, `changeScene` garde le comportement d'avant (`WhileLoading::Stay`) : une scène en préparation est attendue sans
+rien montrer, la scène actuelle continue ; une scène qui n'a pas été préparée démarre tout de suite et lit ses fichiers (le jeu
+fige ce temps). Un nouveau `changeScene` pendant l'attente la remplace (la scène attendue reste préparée). Si la préparation
+échoue (fichier manquant), l'attente s'arrête et la scène démarre comme sans préparation : l'erreur arrête le jeu, avec son
+message. Les `Monitor` continuent pendant l'attente ; `loadingTarget()` leur dit ce qui est attendu, et `currentScene()` est
+nul tant qu'une scène lancée tout de suite attend son `start`.
+
+### Ce qui peut venir après : `desyncStart`
+
+Une scène range ce qu'elle crée en deux méthodes, appelées l'une après l'autre dans la même image :
+
+- `start()` : l'**essentiel**, ce qu'il faut dès la première image (le sol, le joueur, ce que les règles touchent). La scène
+  l'attend, comme toujours (préparé d'avance avec `preload`, ou lu tout de suite).
+- `desyncStart()` : ce qui peut arriver **un peu plus tard** sans casser le jeu (décor, objets lointains, ambiance). Rien
+  n'attend : chaque fichier pas encore lu part en lecture en arrière-plan (un fil lit, le fil principal fabrique dans le budget de
+  `setPrepareBudget`), qu'il soit dans `preload` ou non. Puis `update` et `fixedUpdate` comme d'habitude.
+
+`changeScene` et les façons d'attendre (`WhileLoading`) ne changent pas : `desyncStart` vient après `start`, quelle que soit la
+façon dont la scène a été lancée.
+
+```cpp
+struct Level : Scene
+{
+    Entity joueur, arbre;
+    Group rochers;
+    bool joueurPres = false;
+    void start() override
+    {
+        plane({.size = {40.0f, 1.0f, 40.0f}});                                 // l'essentiel : là dès la première image
+        joueur = model("modeles/joueur.glb");
+    }
+    void desyncStart() override
+    {
+        arbre = model("modeles/arbre.glb", {.position = {3.0f, 0.0f, 0.0f}});  // rendu tout de suite, maillage plus tard
+        arbre.setName("arbre").setShadow(Shadow::Hero);                        // gardé, fait à son arrivée
+        rochers = loadGroup("rochers");                                        // le groupe tout de suite, ses objets plus tard
+        playMusic("sons/vent.ogg");                                            // joue dès que son fichier est lu
+    }
+    void update(float) override
+    {
+        if (ready(arbre)) { /* son maillage est là */ }
+        if (!desyncReady()) { /* une petite icône « chargement du décor » */ }
+        if (joueurPres && !need(arbre)) { /* pas encore là : il passe en tête de la file */ }
+    }
+};
+```
+
+- `model`, `object`, une forme avec `texture` : l'objet est rendu tout de suite, à sa place, mais invisible et sans ombre jusqu'à
+  l'arrivée de son maillage (une forme texturée attend sa texture : elle n'apparaît pas d'abord en couleur unie). C'est le même
+  objet ensuite : le maillage est greffé dessus. Position, échelle, rotation, nom, groupe marchent tout de suite ; les autres
+  réglages (`setShadow`, `setVisible`, `setLod`, `play`, `setAcoustic`...) sont gardés et faits dans l'ordre à l'arrivée.
+- `loadGroup` : le `Group` tout de suite, vide ; ses objets arrivent avec son fichier. Ce que la scène a réglé sur le groupe
+  entre-temps l'emporte sur les `defaults` du fichier, un déplacement fait entre-temps les déplace.
+- `playSound`, `playMusic` d'un fichier pas encore lu : il joue dès que son fichier est lu (l'appel rend un `Sound` vide). Le
+  même son demandé ailleurs (dans `update`...) avant son arrivée n'est **pas** joué : en retard, il tomberait à côté (une ligne
+  dans le journal en debug, une fois par son, compté dans `loadStats().soundsSkipped`). Les sons déclarés (`static void sounds`)
+  sont toujours lus avant `start`.
+- Tout arrive dans l'ordre des appels. Un fichier déjà là (préparé par `preload`, lu par une scène d'avant) est fait tout de
+  suite, sans attendre.
+
+Pour suivre ce qui arrive :
+
+| Appel | Ce qu'il fait |
+|---|---|
+| `ready(objet)`, `ready(groupe)`, `ready("son")` | vrai quand il est arrivé (ou n'a pas été demandé dans `desyncStart`) |
+| `desyncReady()` | vrai quand tout ce que `desyncStart` a demandé est arrivé : une valeur à lire, à n'importe quelle image |
+| `need(objet)` (et groupe, son) | `ready`, et sinon le passe en tête de la file : lu et fait avant les autres |
+| `loadNow(objet)` (et groupe, son) | le fait tout de suite, sur le fil principal : cette image l'attend (un à-coup). En debug, une ligne « arbre.glb loaded by force at picture N, X ms » |
+
+En debug, lire ce que donne le fichier d'un objet pas encore arrivé (`animations`, `Group::members`, `Group::name`, un `find`
+qui ne trouve rien pendant qu'un groupe attend) écrit une ligne qui nomme l'objet, l'appel et l'image, une fois par objet et par
+appel ; utilisé dès la première image, la ligne conseille de le créer dans `start()`.
+
+Quitter la scène avant la fin arrête la lecture : rien n'arrive ensuite, ce qui avait été fait est libéré. Un fichier qui manque
+arrête le jeu à son arrivée, comme `model` l'a toujours fait. Une scène relancée par un rechargement (`--reload-scene restart`)
+refait `start` puis `desyncStart` ; gardée (`keep`), ce qui attendait continue d'arriver. Un `Monitor` n'a pas de `desyncStart`.
+
+**Tester les retards** (options de lancement seulement, jamais dans le code du jeu, jamais par défaut ; refusées avec un message
+dans la version finale) :
+
+```bash
+./bin/debug/main --desync-delay 3                       # tout ce que desyncStart demande arrive 3 s plus tard
+./bin/debug/main --desync-delay 1..4 --desync-seed 7    # entre 1 et 4 s, tiré pour chaque objet : l'ordre change
+./bin/debug/main --desync-delay never                   # rien n'arrive, sauf par loadNow
+```
+
+Le tirage est le même pour la même graine (`--desync-seed`, 1 par défaut), sur toutes les plateformes. `--help` les rappelle.
+
+## Modifier les scènes en direct
+
+En debug et dev, les scènes d'un projet `orosmo init --simple` sont dans la **bibliothèque de jeu** (`bin/debug/game.so`) :
+le programme la reconstruit et la recharge **sans se fermer**. La liste des scènes s'écrit une fois, dans `src/game/scenes.cpp`,
+et `main` la prend :
+
+```cpp
+// src/game/scenes.cpp : compilé dans la bibliothèque de jeu (lié dans l'exécutable en version finale)
+#include "scenes/level.hpp"
+
+OROSMO_SCENES(scenes)
+{
+    scenes.addScene<Level>("level");
+    scenes.addMonitor<Counter>(); // les Monitor aussi
+}
+```
+
+```cpp
+// src/main.cpp
+int main(int argc, char **argv)
+{
+    Game game("Balle", argc, argv);
+    game.addScenes(projectScenes()); // pas d'addScene<Level> ici : l'exécutable garderait ce code
+    return game.run("level");
+}
+```
+
+**Quand** : `--reload manual` (par défaut) : F5, la commande `reload` de la console (F12) ou `make game` lancé à la main ;
+`--reload auto` : un fichier de `src/` enregistré est recompilé après une seconde sans changement, puis rechargé ; `--reload off`.
+Dans le code : `game.setHotReload(HotReload::Auto)`, `setReloadKey(Key::F6)`.
+
+**Comment** : `--reload-scene keep` (par défaut) : la scène continue avec le nouveau code et garde ses objets, sa vue et les
+valeurs qu'elle nomme ; `--reload-scene restart` : `stop`, puis `start` avec le nouveau code (`data<T>()` reste). Dans le code :
+`game.setReloadScene(ReloadScene::Restart)`.
+
+Une scène nomme ce qu'elle garde avec `OROSMO_KEEP` ; une structure gardée nomme aussi ses champs :
+
+```cpp
+struct HudState
+{
+    std::string line;
+    int score = 0;
+    OROSMO_KEEP(line, score)
+};
+
+struct Level : Scene
+{
+    HudState hud; // montré par la vue : en premier, il ne bouge pas quand on ajoute un champ plus bas
+    Entity ball{};
+    float speedY = 0.0f;
+    OROSMO_KEEP(hud, ball, speedY)
+
+    void reloaded() override { /* après un rechargement gardé : relancer every / startThread / after / onEnd */ }
+    // ...
+};
+```
+
+Les valeurs sont recopiées **par nom**, jamais octet par octet : un champ nouveau ou dont le type a changé prend sa valeur par
+défaut (avec un message), un nombre se convertit (`int` en `float`...). Types gardés : booléens, entiers, réels, `enum class`,
+`std::string`, `Vec2`/`Vec3`/`Vec4`, `Position`, `Quat`, `Color`, `Entity`, `Group`, `std::atomic`, `std::vector` /
+`std::array` / `std::optional` de ces types, et structures qui ont leur `OROSMO_KEEP`. Une scène sans `OROSMO_KEEP`, dont la
+classe a changé de nom, ou dont la vue pointe vers un champ qui a bougé, est relancée, avec un message.
+
+Les fils de la scène (`every`, `startThread`) sont arrêtés avant le remplacement, les attentes d'`after` et les `onEnd` des
+sons sont oubliés (ils exécuteraient le code de l'ancienne bibliothèque) : relancez-les dans `reloaded()`. Si la
+compilation échoue, l'ancien code continue ; l'erreur s'affiche en haut à droite et dans le journal, et la correction suivante
+recharge. Les vues `.cui` enregistrées sont reconstruites de la même façon. `game.reloadStats()` donne le nombre de
+constructions et de rechargements et les durées (sur l'exemple complet : 8 s de compilation, 0,1 ms de remplacement).
+
 ## Actions
 
 Dire ce que le joueur veut faire, à part des touches qui le disent. Une scène déclare les siennes dans une fonction
@@ -106,9 +358,9 @@ struct Niveau : Scene
 
     void update(float) override
     {
-        if (started("sauter")) { /* vient de commencer */ }
-        if (active("sauter")) { /* en cours */ }
-        if (ended("sauter")) { /* vient de finir */ }
+        if (pressed("sauter")) { /* touche appuyée : une seule fois par appui */ }
+        if (held("sauter")) { /* touche tenue : à chaque image tant qu'elle l'est */ }
+        if (released("sauter")) { /* touche relâchée : une seule fois */ }
         const float x = value("avancer"); // -1 à 1
     }
 };
@@ -117,7 +369,8 @@ struct Niveau : Scene
 Les actions communes se déclarent dans `main` (`game.actions().add("pause", {Key::Escape, Pad::Start})`) ; une action de
 scène de même nom la masque. `bind("sauter", {Key::J})` change les touches en cours de jeu (depuis le fil principal). Un nom inconnu arrête le jeu en
 debug et en dev ; la version finale le note une fois et continue. Un `Monitor` a les mêmes appels et peut déclarer ses
-actions ; un `Service` a `active` et `started` (« a commencé depuis mon dernier passage »).
+actions ; un `Service` a `pressed`, `held` et `released` (`pressed` / `released` : « appuyée / relâchée depuis mon dernier
+passage »).
 
 ## Ombres
 
@@ -127,14 +380,107 @@ toutes les formes en reçoivent.
 ```cpp
 game.enableShadows(ShadowQuality::Medium);   // Low, Medium, High (défaut)
 
-setCastShadows(caisse, false);               // cet objet n'en projette pas
-setStatic(sol);                              // il ne bouge pas...
-setShadowCached(soleil);                     // ...son ombre est gardée, seul ce qui bouge est redessiné
-setShadowResolution(soleil, 2048);           // au plus 2048 px de côté, puissance de deux (0 : celle de la qualité)
-setShadowPriority(soleil, 1);                // servie d'abord quand la place manque
-setShadowMaxDistance(caillou, 25.0f);        // au-delà de 25 m de la caméra, cet objet ne projette plus (0 : sans limite)
+caisse.setShadow(Shadow::NoCast);            // cet objet n'en projette pas
+sol.setShadow(Shadow::Static);               // il ne bouge pas...
+soleil.setShadow(Shadow::Cached);            // ...son ombre est gardée, seul ce qui bouge est redessiné
+soleil.setShadowResolution(2048);            // au plus 2048 px de côté, puissance de deux (0 : celle de la qualité)
+soleil.setShadowPriority(1);                 // servie d'abord quand la place manque
+caillou.setShadowMaxDistance(25.0f);         // au-delà de 25 m de la caméra, cet objet ne projette plus (0 : sans limite)
 setShadowMaxDistance(80.0f);                 // tous les objets de la scène (game.setShadowMaxDistance : du jeu)
 ```
+
+### Drapeaux d'ombre
+
+`setShadow` prend des drapeaux que l'on combine avec `|`. **Seul ce qui est nommé change** : une sphère projette déjà son
+ombre, un sol non ; `Shadow::Static` seul ne touche pas à cela.
+
+| Sujet | Drapeaux | Pour |
+| --- | --- | --- |
+| projette une ombre | `Cast`, `NoCast` | formes, modèles, lumières (cubes et sphères : oui par défaut, sols : non) |
+| reçoit les ombres | `Receive`, `NoReceive` | formes et modèles (tous reçoivent par défaut) ; `NoReceive` : aucune ombre ne l'assombrit, il projette toujours la sienne |
+| ne bouge pas | `Static`, `Dynamic` | formes : l'ombre est dessinée une fois par une lumière en cache (voir plus bas) |
+| cache d'une lumière | `Cached`, `Uncached` | lumières |
+| image à soi | `Dedicated`, `Ordinary` | formes et modèles |
+| réglages prêts | `Hero`, `Normal`, `Minor` | formes et modèles (voir plus bas) |
+
+```cpp
+const Entity soleil = sunLight({-0.5f, -0.8f, -0.4f}).setShadow(Shadow::Cached).setShadowResolution(2048);
+balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic | Shadow::Receive));
+const Entity sol = plane({.size = {12, 1, 12}}).setShadow(Shadow::Static);       // reçoit seulement
+sol.setShadow(Shadow::Cast);                                                       // en projette aussi
+const Entity eau = plane({.position = {0, 0.1, 0}}).setShadow(Shadow::NoReceive); // aucune ombre dessus
+```
+
+`NoReceive` vaut pour toutes les ombres : cascades du soleil, ombres dédiées (`Hero`, `Dedicated`), lumières à deux images
+(`setShadowResolution({.fixed, .moving})`) et projecteurs. Le moteur ne fait pas un autre programme pour cela : c'est un
+bit de l'objet, lu par le shader qui reçoit les ombres, sur Vulkan comme sur OpenGL. Sur une lumière, `Receive` est
+accepté sans effet et `NoReceive` est refusé.
+
+Deux drapeaux contraires dans un appel (`Cast | NoCast`), un drapeau qui ne convient pas à l'objet (`Cached` sur une forme,
+`Static` sur un modèle ou une lumière) : l'appel entier est refusé, un message est écrit et rien ne change.
+
+**Ce que font `Cached`, `Static`, `Dedicated` et `Hero` / `Normal` / `Minor`, et ce qu'ils coûtent :**
+
+- `Cached` (sur une lumière) : ses images d'ombre gardent la géométrie fixe dans une image à part ; à chaque mise à jour, cette
+  image est recopiée et seuls les objets mobiles sont redessinés par-dessus. Rien ne bouge : rien n'est redessiné. La lumière
+  ou la caméra bouge assez pour changer le cadrage : tout est redessiné, puis gardé de nouveau. Sans `Cached` (défaut), tout
+  est redessiné à chaque mise à jour, et `Static` ne change rien.
+- `Static` (sur une forme) : l'objet compte dans la géométrie fixe des lumières `Cached`. **S'il bouge quand même**, son ombre
+  reste juste : le moteur garde une empreinte des objets fixes (identifiant et matrice de chacun), la voit changer, et
+  **redessine toute la géométrie fixe** des images d'ombre concernées (chaque cascade du soleil qui le voit), à chaque image où
+  il bouge. Aucun avertissement n'est écrit. C'est donc correct mais cher : un objet fixe qui bouge souvent annule le bénéfice
+  du cache (et, avec deux résolutions, redessine l'image fine). Pour un objet qui bouge, gardez `Dynamic` (preuve :
+  `tests/renderer/shadow_tests.cpp`, « ShadowFeature cache », où un objet fixe déplacé fait redessiner les deux vues).
+- `Dedicated` : l'ombre du soleil de cet objet a sa propre image (voir plus bas) : une vue d'ombre de plus à dessiner, chaque
+  fois que l'objet ou la lumière bouge.
+- `Hero` / `Normal` / `Minor` : des raccourcis (ombre dédiée, ordinaire, ordinaire jusqu'à 15 m) ; `Minor` fait économiser
+  au loin.
+
+### Objets chaînés : `Entity`
+
+Ce que `cube`, `sphere`, `plane`, `model` et les lumières rendent est un `oro::Entity` : l'identifiant du moteur plus la
+scène d'où il vient. Tous ses réglages se chaînent et rendent l'objet : `setPosition`, `teleport`, `setScale`,
+`setRotation`, `rotate`, `setVisible`, `setShadow`, `setShadowImportance`, `setShadowResolution`, `setShadowPriority`,
+`setShadowMaxDistance`, `setLod`, `setShadowLod`. À lire : `position()`, `scale()`, `rotation()`, `visible()`, `exists()`.
+`destroy()` le détruit. Les anciens appels de la scène (`setPosition(e, ...)`, `setCastShadows`, `setStatic`,
+`setShadowCached`...) existent toujours et font la même chose.
+
+- Un `Entity` se copie (24 octets) et se garde (`std::vector<Entity>`), comme avant. Il se convertit sans effort depuis et
+  vers l'identifiant du moteur (`orosmo::scene::Entity`) ; celui venu d'ailleurs ne connaît aucune scène : ses réglages
+  chaînés ne font rien (un message est écrit), utilisez ceux de la scène.
+- Quand la scène de l'objet est partie (changement de scène), ses réglages ne font rien non plus : jamais de pointeur qui
+  pend. `exists()` dit `false`. Un `Entity` ne doit pas survivre à son `Game`.
+- Ne pas écrire `liste.push_back(sphere(...)).setShadow(...)` : `push_back` ne rend rien. Réglez avant :
+  `liste.push_back(sphere(...).setShadow(...))`, ou utilisez `emplace_back`.
+
+### Groupes d'objets : `Group`
+
+Un groupe réunit des objets d'une scène avec des réglages communs (rien à voir avec la scène du jeu, `oro::Scene`).
+
+```cpp
+Group decor = group("decor");                                 // le même nom rend le même groupe
+decor.setShadow(Shadow::Static).setShadowMaxDistance(60.0f);  // pour tous ses objets
+decor.plane({.size = {12, 1, 12}, .color = Color::green});    // créé dans le groupe : il a ses réglages
+decor.cube({.position = {3, 0.75f, -1}}).setShadow(Shadow::Dedicated);   // son choix : le groupe n'y touche plus
+decor.add(vieilArbre);                                        // un objet de la scène fait ailleurs
+decor.setVisible(false);                                      // cache tout le décor, sauf ce qui a choisi autrement
+decor.move({0, 0, -5});                                       // décale tout le groupe
+```
+
+- Le groupe peut ne pas définir un réglage (ombres : `Cast`, `Receive` / `NoReceive`, `Static`, `Dedicated`, `Hero`... ; `setShadowMaxDistance` ;
+  `setLod` ; `setShadowLod` ; `setVisible`). Ce qu'il ne définit pas, les objets le gardent. `decor.unset(GroupSetting::Visible)`
+  : le groupe arrête de le définir, les objets gardent ce qu'ils ont.
+- **Un objet qui règle lui-même une valeur la garde**, quoi que le groupe fasse ensuite. `objet.inherit(GroupSetting::Visible)`
+  (ou `objet.inherit()` pour tout) lui fait reprendre celle du groupe.
+- Un niveau seulement : un groupe contient des objets, pas des groupes. Un objet est dans un groupe au plus (l'ajouter à un autre
+  l'y déplace). Lumières : `Group::add` accepte une lumière, mais le groupe ne règle pas leurs ombres.
+- Sortir d'un groupe (`remove`, `dissolve`) : l'objet garde ce qu'il a à ce moment. Un objet détruit sort du groupe.
+  `decor.destroy()` détruit les objets et le groupe ; `decor.dissolve()` ne retire que le groupe. Un groupe disparaît avec sa
+  scène ; son `Group` ne fait plus rien (message écrit).
+- `move` décale les objets du groupe, sauf ceux accrochés à un autre objet du groupe, qui le suivent. `setPosition` place
+  l'origine du groupe (où il est : `position()`, (0, 0, 0) pour un groupe fait par `group`) et déplace tout de la différence.
+- Pas de rotation ni d'échelle d'un groupe après coup : plusieurs sens possibles (pivot), voir G661. Un groupe lu dans un
+  fichier (`loadGroup`, plus bas) les prend au chargement.
 
 `setShadowLod` fait projeter l'ombre par un maillage plus simple au loin (voir [Détail selon la distance](#détail-selon-la-distance)).
 
@@ -144,17 +490,17 @@ L'ombre ordinaire partage ses images entre tous les objets. Un objet important p
 plus nette :
 
 ```cpp
-setShadow(heros, Shadow::Dedicated);                       // Shadow::Ordinary pour revenir
-setShadowImportance(heros, ShadowImportance::Hero);        // ombre dédiée
-setShadowImportance(caisse, ShadowImportance::Normal);     // ombre ordinaire, sans distance à elle
-setShadowImportance(caillou, ShadowImportance::Minor);     // plus d'ombre au-delà de 15 m
+heros.setShadow(Shadow::Dedicated);        // Shadow::Ordinary pour revenir
+heros.setShadow(Shadow::Hero);             // ombre dédiée, sans distance à elle
+caisse.setShadow(Shadow::Normal);          // ombre ordinaire, sans distance à elle
+caillou.setShadow(Shadow::Minor);          // ombre ordinaire, plus d'ombre au-delà de 15 m
 ```
 
 - Pour les formes et les modèles, avec l'ombre du soleil (`sunLight`). Les projecteurs gardent l'ombre ordinaire.
 - Pas de limite de nombre, mais chaque ombre dédiée est une image de plus à dessiner : un avertissement est noté au-delà
   de 8. Quand la place manque (environ 12 en qualité `High`, 13 en `Medium`, 14 en `Low`, moins avec des projecteurs ombrés), les objets les plus loin de la
   caméra gardent l'ombre ordinaire (un objet qui s'approche reprend l'image du plus loin).
-- `ShadowImportance` est un raccourci : `setShadow` ou `setShadowMaxDistance` appelés ensuite l'emportent. Il ne choisit
+- `Hero`, `Normal` et `Minor` (ou `setShadowImportance(e, ShadowImportance::Hero)`) sont des raccourcis : `setShadow` ou `setShadowMaxDistance` appelés ensuite l'emportent (dans un même appel, `Minor | Dedicated` est dédiée, avec la distance de `Minor`). Il ne choisit
   pas de maillage simplifié (`setShadowLod`).
 - La sphère qui cadre l'image est calculée sur l'objet au repos (agrandie de moitié pour un modèle animé) : une animation
   qui en sort voit son ombre coupée.
@@ -162,13 +508,13 @@ setShadowImportance(caillou, ShadowImportance::Minor);     // plus d'ombre au-de
 ### Deux résolutions pour une lumière
 
 ```cpp
-setStatic(sol);                                             // ce qui ne bouge pas : maisons, rochers...
-setShadowResolution(soleil, {.fixed = 4096, .moving = 1024});
+sol.setShadow(Shadow::Static);                              // ce qui ne bouge pas : maisons, rochers...
+soleil.setShadowResolution({.fixed = 4096, .moving = 1024});
 ```
 
-Le décor fixe (`setStatic`) est dessiné une fois dans une image fine, gardée ; le reste est redessiné à chaque fois dans une
-seconde image, plus grossière. Un point est à l'ombre si l'une des deux le dit. Sans `setStatic`, tout va dans l'image
-grossière. `0` (ou un champ omis) : la résolution de la qualité ; `setShadowResolution(soleil, 2048)` revient à une seule
+Le décor fixe (`Shadow::Static`) est dessiné une fois dans une image fine, gardée ; le reste est redessiné à chaque fois dans une
+seconde image, plus grossière. Un point est à l'ombre si l'une des deux le dit. Sans `Static`, tout va dans l'image
+grossière. `0` (ou un champ omis) : la résolution de la qualité ; `soleil.setShadowResolution(2048)` revient à une seule
 image. Les tailles sont réduites, d'abord au loin, pour que tout tienne dans la réserve d'images de la qualité : en `High`,
 `.fixed = 4096` donne en pratique 2048 près de la caméra et 1024 au loin. La carte lit une image d'ombre de plus par pixel.
 
@@ -190,9 +536,112 @@ musique.fadeOut(2.0f);
 playSound("tir.wav", {.volume = 0.7f, .range = 40.0f});  // aussi .loop, .fadeIn, .mix, .distance
 ```
 
-Un `Sound` peut être gardé ou ignoré ; une fois fini, ses appels ne font rien. Un fichier illisible arrête le jeu avec son
-nom. `.distance` (2 m par défaut) est la distance jusqu'à laquelle un son placé garde son volume, qui est ensuite divisé
+Un `Sound` peut être gardé ou ignoré ; une fois fini, ses appels ne font rien ; `playing()` dit s'il est en cours (ou en
+pause). Un fichier qui existe mais ne se lit pas
+arrête le jeu avec son nom ; un fichier absent (qui n'est pas non plus le nom d'un son déclaré) est signalé une fois dans le
+journal, rien n'est joué. `.distance` (2 m par défaut) est la distance jusqu'à laquelle un son placé garde son volume, qui est ensuite divisé
 par deux à chaque doublement ; au-delà de `.range`, il est muet (0 : pas de limite).
+
+### Fin d'un son
+
+`onEnd` donne le code à lancer quand le son a été joué jusqu'au bout tout seul. Un son arrêté (`stop`, `fadeOut`,
+`stopSounds`, coupé par le `maxVoices` d'un son déclaré ou par `AfterDestroy`) ne le lance pas, et un son en boucle ne finit
+jamais tout seul. La seconde forme est appelée à chaque fin, avec la raison :
+
+```cpp
+playSound("porte.wav").onEnd([this] { playSound("verrou.wav"); });
+musique.onEnd([this](SoundEnd raison) { if (raison == SoundEnd::Stopped) { /* arrêtée par le jeu */ } });
+```
+
+Le code tourne sur le fil principal, après `update` de la scène et des moniteurs (avant le dessin), à la première image qui
+voit le son fini : au plus une image après son dernier échantillon. Il peut tout ce que peut `update`. Un second `onEnd`
+remplace le premier ; sur un `Sound` vide ou déjà vu fini, rien. Il est **oublié** sans être lancé au changement de scène (tous
+les sons s'arrêtent alors, ceux des moniteurs aussi), au rechargement des scènes (relancez-le dans `reloaded()`) et à
+`detach` : il ne tourne jamais après la destruction de la scène qui l'a posé.
+
+Une musique à intervalles aléatoires, avec [`random`](#nombres-au-hasard) et [`after`](#attendre-dans-le-jeu) :
+
+```cpp
+struct Niveau : Scene
+{
+    void start() override { lancerMusique(); }
+    void lancerMusique()
+    {
+        playMusic("sons/theme.ogg", {.loop = false}).onEnd([this] {
+            after(random(20.0f, 60.0f), [this] { lancerMusique(); });   // 20 à 60 s de silence, puis de nouveau
+        });
+    }
+};
+```
+
+Elle s'arrête avec la scène, comme tout son. Pour une musique de **toute la partie**, mettez-la dans un `Monitor` (que l'on ne
+quitte jamais, et dont les attentes d'`after` continuent) ; comme un changement de scène arrête aussi ses sons et oublie
+leurs `onEnd`, le moniteur regarde plutôt, à chaque image, si la musique joue encore :
+
+```cpp
+struct Musique : Monitor
+{
+    Sound morceau;
+    bool attente = false;
+    void update(float) override
+    {
+        if (morceau.playing() || attente)
+            return;
+        attente = true;
+        after(random(20.0f, 60.0f), [this] { attente = false; morceau = playMusic("sons/theme.ogg", {.loop = false}); });
+    }
+    void reloaded() override { attente = false; } // si `attente` est gardée (OROSMO_KEEP) : l'attente, elle, est oubliée
+};
+```
+
+Un `Service` ne convient pas : il n'a pas le droit de jouer un son (il tourne sur son propre fil).
+
+### Sons déclarés
+
+Comme les actions, une scène (ou un `Monitor`) peut déclarer ses sons par un nom, avec leurs réglages, puis les jouer par ce
+nom, avec les mêmes appels qu'un fichier. C'est utile pour un son joué souvent : ses règles évitent qu'il devienne inaudible quand il est lancé beaucoup de fois en
+même temps.
+
+```cpp
+struct Niveau : Scene
+{
+    static void sounds(Sounds &s)
+    {
+        s.add("rebond", "sons/rebond.ogg", {.volume = 0.6f, .cooldown = 0.05f, .radius = 1.0f, .maxVoices = 8, .maxPerCooldown = 3});
+        s.add("alarme", "sons/alarme.wav", {.loop = true, .maxVoices = 1, .whenFull = WhenFull::Refuse});
+    }
+
+    void update(float) override
+    {
+        playSound("alarme");                      // non placé
+        playSoundAt("rebond", positionOf(balle)); // placé
+        playSoundOn("rebond", caisse);            // part de l'objet et le suit
+        playSoundAt("rebond", ici, {.volume = 0.3f}); // plus bas ; le reste et les règles comme déclarés
+        const SoundStats n = soundStats("rebond"); // played, tooSoon, tooMany, cut, ignored()
+    }
+};
+```
+
+`playSound("x")` cherche d'abord un son déclaré nommé `x` (de la scène, puis commun) ; sinon, `x` est un fichier. Des options
+données avec un nom déclaré remplacent, champ par champ, celles de la déclaration (un champ laissé à sa valeur par défaut ne
+remplace rien).
+
+- **Anti-répétition** : un son lancé moins de `cooldown` secondes après `maxPerCooldown` de ses lancements acceptés (1 par
+  défaut), chacun à moins de `radius` mètres de lui, est ignoré (`radius` à 0 : où qu'il soit ; un son non placé est proche de
+  tous). Avec `.maxPerCooldown = 3`, dix balles qui rebondissent au même endroit dans la même image en font entendre trois ;
+  espacés de plus de `cooldown`, tous les lancements sont entendus. Le temps est celui **du
+  jeu** (les pas de la physique, plus la part du pas suivant dans `update`), pas celui de l'horloge : un jeu ralenti ou mis en
+  pause joue ses sons à son rythme. Les lancements ignorés ne comptent pas comme « derniers lancements ».
+- **Voix** : `maxVoices` sons de ce nom au plus en même temps (0 : sans limite). Plein : `WhenFull::StopOldest` (défaut)
+  coupe le plus ancien (fondu de 10 ms) et joue le nouveau, `WhenFull::Refuse` ignore le nouveau.
+- **Fichiers lus au démarrage** de la scène (ceux de `game.sounds()` et des `Monitor` au démarrage du jeu) : un fichier absent
+  arrête le jeu tout de suite, avec le nom du son et du fichier, et non au premier lancement.
+- **Ni nom déclaré ni fichier** : un message (une fois par nom), rien n'est joué, le jeu continue.
+- **Sons communs** : `game.sounds().add(...)` dans `main` ; un son de la scène du même nom le masque. Les comptes
+  (`soundStats`) d'une scène repartent de zéro à chaque entrée ; ceux des sons communs et d'un `Monitor` valent pour tout le jeu.
+- Mêmes règles que `playSound` : depuis le fil principal (`update`, `fixedUpdate`, `start`) ; un changement de scène arrête
+  tout. Un fichier donné directement (`playSound("sons/x.ogg")`, `playMusic`) se joue sans règle. `play(objet, "clip")` est
+  l'animation d'un modèle.
 
 ### Volumes et catégories
 
@@ -264,6 +713,8 @@ setRotation(caisse, {0, 45, 0});  // degrés ; rotate(caisse, {0, 10, 0}) tourne
 setVisible(caisse, false);        // plus dessinée ni ombre ; visibleOf(caisse)
 ```
 
+Chaînés sur l'objet : `caisse.setScale(2.0f).setRotation({0, 45, 0}).setVisible(false)` ; lus : `caisse.scale()`, `caisse.visible()`.
+
 La rotation lue peut s'écrire autrement que celle donnée (plusieurs triplets d'angles décrivent la même).
 
 ## Textures et modèles 3D
@@ -277,31 +728,90 @@ for (const std::string &nom : animations(heros)) { }
 
 Les chemins relatifs sont cherchés depuis le programme, puis dans ses ressources.
 
+## Objets et groupes décrits par des fichiers
+
+Un objet peut se décrire dans un fichier du dossier `assets/` du projet : maillage ou forme, texture, niveaux de détail et
+ombres. Le jeu le crée par son **nom** (le chemin dans `assets/`, sans extension), en un seul appel :
+
+```cpp
+Entity rocher = object("props/rocher", {.position = {4, 0, -3}});   // assets/props/rocher.object.json
+Group rochers = loadGroup("rochers");                                // assets/rochers.group.json, à l'emplacement du fichier
+Group ailleurs = loadGroup("rochers", {.position = Vec3{0, 0, -20}}); // le code l'emporte sur le fichier, champ par champ
+rochers.setPosition({-4, 0, -10});                                   // le groupe se déplace d'un bloc
+decor.object("props/borne", {.position = {1, 0, 0}});                // un objet de fichier dans un groupe du code
+```
+
+- **Debug et dev** : le jeu lit les JSON tels quels (on les modifie, on relance). **Version finale** (`make release`) : les
+  fichiers `.asset` compilés, rangés de la même façon à côté du programme (`bin/release/assets/props/rocher.asset`). Le code ne
+  change pas. `game.setAssetFiles(AssetFiles::Sources)` ou `Compiled` force un mode ; `game.setAssetDirectory("...")` un dossier.
+- **Dossier** : en version finale, `assets/` à côté du programme ; en debug et dev, `assets/` du projet (le programme est dans
+  `bin/debug/`), sinon `assets/` du dossier où l'on lance le jeu. `game.assetDirectory()` le dit.
+- Ce que le fichier de l'objet règle (ombre, distance, niveaux...) est **son choix** : il l'emporte sur un groupe, comme
+  `setShadow` écrit dans le code. Les `defaults` d'un fichier de groupe deviennent les **réglages du `Group`** rendu ; un objet qui
+  écrit lui-même la valeur la garde. `objet.inherit()` lui rend celles du groupe.
+- Chaque objet d'un groupe est placé, tourné et mis à l'échelle **relativement au groupe**, qui est à (0, 0, 0) si ni le fichier
+  ni le code ne le placent.
+- `rocher.scale()` rend l'échelle du fichier (multipliée par celle de `ModelDesc`), même pour une forme.
+- Fichier absent, JSON invalide, version trop récente, `.asset` non compilé : poignée vide, message qui nomme le fichier et le
+  dossier (« lancez `orosmo build-assets` » pour un `.asset`), et le jeu s'arrête, comme pour `model("x.glb")`.
+
+Le format des fichiers et leur compilation : [Objets et groupes en fichiers](/guides/contenus/objets-et-groupes/).
+
 ## Détail selon la distance
 
 Loin de la caméra, un maillage plus simple suffit. Chaque niveau donne un maillage et la distance (en mètres) à partir de
 laquelle il remplace le précédent ; les distances vont croissant.
 
 ```cpp
-setLod(heros, {{mesh("heros_moyen.glb"), 20.0f}, {mesh("heros_loin.glb"), 60.0f}}); // ce qui est dessiné
-setShadowLod(heros, {{mesh("heros_ombre.glb"), 10.0f}});                            // ce qui projette l'ombre
-setShadowLod(caisse, {{mesh("caisse_ombre.glb"), 15.0f}});                          // aussi pour une forme
-setLod(heros, {});                                                                  // retire les niveaux
+heros.setLod({{mesh("heros_moyen.glb"), 20.0f}, {mesh("heros_loin.glb"), 60.0f}}); // ce qui est dessiné
+heros.setShadowLod({{mesh("heros_ombre.glb"), 10.0f}});                            // ce qui projette l'ombre
+caisse.setShadowLod({{mesh("caisse_ombre.glb"), 15.0f}});                          // aussi pour une forme
+heros.setLod({});                                                                  // retire les niveaux
 ```
 
 - `setLod` concerne les modèles (`model()`) ; `setShadowLod` les modèles et les formes, avec `enableShadows()`. Les deux
-  sont indépendants. Ils rendent `false` (avec un message) si la demande est refusée.
+  sont indépendants. `Scene::setLod` et `Scene::setShadowLod` rendent `false` (avec un message) si la demande est refusée ; chaînés sur l'objet, ils l'écrivent seulement.
 - Le niveau est posé à la place, à la rotation et à l'échelle de l'objet. Pour une forme, il doit donc avoir la taille de
   `Shape::size`.
 - Un niveau joue les animations qui portent le même nom que celles de l'objet ; sans l'animation demandée, il reste au
   repos.
 - `mesh(...)` prend un fichier glTF ou un modèle construit par le programme (`orosmo::assets::Model`).
+- Une forme (`cube`, `sphere`, `plane`) n'a pas de niveaux pour l'image (`setLod` refuse) : pour avoir un maillage plus simple au
+  loin, créez-la en `model(...)`. Son ombre, elle, peut avoir ses niveaux (`setShadowLod`).
+- Pas de fichier à télécharger : l'exemple complet (`scenes/balle.hpp`, `sphereModel`) fabrique des sphères de plus en plus
+  grossières avec `MeshBuilder::addSphere` et les range dans un `orosmo::assets::Model` ; un groupe donne les mêmes niveaux à
+  toutes les bornes :
+
+```cpp
+Group bornes = group("bornes");
+bornes.setLod({{mesh(sphereModel(Color::red, 8, 12)), 12.0f}, {mesh(sphereModel(Color::red, 4, 6)), 25.0f}})
+      .setShadowLod({{mesh(sphereModel(Color::red, 4, 6)), 10.0f}});
+bornes.model(sphereModel(Color::red, 24, 48), {.position = {0, 0.5f, -10}});   // fin de près, grossier au loin
+balle.setShadowLod({{mesh(sphereModel(Color::white, 6, 8)), 20.0f}});          // une forme : seulement son ombre
+```
 - Chaque objet charge ses propres niveaux : les demander au démarrage de la scène, pas à chaque image.
 
 ## Rythme de la physique
 
 60 pas par seconde par défaut. `game.setPhysicsRate(120)` change le rythme de toutes les scènes ; `setPhysicsRate(200)` dans
 une scène ne vaut que pour elle. Une partie qui change de rythme ne peut pas être rejouée à l'identique.
+
+Une image joue au plus `max(8, rythme / 10)` pas (100 ms de physique) ; au-delà, les pas dus sont **abandonnés** : le jeu
+ralentit au lieu de se figer. `physicsStats()` dit si la physique suit, pour savoir si un ralentissement vient d'elle ou de
+l'affichage :
+
+```cpp
+const PhysicsStats p = physicsStats();
+// p.rate : pas par seconde demandés ; p.stepsPerSecond : joués (sur la dernière seconde du jeu)
+// p.stepMilliseconds, p.stepMaxMilliseconds : durée moyenne et maximale d'un pas (fixedUpdate de la scène et des Monitor)
+// p.stepsPerFrame, p.stepsLastFrame ; p.physicsMilliseconds : tous les pas de la dernière image (systèmes du moteur compris)
+// p.droppedSteps : pas abandonnés depuis le début ; p.lagMilliseconds : temps dû, pas encore joué (moins d'un pas)
+const FrameStats f = frameStats();  // f.updateMilliseconds, f.drawMilliseconds : update, puis interface, dessin et attente de l'écran
+```
+
+`stepsPerSecond` sous `rate` ou des pas abandonnés : la physique ne suit pas (un pas trop long, ou des images trop longues).
+Sinon, comparez `update` et l'affichage ; avec la synchronisation verticale, l'attente de l'écran compte dans l'affichage.
+L'exemple complet l'affiche dans son `Monitor` (`compteur.hpp`).
 
 ## Interface
 
@@ -312,12 +822,43 @@ Avec une vue [`.cui`](/guides/interface/langage-cui/) : `showView(cui::HudView{.
 
 `Color::random()` rend une couleur vive différente à chaque appel ; la suite est la même d'un lancement à l'autre, sauf
 `game.setRandomSeed(n)`. `frameStats()` donne les images par seconde (instantané, moyenne, minimum, maximum), la durée d'une
-image et le « 1 % lent ». Sans fenêtre, ces valeurs sont nulles (sauf le 1 % lent).
+image et le « 1 % lent ». Sans fenêtre, ces valeurs sont nulles (sauf le 1 % lent et les durées d'`update` et de l'affichage).
+La physique : `physicsStats()`, plus haut.
+
+## Nombres au hasard
+
+```cpp
+int de = random(1, 6);                   // entier : de 1 à 6, les deux compris
+float attente = random(20.0f, 60.0f);    // réel : de 20 compris à 60 exclu
+double x = random(-1.0, 1.0);
+```
+
+Fonctions libres de `oro`, utilisables partout (scène, moniteur, service, `main`, depuis n'importe quel fil). Les deux bornes
+ont le même type (`random(0.0f, 1.0f)`, pas `random(0, 1.0f)`) ; inversées, elles sont échangées ; `random(a, a)` rend `a`.
+Le générateur est celui de `Color::random()` : **la même suite à chaque partie**, sur toutes les plateformes, sauf
+`game.setRandomSeed(n)` dans `main` (la conversion est propre au moteur : pas de `std::uniform_int_distribution`, dont le
+résultat change d'une bibliothèque standard à l'autre). Chaque appel prend un tirage ; plusieurs fils qui tirent en même temps
+se partagent la suite dans l'ordre où ils arrivent (l'ordre, lui, n'est plus fixé). Le rechargement des scènes ne la remet pas
+à zéro : elle continue.
+
+## Attendre dans le jeu
+
+```cpp
+after(2.0f, [this] { changeScene("menu"); });   // une fois, dans 2 s de jeu, sur le fil principal
+```
+
+Contrairement à `every` (un fil à part, au temps de l'horloge, qui n'a pas droit au moteur), le code d'`after` tourne sur le
+fil principal et peut tout faire (objets, sons, `changeScene`). Le temps est celui du jeu : les pas de la physique. Il tourne
+à la fin du premier pas qui atteint son heure, après `fixedUpdate` de la scène et des moniteurs : précis à un pas près
+(1/60 s par défaut), le même à chaque partie quel que soit le nombre d'images par seconde. Depuis `start` ou `update`,
+`after(0, ...)` attend le pas suivant ; depuis `fixedUpdate`, il tourne à la fin de ce pas. Il n'y a pas d'annulation (comme
+`every`) : les attentes d'une scène sont **oubliées** quand on la quitte, et au rechargement des scènes (relancez-les dans
+`reloaded()`) ; celles d'un moniteur continuent d'une scène à l'autre.
 
 ## Fils d'une scène
 
 ```cpp
-every(1.0f, [this] { ++secondes; });                 // répété, toutes les secondes
+every(1.0f, [this] { ++secondes; });                 // répété, toutes les secondes de l'horloge, sur son propre fil
 startThread([this](const StopSignal &signal) {       // une fois ; à vous de regarder `signal`
     while (signal.wait(0.1f)) { /* ... */ }
 });
@@ -384,9 +925,96 @@ Un `Monitor` est une scène qu'on ne quitte jamais : il passe après la scène �
 `currentScene<Niveau>()`), et peut tout ce qu'une scène peut. Il ne tourne pas sur un fil : un traitement long retient
 l'image. Son interface est dessinée au-dessus mais ne reçoit pas encore les clics.
 
+## Voir ce qui se passe : outils de debug et liste des objets
+
+**F12** ouvre les outils de debug du moteur dans tout jeu `Game` (ceux de la démo, [Outils de debug](/guides/interface/outils-debug/)) :
+
+| Onglet | Ce qu'on y voit |
+| --- | --- |
+| Console | le journal du moteur ; commandes `help`, `objects` (les objets de la scène), `scene` (son nom) et `scene menu` (en changer), `quit` |
+| Widgets | l'arbre de l'interface affichée (`showView`) |
+| Entities | les entités du monde avec leurs composants (position, maillage, lumière...), modifiables ; un objet nommé montre son nom : « balle (sphere) » |
+| Profiler | la scène et son nombre d'objets, les monitors, la durée des images, le rythme de la physique, puis les mesures nommées du moteur |
+
+Ils sont là en debug et en dev, pas dans la version finale : là, la touche n'ouvre rien et l'écrit une fois dans le journal
+(`make exemple-run` construit l'exemple en debug). Ce qu'ils prennent ne va pas au jeu : la souris au-dessus du
+panneau, le clavier pendant qu'on écrit dans la console, et la touche qui les ouvre.
+
+```cpp
+game.setDebugTools(true);          // aussi dans la version finale (false : jamais)
+game.setDebugToolsKey(Key::F9);    // une autre touche
+game.debugTools()->console().add("vie", "vie : remet la vie à 100", ...); // une commande à vous
+```
+
+Depuis le code, la scène dit ce qu'elle contient : seulement ce qu'elle a créé (formes, modèles, objets de fichiers,
+lumières), dans l'ordre de création, sans les entités internes du moteur.
+
+```cpp
+cube({.position = {0, 1, 0}}).setName("caisse");    // un nom à vous
+Entity caisse = find("caisse");                     // le premier objet de ce nom (vide : aucun)
+
+for (const ObjectInfo &o : objects())               // une copie de l'état actuel
+    std::println("{} {} à {} {}", o.name, kindName(o.kind), o.position.x, o.group);
+std::size_t n = objectCount();
+```
+
+`ObjectInfo` donne la poignée (`entity`), le genre (`kind` : `Cube`, `Sphere`, `Plane`, `Model`, `File`, `SunLight`,
+`PointLight`, `AmbientLight`), le nom, la position, la visibilité (une lumière : toujours vraie), le nom du groupe et le fichier
+(`model("hero.glb")` : le chemin ; `object("props/rocher")` : le nom). `objects`, `objectCount` et `find` sont publics : un
+`Monitor` les lit sur la scène en cours.
+
+```cpp
+struct Compteur : Monitor
+{
+    void update(float) override
+    {
+        if (const Scene *scene = currentScene())
+            etat.scene = std::format("{} : {} objets", sceneName(), scene->objectCount());
+    }
+};
+```
+
+## Performances : une forme ne coûte pas un appel de dessin
+
+Les cubes, sphères et plans d'un même genre sont dessinés ensemble, en **un** appel de dessin, quelle que soit leur taille ou
+leur couleur, et leurs ombres en un appel par genre et par vue d'ombre. Ajouter une forme en jouant ne compile rien et ne gèle
+pas le jeu : au début de chaque scène, le moteur prépare d'avance ce qui les dessine (« préchauffage »).
+
+```cpp
+for (int i = 0; i < 100; ++i)
+    sphere({.position = {i * 1.5, 0.5, 0.0}, .color = Color::random()});   // 100 balles : 1 appel, 1 appel d'ombre par vue
+
+sol.setShadow(Shadow::Static);          // les formes fixes forment un lot figé : leur ombre reste en cache
+temoin.setInstanced(false);             // cette forme est dessinée seule (un appel à elle)
+game.setWarmUp(false);                  // pas de préchauffage (préparé à la première forme de chaque genre)
+```
+
+`frameStats()` compte les appels de l'image précédente, et le profileur des outils de debug (F12) les affiche :
+
+```cpp
+const FrameStats f = frameStats();
+std::println("{} appels ({} formes instanciées), ombres : {} appels", f.drawCalls, f.instances, f.shadowDrawCalls);
+```
+
+Dessinés seuls, un appel chacun : les modèles (un par maillage du modèle), les formes texturées, celles passées à
+`setInstanced(false)`. Le détail est dans la [référence](/reference/api-simple/#performances--appels-de-dessin).
+
 ## Limites
 
 - Son : les fichiers sont lus en entier en mémoire au premier appel (environ 23 Mo par minute de stéréo), sans lecture en
   continu ; pas d'échos, pas d'effet Doppler.
 - Matériaux PBR complets (relief, métal...) et sauvegarde d'une scène passent encore par `app()`.
-- Modifier le code d'une scène demande de reconstruire et relancer le programme.
+- Scènes en direct : les `Service` ne sont pas rechargés ; pas de pointeurs, de `map` ni de poignées autres qu'`Entity` et
+  `Group` dans `OROSMO_KEEP` ; chaque version de la bibliothèque reste chargée jusqu'à la fin ; un `Monitor` ajouté par `main` ne
+  voit pas les scènes de la bibliothèque ; Windows et macOS non vérifiés (G720 à G729).
+- Outils de debug (F12) : le profileur reçoit la durée de chaque image, sans séparer processeur et carte graphique ; la
+  liste des entités en montre 200 au plus ; un objet sans nom n'y est reconnu que par son genre (G690, G691).
+- Appels de dessin : les modèles et les formes texturées ne sont ni instanciés ni préchauffés ; les formes fixes ne sont pas
+  fusionnées en un maillage ; avec des sorties auxiliaires (AOV), les formes sont dessinées seules ; le cache des shaders compile
+  encore au premier lancement sur une machine (G692 à G698).
+- Objets et groupes en fichiers : relus à chaque appel (pas de cache), pas de rechargement à chaud des JSON ; un groupe de fichier
+  imbriqué devient un seul `Group` (G663 à G665).
+- Préparer une scène : un modèle ou une texture est fait d'un coup sur le fil principal (une image peut dépasser le budget de
+  la durée d'un modèle) ; les pipelines des modèles sont encore construits à la première image de la scène ; les modèles fabriqués
+  par le programme (`model(Model)`, `mesh(Model)`) ne se préparent pas ; pas de préparation avant `run` ; pas d'écran
+  d'attente tout fait : la scène actuelle continue (G699 à G703).

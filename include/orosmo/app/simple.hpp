@@ -22,14 +22,21 @@
 // what must survive goes in `data<T>()`.
 //
 // Sound : `playSound`, `playSoundAt`, `playSoundOn`, `playMusic` ; volumes, categories and obstacles (simple_audio.hpp).
+// Sounds declared by name like the actions (`static void sounds(Sounds &)`, `game.sounds()`), with rules against repetition and
+// a limit of voices, played by the same calls : `playSound("bounce")` ; `soundStats`. Does the physics keep up : `physicsStats`.
+// A scene prepared in advance (`static void preload(Preload &)`, `prepareScene`, `sceneProgress`) starts without freezing.
+// While it is being prepared (`WhileLoading`) : the current scene goes on, a loading scene is shown (`setLoadingScene`), or the
+// new scene starts with its own `loading` ; a scene may also prepare the next one and leave when it wants (`changeSceneWhenReady`).
+// What may come later (decor, ambience) is asked in `desyncStart()`, after `start` : read in the background, it arrives while the
+// scene plays (API-32).
 //
 // Alongside the scenes, for the whole game (added in main, started by `run`) :
 //   - `Service` : its own thread, never touches a scene ; talks through `publish` / `read` (autosave, network...) ;
 //   - `Monitor` : runs after the scene at each picture, sees it, and shows an interface above everything (counter, console...).
 //
 // No error to check : a call that fails is logged, and the game stops with the message. Engine side (rules 10 and 13) : no
-// exception, no global state. Scenes live in the executable : changing their code needs a rebuild and a restart (the hot
-// reloaded logic stays in src/game/).
+// exception, no global state. Scenes listed by `OROSMO_SCENES` (src/game/scenes.cpp) are rebuilt and reloaded while the game runs
+// in the debug and dev builds (API-29, simple_reload.hpp) ; those added by `addScene<S>` in `main` live in the executable.
 #pragma once
 
 #include <orosmo/app/application.hpp>
@@ -40,7 +47,10 @@
 
 #include <array>
 #include <atomic>
+#include <chrono>
+#include <concepts>
 #include <condition_variable>
+#include <deque>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -49,7 +59,10 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
+#include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -61,6 +74,17 @@
 namespace orosmo::assets
 {
 struct Model;
+struct LoadedObject;
+struct OpenedGroup;
+class TextureCache;
+}
+namespace orosmo::anim
+{
+class AnimatedModel;
+}
+namespace orosmo::audio
+{
+struct Clip;
 }
 namespace orosmo::core
 {
@@ -69,13 +93,16 @@ class TaskSystem;
 namespace orosmo::ui
 {
 class FrameHistory;
+namespace debug
+{
+class DebugTools;
 }
+} // namespace orosmo::ui
 
 namespace oro
 {
 
 using ViewHost = orosmo::app::ViewHost;
-using Entity = orosmo::scene::Entity;
 using Vec2 = orosmo::core::Vec2;
 using Vec3 = orosmo::core::Vec3;
 using Position = orosmo::core::DVec3; // world positions are in double precision (metres)
@@ -101,6 +128,39 @@ inline constexpr Color Color::orange{0.92f, 0.50f, 0.18f, 1.0f};
 inline constexpr Color Color::purple{0.58f, 0.30f, 0.80f, 1.0f};
 inline constexpr Color Color::brown{0.48f, 0.30f, 0.16f, 1.0f};
 
+// ── Numbers at random (API-31) ───────────────────────────────────────────────
+namespace detail
+{
+// One 64-bit draw (more when it must be thrown away) of the generator of `Color::random`, under its lock (simple.cpp).
+std::uint64_t randomBelow(std::uint64_t span); // in [0, span) ; span 0 : the 64 bits as they are
+float randomBetween(float min, float max);
+double randomBetween(double min, double max);
+} // namespace detail
+
+// `random(1, 6)` : a whole number from `min` to `max`, both included. `random(20.0f, 60.0f)` : a real number from `min`
+// included to `max` excluded (`random(a, a)` gives `a`). Both bounds of the same type (`random(0.0f, 1.0f)`, not
+// `random(0, 1.0f)`) ; `min` above `max` : they are swapped ; a real bound that is not a finite number gives `min`.
+// The same generator as `Color::random` : the same sequence at each run, on every platform, unless `Game::setRandomSeed`
+// (its own conversion of the draws : no `std::uniform_*_distribution`, whose results differ from one library to the other).
+// Each call takes one draw (more, rarely, for a whole number). Safe from any thread ; several threads drawing at once share
+// the sequence in the order they come. Not reset by a reload of the scenes (the generator belongs to the engine).
+template <std::integral T>
+    requires(!std::same_as<T, bool>)
+T random(T min, T max)
+{
+    if (max < min)
+        std::swap(min, max);
+    const auto low = static_cast<std::uint64_t>(min);
+    const auto span = static_cast<std::uint64_t>(static_cast<std::uint64_t>(max) - low + 1u); // 0 : all 64 bits
+    return static_cast<T>(low + detail::randomBelow(span));
+}
+template <std::floating_point T>
+    requires(std::same_as<T, float> || std::same_as<T, double>)
+T random(T min, T max)
+{
+    return detail::randomBetween(min, max);
+}
+
 // A shape to create : `cube({.position = {0, 1, 0}, .color = Color::red})`.
 struct Shape
 {
@@ -116,6 +176,26 @@ struct ModelDesc
 {
     Vec3 position{0.0f};
     Vec3 scale{1.0f};
+};
+
+// Objects and groups described by files (`Scene::object`, `Scene::loadGroup`) : which files are read.
+//   Sources  : the JSON files of the project's `assets/` folder (`props/tree.object.json`, `decor.group.json`), as written ;
+//   Compiled : the `.asset` files `orosmo build-assets` (or `make release`) wrote, in the same tree (`props/tree.asset`) ;
+//   Auto     : Sources in the debug and dev builds, Compiled in the final build (the default).
+enum class AssetFiles : std::uint8_t
+{
+    Auto,
+    Sources,
+    Compiled,
+};
+
+// Where a group loaded from a file stands : what is given wins, field by field, over its file ; what neither gives is (0, 0, 0),
+// no turn (degrees, as `setRotation`), size 1. `loadGroup("decor", {.position = Vec3{100, 0, 0}})`.
+struct Placement
+{
+    std::optional<Vec3> position{};
+    std::optional<Vec3> rotation{};
+    std::optional<Vec3> scale{};
 };
 
 // Another shape for an object, from a glTF file or a model built by the program : `mesh("tree_far.glb")`.
@@ -134,13 +214,50 @@ struct DetailLevel
     float distance = 0.0f;
 };
 
-// The shadow of one object : `Dedicated` gives it its own picture, framed on it : much sharper, for what matters.
-enum class Shadow : std::uint8_t
+// Shadow flags, combined with `|` : `object.setShadow(Shadow::Static | Shadow::Dedicated)`. Only what is named changes ; what is not
+// named stays as it is. Two opposite flags in one call (`Cast | NoCast`) are a mistake : the call is refused and logged.
+//
+//   what it is about        names                          for
+//   casts a shadow          Cast, NoCast                   shapes, models, lights (cubes and spheres cast by default, planes do not)
+//   receives shadows        Receive, NoReceive             shapes and models (all receive by default) ; `NoReceive` : no shadow
+//                                                          darkens it, its own shadow is still cast (lights : `NoReceive` refused)
+//   does not move           Static, Dynamic                shapes : lights with `Cached` draw its shadow once and keep it
+//   cache of a light        Cached, Uncached               lights : only what moves is redrawn each picture
+//   own picture             Dedicated, Ordinary            shapes and models : `Dedicated` is much sharper, for what matters
+//   ready-made settings     Hero, Normal, Minor            shapes and models : Hero = Dedicated, no distance of its own ; Normal =
+//                                                          Ordinary, none ; Minor = Ordinary, no shadow beyond 15 m
+// In one call the ready-made setting is applied first : `Minor | Dedicated` is Dedicated, with the distance of Minor.
+enum class Shadow : std::uint16_t
 {
-    Ordinary,
-    Dedicated,
+    None = 0, // nothing named : nothing changes
+    Ordinary = 1u << 0,
+    Dedicated = 1u << 1,
+    Cast = 1u << 2,
+    NoCast = 1u << 3,
+    Receive = 1u << 4,
+    NoReceive = 1u << 5,
+    Static = 1u << 6,
+    Dynamic = 1u << 7,
+    Cached = 1u << 8,
+    Uncached = 1u << 9,
+    Hero = 1u << 10,
+    Normal = 1u << 11,
+    Minor = 1u << 12,
 };
-// Ready-made settings, `setShadowImportance` : Hero has a dedicated shadow ; Minor casts none beyond 15 m of the camera.
+constexpr Shadow operator|(Shadow a, Shadow b) noexcept
+{
+    return static_cast<Shadow>(static_cast<std::uint16_t>(a) | static_cast<std::uint16_t>(b));
+}
+constexpr Shadow operator&(Shadow a, Shadow b) noexcept
+{
+    return static_cast<Shadow>(static_cast<std::uint16_t>(a) & static_cast<std::uint16_t>(b));
+}
+constexpr Shadow &operator|=(Shadow &a, Shadow b) noexcept { return a = a | b; }
+// True when `set` names every flag of `flags`.
+constexpr bool has(Shadow set, Shadow flags) noexcept { return (set & flags) == flags && flags != Shadow::None; }
+
+// Ready-made settings, `setShadowImportance` (the same as the flags `Hero`, `Normal`, `Minor`) : Hero has a dedicated shadow ;
+// Minor casts none beyond 15 m of the camera.
 enum class ShadowImportance : std::uint8_t
 {
     Hero,
@@ -160,6 +277,231 @@ enum class ShadowQuality : std::uint8_t
     Low,    // short range, small pictures of the shadows : weak machines
     Medium,
     High,   // the defaults of the engine
+};
+
+// ── Objects, chained : `Entity` ──────────────────────────────────────────────
+class Scene;
+class Group;
+
+namespace detail
+{
+// Where a scene is, for the handles it gave : a handle outliving its scene finds `scene == nullptr` or another `serial`.
+struct SceneLink
+{
+    Scene *scene = nullptr;
+    std::uint64_t serial = 0;
+};
+struct ObjectBook; // kind, name and file of each object of a scene (simple_debug.cpp, API-25)
+struct Prepared;   // what a preparation made, taken by the scene it was made for (simple_prepare.cpp, API-27)
+
+// API-29 : a name for a type, the same in the executable and in every version of the game library built by the same compiler
+// (an address per type would differ from one to the other). Without RTTI (docs/03 §7).
+template <class T> const char *typeSignature() noexcept
+{
+#if defined(_MSC_VER) && !defined(__clang__)
+    return __FUNCSIG__;
+#else
+    return __PRETTY_FUNCTION__;
+#endif
+}
+// The key of `data<T>()` and of the board : the name and the size of the type (one changed by a reload is another value, never
+// the old one read with the new layout).
+struct TypeKey
+{
+    std::string name;
+    std::size_t size = 0;
+};
+struct TypeKeyView
+{
+    std::string_view name;
+    std::size_t size = 0;
+};
+struct TypeKeyLess
+{
+    using is_transparent = void;
+    template <class A, class B> bool operator()(const A &a, const B &b) const noexcept
+    {
+        const int order = std::string_view(a.name).compare(std::string_view(b.name));
+        return order != 0 ? order < 0 : a.size < b.size;
+    }
+};
+template <class T> TypeKeyView typeKey() noexcept { return {typeSignature<T>(), sizeof(T)}; }
+} // namespace detail
+
+// What a group can define for its objects (`Group::unset`, `Entity::inherit`).
+enum class GroupSetting : std::uint8_t
+{
+    Cast,           // casts a shadow or not
+    Static,         // does not move (shapes)
+    Dedicated,      // own shadow picture
+    ShadowDistance, // no shadow beyond this distance
+    ShadowLod,      // simpler meshes for the shadow
+    Lod,            // simpler meshes for the picture (models)
+    Visible,
+    Receive,        // receives shadows or not (API-24)
+};
+
+// An object, a light : the handle every creation call gives, and the way to set it. Every setter returns the object, so they chain :
+//
+//     const Entity sun = sunLight({-0.5f, -0.8f, -0.4f}).setShadow(Shadow::Cached).setShadowResolution(2048);
+//
+// It is the engine handle (`index`, `generation`, `==`, `std::hash`, `world.get(entity, ...)`) plus the scene it came from, so a
+// copy is cheap (24 bytes) and may be kept. The setters do what `Scene::setXxx(entity, ...)` does (both stay). The scene given to
+// the handle is checked at each call : once that scene is gone (change of scene, end of the game) or when the handle comes from a
+// raw `orosmo::scene::Entity`, a setter logs a warning, does nothing and returns the object as it was. A handle must not outlive
+// its `Game`. Setters are `const` : the handle does not change, the object does.
+class Entity : public orosmo::scene::Entity
+{
+  public:
+    constexpr Entity() noexcept = default;
+    // From the engine handle : it knows no scene, its setters do nothing (use the `Scene` ones with it).
+    constexpr Entity(const orosmo::scene::Entity &handle) noexcept : orosmo::scene::Entity(handle) {}
+    constexpr Entity(const orosmo::scene::Entity &handle, const detail::SceneLink *link, std::uint64_t serial) noexcept
+        : orosmo::scene::Entity(handle), link_(link), serial_(serial)
+    {
+    }
+
+    // ── Place (`Scene::setPosition`, `setScale`, `setRotation`, `rotate`, `teleport`) ──
+    Entity setPosition(Position where) const;
+    Entity teleport(Position where) const;
+    Entity setScale(Vec3 scale) const;
+    Entity setScale(float uniform) const;
+    Entity setRotation(Vec3 degrees) const;
+    Entity rotate(Vec3 degrees) const;
+    Entity setVisible(bool visible) const;
+    // Cubes, spheres and planes (API-26) : drawn with every other shape of their kind in ONE draw call, shadows too (the default).
+    // `false` : drawn alone, with a mesh of its own (one more call ; for a test, or a shape you compare with the others).
+    // Models and textured shapes are always drawn alone : refused and logged.
+    Entity setInstanced(bool instanced) const;
+
+    // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
+    // Flags : see `Shadow`. Replaces `setCastShadows`, `setStatic`, `setShadowCached` and the older `setShadow`.
+    Entity setShadow(Shadow flags) const;
+    Entity setShadowImportance(ShadowImportance importance) const;
+    Entity setShadowResolution(std::uint32_t pixels) const;      // lights
+    Entity setShadowResolution(ShadowResolution pixels) const;   // lights
+    Entity setShadowPriority(int priority) const;                // lights
+    Entity setShadowMaxDistance(float metres) const;             // shapes and models ; 0 : no limit
+    Entity setLod(std::vector<DetailLevel> levels) const;        // models
+    Entity setShadowLod(std::vector<DetailLevel> levels) const;  // shapes and models
+
+    // ── Group (see `Group`) ──
+    // The group of the object (an empty `Group` when it is in none).
+    Group group() const;
+    // What the object set itself is its own and wins over its group. After this, the group's value (if it defines one) applies.
+    Entity inherit(GroupSetting setting) const;
+    Entity inherit() const; // every setting
+
+    // ── Reading and the rest ──
+    bool exists() const;
+    Position position() const; // a copy
+    Vec3 scale() const;
+    Vec3 rotation() const;     // degrees
+    bool visible() const;
+    void destroy() const;      // with what hangs on it
+    // A name of your own (API-25) : shown by `Scene::objects()` and the debug tools (F12), found by `Scene::find`. Several
+    // objects may share one ; an empty name removes it.
+    Entity setName(std::string name) const;
+    std::string name() const;  // empty : none
+
+  private:
+    friend class Scene;
+    friend class Group;
+    Scene *scene(const char *call) const; // null (and a warning) when the scene is gone or unknown
+    const detail::SceneLink *link_ = nullptr;
+    std::uint64_t serial_ = 0;
+};
+
+// ── Groups of objects : `Group` ──────────────────────────────────────────────
+// A set of the objects of one scene with settings in common (not the scene of the game : `oro::Scene`) :
+//
+//     Group decor = group("decor");
+//     decor.setShadow(Shadow::Static).setShadowMaxDistance(80.0f);
+//     decor.cube({...});                                      // made in the group, with its settings
+//     decor.add(oldTree);                                     // an object made elsewhere, the settings apply to it too
+//     decor.cube({...}).setShadow(Shadow::Dynamic);           // its own choice : the group does not change it
+//
+// The group defines a setting or does not (`std::optional` inside) : what it does not define, its objects keep. An object that
+// set a value itself (`Entity::setXxx`, `Scene::setXxx(entity, ...)`) keeps it whatever the group does later ; `Entity::inherit`
+// gives it back to the group. One level only : a group holds objects, not groups, and an object is in one group at most
+// (adding it to another one moves it). When the object leaves its group (`remove`, `dissolve`) it keeps what it has now.
+// A destroyed object leaves its group. A group goes with its scene ; a `Group` handle whose group is gone does nothing and logs.
+// Same call rules as `Scene` (never from a thread that runs on its own).
+class Group
+{
+  public:
+    Group() noexcept = default;
+    explicit operator bool() const; // the group exists
+    std::string name() const;
+
+    // ── Objects (the same as the `Scene` calls, made in the group) ──
+    Entity cube(const Shape &shape = {}) const;
+    Entity sphere(const Shape &shape = {}) const;
+    Entity plane(const Shape &shape = {}) const;
+    Entity model(const std::string &path, const ModelDesc &desc = {}) const;
+    Entity model(orosmo::assets::Model data, const ModelDesc &desc = {}) const;
+    Entity object(const std::string &name, const ModelDesc &desc = {}) const; // `Scene::object`, in the group
+    // An object of this scene made elsewhere. False (and logged) for another scene's object or one that does not exist.
+    bool add(Entity object) const;
+    bool remove(Entity object) const; // it keeps what it has now
+    bool contains(Entity object) const;
+    std::vector<Entity> members() const;
+    friend bool operator==(const Group &, const Group &) = default; // the same group (not two of the same name in different scenes)
+
+    // ── Settings of every object that did not set its own ──
+    Group setShadow(Shadow flags) const; // Cast, NoCast, Static, Dynamic, Ordinary, Dedicated, Hero, Normal, Minor
+    Group setShadowMaxDistance(float metres) const; // 0 : no limit
+    Group setLod(std::vector<DetailLevel> levels) const;       // models ; each object loads its own levels
+    Group setShadowLod(std::vector<DetailLevel> levels) const; // shapes and models
+    Group setVisible(bool visible) const;
+    // The group no longer defines this setting : the objects keep what they have now.
+    Group unset(GroupSetting setting) const;
+    // Shifts every object by `delta` (not the ones that hang on another object of the group : they follow it).
+    Group move(Position delta) const;
+    // Where the group stands : (0, 0, 0) when made by `group`, the place of `loadGroup` for a group read from a file. Changing it
+    // moves every object by the difference (`move`). Turning or resizing a group after it is made is not available (G661).
+    Group setPosition(Position where) const;
+    Position position() const;
+
+    // ── End ──
+    void destroy() const;  // the objects and the group
+    void dissolve() const; // the group only : the objects stay as they are
+
+  private:
+    friend class Scene;
+    friend class Entity;
+    Scene *scene(const char *call) const;
+    const detail::SceneLink *link_ = nullptr;
+    std::uint64_t serial_ = 0;
+    std::uint32_t id_ = 0;
+    std::uint32_t generation_ = 0;
+};
+
+// ── What a scene made : `Scene::objects()` (API-25) ─────────────────────────
+enum class ObjectKind : std::uint8_t
+{
+    Cube,
+    Sphere,
+    Plane,
+    Model,  // `model(...)`
+    File,   // `object(...)`, or an object of `loadGroup(...)`
+    SunLight,
+    PointLight,
+    AmbientLight,
+};
+// "cube", "sphere", "plane", "model", "file", "sun light", "point light", "ambient light".
+std::string_view kindName(ObjectKind kind) noexcept;
+
+// One object of a scene, as it is now (a copy : read it again to see it change).
+struct ObjectInfo
+{
+    Entity entity{};    // the handle : `info.entity.setPosition(...)`
+    ObjectKind kind = ObjectKind::Cube;
+    std::string name{}; // `Entity::setName` ; empty : none
+    Position position{0.0};
+    bool visible = true; // `setVisible` ; a light is always true
+    std::string group{}; // name of its group (`Scene::group`, `loadGroup`) ; empty : none, or a group without a name
+    std::string file{};  // `model("hero.glb")` : the path given ; `object("props/tree")` : the name given ; else empty
 };
 
 // ── Input ────────────────────────────────────────────────────────────────────
@@ -198,7 +540,7 @@ enum class Pad : std::uint8_t
 //         a.axis("move", Key::Left, Key::Right);   // the same axis, from keys too
 //     }
 //
-// then asks `started("jump")`, `active("jump")`, `ended("jump")`, `value("move")`. Actions common to all scenes :
+// then asks `pressed("jump")`, `held("jump")`, `released("jump")`, `value("move")`. Actions common to all scenes :
 // `game.actions().add(...)` ; a scene's own action of the same name hides the common one.
 enum class Stick : std::uint8_t
 {
@@ -250,16 +592,217 @@ class Actions
         bool down = false;
         bool pressed = false;
         bool released = false;
-        bool latched = false; // started, not yet seen by a fixed step
+        bool latched = false; // pressed, not yet seen by a fixed step
         bool latchedRelease = false;
-        bool fresh = true; // declared, never sampled : what is already held did not just start
+        bool fresh = true; // declared, never sampled : what is already held was not just pressed
     };
     std::map<std::string, Action, std::less<>> actions_;
+};
+
+// ── Declared sounds ──────────────────────────────────────────────────────────
+// Like the actions : a scene (or monitor) declares its sounds by name in a static function, called by `addScene` / `addMonitor` :
+//
+//     static void sounds(Sounds &s)
+//     {
+//         s.add("bounce", "sounds/bounce.ogg", {.volume = 0.6f, .cooldown = 0.05f, .radius = 1.0f, .maxVoices = 4});
+//     }
+//
+// then plays them by the calls that play a file : `playSound("bounce")`, `playSoundAt("bounce", where)`,
+// `playSoundOn("bounce", object)` (a declared name is looked for first ; else it is a file). Sounds common to all scenes :
+// `game.sounds().add(...)` ; a scene's own sound of the same name hides the common one. The files are read when the scene
+// starts (the common ones and the monitors' when the game starts) : a missing file stops the game then, not at the first play.
+// What happens when a sound has all its voices : `WhenFull`.
+enum class WhenFull : std::uint8_t
+{
+    StopOldest, // the oldest of its voices fades out in 10 ms, the new one is played
+    Refuse,     // the new one is ignored (counted in `SoundStats::tooMany`)
+};
+
+// `playSound` options, plus the rules of a declared sound. Distances in metres, times in seconds of the game (steps of the
+// physics : a paused or slowed game plays its sounds at its own pace).
+struct SoundDesc
+{
+    std::string category{};                     // one made by `createSoundCategory` : it then decides the mix
+    std::optional<Mix> mix{};                   // default : Effects
+    float volume = 1.0f;                        // 1 : as recorded
+    std::optional<bool> loop{};                 // default : once
+    float fadeIn = 0.0f;                        // seconds
+    float distance = 2.0f;                      // placed sounds : full volume up to there, half each time it doubles
+    float range = 0.0f;                         // placed sounds : silent beyond (0 : no limit)
+    std::optional<AfterDestroy> afterDestroy{}; // of `playOn`
+    // Against repetition : played again less than `cooldown` after `maxPerCooldown` of its plays, less than `radius` from
+    // each, it is ignored (counted in `SoundStats::tooSoon`). `radius` 0 : wherever. A sound that is not placed is near every
+    // other. `maxPerCooldown` (1 by default, less : 1) : so many plays are heard together in the same place before the rest is
+    // ignored (ten balls bouncing on the same spot : three are heard with 3).
+    float cooldown = 0.0f;
+    float radius = 0.0f;
+    int maxVoices = 0;                   // at most so many of it at once (0 : no limit)
+    int maxPerCooldown = 1;              // plays accepted within `cooldown` and `radius` of each other
+    WhenFull whenFull = WhenFull::StopOldest;
+};
+
+// What became of the plays of a declared sound : to tune `cooldown`, `radius`, `maxVoices` and `maxPerCooldown`. Those of a scene start again
+// from zero each time it is entered ; the common ones and a monitor's count for the whole game.
+struct SoundStats
+{
+    std::uint64_t played = 0;
+    std::uint64_t tooSoon = 0; // ignored : `cooldown`, `radius` and `maxPerCooldown`
+    std::uint64_t tooMany = 0; // ignored : `maxVoices` with `WhenFull::Refuse`
+    std::uint64_t cut = 0;     // voices stopped to make room (`WhenFull::StopOldest`)
+    std::uint64_t ignored() const noexcept { return tooSoon + tooMany; }
+};
+
+class Sounds
+{
+  public:
+    // Declares (or replaces) the sound `name`, played from `file` (relative paths : as `playSound`).
+    Sounds &add(const std::string &name, const std::string &file, const SoundDesc &desc = {});
+
+  private:
+    friend class Game;
+    friend class Scene;
+    struct Recent // a play accepted lately
+    {
+        double time = 0.0;
+        Position where{0.0};
+        bool placed = false;
+    };
+    struct Entry
+    {
+        std::string file;
+        SoundDesc desc;
+        std::deque<Recent> recent;
+        std::vector<std::uint64_t> voices; // ids in the mixer, oldest first
+        SoundStats stats;
+    };
+    std::map<std::string, Entry, std::less<>> sounds_;
+};
+
+// ── Preparing a scene in advance (API-27) ────────────────────────────────────
+// What a scene will use, read and made before it starts, so that changing scene does not freeze the game. Declared like the
+// actions and the sounds, in a static function called by `addScene` :
+//
+//     static void preload(Preload &p)
+//     {
+//         p.model("models/tree.glb");       // as `model("models/tree.glb")` and the levels `mesh("models/tree.glb")`
+//         p.object("props/rock", 2);        // as `object("props/rock")`, made twice
+//         p.group("rocks");                 // as `loadGroup("rocks")`
+//         p.texture("textures/ground.png"); // as `Shape::texture`
+//         p.sound("sounds/music.ogg");      // as `playSound` / `playMusic` (the declared sounds are added without asking)
+//     }
+//
+// then, from a menu, `prepareScene("level")` : the files are read and decoded on a thread of their own, the models, textures and
+// meshes are made on the main thread a few at a time (`Game::setPrepareBudget`), the programs and pipelines of the shapes are
+// made in advance (`Game::setWarmUp`) ; `sceneProgress("level")` tells how far it is. `changeScene("level")` then starts it at
+// once ; asked while it is being prepared, the current scene goes on until it is ready. `copies` : how many times the scene makes
+// it (each `model` / `object` call makes its own) : so many are made in advance, the next ones are made from what was read.
+class Preload
+{
+  public:
+    Preload &model(const std::string &path, int copies = 1);
+    Preload &object(const std::string &name, int copies = 1);
+    Preload &group(const std::string &name, int copies = 1);
+    Preload &texture(const std::string &path);
+    Preload &sound(const std::string &file);
+
+    // What was listed, in order (a name listed twice : once, with the larger `copies`).
+    enum class Kind : std::uint8_t
+    {
+        Model,
+        Object,
+        Group,
+        Texture,
+        Sound,
+    };
+    struct Item
+    {
+        Kind kind = Kind::Model;
+        std::string name;
+        int copies = 1;
+    };
+    const std::vector<Item> &items() const noexcept { return items_; }
+
+  private:
+    Preload &add(Kind kind, const std::string &name, int copies);
+    std::vector<Item> items_;
+};
+
+enum class PrepareState : std::uint8_t
+{
+    None,      // not asked ; or taken by the start of its scene, or dropped
+    Preparing, // files being read, or things being made
+    Ready,     // all made : `changeScene` starts the scene at once
+    Failed,    // a file missing or wrong (`SceneProgress::error`) : `changeScene` loads the scene as if nothing had been prepared
+};
+
+// How far the preparation of a scene is : `sceneProgress("level")`, for a bar in a menu.
+struct SceneProgress
+{
+    PrepareState state = PrepareState::None;
+    float fraction = 0.0f;   // 0 to 1 ; only grows ; 1 when ready
+    std::size_t done = 0;    // steps done : reading a file, making what it gives, the warm-up
+    std::size_t total = 0;
+    std::string current{};   // what is being read or made now (`props/rock`) ; empty when nothing is
+    std::string error{};     // `Failed` : the message, with the file and the folder
+    bool ready() const noexcept { return state == PrepareState::Ready; }
+};
+
+// What the scenes loaded : to check that a prepared scene read nothing when it started. From the attach of the game.
+struct LoadStats
+{
+    // Models, objects, groups, textures and sounds read from their files by the main thread (a scene, a monitor).
+    std::uint64_t fromFiles = 0;
+    // The same, taken from a preparation instead (files read, and models made, in advance).
+    std::uint64_t fromPreparation = 0;
+    std::uint64_t preparations = 0; // `prepareScene` started
+    // API-32 (`Scene::desyncStart`) : what it asked that arrived later (counted in `fromPreparation` too) ; sounds asked outside
+    // `desyncStart` and not played because `desyncStart` was still reading their file ; things made at once by `loadNow`.
+    std::uint64_t arrivedLate = 0;
+    std::uint64_t soundsSkipped = 0;
+    std::uint64_t loadedNow = 0;
+};
+
+// ── Changing to a scene that is not ready (API-28) ───────────────────────────
+// What is shown while the scene asked by `changeScene` is being prepared. Only for a scene that has something to prepare (a
+// `static void preload`, or declared sounds not read yet) and is not ready : any other starts at once, as always.
+//   - Stay : the current scene goes on ; the change happens at the picture where the new one is ready. A scene not being
+//     prepared is not prepared : it starts at once and reads its files (as before API-28). `changeSceneWhenReady` prepares it.
+//   - LoadingScene : the loading scene (`Game::setLoadingScene`, or `SceneChange::loadingScene`), an ordinary scene, is shown
+//     until the new one is ready ; it reads `loadingTarget()` and `sceneProgress(loadingTarget())`. Its preparation is started.
+//   - StartAnyway : the new scene is made at once, but its `start` waits : its `loading(progress, dt)` is called at each picture
+//     instead of `update` (no `fixedUpdate`) ; `start` when it is ready. Its preparation is started.
+// A preparation that fails (a missing file) ends the wait : the scene starts and reads its files as if nothing had been
+// prepared (a missing file then stops the game, as it always did).
+enum class WhileLoading : std::uint8_t
+{
+    Default,      // the game's choice (`Game::setWhileLoading`, `Game::setLoadingScene`) ; nothing set : Stay
+    Stay,         // the current scene goes on
+    LoadingScene, // the loading scene is shown
+    StartAnyway,  // the new scene, with its `loading` until it is ready
+};
+
+// `changeScene("level", {.loadingScene = "loading"})`, `changeScene("level", {.whileLoading = WhileLoading::StartAnyway})`.
+struct SceneChange
+{
+    WhileLoading whileLoading = WhileLoading::Default;
+    std::string loadingScene{}; // instead of the game's ; given alone : `LoadingScene`
 };
 
 class Game;
 class Monitor;
 class Actions;
+// API-29 (simple_reload.hpp) : scenes reloaded while the game runs.
+class Keep;
+class SceneList;
+struct ProjectScenes;
+struct ReloadStats;
+enum class HotReload : std::uint8_t;
+enum class ReloadScene : std::uint8_t;
+namespace detail
+{
+class Keeper;
+struct Reloading;
+} // namespace detail
 
 // ── Threads ──────────────────────────────────────────────────────────────────
 // Given to the code of a thread : when to stop, and how to wait without delaying the stop.
@@ -308,7 +851,7 @@ class Board
         std::shared_ptr<const void> stored = std::make_shared<const T>(std::move(value));
         {
             const std::lock_guard lock(mutex_);
-            values_[&kKey<T>].swap(stored);
+            slot(detail::typeKey<T>()).swap(stored);
         }
         // `stored` holds the previous value : destroyed here, its destructor may use the board.
     }
@@ -318,7 +861,7 @@ class Board
         std::shared_ptr<const void> stored;
         {
             const std::lock_guard lock(mutex_);
-            if (const auto found = values_.find(&kKey<T>); found != values_.end())
+            if (const auto found = values_.find(detail::typeKey<T>()); found != values_.end())
                 stored = found->second;
         }
         return stored ? *static_cast<const T *>(stored.get()) : T{};
@@ -330,16 +873,17 @@ class Board
     struct ActionSeen
     {
         bool down = false;
-        std::uint64_t starts = 0; // since the beginning of the game
+        std::uint64_t presses = 0;  // since the beginning of the game
+        std::uint64_t releases = 0; // since the beginning of the game
     };
     using ActionsSeen = std::map<std::string, ActionSeen, std::less<>>;
     void setActions(const ActionsSeen &actions);
     ActionsSeen actions() const;
 
   private:
-    template <class T> static inline const char kKey = 0;
+    std::shared_ptr<const void> &slot(detail::TypeKeyView key); // under the lock
     mutable std::mutex mutex_;
-    std::map<const void *, std::shared_ptr<const void>> values_;
+    std::map<detail::TypeKey, std::shared_ptr<const void>, detail::TypeKeyLess> values_; // API-29 : by name, see `typeKey`
     std::string sceneName_;
     ActionsSeen actions_;
 };
@@ -370,10 +914,12 @@ class Service
     template <class T> void publish(T value) { board_->publish(std::move(value)); }
     template <class T> T read() const { return board_->read<T>(); }
     std::string sceneName() const { return board_->sceneName(); }
-    // Actions of the game and of the current scene. `started` : began since the previous `update` of this service, however
-    // short. An unknown name is simply false (another scene may declare it).
-    bool active(std::string_view action) const;
-    bool started(std::string_view action) const;
+    // Actions of the game and of the current scene. `held` : down at the last picture. `pressed` / `released` : pressed (or
+    // released) since the previous `update` of this service, however short. An unknown name is simply false (another scene may
+    // declare it).
+    bool held(std::string_view action) const;
+    bool pressed(std::string_view action) const;
+    bool released(std::string_view action) const;
 
   private:
     friend class Game;
@@ -383,7 +929,7 @@ class Service
     Board::ActionsSeen previous_; // and the one before
 };
 
-// Picture rate, measured by the engine (zero without a window, except `low1`).
+// Picture rate, measured by the engine (zero without a window, except `low1` and the last two).
 struct FrameStats
 {
     double fps = 0.0;          // last picture
@@ -392,6 +938,32 @@ struct FrameStats
     double max = 0.0;
     double milliseconds = 0.0; // duration of the last picture
     double low1 = 0.0;         // pictures per second of the slowest 1 % : stutters
+    // Of the previous picture : `update` of the scene and the monitors ; then the interface, the drawing and the wait for the
+    // screen (with vsync, a fast game waits there). The physics : `PhysicsStats`.
+    double updateMilliseconds = 0.0;
+    double drawMilliseconds = 0.0;
+    // API-26 : draw calls of the previous picture. `drawCalls` : the scene (a call per kind of shape however many there are, a
+    // call per mesh of a model, a call per shape drawn alone) ; `instances` : the shapes drawn by those calls of a kind ;
+    // `shadowDrawCalls` : the pictures of the shadows (0 when nothing had to be redrawn : a cached light and nothing moved).
+    std::uint32_t drawCalls = 0;
+    std::uint32_t instances = 0;
+    std::uint32_t shadowDrawCalls = 0;
+};
+
+// The physics (`fixedUpdate`) : does it keep up ? Rates over the last second of the game.
+struct PhysicsStats
+{
+    int rate = 0;                     // steps per second asked (`setPhysicsRate`)
+    double stepsPerSecond = 0.0;      // steps played per second : below `rate`, steps were dropped
+    double stepsPerFrame = 0.0;       // on average per picture
+    int stepsLastFrame = 0;
+    double stepMilliseconds = 0.0;    // average duration of a step : `fixedUpdate` of the scene and the monitors
+    double stepMaxMilliseconds = 0.0; // the longest one
+    double physicsMilliseconds = 0.0; // all the steps of the last picture, systems of the engine included
+    // Steps owed and dropped since the game started : a picture plays at most `max(8, rate / 10)` steps, the rest is dropped
+    // (the game then slows down instead of freezing).
+    std::uint64_t droppedSteps = 0;
+    double lagMilliseconds = 0.0; // time owed to the physics, not played yet (less than one step)
 };
 
 // ── Scene ────────────────────────────────────────────────────────────────────
@@ -403,23 +975,88 @@ class Scene
     Scene &operator=(const Scene &) = delete;
     virtual ~Scene();
 
-    // Once, when the scene is entered : create objects, lights, the camera. Not in the constructor.
+    // Once, when the scene is entered : create objects, lights, the camera. Not in the constructor. What the scene needs from its
+    // first picture : it is read here, and the picture waits for it.
     virtual void start() {}
+    // API-32 : right after `start`, in the same picture : what may come a little later (decor, ambience, far objects). Nothing
+    // waits : `model`, `object`, `loadGroup`, textured shapes, `playSound` and `playMusic` of a file not read yet start reading
+    // it in the background (a thread reads, the main thread makes within `Game::setPrepareBudget`), listed by `preload` or not.
+    // The objects are given at once, in their place, invisible until their mesh arrives ; a group is given empty and filled ;
+    // what is asked of them meanwhile (`setVisible`, `play`, `setLod`...) is done on arrival ; a sound plays when its file is
+    // read. They arrive in the order of the calls. `ready`, `need`, `loadNow`, `desyncReady` follow them. Not for monitors.
+    virtual void desyncStart() {}
     // Every picture ; `dt` : seconds since the previous one. Camera, effects, interface.
     virtual void update([[maybe_unused]] float dt) {}
     // At the physics rate (60 per second by default), whatever the display does : movement, collisions, rules.
     virtual void fixedUpdate([[maybe_unused]] float dt) {}
-    // Once, before the scene is destroyed (change of scene, end of the game).
+    // Once, before the scene is destroyed (change of scene, end of the game) ; not if `start` was never called.
     virtual void stop() {}
+    // API-28 : a scene started with `WhileLoading::StartAnyway` : at each picture while it is being prepared, instead of
+    // `update` (it may show a view, a bar) ; `start` comes when it is ready.
+    virtual void loading([[maybe_unused]] const SceneProgress &progress, [[maybe_unused]] float dt) {}
+    // API-28 : a scene prepared by `prepareScene` is ready (called once, on the current scene and the monitors). Not called
+    // when its preparation failed (`sceneProgress(scene).error`).
+    virtual void onSceneReady([[maybe_unused]] std::string_view scene) {}
+
+    // API-29 : on the new code, after a reload that kept the values of the scene (`OROSMO_KEEP`, simple_reload.hpp). The threads of
+    // `every` / `startThread` were stopped by the reload, the waits of `after` and the `Sound::onEnd` dropped (API-31) : start
+    // them again here.
+    virtual void reloaded() {}
+
+    // API-29 : a scene is given room to spare, so that the next version of its code can be built in the same place (the views
+    // that point to its fields go on). Used by `new` and `delete` of every scene ; nothing to call.
+    static void *operator new(std::size_t size);
+    static void *operator new(std::size_t size, std::align_val_t align);
+    static void operator delete(void *object) noexcept;
+    static void operator delete(void *object, std::align_val_t align) noexcept;
+
+    // ── What the scene made (API-25) ──
+    // Public, so that a monitor reads them : `currentScene()->objects()`. Only what this scene made (shapes, models, objects
+    // of files, lights), in the order of creation, not what the engine keeps for itself. From the main thread.
+    std::vector<ObjectInfo> objects() const;
+    std::size_t objectCount() const;
+    // The first object of that name (`Entity::setName`) ; an empty handle when there is none.
+    Entity find(std::string_view name) const;
 
   protected:
     // ── Objects ──
+    // A group of objects with settings in common ; the same name gives the same group (an empty name : a new one each time).
+    Group group(std::string name);
     Entity cube(const Shape &shape = {});
     Entity sphere(const Shape &shape = {});
     Entity plane(const Shape &shape = {}); // horizontal (ground)
     // A glTF model (.gltf, .glb) with its textures and animations. Each call makes its own, animated on its own.
     Entity model(const std::string &path, const ModelDesc &desc = {});
     Entity model(orosmo::assets::Model data, const ModelDesc &desc = {}); // built or loaded by the program
+    // An object described by a file of the assets folder, by its name (path in the folder, without extension) : `object("props/tree")`
+    // reads `props/tree.object.json` in the debug and dev builds, `props/tree.asset` in the final build (`Game::setAssetFiles`).
+    // Mesh or shape, texture, levels of detail and shadows come from the file, through `setLod`, `setShadowLod`, `setShadow`... :
+    // what the file sets is the object's own choice (it wins over a group). `desc` places it ; its scale multiplies the file's.
+    // A missing or wrong file : an empty handle, the message logged with the file and the folder, and the game stops.
+    Entity object(const std::string &name, const ModelDesc &desc = {});
+    // A group described by a file (`loadGroup("decor")` : `decor.group.json`, or `decor.asset`) : its objects are made and placed
+    // in it (each relative to the group), the `defaults` of the file become the settings of the returned `Group`, and what an
+    // object's own file sets wins over them. `where` places the group : it wins, field by field, over the place in the file.
+    // Each call makes new objects and a new group, named as in the file (`group(name)` finds the first one). Errors : as `object`.
+    Group loadGroup(const std::string &name, const Placement &where = {});
+    // ── What `desyncStart` asked (API-32) ──
+    // True when nothing of it is still on its way : an object with its mesh, a group with its objects, a sound (declared name or
+    // file) read. What `desyncStart` did not ask : true.
+    bool ready(Entity object) const;
+    bool ready(const Group &group) const;
+    bool ready(const std::string &sound) const;
+    // True when everything `desyncStart` asked has arrived (a value to read, at any picture).
+    bool desyncReady() const;
+    // `ready`, and when not : it goes first in the queue (read and made before the others ; the debug delay still applies).
+    bool need(Entity object);
+    bool need(const Group &group);
+    bool need(const std::string &sound);
+    // Made now, on the main thread : this picture waits for it (a stutter). Works with `--desync-delay never` too. Debug builds :
+    // a line « <name> loaded by force at picture N, X ms ».
+    void loadNow(Entity object);
+    void loadNow(const Group &group);
+    void loadNow(const std::string &sound);
+
     // Plays the animation `clip` of a model ; false (and logged) if it has none of that name.
     bool play(Entity model, const std::string &clip, bool loop = true, float speed = 1.0f);
     std::vector<std::string> animations(Entity model); // names of its clips
@@ -450,6 +1087,9 @@ class Scene
     // A hidden shape or model is not drawn and casts no shadow ; it keeps its place.
     void setVisible(Entity entity, bool visible);
     bool visibleOf(Entity entity) const;
+    // A shape drawn with the others of its kind in one draw call (the default), or alone (API-26, `Entity::setInstanced`).
+    void setInstanced(Entity shape, bool instanced);
+    bool instancedOf(Entity shape) const;
 
     // ── Lights and camera ──
     // `direction` : where the light goes (from the sun to the ground).
@@ -478,8 +1118,18 @@ class Scene
     // Such a call is refused ; debug and dev builds then stop the game with its name, the final build logs it once.
     // `code` runs once on its own thread ; it looks at `signal.requested()` or `signal.wait(seconds)` to end.
     void startThread(std::function<void(const StopSignal &signal)> code);
-    // `code` runs again and again on its own thread, `seconds` apart.
+    // `code` runs again and again on its own thread, `seconds` apart (seconds of the clock, not of the game).
     void every(float seconds, std::function<void()> code);
+
+    // ── Waiting in the game (API-31) ──
+    // `code` runs once, `seconds` of game time from now, on the main thread : it may use the engine (`playMusic`, objects,
+    // `changeScene`...), unlike `every`. Game time is the time of the physics steps (`fixedUpdate`) : it runs at the end of the
+    // first step that reaches it, after `fixedUpdate` of the scene and the monitors (from `update` or `start`, `after(0, ...)`
+    // waits for the next step ; from `fixedUpdate`, it runs at the end of this one). Precise to a step (1/60 s by default),
+    // the same at each run whatever the picture rate. Several due at the same step : in the order of their time, then of the
+    // calls. Dropped, never run, when the scene is left (a monitor's go on) and when a reload of the scenes keeps its values
+    // (as `every` : start them again in `reloaded()`). Seconds below 0 (or not a number) : 0. Main thread only.
+    void after(float seconds, std::function<void()> code);
 
     // ── Parallel loops the picture waits for (call them from `update` or `fixedUpdate`) ──
     // `fn(i)` for i in [0, count) on the threads of the game and this one ; returns when all is done. `fn` may use `position`,
@@ -499,9 +1149,11 @@ class Scene
     template <class T> T read() const;
 
     FrameStats frameStats() const;
+    PhysicsStats physicsStats() const;
     const std::string &sceneName() const; // name of the current scene
 
     // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
+    // The chained form on the object (`Entity::setShadow`, ...) does the same ; both stay.
     void setCastShadows(Entity shape, bool casts); // cubes and spheres cast by default, planes do not
     // A shape that does not move : lights with cached shadows draw its shadow once and keep it.
     void setStatic(Entity shape, bool fixed = true);
@@ -515,9 +1167,10 @@ class Scene
     // which wins over the one of the scene.
     void setShadowMaxDistance(Entity object, float metres);
     void setShadowMaxDistance(float metres); // every object of this scene without its own
-    // The shadow of the sun for this shape or model. No limit of number (a warning beyond 8) ; when there is no room left,
-    // the object keeps the ordinary shadow.
-    void setShadow(Entity object, Shadow shadow);
+    // Flags (`Shadow`) : what is named changes for this object or light, the rest stays. `Shadow::Dedicated` : the shadow of the sun
+    // has its own picture. No limit of number (a warning beyond 8) ; when there is no room left, the object keeps the ordinary one.
+    // A flag that does not suit the object, or two opposite ones : refused (and logged), nothing changes.
+    void setShadow(Entity object, Shadow flags);
     // Hero : dedicated, no distance of its own. Normal : ordinary, no distance of its own. Minor : ordinary, none beyond 15 m.
     // `setShadow` and `setShadowMaxDistance` called afterwards win.
     void setShadowImportance(Entity object, ShadowImportance importance);
@@ -526,13 +1179,22 @@ class Scene
     bool setShadowLod(Entity object, std::vector<DetailLevel> levels);
 
     // ── Sound (simple_audio.hpp) ──
-    // Files : WAV, MP3, FLAC, OGG ; relative paths from the program, then its resources. A change of scene stops everything.
-    // A file that cannot be played stops the game with its name. `Sound` may be kept or ignored.
-    Sound playSound(const std::string &file, const SoundOptions &options = {}); // not placed : heard the same everywhere
-    Sound playSoundAt(const std::string &file, Position where, const SoundOptions &options = {});
+    // `sound` : the name of a sound declared by `static void sounds(Sounds &)` or `game.sounds()` (the scene's or the
+    // monitor's, else the common one), looked for first : played with its rules (an empty `Sound` when they ignore it) ;
+    // else a file : WAV, MP3, FLAC, OGG, relative paths from the program, then its resources. Neither a declared name nor an
+    // existing file : logged once, nothing is played, the game goes on. A file that exists but cannot be played stops the
+    // game with its name. `options` given with a declared name : its fields that are not the defaults replace the
+    // declaration's (`{.volume = 0.3f}` : quieter, the rest and the rules as declared). A change of scene stops everything.
+    // `Sound` may be kept or ignored.
+    Sound playSound(const std::string &sound); // not placed : heard the same everywhere
+    Sound playSound(const std::string &sound, const SoundOptions &options);
+    Sound playSoundAt(const std::string &sound, Position where);
+    Sound playSoundAt(const std::string &sound, Position where, const SoundOptions &options);
     // From the object, which it follows. What happens when the object is destroyed : `setSoundsAfterDestroy`.
-    Sound playSoundOn(const std::string &file, Entity object, const SoundOptions &options = {});
-    Sound playMusic(const std::string &file, const SoundOptions &options = {}); // not placed, loops, mix `Music`
+    Sound playSoundOn(const std::string &sound, Entity object);
+    Sound playSoundOn(const std::string &sound, Entity object, const SoundOptions &options);
+    Sound playMusic(const std::string &file, const SoundOptions &options = {}); // a file ; not placed, loops, mix `Music`
+    SoundStats soundStats(std::string_view sound) const; // of a declared sound ; zero for an unknown name
 
     // Volumes (0 to 4, 1 : as recorded), of the whole game : they stay from one scene to the next.
     void createSoundCategory(std::string_view name, Mix parent = Mix::Effects); // again : the volume stays
@@ -585,19 +1247,32 @@ class Scene
     void setPhysicsRate(int stepsPerSecond);
 
     // ── Actions (declared by `static void actions(Actions &)`, or by `game.actions()`) ──
-    // In `fixedUpdate`, a start or an end is seen by exactly one step. An unknown name stops the game in debug and dev builds ;
-    // a final build logs it once and goes on (the action never happens).
-    bool started(std::string_view action) const;
-    bool active(std::string_view action) const;
-    bool ended(std::string_view action) const;
+    // `pressed` : true once, when the action begins (key pressed) ; `held` : while it lasts (key down) ; `released` : true once,
+    // when it ends (key released). In `fixedUpdate`, a press or a release is seen by exactly one step. An unknown name stops the
+    // game in debug and dev builds ; a final build logs it once and goes on (the action never happens).
+    bool pressed(std::string_view action) const;
+    bool held(std::string_view action) const;
+    bool released(std::string_view action) const;
     float value(std::string_view action) const; // axis : -1 to 1 ; button action : 0 or 1
     // Changes the keys at run time (an options menu) : the scene's action if it has this name, else the common one.
     void bind(const std::string &action, std::initializer_list<Input> inputs);
 
     // ── Game flow ──
-    // Takes effect at the start of the next picture (never in the middle of this scene's code).
-    void changeScene(std::string name);
+    // Takes effect at the start of the next picture (never in the middle of this scene's code). A scene that is not ready :
+    // see `WhileLoading` (by default, the current one goes on until a scene being prepared is ready). Asked again before it
+    // happens : the last request wins (the scene waited for goes on being prepared, see `dropPreparedScene`).
+    void changeScene(std::string name, SceneChange change = {});
+    // API-28 : prepares `name` if it is not, the current scene goes on, and changes to it at the picture where it is ready.
+    void changeSceneWhenReady(std::string name);
     void quit();
+    // API-27 : the same as `Game::prepareScene`, `sceneProgress` and `dropPreparedScene`.
+    void prepareScene(const std::string &name);
+    SceneProgress sceneProgress(std::string_view name) const;
+    void dropPreparedScene(std::string_view name);
+    // API-28 : `sceneProgress(name).ready()`.
+    bool sceneReady(std::string_view name) const;
+    // API-28 : the scene a change waits for (a loading scene reads it ; a scene started anyway : its own name) ; empty : none.
+    const std::string &loadingTarget() const;
     // An object of type T that survives scene changes (score, inventory, settings), created on first use.
     template <class T> T &data();
 
@@ -619,23 +1294,84 @@ class Scene
   private:
     friend class Game;
     friend class Monitor;
+    friend class Entity;
+    friend class Group;
+    friend class detail::Keeper; // API-29 : a new version of the code takes over what the scene made
     struct Owned; // objects and meshes this scene made, destroyed with it
     bool setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow);
+    // Entity and Group handles of this scene.
+    Entity handle(Entity entity) const;
+    // What a flag or a setting does on an object, without marking it as chosen by the object (what a group does) : false when it
+    // does not suit the object. The public calls log, mark and call these.
+    bool applyShadow(Entity object, Shadow flags, bool mark, bool log);
+    bool applyVisible(Entity object, bool visible);
+    bool applyCast(Entity object, bool casts);
+    bool applyStatic(Entity object, bool fixed);
+    bool applyReceive(Entity object, bool receives);
+    bool applyDedicated(Entity object, bool dedicated);
+    void choose(Entity object, std::uint32_t settings); // the object sets these itself : they win over its group
+    struct GroupState;
+    GroupState *groupState(const Group &group, const char *call);
+    void joinGroup(GroupState &state, std::uint32_t id, Entity object, std::uint32_t only);
+    void leaveGroup(Entity object);
+    void applyGroup(GroupState &state, Entity object, std::uint32_t settings);
+    Group groupHandle(std::uint32_t id) const;
+    Entity joinNew(const Group &group, Entity made); // an object just made, into the group
+    struct FileObject; // an object read from a file, and what its own file sets (simple.cpp)
+    // API-32 (`desyncStart`) : what the scene asked there, made when its file has been read (simple.cpp).
+    struct Waiting;
+    Entity placeholder(Position position, Vec3 scale); // an object with only a place, until what it waits for arrives
+    Entity waitFor(Waiting waiting, Position position, Vec3 scale);
+    // `entity` waits : `call` is kept and made when it arrives (true). Not waiting : false, the caller does it now.
+    bool later(Entity entity, std::function<void(Scene &)> call);
+    void arrive(Waiting &waiting);
+    // The waiting entry of an object, of a group, of a sound (resolved file) ; null : none.
+    Waiting *waitingFor(Entity object) const;
+    Waiting *waitingFor(const Group &group) const;
+    Waiting *waitingFor(const std::string &sound) const;
+    bool hurry(Waiting *waiting);                       // `need`
+    void force(Waiting *waiting, const char *call);     // `loadNow`
+    // Debug : `call` reads what the file of `waiting` gives, before it arrived : said once per (object, call).
+    void early(const Waiting &waiting, const char *call) const;
+    void earlyFind(std::string_view name) const; // `find` found nothing : the groups not arrived yet
+    // The objects of a group file into the group `id` (`loadGroup`) ; `keep` : the settings already set win over its defaults.
+    bool fillGroup(const orosmo::assets::OpenedGroup &opened, std::uint32_t id, const Placement &where, bool keep);
+    Entity spawnFile(const FileObject &file, GroupState *group, std::uint32_t id);
     float &shadowDistance(Entity object); // its own limit : negative for none of its own
     void dropDetails(Entity object); // frees the levels of a destroyed object
     void forget(Entity gone);        // frees what this scene keeps about a destroyed object
+    // API-25 (simple_debug.cpp) : what an object is, noted when it is made ; `made` : the objects of the scene, in order.
+    Entity note(Entity made, ObjectKind kind, std::string file = {});
+    void forgetNote(Entity gone);
+    const std::vector<Entity> &made() const;
+    std::shared_ptr<detail::ObjectBook> book_;
 
     ViewHost *overlayHost(); // the layer of a monitor, above the view of the scene
     // False on a thread that runs on its own (`every`, `startThread`, `Service`) : `call` is reported and must do nothing.
     bool allowedHere(const char *call) const;
 
+    // API-27 : what its preparation made (null : none) ; kept while the scene lives, the rest freed with it.
+    std::shared_ptr<detail::Prepared> prepared_;
+    bool started_ = false; // API-28 : `start` was called (a scene started anyway waits for its preparation)
+    Entity placeLoaded(orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> loaded, const ModelDesc &desc,
+                      const std::string &file, const std::string &call);
+
     Game *game_ = nullptr;
+    detail::SceneLink *link_ = nullptr; // what the handles of this scene look at
     bool monitor_ = false;
     ViewHost *overlay_ = nullptr;
-    std::uint64_t serial_ = 0; // which scene a request of `onMainThread` came from
+    std::uint64_t serial_ = 0; // which scene a request of `onMainThread` came from, and of the handles it gave
     std::unique_ptr<Owned> owned_;
     Actions actions_;
+    Sounds sounds_;
     Workers threads_;
+    // API-31 : the waits of `after`, in the order of the calls. Not moved to the new code by a reload (`Keeper::swapBase`).
+    struct Wait
+    {
+        double due = 0.0; // on the clock of the steps (`Game::stepClock_`)
+        std::function<void()> code;
+    };
+    std::vector<Wait> waits_;
 };
 
 // ── Monitor ──────────────────────────────────────────────────────────────────
@@ -646,7 +1382,8 @@ class Monitor : public Scene
 {
   protected:
     Monitor() { monitor_ = true; }
-    // The current scene (null between two scenes) ; the template gives it only if it is of that type.
+    // The current scene (null between two scenes, and while a scene started anyway waits for its preparation) ; the template
+    // gives it only if it is of that type.
     Scene *currentScene() const;
     template <class S> S *currentScene() const;
 };
@@ -679,12 +1416,16 @@ class Game
     // `game.addScene<Level>("level")` : the scene is built each time it is entered.
     template <class S> Game &addScene(std::string name)
     {
-        return addScene(std::move(name), [] { return std::unique_ptr<Scene>(std::make_unique<S>()); }, &kType<S>, declaredActions<S>());
+        return addScene(std::move(name), [] { return std::unique_ptr<Scene>(std::make_unique<S>()); }, &kType<S>, declaredActions<S>(),
+                        declaredSounds<S>(), declaredPreload<S>());
     }
-    Game &addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type = nullptr, Actions actions = {});
+    Game &addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type = nullptr, Actions actions = {},
+                   Sounds sounds = {}, Preload preload = {});
 
     // Actions common to every scene.
     Actions &actions() noexcept { return actions_; }
+    // Sounds common to every scene and monitor (before `run` / `attach` : their files are read then).
+    Sounds &sounds() noexcept { return commonSounds_; }
     // Whether an unknown action stops the game (default : yes in debug and dev builds, no in the final build).
     Game &setStrictActions(bool strict) noexcept
     {
@@ -709,7 +1450,7 @@ class Game
     // A monitor, built when the game starts.
     template <class M> Game &addMonitor()
     {
-        monitorFactories_.push_back({[] { return std::unique_ptr<Monitor>(std::make_unique<M>()); }, declaredActions<M>()});
+        monitorFactories_.push_back({[] { return std::unique_ptr<Monitor>(std::make_unique<M>()); }, declaredActions<M>(), declaredSounds<M>()});
         return *this;
     }
 
@@ -770,11 +1511,104 @@ class Game
     // Same objects as `Scene::data<T>()` (to set them before `run`).
     template <class T> T &data()
     {
-        auto &slot = data_[&kDataKey<T>];
+        auto &slot = dataSlot(detail::typeKey<T>());
         if (!slot)
             slot = std::make_shared<T>();
         return *static_cast<T *>(slot.get());
     }
+    // Files of `Scene::object` and `Scene::loadGroup`. Before `run` / `attach` or later : each load reads them again.
+    // The folder : given here, else found (see `assetDirectory`).
+    Game &setAssetDirectory(std::filesystem::path directory);
+    Game &setAssetFiles(AssetFiles files) noexcept
+    {
+        assetFiles_ = files;
+        return *this;
+    }
+    // Sources or Compiled (Auto resolved for this build).
+    AssetFiles assetFiles() const noexcept;
+    // The folder read : the one given ; else, for Compiled, `assets/` beside the program (bin/release/assets) ; for Sources, the
+    // project's `assets/` (two levels above a program in bin/<build>/), else `assets/` in the working folder.
+    std::filesystem::path assetDirectory() const;
+
+    // ── Drawing (API-26) ──
+    // Warm-up : when a scene (or a monitor) starts, the meshes of the cubes, spheres and planes and the programs and pipelines that
+    // draw them and their shadows are made in advance : adding a shape while playing compiles nothing and does not freeze the
+    // game (the default). Off : made at the first shape of each kind, as before.
+    Game &setWarmUp(bool on) noexcept
+    {
+        warmUp_ = on;
+        return *this;
+    }
+    bool warmUp() const noexcept { return warmUp_; }
+
+    // ── Preparing scenes (API-27, see `Preload`) ──
+    // Starts preparing `scene` : what its `static void preload` lists, its declared sounds, the warm-up of the shapes. Nothing
+    // when it is being prepared or is ready ; prepared again after a failure. Several scenes may be prepared at once (one at a
+    // time on the main thread : the one `changeScene` waits for first). An unknown scene, or a game not attached : logged, nothing.
+    // A preparation is never an error of the game : a missing file sets `PrepareState::Failed`, the game goes on.
+    // What is made is kept until the scene starts (it takes it, and frees what it did not use when it ends), `dropPreparedScene`,
+    // or the end of the game. From the main thread.
+    Game &prepareScene(const std::string &scene);
+    SceneProgress sceneProgress(std::string_view scene) const;
+    void dropPreparedScene(std::string_view scene); // stops the thread, frees what was made
+    // Time of the main thread given to the preparations at each picture (milliseconds, default 4) ; at least one step is made
+    // per picture, and one step (a model, a texture) may take longer.
+    Game &setPrepareBudget(float milliseconds) noexcept
+    {
+        prepareBudget_ = milliseconds > 0.0f ? milliseconds : 0.0f;
+        return *this;
+    }
+    float prepareBudget() const noexcept { return prepareBudget_; }
+    LoadStats loadStats() const noexcept { return loads_; }
+    bool sceneReady(std::string_view scene) const { return sceneProgress(scene).ready(); }
+
+    // ── Changing to a scene that is not ready (API-28, see `WhileLoading`) ──
+    // The loading scene of the game (one of `addScene`) : shown by every `changeScene` that asks nothing else, while the scene
+    // asked is being prepared. Empty : none (back to `WhileLoading::Stay`). Before `run` / `attach`, or later.
+    Game &setLoadingScene(std::string scene);
+    const std::string &loadingScene() const noexcept { return loadingScene_; }
+    // What `changeScene` does by default (`Default` : `Stay`, or `LoadingScene` when a loading scene is set).
+    Game &setWhileLoading(WhileLoading whileLoading) noexcept
+    {
+        whileLoading_ = whileLoading;
+        return *this;
+    }
+    WhileLoading whileLoading() const noexcept;
+    // The scene a change waits for ; empty : none.
+    const std::string &loadingTarget() const noexcept { return loadingTarget_; }
+
+    // ── Debug tools (API-25, simple_debug.cpp) ──
+    // The engine's tools (orosmo/ui/debug_tools.hpp) in every game, opened and closed by a key (F12 by default) : console, the
+    // tree of the interface, the entities of the world with their components (the objects named by `Entity::setName` show
+    // their name), the time of each picture. What they take (mouse over them, keyboard while typing in them) does not reach the
+    // game. Default : on in the debug and dev builds, off in the final build (their key then logs once why nothing opens).
+    // Before `run` / `attach`, or later (next picture).
+    Game &setDebugTools(bool enabled) noexcept
+    {
+        debugToolsWanted_ = enabled;
+        return *this;
+    }
+    bool debugToolsEnabled() const noexcept;
+    Game &setDebugToolsKey(Key key) noexcept; // a key outside `Key` (kCount) is refused and logged
+    Key debugToolsKey() const noexcept { return debugToolsKey_; }
+    // The tools themselves (open, tab, console commands of your own) ; null when off, not attached, or without interface.
+    orosmo::ui::debug::DebugTools *debugTools() noexcept;
+
+    // ── Scenes reloaded while the game runs (API-29, orosmo/app/simple_reload.hpp) ──
+    // The scenes and monitors listed by `OROSMO_SCENES` : `game.addScenes(oro::projectScenes())`, before `run` / `attach`.
+    Game &addScenes(const ProjectScenes &scenes);
+    // When they are rebuilt and reloaded (default : `HotReload::Manual`) ; `--reload auto|manual|off` wins. Later too.
+    Game &setHotReload(HotReload when);
+    HotReload hotReload() const noexcept;
+    // What becomes of the running scene (default : `ReloadScene::KeepState`) ; `--reload-scene keep|restart` wins.
+    Game &setReloadScene(ReloadScene how);
+    ReloadScene reloadScene() const noexcept;
+    // The key that rebuilds and reloads (default F5) : not seen by the game while its scenes come from the game library.
+    Game &setReloadKey(Key key);
+    // Rebuild and reload now (as the key) ; nothing in the final build or with `HotReload::Off`.
+    void reloadNow();
+    ReloadStats reloadStats() const;
+
     // Empty while all is well ; else the first failure (the game is quitting).
     const std::string &error() const noexcept { return error_; }
     // Holds a key down (or lets it go) as if the player did, from the next picture on.
@@ -783,6 +1617,11 @@ class Game
   private:
     friend class Scene;
     friend class Monitor;
+    friend class SceneList;      // API-29 : declared actions, sounds, preload and type of a listed scene
+    friend class detail::Keeper; // API-29 (simple_reload.cpp)
+    // API-29 : first member, so destroyed last : it keeps every version of the game library loaded whose code made something
+    // still alive (scenes, `data<T>()`, published values) until all of it is gone.
+    std::shared_ptr<detail::Reloading> reload_;
 
     // Sound (simple_audio.cpp).
     friend class Sound;
@@ -793,11 +1632,30 @@ class Game
     void noteShape(Entity shape, Vec3 halfExtents); // the size of an obstacle
     void updateAudio(float dt);                     // places, obstacles, destroyed objects ; without a device, time goes by
     void stopAllSounds();                           // change of scene
+    // API-31 : the sounds over are forgotten and their `onEnd` called ; false when one of those detached the game.
+    bool endSounds();
+    void dropSoundCallbacks(); // reload of the scenes : no code of the old library is kept
+    // API-31 : the waits of `after` of `scene` that the clock of the steps reached ; false when one of those detached the game.
+    bool runWaits(Scene &scene);
     void closeAudio();                              // detach
     std::shared_ptr<detail::SoundState> sounds_;
     void initAudio();
     void releaseAudio(); // end of the game : device and thread stopped, the `Sound`s still held do nothing
     std::vector<Sound> soundsMatching(const char *call, const std::string_view *category, const Mix *mix, const Entity *object);
+    // Declared sounds : read their files (false and the game stopped if one is missing), play one by its rules.
+    bool preloadSounds(Sounds &sounds, const std::string &owner);
+    // `playSound` (API-28) : a declared name first, else a file ; neither : logged once.
+    Sound playNamed(Scene &owner, const std::string &sound, const SoundOptions *options, const Position *where, const Entity *object,
+                    const char *call);
+    Sound playDeclared(Scene &owner, Sounds::Entry &entry, const SoundOptions *options, const Position *where, const Entity *object);
+    Sounds::Entry *findSound(Scene &owner, std::string_view name);
+    // Time of the game for the declared sounds : the steps of the physics, and the share of the next one in `update`.
+    double soundClock() const noexcept;
+    Sounds commonSounds_;
+    std::set<std::string, std::less<>> unknownSounds_; // already logged
+    double stepClock_ = 0.0;   // seconds of the steps played
+    double frameAlpha_ = 0.0;  // of the last picture
+    double frameStep_ = 0.0;   // seconds of a step, at the last picture
 
     template <class S> static inline const char kType = 0;
     template <class S> static Actions declaredActions()
@@ -807,16 +1665,33 @@ class Game
             S::actions(actions);
         return actions;
     }
+    template <class S> static Sounds declaredSounds()
+    {
+        Sounds sounds;
+        if constexpr (requires { S::sounds(sounds); })
+            S::sounds(sounds);
+        return sounds;
+    }
+    template <class S> static Preload declaredPreload()
+    {
+        Preload preload;
+        if constexpr (requires { S::preload(preload); })
+            S::preload(preload);
+        return preload;
+    }
     struct SceneType
     {
         std::function<std::unique_ptr<Scene>()> make;
         const void *type = nullptr;
         Actions actions;
+        Sounds sounds;
+        Preload preload;
     };
     struct MonitorType
     {
         std::function<std::unique_ptr<Monitor>()> make;
         Actions actions;
+        Sounds sounds;
     };
     void sampleActions(Actions &actions);
     void publishActions();
@@ -853,8 +1728,36 @@ class Game
     };
 
     void sampleInput();
-    void switchScene();
+    // `start` false (API-28, StartAnyway) : made, not started ; `startScene` later.
+    void switchScene(const std::string &name, bool start = true);
+    void startScene();
     void stopScene();
+    // API-28 : the request of `changeScene`, decided at the start of a picture ; the wait it leads to.
+    void advanceScenes();
+    void beginChange(const std::string &name, const SceneChange &change, bool prepareFirst);
+    bool hasToPrepare(const std::string &name) const; // something to read for it, not prepared yet
+    void noticeReady();                               // `onSceneReady` of the scenes prepared lately
+    // API-32 (simple_prepare.cpp) : `desyncStart` of the scene just started, and the reading of what it asked.
+    void startDesync(Scene &scene);
+    // In `desyncStart` of `owner` : the job that reads `key` (made or found), its index ; empty : not in `desyncStart`, or
+    // already there (prepared, read) : the caller makes it now.
+    std::optional<std::size_t> collect(Scene &owner, Preload::Kind kind, const std::string &name, std::string key,
+                                       std::filesystem::path path);
+    double desyncDue(); // when what is asked now arrives : the clock of `desyncStart`, plus the debug delay
+    bool desyncMade(std::size_t job) const; // read and made
+    // A sound file asked in `desyncStart`, not read yet : played when it arrives (true).
+    bool collectSound(Scene &owner, const std::string &file, const std::string &path, const SoundOptions &options, const Position *where,
+                      const Entity *object, bool music);
+    // A sound file asked outside `desyncStart` while `desyncStart` still reads it : not played, said once.
+    bool desyncSkips(const Scene &owner, const std::string &path, const std::string &file);
+    void hurryJob(std::size_t job);
+    void forceJob(std::size_t job); // read and made now, on the main thread
+    void deliverPending(); // what the current scene waits for and that has arrived : made now
+    // The next object made goes into `graft_` (a placeholder) instead of a new one ; `grafted_` : the one just filled.
+    orosmo::scene::Entity spawnHere(const orosmo::app::MeshRenderer &renderer, const orosmo::scene::Transform &transform);
+    orosmo::scene::Entity spawnHere(const orosmo::app::AnimatedModelComponent &model, const orosmo::scene::Transform &transform);
+    Entity placeModel(orosmo::core::Handle<orosmo::anim::AnimatedModel> handle, const ModelDesc &desc);
+    void dropDesync(); // stops the reading of what `desyncStart` asked (the scene ends, starts again)
     void release(Scene &scene); // threads, `stop()`, view, objects, meshes
     // What the scene and the monitors keep about destroyed objects goes (`releasing` frees its own).
     void forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasing);
@@ -867,17 +1770,31 @@ class Game
     bool pressed(std::size_t index) const noexcept { return inFixedStep_ ? buttons_[index].latched : buttons_[index].pressed; }
     bool released(std::size_t index) const noexcept { return inFixedStep_ ? buttons_[index].latchedRelease : buttons_[index].released; }
 
-    Entity spawnShape(Scene &owner, int kind, const Shape &shape);
-    Entity spawnTextured(Scene &owner, int kind, const Shape &shape);
+    // `encoded` : an image already read (the texture of an object file) instead of the file `shape.texture`, which then names it.
+    Entity spawnShape(Scene &owner, int kind, const Shape &shape, std::span<const std::byte> encoded = {});
+    Entity spawnTextured(Scene &owner, int kind, const Shape &shape, std::span<const std::byte> encoded);
+    // API-26 : the mesh of a shape : the unit mesh of its kind (instanced, made once per scene) or one at its size and colour
+    // (drawn alone) ; an empty handle when it failed (the game stops).
+    orosmo::core::Handle<orosmo::renderer::Mesh> buildShapeMesh(int kind, Vec3 size, const glm::vec4 &color, bool instanced);
+    orosmo::core::Handle<orosmo::renderer::Mesh> unitMesh(Scene &owner, int kind);
+    orosmo::core::Handle<orosmo::renderer::Mesh> singleMesh(Scene &owner, const std::tuple<int, float, float, float, float, float, float, float> &key);
+    bool setShapeInstanced(Scene &owner, Entity shape, bool instanced); // false : not a shape of `owner` without a texture
     Entity track(Scene &owner, Entity entity);
 
     orosmo::app::ApplicationSettings settings_;
+    std::filesystem::path assetDirectory_;
+    AssetFiles assetFiles_ = AssetFiles::Auto;
     int argc_ = 0;
     char **argv_ = nullptr;
     ShadowQuality shadowQuality_ = ShadowQuality::High;
     bool shadowQualityAsked_ = false; // `enableShadows` was called
     float shadowMaxDistance_ = 0.0f;
     void applyShadowDistances(Scene &scene);
+    // Where the handles of a scene look : one per scene while it lives, kept for reuse (the serial tells a reused one apart).
+    std::deque<detail::SceneLink> links_;
+    std::vector<detail::SceneLink *> freeLinks_;
+    void openLink(Scene &scene);
+    void closeLink(Scene &scene);
     void applyDetails(Scene &scene); // the level of `setLod` and `setShadowLod` for the distance to the camera
     bool smoothing_ = true;
     std::unique_ptr<Smoothed> smoothed_;
@@ -898,6 +1815,13 @@ class Game
     std::unique_ptr<Scene> scene_;
     std::string sceneName_;
     std::string nextScene_;
+    SceneChange nextChange_{};   // API-28 : options of the request
+    bool nextPrepare_ = false;   // `changeSceneWhenReady`
+    std::string loadingTarget_;  // the scene a change waits for
+    WhileLoading waitMode_ = WhileLoading::Stay;
+    std::string loadingScene_;
+    WhileLoading whileLoading_ = WhileLoading::Default;
+    std::vector<std::string> readyNotices_; // prepared lately : `onSceneReady`
     std::string error_;
 
     Board board_;
@@ -918,15 +1842,95 @@ class Game
     std::vector<std::unique_ptr<Monitor>> monitors_;
     std::unique_ptr<orosmo::ui::FrameHistory> history_;
     FrameStats stats_{};
+    // Physics measures (`physicsStats`) : per picture, over the last second of the game.
+    struct PhysicsFrame
+    {
+        double dt = 0.0;
+        int steps = 0;
+        double stepSum = 0.0; // milliseconds
+        double stepMax = 0.0;
+    };
+    std::deque<PhysicsFrame> physicsFrames_;
+    PhysicsFrame physicsNow_; // the steps of the picture being made
+    PhysicsStats physics_{};
+    std::uint64_t droppedAtAttach_ = 0;
+    std::chrono::steady_clock::time_point frameStarted_{}; // end of the start of the picture : the steps follow
+    std::chrono::steady_clock::time_point updated_{};      // end of `update` : the drawing follows
+    void measureFrame(const orosmo::app::FrameTime &time);
     Workers serviceThreads_; // last : stopped first, before what the services use
+
+    // Debug tools (simple_debug.cpp) : made, opened and fed at each picture ; they take the mouse or the keyboard from the game.
+    std::optional<bool> debugToolsWanted_; // empty : the default of the build
+    bool warmUp_ = true;
+    void prepareShapes(Scene &owner); // API-26 : warm-up of the shapes, before `start`
+
+    // API-27 (simple_prepare.cpp) : preparations of scenes, by name ; the thread of each reads the files, `pumpPreparations`
+    // makes the rest on the main thread at the start of each picture, within `prepareBudget_`.
+    struct Preparation;
+    std::map<std::string, std::shared_ptr<Preparation>, std::less<>> preparations_;
+    // API-32 : what `desyncStart` of the current scene asked, read and made while it plays ; stops with it.
+    std::shared_ptr<Preparation> desync_;
+    const Preparation *findPreparation(std::string_view scene) const;
+    Scene *collecting_ = nullptr; // in its `desyncStart`
+    double desyncClock_ = 0.0;    // seconds since `desyncStart`
+    std::uint64_t desyncFrame_ = 0; // the picture of `desyncStart`
+    // The debug delay (`--desync-delay`, `--desync-seed`, launch options only, debug tools on) : what `desyncStart` asked
+    // arrives `low` to `high` seconds after it, or never (`loadNow` only).
+    struct DesyncDelay
+    {
+        bool on = false;
+        bool never = false;
+        double low = 0.0;
+        double high = 0.0;
+        std::uint64_t seed = 1;
+    };
+    DesyncDelay desyncDelay_{};
+    std::uint64_t desyncDraw_ = 0; // the draw of the delays, from the seed at each `desyncStart`
+    static std::optional<DesyncDelay> parseDesyncDelay(std::string_view value);
+    static std::optional<std::uint64_t> parseDesyncSeed(std::string_view value);
+    void readDesyncOptions(); // at attach, from the launch options
+    Entity graft_{};
+    Entity grafted_{};
+    bool arriving_ = false; // what `desyncStart` asked is being made : its sound is played, not skipped
+    mutable std::set<std::string, std::less<>> desyncSaid_; // messages already logged for the current scene
+    float prepareBudget_ = 4.0f;
+    LoadStats loads_{};
+    void pumpPreparations();
+    // The steps that make the job `index` (read) of `p` on the main thread ; API-32 : a failed step of `desyncStart`.
+    void queueSteps(Preparation &p, std::size_t index, orosmo::assets::TextureCache &textures);
+    void desyncFailed(Preparation &p, std::string message, orosmo::assets::TextureCache &textures);
+    bool queueDesync(Preparation &p, orosmo::assets::TextureCache &textures); // the next job of `desyncStart` read : its steps
+    bool waitingFor(std::string_view scene) const; // `changeScene` to it waits
+    void takePreparation(Scene &scene, const std::string &name); // at its start : what was made, or nothing
+    void adoptUnits(Scene &scene, std::array<orosmo::core::Handle<orosmo::renderer::Mesh>, 3> &units); // the warm-up's meshes
+    void dropPreparations(bool engine); // detach ; end of the game (`engine` false : the application is gone, only the threads stop)
+    void releasePrepared(detail::Prepared &prepared); // what the scene did not take
+    void stopPreparation(Preparation &preparation, bool free, bool engine = true);
+    // Models : the one made in advance for `data` if any, else made from it (no file read) ; a file : the one prepared, else read.
+    orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelFromData(Scene &owner,
+                                                                                         const std::shared_ptr<const orosmo::assets::Model> &data);
+    orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelFromFile(Scene &owner, const std::filesystem::path &file);
+    std::shared_ptr<const orosmo::assets::LoadedObject> preparedObject(Scene &owner, const std::string &name);
+    std::shared_ptr<const orosmo::assets::OpenedGroup> preparedGroup(Scene &owner, const std::string &name);
+    std::filesystem::path soundPath(const std::string &file) const; // as `playSound` finds it (simple_audio.cpp)
+    bool hasClip(const std::filesystem::path &path) const;
+    void provideClip(const std::filesystem::path &path, std::shared_ptr<const orosmo::audio::Clip> clip);
+    Key debugToolsKey_ = Key::F12;
+    bool debugToolsMade_ = false;   // this game made them (the application had none) : it takes them back at detach
+    bool debugToolsHooked_ = false; // names, lines and commands of this game installed on them
+    bool debugToolsKeyLogged_ = false; // API-28 : their key pressed while they are off, said once
+    void updateDebugTools();      // start of a picture, after `sampleInput`
+    void feedDebugTools(double dt);
+    void closeDebugTools();
+    bool debugToolsTake(bool keyboard) const; // the tools have the keyboard (true) or the mouse (false)
 
     std::array<Button, kButtons> buttons_{};
     std::array<bool, kKeys> simulated_{};
     bool inFixedStep_ = false;
 
-    // One address per type, without RTTI (docs/03 §7) : `data<T>()` may be called at every physics step.
-    template <class T> static inline const char kDataKey = 0;
-    std::map<const void *, std::shared_ptr<void>> data_;
+    // API-29 : by the name of the type (`detail::typeKey`), the same in the executable and the game library ; without RTTI.
+    std::shared_ptr<void> &dataSlot(detail::TypeKeyView key);
+    std::map<detail::TypeKey, std::shared_ptr<void>, detail::TypeKeyLess> data_;
 };
 
 template <class T> T &Scene::data()
@@ -939,8 +1943,17 @@ template <class View> void Scene::showView(View view)
     if (monitor_)
     {
         if (ViewHost *host = overlayHost())
-            if (auto shown = host->setLinkedRoot(std::move(view)); !shown)
+        {
+#if defined(OROSMO_CUI_RELOADABLE)
+            // API-29 : built by the game library and rebuilt after each version of it, as the view of a scene.
+            const bool reloadable = app().game() != nullptr && app().game()->hotReloadable();
+            auto shown = reloadable ? host->setRoot(std::move(view)) : host->setLinkedRoot(std::move(view));
+#else
+            auto shown = host->setLinkedRoot(std::move(view));
+#endif
+            if (!shown)
                 game_->fail("showView: " + shown.error().message);
+        }
         return;
     }
     app().setGamepadNavigation(false);
@@ -960,7 +1973,9 @@ template <class T> T Scene::read() const
 
 template <class S> S *Monitor::currentScene() const
 {
-    return game_->sceneType_ == &Game::kType<S> ? static_cast<S *>(game_->scene_.get()) : nullptr;
+    return game_->sceneType_ == &Game::kType<S> && game_->scene_ && game_->scene_->started_ ? static_cast<S *>(game_->scene_.get()) : nullptr;
 }
 
 } // namespace oro
+
+#include <orosmo/app/simple_reload.hpp> // API-29 : `OROSMO_SCENES`, `OROSMO_KEEP`, `projectScenes`

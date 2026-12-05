@@ -82,7 +82,11 @@ class ShadowFeature;
 namespace orosmo::ui
 {
 class Ui;
+namespace debug
+{
+class DebugTools;
 }
+} // namespace orosmo::ui
 namespace orosmo::assets
 {
 class ModelLoader;
@@ -165,6 +169,12 @@ struct ApplicationSettings
     std::filesystem::path resourceDirectory;
     // Shaders du moteur ; vide : `resourceDirectory / "shader/rhi"`.
     std::filesystem::path shaderDirectory;
+    // API-26 : SPIR-V compilés gardés sur disque (`renderer::ShaderLibraryConfig::cacheDirectory`) : une variante de shader n'est
+    // compilée (GLSL -> SPIR-V) qu'une fois par machine, les lancements suivants la relisent. Dossier vide : la variable
+    // d'environnement `OROSMO_SHADER_CACHE_DIR` si elle est donnée, sinon `<données utilisateur>/Orosmo/shader_cache` (à côté du
+    // cache de pipelines Vulkan, `pipeline_cache`). Fichier illisible ou corrompu : recompilé. `shaderCache = false` : en mémoire seulement.
+    bool shaderCache = true;
+    std::filesystem::path shaderCacheDirectory;
 
     std::array<float, 4> clearColor{0.10f, 0.13f, 0.18f, 1.0f};
     // Une manette navigue dans l'interface (croix, stick, A, B, LB / RB : `ui::GamepadNavigator`). Faux par défaut : en jeu,
@@ -327,6 +337,17 @@ class Application
     bool removeOverlay(ViewHost *overlay);
     // `Ui` d'une couche (nul si inconnue).
     ui::Ui *overlayUi(const ViewHost *overlay) noexcept;
+
+    // ── Outils de debug du moteur (orosmo/ui/debug_tools.hpp, API-25) ─────────
+    // Créés au premier appel (police et thème de l'application), fermés ; ils inspectent `world()` et l'interface racine. Ouverts
+    // (`debugTools()->open()`, ou `toggle()` sur une touche choisie par le programme), ils passent avant l'interface à chaque
+    // image : la souris et le clavier qu'ils prennent ne vont pas à l'interface (le programme lit `wantsMouse` /
+    // `wantsKeyboard` pour ses propres entrées), et ils sont dessinés au-dessus de tout, couches comprises. Fermés, ils ne font
+    // rien. kUnsupported sans interface ; kBusy pendant une mise à jour de l'interface.
+    core::Result<ui::debug::DebugTools *> enableDebugTools();
+    // Détruits (hors de la mise à jour de l'interface ; faux sinon) ; vrai aussi s'il n'y en avait pas.
+    bool disableDebugTools();
+    ui::debug::DebugTools *debugTools() noexcept; // nul s'ils ne sont pas créés
 
     // ── Sous-systèmes (API bas niveau) ────────────────────────────────────────
     rhi::Device &device() noexcept;

@@ -20,7 +20,7 @@ layout(set = 2, binding = 0, std140) uniform ModelBlock
     mat4 model;
     mat4 normalMatrix; // inverse transposée de la partie 3x3 du modèle, calculée par objet (Mesh::uploadTransform)
     mat4 prevModel;    // modèle de l'image précédente (vecteurs de mouvement ; égal à `model` pour un objet immobile)
-    uvec4 info;        // x : identifiant d'objet (Mesh::setObjectId)
+    uvec4 info;        // x : identifiant d'objet (Mesh::setObjectId) ; y : réglages d'ombre (bit 0 : ne reçoit pas, Mesh::setReceivesShadows)
 } model;
 
 layout(location = 0) out vec3 normal;
@@ -33,12 +33,16 @@ layout(location = 5) out vec4 previousClip;
 #ifdef OROSMO_AOV_OBJECT_ID
 layout(location = 6) flat out uint objectId;
 #endif
+// API-24 : réglages d'ombre de l'objet lus par shadow_receiver.glsl (bit 0 : ne reçoit pas d'ombre) ; toujours écrit, que le
+// fragment shader soit récepteur ou non.
+layout(location = 9) flat out uint shadowFlags;
 
 void main()
 {
     crntPos = vec3(model.model * vec4(aPos, 1.0f));
     normal = mat3(model.normalMatrix) * aNormal; // dans l'espace monde, comme la position (normalisée par mesh.frag)
     color = aColor;
+    shadowFlags = model.info.y;
 
     gl_Position = camera.matrix * vec4(crntPos, 1.0f);
 #ifdef OROSMO_AOV_MOTION

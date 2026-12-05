@@ -100,6 +100,11 @@ TEST_SUITE("sim/simulation")
         Simulation slow({.step = 10ms, .maxStepsPerFrame = 4});
         CHECK(slow.advance(1s) == 4);
         CHECK(slow.advance(1ms) == 0); // les 960 ms de retard ont été abandonnées, pas gardées
+        CHECK(slow.droppedSteps() == 96); // API-23 : comptées
+        REQUIRE(slow.setStep(5ms, 2).has_value()); // le compte survit à un changement de rythme
+        CHECK(slow.advance(20ms) == 2);
+        CHECK(slow.droppedSteps() == 98);
+        REQUIRE(slow.setStep(10ms, 4).has_value());
         CHECK(slow.stepSeconds() == doctest::Approx(0.01));
         // Le plafond casse l'indépendance du découpage : 100 ms d'un coup donnent 4 pas, dix fois 10 ms en donnent 10.
         Simulation capped({.step = 10ms, .maxStepsPerFrame = 4});

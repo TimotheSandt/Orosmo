@@ -1,16 +1,20 @@
 // Simple game API (`oro::Game`, `oro::Scene`) over `app::Application`.
 #include <orosmo/app/simple.hpp>
 
+#include "simple_reload_impl.hpp" // API-29
+
 #include <orosmo/anim/animated_model.hpp>
 #include <orosmo/app/render_components.hpp>
 #include <orosmo/assets/model.hpp>
 #include <orosmo/assets/model_loader.hpp>
+#include <orosmo/assets/object_open.hpp>
 #include <orosmo/assets/texture_cache.hpp>
 #include <orosmo/renderer/material.hpp>
 #include <orosmo/app/scene_render_system.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/math.hpp>
 #include <orosmo/core/random.hpp>
+#include <orosmo/core/system.hpp>
 #include <orosmo/core/tasks.hpp>
 #include <orosmo/platform/gamepad.hpp>
 #include <orosmo/platform/input_manager.hpp>
@@ -38,6 +42,7 @@
 #include <iterator>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <set>
 
 namespace oro
@@ -59,21 +64,69 @@ std::vector<Entity> family(const orosmo::scene::World &world, Entity entity)
     std::vector<Entity> found{entity};
     for (std::size_t i = 0; i < found.size(); ++i)
     {
-        const std::vector<Entity> children = world.children(found[i]);
+        const std::vector<orosmo::scene::Entity> children = world.children(found[i]);
         found.insert(found.end(), children.begin(), children.end());
     }
     return found;
 }
 } // namespace
 
+namespace
+{
+constexpr std::uint32_t bitOf(GroupSetting setting) { return 1u << static_cast<unsigned>(setting); }
+constexpr std::uint32_t kEverySetting = (1u << (static_cast<unsigned>(GroupSetting::Receive) + 1)) - 1;
+} // namespace
+
+// A group of the scene : what it defines (`optional` : not defined) and who is in it.
+struct Scene::GroupState
+{
+    std::string name;
+    std::uint32_t generation = 1; // changes when the group goes : the handles of the old one see it
+    bool alive = false;
+    std::vector<Entity> members;
+    std::optional<bool> cast, fixed, dedicated, visible, receive;
+    std::optional<float> maxDistance; // negative : the one of the scene ; 0 : no limit
+    std::optional<std::vector<DetailLevel>> lod, shadowLod;
+    Position origin{0.0}; // where the group stands (`Group::setPosition`) : moved with it
+};
+
+// API-32 : what `desyncStart` asked, made when its file has been read (`Game::desyncMade`) and its time has come (`due`).
+struct Scene::Waiting
+{
+    Preload::Kind kind = Preload::Kind::Model;
+    std::string name{}; // as asked : `model("tree.glb")`, `object("props/tree")`, `loadGroup("decor")`, the texture of a shape, a sound
+    std::string key{};  // as the job lists it : resolved file, or logical name
+    std::size_t job = 0; // in the reading of `desyncStart` (`Game::desync_`)
+    double due = 0.0;    // `Game::desyncClock_` from which it may arrive (the debug delay)
+    Entity entity{};     // the placeholder : a model, an object, a textured shape
+    int shapeKind = 0;   // a textured shape : cube, sphere or plane, and what it is
+    Shape shape{};
+    std::uint32_t group = 0; // `loadGroup` : the group made at once, its generation, where it was asked to stand
+    std::uint32_t generation = 0;
+    Placement where{};
+    Position origin{0.0};
+    // A sound : as asked (`category` kept here, the options only point to it).
+    SoundOptions sound{};
+    std::string category{};
+    bool music = false;
+    std::optional<Position> at{};
+    std::optional<Entity> on{};
+    std::vector<std::function<void(Scene &)>> calls{}; // asked meanwhile, made in order when it arrives
+};
+
 // What a scene (or monitor) made : identical shapes share one mesh.
 struct Scene::Owned
 {
-    using Key = std::tuple<int, float, float, float, float, float, float, float>;
+    using Key = std::tuple<int, float, float, float, float, float, float, float>; // kind, size, colour
     using MeshHandle = orosmo::core::Handle<rd::Mesh>;
     std::vector<Entity> entities;
+    // API-26 : a mesh of size 1 per kind of shape (cube, sphere, plane), drawn instanced : size, colour and place go by the
+    // instance, one draw call per kind (shadows too). Made at the first shape of the kind (or by `prepareShapes`).
+    std::array<MeshHandle, 3> units{};
+    std::map<std::uint64_t, Key> shapes; // by entity : what each untextured shape is (to draw it alone, `setInstanced(false)`)
+    // Shapes drawn alone (`setInstanced(false)`, or auxiliary outputs asked) : a mesh at their size and colour.
     std::map<Key, MeshHandle> meshes; // shared : shapes that cast no shadow
-    // A shadow is cast per mesh : a casting shape has its own, taken back for the next identical one when it is destroyed.
+    // A shadow is cast per mesh : a casting shape drawn alone has its own, taken back for the next identical one when it is destroyed.
     std::map<Key, std::vector<MeshHandle>> spare;
     std::map<std::uint64_t, std::pair<Key, MeshHandle>> own; // by entity
     std::map<std::uint64_t, MeshHandle> textured;            // a textured shape : its own mesh and material
@@ -112,10 +165,51 @@ struct Scene::Owned
     };
     std::map<std::uint64_t, Details> details;
     float shadowMaxDistance = -1.0f; // negative : the one of the game
+
+    std::vector<Scene::GroupState> groups; // by id
+    std::map<std::uint64_t, std::uint32_t> groupOf; // by entity : id of its group
+    std::map<std::uint64_t, std::uint32_t> chosen;  // by entity : the settings it set itself (bits of `GroupSetting`)
+    std::vector<Scene::Waiting> waiting;            // API-32 : in the order asked
 };
 
 Scene::Scene() : owned_(std::make_unique<Owned>()) {}
-Scene::~Scene() = default;
+Scene::~Scene()
+{
+    if (link_ != nullptr) // not released by its game : its handles must not look at a dead scene
+        link_->scene = nullptr;
+}
+
+const std::vector<Entity> &Scene::made() const { return owned_->entities; }
+
+Entity Scene::handle(Entity entity) const
+{
+    return entity.isNull() || link_ == nullptr ? entity : Entity(entity, link_, serial_);
+}
+
+void Game::openLink(Scene &scene)
+{
+    detail::SceneLink *link = nullptr;
+    if (!freeLinks_.empty())
+    {
+        link = freeLinks_.back();
+        freeLinks_.pop_back();
+    }
+    else
+        link = &links_.emplace_back();
+    link->scene = &scene;
+    link->serial = scene.serial_;
+    scene.link_ = link;
+}
+
+void Game::closeLink(Scene &scene)
+{
+    if (scene.link_ == nullptr)
+        return;
+    scene.link_->scene = nullptr;
+    scene.link_->serial = 0; // never the serial of a scene : a handle of the gone scene finds nothing in a reused link
+    freeLinks_.push_back(scene.link_);
+    scene.link_ = nullptr;
+}
 
 // ── Threads and messages ─────────────────────────────────────────────────────
 
@@ -185,20 +279,29 @@ Board::ActionsSeen Board::actions() const
     return actions_;
 }
 
-bool Service::active(std::string_view action) const
+bool Service::held(std::string_view action) const
 {
     const auto found = seen_.find(action);
     return found != seen_.end() && found->second.down;
 }
 
-bool Service::started(std::string_view action) const
+namespace
 {
-    const auto now = seen_.find(action);
-    if (now == seen_.end())
+// True when the counter `count` of `action` grew between the two states a service took.
+bool grew(const Board::ActionsSeen &now, const Board::ActionsSeen &before, std::string_view action,
+          std::uint64_t Board::ActionSeen::*count)
+{
+    const auto found = now.find(action);
+    if (found == now.end())
         return false;
-    const auto before = previous_.find(action);
-    return now->second.starts > (before != previous_.end() ? before->second.starts : 0u);
+    const auto old = before.find(action);
+    return found->second.*count > (old != before.end() ? old->second.*count : 0u);
 }
+} // namespace
+
+bool Service::pressed(std::string_view action) const { return grew(seen_, previous_, action, &Board::ActionSeen::presses); }
+
+bool Service::released(std::string_view action) const { return grew(seen_, previous_, action, &Board::ActionSeen::releases); }
 
 // ── Actions ──────────────────────────────────────────────────────────────────
 
@@ -235,6 +338,8 @@ namespace
 {
 constexpr float kDeadZone = 0.2f;
 constexpr int kCube = 0, kSphere = 1, kPlane = 2;
+// API-26 : what a shape is, for its mesh : kind, size, colour (`Scene::Owned::Key`).
+using ShapeKey = std::tuple<int, float, float, float, float, float, float, float>;
 const char *const kFixedSystem = "oro.fixedUpdate";
 
 std::uint64_t keyOf(Entity entity) { return (static_cast<std::uint64_t>(entity.generation) << 32) | entity.index; }
@@ -294,16 +399,22 @@ rd::ShadowSettings shadowSettings(ShadowQuality quality)
     return settings;
 }
 
-// The generator of `Color::random()`, one for the program.
-struct ColorSource
+// The generator of `Color::random()` and `random(min, max)`, one for the program (engine side : a reload of the scenes keeps it).
+struct RandomSource
 {
     std::mutex mutex;
     orosmo::core::Random random{1};
 };
-ColorSource &colorSource()
+RandomSource &randomSource()
 {
-    static ColorSource source;
+    static RandomSource source;
     return source;
+}
+std::uint64_t drawBits()
+{
+    RandomSource &source = randomSource();
+    const std::lock_guard lock(source.mutex);
+    return source.random.nextU64();
 }
 
 int clampRate(int stepsPerSecond) { return std::clamp(stepsPerSecond, 1, 1000); }
@@ -374,13 +485,55 @@ scn::Transform at(const Vec3 &position)
 }
 } // namespace
 
+// ── Numbers at random (API-31) ───────────────────────────────────────────────
+// Conversions of our own, with fixed-width integers and IEEE arithmetic only : the same numbers on every platform (rule 9).
+
+std::uint64_t detail::randomBelow(std::uint64_t span)
+{
+    RandomSource &source = randomSource();
+    const std::lock_guard lock(source.mutex); // the draws thrown away and the one kept follow each other
+    std::uint64_t bits = source.random.nextU64();
+    if (span == 0)
+        return bits;
+    // Without bias : the draws below 2^64 mod span are thrown away (fewer than one in two, almost never for a small span).
+    const std::uint64_t threshold = (0u - span) % span;
+    while (bits < threshold)
+        bits = source.random.nextU64();
+    return bits % span;
+}
+
+double detail::randomBetween(double min, double max)
+{
+    const double t = static_cast<double>(drawBits() >> 11u) * 0x1.0p-53; // [0, 1), 53 bits : exact
+    if (max < min)
+        std::swap(min, max);
+    if (!std::isfinite(min) || !std::isfinite(max) || !(min < max))
+        return min;
+    double value = min + (max - min) * t;
+    if (!std::isfinite(value)) // max - min beyond the largest double
+        value = min * (1.0 - t) + max * t;
+    return value < min ? min : value < max ? value : std::nextafter(max, min);
+}
+
+float detail::randomBetween(float min, float max)
+{
+    const double t = static_cast<double>(drawBits() >> 40u) * 0x1.0p-24; // [0, 1), 24 bits : as many as a float holds
+    if (max < min)
+        std::swap(min, max);
+    if (!std::isfinite(min) || !std::isfinite(max) || !(min < max))
+        return min;
+    // In double : no difference of two floats overflows ; a result rounded up to `max` is brought back to the float below.
+    const auto value = static_cast<float>(static_cast<double>(min) + (static_cast<double>(max) - static_cast<double>(min)) * t);
+    return value < min ? min : value < max ? value : std::nextafter(max, min);
+}
+
 // ── Colour ───────────────────────────────────────────────────────────────────
 
 Color Color::random()
 {
     float hue = 0.0f;
     {
-        ColorSource &source = colorSource();
+        RandomSource &source = randomSource();
         const std::lock_guard lock(source.mutex);
         hue = source.random.nextFloat() * 6.0f;
     }
@@ -451,6 +604,7 @@ Game::~Game()
         detach();
         link->game = nullptr;
     }
+    dropPreparations(false); // the application gone : the threads are stopped, nothing of the engine is touched
     releaseAudio(); // before the scenes and monitors are destroyed
     serviceThreads_.stopAll();
     if (scene_)
@@ -459,9 +613,10 @@ Game::~Game()
         monitor->threads_.stopAll();
 }
 
-Game &Game::addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type, Actions actions)
+Game &Game::addScene(std::string name, std::function<std::unique_ptr<Scene>()> make, const void *type, Actions actions, Sounds sounds,
+                     Preload preload)
 {
-    factories_[std::move(name)] = {std::move(make), type, std::move(actions)};
+    factories_[std::move(name)] = {std::move(make), type, std::move(actions), std::move(sounds), std::move(preload)};
     return *this;
 }
 
@@ -501,7 +656,7 @@ Game &Game::enableShadows(ShadowQuality quality)
 
 Game &Game::setRandomSeed(std::uint64_t seed)
 {
-    ColorSource &source = colorSource();
+    RandomSource &source = randomSource();
     const std::lock_guard lock(source.mutex);
     source.random.reseed(seed);
     return *this;
@@ -518,7 +673,7 @@ void Game::startServices()
     for (const auto &owned : services_)
     {
         Service *service = owned.get();
-        service->seen_ = board_.actions(); // before the thread : a start published meanwhile is not taken as already seen
+        service->seen_ = board_.actions(); // before the thread : a press published meanwhile is not taken as already seen
         serviceThreads_.start([this, service](const StopSignal &signal) {
             service->start();
             do
@@ -533,15 +688,24 @@ void Game::startServices()
 
 int Game::run(const std::string &firstScene)
 {
-    if (!factories_.contains(firstScene))
+    // API-29 : --reload and --reload-scene taken out ; the scenes of the game library are known once it is loaded (attach).
+    const detail::Keeper::Arguments arguments = detail::Keeper::takeOptions(*this);
+    if (!arguments.error.empty())
+    {
+        std::cerr << arguments.error << '\n';
+        return EXIT_FAILURE;
+    }
+    if (!detail::Keeper::fromLibrary(*this) && !factories_.contains(firstScene))
     {
         std::cerr << "run: no scene named '" << firstScene << "' (see addScene)\n";
         return EXIT_FAILURE;
     }
     static char fallbackName[] = "game";
     char *fallback[] = {fallbackName, nullptr};
-    const int code = app::Application::main(argc_ > 0 ? argc_ : 1, argc_ > 0 ? argv_ : fallback, settings_,
-                                            [this, &firstScene](app::Application &a) { return attach(a, firstScene); });
+    const int code = app::Application::main(arguments.argc > 0 ? arguments.argc : 1, arguments.argc > 0 ? arguments.argv : fallback,
+                                            settings_, [this, &firstScene](app::Application &a) { return attach(a, firstScene); });
+    if (arguments.help)
+        detail::Keeper::printHelp();
     app_ = nullptr;
     return error_.empty() ? code : EXIT_FAILURE;
 }
@@ -549,12 +713,15 @@ int Game::run(const std::string &firstScene)
 orosmo::core::Result<> Game::attach(app::Application &application, const std::string &firstScene)
 {
     using orosmo::core::ErrorCode;
+    if (auto listed = detail::Keeper::attaching(*this, application); !listed) // API-29 : the scenes of the game library
+        return std::unexpected(listed.error());
     if (!factories_.contains(firstScene))
         return orosmo::core::makeError(ErrorCode::kNotFound, "no scene named '" + firstScene + "' (see addScene)");
     if (app_ != nullptr) // its objects and meshes belong to that application : detach first
         return orosmo::core::makeError(ErrorCode::kBusy, "Game::attach: already attached (detach first)");
     app_ = &application;
     error_.clear();
+    readDesyncOptions(); // API-32 : the debug delay of `desyncStart`, launch options only
     if (const std::shared_ptr<Link> previous = link_.lock())
     {
         previous->game = nullptr;
@@ -569,14 +736,26 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
                                                        return;
                                                    beforeStep();
                                                    inFixedStep_ = true;
-                                                   scene_->fixedUpdate(static_cast<float>(step.dt));
+                                                   stepClock_ += step.dt; // the sounds of this step are at its end
+                                                   const auto began = std::chrono::steady_clock::now();
+                                                   if (scene_->started_) // API-28 : not while it waits for its preparation
+                                                       scene_->fixedUpdate(static_cast<float>(step.dt));
                                                    // `link` : cut by a reattach, `app_` : null after a detach.
                                                    const auto left = [this, &link] { return link->game == nullptr || app_ == nullptr; };
                                                    for (std::size_t i = 0; !left() && i < monitors_.size(); ++i)
                                                        monitors_[i]->fixedUpdate(static_cast<float>(step.dt));
+                                                   // API-31 : the waits of `after` this step reached, the scene's then the monitors'.
+                                                   if (!left() && scene_ && runWaits(*scene_))
+                                                       for (std::size_t i = 0; !left() && i < monitors_.size(); ++i)
+                                                           if (!runWaits(*monitors_[i]))
+                                                               break;
                                                    inFixedStep_ = false;
                                                    if (left()) // detached or reattached from a fixed step
                                                        return;
+                                                   const double spent =
+                                                       std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+                                                   physicsNow_.stepSum += spent;
+                                                   physicsNow_.stepMax = std::max(physicsNow_.stepMax, spent);
                                                    afterStep();
                                                    for (Button &b : buttons_) // a press or release is seen by one step only
                                                        b.latched = b.latchedRelease = false;
@@ -602,15 +781,25 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             link->leftSystem = false;
         if (link->game == nullptr || app_ == nullptr) // detached, the application still runs
             return;
+        if (updated_ != std::chrono::steady_clock::time_point{}) // interface, drawing and wait since the end of `update`
+            stats_.drawMilliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - updated_).count();
         showExact(); // the places of the last picture are put back before anything runs
         sampleInput();
+        updateDebugTools(); // its key opens or closes them, and is not seen by the game
         // Taken before the change of scene : what a scene asks while it starts waits for the next picture.
         Requests requests = takeRequests();
-        if (!nextScene_.empty())
-            switchScene(); // first : the requests of the scene being left are dropped
+        pumpPreparations(); // API-27 : the scenes being prepared go on, within their time
+        deliverPending(); // API-32 : what `desyncStart` of the current scene asked and that has arrived
+        if (link->game == nullptr || app_ == nullptr)
+            return;
+        noticeReady(); // API-28 : `onSceneReady` of those that just became ready (they may ask for a change)
+        if (link->game == nullptr || app_ == nullptr)
+            return;
+        advanceScenes(); // first : the requests of the scene being left are dropped ; API-28 : the waits
         runRequests(std::move(requests)); // before the rest of this picture
         if (link->game == nullptr || app_ == nullptr) // a request detached the game
             return;
+        detail::Keeper::frameStart(*this); // API-29 : the reload key, the compilation of the scenes
         applySceneRate();
         sampleActions(actions_);
         if (scene_)
@@ -618,13 +807,27 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         for (const auto &monitor : monitors_)
             sampleActions(monitor->actions_);
         publishActions();
+        frameStarted_ = std::chrono::steady_clock::now(); // the steps come next
     });
     app_->onUpdate([this, link](app::Application &a, const app::FrameTime &time) {
         if (link->game == nullptr || app_ == nullptr)
             return;
+        detail::Keeper::beforeUpdate(*this); // API-29 : a new version of the scenes, after the steps of the old one
+        desyncClock_ += time.dt; // API-32 : the debug delay of `desyncStart` counts in the time of the game
+        measureFrame(time);
         history_->push(0.0f, 0.0f, static_cast<float>(time.dt * 1000.0));
+        feedDebugTools(time.dt);
+        const double updated = stats_.updateMilliseconds;
+        const double drawn = stats_.drawMilliseconds;
         stats_ = {};
+        stats_.updateMilliseconds = updated;
+        stats_.drawMilliseconds = drawn;
         stats_.low1 = history_->fps().low1;
+        const app::SceneRenderStats &picture = a.sceneSystem().stats(); // the last `draw`
+        stats_.drawCalls = picture.meshDraws + picture.instancedBatches + picture.modelDraws + picture.crowds;
+        stats_.instances = picture.instances;
+        if (const rd::ShadowFeature *shadows = a.shadows())
+            stats_.shadowDrawCalls = shadows->stats().drawCalls;
         if (pf::Window *window = a.window())
         {
             stats_.fps = window->getFPS();
@@ -636,12 +839,17 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         showBetween(time.alpha);
         // Any of these may detach the game : nothing of it is touched afterwards.
         const auto detached = [this, &link] { return link->game == nullptr || app_ == nullptr; };
-        if (scene_)
+        const auto updating = std::chrono::steady_clock::now();
+        if (scene_ && scene_->started_)
             scene_->update(static_cast<float>(time.dt));
+        else if (scene_) // API-28 : started anyway, waiting for its preparation
+            scene_->loading(sceneProgress(sceneName_), static_cast<float>(time.dt));
         for (std::size_t i = 0; !detached() && i < monitors_.size(); ++i)
             monitors_[i]->update(static_cast<float>(time.dt));
         if (detached())
             return;
+        updated_ = std::chrono::steady_clock::now();
+        stats_.updateMilliseconds = std::chrono::duration<double, std::milli>(updated_ - updating).count();
         // After the updates : places and camera of the picture about to be taken (the application sets them again later, when
         // drawing ; asked now so that distances are measured from what is drawn, parents included).
         app_->world().updateTransforms();
@@ -684,26 +892,56 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         action.value = 0.0f;
         action.fresh = true;
     }
+    // Physics measures and declared sounds start again with this attach.
+    physicsFrames_.clear();
+    physicsNow_ = {};
+    physics_ = {};
+    stats_ = {};
+    droppedAtAttach_ = app_->simulation().droppedSteps();
+    loads_ = {};
+    frameStarted_ = updated_ = {};
+    frameStep_ = app_->simulation().stepSeconds();
+    frameAlpha_ = 0.0;
+    unknownSounds_.clear();
+    for (auto &[name, entry] : commonSounds_.sounds_)
+    {
+        entry.recent.clear();
+        entry.voices.clear();
+    }
+    (void)preloadSounds(commonSounds_, "game.sounds()");
     for (const MonitorType &type : monitorFactories_)
     {
         monitors_.push_back(type.make());
         monitors_.back()->actions_ = type.actions;
+        monitors_.back()->sounds_ = type.sounds;
+        (void)preloadSounds(monitors_.back()->sounds_, "a monitor");
         monitors_.back()->game_ = this;
         monitors_.back()->serial_ = nextSerial_++;
+        openLink(*monitors_.back());
+        prepareShapes(*monitors_.back());
+        monitors_.back()->started_ = true;
         monitors_.back()->start();
     }
-    nextScene_ = firstScene;
-    switchScene();
+    nextScene_.clear();
+    nextChange_ = {};
+    nextPrepare_ = false;
+    loadingTarget_.clear();
+    readyNotices_.clear();
+    switchScene(firstScene); // the first scene : at once, whatever `WhileLoading` says
     if (!error_.empty())
     {
         detach(); // services and scene stopped : a refused attach leaves nothing running
         return orosmo::core::makeError(ErrorCode::kInvalidArgument, error_);
     }
+    detail::Keeper::attached(*this); // API-29
     return {};
 }
 
 void Game::detach()
 {
+    detail::Keeper::detaching(*this); // API-29 : a compilation still running is waited for
+    closeDebugTools(); // they read the scenes : gone before them
+    dropPreparations(app_ != nullptr); // before the application goes : what they made is freed
     stopScene();
     if (app_ != nullptr)
     {
@@ -728,7 +966,9 @@ void Game::detach()
 void Game::release(Scene &scene)
 {
     scene.threads_.stopAll(); // before `stop()` : nothing else writes the scene any more
-    scene.stop();
+    if (std::exchange(scene.started_, false)) // API-28 : a scene that never started is not stopped
+        scene.stop();
+    scene.waits_.clear(); // API-31 : never run once the scene is left (those `stop()` asked for too)
     app_->device().waitIdle(); // its meshes may still be in use by the GPU
     // The view first : its widgets and bindings may point into the scene.
     if (scene.monitor_)
@@ -759,6 +999,10 @@ void Game::release(Scene &scene)
     for (const auto &[shape, handle] : scene.owned_->meshes)
         (void)app_->resources().meshes.remove(handle);
     scene.owned_->meshes.clear();
+    for (auto &unit : scene.owned_->units)
+        if (unit.valid())
+            (void)app_->resources().meshes.remove(std::exchange(unit, {}));
+    scene.owned_->shapes.clear();
     for (const auto &[shape, handles] : scene.owned_->spare)
         for (const auto handle : handles)
             (void)app_->resources().meshes.remove(handle);
@@ -780,12 +1024,20 @@ void Game::release(Scene &scene)
     scene.owned_->shadows.clear();
     scene.owned_->spheres.clear();
     scene.owned_->dedicated.clear();
+    scene.owned_->groups.clear();
+    scene.owned_->groupOf.clear();
+    scene.owned_->chosen.clear();
+    scene.owned_->waiting.clear(); // API-32 : nothing arrives in a scene that is gone
+    if (scene.prepared_) // API-27 : what its preparation made and it did not use
+        releasePrepared(*std::exchange(scene.prepared_, {}));
+    closeLink(scene); // the handles it gave stop here
 }
 
 void Game::stopScene()
 {
     if (!scene_ || app_ == nullptr)
         return;
+    dropDesync(); // API-32 : its preparation stops first : nothing arrives in a scene being left
     release(*scene_);
     stopAllSounds(); // after `stop()` : what it played too
     smoothed_->objects.clear(); // monitors' objects are seen again at the next step
@@ -795,9 +1047,8 @@ void Game::stopScene()
     board_.setSceneName({});
 }
 
-void Game::switchScene()
+void Game::switchScene(const std::string &name, bool start)
 {
-    const std::string name = std::exchange(nextScene_, {});
     const auto factory = factories_.find(name);
     if (factory == factories_.end())
     {
@@ -822,10 +1073,25 @@ void Game::switchScene()
     sceneName_ = name;
     board_.setSceneName(name);
     scene_->actions_ = factory->second.actions;
+    scene_->sounds_ = factory->second.sounds; // a fresh count each time it is entered
     scene_->game_ = this;
     scene_->serial_ = nextSerial_++;
+    openLink(*scene_);
     sceneRate_ = physicsRate_;
-    scene_->start();
+    if (start)
+        startScene();
+}
+
+void Game::startScene()
+{
+    Scene &scene = *scene_;
+    (void)preloadSounds(scene.sounds_, "scene '" + sceneName_ + "'"); // prepared : already read
+    takePreparation(scene, sceneName_); // API-27 : what was prepared for it, used by `start` instead of reading the files
+    prepareShapes(scene);
+    scene.started_ = true;
+    scene.start();
+    if (app_ != nullptr && scene_.get() == &scene)
+        startDesync(scene); // API-32 : in the same picture
     applySceneRate();
 }
 
@@ -849,7 +1115,7 @@ void Game::sampleInput()
 {
     pf::Window *window = app_->window();
     // The interface keeps the keyboard while a field is being typed in.
-    const bool typing = app_->hasUi() && app_->ui().wantsKeyboard();
+    const bool typing = (app_->hasUi() && app_->ui().wantsKeyboard()) || debugToolsTake(true);
     const auto set = [this](std::size_t index, bool down, bool pressedByDevice) {
         Button &b = buttons_[index];
         // `pressedByDevice` : a press and release between two pictures still counts.
@@ -863,7 +1129,8 @@ void Game::sampleInput()
     {
         bool down = simulated_[i];
         bool just = false;
-        if (window != nullptr && !typing)
+        // The key of the debug tools is read while typing too : it closes them from their console.
+        if (window != nullptr && (!typing || (static_cast<Key>(i) == debugToolsKey_ && debugToolsEnabled())))
         {
             for (const pf::KeyButton key : platformKeys(static_cast<Key>(i)))
             {
@@ -877,7 +1144,7 @@ void Game::sampleInput()
     {
         bool down = false;
         bool just = false;
-        if (window != nullptr)
+        if (window != nullptr && !debugToolsTake(false)) // over the debug tools : theirs
         {
             const pf::MouseButton button = platformMouse(static_cast<Mouse>(i));
             just = window->input().isMouseButtonJustPressed(button);
@@ -924,8 +1191,8 @@ void Game::sampleActions(Actions &actions)
         }
         held = held || value != 0.0f;
         const bool before = action.down;
-        // A tap between two pictures starts (and ends) an action that was not held.
-        // `fresh` : what was already held when the action was declared did not just start ; a press of this picture did.
+        // A tap between two pictures presses (and releases) an action that was not held.
+        // `fresh` : what was already held when the action was declared was not just pressed ; a press of this picture was.
         action.pressed = !before && (action.fresh ? tapped : held || tapped);
         action.released = !action.fresh && !held && (before || tapped);
         action.down = held;
@@ -940,7 +1207,7 @@ void Game::publishActions()
 {
     for (auto &[name, seen] : actionsSeen_)
         seen.down = false;
-    // One declaration per name : the scene hides a monitor's, which hides the common one, starts included.
+    // One declaration per name : the scene hides a monitor's, which hides the common one, presses and releases included.
     std::map<std::string_view, const Actions::Action *> visible;
     const auto add = [&visible](const Actions &actions) {
         for (const auto &[name, action] : actions.actions_)
@@ -955,7 +1222,8 @@ void Game::publishActions()
     {
         Board::ActionSeen &seen = actionsSeen_[std::string(name)];
         seen.down = action->down;
-        seen.starts += action->pressed ? 1u : 0u;
+        seen.presses += action->pressed ? 1u : 0u;
+        seen.releases += action->released ? 1u : 0u;
     }
     board_.setActions(actionsSeen_);
 }
@@ -1103,9 +1371,38 @@ Entity Game::track(Scene &owner, Entity entity)
 {
     if (entity == scn::kNullEntity)
         fail("the object could not be created");
+    else if (!grafted_.isNull() && keyOf(entity) == keyOf(grafted_))
+        grafted_ = {}; // API-32 : a placeholder filled, made by this scene already
     else
         owner.owned_->entities.push_back(entity);
-    return entity;
+    return owner.handle(entity);
+}
+
+namespace
+{
+// API-32 : `component` on the placeholder `graft` (taken once ; its place stays, the one given is not used), else on a new object.
+template <class T>
+scn::Entity spawnInto(app::Application &application, Entity &graft, Entity &grafted, scn::ComponentType<T> type, const T &component,
+                      const scn::Transform &transform)
+{
+    if (graft.isNull())
+        return application.spawn(component, transform);
+    const scn::Entity target = std::exchange(graft, {});
+    if (!application.world().alive(target) || application.world().add(target, type, component) == nullptr)
+        return scn::kNullEntity;
+    grafted = target;
+    return target;
+}
+} // namespace
+
+scn::Entity Game::spawnHere(const app::MeshRenderer &renderer, const scn::Transform &transform)
+{
+    return spawnInto(*app_, graft_, grafted_, app_->components().mesh, renderer, transform);
+}
+
+scn::Entity Game::spawnHere(const app::AnimatedModelComponent &model, const scn::Transform &transform)
+{
+    return spawnInto(*app_, graft_, grafted_, app_->components().animatedModel, model, transform);
 }
 
 namespace
@@ -1119,7 +1416,7 @@ std::filesystem::path assetPath(const app::Application &application, const std::
 }
 } // namespace
 
-Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape)
+Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape, std::span<const std::byte> encoded)
 {
     auto loader = app_->modelLoader();
     if (!loader)
@@ -1127,7 +1424,11 @@ Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape)
         fail("texture: " + loader.error().message);
         return scn::kNullEntity;
     }
-    auto texture = (*loader)->textures().load(assetPath(*app_, shape.texture));
+    const std::size_t cached = (*loader)->textures().size();
+    auto texture = encoded.empty() ? (*loader)->textures().load(assetPath(*app_, shape.texture))
+                                   : (*loader)->textures().loadFromMemory(shape.texture, encoded);
+    if (encoded.empty() && (*loader)->textures().size() > cached)
+        ++loads_.fromFiles; // API-27 : a file read now (a prepared one is in the cache already)
     if (!texture)
     {
         fail("texture " + shape.texture + ": " + texture.error().message);
@@ -1155,7 +1456,7 @@ Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape)
     app::MeshRenderer renderer;
     renderer.mesh = *mesh;
     renderer.castShadows = app_->shadows() != nullptr && kind != kPlane;
-    const Entity entity = track(owner, app_->spawn(renderer, at(shape.position)));
+    const Entity entity = track(owner, spawnHere(renderer, at(shape.position)));
     if (entity == scn::kNullEntity)
         (void)app_->resources().meshes.remove(*mesh);
     else
@@ -1166,7 +1467,95 @@ Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape)
     return entity;
 }
 
-Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
+namespace
+{
+ShapeKey shapeKey(int kind, const Shape &shape)
+{
+    return {kind, shape.size.x, shape.size.y, shape.size.z, shape.color.r, shape.color.g, shape.color.b, shape.color.a};
+}
+} // namespace
+
+orosmo::core::Handle<rd::Mesh> Game::buildShapeMesh(int kind, Vec3 size, const glm::vec4 &color, bool instanced)
+{
+    rd::MeshBuilder builder(rd::MeshLayout::kColored);
+    if (kind == kCube)
+        builder.addBox(size * 0.5f, color);
+    else if (kind == kSphere)
+        builder.addSphere(size * 0.5f, color);
+    else
+        builder.addPlane({size.x, size.z}, color);
+    auto mesh = app_->addMesh(builder);
+    if (!mesh)
+    {
+        fail("shape: " + mesh.error().message);
+        return {};
+    }
+    // The default programs do not read shadows : the shapes get the receiving variants, one per set of definitions, made once
+    // (`ShadowFeature::receiverProgramWith`, API-26) : a shape of a kind already seen compiles nothing.
+    if (rd::ShadowFeature *shadows = app_->shadows())
+    {
+        const std::vector<rd::Define> defines = app_->scene().shaderDefines();
+        auto receiver = shadows->receiverProgramWith(defines);
+        auto instancedReceiver = instanced ? shadows->receiverProgramWith(defines, true) : receiver;
+        rd::Mesh *made = app_->mesh(*mesh);
+        if (!receiver || !instancedReceiver || made == nullptr)
+        {
+            fail("shadows: " + (!receiver ? receiver.error().message : !instancedReceiver ? instancedReceiver.error().message : std::string("the mesh is gone")));
+            (void)app_->resources().meshes.remove(*mesh);
+            return {};
+        }
+        made->setProgram(*receiver);
+        if (instanced)
+            made->setInstancedProgram(*instancedReceiver);
+        made->setMaterialGroup(shadows->receiverGroup());
+    }
+    return *mesh;
+}
+
+orosmo::core::Handle<rd::Mesh> Game::unitMesh(Scene &owner, int kind)
+{
+    Scene::Owned::MeshHandle &unit = owner.owned_->units[static_cast<std::size_t>(kind)];
+    if (!unit.valid() || !app_->resources().meshes.contains(unit))
+        unit = buildShapeMesh(kind, Vec3{1.0f}, glm::vec4(1.0f), true);
+    return unit;
+}
+
+orosmo::core::Handle<rd::Mesh> Game::singleMesh(Scene &owner, const Scene::Owned::Key &key)
+{
+    const int kind = std::get<0>(key);
+    const Vec3 size{std::get<1>(key), std::get<2>(key), std::get<3>(key)};
+    const glm::vec4 color{std::get<4>(key), std::get<5>(key), std::get<6>(key), std::get<7>(key)};
+    if (app_->shadows() != nullptr) // its own mesh : a shadow is cast per mesh, and any shape may be asked to cast one
+    {
+        if (auto &spare = owner.owned_->spare[key]; !spare.empty())
+        {
+            const Scene::Owned::MeshHandle handle = spare.back();
+            spare.pop_back();
+            return handle;
+        }
+        return buildShapeMesh(kind, size, color, false);
+    }
+    if (const auto found = owner.owned_->meshes.find(key); found != owner.owned_->meshes.end())
+        return found->second;
+    const Scene::Owned::MeshHandle made = buildShapeMesh(kind, size, color, false);
+    if (made.valid())
+        owner.owned_->meshes.emplace(key, made);
+    return made;
+}
+
+namespace
+{
+// What `MeshRenderer` gives an instanced shape : the unit mesh, its size (a plane : x and z) and colour.
+void drawInstanced(app::MeshRenderer &renderer, orosmo::core::Handle<rd::Mesh> unit, int kind, const ShapeKey &key)
+{
+    renderer.mesh = unit;
+    renderer.mode = app::DrawMode::kInstanced;
+    renderer.size = {std::get<1>(key), kind == kPlane ? 1.0f : std::get<2>(key), std::get<3>(key)};
+    renderer.color = {std::get<4>(key), std::get<5>(key), std::get<6>(key), std::get<7>(key)};
+}
+} // namespace
+
+Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<const std::byte> encoded)
 {
     const float values[] = {shape.position.x, shape.position.y, shape.position.z, shape.size.x,  shape.size.y,
                             shape.size.z,     shape.color.r,    shape.color.g,    shape.color.b, shape.color.a};
@@ -1175,75 +1564,109 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape)
         fail("shape: position, size and colour must be finite numbers");
         return scn::kNullEntity;
     }
-    if (!shape.texture.empty())
-        return spawnTextured(owner, kind, shape);
-    const Scene::Owned::Key key{kind, shape.size.x, shape.size.y, shape.size.z, shape.color.r, shape.color.g, shape.color.b, shape.color.a};
+    // API-32 : asked in `desyncStart`, its picture not read yet : the shape waits for it.
+    if (!shape.texture.empty() && encoded.empty())
+    {
+        const std::filesystem::path file = assetPath(*app_, shape.texture);
+        if (const auto job = collect(owner, Preload::Kind::Texture, shape.texture, file.generic_string(), file))
+        {
+            Scene::Waiting waiting{.kind = Preload::Kind::Texture, .name = shape.texture, .key = file.generic_string(), .job = *job,
+                                   .due = desyncDue(), .shapeKind = kind, .shape = shape};
+            return owner.waitFor(std::move(waiting), Position(shape.position), Vec3{1.0f});
+        }
+    }
+    if (!shape.texture.empty() || !encoded.empty())
+        return spawnTextured(owner, kind, shape, encoded);
+    const Scene::Owned::Key key = shapeKey(kind, shape);
     const bool shadowed = app_->shadows() != nullptr;
     const bool casts = shadowed && kind != kPlane; // a ground only receives
-    Scene::Owned::MeshHandle handle{};
-    bool have = false;
-    if (shadowed) // its own mesh : a shadow is cast per mesh, and any shape may be asked to cast one
-    {
-        if (auto &spare = owner.owned_->spare[key]; !spare.empty())
-        {
-            handle = spare.back();
-            spare.pop_back();
-            have = true;
-        }
-    }
-    else if (const auto found = owner.owned_->meshes.find(key); found != owner.owned_->meshes.end())
-    {
-        handle = found->second;
-        have = true;
-    }
-    if (!have)
-    {
-        const glm::vec4 color{shape.color.r, shape.color.g, shape.color.b, shape.color.a};
-        rd::MeshBuilder builder(rd::MeshLayout::kColored);
-        if (kind == kCube)
-            builder.addBox(shape.size * 0.5f, color);
-        else if (kind == kSphere)
-            builder.addSphere(shape.size * 0.5f, color);
-        else
-            builder.addPlane({shape.size.x, shape.size.z}, color);
-        auto mesh = app_->addMesh(builder);
-        if (!mesh)
-        {
-            fail("shape: " + mesh.error().message);
-            return scn::kNullEntity;
-        }
-        // The default program of the scene does not read shadows : the shapes get the receiving variant.
-        if (rd::ShadowFeature *shadows = app_->shadows())
-        {
-            auto receiver = shadows->receiverProgramWith(app_->scene().shaderDefines());
-            rd::Mesh *made = app_->mesh(*mesh);
-            if (!receiver || made == nullptr)
-            {
-                fail("shadows: " + (receiver ? std::string("the mesh is gone") : receiver.error().message));
-                (void)app_->resources().meshes.remove(*mesh);
-                return scn::kNullEntity;
-            }
-            made->setProgram(*receiver);
-            made->setMaterialGroup(shadows->receiverGroup());
-        }
-        handle = *mesh;
-        if (!shadowed)
-            owner.owned_->meshes.emplace(key, handle);
-    }
+    // API-26 : drawn with the others of its kind, in one call, unless the scene asks for auxiliary outputs (motion, object
+    // identifier...) that the instanced program does not write (G692) : then alone, as before.
+    const bool instanced = app_->scene().aovShaderDefines().empty();
+    const Scene::Owned::MeshHandle handle = instanced ? unitMesh(owner, kind) : singleMesh(owner, key);
+    if (!handle.valid())
+        return scn::kNullEntity;
     app::MeshRenderer renderer;
     renderer.mesh = handle;
     renderer.castShadows = casts;
-    const Entity entity = track(owner, app_->spawn(renderer, at(shape.position)));
-    if (entity != scn::kNullEntity)
-        owner.owned_->spheres.emplace(keyOf(entity), sphereOfShape(kind, shape.size));
-    if (shadowed)
+    if (instanced)
+        drawInstanced(renderer, handle, kind, key);
+    const Entity entity = track(owner, spawnHere(renderer, at(shape.position)));
+    if (entity == scn::kNullEntity)
     {
-        if (entity == scn::kNullEntity)
+        if (!instanced && shadowed)
             owner.owned_->spare[key].push_back(handle);
-        else
-            owner.owned_->own.emplace(keyOf(entity), std::pair{key, handle});
+        return entity;
     }
+    owner.owned_->spheres.emplace(keyOf(entity), sphereOfShape(kind, shape.size));
+    owner.owned_->shapes.emplace(keyOf(entity), key);
+    if (!instanced && shadowed)
+        owner.owned_->own.emplace(keyOf(entity), std::pair{key, handle});
     return entity;
+}
+
+void Game::prepareShapes(Scene &owner)
+{
+    // Not with auxiliary outputs : the shapes are then drawn alone (G692), each with a mesh at its size.
+    if (!warmUp_ || app_ == nullptr || !app_->scene().aovShaderDefines().empty())
+        return;
+    if (owner.owned_->units[0].valid() && owner.owned_->units[1].valid() && owner.owned_->units[2].valid())
+        return; // made and prepared by its preparation (API-27)
+    std::array<Scene::Owned::MeshHandle, 3> units{};
+    for (const int kind : {kCube, kSphere, kPlane})
+        if (!(units[static_cast<std::size_t>(kind)] = unitMesh(owner, kind)).valid())
+            return; // failed : the game stops
+    app_->sceneSystem().prepare(units);
+}
+
+void Game::adoptUnits(Scene &scene, std::array<orosmo::core::Handle<rd::Mesh>, 3> &units)
+{
+    for (std::size_t kind = 0; kind < units.size(); ++kind) // made by a preparation (API-27) : the scene's own from now on
+        if (const Scene::Owned::MeshHandle unit = std::exchange(units[kind], {}); unit.valid() && app_->resources().meshes.contains(unit))
+        {
+            if (scene.owned_->units[kind].valid()) // API-28 : made already (shapes of `loading`) : that one stays
+                (void)app_->resources().meshes.remove(unit);
+            else
+                scene.owned_->units[kind] = unit;
+        }
+}
+
+bool Game::setShapeInstanced(Scene &owner, Entity shape, bool instanced)
+{
+    app::MeshRenderer *renderer = app_->world().get(shape, app_->components().mesh);
+    const auto found = owner.owned_->shapes.find(keyOf(shape));
+    if (renderer == nullptr || found == owner.owned_->shapes.end())
+        return false; // a model, a light, a textured shape (drawn alone, G352), or not of this scene
+    const Scene::Owned::Key key = found->second;
+    const int kind = std::get<0>(key);
+    const bool now = renderer->mode == app::DrawMode::kInstanced;
+    if (now == instanced)
+        return true;
+    if (instanced)
+    {
+        const Scene::Owned::MeshHandle unit = unitMesh(owner, kind);
+        if (!unit.valid())
+            return true; // failed : the game stops
+        renderer = app_->world().get(shape, app_->components().mesh); // read again once the mesh is made
+        drawInstanced(*renderer, unit, kind, key);
+        if (const auto own = owner.owned_->own.find(keyOf(shape)); own != owner.owned_->own.end())
+        {
+            owner.owned_->spare[own->second.first].push_back(own->second.second); // for the next identical one
+            owner.owned_->own.erase(own);
+        }
+        return true;
+    }
+    const Scene::Owned::MeshHandle single = singleMesh(owner, key);
+    if (!single.valid())
+        return true;
+    renderer = app_->world().get(shape, app_->components().mesh);
+    renderer->mesh = single;
+    renderer->mode = app::DrawMode::kSingle;
+    renderer->size = Vec3{1.0f}; // the size and colour are in its own mesh
+    renderer->color = glm::vec4(1.0f);
+    if (app_->shadows() != nullptr)
+        owner.owned_->own.emplace(keyOf(shape), std::pair{key, single});
+    return true;
 }
 
 // ── Scene ────────────────────────────────────────────────────────────────────
@@ -1310,45 +1733,41 @@ Entity Scene::cube(const Shape &shape)
 {
     const Entity entity = allowedHere("cube") ? game_->spawnShape(*this, kCube, shape) : Entity{};
     game_->noteShape(entity, shape.size * 0.5f);
-    return entity;
+    return note(entity, ObjectKind::Cube);
 }
 Entity Scene::sphere(const Shape &shape)
 {
     const Entity entity = allowedHere("sphere") ? game_->spawnShape(*this, kSphere, shape) : Entity{};
     game_->noteShape(entity, shape.size * 0.5f);
-    return entity;
+    return note(entity, ObjectKind::Sphere);
 }
 Entity Scene::plane(const Shape &shape)
 {
     const Entity entity = allowedHere("plane") ? game_->spawnShape(*this, kPlane, shape) : Entity{};
     game_->noteShape(entity, {shape.size.x * 0.5f, 0.0f, shape.size.z * 0.5f});
-    return entity;
+    return note(entity, ObjectKind::Plane);
 }
 
-namespace
-{
-Entity placeModel(app::Application &application, orosmo::core::Handle<orosmo::anim::AnimatedModel> handle, const ModelDesc &desc)
+Entity Game::placeModel(orosmo::core::Handle<orosmo::anim::AnimatedModel> handle, const ModelDesc &desc)
 {
     app::AnimatedModelComponent component;
     component.model = handle;
-    component.castShadows = application.shadows() != nullptr;
+    component.castShadows = app_->shadows() != nullptr;
     scn::Transform transform = at(desc.position);
     transform.scale = Position(desc.scale);
-    return application.spawn(component, transform);
+    return spawnHere(component, transform);
 }
-} // namespace
 
-Entity Scene::model(const std::string &path, const ModelDesc &desc)
+// A model made (or not : the failure stops the game with `call`), placed and kept by the scene.
+Entity Scene::placeLoaded(orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> loaded, const ModelDesc &desc,
+                          const std::string &file, const std::string &call)
 {
-    if (!allowedHere("model"))
-        return Entity{};
-    auto loaded = app().loadAnimatedModel(assetPath(app(), path));
     if (!loaded)
     {
-        game_->fail("model " + path + ": " + loaded.error().message);
+        game_->fail(call + ": " + loaded.error().message);
         return Entity{};
     }
-    const Entity entity = game_->track(*this, placeModel(app(), *loaded, desc));
+    const Entity entity = game_->track(*this, game_->placeModel(*loaded, desc));
     if (entity == scn::kNullEntity)
         (void)app().resources().animatedModels.remove(*loaded);
     else
@@ -1357,32 +1776,263 @@ Entity Scene::model(const std::string &path, const ModelDesc &desc)
         if (const orosmo::anim::AnimatedModel *made = app().animatedModel(*loaded))
             owned_->spheres.emplace(keyOf(entity), sphereOfModel(made->model()));
     }
-    return entity;
+    return note(entity, ObjectKind::Model, file);
+}
+
+Entity Scene::model(const std::string &path, const ModelDesc &desc)
+{
+    if (!allowedHere("model"))
+        return Entity{};
+    const std::filesystem::path file = assetPath(app(), path);
+    if (const auto job = game_->collect(*this, Preload::Kind::Model, path, file.generic_string(), file)) // API-32 : it comes later
+        return note(waitFor({.kind = Preload::Kind::Model, .name = path, .key = file.generic_string(), .job = *job, .due = game_->desyncDue()},
+                            Position(desc.position), desc.scale),
+                    ObjectKind::Model, path);
+    return placeLoaded(game_->modelFromFile(*this, file), desc, path, "model " + path);
 }
 
 Entity Scene::model(orosmo::assets::Model data, const ModelDesc &desc)
 {
     if (!allowedHere("model"))
         return Entity{};
-    auto added = app().addAnimatedModel(std::move(data));
-    if (!added)
-    {
-        game_->fail("model: " + added.error().message);
-        return Entity{};
-    }
-    const Entity entity = game_->track(*this, placeModel(app(), *added, desc));
-    if (entity == scn::kNullEntity)
-        (void)app().resources().animatedModels.remove(*added);
-    else
-    {
-        owned_->models.emplace(keyOf(entity), *added);
-        if (const orosmo::anim::AnimatedModel *made = app().animatedModel(*added))
-            owned_->spheres.emplace(keyOf(entity), sphereOfModel(made->model()));
-    }
-    return entity;
+    return placeLoaded(app().addAnimatedModel(std::move(data)), desc, {}, "model");
 }
 
 MeshSource mesh(orosmo::assets::Model data) { return {{}, std::make_shared<const orosmo::assets::Model>(std::move(data))}; }
+
+// ── Objects and groups described by files (API-22) ───────────────────────────
+
+namespace as = orosmo::assets;
+
+// An object read from a file (`object`, or an entry of `loadGroup`), where it goes, and what its own file sets.
+struct Scene::FileObject
+{
+    std::string name; // its file : messages, and the key of its texture
+    const as::LoadedObject *object = nullptr;
+    as::ShadowParams own;
+    as::Transform place; // world : position, rotation (degrees), scale (multiplies the file's)
+};
+
+namespace
+{
+as::AssetFiles toAssets(AssetFiles files) { return files == AssetFiles::Compiled ? as::AssetFiles::kCompiled : as::AssetFiles::kSources; }
+
+std::vector<DetailLevel> levelsOf(const std::vector<as::LoadedLevel> &levels)
+{
+    std::vector<DetailLevel> out;
+    out.reserve(levels.size());
+    for (const as::LoadedLevel &level : levels)
+        out.push_back({MeshSource{{}, level.model}, level.distance});
+    return out;
+}
+
+Shadow importanceFlag(as::ShadowImportance importance)
+{
+    return importance == as::ShadowImportance::kHero ? Shadow::Hero : importance == as::ShadowImportance::kMinor ? Shadow::Minor : Shadow::Normal;
+}
+} // namespace
+
+AssetFiles Game::assetFiles() const noexcept
+{
+    if (assetFiles_ != AssetFiles::Auto)
+        return assetFiles_;
+#if defined(NDEBUG)
+    return AssetFiles::Compiled; // the final build : what `make release` compiled
+#else
+    return AssetFiles::Sources;
+#endif
+}
+
+Game &Game::setAssetDirectory(std::filesystem::path directory)
+{
+    assetDirectory_ = std::move(directory);
+    return *this;
+}
+
+std::filesystem::path Game::assetDirectory() const
+{
+    if (!assetDirectory_.empty())
+        return assetDirectory_;
+    // Like the resources : beside the program for the final build (bin/release/assets, mirrored by `make assets`) ; the sources
+    // of the project for the others (the program is in <project>/bin/<debug|dev>/), else `assets/` where the program is started.
+    const std::filesystem::path bin = orosmo::core::system::executablePath().parent_path();
+    if (assetFiles() == AssetFiles::Compiled)
+        return bin / "assets";
+    std::error_code ignored;
+    const std::filesystem::path project = bin.parent_path().parent_path() / "assets";
+    if (std::filesystem::is_directory(project, ignored) || !std::filesystem::is_directory("assets", ignored))
+        return project;
+    return std::filesystem::absolute("assets", ignored);
+}
+
+Entity Scene::spawnFile(const FileObject &file, GroupState *group, std::uint32_t id)
+{
+    const bool into = !game_->graft_.isNull(); // API-32 : into the placeholder of `object`, whose place stays
+    const as::LoadedObject &o = *file.object;
+    const Vec3 scale = file.place.scale * o.scale;
+    Entity made{};
+    if (o.shape)
+    {
+        const int kind = *o.shape == as::ShapeKind::kCube ? kCube : *o.shape == as::ShapeKind::kSphere ? kSphere : kPlane;
+        // A shape of size 1, scaled as a model is : `scale()` reads what the file says, and shadows and sounds follow the scale.
+        Shape shape{.position = file.place.position, .size = Vec3{1.0f}, .color = {o.tint.x, o.tint.y, o.tint.z, o.tint.w}};
+        if (!o.shapeTexture.empty())
+            shape.texture = "asset:" + file.name; // names the image read with the file, in the cache of the textures
+        made = game_->spawnShape(*this, kind, shape, o.shapeTexture);
+        game_->noteShape(made, kind == kPlane ? Vec3{0.5f, 0.0f, 0.5f} : Vec3{0.5f});
+        if (!made.isNull() && scale != Vec3{1.0f})
+            setScale(made, scale);
+    }
+    else if (o.model) // the one made in advance by a preparation, if any (API-27)
+        made = placeLoaded(game_->modelFromData(*this, o.model), ModelDesc{file.place.position, scale}, {}, "model");
+    else
+        game_->fail("object " + file.name + ": the file gives no mesh and no shape");
+    if (made.isNull())
+        return Entity{};
+    if (into) // the scale it had (the one asked, or set since) times the file's
+        setScale(made, scale);
+    note(made, ObjectKind::File, file.name);
+    if (file.place.rotation != Vec3{0.0f})
+        setRotation(made, file.place.rotation);
+    if (group != nullptr)
+        joinGroup(*group, id, made, kEverySetting);
+
+    // What the object's own file sets is its choice (it wins over the group) ; the rest came from the `defaults` of the groups
+    // that hold it, applied as a group does. The ready-made setting first : `mode` and `maxDistance` written beside win.
+    const auto part = [&](Shadow flags, bool own) { (void)applyShadow(made, flags, own, true); };
+    if (o.cast)
+        part(*o.cast ? Shadow::Cast : Shadow::NoCast, file.own.cast.has_value());
+    if (o.isStatic)
+    {
+        if (o.shape)
+            part(*o.isStatic ? Shadow::Static : Shadow::Dynamic, file.own.isStatic.has_value());
+        else if (file.own.isStatic) // from a group's `defaults` : what a group does with a model (nothing), silently
+            LOG_WARNING("object ", file.name, ": shadow.static concerns shapes, not models (ignored)");
+    }
+    if (o.receive)
+        part(*o.receive ? Shadow::Receive : Shadow::NoReceive, file.own.receive.has_value());
+    if (o.importance)
+        part(importanceFlag(*o.importance), file.own.importance.has_value());
+    if (o.mode)
+        part(*o.mode == as::ShadowMode::kDedicated ? Shadow::Dedicated : Shadow::Ordinary, file.own.mode.has_value());
+    if (o.maxDistance)
+    {
+        shadowDistance(made) = *o.maxDistance > 0.0f ? *o.maxDistance : 0.0f;
+        if (file.own.maxDistance)
+            choose(made, bitOf(GroupSetting::ShadowDistance));
+    }
+    if (!o.lod.empty() && setDetails(made, levelsOf(o.lod), false))
+        choose(made, bitOf(GroupSetting::Lod));
+    if (!o.shadowLod.empty() && setDetails(made, levelsOf(o.shadowLod), true))
+        choose(made, bitOf(GroupSetting::ShadowLod));
+    return handle(made);
+}
+
+Entity Scene::object(const std::string &name, const ModelDesc &desc)
+{
+    if (!allowedHere("object"))
+        return Entity{};
+    const auto stem = as::assetStem(name);
+    if (const auto job = game_->collect(*this, Preload::Kind::Object, name, stem ? *stem : name, {})) // API-32 : it comes later
+        return note(waitFor({.kind = Preload::Kind::Object, .name = name, .key = stem ? *stem : name, .job = *job, .due = game_->desyncDue()},
+                            Position(desc.position), desc.scale),
+                    ObjectKind::File, name);
+    std::shared_ptr<const as::LoadedObject> opened = game_->preparedObject(*this, name); // read in advance (API-27)
+    if (!opened)
+    {
+        ++game_->loads_.fromFiles;
+        auto read = as::openObject(game_->assetDirectory(), name, toAssets(game_->assetFiles()));
+        if (!read)
+        {
+            game_->fail("object \"" + name + "\": " + read.error().message);
+            return Entity{};
+        }
+        opened = std::make_shared<const as::LoadedObject>(std::move(*read));
+    }
+    FileObject file{name, opened.get(), as::shadowParamsOf(*opened), as::Transform{desc.position, Vec3{0.0f}, desc.scale}};
+    return spawnFile(file, nullptr, 0);
+}
+
+Group Scene::loadGroup(const std::string &name, const Placement &where)
+{
+    if (!allowedHere("loadGroup"))
+        return {};
+    if (link_ == nullptr)
+    {
+        LOG_WARNING("loadGroup: a group belongs in start() or later, not in the constructor");
+        return {};
+    }
+    const auto stem = as::assetStem(name);
+    if (const auto job = game_->collect(*this, Preload::Kind::Group, name, stem ? *stem : name, {}))
+    {
+        // API-32 : the group now, its objects when its file has arrived.
+        const Group made = group("");
+        owned_->waiting.push_back({.kind = Preload::Kind::Group, .name = name, .key = stem ? *stem : name, .job = *job,
+                                   .due = game_->desyncDue(), .group = made.id_, .generation = made.generation_, .where = where,
+                                   .origin = owned_->groups[made.id_].origin});
+        return made;
+    }
+    std::shared_ptr<const as::OpenedGroup> opened = game_->preparedGroup(*this, name); // read in advance (API-27)
+    if (!opened)
+    {
+        ++game_->loads_.fromFiles;
+        auto read = as::openGroup(game_->assetDirectory(), name, toAssets(game_->assetFiles()));
+        if (!read)
+        {
+            game_->fail("group \"" + name + "\": " + read.error().message);
+            return {};
+        }
+        opened = std::make_shared<const as::OpenedGroup>(std::move(*read));
+    }
+    const Group made = group(""); // a new one each time, named below
+    if (!fillGroup(*opened, made.id_, where, false))
+    {
+        made.destroy(); // what was made goes ; the failure is reported
+        return {};
+    }
+    return made;
+}
+
+bool Scene::fillGroup(const as::OpenedGroup &opened, std::uint32_t id, const Placement &where, bool keep)
+{
+    {
+        GroupState &state = owned_->groups[id];
+        if (!keep || state.name.empty())
+            state.name = opened.name;
+        // The `defaults` of the file : the settings of the group, the same as `Group::setShadow` / `setShadowMaxDistance`.
+        // `keep` (API-32, arrived after the scene started) : what the game set on the group meanwhile wins.
+        const GroupState mine = state; // what the game had set before the file arrived
+        const auto set = [keep](auto &field, const auto &own, auto value) {
+            if (!keep || !own)
+                field = value;
+        };
+        const as::ShadowParams &common = opened.defaults;
+        if (common.cast)
+            set(state.cast, mine.cast, *common.cast);
+        if (common.isStatic)
+            set(state.fixed, mine.fixed, *common.isStatic);
+        if (common.receive)
+            set(state.receive, mine.receive, *common.receive);
+        if (common.importance)
+        {
+            set(state.dedicated, mine.dedicated, *common.importance == as::ShadowImportance::kHero);
+            set(state.maxDistance, mine.maxDistance, *common.importance == as::ShadowImportance::kMinor ? 15.0f : -1.0f);
+        }
+        if (common.mode)
+            set(state.dedicated, mine.dedicated, *common.mode == as::ShadowMode::kDedicated);
+        if (common.maxDistance)
+            set(state.maxDistance, mine.maxDistance, *common.maxDistance > 0.0f ? *common.maxDistance : 0.0f);
+    }
+    const as::Placement fromCode{where.position, where.rotation, where.scale};
+    owned_->groups[id].origin = Position(as::placeEntry(opened.placement, as::Transform{}, fromCode).position);
+    for (const as::OpenedEntry &entry : opened.entries)
+    {
+        const FileObject file{entry.path, entry.object.get(), entry.own, as::placeEntry(opened.placement, entry.local, fromCode)};
+        if (spawnFile(file, &owned_->groups[id], id).isNull())
+            return false;
+    }
+    return true;
+}
 
 namespace
 {
@@ -1399,12 +2049,22 @@ template <class Level> std::size_t levelFor(const std::vector<Level> &levels, do
 
 bool Scene::setLod(Entity model, std::vector<DetailLevel> levels)
 {
-    return allowedHere("setLod") && setDetails(model, std::move(levels), false);
+    if (allowedHere("setLod") && later(model, [model, levels](Scene &s) { (void)s.setLod(model, levels); }))
+        return true; // API-32 : when the model arrives
+    if (!allowedHere("setLod") || !setDetails(model, std::move(levels), false))
+        return false;
+    choose(model, bitOf(GroupSetting::Lod));
+    return true;
 }
 
 bool Scene::setShadowLod(Entity object, std::vector<DetailLevel> levels)
 {
-    return allowedHere("setShadowLod") && setDetails(object, std::move(levels), true);
+    if (allowedHere("setShadowLod") && later(object, [object, levels](Scene &s) { (void)s.setShadowLod(object, levels); }))
+        return true; // API-32 : when the object arrives
+    if (!allowedHere("setShadowLod") || !setDetails(object, std::move(levels), true))
+        return false;
+    choose(object, bitOf(GroupSetting::ShadowLod));
+    return true;
 }
 
 bool Scene::setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow)
@@ -1435,8 +2095,8 @@ bool Scene::setDetails(Entity object, std::vector<DetailLevel> levels, bool shad
     std::vector<Owned::Level> loaded;
     for (DetailLevel &level : levels)
     {
-        auto handle = level.mesh.data ? app().addAnimatedModel(orosmo::assets::Model(*level.mesh.data))
-                                      : app().loadAnimatedModel(assetPath(app(), level.mesh.file));
+        auto handle = level.mesh.data ? game_->modelFromData(*this, level.mesh.data) // made in advance, or from the data (API-27)
+                                      : game_->modelFromFile(*this, assetPath(app(), level.mesh.file));
         if (!handle)
         {
             for (const Owned::Level &made : loaded)
@@ -1554,6 +2214,8 @@ bool Scene::play(Entity entity, const std::string &clip, bool loop, float speed)
 {
     if (!allowedHere("play"))
         return false;
+    if (later(entity, [entity, clip, loop, speed](Scene &s) { (void)s.play(entity, clip, loop, speed); }))
+        return true; // API-32 : when the model arrives
     const auto found = owned_->models.find(keyOf(entity));
     orosmo::anim::AnimatedModel *animated = found != owned_->models.end() ? app().animatedModel(found->second) : nullptr;
     if (animated == nullptr)
@@ -1586,6 +2248,8 @@ std::vector<std::string> Scene::animations(Entity entity)
     std::vector<std::string> names;
     if (!allowedHere("animations"))
         return names;
+    if (const Waiting *waiting = waitingFor(entity)) // API-32 : its clips come with its file
+        early(*waiting, "animations");
     const auto found = owned_->models.find(keyOf(entity));
     if (found != owned_->models.end())
         if (const orosmo::anim::AnimatedModel *animated = app().animatedModel(found->second))
@@ -1622,6 +2286,10 @@ void Game::forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasi
 void Scene::forget(Entity entity)
 {
     std::erase(owned_->entities, entity);
+    std::erase_if(owned_->waiting, [&](const Waiting &w) { return !w.entity.isNull() && keyOf(w.entity) == keyOf(entity); }); // API-32
+    forgetNote(entity);
+    leaveGroup(entity);
+    owned_->chosen.erase(keyOf(entity));
     dropDetails(entity);
     owned_->shadows.erase(keyOf(entity));
     owned_->spheres.erase(keyOf(entity));
@@ -1643,6 +2311,7 @@ void Scene::forget(Entity entity)
         owned_->spare[found->second.first].push_back(found->second.second);
         owned_->own.erase(found);
     }
+    owned_->shapes.erase(keyOf(entity));
 }
 
 bool Scene::exists(Entity entity) const { return allowedHere("exists") && game_->app_->world().alive(entity); }
@@ -1763,17 +2432,43 @@ void Scene::rotate(Entity entity, Vec3 degrees)
         transform->rotation = glm::normalize(orosmo::core::DQuat(glm::radians(Position(degrees))) * transform->rotation);
 }
 
-void Scene::setVisible(Entity entity, bool visible)
+bool Scene::applyVisible(Entity entity, bool visible)
 {
-    if (!allowedHere("setVisible"))
-        return;
     scn::World &world = app().world();
     if (app::MeshRenderer *mesh = world.get(entity, app().components().mesh))
         mesh->visible = visible;
     else if (app::AnimatedModelComponent *model = world.get(entity, app().components().animatedModel))
         model->visible = visible;
     else
+        return false;
+    return true;
+}
+
+void Scene::setVisible(Entity entity, bool visible)
+{
+    if (!allowedHere("setVisible") || later(entity, [entity, visible](Scene &s) { s.setVisible(entity, visible); }))
+        return;
+    if (!applyVisible(entity, visible))
         LOG_WARNING("setVisible: this object does not exist or cannot be seen");
+    else
+        choose(entity, bitOf(GroupSetting::Visible));
+}
+
+void Scene::setInstanced(Entity shape, bool instanced)
+{
+    if (!allowedHere("setInstanced") || later(shape, [shape, instanced](Scene &s) { s.setInstanced(shape, instanced); }))
+        return;
+    if (!app().world().alive(shape) || !game_->setShapeInstanced(*this, shape, instanced))
+        LOG_WARNING("setInstanced: only the cubes, spheres and planes of this scene without a texture can be drawn with others "
+                    "(models and textured shapes are always drawn alone)");
+}
+
+bool Scene::instancedOf(Entity shape) const
+{
+    if (!allowedHere("instancedOf"))
+        return false;
+    const app::MeshRenderer *mesh = std::as_const(game_->app_->world()).get(shape, game_->app_->components().mesh);
+    return mesh != nullptr && mesh->mode == app::DrawMode::kInstanced;
 }
 
 bool Scene::visibleOf(Entity entity) const
@@ -1819,7 +2514,7 @@ Entity Scene::sunLight(Vec3 direction, Color color, float intensity)
     light.intensity = intensity;
     light.direction = direction;
     light.castShadows = app().shadows() != nullptr;
-    return game_->track(*this, app().spawn(light));
+    return note(game_->track(*this, app().spawn(light)), ObjectKind::SunLight);
 }
 
 Entity Scene::pointLight(Vec3 where, Color color, float intensity, float range)
@@ -1831,7 +2526,7 @@ Entity Scene::pointLight(Vec3 where, Color color, float intensity, float range)
     light.color = {color.r, color.g, color.b};
     light.intensity = intensity;
     light.range = range;
-    return game_->track(*this, app().spawn(light, at(where)));
+    return note(game_->track(*this, app().spawn(light, at(where))), ObjectKind::PointLight);
 }
 
 Entity Scene::ambientLight(float intensity, Color color)
@@ -1842,7 +2537,7 @@ Entity Scene::ambientLight(float intensity, Color color)
     light.type = rd::LightType::kAmbient;
     light.color = {color.r, color.g, color.b};
     light.intensity = intensity;
-    return game_->track(*this, app().spawn(light));
+    return note(game_->track(*this, app().spawn(light)), ObjectKind::AmbientLight);
 }
 
 void Scene::placeCamera(Vec3 where, Vec3 lookingAt)
@@ -1896,7 +2591,84 @@ void Scene::every(float seconds, std::function<void()> code)
     });
 }
 
+void Scene::after(float seconds, std::function<void()> code)
+{
+    if (!allowedHere("after") || !code)
+        return;
+    const double wait = std::isfinite(seconds) && seconds > 0.0f ? static_cast<double>(seconds) : 0.0;
+    waits_.push_back({game_->stepClock_ + wait, std::move(code)});
+}
+
+bool Game::runWaits(Scene &scene)
+{
+    if (scene.waits_.empty())
+        return true;
+    // A step is a whole number of nanoseconds (1/60 s : 16 666 666 ns) : their sum falls short of the time asked by a few
+    // nanoseconds per step. A tenth of a millisecond of slack (a step lasts 1 ms at least) covers 150 000 steps of 60 per second.
+    constexpr double kSlack = 1.0e-4;
+    const double now = stepClock_ + kSlack;
+    std::vector<Scene::Wait> due;
+    std::erase_if(scene.waits_, [&](Scene::Wait &wait) {
+        if (wait.due > now)
+            return false;
+        due.push_back(std::move(wait));
+        return true;
+    });
+    // By their time, then in the order of the calls. Held here : the code may call `after` again, or the scene may go.
+    std::stable_sort(due.begin(), due.end(), [](const Scene::Wait &a, const Scene::Wait &b) { return a.due < b.due; });
+    const std::shared_ptr<Link> link = link_.lock();
+    for (Scene::Wait &wait : due)
+    {
+        wait.code();
+        if (!link || link->game == nullptr || app_ == nullptr) // detached by that code : the scene is gone
+            return false;
+    }
+    return true;
+}
+
 FrameStats Scene::frameStats() const { return game_->stats_; }
+PhysicsStats Scene::physicsStats() const { return game_->physics_; }
+
+void Game::measureFrame(const app::FrameTime &time)
+{
+    using Clock = std::chrono::steady_clock;
+    const auto now = Clock::now();
+    frameAlpha_ = time.alpha;
+    frameStep_ = time.fixedStep;
+    // The steps of this picture ran between the end of `onFrameStart` and now.
+    physics_.physicsMilliseconds =
+        frameStarted_ != Clock::time_point{} ? std::chrono::duration<double, std::milli>(now - frameStarted_).count() : 0.0;
+    physicsNow_.dt = time.dt;
+    physicsNow_.steps = time.steps;
+    physicsFrames_.push_back(std::exchange(physicsNow_, {}));
+    // The last second of the game (at least the last picture).
+    double span = 0.0;
+    for (const PhysicsFrame &frame : physicsFrames_)
+        span += frame.dt;
+    while (physicsFrames_.size() > 1 && span - physicsFrames_.front().dt >= 1.0)
+    {
+        span -= physicsFrames_.front().dt;
+        physicsFrames_.pop_front();
+    }
+    long long steps = 0;
+    double spent = 0.0;
+    double longest = 0.0;
+    for (const PhysicsFrame &frame : physicsFrames_)
+    {
+        steps += frame.steps;
+        spent += frame.stepSum;
+        longest = std::max(longest, frame.stepMax);
+    }
+    const orosmo::sim::Simulation &simulation = app_->simulation();
+    physics_.rate = sceneRate_;
+    physics_.stepsPerSecond = span > 0.0 ? static_cast<double>(steps) / span : 0.0;
+    physics_.stepsPerFrame = static_cast<double>(steps) / static_cast<double>(physicsFrames_.size());
+    physics_.stepsLastFrame = time.steps;
+    physics_.stepMilliseconds = steps > 0 ? spent / static_cast<double>(steps) : 0.0;
+    physics_.stepMaxMilliseconds = longest;
+    physics_.droppedSteps = simulation.droppedSteps() - droppedAtAttach_;
+    physics_.lagMilliseconds = time.alpha * time.fixedStep * 1000.0;
+}
 const std::string &Scene::sceneName() const { return game_->sceneName_; }
 
 ViewHost *Scene::overlayHost()
@@ -1913,21 +2685,21 @@ ViewHost *Scene::overlayHost()
     return overlay_;
 }
 
-Scene *Monitor::currentScene() const { return game_->scene_.get(); }
+Scene *Monitor::currentScene() const { return game_->scene_ && game_->scene_->started_ ? game_->scene_.get() : nullptr; }
 
-bool Scene::started(std::string_view name) const
+bool Scene::pressed(std::string_view name) const
 {
     const Actions::Action *action = game_->findAction(*this, name);
     return action != nullptr && (game_->inFixedStep_ ? action->latched : action->pressed);
 }
 
-bool Scene::active(std::string_view name) const
+bool Scene::held(std::string_view name) const
 {
     const Actions::Action *action = game_->findAction(*this, name);
     return action != nullptr && action->down;
 }
 
-bool Scene::ended(std::string_view name) const
+bool Scene::released(std::string_view name) const
 {
     const Actions::Action *action = game_->findAction(*this, name);
     return action != nullptr && (game_->inFixedStep_ ? action->latchedRelease : action->released);
@@ -1959,22 +2731,48 @@ template <class T> T *componentOf(app::Application &application, scn::ComponentT
 }
 } // namespace
 
+bool Scene::applyCast(Entity object, bool casts)
+{
+    scn::World &world = app().world();
+    const app::RenderComponentTypes &types = app().components();
+    const bool on = casts && app().shadows() != nullptr;
+    if (app::MeshRenderer *mesh = world.get(object, types.mesh))
+        mesh->castShadows = on;
+    else if (app::AnimatedModelComponent *model = world.get(object, types.animatedModel))
+        model->castShadows = on;
+    else if (app::LightComponent *light = world.get(object, types.light))
+        light->castShadows = on;
+    else
+        return false;
+    if (const auto found = owned_->shadows.find(keyOf(object)); found != owned_->shadows.end())
+        found->second.casts = found->second.written = on;
+    return true;
+}
+
+bool Scene::applyStatic(Entity object, bool fixed)
+{
+    app::MeshRenderer *mesh = app().world().get(object, app().components().mesh);
+    if (mesh != nullptr)
+        mesh->staticShadow = fixed;
+    return mesh != nullptr;
+}
+
+void Scene::choose(Entity object, std::uint32_t settings)
+{
+    if (settings != 0 && !object.isNull())
+        owned_->chosen[keyOf(object)] |= settings;
+}
+
 void Scene::setCastShadows(Entity shape, bool casts)
 {
     if (allowedHere("setCastShadows"))
-        if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, shape, "setCastShadows"))
-        {
-            mesh->castShadows = casts && app().shadows() != nullptr;
-            if (const auto found = owned_->shadows.find(keyOf(shape)); found != owned_->shadows.end())
-                found->second.casts = found->second.written = mesh->castShadows;
-        }
+        setShadow(shape, casts ? Shadow::Cast : Shadow::NoCast);
 }
 
 void Scene::setStatic(Entity shape, bool fixed)
 {
     if (allowedHere("setStatic"))
-        if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, shape, "setStatic"))
-            mesh->staticShadow = fixed;
+        setShadow(shape, fixed ? Shadow::Static : Shadow::Dynamic);
 }
 
 void Scene::setShadowCached(Entity light, bool cached)
@@ -2005,19 +2803,26 @@ void Scene::setShadowResolution(Entity light, ShadowResolution pixels)
         }
 }
 
-void Scene::setShadow(Entity object, Shadow shadow)
+bool Scene::applyReceive(Entity object, bool receives)
 {
-    if (!allowedHere("setShadow"))
-        return;
+    scn::World &world = app().world();
+    const app::RenderComponentTypes &types = app().components();
+    if (app::MeshRenderer *mesh = world.get(object, types.mesh))
+        mesh->receiveShadows = receives;
+    else if (app::AnimatedModelComponent *model = world.get(object, types.animatedModel))
+        model->receiveShadows = receives;
+    else
+        return false;
+    return true;
+}
+
+bool Scene::applyDedicated(Entity object, bool dedicated)
+{
     const auto sphere = owned_->spheres.find(keyOf(object));
     if (sphere == owned_->spheres.end() || !app().world().alive(object))
-    {
-        LOG_WARNING("setShadow: this object is not a shape or model of this scene");
-        return;
-    }
+        return false;
     if (app().shadows() == nullptr)
-        return;
-    const bool dedicated = shadow == Shadow::Dedicated;
+        return true;
     const Vec3 center(sphere->second);
     const float radius = dedicated ? sphere->second.w : 0.0f;
     if (app::MeshRenderer *shape = app().world().get(object, app().components().mesh))
@@ -2038,20 +2843,93 @@ void Scene::setShadow(Entity object, Shadow shadow)
         LOG_WARNING("setShadow: more than 8 objects with a dedicated shadow : each one costs a picture, and those without room "
                     "keep the ordinary shadow");
     }
+    return true;
+}
+
+void Scene::setShadow(Entity object, Shadow flags)
+{
+    if (allowedHere("setShadow") && !later(object, [object, flags](Scene &s) { s.setShadow(object, flags); }))
+        (void)applyShadow(object, flags, true, true);
+}
+
+// All or nothing : a flag that does not suit the object, or two that contradict, change nothing.
+bool Scene::applyShadow(Entity object, Shadow flags, bool mark, bool log)
+{
+    const auto refuse = [log](const char *why) {
+        if (log)
+            LOG_WARNING(std::string("setShadow: ") + why);
+        return false;
+    };
+    const auto named = [flags](Shadow one) { return has(flags, one); };
+    if ((named(Shadow::Ordinary) && named(Shadow::Dedicated)) || (named(Shadow::Cast) && named(Shadow::NoCast)) ||
+        (named(Shadow::Receive) && named(Shadow::NoReceive)) || (named(Shadow::Static) && named(Shadow::Dynamic)) ||
+        (named(Shadow::Cached) && named(Shadow::Uncached)))
+        return refuse("two opposite flags in one call (nothing changed)");
+    const int ranks = static_cast<int>(named(Shadow::Hero)) + static_cast<int>(named(Shadow::Normal)) + static_cast<int>(named(Shadow::Minor));
+    if (ranks > 1)
+        return refuse("Hero, Normal and Minor exclude each other (nothing changed)");
+    const scn::World &world = std::as_const(app().world());
+    const app::RenderComponentTypes &types = app().components();
+    const bool shape = world.get(object, types.mesh) != nullptr;
+    const bool model = world.get(object, types.animatedModel) != nullptr;
+    const bool light = world.get(object, types.light) != nullptr;
+    if (!shape && !model && !light)
+        return refuse("this object does not exist or is not a shape, a model or a light");
+    const bool picture = named(Shadow::Ordinary) || named(Shadow::Dedicated) || ranks == 1;
+    if (light && named(Shadow::NoReceive)) // `Receive` on a light : accepted, as before (nothing to change)
+        return refuse("NoReceive concerns shapes and models, not lights");
+    if (light && (picture || named(Shadow::Static) || named(Shadow::Dynamic)))
+        return refuse("Static, Dynamic, Ordinary, Dedicated, Hero, Normal and Minor concern shapes and models, not lights");
+    if (!light && (named(Shadow::Cached) || named(Shadow::Uncached)))
+        return refuse("Cached and Uncached concern lights");
+    if (model && (named(Shadow::Static) || named(Shadow::Dynamic)))
+        return refuse("Static and Dynamic concern shapes, not models");
+    if (picture && !owned_->spheres.contains(keyOf(object)))
+        return refuse("this object is not a shape or model of this scene");
+
+    std::uint32_t chosenNow = 0;
+    if (named(Shadow::Cast) || named(Shadow::NoCast))
+    {
+        (void)applyCast(object, named(Shadow::Cast));
+        chosenNow |= bitOf(GroupSetting::Cast);
+    }
+    if (named(Shadow::Static) || named(Shadow::Dynamic))
+    {
+        (void)applyStatic(object, named(Shadow::Static));
+        chosenNow |= bitOf(GroupSetting::Static);
+    }
+    if (!light && (named(Shadow::Receive) || named(Shadow::NoReceive)))
+    {
+        (void)applyReceive(object, named(Shadow::Receive));
+        chosenNow |= bitOf(GroupSetting::Receive);
+    }
+    if (light && (named(Shadow::Cached) || named(Shadow::Uncached)))
+        if (app::LightComponent *component = app().world().get(object, types.light))
+            component->shadowCached = named(Shadow::Cached);
+    if (ranks == 1) // first : `Minor | Dedicated` is Dedicated, with the distance of Minor
+    {
+        (void)applyDedicated(object, named(Shadow::Hero));
+        // Hero and Normal have no distance of their own : the one of the scene or of the game applies to them.
+        shadowDistance(object) = named(Shadow::Minor) ? 15.0f : -1.0f;
+        chosenNow |= bitOf(GroupSetting::Dedicated) | bitOf(GroupSetting::ShadowDistance);
+    }
+    if (named(Shadow::Ordinary) || named(Shadow::Dedicated))
+    {
+        (void)applyDedicated(object, named(Shadow::Dedicated));
+        chosenNow |= bitOf(GroupSetting::Dedicated);
+    }
+    if (mark)
+        choose(object, chosenNow);
+    return true;
 }
 
 void Scene::setShadowImportance(Entity object, ShadowImportance importance)
 {
-    if (!allowedHere("setShadowImportance"))
+    if (!allowedHere("setShadowImportance") ||
+        later(object, [object, importance](Scene &s) { s.setShadowImportance(object, importance); }))
         return;
-    if (!owned_->spheres.contains(keyOf(object)) || !app().world().alive(object))
-    {
-        LOG_WARNING("setShadowImportance: this object is not a shape or model of this scene");
-        return;
-    }
-    setShadow(object, importance == ShadowImportance::Hero ? Shadow::Dedicated : Shadow::Ordinary);
-    // Hero and Normal have no distance of their own : the one of the scene or of the game applies to them.
-    shadowDistance(object) = importance == ShadowImportance::Minor ? 15.0f : -1.0f;
+    const Shadow flag = importance == ShadowImportance::Hero ? Shadow::Hero : importance == ShadowImportance::Minor ? Shadow::Minor : Shadow::Normal;
+    (void)applyShadow(object, flag, true, true);
 }
 
 void Scene::setShadowPriority(Entity light, int priority)
@@ -2063,8 +2941,11 @@ void Scene::setShadowPriority(Entity light, int priority)
 
 void Scene::setShadowMaxDistance(Entity object, float metres)
 {
-    if (allowedHere("setShadowMaxDistance"))
+    if (allowedHere("setShadowMaxDistance") && !later(object, [object, metres](Scene &s) { s.setShadowMaxDistance(object, metres); }))
+    {
         shadowDistance(object) = metres > 0.0f ? metres : 0.0f;
+        choose(object, bitOf(GroupSetting::ShadowDistance));
+    }
 }
 
 float &Scene::shadowDistance(Entity object)
@@ -2138,10 +3019,41 @@ void Game::applyShadowDistances(Scene &scene)
     }
 }
 
-void Scene::changeScene(std::string name)
+void Scene::changeScene(std::string name, SceneChange change)
 {
-    if (allowedHere("changeScene"))
-        game_->nextScene_ = std::move(name);
+    if (!allowedHere("changeScene"))
+        return;
+    game_->nextScene_ = std::move(name);
+    game_->nextChange_ = std::move(change);
+    game_->nextPrepare_ = false;
+}
+
+
+void Scene::changeSceneWhenReady(std::string name)
+{
+    if (!allowedHere("changeSceneWhenReady"))
+        return;
+    game_->nextScene_ = std::move(name);
+    game_->nextChange_ = {.whileLoading = WhileLoading::Stay};
+    game_->nextPrepare_ = true;
+}
+
+bool Scene::sceneReady(std::string_view name) const { return game_->sceneReady(name); }
+
+const std::string &Scene::loadingTarget() const { return game_->loadingTarget_; }
+
+void Scene::prepareScene(const std::string &name)
+{
+    if (allowedHere("prepareScene"))
+        game_->prepareScene(name);
+}
+
+SceneProgress Scene::sceneProgress(std::string_view name) const { return game_->sceneProgress(name); }
+
+void Scene::dropPreparedScene(std::string_view name)
+{
+    if (allowedHere("dropPreparedScene"))
+        game_->dropPreparedScene(name);
 }
 void Scene::quit()
 {
@@ -2162,6 +3074,882 @@ void Scene::hideView()
     }
     if (auto cleared = app().views().clear(); !cleared)
         LOG_WARNING("hideView: ", cleared.error().message);
+}
+
+// ── Groups ───────────────────────────────────────────────────────────────────
+
+Group Scene::group(std::string name)
+{
+    if (!allowedHere("group"))
+        return {};
+    if (link_ == nullptr)
+    {
+        LOG_WARNING("group: a group belongs in start() or later, not in the constructor");
+        return {};
+    }
+    if (!name.empty())
+        for (std::size_t i = 0; i < owned_->groups.size(); ++i)
+            if (owned_->groups[i].alive && owned_->groups[i].name == name)
+                return groupHandle(static_cast<std::uint32_t>(i));
+    std::size_t id = 0;
+    while (id < owned_->groups.size() && owned_->groups[id].alive)
+        ++id;
+    if (id == owned_->groups.size())
+        owned_->groups.emplace_back();
+    GroupState &made = owned_->groups[id];
+    made.alive = true;
+    made.name = std::move(name);
+    return groupHandle(static_cast<std::uint32_t>(id));
+}
+
+Group Scene::groupHandle(std::uint32_t id) const
+{
+    Group group;
+    group.link_ = link_;
+    group.serial_ = serial_;
+    group.id_ = id;
+    group.generation_ = owned_->groups[id].generation;
+    return group;
+}
+
+Scene::GroupState *Scene::groupState(const Group &group, const char *call)
+{
+    if (group.id_ < owned_->groups.size() && owned_->groups[group.id_].alive && owned_->groups[group.id_].generation == group.generation_)
+        return &owned_->groups[group.id_];
+    if (call != nullptr)
+        LOG_WARNING(std::string("Group::") + call + ": this group no longer exists (destroyed, dissolved, or never made)");
+    return nullptr;
+}
+
+void Scene::joinGroup(GroupState &state, std::uint32_t id, Entity object, std::uint32_t only)
+{
+    state.members.push_back(handle(object));
+    owned_->groupOf[keyOf(object)] = id;
+    applyGroup(state, object, only);
+}
+
+void Scene::leaveGroup(Entity object)
+{
+    const auto found = owned_->groupOf.find(keyOf(object));
+    if (found == owned_->groupOf.end())
+        return;
+    if (found->second < owned_->groups.size())
+        std::erase(owned_->groups[found->second].members, object);
+    owned_->groupOf.erase(found);
+}
+
+Entity Scene::joinNew(const Group &group, Entity made)
+{
+    if (!made.isNull())
+        if (GroupState *state = groupState(group, nullptr))
+            joinGroup(*state, group.id_, made, kEverySetting);
+    return made;
+}
+
+// What the group defines, for the settings asked, except the ones the object chose itself.
+void Scene::applyGroup(GroupState &state, Entity object, std::uint32_t settings)
+{
+    const auto own = owned_->chosen.find(keyOf(object));
+    const std::uint32_t mine = own != owned_->chosen.end() ? own->second : 0;
+    const auto wants = [&](GroupSetting one) { return (settings & bitOf(one)) != 0 && (mine & bitOf(one)) == 0; };
+    const bool known = owned_->spheres.contains(keyOf(object)); // a shape or a model of this scene
+    if (wants(GroupSetting::Cast) && state.cast)
+        (void)applyCast(object, *state.cast);
+    if (wants(GroupSetting::Static) && state.fixed)
+        (void)applyStatic(object, *state.fixed);
+    if (wants(GroupSetting::Dedicated) && state.dedicated)
+        (void)applyDedicated(object, *state.dedicated);
+    if (wants(GroupSetting::ShadowDistance) && state.maxDistance && known)
+        shadowDistance(object) = *state.maxDistance;
+    if (wants(GroupSetting::Visible) && state.visible)
+        (void)applyVisible(object, *state.visible);
+    if (wants(GroupSetting::Receive) && state.receive)
+        (void)applyReceive(object, *state.receive);
+    if (wants(GroupSetting::ShadowLod) && state.shadowLod && known)
+        (void)setDetails(object, *state.shadowLod, true);
+    if (wants(GroupSetting::Lod) && state.lod && owned_->models.contains(keyOf(object)))
+        (void)setDetails(object, *state.lod, false);
+}
+
+namespace
+{
+bool levelsAreValid(const std::vector<DetailLevel> &levels, const char *call)
+{
+    float previous = 0.0f;
+    for (const DetailLevel &level : levels)
+    {
+        if (!std::isfinite(level.distance) || !(level.distance > previous) || (level.mesh.file.empty() && !level.mesh.data))
+        {
+            LOG_WARNING(std::string(call) + ": each level needs a mesh and a distance greater than the one before");
+            return false;
+        }
+        previous = level.distance;
+    }
+    return true;
+}
+
+// The call is checked here once for a whole group ; `Scene::applyShadow` checks it for one object.
+bool groupFlagsAreValid(Shadow flags)
+{
+    const auto named = [flags](Shadow one) { return has(flags, one); };
+    const auto refuse = [](const char *why) {
+        LOG_WARNING(std::string("Group::setShadow: ") + why);
+        return false;
+    };
+    if ((named(Shadow::Ordinary) && named(Shadow::Dedicated)) || (named(Shadow::Cast) && named(Shadow::NoCast)) ||
+        (named(Shadow::Static) && named(Shadow::Dynamic)) || (named(Shadow::Receive) && named(Shadow::NoReceive)))
+        return refuse("two opposite flags in one call (nothing changed)");
+    if (static_cast<int>(named(Shadow::Hero)) + static_cast<int>(named(Shadow::Normal)) + static_cast<int>(named(Shadow::Minor)) > 1)
+        return refuse("Hero, Normal and Minor exclude each other (nothing changed)");
+    if (named(Shadow::Cached) || named(Shadow::Uncached))
+        return refuse("Cached and Uncached concern lights, which a group does not set (use the light's own setShadow)");
+    return true;
+}
+} // namespace
+
+// ── Entity ───────────────────────────────────────────────────────────────────
+
+Scene *Entity::scene(const char *call) const
+{
+    if (link_ != nullptr && link_->scene != nullptr && link_->serial == serial_)
+        return link_->scene;
+    LOG_WARNING(std::string(call) + ": the scene of this object is gone, or the handle did not come from a scene (use the Scene call)");
+    return nullptr;
+}
+
+Entity Entity::setPosition(Position where) const
+{
+    if (Scene *s = scene("setPosition"))
+        s->setPosition(*this, where);
+    return *this;
+}
+Entity Entity::teleport(Position where) const
+{
+    if (Scene *s = scene("teleport"))
+        s->teleport(*this, where);
+    return *this;
+}
+Entity Entity::setScale(Vec3 scale) const
+{
+    if (Scene *s = scene("setScale"))
+        s->setScale(*this, scale);
+    return *this;
+}
+Entity Entity::setScale(float uniform) const { return setScale(Vec3{uniform}); }
+Entity Entity::setRotation(Vec3 degrees) const
+{
+    if (Scene *s = scene("setRotation"))
+        s->setRotation(*this, degrees);
+    return *this;
+}
+Entity Entity::rotate(Vec3 degrees) const
+{
+    if (Scene *s = scene("rotate"))
+        s->rotate(*this, degrees);
+    return *this;
+}
+Entity Entity::setVisible(bool visible) const
+{
+    if (Scene *s = scene("setVisible"))
+        s->setVisible(*this, visible);
+    return *this;
+}
+Entity Entity::setInstanced(bool instanced) const
+{
+    if (Scene *s = scene("setInstanced"))
+        s->setInstanced(*this, instanced);
+    return *this;
+}
+Entity Entity::setShadow(Shadow flags) const
+{
+    if (Scene *s = scene("setShadow"))
+        s->setShadow(*this, flags);
+    return *this;
+}
+Entity Entity::setShadowImportance(ShadowImportance importance) const
+{
+    if (Scene *s = scene("setShadowImportance"))
+        s->setShadowImportance(*this, importance);
+    return *this;
+}
+Entity Entity::setShadowResolution(std::uint32_t pixels) const
+{
+    if (Scene *s = scene("setShadowResolution"))
+        s->setShadowResolution(*this, pixels);
+    return *this;
+}
+Entity Entity::setShadowResolution(ShadowResolution pixels) const
+{
+    if (Scene *s = scene("setShadowResolution"))
+        s->setShadowResolution(*this, pixels);
+    return *this;
+}
+Entity Entity::setShadowPriority(int priority) const
+{
+    if (Scene *s = scene("setShadowPriority"))
+        s->setShadowPriority(*this, priority);
+    return *this;
+}
+Entity Entity::setShadowMaxDistance(float metres) const
+{
+    if (Scene *s = scene("setShadowMaxDistance"))
+        s->setShadowMaxDistance(*this, metres);
+    return *this;
+}
+Entity Entity::setLod(std::vector<DetailLevel> levels) const
+{
+    if (Scene *s = scene("setLod"))
+        (void)s->setLod(*this, std::move(levels));
+    return *this;
+}
+Entity Entity::setShadowLod(std::vector<DetailLevel> levels) const
+{
+    if (Scene *s = scene("setShadowLod"))
+        (void)s->setShadowLod(*this, std::move(levels));
+    return *this;
+}
+
+Group Entity::group() const
+{
+    Scene *s = scene("group");
+    if (s == nullptr || !s->allowedHere("group"))
+        return {};
+    const auto found = s->owned_->groupOf.find(keyOf(*this));
+    return found != s->owned_->groupOf.end() ? s->groupHandle(found->second) : Group{};
+}
+
+Entity Entity::inherit(GroupSetting setting) const
+{
+    Scene *s = scene("inherit");
+    if (s == nullptr || !s->allowedHere("inherit"))
+        return *this;
+    if (s->later(*this, [self = *this, setting](Scene &) { (void)self.inherit(setting); }))
+        return *this; // API-32 : in order with the settings kept for when it arrives
+    const std::uint32_t bits = bitOf(setting);
+    if (const auto found = s->owned_->chosen.find(keyOf(*this)); found != s->owned_->chosen.end())
+    {
+        found->second &= ~bits;
+        if (found->second == 0)
+            s->owned_->chosen.erase(found);
+    }
+    if (const auto in = s->owned_->groupOf.find(keyOf(*this)); in != s->owned_->groupOf.end())
+        s->applyGroup(s->owned_->groups[in->second], *this, bits);
+    return *this;
+}
+
+Entity Entity::inherit() const
+{
+    Scene *s = scene("inherit");
+    if (s == nullptr || !s->allowedHere("inherit") || s->later(*this, [self = *this](Scene &) { (void)self.inherit(); }))
+        return *this;
+    s->owned_->chosen.erase(keyOf(*this));
+    if (const auto in = s->owned_->groupOf.find(keyOf(*this)); in != s->owned_->groupOf.end())
+        s->applyGroup(s->owned_->groups[in->second], *this, kEverySetting);
+    return *this;
+}
+
+bool Entity::exists() const
+{
+    Scene *s = scene("exists");
+    return s != nullptr && s->exists(*this);
+}
+Position Entity::position() const
+{
+    Scene *s = scene("position");
+    return s != nullptr ? s->positionOf(*this) : Position{0.0};
+}
+Vec3 Entity::scale() const
+{
+    Scene *s = scene("scale");
+    return s != nullptr ? s->scaleOf(*this) : Vec3{1.0f};
+}
+Vec3 Entity::rotation() const
+{
+    Scene *s = scene("rotation");
+    return s != nullptr ? s->rotationOf(*this) : Vec3{0.0f};
+}
+bool Entity::visible() const
+{
+    Scene *s = scene("visible");
+    return s != nullptr && s->visibleOf(*this);
+}
+void Entity::destroy() const
+{
+    if (Scene *s = scene("destroy"))
+        s->destroy(*this);
+}
+
+// ── Group ────────────────────────────────────────────────────────────────────
+
+Scene *Group::scene(const char *call) const
+{
+    if (link_ != nullptr && link_->scene != nullptr && link_->serial == serial_)
+        return link_->scene;
+    LOG_WARNING(std::string("Group::") + call + ": the scene of this group is gone, or this is no group (`Scene::group`)");
+    return nullptr;
+}
+
+Group::operator bool() const
+{
+    return link_ != nullptr && link_->scene != nullptr && link_->serial == serial_ && link_->scene->groupState(*this, nullptr) != nullptr;
+}
+
+std::string Group::name() const
+{
+    if (Scene *s = scene("name"))
+        if (const Scene::GroupState *state = s->groupState(*this, "name"))
+        {
+            if (const Scene::Waiting *waiting = s->waitingFor(*this)) // API-32 : named by its file
+                s->early(*waiting, "Group::name");
+            return state->name;
+        }
+    return {};
+}
+
+Entity Group::cube(const Shape &shape) const
+{
+    Scene *s = scene("cube");
+    return s != nullptr && s->groupState(*this, "cube") != nullptr ? s->joinNew(*this, s->cube(shape)) : Entity{};
+}
+Entity Group::sphere(const Shape &shape) const
+{
+    Scene *s = scene("sphere");
+    return s != nullptr && s->groupState(*this, "sphere") != nullptr ? s->joinNew(*this, s->sphere(shape)) : Entity{};
+}
+Entity Group::plane(const Shape &shape) const
+{
+    Scene *s = scene("plane");
+    return s != nullptr && s->groupState(*this, "plane") != nullptr ? s->joinNew(*this, s->plane(shape)) : Entity{};
+}
+Entity Group::model(const std::string &path, const ModelDesc &desc) const
+{
+    Scene *s = scene("model");
+    return s != nullptr && s->groupState(*this, "model") != nullptr ? s->joinNew(*this, s->model(path, desc)) : Entity{};
+}
+Entity Group::model(orosmo::assets::Model data, const ModelDesc &desc) const
+{
+    Scene *s = scene("model");
+    return s != nullptr && s->groupState(*this, "model") != nullptr ? s->joinNew(*this, s->model(std::move(data), desc)) : Entity{};
+}
+
+bool Group::add(Entity object) const
+{
+    Scene *s = scene("add");
+    if (s == nullptr || !s->allowedHere("Group::add"))
+        return false;
+    Scene::GroupState *state = s->groupState(*this, "add");
+    if (state == nullptr)
+        return false;
+    if (object.isNull() || !s->app().world().alive(object) || std::ranges::find(s->owned_->entities, object) == s->owned_->entities.end())
+    {
+        LOG_WARNING("Group::add: this object does not exist, or was not made by the scene of the group");
+        return false;
+    }
+    if (const auto in = s->owned_->groupOf.find(keyOf(object)); in != s->owned_->groupOf.end() && in->second == id_)
+        return true;
+    s->leaveGroup(object); // one group at most
+    s->joinGroup(*state, id_, object, kEverySetting);
+    return true;
+}
+
+bool Group::remove(Entity object) const
+{
+    Scene *s = scene("remove");
+    if (s == nullptr || !s->allowedHere("Group::remove") || s->groupState(*this, "remove") == nullptr)
+        return false;
+    const auto in = s->owned_->groupOf.find(keyOf(object));
+    if (in == s->owned_->groupOf.end() || in->second != id_)
+        return false;
+    s->leaveGroup(object);
+    return true;
+}
+
+bool Group::contains(Entity object) const
+{
+    Scene *s = scene("contains");
+    if (s == nullptr || s->groupState(*this, "contains") == nullptr)
+        return false;
+    const auto in = s->owned_->groupOf.find(keyOf(object));
+    return in != s->owned_->groupOf.end() && in->second == id_;
+}
+
+std::vector<Entity> Group::members() const
+{
+    Scene *s = scene("members");
+    if (s == nullptr)
+        return {};
+    const Scene::GroupState *state = s->groupState(*this, "members");
+    if (const Scene::Waiting *waiting = state != nullptr ? s->waitingFor(*this) : nullptr) // API-32 : its objects come with its file
+        s->early(*waiting, "Group::members");
+    return state != nullptr ? state->members : std::vector<Entity>{};
+}
+
+Group Group::setShadow(Shadow flags) const
+{
+    Scene *s = scene("setShadow");
+    if (s == nullptr || !s->allowedHere("Group::setShadow"))
+        return *this;
+    Scene::GroupState *state = s->groupState(*this, "setShadow");
+    if (state == nullptr || !groupFlagsAreValid(flags))
+        return *this;
+    const auto named = [flags](Shadow one) { return has(flags, one); };
+    std::uint32_t changed = 0;
+    if (named(Shadow::Cast) || named(Shadow::NoCast))
+    {
+        state->cast = named(Shadow::Cast);
+        changed |= bitOf(GroupSetting::Cast);
+    }
+    if (named(Shadow::Static) || named(Shadow::Dynamic))
+    {
+        state->fixed = named(Shadow::Static);
+        changed |= bitOf(GroupSetting::Static);
+    }
+    if (named(Shadow::Receive) || named(Shadow::NoReceive))
+    {
+        state->receive = named(Shadow::Receive);
+        changed |= bitOf(GroupSetting::Receive);
+    }
+    if (named(Shadow::Hero) || named(Shadow::Normal) || named(Shadow::Minor))
+    {
+        state->dedicated = named(Shadow::Hero);
+        state->maxDistance = named(Shadow::Minor) ? 15.0f : -1.0f;
+        changed |= bitOf(GroupSetting::Dedicated) | bitOf(GroupSetting::ShadowDistance);
+    }
+    if (named(Shadow::Ordinary) || named(Shadow::Dedicated))
+    {
+        state->dedicated = named(Shadow::Dedicated);
+        changed |= bitOf(GroupSetting::Dedicated);
+    }
+    const std::vector<Entity> members = state->members;
+    for (const Entity &member : members)
+        s->applyGroup(*state, member, changed);
+    return *this;
+}
+
+Group Group::setShadowMaxDistance(float metres) const
+{
+    Scene *s = scene("setShadowMaxDistance");
+    if (s == nullptr || !s->allowedHere("Group::setShadowMaxDistance"))
+        return *this;
+    if (Scene::GroupState *state = s->groupState(*this, "setShadowMaxDistance"))
+    {
+        state->maxDistance = metres > 0.0f ? metres : 0.0f;
+        const std::vector<Entity> members = state->members;
+        for (const Entity &member : members)
+            s->applyGroup(*state, member, bitOf(GroupSetting::ShadowDistance));
+    }
+    return *this;
+}
+
+Group Group::setLod(std::vector<DetailLevel> levels) const
+{
+    Scene *s = scene("setLod");
+    if (s == nullptr || !s->allowedHere("Group::setLod"))
+        return *this;
+    if (Scene::GroupState *state = s->groupState(*this, "setLod"); state != nullptr && levelsAreValid(levels, "Group::setLod"))
+    {
+        state->lod = std::move(levels);
+        const std::vector<Entity> members = state->members;
+        for (const Entity &member : members)
+            s->applyGroup(*state, member, bitOf(GroupSetting::Lod));
+    }
+    return *this;
+}
+
+Group Group::setShadowLod(std::vector<DetailLevel> levels) const
+{
+    Scene *s = scene("setShadowLod");
+    if (s == nullptr || !s->allowedHere("Group::setShadowLod"))
+        return *this;
+    if (Scene::GroupState *state = s->groupState(*this, "setShadowLod"); state != nullptr && levelsAreValid(levels, "Group::setShadowLod"))
+    {
+        state->shadowLod = std::move(levels);
+        const std::vector<Entity> members = state->members;
+        for (const Entity &member : members)
+            s->applyGroup(*state, member, bitOf(GroupSetting::ShadowLod));
+    }
+    return *this;
+}
+
+Group Group::setVisible(bool visible) const
+{
+    Scene *s = scene("setVisible");
+    if (s == nullptr || !s->allowedHere("Group::setVisible"))
+        return *this;
+    if (Scene::GroupState *state = s->groupState(*this, "setVisible"))
+    {
+        state->visible = visible;
+        const std::vector<Entity> members = state->members;
+        for (const Entity &member : members)
+            s->applyGroup(*state, member, bitOf(GroupSetting::Visible));
+    }
+    return *this;
+}
+
+Group Group::unset(GroupSetting setting) const
+{
+    Scene *s = scene("unset");
+    if (s == nullptr || !s->allowedHere("Group::unset"))
+        return *this;
+    if (Scene::GroupState *state = s->groupState(*this, "unset"))
+        switch (setting)
+        {
+        case GroupSetting::Cast: state->cast.reset(); break;
+        case GroupSetting::Static: state->fixed.reset(); break;
+        case GroupSetting::Dedicated: state->dedicated.reset(); break;
+        case GroupSetting::ShadowDistance: state->maxDistance.reset(); break;
+        case GroupSetting::ShadowLod: state->shadowLod.reset(); break;
+        case GroupSetting::Lod: state->lod.reset(); break;
+        case GroupSetting::Visible: state->visible.reset(); break;
+        case GroupSetting::Receive: state->receive.reset(); break;
+        }
+    return *this;
+}
+
+Group Group::move(Position delta) const
+{
+    Scene *s = scene("move");
+    if (s == nullptr || !s->allowedHere("Group::move"))
+        return *this;
+    Scene::GroupState *state = s->groupState(*this, "move");
+    if (state == nullptr)
+        return *this;
+    state->origin += delta;
+    const std::vector<Entity> members = state->members;
+    for (const Entity &member : members)
+    {
+        const scn::Entity parent = s->app().world().parent(member);
+        if (parent != scn::kNullEntity && s->owned_->groupOf.contains(keyOf(parent)) && s->owned_->groupOf.at(keyOf(parent)) == id_)
+            continue; // follows its parent
+        s->setPosition(member, s->positionOf(member) + delta);
+    }
+    return *this;
+}
+
+Group Group::setPosition(Position where) const
+{
+    Scene *s = scene("setPosition");
+    if (s == nullptr || !s->allowedHere("Group::setPosition"))
+        return *this;
+    if (const Scene::GroupState *state = s->groupState(*this, "setPosition"))
+        move(where - state->origin);
+    return *this;
+}
+
+Position Group::position() const
+{
+    if (Scene *s = scene("position"))
+        if (const Scene::GroupState *state = s->groupState(*this, "position"))
+            return state->origin;
+    return Position{0.0};
+}
+
+Entity Group::object(const std::string &name, const ModelDesc &desc) const
+{
+    Scene *s = scene("object");
+    return s != nullptr && s->groupState(*this, "object") != nullptr ? s->joinNew(*this, s->object(name, desc)) : Entity{};
+}
+
+void Group::destroy() const
+{
+    Scene *s = scene("destroy");
+    if (s == nullptr || !s->allowedHere("Group::destroy") || s->groupState(*this, "destroy") == nullptr)
+        return;
+    const std::vector<Entity> members = s->owned_->groups[id_].members;
+    for (const Entity &member : members)
+        if (s->app().world().alive(member)) // the child of an earlier member is gone with it
+            s->destroy(member);
+    dissolve();
+}
+
+void Group::dissolve() const
+{
+    Scene *s = scene("dissolve");
+    if (s == nullptr || !s->allowedHere("Group::dissolve") || s->groupState(*this, "dissolve") == nullptr)
+        return;
+    Scene::GroupState &state = s->owned_->groups[id_];
+    for (const Entity &member : state.members)
+        s->owned_->groupOf.erase(keyOf(member));
+    const std::uint32_t next = state.generation + 1;
+    state = Scene::GroupState{};
+    state.generation = next; // the handles of this group see another one
+}
+
+// ── What `desyncStart` asked (API-32) ─────────────────────────────────────────
+
+Entity Scene::placeholder(Position position, Vec3 scale)
+{
+    scn::World &world = app().world();
+    const scn::Entity made = world.create();
+    scn::Transform transform;
+    transform.position = position;
+    transform.scale = Position(scale);
+    if (auto placed = world.setTransform(made, transform); !placed)
+    {
+        (void)world.destroy(made);
+        return game_->track(*this, scn::kNullEntity); // the game stops, as when any object cannot be made
+    }
+    return game_->track(*this, made);
+}
+
+Entity Scene::waitFor(Waiting waiting, Position position, Vec3 scale)
+{
+    const Entity made = placeholder(position, scale);
+    if (made.isNull())
+        return made;
+    waiting.entity = made;
+    owned_->waiting.push_back(std::move(waiting));
+    return made;
+}
+
+bool Scene::later(Entity entity, std::function<void(Scene &)> call)
+{
+    if (owned_->waiting.empty() || entity.isNull())
+        return false;
+    for (Waiting &waiting : owned_->waiting)
+        if (!waiting.entity.isNull() && keyOf(waiting.entity) == keyOf(entity))
+        {
+            waiting.calls.push_back(std::move(call));
+            return true;
+        }
+    return false;
+}
+
+void Scene::arrive(Waiting &waiting)
+{
+    scn::World &world = app().world();
+    if (waiting.kind != Preload::Kind::Group && waiting.kind != Preload::Kind::Sound && !world.alive(waiting.entity))
+        return; // destroyed with what it hung on
+    ++game_->loads_.arrivedLate;
+    switch (waiting.kind)
+    {
+    case Preload::Kind::Model: {
+        game_->graft_ = waiting.entity; // its place stays : the one given here is not used
+        (void)placeLoaded(game_->modelFromFile(*this, assetPath(app(), waiting.name)), ModelDesc{}, waiting.name, "model " + waiting.name);
+        break;
+    }
+    case Preload::Kind::Object: {
+        std::shared_ptr<const as::LoadedObject> opened = game_->preparedObject(*this, waiting.name);
+        if (!opened) // its preparation failed : read now, as without preparation
+        {
+            ++game_->loads_.fromFiles;
+            auto read = as::openObject(game_->assetDirectory(), waiting.name, toAssets(game_->assetFiles()));
+            if (!read)
+            {
+                game_->fail("object \"" + waiting.name + "\": " + read.error().message);
+                return;
+            }
+            opened = std::make_shared<const as::LoadedObject>(std::move(*read));
+        }
+        const FileObject file{waiting.name, opened.get(), as::shadowParamsOf(*opened),
+                              as::Transform{Vec3(positionOf(waiting.entity)), Vec3{0.0f}, scaleOf(waiting.entity)}};
+        game_->graft_ = waiting.entity;
+        (void)spawnFile(file, nullptr, 0);
+        break;
+    }
+    case Preload::Kind::Texture:
+        game_->graft_ = waiting.entity;
+        (void)game_->spawnShape(*this, waiting.shapeKind, waiting.shape);
+        break;
+    case Preload::Kind::Group: {
+        GroupState *state = waiting.group < owned_->groups.size() && owned_->groups[waiting.group].alive &&
+                                    owned_->groups[waiting.group].generation == waiting.generation
+                                ? &owned_->groups[waiting.group]
+                                : nullptr;
+        if (state == nullptr)
+            return; // destroyed or dissolved meanwhile
+        const Position moved = state->origin - waiting.origin; // `Group::move` / `setPosition` meanwhile
+        std::shared_ptr<const as::OpenedGroup> opened = game_->preparedGroup(*this, waiting.name);
+        if (!opened)
+        {
+            ++game_->loads_.fromFiles;
+            auto read = as::openGroup(game_->assetDirectory(), waiting.name, toAssets(game_->assetFiles()));
+            if (!read)
+            {
+                game_->fail("group \"" + waiting.name + "\": " + read.error().message);
+                return;
+            }
+            opened = std::make_shared<const as::OpenedGroup>(std::move(*read));
+        }
+        const Group made = groupHandle(waiting.group);
+        if (fillGroup(*opened, waiting.group, waiting.where, true) && moved != Position{0.0})
+            (void)made.move(moved);
+        return;
+    }
+    case Preload::Kind::Sound: {
+        if (waiting.on && !world.alive(*waiting.on))
+            return; // the object it was asked on is gone
+        SoundOptions options = waiting.sound;
+        options.category = waiting.category;
+        (void)game_->startSound(*this, waiting.name, options, waiting.at ? &*waiting.at : nullptr, waiting.on ? &*waiting.on : nullptr,
+                                waiting.music);
+        return;
+    }
+    }
+    game_->graft_ = {};
+    game_->grafted_ = {};
+    if (world.get(waiting.entity, app().components().mesh) == nullptr && world.get(waiting.entity, app().components().animatedModel) == nullptr)
+        return; // not made : its failure is reported
+    // What the group it joined meanwhile sets, then what was asked of it, in order.
+    if (const auto in = owned_->groupOf.find(keyOf(waiting.entity)); in != owned_->groupOf.end() && in->second < owned_->groups.size())
+        applyGroup(owned_->groups[in->second], waiting.entity, kEverySetting);
+    for (const std::function<void(Scene &)> &call : waiting.calls)
+        call(*this);
+}
+
+void Game::deliverPending()
+{
+    if (!scene_ || !scene_->started_ || scene_->owned_->waiting.empty())
+        return;
+    Scene &scene = *scene_;
+    std::vector<Scene::Waiting> &waiting = scene.owned_->waiting;
+    for (std::size_t i = 0; i < waiting.size();)
+    {
+        if (!desyncMade(waiting[i].job) || desyncClock_ < waiting[i].due)
+        {
+            ++i;
+            continue;
+        }
+        Scene::Waiting arrived = std::move(waiting[i]);
+        waiting.erase(waiting.begin() + static_cast<std::ptrdiff_t>(i));
+        arriving_ = true;
+        scene.arrive(arrived);
+        arriving_ = false;
+        graft_ = grafted_ = {};
+        if (app_ == nullptr || scene_.get() != &scene)
+            return;
+    }
+}
+
+bool Game::collectSound(Scene &owner, const std::string &file, const std::string &path, const SoundOptions &options, const Position *where,
+                        const Entity *object, bool music)
+{
+    const auto job = collect(owner, Preload::Kind::Sound, file, path, path);
+    if (!job)
+        return false;
+    Scene::Waiting waiting{.kind = Preload::Kind::Sound, .name = file, .key = path, .job = *job, .due = desyncDue()};
+    waiting.sound = options;
+    waiting.category = std::string(options.category); // the options only point to it
+    waiting.music = music;
+    if (where != nullptr)
+        waiting.at = *where;
+    if (object != nullptr)
+        waiting.on = *object;
+    owner.owned_->waiting.push_back(std::move(waiting));
+    return true;
+}
+
+bool Game::desyncSkips(const Scene &owner, const std::string &path, const std::string &file)
+{
+    if (arriving_ || !scene_ || scene_->owned_->waiting.empty())
+        return false;
+    const std::vector<Scene::Waiting> &waiting = scene_->owned_->waiting;
+    if (std::ranges::none_of(waiting, [&](const Scene::Waiting &w) { return w.kind == Preload::Kind::Sound && w.key == path; }))
+        return false;
+    ++loads_.soundsSkipped;
+    if (debugToolsEnabled() && app_ != nullptr && desyncSaid_.insert("skipped:" + path).second)
+        LOG_WARNING("desyncStart '", sceneName_, "': the sound ", file, " asked at picture ", app_->frameIndex(), " by ",
+                    owner.monitor_ ? "a monitor" : "the scene",
+                    " has not arrived yet : not played (ready(\"", file, "\"), need, loadNow ; said once)");
+    return true;
+}
+
+Scene::Waiting *Scene::waitingFor(Entity object) const
+{
+    if (object.isNull())
+        return nullptr;
+    for (Waiting &waiting : owned_->waiting)
+        if (!waiting.entity.isNull() && keyOf(waiting.entity) == keyOf(object))
+            return &waiting;
+    return nullptr;
+}
+
+Scene::Waiting *Scene::waitingFor(const Group &group) const
+{
+    for (Waiting &waiting : owned_->waiting)
+        if (waiting.kind == Preload::Kind::Group && waiting.group == group.id_ && waiting.generation == group.generation_)
+            return &waiting;
+    return nullptr;
+}
+
+Scene::Waiting *Scene::waitingFor(const std::string &sound) const
+{
+    if (owned_->waiting.empty())
+        return nullptr;
+    // A declared name (the scene's, else the common one), else a file.
+    const Sounds::Entry *declared = game_->findSound(const_cast<Scene &>(*this), sound);
+    const std::string path = game_->soundPath(declared != nullptr ? declared->file : sound).string();
+    for (Waiting &waiting : owned_->waiting)
+        if (waiting.kind == Preload::Kind::Sound && waiting.key == path)
+            return &waiting;
+    return nullptr;
+}
+
+bool Scene::ready(Entity object) const { return !allowedHere("ready") || waitingFor(object) == nullptr; }
+bool Scene::ready(const Group &group) const { return !allowedHere("ready") || waitingFor(group) == nullptr; }
+bool Scene::ready(const std::string &sound) const { return !allowedHere("ready") || waitingFor(sound) == nullptr; }
+bool Scene::desyncReady() const { return !allowedHere("desyncReady") || owned_->waiting.empty(); }
+
+bool Scene::hurry(Waiting *waiting)
+{
+    if (waiting == nullptr)
+        return true;
+    game_->hurryJob(waiting->job);
+    return false;
+}
+
+bool Scene::need(Entity object) { return !allowedHere("need") || hurry(waitingFor(object)); }
+bool Scene::need(const Group &group) { return !allowedHere("need") || hurry(waitingFor(group)); }
+bool Scene::need(const std::string &sound) { return !allowedHere("need") || hurry(waitingFor(sound)); }
+
+void Scene::force(Waiting *waiting, const char *call)
+{
+    if (waiting == nullptr || !allowedHere(call))
+        return;
+    const auto began = std::chrono::steady_clock::now();
+    game_->forceJob(waiting->job);
+    if (game_->app_ == nullptr)
+        return;
+    // It arrives now, whatever the delay ; the others of the same file keep theirs.
+    const auto index = static_cast<std::ptrdiff_t>(waiting - owned_->waiting.data());
+    Waiting arrived = std::move(*waiting);
+    owned_->waiting.erase(owned_->waiting.begin() + index);
+    game_->arriving_ = true;
+    arrive(arrived);
+    game_->arriving_ = false;
+    game_->graft_ = game_->grafted_ = {};
+    ++game_->loads_.loadedNow;
+    if (game_->debugToolsEnabled() && game_->app_ != nullptr)
+        LOG_INFO(arrived.name, " loaded by force at picture ", game_->app_->frameIndex(), ", ",
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count(), " ms (", call, ")");
+}
+
+void Scene::loadNow(Entity object) { force(waitingFor(object), "loadNow"); }
+void Scene::loadNow(const Group &group) { force(waitingFor(group), "loadNow"); }
+void Scene::loadNow(const std::string &sound) { force(waitingFor(sound), "loadNow"); }
+
+void Scene::early(const Waiting &waiting, const char *call) const
+{
+    if (!game_->debugToolsEnabled() || game_->app_ == nullptr)
+        return;
+    const std::string kind = waiting.kind == Preload::Kind::Model    ? "model"
+                             : waiting.kind == Preload::Kind::Object ? "object"
+                             : waiting.kind == Preload::Kind::Group  ? "group"
+                             : waiting.kind == Preload::Kind::Sound  ? "sound"
+                                                                     : "texture";
+    if (!game_->desyncSaid_.insert(kind + ":" + waiting.key + ":" + call).second)
+        return;
+    const std::uint64_t picture = game_->app_->frameIndex();
+    LOG_WARNING("desyncStart '", game_->sceneName_, "': ", call, " at picture ", picture, " reads the ", kind, " \"", waiting.name,
+                "\" before it arrived : what its file gives is not there yet (ready, need, loadNow)",
+                picture <= game_->desyncFrame_ + 1 ? " ; used from the first picture : create it in start()" : "");
+}
+
+void Scene::earlyFind(std::string_view name) const
+{
+    for (const Waiting &waiting : owned_->waiting)
+        if (waiting.kind == Preload::Kind::Group)
+            early(waiting, ("find(\"" + std::string(name) + "\")").c_str());
 }
 
 } // namespace oro

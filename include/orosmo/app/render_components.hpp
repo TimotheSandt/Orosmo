@@ -46,7 +46,8 @@ enum class DrawMode : std::uint8_t
 };
 
 // Maillage dessiné à la transformation de l'entité. `kInstanced` : maillage à la disposition colorée (`MeshLayout::kColored`,
-// programme `mesh_instanced.vert` + `mesh.frag`) ; un maillage qui porte un matériau PBR est dessiné en `kSingle` (G352).
+// programme `mesh_instanced.vert` + `mesh.frag`, ou `Mesh::instancedProgram`) ; un maillage qui porte un matériau PBR est dessiné en
+// `kSingle` (G352). API-26 : les formes de l'API simple (`oro::Scene::cube`...) sont des maillages unité en `kInstanced`.
 struct MeshRenderer
 {
     core::Handle<renderer::Mesh> mesh{};
@@ -63,6 +64,15 @@ struct MeshRenderer
     // dans le repère de l'entité. Le maillage ne doit être donné qu'à UNE entité.
     core::Vec3 dedicatedCenter{0.0f};
     float dedicatedRadius = 0.0f;
+    // API-24 : reçoit les ombres du plugin d'ombres (défaut : oui). Par entité, même si le maillage est partagé
+    // (`Mesh::setReceivesShadows` avant chaque dessin ; instance : `renderer::setReceivesShadows`). Ne change pas `castShadows`.
+    bool receiveShadows = true;
+    // API-26 : taille propre du dessin, appliquée au maillage AVANT la transformation de l'entité (ni les enfants ni `Transform`
+    // ne la voient) : un maillage unité partagé dessine des formes de tailles différentes. Ombre comprise ; pas la sphère d'une
+    // ombre dédiée ni le modèle d'ombre (`shadowModel`), donnés dans le repère de l'entité.
+    core::Vec3 size{1.0f};
+    // API-26 : couleur de l'instance (`kInstanced`), multipliée à celle des sommets ; sans effet en `kSingle`.
+    core::Vec4 color{1.0f};
 };
 
 // Lumière. Position : celle de l'entité (Transform monde) ; `direction` (sens de PROPAGATION, comme les fabriques d'A75.10) est
@@ -112,6 +122,7 @@ struct AnimatedModelComponent
     core::Handle<anim::AnimatedModel> shadowModel{}; // comme `MeshRenderer::shadowModel` (`kSingle` seulement)
     core::Vec3 dedicatedCenter{0.0f};                // comme `MeshRenderer` : ombre dédiée si `dedicatedRadius` > 0
     float dedicatedRadius = 0.0f;
+    bool receiveShadows = true; // comme `MeshRenderer` ; `kCrowd` : une foule reçoit toujours (G671)
 };
 
 // Noms d'enregistrement dans le `scene::World` (registerRenderComponents).
@@ -152,7 +163,8 @@ template <> struct orosmo::core::Reflect<orosmo::app::MeshRenderer>
         return std::make_tuple(field("mesh", &T::mesh), field("mode", &T::mode), field("visible", &T::visible),
                                field("castShadows", &T::castShadows), field("staticShadow", &T::staticShadow),
                                field("shadowModel", &T::shadowModel), field("dedicatedCenter", &T::dedicatedCenter),
-                               field("dedicatedRadius", &T::dedicatedRadius));
+                               field("dedicatedRadius", &T::dedicatedRadius), field("receiveShadows", &T::receiveShadows),
+                               field("size", &T::size), field("color", &T::color));
     }
 };
 
@@ -192,6 +204,7 @@ template <> struct orosmo::core::Reflect<orosmo::app::AnimatedModelComponent>
         using T = orosmo::app::AnimatedModelComponent;
         return std::make_tuple(field("model", &T::model), field("mode", &T::mode), field("clip", &T::clip), field("time", &T::time),
                                field("visible", &T::visible), field("castShadows", &T::castShadows), field("shadowModel", &T::shadowModel),
-                               field("dedicatedCenter", &T::dedicatedCenter), field("dedicatedRadius", &T::dedicatedRadius));
+                               field("dedicatedCenter", &T::dedicatedCenter), field("dedicatedRadius", &T::dedicatedRadius),
+                               field("receiveShadows", &T::receiveShadows));
     }
 };

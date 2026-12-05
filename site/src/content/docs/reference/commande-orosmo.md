@@ -22,6 +22,7 @@ Projets
   orosmo migrate [chemin]                        ancien projet avec orosmo/ -> moteur installé
   orosmo build [--release] [--json] [-C dossier] compile avec make (debug par défaut)
   orosmo build --game [--json] [-C dossier]      ne reconstruit que la bibliothèque de jeu (make game)
+  orosmo build-assets [-C dossier]               compile assets/ en bin/release/assets/*.asset (toujours en release)
   orosmo run [--release] [-C dossier] [-- args]  compile, puis lance le programme
   orosmo clean [-C dossier]                      make clean
 Outil
