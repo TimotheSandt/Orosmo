@@ -208,6 +208,7 @@ int main(int argc, char **argv)
             game.setLighting(launchOptions.lighting, launchOptions.pointLights);
             game.setMixedScene(launchOptions.mixedScene);
             game.setAnimScene(launchOptions.animScene);
+            game.setLandscape(launchOptions.landscape);
             game.setTransparentShadow(launchOptions.transparentShadow);
             LOG_TRACE("Game created");
             if (auto ready = game.init(); !ready)

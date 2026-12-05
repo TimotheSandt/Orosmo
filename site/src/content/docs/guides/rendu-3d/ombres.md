@@ -65,11 +65,13 @@ Dans la démo (maillages écrits à la main, même plugin) :
 
 ```bash
 apps/demo/bin/debug/main --shadows on
+apps/demo/bin/debug/main --scene valley --shadows on --post full   # paysage généré par le code, portée des ombres × 1,875
 ```
 
-![Scène de la démo : portique sur un dallage, ombres en cascade du soleil](../../../../assets/captures/scene-ombres.webp)
+![Vallée low poly en fin d'après-midi : le soleil bas étire les ombres des arbres et des maisons, du premier plan au lointain](../../../../assets/captures/vallee-ombres.webp)
 
-Capture de la démo avec `--shadows on`.
+Capture de la démo avec `--scene valley --shadows on --post full` : les quatre cascades couvrent le premier plan et les
+collines du fond (150 m de portée).
 
 ## Un modèle animé (skinning)
 
