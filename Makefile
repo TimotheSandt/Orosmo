@@ -339,6 +339,13 @@ e2e-init:
 	cp -r "$(E2E_ENGINE)/examples/complet/assets" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/assets
 	cd $(E2E_RUN)/exemple && $(E2E_ENV) $(MAKE) release
 	cd $(E2E_RUN)/exemple && test -s bin/release/assets/rochers.asset && test -s bin/release/assets/props/rocher.asset && test -s bin/release/assets/props/borne.asset
+	@# API-33 : `make release` a joué toutes les scènes (debug, sans fenêtre) avant la version finale : le fichier appris est dans
+	@# assets/ et, identique, à côté du programme ; chaque scène y est ; la version finale le trouve (--check-preload).
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    cd $(E2E_RUN)/exemple && test -s assets/preload.learned.json && cmp assets/preload.learned.json bin/release/assets/preload.learned.json \
+	      && for s in menu balle collecte chargement; do grep -q "\"$$s\": \[" assets/preload.learned.json || { echo "e2e-init : scène $$s absente du préchargement appris"; exit 1; }; done \
+	      && ./bin/release/exemple$(E2E_EXE) --check-preload > ../check-preload.txt 2>&1 && grep -q 'scenes were analysed' ../check-preload.txt; \
+	  fi
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
 	    cd $(E2E_RUN)/exemple && ./bin/release/exemple$(E2E_EXE) --api opengl --headless \
 	        --capture "$(abspath $(E2E_RUN))/capture-exemple" --capture-frames 5 \

@@ -293,6 +293,7 @@ struct SceneLink
 };
 struct ObjectBook; // kind, name and file of each object of a scene (simple_debug.cpp, API-25)
 struct Prepared;   // what a preparation made, taken by the scene it was made for (simple_prepare.cpp, API-27)
+struct Learning;   // what the scenes load, learned by playing (simple_learn.cpp, API-33)
 
 // API-29 : a name for a type, the same in the executable and in every version of the game library built by the same compiler
 // (an address per type would differ from one to the other). Without RTTI (docs/03 §7).
@@ -339,6 +340,7 @@ enum class GroupSetting : std::uint8_t
     Lod,            // simpler meshes for the picture (models)
     Visible,
     Receive,        // receives shadows or not (API-24)
+    Active,         // `setActive` (API-34)
 };
 
 // An object, a light : the handle every creation call gives, and the way to set it. Every setter returns the object, so they chain :
@@ -373,6 +375,12 @@ class Entity : public orosmo::scene::Entity
     // `false` : drawn alone, with a mesh of its own (one more call ; for a test, or a shape you compare with the others).
     // Models and textured shapes are always drawn alone : refused and logged.
     Entity setInstanced(bool instanced) const;
+    // API-34 : an inactive object stays in the scene, kept as it is, without any effect : hidden and without a shadow, its sounds
+    // paused (those played on it meanwhile wait too), no longer an obstacle for the sound, its animation stopped where it is.
+    // Its place, settings, group and name stay ; it is still listed by `objects()`, `find` and the debug tools (F12, "inactive").
+    // `setActive(true)` takes it back where it was : the sounds go on, the animation from the same time, shown as `setVisible`
+    // says. `setVisible` stays apart (hides only). Shapes and models ; a light is refused (logged).
+    Entity setActive(bool active) const;
 
     // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
     // Flags : see `Shadow`. Replaces `setCastShadows`, `setStatic`, `setShadowCached` and the older `setShadow`.
@@ -397,7 +405,8 @@ class Entity : public orosmo::scene::Entity
     Position position() const; // a copy
     Vec3 scale() const;
     Vec3 rotation() const;     // degrees
-    bool visible() const;
+    bool visible() const;      // as `setVisible` set it, even while inactive
+    bool active() const;       // API-34 : false after `setActive(false)` (or its group's)
     void destroy() const;      // with what hangs on it
     // A name of your own (API-25) : shown by `Scene::objects()` and the debug tools (F12), found by `Scene::find`. Several
     // objects may share one ; an empty name removes it.
@@ -454,6 +463,10 @@ class Group
     Group setLod(std::vector<DetailLevel> levels) const;       // models ; each object loads its own levels
     Group setShadowLod(std::vector<DetailLevel> levels) const; // shapes and models
     Group setVisible(bool visible) const;
+    // API-34 : `Entity::setActive` for every object of the group that did not set its own (the object wins, as for `setVisible`) ;
+    // an object added later takes it. Lights of the group : not concerned.
+    Group setActive(bool active) const;
+    bool active() const; // what the group defines : false after `setActive(false)`, true otherwise (also once `unset`)
     // The group no longer defines this setting : the objects keep what they have now.
     Group unset(GroupSetting setting) const;
     // Shifts every object by `delta` (not the ones that hang on another object of the group : they follow it).
@@ -502,6 +515,7 @@ struct ObjectInfo
     bool visible = true; // `setVisible` ; a light is always true
     std::string group{}; // name of its group (`Scene::group`, `loadGroup`) ; empty : none, or a group without a name
     std::string file{};  // `model("hero.glb")` : the path given ; `object("props/tree")` : the name given ; else empty
+    bool active = true;  // API-34 : `setActive` ; a light is always true
 };
 
 // ── Input ────────────────────────────────────────────────────────────────────
@@ -1086,7 +1100,10 @@ class Scene
     void rotate(Entity entity, Vec3 degrees); // turns further, around the axes of the world
     // A hidden shape or model is not drawn and casts no shadow ; it keeps its place.
     void setVisible(Entity entity, bool visible);
-    bool visibleOf(Entity entity) const;
+    bool visibleOf(Entity entity) const; // as asked, even while inactive
+    // API-34 : kept in the scene without any effect (`Entity::setActive`), and back.
+    void setActive(Entity entity, bool active);
+    bool activeOf(Entity entity) const;
     // A shape drawn with the others of its kind in one draw call (the default), or alone (API-26, `Entity::setInstanced`).
     void setInstanced(Entity shape, bool instanced);
     bool instancedOf(Entity shape) const;
@@ -1305,6 +1322,7 @@ class Scene
     // does not suit the object. The public calls log, mark and call these.
     bool applyShadow(Entity object, Shadow flags, bool mark, bool log);
     bool applyVisible(Entity object, bool visible);
+    bool applyActive(Entity object, bool active); // API-34 : false for what is not a shape or a model
     bool applyCast(Entity object, bool casts);
     bool applyStatic(Entity object, bool fixed);
     bool applyReceive(Entity object, bool receives);
@@ -1577,6 +1595,26 @@ class Game
     // The scene a change waits for ; empty : none.
     const std::string &loadingTarget() const noexcept { return loadingTarget_; }
 
+    // ── The preload learned by playing (API-33, simple_learn.cpp, orosmo/app/simple_learn.hpp) ──
+    // While a debug or dev build plays, what each scene loads (models, objects, groups, textures, sounds, in `start`,
+    // `desyncStart`, `update`...) is noted in the order of first use, and merged at the end of the scene into
+    // `learnedPreloadFile()` (`assets/preload.learned.json` of the project). Every build then prepares a scene from that file
+    // (`prepareScene`, `changeScene` with a loading scene or `StartAnyway`), first in that order, then what `static void preload`
+    // lists : no `preload` to write. Default : `OROSMO_PRELOAD` of the project's config.mk (`learn` : on) in the debug and dev
+    // builds, off in the final build. Before `run` / `attach`.
+    Game &setLearnPreload(bool on) noexcept;
+    bool learnPreload() const;
+    // Plays every scene `pictures` pictures, without input : the first scene of `run` / `attach`, then the others by name (the
+    // automatic test, also `--test-scenes`) ; what they load is learned and written, then the game quits (`run` gives 0 when no
+    // scene failed). It may miss what only a player reaches. Before `run` / `attach`.
+    Game &testScenes(int pictures = 120);
+    bool testingScenes() const noexcept;
+    // What was learned for `scene`, in order of priority (empty : nothing loaded, or never analysed), and whether it was analysed.
+    Preload learnedPreload(std::string_view scene) const;
+    bool sceneAnalysed(std::string_view scene) const;
+    std::vector<std::string> scenesNotAnalysed() const; // among those of `addScene`, by name
+    std::filesystem::path learnedPreloadFile() const;   // `assetDirectory() / "preload.learned.json"`
+
     // ── Debug tools (API-25, simple_debug.cpp) ──
     // The engine's tools (orosmo/ui/debug_tools.hpp) in every game, opened and closed by a key (F12 by default) : console, the
     // tree of the interface, the entities of the world with their components (the objects named by `Entity::setName` show
@@ -1630,6 +1668,8 @@ class Game
     Sound startSound(Scene &owner, const std::string &file, const SoundOptions &options, const Position *where, const Entity *object,
                      bool music);
     void noteShape(Entity shape, Vec3 halfExtents); // the size of an obstacle
+    // API-34 : an inactive object : its sounds held (paused until it is active again), not an obstacle ; active : given back.
+    void holdSoundsOf(Entity object, bool hold);
     void updateAudio(float dt);                     // places, obstacles, destroyed objects ; without a device, time goes by
     void stopAllSounds();                           // change of scene
     // API-31 : the sounds over are forgotten and their `onEnd` called ; false when one of those detached the game.
@@ -1758,6 +1798,18 @@ class Game
     orosmo::scene::Entity spawnHere(const orosmo::app::AnimatedModelComponent &model, const orosmo::scene::Transform &transform);
     Entity placeModel(orosmo::core::Handle<orosmo::anim::AnimatedModel> handle, const ModelDesc &desc);
     void dropDesync(); // stops the reading of what `desyncStart` asked (the scene ends, starts again)
+    // API-33 (simple_learn.cpp) : learning what the scenes load.
+    std::shared_ptr<detail::Learning> learning_;
+    detail::Learning &learning();
+    void learnUse(const Scene &owner, Preload::Kind kind, const std::string &name); // a file asked by `owner`
+    void learnAttach(const std::string &firstScene); // the file read, the setting, the test
+    void learnBegin();                               // the scene just made
+    void learnUpdated();                             // after an `update` of the scene
+    void learnEnd();                                 // the scene is left : its pass merged and written
+    void learnFrame();                               // start of a picture : the automatic test goes on
+    void addLearnedJobs(const std::string &scene, const std::function<void(Preload::Kind, const std::string &, int)> &job) const;
+    bool hasLearned(std::string_view scene) const;
+    int learnOptions(); // `run` : `--check-preload` (its exit code), `--test-scenes` ; -1 : the game goes on
     void release(Scene &scene); // threads, `stop()`, view, objects, meshes
     // What the scene and the monitors keep about destroyed objects goes (`releasing` frees its own).
     void forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasing);
