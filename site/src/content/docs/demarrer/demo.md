@@ -45,6 +45,8 @@ thème s'ouvre directement avec `--tab` et `--theme`.
 | Culling sur le GPU | `--instances 10000 --gpu-driven on` | [Culling sur le GPU](/guides/rendu-3d/rendu-gpu/) |
 | Transparents et 2D dans le monde | `--scene mixed` | [Transparence](/guides/rendu-3d/transparence/) |
 | Personnage animé et foule de 1000 agents | `--scene anim` | [Squelettes](/guides/animation/squelettes/) |
+| Paysage low poly, longues ombres | `--scene valley --shadows on --post full` | [Ombres](/guides/rendu-3d/ombres/) |
+| Le même paysage au crépuscule, bloom | `--scene valley-dusk --shadows on --post full` | [Post-traitement](/guides/rendu-3d/post-traitement/) |
 | Normales, surdessin, filaire… | `--debug-view normals` | [Debug visuel](/guides/rendu-3d/debug-visuel/) |
 | Qualité des ombres | `--shadows on --shadow-quality low` | [Ombres](/guides/rendu-3d/ombres/) |
 | Outils de debug ouverts | `--debug-tools --debug-tab entities` | [Outils de debug](/guides/interface/outils-debug/) |

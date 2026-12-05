@@ -37,9 +37,10 @@ apps/demo/bin/debug/main --scene mixed --post full     # none (défaut), hdr, bl
 `hdr` = tonemapping ACES ; `bloom` = en plus le bloom ; `full` = en plus l'exposition automatique, une LUT chaude calculée
 et le vignettage.
 
-![Scène mixte avec HDR, bloom, étalonnage et vignettage](../../../../assets/captures/scene-post-traitement.webp)
+![Vallée low poly au coucher du soleil : halo du soleil, reflet sur la rivière, fenêtres et lanternes qui fleurissent](../../../../assets/captures/vallee-crepuscule.webp)
 
-Capture de la démo avec `--scene mixed --post full`.
+Capture de la démo avec `--scene valley-dusk --shadows on --post full` : le ciel, le soleil, les fenêtres et les lanternes
+dépassent 1 en HDR et fleurissent par le bloom ; l'exposition automatique et la LUT chaude font le reste.
 
 `PostEffects::sync` met la scène en `kRGBA16Float` seulement si un effet HDR est actif (exposition automatique, bloom,
 tonemapping) et la remet en `kRGBA8Unorm` sinon. Appelez-le après chaque changement d'activation.

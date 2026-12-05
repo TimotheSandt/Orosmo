@@ -4,7 +4,7 @@ description: "Documentation d'Orosmo, moteur de jeu 2D et 3D en C++23 : installe
 ---
 
 import { Image } from 'astro:assets';
-import ombres from '../../../assets/captures/scene-ombres.webp';
+import ombres from '../../../assets/captures/vallee-ombres.webp';
 
 Orosmo est un moteur de jeu 2D et 3D open source (Apache-2.0) écrit en C++23, développé par Timothé Sandt. Le rendu
 passe par une couche d'abstraction graphique (le RHI) qui a deux backends, Vulkan et OpenGL 4.3 ; un backend Metal est
@@ -21,8 +21,8 @@ vérifiée ; Windows et macOS sont compilés par la CI. Ce qui est fait, partiel
 [État du moteur](/projet/etat/).
 
 <figure>
-  <Image src={ombres} alt="Scène de démonstration : portique sur un dallage, ombres en cascade" />
-  <figcaption>Capture de la démo : <code>--shadows on</code>.</figcaption>
+  <Image src={ombres} alt="Vallée low poly en fin d'après-midi : village, rivière, arbres d'automne et longues ombres du soleil bas" />
+  <figcaption>Capture de la démo : <code>--scene valley --shadows on --post full</code>.</figcaption>
 </figure>
 
 ## Commencer
