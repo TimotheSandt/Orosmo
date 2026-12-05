@@ -68,8 +68,10 @@ adresses (`/demarrer/…`, `/guides/…`, `/reference/…`) et son accueil est `
 - Une fonction n'apparaît comme disponible que si elle est « Fait » dans `docs/02` avec sa preuve (`docs/STATUS.md`) ;
   le reste est dit « partiel », « absent » ou « en préparation ».
 - Les nombres de la barre d'avancement viennent de `docs/02` (`npm run etat`), jamais recopiés à la main.
-- Les extraits de code de l'accueil sont des lignes de l'exemple complet (`tools/engine-sdk/examples/complet/`), coupées
-  par `// …` ; `npm run check-extraits` le vérifie.
+- Les extraits de code de l'accueil sont des lignes de l'exemple complet (`tools/engine-sdk/examples/complet/`), courtes
+  (chaque étape tient dans un écran, 1440×900 comme 390×844) : `// …` remplace des lignes, `…` du code dans une ligne
+  (`sphere({…})`), et le commentaire de fin d'une ligne peut être retiré ; `npm run check-extraits` le vérifie. Sur écran
+  étroit, les renvois ne sont plus listés : toucher un numéro du code ouvre le renvoi dans une bulle.
 - Les exemples suivent les conventions de `demarrer/premiere-application.md` (noms, `Result`, chemins).
 - Les pages résument `docs/` et les `README.md` des modules, et citent leurs sources ; aucune API inventée.
 - Pas de faux projets, chiffres ou témoignages : « Fait avec Orosmo » reste un emplacement « bientôt ».

@@ -1,5 +1,6 @@
-<!-- L’exemple complet en neuf étapes (maquette Argile v3, accueil). Chaque ligne de code affichée est vérifiée contre
-     tools/engine-sdk/examples/complet/ par `npm run check-extraits` (après le build) ; « // … » marque les lignes omises.
+<!-- L’exemple complet en neuf étapes courtes (accueil). Généré une fois puis tenu à la main ; chaque ligne affichée est
+     vérifiée contre tools/engine-sdk/examples/complet/ par `npm run check-extraits` : « // … » marque des lignes omises,
+     « … » (span.tok-el) du code omis dans une ligne, et le commentaire de fin d’une ligne peut être retiré.
      Les renvois (data-pre, data-lines) désignent des lignes de leur bloc, numérotées à partir de 1. -->
       <div class="code-steps reveal">
 <div class="tabs__list step-list" role="tablist" aria-label="Le parcours de l’exemple complet, en 9 étapes">
@@ -18,32 +19,20 @@
 <div class="code-grid"><div class="code-stack"><div class="code"><div class="code__bar"><span class="file">src/main.cpp</span><button class="copy" type="button" data-copy="c-s1"><span>Copier</span></button></div>
 <pre id="c-s1" tabindex="0" data-assemble><code><span class="tok-pp">#include</span> &lt;orosmo/orosmo.hpp&gt; <span class="tok-cm">// le seul en-tête du moteur</span><span class="rv" aria-hidden="true">1</span>
 <span class="tok-cm">// …</span>
-<span class="tok-kw">using</span> <span class="tok-kw">namespace</span> <span class="tok-ty">oro</span>; <span class="tok-cm">// plus de préfixe : Game, Scene, Key, Color...</span>
+<span class="tok-kw">using</span> <span class="tok-kw">namespace</span> <span class="tok-ty">oro</span>;
 
 <span class="tok-kw">int</span> <span class="tok-fn">main</span>(<span class="tok-kw">int</span> argc, <span class="tok-kw">char</span> **argv)
 {
     <span class="tok-kw">auto</span> reglages = <span class="tok-ty">Game</span>::<span class="tok-fn">simpleSettings</span>(<span class="tok-st">"Exemple Orosmo"</span>);
-    reglages.theme = <span class="tok-st">"themes/argile.json"</span>; <span class="tok-cm">// thème de l'interface : la nuit chaude du site (défaut : dark)</span>
-    <span class="tok-ty">Game</span> <span class="tok-fn">game</span>(std::move(reglages), argc, argv); <span class="tok-cm">// argc / argv : --help, --api opengl, --headless...</span><span class="rv" aria-hidden="true">2</span>
-
-    game.<span class="tok-fn">setWindowSize</span>(<span class="tok-nu">1280</span>, <span class="tok-nu">720</span>);
-    game.<span class="tok-fn">setPhysicsRate</span>(<span class="tok-nu">60</span>); <span class="tok-cm">// rythme de fixedUpdate, sauf si une scène en demande un autre</span><span class="rv" aria-hidden="true">3</span>
-
-    game.<span class="tok-fn">enableShadows</span>(<span class="tok-ty">ShadowQuality</span>::<span class="tok-ty">High</span>); <span class="tok-cm">// Low, Medium, High ; le soleil projette, toutes les formes reçoivent</span>
-
-    game.<span class="tok-fn">actions</span>().<span class="tok-fn">add</span>(<span class="tok-st">"retour"</span>, {<span class="tok-ty">Key</span>::<span class="tok-ty">Escape</span>, <span class="tok-ty">Pad</span>::<span class="tok-ty">Start</span>});<span class="rv" aria-hidden="true">4</span>
-
-    game.<span class="tok-fn">addScenes</span>(<span class="tok-fn">projectScenes</span>());<span class="rv" aria-hidden="true">5</span>
-
-    game.<span class="tok-fn">setLoadingScene</span>(<span class="tok-st">"chargement"</span>);<span class="rv" aria-hidden="true">6</span>
-
-    game.<span class="tok-fn">addService</span>&lt;<span class="tok-ty">SauvegardeAuto</span>&gt;();
-
-    game.<span class="tok-fn">data</span>&lt;<span class="tok-ty">Sauvegarde</span>&gt;().<span class="tok-fn">charger</span>();<span class="rv" aria-hidden="true">7</span>
-
-    <span class="tok-kw">return</span> game.<span class="tok-fn">run</span>(<span class="tok-st">"menu"</span>);<span class="rv" aria-hidden="true">8</span>
+    reglages.theme = <span class="tok-st">"themes/argile.json"</span>;
+    <span class="tok-ty">Game</span> <span class="tok-fn">game</span>(<span class="tok-ty">std</span>::<span class="tok-fn">move</span>(reglages), argc, argv);<span class="rv" aria-hidden="true">2</span>
+    game.<span class="tok-fn">setPhysicsRate</span>(<span class="tok-nu">60</span>);<span class="rv" aria-hidden="true">3</span>
+    <span class="tok-cm">// …</span>
+    game.<span class="tok-fn">addScenes</span>(<span class="tok-fn">projectScenes</span>());<span class="rv" aria-hidden="true">4</span>
+    <span class="tok-cm">// …</span>
+    <span class="tok-kw">return</span> game.<span class="tok-fn">run</span>(<span class="tok-st">"menu"</span>);<span class="rv" aria-hidden="true">5</span>
 }</code></pre></div></div>
-<div><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s1" data-lines="1"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>Un seul en-tête : toute l’API simple tient dans <code>&lt;orosmo/orosmo.hpp&gt;</code>.</p></li><li data-pre="c-s1" data-lines="9"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Le jeu ouvre la fenêtre, avec ses réglages (ici le thème <code>argile</code> de l’interface) ; <code>argc</code> et <code>argv</code> donnent <code>--help</code>, <code>--api opengl</code>, <code>--headless</code>.</p></li><li data-pre="c-s1" data-lines="12"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>Le rythme de <code>fixedUpdate</code> : 60 pas par seconde, quel que soit l’affichage. <a href="/guides/application/api-simple/#horloge">Voir l’horloge</a>.</p></li><li data-pre="c-s1" data-lines="16"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>Une action commune à toutes les scènes : Échap au clavier, Start à la manette. Chaque scène ajoute les siennes.</p></li><li data-pre="c-s1" data-lines="18"><span class="rv" aria-hidden="true">5</span><p><span class="visually-hidden">Renvoi 5 : </span>Les scènes sont listées dans <code>src/game/scenes.cpp</code> (étape 9) : en debug, elles sont rechargées sans fermer le jeu.</p></li><li data-pre="c-s1" data-lines="20"><span class="rv" aria-hidden="true">6</span><p><span class="visually-hidden">Renvoi 6 : </span>L’écran de chargement, montré quand on change vers une scène qui se prépare encore (étape 4).</p></li><li data-pre="c-s1" data-lines="24"><span class="rv" aria-hidden="true">7</span><p><span class="visually-hidden">Renvoi 7 : </span><code>data&lt;T&gt;()</code> rend toujours le même objet, d’une scène à l’autre : ici le record, lu sur le disque.</p></li><li data-pre="c-s1" data-lines="26"><span class="rv" aria-hidden="true">8</span><p><span class="visually-hidden">Renvoi 8 : </span>La première scène lancée.</p></li></ol></div></div>
+<div class="renvois-col"><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s1" data-lines="1"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>Un seul en-tête : toute l’API simple tient dans <code>&lt;orosmo/orosmo.hpp&gt;</code>.</p></li><li data-pre="c-s1" data-lines="8,9"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Le jeu ouvre la fenêtre avec ses réglages (ici le thème <code>argile</code> de l’interface) ; <code>argc</code> et <code>argv</code> donnent <code>--help</code>, <code>--api opengl</code>, <code>--headless</code>.</p></li><li data-pre="c-s1" data-lines="10"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>Le rythme de <code>fixedUpdate</code> : 60 pas par seconde, quel que soit l’affichage. <a href="/guides/application/api-simple/#horloge">Voir l’horloge</a>.</p></li><li data-pre="c-s1" data-lines="12"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>Les scènes sont listées dans <code>src/game/scenes.cpp</code> (étape 9) : en debug, elles sont rechargées sans fermer le jeu.</p></li><li data-pre="c-s1" data-lines="14"><span class="rv" aria-hidden="true">5</span><p><span class="visually-hidden">Renvoi 5 : </span>La première scène lancée.</p></li></ol></div></div>
 <div class="step-nav"><span></span><button class="btn btn--ghost btn--small" type="button" data-step-go="2">Étape 2 →</button></div>
 </div>
 <div class="tabs__panel step-panel" id="p-s2" role="tabpanel" aria-labelledby="t-s2" data-label="2 · Une scène" hidden>
@@ -51,91 +40,56 @@
 <div class="code-grid"><div class="code-stack"><div class="code"><div class="code__bar"><span class="file">src/scenes/balle.hpp</span><button class="copy" type="button" data-copy="c-s2"><span>Copier</span></button></div>
 <pre id="c-s2" tabindex="0" data-assemble><code><span class="tok-kw">struct</span> <span class="tok-ty">Balle</span> : <span class="tok-ty">oro</span>::<span class="tok-ty">Scene</span>
 {
-    <span class="tok-cm">// …</span>
-    <span class="tok-kw">static</span> <span class="tok-kw">void</span> <span class="tok-fn">actions</span>(<span class="tok-ty">oro</span>::<span class="tok-ty">Actions</span> &amp;a)<span class="rv" aria-hidden="true">1</span>
+    <span class="tok-kw">void</span> <span class="tok-fn">start</span>() <span class="tok-kw">override</span><span class="rv" aria-hidden="true">1</span>
     {
         <span class="tok-kw">using</span> <span class="tok-kw">namespace</span> <span class="tok-ty">oro</span>;
-        a.<span class="tok-fn">add</span>(<span class="tok-st">"sauter"</span>, {<span class="tok-ty">Key</span>::<span class="tok-ty">Space</span>, <span class="tok-ty">Pad</span>::<span class="tok-ty">A</span>});
-        <span class="tok-cm">// …</span>
-    }
-
-    <span class="tok-kw">void</span> <span class="tok-fn">start</span>() <span class="tok-kw">override</span><span class="rv" aria-hidden="true">2</span>
-    {
-        <span class="tok-kw">using</span> <span class="tok-kw">namespace</span> <span class="tok-ty">oro</span>;
-        <span class="tok-fn">setPhysicsRate</span>(<span class="tok-nu">240</span>); <span class="tok-cm">// cette scène seulement</span><span class="rv" aria-hidden="true">3</span>
+        <span class="tok-fn">setPhysicsRate</span>(<span class="tok-nu">240</span>);<span class="rv" aria-hidden="true">2</span>
         balles.<span class="tok-fn">push_back</span>(
-            <span class="tok-fn">sphere</span>({
-                .position = {<span class="tok-nu">0.0f</span>, <span class="tok-nu">4.0f</span>, <span class="tok-nu">0.0f</span>},
-                .color = <span class="tok-ty">Color</span>::orange
-            })
-            .<span class="tok-fn">setShadow</span>(<span class="tok-ty">Shadow</span>::<span class="tok-ty">Dynamic</span> | <span class="tok-ty">Shadow</span>::<span class="tok-ty">Receive</span>)<span class="rv" aria-hidden="true">4</span>
-            .<span class="tok-fn">setName</span>(<span class="tok-st">"balle"</span>) <span class="tok-cm">// un nom : `objects()`, `find("balle")` et les outils de debug (F12) le montrent</span>
+            <span class="tok-fn">sphere</span>({<span class="tok-el" title="code omis">…</span>})
+            .<span class="tok-fn">setShadow</span>(<span class="tok-ty">Shadow</span>::<span class="tok-ty">Dynamic</span> | <span class="tok-ty">Shadow</span>::<span class="tok-ty">Receive</span>)
         );
-        <span class="tok-cm">// …</span>
-        <span class="tok-fn">ambientLight</span>(<span class="tok-nu">0.3f</span>);
-        <span class="tok-fn">placeCamera</span>({<span class="tok-nu">0.0f</span>, <span class="tok-nu">3.5f</span>, <span class="tok-nu">9.0f</span>}, {<span class="tok-nu">0.0f</span>, <span class="tok-nu">1.5f</span>, <span class="tok-nu">0.0f</span>});
-        <span class="tok-cm">// …</span>
-        <span class="tok-fn">showView</span>(<span class="tok-ty">cui</span>::<span class="tok-ty">HudView</span>{.state = &amp;hud}); <span class="tok-cm">// showView : un affichage, la manette reste au jeu</span><span class="rv" aria-hidden="true">5</span>
     }
 
-    <span class="tok-kw">void</span> <span class="tok-fn">fixedUpdate</span>(<span class="tok-kw">float</span> dt) <span class="tok-kw">override</span><span class="rv" aria-hidden="true">6</span>
+    <span class="tok-kw">void</span> <span class="tok-fn">fixedUpdate</span>(<span class="tok-kw">float</span> dt) <span class="tok-kw">override</span><span class="rv" aria-hidden="true">3</span>
     {
         <span class="tok-fn">parallelFor</span>(balles.<span class="tok-fn">size</span>(), [&amp;](<span class="tok-ty">std</span>::size_t i) {
             vitesseY[i] -= <span class="tok-nu">9.81f</span> * dt;
-            <span class="tok-ty">oro</span>::<span class="tok-ty">Position</span> &amp;p = <span class="tok-fn">position</span>(balles[i]);
-            p.y += vitesseY[i] * dt;
-            <span class="tok-kw">if</span> (p.y &lt; <span class="tok-nu">0.5</span>)
-            {
-                p.y = <span class="tok-nu">0.5</span>;
-                <span class="tok-cm">// …</span>
-                vitesseY[i] = -vitesseY[i] * <span class="tok-nu">0.8f</span>; <span class="tok-cm">// le rebond perd de l'énergie</span>
-            }
+            <span class="tok-cm">// …</span>
         });
     }
 
-    <span class="tok-kw">void</span> <span class="tok-fn">update</span>(<span class="tok-kw">float</span>) <span class="tok-kw">override</span> <span class="tok-cm">// `dt` non nommé : il ne sert pas ici</span><span class="rv" aria-hidden="true">7</span>
+    <span class="tok-kw">void</span> <span class="tok-fn">update</span>(<span class="tok-kw">float</span>) <span class="tok-kw">override</span><span class="rv" aria-hidden="true">4</span>
     {
-        <span class="tok-kw">using</span> <span class="tok-kw">namespace</span> <span class="tok-ty">oro</span>;
-        <span class="tok-kw">if</span> (<span class="tok-fn">started</span>(<span class="tok-st">"sauter"</span>)) <span class="tok-cm">// started : une seule fois par appui</span>
-            <span class="tok-ty">std</span>::<span class="tok-fn">fill</span>(vitesseY.<span class="tok-fn">begin</span>(), vitesseY.<span class="tok-fn">end</span>(), <span class="tok-nu">6.0f</span>);
-        <span class="tok-cm">// …</span>
+        <span class="tok-kw">if</span> (<span class="tok-fn">started</span>(<span class="tok-st">"sauter"</span>))
+            <span class="tok-ty">std</span>::<span class="tok-fn">fill</span>(<span class="tok-el" title="code omis">…</span>);
     }
 };</code></pre></div></div>
-<div><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s2" data-lines="4"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>Les actions de la scène : ce que le joueur veut faire, à part des touches qui le disent (clavier ou manette).</p></li><li data-pre="c-s2" data-lines="11"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span><code>start()</code> : une fois, à l’entrée dans la scène. On y crée les objets, pas dans le constructeur.</p></li><li data-pre="c-s2" data-lines="14"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>Cette scène fait sa physique 240 fois par seconde.</p></li><li data-pre="c-s2" data-lines="20,21"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>Les réglages se chaînent sur l’objet : son ombre, son nom (montré par les outils <kbd>F12</kbd>).</p></li><li data-pre="c-s2" data-lines="27"><span class="rv" aria-hidden="true">5</span><p><span class="visually-hidden">Renvoi 5 : </span>Une vue <code>.cui</code> par-dessus le jeu (étape 8).</p></li><li data-pre="c-s2" data-lines="30,32"><span class="rv" aria-hidden="true">6</span><p><span class="visually-hidden">Renvoi 6 : </span>Le pas fixe. Le moteur n’a <strong>pas de moteur physique</strong> : gravité et rebond sont écrits ici, et <code>parallelFor</code> répartit les balles entre plusieurs fils.</p></li><li data-pre="c-s2" data-lines="45,48,49"><span class="rv" aria-hidden="true">7</span><p><span class="visually-hidden">Renvoi 7 : </span><code>update()</code> : une fois par image. <code>started</code> ne voit qu’une fois chaque appui.</p></li></ol></div></div>
+<div class="renvois-col"><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s2" data-lines="3"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span><code>start()</code> : une fois, à l’entrée dans la scène. On y crée les objets, pas dans le constructeur.</p></li><li data-pre="c-s2" data-lines="6,9"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Cette scène fait sa physique 240 fois par seconde. Les réglages se chaînent sur l’objet : ici, son ombre.</p></li><li data-pre="c-s2" data-lines="13,16"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>Le pas fixe. Orosmo n’a <strong>pas de moteur physique</strong> : la gravité s’écrit ici, et <code>parallelFor</code> répartit les balles entre plusieurs fils.</p></li><li data-pre="c-s2" data-lines="21,23"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span><code>update()</code> : une fois par image. <code>started</code> ne voit qu’une fois chaque appui sur l’action « sauter » (Espace ou A, déclarée dans <code>actions()</code>).</p></li></ol></div></div>
 <div class="step-nav"><button class="btn btn--ghost btn--small" type="button" data-step-go="1">← Étape 1</button><button class="btn btn--ghost btn--small" type="button" data-step-go="3">Étape 3 →</button></div>
 </div>
 <div class="tabs__panel step-panel" id="p-s3" role="tabpanel" aria-labelledby="t-s3" data-label="3 · Changer de scène" hidden>
 <h3 class="step-title"><span class="step-n" aria-hidden="true">3</span>Changer de scène depuis un menu</h3>
 <div class="code-grid"><div class="code-stack"><div class="code"><div class="code__bar"><span class="file">src/scenes/menu.hpp</span><button class="copy" type="button" data-copy="c-s3"><span>Copier</span></button></div>
-<pre id="c-s3" tabindex="0" data-assemble><code><span class="tok-kw">struct</span> <span class="tok-ty">Menu</span> : <span class="tok-ty">oro</span>::<span class="tok-ty">Scene</span>
+<pre id="c-s3" tabindex="0" data-assemble><code><span class="tok-kw">void</span> <span class="tok-fn">start</span>() <span class="tok-kw">override</span>
 {
-    <span class="tok-ty">MenuState</span> etat;
+    <span class="tok-kw">using</span> <span class="tok-kw">namespace</span> <span class="tok-ty">oro</span>;
+    <span class="tok-fn">prepareScene</span>(<span class="tok-st">"balle"</span>);<span class="rv" aria-hidden="true">1</span>
     <span class="tok-cm">// …</span>
-    <span class="tok-kw">void</span> <span class="tok-fn">start</span>() <span class="tok-kw">override</span>
-    {
-        <span class="tok-kw">using</span> <span class="tok-kw">namespace</span> <span class="tok-ty">oro</span>;
-        <span class="tok-fn">prepareScene</span>(<span class="tok-st">"balle"</span>);<span class="rv" aria-hidden="true">1</span>
-        <span class="tok-cm">// …</span>
-        etat.record = <span class="tok-st">"Record : "</span> + <span class="tok-ty">std</span>::<span class="tok-fn">to_string</span>(<span class="tok-fn">data</span>&lt;<span class="tok-ty">Sauvegarde</span>&gt;().record);<span class="rv" aria-hidden="true">2</span>
-        <span class="tok-cm">// …</span>
-        <span class="tok-fn">showMenu</span>(<span class="tok-ty">cui</span>::<span class="tok-ty">MenuView</span>{.state = &amp;etat}); <span class="tok-cm">// showMenu : la manette se déplace entre les boutons</span><span class="rv" aria-hidden="true">3</span>
-    }
+    etat.record = <span class="tok-st">"Record : "</span> + <span class="tok-ty">std</span>::<span class="tok-fn">to_string</span>(<span class="tok-fn">data</span>&lt;<span class="tok-ty">Sauvegarde</span>&gt;().record);<span class="rv" aria-hidden="true">2</span>
+    <span class="tok-cm">// …</span>
+    <span class="tok-fn">showMenu</span>(<span class="tok-ty">cui</span>::<span class="tok-ty">MenuView</span>{.state = &amp;etat});<span class="rv" aria-hidden="true">3</span>
+}
 
-    <span class="tok-kw">void</span> <span class="tok-fn">update</span>(<span class="tok-kw">float</span> dt) <span class="tok-kw">override</span>
-    {
-        <span class="tok-kw">using</span> <span class="tok-kw">namespace</span> <span class="tok-ty">oro</span>;
-        <span class="tok-cm">// …</span>
-        <span class="tok-kw">const</span> <span class="tok-ty">SceneProgress</span> balle = <span class="tok-fn">sceneProgress</span>(<span class="tok-st">"balle"</span>);<span class="rv" aria-hidden="true">4</span>
-        etat.avancement = balle.fraction;
-        <span class="tok-cm">// …</span>
-        <span class="tok-kw">if</span> (etat.demande == <span class="tok-st">"quitter"</span> || <span class="tok-fn">started</span>(<span class="tok-st">"retour"</span>)) <span class="tok-cm">// Échap : action commune</span>
-            <span class="tok-fn">quit</span>();
-        <span class="tok-kw">else</span> <span class="tok-kw">if</span> (!etat.demande.<span class="tok-fn">empty</span>())
-            <span class="tok-fn">changeScene</span>(etat.demande); <span class="tok-cm">// prend effet à l'image suivante</span><span class="rv" aria-hidden="true">5</span>
-        etat.demande.<span class="tok-fn">clear</span>();
-    }
-};</code></pre></div></div>
-<div><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s3" data-lines="8"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>La scène de la balle se prépare dès l’ouverture du menu, pendant qu’il tourne (étape 4).</p></li><li data-pre="c-s3" data-lines="10"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Ce qui doit survivre au changement de scène (score, record, réglages) va dans <code>data&lt;T&gt;()</code>.</p></li><li data-pre="c-s3" data-lines="12"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>Un bouton de la vue ne fait que noter la demande dans <code>etat</code> ; la scène la traite dans <code>update</code>.</p></li><li data-pre="c-s3" data-lines="19,20"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>Où en est la préparation : la barre de la vue ne fait que l’afficher.</p></li><li data-pre="c-s3" data-lines="25"><span class="rv" aria-hidden="true">5</span><p><span class="visually-hidden">Renvoi 5 : </span><code>changeScene</code> prend effet au début de l’image suivante ; la scène quittée est détruite avec ses objets. Pas encore prête : l’écran de chargement prend le relais.</p></li></ol></div></div>
+<span class="tok-kw">void</span> <span class="tok-fn">update</span>(<span class="tok-kw">float</span> dt) <span class="tok-kw">override</span>
+{
+    <span class="tok-cm">// …</span>
+    <span class="tok-kw">if</span> (etat.demande == <span class="tok-st">"quitter"</span> || <span class="tok-fn">started</span>(<span class="tok-st">"retour"</span>))
+        <span class="tok-fn">quit</span>();
+    <span class="tok-kw">else</span> <span class="tok-kw">if</span> (!etat.demande.<span class="tok-fn">empty</span>())
+        <span class="tok-fn">changeScene</span>(etat.demande);<span class="rv" aria-hidden="true">4</span>
+    <span class="tok-cm">// …</span>
+}</code></pre></div></div>
+<div class="renvois-col"><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s3" data-lines="4"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>La scène de la balle se prépare dès l’ouverture du menu, pendant qu’il tourne (étape 4).</p></li><li data-pre="c-s3" data-lines="6"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Ce qui doit survivre au changement de scène (score, record, réglages) va dans <code>data&lt;T&gt;()</code>.</p></li><li data-pre="c-s3" data-lines="8"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>Un bouton de la vue ne fait que noter la demande dans <code>etat</code> ; la scène la traite dans <code>update</code>.</p></li><li data-pre="c-s3" data-lines="17"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span><code>changeScene</code> prend effet à l’image suivante ; la scène quittée est détruite avec ses objets.</p></li></ol></div></div>
 <div class="step-nav"><button class="btn btn--ghost btn--small" type="button" data-step-go="2">← Étape 2</button><button class="btn btn--ghost btn--small" type="button" data-step-go="4">Étape 4 →</button></div>
 </div>
 <div class="tabs__panel step-panel" id="p-s4" role="tabpanel" aria-labelledby="t-s4" data-label="4 · Préparer à l’avance" hidden>
@@ -143,31 +97,21 @@
 <div class="code-grid"><div class="code-stack"><div class="code"><div class="code__bar"><span class="file">src/scenes/balle.hpp</span><button class="copy" type="button" data-copy="c-s4a"><span>Copier</span></button></div>
 <pre id="c-s4a" tabindex="0" data-assemble><code><span class="tok-kw">static</span> <span class="tok-kw">void</span> <span class="tok-fn">preload</span>(<span class="tok-ty">oro</span>::<span class="tok-ty">Preload</span> &amp;p)<span class="rv" aria-hidden="true">1</span>
 {
-    p.<span class="tok-fn">group</span>(<span class="tok-st">"rochers"</span>);       <span class="tok-cm">// loadGroup("rochers")</span>
-    p.<span class="tok-fn">object</span>(<span class="tok-st">"props/rocher"</span>); <span class="tok-cm">// object("props/rocher", ...)</span>
+    p.<span class="tok-fn">group</span>(<span class="tok-st">"rochers"</span>);
+    p.<span class="tok-fn">object</span>(<span class="tok-st">"props/rocher"</span>);
 }</code></pre></div>
 <div class="code"><div class="code__bar"><span class="file">src/scenes/chargement.hpp</span><button class="copy" type="button" data-copy="c-s4b"><span>Copier</span></button></div>
-<pre id="c-s4b" tabindex="0" data-assemble><code><span class="tok-kw">struct</span> <span class="tok-ty">Chargement</span> : <span class="tok-ty">oro</span>::<span class="tok-ty">Scene</span><span class="rv" aria-hidden="true">2</span>
+<pre id="c-s4b" tabindex="0" data-assemble><code><span class="tok-kw">void</span> <span class="tok-fn">update</span>(<span class="tok-kw">float</span> dt) <span class="tok-kw">override</span><span class="rv" aria-hidden="true">2</span>
 {
     <span class="tok-cm">// …</span>
-    <span class="tok-kw">void</span> <span class="tok-fn">update</span>(<span class="tok-kw">float</span> dt) <span class="tok-kw">override</span>
-    {
-        <span class="tok-kw">using</span> <span class="tok-kw">namespace</span> <span class="tok-ty">oro</span>;
-        angle += <span class="tok-nu">90.0f</span> * dt;
-        <span class="tok-fn">setRotation</span>(signe, {angle * <span class="tok-nu">0.5f</span>, angle, <span class="tok-nu">0.0f</span>});
-        <span class="tok-kw">const</span> <span class="tok-ty">SceneProgress</span> attendue = <span class="tok-fn">sceneProgress</span>(<span class="tok-fn">loadingTarget</span>());<span class="rv" aria-hidden="true">3</span>
-        etat.titre = <span class="tok-st">"Chargement : "</span> + <span class="tok-fn">loadingTarget</span>();
-        etat.avancement = attendue.fraction;
-        <span class="tok-cm">// …</span>
-    }
-};</code></pre></div>
+    <span class="tok-kw">const</span> <span class="tok-ty">SceneProgress</span> attendue = <span class="tok-fn">sceneProgress</span>(<span class="tok-fn">loadingTarget</span>());
+    <span class="tok-cm">// …</span>
+}</code></pre></div>
 <div class="code"><div class="code__bar"><span class="file">src/scenes/collecte.hpp</span><button class="copy" type="button" data-copy="c-s4c"><span>Copier</span></button></div>
-<pre id="c-s4c" tabindex="0" data-assemble><code><span class="tok-cm">// …</span>
-fin = <span class="tok-nu">0.0f</span>;
-<span class="tok-fn">prepareScene</span>(<span class="tok-st">"menu"</span>);<span class="rv" aria-hidden="true">4</span>
+<pre id="c-s4c" tabindex="0" data-assemble><code><span class="tok-fn">prepareScene</span>(<span class="tok-st">"menu"</span>);
 <span class="tok-cm">// …</span>
-<span class="tok-fn">changeSceneWhenReady</span>(<span class="tok-st">"menu"</span>); <span class="tok-cm">// prêt : à l'image suivante ; sinon, dès qu'il l'est</span><span class="rv" aria-hidden="true">5</span></code></pre></div></div>
-<div><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s4a" data-lines="1,3,4"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span><code>static void preload</code> : ce que la scène utilisera. <code>prepareScene("balle")</code> le lit sur un autre fil et le fait peu à peu, quelques millisecondes par image.</p></li><li data-pre="c-s4b" data-lines="1"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>L’écran de chargement est une scène ordinaire, choisie par <code>game.setLoadingScene("chargement")</code> (étape 1).</p></li><li data-pre="c-s4b" data-lines="9,10"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span><code>loadingTarget()</code> : la scène attendue ; <code>sceneProgress</code> : où en est sa préparation.</p></li><li data-pre="c-s4c" data-lines="3"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>Fin de partie « comme une porte qui s’ouvre » : le menu se prépare pendant la petite animation de fin…</p></li><li data-pre="c-s4c" data-lines="5"><span class="rv" aria-hidden="true">5</span><p><span class="visually-hidden">Renvoi 5 : </span>… et c’est la scène qui choisit quand partir.</p></li></ol></div></div>
+<span class="tok-fn">changeSceneWhenReady</span>(<span class="tok-st">"menu"</span>);<span class="rv" aria-hidden="true">3</span></code></pre></div></div>
+<div class="renvois-col"><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s4a" data-lines="1"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>Ce que la scène utilisera. <code>prepareScene("balle")</code> le lit sur un autre fil et le fait peu à peu, quelques millisecondes par image.</p></li><li data-pre="c-s4b" data-lines="1,4"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>L’écran de chargement est une scène ordinaire : <code>loadingTarget()</code> est la scène attendue, <code>sceneProgress</code> dit où en est sa préparation.</p></li><li data-pre="c-s4c" data-lines="3"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>En fin de partie, le menu se prépare pendant l’animation de fin, et la scène part dès qu’il est prêt.</p></li></ol></div></div>
 <div class="step-nav"><button class="btn btn--ghost btn--small" type="button" data-step-go="3">← Étape 3</button><button class="btn btn--ghost btn--small" type="button" data-step-go="5">Étape 5 →</button></div>
 </div>
 <div class="tabs__panel step-panel" id="p-s5" role="tabpanel" aria-labelledby="t-s5" data-label="5 · Sons et musique" hidden>
@@ -175,24 +119,13 @@ fin = <span class="tok-nu">0.0f</span>;
 <div class="code-grid"><div class="code-stack"><div class="code"><div class="code__bar"><span class="file">src/scenes/balle.hpp</span><button class="copy" type="button" data-copy="c-s5a"><span>Copier</span></button></div>
 <pre id="c-s5a" tabindex="0" data-assemble><code><span class="tok-kw">static</span> <span class="tok-kw">void</span> <span class="tok-fn">sounds</span>(<span class="tok-ty">oro</span>::<span class="tok-ty">Sounds</span> &amp;s)<span class="rv" aria-hidden="true">1</span>
 {
-    s.<span class="tok-fn">add</span>(<span class="tok-st">"rebond"</span>, <span class="tok-st">"sons/rebond.ogg"</span>, {.volume = <span class="tok-nu">0.6f</span>, .cooldown = <span class="tok-nu">0.05f</span>, .radius = <span class="tok-nu">1.0f</span>, .maxVoices = <span class="tok-nu">8</span>, .maxPerCooldown = <span class="tok-nu">3</span>});<span class="rv" aria-hidden="true">2</span>
+    s.<span class="tok-fn">add</span>(<span class="tok-st">"rebond"</span>, <span class="tok-st">"sons/rebond.ogg"</span>, {.volume = <span class="tok-nu">0.6f</span>, .cooldown = <span class="tok-nu">0.05f</span>, <span class="tok-el" title="code omis">…</span>});<span class="rv" aria-hidden="true">2</span>
 }
 <span class="tok-cm">// … dans update :</span>
-<span class="tok-kw">for</span> (<span class="tok-ty">std</span>::size_t i = <span class="tok-nu">0</span>; i &lt; choc.<span class="tok-fn">size</span>(); ++i) <span class="tok-cm">// le son du rebond, à l'endroit de la balle (res/sons/LICENCES.md)</span>
-    <span class="tok-kw">if</span> (choc[i])
-    {
-        choc[i] = <span class="tok-nu">0</span>;
-        <span class="tok-fn">playSoundAt</span>(<span class="tok-st">"rebond"</span>, <span class="tok-fn">positionOf</span>(balles[i])); <span class="tok-cm">// le son déclaré plus haut (son nom), avec ses règles</span><span class="rv" aria-hidden="true">3</span>
-    }</code></pre></div>
+<span class="tok-fn">playSoundAt</span>(<span class="tok-st">"rebond"</span>, <span class="tok-fn">positionOf</span>(balles[i]));<span class="rv" aria-hidden="true">3</span></code></pre></div>
 <div class="code"><div class="code__bar"><span class="file">src/scenes/menu.hpp</span><button class="copy" type="button" data-copy="c-s5b"><span>Copier</span></button></div>
-<pre id="c-s5b" tabindex="0" data-assemble><code><span class="tok-kw">static</span> <span class="tok-kw">void</span> <span class="tok-fn">preload</span>(<span class="tok-ty">oro</span>::<span class="tok-ty">Preload</span> &amp;p)
-{
-    p.<span class="tok-fn">group</span>(<span class="tok-st">"rochers"</span>);
-    p.<span class="tok-fn">sound</span>(<span class="tok-st">"sons/menu.ogg"</span>);
-}
-<span class="tok-cm">// … dans start :</span>
-<span class="tok-fn">playMusic</span>(<span class="tok-st">"sons/menu.ogg"</span>); <span class="tok-cm">// en boucle ; arrêtée toute seule quand on change de scène (res/sons/LICENCES.md)</span><span class="rv" aria-hidden="true">4</span></code></pre></div></div>
-<div><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s5a" data-lines="1"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>Les sons se déclarent comme les actions, par leur nom. Ils sont lus au démarrage de la scène : un fichier absent arrête le jeu tout de suite, pas au premier rebond.</p></li><li data-pre="c-s5a" data-lines="3"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Contre la répétition : au même endroit, trois au plus en 50 ms, huit au plus à la fois. <code>soundStats("rebond")</code> compte ceux qui sont ignorés.</p></li><li data-pre="c-s5a" data-lines="10"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>Joué à l’endroit de la balle. <code>playSound("rebond")</code> le joue sans position.</p></li><li data-pre="c-s5b" data-lines="4,7"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span><code>playMusic</code> : en boucle, arrêtée au changement de scène ; préchargée avec le menu. Les deux sons sont CC0.</p></li></ol><p class="renvois-note">Sons testés sans carte son ; pas encore écoutés en fenêtre (<code>docs/STATUS.md</code>).</p></div></div>
+<pre id="c-s5b" tabindex="0" data-assemble><code><span class="tok-fn">playMusic</span>(<span class="tok-st">"sons/menu.ogg"</span>);<span class="rv" aria-hidden="true">4</span></code></pre></div></div>
+<div class="renvois-col"><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s5a" data-lines="1"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>Les sons se déclarent par leur nom. Ils sont lus au démarrage de la scène : un fichier absent arrête le jeu tout de suite, pas au premier rebond.</p></li><li data-pre="c-s5a" data-lines="3"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Contre la répétition : au même endroit, trois au plus en 50 ms, huit au plus à la fois.</p></li><li data-pre="c-s5a" data-lines="6"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>Joué à l’endroit de la balle ; <code>playSound("rebond")</code> le joue sans position.</p></li><li data-pre="c-s5b" data-lines="1"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>En boucle, arrêtée au changement de scène. Les deux sons sont CC0.</p></li></ol><p class="renvois-note">Sons testés sans carte son ; pas encore écoutés en fenêtre (<code>docs/STATUS.md</code>).</p></div></div>
 <div class="step-nav"><button class="btn btn--ghost btn--small" type="button" data-step-go="4">← Étape 4</button><button class="btn btn--ghost btn--small" type="button" data-step-go="6">Étape 6 →</button></div>
 </div>
 <div class="tabs__panel step-panel" id="p-s6" role="tabpanel" aria-labelledby="t-s6" data-label="6 · Détail et ombres" hidden>
@@ -201,68 +134,37 @@ fin = <span class="tok-nu">0.0f</span>;
 <pre id="c-s6" tabindex="0" data-assemble><code><span class="tok-ty">Group</span> decor = <span class="tok-fn">group</span>(<span class="tok-st">"decor"</span>);<span class="rv" aria-hidden="true">1</span>
 decor.<span class="tok-fn">setShadow</span>(<span class="tok-ty">Shadow</span>::<span class="tok-ty">Static</span>).<span class="tok-fn">setShadowMaxDistance</span>(<span class="tok-nu">60.0f</span>);
 <span class="tok-cm">// …</span>
-decor.<span class="tok-fn">cube</span>({
-    .position = {<span class="tok-nu">3.0f</span>, <span class="tok-nu">0.75f</span>, -<span class="tok-nu">1.0f</span>},
-    .size = {<span class="tok-nu">1.0f</span>, <span class="tok-nu">1.5f</span>, <span class="tok-nu">1.0f</span>},
-    .color = <span class="tok-ty">Color</span>::purple
-}).<span class="tok-fn">setShadow</span>(<span class="tok-ty">Shadow</span>::<span class="tok-ty">Dedicated</span>).<span class="tok-fn">setName</span>(<span class="tok-st">"tour"</span>); <span class="tok-cm">// son choix à lui : une ombre plus nette, malgré le groupe</span><span class="rv" aria-hidden="true">2</span>
-
 <span class="tok-ty">Group</span> bornes = <span class="tok-fn">group</span>(<span class="tok-st">"bornes"</span>);
-bornes.<span class="tok-fn">setLod</span>({{<span class="tok-fn">mesh</span>(<span class="tok-fn">sphereModel</span>(<span class="tok-ty">Color</span>::red, <span class="tok-nu">8</span>, <span class="tok-nu">12</span>)), <span class="tok-nu">12.0f</span>}, {<span class="tok-fn">mesh</span>(<span class="tok-fn">sphereModel</span>(<span class="tok-ty">Color</span>::red, <span class="tok-nu">4</span>, <span class="tok-nu">6</span>)), <span class="tok-nu">25.0f</span>}})<span class="rv" aria-hidden="true">3</span>
-      .<span class="tok-fn">setShadowLod</span>({{<span class="tok-fn">mesh</span>(<span class="tok-fn">sphereModel</span>(<span class="tok-ty">Color</span>::red, <span class="tok-nu">4</span>, <span class="tok-nu">6</span>)), <span class="tok-nu">10.0f</span>}, {<span class="tok-fn">mesh</span>(<span class="tok-fn">sphereModel</span>(<span class="tok-ty">Color</span>::red, <span class="tok-nu">3</span>, <span class="tok-nu">4</span>)), <span class="tok-nu">25.0f</span>}});<span class="rv" aria-hidden="true">4</span>
-<span class="tok-kw">for</span> (<span class="tok-kw">int</span> i = <span class="tok-nu">0</span>; i &lt; <span class="tok-nu">4</span>; ++i)
-    bornes.<span class="tok-fn">model</span>(<span class="tok-fn">sphereModel</span>(<span class="tok-ty">Color</span>::red, <span class="tok-nu">24</span>, <span class="tok-nu">48</span>), {
-        .position = {-<span class="tok-nu">5.0f</span> + <span class="tok-nu">3.0f</span> * <span class="tok-fn">static_cast</span>&lt;<span class="tok-kw">float</span>&gt;(i), <span class="tok-nu">0.5f</span>, -<span class="tok-nu">5.0f</span> - <span class="tok-nu">8.0f</span> * <span class="tok-fn">static_cast</span>&lt;<span class="tok-kw">float</span>&gt;(i)}
-    });
+bornes.<span class="tok-fn">setLod</span>({{<span class="tok-fn">mesh</span>(<span class="tok-fn">sphereModel</span>(<span class="tok-ty">Color</span>::red, <span class="tok-nu">8</span>, <span class="tok-nu">12</span>)), <span class="tok-nu">12.0f</span>}, <span class="tok-el" title="code omis">…</span>})<span class="rv" aria-hidden="true">2</span>
+      .<span class="tok-fn">setShadowLod</span>({<span class="tok-el" title="code omis">…</span>});<span class="rv" aria-hidden="true">3</span>
 <span class="tok-cm">// …</span>
 <span class="tok-fn">sunLight</span>({-<span class="tok-nu">0.5f</span>, -<span class="tok-nu">0.8f</span>, -<span class="tok-nu">0.4f</span>})
-    .<span class="tok-fn">setShadow</span>(<span class="tok-ty">Shadow</span>::<span class="tok-ty">Cached</span>)<span class="rv" aria-hidden="true">5</span>
-    .<span class="tok-fn">setShadowResolution</span>(<span class="tok-nu">2048</span>);</code></pre></div></div>
-<div><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s6" data-lines="1,2"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>Un groupe : ses réglages valent pour tous ses objets. Décor fixe : son ombre est dessinée une fois et gardée.</p></li><li data-pre="c-s6" data-lines="8"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Un objet du groupe peut choisir autrement : ici, une ombre dédiée, plus nette.</p></li><li data-pre="c-s6" data-lines="11"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>Niveaux de détail du maillage : au-delà de 12 m, une sphère moyenne ; au-delà de 25 m, une grossière.</p></li><li data-pre="c-s6" data-lines="12"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>L’ombre a ses propres niveaux, plus simples encore, dès 10 m.</p></li><li data-pre="c-s6" data-lines="19,20"><span class="rv" aria-hidden="true">5</span><p><span class="visually-hidden">Renvoi 5 : </span>Ombres en cache : seules celles des objets qui bougent sont redessinées.</p></li></ol></div></div>
+    .<span class="tok-fn">setShadow</span>(<span class="tok-ty">Shadow</span>::<span class="tok-ty">Cached</span>)<span class="tok-el" title="code omis">…</span>;<span class="rv" aria-hidden="true">4</span></code></pre></div></div>
+<div class="renvois-col"><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s6" data-lines="1,2"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>Un groupe : ses réglages valent pour tous ses objets. Décor fixe : son ombre est dessinée une fois et gardée.</p></li><li data-pre="c-s6" data-lines="5"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Niveaux de détail du maillage : au-delà de 12 m, une sphère moyenne ; plus loin, une grossière.</p></li><li data-pre="c-s6" data-lines="6"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>L’ombre a ses propres niveaux, plus simples encore.</p></li><li data-pre="c-s6" data-lines="9"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>Ombres en cache : seules celles des objets qui bougent sont redessinées.</p></li></ol></div></div>
 <div class="step-nav"><button class="btn btn--ghost btn--small" type="button" data-step-go="5">← Étape 5</button><button class="btn btn--ghost btn--small" type="button" data-step-go="7">Étape 7 →</button></div>
 </div>
 <div class="tabs__panel step-panel" id="p-s7" role="tabpanel" aria-labelledby="t-s7" data-label="7 · Objets en fichiers" hidden>
 <h3 class="step-title"><span class="step-n" aria-hidden="true">7</span>Objets et groupes décrits en JSON</h3>
 <div class="code-grid"><div class="code-stack"><div class="code"><div class="code__bar"><span class="file">assets/props/rocher.object.json</span><button class="copy" type="button" data-copy="c-s7a"><span>Copier</span></button></div>
 <pre id="c-s7a" tabindex="0" data-assemble><code>{
-  <span class="tok-ty">"version"</span>: <span class="tok-nu">1</span>,
-  <span class="tok-ty">"name"</span>: <span class="tok-st">"rocher"</span>,
+  <span class="tok-cm">// …</span>
   <span class="tok-ty">"mesh"</span>: <span class="tok-st">"rocher.glb"</span>,<span class="rv" aria-hidden="true">1</span>
-  <span class="tok-ty">"material"</span>: { <span class="tok-ty">"texture"</span>: <span class="tok-st">"pierre.png"</span>, <span class="tok-ty">"textureMode"</span>: <span class="tok-st">"fallback"</span>, <span class="tok-ty">"tint"</span>: [<span class="tok-nu">1</span>, <span class="tok-nu">0.95</span>, <span class="tok-nu">0.9</span>, <span class="tok-nu">1</span>] },
+  <span class="tok-ty">"material"</span>: { <span class="tok-ty">"texture"</span>: <span class="tok-st">"pierre.png"</span>, <span class="tok-el" title="code omis">…</span> },
   <span class="tok-ty">"lod"</span>: [ { <span class="tok-ty">"mesh"</span>: <span class="tok-st">"rocher_loin.glb"</span>, <span class="tok-ty">"distance"</span>: <span class="tok-nu">25</span> } ],<span class="rv" aria-hidden="true">2</span>
-  <span class="tok-ty">"autoLod"</span>: { <span class="tok-ty">"ratios"</span>: [<span class="tok-nu">0.5</span>], <span class="tok-ty">"distances"</span>: [<span class="tok-nu">12</span>] },
-  <span class="tok-ty">"shadow"</span>: {<span class="rv" aria-hidden="true">3</span>
-    <span class="tok-ty">"cast"</span>: <span class="tok-kw">true</span>,
-    <span class="tok-ty">"importance"</span>: <span class="tok-st">"normal"</span>,
-    <span class="tok-ty">"autoLod"</span>: { <span class="tok-ty">"ratios"</span>: [<span class="tok-nu">0.25</span>], <span class="tok-ty">"distances"</span>: [<span class="tok-nu">8</span>] }
-  }
+  <span class="tok-cm">// …</span>
+  <span class="tok-ty">"shadow"</span>: { <span class="tok-el" title="code omis">…</span> }<span class="rv" aria-hidden="true">3</span>
 }</code></pre></div>
-<div class="code"><div class="code__bar"><span class="file">assets/rochers.group.json</span><button class="copy" type="button" data-copy="c-s7b"><span>Copier</span></button></div>
-<pre id="c-s7b" tabindex="0" data-assemble><code>{
-  <span class="tok-ty">"version"</span>: <span class="tok-nu">1</span>,
-  <span class="tok-ty">"name"</span>: <span class="tok-st">"rochers"</span>,
-  <span class="tok-ty">"position"</span>: [-<span class="tok-nu">4.5</span>, <span class="tok-nu">0</span>, -<span class="tok-nu">8</span>],
-  <span class="tok-ty">"defaults"</span>: {<span class="rv" aria-hidden="true">4</span>
-    <span class="tok-ty">"shadow"</span>: { <span class="tok-ty">"maxDistance"</span>: <span class="tok-nu">50</span>, <span class="tok-ty">"mode"</span>: <span class="tok-st">"ordinary"</span> }
-  },
-  <span class="tok-ty">"objects"</span>: [
-    { <span class="tok-ty">"ref"</span>: <span class="tok-st">"props/rocher.object.json"</span>, <span class="tok-ty">"position"</span>: [<span class="tok-nu">0</span>, <span class="tok-nu">0.3</span>, <span class="tok-nu">0</span>], <span class="tok-ty">"scale"</span>: [<span class="tok-nu">1.6</span>, <span class="tok-nu">1.6</span>, <span class="tok-nu">1.6</span>] },
-    // …
-    { <span class="tok-ty">"ref"</span>: <span class="tok-st">"props/borne.object.json"</span>, <span class="tok-ty">"position"</span>: [<span class="tok-nu">2.4</span>, <span class="tok-nu">0.6</span>, -<span class="tok-nu">1.2</span>] }
-  ]
-}</code></pre></div>
-<div class="code"><div class="code__bar"><span class="file">src/scenes/balle.hpp</span><button class="copy" type="button" data-copy="c-s7c"><span>Copier</span></button></div>
-<pre id="c-s7c" tabindex="0" data-assemble><code><span class="tok-ty">Group</span> rochers = <span class="tok-fn">loadGroup</span>(<span class="tok-st">"rochers"</span>); <span class="tok-cm">// à l'emplacement écrit dans le fichier</span><span class="rv" aria-hidden="true">5</span>
-rochers.<span class="tok-fn">setPosition</span>(rochers.<span class="tok-fn">position</span>() + <span class="tok-ty">Position</span>{<span class="tok-nu">0.0</span>, <span class="tok-nu">0.0</span>, -<span class="tok-nu">1.0</span>}); <span class="tok-cm">// le code peut le déplacer ensuite</span>
-<span class="tok-fn">object</span>(<span class="tok-st">"props/rocher"</span>, {.position = {<span class="tok-nu">4.5f</span>, <span class="tok-nu">0.3f</span>, -<span class="tok-nu">3.0f</span>}, .scale = <span class="tok-ty">Vec3</span>{<span class="tok-nu">0.8f</span>}}).<span class="tok-fn">setName</span>(<span class="tok-st">"gros rocher"</span>); <span class="tok-cm">// un objet seul, hors groupe</span></code></pre></div></div>
-<div><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s7a" data-lines="4,5"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>Un maillage glTF et sa texture ; <code>fallback</code> : utilisée parce que le glTF n’en a pas.</p></li><li data-pre="c-s7a" data-lines="6,7"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Deux niveaux de détail : un en fichier (au-delà de 25 m), un fabriqué par simplification (<code>autoLod</code>, au-delà de 12 m).</p></li><li data-pre="c-s7a" data-lines="8,11"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>L’ombre a son propre maillage, simplifié à 25 %.</p></li><li data-pre="c-s7b" data-lines="5"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>Un groupe : trois rochers et une borne, avec des réglages communs.</p></li><li data-pre="c-s7c" data-lines="1,2,3"><span class="rv" aria-hidden="true">5</span><p><span class="visually-hidden">Renvoi 5 : </span>Un appel suffit. En debug, le jeu lit ces JSON tels quels ; <code>make release</code> les compile en <code>.asset</code>.</p></li></ol></div></div>
+<div class="code"><div class="code__bar"><span class="file">src/scenes/balle.hpp</span><button class="copy" type="button" data-copy="c-s7b"><span>Copier</span></button></div>
+<pre id="c-s7b" tabindex="0" data-assemble><code><span class="tok-ty">Group</span> rochers = <span class="tok-fn">loadGroup</span>(<span class="tok-st">"rochers"</span>);<span class="rv" aria-hidden="true">4</span>
+<span class="tok-cm">// …</span>
+<span class="tok-fn">object</span>(<span class="tok-st">"props/rocher"</span>, {<span class="tok-el" title="code omis">…</span>}).<span class="tok-fn">setName</span>(<span class="tok-st">"gros rocher"</span>);</code></pre></div></div>
+<div class="renvois-col"><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s7a" data-lines="3,4"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>Un maillage glTF et sa texture.</p></li><li data-pre="c-s7a" data-lines="5"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Un niveau de détail en fichier, au-delà de 25 m (un autre peut être fabriqué par simplification).</p></li><li data-pre="c-s7a" data-lines="7"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>L’ombre a son propre maillage, simplifié.</p></li><li data-pre="c-s7b" data-lines="1"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>Un appel suffit pour un groupe décrit en JSON (<code>assets/rochers.group.json</code>). En debug, le jeu lit ces JSON tels quels ; <code>make release</code> les compile en <code>.asset</code>.</p></li></ol></div></div>
 <div class="step-nav"><button class="btn btn--ghost btn--small" type="button" data-step-go="6">← Étape 6</button><button class="btn btn--ghost btn--small" type="button" data-step-go="8">Étape 8 →</button></div>
 </div>
 <div class="tabs__panel step-panel" id="p-s8" role="tabpanel" aria-labelledby="t-s8" data-label="8 · L’interface" hidden>
 <h3 class="step-title"><span class="step-n" aria-hidden="true">8</span>L’interface : une vue <code>.cui</code></h3>
 <div class="code-grid"><div class="code-stack"><div class="code"><div class="code__bar"><span class="file">src/MenuView.cui</span><button class="copy" type="button" data-copy="c-s8"><span>Copier</span></button></div>
-<pre id="c-s8" tabindex="0" data-assemble><code><span class="tok-kw">import</span> <span class="tok-st">"orosmo/ui"</span>
-<span class="tok-kw">import</span> <span class="tok-st">"menu_state.hpp"</span><span class="rv" aria-hidden="true">1</span>
+<pre id="c-s8" tabindex="0" data-assemble><code><span class="tok-kw">import</span> <span class="tok-st">"menu_state.hpp"</span><span class="rv" aria-hidden="true">1</span>
 
 <span class="tok-kw">view</span> <span class="tok-ty">MenuView</span> {
     <span class="tok-kw">@Mutable</span> <span class="tok-kw">var</span> state: <span class="tok-ty">MenuState</span>
@@ -270,20 +172,14 @@ rochers.<span class="tok-fn">setPosition</span>(rochers.<span class="tok-fn">pos
     <span class="tok-ty">Overlay</span> {
         <span class="tok-ty">Panel</span> {
             <span class="tok-ty">Label</span>(<span class="tok-st">"Exemple Orosmo"</span>).<span class="tok-fn">variant</span>(<span class="tok-st">"title"</span>)<span class="rv" aria-hidden="true">2</span>
-            <span class="tok-ty">Label</span>(<span class="tok-st">"\(state.record)"</span>).<span class="tok-fn">variant</span>(<span class="tok-st">"caption"</span>).<span class="tok-fn">id</span>(<span class="tok-st">"record"</span>)
-            <span class="tok-ty">Button</span>(<span class="tok-st">"La balle (physique)"</span>).<span class="tok-fn">onClick</span>(state.jouerBalle).<span class="tok-fn">id</span>(<span class="tok-st">"balle"</span>)<span class="rv" aria-hidden="true">3</span>
-            <span class="tok-ty">Slider</span>(state.avancement, min: <span class="tok-nu">0</span>, max: <span class="tok-nu">1</span>).<span class="tok-fn">focusable</span>(false).<span class="tok-fn">width</span>(.<span class="tok-nu">fill</span>).<span class="tok-fn">id</span>(<span class="tok-st">"avancement"</span>)<span class="rv" aria-hidden="true">4</span>
-            <span class="tok-ty">Label</span>(<span class="tok-st">"\(state.preparation)"</span>).<span class="tok-fn">variant</span>(<span class="tok-st">"caption"</span>).<span class="tok-fn">id</span>(<span class="tok-st">"preparation"</span>)
-            <span class="tok-ty">Button</span>(<span class="tok-st">"La collecte (jeu)"</span>).<span class="tok-fn">onClick</span>(state.jouerCollecte).<span class="tok-fn">id</span>(<span class="tok-st">"collecte"</span>)
-            <span class="tok-ty">Button</span>(<span class="tok-st">"Quitter"</span>).<span class="tok-fn">onClick</span>(state.quitter).<span class="tok-fn">id</span>(<span class="tok-st">"quitter"</span>)
-            <span class="tok-ty">Label</span>(<span class="tok-st">"Souris, Tab + Entrée, ou manette (croix + A)"</span>).<span class="tok-fn">variant</span>(<span class="tok-st">"caption"</span>)
+            <span class="tok-ty">Button</span>(<span class="tok-st">"La balle (physique)"</span>).<span class="tok-fn">onClick</span>(state.jouerBalle)<span class="tok-el" title="code omis">…</span><span class="rv" aria-hidden="true">3</span>
+            <span class="tok-ty">Slider</span>(state.avancement, min: <span class="tok-nu">0</span>, max: <span class="tok-nu">1</span>)<span class="tok-el" title="code omis">…</span><span class="rv" aria-hidden="true">4</span>
+            <span class="tok-cm">// …</span>
         }
-        .<span class="tok-fn">width</span>(<span class="tok-nu">320</span>)
-        .<span class="tok-fn">height</span>(.<span class="tok-nu">fit</span>)
-        .<span class="tok-fn">align</span>(.<span class="tok-nu">center</span>)
+        <span class="tok-cm">// …</span>
     }
 }</code></pre></div></div>
-<div><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s8" data-lines="2"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>La vue décrit, le C++ décide : les actions sont des fonctions de <code>MenuState</code>.</p></li><li data-pre="c-s8" data-lines="9"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Une variante de texte ; son apparence vient du thème JSON, jamais de la vue.</p></li><li data-pre="c-s8" data-lines="11,14,15"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>Chaque bouton nomme une fonction C++ ; souris, clavier et manette le déclenchent.</p></li><li data-pre="c-s8" data-lines="12"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>La barre de préparation de la balle : un curseur qui ne fait qu’afficher.</p></li></ol></div></div>
+<div class="renvois-col"><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s8" data-lines="1"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>La vue décrit, le C++ décide : les actions sont des fonctions de <code>MenuState</code>.</p></li><li data-pre="c-s8" data-lines="8"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Une variante de texte ; son apparence vient du thème JSON, jamais de la vue.</p></li><li data-pre="c-s8" data-lines="9"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>Chaque bouton nomme une fonction C++ ; souris, clavier et manette le déclenchent.</p></li><li data-pre="c-s8" data-lines="10"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>La barre de préparation de la balle : un curseur qui ne fait qu’afficher.</p></li></ol></div></div>
 <div class="step-nav"><button class="btn btn--ghost btn--small" type="button" data-step-go="7">← Étape 7</button><button class="btn btn--ghost btn--small" type="button" data-step-go="9">Étape 9 →</button></div>
 </div>
 <div class="tabs__panel step-panel" id="p-s9" role="tabpanel" aria-labelledby="t-s9" data-label="9 · En direct, F12" hidden>
@@ -291,21 +187,17 @@ rochers.<span class="tok-fn">setPosition</span>(rochers.<span class="tok-fn">pos
 <div class="code-grid"><div class="code-stack"><div class="code"><div class="code__bar"><span class="file">src/game/scenes.cpp</span><button class="copy" type="button" data-copy="c-s9a"><span>Copier</span></button></div>
 <pre id="c-s9a" tabindex="0" data-assemble><code><span class="tok-fn">OROSMO_SCENES</span>(scenes)<span class="rv" aria-hidden="true">1</span>
 {
-    <span class="tok-cm">// Une scène est construite à chaque fois qu'on y entre, détruite quand on la quitte.</span>
     scenes.<span class="tok-fn">addScene</span>&lt;<span class="tok-ty">Menu</span>&gt;(<span class="tok-st">"menu"</span>);
     scenes.<span class="tok-fn">addScene</span>&lt;<span class="tok-ty">Balle</span>&gt;(<span class="tok-st">"balle"</span>);
-    scenes.<span class="tok-fn">addScene</span>&lt;<span class="tok-ty">Collecte</span>&gt;(<span class="tok-st">"collecte"</span>);
-    scenes.<span class="tok-fn">addScene</span>&lt;<span class="tok-ty">Chargement</span>&gt;(<span class="tok-st">"chargement"</span>); <span class="tok-cm">// l'écran de chargement (game.setLoadingScene dans main.cpp)</span>
-    <span class="tok-cm">// À côté des scènes, du début à la fin (rechargé lui aussi).</span>
-    scenes.<span class="tok-fn">addMonitor</span>&lt;<span class="tok-ty">Compteur</span>&gt;();<span class="rv" aria-hidden="true">4</span>
+    <span class="tok-cm">// …</span>
+    scenes.<span class="tok-fn">addMonitor</span>&lt;<span class="tok-ty">Compteur</span>&gt;();<span class="rv" aria-hidden="true">2</span>
 }</code></pre></div>
 <div class="code"><div class="code__bar"><span class="file">src/scenes/balle.hpp</span><button class="copy" type="button" data-copy="c-s9b"><span>Copier</span></button></div>
-<pre id="c-s9b" tabindex="0" data-assemble><code><span class="tok-cm">// Ce qui continue quand le code est rechargé (F5) ; le reste repart de sa valeur ci-dessus.</span>
-<span class="tok-fn">OROSMO_KEEP</span>(hud, balles, vitesseY, choc, rebonds, secondes)<span class="rv" aria-hidden="true">2</span>
+<pre id="c-s9b" tabindex="0" data-assemble><code><span class="tok-fn">OROSMO_KEEP</span>(hud, balles, vitesseY, choc, rebonds, secondes)<span class="rv" aria-hidden="true">3</span>
 <span class="tok-cm">// …</span>
-<span class="tok-kw">void</span> <span class="tok-fn">reloaded</span>() <span class="tok-kw">override</span> { <span class="tok-fn">every</span>(<span class="tok-nu">1.0f</span>, [this] { ++secondes; }); }<span class="rv" aria-hidden="true">3</span></code></pre></div></div>
-<div><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s9a" data-lines="1"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>En debug, ce fichier va dans la bibliothèque de jeu. On modifie une scène, on appuie sur <kbd>F5</kbd> (ou on lance avec <code>--reload auto</code>) : elle est recompilée et rechargée sans fermer la fenêtre.</p></li><li data-pre="c-s9b" data-lines="2"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span><code>OROSMO_KEEP</code> nomme ce qui survit au rechargement : la balle garde sa place, sa vitesse, ses rebonds.</p></li><li data-pre="c-s9b" data-lines="4"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>Après un rechargement, les fils de la scène ont été arrêtés : on relance celui-ci.</p></li><li data-pre="c-s9a" data-lines="9"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>Un <code>Monitor</code> tourne par-dessus toutes les scènes : ici le compteur d’images et de pas de physique.</p></li></ol><p class="renvois-note"><kbd>F12</kbd> ouvre les outils de debug (en debug seulement) : console (<code>objects</code>, <code>scene menu</code>, <code>help</code>), arbre de l’interface, entités et leurs composants, profileur. Mesuré sous Linux (Intel Arc) sur l’exemple : 8 s de compilation, 0,1 ms de remplacement.</p></div></div>
+<span class="tok-kw">void</span> <span class="tok-fn">reloaded</span>() <span class="tok-kw">override</span> { <span class="tok-fn">every</span>(<span class="tok-nu">1.0f</span>, [<span class="tok-kw">this</span>] { ++secondes; }); }<span class="rv" aria-hidden="true">4</span></code></pre></div></div>
+<div class="renvois-col"><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s9a" data-lines="1"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span>En debug, ce fichier va dans la bibliothèque de jeu : on modifie une scène, on appuie sur <kbd>F5</kbd>, elle est recompilée et rechargée sans fermer la fenêtre.</p></li><li data-pre="c-s9a" data-lines="6"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Un <code>Monitor</code> tourne par-dessus toutes les scènes : ici le compteur d’images.</p></li><li data-pre="c-s9b" data-lines="1"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span><code>OROSMO_KEEP</code> nomme ce qui survit au rechargement : la balle garde sa place et sa vitesse.</p></li><li data-pre="c-s9b" data-lines="3"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>Après un rechargement, les fils de la scène ont été arrêtés : on relance celui-ci.</p></li></ol><p class="renvois-note"><kbd>F12</kbd> ouvre les outils de debug (en debug seulement) : console, arbre de l’interface, entités, profileur. Mesuré sous Linux (Intel Arc) sur l’exemple : 8 s de compilation, 0,1 ms de remplacement.</p></div></div>
 <div class="step-nav"><button class="btn btn--ghost btn--small" type="button" data-step-go="8">← Étape 8</button></div>
 </div>
-<p class="code-legend">Extraits tels quels de l’exemple complet (<code>// …</code> : lignes omises), compilé et lancé par <code>make e2e-init</code>. Survolez ou parcourez un renvoi : sa ligne s’éclaire. <a class="link-arrow" href="https://github.com/TimotheSandt/Orosmo/tree/dev/tools/engine-sdk/examples/complet">Voir l’exemple complet</a></p>
+<p class="code-legend">Extraits tels quels de l’exemple complet, raccourcis (<code>// …</code> : lignes omises ; <span class="tok-el">…</span> : code omis), compilé et lancé par <code>make e2e-init</code>. <span class="code-legend__large">Survolez un renvoi : sa ligne s’éclaire.</span><span class="code-legend__etroit">Touchez un numéro du code pour lire son renvoi.</span> <a class="link-arrow" href="https://github.com/TimotheSandt/Orosmo/tree/dev/tools/engine-sdk/examples/complet">Voir l’exemple complet</a></p>
 </div>

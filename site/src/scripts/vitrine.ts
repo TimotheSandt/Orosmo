@@ -132,6 +132,7 @@ d.querySelectorAll<HTMLElement>('pre[data-assemble]').forEach((pre) => {
   wrapLines(pre);
   whenVisible(pre.closest('.code') || pre, () => build(pre));
 });
+const eclaire = new Map<HTMLElement, (on: boolean) => void>();
 d.querySelectorAll<HTMLElement>('.renvois').forEach((list) => {
   list.querySelectorAll<HTMLElement>('li[data-lines]').forEach((li) => {
     const pre = d.getElementById(li.dataset.pre || '');
@@ -140,17 +141,90 @@ d.querySelectorAll<HTMLElement>('.renvois').forEach((list) => {
       li.classList.toggle('is-hl', on);
       (li.dataset.lines || '').split(',').forEach((n) => pre.querySelectorAll('.ln')[+n - 1]?.classList.toggle('is-hl', on));
     };
+    eclaire.set(li, hl);
     li.tabIndex = 0;
     ['mouseenter', 'focus'].forEach((ev) => li.addEventListener(ev, () => hl(true)));
     ['mouseleave', 'blur'].forEach((ev) => li.addEventListener(ev, () => hl(false)));
   });
 });
 
+/* Les numéros du code deviennent des boutons : sur écran large, ils éclairent leur renvoi à côté ; sur écran étroit (la
+   liste est masquée), ils ouvrent le renvoi dans une bulle posée par-dessus le bas de l'écran. */
+const etroit = matchMedia('(max-width: 900px)');
+let bulle: HTMLElement | null = null;
+let ouvert: { b: HTMLButtonElement; li: HTMLElement } | null = null;
+function fermeBulle(rendFocus = false): void {
+  if (!ouvert || !bulle) return;
+  eclaire.get(ouvert.li)?.(false);
+  ouvert.b.setAttribute('aria-expanded', 'false');
+  if (rendFocus) ouvert.b.focus();
+  bulle.hidden = true;
+  bulle.classList.remove('is-open');
+  ouvert = null;
+}
+function ouvreBulle(b: HTMLButtonElement, li: HTMLElement): void {
+  if (ouvert?.b === b) return fermeBulle();
+  fermeBulle();
+  if (!bulle) {
+    bulle = d.createElement('div');
+    bulle.className = 'rv-bulle';
+    bulle.id = 'rv-bulle';
+    bulle.setAttribute('role', 'dialog');
+    bulle.hidden = true;
+    bulle.innerHTML = '<span class="rv" aria-hidden="true"></span><div class="rv-bulle__txt"></div><button class="rv-bulle__x" type="button" aria-label="Fermer le renvoi">×</button>';
+    bulle.querySelector('.rv-bulle__x')?.addEventListener('click', () => fermeBulle(true));
+    d.body.append(bulle);
+  }
+  const n = b.textContent || '';
+  bulle.setAttribute('aria-label', `Renvoi ${n}`);
+  (bulle.querySelector('.rv') as HTMLElement).textContent = n;
+  (bulle.querySelector('.rv-bulle__txt') as HTMLElement).innerHTML = li.querySelector('p')?.innerHTML || '';
+  bulle.hidden = false;
+  void bulle.offsetWidth;
+  bulle.classList.add('is-open');
+  b.setAttribute('aria-expanded', 'true');
+  ouvert = { b, li };
+  eclaire.get(li)?.(true);
+  // La bulle ne doit pas cacher la ligne : on fait remonter la page si besoin.
+  const bas = b.getBoundingClientRect().bottom + 12;
+  const haut = bulle.getBoundingClientRect().top;
+  if (bas > haut) window.scrollBy({ top: bas - haut, behavior: reduced() ? 'auto' : 'smooth' });
+}
+d.querySelectorAll<HTMLElement>('pre[data-assemble]').forEach((pre) => {
+  const lis = [...d.querySelectorAll<HTMLElement>(`.renvois li[data-pre="${pre.id}"]`)];
+  pre.querySelectorAll<HTMLElement>('.rv').forEach((rv) => {
+    const n = rv.textContent || '';
+    const li = lis.find((x) => x.querySelector('.rv')?.textContent === n);
+    if (!li) return;
+    const b = d.createElement('button');
+    b.type = 'button';
+    b.className = 'rv';
+    b.textContent = n;
+    b.setAttribute('aria-label', `Renvoi ${n}`);
+    b.setAttribute('aria-controls', 'rv-bulle');
+    b.setAttribute('aria-expanded', 'false');
+    rv.replaceWith(b);
+    const hl = eclaire.get(li);
+    b.addEventListener('mouseenter', () => !etroit.matches && hl?.(true));
+    b.addEventListener('mouseleave', () => !etroit.matches && hl?.(false));
+    b.addEventListener('click', () => (etroit.matches ? ouvreBulle(b, li) : li.focus()));
+  });
+});
+d.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && ouvert) fermeBulle(true);
+});
+d.addEventListener('click', (e) => {
+  const t = e.target as Element;
+  if (ouvert && !t.closest('.rv-bulle, pre .rv')) fermeBulle();
+});
+etroit.addEventListener('change', () => fermeBulle());
+
 /* ---------- Onglets (WAI-ARIA) ; le parcours du code a aussi « Étape suivante » ---------- */
 type TabList = HTMLElement & { selectTab?: (tab: HTMLElement, focus: boolean) => void };
 function initTabs(list: TabList): void {
   const tabs = [...list.querySelectorAll<HTMLElement>('[role="tab"]')];
   function select(tab: HTMLElement, focus: boolean): void {
+    fermeBulle();
     tabs.forEach((t) => {
       const on = t === tab;
       const p = d.getElementById(t.getAttribute('aria-controls') || '');
