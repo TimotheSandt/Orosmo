@@ -411,6 +411,33 @@ l'ancien modèle `--simple`, avec `started`) ; site : `npm run build` (79 pages)
 `demo-test-unit` 682 / 682 cas, cas GPU `API-31`, `API-29`, `API-15`, `API-28` 44 / 44 (13 602 assertions), aucun message.
 Non vérifié : Windows et macOS (G770 à G772), clang-format (absent du poste), essai dans une vraie fenêtre avec une carte son.
 
+Lot 32 (branche `feat/API-32-demarrage-desync`, depuis `feat/API-28-29-integration`, demande de l'auteur du 2026-12-05,
+refaite selon sa conception) : ce qui peut arriver plus tard. **Fait** : `virtual void Scene::desyncStart()`, appelée juste après
+`start()` dans la même image (`Game::startScene` → `startDesync`) ; `model`, `object`, `loadGroup`, forme texturée,
+`playSound` / `playMusic` d'un fichier pas encore là y lancent la lecture en arrière-plan, listés dans `preload` ou non
+(`Game::collect`, `Preparation` en mode `desync` : file `pending`, `readOrder`, `urgent`, une erreur reste avec son élément ;
+`queueSteps` / `queueDesync` / `desyncFailed` dans `src/app/simple_prepare.cpp`) ; entité rendue à sa place, invisible, maillage
+greffé à l'arrivée et réglages rejoués (`Scene::waitFor`, `later`, `arrive`, `Game::deliverPending`) ; groupe rendu vide puis
+rempli (`fillGroup`) ; son joué à l'arrivée (`collectSound`), sauté s'il est demandé ailleurs avant (`desyncSkips`, une ligne une
+fois en debug) ; `ready` (objet, groupe, son), `desyncReady`, `need`, `loadNow` (ligne « loaded by force at picture N, X ms »),
+`LoadStats::loadedNow` ; message de lecture trop tôt (`Scene::early` : `animations`, `Group::members`, `Group::name`, `find`) ;
+`--desync-delay S|A..B|never` et `--desync-seed N` (`Game::readDesyncOptions` à `attach`, filtrés et vérifiés par
+`Keeper::takeOptions`, dans `--help`, acceptés si les outils de debug sont actifs ; splitmix64). Retirés : `desyncStart("nom")`,
+`WhileLoading::DesyncStart`, `restartDesync`, `readNow` (première version du lot). Corrigé : `pumpPreparations` sortait tôt
+quand aucune préparation de scène n'était en cours. Décision : A116. Manques : G760 à G764. Tests :
+`tests/app/simple_desync_tests.cpp` (suite `app/simple` : valeurs fausses de `--desync-delay` / `--desync-seed` refusées par
+`run` ; suite `app/simple/gpu`, OpenGL et Vulkan : arrivée dans l'ordre des appels sans lecture sur le fil principal, même
+entité, réglages rejoués, groupe rempli, musique jouée à l'arrivée ; `need` en tête ; `loadNow` ; délai fixe et son sauté dans
+`update` ; délai tiré reproductible ; `never` et `loadNow` ; option refusée sans outils de debug ; scène quittée avant la fin ;
+lecture trop tôt ; fichier manquant). Résultats (Linux, GCC 13, Intel Arc, Mesa, 2026-12-05, après fusion de l'API-31) :
+`make -j8 all-debug` sans avertissement ; `make -j8 demo-test-unit` 683 / 683 cas (312 688 assertions) ; suites GPU
+`app/simple*` (`ENGINE_TEST_REQUIRE_GPU=1`) 135 / 135 cas (24 138 assertions) ; ASan + UBSan (après `make fclean` et
+`make demo-fclean`) sur `app/simple*` : 135 / 135 cas (27 043 assertions), aucun message ; `make check` vert ;
+`make -j8 e2e-init E2E_RELOAD_MAX=30` vert (machine chargée par d'autres constructions) ; site : `npm run build` (79 pages),
+`check-links` (7 883 liens), `check-anchors` (2 377 ancres) verts. Démo : `./bin/debug/main --desync-delay 1..4` dans un projet
+qui définit `desyncStart`. Non vérifié : Windows et macOS, clang-format (absent du poste), essai dans une vraie fenêtre ; pas
+d'usage dans l'exemple complet (d'autres lots le modifient).
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

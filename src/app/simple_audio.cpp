@@ -371,6 +371,15 @@ Sound Game::startSound(Scene &owner, const std::string &file, const SoundOptions
     State &state = *sounds_;
     if (app_ == nullptr)
         return {};
+    // API-32 : asked in `desyncStart`, its file not read yet : read in the background, played when it arrives. Asked elsewhere
+    // while `desyncStart` still reads it : not played (late, it would be out of time).
+    if (const std::string path = soundPath(file).string(); collecting_ == &owner && !hasClip(path))
+    {
+        if (collectSound(owner, file, path, options, where, object, music))
+            return {};
+    }
+    else if (desyncSkips(owner, path, file))
+        return {};
     State::Playing playing;
     playing.file = file;
     playing.mix = options.mix.value_or(music ? Mix::Music : Mix::Effects);
@@ -959,8 +968,8 @@ void Scene::listenWithCamera()
 
 void Scene::setAcoustic(Entity object, Acoustic acoustic)
 {
-    if (!allowedHere("setAcoustic"))
-        return;
+    if (!allowedHere("setAcoustic") || later(object, [object, acoustic](Scene &s) { s.setAcoustic(object, acoustic); }))
+        return; // API-32 : a placeholder takes it when its mesh arrives
     scn::World &world = app().world();
     const app::AnimatedModelComponent *model =
         world.alive(object) ? std::as_const(world).get(object, app().components().animatedModel) : nullptr;
@@ -980,7 +989,7 @@ void Scene::setAcoustic(Entity object, Acoustic acoustic)
 
 void Scene::removeAcoustic(Entity object)
 {
-    if (!allowedHere("removeAcoustic"))
+    if (!allowedHere("removeAcoustic") || later(object, [object](Scene &s) { s.removeAcoustic(object); }))
         return;
     if (const auto found = game_->sounds_->objects.find(detail::SoundState::ownerOf(object)); found != game_->sounds_->objects.end())
         found->second.acoustic.reset();

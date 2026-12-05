@@ -96,7 +96,13 @@ data<Save>().score += 10;
 ## Préparer une scène sans figer le jeu
 
 Sans rien de plus, une scène lit ses fichiers (modèles, objets, groupes, textures, sons) dans son `start` : le jeu fige le temps
-du changement. Pour l'éviter, la scène déclare ce qu'elle utilisera, comme ses actions et ses sons :
+du changement. Pour l'éviter, la scène déclare ce qu'elle utilisera, comme ses actions et ses sons.
+
+**À quoi sert `preload`** : c'est la liste des fichiers que la scène va demander. Elle ne crée rien et ne change rien au code de
+`start` ; elle dit seulement au moteur quoi lire et fabriquer **avant** que la scène en ait besoin. Le moteur s'en sert pour
+préparer la scène pendant qu'une autre tourne (`prepareScene`), pour savoir s'il y a quelque chose à attendre au changement
+(`WhileLoading`). Ce qui n'est pas dans la liste est lu au moment où `start` le demande, comme sans préparation : le jeu fige ce
+temps-là. Ce qui peut arriver un peu plus tard n'a pas besoin d'y être : il se demande dans `desyncStart` (plus bas).
 
 ```cpp
 struct Level : Scene
@@ -186,6 +192,87 @@ fige ce temps). Un nouveau `changeScene` pendant l'attente la remplace (la scèn
 échoue (fichier manquant), l'attente s'arrête et la scène démarre comme sans préparation : l'erreur arrête le jeu, avec son
 message. Les `Monitor` continuent pendant l'attente ; `loadingTarget()` leur dit ce qui est attendu, et `currentScene()` est
 nul tant qu'une scène lancée tout de suite attend son `start`.
+
+### Ce qui peut venir après : `desyncStart`
+
+Une scène range ce qu'elle crée en deux méthodes, appelées l'une après l'autre dans la même image :
+
+- `start()` : l'**essentiel**, ce qu'il faut dès la première image (le sol, le joueur, ce que les règles touchent). La scène
+  l'attend, comme toujours (préparé d'avance avec `preload`, ou lu tout de suite).
+- `desyncStart()` : ce qui peut arriver **un peu plus tard** sans casser le jeu (décor, objets lointains, ambiance). Rien
+  n'attend : chaque fichier pas encore lu part en lecture en arrière-plan (un fil lit, le fil principal fabrique dans le budget de
+  `setPrepareBudget`), qu'il soit dans `preload` ou non. Puis `update` et `fixedUpdate` comme d'habitude.
+
+`changeScene` et les façons d'attendre (`WhileLoading`) ne changent pas : `desyncStart` vient après `start`, quelle que soit la
+façon dont la scène a été lancée.
+
+```cpp
+struct Level : Scene
+{
+    Entity joueur, arbre;
+    Group rochers;
+    bool joueurPres = false;
+    void start() override
+    {
+        plane({.size = {40.0f, 1.0f, 40.0f}});                                 // l'essentiel : là dès la première image
+        joueur = model("modeles/joueur.glb");
+    }
+    void desyncStart() override
+    {
+        arbre = model("modeles/arbre.glb", {.position = {3.0f, 0.0f, 0.0f}});  // rendu tout de suite, maillage plus tard
+        arbre.setName("arbre").setShadow(Shadow::Hero);                        // gardé, fait à son arrivée
+        rochers = loadGroup("rochers");                                        // le groupe tout de suite, ses objets plus tard
+        playMusic("sons/vent.ogg");                                            // joue dès que son fichier est lu
+    }
+    void update(float) override
+    {
+        if (ready(arbre)) { /* son maillage est là */ }
+        if (!desyncReady()) { /* une petite icône « chargement du décor » */ }
+        if (joueurPres && !need(arbre)) { /* pas encore là : il passe en tête de la file */ }
+    }
+};
+```
+
+- `model`, `object`, une forme avec `texture` : l'objet est rendu tout de suite, à sa place, mais invisible et sans ombre jusqu'à
+  l'arrivée de son maillage (une forme texturée attend sa texture : elle n'apparaît pas d'abord en couleur unie). C'est le même
+  objet ensuite : le maillage est greffé dessus. Position, échelle, rotation, nom, groupe marchent tout de suite ; les autres
+  réglages (`setShadow`, `setVisible`, `setLod`, `play`, `setAcoustic`...) sont gardés et faits dans l'ordre à l'arrivée.
+- `loadGroup` : le `Group` tout de suite, vide ; ses objets arrivent avec son fichier. Ce que la scène a réglé sur le groupe
+  entre-temps l'emporte sur les `defaults` du fichier, un déplacement fait entre-temps les déplace.
+- `playSound`, `playMusic` d'un fichier pas encore lu : il joue dès que son fichier est lu (l'appel rend un `Sound` vide). Le
+  même son demandé ailleurs (dans `update`...) avant son arrivée n'est **pas** joué : en retard, il tomberait à côté (une ligne
+  dans le journal en debug, une fois par son, compté dans `loadStats().soundsSkipped`). Les sons déclarés (`static void sounds`)
+  sont toujours lus avant `start`.
+- Tout arrive dans l'ordre des appels. Un fichier déjà là (préparé par `preload`, lu par une scène d'avant) est fait tout de
+  suite, sans attendre.
+
+Pour suivre ce qui arrive :
+
+| Appel | Ce qu'il fait |
+|---|---|
+| `ready(objet)`, `ready(groupe)`, `ready("son")` | vrai quand il est arrivé (ou n'a pas été demandé dans `desyncStart`) |
+| `desyncReady()` | vrai quand tout ce que `desyncStart` a demandé est arrivé : une valeur à lire, à n'importe quelle image |
+| `need(objet)` (et groupe, son) | `ready`, et sinon le passe en tête de la file : lu et fait avant les autres |
+| `loadNow(objet)` (et groupe, son) | le fait tout de suite, sur le fil principal : cette image l'attend (un à-coup). En debug, une ligne « arbre.glb loaded by force at picture N, X ms » |
+
+En debug, lire ce que donne le fichier d'un objet pas encore arrivé (`animations`, `Group::members`, `Group::name`, un `find`
+qui ne trouve rien pendant qu'un groupe attend) écrit une ligne qui nomme l'objet, l'appel et l'image, une fois par objet et par
+appel ; utilisé dès la première image, la ligne conseille de le créer dans `start()`.
+
+Quitter la scène avant la fin arrête la lecture : rien n'arrive ensuite, ce qui avait été fait est libéré. Un fichier qui manque
+arrête le jeu à son arrivée, comme `model` l'a toujours fait. Une scène relancée par un rechargement (`--reload-scene restart`)
+refait `start` puis `desyncStart` ; gardée (`keep`), ce qui attendait continue d'arriver. Un `Monitor` n'a pas de `desyncStart`.
+
+**Tester les retards** (options de lancement seulement, jamais dans le code du jeu, jamais par défaut ; refusées avec un message
+dans la version finale) :
+
+```bash
+./bin/debug/main --desync-delay 3                       # tout ce que desyncStart demande arrive 3 s plus tard
+./bin/debug/main --desync-delay 1..4 --desync-seed 7    # entre 1 et 4 s, tiré pour chaque objet : l'ordre change
+./bin/debug/main --desync-delay never                   # rien n'arrive, sauf par loadNow
+```
+
+Le tirage est le même pour la même graine (`--desync-seed`, 1 par défaut), sur toutes les plateformes. `--help` les rappelle.
 
 ## Modifier les scènes en direct
 

@@ -152,6 +152,7 @@ continue. Preuve : `tests/app/simple_timer_tests.cpp` (premiers nombres de la gr
 struct Niveau : Scene
 {
     void start() override;               // une fois à l'entrée : créer objets, lumières, caméra (PAS dans le constructeur)
+    void desyncStart() override;         // lot 32 : juste après start, même image : ce qui peut arriver plus tard (rien n'attend)
     void fixedUpdate(float dt) override; // à rythme fixe (60/s par défaut) : mouvements, collisions, règles
     void update(float dt) override;      // une fois par image : caméra, effets, interface
     void stop() override;                // une fois avant la destruction (changement de scène, fin du jeu) ; pas si start n'a pas eu lieu
@@ -165,8 +166,8 @@ Le constructeur d'une scène ne doit appeler aucun appel du moteur (`app()` y d�
 ### Ordre exact dans une image (`Application::frame` + rappels de `Game::attach`)
 
 1. **Début d'image** (`onFrameStart`) : places exactes remises (fin du lissage précédent) → lecture clavier, souris, manette →
-   prise des demandes `onMainThread` → préparations (lot 27) → `onSceneReady` des scènes devenues prêtes (lot 28) → **changement
-   de scène demandé ou attente qui finit** (stop de l'ancienne, `start` de la nouvelle ; voir `WhileLoading`) → exécution des
+   prise des demandes `onMainThread` → préparations (lot 27) et ce que `desyncStart` a demandé (lot 32 : fait, puis arrivé) → `onSceneReady` des scènes devenues prêtes (lot 28) → **changement
+   de scène demandé ou attente qui finit** (stop de l'ancienne, `start` puis `desyncStart` de la nouvelle ; voir `WhileLoading`) → exécution des
    demandes `onMainThread` (celles de la scène quittée sont jetées) → rythme de physique de la scène appliqué → lecture des actions.
 2. Bibliothèque de jeu rechargeable (`src/game/`), si le projet en a une.
 3. **`fixedUpdate` 0 à n fois** (selon le temps écoulé) : la scène, puis chaque monitor, puis à la fin du pas les attentes
@@ -253,7 +254,7 @@ Une scène déclare ce qu'elle utilisera dans `static void preload(Preload &p)`,
 | `SceneProgress Game::sceneProgress(std::string_view scene) const` ; `SceneProgress sceneProgress(std::string_view name) const` [S] | `state` (`PrepareState::None`, `Preparing`, `Ready`, `Failed`), `fraction` (0 à 1, ne fait que croître, 1 quand prête), `done` / `total` (étapes : chaque élément lu puis fait, et le préchauffage), `current` (ce qui est lu ou fait), `error` (le message, avec le fichier et le dossier), `ready()`. |
 | `void Game::dropPreparedScene(std::string_view scene)` [FP] ; même nom sur `Scene` [S, FP] | Arrête le fil (même en pleine lecture) et libère ce qui a été fait. |
 | `Game &Game::setPrepareBudget(float milliseconds)` ; `float prepareBudget() const` | Temps du fil principal donné aux préparations à chaque image (4 ms par défaut, 0 : une étape par image). Au moins une étape par image ; une étape (un modèle, une texture) peut durer plus. |
-| `LoadStats Game::loadStats() const` | Depuis `attach` : `fromFiles` (modèles, objets, groupes, textures, sons lus depuis leur fichier par le fil principal), `fromPreparation` (pris d'une préparation à la place), `preparations`. |
+| `LoadStats Game::loadStats() const` | Depuis `attach` : `fromFiles` (modèles, objets, groupes, textures, sons lus depuis leur fichier par le fil principal), `fromPreparation` (pris d'une préparation à la place), `preparations` ; lot 32 : `arrivedLate` (demandés dans `desyncStart`, faits à leur arrivée, comptés aussi dans `fromPreparation`), `soundsSkipped` (sons demandés hors de `desyncStart` avant l'arrivée de leur fichier : pas joués), `loadedNow` (faits par `loadNow`). |
 
 Ce qui est fait : les modèles (`addAnimatedModel`, autant que `copies`, niveaux de détail compris), les textures (dans le cache
 de textures, les images décodées par le fil), les sons (dans le cache des sons), puis le préchauffage des formes
@@ -295,6 +296,57 @@ Cas : un changement demandé pendant l'attente (par la scène de chargement auss
 préparation en échec : l'attente finit, la scène démarre en lisant ses fichiers (un fichier manquant arrête le jeu, comme
 avant) ; une scène quittée avant son `start` ne reçoit pas `stop` ; la première scène (`run`) démarre toujours tout de suite.
 Limites : G705, G706. Décisions : A112.
+
+### Ce qui peut arriver plus tard : `desyncStart` (lot 32)
+
+```cpp
+struct Niveau : Scene
+{
+    void start() override { plane({}); joueur = model("joueur.glb"); }        // l'essentiel : attendu
+    void desyncStart() override { arbre = model("arbre.glb"); loadGroup("rochers"); playMusic("vent.ogg"); } // rien n'attend
+};
+```
+
+`desyncStart` est appelée juste après `start`, dans la même image, quelle que soit la façon dont la scène a démarré (`run`,
+`changeScene`, une attente `WhileLoading` qui finit, `--reload-scene restart`). Pas pour un `Monitor`. Ce qu'elle demande et
+dont le fichier n'est pas encore là (lu par une scène d'avant, préparé par `preload`) est lu par un fil, puis fait sur le fil
+principal dans le budget de `setPrepareBudget`, une chose après l'autre dans l'ordre des appels (`need` en tête).
+
+| Appel dans `desyncStart` | Ce qui se passe |
+| --- | --- |
+| `model(path)`, `object(name)`, forme avec `texture` | Un objet rendu tout de suite, à sa place, invisible et sans ombre (seulement une place) ; son maillage (et sa texture) est greffé sur ce même objet à l'arrivée. Place, échelle, rotation, nom, groupe, sons dessus : tout de suite. `setVisible`, `setInstanced`, `setShadow`, `setShadowImportance`, `setShadowMaxDistance`, `setLod`, `setShadowLod`, `play` (rend `true`), `setAcoustic`, `removeAcoustic`, `inherit` : gardés, faits dans l'ordre à l'arrivée. L'échelle du fichier d'un objet multiplie celle de l'objet à l'arrivée. Une forme texturée attend sa texture entière (pas de couleur unie d'abord). |
+| `loadGroup(name)` | Le `Group` tout de suite, vide et sans nom ; ses objets, son nom et ses `defaults` à l'arrivée. Les réglages posés entre-temps l'emportent sur les `defaults` ; un `move` / `setPosition` entre-temps est appliqué aux objets arrivés. Détruit ou dissous entre-temps : rien n'arrive. |
+| `playSound`, `playSoundAt`, `playSoundOn`, `playMusic` d'un fichier | `Sound` vide ; joué avec les mêmes options à l'arrivée de son fichier (sur l'objet s'il existe encore). Les sons déclarés sont lus avant `start`. |
+| hors de `desyncStart`, un son qui n'est pas encore arrivé | Pas joué, `Sound` vide, `LoadStats::soundsSkipped` ; en debug, une ligne une fois par son. |
+
+| Signature [S] | Rôle |
+| --- | --- |
+| `bool ready(Entity object) const` ; `bool ready(const Group &group) const` ; `bool ready(const std::string &sound) const` | Vrai quand il est arrivé (objet avec son maillage, groupe rempli, son lu) ; vrai aussi pour ce que `desyncStart` n'a pas demandé. `sound` : un nom déclaré ou un fichier. |
+| `bool desyncReady() const` | Tout ce que `desyncStart` a demandé est arrivé. Une valeur à lire (pas de rappel ; `onSceneReady` ne sert pas à cela). |
+| `bool need(Entity)` ; `need(const Group &)` ; `need(const std::string &sound)` | `ready` ; sinon le passe en tête de la file (lu puis fait avant les autres). Le délai de débogage s'applique encore. |
+| `void loadNow(Entity)` ; `loadNow(const Group &)` ; `loadNow(const std::string &sound)` | Lu (s'il ne l'est pas) et fait tout de suite sur le fil principal, arrivé au retour : l'image l'attend. Ignore le délai de débogage (`never` compris). Debug : `LOG_INFO` « <nom> loaded by force at picture N, X ms ». `LoadStats::loadedNow`. |
+
+Lecture trop tôt (debug, outils de debug actifs) : `animations(objet)`, `Group::members`, `Group::name`, `find(nom)` qui ne
+trouve rien pendant qu'un groupe attend : `LOG_WARNING` qui nomme l'objet, l'appel et l'image, une fois par (objet, appel) ; à la
+première image après `desyncStart`, il conseille de le créer dans `start()`.
+
+Quitter la scène arrête la lecture et libère ce qui a été fait sans être pris : rien n'arrive ensuite. Erreur de lecture ou de
+fabrication : un avertissement ; à l'arrivée, le fichier est relu sur le fil principal et l'erreur arrête le jeu comme `model`.
+Rechargement (lot 29) : `keep` garde ce qui attend (les réglages gardés sont du code du moteur, pas de la bibliothèque de jeu) ;
+`restart` refait `start` puis `desyncStart`.
+
+**Délai de débogage** (options de lancement seulement ; refusées avec un message si les outils de debug sont coupés, donc en
+version finale par défaut ; lues à `attach`, rappelées par `--help`) :
+
+| Option | Effet |
+| --- | --- |
+| `--desync-delay S` | Tout ce que `desyncStart` demande arrive S secondes après elle (au plus tôt ; s'il est fait plus tard, à ce moment-là). |
+| `--desync-delay A..B` | Un délai tiré pour chaque appel entre A et B secondes : l'ordre d'arrivée change. |
+| `--desync-seed N` | La graine du tirage (1 par défaut) : la même graine, le même ordre, sur toutes les plateformes (splitmix64, ni `rand` ni horloge). |
+| `--desync-delay never` | Rien n'arrive, sauf par `loadNow`. |
+
+Une valeur fausse arrête `run` avant la fenêtre. Le temps compté est celui des `update` (`dt`). Limites : G760 à G764.
+Décision : A116.
 
 ### Modifier les scènes en direct (lot 29)
 
