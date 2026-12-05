@@ -22,6 +22,7 @@ docker build -t orosmo-site:test .   # image nginx (depuis ce dossier)
 npm run etat             # recalcule src/data/etat.json (barre d'avancement) depuis docs/02-CHECKLIST_FONCTIONNALITES.md
 npm run check-etat       # échoue si src/data/etat.json n'est plus à jour (CI)
 npm run check-extraits   # vérifie les extraits de code de l'accueil contre l'exemple complet et l'API simple (CI)
+python3 scripts/code-etapes.py > src/data/code-etapes.html   # régénère les 9 étapes du code de l'accueil (source : ce script)
 ```
 
 `etat.json` est commité (et non calculé au build) parce que le build Docker ne voit que `site/` : lancer `npm run etat`

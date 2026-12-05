@@ -190,7 +190,7 @@ struct Balle : oro::Scene
     void update(float) override // `dt` non nommé : il ne sert pas ici
     {
         using namespace oro;
-        if (started("sauter")) // started : une seule fois par appui
+        if (pressed("sauter")) // pressed : une seule fois par appui
             std::fill(vitesseY.begin(), vitesseY.end(), 6.0f);
         for (std::size_t i = 0; i < choc.size(); ++i) // le son du rebond, à l'endroit de la balle (res/sons/LICENCES.md)
             if (choc[i])
@@ -198,11 +198,11 @@ struct Balle : oro::Scene
                 choc[i] = 0;
                 playSoundAt("rebond", positionOf(balles[i])); // le son déclaré plus haut (son nom), avec ses règles
             }
-        if (started("retour")) // action commune, déclarée dans main
+        if (pressed("retour")) // action commune, déclarée dans main
             changeSceneWhenReady("menu"); // le menu se prépare, la balle continue de rebondir, puis on y va
-        if (started("caisse")) // une caisse de couleur au hasard
+        if (pressed("caisse")) // une caisse de couleur au hasard
             cube({.position = {static_cast<float>(secondes % 7) - 3.0f, 0.5f, 2.0f}, .color = Color::random()}).setName("caisse");
-        if (started("ajouter")) { // Ajouter une balle
+        if (pressed("ajouter")) { // Ajouter une balle
             balles.push_back(sphere({.position = {0.0f, 4.0f, 0.0f}, .color = Color::random()}).setShadow(Shadow::Dynamic));
             vitesseY.push_back(0.0f);
             choc.push_back(0);

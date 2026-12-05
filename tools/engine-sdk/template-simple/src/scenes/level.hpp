@@ -46,9 +46,9 @@ struct Level : oro::Scene
 
     void update(float) override
     {
-        if (started("jump"))
+        if (pressed("jump"))
             speedY = 6.0f;
-        if (started("quit"))
+        if (pressed("quit"))
             quit();
         hud.line = "Bounces: " + std::to_string(bounces);
     }
