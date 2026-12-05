@@ -7,7 +7,8 @@ sidebar:
 
 Toutes les fonctions de l'API simple (`oro`), avec leur signature et leur comportement. Pour apprendre pas à pas : le guide
 [API simple](/guides/application/api-simple/). Signatures : `include/orosmo/app/simple.hpp` et `simple_audio.hpp` ; état du
-lot 28 (sons joués par leur nom avec `playSound`, salves de sons, transitions de scène).
+lot 28 (sons joués par leur nom avec `playSound`, salves de sons, transitions de scène) et du lot 31 (`random`, `after`,
+`Sound::onEnd`).
 
 Conventions de ce document :
 - **[FP]** : fil principal seulement. L'appel fait depuis un fil qui tourne seul (`every`, `startThread`, `Service`) est refusé :
@@ -33,7 +34,7 @@ Conventions de ce document :
 12. [Données entre scènes et sauvegarde](#12-données-entre-scènes-et-sauvegarde)
 13. [`Service`](#13-service)
 14. [`Monitor`](#14-monitor)
-15. [Fils : `every`, `startThread`, `parallelFor`, `onMainThread`, messages](#15-fils)
+15. [Fils : `every`, `startThread`, `parallelFor`, `onMainThread`, messages](#15-fils) ; [attendre dans le jeu : `after`](#attendre-dans-le-jeu--after-lot-31)
 16. [Statistiques : `frameStats`, `physicsStats`](#16-statistiques--framestats-physicsstats) ; [performances : appels de dessin](#performances--appels-de-dessin)
 17. [Accès avancé : `app()`](#17-accès-avancé--app)
 18. [Erreurs : que se passe-t-il quand un appel échoue](#18-erreurs)
@@ -97,7 +98,7 @@ Options de ligne de commande lues par `run` (`src/app/application.cpp`) : `--api
 | `Game &setPhysicsRate(int stepsPerSecond)` | Pas de `fixedUpdate` par seconde, borné à 1..1000, défaut 60. Au plus 100 ms de pas rattrapés par image (min 8 pas). |
 | `Game &enableShadows(ShadowQuality quality = ShadowQuality::High)` | Active le plugin d'ombres (voir §8). Sans lui, tous les réglages d'ombre ne font rien. |
 | `Game &setShadowMaxDistance(float metres) noexcept` | Distance d'ombre par défaut de chaque scène qui n'en fixe pas ; 0 : aucune. |
-| `Game &setRandomSeed(std::uint64_t seed)` | Graine de `Color::random()`. |
+| `Game &setRandomSeed(std::uint64_t seed)` | Graine de `Color::random()` et de `random(min, max)` (un seul générateur). |
 | `Game &setSmoothing(bool smooth) noexcept` | Lissage de l'affichage entre deux pas (défaut : oui). |
 | `Game &setThreadCount(unsigned count) noexcept` | Fils prêts pour `parallelFor` (défaut : cœurs − 1). Avant la première boucle. |
 | `Game &setStrictActions(bool strict) noexcept` | Action inconnue = arrêt du jeu (défaut : oui en debug/dev, non en version finale). |
@@ -127,6 +128,22 @@ Options de ligne de commande lues par `run` (`src/app/application.cpp`) : `--api
 `struct Color { float r, g, b, a; }` avec `Color::white, black, grey, red, green, blue, yellow, orange, purple, brown` et
 `static Color random()` (couleur vive, suite identique d'un lancement à l'autre ; sûre depuis tout fil).
 
+### Nombres au hasard (lot 31)
+
+Fonctions libres de `oro` (pas de [S] : partout, aussi `main`, un `Service`, un fil).
+
+| Signature | Rôle |
+| --- | --- |
+| `template <std::integral T> T random(T min, T max)` (pas `bool`) | Entier de `min` à `max`, **les deux compris** : `random(1, 6)`. Sans biais (tirages rejetés, rarement plus d'un). |
+| `template <std::floating_point T> T random(T min, T max)` (`float`, `double`) | Réel de `min` compris à `max` **exclu** : `random(20.0f, 60.0f)` ; `random(a, a)` rend `a`. 24 bits (`float`) ou 53 bits (`double`) par tirage. |
+
+Les deux bornes ont le même type (`random(0, 1.0f)` ne compile pas). `min > max` : échangées. Borne réelle infinie ou NaN :
+`min`. Le générateur est celui de `Color::random()` (PCG32, `orosmo/core/random.hpp`), un pour le programme, sous verrou : sûr
+depuis tout fil, la même suite à chaque partie et sur toutes les plateformes pour la même graine (`Game::setRandomSeed`, 1
+par défaut) ; conversion propre au moteur, pas de `std::uniform_*_distribution` (règle 9). Plusieurs fils qui tirent ensemble
+se partagent la suite dans l'ordre d'arrivée. Côté moteur, il n'est pas remis à zéro par un rechargement des scènes : la suite
+continue. Preuve : `tests/app/simple_timer_tests.cpp` (premiers nombres de la graine 42 figés).
+
 ---
 
 ## 2. Cycle d'une scène et ordre dans une image
@@ -152,12 +169,13 @@ Le constructeur d'une scène ne doit appeler aucun appel du moteur (`app()` y d�
    de scène demandé ou attente qui finit** (stop de l'ancienne, `start` de la nouvelle ; voir `WhileLoading`) → exécution des
    demandes `onMainThread` (celles de la scène quittée sont jetées) → rythme de physique de la scène appliqué → lecture des actions.
 2. Bibliothèque de jeu rechargeable (`src/game/`), si le projet en a une.
-3. **`fixedUpdate` 0 à n fois** (selon le temps écoulé) : la scène, puis chaque monitor. Un appui ou un relâché est vu par
-   exactement un pas.
+3. **`fixedUpdate` 0 à n fois** (selon le temps écoulé) : la scène, puis chaque monitor, puis à la fin du pas les attentes
+   d'`after` arrivées à leur heure (lot 31). Un appui ou un relâché est vu par exactement un pas.
 4. Places affichées « entre deux pas » (lissage), statistiques d'images.
 5. Scène ou monitor rechargé remplacé par sa nouvelle version (lot 29), puis **`update(dt)`** : la scène (ou son `loading(progress, dt)`
    tant qu'une scène lancée tout de suite attend), puis chaque monitor. `dt` réel, borné à 250 ms.
-6. Transformations recalculées, caméra appliquée, choix des niveaux de détail et distances d'ombre, son (places, obstacles).
+6. Transformations recalculées, caméra appliquée, choix des niveaux de détail et distances d'ombre, son (places, obstacles) ;
+   `Sound::onEnd` des sons vus finis (lot 31).
 7. Interface (`.cui`) mise à jour, puis rendu.
 
 Démarrage : `run` → services démarrés → monitors construits et `start()` → première scène construite et `start()`.
@@ -290,7 +308,7 @@ rechargement. En-tête : `orosmo/app/simple_reload.hpp` (inclus par `orosmo/oros
 | `OROSMO_SCENES(list) { list.addScene<S>("nom"); list.addMonitor<M>(); }` | Dans **un seul** fichier de `src/game/` : la liste des scènes et des monitors (`SceneList::addScene`, `addMonitor`, comme sur `Game`). |
 | `ProjectScenes projectScenes()` ; `Game &Game::addScenes(const ProjectScenes &scenes)` | Dans `main`, avant `run` / `attach` : `game.addScenes(projectScenes())`. `ProjectScenes::fromLibrary` vaut vrai en debug et dev. Sans bibliothèque chargée au lancement : erreur « build it (`make`) ». |
 | `OROSMO_KEEP(champ, ...)` | Dans une scène, un monitor ou une structure : les champs relus par nom après un rechargement gardé. Types : `bool`, entiers, réels, `enum class`, `std::string`, `Vec2`/`Vec3`/`Vec4`, `Position`, `Quat`, `Color`, `Entity`, `Group`, `std::atomic`, `std::vector` / `std::array` / `std::optional` de ces types, structures à `OROSMO_KEEP`. Autre type : erreur de compilation. |
-| `virtual void Scene::reloaded()` | Appelée après un rechargement gardé (valeurs relues) : relancer les fils (`every`, `startThread`), arrêtés avant le remplacement. |
+| `virtual void Scene::reloaded()` | Appelée après un rechargement gardé (valeurs relues) : relancer les fils (`every`, `startThread`), arrêtés avant le remplacement, les attentes d'`after` et les `Sound::onEnd`, oubliés (lot 31). |
 | `Game &Game::setHotReload(HotReload when)` ; `HotReload hotReload() const` | `HotReload::Manual` (défaut : touche, commande `reload` de la console, `make game` à la main), `Auto` (un fichier de `src/` enregistré : construction après 1 s sans changement, une à la fois, une seule de plus si des fichiers changent pendant la construction), `Off`. L'option `--reload auto\|manual\|off` l'emporte. |
 | `Game &Game::setReloadScene(ReloadScene how)` ; `ReloadScene reloadScene() const` | `ReloadScene::KeepState` (défaut : valeurs, objets et vues gardés) ou `Restart` (`stop` puis `start`, `data<T>()` reste). L'option `--reload-scene keep\|restart` l'emporte. |
 | `Game &Game::setReloadKey(Key key)` | Touche qui demande une construction (F5 par défaut) ; le jeu ne voit pas cet appui. |
@@ -698,6 +716,30 @@ inline constexpr SoundOptions Loop{.loop = true};   // playSoundOn("moteur.wav",
 `bool paused() const`, `void stop()`, `void fadeOut(float seconds)`, `std::string file() const`, `std::string category() const`,
 `orosmo::scene::Entity object() const`.
 
+### Fin d'un son : `onEnd` (lot 31)
+
+| Signature | Rôle |
+| --- | --- |
+| `Sound &Sound::onEnd(std::function<void()> code)` | `code` une fois quand le son a été joué **jusqu'au bout tout seul** ; pas s'il est arrêté ; jamais pour un son en boucle. Rend le `Sound` (chaînable). |
+| `Sound &Sound::onEnd(std::function<void(SoundEnd why)> code)` | `code` à **chaque** fin, avec la raison : `SoundEnd::Finished` (joué jusqu'au bout) ou `SoundEnd::Stopped` (`stop`, `fadeOut`, `stopSounds...`, coupé par le `maxVoices` d'un son déclaré ou par un `AfterDestroy`, même si la limite dépasse ce qui restait). |
+
+[FP]. Appelé sur le fil principal, à l'étape 6 de l'image (après `update` de la scène et des monitors, avant le dessin), à la
+première image qui voit le son fini : au plus une image après son dernier échantillon (sans carte son, dans l'image même où
+il finit). Plusieurs dans une image : dans l'ordre où les sons ont été joués. Un second `onEnd` remplace le premier ; sur un
+`Sound` vide ou déjà vu fini : rien. **Oublié sans être appelé** : au changement de scène (tous les sons s'arrêtent, ceux des
+monitors aussi), au rechargement des scènes (code de l'ancienne bibliothèque, règle 13 ; à reposer dans `reloaded()`), à
+`detach` ; il ne s'exécute donc jamais après la destruction de la scène qui l'a posé.
+
+```cpp
+void lancerMusique()   // musique à intervalles aléatoires
+{
+    playMusic("sons/theme.ogg", {.loop = false}).onEnd([this] { after(random(20.0f, 60.0f), [this] { lancerMusique(); }); });
+}
+```
+
+Pour toute la partie : dans un `Monitor` qui regarde `playing()` à chaque image (son `onEnd` serait oublié au changement de
+scène), voir le [guide](/guides/application/api-simple/#fin-dun-son).
+
 ### Volumes, catégories, gestion de groupe
 
 `Mix` : `Master, Music, Effects, Voice`. Volumes de 0 à 4 (1 : tel qu'enregistré), **du jeu entier** (restent d'une scène à
@@ -728,8 +770,8 @@ Obstacles calculés sur un fil à part, au plus 30 fois par seconde, 5 rayons, s
 
 ### Ce qui s'arrête
 
-**Un changement de scène arrête tous les sons, y compris ceux des monitors** (A103.5) : une musique commune doit être relancée
-par chaque scène. Fichiers lus en entier en mémoire au premier appel, sur le fil principal (~23 Mo par minute de stéréo, G640).
+**Un changement de scène arrête tous les sons, y compris ceux des monitors** (A103.5), et oublie leurs `onEnd` : une musique
+commune doit être relancée par chaque scène, ou par un monitor qui regarde `playing()`. Fichiers lus en entier en mémoire au premier appel, sur le fil principal (~23 Mo par minute de stéréo, G640).
 
 ### Sons déclarés (lot 23)
 
@@ -944,7 +986,7 @@ Ses sons sont arrêtés à chaque changement de scène comme les autres (A103.5)
 | Signature | Rôle / contraintes |
 | --- | --- |
 | `void startThread(std::function<void(const StopSignal &signal)> code)` | `code` une fois sur son fil ; regarder `signal.requested()` ou `while (signal.wait(0.1f))`. |
-| `void every(float seconds, std::function<void()> code)` | `code` répété sur son fil, `seconds` d'écart (≥ 0,001 s) ; **le premier appel a lieu après `seconds`**. |
+| `void every(float seconds, std::function<void()> code)` | `code` répété sur son fil, `seconds` d'écart (≥ 0,001 s, secondes de l'horloge, pas du jeu) ; **le premier appel a lieu après `seconds`**. Pour du code qui touche au moteur, voir `after`. |
 
 Arrêtés et attendus **avant** `stop()`. `StopSignal` : `bool requested() const`, `bool wait(float seconds) const` (vrai tant que
 le fil doit continuer). `Workers` (`start`, `stopAll`) est la même mécanique, disponible pour soi.
@@ -968,6 +1010,21 @@ Ce que la garde refuse depuis un fil seul (liste de `allowedHere` dans `simple.c
 `position`/`positionOf`/`setPosition`/échelle/rotation/visibilité, ombres, niveaux, groupes, `changeScene`, `quit`, `bind`,
 `setPhysicsRate`, boucles parallèles, sons. **Non gardés** (G610) : lectures d'entrées, `data<T>()`, `app()`, un `std::thread`
 créé à la main.
+
+### Attendre dans le jeu : `after` (lot 31)
+
+| Signature | Rôle / contraintes |
+| --- | --- |
+| `void after(float seconds, std::function<void()> code)` [S, FP] | `code` **une fois**, sur le fil principal, dans `seconds` de temps de jeu. `seconds` < 0 ou NaN : 0. Pas d'annulation (comme `every`). |
+
+Temps de jeu : celui des pas de la physique. `code` tourne à la fin du premier pas qui atteint son heure (étape 3 de l'image,
+après `fixedUpdate` de la scène puis des monitors ; les attentes de la scène, puis celles de chaque monitor) : précis à un pas
+(1/60 s par défaut), indépendant du nombre d'images par seconde, le même à chaque partie. Depuis `start` ou `update`,
+`after(0, ...)` tourne à la fin du pas suivant ; depuis `fixedUpdate`, à la fin de ce pas. Plusieurs dues au même pas : par heure,
+puis dans l'ordre des appels. `code` peut tout ce que peut `fixedUpdate` (objets, sons, `changeScene`, un autre `after`).
+**Oubliées sans être exécutées** : quand la scène est quittée (y compris celles demandées dans `stop()`), et au rechargement
+gardé ou relancé des scènes (à reposer dans `reloaded()`) ; celles d'un monitor continuent d'une scène à l'autre. Depuis un
+fil qui tourne seul : refusé comme les autres appels [FP].
 
 ### Boucles parallèles que l'image attend [S, FP]
 
