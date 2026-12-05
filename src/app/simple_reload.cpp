@@ -1028,8 +1028,6 @@ void Keeper::reloadScene(Game &game, Reloading &r, const SceneCode &before, cons
     // A change asked for still waits (`nextScene_` untouched) ; API-28 : a scene that waits for its preparation is made again
     // without `start`, which comes when it is ready.
     const std::string name = game.sceneName_;
-    if (game.restartDesync(name)) // API-32 : started by `desyncStart` : again so, its preparation goes on
-        return;
     game.switchScene(name, game.scene_->started_);
 }
 
@@ -1126,6 +1124,26 @@ Keeper::Arguments Keeper::takeOptions(Game &game)
             }
             continue;
         }
+        if (i > 0 && (arg == "--desync-delay" || arg == "--desync-seed")) // API-32 : taken at attach (`readDesyncOptions`)
+        {
+            if (i + 1 >= game.argc_ || game.argv_[i + 1] == nullptr)
+            {
+                out.error = "missing value for " + std::string(arg);
+                return out;
+            }
+            const std::string_view value = game.argv_[++i];
+            if (arg == "--desync-delay" && !Game::parseDesyncDelay(value))
+            {
+                out.error = "invalid value for --desync-delay (seconds, low..high or never): " + std::string(value);
+                return out;
+            }
+            if (arg == "--desync-seed" && !Game::parseDesyncSeed(value))
+            {
+                out.error = "invalid value for --desync-seed (a whole number): " + std::string(value);
+                return out;
+            }
+            continue;
+        }
         if (i > 0 && (arg == "--help" || arg == "-h"))
             out.help = true;
         r.arguments.push_back(argument);
@@ -1150,7 +1168,11 @@ void Keeper::printHelp()
     std::cout << "  --reload auto|manual|off     debug and dev builds, scenes of oro::projectScenes: rebuilt and reloaded on each save\n"
                  "                               (auto), on F5 or the `reload` command of the console (manual, default), never (off)\n"
                  "  --reload-scene keep|restart  the running scene goes on with the values it names (OROSMO_KEEP, default) or starts\n"
-                 "                               again\n";
+                 "                               again\n"
+                 "  --desync-delay S|A..B|never  debug and dev builds (refused in the final build): what Scene::desyncStart asks\n"
+                 "                               arrives S seconds later, A to B seconds (drawn for each object), or never\n"
+                 "                               (loadNow only)\n"
+                 "  --desync-seed N              the draw of --desync-delay A..B (default 1): the same seed, the same order\n";
 }
 
 } // namespace detail

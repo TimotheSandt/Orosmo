@@ -139,6 +139,7 @@ Entity Scene::find(std::string_view name) const
         if (const auto found = book_->notes.find(keyOf(entity)); found != book_->notes.end() && found->second.name == name &&
                                                                 world.alive(entity))
             return handle(entity);
+    earlyFind(name); // API-32 : perhaps in a group not arrived yet
     return Entity{};
 }
 

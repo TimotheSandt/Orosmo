@@ -90,19 +90,27 @@ struct Scene::GroupState
     Position origin{0.0}; // where the group stands (`Group::setPosition`) : moved with it
 };
 
-// API-32 : what a scene started by `desyncStart` asked before its preparation had made it, made when it arrives.
+// API-32 : what `desyncStart` asked, made when its file has been read (`Game::desyncMade`) and its time has come (`due`).
 struct Scene::Waiting
 {
     Preload::Kind kind = Preload::Kind::Model;
-    std::string name{}; // as asked : `model("tree.glb")`, `object("props/tree")`, `loadGroup("decor")`, the texture of a shape
-    std::string key{};  // as the preparation lists it (`Game::desyncWaits`)
-    Entity entity{};  // the placeholder : a model, an object, a textured shape
-    int shapeKind = 0; // a textured shape : cube, sphere or plane, and what it is
+    std::string name{}; // as asked : `model("tree.glb")`, `object("props/tree")`, `loadGroup("decor")`, the texture of a shape, a sound
+    std::string key{};  // as the job lists it : resolved file, or logical name
+    std::size_t job = 0; // in the reading of `desyncStart` (`Game::desync_`)
+    double due = 0.0;    // `Game::desyncClock_` from which it may arrive (the debug delay)
+    Entity entity{};     // the placeholder : a model, an object, a textured shape
+    int shapeKind = 0;   // a textured shape : cube, sphere or plane, and what it is
     Shape shape{};
     std::uint32_t group = 0; // `loadGroup` : the group made at once, its generation, where it was asked to stand
     std::uint32_t generation = 0;
     Placement where{};
     Position origin{0.0};
+    // A sound : as asked (`category` kept here, the options only point to it).
+    SoundOptions sound{};
+    std::string category{};
+    bool music = false;
+    std::optional<Position> at{};
+    std::optional<Entity> on{};
     std::vector<std::function<void(Scene &)>> calls{}; // asked meanwhile, made in order when it arrives
 };
 
@@ -665,6 +673,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         return orosmo::core::makeError(ErrorCode::kBusy, "Game::attach: already attached (detach first)");
     app_ = &application;
     error_.clear();
+    readDesyncOptions(); // API-32 : the debug delay of `desyncStart`, launch options only
     if (const std::shared_ptr<Link> previous = link_.lock())
     {
         previous->game = nullptr;
@@ -727,7 +736,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         // Taken before the change of scene : what a scene asks while it starts waits for the next picture.
         Requests requests = takeRequests();
         pumpPreparations(); // API-27 : the scenes being prepared go on, within their time
-        deliverPending();   // API-32 : what the current scene (started by `desyncStart`) waits for and that has arrived
+        deliverPending(); // API-32 : what `desyncStart` of the current scene asked and that has arrived
         if (link->game == nullptr || app_ == nullptr)
             return;
         noticeReady(); // API-28 : `onSceneReady` of those that just became ready (they may ask for a change)
@@ -751,6 +760,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         if (link->game == nullptr || app_ == nullptr)
             return;
         detail::Keeper::beforeUpdate(*this); // API-29 : a new version of the scenes, after the steps of the old one
+        desyncClock_ += time.dt; // API-32 : the debug delay of `desyncStart` counts in the time of the game
         measureFrame(time);
         history_->push(0.0f, 0.0f, static_cast<float>(time.dt * 1000.0));
         feedDebugTools(time.dt);
@@ -1026,6 +1036,8 @@ void Game::startScene()
     prepareShapes(scene);
     scene.started_ = true;
     scene.start();
+    if (app_ != nullptr && scene_.get() == &scene)
+        startDesync(scene); // API-32 : in the same picture
     applySceneRate();
 }
 
@@ -1362,10 +1374,7 @@ Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape, std::span
     auto texture = encoded.empty() ? (*loader)->textures().load(assetPath(*app_, shape.texture))
                                    : (*loader)->textures().loadFromMemory(shape.texture, encoded);
     if (encoded.empty() && (*loader)->textures().size() > cached)
-    {
         ++loads_.fromFiles; // API-27 : a file read now (a prepared one is in the cache already)
-        readNow(owner, Preload::Kind::Texture, assetPath(*app_, shape.texture).generic_string(), shape.texture);
-    }
     if (!texture)
     {
         fail("texture " + shape.texture + ": " + texture.error().message);
@@ -1501,13 +1510,17 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
         fail("shape: position, size and colour must be finite numbers");
         return scn::kNullEntity;
     }
-    // API-32 : a picture listed by the preparation of a scene started by `desyncStart`, not made yet : the shape waits for it.
+    // API-32 : asked in `desyncStart`, its picture not read yet : the shape waits for it.
     if (!shape.texture.empty() && encoded.empty())
-        if (std::string key = assetPath(*app_, shape.texture).generic_string(); desyncWaits(&owner, Preload::Kind::Texture, key))
+    {
+        const std::filesystem::path file = assetPath(*app_, shape.texture);
+        if (const auto job = collect(owner, Preload::Kind::Texture, shape.texture, file.generic_string(), file))
         {
-            Scene::Waiting waiting{.kind = Preload::Kind::Texture, .name = shape.texture, .key = std::move(key), .shapeKind = kind, .shape = shape};
+            Scene::Waiting waiting{.kind = Preload::Kind::Texture, .name = shape.texture, .key = file.generic_string(), .job = *job,
+                                   .due = desyncDue(), .shapeKind = kind, .shape = shape};
             return owner.waitFor(std::move(waiting), Position(shape.position), Vec3{1.0f});
         }
+    }
     if (!shape.texture.empty() || !encoded.empty())
         return spawnTextured(owner, kind, shape, encoded);
     const Scene::Owned::Key key = shapeKey(kind, shape);
@@ -1717,8 +1730,9 @@ Entity Scene::model(const std::string &path, const ModelDesc &desc)
     if (!allowedHere("model"))
         return Entity{};
     const std::filesystem::path file = assetPath(app(), path);
-    if (std::string key = file.generic_string(); game_->desyncWaits(this, Preload::Kind::Model, key)) // API-32 : it comes later
-        return note(waitFor({.kind = Preload::Kind::Model, .name = path, .key = std::move(key)}, Position(desc.position), desc.scale),
+    if (const auto job = game_->collect(*this, Preload::Kind::Model, path, file.generic_string(), file)) // API-32 : it comes later
+        return note(waitFor({.kind = Preload::Kind::Model, .name = path, .key = file.generic_string(), .job = *job, .due = game_->desyncDue()},
+                            Position(desc.position), desc.scale),
                     ObjectKind::Model, path);
     return placeLoaded(game_->modelFromFile(*this, file), desc, path, "model " + path);
 }
@@ -1865,14 +1879,14 @@ Entity Scene::object(const std::string &name, const ModelDesc &desc)
     if (!allowedHere("object"))
         return Entity{};
     const auto stem = as::assetStem(name);
-    if (std::string key = stem ? *stem : name; game_->desyncWaits(this, Preload::Kind::Object, key)) // API-32 : it comes later
-        return note(waitFor({.kind = Preload::Kind::Object, .name = name, .key = std::move(key)}, Position(desc.position), desc.scale),
+    if (const auto job = game_->collect(*this, Preload::Kind::Object, name, stem ? *stem : name, {})) // API-32 : it comes later
+        return note(waitFor({.kind = Preload::Kind::Object, .name = name, .key = stem ? *stem : name, .job = *job, .due = game_->desyncDue()},
+                            Position(desc.position), desc.scale),
                     ObjectKind::File, name);
     std::shared_ptr<const as::LoadedObject> opened = game_->preparedObject(*this, name); // read in advance (API-27)
     if (!opened)
     {
         ++game_->loads_.fromFiles;
-        game_->readNow(*this, Preload::Kind::Object, stem ? *stem : name, name);
         auto read = as::openObject(game_->assetDirectory(), name, toAssets(game_->assetFiles()));
         if (!read)
         {
@@ -1895,19 +1909,19 @@ Group Scene::loadGroup(const std::string &name, const Placement &where)
         return {};
     }
     const auto stem = as::assetStem(name);
-    if (std::string key = stem ? *stem : name; game_->desyncWaits(this, Preload::Kind::Group, key))
+    if (const auto job = game_->collect(*this, Preload::Kind::Group, name, stem ? *stem : name, {}))
     {
         // API-32 : the group now, its objects when its file has arrived.
         const Group made = group("");
-        owned_->waiting.push_back({.kind = Preload::Kind::Group, .name = name, .key = std::move(key), .group = made.id_,
-                                   .generation = made.generation_, .where = where, .origin = owned_->groups[made.id_].origin});
+        owned_->waiting.push_back({.kind = Preload::Kind::Group, .name = name, .key = stem ? *stem : name, .job = *job,
+                                   .due = game_->desyncDue(), .group = made.id_, .generation = made.generation_, .where = where,
+                                   .origin = owned_->groups[made.id_].origin});
         return made;
     }
     std::shared_ptr<const as::OpenedGroup> opened = game_->preparedGroup(*this, name); // read in advance (API-27)
     if (!opened)
     {
         ++game_->loads_.fromFiles;
-        game_->readNow(*this, Preload::Kind::Group, stem ? *stem : name, name);
         auto read = as::openGroup(game_->assetDirectory(), name, toAssets(game_->assetFiles()));
         if (!read)
         {
@@ -2180,6 +2194,8 @@ std::vector<std::string> Scene::animations(Entity entity)
     std::vector<std::string> names;
     if (!allowedHere("animations"))
         return names;
+    if (const Waiting *waiting = waitingFor(entity)) // API-32 : its clips come with its file
+        early(*waiting, "animations");
     const auto found = owned_->models.find(keyOf(entity));
     if (found != owned_->models.end())
         if (const orosmo::anim::AnimatedModel *animated = app().animatedModel(found->second))
@@ -2923,7 +2939,6 @@ void Scene::changeScene(std::string name, SceneChange change)
     game_->nextPrepare_ = false;
 }
 
-void Scene::desyncStart(std::string name) { changeScene(std::move(name), {.whileLoading = WhileLoading::DesyncStart}); }
 
 void Scene::changeSceneWhenReady(std::string name)
 {
@@ -3294,7 +3309,11 @@ std::string Group::name() const
 {
     if (Scene *s = scene("name"))
         if (const Scene::GroupState *state = s->groupState(*this, "name"))
+        {
+            if (const Scene::Waiting *waiting = s->waitingFor(*this)) // API-32 : named by its file
+                s->early(*waiting, "Group::name");
             return state->name;
+        }
     return {};
 }
 
@@ -3371,6 +3390,8 @@ std::vector<Entity> Group::members() const
     if (s == nullptr)
         return {};
     const Scene::GroupState *state = s->groupState(*this, "members");
+    if (const Scene::Waiting *waiting = state != nullptr ? s->waitingFor(*this) : nullptr) // API-32 : its objects come with its file
+        s->early(*waiting, "Group::members");
     return state != nullptr ? state->members : std::vector<Entity>{};
 }
 
@@ -3565,9 +3586,7 @@ void Group::dissolve() const
     state.generation = next; // the handles of this group see another one
 }
 
-
-
-// ── Started before its preparation was over (API-32, `desyncStart`) ──────────
+// ── What `desyncStart` asked (API-32) ─────────────────────────────────────────
 
 Entity Scene::placeholder(Position position, Vec3 scale)
 {
@@ -3610,7 +3629,7 @@ bool Scene::later(Entity entity, std::function<void(Scene &)> call)
 void Scene::arrive(Waiting &waiting)
 {
     scn::World &world = app().world();
-    if (waiting.kind != Preload::Kind::Group && !world.alive(waiting.entity))
+    if (waiting.kind != Preload::Kind::Group && waiting.kind != Preload::Kind::Sound && !world.alive(waiting.entity))
         return; // destroyed with what it hung on
     ++game_->loads_.arrivedLate;
     switch (waiting.kind)
@@ -3668,7 +3687,15 @@ void Scene::arrive(Waiting &waiting)
             (void)made.move(moved);
         return;
     }
-    case Preload::Kind::Sound: return; // never waited for : a sound not read yet is not played
+    case Preload::Kind::Sound: {
+        if (waiting.on && !world.alive(*waiting.on))
+            return; // the object it was asked on is gone
+        SoundOptions options = waiting.sound;
+        options.category = waiting.category;
+        (void)game_->startSound(*this, waiting.name, options, waiting.at ? &*waiting.at : nullptr, waiting.on ? &*waiting.on : nullptr,
+                                waiting.music);
+        return;
+    }
     }
     game_->graft_ = {};
     game_->grafted_ = {};
@@ -3689,18 +3716,151 @@ void Game::deliverPending()
     std::vector<Scene::Waiting> &waiting = scene.owned_->waiting;
     for (std::size_t i = 0; i < waiting.size();)
     {
-        if (desyncWaits(&scene, waiting[i].kind, waiting[i].key))
+        if (!desyncMade(waiting[i].job) || desyncClock_ < waiting[i].due)
         {
             ++i;
             continue;
         }
         Scene::Waiting arrived = std::move(waiting[i]);
         waiting.erase(waiting.begin() + static_cast<std::ptrdiff_t>(i));
+        arriving_ = true;
         scene.arrive(arrived);
+        arriving_ = false;
         graft_ = grafted_ = {};
         if (app_ == nullptr || scene_.get() != &scene)
             return;
     }
+}
+
+bool Game::collectSound(Scene &owner, const std::string &file, const std::string &path, const SoundOptions &options, const Position *where,
+                        const Entity *object, bool music)
+{
+    const auto job = collect(owner, Preload::Kind::Sound, file, path, path);
+    if (!job)
+        return false;
+    Scene::Waiting waiting{.kind = Preload::Kind::Sound, .name = file, .key = path, .job = *job, .due = desyncDue()};
+    waiting.sound = options;
+    waiting.category = std::string(options.category); // the options only point to it
+    waiting.music = music;
+    if (where != nullptr)
+        waiting.at = *where;
+    if (object != nullptr)
+        waiting.on = *object;
+    owner.owned_->waiting.push_back(std::move(waiting));
+    return true;
+}
+
+bool Game::desyncSkips(const Scene &owner, const std::string &path, const std::string &file)
+{
+    if (arriving_ || !scene_ || scene_->owned_->waiting.empty())
+        return false;
+    const std::vector<Scene::Waiting> &waiting = scene_->owned_->waiting;
+    if (std::ranges::none_of(waiting, [&](const Scene::Waiting &w) { return w.kind == Preload::Kind::Sound && w.key == path; }))
+        return false;
+    ++loads_.soundsSkipped;
+    if (debugToolsEnabled() && app_ != nullptr && desyncSaid_.insert("skipped:" + path).second)
+        LOG_WARNING("desyncStart '", sceneName_, "': the sound ", file, " asked at picture ", app_->frameIndex(), " by ",
+                    owner.monitor_ ? "a monitor" : "the scene",
+                    " has not arrived yet : not played (ready(\"", file, "\"), need, loadNow ; said once)");
+    return true;
+}
+
+Scene::Waiting *Scene::waitingFor(Entity object) const
+{
+    if (object.isNull())
+        return nullptr;
+    for (Waiting &waiting : owned_->waiting)
+        if (!waiting.entity.isNull() && keyOf(waiting.entity) == keyOf(object))
+            return &waiting;
+    return nullptr;
+}
+
+Scene::Waiting *Scene::waitingFor(const Group &group) const
+{
+    for (Waiting &waiting : owned_->waiting)
+        if (waiting.kind == Preload::Kind::Group && waiting.group == group.id_ && waiting.generation == group.generation_)
+            return &waiting;
+    return nullptr;
+}
+
+Scene::Waiting *Scene::waitingFor(const std::string &sound) const
+{
+    if (owned_->waiting.empty())
+        return nullptr;
+    // A declared name (the scene's, else the common one), else a file.
+    const Sounds::Entry *declared = game_->findSound(const_cast<Scene &>(*this), sound);
+    const std::string path = game_->soundPath(declared != nullptr ? declared->file : sound).string();
+    for (Waiting &waiting : owned_->waiting)
+        if (waiting.kind == Preload::Kind::Sound && waiting.key == path)
+            return &waiting;
+    return nullptr;
+}
+
+bool Scene::ready(Entity object) const { return !allowedHere("ready") || waitingFor(object) == nullptr; }
+bool Scene::ready(const Group &group) const { return !allowedHere("ready") || waitingFor(group) == nullptr; }
+bool Scene::ready(const std::string &sound) const { return !allowedHere("ready") || waitingFor(sound) == nullptr; }
+bool Scene::desyncReady() const { return !allowedHere("desyncReady") || owned_->waiting.empty(); }
+
+bool Scene::hurry(Waiting *waiting)
+{
+    if (waiting == nullptr)
+        return true;
+    game_->hurryJob(waiting->job);
+    return false;
+}
+
+bool Scene::need(Entity object) { return !allowedHere("need") || hurry(waitingFor(object)); }
+bool Scene::need(const Group &group) { return !allowedHere("need") || hurry(waitingFor(group)); }
+bool Scene::need(const std::string &sound) { return !allowedHere("need") || hurry(waitingFor(sound)); }
+
+void Scene::force(Waiting *waiting, const char *call)
+{
+    if (waiting == nullptr || !allowedHere(call))
+        return;
+    const auto began = std::chrono::steady_clock::now();
+    game_->forceJob(waiting->job);
+    if (game_->app_ == nullptr)
+        return;
+    // It arrives now, whatever the delay ; the others of the same file keep theirs.
+    const auto index = static_cast<std::ptrdiff_t>(waiting - owned_->waiting.data());
+    Waiting arrived = std::move(*waiting);
+    owned_->waiting.erase(owned_->waiting.begin() + index);
+    game_->arriving_ = true;
+    arrive(arrived);
+    game_->arriving_ = false;
+    game_->graft_ = game_->grafted_ = {};
+    ++game_->loads_.loadedNow;
+    if (game_->debugToolsEnabled() && game_->app_ != nullptr)
+        LOG_INFO(arrived.name, " loaded by force at picture ", game_->app_->frameIndex(), ", ",
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count(), " ms (", call, ")");
+}
+
+void Scene::loadNow(Entity object) { force(waitingFor(object), "loadNow"); }
+void Scene::loadNow(const Group &group) { force(waitingFor(group), "loadNow"); }
+void Scene::loadNow(const std::string &sound) { force(waitingFor(sound), "loadNow"); }
+
+void Scene::early(const Waiting &waiting, const char *call) const
+{
+    if (!game_->debugToolsEnabled() || game_->app_ == nullptr)
+        return;
+    const std::string kind = waiting.kind == Preload::Kind::Model    ? "model"
+                             : waiting.kind == Preload::Kind::Object ? "object"
+                             : waiting.kind == Preload::Kind::Group  ? "group"
+                             : waiting.kind == Preload::Kind::Sound  ? "sound"
+                                                                     : "texture";
+    if (!game_->desyncSaid_.insert(kind + ":" + waiting.key + ":" + call).second)
+        return;
+    const std::uint64_t picture = game_->app_->frameIndex();
+    LOG_WARNING("desyncStart '", game_->sceneName_, "': ", call, " at picture ", picture, " reads the ", kind, " \"", waiting.name,
+                "\" before it arrived : what its file gives is not there yet (ready, need, loadNow)",
+                picture <= game_->desyncFrame_ + 1 ? " ; used from the first picture : create it in start()" : "");
+}
+
+void Scene::earlyFind(std::string_view name) const
+{
+    for (const Waiting &waiting : owned_->waiting)
+        if (waiting.kind == Preload::Kind::Group)
+            early(waiting, ("find(\"" + std::string(name) + "\")").c_str());
 }
 
 } // namespace oro

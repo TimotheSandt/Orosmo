@@ -27,7 +27,8 @@
 // A scene prepared in advance (`static void preload(Preload &)`, `prepareScene`, `sceneProgress`) starts without freezing.
 // While it is being prepared (`WhileLoading`) : the current scene goes on, a loading scene is shown (`setLoadingScene`), or the
 // new scene starts with its own `loading` ; a scene may also prepare the next one and leave when it wants (`changeSceneWhenReady`).
-// Or the new scene starts at once and plays while what it listed arrives (`desyncStart`, API-32) : for what may appear later.
+// What may come later (decor, ambience) is asked in `desyncStart()`, after `start` : read in the background, it arrives while the
+// scene plays (API-32).
 //
 // Alongside the scenes, for the whole game (added in main, started by `run`) :
 //   - `Service` : its own thread, never touches a scene ; talks through `publish` / `read` (autosave, network...) ;
@@ -74,6 +75,7 @@ namespace orosmo::assets
 struct Model;
 struct LoadedObject;
 struct OpenedGroup;
+class TextureCache;
 }
 namespace orosmo::anim
 {
@@ -719,10 +721,11 @@ struct LoadStats
     // The same, taken from a preparation instead (files read, and models made, in advance).
     std::uint64_t fromPreparation = 0;
     std::uint64_t preparations = 0; // `prepareScene` started
-    // API-32 (`desyncStart`) : things asked by the scene before their preparation had made them, made when they arrived (they
-    // are counted in `fromPreparation` too) ; sounds not played because their file was still being read.
+    // API-32 (`Scene::desyncStart`) : what it asked that arrived later (counted in `fromPreparation` too) ; sounds asked outside
+    // `desyncStart` and not played because `desyncStart` was still reading their file ; things made at once by `loadNow`.
     std::uint64_t arrivedLate = 0;
     std::uint64_t soundsSkipped = 0;
+    std::uint64_t loadedNow = 0;
 };
 
 // ── Changing to a scene that is not ready (API-28) ───────────────────────────
@@ -734,23 +737,6 @@ struct LoadStats
 //     until the new one is ready ; it reads `loadingTarget()` and `sceneProgress(loadingTarget())`. Its preparation is started.
 //   - StartAnyway : the new scene is made at once, but its `start` waits : its `loading(progress, dt)` is called at each picture
 //     instead of `update` (no `fixedUpdate`) ; `start` when it is ready. Its preparation is started.
-//   - DesyncStart (API-32, `Scene::desyncStart`) : the new scene starts at once (`start`, then `update` and `fixedUpdate` as
-//     usual) while its preparation goes on, within `Game::setPrepareBudget`. What it asks that is listed in its `preload` and
-//     not made yet comes when it is made, without reading anything on the main thread :
-//       - `model(path)`, `object(name)`, a shape with a `texture` : an object at once, at its place, hidden and without shadow
-//         until its mesh arrives (a textured shape waits for its picture whole, it is not shown in plain colour first). Place,
-//         scale, rotation, name, group and sounds on it work at once ; the other settings (`setShadow`, `setVisible`, `setLod`,
-//         `play`, `setAcoustic`...) are kept and made, in order, when it arrives (`play` then says true) ; what is read from it
-//         (`visibleOf`, `animations`) is what it is now. The scale written in its file multiplies the one it has then.
-//       - `loadGroup(name)` : the `Group` at once, without objects ; they come together with the group's file. Its settings
-//         set meanwhile win over the `defaults` of the file, a move made meanwhile moves them.
-//       - `playSound`, `playSoundAt`, `playSoundOn`, `playMusic` of a file being read : not played, said once
-//         (`LoadStats::soundsSkipped`). A late sound would be out of time ; play an ambience again in `onSceneReady`.
-//       - what is not listed in its `preload` : read on the main thread at once, as without preparation (said once in the log).
-//     `sceneProgress(sceneName())` follows it ; `onSceneReady(sceneName())` comes when all has arrived. A file that fails :
-//     what is left is read on the main thread as without preparation (a missing file then stops the game, as `model` always
-//     did). Leaving the scene stops its preparation : nothing arrives afterwards. Only for what may appear late without
-//     breaking the game (decor, ambience) : what the rules need (the ground, the player) is better ready, or not listed.
 // A preparation that fails (a missing file) ends the wait : the scene starts and reads its files as if nothing had been
 // prepared (a missing file then stops the game, as it always did).
 enum class WhileLoading : std::uint8_t
@@ -759,11 +745,9 @@ enum class WhileLoading : std::uint8_t
     Stay,         // the current scene goes on
     LoadingScene, // the loading scene is shown
     StartAnyway,  // the new scene, with its `loading` until it is ready
-    DesyncStart,  // API-32 : the new scene plays at once, what it listed arrives while it plays
 };
 
-// `changeScene("level", {.loadingScene = "loading"})`, `changeScene("level", {.whileLoading = WhileLoading::StartAnyway})`,
-// `changeScene("level", {.whileLoading = WhileLoading::DesyncStart})` (the same as `desyncStart("level")`).
+// `changeScene("level", {.loadingScene = "loading"})`, `changeScene("level", {.whileLoading = WhileLoading::StartAnyway})`.
 struct SceneChange
 {
     WhileLoading whileLoading = WhileLoading::Default;
@@ -957,8 +941,16 @@ class Scene
     Scene &operator=(const Scene &) = delete;
     virtual ~Scene();
 
-    // Once, when the scene is entered : create objects, lights, the camera. Not in the constructor.
+    // Once, when the scene is entered : create objects, lights, the camera. Not in the constructor. What the scene needs from its
+    // first picture : it is read here, and the picture waits for it.
     virtual void start() {}
+    // API-32 : right after `start`, in the same picture : what may come a little later (decor, ambience, far objects). Nothing
+    // waits : `model`, `object`, `loadGroup`, textured shapes, `playSound` and `playMusic` of a file not read yet start reading
+    // it in the background (a thread reads, the main thread makes within `Game::setPrepareBudget`), listed by `preload` or not.
+    // The objects are given at once, in their place, invisible until their mesh arrives ; a group is given empty and filled ;
+    // what is asked of them meanwhile (`setVisible`, `play`, `setLod`...) is done on arrival ; a sound plays when its file is
+    // read. They arrive in the order of the calls. `ready`, `need`, `loadNow`, `desyncReady` follow them. Not for monitors.
+    virtual void desyncStart() {}
     // Every picture ; `dt` : seconds since the previous one. Camera, effects, interface.
     virtual void update([[maybe_unused]] float dt) {}
     // At the physics rate (60 per second by default), whatever the display does : movement, collisions, rules.
@@ -969,8 +961,7 @@ class Scene
     // `update` (it may show a view, a bar) ; `start` comes when it is ready.
     virtual void loading([[maybe_unused]] const SceneProgress &progress, [[maybe_unused]] float dt) {}
     // API-28 : a scene prepared by `prepareScene` is ready (called once, on the current scene and the monitors). Not called
-    // when its preparation failed (`sceneProgress(scene).error`). API-32 : a scene started by `desyncStart` gets its own name
-    // when all it listed has arrived.
+    // when its preparation failed (`sceneProgress(scene).error`).
     virtual void onSceneReady([[maybe_unused]] std::string_view scene) {}
 
     // API-29 : on the new code, after a reload that kept the values of the scene (`OROSMO_KEEP`, simple_reload.hpp). The threads of
@@ -1013,6 +1004,24 @@ class Scene
     // object's own file sets wins over them. `where` places the group : it wins, field by field, over the place in the file.
     // Each call makes new objects and a new group, named as in the file (`group(name)` finds the first one). Errors : as `object`.
     Group loadGroup(const std::string &name, const Placement &where = {});
+    // ── What `desyncStart` asked (API-32) ──
+    // True when nothing of it is still on its way : an object with its mesh, a group with its objects, a sound (declared name or
+    // file) read. What `desyncStart` did not ask : true.
+    bool ready(Entity object) const;
+    bool ready(const Group &group) const;
+    bool ready(const std::string &sound) const;
+    // True when everything `desyncStart` asked has arrived (a value to read, at any picture).
+    bool desyncReady() const;
+    // `ready`, and when not : it goes first in the queue (read and made before the others ; the debug delay still applies).
+    bool need(Entity object);
+    bool need(const Group &group);
+    bool need(const std::string &sound);
+    // Made now, on the main thread : this picture waits for it (a stutter). Works with `--desync-delay never` too. Debug builds :
+    // a line « <name> loaded by force at picture N, X ms ».
+    void loadNow(Entity object);
+    void loadNow(const Group &group);
+    void loadNow(const std::string &sound);
+
     // Plays the animation `clip` of a model ; false (and logged) if it has none of that name.
     bool play(Entity model, const std::string &clip, bool loop = true, float speed = 1.0f);
     std::vector<std::string> animations(Entity model); // names of its clips
@@ -1210,10 +1219,6 @@ class Scene
     void changeScene(std::string name, SceneChange change = {});
     // API-28 : prepares `name` if it is not, the current scene goes on, and changes to it at the picture where it is ready.
     void changeSceneWhenReady(std::string name);
-    // API-32 : `changeScene(name, {.whileLoading = WhileLoading::DesyncStart})` : `name` starts at the next picture even if its
-    // preparation is not over (started if it was not) ; what it listed arrives while it plays (see `WhileLoading`). Ready, or
-    // nothing to prepare : the same as `changeScene(name)`.
-    void desyncStart(std::string name);
     void quit();
     // API-27 : the same as `Game::prepareScene`, `sceneProgress` and `dropPreparedScene`.
     void prepareScene(const std::string &name);
@@ -1268,13 +1273,22 @@ class Scene
     Group groupHandle(std::uint32_t id) const;
     Entity joinNew(const Group &group, Entity made); // an object just made, into the group
     struct FileObject; // an object read from a file, and what its own file sets (simple.cpp)
-    // API-32 (`desyncStart`) : what the scene asked before its preparation had made it, made when it arrives (simple.cpp).
+    // API-32 (`desyncStart`) : what the scene asked there, made when its file has been read (simple.cpp).
     struct Waiting;
     Entity placeholder(Position position, Vec3 scale); // an object with only a place, until what it waits for arrives
     Entity waitFor(Waiting waiting, Position position, Vec3 scale);
     // `entity` waits : `call` is kept and made when it arrives (true). Not waiting : false, the caller does it now.
     bool later(Entity entity, std::function<void(Scene &)> call);
     void arrive(Waiting &waiting);
+    // The waiting entry of an object, of a group, of a sound (resolved file) ; null : none.
+    Waiting *waitingFor(Entity object) const;
+    Waiting *waitingFor(const Group &group) const;
+    Waiting *waitingFor(const std::string &sound) const;
+    bool hurry(Waiting *waiting);                       // `need`
+    void force(Waiting *waiting, const char *call);     // `loadNow`
+    // Debug : `call` reads what the file of `waiting` gives, before it arrived : said once per (object, call).
+    void early(const Waiting &waiting, const char *call) const;
+    void earlyFind(std::string_view name) const; // `find` found nothing : the groups not arrived yet
     // The objects of a group file into the group `id` (`loadGroup`) ; `keep` : the settings already set win over its defaults.
     bool fillGroup(const orosmo::assets::OpenedGroup &opened, std::uint32_t id, const Placement &where, bool keep);
     Entity spawnFile(const FileObject &file, GroupState *group, std::uint32_t id);
@@ -1666,21 +1680,27 @@ class Game
     void beginChange(const std::string &name, const SceneChange &change, bool prepareFirst);
     bool hasToPrepare(const std::string &name) const; // something to read for it, not prepared yet
     void noticeReady();                               // `onSceneReady` of the scenes prepared lately
-    // API-32 (`WhileLoading::DesyncStart`) : the scene `name` made and started at once, its preparation taken along.
-    void startDesync(const std::string &name);
-    // API-29 : the scene started that way, restarted by a reload, goes on with its preparation ; false : it was not one.
-    bool restartDesync(const std::string &name);
-    // True when `key` (a resolved file, or the name of an object or group) is listed by the preparation of `owner` (the current
-    // scene started by `desyncStart` ; null : whoever asks) and not made yet.
-    bool desyncWaits(const Scene *owner, Preload::Kind kind, std::string_view key) const;
-    // A file the current desync scene reads now on the main thread : said once.
-    void readNow(const Scene &owner, Preload::Kind kind, std::string_view key, const std::string &name);
+    // API-32 (simple_prepare.cpp) : `desyncStart` of the scene just started, and the reading of what it asked.
+    void startDesync(Scene &scene);
+    // In `desyncStart` of `owner` : the job that reads `key` (made or found), its index ; empty : not in `desyncStart`, or
+    // already there (prepared, read) : the caller makes it now.
+    std::optional<std::size_t> collect(Scene &owner, Preload::Kind kind, const std::string &name, std::string key,
+                                       std::filesystem::path path);
+    double desyncDue(); // when what is asked now arrives : the clock of `desyncStart`, plus the debug delay
+    bool desyncMade(std::size_t job) const; // read and made
+    // A sound file asked in `desyncStart`, not read yet : played when it arrives (true).
+    bool collectSound(Scene &owner, const std::string &file, const std::string &path, const SoundOptions &options, const Position *where,
+                      const Entity *object, bool music);
+    // A sound file asked outside `desyncStart` while `desyncStart` still reads it : not played, said once.
+    bool desyncSkips(const Scene &owner, const std::string &path, const std::string &file);
+    void hurryJob(std::size_t job);
+    void forceJob(std::size_t job); // read and made now, on the main thread
     void deliverPending(); // what the current scene waits for and that has arrived : made now
     // The next object made goes into `graft_` (a placeholder) instead of a new one ; `grafted_` : the one just filled.
     orosmo::scene::Entity spawnHere(const orosmo::app::MeshRenderer &renderer, const orosmo::scene::Transform &transform);
     orosmo::scene::Entity spawnHere(const orosmo::app::AnimatedModelComponent &model, const orosmo::scene::Transform &transform);
     Entity placeModel(orosmo::core::Handle<orosmo::anim::AnimatedModel> handle, const ModelDesc &desc);
-    void dropDesync(); // stops the preparation of the scene started by `desyncStart`
+    void dropDesync(); // stops the reading of what `desyncStart` asked (the scene ends, starts again)
     void release(Scene &scene); // threads, `stop()`, view, objects, meshes
     // What the scene and the monitors keep about destroyed objects goes (`releasing` frees its own).
     void forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasing);
@@ -1791,16 +1811,38 @@ class Game
     // makes the rest on the main thread at the start of each picture, within `prepareBudget_`.
     struct Preparation;
     std::map<std::string, std::shared_ptr<Preparation>, std::less<>> preparations_;
-    // API-32 : the preparation of the current scene, started by `desyncStart` before it was over : it goes on while the scene
-    // plays, and stops with it.
+    // API-32 : what `desyncStart` of the current scene asked, read and made while it plays ; stops with it.
     std::shared_ptr<Preparation> desync_;
     const Preparation *findPreparation(std::string_view scene) const;
+    Scene *collecting_ = nullptr; // in its `desyncStart`
+    double desyncClock_ = 0.0;    // seconds since `desyncStart`
+    std::uint64_t desyncFrame_ = 0; // the picture of `desyncStart`
+    // The debug delay (`--desync-delay`, `--desync-seed`, launch options only, debug tools on) : what `desyncStart` asked
+    // arrives `low` to `high` seconds after it, or never (`loadNow` only).
+    struct DesyncDelay
+    {
+        bool on = false;
+        bool never = false;
+        double low = 0.0;
+        double high = 0.0;
+        std::uint64_t seed = 1;
+    };
+    DesyncDelay desyncDelay_{};
+    std::uint64_t desyncDraw_ = 0; // the draw of the delays, from the seed at each `desyncStart`
+    static std::optional<DesyncDelay> parseDesyncDelay(std::string_view value);
+    static std::optional<std::uint64_t> parseDesyncSeed(std::string_view value);
+    void readDesyncOptions(); // at attach, from the launch options
     Entity graft_{};
     Entity grafted_{};
-    std::set<std::string, std::less<>> desyncSaid_; // messages already logged for the current desync scene
+    bool arriving_ = false; // what `desyncStart` asked is being made : its sound is played, not skipped
+    mutable std::set<std::string, std::less<>> desyncSaid_; // messages already logged for the current scene
     float prepareBudget_ = 4.0f;
     LoadStats loads_{};
     void pumpPreparations();
+    // The steps that make the job `index` (read) of `p` on the main thread ; API-32 : a failed step of `desyncStart`.
+    void queueSteps(Preparation &p, std::size_t index, orosmo::assets::TextureCache &textures);
+    void desyncFailed(Preparation &p, std::string message, orosmo::assets::TextureCache &textures);
+    bool queueDesync(Preparation &p, orosmo::assets::TextureCache &textures); // the next job of `desyncStart` read : its steps
     bool waitingFor(std::string_view scene) const; // `changeScene` to it waits
     void takePreparation(Scene &scene, const std::string &name); // at its start : what was made, or nothing
     void adoptUnits(Scene &scene, std::array<orosmo::core::Handle<orosmo::renderer::Mesh>, 3> &units); // the warm-up's meshes
