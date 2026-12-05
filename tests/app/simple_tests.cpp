@@ -630,7 +630,7 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-03 actions: started, active, ended, axes, common ones, rebinding, and one start per fixed step")
+    TEST_CASE("API-03 actions: pressed, held, released, axes, common ones, rebinding, and one press per fixed step")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -638,7 +638,7 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             struct Seen
             {
-                int started = 0, active = 0, ended = 0, fixedStarted = 0, pause = 0;
+                int pressed = 0, held = 0, released = 0, fixedPressed = 0, pause = 0;
                 float move = 0.0f;
                 bool rebind = false;
             };
@@ -653,10 +653,10 @@ TEST_SUITE("app/simple/gpu")
                 void update(float) override
                 {
                     Seen &s = data<Seen>();
-                    s.started += started("jump") ? 1 : 0;
-                    s.active += active("jump") ? 1 : 0;
-                    s.ended += ended("jump") ? 1 : 0;
-                    s.pause += started("pause") ? 1 : 0;
+                    s.pressed += pressed("jump") ? 1 : 0;
+                    s.held += held("jump") ? 1 : 0;
+                    s.released += released("jump") ? 1 : 0;
+                    s.pause += pressed("pause") ? 1 : 0;
                     s.move = value("move");
                     if (s.rebind)
                     {
@@ -664,7 +664,7 @@ TEST_SUITE("app/simple/gpu")
                         s.rebind = false;
                     }
                 }
-                void fixedUpdate(float) override { data<Seen>().fixedStarted += started("jump") ? 1 : 0; }
+                void fixedUpdate(float) override { data<Seen>().fixedPressed += pressed("jump") ? 1 : 0; }
             };
             Harness h(backend);
             h.game.addScene<Play>("play").setPhysicsRate(100).setStrictActions(true);
@@ -675,12 +675,12 @@ TEST_SUITE("app/simple/gpu")
 
             h.game.simulateKey(Key::Space, true);
             h.frames(3, std::chrono::milliseconds(40));
-            CHECK(seen.started == 1);
-            CHECK(seen.active == 3);
-            CHECK(seen.fixedStarted == 1);
+            CHECK(seen.pressed == 1);
+            CHECK(seen.held == 3);
+            CHECK(seen.fixedPressed == 1);
             h.game.simulateKey(Key::Space, false);
             h.frames(2);
-            CHECK(seen.ended == 1);
+            CHECK(seen.released == 1);
 
             h.game.simulateKey(Key::Left, true);
             h.frames(1);
@@ -709,10 +709,10 @@ TEST_SUITE("app/simple/gpu")
             h.frames(1);
             h.game.simulateKey(Key::Space, true);
             h.frames(2);
-            CHECK(seen.started == 1); // Space no longer jumps
+            CHECK(seen.pressed == 1); // Space no longer jumps
             h.game.simulateKey(Key::J, true);
             h.frames(2);
-            CHECK(seen.started == 2);
+            CHECK(seen.pressed == 2);
             CHECK(h.game.error().empty());
         }
     }
@@ -725,7 +725,7 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             struct Typo : Scene
             {
-                void update(float) override { CHECK_FALSE(started("jmup")); }
+                void update(float) override { CHECK_FALSE(pressed("jmup")); }
             };
             Harness strict(backend);
             strict.game.addScene<Typo>("typo").setStrictActions(true);
@@ -741,32 +741,55 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-03 a service sees an action that started since its previous update, however short")
+    TEST_CASE("API-03 a service sees an action pressed and released since its previous update, however short, and held")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(rhi::toString(backend));
+            struct Seen
+            {
+                std::atomic<int> presses{0};
+                std::atomic<int> releases{0};
+                std::atomic<bool> down{false};
+            };
             struct Counter : Service
             {
-                std::atomic<int> *count;
-                explicit Counter(std::atomic<int> *c) : count(c) { setInterval(0.02f); }
-                void update() override { *count += started("shoot") ? 1 : 0; }
+                Seen *seen;
+                explicit Counter(Seen *s) : seen(s) { setInterval(0.02f); }
+                void update() override
+                {
+                    seen->presses += pressed("shoot") ? 1 : 0;
+                    seen->releases += released("shoot") ? 1 : 0;
+                    seen->down = held("shoot");
+                }
             };
-            std::atomic<int> count{0};
+            Seen seen;
             Harness h(backend);
             h.game.addScene<Level>("level");
             h.game.actions().add("shoot", {Key::F});
-            h.game.addService<Counter>(&count);
+            h.game.addService<Counter>(&seen);
             h.start("level");
             h.frames(1);
             h.game.simulateKey(Key::F, true);
             h.frames(1);
             h.game.simulateKey(Key::F, false); // released at once, long before the service looks again
             h.frames(1);
-            CHECK(eventually([&] { return count == 1; }));
+            CHECK(eventually([&] { return seen.presses == 1 && seen.releases == 1; }));
             std::this_thread::sleep_for(std::chrono::milliseconds(60));
-            CHECK(count == 1);
+            CHECK(seen.presses == 1);
+            CHECK(seen.releases == 1);
+            CHECK_FALSE(seen.down);
+
+            h.game.simulateKey(Key::F, true); // held : the service sees it down until the release
+            h.frames(2);
+            CHECK(eventually([&] { return seen.down.load(); }));
+            CHECK(seen.presses == 2);
+            CHECK(seen.releases == 1);
+            h.game.simulateKey(Key::F, false);
+            h.frames(2);
+            CHECK(eventually([&] { return !seen.down && seen.releases == 2; }));
+            CHECK(seen.presses == 2);
         }
     }
 
@@ -837,15 +860,15 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             struct Second : Scene
             {
-                void fixedUpdate(float) override { data<Log>().fixed += started("next") ? 1 : 0; }
+                void fixedUpdate(float) override { data<Log>().fixed += pressed("next") ? 1 : 0; }
             };
             struct First : Scene
             {
                 static void actions(Actions &a) { a.add("jump", {Key::J}); }
                 void update(float) override
                 {
-                    data<Log>().updates += started("jump") ? 1 : 0;
-                    if (started("next"))
+                    data<Log>().updates += pressed("jump") ? 1 : 0;
+                    if (pressed("next"))
                         changeScene("second");
                 }
             };
@@ -857,7 +880,7 @@ TEST_SUITE("app/simple/gpu")
                 explicit Counter(std::atomic<int> *c) : count(c) { setInterval(0.001f); }
                 void update() override
                 {
-                    *count += started("jump") ? 1 : 0;
+                    *count += pressed("jump") ? 1 : 0;
                     ++passes;
                 }
             };
@@ -892,7 +915,7 @@ TEST_SUITE("app/simple/gpu")
 
             struct Broken : Scene
             {
-                void start() override { (void)started("nothing"); }
+                void start() override { (void)pressed("nothing"); }
             };
             std::atomic<int> starts{0};
             std::atomic<int> stops{0};
@@ -1936,7 +1959,7 @@ struct Hooks
 };
 struct Probe : Scene
 {
-    using Scene::active;
+    using Scene::held;
     using Scene::ambientLight;
     using Scene::app;
     using Scene::bind;
@@ -2435,10 +2458,10 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(eventually([&] { return done->load(); }));
             h.game.simulateKey(Key::Space, true);
             h.frames(2);
-            CHECK_FALSE(scene.active("jump"));
+            CHECK_FALSE(scene.held("jump"));
             h.game.simulateKey(Key::Enter, true);
             h.frames(2);
-            CHECK(scene.active("jump")); // the keys are still those of the game
+            CHECK(scene.held("jump")); // the keys are still those of the game
         }
     }
 
