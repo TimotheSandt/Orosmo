@@ -13,6 +13,13 @@ MAINTAINER          ?=
 PROJECT_DESCRIPTION ?=
 ICON_NAME           ?=
 
+# ── Preload learned by playing (API-33, games of the simple API) ──────────────
+# learn : the debug and dev builds note what each scene loads in assets/preload.learned.json (commit it) and refine it at each
+#         run ; every build then prepares a scene from it, with no `preload` to write.
+# test  : `make release` first plays every scene a few seconds (debug build, no window : make test-scenes) to complete it.
+# Words : learn, test, off (neither). The environment or the command line wins : make release OROSMO_PRELOAD=learn.
+OROSMO_PRELOAD ?= learn test
+
 # ── Windows packaging ─────────────────────────────────────────────────────────
 ARCHITECTURE_WINDOWS ?= x64
 

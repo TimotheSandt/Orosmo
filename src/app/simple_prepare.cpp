@@ -25,6 +25,7 @@
 #include <deque>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -431,10 +432,14 @@ Game &Game::prepareScene(const std::string &scene)
     p.shadows = app_->shadows() != nullptr;
     p.made->root = p.root;
     p.made->files = p.files;
-    std::set<std::pair<int, std::string>> seen;
+    std::map<std::pair<int, std::string>, std::size_t> seen;
     const auto job = [&](Preload::Kind kind, const std::string &name, std::string key, std::filesystem::path path, int copies) {
-        if (!seen.emplace(static_cast<int>(kind), key).second)
+        if (const auto found = seen.find({static_cast<int>(kind), key}); found != seen.end())
+        {
+            p.jobs[found->second].copies = std::max(p.jobs[found->second].copies, copies); // learned and listed : the larger
             return;
+        }
+        seen.emplace(std::pair{static_cast<int>(kind), key}, p.jobs.size());
         Preparation::Job entry;
         entry.kind = kind;
         entry.name = name;
@@ -443,34 +448,36 @@ Game &Game::prepareScene(const std::string &scene)
         entry.copies = copies;
         p.jobs.push_back(std::move(entry));
     };
-    for (const Preload::Item &item : factory->second.preload.items())
-    {
-        switch (item.kind)
+    const auto item = [&](Preload::Kind kind, const std::string &name, int copies) {
+        switch (kind)
         {
         case Preload::Kind::Model: {
-            const std::filesystem::path file = resolved(*app_, item.name);
-            job(item.kind, item.name, file.generic_string(), file, item.copies);
+            const std::filesystem::path file = resolved(*app_, name);
+            job(kind, name, file.generic_string(), file, copies);
             break;
         }
         case Preload::Kind::Object:
         case Preload::Kind::Group: {
-            auto stem = as::assetStem(item.name); // a wrong name : the thread reports it
-            job(item.kind, item.name, stem ? *stem : item.name, {}, item.copies);
+            auto stem = as::assetStem(name); // a wrong name : the thread reports it
+            job(kind, name, stem ? *stem : name, {}, copies);
             break;
         }
         case Preload::Kind::Texture: {
-            const std::filesystem::path file = resolved(*app_, item.name);
-            job(item.kind, item.name, file.generic_string(), file, 1);
+            const std::filesystem::path file = resolved(*app_, name);
+            job(kind, name, file.generic_string(), file, 1);
             break;
         }
         case Preload::Kind::Sound: {
-            const std::filesystem::path file = soundPath(item.name);
+            const std::filesystem::path file = soundPath(name);
             if (!hasClip(file)) // already read (common sounds, a scene before) : nothing to do
-                job(item.kind, item.name, file.string(), file, 1);
+                job(kind, name, file.string(), file, 1);
             break;
         }
         }
-    }
+    };
+    addLearnedJobs(scene, item); // API-33 : what playing taught, in its order of priority, first
+    for (const Preload::Item &listed : factory->second.preload.items())
+        item(listed.kind, listed.name, listed.copies);
     for (const auto &[name, entry] : factory->second.sounds.sounds_) // its declared sounds, without asking
     {
         const std::filesystem::path file = soundPath(entry.file);
@@ -863,7 +870,7 @@ bool Game::hasToPrepare(const std::string &name) const
     const auto factory = factories_.find(name);
     if (factory == factories_.end())
         return false;
-    if (!factory->second.preload.items().empty())
+    if (!factory->second.preload.items().empty() || hasLearned(name)) // API-33 : learned by playing
         return true;
     for (const auto &[sound, entry] : factory->second.sounds.sounds_) // its declared sounds, unless already read
         if (!hasClip(soundPath(entry.file)))
@@ -969,6 +976,8 @@ void Game::startDesync(Scene &scene)
 
 std::optional<std::size_t> Game::collect(Scene &owner, Preload::Kind kind, const std::string &name, std::string key, std::filesystem::path path)
 {
+    if (kind != Preload::Kind::Sound) // API-33 : asked by the scene, wherever (sounds : `startSound`)
+        learnUse(owner, kind, name);
     if (collecting_ != &owner || app_ == nullptr)
         return std::nullopt;
     // Already there (its preparation, a scene before) : made now, as without `desyncStart`.
