@@ -347,17 +347,19 @@ static void actions(Actions &a)
 
 | Signature (lecture, [S]) | Rôle |
 | --- | --- |
-| `bool started(std::string_view action) const` | Vient de commencer (un pas dans `fixedUpdate`). |
-| `bool active(std::string_view action) const` | En cours. |
-| `bool ended(std::string_view action) const` | Vient de finir. |
+| `bool pressed(std::string_view action) const` | Vient d'être appuyée : vrai une fois par appui (un seul pas dans `fixedUpdate`). |
+| `bool held(std::string_view action) const` | Tenue : vrai tant que l'action dure. |
+| `bool released(std::string_view action) const` | Vient d'être relâchée : vrai une fois (un seul pas dans `fixedUpdate`). |
 | `float value(std::string_view action) const` | Axe : −1..1 ; bouton : 0 ou 1. |
 | `void bind(const std::string &action, std::initializer_list<Input> inputs)` [FP] | Change les entrées en jeu (menu d'options) : l'action de la scène si elle a ce nom, sinon la commune. |
 
 - Actions communes : `game.actions().add("retour", {Key::Escape, Pad::Start})` ; une action de scène de même nom la masque.
 - Nom inconnu : arrêt du jeu en debug/dev, message une fois et action jamais vraie en version finale (`setStrictActions`).
-- Une action déjà tenue au moment de sa déclaration ne « commence » pas. La touche qui a demandé un changement de scène n'agit
+- Une action déjà tenue au moment de sa déclaration n'est pas « appuyée » (`pressed` reste faux).
+- Noms changés le 2026-12-05 (avant 1.0, sans alias) : `started` → `pressed`, `active` → `held`, `ended` → `released`. La touche qui a demandé un changement de scène n'agit
   pas une seconde fois dans la nouvelle.
-- `Service` : `active` et `started` seulement (« a commencé depuis mon `update` précédent »), nom inconnu = faux.
+- `Service` : `pressed`, `held` et `released` (`pressed` / `released` : « appuyée / relâchée depuis mon `update` précédent »),
+  nom inconnu = faux.
 
 ---
 
@@ -904,7 +906,7 @@ game.addService<SauvegardeAuto>();    // plusieurs possibles, même du même typ
 | `Service &setInterval(float seconds)` | Défaut 0,1 s ; au moins 0,001 s. |
 | `template <class T> void publish(T value)` / `template <class T> T read() const` (protégés) | Tableau de messages. |
 | `std::string sceneName() const` | Nom de la scène courante. |
-| `bool active(std::string_view action) const` / `bool started(std::string_view action) const` | État des actions à la dernière image ; `started` : depuis l'`update` précédent du service, même très court. |
+| `bool held(std::string_view action) const` / `bool pressed(std::string_view action) const` / `bool released(std::string_view action) const` | État des actions à la dernière image ; `pressed` / `released` : depuis l'`update` précédent du service, même très court. |
 
 Arrêté après la scène (`detach`) : il voit ce que `stop()` de la scène a publié. Pas de son (G644).
 

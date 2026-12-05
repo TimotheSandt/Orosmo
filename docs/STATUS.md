@@ -81,7 +81,7 @@ Branche `feat/API-01-scenes`. `include/orosmo/app/simple.hpp` (`oro::Game`, `oro
 Lot 2 (branche du jalon `milestone/API`) : `Color::random`, `frameStats`, fils d'une scène, `publish` / `read`, `Service`,
 `Monitor` (`Application::addOverlay`) ; `~Game` sans `detach` rendu sûr. Manques : G606 à G608.
 
-Lot 3 : actions (`Actions`, `started` / `active` / `ended` / `value`, `bind`, actions des services). Lot 4 : ombres
+Lot 3 : actions (`Actions`, `started` / `active` / `ended` (renommés `pressed` / `held` / `released` au lot 30) / `value`, `bind`, actions des services). Lot 4 : ombres
 (`Game::enableShadows`). Lot 5 : `positionOf`, `setPosition` (`World::setPositionNow`), une file de transformations par fil
 (`scene::DirtyQueues`), `parallelFor` / `parallelForEven` / `setThreadCount`, `onMainThread`, refus des appels depuis un
 fil qui tourne seul ; lot 12 : distance maximale des ombres (`setShadowMaxDistance`, cas `API-12`) ; lot 11 : taille, rotation et visibilité (`scale`, `scaleOf`, `rotationOf`, `rotate`, `setVisible`, cas
@@ -363,6 +363,19 @@ suites GPU `app/*`, `renderer/*`, `assets/*`, `anim/*` (OpenGL et Vulkan, `ENGIN
 `check-links` (7 882 liens), `check-anchors` (2 343 ancres) verts ; ASan + UBSan (après `make fclean` et `make demo-fclean`, cas `API-29`, `API-25`, `API-27` et du
 rechargement des vues `.cui`, OpenGL et Vulkan) : 29 / 29 cas (2 415 assertions), aucun message. Non vérifié : Windows (MinGW) et macOS (G724),
 clang-format (absent du poste), essai dans une vraie fenêtre (F5 au clavier réel).
+
+Lot 30 (branche `feat/API-30-noms-entrees`, depuis `feat/API-28-29-integration`, demande de l'auteur du 2026-12-05) : requêtes
+d'actions nommées comme des entrées. **Fait** : `Scene::started` → `pressed`, `Scene::active` → `held`, `Scene::ended` →
+`released` (aussi pour `Monitor`) ; `Service::started` → `pressed`, `Service::active` → `held`, et `Service::released` ajouté
+(`Board::ActionSeen` : `presses` et `releases`). Sans alias ; `value` inchangé. Exemple complet, modèle `--simple`, guide et
+référence du site mis à jour. Décision : A115. Tests : cas `API-03` de `tests/app/simple_tests.cpp` (le cas du service couvre
+maintenant `pressed`, `released` et `held`). Résultats (Linux, GCC 13) : `make -j8 all-debug` sans avertissement ;
+`make -j8 demo-test-unit` 678 / 678 cas (302 456 assertions) ; suites GPU `app/simple*` (OpenGL et Vulkan,
+`ENGINE_TEST_REQUIRE_GPU=1`) 115 / 115 cas (8 638 assertions) ; `make check` vert ; `make -j8 e2e-init E2E_RELOAD_MAX=30` vert
+(exemple complet et modèle `--simple` compilés ; avec la limite par défaut de 5 s, seul le temps de rechargement échoue, 7,5 s
+sur une machine chargée par d'autres constructions) ; site : `npm run build` (79 pages), `check-links` (7 882 liens),
+`check-anchors` (2 349 ancres) verts. Reste : `site/src/data/code-etapes.html` (branche `feat/M15-site`) à mettre à jour à la
+fusion. Non vérifié : Windows et macOS, ASan/UBSan, clang-format (absent du poste).
 
 ## M8 lot L15 : démo, documentation, release (A79)
 

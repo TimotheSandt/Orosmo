@@ -254,20 +254,29 @@ Board::ActionsSeen Board::actions() const
     return actions_;
 }
 
-bool Service::active(std::string_view action) const
+bool Service::held(std::string_view action) const
 {
     const auto found = seen_.find(action);
     return found != seen_.end() && found->second.down;
 }
 
-bool Service::started(std::string_view action) const
+namespace
 {
-    const auto now = seen_.find(action);
-    if (now == seen_.end())
+// True when the counter `count` of `action` grew between the two states a service took.
+bool grew(const Board::ActionsSeen &now, const Board::ActionsSeen &before, std::string_view action,
+          std::uint64_t Board::ActionSeen::*count)
+{
+    const auto found = now.find(action);
+    if (found == now.end())
         return false;
-    const auto before = previous_.find(action);
-    return now->second.starts > (before != previous_.end() ? before->second.starts : 0u);
+    const auto old = before.find(action);
+    return found->second.*count > (old != before.end() ? old->second.*count : 0u);
 }
+} // namespace
+
+bool Service::pressed(std::string_view action) const { return grew(seen_, previous_, action, &Board::ActionSeen::presses); }
+
+bool Service::released(std::string_view action) const { return grew(seen_, previous_, action, &Board::ActionSeen::releases); }
 
 // ── Actions ──────────────────────────────────────────────────────────────────
 
@@ -591,7 +600,7 @@ void Game::startServices()
     for (const auto &owned : services_)
     {
         Service *service = owned.get();
-        service->seen_ = board_.actions(); // before the thread : a start published meanwhile is not taken as already seen
+        service->seen_ = board_.actions(); // before the thread : a press published meanwhile is not taken as already seen
         serviceThreads_.start([this, service](const StopSignal &signal) {
             service->start();
             do
@@ -1094,8 +1103,8 @@ void Game::sampleActions(Actions &actions)
         }
         held = held || value != 0.0f;
         const bool before = action.down;
-        // A tap between two pictures starts (and ends) an action that was not held.
-        // `fresh` : what was already held when the action was declared did not just start ; a press of this picture did.
+        // A tap between two pictures presses (and releases) an action that was not held.
+        // `fresh` : what was already held when the action was declared was not just pressed ; a press of this picture was.
         action.pressed = !before && (action.fresh ? tapped : held || tapped);
         action.released = !action.fresh && !held && (before || tapped);
         action.down = held;
@@ -1110,7 +1119,7 @@ void Game::publishActions()
 {
     for (auto &[name, seen] : actionsSeen_)
         seen.down = false;
-    // One declaration per name : the scene hides a monitor's, which hides the common one, starts included.
+    // One declaration per name : the scene hides a monitor's, which hides the common one, presses and releases included.
     std::map<std::string_view, const Actions::Action *> visible;
     const auto add = [&visible](const Actions &actions) {
         for (const auto &[name, action] : actions.actions_)
@@ -1125,7 +1134,8 @@ void Game::publishActions()
     {
         Board::ActionSeen &seen = actionsSeen_[std::string(name)];
         seen.down = action->down;
-        seen.starts += action->pressed ? 1u : 0u;
+        seen.presses += action->pressed ? 1u : 0u;
+        seen.releases += action->released ? 1u : 0u;
     }
     board_.setActions(actionsSeen_);
 }
@@ -2472,19 +2482,19 @@ ViewHost *Scene::overlayHost()
 
 Scene *Monitor::currentScene() const { return game_->scene_ && game_->scene_->started_ ? game_->scene_.get() : nullptr; }
 
-bool Scene::started(std::string_view name) const
+bool Scene::pressed(std::string_view name) const
 {
     const Actions::Action *action = game_->findAction(*this, name);
     return action != nullptr && (game_->inFixedStep_ ? action->latched : action->pressed);
 }
 
-bool Scene::active(std::string_view name) const
+bool Scene::held(std::string_view name) const
 {
     const Actions::Action *action = game_->findAction(*this, name);
     return action != nullptr && action->down;
 }
 
-bool Scene::ended(std::string_view name) const
+bool Scene::released(std::string_view name) const
 {
     const Actions::Action *action = game_->findAction(*this, name);
     return action != nullptr && (game_->inFixedStep_ ? action->latchedRelease : action->released);

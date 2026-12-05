@@ -67,7 +67,7 @@ struct Menu : oro::Scene
             etat.preparation = "Préparation de la balle : " + std::to_string(static_cast<int>(balle.fraction * 100.0f)) + " %" +
                                (balle.current.empty() ? std::string() : " (" + balle.current + ")");
 
-        if (etat.demande == "quitter" || started("retour")) // Échap : action commune
+        if (etat.demande == "quitter" || pressed("retour")) // Échap : action commune
             quit();
         else if (!etat.demande.empty())
             changeScene(etat.demande); // prend effet à l'image suivante

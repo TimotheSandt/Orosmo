@@ -272,9 +272,9 @@ struct Niveau : Scene
 
     void update(float) override
     {
-        if (started("sauter")) { /* vient de commencer */ }
-        if (active("sauter")) { /* en cours */ }
-        if (ended("sauter")) { /* vient de finir */ }
+        if (pressed("sauter")) { /* touche appuyée : une seule fois par appui */ }
+        if (held("sauter")) { /* touche tenue : à chaque image tant qu'elle l'est */ }
+        if (released("sauter")) { /* touche relâchée : une seule fois */ }
         const float x = value("avancer"); // -1 à 1
     }
 };
@@ -283,7 +283,8 @@ struct Niveau : Scene
 Les actions communes se déclarent dans `main` (`game.actions().add("pause", {Key::Escape, Pad::Start})`) ; une action de
 scène de même nom la masque. `bind("sauter", {Key::J})` change les touches en cours de jeu (depuis le fil principal). Un nom inconnu arrête le jeu en
 debug et en dev ; la version finale le note une fois et continue. Un `Monitor` a les mêmes appels et peut déclarer ses
-actions ; un `Service` a `active` et `started` (« a commencé depuis mon dernier passage »).
+actions ; un `Service` a `pressed`, `held` et `released` (`pressed` / `released` : « appuyée / relâchée depuis mon dernier
+passage »).
 
 ## Ombres
 
