@@ -341,6 +341,16 @@ Sound Game::startSound(Scene &owner, const std::string &file, const SoundOptions
     State &state = *sounds_;
     if (app_ == nullptr)
         return {};
+    // API-32 : a file still being read by the preparation of a scene started by `desyncStart` : not played (late, it would be out
+    // of time), said once.
+    if (const std::string path = soundPath(file).string(); desyncWaits(&owner, Preload::Kind::Sound, path))
+    {
+        ++loads_.soundsSkipped;
+        if (desyncSaid_.insert("sound:" + path).second)
+            LOG_WARNING("desyncStart '", sceneName_, "': the sound ", file, " is still being read : not played (play it again in ",
+                        "onSceneReady)");
+        return {};
+    }
     State::Playing playing;
     playing.file = file;
     playing.mix = options.mix.value_or(music ? Mix::Music : Mix::Effects);
@@ -574,6 +584,8 @@ bool Game::preloadSounds(Sounds &sounds, const std::string &owner)
     for (const auto &[name, entry] : sounds.sounds_)
     {
         std::string error;
+        if (desyncWaits(nullptr, Preload::Kind::Sound, soundPath(entry.file).string()))
+            continue; // API-32 : being read by the preparation of the scene started by `desyncStart`
         if (!sounds_->clipOf(entry.file, error))
         {
             fail("sound '" + name + "' of " + owner + " : " + error);
@@ -883,8 +895,8 @@ void Scene::listenWithCamera()
 
 void Scene::setAcoustic(Entity object, Acoustic acoustic)
 {
-    if (!allowedHere("setAcoustic"))
-        return;
+    if (!allowedHere("setAcoustic") || later(object, [object, acoustic](Scene &s) { s.setAcoustic(object, acoustic); }))
+        return; // API-32 : a placeholder takes it when its mesh arrives
     scn::World &world = app().world();
     const app::AnimatedModelComponent *model =
         world.alive(object) ? std::as_const(world).get(object, app().components().animatedModel) : nullptr;
@@ -904,7 +916,7 @@ void Scene::setAcoustic(Entity object, Acoustic acoustic)
 
 void Scene::removeAcoustic(Entity object)
 {
-    if (!allowedHere("removeAcoustic"))
+    if (!allowedHere("removeAcoustic") || later(object, [object](Scene &s) { s.removeAcoustic(object); }))
         return;
     if (const auto found = game_->sounds_->objects.find(detail::SoundState::ownerOf(object)); found != game_->sounds_->objects.end())
         found->second.acoustic.reset();

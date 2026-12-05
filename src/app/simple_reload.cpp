@@ -1028,6 +1028,8 @@ void Keeper::reloadScene(Game &game, Reloading &r, const SceneCode &before, cons
     // A change asked for still waits (`nextScene_` untouched) ; API-28 : a scene that waits for its preparation is made again
     // without `start`, which comes when it is ready.
     const std::string name = game.sceneName_;
+    if (game.restartDesync(name)) // API-32 : started by `desyncStart` : again so, its preparation goes on
+        return;
     game.switchScene(name, game.scene_->started_);
 }
 

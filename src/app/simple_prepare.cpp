@@ -170,6 +170,7 @@ struct Game::Preparation
     std::string making;
     bool warmQueued = false;
     bool warmed = false;
+    bool skipWarm = false; // API-32 : its scene started before (`desyncStart`) and made its own
     float fraction = 0.0f;
 
     Preparation() = default;
@@ -430,13 +431,22 @@ Game &Game::prepareScene(const std::string &scene)
     return *this;
 }
 
+const Game::Preparation *Game::findPreparation(std::string_view scene) const
+{
+    if (const auto found = preparations_.find(scene); found != preparations_.end())
+        return found->second.get();
+    if (desync_ && desync_->scene == scene) // API-32 : the one of the current scene, started by `desyncStart`
+        return desync_.get();
+    return nullptr;
+}
+
 SceneProgress Game::sceneProgress(std::string_view scene) const
 {
     SceneProgress progress;
-    const auto found = preparations_.find(scene);
-    if (found == preparations_.end())
+    const Preparation *found = findPreparation(scene);
+    if (found == nullptr)
         return progress;
-    const Preparation &p = *found->second;
+    const Preparation &p = *found;
     std::size_t read = 0;
     std::string reading;
     {
@@ -484,6 +494,15 @@ void Game::dropPreparations(bool engine)
 {
     for (auto &[name, p] : std::exchange(preparations_, {}))
         stopPreparation(*p, engine, engine); // without the application, its pools are gone with it
+    if (const std::shared_ptr<Preparation> p = std::exchange(desync_, {}))
+        stopPreparation(*p, engine, engine);
+}
+
+void Game::dropDesync()
+{
+    if (const std::shared_ptr<Preparation> p = std::exchange(desync_, {}))
+        stopPreparation(*p, true); // what the scene did not take yet is freed ; what it took goes with it
+    desyncSaid_.clear();
 }
 
 void Game::releasePrepared(detail::Prepared &prepared)
@@ -539,6 +558,8 @@ void Game::pumpPreparations()
         if (const auto wanted = preparations_.find(*name); p == nullptr && wanted != preparations_.end() &&
                                                            wanted->second->state == PrepareState::Preparing)
             p = wanted->second.get();
+    if (p == nullptr && desync_ && desync_->state == PrepareState::Preparing) // API-32 : the scene being played
+        p = desync_.get();
     for (auto it = preparations_.begin(); p == nullptr && it != preparations_.end(); ++it)
         if (it->second->state == PrepareState::Preparing)
             p = it->second.get();
@@ -546,7 +567,9 @@ void Game::pumpPreparations()
         return;
 
     const auto failed = [this](Preparation &q, std::string message) {
-        LOG_WARNING("prepareScene '", q.scene, "': ", message, " (changeScene loads it as if nothing had been prepared)");
+        LOG_WARNING("prepareScene '", q.scene, "': ", message,
+                    &q == desync_.get() ? " (the scene, started by desyncStart, reads what is left on the main thread)"
+                                        : " (changeScene loads it as if nothing had been prepared)");
         q.state = PrepareState::Failed;
         q.error = std::move(message);
         stopPreparation(q, true);
@@ -644,7 +667,7 @@ void Game::pumpPreparations()
             q.making = "warm-up";
             q.steps.emplace_back([this, &q] {
                 // The meshes of the shapes and their pipelines (`setWarmUp`, API-26) : made now, the scene takes them.
-                if (warmUp_ && app_->scene().aovShaderDefines().empty())
+                if (warmUp_ && !q.skipWarm && app_->scene().aovShaderDefines().empty())
                 {
                     for (const int kind : {0, 1, 2})
                         if (!(q.made->units[static_cast<std::size_t>(kind)] = buildShapeMesh(kind, Vec3{1.0f}, glm::vec4(1.0f), true)).valid())
@@ -765,6 +788,11 @@ void Game::beginChange(const std::string &name, const SceneChange &change, bool 
         switchScene(name); // ready, failed, or nothing to prepare : at once
         return;
     }
+    if (mode == WhileLoading::DesyncStart) // API-32 : no wait, the scene plays while what it listed arrives
+    {
+        startDesync(name);
+        return;
+    }
     loadingTarget_ = name;
     waitMode_ = mode;
     switch (mode)
@@ -799,6 +827,62 @@ void Game::advanceScenes()
         switchScene(target);
 }
 
+// ── Started before its preparation was over (API-32) ─────────────────────────
+
+void Game::startDesync(const std::string &name)
+{
+    switchScene(name, false); // the scene left takes its own preparation along (`dropDesync`)
+    if (!scene_ || sceneName_ != name)
+        return; // refused, reported
+    const auto found = preparations_.find(name);
+    if (found != preparations_.end() && found->second->state == PrepareState::Preparing)
+    {
+        desync_ = found->second;
+        preparations_.erase(found);
+        desyncSaid_.clear();
+        Preparation &p = *desync_;
+        scene_->prepared_ = p.made; // shared : what is made from now on is found by the scene as it arrives
+        if (p.warmed)
+            adoptUnits(*scene_, p.made->units);
+        else
+            p.skipWarm = true; // `prepareShapes` makes them now, as for a scene without preparation
+    }
+    startScene(); // its declared sounds still being read are not read here (`preloadSounds`)
+}
+
+bool Game::restartDesync(const std::string &name)
+{
+    if (!desync_ || desync_->scene != name || desync_->state != PrepareState::Preparing || !scene_)
+        return false;
+    scene_->prepared_.reset(); // what the old one took goes with it ; the rest is for the new one
+    preparations_[name] = std::exchange(desync_, {});
+    startDesync(name);
+    return true;
+}
+
+bool Game::desyncWaits(const Scene *owner, Preload::Kind kind, std::string_view key) const
+{
+    if (!desync_ || desync_->state != PrepareState::Preparing || (owner != nullptr && owner != scene_.get()))
+        return false;
+    const Preparation &p = *desync_;
+    for (std::size_t i = p.jobsMade; i < p.jobs.size(); ++i) // made in order : those before `jobsMade` are there
+        if (p.jobs[i].kind == kind && p.jobs[i].key == key)
+            return true;
+    return false;
+}
+
+void Game::readNow(const Scene &owner, Preload::Kind kind, std::string_view key, const std::string &name)
+{
+    if (!desync_ || desync_->state == PrepareState::Failed || &owner != scene_.get())
+        return; // not a scene started by `desyncStart`, or one whose preparation failed (then all is read here)
+    const bool listed = std::ranges::any_of(desync_->jobs, [&](const Preparation::Job &job) { return job.kind == kind && job.key == key; });
+    if (!desyncSaid_.insert(std::string(kindName(kind)) + ":" + std::string(key)).second)
+        return;
+    LOG_INFO("desyncStart '", sceneName_, "': ", kindName(kind), " ", name,
+             listed ? " is listed by its preload but not made yet (asked by a level of detail ?) : read now on the main thread"
+                    : " is not listed by its preload : read now on the main thread (the picture waits for it)");
+}
+
 // ── What a scene takes ───────────────────────────────────────────────────────
 
 orosmo::core::Result<ModelHandle> Game::modelFromData(Scene &owner, const std::shared_ptr<const as::Model> &data)
@@ -830,6 +914,7 @@ orosmo::core::Result<ModelHandle> Game::modelFromFile(Scene &owner, const std::f
             return made;
         }
     ++loads_.fromFiles;
+    readNow(owner, Preload::Kind::Model, file.generic_string(), file.generic_string());
     return app_->loadAnimatedModel(file);
 }
 

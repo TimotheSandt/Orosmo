@@ -90,6 +90,22 @@ struct Scene::GroupState
     Position origin{0.0}; // where the group stands (`Group::setPosition`) : moved with it
 };
 
+// API-32 : what a scene started by `desyncStart` asked before its preparation had made it, made when it arrives.
+struct Scene::Waiting
+{
+    Preload::Kind kind = Preload::Kind::Model;
+    std::string name{}; // as asked : `model("tree.glb")`, `object("props/tree")`, `loadGroup("decor")`, the texture of a shape
+    std::string key{};  // as the preparation lists it (`Game::desyncWaits`)
+    Entity entity{};  // the placeholder : a model, an object, a textured shape
+    int shapeKind = 0; // a textured shape : cube, sphere or plane, and what it is
+    Shape shape{};
+    std::uint32_t group = 0; // `loadGroup` : the group made at once, its generation, where it was asked to stand
+    std::uint32_t generation = 0;
+    Placement where{};
+    Position origin{0.0};
+    std::vector<std::function<void(Scene &)>> calls{}; // asked meanwhile, made in order when it arrives
+};
+
 // What a scene (or monitor) made : identical shapes share one mesh.
 struct Scene::Owned
 {
@@ -145,6 +161,7 @@ struct Scene::Owned
     std::vector<Scene::GroupState> groups; // by id
     std::map<std::uint64_t, std::uint32_t> groupOf; // by entity : id of its group
     std::map<std::uint64_t, std::uint32_t> chosen;  // by entity : the settings it set itself (bits of `GroupSetting`)
+    std::vector<Scene::Waiting> waiting;            // API-32 : in the order asked
 };
 
 Scene::Scene() : owned_(std::make_unique<Owned>()) {}
@@ -701,7 +718,10 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         // Taken before the change of scene : what a scene asks while it starts waits for the next picture.
         Requests requests = takeRequests();
         pumpPreparations(); // API-27 : the scenes being prepared go on, within their time
-        noticeReady();      // API-28 : `onSceneReady` of those that just became ready (they may ask for a change)
+        deliverPending();   // API-32 : what the current scene (started by `desyncStart`) waits for and that has arrived
+        if (link->game == nullptr || app_ == nullptr)
+            return;
+        noticeReady(); // API-28 : `onSceneReady` of those that just became ready (they may ask for a change)
         if (link->game == nullptr || app_ == nullptr)
             return;
         advanceScenes(); // first : the requests of the scene being left are dropped ; API-28 : the waits
@@ -934,6 +954,7 @@ void Game::release(Scene &scene)
     scene.owned_->groups.clear();
     scene.owned_->groupOf.clear();
     scene.owned_->chosen.clear();
+    scene.owned_->waiting.clear(); // API-32 : nothing arrives in a scene that is gone
     if (scene.prepared_) // API-27 : what its preparation made and it did not use
         releasePrepared(*std::exchange(scene.prepared_, {}));
     closeLink(scene); // the handles it gave stop here
@@ -943,6 +964,7 @@ void Game::stopScene()
 {
     if (!scene_ || app_ == nullptr)
         return;
+    dropDesync(); // API-32 : its preparation stops first : nothing arrives in a scene being left
     release(*scene_);
     stopAllSounds(); // after `stop()` : what it played too
     smoothed_->objects.clear(); // monitors' objects are seen again at the next step
@@ -1273,9 +1295,38 @@ Entity Game::track(Scene &owner, Entity entity)
 {
     if (entity == scn::kNullEntity)
         fail("the object could not be created");
+    else if (!grafted_.isNull() && keyOf(entity) == keyOf(grafted_))
+        grafted_ = {}; // API-32 : a placeholder filled, made by this scene already
     else
         owner.owned_->entities.push_back(entity);
     return owner.handle(entity);
+}
+
+namespace
+{
+// API-32 : `component` on the placeholder `graft` (taken once ; its place stays, the one given is not used), else on a new object.
+template <class T>
+scn::Entity spawnInto(app::Application &application, Entity &graft, Entity &grafted, scn::ComponentType<T> type, const T &component,
+                      const scn::Transform &transform)
+{
+    if (graft.isNull())
+        return application.spawn(component, transform);
+    const scn::Entity target = std::exchange(graft, {});
+    if (!application.world().alive(target) || application.world().add(target, type, component) == nullptr)
+        return scn::kNullEntity;
+    grafted = target;
+    return target;
+}
+} // namespace
+
+scn::Entity Game::spawnHere(const app::MeshRenderer &renderer, const scn::Transform &transform)
+{
+    return spawnInto(*app_, graft_, grafted_, app_->components().mesh, renderer, transform);
+}
+
+scn::Entity Game::spawnHere(const app::AnimatedModelComponent &model, const scn::Transform &transform)
+{
+    return spawnInto(*app_, graft_, grafted_, app_->components().animatedModel, model, transform);
 }
 
 namespace
@@ -1301,7 +1352,10 @@ Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape, std::span
     auto texture = encoded.empty() ? (*loader)->textures().load(assetPath(*app_, shape.texture))
                                    : (*loader)->textures().loadFromMemory(shape.texture, encoded);
     if (encoded.empty() && (*loader)->textures().size() > cached)
+    {
         ++loads_.fromFiles; // API-27 : a file read now (a prepared one is in the cache already)
+        readNow(owner, Preload::Kind::Texture, assetPath(*app_, shape.texture).generic_string(), shape.texture);
+    }
     if (!texture)
     {
         fail("texture " + shape.texture + ": " + texture.error().message);
@@ -1329,7 +1383,7 @@ Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape, std::span
     app::MeshRenderer renderer;
     renderer.mesh = *mesh;
     renderer.castShadows = app_->shadows() != nullptr && kind != kPlane;
-    const Entity entity = track(owner, app_->spawn(renderer, at(shape.position)));
+    const Entity entity = track(owner, spawnHere(renderer, at(shape.position)));
     if (entity == scn::kNullEntity)
         (void)app_->resources().meshes.remove(*mesh);
     else
@@ -1437,6 +1491,13 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
         fail("shape: position, size and colour must be finite numbers");
         return scn::kNullEntity;
     }
+    // API-32 : a picture listed by the preparation of a scene started by `desyncStart`, not made yet : the shape waits for it.
+    if (!shape.texture.empty() && encoded.empty())
+        if (std::string key = assetPath(*app_, shape.texture).generic_string(); desyncWaits(&owner, Preload::Kind::Texture, key))
+        {
+            Scene::Waiting waiting{.kind = Preload::Kind::Texture, .name = shape.texture, .key = std::move(key), .shapeKind = kind, .shape = shape};
+            return owner.waitFor(std::move(waiting), Position(shape.position), Vec3{1.0f});
+        }
     if (!shape.texture.empty() || !encoded.empty())
         return spawnTextured(owner, kind, shape, encoded);
     const Scene::Owned::Key key = shapeKey(kind, shape);
@@ -1453,7 +1514,7 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
     renderer.castShadows = casts;
     if (instanced)
         drawInstanced(renderer, handle, kind, key);
-    const Entity entity = track(owner, app_->spawn(renderer, at(shape.position)));
+    const Entity entity = track(owner, spawnHere(renderer, at(shape.position)));
     if (entity == scn::kNullEntity)
     {
         if (!instanced && shadowed)
@@ -1610,18 +1671,15 @@ Entity Scene::plane(const Shape &shape)
     return note(entity, ObjectKind::Plane);
 }
 
-namespace
-{
-Entity placeModel(app::Application &application, orosmo::core::Handle<orosmo::anim::AnimatedModel> handle, const ModelDesc &desc)
+Entity Game::placeModel(orosmo::core::Handle<orosmo::anim::AnimatedModel> handle, const ModelDesc &desc)
 {
     app::AnimatedModelComponent component;
     component.model = handle;
-    component.castShadows = application.shadows() != nullptr;
+    component.castShadows = app_->shadows() != nullptr;
     scn::Transform transform = at(desc.position);
     transform.scale = Position(desc.scale);
-    return application.spawn(component, transform);
+    return spawnHere(component, transform);
 }
-} // namespace
 
 // A model made (or not : the failure stops the game with `call`), placed and kept by the scene.
 Entity Scene::placeLoaded(orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> loaded, const ModelDesc &desc,
@@ -1632,7 +1690,7 @@ Entity Scene::placeLoaded(orosmo::core::Result<orosmo::core::Handle<orosmo::anim
         game_->fail(call + ": " + loaded.error().message);
         return Entity{};
     }
-    const Entity entity = game_->track(*this, placeModel(app(), *loaded, desc));
+    const Entity entity = game_->track(*this, game_->placeModel(*loaded, desc));
     if (entity == scn::kNullEntity)
         (void)app().resources().animatedModels.remove(*loaded);
     else
@@ -1648,7 +1706,11 @@ Entity Scene::model(const std::string &path, const ModelDesc &desc)
 {
     if (!allowedHere("model"))
         return Entity{};
-    return placeLoaded(game_->modelFromFile(*this, assetPath(app(), path)), desc, path, "model " + path);
+    const std::filesystem::path file = assetPath(app(), path);
+    if (std::string key = file.generic_string(); game_->desyncWaits(this, Preload::Kind::Model, key)) // API-32 : it comes later
+        return note(waitFor({.kind = Preload::Kind::Model, .name = path, .key = std::move(key)}, Position(desc.position), desc.scale),
+                    ObjectKind::Model, path);
+    return placeLoaded(game_->modelFromFile(*this, file), desc, path, "model " + path);
 }
 
 Entity Scene::model(orosmo::assets::Model data, const ModelDesc &desc)
@@ -1727,6 +1789,7 @@ std::filesystem::path Game::assetDirectory() const
 
 Entity Scene::spawnFile(const FileObject &file, GroupState *group, std::uint32_t id)
 {
+    const bool into = !game_->graft_.isNull(); // API-32 : into the placeholder of `object`, whose place stays
     const as::LoadedObject &o = *file.object;
     const Vec3 scale = file.place.scale * o.scale;
     Entity made{};
@@ -1748,6 +1811,8 @@ Entity Scene::spawnFile(const FileObject &file, GroupState *group, std::uint32_t
         game_->fail("object " + file.name + ": the file gives no mesh and no shape");
     if (made.isNull())
         return Entity{};
+    if (into) // the scale it had (the one asked, or set since) times the file's
+        setScale(made, scale);
     note(made, ObjectKind::File, file.name);
     if (file.place.rotation != Vec3{0.0f})
         setRotation(made, file.place.rotation);
@@ -1789,10 +1854,15 @@ Entity Scene::object(const std::string &name, const ModelDesc &desc)
 {
     if (!allowedHere("object"))
         return Entity{};
+    const auto stem = as::assetStem(name);
+    if (std::string key = stem ? *stem : name; game_->desyncWaits(this, Preload::Kind::Object, key)) // API-32 : it comes later
+        return note(waitFor({.kind = Preload::Kind::Object, .name = name, .key = std::move(key)}, Position(desc.position), desc.scale),
+                    ObjectKind::File, name);
     std::shared_ptr<const as::LoadedObject> opened = game_->preparedObject(*this, name); // read in advance (API-27)
     if (!opened)
     {
         ++game_->loads_.fromFiles;
+        game_->readNow(*this, Preload::Kind::Object, stem ? *stem : name, name);
         auto read = as::openObject(game_->assetDirectory(), name, toAssets(game_->assetFiles()));
         if (!read)
         {
@@ -1814,10 +1884,20 @@ Group Scene::loadGroup(const std::string &name, const Placement &where)
         LOG_WARNING("loadGroup: a group belongs in start() or later, not in the constructor");
         return {};
     }
+    const auto stem = as::assetStem(name);
+    if (std::string key = stem ? *stem : name; game_->desyncWaits(this, Preload::Kind::Group, key))
+    {
+        // API-32 : the group now, its objects when its file has arrived.
+        const Group made = group("");
+        owned_->waiting.push_back({.kind = Preload::Kind::Group, .name = name, .key = std::move(key), .group = made.id_,
+                                   .generation = made.generation_, .where = where, .origin = owned_->groups[made.id_].origin});
+        return made;
+    }
     std::shared_ptr<const as::OpenedGroup> opened = game_->preparedGroup(*this, name); // read in advance (API-27)
     if (!opened)
     {
         ++game_->loads_.fromFiles;
+        game_->readNow(*this, Preload::Kind::Group, stem ? *stem : name, name);
         auto read = as::openGroup(game_->assetDirectory(), name, toAssets(game_->assetFiles()));
         if (!read)
         {
@@ -1827,40 +1907,53 @@ Group Scene::loadGroup(const std::string &name, const Placement &where)
         opened = std::make_shared<const as::OpenedGroup>(std::move(*read));
     }
     const Group made = group(""); // a new one each time, named below
-    const std::uint32_t id = made.id_;
+    if (!fillGroup(*opened, made.id_, where, false))
     {
-        GroupState &state = owned_->groups[id];
-        state.name = opened->name;
-        // The `defaults` of the file : the settings of the group, the same as `Group::setShadow` / `setShadowMaxDistance`.
-        const as::ShadowParams &common = opened->defaults;
-        if (common.cast)
-            state.cast = *common.cast;
-        if (common.isStatic)
-            state.fixed = *common.isStatic;
-        if (common.receive)
-            state.receive = *common.receive;
-        if (common.importance)
-        {
-            state.dedicated = *common.importance == as::ShadowImportance::kHero;
-            state.maxDistance = *common.importance == as::ShadowImportance::kMinor ? 15.0f : -1.0f;
-        }
-        if (common.mode)
-            state.dedicated = *common.mode == as::ShadowMode::kDedicated;
-        if (common.maxDistance)
-            state.maxDistance = *common.maxDistance > 0.0f ? *common.maxDistance : 0.0f;
-    }
-    const as::Placement fromCode{where.position, where.rotation, where.scale};
-    owned_->groups[id].origin = Position(as::placeEntry(opened->placement, as::Transform{}, fromCode).position);
-    for (const as::OpenedEntry &entry : opened->entries)
-    {
-        const FileObject file{entry.path, entry.object.get(), entry.own, as::placeEntry(opened->placement, entry.local, fromCode)};
-        if (spawnFile(file, &owned_->groups[id], id).isNull())
-        {
-            made.destroy(); // what was made goes ; the failure is reported
-            return {};
-        }
+        made.destroy(); // what was made goes ; the failure is reported
+        return {};
     }
     return made;
+}
+
+bool Scene::fillGroup(const as::OpenedGroup &opened, std::uint32_t id, const Placement &where, bool keep)
+{
+    {
+        GroupState &state = owned_->groups[id];
+        if (!keep || state.name.empty())
+            state.name = opened.name;
+        // The `defaults` of the file : the settings of the group, the same as `Group::setShadow` / `setShadowMaxDistance`.
+        // `keep` (API-32, arrived after the scene started) : what the game set on the group meanwhile wins.
+        const GroupState mine = state; // what the game had set before the file arrived
+        const auto set = [keep](auto &field, const auto &own, auto value) {
+            if (!keep || !own)
+                field = value;
+        };
+        const as::ShadowParams &common = opened.defaults;
+        if (common.cast)
+            set(state.cast, mine.cast, *common.cast);
+        if (common.isStatic)
+            set(state.fixed, mine.fixed, *common.isStatic);
+        if (common.receive)
+            set(state.receive, mine.receive, *common.receive);
+        if (common.importance)
+        {
+            set(state.dedicated, mine.dedicated, *common.importance == as::ShadowImportance::kHero);
+            set(state.maxDistance, mine.maxDistance, *common.importance == as::ShadowImportance::kMinor ? 15.0f : -1.0f);
+        }
+        if (common.mode)
+            set(state.dedicated, mine.dedicated, *common.mode == as::ShadowMode::kDedicated);
+        if (common.maxDistance)
+            set(state.maxDistance, mine.maxDistance, *common.maxDistance > 0.0f ? *common.maxDistance : 0.0f);
+    }
+    const as::Placement fromCode{where.position, where.rotation, where.scale};
+    owned_->groups[id].origin = Position(as::placeEntry(opened.placement, as::Transform{}, fromCode).position);
+    for (const as::OpenedEntry &entry : opened.entries)
+    {
+        const FileObject file{entry.path, entry.object.get(), entry.own, as::placeEntry(opened.placement, entry.local, fromCode)};
+        if (spawnFile(file, &owned_->groups[id], id).isNull())
+            return false;
+    }
+    return true;
 }
 
 namespace
@@ -1878,6 +1971,8 @@ template <class Level> std::size_t levelFor(const std::vector<Level> &levels, do
 
 bool Scene::setLod(Entity model, std::vector<DetailLevel> levels)
 {
+    if (allowedHere("setLod") && later(model, [model, levels](Scene &s) { (void)s.setLod(model, levels); }))
+        return true; // API-32 : when the model arrives
     if (!allowedHere("setLod") || !setDetails(model, std::move(levels), false))
         return false;
     choose(model, bitOf(GroupSetting::Lod));
@@ -1886,6 +1981,8 @@ bool Scene::setLod(Entity model, std::vector<DetailLevel> levels)
 
 bool Scene::setShadowLod(Entity object, std::vector<DetailLevel> levels)
 {
+    if (allowedHere("setShadowLod") && later(object, [object, levels](Scene &s) { (void)s.setShadowLod(object, levels); }))
+        return true; // API-32 : when the object arrives
     if (!allowedHere("setShadowLod") || !setDetails(object, std::move(levels), true))
         return false;
     choose(object, bitOf(GroupSetting::ShadowLod));
@@ -2039,6 +2136,8 @@ bool Scene::play(Entity entity, const std::string &clip, bool loop, float speed)
 {
     if (!allowedHere("play"))
         return false;
+    if (later(entity, [entity, clip, loop, speed](Scene &s) { (void)s.play(entity, clip, loop, speed); }))
+        return true; // API-32 : when the model arrives
     const auto found = owned_->models.find(keyOf(entity));
     orosmo::anim::AnimatedModel *animated = found != owned_->models.end() ? app().animatedModel(found->second) : nullptr;
     if (animated == nullptr)
@@ -2107,6 +2206,7 @@ void Game::forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasi
 void Scene::forget(Entity entity)
 {
     std::erase(owned_->entities, entity);
+    std::erase_if(owned_->waiting, [&](const Waiting &w) { return !w.entity.isNull() && keyOf(w.entity) == keyOf(entity); }); // API-32
     forgetNote(entity);
     leaveGroup(entity);
     owned_->chosen.erase(keyOf(entity));
@@ -2266,7 +2366,7 @@ bool Scene::applyVisible(Entity entity, bool visible)
 
 void Scene::setVisible(Entity entity, bool visible)
 {
-    if (!allowedHere("setVisible"))
+    if (!allowedHere("setVisible") || later(entity, [entity, visible](Scene &s) { s.setVisible(entity, visible); }))
         return;
     if (!applyVisible(entity, visible))
         LOG_WARNING("setVisible: this object does not exist or cannot be seen");
@@ -2276,7 +2376,7 @@ void Scene::setVisible(Entity entity, bool visible)
 
 void Scene::setInstanced(Entity shape, bool instanced)
 {
-    if (!allowedHere("setInstanced"))
+    if (!allowedHere("setInstanced") || later(shape, [shape, instanced](Scene &s) { s.setInstanced(shape, instanced); }))
         return;
     if (!app().world().alive(shape) || !game_->setShapeInstanced(*this, shape, instanced))
         LOG_WARNING("setInstanced: only the cubes, spheres and planes of this scene without a texture can be drawn with others "
@@ -2633,7 +2733,7 @@ bool Scene::applyDedicated(Entity object, bool dedicated)
 
 void Scene::setShadow(Entity object, Shadow flags)
 {
-    if (allowedHere("setShadow"))
+    if (allowedHere("setShadow") && !later(object, [object, flags](Scene &s) { s.setShadow(object, flags); }))
         (void)applyShadow(object, flags, true, true);
 }
 
@@ -2710,7 +2810,8 @@ bool Scene::applyShadow(Entity object, Shadow flags, bool mark, bool log)
 
 void Scene::setShadowImportance(Entity object, ShadowImportance importance)
 {
-    if (!allowedHere("setShadowImportance"))
+    if (!allowedHere("setShadowImportance") ||
+        later(object, [object, importance](Scene &s) { s.setShadowImportance(object, importance); }))
         return;
     const Shadow flag = importance == ShadowImportance::Hero ? Shadow::Hero : importance == ShadowImportance::Minor ? Shadow::Minor : Shadow::Normal;
     (void)applyShadow(object, flag, true, true);
@@ -2725,7 +2826,7 @@ void Scene::setShadowPriority(Entity light, int priority)
 
 void Scene::setShadowMaxDistance(Entity object, float metres)
 {
-    if (allowedHere("setShadowMaxDistance"))
+    if (allowedHere("setShadowMaxDistance") && !later(object, [object, metres](Scene &s) { s.setShadowMaxDistance(object, metres); }))
     {
         shadowDistance(object) = metres > 0.0f ? metres : 0.0f;
         choose(object, bitOf(GroupSetting::ShadowDistance));
@@ -2811,6 +2912,8 @@ void Scene::changeScene(std::string name, SceneChange change)
     game_->nextChange_ = std::move(change);
     game_->nextPrepare_ = false;
 }
+
+void Scene::desyncStart(std::string name) { changeScene(std::move(name), {.whileLoading = WhileLoading::DesyncStart}); }
 
 void Scene::changeSceneWhenReady(std::string name)
 {
@@ -3106,6 +3209,8 @@ Entity Entity::inherit(GroupSetting setting) const
     Scene *s = scene("inherit");
     if (s == nullptr || !s->allowedHere("inherit"))
         return *this;
+    if (s->later(*this, [self = *this, setting](Scene &) { (void)self.inherit(setting); }))
+        return *this; // API-32 : in order with the settings kept for when it arrives
     const std::uint32_t bits = bitOf(setting);
     if (const auto found = s->owned_->chosen.find(keyOf(*this)); found != s->owned_->chosen.end())
     {
@@ -3121,7 +3226,7 @@ Entity Entity::inherit(GroupSetting setting) const
 Entity Entity::inherit() const
 {
     Scene *s = scene("inherit");
-    if (s == nullptr || !s->allowedHere("inherit"))
+    if (s == nullptr || !s->allowedHere("inherit") || s->later(*this, [self = *this](Scene &) { (void)self.inherit(); }))
         return *this;
     s->owned_->chosen.erase(keyOf(*this));
     if (const auto in = s->owned_->groupOf.find(keyOf(*this)); in != s->owned_->groupOf.end())
@@ -3450,5 +3555,142 @@ void Group::dissolve() const
     state.generation = next; // the handles of this group see another one
 }
 
+
+
+// ── Started before its preparation was over (API-32, `desyncStart`) ──────────
+
+Entity Scene::placeholder(Position position, Vec3 scale)
+{
+    scn::World &world = app().world();
+    const scn::Entity made = world.create();
+    scn::Transform transform;
+    transform.position = position;
+    transform.scale = Position(scale);
+    if (auto placed = world.setTransform(made, transform); !placed)
+    {
+        (void)world.destroy(made);
+        return game_->track(*this, scn::kNullEntity); // the game stops, as when any object cannot be made
+    }
+    return game_->track(*this, made);
+}
+
+Entity Scene::waitFor(Waiting waiting, Position position, Vec3 scale)
+{
+    const Entity made = placeholder(position, scale);
+    if (made.isNull())
+        return made;
+    waiting.entity = made;
+    owned_->waiting.push_back(std::move(waiting));
+    return made;
+}
+
+bool Scene::later(Entity entity, std::function<void(Scene &)> call)
+{
+    if (owned_->waiting.empty() || entity.isNull())
+        return false;
+    for (Waiting &waiting : owned_->waiting)
+        if (!waiting.entity.isNull() && keyOf(waiting.entity) == keyOf(entity))
+        {
+            waiting.calls.push_back(std::move(call));
+            return true;
+        }
+    return false;
+}
+
+void Scene::arrive(Waiting &waiting)
+{
+    scn::World &world = app().world();
+    if (waiting.kind != Preload::Kind::Group && !world.alive(waiting.entity))
+        return; // destroyed with what it hung on
+    ++game_->loads_.arrivedLate;
+    switch (waiting.kind)
+    {
+    case Preload::Kind::Model: {
+        game_->graft_ = waiting.entity; // its place stays : the one given here is not used
+        (void)placeLoaded(game_->modelFromFile(*this, assetPath(app(), waiting.name)), ModelDesc{}, waiting.name, "model " + waiting.name);
+        break;
+    }
+    case Preload::Kind::Object: {
+        std::shared_ptr<const as::LoadedObject> opened = game_->preparedObject(*this, waiting.name);
+        if (!opened) // its preparation failed : read now, as without preparation
+        {
+            ++game_->loads_.fromFiles;
+            auto read = as::openObject(game_->assetDirectory(), waiting.name, toAssets(game_->assetFiles()));
+            if (!read)
+            {
+                game_->fail("object \"" + waiting.name + "\": " + read.error().message);
+                return;
+            }
+            opened = std::make_shared<const as::LoadedObject>(std::move(*read));
+        }
+        const FileObject file{waiting.name, opened.get(), as::shadowParamsOf(*opened),
+                              as::Transform{Vec3(positionOf(waiting.entity)), Vec3{0.0f}, scaleOf(waiting.entity)}};
+        game_->graft_ = waiting.entity;
+        (void)spawnFile(file, nullptr, 0);
+        break;
+    }
+    case Preload::Kind::Texture:
+        game_->graft_ = waiting.entity;
+        (void)game_->spawnShape(*this, waiting.shapeKind, waiting.shape);
+        break;
+    case Preload::Kind::Group: {
+        GroupState *state = waiting.group < owned_->groups.size() && owned_->groups[waiting.group].alive &&
+                                    owned_->groups[waiting.group].generation == waiting.generation
+                                ? &owned_->groups[waiting.group]
+                                : nullptr;
+        if (state == nullptr)
+            return; // destroyed or dissolved meanwhile
+        const Position moved = state->origin - waiting.origin; // `Group::move` / `setPosition` meanwhile
+        std::shared_ptr<const as::OpenedGroup> opened = game_->preparedGroup(*this, waiting.name);
+        if (!opened)
+        {
+            ++game_->loads_.fromFiles;
+            auto read = as::openGroup(game_->assetDirectory(), waiting.name, toAssets(game_->assetFiles()));
+            if (!read)
+            {
+                game_->fail("group \"" + waiting.name + "\": " + read.error().message);
+                return;
+            }
+            opened = std::make_shared<const as::OpenedGroup>(std::move(*read));
+        }
+        const Group made = groupHandle(waiting.group);
+        if (fillGroup(*opened, waiting.group, waiting.where, true) && moved != Position{0.0})
+            (void)made.move(moved);
+        return;
+    }
+    case Preload::Kind::Sound: return; // never waited for : a sound not read yet is not played
+    }
+    game_->graft_ = {};
+    game_->grafted_ = {};
+    if (world.get(waiting.entity, app().components().mesh) == nullptr && world.get(waiting.entity, app().components().animatedModel) == nullptr)
+        return; // not made : its failure is reported
+    // What the group it joined meanwhile sets, then what was asked of it, in order.
+    if (const auto in = owned_->groupOf.find(keyOf(waiting.entity)); in != owned_->groupOf.end() && in->second < owned_->groups.size())
+        applyGroup(owned_->groups[in->second], waiting.entity, kEverySetting);
+    for (const std::function<void(Scene &)> &call : waiting.calls)
+        call(*this);
+}
+
+void Game::deliverPending()
+{
+    if (!scene_ || !scene_->started_ || scene_->owned_->waiting.empty())
+        return;
+    Scene &scene = *scene_;
+    std::vector<Scene::Waiting> &waiting = scene.owned_->waiting;
+    for (std::size_t i = 0; i < waiting.size();)
+    {
+        if (desyncWaits(&scene, waiting[i].kind, waiting[i].key))
+        {
+            ++i;
+            continue;
+        }
+        Scene::Waiting arrived = std::move(waiting[i]);
+        waiting.erase(waiting.begin() + static_cast<std::ptrdiff_t>(i));
+        scene.arrive(arrived);
+        graft_ = grafted_ = {};
+        if (app_ == nullptr || scene_.get() != &scene)
+            return;
+    }
+}
 
 } // namespace oro
