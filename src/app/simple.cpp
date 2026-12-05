@@ -365,16 +365,22 @@ rd::ShadowSettings shadowSettings(ShadowQuality quality)
     return settings;
 }
 
-// The generator of `Color::random()`, one for the program.
-struct ColorSource
+// The generator of `Color::random()` and `random(min, max)`, one for the program (engine side : a reload of the scenes keeps it).
+struct RandomSource
 {
     std::mutex mutex;
     orosmo::core::Random random{1};
 };
-ColorSource &colorSource()
+RandomSource &randomSource()
 {
-    static ColorSource source;
+    static RandomSource source;
     return source;
+}
+std::uint64_t drawBits()
+{
+    RandomSource &source = randomSource();
+    const std::lock_guard lock(source.mutex);
+    return source.random.nextU64();
 }
 
 int clampRate(int stepsPerSecond) { return std::clamp(stepsPerSecond, 1, 1000); }
@@ -445,13 +451,55 @@ scn::Transform at(const Vec3 &position)
 }
 } // namespace
 
+// ── Numbers at random (API-31) ───────────────────────────────────────────────
+// Conversions of our own, with fixed-width integers and IEEE arithmetic only : the same numbers on every platform (rule 9).
+
+std::uint64_t detail::randomBelow(std::uint64_t span)
+{
+    RandomSource &source = randomSource();
+    const std::lock_guard lock(source.mutex); // the draws thrown away and the one kept follow each other
+    std::uint64_t bits = source.random.nextU64();
+    if (span == 0)
+        return bits;
+    // Without bias : the draws below 2^64 mod span are thrown away (fewer than one in two, almost never for a small span).
+    const std::uint64_t threshold = (0u - span) % span;
+    while (bits < threshold)
+        bits = source.random.nextU64();
+    return bits % span;
+}
+
+double detail::randomBetween(double min, double max)
+{
+    const double t = static_cast<double>(drawBits() >> 11u) * 0x1.0p-53; // [0, 1), 53 bits : exact
+    if (max < min)
+        std::swap(min, max);
+    if (!std::isfinite(min) || !std::isfinite(max) || !(min < max))
+        return min;
+    double value = min + (max - min) * t;
+    if (!std::isfinite(value)) // max - min beyond the largest double
+        value = min * (1.0 - t) + max * t;
+    return value < min ? min : value < max ? value : std::nextafter(max, min);
+}
+
+float detail::randomBetween(float min, float max)
+{
+    const double t = static_cast<double>(drawBits() >> 40u) * 0x1.0p-24; // [0, 1), 24 bits : as many as a float holds
+    if (max < min)
+        std::swap(min, max);
+    if (!std::isfinite(min) || !std::isfinite(max) || !(min < max))
+        return min;
+    // In double : no difference of two floats overflows ; a result rounded up to `max` is brought back to the float below.
+    const auto value = static_cast<float>(static_cast<double>(min) + (static_cast<double>(max) - static_cast<double>(min)) * t);
+    return value < min ? min : value < max ? value : std::nextafter(max, min);
+}
+
 // ── Colour ───────────────────────────────────────────────────────────────────
 
 Color Color::random()
 {
     float hue = 0.0f;
     {
-        ColorSource &source = colorSource();
+        RandomSource &source = randomSource();
         const std::lock_guard lock(source.mutex);
         hue = source.random.nextFloat() * 6.0f;
     }
@@ -574,7 +622,7 @@ Game &Game::enableShadows(ShadowQuality quality)
 
 Game &Game::setRandomSeed(std::uint64_t seed)
 {
-    ColorSource &source = colorSource();
+    RandomSource &source = randomSource();
     const std::lock_guard lock(source.mutex);
     source.random.reseed(seed);
     return *this;

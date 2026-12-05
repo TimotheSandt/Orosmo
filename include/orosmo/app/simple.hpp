@@ -46,6 +46,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <concepts>
 #include <condition_variable>
 #include <deque>
 #include <cstddef>
@@ -123,6 +124,39 @@ inline constexpr Color Color::yellow{0.95f, 0.82f, 0.20f, 1.0f};
 inline constexpr Color Color::orange{0.92f, 0.50f, 0.18f, 1.0f};
 inline constexpr Color Color::purple{0.58f, 0.30f, 0.80f, 1.0f};
 inline constexpr Color Color::brown{0.48f, 0.30f, 0.16f, 1.0f};
+
+// ── Numbers at random (API-31) ───────────────────────────────────────────────
+namespace detail
+{
+// One 64-bit draw (more when it must be thrown away) of the generator of `Color::random`, under its lock (simple.cpp).
+std::uint64_t randomBelow(std::uint64_t span); // in [0, span) ; span 0 : the 64 bits as they are
+float randomBetween(float min, float max);
+double randomBetween(double min, double max);
+} // namespace detail
+
+// `random(1, 6)` : a whole number from `min` to `max`, both included. `random(20.0f, 60.0f)` : a real number from `min`
+// included to `max` excluded (`random(a, a)` gives `a`). Both bounds of the same type (`random(0.0f, 1.0f)`, not
+// `random(0, 1.0f)`) ; `min` above `max` : they are swapped ; a real bound that is not a finite number gives `min`.
+// The same generator as `Color::random` : the same sequence at each run, on every platform, unless `Game::setRandomSeed`
+// (its own conversion of the draws : no `std::uniform_*_distribution`, whose results differ from one library to the other).
+// Each call takes one draw (more, rarely, for a whole number). Safe from any thread ; several threads drawing at once share
+// the sequence in the order they come. Not reset by a reload of the scenes (the generator belongs to the engine).
+template <std::integral T>
+    requires(!std::same_as<T, bool>)
+T random(T min, T max)
+{
+    if (max < min)
+        std::swap(min, max);
+    const auto low = static_cast<std::uint64_t>(min);
+    const auto span = static_cast<std::uint64_t>(static_cast<std::uint64_t>(max) - low + 1u); // 0 : all 64 bits
+    return static_cast<T>(low + detail::randomBelow(span));
+}
+template <std::floating_point T>
+    requires(std::same_as<T, float> || std::same_as<T, double>)
+T random(T min, T max)
+{
+    return detail::randomBetween(min, max);
+}
 
 // A shape to create : `cube({.position = {0, 1, 0}, .color = Color::red})`.
 struct Shape
