@@ -397,6 +397,31 @@ lecture trop tôt ; fichier manquant). Résultats (Linux, GCC 13, Intel Arc, Mes
 qui définit `desyncStart`. Non vérifié : Windows et macOS, clang-format (absent du poste), essai dans une vraie fenêtre ; pas
 d'usage dans l'exemple complet (d'autres lots le modifient).
 
+Lot 34 (branche `feat/API-34-actif`, depuis `feat/API-28-29-integration`, spécification de l'auteur du 2026-12-05) : garder
+un objet sans effet. **Fait** : `Entity::setActive(bool)` / `active()`, `Scene::setActive` / `activeOf`, `Group::setActive` /
+`active()`, `GroupSetting::Active`, `ObjectInfo::active` (`include/orosmo/app/simple.hpp`, `src/app/simple.cpp`
+`Scene::applyActive`). Inactif : caché, donc ni dessin ni ombre, et animation figée (`SceneRenderSystem::update` n'avance que les
+modèles visibles) ; visibilité demandée gardée à part (`Owned::inactive`, `applyVisible`, `visibleOf`) ; sons de l'objet tenus
+en pause, pause du jeu gardée à part, `resume*` ne les relance pas, son lancé sur lui tenu aussi, arrêtés s'il est détruit
+inactif ; plus un obstacle acoustique (`Game::holdSoundsOf`, `SoundState::Object::inactive`, `Playing::held` / `paused`,
+`src/app/simple_audio.cpp`) ; groupe : l'objet qui choisit l'emporte, `inherit`, `unset` ; `desyncStart` : rejoué à l'arrivée,
+`active()` dit déjà ce qu'il sera (`Owned::activeAsked`) ; listé par `objects()` et `find`, marqué « (inactive) » par la
+commande `objects` de la console F12 et « boss (model, inactive) » dans l'onglet Entities (`src/app/simple_debug.cpp`). Lumière
+refusée (message). Pas de physique ni de collision dans l'API simple : rien à couper. Décision : A119. Manques : G790 à G795.
+Tests : `tests/app/simple_active_tests.cpp`, suite `app/simple/gpu`, OpenGL et Vulkan, 8 cas `API-34` : image identique à
+`setVisible(false)` et ombre partie (pixels), retour à l'image d'avant ; visibilité demandée pendant l'inactivité, appels de
+`Scene`, lumière refusée, objet détruit ; sons en pause puis repris (niveaux du mélangeur), `pauseSounds` / `resumeSounds`
+pendant l'inactivité, son lancé sur un objet inactif, pause du jeu gardée, objet détruit inactif ; obstacle retiré puis remis ;
+animation figée puis reprise au même temps ; `objects()`, `find`, console F12, onglet Entities ; groupe (l'objet l'emporte,
+membre ajouté ensuite, `inherit`, `unset`, `remove`, `setVisible` du groupe, lumière du groupe) ; `desyncStart` (objet et groupe
+rendus inactifs avant l'arrivée). Résultats (Linux, GCC 13, Intel Arc, Mesa, 2026-12-05) : `make -j8 all-debug` sans
+avertissement ; `make -j8 demo-test-unit` 683 / 683 cas (312 688 assertions) ; suites GPU `app/simple*`
+(`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan) 143 / 143 cas (24 594 assertions), dont les 8 cas `API-34` (597 assertions) ;
+ASan + UBSan (après `make fclean` et `make demo-fclean`) sur `app/simple*` : 143 / 143 cas (25 152 assertions), aucun message ; `make check` vert ; site : `npm run build` (79 pages), `check-links` (7 883 liens), `check-anchors`
+(2 380 ancres) verts. Démo : `make exemple-run` puis F12, commande `objects`, sur un projet qui appelle `setActive(false)`.
+Non vérifié : Windows et macOS, clang-format (absent du poste), essai dans une vraie fenêtre avec une carte son,
+rechargement à chaud et `Monitor` (G795) ; pas d'usage dans l'exemple complet (d'autres lots le modifient).
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de
