@@ -71,7 +71,8 @@ de `ReglagesView.cui` écrivent dans `ReglagesState` ; la scène applique à cha
   les touches d'une action ; `bind` les changerait).
 - « Par défaut » remet les valeurs de `Reglages`. À l'ouverture, le premier curseur a le focus et son anneau (par `app().ui()`).
 
-Capture de l'écran (figure de la vitrine) : depuis `build/exemple/projet`, après `make exemple`,
+Capture de l'écran (Fig. 4 de l'accueil du site) : depuis `build/exemple/projet`, après `make exemple`, avec un
+`reglages.txt` qui contient `general 80`, `musique 65`, `effets 90`, `ombres 2`, `vsync 0`, `compteur 0` (une ligne chacun) :
 `bin/debug/main --api vulkan --headless --size 1280x720 --scene reglages --capture <dossier> --capture-frames 10` (fichier
 `ui.png`).
 
