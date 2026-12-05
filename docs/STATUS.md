@@ -337,6 +337,39 @@ sur une machine chargée par d'autres constructions) ; site : `npm run build` (7
 `check-anchors` (2 349 ancres) verts. Reste : `site/src/data/code-etapes.html` (branche `feat/M15-site`) à mettre à jour à la
 fusion. Non vérifié : Windows et macOS, ASan/UBSan, clang-format (absent du poste).
 
+Lot 31 (branche `feat/API-31-hasard-minuterie`, depuis `feat/API-28-29-integration`) : demande de l'auteur du 2026-12-05
+(« ajoute random, after et le callback de fin de son », pour lancer des musiques à intervalles aléatoires).
+**Fait** : `oro::random(min, max)` (`include/orosmo/app/simple.hpp`, gabarits `std::integral` sauf `bool` : `[min, max]` ;
+`float` / `double` : `[min, max)` ; `detail::randomBelow` / `randomBetween` dans `src/app/simple.cpp`), même générateur et même
+graine (`Game::setRandomSeed`) que `Color::random`, conversion propre depuis un tirage de 64 bits, sûre depuis tout fil, non remise
+à zéro par un rechargement. `Scene::after(seconds, code)` : une fois, sur le fil principal, au temps des pas de la physique
+(`Game::runWaits` à la fin de chaque pas, après `fixedUpdate` de la scène et des monitors), oublié quand la scène est quittée et au
+rechargement (`Scene::waits_`, non repris par `swapBase`). `Sound::onEnd(std::function<void()>)` (fin naturelle seulement) et
+`Sound::onEnd(std::function<void(SoundEnd)>)` (`SoundEnd::Finished` / `Stopped`) : appelés dans `Game::updateAudio`
+(`Game::endSounds`, `src/app/simple_audio.cpp`) au plus une image après la fin ; oubliés au changement de scène
+(`stopAllSounds`), au rechargement (`Game::dropSoundCallbacks` dans `Keeper::takeVersion`) et à `detach`. Exemple « musique à
+intervalles aléatoires » dans le guide et la référence (et sa forme `Monitor` pour toute la partie). Décisions : A117.
+Manques : G770 à G772.
+Tests : `tests/app/simple_timer_tests.cpp` : 4 cas `app/simple` sans GPU (même graine même suite, autre graine autre suite ;
+premiers nombres de la graine 42 figés ; bornes : entier compris des deux côtés, réel jamais égal à `max`, bornes échangées,
+égales, infinies, NaN, `int64` entier ; 4 fils en même temps) ; 6 cas `app/simple/gpu`, OpenGL et Vulkan (`after` : pas 1, 10,
+15, 30 et 30 pour 0, 0 depuis `fixedUpdate`, 0,25 s, 0,5 s et 0,25 + 0,25 s, une seule fois chacun, sur le fil principal ;
+oubli au changement de scène et depuis `stop()`, refus depuis un fil, attente d'un monitor au pas 60 ; `onEnd` dans l'image où
+`playing()` devient faux, après `update`, une fois, remplacé par un second, rien sur un `Sound` vide ou déjà fini ; raisons
+`Stopped` de `stop`, `fadeOut`, `stopSounds`, `AfterDestroy`, boucle jamais finie ; oubli au changement de scène, son d'un monitor
+compris, et à `detach` ; musique à intervalles aléatoires : 6 lancements ou plus en 1,5 s, attentes dans [0,05 ; 0,1),
+identiques d'une partie à l'autre) ; 1 cas `API-31` dans `tests/app/simple_reload_tests.cpp` (sans rechargement, l'attente et le
+`onEnd` de la v1 s'exécutent ; avec, ni l'un ni l'autre, et `reloaded()` de la v2 repose une attente qui s'exécute). Le test du
+rechargement a trouvé l'oubli des `onEnd` placé au premier chargement au lieu du rechargement : corrigé avant le commit.
+Résultats, après fusion de `feat/API-28-29-integration` (API-30) : `make -j8 all-debug` sans avertissement ; `make -j8 demo-test-unit`
+682 / 682 cas (312 678 assertions) ; suites GPU `app/*` (OpenGL et Vulkan, `ENGINE_TEST_REQUIRE_GPU=1`) 183 / 183 cas (21 655
+assertions), dont les 11 cas `API-31` ; `make check` vert ; `make -j8 e2e-init E2E_RELOAD_MAX=30` vert (machine chargée par
+cinq agents) après correction de `mk/engine.mk` (`TOOLS_TEMPLATE` ne suivait pas `template-simple` : l'outil `orosmo` gardait
+l'ancien modèle `--simple`, avec `started`) ; site : `npm run build` (79 pages), `check-links` (7 883 liens), `check-anchors`
+(2 371 ancres) verts (`check-extraits` n'existe pas sur cette branche) ; ASan + UBSan (après `make fclean` et `make demo-fclean`) :
+`demo-test-unit` 682 / 682 cas, cas GPU `API-31`, `API-29`, `API-15`, `API-28` 44 / 44 (13 602 assertions), aucun message.
+Non vérifié : Windows et macOS (G770 à G772), clang-format (absent du poste), essai dans une vraie fenêtre avec une carte son.
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de
