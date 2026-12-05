@@ -293,6 +293,7 @@ struct SceneLink
 };
 struct ObjectBook; // kind, name and file of each object of a scene (simple_debug.cpp, API-25)
 struct Prepared;   // what a preparation made, taken by the scene it was made for (simple_prepare.cpp, API-27)
+struct Learning;   // what the scenes load, learned by playing (simple_learn.cpp, API-33)
 
 // API-29 : a name for a type, the same in the executable and in every version of the game library built by the same compiler
 // (an address per type would differ from one to the other). Without RTTI (docs/03 §7).
@@ -1594,6 +1595,26 @@ class Game
     // The scene a change waits for ; empty : none.
     const std::string &loadingTarget() const noexcept { return loadingTarget_; }
 
+    // ── The preload learned by playing (API-33, simple_learn.cpp, orosmo/app/simple_learn.hpp) ──
+    // While a debug or dev build plays, what each scene loads (models, objects, groups, textures, sounds, in `start`,
+    // `desyncStart`, `update`...) is noted in the order of first use, and merged at the end of the scene into
+    // `learnedPreloadFile()` (`assets/preload.learned.json` of the project). Every build then prepares a scene from that file
+    // (`prepareScene`, `changeScene` with a loading scene or `StartAnyway`), first in that order, then what `static void preload`
+    // lists : no `preload` to write. Default : `OROSMO_PRELOAD` of the project's config.mk (`learn` : on) in the debug and dev
+    // builds, off in the final build. Before `run` / `attach`.
+    Game &setLearnPreload(bool on) noexcept;
+    bool learnPreload() const;
+    // Plays every scene `pictures` pictures, without input : the first scene of `run` / `attach`, then the others by name (the
+    // automatic test, also `--test-scenes`) ; what they load is learned and written, then the game quits (`run` gives 0 when no
+    // scene failed). It may miss what only a player reaches. Before `run` / `attach`.
+    Game &testScenes(int pictures = 120);
+    bool testingScenes() const noexcept;
+    // What was learned for `scene`, in order of priority (empty : nothing loaded, or never analysed), and whether it was analysed.
+    Preload learnedPreload(std::string_view scene) const;
+    bool sceneAnalysed(std::string_view scene) const;
+    std::vector<std::string> scenesNotAnalysed() const; // among those of `addScene`, by name
+    std::filesystem::path learnedPreloadFile() const;   // `assetDirectory() / "preload.learned.json"`
+
     // ── Debug tools (API-25, simple_debug.cpp) ──
     // The engine's tools (orosmo/ui/debug_tools.hpp) in every game, opened and closed by a key (F12 by default) : console, the
     // tree of the interface, the entities of the world with their components (the objects named by `Entity::setName` show
@@ -1777,6 +1798,18 @@ class Game
     orosmo::scene::Entity spawnHere(const orosmo::app::AnimatedModelComponent &model, const orosmo::scene::Transform &transform);
     Entity placeModel(orosmo::core::Handle<orosmo::anim::AnimatedModel> handle, const ModelDesc &desc);
     void dropDesync(); // stops the reading of what `desyncStart` asked (the scene ends, starts again)
+    // API-33 (simple_learn.cpp) : learning what the scenes load.
+    std::shared_ptr<detail::Learning> learning_;
+    detail::Learning &learning();
+    void learnUse(const Scene &owner, Preload::Kind kind, const std::string &name); // a file asked by `owner`
+    void learnAttach(const std::string &firstScene); // the file read, the setting, the test
+    void learnBegin();                               // the scene just made
+    void learnUpdated();                             // after an `update` of the scene
+    void learnEnd();                                 // the scene is left : its pass merged and written
+    void learnFrame();                               // start of a picture : the automatic test goes on
+    void addLearnedJobs(const std::string &scene, const std::function<void(Preload::Kind, const std::string &, int)> &job) const;
+    bool hasLearned(std::string_view scene) const;
+    int learnOptions(); // `run` : `--check-preload` (its exit code), `--test-scenes` ; -1 : the game goes on
     void release(Scene &scene); // threads, `stop()`, view, objects, meshes
     // What the scene and the monitors keep about destroyed objects goes (`releasing` frees its own).
     void forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasing);

@@ -703,6 +703,8 @@ int Game::run(const std::string &firstScene)
         std::cerr << "run: no scene named '" << firstScene << "' (see addScene)\n";
         return EXIT_FAILURE;
     }
+    if (const int checked = learnOptions(); checked >= 0) // API-33 : --check-preload (no window), --test-scenes
+        return checked;
     static char fallbackName[] = "game";
     char *fallback[] = {fallbackName, nullptr};
     const int code = app::Application::main(arguments.argc > 0 ? arguments.argc : 1, arguments.argc > 0 ? arguments.argv : fallback,
@@ -725,6 +727,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     app_ = &application;
     error_.clear();
     readDesyncOptions(); // API-32 : the debug delay of `desyncStart`, launch options only
+    learnAttach(firstScene); // API-33 : the learned file, the setting, the automatic test
     if (const std::shared_ptr<Link> previous = link_.lock())
     {
         previous->game = nullptr;
@@ -798,6 +801,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         noticeReady(); // API-28 : `onSceneReady` of those that just became ready (they may ask for a change)
         if (link->game == nullptr || app_ == nullptr)
             return;
+        learnFrame(); // API-33 : the automatic test asks for the next scene
         advanceScenes(); // first : the requests of the scene being left are dropped ; API-28 : the waits
         runRequests(std::move(requests)); // before the rest of this picture
         if (link->game == nullptr || app_ == nullptr) // a request detached the game
@@ -844,7 +848,10 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         const auto detached = [this, &link] { return link->game == nullptr || app_ == nullptr; };
         const auto updating = std::chrono::steady_clock::now();
         if (scene_ && scene_->started_)
+        {
             scene_->update(static_cast<float>(time.dt));
+            learnUpdated(); // API-33 : what comes next is used later than `start`
+        }
         else if (scene_) // API-28 : started anyway, waiting for its preparation
             scene_->loading(sceneProgress(sceneName_), static_cast<float>(time.dt));
         for (std::size_t i = 0; !detached() && i < monitors_.size(); ++i)
@@ -1041,6 +1048,7 @@ void Game::stopScene()
     if (!scene_ || app_ == nullptr)
         return;
     dropDesync(); // API-32 : its preparation stops first : nothing arrives in a scene being left
+    learnEnd();   // API-33 : what it loaded, merged into the learned file
     release(*scene_);
     stopAllSounds(); // after `stop()` : what it played too
     smoothed_->objects.clear(); // monitors' objects are seen again at the next step
@@ -1080,6 +1088,7 @@ void Game::switchScene(const std::string &name, bool start)
     scene_->game_ = this;
     scene_->serial_ = nextSerial_++;
     openLink(*scene_);
+    learnBegin(); // API-33
     sceneRate_ = physicsRate_;
     if (start)
         startScene();
@@ -2098,6 +2107,8 @@ bool Scene::setDetails(Entity object, std::vector<DetailLevel> levels, bool shad
     std::vector<Owned::Level> loaded;
     for (DetailLevel &level : levels)
     {
+        if (!level.mesh.data)
+            game_->learnUse(*this, Preload::Kind::Model, level.mesh.file); // API-33
         auto handle = level.mesh.data ? game_->modelFromData(*this, level.mesh.data) // made in advance, or from the data (API-27)
                                       : game_->modelFromFile(*this, assetPath(app(), level.mesh.file));
         if (!handle)

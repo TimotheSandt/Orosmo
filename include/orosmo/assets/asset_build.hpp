@@ -14,6 +14,10 @@
 namespace orosmo::assets
 {
 
+// API-33 : copiés tels quels de `root` vers `out` quand ils existent (le jeu les lit à côté des `.asset`) : ce qu'apprend la couche
+// simple en jouant (`assets/preload.learned.json`).
+inline constexpr const char *kCopiedAssetFiles[] = {"preload.learned.json"};
+
 struct BuildOptions
 {
     std::filesystem::path root;
@@ -29,7 +33,7 @@ struct BuildFailure
 
 struct BuildReport
 {
-    std::vector<std::string> written;   // `.asset` créés ou modifiés (chemins relatifs à `out`)
+    std::vector<std::string> written;   // `.asset` créés ou modifiés (chemins relatifs à `out`) ; API-33 : et les copiés
     std::vector<std::string> unchanged; // déjà à jour
     std::vector<BuildFailure> failures; // les autres fichiers sont tout de même compilés
     std::vector<std::string> warnings;  // champs inconnus des JSON

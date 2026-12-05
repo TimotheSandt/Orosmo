@@ -397,6 +397,38 @@ lecture trop tôt ; fichier manquant). Résultats (Linux, GCC 13, Intel Arc, Mes
 qui définit `desyncStart`. Non vérifié : Windows et macOS, clang-format (absent du poste), essai dans une vraie fenêtre ; pas
 d'usage dans l'exemple complet (d'autres lots le modifient).
 
+Lot 33 (branche `feat/API-33-preload-appris`, depuis `feat/API-28-29-integration`, conception de l'auteur du 2026-12-05) :
+préchargement appris en jouant. **Fait** : en debug (outils de debug actifs), `Game::learnUse` note ce que la scène courante
+charge par la couche simple (`model`, `object`, `loadGroup`, forme texturée, niveaux `mesh("fichier")` via `Game::collect` ;
+`playSound` / `playMusic` d'un fichier via `startSound`), dans l'ordre du premier usage, avec le moment (`start`, `desync`,
+`update`) et le nombre de copies avant le premier `update` ; à la fin de la scène (`stopScene` → `learnEnd`), la passe est
+fusionnée (`detail::mergeLearned`) dans `assets/preload.learned.json` (`writeLearned` / `parseLearned`, JSON stable : scènes par
+nom, éléments par priorité, aucune horloge, écrit seulement s'il change, par `.tmp` puis renommage). Affinage à chaque passe ;
+appris de nouveau quand plus de la moitié de `start` / `desyncStart` diffère (avertissement « changed too much ») ou quand le
+fichier a été effacé à la main (avertissement « was deleted ») ; un élément dont le fichier a disparu est retiré. `prepareScene`,
+les transitions de `changeScene` et `hasToPrepare` utilisent le fichier en plus du `static void preload` facultatif
+(`Game::addLearnedJobs`, même ordre, copies au maximum des deux). Avertissement « never analysed » pour une scène absente du
+fichier (au démarrage en debug ; `--check-preload` à la construction finale). Test automatique : `Game::testScenes(images)` ou
+`--test-scenes` (`learnFrame` : première scène puis les autres par nom, puis `quit`), `make test-scenes`. Réglage du projet
+`OROSMO_PRELOAD ?= learn test` dans `config.mk` (mots `learn`, `test`, `off` ; `detail::parsePreloadSetting`,
+`detail::makeVariable` ; `Game::setLearnPreload` force). `make release` (jeu de l'API simple) : test des scènes d'abord si `test`,
+copie du fichier dans `bin/release/assets` (aussi par `orosmo-assets`, `kCopiedAssetFiles`), puis `--check-preload`
+(avertissements seulement). API : `setLearnPreload`, `learnPreload`, `testScenes`, `testingScenes`, `learnedPreload`,
+`sceneAnalysed`, `scenesNotAnalysed`, `learnedPreloadFile` (`include/orosmo/app/simple.hpp`, `simple_learn.hpp`,
+`src/app/simple_learn.cpp`). Décision : A118. Manques : G780 à G785. Tests : `tests/app/simple_learn_tests.cpp` (suite
+`app/simple`, 5 cas : fichier écrit, relu, refusé s'il est faux ; fusion par priorité, affinage, fichiers disparus ; remise à
+zéro ; lecture de `OROSMO_PRELOAD` ; `Game` avant `run` et `--check-preload` sans fenêtre ; suite `app/simple/gpu`, OpenGL et
+Vulkan, 4 cas : `start`, `desyncStart` et `update` notés dans l'ordre avec les copies, fichier inchangé sans apprentissage ;
+affinage, remise à zéro et fichier effacé ; test automatique de toutes les scènes ; préparation d'après le fichier, sans lecture
+au démarrage ni dans `update`, par `prepareScene` et par `StartAnyway`) ; `make e2e-init` construit l'exemple complet et le jeu
+`--simple` en release et vérifie le fichier (4 scènes), sa copie et `--check-preload`. Résultats (Linux, GCC 13, Intel Arc,
+Mesa, 2026-12-05) : `make -j8 all-debug` sans avertissement ; `make -j8 demo-test-unit` 688 / 688 cas (312 753 assertions) ;
+suites GPU `app/simple*` (`ENGINE_TEST_REQUIRE_GPU=1`) 144 / 144 cas (25 109 assertions), aucun message de validation ; ASan +
+UBSan (après `make fclean` et `make demo-fclean`) sur `app/simple*` : 144 / 144 cas (28 244 assertions), aucun message ; `make check` vert ;
+`make -j8 e2e-init E2E_RELOAD_MAX=30` vert ; site : `npm run build` (79 pages), `check-links` (7 884 liens), `check-anchors`
+(2 385 ancres) verts. Démo : dans un projet `orosmo init --simple`, `make test-scenes` puis `make release` (`./bin/release/<jeu>
+--check-preload`). Non vérifié : Windows et macOS, clang-format (absent du poste), essai dans une vraie fenêtre.
+
 Lot 34 (branche `feat/API-34-actif`, depuis `feat/API-28-29-integration`, spécification de l'auteur du 2026-12-05) : garder
 un objet sans effet. **Fait** : `Entity::setActive(bool)` / `active()`, `Scene::setActive` / `activeOf`, `Group::setActive` /
 `active()`, `GroupSetting::Active`, `ObjectInfo::active` (`include/orosmo/app/simple.hpp`, `src/app/simple.cpp`

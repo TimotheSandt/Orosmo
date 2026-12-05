@@ -106,6 +106,17 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
                 store(f.path, f.bytes, src);
         }
     }
+    for (const char *copied : kCopiedAssetFiles) // API-33 : tels quels
+    {
+        const fs::path from = o.root / copied;
+        if (!fs::is_regular_file(from, ec))
+            continue;
+        std::ifstream in(from, std::ios::binary);
+        const std::vector<char> text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::vector<std::byte> bytes(text.size());
+        std::transform(text.begin(), text.end(), bytes.begin(), [](char c) { return static_cast<std::byte>(c); });
+        store(copied, bytes, copied);
+    }
     // Un même fichier peut être écrit par un objet et par un groupe : une seule ligne dans le rapport.
     for (auto *list : {&report.written, &report.unchanged})
     {

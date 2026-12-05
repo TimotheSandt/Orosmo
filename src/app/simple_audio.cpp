@@ -388,6 +388,7 @@ Sound Game::startSound(Scene &owner, const std::string &file, const SoundOptions
     State &state = *sounds_;
     if (app_ == nullptr)
         return {};
+    learnUse(owner, Preload::Kind::Sound, file); // API-33 (a declared sound is not noted : it is always read before `start`)
     // API-32 : asked in `desyncStart`, its file not read yet : read in the background, played when it arrives. Asked elsewhere
     // while `desyncStart` still reads it : not played (late, it would be out of time).
     if (const std::string path = soundPath(file).string(); collecting_ == &owner && !hasClip(path))
