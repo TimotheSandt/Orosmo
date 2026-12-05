@@ -16,7 +16,7 @@ fait de scènes (une classe, une chargée à la fois). Guide : `site/src/content
 | --- | --- | --- | --- |
 | 1 | Scènes | `oro::Game`, `oro::Scene`, `fixedUpdate` à rythme réglable, entrées, `data<T>()` ; `Simulation::setStep`, `MeshBuilder::addSphere` | `API-01` (`tests/app/simple_tests.cpp`, `tests/sim/simulation_tests.cpp`) |
 | 2 | Services, monitors, fils | `Service`, `Monitor`, `publish` / `read`, fils d'une scène, `Color::random`, `frameStats` | `API-02` |
-| 3 | Actions | boutons et axes par scène ou communs, `started` / `active` / `ended` / `value`, `bind` | `API-03` |
+| 3 | Actions | boutons et axes par scène ou communs, `pressed` / `held` / `released` (noms du lot 30 ; d'abord `started` / `active` / `ended`) / `value`, `bind` | `API-03` |
 | 4 | Ombres | `Game::enableShadows`, formes simples qui reçoivent les ombres | `API-04` |
 | 5 | Fils et déplacements | `positionOf`, `setPosition`, `parallelFor`, `onMainThread`, refus des appels depuis un fil qui tourne seul | `API-05` (`tests/scene/world_tests.cpp` aussi) |
 | 6 | Réglages des ombres | qualité, `setCastShadows`, `setStatic`, cache, résolution et priorité d'une lumière | `API-06` |

@@ -504,7 +504,7 @@ enum class Pad : std::uint8_t
 //         a.axis("move", Key::Left, Key::Right);   // the same axis, from keys too
 //     }
 //
-// then asks `started("jump")`, `active("jump")`, `ended("jump")`, `value("move")`. Actions common to all scenes :
+// then asks `pressed("jump")`, `held("jump")`, `released("jump")`, `value("move")`. Actions common to all scenes :
 // `game.actions().add(...)` ; a scene's own action of the same name hides the common one.
 enum class Stick : std::uint8_t
 {
@@ -556,9 +556,9 @@ class Actions
         bool down = false;
         bool pressed = false;
         bool released = false;
-        bool latched = false; // started, not yet seen by a fixed step
+        bool latched = false; // pressed, not yet seen by a fixed step
         bool latchedRelease = false;
-        bool fresh = true; // declared, never sampled : what is already held did not just start
+        bool fresh = true; // declared, never sampled : what is already held was not just pressed
     };
     std::map<std::string, Action, std::less<>> actions_;
 };
@@ -855,7 +855,8 @@ class Board
     struct ActionSeen
     {
         bool down = false;
-        std::uint64_t starts = 0; // since the beginning of the game
+        std::uint64_t presses = 0;  // since the beginning of the game
+        std::uint64_t releases = 0; // since the beginning of the game
     };
     using ActionsSeen = std::map<std::string, ActionSeen, std::less<>>;
     void setActions(const ActionsSeen &actions);
@@ -895,10 +896,12 @@ class Service
     template <class T> void publish(T value) { board_->publish(std::move(value)); }
     template <class T> T read() const { return board_->read<T>(); }
     std::string sceneName() const { return board_->sceneName(); }
-    // Actions of the game and of the current scene. `started` : began since the previous `update` of this service, however
-    // short. An unknown name is simply false (another scene may declare it).
-    bool active(std::string_view action) const;
-    bool started(std::string_view action) const;
+    // Actions of the game and of the current scene. `held` : down at the last picture. `pressed` / `released` : pressed (or
+    // released) since the previous `update` of this service, however short. An unknown name is simply false (another scene may
+    // declare it).
+    bool held(std::string_view action) const;
+    bool pressed(std::string_view action) const;
+    bool released(std::string_view action) const;
 
   private:
     friend class Game;
@@ -1190,11 +1193,12 @@ class Scene
     void setPhysicsRate(int stepsPerSecond);
 
     // ── Actions (declared by `static void actions(Actions &)`, or by `game.actions()`) ──
-    // In `fixedUpdate`, a start or an end is seen by exactly one step. An unknown name stops the game in debug and dev builds ;
-    // a final build logs it once and goes on (the action never happens).
-    bool started(std::string_view action) const;
-    bool active(std::string_view action) const;
-    bool ended(std::string_view action) const;
+    // `pressed` : true once, when the action begins (key pressed) ; `held` : while it lasts (key down) ; `released` : true once,
+    // when it ends (key released). In `fixedUpdate`, a press or a release is seen by exactly one step. An unknown name stops the
+    // game in debug and dev builds ; a final build logs it once and goes on (the action never happens).
+    bool pressed(std::string_view action) const;
+    bool held(std::string_view action) const;
+    bool released(std::string_view action) const;
     float value(std::string_view action) const; // axis : -1 to 1 ; button action : 0 or 1
     // Changes the keys at run time (an options menu) : the scene's action if it has this name, else the common one.
     void bind(const std::string &action, std::initializer_list<Input> inputs);
