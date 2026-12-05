@@ -285,13 +285,12 @@ d.querySelectorAll<HTMLElement>('.tablette').forEach((t) => {
   });
 });
 
-/* ---------- Frise cousue (accueil) : l'aiguille coud de date en date, le fil se relâche pendant la pause, chaque date
+/* ---------- Frise cousue (accueil) : le fil se trace de date en date, le fil se relâche pendant la pause, chaque date
    reçoit son tampon. Jouée une fois à l'arrivée (3,4 s) ; sous mouvement réduit : cousue, tamponnée. ---------- */
 interface Geom {
   path: SVGPathElement;
   L: number;
   marks: { at: number; li: Element }[];
-  needle: SVGGElement;
   mask: SVGPathElement;
 }
 function friseGeom(f: HTMLElement): Geom {
@@ -317,7 +316,7 @@ function friseGeom(f: HTMLElement): Geom {
   svg.querySelectorAll('path').forEach((p) => p.setAttribute('d', dd));
   const path = svg.querySelector('.fil') as SVGPathElement;
   const L = path.getTotalLength();
-  // fraction du fil à laquelle l'aiguille passe chaque date
+  // fraction du fil à laquelle le tracé atteint chaque date
   const marks = pts.map((p) => {
     let best = 0;
     let bd = 1e9;
@@ -331,7 +330,7 @@ function friseGeom(f: HTMLElement): Geom {
     }
     return { at: best, li: p.li };
   });
-  return { path, L, marks, needle: svg.querySelector('.aiguille3') as SVGGElement, mask: svg.querySelector('.fil-masque') as SVGPathElement };
+  return { path, L, marks, mask: svg.querySelector('.fil-masque') as SVGPathElement };
 }
 function sewFrise(f: HTMLElement): void {
   const g = friseGeom(f);
@@ -340,10 +339,6 @@ function sewFrise(f: HTMLElement): void {
   const at = (p: number): void => {
     g.mask.style.strokeDasharray = `${g.L} ${g.L}`;
     g.mask.style.strokeDashoffset = (g.L * (1 - p)).toFixed(1);
-    const q = g.path.getPointAtLength(g.L * p);
-    const q2 = g.path.getPointAtLength(Math.min(g.L, g.L * p + 2));
-    const ang = Math.atan2(q2.y - q.y, q2.x - q.x) * 57.3 - 90;
-    g.needle.setAttribute('transform', `translate(${q.x.toFixed(1)} ${q.y.toFixed(1)}) rotate(${ang.toFixed(1)})`);
     g.marks.forEach((m) => {
       if (p >= m.at && !m.li.classList.contains('is-stamped')) m.li.classList.add('is-hit', 'is-stamped');
     });
@@ -373,7 +368,6 @@ d.querySelectorAll<HTMLElement>('.frise3').forEach((f) => {
     const g = friseGeom(f);
     g.mask.style.strokeDasharray = 'none';
     g.marks.forEach((m) => m.li.classList.add('is-stamped'));
-    g.needle.setAttribute('transform', 'translate(-99 -99)');
     f.classList.add('is-done');
   };
   friseGeom(f);

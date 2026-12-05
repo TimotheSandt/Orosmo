@@ -403,7 +403,7 @@ main { counter-reset: sec; } .section--num { counter-increment: sec; }
 @media (max-width: 760px) { .story { grid-template-columns: 1fr; gap: var(--s-5); } }
 
 
-/* ---------- Frise cousue (accueil) : l'aiguille coud le fil de date en date, chaque date reçoit son tampon ---------- */
+/* ---------- Frise cousue (accueil) : le fil se trace de date en date, chaque date reçoit son tampon ---------- */
 .story3 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-6) var(--s-7); align-items: center; }
 @media (max-width: 860px) { .story3 { grid-template-columns: minmax(0, 1fr); } }
 .frise3 { margin: 0; }
@@ -412,7 +412,6 @@ main { counter-reset: sec; } .section--num { counter-increment: sec; }
 .frise3 .fil-trace { fill: none; stroke: var(--line); stroke-width: 2; stroke-dasharray: 2 6; }
 .frise3 .fil { fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 9 7; }
 .frise3 .fil-masque { fill: none; stroke: #fff; stroke-width: 14; }
-.frise3 .aiguille3 { color: var(--muted); }
 .frise3__liste { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-5); position: relative; }
 .no-js .frise3__liste { border-left: 2px dashed var(--accent); margin-left: 15px; }
 .frise3__liste li { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: var(--s-3); align-items: center; }
@@ -428,9 +427,9 @@ main { counter-reset: sec; } .section--num { counter-increment: sec; }
 .frise3 figcaption { font-size: var(--t-xs); color: var(--muted); margin-top: var(--s-4); }
 .js.motion-ok .frise3 li.is-hit .f-pt { animation: pique 380ms var(--e-squish) 1; }
 @keyframes pique { 40% { transform: scale(.72) rotate(-8deg); } }
-.no-js .frise3__fil, :root:not(.motion-ok) .frise3 .aiguille3 { display: none; }
+.no-js .frise3__fil { display: none; }
 @media (max-width: 420px) { .frise3__liste li { grid-template-columns: 32px minmax(0, 1fr); } .frise3__liste .tampon { grid-column: 2; justify-self: start; } }
-/* Frise de la page Histoire : une date dépassée par l'aiguille est piquée */
+/* Frise de la page Histoire : une date dépassée par le fil est piquée */
 .frise li.is-passed::before { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent); }
 
 
@@ -525,9 +524,6 @@ main { counter-reset: sec; } .section--num { counter-increment: sec; }
 .frise-wrap { position: relative; margin-top: var(--s-6); max-width: 44rem; }
 .frise { list-style: none; margin: 0; padding: 0 0 0 3rem; display: grid; gap: var(--s-4); position: relative; max-width: 44rem; }
 .frise-wrap .couture__fil { left: 13px; top: 6px; bottom: 6px; width: 2px; background: repeating-linear-gradient(180deg, var(--accent) 0 8px, transparent 8px 14px); clip-path: inset(0 0 calc((1 - var(--p)) * 100%) 0); }
-.frise-wrap .aiguille { position: absolute; left: 4px; width: 20px; height: 34px; top: calc(var(--p) * (100% - 34px)); color: var(--muted); pointer-events: none; transition: opacity var(--d-base); }
-.frise-wrap.is-sewn .aiguille { opacity: 0; }
-.no-js .frise-wrap .aiguille { display: none; }
 .frise li { position: relative; font-size: var(--t-sm); color: var(--muted); }
 .frise li::before { content: ""; position: absolute; left: calc(-3rem + 1px); top: .15rem; width: 26px; height: 24px; border-radius: 52% 48% 45% 55% / 55% 50% 50% 45%; background: var(--card); border: 2px solid var(--accent); }
 .frise li.is-pause::before { border-style: dashed; border-color: var(--muted); background: var(--bg); }
@@ -586,7 +582,6 @@ main { counter-reset: sec; } .section--num { counter-increment: sec; }
 :root:not(.motion-ok) .slabs .slab { opacity: 1 !important; transform: none !important; }
 :root:not(.motion-ok) pre[data-assemble] .ln { opacity: 1 !important; transform: none !important; }
 :root:not(.motion-ok) .couture { --p: 1 !important; }
-:root:not(.motion-ok) .frise-wrap .aiguille { display: none; }
 .is-paused, .is-paused * { animation-play-state: paused !important; }
 @view-transition { navigation: auto; }
 ::view-transition-old(root) { animation: vt-out 220ms var(--e-settle) both; }
@@ -610,7 +605,6 @@ main { counter-reset: sec; } .section--num { counter-increment: sec; }
 .install__etape { display: flex; align-items: center; gap: .5rem; margin: var(--s-3) 0 var(--s-2); font: 600 var(--t-xs)/1.3 var(--f-text); color: var(--muted); }
 .install__etape .n { display: inline-grid; place-items: center; width: 1.4rem; height: 1.3rem; border-radius: 48% 52% 44% 56% / 55% 45% 55% 45%; background: var(--cote); color: var(--bg); font: 700 .72rem/1 var(--f-mono); flex: none; }
 .cmd pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
-.frise3.is-done .aiguille3 { display: none; }
 .frise3 figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
 .frise3 figcaption .btn { margin-left: auto; }
 .tampon.approuve { font-size: clamp(1.15rem, .9rem + 1vw, 1.7rem); padding: .6rem 1.2rem .55rem; border-width: 6px; letter-spacing: .14em; }
