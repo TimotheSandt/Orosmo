@@ -1,13 +1,14 @@
 ---
 // « Ce que le moteur dessine aujourd'hui » : captures du moteur, sans retouche ; chaque légende donne l'option ou la
-// scène qui la reproduit. Fig. 2 à 4 : démo du dépôt (docs/BASELINE/README.md). Fig. 5 et 6 : projet de l'API simple fait
+// scène qui la reproduit. Fig. 2 à 4 : démo du dépôt ; Fig. 2 et 3 : paysage généré par le code (--scene valley-dusk et
+// valley, apps/demo/src/Scene/valley_layout.cpp), commandes complètes dans site/README.md. Fig. 5 et 6 : projet de l'API simple fait
 // pour M15 (commun/rendus/README.md de la maquette, recopié dans site/README.md).
 // Fig. 6 : WebP animé (public/captures/, réduit : 800 × 450, 15 images/s) chargé en loading="lazy" ; sous
 // prefers-reduced-motion, l'image fixe le remplace (<picture>, sans JavaScript).
 import { Image, getImage } from 'astro:assets';
 import ImageTheme from './ImageTheme.astro';
-import post from '../../assets/captures/scene-post-traitement.webp';
-import ombres from '../../assets/captures/scene-ombres.webp';
+import post from '../../assets/captures/vallee-crepuscule.webp';
+import ombres from '../../assets/captures/vallee-ombres.webp';
 import focus from '../../assets/captures/ui-controls-focus.webp';
 import instClair from '../../assets/rendus/orosmo-instances-clair-1600x900.webp';
 import instChaude from '../../assets/rendus/orosmo-instances-sombre-1600x900.webp';
@@ -37,15 +38,23 @@ const altDanse =
           widths={[640, 1280]}
           sizes="(max-width: 760px) 92vw, 44rem"
           loading="lazy"
-          alt="Capture du moteur : un portique à colonnes sur un dallage en damier, avec des panneaux transparents colorés, rendu avec HDR, bloom et étalonnage."
+          alt="Capture du moteur : une vallée low poly au coucher du soleil. Le soleil passe derrière une colline boisée et son halo fleurit dans un ciel orangé, un reflet brille sur la rivière, les fenêtres d’un petit village aux toits de terre cuite et les lanternes d’un chemin de dalles sont allumées ; les arbres étirent de longues ombres."
         />
         <figcaption>
-          <span class="fig-label"><b>Fig. 2 · Capture</b></span><span>HDR, bloom et étalonnage : <code>--scene mixed --post full</code></span>
+          <span class="fig-label"><b>Fig. 2 · Capture</b></span><span>HDR, bloom et étalonnage : <code>--scene valley-dusk --shadows on --post full</code></span>
         </figcaption>
       </figure>
       <figure class="shot reveal" style="--delay:90ms">
-        <Image src={ombres} widths={[640, 1280]} sizes="(max-width: 760px) 92vw, 28rem" loading="lazy" alt="Capture du moteur : le même portique, ses colonnes projettent des ombres nettes sur le dallage." />
-        <figcaption><span class="fig-label"><b>Fig. 3 · Capture</b></span><span>Ombres en cascade : <code>--shadows on</code></span></figcaption>
+        <Image
+          src={ombres}
+          widths={[640, 1280]}
+          sizes="(max-width: 760px) 92vw, 28rem"
+          loading="lazy"
+          alt="Capture du moteur : la même vallée en fin d’après-midi. Collines à facettes couvertes de sapins et d’arbres d’automne, champs ocre, rivière et village aux murs crème ; le soleil bas, à gauche, étire les ombres des sapins, des maisons et des arbres du premier plan jusqu’aux collines du fond."
+        />
+        <figcaption>
+          <span class="fig-label"><b>Fig. 3 · Capture</b></span><span>Ombres en cascade, du premier plan au lointain : <code>--scene valley --shadows on --post full</code></span>
+        </figcaption>
       </figure>
       <figure class="shot reveal" style="--delay:180ms">
         <Image
