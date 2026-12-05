@@ -93,7 +93,7 @@ struct Collecte : oro::Scene
             }
         }
 
-        if (started("piece"))
+        if (pressed("piece"))
             poserPiece();
 
         // La caméra et la lampe suivent le joueur.
@@ -103,7 +103,7 @@ struct Collecte : oro::Scene
 
         publish(ScoreEnCours{score}); // lu par le service de sauvegarde, sur son fil
 
-        if (started("retour")) // Échap : le menu se prépare, la partie continue un instant, puis on y va
+        if (pressed("retour")) // Échap : le menu se prépare, la partie continue un instant, puis on y va
             changeSceneWhenReady("menu");
         if (fin < 0.0f)
         {
