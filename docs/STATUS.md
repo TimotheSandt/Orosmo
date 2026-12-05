@@ -328,7 +328,7 @@ Lot 30 (branche `feat/API-30-noms-entrees`, depuis `feat/API-28-29-integration`,
 d'actions nommées comme des entrées. **Fait** : `Scene::started` → `pressed`, `Scene::active` → `held`, `Scene::ended` →
 `released` (aussi pour `Monitor`) ; `Service::started` → `pressed`, `Service::active` → `held`, et `Service::released` ajouté
 (`Board::ActionSeen` : `presses` et `releases`). Sans alias ; `value` inchangé. Exemple complet, modèle `--simple`, guide et
-référence du site mis à jour. Décision : A114. Tests : cas `API-03` de `tests/app/simple_tests.cpp` (le cas du service couvre
+référence du site mis à jour. Décision : A115. Tests : cas `API-03` de `tests/app/simple_tests.cpp` (le cas du service couvre
 maintenant `pressed`, `released` et `held`). Résultats (Linux, GCC 13) : `make -j8 all-debug` sans avertissement ;
 `make -j8 demo-test-unit` 678 / 678 cas (302 456 assertions) ; suites GPU `app/simple*` (OpenGL et Vulkan,
 `ENGINE_TEST_REQUIRE_GPU=1`) 115 / 115 cas (8 638 assertions) ; `make check` vert ; `make -j8 e2e-init E2E_RELOAD_MAX=30` vert
