@@ -74,7 +74,7 @@ std::vector<Entity> family(const orosmo::scene::World &world, Entity entity)
 namespace
 {
 constexpr std::uint32_t bitOf(GroupSetting setting) { return 1u << static_cast<unsigned>(setting); }
-constexpr std::uint32_t kEverySetting = (1u << (static_cast<unsigned>(GroupSetting::Receive) + 1)) - 1;
+constexpr std::uint32_t kEverySetting = (1u << (static_cast<unsigned>(GroupSetting::Active) + 1)) - 1;
 } // namespace
 
 // A group of the scene : what it defines (`optional` : not defined) and who is in it.
@@ -84,7 +84,7 @@ struct Scene::GroupState
     std::uint32_t generation = 1; // changes when the group goes : the handles of the old one see it
     bool alive = false;
     std::vector<Entity> members;
-    std::optional<bool> cast, fixed, dedicated, visible, receive;
+    std::optional<bool> cast, fixed, dedicated, visible, receive, active;
     std::optional<float> maxDistance; // negative : the one of the scene ; 0 : no limit
     std::optional<std::vector<DetailLevel>> lod, shadowLod;
     Position origin{0.0}; // where the group stands (`Group::setPosition`) : moved with it
@@ -170,6 +170,9 @@ struct Scene::Owned
     std::map<std::uint64_t, std::uint32_t> groupOf; // by entity : id of its group
     std::map<std::uint64_t, std::uint32_t> chosen;  // by entity : the settings it set itself (bits of `GroupSetting`)
     std::vector<Scene::Waiting> waiting;            // API-32 : in the order asked
+    // API-34 : the inactive objects, and the visibility asked for each (`setVisible` while inactive) : given back when active.
+    std::map<std::uint64_t, bool> inactive;
+    std::map<std::uint64_t, bool> activeAsked; // API-34 : `setActive` on an object that waits (API-32), until it arrives
 };
 
 Scene::Scene() : owned_(std::make_unique<Owned>()) {}
@@ -2301,6 +2304,8 @@ void Scene::forget(Entity entity)
     forgetNote(entity);
     leaveGroup(entity);
     owned_->chosen.erase(keyOf(entity));
+    owned_->inactive.erase(keyOf(entity)); // API-34
+    owned_->activeAsked.erase(keyOf(entity));
     dropDetails(entity);
     owned_->shadows.erase(keyOf(entity));
     owned_->spheres.erase(keyOf(entity));
@@ -2446,6 +2451,14 @@ void Scene::rotate(Entity entity, Vec3 degrees)
 bool Scene::applyVisible(Entity entity, bool visible)
 {
     scn::World &world = app().world();
+    if (const auto inactive = owned_->inactive.find(keyOf(entity)); inactive != owned_->inactive.end())
+    {
+        // API-34 : inactive, it stays hidden ; what is asked is shown when it is active again.
+        if (world.get(entity, app().components().mesh) == nullptr && world.get(entity, app().components().animatedModel) == nullptr)
+            return false;
+        inactive->second = visible;
+        return true;
+    }
     if (app::MeshRenderer *mesh = world.get(entity, app().components().mesh))
         mesh->visible = visible;
     else if (app::AnimatedModelComponent *model = world.get(entity, app().components().animatedModel))
@@ -2463,6 +2476,66 @@ void Scene::setVisible(Entity entity, bool visible)
         LOG_WARNING("setVisible: this object does not exist or cannot be seen");
     else
         choose(entity, bitOf(GroupSetting::Visible));
+}
+
+// API-34 : hidden (so no shadow, and a model's animation is not moved on : `SceneRenderSystem::update` plays the visible ones
+// only), its sounds held and no longer an obstacle ; back : shown as asked meanwhile, sounds and animation go on.
+bool Scene::applyActive(Entity entity, bool active)
+{
+    scn::World &world = app().world();
+    app::MeshRenderer *mesh = world.get(entity, app().components().mesh);
+    app::AnimatedModelComponent *model = mesh == nullptr ? world.get(entity, app().components().animatedModel) : nullptr;
+    if (mesh == nullptr && model == nullptr)
+        return false;
+    bool &shown = mesh != nullptr ? mesh->visible : model->visible;
+    const auto found = owned_->inactive.find(keyOf(entity));
+    if (active == (found == owned_->inactive.end()))
+        return true; // already so
+    if (active)
+    {
+        shown = found->second;
+        owned_->inactive.erase(found);
+    }
+    else
+    {
+        owned_->inactive.emplace(keyOf(entity), shown);
+        shown = false;
+    }
+    game_->holdSoundsOf(entity, !active);
+    return true;
+}
+
+void Scene::setActive(Entity entity, bool active)
+{
+    if (!allowedHere("setActive"))
+        return;
+    if (later(entity, [entity, active](Scene &s) { s.setActive(entity, active); }))
+    {
+        owned_->activeAsked[keyOf(entity)] = active; // API-32 : made when it arrives, after what its group sets ; read meanwhile
+        return;
+    }
+    owned_->activeAsked.erase(keyOf(entity));
+    if (!applyActive(entity, active))
+        LOG_WARNING("setActive: this object does not exist or is not a shape or a model (a light cannot be made inactive)");
+    else
+        choose(entity, bitOf(GroupSetting::Active));
+}
+
+bool Scene::activeOf(Entity entity) const
+{
+    if (!allowedHere("activeOf"))
+        return false;
+    if (!std::as_const(game_->app_->world()).alive(entity))
+        return false;
+    if (waitingFor(entity) != nullptr) // API-32 : what it will be on arrival : its own choice, else its group's
+    {
+        if (const auto asked = owned_->activeAsked.find(keyOf(entity)); asked != owned_->activeAsked.end())
+            return asked->second;
+        if (const auto in = owned_->groupOf.find(keyOf(entity)); in != owned_->groupOf.end() && in->second < owned_->groups.size())
+            return owned_->groups[in->second].active.value_or(true);
+        return true;
+    }
+    return !owned_->inactive.contains(keyOf(entity));
 }
 
 void Scene::setInstanced(Entity shape, bool instanced)
@@ -2487,6 +2560,8 @@ bool Scene::visibleOf(Entity entity) const
     if (!allowedHere("visibleOf"))
         return false;
     const scn::World &world = std::as_const(game_->app_->world());
+    if (const auto inactive = owned_->inactive.find(keyOf(entity)); inactive != owned_->inactive.end() && world.alive(entity))
+        return inactive->second; // API-34 : as asked, hidden only while inactive
     if (const app::MeshRenderer *mesh = world.get(entity, game_->app_->components().mesh))
         return mesh->visible;
     const app::AnimatedModelComponent *model = world.get(entity, game_->app_->components().animatedModel);
@@ -3176,6 +3251,8 @@ void Scene::applyGroup(GroupState &state, Entity object, std::uint32_t settings)
         (void)applyVisible(object, *state.visible);
     if (wants(GroupSetting::Receive) && state.receive)
         (void)applyReceive(object, *state.receive);
+    if (wants(GroupSetting::Active) && state.active) // API-34 : a light of the group is not concerned
+        (void)applyActive(object, *state.active);
     if (wants(GroupSetting::ShadowLod) && state.shadowLod && known)
         (void)setDetails(object, *state.shadowLod, true);
     if (wants(GroupSetting::Lod) && state.lod && owned_->models.contains(keyOf(object)))
@@ -3259,6 +3336,19 @@ Entity Entity::rotate(Vec3 degrees) const
         s->rotate(*this, degrees);
     return *this;
 }
+Entity Entity::setActive(bool active) const
+{
+    if (Scene *s = scene("setActive"))
+        s->setActive(*this, active);
+    return *this;
+}
+
+bool Entity::active() const
+{
+    Scene *s = scene("active");
+    return s != nullptr && s->activeOf(*this);
+}
+
 Entity Entity::setVisible(bool visible) const
 {
     if (Scene *s = scene("setVisible"))
@@ -3335,7 +3425,11 @@ Entity Entity::inherit(GroupSetting setting) const
     if (s == nullptr || !s->allowedHere("inherit"))
         return *this;
     if (s->later(*this, [self = *this, setting](Scene &) { (void)self.inherit(setting); }))
+    {
+        if (setting == GroupSetting::Active)
+            s->owned_->activeAsked.erase(keyOf(*this)); // API-34 : read meanwhile as the group's
         return *this; // API-32 : in order with the settings kept for when it arrives
+    }
     const std::uint32_t bits = bitOf(setting);
     if (const auto found = s->owned_->chosen.find(keyOf(*this)); found != s->owned_->chosen.end())
     {
@@ -3351,8 +3445,13 @@ Entity Entity::inherit(GroupSetting setting) const
 Entity Entity::inherit() const
 {
     Scene *s = scene("inherit");
-    if (s == nullptr || !s->allowedHere("inherit") || s->later(*this, [self = *this](Scene &) { (void)self.inherit(); }))
+    if (s == nullptr || !s->allowedHere("inherit"))
         return *this;
+    if (s->later(*this, [self = *this](Scene &) { (void)self.inherit(); }))
+    {
+        s->owned_->activeAsked.erase(keyOf(*this)); // API-34 : read meanwhile as the group's
+        return *this;
+    }
     s->owned_->chosen.erase(keyOf(*this));
     if (const auto in = s->owned_->groupOf.find(keyOf(*this)); in != s->owned_->groupOf.end())
         s->applyGroup(s->owned_->groups[in->second], *this, kEverySetting);
@@ -3597,6 +3696,30 @@ Group Group::setVisible(bool visible) const
     return *this;
 }
 
+Group Group::setActive(bool active) const
+{
+    Scene *s = scene("setActive");
+    if (s == nullptr || !s->allowedHere("Group::setActive"))
+        return *this;
+    if (Scene::GroupState *state = s->groupState(*this, "setActive"))
+    {
+        state->active = active;
+        const std::vector<Entity> members = state->members;
+        for (const Entity &member : members)
+            s->applyGroup(*state, member, bitOf(GroupSetting::Active));
+    }
+    return *this;
+}
+
+bool Group::active() const
+{
+    Scene *s = scene("active");
+    if (s == nullptr || !s->allowedHere("Group::active"))
+        return false;
+    const Scene::GroupState *state = s->groupState(*this, "active");
+    return state != nullptr && state->active.value_or(true);
+}
+
 Group Group::unset(GroupSetting setting) const
 {
     Scene *s = scene("unset");
@@ -3613,6 +3736,7 @@ Group Group::unset(GroupSetting setting) const
         case GroupSetting::Lod: state->lod.reset(); break;
         case GroupSetting::Visible: state->visible.reset(); break;
         case GroupSetting::Receive: state->receive.reset(); break;
+        case GroupSetting::Active: state->active.reset(); break;
         }
     return *this;
 }

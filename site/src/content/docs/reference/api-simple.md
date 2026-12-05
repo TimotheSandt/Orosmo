@@ -315,7 +315,7 @@ principal dans le budget de `setPrepareBudget`, une chose après l'autre dans l'
 
 | Appel dans `desyncStart` | Ce qui se passe |
 | --- | --- |
-| `model(path)`, `object(name)`, forme avec `texture` | Un objet rendu tout de suite, à sa place, invisible et sans ombre (seulement une place) ; son maillage (et sa texture) est greffé sur ce même objet à l'arrivée. Place, échelle, rotation, nom, groupe, sons dessus : tout de suite. `setVisible`, `setInstanced`, `setShadow`, `setShadowImportance`, `setShadowMaxDistance`, `setLod`, `setShadowLod`, `play` (rend `true`), `setAcoustic`, `removeAcoustic`, `inherit` : gardés, faits dans l'ordre à l'arrivée. L'échelle du fichier d'un objet multiplie celle de l'objet à l'arrivée. Une forme texturée attend sa texture entière (pas de couleur unie d'abord). |
+| `model(path)`, `object(name)`, forme avec `texture` | Un objet rendu tout de suite, à sa place, invisible et sans ombre (seulement une place) ; son maillage (et sa texture) est greffé sur ce même objet à l'arrivée. Place, échelle, rotation, nom, groupe, sons dessus : tout de suite. `setVisible`, `setActive` (lot 34 ; `active()` dit déjà ce qu'il sera), `setInstanced`, `setShadow`, `setShadowImportance`, `setShadowMaxDistance`, `setLod`, `setShadowLod`, `play` (rend `true`), `setAcoustic`, `removeAcoustic`, `inherit` : gardés, faits dans l'ordre à l'arrivée. L'échelle du fichier d'un objet multiplie celle de l'objet à l'arrivée. Une forme texturée attend sa texture entière (pas de couleur unie d'abord). |
 | `loadGroup(name)` | Le `Group` tout de suite, vide et sans nom ; ses objets, son nom et ses `defaults` à l'arrivée. Les réglages posés entre-temps l'emportent sur les `defaults` ; un `move` / `setPosition` entre-temps est appliqué aux objets arrivés. Détruit ou dissous entre-temps : rien n'arrive. |
 | `playSound`, `playSoundAt`, `playSoundOn`, `playMusic` d'un fichier | `Sound` vide ; joué avec les mêmes options à l'arrivée de son fichier (sur l'objet s'il existe encore). Les sons déclarés sont lus avant `start`. |
 | hors de `desyncStart`, un son qui n'est pas encore arrivé | Pas joué, `Sound` vide, `LoadStats::soundsSkipped` ; en debug, une ligne une fois par son. |
@@ -519,6 +519,7 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Entity setRotation(Vec3 degrees) const` | `setRotation(e, d)` | Rotation absolue, degrés autour de X, puis Y, puis Z. |
 | `Entity rotate(Vec3 degrees) const` | `rotate(e, d)` | Tourne davantage, autour des axes du monde. |
 | `Entity setVisible(bool visible) const` | `setVisible(e, v)` | Caché : ni dessiné ni ombre ; garde sa place. Sans effet sur une lumière. |
+| `Entity setActive(bool active) const` | `setActive(e, a)` | Lot 34. Inactif : gardé dans la scène sans effet (voir plus bas) ; `true` le reprend là où il était. Formes et modèles ; une lumière est refusée (message). |
 | `Entity setInstanced(bool instanced) const` | `setInstanced(e, i)`, `bool instancedOf(e) const` | Cubes, sphères, plans : dessinés avec les autres formes du même genre en un appel (défaut) ou seuls (`false`). Modèles et formes texturées : toujours seuls, `true` refusé (avertissement). §16. |
 | `Entity setShadow(Shadow flags) const` | `setShadow(e, f)` | Drapeaux d'ombre (§8). |
 | `Entity setShadowImportance(ShadowImportance importance) const` | `setShadowImportance(e, i)` | `Hero`/`Normal`/`Minor` (§8). |
@@ -534,7 +535,8 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Position position() const` | `positionOf(e)` | **Copie** (attention : `Scene::position(e)` rend une référence). |
 | `Vec3 scale() const` | `scaleOf(e)` | Échelle. |
 | `Vec3 rotation() const` | `rotationOf(e)` | Degrés ; peut différer du triplet donné (même rotation). |
-| `bool visible() const` | `visibleOf(e)` | |
+| `bool visible() const` | `visibleOf(e)` | Ce que `setVisible` a demandé, même inactif. |
+| `bool active() const` | `activeOf(e)` | Faux après `setActive(false)` (le sien ou celui de son groupe) ; faux pour un objet détruit. |
 | `void destroy() const` | `destroy(e)` | Détruit l'objet et ce qui lui est rattaché. |
 
 Règles de la poignée :
@@ -543,6 +545,15 @@ Règles de la poignée :
 - `Entity` fait d'un `orosmo::scene::Entity` brut : ne connaît aucune scène, setters sans effet (avertissement) ; utiliser les
   appels de `Scene`.
 - Ne doit pas survivre à son `Game` (G662).
+
+**Inactif (`setActive(false)`, lot 34, A119).** Caché et sans ombre (comme `setVisible(false)`) ; ses sons en pause, y compris
+ceux lancés sur lui ensuite (`playSoundOn` rend un `Sound` en pause), que `resumeSounds`, `resumeSoundsOf` et `Sound::resume`
+ne relancent pas ; plus un obstacle pour le son ; animation figée (`play` demandé pendant ce temps repart de 0 au retour).
+Gardés : place, réglages, groupe, nom, obstacle, niveaux de détail. Listé par `objects()` (`ObjectInfo::active`), `find`, F12
+(console `objects` : « (inactive) » ; Entities : « boss (model, inactive) »). `setActive(true)` : dessiné si `visible()`, sons
+repris (sauf ceux mis en pause par le jeu), animation au même temps. Détruit inactif : ses sons s'arrêtent (`SoundEnd::Stopped`),
+quel que soit `AfterDestroy`. Le code du jeu n'est pas arrêté (`fixedUpdate` le déplace encore) ; l'API simple n'a pas de
+physique à elle. Rien sur les objets accrochés par `app().world().setParent` (G790).
 
 ### Lire, écrire, détruire depuis la scène [S, FP]
 
@@ -556,6 +567,7 @@ Règles de la poignée :
 | `void setScale(Entity entity, Vec3 scale)` / `void setScale(Entity entity, float uniform)` | |
 | `void setRotation(Entity entity, Vec3 degrees)` / `Vec3 rotationOf(Entity entity) const` / `void rotate(Entity entity, Vec3 degrees)` | |
 | `void setVisible(Entity entity, bool visible)` / `bool visibleOf(Entity entity) const` | |
+| `void setActive(Entity entity, bool active)` / `bool activeOf(Entity entity) const` | Lot 34 : gardé sans effet, et de retour (`Entity::setActive`). |
 | `void setInstanced(Entity shape, bool instanced)` / `bool instancedOf(Entity shape) const` | Forme dessinée avec les autres de son genre (défaut) ou seule (lot 26, §16). |
 | `void destroy(Entity entity)` | Avec ses enfants (`app().world().setParent`), et libère modèles, niveaux, textures, réglages ; il quitte son groupe ; ses sons suivent `setSoundsAfterDestroy`. Peut attendre le GPU si l'objet a des niveaux (G612). |
 | `bool exists(Entity entity) const` | |
@@ -593,6 +605,7 @@ decor.add(vieilArbre);                                          // un objet de l
 | `Group setLod(std::vector<DetailLevel> levels) const` | Modèles ; chaque objet charge ses propres niveaux. |
 | `Group setShadowLod(std::vector<DetailLevel> levels) const` | Formes et modèles. |
 | `Group setVisible(bool visible) const` | |
+| `Group setActive(bool active) const` / `bool active() const` | Lot 34 : `setActive` de chaque membre qui n'a pas choisi lui-même ; lumières non concernées. `active()` : ce que le groupe définit (vrai s'il ne définit rien). |
 | `Group unset(GroupSetting setting) const` | Le groupe ne définit plus ce réglage ; les objets **gardent** leur valeur du moment. |
 | `Group move(Position delta) const` | Décale chaque objet (sauf ceux accrochés à un autre objet du groupe, qui le suivent). |
 | `Group setPosition(Position where) const` / `Position position() const` | Origine du groupe ((0, 0, 0) pour `group`, emplacement de `loadGroup`) ; la changer déplace tout de la différence. |
@@ -600,7 +613,10 @@ decor.add(vieilArbre);                                          // un objet de l
 | `void dissolve() const` | Le groupe seulement ; les objets restent tels quels. |
 | `friend bool operator==(const Group &, const Group &)` | Même groupe (pas deux homonymes de scènes différentes). |
 
-`GroupSetting` : `Cast, Static, Dedicated, ShadowDistance, ShadowLod, Lod, Visible`.
+`GroupSetting` : `Cast, Static, Dedicated, ShadowDistance, ShadowLod, Lod, Visible, Receive, Active`.
+
+`setVisible` et `setActive` sont deux réglages à part : un membre est dessiné s'il est visible **et** actif. Le groupe qui
+cache ses membres ne les rend pas inactifs, et l'inverse ; chacun suit la règle « l'objet l'emporte » de son côté.
 
 **Priorité objet > groupe.** Un réglage du groupe est « défini ou non » (`std::optional` interne) ; ce qu'il ne définit pas,
 l'objet le garde. Ce qu'un objet règle lui-même (par `Entity::setXxx`, `Scene::setXxx(e, …)`, un drapeau d'ombre, ou son fichier
@@ -846,7 +862,7 @@ l'autre) ; aussi sur `Game` depuis `main`.
 | `std::vector<Sound> playingSounds() const` / `(std::string_view category)` / `(Mix mix)` / `playingSoundsOf(Entity object)` | En pause comprises ; `Master` : tous. |
 | `stopSounds()`, `stopSounds(std::string_view)`, `stopSounds(Mix)`, `stopSoundsOf(Entity)` | |
 | `pauseSounds(...)`, `pauseSoundsOf(Entity)` | Ceux en cours seulement ; un son lancé après s'entend. Coupure sans fondu (G645). |
-| `resumeSounds(...)`, `resumeSoundsOf(Entity)` | |
+| `resumeSounds(...)`, `resumeSoundsOf(Entity)` | Pas ceux d'un objet inactif (lot 34) : ils reprennent avec lui. |
 | `void setSoundsVolumeOf(Entity object, float volume)` | Ses sons, présents et à venir. |
 | `void setSoundsAfterDestroy(Entity object, AfterDestroy after)` | `AfterDestroy{bool keep = true; float maxSeconds = 0}` ; jeu < objet < son : le plus précis gagne. `game.setSoundsAfterDestroy(...)` pour le jeu. |
 
@@ -855,7 +871,7 @@ l'autre) ; aussi sur `Game` depuis `main`.
 | Signature | Rôle |
 | --- | --- |
 | `void setListener(Position position, Vec3 direction)` / `void listenWithCamera()` | Auditeur = caméra par défaut ; `setListener` vaut jusqu'à la fin de la scène. |
-| `void setAcoustic(Entity object, Acoustic acoustic)` / `void removeAcoustic(Entity object)` | Obstacle : `Acoustic::Concrete, Wood, Glass, Cloth` ou `{.transmission, .muffle}`. Les autres objets ne comptent pas ; un objet caché compte. |
+| `void setAcoustic(Entity object, Acoustic acoustic)` / `void removeAcoustic(Entity object)` | Obstacle : `Acoustic::Concrete, Wood, Glass, Cloth` ou `{.transmission, .muffle}`. Les autres objets ne comptent pas ; un objet caché compte ; un objet inactif (lot 34) ne compte pas, et compte de nouveau une fois actif. |
 | `void setAcousticShape(Entity object, AcousticShape shape)` | `Box` (défaut) ou `Sphere`, à la taille de l'objet. |
 | `void setAcousticShape(Entity object, MeshSource mesh)` | Triangles d'un maillage (`mesh("statue_simple.glb")`). |
 

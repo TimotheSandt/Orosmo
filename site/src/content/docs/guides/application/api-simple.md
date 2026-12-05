@@ -485,8 +485,8 @@ Deux drapeaux contraires dans un appel (`Cast | NoCast`), un drapeau qui ne conv
 
 Ce que `cube`, `sphere`, `plane`, `model` et les lumières rendent est un `oro::Entity` : l'identifiant du moteur plus la
 scène d'où il vient. Tous ses réglages se chaînent et rendent l'objet : `setPosition`, `teleport`, `setScale`,
-`setRotation`, `rotate`, `setVisible`, `setShadow`, `setShadowImportance`, `setShadowResolution`, `setShadowPriority`,
-`setShadowMaxDistance`, `setLod`, `setShadowLod`. À lire : `position()`, `scale()`, `rotation()`, `visible()`, `exists()`.
+`setRotation`, `rotate`, `setVisible`, `setActive`, `setShadow`, `setShadowImportance`, `setShadowResolution`, `setShadowPriority`,
+`setShadowMaxDistance`, `setLod`, `setShadowLod`. À lire : `position()`, `scale()`, `rotation()`, `visible()`, `active()`, `exists()`.
 `destroy()` le détruit. Les anciens appels de la scène (`setPosition(e, ...)`, `setCastShadows`, `setStatic`,
 `setShadowCached`...) existent toujours et font la même chose.
 
@@ -513,7 +513,7 @@ decor.move({0, 0, -5});                                       // décale tout le
 ```
 
 - Le groupe peut ne pas définir un réglage (ombres : `Cast`, `Receive` / `NoReceive`, `Static`, `Dedicated`, `Hero`... ; `setShadowMaxDistance` ;
-  `setLod` ; `setShadowLod` ; `setVisible`). Ce qu'il ne définit pas, les objets le gardent. `decor.unset(GroupSetting::Visible)`
+  `setLod` ; `setShadowLod` ; `setVisible` ; `setActive`). Ce qu'il ne définit pas, les objets le gardent. `decor.unset(GroupSetting::Visible)`
   : le groupe arrête de le définir, les objets gardent ce qu'ils ont.
 - **Un objet qui règle lui-même une valeur la garde**, quoi que le groupe fasse ensuite. `objet.inherit(GroupSetting::Visible)`
   (ou `objet.inherit()` pour tout) lui fait reprendre celle du groupe.
@@ -762,6 +762,53 @@ Chaînés sur l'objet : `caisse.setScale(2.0f).setRotation({0, 45, 0}).setVisibl
 
 La rotation lue peut s'écrire autrement que celle donnée (plusieurs triplets d'angles décrivent la même).
 
+## Garder un objet sans effet : `setActive`
+
+Un boss est chargé avec la scène mais n'entre en jeu que plus tard ; vaincu, il pourra revenir. Le détruire puis le refaire
+coûte une lecture et perd ses réglages : `setActive(false)` le garde en mémoire, **invisible et sans effet**.
+
+```cpp
+struct Arene : Scene
+{
+    Entity boss{};
+    void start() override
+    {
+        boss = model("boss.glb", {.position = {0, 0, -30}}).setName("boss").setActive(false);   // là, mais pas encore
+        play(boss, "rugir");                     // demandé maintenant : l'animation attend, figée
+        playSoundOn("souffle.ogg", boss, Loop);  // le son aussi attend, en pause
+    }
+    void update(float) override
+    {
+        if (!boss.active() && joueurEntreDansLArene())
+            boss.setActive(true);                // il apparaît, souffle et rugit, là où il était
+        if (boss.active() && vieDuBoss <= 0)
+            boss.setActive(false);               // vaincu : gardé pour plus tard, rien n'est relu
+    }
+};
+```
+
+Ce que fait « inactif » :
+
+- caché, **sans ombre** (la même image que `setVisible(false)`) ;
+- **ses sons en pause** ; un son lancé sur lui pendant ce temps (`playSoundOn`) attend aussi, en pause ; `pauseSounds()` puis
+  `resumeSounds()` (un menu de pause) ne les relance pas ;
+- il n'est **plus un obstacle** pour le son (`setAcoustic`) ;
+- son **animation est figée** au temps où elle était.
+
+Ce qui est gardé : sa place, ses réglages (ombre, niveaux de détail, groupe, obstacle...), son nom. Il reste listé par
+`objects()` (`ObjectInfo::active`) et trouvé par `find` ; F12 le marque « inactive » (console `objects`, onglet Entities).
+`setActive(true)` le reprend là où il était : les sons repartent (sauf ceux que le jeu avait mis en pause lui-même),
+l'animation repart du même temps.
+
+- `setVisible` reste à part : il cache seulement. Les deux se lisent séparément (`visible()`, `active()`) ; l'objet est dessiné
+  s'il est visible **et** actif. Un `setVisible(true)` demandé pendant qu'il est inactif se voit à son retour.
+- Votre propre code n'est pas arrêté : un `fixedUpdate` qui déplace le boss le déplace encore (`if (!boss.active()) return;`).
+  L'API simple n'a pas de physique ni de collision à elle : rien d'autre à couper.
+- Un groupe : `arene.setActive(false)` pour tous ses membres, sauf ceux qui ont choisi eux-mêmes (comme `setVisible`) ;
+  `inherit(GroupSetting::Active)` rend le choix au groupe. Un objet ajouté ensuite le prend.
+- Une lumière ne peut pas être inactive (refusé, message) ; dans un groupe, elle n'est pas concernée.
+- Dans `desyncStart`, sur un objet pas encore arrivé : gardé et fait à son arrivée ; `active()` dit déjà ce qu'il sera.
+
 ## Textures et modèles 3D
 
 ```cpp
@@ -978,7 +1025,7 @@ l'image. Son interface est dessinée au-dessus mais ne reçoit pas encore les cl
 | --- | --- |
 | Console | le journal du moteur ; commandes `help`, `objects` (les objets de la scène), `scene` (son nom) et `scene menu` (en changer), `quit` |
 | Widgets | l'arbre de l'interface affichée (`showView`) |
-| Entities | les entités du monde avec leurs composants (position, maillage, lumière...), modifiables ; un objet nommé montre son nom : « balle (sphere) » |
+| Entities | les entités du monde avec leurs composants (position, maillage, lumière...), modifiables ; un objet nommé montre son nom : « balle (sphere) », « boss (model, inactive) » pour un objet inactif |
 | Profiler | la scène et son nombre d'objets, les monitors, la durée des images, le rythme de la physique, puis les mesures nommées du moteur |
 
 Ils sont là en debug et en dev, pas dans la version finale : là, la touche n'ouvre rien et l'écrit une fois dans le journal
@@ -1004,8 +1051,8 @@ std::size_t n = objectCount();
 ```
 
 `ObjectInfo` donne la poignée (`entity`), le genre (`kind` : `Cube`, `Sphere`, `Plane`, `Model`, `File`, `SunLight`,
-`PointLight`, `AmbientLight`), le nom, la position, la visibilité (une lumière : toujours vraie), le nom du groupe et le fichier
-(`model("hero.glb")` : le chemin ; `object("props/rocher")` : le nom). `objects`, `objectCount` et `find` sont publics : un
+`PointLight`, `AmbientLight`), le nom, la position, la visibilité (une lumière : toujours vraie), le nom du groupe, le fichier
+(`model("hero.glb")` : le chemin ; `object("props/rocher")` : le nom) et `active` (faux après `setActive(false)`). `objects`, `objectCount` et `find` sont publics : un
 `Monitor` les lit sur la scène en cours.
 
 ```cpp
