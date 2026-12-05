@@ -10,6 +10,7 @@
 #   make debug        build debug binary
 #   make release      build release binary
 #   make game         rebuild only the reloadable game library (src/game/), while the program runs
+#   make test-scenes  simple API : play every scene (debug, no window), learn what each one loads (assets/preload.learned.json)
 #   make run          run last built binary
 #   make clean        remove objects + Generated/
 #   make fclean       remove objects, Generated/, and bin/
@@ -347,6 +348,40 @@ else
 assets:
 	@echo "assets: no $(ASSETS_DIR)/ folder in this project (or this engine has no tools/assets): nothing to compile" >&2; exit 1
 endif
+
+# ── Preload learned by playing (API-33) ───────────────────────────────────────
+# A game of the simple API (OROSMO_SCENES or addScene in src/) learns in its debug and dev builds what each scene loads, in
+# $(ASSETS_DIR)/preload.learned.json (versioned with the project ; the game reads OROSMO_PRELOAD of config.mk : `learn`).
+#   make test-scenes   plays every scene of the debug build, without a window, and completes that file ;
+#   make release       with `test` in OROSMO_PRELOAD : test-scenes first (a failure is a warning : the build goes on with the
+#                      file as it was) ; the file is copied beside the final program ($(ASSETS_OUT), with the compiled assets) ;
+#                      then the final program names the scenes never analysed (--check-preload, warnings only).
+OROSMO_PRELOAD    ?= learn test
+PRELOAD_FILE      := $(ASSETS_DIR)/preload.learned.json
+PRELOAD_TEST_ARGS ?= --headless
+SIMPLE_GAME       := $(if $(shell grep -rlE 'OROSMO_SCENES|addScene' $(SRC_DIR) 2>/dev/null),1)
+_PRELOAD_TEST     := $(and $(SIMPLE_GAME),$(filter release,$(BUILD_TYPE)),$(filter test,$(OROSMO_PRELOAD)),preload-test)
+_PRELOAD_RELEASE  := $(and $(SIMPLE_GAME),$(filter release,$(BUILD_TYPE)),preload-release)
+all debug dev release: $(_PRELOAD_RELEASE)
+
+.PHONY: test-scenes preload-test preload-release
+test-scenes:
+	@$(if $(SIMPLE_GAME),:,echo "test-scenes: no scene of the simple API in $(SRC_DIR)/ (OROSMO_SCENES, addScene)" >&2; exit 1)
+	@$(MAKE) --no-print-directory BUILD_TYPE=debug debug
+	./$(_DBG_BIN) --test-scenes $(PRELOAD_TEST_ARGS)
+
+preload-test:
+	@echo "preload: make test-scenes before the final build (OROSMO_PRELOAD = $(OROSMO_PRELOAD))"
+	@{ $(MAKE) --no-print-directory BUILD_TYPE=debug debug && ./$(_DBG_BIN) --test-scenes $(PRELOAD_TEST_ARGS); } \
+	    || echo "warning: preload: make test-scenes failed (above) : the final build goes on with $(PRELOAD_FILE) as it was" >&2
+
+ifneq ($(_PRELOAD_TEST),)
+$(ASSETS_STAMP): | $(_PRELOAD_TEST)
+endif
+
+preload-release: $(TARGET) $(ASSETS_GOAL) | $(_PRELOAD_TEST)
+	@if [ -f "$(PRELOAD_FILE)" ]; then mkdir -p "$(ASSETS_OUT)" && cp "$(PRELOAD_FILE)" "$(ASSETS_OUT)/"; fi
+	@./$(TARGET) --check-preload || echo "warning: preload: $(TARGET) --check-preload failed" >&2
 
 # run-debug / run-dev / run-release: build the requested variant if needed, then run it.
 # BUILD_TYPE is set at parse time via the findstring block above, so $(TARGET) already
