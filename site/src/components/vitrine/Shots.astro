@@ -1,7 +1,8 @@
 ---
 // « Ce que le moteur dessine aujourd'hui » : captures du moteur, sans retouche ; chaque légende donne l'option ou la
-// scène qui la reproduit. Fig. 2 à 4 : démo du dépôt ; Fig. 2 et 3 : paysage généré par le code (--scene valley-dusk et
-// valley, apps/demo/src/Scene/valley_layout.cpp), commandes complètes dans site/README.md. Fig. 5 et 6 : projet de l'API simple fait
+// scène qui la reproduit. Fig. 2 et 3 : paysage généré par le code dans la démo du dépôt (--scene valley-dusk et
+// valley, apps/demo/src/Scene/valley_layout.cpp). Fig. 4 : écran de réglages de l'exemple complet
+// (tools/engine-sdk/examples/complet/). Commandes complètes dans site/README.md. Fig. 5 et 6 : projet de l'API simple fait
 // pour M15 (commun/rendus/README.md de la maquette, recopié dans site/README.md).
 // Fig. 6 : WebP animé (public/captures/, réduit : 800 × 450, 15 images/s) chargé en loading="lazy" ; sous
 // prefers-reduced-motion, l'image fixe le remplace (<picture>, sans JavaScript).
@@ -9,7 +10,7 @@ import { Image, getImage } from 'astro:assets';
 import ImageTheme from './ImageTheme.astro';
 import post from '../../assets/captures/vallee-crepuscule.webp';
 import ombres from '../../assets/captures/vallee-ombres.webp';
-import focus from '../../assets/captures/ui-controls-focus.webp';
+import reglages from '../../assets/captures/ecran-reglages.webp';
 import instClair from '../../assets/rendus/orosmo-instances-clair-1600x900.webp';
 import instChaude from '../../assets/rendus/orosmo-instances-sombre-1600x900.webp';
 import danseClair from '../../assets/rendus/orosmo-foule-danse-clair-960x540-fixe.webp';
@@ -58,14 +59,14 @@ const altDanse =
       </figure>
       <figure class="shot reveal" style="--delay:180ms">
         <Image
-          src={focus}
+          src={reglages}
           widths={[640, 1280]}
           sizes="(max-width: 760px) 92vw, 28rem"
           loading="lazy"
-          alt="Capture de l’interface orosmo::ui en thème argile, la nuit chaude du site : panneaux brun chaud aux coins arrondis, titre en Fraunces ; onglet Controls avec boutons radio, curseur double terre cuite, champ de texte et éditeur multiligne ; l’option Medium porte l’anneau de focus orangé."
+          alt="Capture du moteur : l’écran de réglages d’un jeu, en thème argile. À gauche, un panneau brun chaud : titre « Réglages » en Fraunces, onglets Son, Image et Commandes ; onglet Son ouvert, trois curseurs terre cuite, Volume général à 80, Musique à 65, Effets à 90, le premier entouré de l’anneau de focus orangé ; en bas, les touches Échap et Tab et les boutons Par défaut et Retour. À droite, la scène 3D : un cube orange, des galets terre cuite, crème et vert mousse, des rochers et leurs ombres sur un sol brun."
         />
         <figcaption>
-          <span class="fig-label"><b>Fig. 4 · Capture</b></span><span>Interface <code>.cui</code>, thème argile, anneau de focus : <code>--ui full --tab controls --theme argile</code></span>
+          <span class="fig-label"><b>Fig. 4 · Capture</b></span><span>Écran de réglages en <code>.cui</code>, thème argile, sur la scène 3D de l’exemple complet : <code>make exemple-run ARGS="--scene reglages"</code>, <code>reglages.txt</code> : général 80, musique 65, effets 90, compteur 0</span>
         </figcaption>
       </figure>
     </div>

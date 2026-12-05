@@ -20,6 +20,8 @@
         "font.size.small": 13,
         "font.size.body": 15,
         "font.size.title": 23,
+        "font.size.heading": 17,
+        "font.size.display": 40,
         "border.focus": 3,
         "focus.ringGap": 3,
         "shadow.size": 22,
@@ -61,6 +63,9 @@
         "default": {"font": "text"},
         "panel": {"border": "color.line", "radius": "radius.large"},
         "title": {"font": "title"},
+        "display": {"font": "title"},
+        "settingName": {"font": "strong"},
+        "keycap": {"font": "strong"},
         "dialog": {"border": "color.line", "radius": "radius.large"},
         "dialogTitle": {"font": "title"},
         "button": {
@@ -69,10 +74,20 @@
             "padding": "space.button",
             "states": {"hover": {"border": "color.outlineHover"}}
         },
+        "buttonPrimary": {
+            "font": "strong",
+            "radius": "radius.medium",
+            "padding": "space.button"
+        },
         "checkbox": {"radius": "radius.check"},
         "textField": {"padding": "space.field"},
         "slider": {
             "accent": "color.fill",
+            "states": {"hover": {"accent": "color.fillHover"}, "pressed": {"accent": "color.fillHover"}}
+        },
+        "settingSlider": {
+            "accent": "color.fill",
+            "width": 30,
             "states": {"hover": {"accent": "color.fillHover"}, "pressed": {"accent": "color.fillHover"}}
         },
         "tab": {"font": "strong", "radius": "radius.small"},

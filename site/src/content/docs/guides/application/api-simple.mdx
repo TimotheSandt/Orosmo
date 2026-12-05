@@ -662,6 +662,10 @@ setSoundsVolumeOf(voiture, 0.3f);                        // ses sons, présents 
 Les volumes et les catégories sont ceux du jeu : ils restent d'une scène à l'autre. **Un changement de scène arrête tous
 les sons**, ceux des `Monitor` compris.
 
+Un écran de réglages qui les donne au joueur (curseurs 0 à 100 %, gardés dans un fichier et appliqués au lancement par
+`game.setVolume`) : `scenes/reglages.hpp` de l'exemple complet (`tools/engine-sdk/examples/complet/`, bouton « Réglages » du
+menu).
+
 ### Auditeur
 
 La caméra par défaut. `setListener(position, direction)` le place ailleurs (jusqu'à la fin de la scène),

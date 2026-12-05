@@ -160,6 +160,9 @@ passer), pendant un glissement commencé sur l'interface, ou si une fenêtre mod
 quand un champ de texte a le focus.
 
 Un exemple complet de menu (Échap, Quitter, changement de thème) est dans [Écrire une vue en .cui](/guides/interface/langage-cui/#exemple--un-menu-qui-souvre-avec-échap).
+Un écran de réglages de jeu (onglets Son, Image, Commandes ; curseurs, boutons radio, cases, touches en étiquettes ; thème
+`argile`) : `src/ReglagesView.cui` de l'exemple complet de l'API simple (`tools/engine-sdk/examples/complet/`), la Fig. 4 de
+l'accueil du site.
 
 ## Limites
 
