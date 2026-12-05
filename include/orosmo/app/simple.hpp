@@ -980,7 +980,8 @@ class Scene
     virtual void onSceneReady([[maybe_unused]] std::string_view scene) {}
 
     // API-29 : on the new code, after a reload that kept the values of the scene (`OROSMO_KEEP`, simple_reload.hpp). The threads of
-    // `every` / `startThread` were stopped by the reload : start them again here.
+    // `every` / `startThread` were stopped by the reload, the waits of `after` and the `Sound::onEnd` dropped (API-31) : start
+    // them again here.
     virtual void reloaded() {}
 
     // API-29 : a scene is given room to spare, so that the next version of its code can be built in the same place (the views
@@ -1575,6 +1576,9 @@ class Game
     void noteShape(Entity shape, Vec3 halfExtents); // the size of an obstacle
     void updateAudio(float dt);                     // places, obstacles, destroyed objects ; without a device, time goes by
     void stopAllSounds();                           // change of scene
+    // API-31 : the sounds over are forgotten and their `onEnd` called ; false when one of those detached the game.
+    bool endSounds();
+    void dropSoundCallbacks(); // reload of the scenes : no code of the old library is kept
     // API-31 : the waits of `after` of `scene` that the clock of the steps reached ; false when one of those detached the game.
     bool runWaits(Scene &scene);
     void closeAudio();                              // detach

@@ -6,6 +6,7 @@
 #include <orosmo/scene/entity.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -66,6 +67,13 @@ namespace detail
 struct SoundState;
 }
 
+// Why a sound ended (API-31, `Sound::onEnd`).
+enum class SoundEnd : std::uint8_t
+{
+    Finished, // played to its end by itself (a sound that loops never is)
+    Stopped,  // `stop`, `fadeOut`, `stopSounds...`, cut by the `maxVoices` of a declared sound or by an `AfterDestroy`
+};
+
 // A sound being played, to keep or to forget : copies name the same one. Once over or stopped, every call does nothing.
 // Main thread only, like the rest of the engine.
 class Sound
@@ -85,6 +93,16 @@ class Sound
     std::string file() const;    // as given to `play...`
     std::string category() const;
     orosmo::scene::Entity object() const; // of `playSoundOn` (null : none, or destroyed)
+
+    // API-31 : `code` runs once when this sound has played to its end by itself (`SoundEnd::Finished`) : not when it is stopped,
+    // and never for a sound that loops. The second form runs at every end, with why. On the main thread, after `update` of the
+    // scene and the monitors (before the picture is drawn), at the first picture that sees the sound over : at most one picture
+    // after its last sample. Again : replaces the previous one. On an empty `Sound`, or one already seen over : nothing.
+    // Dropped, never run : at a change of scene (every sound stops then, those of the monitors too), at a reload of the scenes
+    // (no code of the old library is kept : set it again in `reloaded()`), at `Game::detach`. So it never runs after the scene
+    // that set it is gone. Chains : `playMusic("theme.ogg", {.loop = false}).onEnd([this] { ... })`.
+    Sound &onEnd(std::function<void()> code);
+    Sound &onEnd(std::function<void(SoundEnd why)> code);
 
   private:
     friend class Game;
