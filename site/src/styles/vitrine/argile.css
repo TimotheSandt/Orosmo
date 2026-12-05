@@ -329,13 +329,16 @@ button.rv[aria-expanded="true"] { background: var(--accent); color: var(--on-acc
 @media (max-width: 560px) { .step-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); } .step-list [role="tab"] { white-space: normal; text-align: left; } }
 .shot__frame { position: relative; }
 
-/* Piliers : feuilles pliées qui se déplient en arrivant */
-.pillars { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-5); perspective: 1100px; }
+/* Piliers : feuilles pliées qui se déplient en arrivant. La perspective est dans la transformation de chaque carte
+   (perspective(), point de fuite au haut de la carte), pas sur la grille : avec `perspective` sur .pillars, Chrome compte
+   des cartes basculées vers l'arrière une zone de défilement plus large que leur image (G747 : 7 à 13 px de défilement
+   horizontal entre ~1000 et 1200 px tant que les cartes n'étaient pas dépliées). */
+.pillars { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-5); }
 .pillars .card { position: relative; background-image: linear-gradient(to bottom, transparent 50%, color-mix(in srgb, var(--shade) 30%, transparent) 50%, transparent 58%); }
 .pillars .card:nth-child(2n) { border-radius: var(--r-pebble-2); }
-.js .pillars .fold { transform-origin: 50% 0; transform: rotateX(-86deg); opacity: 0; }
+.js .pillars .fold { transform-origin: 50% 0; transform: perspective(1100px) rotateX(-86deg); opacity: 0; }
 .js .pillars .fold.is-in { animation: unfold 900ms var(--e-settle) both; animation-delay: var(--delay, 0ms); }
-@keyframes unfold { 0% { transform: rotateX(-86deg); opacity: 0; } 30% { opacity: 1; } 65% { transform: rotateX(8deg); } 100% { transform: none; opacity: 1; } }
+@keyframes unfold { 0% { transform: perspective(1100px) rotateX(-86deg); opacity: 0; } 30% { opacity: 1; } 65% { transform: perspective(1100px) rotateX(8deg); } 100% { transform: none; opacity: 1; } }
 .stretch { color: inherit; text-decoration: none; }
 .stretch::after { content: ""; position: absolute; inset: 0; border-radius: inherit; }
 .stretch:hover { color: var(--accent); }
