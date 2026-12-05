@@ -896,7 +896,7 @@ publiés ensemble ; `init` rejeté : seule la file est remise (G405).
 | G654 | Niveaux de détail automatiques : sommets partagés, pas d'attributs | Hérité de `bake.hpp` : la simplification ne regarde que les positions (coutures d'UV et de normales non protégées) et les niveaux d'un maillage partagent les sommets du niveau 0 ; un `autoLod` d'ombre refait un maillage de base cuit à part (plus gros fichier). Un niveau que la simplification n'atteint pas est abandonné. Les copies des niveaux dans un `LoadedObject` ne partagent pas la mémoire des images (une copie des octets KTX2 par niveau). | Compactage des sommets, partage des images |
 | G655 | Un groupe est chargé en entier | `loadGroup` lit tous ses objets d'un coup ; `readGroupIndex` donne l'index seul pour un chargement à la demande, mais aucun chargeur progressif ni rechargement à chaud (JSON, `.asset`) n'existe. Les chemins sont relatifs au dossier d'assets, pas au système de fichiers virtuel (`Vfs`). Windows et macOS : compilation de l'outil et chemins non vérifiés ici. | Lot dédié |
 
-## Ajouts de M15, site vitrine et documentation (G731 à G743)
+## Ajouts de M15, site vitrine et documentation (G731 à G746)
 
 Site vitrine « Argile » et documentation habillée (`site/`, `docs/releases/M15.md`, A114). G731 à G736 sont des **limites
 du moteur vues en faisant les rendus du site** (projet de l'API simple, Orosmo 0.7.0 debug, Vulkan et OpenGL, Intel Arc,
