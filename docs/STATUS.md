@@ -59,12 +59,12 @@ en-têtes autonomes, mathématiques déterministes, bibliothèque de jeu sans é
 
 | Page | HTML (gzip -9) | JS minifié (gzip) | CSS | Reçu au chargement | Reçu après défilement |
 | --- | --- | --- | --- | --- | --- |
-| Accueil | 78,5 Ko (17,5 Ko) | **15,5 Ko** (5,8 Ko), plus 0,46 Ko en ligne (thème) : sous le plafond de 20 Ko | 54,4 Ko | 369 Ko (dont polices 191 Ko, images 24 Ko) | 768 Ko (images 424 Ko, dont la foule animée 405 Ko, chargée à l'approche) |
+| Accueil | 78,5 Ko (17,5 Ko) | **15,5 Ko** (5,8 Ko), plus 0,46 Ko en ligne (thème) : sous le plafond de 20 Ko | 54,4 Ko | 369 Ko (dont polices 191 Ko, images 24 Ko) | 855 Ko (images 511 Ko, dont la foule animée 492 Ko, chargée à l'approche) |
 | Doc (`/docs/`) | 53,4 Ko (10,2 Ko) | 6,3 Ko de Starlight, plus la recherche à la demande | 71,3 Ko | — | 323 Ko (polices 73 Ko) |
 
 Images de la vitrine (provenance et commandes : `site/README.md`) : mascotte 21,9 et 16,5 Ko ; instanciation 202 et 209 Ko
-(WebP qualité 85) ; foule animée 405 et 372 Ko (800 × 450, 15 i/s, qualité 55 ; 1,36 et 1,12 Mo à l'origine, G739) ;
-images fixes de la foule 29,6 et 23,1 Ko.
+(WebP qualité 85) ; foule animée avec bras et jambes 492 et 474 Ko (800 × 450, 15 i/s, qualité 55 ; 2,06 et 1,86 Mo à l'origine, sans perte, G739 ;
+les poids après défilement sont recalculés à partir de ces fichiers) ; images fixes de la foule 33,1 et 29,1 Ko.
 
 **Contrastes de la documentation** (WCAG 2.x, calculés) : texte 12,0:1 (clair) et 11,9:1 (nuit chaude) ; titres 14,7 et
 15,6 ; texte secondaire 6,8 et 8,3 ; liens 5,7 et 7,8 (5,2 et 6,6 sur une surface) ; bouton 5,7 et 6,4 ; bords de contrôle
