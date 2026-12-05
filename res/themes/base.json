@@ -23,7 +23,9 @@
         "shadow.size": 10,
         "shadow.offset": 3,
         "control.size": 18,
-        "scrollbar.size": 6
+        "scrollbar.size": 6,
+        "color.danger": "#c0392b",
+        "color.onDanger": "#ffffff"
     },
     "widgets": {
         "default": {

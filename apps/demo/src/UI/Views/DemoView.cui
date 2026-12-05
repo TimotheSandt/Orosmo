@@ -53,7 +53,7 @@ view DemoView {
                 Label("3D scene + orosmo::ui showcase").variant("caption")
                 HBox {
                     Button("Resume 3D (Esc)").onClick(state.requestCloseUi).width(.fill).id("resumeButton")
-                    Button("Quit").onClick(state.requestQuit).style(background: "#c0392b", foreground: "#ffffff").id("quitButton")
+                    Button("Quit").onClick(state.requestQuit).style(background: "color.danger", foreground: "color.onDanger").id("quitButton")
                 }
                 Separator()
                 Label("Theme").variant("caption")
