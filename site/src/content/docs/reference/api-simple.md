@@ -235,7 +235,7 @@ Une scène déclare ce qu'elle utilisera dans `static void preload(Preload &p)`,
 | `SceneProgress Game::sceneProgress(std::string_view scene) const` ; `SceneProgress sceneProgress(std::string_view name) const` [S] | `state` (`PrepareState::None`, `Preparing`, `Ready`, `Failed`), `fraction` (0 à 1, ne fait que croître, 1 quand prête), `done` / `total` (étapes : chaque élément lu puis fait, et le préchauffage), `current` (ce qui est lu ou fait), `error` (le message, avec le fichier et le dossier), `ready()`. |
 | `void Game::dropPreparedScene(std::string_view scene)` [FP] ; même nom sur `Scene` [S, FP] | Arrête le fil (même en pleine lecture) et libère ce qui a été fait. |
 | `Game &Game::setPrepareBudget(float milliseconds)` ; `float prepareBudget() const` | Temps du fil principal donné aux préparations à chaque image (4 ms par défaut, 0 : une étape par image). Au moins une étape par image ; une étape (un modèle, une texture) peut durer plus. |
-| `LoadStats Game::loadStats() const` | Depuis `attach` : `fromFiles` (modèles, objets, groupes, textures, sons lus depuis leur fichier par le fil principal), `fromPreparation` (pris d'une préparation à la place), `preparations`. |
+| `LoadStats Game::loadStats() const` | Depuis `attach` : `fromFiles` (modèles, objets, groupes, textures, sons lus depuis leur fichier par le fil principal), `fromPreparation` (pris d'une préparation à la place), `preparations` ; lot 32 : `arrivedLate` (demandés par une scène lancée par `desyncStart` avant d'être faits, faits à leur arrivée, comptés aussi dans `fromPreparation`), `soundsSkipped` (sons pas joués car leur fichier était encore en lecture). |
 
 Ce qui est fait : les modèles (`addAnimatedModel`, autant que `copies`, niveaux de détail compris), les textures (dans le cache
 de textures, les images décodées par le fil), les sons (dans le cache des sons), puis le préchauffage des formes
@@ -248,13 +248,14 @@ vers cette scène charge alors comme sans préparation (et l'erreur arrête le j
 ### Changer vers une scène pas prête (lot 28)
 
 ```cpp
-enum class WhileLoading : std::uint8_t { Default, Stay, LoadingScene, StartAnyway };
+enum class WhileLoading : std::uint8_t { Default, Stay, LoadingScene, StartAnyway, DesyncStart };
 struct SceneChange {
     WhileLoading whileLoading = WhileLoading::Default; // Default : le choix du jeu
     std::string loadingScene{};                        // à la place de celle du jeu ; donnée seule : LoadingScene
 };
 changeScene("balle", {.loadingScene = "chargement"});
 changeScene("niveau", {.whileLoading = WhileLoading::StartAnyway});
+desyncStart("niveau"); // lot 32 : changeScene("niveau", {.whileLoading = WhileLoading::DesyncStart})
 ```
 
 | Signature | Rôle / contraintes |
@@ -262,7 +263,8 @@ changeScene("niveau", {.whileLoading = WhileLoading::StartAnyway});
 | `Game &Game::setLoadingScene(std::string scene)` ; `const std::string &loadingScene() const` | La scène de chargement du jeu (une scène de `addScene`) ; choisit aussi `LoadingScene` par défaut. Vide : aucune (`Stay`). Avant ou après `run` / `attach`. Inconnue au moment de s'en servir : le jeu s'arrête (« no loading scene named »). |
 | `Game &Game::setWhileLoading(WhileLoading)` ; `WhileLoading whileLoading() const` | Le défaut de `changeScene` (`Default` : `Stay`, ou `LoadingScene` si une scène de chargement est réglée). |
 | `virtual void loading(const SceneProgress &progress, float dt)` | Scène lancée avec `StartAnyway` : à chaque image à la place d'`update`, jusqu'à ce qu'elle soit prête ; pas de `fixedUpdate`. Ce qu'elle crée reste. |
-| `virtual void onSceneReady(std::string_view scene)` | Une fois, au début de l'image où la préparation de `scene` devient prête, sur la scène en cours (si elle a démarré) et les monitors, avant le changement de scène. Pas appelé en cas d'échec. |
+| `virtual void onSceneReady(std::string_view scene)` | Une fois, au début de l'image où la préparation de `scene` devient prête, sur la scène en cours (si elle a démarré) et les monitors, avant le changement de scène. Pas appelé en cas d'échec. Lot 32 : une scène lancée par `desyncStart` reçoit son propre nom quand tout ce qu'elle a listé est arrivé. |
+| `void desyncStart(std::string name)` [S] | Lot 32 : `changeScene(name, {.whileLoading = WhileLoading::DesyncStart})`. Prête, ou rien à préparer : comme `changeScene`. |
 
 Seulement pour une scène qui a quelque chose à préparer (un `preload` non vide, ou des sons déclarés pas encore lus) et qui
 n'est pas prête ; sinon (rien à préparer, prête, en échec), le changement est immédiat quel que soit le mode.
@@ -272,6 +274,21 @@ n'est pas prête ; sinon (rien à préparer, prête, en échec), le changement e
 | `Stay` (défaut sans réglage) | la scène actuelle continue ; changement à l'image où c'est prêt | non (une scène non préparée démarre tout de suite et lit ses fichiers, G706) ; `changeSceneWhenReady` : oui |
 | `LoadingScene` | la scène de chargement (scène ordinaire, démarrée tout de suite ; déjà affichée : elle reste) lit `loadingTarget()` et `sceneProgress(loadingTarget())` ; le moteur part dès que c'est prêt | oui |
 | `StartAnyway` | la scène est faite, son `start` attend ; `loading(progress, dt)` à chaque image ; `Monitor::currentScene()` nul | oui |
+| `DesyncStart` (lot 32) | la scène démarre tout de suite (`start`, `update`, `fixedUpdate`) ; sa préparation continue dans le budget ; ce qui est listé et pas encore fait arrive ensuite (tableau ci-dessous) ; `sceneProgress(sceneName())` la suit | oui |
+
+Avec `DesyncStart`, pendant que la scène joue, pour ce qui est listé dans son `preload` et pas encore fait :
+
+| Appel | Ce qui se passe |
+| --- | --- |
+| `model(path)`, `object(name)`, forme avec `texture` | Un objet rendu tout de suite, à sa place, invisible et sans ombre (seulement une place) ; son maillage (et sa texture) est mis sur ce même objet à l'arrivée. Place, échelle, rotation, nom, groupe, sons dessus : tout de suite. `setVisible`, `setInstanced`, `setShadow`, `setShadowImportance`, `setShadowMaxDistance`, `setLod`, `setShadowLod`, `play` (rend `true`), `setAcoustic`, `removeAcoustic`, `inherit` : gardés, faits dans l'ordre à l'arrivée. Lecture (`visible()`, `animations`) : l'état présent. L'échelle du fichier d'un objet multiplie celle de l'objet à l'arrivée. Une forme texturée attend sa texture entière (pas de couleur unie d'abord). |
+| `loadGroup(name)` | Le `Group` tout de suite, vide et sans nom ; ses objets, son nom et ses `defaults` à l'arrivée. Les réglages posés entre-temps l'emportent sur les `defaults` ; un `move` / `setPosition` entre-temps est appliqué aux objets arrivés. Détruit ou dissous entre-temps : rien n'arrive. |
+| `playSound`, `playSoundAt`, `playSoundOn`, `playMusic` | Fichier encore en lecture : pas joué, `Sound` vide, avertissement une fois par fichier, `LoadStats::soundsSkipped`. |
+| ce qui n'est pas listé | Lu tout de suite sur le fil principal, comme sans préparation (message `LOG_INFO` une fois). |
+
+Quitter la scène arrête sa préparation et libère ce qu'elle n'a pas pris : rien n'arrive ensuite. Échec d'un fichier : `Failed`
+avec le message, le reste (et ce qui attendait) est lu sur le fil principal, un fichier manquant arrête le jeu comme `model`.
+Rechargement (lot 29) : `keep` garde ce qui attend (les réglages gardés sont du code du moteur, pas de la bibliothèque de jeu) ;
+`restart` relance la scène en `DesyncStart` avec la même préparation. Limites : G750 à G753. Décision : A116.
 
 Cas : un changement demandé pendant l'attente (par la scène de chargement aussi) la remplace, la scène attendue reste préparée ;
 préparation en échec : l'attente finit, la scène démarre en lisant ses fichiers (un fichier manquant arrête le jeu, comme

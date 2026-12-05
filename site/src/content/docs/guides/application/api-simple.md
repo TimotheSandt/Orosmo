@@ -94,7 +94,13 @@ data<Save>().score += 10;
 ## Préparer une scène sans figer le jeu
 
 Sans rien de plus, une scène lit ses fichiers (modèles, objets, groupes, textures, sons) dans son `start` : le jeu fige le temps
-du changement. Pour l'éviter, la scène déclare ce qu'elle utilisera, comme ses actions et ses sons :
+du changement. Pour l'éviter, la scène déclare ce qu'elle utilisera, comme ses actions et ses sons.
+
+**À quoi sert `preload`** : c'est la liste des fichiers que la scène va demander. Elle ne crée rien et ne change rien au code de
+`start` ; elle dit seulement au moteur quoi lire et fabriquer **avant** que la scène en ait besoin. Le moteur s'en sert pour
+préparer la scène pendant qu'une autre tourne (`prepareScene`), pour savoir s'il y a quelque chose à attendre au changement
+(`WhileLoading`), et, avec `desyncStart`, pour savoir ce qui peut arriver plus tard. Ce qui n'est pas dans la liste est lu au
+moment où la scène le demande, comme sans préparation : le jeu fige ce temps-là.
 
 ```cpp
 struct Level : Scene
@@ -134,7 +140,7 @@ comme avant, et l'erreur arrête le jeu comme avant. Une scène préparée et ja
 ### Changer vers une scène pas prête
 
 Quand `changeScene` vise une scène qui a quelque chose à préparer (un `preload`, ou des sons déclarés pas encore lus) et qui
-n'est pas prête, trois façons d'attendre, au choix (`WhileLoading`). Une scène prête, ou sans rien à préparer, démarre toujours
+n'est pas prête, quatre façons de faire, au choix (`WhileLoading`). Une scène prête, ou sans rien à préparer, démarre toujours
 tout de suite.
 
 **1. Un écran de chargement** : une scène ordinaire, montrée pendant la préparation. Le moteur passe à la scène attendue dès
@@ -169,7 +175,49 @@ struct Level : Scene
 };
 ```
 
-**3. La scène actuelle demande la suivante et choisit quand partir** (une porte qui s'ouvre, une fin de partie) :
+**3. La scène lancée tout de suite, et ce qu'elle a listé arrive pendant qu'elle joue** (`desyncStart`) : `start`, puis
+`update` et `fixedUpdate` comme d'habitude, dès l'image suivante. La préparation continue en même temps (dans le même budget par
+image) ; ce que la scène demande et qui n'est pas encore fait apparaît quand il l'est. À réserver à ce qui peut arriver en retard
+sans casser le jeu : décor, objets lointains, ambiance. Le sol, le joueur, ce que les règles touchent : mieux vaut les avoir prêts
+(ou ne pas les lister : ils sont alors lus tout de suite).
+
+```cpp
+desyncStart("level"); // = changeScene("level", {.whileLoading = WhileLoading::DesyncStart})
+
+struct Level : Scene
+{
+    static void preload(Preload &p) { p.model("modeles/arbre.glb"); p.group("rochers"); }
+    Entity arbre;
+    void start() override
+    {
+        plane({.size = {40.0f, 1.0f, 40.0f}});                                 // pas listé : là tout de suite
+        arbre = model("modeles/arbre.glb", {.position = {3.0f, 0.0f, 0.0f}});  // pas encore fait : vient plus tard
+        arbre.setName("arbre").setShadow(Shadow::Hero);                        // gardé, fait à son arrivée
+        loadGroup("rochers");                                                  // le groupe tout de suite, ses objets plus tard
+    }
+    void update(float) override
+    {
+        const SceneProgress p = sceneProgress(sceneName());                    // pour une petite barre
+    }
+    void onSceneReady(std::string_view scene) override { playMusic("sons/vent.ogg"); } // tout est arrivé
+};
+```
+
+- `model`, `object`, une forme avec `texture` : l'objet est rendu tout de suite, à sa place, mais invisible et sans ombre jusqu'à
+  l'arrivée de son maillage (une forme texturée attend sa texture : elle n'apparaît pas d'abord en couleur unie). Position,
+  échelle, rotation, nom, groupe et sons marchent tout de suite ; les autres réglages (`setShadow`, `setVisible`, `setLod`, `play`,
+  `setAcoustic`...) sont gardés et faits dans l'ordre à l'arrivée ; ce qu'on lit (`visible()`, `animations`) est l'état présent.
+- `loadGroup` : le `Group` tout de suite, vide ; ses objets arrivent avec son fichier. Ce que la scène a réglé sur le groupe
+  entre-temps l'emporte sur les `defaults` du fichier, un déplacement fait entre-temps les déplace.
+- Un son dont le fichier est encore en lecture (`playSound`, `playMusic`...) n'est **pas** joué (dit une fois dans le journal,
+  compté dans `loadStats().soundsSkipped`) : joué en retard, il tomberait à côté. Une ambiance se relance dans `onSceneReady`.
+- `onSceneReady(sceneName())` est appelé quand tout est arrivé ; `loadStats().arrivedLate` compte ce qui est arrivé après avoir
+  été demandé. Rien n'est lu sur le fil principal pour ce qui est listé.
+- Quitter la scène avant la fin arrête sa préparation : rien n'arrive ensuite. Un fichier qui manque : la préparation passe en
+  erreur, le reste est lu sur le fil principal comme sans préparation, et le fichier manquant arrête le jeu comme `model` l'a
+  toujours fait. Une scène prête, ou sans rien à préparer : `desyncStart` fait la même chose que `changeScene`.
+
+**4. La scène actuelle demande la suivante et choisit quand partir** (une porte qui s'ouvre, une fin de partie) :
 
 ```cpp
 prepareScene("level");                       // elle se prépare, le jeu continue
