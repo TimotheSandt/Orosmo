@@ -271,13 +271,22 @@ struct Driven32
     std::size_t models() const { return application->resources().animatedModels.size(); }
 };
 
-std::size_t said32(std::uint64_t since, std::string_view text)
+// Les messages qui contiennent `text`, répétitions comprises (un message identique à un précédent, d'un autre cas ou de l'autre
+// backend, est regroupé avec lui : on compte la différence).
+std::size_t said32(std::string_view text)
 {
     std::size_t count = 0;
-    for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(since))
+    for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(0))
         count += record.message.find(text) != std::string::npos ? record.repetition : 0;
     return count;
 }
+
+struct Said32
+{
+    std::string text;
+    std::size_t before = said32(text);
+    std::size_t now() const { return said32(text) - before; }
+};
 
 // L'ordre d'arrivée de l'arbre, du rocher, de la caisse et du groupe avec `--desync-delay 1..4 --desync-seed <seed>`.
 std::vector<int> arrivalOrder32(rhi::Backend backend, const std::string &seed)
@@ -396,11 +405,11 @@ TEST_SUITE("app/simple/gpu")
                 Driven32 d(backend);
                 d.seen().loadNowRock = true;
                 d.start("level");
-                const std::uint64_t mark = orosmo::core::Logger::LastSequence();
+                const Said32 forced{"loaded by force at picture"};
                 d.frame(); // le premier `update`
                 CHECK(d.seen().rockReadyAfterLoadNow); // dans le même appel
                 CHECK(d.game->loadStats().loadedNow == 1);
-                CHECK(said32(mark, "loaded by force at picture") == 1);
+                CHECK(forced.now() == 1);
                 d.untilReady();
                 CHECK(d.seen().arrivals.size() == 4);
                 CHECK(d.seen().groupMembers == 4);
@@ -418,14 +427,14 @@ TEST_SUITE("app/simple/gpu")
             Driven32 d(backend, {"--desync-delay", "3"});
             d.seen().playInUpdate = true;
             d.start("level");
-            const std::uint64_t mark = orosmo::core::Logger::LastSequence();
+            const Said32 skipped{"has not arrived yet"};
             d.frames(170); // 2,83 s
             Seen32 &seen = d.seen();
             CHECK(seen.arrivals.empty());
             CHECK(seen.musicArrivedAt < 0);
             CHECK_FALSE(seen.soundInUpdate); // pas encore arrivé : sauté
             CHECK(d.game->loadStats().soundsSkipped == 2);
-            CHECK(said32(mark, "has not arrived yet") == 1); // une fois par son
+            CHECK(skipped.now() == 1); // une fois par son
             d.frames(20); // 3,17 s
             CHECK(seen.arrivals.size() == 4);
             CHECK(seen.musicArrivedAt > 0);
@@ -469,10 +478,10 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(d.game->error().empty());
             }
             {
-                const std::uint64_t mark = orosmo::core::Logger::LastSequence();
+                const Said32 refused{"the debug tools are off"};
                 Driven32 d(backend, {"--desync-delay", "never"}, false); // comme le jeu final : refusée
                 d.start("level");
-                CHECK(said32(mark, "the debug tools are off") == 1);
+                CHECK(refused.now() == 1);
                 d.untilReady();
                 CHECK(d.seen().arrivals.size() == 4);
                 CHECK(d.game->error().empty());
@@ -512,14 +521,17 @@ TEST_SUITE("app/simple/gpu")
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(rhi::toString(backend));
-            const std::uint64_t mark = orosmo::core::Logger::LastSequence();
+            const Said32 animations{"animations at picture"};
+            const Said32 members{"Group::members at picture"};
+            const Said32 find{"find(\"no_such_object_api32\") at picture"};
+            const Said32 suggested{"create it in start()"};
             Driven32 d(backend);
             d.seen().readEarly = true;
             d.start("level");
-            CHECK(said32(mark, "animations at picture") == 1);
-            CHECK(said32(mark, "Group::members at picture") == 1);
-            CHECK(said32(mark, "find(\"no_such_object_api32\") at picture") == 1);
-            CHECK(said32(mark, "create it in start()") == 3);
+            CHECK(animations.now() == 1);
+            CHECK(members.now() == 1);
+            CHECK(find.now() == 1);
+            CHECK(suggested.now() == 3);
             d.untilReady();
             CHECK(d.game->error().empty());
         }
