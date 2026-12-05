@@ -1080,8 +1080,18 @@ class Scene
     // Such a call is refused ; debug and dev builds then stop the game with its name, the final build logs it once.
     // `code` runs once on its own thread ; it looks at `signal.requested()` or `signal.wait(seconds)` to end.
     void startThread(std::function<void(const StopSignal &signal)> code);
-    // `code` runs again and again on its own thread, `seconds` apart.
+    // `code` runs again and again on its own thread, `seconds` apart (seconds of the clock, not of the game).
     void every(float seconds, std::function<void()> code);
+
+    // ── Waiting in the game (API-31) ──
+    // `code` runs once, `seconds` of game time from now, on the main thread : it may use the engine (`playMusic`, objects,
+    // `changeScene`...), unlike `every`. Game time is the time of the physics steps (`fixedUpdate`) : it runs at the end of the
+    // first step that reaches it, after `fixedUpdate` of the scene and the monitors (from `update` or `start`, `after(0, ...)`
+    // waits for the next step ; from `fixedUpdate`, it runs at the end of this one). Precise to a step (1/60 s by default),
+    // the same at each run whatever the picture rate. Several due at the same step : in the order of their time, then of the
+    // calls. Dropped, never run, when the scene is left (a monitor's go on) and when a reload of the scenes keeps its values
+    // (as `every` : start them again in `reloaded()`). Seconds below 0 (or not a number) : 0. Main thread only.
+    void after(float seconds, std::function<void()> code);
 
     // ── Parallel loops the picture waits for (call them from `update` or `fixedUpdate`) ──
     // `fn(i)` for i in [0, count) on the threads of the game and this one ; returns when all is done. `fn` may use `position`,
@@ -1298,6 +1308,13 @@ class Scene
     Actions actions_;
     Sounds sounds_;
     Workers threads_;
+    // API-31 : the waits of `after`, in the order of the calls. Not moved to the new code by a reload (`Keeper::swapBase`).
+    struct Wait
+    {
+        double due = 0.0; // on the clock of the steps (`Game::stepClock_`)
+        std::function<void()> code;
+    };
+    std::vector<Wait> waits_;
 };
 
 // ── Monitor ──────────────────────────────────────────────────────────────────
@@ -1558,6 +1575,8 @@ class Game
     void noteShape(Entity shape, Vec3 halfExtents); // the size of an obstacle
     void updateAudio(float dt);                     // places, obstacles, destroyed objects ; without a device, time goes by
     void stopAllSounds();                           // change of scene
+    // API-31 : the waits of `after` of `scene` that the clock of the steps reached ; false when one of those detached the game.
+    bool runWaits(Scene &scene);
     void closeAudio();                              // detach
     std::shared_ptr<detail::SoundState> sounds_;
     void initAudio();

@@ -709,6 +709,11 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
                                                    const auto left = [this, &link] { return link->game == nullptr || app_ == nullptr; };
                                                    for (std::size_t i = 0; !left() && i < monitors_.size(); ++i)
                                                        monitors_[i]->fixedUpdate(static_cast<float>(step.dt));
+                                                   // API-31 : the waits of `after` this step reached, the scene's then the monitors'.
+                                                   if (!left() && scene_ && runWaits(*scene_))
+                                                       for (std::size_t i = 0; !left() && i < monitors_.size(); ++i)
+                                                           if (!runWaits(*monitors_[i]))
+                                                               break;
                                                    inFixedStep_ = false;
                                                    if (left()) // detached or reattached from a fixed step
                                                        return;
@@ -924,6 +929,7 @@ void Game::release(Scene &scene)
     scene.threads_.stopAll(); // before `stop()` : nothing else writes the scene any more
     if (std::exchange(scene.started_, false)) // API-28 : a scene that never started is not stopped
         scene.stop();
+    scene.waits_.clear(); // API-31 : never run once the scene is left (those `stop()` asked for too)
     app_->device().waitIdle(); // its meshes may still be in use by the GPU
     // The view first : its widgets and bindings may point into the scene.
     if (scene.monitor_)
@@ -2457,6 +2463,41 @@ void Scene::every(float seconds, std::function<void()> code)
         while (signal.wait(pause))
             code();
     });
+}
+
+void Scene::after(float seconds, std::function<void()> code)
+{
+    if (!allowedHere("after") || !code)
+        return;
+    const double wait = std::isfinite(seconds) && seconds > 0.0f ? static_cast<double>(seconds) : 0.0;
+    waits_.push_back({game_->stepClock_ + wait, std::move(code)});
+}
+
+bool Game::runWaits(Scene &scene)
+{
+    if (scene.waits_.empty())
+        return true;
+    // A step is a whole number of nanoseconds (1/60 s : 16 666 666 ns) : their sum falls short of the time asked by a few
+    // nanoseconds per step. A tenth of a millisecond of slack (a step lasts 1 ms at least) covers 150 000 steps of 60 per second.
+    constexpr double kSlack = 1.0e-4;
+    const double now = stepClock_ + kSlack;
+    std::vector<Scene::Wait> due;
+    std::erase_if(scene.waits_, [&](Scene::Wait &wait) {
+        if (wait.due > now)
+            return false;
+        due.push_back(std::move(wait));
+        return true;
+    });
+    // By their time, then in the order of the calls. Held here : the code may call `after` again, or the scene may go.
+    std::stable_sort(due.begin(), due.end(), [](const Scene::Wait &a, const Scene::Wait &b) { return a.due < b.due; });
+    const std::shared_ptr<Link> link = link_.lock();
+    for (Scene::Wait &wait : due)
+    {
+        wait.code();
+        if (!link || link->game == nullptr || app_ == nullptr) // detached by that code : the scene is gone
+            return false;
+    }
+    return true;
 }
 
 FrameStats Scene::frameStats() const { return game_->stats_; }
