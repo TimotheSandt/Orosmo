@@ -1147,6 +1147,8 @@ Keeper::Arguments Keeper::takeOptions(Game &game)
             }
             continue;
         }
+        if (i > 0 && (arg == "--test-scenes" || arg == "--check-preload")) // API-33 : read by `run` (`Game::learnOptions`)
+            continue;
         if (i > 0 && (arg == "--help" || arg == "-h"))
             out.help = true;
         r.arguments.push_back(argument);
@@ -1175,7 +1177,10 @@ void Keeper::printHelp()
                  "  --desync-delay S|A..B|never  debug and dev builds (refused in the final build): what Scene::desyncStart asks\n"
                  "                               arrives S seconds later, A to B seconds (drawn for each object), or never\n"
                  "                               (loadNow only)\n"
-                 "  --desync-seed N              the draw of --desync-delay A..B (default 1): the same seed, the same order\n";
+                 "  --desync-seed N              the draw of --desync-delay A..B (default 1): the same seed, the same order\n"
+                 "  --test-scenes                plays every scene 120 pictures without input, notes what each one loads in\n"
+                 "                               assets/preload.learned.json, then quits (make test-scenes, make release)\n"
+                 "  --check-preload              final build, no window: names the scenes never analysed, then quits\n";
 }
 
 } // namespace detail
