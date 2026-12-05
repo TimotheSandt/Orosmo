@@ -17,6 +17,8 @@
         "font.size.small": 13,
         "font.size.body": 15,
         "font.size.title": 19,
+        "font.size.heading": 16,
+        "font.size.display": 28,
         "border.width": 1,
         "border.focus": 2,
         "focus.ringGap": 2,
@@ -56,6 +58,11 @@
         "label": {"padding": 0},
         "title": {"fontSize": "font.size.title", "padding": 0},
         "caption": {"fontSize": "font.size.small", "foreground": "color.textMuted", "padding": 0},
+        "display": {"fontSize": "font.size.display", "padding": 0},
+        "settingName": {"fontSize": "font.size.heading", "padding": 0},
+        "settingRow": {"background": "color.surfaceRaised", "radius": "radius.medium", "padding": "space.large", "spacing": "space.large"},
+        "keycap": {"background": "color.control", "border": "color.outline", "borderWidth": "border.width", "radius": "radius.small",
+                   "padding": "space.small", "fontSize": "font.size.small"},
         "button": {
             "background": "color.control",
             "border": "color.outline",
@@ -68,6 +75,19 @@
                 "disabled": {"background": "color.controlDisabled"}
             }
         },
+        "buttonPrimary": {
+            "background": "color.primary",
+            "foreground": "color.onPrimary",
+            "border": "color.primary",
+            "borderWidth": "border.width",
+            "radius": "radius.small",
+            "padding": "space.medium",
+            "states": {
+                "hover": {"background": "color.primaryHover", "border": "color.primaryHover"},
+                "pressed": {"background": "color.primaryHover"},
+                "disabled": {"background": "color.controlDisabled", "foreground": "color.textDisabled"}
+            }
+        },
         "checkbox": {
             "background": "color.control",
             "border": "color.outline",
@@ -77,6 +97,14 @@
         },
         "slider": {
             "background": "color.control",
+            "radius": "radius.small",
+            "width": "control.size",
+            "states": {"hover": {"accent": "color.primaryHover"}, "pressed": {"accent": "color.primaryHover"}}
+        },
+        "settingSlider": {
+            "background": "color.field",
+            "border": "color.outline",
+            "borderWidth": "border.width",
             "radius": "radius.small",
             "width": "control.size",
             "states": {"hover": {"accent": "color.primaryHover"}, "pressed": {"accent": "color.primaryHover"}}
