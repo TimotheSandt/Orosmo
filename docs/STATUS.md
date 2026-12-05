@@ -349,7 +349,7 @@ rechargement (`Scene::waits_`, non repris par `swapBase`). `Sound::onEnd(std::fu
 (`Game::endSounds`, `src/app/simple_audio.cpp`) au plus une image après la fin ; oubliés au changement de scène
 (`stopAllSounds`), au rechargement (`Game::dropSoundCallbacks` dans `Keeper::takeVersion`) et à `detach`. Exemple « musique à
 intervalles aléatoires » dans le guide et la référence (et sa forme `Monitor` pour toute la partie). Décisions : A117.
-Manques : G740 à G742.
+Manques : G770 à G772.
 Tests : `tests/app/simple_timer_tests.cpp` : 4 cas `app/simple` sans GPU (même graine même suite, autre graine autre suite ;
 premiers nombres de la graine 42 figés ; bornes : entier compris des deux côtés, réel jamais égal à `max`, bornes échangées,
 égales, infinies, NaN, `int64` entier ; 4 fils en même temps) ; 6 cas `app/simple/gpu`, OpenGL et Vulkan (`after` : pas 1, 10,
@@ -368,7 +368,7 @@ cinq agents) après correction de `mk/engine.mk` (`TOOLS_TEMPLATE` ne suivait pa
 l'ancien modèle `--simple`, avec `started`) ; site : `npm run build` (79 pages), `check-links` (7 883 liens), `check-anchors`
 (2 371 ancres) verts (`check-extraits` n'existe pas sur cette branche) ; ASan + UBSan (après `make fclean` et `make demo-fclean`) :
 `demo-test-unit` 682 / 682 cas, cas GPU `API-31`, `API-29`, `API-15`, `API-28` 44 / 44 (13 602 assertions), aucun message.
-Non vérifié : Windows et macOS (G740 à G742), clang-format (absent du poste), essai dans une vraie fenêtre avec une carte son.
+Non vérifié : Windows et macOS (G770 à G772), clang-format (absent du poste), essai dans une vraie fenêtre avec une carte son.
 
 ## M8 lot L15 : démo, documentation, release (A79)
 
