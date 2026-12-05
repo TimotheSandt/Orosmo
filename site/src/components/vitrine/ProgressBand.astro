@@ -4,6 +4,7 @@
 // (bords et reflets pilotés par src/scripts/vitrine.ts), puis le tampon « Approuvé » se pose. Les nombres viennent de src/data/etat.json, écrit par
 // `npm run etat` depuis docs/02 (une seule source ; la CI vérifie qu'il est à jour).
 import etat from '../../data/etat.json';
+import { barre, masque, LARGEUR, HAUTEUR } from '../../data/parchemin';
 
 interface Props {
   id: string;
@@ -17,12 +18,20 @@ const parts = [
   { cle: 'partiel', n: etat.partiel, nom: 'Partiel' },
   { cle: 'absent', n: etat.absent, nom: 'Absent' },
 ];
+// Barres : une bande par part, qui suit le bord bas irrégulier du papier (et son ondulation, redessinée par vitrine.ts).
+let x = 0;
+const barres = parts.map((p) => {
+  const x0 = x;
+  x += (LARGEUR * p.n) / etat.suivies;
+  return { cle: p.cle, x0, x1: x, d: barre(x0, x) };
+});
 ---
 
 <div class="etat3" data-play="bande" id={id}>
   <div>
     <div
       class="bande"
+      style={`--bords:${masque()}`}
       role="img"
       aria-label={`État du moteur : ${etat.fait} fonctions faites, ${etat.partiel} partielles, ${etat.absent} absentes, sur ${etat.suivies} suivies`}
     >
@@ -35,6 +44,27 @@ const parts = [
             </div>
           ))
         }
+        <svg class="bande__barres" viewBox={`0 0 ${LARGEUR} ${HAUTEUR}`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
+          <defs>
+            <pattern id={`raies-${id}`} patternUnits="userSpaceOnUse" width="9" height="12" patternTransform="skewX(-40)">
+              <rect width="4.5" height="12" fill="var(--i-partiel)"></rect>
+            </pattern>
+            <pattern id={`points-${id}`} patternUnits="userSpaceOnUse" width="7.5" height={HAUTEUR}>
+              <rect x="1.5" y="0" width="3.5" height={HAUTEUR} rx="1.7" fill="var(--i-absent)"></rect>
+            </pattern>
+          </defs>
+          {
+            barres.map((b) => (
+              <path
+                class={`bande__barre bande__barre--${b.cle}`}
+                data-x0={b.x0.toFixed(2)}
+                data-x1={b.x1.toFixed(2)}
+                d={b.d}
+                fill={b.cle === 'fait' ? 'var(--i-fait)' : `url(#${b.cle === 'partiel' ? 'raies' : 'points'}-${id})`}
+              />
+            ))
+          }
+        </svg>
       </div></div>
       <div class="bande__rouleau"><i class="bande__bout bande__bout--haut"></i><i class="bande__bout bande__bout--bas"></i></div>
     </div>

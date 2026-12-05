@@ -335,19 +335,20 @@ main { counter-reset: sec; } .section--num { counter-increment: sec; }
     radial-gradient(130% 170% at 50% 50%, transparent 52%, var(--parch-2) 100%),
     linear-gradient(to bottom, rgb(255 255 255 / .22), transparent 28%, transparent 74%, rgb(90 55 20 / .12)),
     var(--grain), var(--parch);
-  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 100' preserveAspectRatio='none'%3E%3Cpath d='M0 3.8 L25 3.4 L50 2.1 L75 1.1 L100 2.8 L125 1.9 L150 -0.2 L175 2.3 L200 3.4 L225 2.2 L250 2.4 L275 3.1 L300 3.6 L325 1.4 L350 0.4 L375 2.9 L400 1.7 L425 0.5 L450 2.7 L475 3.5 L500 3.1 L525 1.9 L550 2.6 L575 3.6 L600 0.5 L625 0.5 L650 2.9 L675 1.9 L700 1.6 L725 2.5 L750 3.9 L775 3.4 L800 0.9 L825 2.4 L850 3.0 L875 0.3 L900 1.0 L925 2.6 L950 2.9 L975 2.3 L1000 2.1 L1000 97.3 L975 97.7 L950 100.1 L925 98.5 L900 96.5 L875 98.5 L850 97.9 L825 96.3 L800 96.6 L775 97.9 L750 99.0 L725 97.4 L700 97.9 L675 100.2 L650 97.8 L625 96.5 L600 97.7 L575 97.6 L550 97.0 L525 96.4 L500 98.5 L475 99.8 L450 97.2 L425 98.1 L400 99.4 L375 97.4 L350 96.5 L325 96.8 L300 98.1 L275 97.6 L250 96.4 L225 99.3 L200 99.7 L175 97.2 L150 97.9 L125 98.3 L100 97.5 L75 96.2 L50 96.5 L25 99.1 L0 97.9Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1000 100' preserveAspectRatio='none'%3E%3Cpath d='M0 3.8 L25 3.4 L50 2.1 L75 1.1 L100 2.8 L125 1.9 L150 -0.2 L175 2.3 L200 3.4 L225 2.2 L250 2.4 L275 3.1 L300 3.6 L325 1.4 L350 0.4 L375 2.9 L400 1.7 L425 0.5 L450 2.7 L475 3.5 L500 3.1 L525 1.9 L550 2.6 L575 3.6 L600 0.5 L625 0.5 L650 2.9 L675 1.9 L700 1.6 L725 2.5 L750 3.9 L775 3.4 L800 0.9 L825 2.4 L850 3.0 L875 0.3 L900 1.0 L925 2.6 L950 2.9 L975 2.3 L1000 2.1 L1000 97.3 L975 97.7 L950 100.1 L925 98.5 L900 96.5 L875 98.5 L850 97.9 L825 96.3 L800 96.6 L775 97.9 L750 99.0 L725 97.4 L700 97.9 L675 100.2 L650 97.8 L625 96.5 L600 97.7 L575 97.6 L550 97.0 L525 96.4 L500 98.5 L475 99.8 L450 97.2 L425 98.1 L400 99.4 L375 97.4 L350 96.5 L325 96.8 L300 98.1 L275 97.6 L250 96.4 L225 99.3 L200 99.7 L175 97.2 L150 97.9 L125 98.3 L100 97.5 L75 96.2 L50 96.5 L25 99.1 L0 97.9Z'/%3E%3C/svg%3E") 0 0 / 100% 100% no-repeat; }
+  -webkit-mask: var(--bords) 0 0 / 100% 100% no-repeat; mask: var(--bords) 0 0 / 100% 100% no-repeat; }
 /* reflets de l'ondulation pendant l'ouverture : bandes claires et sombres qui glissent, plus fortes près du rouleau */
 .bande__papier::before { content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none; opacity: var(--onde-a, 0);
   background: repeating-linear-gradient(90deg, transparent 0 18px, rgb(255 248 230 / .38) 42px, transparent 66px, rgb(80 45 15 / .16) 92px, transparent 118px) var(--onde-x, 0px) 0 / auto;
   -webkit-mask: linear-gradient(to right, transparent calc(var(--onde-m, 0px) - 300px), #000 var(--onde-m, 0px)); mask: linear-gradient(to right, transparent calc(var(--onde-m, 0px) - 300px), #000 var(--onde-m, 0px)); }
-.bande__part { position: relative; height: 100%; display: flex; flex-direction: column; justify-content: center; gap: .1rem; padding: 0 .7rem; min-width: 0; border-right: 2px dashed rgb(90 60 30 / .32); }
+.bande__part { position: relative; height: 100%; display: flex; flex-direction: column; justify-content: center; padding-bottom: .45rem; gap: .1rem; padding: 0 .7rem; min-width: 0; border-right: 2px dashed rgb(90 60 30 / .32); }
 .bande__part:last-child { border-right: 0; }
 .bande__part b { font: 650 clamp(1.4rem, 1.1rem + 1.2vw, 2rem)/1 var(--f-display); font-variation-settings: "SOFT" 100, "WONK" 1; font-variant-numeric: tabular-nums; }
 .bande__part span { font: 700 .72rem/1.2 var(--f-mono); text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bande__part::after { content: ""; position: absolute; left: 0; right: 0; bottom: 4px; height: 8px; opacity: .9; }
-.bande__part--fait { color: var(--i-fait); } .bande__part--fait::after { background: currentColor; }
-.bande__part--partiel { color: var(--i-partiel); } .bande__part--partiel::after { background: repeating-linear-gradient(135deg, currentColor 0 4px, transparent 4px 8px); }
-.bande__part--absent { color: var(--i-absent); } .bande__part--absent::after { background: radial-gradient(circle, currentColor 1.4px, transparent 1.8px) 0 50% / 7px 7px; }
+.bande__part--fait { color: var(--i-fait); }
+.bande__part--partiel { color: var(--i-partiel); }
+.bande__part--absent { color: var(--i-absent); }
+/* les barres suivent le bord bas irrégulier du papier (et son ondulation) : un SVG étiré sur tout le papier */
+.bande__barres { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: .92; }
 /* le rouleau : papier enroulé (cylindre éclairé de gauche), spirale visible en haut, embouts de bois */
 .bande__rouleau { position: absolute; top: -5px; bottom: -5px; left: calc(100% - var(--rw)); width: var(--rw); border-radius: 9px / 5px;
   background: linear-gradient(to right, var(--parch-2), var(--parch) 28%, #FFF6E2 42%, var(--parch) 58%, color-mix(in srgb, var(--parch-2) 70%, #5A3A1E) 100%);

@@ -5,6 +5,8 @@
    (src/config.ts) : plus de remplacement ici. Le thème partage la clé de Starlight (« starlight-theme ») : le choix fait
    dans la vitrine vaut aussi dans la documentation, et inversement. */
 
+import { barre, HAUTEUR, LARGEUR } from '../data/parchemin';
+
 const root = document.documentElement;
 const d = document;
 root.classList.remove('no-js');
@@ -265,20 +267,25 @@ const plays: Record<string, (el: HTMLElement) => void> = {
       const W = pap.offsetWidth;
       const H = pap.offsetHeight;
       const N = 28;
+      const barres = [...pap.querySelectorAll<SVGPathElement>('.bande__barre')];
       const draw = (k: number, t: number): void => {
         const p = deroule(k);
         const x = p * W;
         const A = 2.6 * Math.min(1, k / 0.1) * Math.pow(1 - k, 1.3); // amplitude (px), nulle au départ et à la fin
         const ph = t * 0.006;
+        const env = (xi: number): number => (xi > x ? 0 : A * Math.exp(-(x - xi) / 220)); // plus fort près du rouleau
+        const leveBas = (xi: number): number => env(xi) * (1 + Math.sin(xi / 34 - ph + 1.1)); // px relevés en bas
         const haut: string[] = [];
         const bas: string[] = [];
         for (let i = 0; i <= N; i++) {
           const xi = (x * i) / N;
-          const env = A * Math.exp(-(x - xi) / 220); // plus fort près du rouleau
-          haut.push(`${xi.toFixed(1)}px ${(env * (1 + Math.sin(xi / 34 - ph))).toFixed(2)}px`);
-          bas.push(`${xi.toFixed(1)}px ${(H - env * (1 + Math.sin(xi / 34 - ph + 1.1))).toFixed(2)}px`);
+          haut.push(`${xi.toFixed(1)}px ${(env(xi) * (1 + Math.sin(xi / 34 - ph))).toFixed(2)}px`);
+          bas.push(`${xi.toFixed(1)}px ${(H - leveBas(xi)).toFixed(2)}px`);
         }
         pap.style.clipPath = `polygon(${haut.join(',')},${bas.reverse().join(',')})`;
+        // les barres suivent le bord bas, ondulation comprise (repère 1000 × 100 du SVG)
+        const leve = (xv: number): number => (leveBas((xv * W) / LARGEUR) * HAUTEUR) / H;
+        barres.forEach((b) => b.setAttribute('d', barre(+(b.dataset.x0 || 0), +(b.dataset.x1 || 0), leve)));
         pap.style.setProperty('--onde-a', (A / 2.6).toFixed(3));
         pap.style.setProperty('--onde-x', `${(ph * 34).toFixed(1)}px`);
         pap.style.setProperty('--onde-m', `${x.toFixed(1)}px`);
@@ -295,6 +302,7 @@ const plays: Record<string, (el: HTMLElement) => void> = {
         if (k < 1) requestAnimationFrame(frame);
         else {
           pap.style.clipPath = '';
+          barres.forEach((b) => b.setAttribute('d', barre(+(b.dataset.x0 || 0), +(b.dataset.x1 || 0))));
           ['--onde-a', '--onde-x', '--onde-m'].forEach((v) => pap.style.removeProperty(v));
           rol.style.left = '';
           rol.style.transform = '';
