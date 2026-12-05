@@ -93,7 +93,7 @@ struct Balle : oro::Scene
 
     void update(float) override⟦5⟧
     {
-        if (started("sauter"))⟦·5⟧
+        if (pressed("sauter"))⟦·5⟧
             std::fill(…);
     }
 };''')], renvois=[
@@ -101,7 +101,7 @@ struct Balle : oro::Scene
         ('c-s2', 2, 'Cette scène fait sa physique 240 fois par seconde.'),
         ('c-s2', 3, 'Les réglages se chaînent sur l’objet : ici, son ombre.'),
         ('c-s2', 4, 'Le pas fixe. Orosmo n’a <strong>pas de moteur physique</strong> : la gravité s’écrit ici, et <code>parallelFor</code> répartit les balles entre plusieurs fils.'),
-        ('c-s2', 5, '<code>update()</code> : une fois par image. <code>started</code> ne voit qu’une fois chaque appui sur l’action « sauter » (Espace ou A, déclarée dans <code>actions()</code>).'),
+        ('c-s2', 5, '<code>update()</code> : une fois par image. <code>pressed</code> ne voit qu’une fois chaque appui sur l’action « sauter » (Espace ou A, déclarée dans <code>actions()</code>).'),
     ]),
     dict(tab='Changer de scène', title='Changer de scène depuis un menu', blocks=[
         ('src/scenes/menu.hpp', 'c-s3', 'cpp', '''\
@@ -118,7 +118,7 @@ void start() override
 void update(float dt) override
 {
     // …
-    if (etat.demande == "quitter" || started("retour"))
+    if (etat.demande == "quitter" || pressed("retour"))
         quit();
     else if (!etat.demande.empty())
         changeScene(etat.demande);⟦4⟧

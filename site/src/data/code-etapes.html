@@ -60,11 +60,11 @@
 
     <span class="tok-kw">void</span> <span class="tok-fn">update</span>(<span class="tok-kw">float</span>) <span class="tok-kw">override</span><span class="rv" aria-hidden="true">5</span>
     {
-        <span class="tok-kw">if</span> (<span class="tok-fn">started</span>(<span class="tok-st">"sauter"</span>))
+        <span class="tok-kw">if</span> (<span class="tok-fn">pressed</span>(<span class="tok-st">"sauter"</span>))
             <span class="tok-ty">std</span>::<span class="tok-fn">fill</span>(<span class="tok-el" title="code omis">…</span>);
     }
 };</code></pre></div></div>
-<div class="renvois-col"><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s2" data-lines="3"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span><code>start()</code> : une fois, à l’entrée dans la scène. On y crée les objets, pas dans le constructeur.</p></li><li data-pre="c-s2" data-lines="6"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Cette scène fait sa physique 240 fois par seconde.</p></li><li data-pre="c-s2" data-lines="9"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>Les réglages se chaînent sur l’objet : ici, son ombre.</p></li><li data-pre="c-s2" data-lines="13,16"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>Le pas fixe. Orosmo n’a <strong>pas de moteur physique</strong> : la gravité s’écrit ici, et <code>parallelFor</code> répartit les balles entre plusieurs fils.</p></li><li data-pre="c-s2" data-lines="21,23"><span class="rv" aria-hidden="true">5</span><p><span class="visually-hidden">Renvoi 5 : </span><code>update()</code> : une fois par image. <code>started</code> ne voit qu’une fois chaque appui sur l’action « sauter » (Espace ou A, déclarée dans <code>actions()</code>).</p></li></ol></div></div>
+<div class="renvois-col"><p class="renvois-title">Renvois</p><ol class="renvois" role="list"><li data-pre="c-s2" data-lines="3"><span class="rv" aria-hidden="true">1</span><p><span class="visually-hidden">Renvoi 1 : </span><code>start()</code> : une fois, à l’entrée dans la scène. On y crée les objets, pas dans le constructeur.</p></li><li data-pre="c-s2" data-lines="6"><span class="rv" aria-hidden="true">2</span><p><span class="visually-hidden">Renvoi 2 : </span>Cette scène fait sa physique 240 fois par seconde.</p></li><li data-pre="c-s2" data-lines="9"><span class="rv" aria-hidden="true">3</span><p><span class="visually-hidden">Renvoi 3 : </span>Les réglages se chaînent sur l’objet : ici, son ombre.</p></li><li data-pre="c-s2" data-lines="13,16"><span class="rv" aria-hidden="true">4</span><p><span class="visually-hidden">Renvoi 4 : </span>Le pas fixe. Orosmo n’a <strong>pas de moteur physique</strong> : la gravité s’écrit ici, et <code>parallelFor</code> répartit les balles entre plusieurs fils.</p></li><li data-pre="c-s2" data-lines="21,23"><span class="rv" aria-hidden="true">5</span><p><span class="visually-hidden">Renvoi 5 : </span><code>update()</code> : une fois par image. <code>pressed</code> ne voit qu’une fois chaque appui sur l’action « sauter » (Espace ou A, déclarée dans <code>actions()</code>).</p></li></ol></div></div>
 <div class="step-nav"><button class="btn btn--ghost btn--small" type="button" data-step-go="1">← Étape 1</button><button class="btn btn--ghost btn--small" type="button" data-step-go="3">Étape 3 →</button></div>
 </div>
 <div class="tabs__panel step-panel" id="p-s3" role="tabpanel" aria-labelledby="t-s3" data-label="3 · Changer de scène" hidden>
@@ -83,7 +83,7 @@
 <span class="tok-kw">void</span> <span class="tok-fn">update</span>(<span class="tok-kw">float</span> dt) <span class="tok-kw">override</span>
 {
     <span class="tok-cm">// …</span>
-    <span class="tok-kw">if</span> (etat.demande == <span class="tok-st">"quitter"</span> || <span class="tok-fn">started</span>(<span class="tok-st">"retour"</span>))
+    <span class="tok-kw">if</span> (etat.demande == <span class="tok-st">"quitter"</span> || <span class="tok-fn">pressed</span>(<span class="tok-st">"retour"</span>))
         <span class="tok-fn">quit</span>();
     <span class="tok-kw">else</span> <span class="tok-kw">if</span> (!etat.demande.<span class="tok-fn">empty</span>())
         <span class="tok-fn">changeScene</span>(etat.demande);<span class="rv" aria-hidden="true">4</span>
