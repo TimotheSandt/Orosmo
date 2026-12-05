@@ -16,7 +16,10 @@ using namespace oro; // plus de préfixe : Game, Scene, Key, Color...
 
 int main(int argc, char **argv)
 {
-    Game game("Exemple Orosmo", argc, argv); // argc / argv : --help, --api opengl, --headless...
+    // Les réglages sans setter sur Game (thème, vsync, HDR, police...) passent par simpleSettings.
+    auto reglages = Game::simpleSettings("Exemple Orosmo");
+    reglages.theme = "themes/argile.json"; // thème de l'interface : la nuit chaude du site (défaut : dark)
+    Game game(std::move(reglages), argc, argv); // argc / argv : --help, --api opengl, --headless...
 
     game.setWindowSize(1280, 720);
     game.setPhysicsRate(60); // rythme de fixedUpdate, sauf si une scène en demande un autre
