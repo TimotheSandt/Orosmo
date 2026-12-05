@@ -441,6 +441,8 @@ TEST_SUITE("Demo launch options")
         AssertEqual(demo::parseLaunchOptions(3, dark)->theme, std::string("dark"), "--theme dark");
         AssertEqual(demo::parseLaunchOptions(2, light)->theme, std::string("light"), "--theme=light");
         AssertEqual(demo::parseLaunchOptions(3, framed)->theme, std::string("framed"), "--theme FRAMED normalizes to lowercase");
+        const char *argile[] = {"Orosmo", "--theme", "argile"};
+        AssertEqual(demo::parseLaunchOptions(3, argile)->theme, std::string("argile"), "--theme argile");
 
         const char *invalid[] = {"Orosmo", "--theme", "neon"};
         const char *missing[] = {"Orosmo", "--theme"};

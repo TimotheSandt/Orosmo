@@ -35,7 +35,9 @@ using namespace oro; // plus de préfixe : Game, Scene, Key, Color...
 
 int main(int argc, char **argv)
 {
-    Game game("Exemple Orosmo", argc, argv); // argc / argv : --help, --api opengl, --headless...
+    auto reglages = Game::simpleSettings("Exemple Orosmo");
+    reglages.theme = "themes/argile.json"; // thème de l'interface : la nuit chaude du site (défaut : dark)
+    Game game(std::move(reglages), argc, argv); // argc / argv : --help, --api opengl, --headless...
 
     game.setWindowSize(1280, 720);
     game.setPhysicsRate(60); // rythme de fixedUpdate, sauf si une scène en demande un autre
@@ -147,12 +149,12 @@ make all-debug
 | Commande | Effet |
 | --- | --- |
 | `make run` | Construit si besoin puis lance la démo unique (`apps/demo/bin/<type>/` ; `Escape` ou Start à la manette ouvre/ferme l'UI, `Ctrl+F` fait défiler les niveaux du panneau de performances, `F12` ouvre les outils de debug, `F10` bascule le plein écran dans les builds debug, bouton `Quit` ou `File > Quit` pour quitter) |
-| `make demo-capture` | Capture hors écran de la démo unifiée (scène 3D, thèmes `dark`/`light`/`framed`, onglets UI) |
+| `make demo-capture` | Capture hors écran de la démo unifiée (scène 3D, thèmes `dark`/`light`/`framed`/`argile`, onglets UI) |
 | `make demo-test` | Construit et lance les tests (`tests/`, doctest ; filtres : `-ts=<suite>`, `-tc=<cas>`) |
 | `make demo-test SANITIZE=address,undefined` | Idem sous ASan + UBSan (arbre propre : `make fclean` avant) |
 | `make demo-test-unit` / `make demo-test-gpu` | Seulement les tests sans GPU ni fenêtre / seulement l'intégration graphique (contexte OpenGL, fenêtre). `ENGINE_TEST_REQUIRE_GPU=1` : un test graphique sans pilote ni affichage échoue au lieu d'être ignoré |
 | `make check` | Dépôt, couches, isolation des API (y compris GLFW et `<windows.h>`), en-têtes autonomes : **bloquant** (échoue à la première violation, comme la CI) |
-| `main --api opengl --headless --capture <dossier>` | Rend 10 images à 1280x720 (options : `--ui off|hud|full`, `--hud off|fps|full|graph` (panneau de performances, défaut `full`), `--theme dark|light|framed`, `--tab scene|widgets|controls|color|windows|layout|themes`, `--size WxH`, `--vsync [on|off]` (synchronisation verticale, active par défaut ; sans effet avec `--headless`), `--fps-limit N` (10 à 1000, coupe la vsync), `--direct-present on|off` (Vulkan : dessin direct dans l'image de la fenêtre, actif par défaut ; `off` revient à la copie si l'image scintille à très haute cadence sans vsync, G193), `--gpu-timings auto|on|off` (minuteries GPU : `auto`, défaut, seulement quand le panneau affiche des temps GPU, c'est-à-dire `--hud full|graph` ; les outils qui lisent les lignes `Perf: RenderGraph/...` passent `on`), `--capture-frames N`, `--hover <id>`, `--click <id>`, `--focus <id>` (focus clavier et anneau de focus, UI-09)) ; Vulkan par défaut, avec repli sur OpenGL s'il ne démarre pas ; `--backend` est un alias de `--api`, `--strict-backend` pour l'interdire |
+| `main --api opengl --headless --capture <dossier>` | Rend 10 images à 1280x720 (options : `--ui off|hud|full`, `--hud off|fps|full|graph` (panneau de performances, défaut `full`), `--theme dark|light|framed|argile`, `--tab scene|widgets|controls|color|windows|layout|themes`, `--size WxH`, `--vsync [on|off]` (synchronisation verticale, active par défaut ; sans effet avec `--headless`), `--fps-limit N` (10 à 1000, coupe la vsync), `--direct-present on|off` (Vulkan : dessin direct dans l'image de la fenêtre, actif par défaut ; `off` revient à la copie si l'image scintille à très haute cadence sans vsync, G193), `--gpu-timings auto|on|off` (minuteries GPU : `auto`, défaut, seulement quand le panneau affiche des temps GPU, c'est-à-dire `--hud full|graph` ; les outils qui lisent les lignes `Perf: RenderGraph/...` passent `on`), `--capture-frames N`, `--hover <id>`, `--click <id>`, `--focus <id>` (focus clavier et anneau de focus, UI-09)) ; Vulkan par défaut, avec repli sur OpenGL s'il ne démarre pas ; `--backend` est un alias de `--api`, `--strict-backend` pour l'interdire |
 | `python3 tools/compare_png.py A.png B.png` | Compare deux images (tolérance, budget de pixels, image de différence) |
 | `python3 -m unittest discover -s tests/tools` | Tests des outils Python |
 | `make debug` / `make release` | Archives du moteur dans `lib/<type>/` |

@@ -5,7 +5,7 @@ d'abord : il donne l'ordre de lecture.
 
 | Sujet | Fichier |
 | --- | --- |
-| scènes, réglages, lancement | `src/main.cpp` |
+| scènes, réglages, lancement, thème de l'interface (`simpleSettings`, `theme` : `argile`) | `src/main.cpp` |
 | données entre scènes, fichier de sauvegarde | `src/sauvegarde.hpp` |
 | interface `.cui`, boutons | `src/MenuView.cui`, `src/menu_state.hpp`, `src/scenes/menu.hpp` |
 | physique à rythme fixe en parallèle (`parallelFor`), fil propre à une scène (`every`) | `src/scenes/balle.hpp` |
