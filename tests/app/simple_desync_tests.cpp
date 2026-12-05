@@ -1,9 +1,12 @@
-// API-32 : `desyncStart` (`WhileLoading::DesyncStart`) : la scène démarre tout de suite, sa préparation continue pendant qu'elle
-// tourne, ce qu'elle a demandé et qui n'était pas prêt arrive ensuite sans lecture sur le fil principal (`LoadStats::fromFiles`
-// inchangé, `arrivedLate`). Cas : réglages demandés avant l'arrivée (faits à l'arrivée, dans l'ordre), son pas encore lu (ignoré,
-// compté), scène quittée avant la fin (rien n'arrive ensuite), scène sans rien à préparer ou déjà prête (= `changeScene`), fichier
-// manquant (message, le reste lu sur le fil principal, le jeu s'arrête comme `model`). Sans GPU : le réglage du `Game`. GPU
-// (headless) : OpenGL et Vulkan.
+// API-32 : `Scene::desyncStart()`, appelée juste après `start()` dans la même image. Ce qu'elle demande (modèle, objet, forme
+// texturée, groupe, musique) se lit en arrière-plan : les objets sont rendus tout de suite, à leur place, invisibles, et
+// reçoivent leur maillage à l'arrivée ; le groupe est rendu vide puis rempli ; la musique joue quand son fichier est lu. Cas :
+// arrivée sans lecture sur le fil principal (`LoadStats::fromFiles` inchangé), réglages demandés avant l'arrivée, `ready`,
+// `desyncReady`, `need` (passe en tête), `loadNow` (fait tout de suite), son demandé dans `update` avant l'arrivée (sauté, un
+// message), délai de débogage (`--desync-delay` fixe, tiré au sort et reproductible avec `--desync-seed`, `never`), option
+// refusée sans les outils de débogage, scène quittée avant la fin, lecture trop tôt (un message par objet et par appel),
+// fichier manquant (le jeu s'arrête comme `model`). Sans GPU : une valeur d'option fausse arrête `run`. GPU (headless) :
+// OpenGL et Vulkan.
 #include <doctest/doctest.h>
 
 #include "audio/test_sounds.hpp"
@@ -11,10 +14,13 @@
 #include "rhi/backends.hpp"
 #include "support/temp_dir.hpp"
 
+#include <orosmo/core/log.hpp>
 #include <orosmo/core/time.hpp>
 #include <orosmo/orosmo.hpp>
 
+#include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <memory>
 #include <string>
@@ -38,135 +44,148 @@ struct Files32
     static inline std::string sound;
 };
 
-// What the scenes saw, kept across the changes.
+// Ce que la scène demande et ce qu'elle a vu, gardé d'une scène à l'autre.
 struct Seen32
 {
-    std::string change; // the current scene asks for it at its next update
-    bool desync = false; // with `desyncStart`
+    // Demandé par le test.
+    std::string change;        // la scène courante la demande à son prochain `update`
+    bool needBox = false;      // `need(box)` dans `desyncStart`
+    bool loadNowRock = false;  // `loadNow(rock)` au premier `update`
+    bool loadNowTree = false;  // `loadNow(tree)` au premier `update`
+    bool playInUpdate = false; // `playSound(fichier de la musique)` au premier `update`, deux fois
+    bool readEarly = false;    // `animations(tree)`, `members()` et `find` dans `desyncStart`, deux fois chacun
+    // Vu dans `desyncStart`.
     int levelStarts = 0;
-    int levelUpdates = 0;
-    int levelFixed = 0;
     int levelStops = 0;
-    int updatesBeforeReady = 0; // `update` while the preparation was still going
-    int fixedBeforeReady = 0;
-    bool preparingAtStart = false;
-    bool treeVisibleAtStart = true;
+    bool treeExistsAtStart = false;
+    bool treeReadyAtStart = true;
+    bool desyncReadyAtStart = true;
     bool rockVisibleAtStart = true;
-    std::size_t groupMembersAtStart = 99;
-    bool soundAtStart = true; // `playSound("tone")` gave a sound
-    std::vector<std::string> readyNotices;
+    std::size_t membersAtStart = 99;
+    bool musicAtStart = true; // `playMusic` a rendu un son
     Entity tree{};
     Entity rock{};
     Entity box{};
     Group decor{};
-    // Read once everything has arrived.
+    // Vu dans `update`.
+    int updates = 0;
+    std::vector<int> arrivals; // 0 arbre, 1 rocher, 2 caisse, 3 groupe : dans l'ordre où ils deviennent prêts
+    int musicArrivedAt = -1;   // l'`update` où la musique est prête
+    std::size_t musicPlaying = 0;
+    bool soundInUpdate = true; // le son demandé dans `update` a été joué
+    bool rockReadyAfterLoadNow = false;
+    bool treeReadyAfterLoadNow = false;
+    int allReadyAt = -1; // l'`update` où `desyncReady()` devient vrai
+    // Lu quand tout est arrivé.
     bool treeVisible = true;
     bool rockVisible = false;
     bool boxVisible = false;
     Position treePosition{0.0};
     std::size_t groupMembers = 0;
     std::string groupName;
+    bool treeFound = false; // `find("tree")` rend le même objet
 };
 
-struct Base32 : Scene
+struct Menu32 : Scene
 {
-    using Scene::sceneProgress;
-    void ask()
+    void start() override { plane({.size = {10.0f, 1.0f, 10.0f}}); }
+    void update(float) override
     {
-        Seen32 &seen = data<Seen32>();
-        if (seen.change.empty())
-            return;
-        if (std::exchange(seen.desync, false))
-            desyncStart(std::exchange(seen.change, {}));
-        else
+        if (Seen32 &seen = data<Seen32>(); !seen.change.empty())
             changeScene(std::exchange(seen.change, {}));
     }
 };
 
-struct Menu32 : Base32
+// L'essentiel dans `start` ; le décor, le reste et la musique dans `desyncStart`.
+struct Level32 : Scene
 {
-    void start() override { plane({.size = {10.0f, 1.0f, 10.0f}}); }
-    void update(float) override { ask(); }
-};
-
-struct Plain32 : Base32
-{
-    void update(float) override { ask(); }
-};
-
-// What it uses is listed ; `start` asks for all of it at once.
-struct Level32 : Base32
-{
-    static void preload(Preload &p)
-    {
-        p.model(Files32::model);
-        p.object("props/rocher");
-        p.group("rochers");
-        p.texture(Files32::texture);
-    }
-    static void sounds(Sounds &s) { s.add("tone", Files32::sound); }
     void start() override
     {
-        Seen32 &seen = data<Seen32>();
-        ++seen.levelStarts;
-        seen.preparingAtStart = sceneProgress(sceneName()).state == PrepareState::Preparing;
-        seen.tree = model(Files32::model, {.position = {-2.0f, 0.0f, 0.0f}}).setName("tree");
-        seen.tree.setVisible(false); // kept, made when it arrives
-        seen.rock = object("props/rocher", {.position = {2.0f, 0.0f, 0.0f}});
-        seen.decor = loadGroup("rochers");
-        seen.box = cube({.position = {0.0f, 0.5f, 2.0f}, .texture = Files32::texture});
-        seen.treeVisibleAtStart = seen.tree.visible();
-        seen.rockVisibleAtStart = seen.rock.visible();
-        seen.groupMembersAtStart = seen.decor.members().size();
-        seen.soundAtStart = static_cast<bool>(playSound("tone"));
+        ++data<Seen32>().levelStarts;
         sunLight({-0.5f, -0.8f, -0.4f});
+        cube({.position = {0.0f, 0.5f, -3.0f}});
+    }
+    void desyncStart() override
+    {
+        Seen32 &seen = data<Seen32>();
+        seen.tree = model(Files32::model, {.position = {-2.0f, 0.0f, 0.0f}}).setName("tree");
+        seen.tree.setVisible(false); // gardé, fait à l'arrivée
+        seen.rock = object("props/rocher", {.position = {2.0f, 0.0f, 0.0f}});
+        seen.box = cube({.position = {0.0f, 0.5f, 2.0f}, .texture = Files32::texture});
+        seen.decor = loadGroup("rochers");
+        seen.musicAtStart = static_cast<bool>(playMusic(Files32::sound));
+        if (seen.needBox)
+            (void)need(seen.box);
+        seen.treeExistsAtStart = seen.tree.exists();
+        seen.treeReadyAtStart = ready(seen.tree);
+        seen.desyncReadyAtStart = desyncReady();
+        seen.rockVisibleAtStart = seen.rock.visible();
+        seen.membersAtStart = seen.decor.members().size();
+        if (seen.readEarly)
+            for (int i = 0; i < 2; ++i)
+            {
+                (void)animations(seen.tree);
+                (void)seen.decor.members();
+                (void)find("no_such_object_api32");
+            }
     }
     void update(float) override
     {
         Seen32 &seen = data<Seen32>();
-        ++seen.levelUpdates;
-        if (sceneProgress(sceneName()).state == PrepareState::Preparing)
+        ++seen.updates;
+        if (seen.updates == 1)
         {
-            if (seen.updatesBeforeReady++ == 0)
-                seen.tree.setPosition({-3.0f, 0.0f, 0.0f}); // moved before its mesh is there : the place stays
+            seen.tree.setPosition({-3.0f, 0.0f, 0.0f}); // déplacé avant d'avoir son maillage : la place reste
+            if (seen.playInUpdate)
+            {
+                seen.soundInUpdate = static_cast<bool>(playSound(Files32::sound));
+                seen.soundInUpdate = static_cast<bool>(playSound(Files32::sound)) || seen.soundInUpdate;
+            }
+            if (seen.loadNowRock)
+            {
+                loadNow(seen.rock);
+                seen.rockReadyAfterLoadNow = ready(seen.rock) && seen.rock.visible();
+            }
+            if (seen.loadNowTree)
+            {
+                loadNow(seen.tree);
+                seen.treeReadyAfterLoadNow = ready(seen.tree);
+            }
         }
-        ask();
-    }
-    void fixedUpdate(float) override
-    {
-        Seen32 &seen = data<Seen32>();
-        ++seen.levelFixed;
-        if (sceneProgress(sceneName()).state == PrepareState::Preparing)
-            ++seen.fixedBeforeReady;
-    }
-    void onSceneReady(std::string_view scene) override
-    {
-        Seen32 &seen = data<Seen32>();
-        seen.readyNotices.emplace_back(scene);
-        seen.treeVisible = seen.tree.visible();
-        seen.rockVisible = seen.rock.visible();
-        seen.boxVisible = seen.box.visible();
-        seen.treePosition = seen.tree.position();
-        seen.groupMembers = seen.decor.members().size();
-        seen.groupName = seen.decor.name();
+        const bool now[] = {ready(seen.tree), ready(seen.rock), ready(seen.box), ready(seen.decor)};
+        for (int i = 0; i < 4; ++i)
+            if (now[i] && std::ranges::find(seen.arrivals, i) == seen.arrivals.end())
+                seen.arrivals.push_back(i);
+        if (seen.musicArrivedAt < 0 && ready(Files32::sound))
+        {
+            seen.musicArrivedAt = seen.updates;
+            seen.musicPlaying = playingSounds(Mix::Music).size();
+        }
+        if (seen.allReadyAt < 0 && desyncReady())
+        {
+            seen.allReadyAt = seen.updates;
+            seen.treeVisible = seen.tree.visible();
+            seen.rockVisible = seen.rock.visible();
+            seen.boxVisible = seen.box.visible();
+            seen.treePosition = seen.tree.position();
+            seen.groupMembers = seen.decor.members().size();
+            seen.groupName = seen.decor.name();
+            seen.treeFound = find("tree") == seen.tree;
+        }
+        if (!seen.change.empty())
+            changeScene(std::exchange(seen.change, {}));
     }
     void stop() override { ++data<Seen32>().levelStops; }
 };
 
-// The model that exists is listed first : the missing one is asked while the first is still being made.
-struct Broken32 : Base32
+// Le modèle qui existe d'abord, le manquant ensuite.
+struct Broken32 : Scene
 {
-    static void preload(Preload &p)
-    {
-        p.model(Files32::model);
-        p.model("no_such_model_api32.glb");
-    }
-    void start() override
+    void desyncStart() override
     {
         model(Files32::model);
         model("no_such_model_api32.glb");
     }
-    void update(float) override { ask(); }
 };
 
 app::ApplicationSettings settings32(rhi::Backend backend, const orosmo::core::IClock *clock)
@@ -191,30 +210,43 @@ struct Driven32
 {
     tests::TempDir directory{"api32"};
     orosmo::core::ManualClock clock;
-    Game game;
+    std::vector<std::string> args;
+    std::vector<char *> argv;
+    std::unique_ptr<Game> game;
     std::unique_ptr<app::Application> application;
 
-    explicit Driven32(rhi::Backend backend) : game(settings32(backend, &clock))
+    // `options` : les options de lancement (`--desync-delay 3`) ; `debugTools` : `setDebugTools`.
+    explicit Driven32(rhi::Backend backend, std::vector<std::string> options = {}, bool debugTools = true)
     {
+        args.emplace_back("api32");
+        for (std::string &option : options)
+            args.push_back(std::move(option));
+        for (std::string &arg : args)
+            argv.push_back(arg.data());
+        argv.push_back(nullptr);
+        game = std::make_unique<Game>(settings32(backend, &clock), static_cast<int>(args.size()), argv.data());
         Files32::model = (exampleAssets32() / "props" / "rocher_loin.glb").string();
         Files32::texture = (exampleAssets32() / "props" / "pierre.png").string();
         Files32::sound = (directory.path / "tone.wav").string();
         tests::writeConstantWav(Files32::sound, 0.5f);
-        game.setAssetDirectory(exampleAssets32()).setAssetFiles(AssetFiles::Sources);
-        game.enableShadows();
-        game.setPrepareBudget(0.0f); // one step a picture : the preparation lasts several pictures
-        game.addScene<Menu32>("menu").addScene<Plain32>("plain").addScene<Level32>("level").addScene<Broken32>("broken");
+        game->setAssetDirectory(exampleAssets32()).setAssetFiles(AssetFiles::Sources);
+        game->enableShadows();
+        game->setDebugTools(debugTools);
+        game->setPrepareBudget(0.0f); // un pas par image : la lecture dure plusieurs images
+        game->addScene<Menu32>("menu").addScene<Level32>("level").addScene<Broken32>("broken");
     }
-    ~Driven32() { game.detach(); }
+    ~Driven32() { game->detach(); }
+    Driven32(const Driven32 &) = delete;
+    Driven32 &operator=(const Driven32 &) = delete;
 
-    Seen32 &seen() { return game.data<Seen32>(); }
+    Seen32 &seen() { return game->data<Seen32>(); }
     void start(const std::string &scene)
     {
-        auto created = app::Application::create(game.settings());
+        auto created = app::Application::create(game->settings());
         INFO((created ? std::string() : created.error().message));
         REQUIRE(created.has_value());
         application = std::move(*created);
-        auto attached = game.attach(*application, scene);
+        auto attached = game->attach(*application, scene);
         INFO((attached ? std::string() : attached.error().message));
         REQUIRE(attached.has_value());
     }
@@ -225,178 +257,285 @@ struct Driven32
         INFO((frame ? std::string() : frame.error().message));
         REQUIRE(frame.has_value());
     }
-    // The current scene asks for `scene` (with `desyncStart` when `desync`) ; the change happens at the start of the next picture.
-    void change(const std::string &scene, bool desync)
+    void frames(int n)
     {
-        seen().change = scene;
-        seen().desync = desync;
-        frame();
-        frame();
-        REQUIRE(game.sceneName() == scene);
+        for (int i = 0; i < n; ++i)
+            frame();
+    }
+    // Jusqu'à ce que tout soit arrivé (au plus `limit` images).
+    void untilReady(int limit = 3000)
+    {
+        for (int i = 0; i < limit && seen().allReadyAt < 0 && game->error().empty(); ++i)
+            frame();
     }
     std::size_t models() const { return application->resources().animatedModels.size(); }
 };
+
+std::size_t said32(std::uint64_t since, std::string_view text)
+{
+    std::size_t count = 0;
+    for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(since))
+        count += record.message.find(text) != std::string::npos ? record.repetition : 0;
+    return count;
+}
+
+// L'ordre d'arrivée de l'arbre, du rocher, de la caisse et du groupe avec `--desync-delay 1..4 --desync-seed <seed>`.
+std::vector<int> arrivalOrder32(rhi::Backend backend, const std::string &seed)
+{
+    Driven32 d(backend, {"--desync-delay", "1..4", "--desync-seed", seed});
+    d.start("level");
+    d.frames(60); // une seconde : rien encore
+    CHECK(d.seen().arrivals.empty());
+    d.untilReady();
+    CHECK(d.game->error().empty());
+    return d.seen().arrivals;
+}
 
 } // namespace
 
 TEST_SUITE("app/simple")
 {
-    TEST_CASE("API-32 DesyncStart is a choice of the game like the others")
+    TEST_CASE("API-32 run: --desync-delay and --desync-seed are taken, a wrong value stops before the window")
     {
-        Game game(Game::simpleSettings("api-32"));
-        CHECK((game.whileLoading() == WhileLoading::Stay));
-        game.setWhileLoading(WhileLoading::DesyncStart);
-        CHECK((game.whileLoading() == WhileLoading::DesyncStart));
-        const SceneChange change{.whileLoading = WhileLoading::DesyncStart};
-        CHECK((change.whileLoading == WhileLoading::DesyncStart));
+        char program[] = "game";
+        char delay[] = "--desync-delay";
+        char seed[] = "--desync-seed";
+        for (const char *wrong : {"soon", "-1", "4..1", "1..x", ""})
+        {
+            CAPTURE(wrong);
+            std::string value = wrong;
+            char *argv[] = {program, delay, value.data(), nullptr};
+            Game game("api-32", 3, argv);
+            game.addScene("level", [] { return std::make_unique<Scene>(); });
+            CHECK(game.run("level") == EXIT_FAILURE);
+        }
+        {
+            char wrong[] = "x7";
+            char *argv[] = {program, seed, wrong, nullptr};
+            Game game("api-32", 3, argv);
+            game.addScene("level", [] { return std::make_unique<Scene>(); });
+            CHECK(game.run("level") == EXIT_FAILURE);
+        }
+        {
+            char *argv[] = {program, delay, nullptr};
+            Game game("api-32", 2, argv);
+            game.addScene("level", [] { return std::make_unique<Scene>(); });
+            CHECK(game.run("level") == EXIT_FAILURE); // sans valeur
+        }
         CHECK(LoadStats{}.arrivedLate == 0);
         CHECK(LoadStats{}.soundsSkipped == 0);
+        CHECK(LoadStats{}.loadedNow == 0);
     }
 }
 
 TEST_SUITE("app/simple/gpu")
 {
-    TEST_CASE("API-32 desyncStart: the scene plays before its preparation is over, what it asked arrives without a file read here")
+    TEST_CASE("API-32 desyncStart: objects given at once and filled on arrival, the music on arrival, nothing read here")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(rhi::toString(backend));
-            // Without desync : what the scene has once started, read on the main thread.
-            std::size_t plainModels = 0;
-            std::size_t plainObjects = 0;
-            {
-                Driven32 d(backend);
-                d.start("menu");
-                d.frame();
-                d.change("level", false);
-                plainModels = d.models();
-                plainObjects = d.game.scene()->objectCount();
-                CHECK(d.game.error().empty());
-            }
             Driven32 d(backend);
             d.start("menu");
             d.frame();
-            const LoadStats before = d.game.loadStats();
-            d.change("level", true);
+            const LoadStats before = d.game->loadStats();
+            d.seen().change = "level";
+            d.frame();
+            d.frame();
+            REQUIRE(d.game->sceneName() == "level");
             Seen32 &seen = d.seen();
             CHECK(seen.levelStarts == 1);
-            CHECK(seen.preparingAtStart); // started before its preparation was over
-            CHECK(d.game.loadingTarget().empty()); // no wait
-            CHECK((d.game.sceneProgress("level").state == PrepareState::Preparing));
-            // Placeholders : there at once, hidden until their mesh arrives ; the group without its objects.
-            CHECK(seen.tree.exists());
-            CHECK_FALSE(seen.treeVisibleAtStart);
+            // Rendus tout de suite, à leur place, invisibles ; le groupe vide ; la musique pas encore.
+            CHECK(seen.treeExistsAtStart);
+            CHECK_FALSE(seen.treeReadyAtStart);
+            CHECK_FALSE(seen.desyncReadyAtStart);
             CHECK_FALSE(seen.rockVisibleAtStart);
-            CHECK(seen.groupMembersAtStart == 0);
-            CHECK_FALSE(seen.soundAtStart); // still being read : not played
-            CHECK(d.game.loadStats().soundsSkipped == before.soundsSkipped + 1);
-            CHECK(d.game.scene()->find("tree") == seen.tree);
+            CHECK(seen.membersAtStart == 0);
+            CHECK_FALSE(seen.musicAtStart);
+            CHECK(d.game->loadingTarget().empty()); // rien n'attend
 
-            float last = 0.0f;
-            for (int i = 0; i < 3000 && d.game.sceneProgress("level").state == PrepareState::Preparing; ++i)
-            {
-                d.frame();
-                const float now = d.game.sceneProgress("level").fraction;
-                CHECK(now >= last); // readable while the scene plays, only grows
-                last = now;
-            }
-            REQUIRE(d.game.sceneProgress("level").ready());
-            d.frame();
-            CHECK(seen.updatesBeforeReady > 3); // it played meanwhile
-            CHECK(seen.fixedBeforeReady > 3);
-            REQUIRE(seen.readyNotices == std::vector<std::string>{"level"});
-            const LoadStats after = d.game.loadStats();
-            CHECK(after.fromFiles == before.fromFiles); // nothing read on the main thread
+            d.untilReady();
+            REQUIRE(seen.allReadyAt > 1); // la scène a joué pendant ce temps
+            CHECK(seen.arrivals == std::vector<int>{0, 1, 2, 3}); // dans l'ordre des appels
+            CHECK(seen.musicArrivedAt > 0);
+            CHECK(seen.musicPlaying == 1); // jouée à son arrivée
+            const LoadStats after = d.game->loadStats();
+            CHECK(after.fromFiles == before.fromFiles); // rien lu sur le fil principal
             CHECK(after.fromPreparation > before.fromPreparation);
-            CHECK(after.arrivedLate - before.arrivedLate == 4); // the model, the object, the group, the textured cube
-            // Arrived : visible, except the tree hidden before it arrived ; where it was moved ; the group full.
+            CHECK(after.arrivedLate - before.arrivedLate == 5); // l'arbre, le rocher, la caisse, le groupe, la musique
+            CHECK(after.loadedNow == 0);
+            // Arrivés : le même objet, son maillage greffé ; caché avant, il le reste ; déplacé avant, il est là ; le groupe plein.
             CHECK_FALSE(seen.treeVisible);
             CHECK(seen.rockVisible);
             CHECK(seen.boxVisible);
             CHECK(seen.treePosition.x == doctest::Approx(-3.0));
             CHECK(seen.groupMembers == 4);
             CHECK(seen.groupName == "rochers");
-            CHECK(d.models() == plainModels); // every model made in advance taken, none made twice
-            CHECK(d.game.scene()->objectCount() == plainObjects);
-            CHECK(d.game.error().empty());
+            CHECK(seen.treeFound);
+            CHECK(d.game->error().empty());
             CHECK(d.application->device().validationErrorCount() == 0);
         }
     }
 
-    TEST_CASE("API-32 leaving a scene started by desyncStart before its end: its preparation stops, nothing arrives afterwards")
+    TEST_CASE("API-32 need puts an object first, loadNow makes it at once")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(rhi::toString(backend));
-            Driven32 d(backend);
+            {
+                Driven32 d(backend);
+                d.seen().needBox = true;
+                d.start("level");
+                d.untilReady();
+                REQUIRE_FALSE(d.seen().arrivals.empty());
+                CHECK(d.seen().arrivals.front() == 2); // la caisse, troisième demandée, arrive la première
+                CHECK(d.seen().arrivals.size() == 4);
+                CHECK(d.game->error().empty());
+            }
+            {
+                Driven32 d(backend);
+                d.seen().loadNowRock = true;
+                d.start("level");
+                const std::uint64_t mark = orosmo::core::Logger::LastSequence();
+                d.frame(); // le premier `update`
+                CHECK(d.seen().rockReadyAfterLoadNow); // dans le même appel
+                CHECK(d.game->loadStats().loadedNow == 1);
+                CHECK(said32(mark, "loaded by force at picture") == 1);
+                d.untilReady();
+                CHECK(d.seen().arrivals.size() == 4);
+                CHECK(d.seen().groupMembers == 4);
+                CHECK(d.game->error().empty());
+                CHECK(d.application->device().validationErrorCount() == 0);
+            }
+        }
+    }
+
+    TEST_CASE("API-32 --desync-delay 3: nothing before 3 s, a sound asked in update meanwhile is skipped and said once")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven32 d(backend, {"--desync-delay", "3"});
+            d.seen().playInUpdate = true;
+            d.start("level");
+            const std::uint64_t mark = orosmo::core::Logger::LastSequence();
+            d.frames(170); // 2,83 s
+            Seen32 &seen = d.seen();
+            CHECK(seen.arrivals.empty());
+            CHECK(seen.musicArrivedAt < 0);
+            CHECK_FALSE(seen.soundInUpdate); // pas encore arrivé : sauté
+            CHECK(d.game->loadStats().soundsSkipped == 2);
+            CHECK(said32(mark, "has not arrived yet") == 1); // une fois par son
+            d.frames(20); // 3,17 s
+            CHECK(seen.arrivals.size() == 4);
+            CHECK(seen.musicArrivedAt > 0);
+            CHECK(seen.musicPlaying == 1);
+            CHECK(seen.allReadyAt > 170);
+            CHECK(d.game->error().empty());
+        }
+    }
+
+    TEST_CASE("API-32 --desync-delay 1..4: the order changes, the same seed gives the same order")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            const std::vector<int> first = arrivalOrder32(backend, "7");
+            const std::vector<int> again = arrivalOrder32(backend, "7");
+            const std::vector<int> other = arrivalOrder32(backend, "3");
+            REQUIRE(first.size() == 4);
+            CHECK(first == again);
+            CHECK(first != std::vector<int>{0, 1, 2, 3}); // tiré au sort : plus l'ordre des appels
+            CHECK(other.size() == 4);
+            CHECK(other != first);
+        }
+    }
+
+    TEST_CASE("API-32 --desync-delay never: nothing arrives but through loadNow ; refused without the debug tools")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            {
+                Driven32 d(backend, {"--desync-delay", "never"});
+                d.seen().loadNowTree = true;
+                d.start("level");
+                d.frames(600); // 10 s
+                CHECK(d.seen().treeReadyAfterLoadNow);
+                CHECK(d.seen().arrivals == std::vector<int>{0}); // l'arbre seul
+                CHECK(d.seen().allReadyAt < 0);
+                CHECK(d.seen().musicArrivedAt < 0);
+                CHECK(d.game->loadStats().loadedNow == 1);
+                CHECK(d.game->error().empty());
+            }
+            {
+                const std::uint64_t mark = orosmo::core::Logger::LastSequence();
+                Driven32 d(backend, {"--desync-delay", "never"}, false); // comme le jeu final : refusée
+                d.start("level");
+                CHECK(said32(mark, "the debug tools are off") == 1);
+                d.untilReady();
+                CHECK(d.seen().arrivals.size() == 4);
+                CHECK(d.game->error().empty());
+            }
+        }
+    }
+
+    TEST_CASE("API-32 leaving the scene before the end: the reading stops, nothing arrives afterwards")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven32 d(backend, {"--desync-delay", "never"});
             d.start("menu");
             d.frame();
             const std::size_t models = d.models();
-            const LoadStats before = d.game.loadStats();
-            d.change("level", true);
-            REQUIRE((d.game.sceneProgress("level").state == PrepareState::Preparing));
-            d.change("menu", false); // at once : not ready yet
+            const LoadStats before = d.game->loadStats();
+            d.seen().change = "level";
+            d.frames(30); // lu et fait, pas arrivé
+            REQUIRE(d.game->sceneName() == "level");
+            d.seen().change = "menu";
+            d.frames(2);
+            REQUIRE(d.game->sceneName() == "menu");
             CHECK(d.seen().levelStops == 1);
-            CHECK((d.game.sceneProgress("level").state == PrepareState::None)); // stopped and freed
-            const std::uint64_t arrived = d.game.loadStats().arrivedLate;
-            for (int i = 0; i < 30; ++i)
-                d.frame();
-            CHECK(d.game.loadStats().arrivedLate == arrived);
-            CHECK(d.game.loadStats().fromFiles == before.fromFiles);
-            CHECK(d.seen().readyNotices.empty());
-            CHECK(d.game.sceneName() == "menu");
-            CHECK(d.models() == models); // what the level and its preparation made is gone
-            CHECK(d.game.error().empty());
+            d.frames(30);
+            CHECK(d.game->loadStats().arrivedLate == before.arrivedLate);
+            CHECK(d.game->loadStats().fromFiles == before.fromFiles);
+            CHECK(d.seen().arrivals.empty());
+            CHECK(d.models() == models); // ce que la lecture avait fait est libéré
+            CHECK(d.game->error().empty());
             CHECK(d.application->device().validationErrorCount() == 0);
         }
     }
 
-    TEST_CASE("API-32 desyncStart to a scene with nothing to prepare, or already ready: the same as changeScene")
+    TEST_CASE("API-32 reading too early what the file gives: one line per object and call, start() suggested")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(rhi::toString(backend));
+            const std::uint64_t mark = orosmo::core::Logger::LastSequence();
             Driven32 d(backend);
-            d.start("menu");
-            d.frame();
-            d.change("plain", true);
-            CHECK(d.game.loadStats().preparations == 0);
-            CHECK((d.game.sceneProgress("plain").state == PrepareState::None));
-
-            d.game.prepareScene("level");
-            for (int i = 0; i < 3000 && d.game.sceneProgress("level").state == PrepareState::Preparing; ++i)
-                d.frame();
-            REQUIRE(d.game.sceneProgress("level").ready());
-            const LoadStats before = d.game.loadStats();
-            d.change("level", true);
-            const LoadStats after = d.game.loadStats();
-            CHECK(after.arrivedLate == before.arrivedLate); // nothing waited for
-            CHECK(after.fromFiles == before.fromFiles);
-            CHECK(after.soundsSkipped == before.soundsSkipped);
-            CHECK(d.seen().soundAtStart);
-            CHECK(d.seen().treeVisibleAtStart == false); // hidden by the scene itself, at once
-            CHECK(d.seen().rockVisibleAtStart);
-            CHECK((d.game.sceneProgress("level").state == PrepareState::None)); // taken at its start
-            CHECK(d.game.error().empty());
+            d.seen().readEarly = true;
+            d.start("level");
+            CHECK(said32(mark, "animations at picture") == 1);
+            CHECK(said32(mark, "Group::members at picture") == 1);
+            CHECK(said32(mark, "find(\"no_such_object_api32\") at picture") == 1);
+            CHECK(said32(mark, "create it in start()") == 3);
+            d.untilReady();
+            CHECK(d.game->error().empty());
         }
     }
 
-    TEST_CASE("API-32 a file missing while the scene plays: Failed with its name, the rest read here, the game stops as model() would")
+    TEST_CASE("API-32 a file missing: the scene starts, the game stops on its arrival as model() would")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(rhi::toString(backend));
             Driven32 d(backend);
-            d.start("menu");
-            d.frame();
-            d.change("broken", true);
-            CHECK(d.game.error().empty()); // started : both models wait
-            for (int i = 0; i < 3000 && d.game.error().empty(); ++i)
+            d.start("broken");
+            CHECK(d.game->error().empty()); // démarrée : les deux modèles attendent
+            for (int i = 0; i < 3000 && d.game->error().empty(); ++i)
                 d.frame();
-            const SceneProgress progress = d.game.sceneProgress("broken");
-            CHECK((progress.state == PrepareState::Failed));
-            CHECK(progress.error.find("no_such_model_api32.glb") != std::string::npos);
-            CHECK(d.game.error().find("no_such_model_api32.glb") != std::string::npos);
+            CHECK(d.game->error().find("no_such_model_api32.glb") != std::string::npos);
         }
     }
 }
