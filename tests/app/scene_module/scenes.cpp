@@ -4,6 +4,7 @@
 //   v2 : même classe, autre logique (+10), un champ nouveau (`extra`), un champ retiré (`name`), un champ d'un autre type
 //        (`speed` : float -> double) ;
 //   v3 : la même classe sans OROSMO_KEEP (+100) : la scène repart.
+// API-31 : `start` attend (`after`) et joue un son court avec `onEnd` ; `reloaded()` attend de nouveau.
 #include "probe.hpp"
 
 #include <orosmo/orosmo.hpp>
@@ -60,6 +61,10 @@ struct Level29 : oro::Scene
         speed = 1.5;
         inner.points.push_back({1.0f, 2.0f, 3.0f});
         every(0.001f, [this] { onMainThread([this] { ++data<ReloadProbe29>().threadTicks; }); });
+        // API-31 : code of this version of the library, run later : dropped by a reload.
+        after(0.5f, [this] { ++data<ReloadProbe29>().waits; });
+        if (!data<ReloadProbe29>().tone.empty())
+            playSound(data<ReloadProbe29>().tone).onEnd([this] { ++data<ReloadProbe29>().soundEnds; });
     }
     void update(float) override
     {
@@ -85,7 +90,11 @@ struct Level29 : oro::Scene
         probe.sawReloadKey = probe.sawReloadKey || keyPressed(oro::Key::F5);
     }
     void stop() override { ++data<ReloadProbe29>().stops; }
-    void reloaded() override { ++data<ReloadProbe29>().reloaded; }
+    void reloaded() override
+    {
+        ++data<ReloadProbe29>().reloaded;
+        after(0.0f, [this] { ++data<ReloadProbe29>().rearmed; }); // API-31 : set again by the new code
+    }
 };
 
 struct Monitor29 : oro::Monitor

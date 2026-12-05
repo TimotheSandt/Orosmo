@@ -374,16 +374,22 @@ rd::ShadowSettings shadowSettings(ShadowQuality quality)
     return settings;
 }
 
-// The generator of `Color::random()`, one for the program.
-struct ColorSource
+// The generator of `Color::random()` and `random(min, max)`, one for the program (engine side : a reload of the scenes keeps it).
+struct RandomSource
 {
     std::mutex mutex;
     orosmo::core::Random random{1};
 };
-ColorSource &colorSource()
+RandomSource &randomSource()
 {
-    static ColorSource source;
+    static RandomSource source;
     return source;
+}
+std::uint64_t drawBits()
+{
+    RandomSource &source = randomSource();
+    const std::lock_guard lock(source.mutex);
+    return source.random.nextU64();
 }
 
 int clampRate(int stepsPerSecond) { return std::clamp(stepsPerSecond, 1, 1000); }
@@ -454,13 +460,55 @@ scn::Transform at(const Vec3 &position)
 }
 } // namespace
 
+// ── Numbers at random (API-31) ───────────────────────────────────────────────
+// Conversions of our own, with fixed-width integers and IEEE arithmetic only : the same numbers on every platform (rule 9).
+
+std::uint64_t detail::randomBelow(std::uint64_t span)
+{
+    RandomSource &source = randomSource();
+    const std::lock_guard lock(source.mutex); // the draws thrown away and the one kept follow each other
+    std::uint64_t bits = source.random.nextU64();
+    if (span == 0)
+        return bits;
+    // Without bias : the draws below 2^64 mod span are thrown away (fewer than one in two, almost never for a small span).
+    const std::uint64_t threshold = (0u - span) % span;
+    while (bits < threshold)
+        bits = source.random.nextU64();
+    return bits % span;
+}
+
+double detail::randomBetween(double min, double max)
+{
+    const double t = static_cast<double>(drawBits() >> 11u) * 0x1.0p-53; // [0, 1), 53 bits : exact
+    if (max < min)
+        std::swap(min, max);
+    if (!std::isfinite(min) || !std::isfinite(max) || !(min < max))
+        return min;
+    double value = min + (max - min) * t;
+    if (!std::isfinite(value)) // max - min beyond the largest double
+        value = min * (1.0 - t) + max * t;
+    return value < min ? min : value < max ? value : std::nextafter(max, min);
+}
+
+float detail::randomBetween(float min, float max)
+{
+    const double t = static_cast<double>(drawBits() >> 40u) * 0x1.0p-24; // [0, 1), 24 bits : as many as a float holds
+    if (max < min)
+        std::swap(min, max);
+    if (!std::isfinite(min) || !std::isfinite(max) || !(min < max))
+        return min;
+    // In double : no difference of two floats overflows ; a result rounded up to `max` is brought back to the float below.
+    const auto value = static_cast<float>(static_cast<double>(min) + (static_cast<double>(max) - static_cast<double>(min)) * t);
+    return value < min ? min : value < max ? value : std::nextafter(max, min);
+}
+
 // ── Colour ───────────────────────────────────────────────────────────────────
 
 Color Color::random()
 {
     float hue = 0.0f;
     {
-        ColorSource &source = colorSource();
+        RandomSource &source = randomSource();
         const std::lock_guard lock(source.mutex);
         hue = source.random.nextFloat() * 6.0f;
     }
@@ -583,7 +631,7 @@ Game &Game::enableShadows(ShadowQuality quality)
 
 Game &Game::setRandomSeed(std::uint64_t seed)
 {
-    ColorSource &source = colorSource();
+    RandomSource &source = randomSource();
     const std::lock_guard lock(source.mutex);
     source.random.reseed(seed);
     return *this;
@@ -670,6 +718,11 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
                                                    const auto left = [this, &link] { return link->game == nullptr || app_ == nullptr; };
                                                    for (std::size_t i = 0; !left() && i < monitors_.size(); ++i)
                                                        monitors_[i]->fixedUpdate(static_cast<float>(step.dt));
+                                                   // API-31 : the waits of `after` this step reached, the scene's then the monitors'.
+                                                   if (!left() && scene_ && runWaits(*scene_))
+                                                       for (std::size_t i = 0; !left() && i < monitors_.size(); ++i)
+                                                           if (!runWaits(*monitors_[i]))
+                                                               break;
                                                    inFixedStep_ = false;
                                                    if (left()) // detached or reattached from a fixed step
                                                        return;
@@ -885,6 +938,7 @@ void Game::release(Scene &scene)
     scene.threads_.stopAll(); // before `stop()` : nothing else writes the scene any more
     if (std::exchange(scene.started_, false)) // API-28 : a scene that never started is not stopped
         scene.stop();
+    scene.waits_.clear(); // API-31 : never run once the scene is left (those `stop()` asked for too)
     app_->device().waitIdle(); // its meshes may still be in use by the GPU
     // The view first : its widgets and bindings may point into the scene.
     if (scene.monitor_)
@@ -2419,6 +2473,41 @@ void Scene::every(float seconds, std::function<void()> code)
         while (signal.wait(pause))
             code();
     });
+}
+
+void Scene::after(float seconds, std::function<void()> code)
+{
+    if (!allowedHere("after") || !code)
+        return;
+    const double wait = std::isfinite(seconds) && seconds > 0.0f ? static_cast<double>(seconds) : 0.0;
+    waits_.push_back({game_->stepClock_ + wait, std::move(code)});
+}
+
+bool Game::runWaits(Scene &scene)
+{
+    if (scene.waits_.empty())
+        return true;
+    // A step is a whole number of nanoseconds (1/60 s : 16 666 666 ns) : their sum falls short of the time asked by a few
+    // nanoseconds per step. A tenth of a millisecond of slack (a step lasts 1 ms at least) covers 150 000 steps of 60 per second.
+    constexpr double kSlack = 1.0e-4;
+    const double now = stepClock_ + kSlack;
+    std::vector<Scene::Wait> due;
+    std::erase_if(scene.waits_, [&](Scene::Wait &wait) {
+        if (wait.due > now)
+            return false;
+        due.push_back(std::move(wait));
+        return true;
+    });
+    // By their time, then in the order of the calls. Held here : the code may call `after` again, or the scene may go.
+    std::stable_sort(due.begin(), due.end(), [](const Scene::Wait &a, const Scene::Wait &b) { return a.due < b.due; });
+    const std::shared_ptr<Link> link = link_.lock();
+    for (Scene::Wait &wait : due)
+    {
+        wait.code();
+        if (!link || link->game == nullptr || app_ == nullptr) // detached by that code : the scene is gone
+            return false;
+    }
+    return true;
 }
 
 FrameStats Scene::frameStats() const { return game_->stats_; }

@@ -237,7 +237,7 @@ struct Level : Scene
     float speedY = 0.0f;
     OROSMO_KEEP(hud, ball, speedY)
 
-    void reloaded() override { /* après un rechargement gardé : relancer every / startThread */ }
+    void reloaded() override { /* après un rechargement gardé : relancer every / startThread / after / onEnd */ }
     // ...
 };
 ```
@@ -248,7 +248,8 @@ défaut (avec un message), un nombre se convertit (`int` en `float`...). Types g
 `std::array` / `std::optional` de ces types, et structures qui ont leur `OROSMO_KEEP`. Une scène sans `OROSMO_KEEP`, dont la
 classe a changé de nom, ou dont la vue pointe vers un champ qui a bougé, est relancée, avec un message.
 
-Les fils de la scène (`every`, `startThread`) sont arrêtés avant le remplacement : relancez-les dans `reloaded()`. Si la
+Les fils de la scène (`every`, `startThread`) sont arrêtés avant le remplacement, les attentes d'`after` et les `onEnd` des
+sons sont oubliés (ils exécuteraient le code de l'ancienne bibliothèque) : relancez-les dans `reloaded()`. Si la
 compilation échoue, l'ancien code continue ; l'erreur s'affiche en haut à droite et dans le journal, et la correction suivante
 recharge. Les vues `.cui` enregistrées sont reconstruites de la même façon. `game.reloadStats()` donne le nombre de
 constructions et de rechargements et les durées (sur l'exemple complet : 8 s de compilation, 0,1 ms de remplacement).
@@ -448,10 +449,65 @@ musique.fadeOut(2.0f);
 playSound("tir.wav", {.volume = 0.7f, .range = 40.0f});  // aussi .loop, .fadeIn, .mix, .distance
 ```
 
-Un `Sound` peut être gardé ou ignoré ; une fois fini, ses appels ne font rien. Un fichier qui existe mais ne se lit pas
+Un `Sound` peut être gardé ou ignoré ; une fois fini, ses appels ne font rien ; `playing()` dit s'il est en cours (ou en
+pause). Un fichier qui existe mais ne se lit pas
 arrête le jeu avec son nom ; un fichier absent (qui n'est pas non plus le nom d'un son déclaré) est signalé une fois dans le
 journal, rien n'est joué. `.distance` (2 m par défaut) est la distance jusqu'à laquelle un son placé garde son volume, qui est ensuite divisé
 par deux à chaque doublement ; au-delà de `.range`, il est muet (0 : pas de limite).
+
+### Fin d'un son
+
+`onEnd` donne le code à lancer quand le son a été joué jusqu'au bout tout seul. Un son arrêté (`stop`, `fadeOut`,
+`stopSounds`, coupé par le `maxVoices` d'un son déclaré ou par `AfterDestroy`) ne le lance pas, et un son en boucle ne finit
+jamais tout seul. La seconde forme est appelée à chaque fin, avec la raison :
+
+```cpp
+playSound("porte.wav").onEnd([this] { playSound("verrou.wav"); });
+musique.onEnd([this](SoundEnd raison) { if (raison == SoundEnd::Stopped) { /* arrêtée par le jeu */ } });
+```
+
+Le code tourne sur le fil principal, après `update` de la scène et des moniteurs (avant le dessin), à la première image qui
+voit le son fini : au plus une image après son dernier échantillon. Il peut tout ce que peut `update`. Un second `onEnd`
+remplace le premier ; sur un `Sound` vide ou déjà vu fini, rien. Il est **oublié** sans être lancé au changement de scène (tous
+les sons s'arrêtent alors, ceux des moniteurs aussi), au rechargement des scènes (relancez-le dans `reloaded()`) et à
+`detach` : il ne tourne jamais après la destruction de la scène qui l'a posé.
+
+Une musique à intervalles aléatoires, avec [`random`](#nombres-au-hasard) et [`after`](#attendre-dans-le-jeu) :
+
+```cpp
+struct Niveau : Scene
+{
+    void start() override { lancerMusique(); }
+    void lancerMusique()
+    {
+        playMusic("sons/theme.ogg", {.loop = false}).onEnd([this] {
+            after(random(20.0f, 60.0f), [this] { lancerMusique(); });   // 20 à 60 s de silence, puis de nouveau
+        });
+    }
+};
+```
+
+Elle s'arrête avec la scène, comme tout son. Pour une musique de **toute la partie**, mettez-la dans un `Monitor` (que l'on ne
+quitte jamais, et dont les attentes d'`after` continuent) ; comme un changement de scène arrête aussi ses sons et oublie
+leurs `onEnd`, le moniteur regarde plutôt, à chaque image, si la musique joue encore :
+
+```cpp
+struct Musique : Monitor
+{
+    Sound morceau;
+    bool attente = false;
+    void update(float) override
+    {
+        if (morceau.playing() || attente)
+            return;
+        attente = true;
+        after(random(20.0f, 60.0f), [this] { attente = false; morceau = playMusic("sons/theme.ogg", {.loop = false}); });
+    }
+    void reloaded() override { attente = false; } // si `attente` est gardée (OROSMO_KEEP) : l'attente, elle, est oubliée
+};
+```
+
+Un `Service` ne convient pas : il n'a pas le droit de jouer un son (il tourne sur son propre fil).
 
 ### Sons déclarés
 
@@ -682,10 +738,40 @@ Avec une vue [`.cui`](/guides/interface/langage-cui/) : `showView(cui::HudView{.
 image et le « 1 % lent ». Sans fenêtre, ces valeurs sont nulles (sauf le 1 % lent et les durées d'`update` et de l'affichage).
 La physique : `physicsStats()`, plus haut.
 
+## Nombres au hasard
+
+```cpp
+int de = random(1, 6);                   // entier : de 1 à 6, les deux compris
+float attente = random(20.0f, 60.0f);    // réel : de 20 compris à 60 exclu
+double x = random(-1.0, 1.0);
+```
+
+Fonctions libres de `oro`, utilisables partout (scène, moniteur, service, `main`, depuis n'importe quel fil). Les deux bornes
+ont le même type (`random(0.0f, 1.0f)`, pas `random(0, 1.0f)`) ; inversées, elles sont échangées ; `random(a, a)` rend `a`.
+Le générateur est celui de `Color::random()` : **la même suite à chaque partie**, sur toutes les plateformes, sauf
+`game.setRandomSeed(n)` dans `main` (la conversion est propre au moteur : pas de `std::uniform_int_distribution`, dont le
+résultat change d'une bibliothèque standard à l'autre). Chaque appel prend un tirage ; plusieurs fils qui tirent en même temps
+se partagent la suite dans l'ordre où ils arrivent (l'ordre, lui, n'est plus fixé). Le rechargement des scènes ne la remet pas
+à zéro : elle continue.
+
+## Attendre dans le jeu
+
+```cpp
+after(2.0f, [this] { changeScene("menu"); });   // une fois, dans 2 s de jeu, sur le fil principal
+```
+
+Contrairement à `every` (un fil à part, au temps de l'horloge, qui n'a pas droit au moteur), le code d'`after` tourne sur le
+fil principal et peut tout faire (objets, sons, `changeScene`). Le temps est celui du jeu : les pas de la physique. Il tourne
+à la fin du premier pas qui atteint son heure, après `fixedUpdate` de la scène et des moniteurs : précis à un pas près
+(1/60 s par défaut), le même à chaque partie quel que soit le nombre d'images par seconde. Depuis `start` ou `update`,
+`after(0, ...)` attend le pas suivant ; depuis `fixedUpdate`, il tourne à la fin de ce pas. Il n'y a pas d'annulation (comme
+`every`) : les attentes d'une scène sont **oubliées** quand on la quitte, et au rechargement des scènes (relancez-les dans
+`reloaded()`) ; celles d'un moniteur continuent d'une scène à l'autre.
+
 ## Fils d'une scène
 
 ```cpp
-every(1.0f, [this] { ++secondes; });                 // répété, toutes les secondes
+every(1.0f, [this] { ++secondes; });                 // répété, toutes les secondes de l'horloge, sur son propre fil
 startThread([this](const StopSignal &signal) {       // une fois ; à vous de regarder `signal`
     while (signal.wait(0.1f)) { /* ... */ }
 });
