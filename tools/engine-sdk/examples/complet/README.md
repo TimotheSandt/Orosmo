@@ -1,6 +1,6 @@
 # Exemple complet de l'API simple
 
-Un menu, deux scènes et un écran de chargement qui montrent tout ce que l'API simple (`<orosmo/orosmo.hpp>`) sait faire. Lisez `src/main.cpp`
+Un menu, deux scènes, un écran de réglages et un écran de chargement qui montrent tout ce que l'API simple (`<orosmo/orosmo.hpp>`) sait faire. Lisez `src/main.cpp`
 d'abord : il donne l'ordre de lecture.
 
 | Sujet | Fichier |
@@ -21,6 +21,7 @@ d'abord : il donne l'ordre de lecture.
 | préparer une scène sans figer le jeu : `static void preload` de la balle, `prepareScene("balle")` dès l'ouverture du menu, barre et texte de progression (`sceneProgress`) | `src/scenes/balle.hpp`, `src/scenes/menu.hpp`, `src/MenuView.cui`, `src/menu_state.hpp` |
 | changer vers une scène pas prête : écran de chargement (`game.setLoadingScene("chargement")`, `loadingTarget()`, barre en `.cui`) quand on lance la balle avant la fin de sa préparation ; fin de la collecte « en porte » (`prepareScene("menu")`, animation, `onSceneReady`, `changeSceneWhenReady("menu")`) ; le compteur montre la scène attendue | `src/main.cpp`, `src/scenes/chargement.hpp`, `src/ChargementView.cui`, `src/chargement_state.hpp`, `src/scenes/collecte.hpp`, `src/scenes/menu.hpp`, `src/compteur.hpp` |
 | modifier les scènes en direct : liste des scènes et du compteur dans la bibliothèque de jeu (`OROSMO_SCENES`), valeurs gardées (`OROSMO_KEEP`), fil relancé après un rechargement (`reloaded()`) | `src/game/scenes.cpp`, `src/main.cpp`, `src/scenes/*.hpp`, `src/*_state.hpp` |
+| écran de réglages d'un jeu (bouton « Réglages » du menu) : onglets Son, Image, Commandes ; volumes branchés sur `setVolume(Mix::Master / Music / Effects)` (un son d'essai pour les effets), qualité des ombres et synchronisation verticale (au lancement suivant), compteur d'images montré ou caché, liste des commandes ; gardés dans `data<Reglages>()` et `reglages.txt` ; focus et anneau dès l'ouverture (manette) ; variantes de thème `display`, `settingName`, `settingRow`, `keycap`, `buttonPrimary` | `src/scenes/reglages.hpp`, `src/ReglagesView.cui`, `src/reglages_state.hpp`, `src/sauvegarde.hpp`, `src/main.cpp`, `src/compteur.hpp` |
 | `Service` : travail à part, messages | `src/sauvegarde_auto.hpp` |
 | clavier, souris, manette, objets, caméra, lumières, affichage en jeu | `src/scenes/collecte.hpp` |
 
@@ -51,6 +52,28 @@ cp -r <ce dossier>/assets .                   # les objets et le groupe décrits
 cp -rn "$(orosmo path "$(sed -n 's/^OROSMO_VERSION *:= *//p' config.mk)")"/res/. res/ && chmod -R u+w res   # ...on y remet la police et les thèmes
 make run
 ```
+
+Options de l'exemple (pas du moteur) : `--scene <nom>` commence par cette scène au lieu du menu, par exemple l'écran de
+réglages (`make exemple-run ARGS="--scene reglages"`).
+
+## Réglages
+
+Le bouton « Réglages » du menu ouvre `scenes/reglages.hpp` : un panneau à gauche, la scène 3D derrière. Les curseurs et cases
+de `ReglagesView.cui` écrivent dans `ReglagesState` ; la scène applique à chaque image ce qui a changé et le garde dans
+`data<Reglages>()` (`sauvegarde.hpp`), écrit dans `reglages.txt` au retour au menu (Retour, Échap, Start ou B).
+
+- **Son** : volume général, musique, effets (0 à 100 %), appliqués tout de suite (`setVolume(Mix::Master, ...)`). La musique du
+  menu joue pendant le réglage ; chaque changement des effets joue un rebond d'essai (au plus un par dixième de seconde).
+- **Image** : qualité des ombres (`ShadowQuality`) et synchronisation verticale sont choisies par `main` avant d'ouvrir la fenêtre
+  (`game.enableShadows`, `simpleSettings().vsync`) : l'écran le dit, elles valent au lancement suivant. Le compteur d'images
+  (`compteur.hpp`) se montre ou se cache tout de suite.
+- **Commandes** : les touches et boutons déclarés par les scènes, recopiés dans la vue pour les montrer (l'API simple ne dit pas
+  les touches d'une action ; `bind` les changerait).
+- « Par défaut » remet les valeurs de `Reglages`. À l'ouverture, le premier curseur a le focus et son anneau (par `app().ui()`).
+
+Capture de l'écran (figure de la vitrine) : depuis `build/exemple/projet`, après `make exemple`,
+`bin/debug/main --api vulkan --headless --size 1280x720 --scene reglages --capture <dossier> --capture-frames 10` (fichier
+`ui.png`).
 
 ## Voir ce qui se passe
 
