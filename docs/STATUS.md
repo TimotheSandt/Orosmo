@@ -35,7 +35,7 @@ Mis à jour pour le site du jalon M15 (vitrine « Argile », 2026-12-04, `feat/M
 ## M15 : site vitrine et documentation (A78, A114)
 
 Branche `feat/M15-site` (depuis `feat/API-28-29-integration`), 2026-12-04. Linux, Node 24.20.0, npm 11.19.0, Docker,
-Chrome sans tête 1255 (Playwright). Aucun code C++ touché ; `make check` vert (dépôt, couches, isolation des API, 155
+Chrome sans tête 1255 (Playwright). C++ touché seulement par le thème `argile` (démo : option et menu ; exemple complet : réglage du thème) ; `make check` vert (dépôt, couches, isolation des API, 155
 en-têtes autonomes, mathématiques déterministes, bibliothèque de jeu sans état). WEB-01 à WEB-05 gardent leur état de M14
 (publication et prévisualisation hors du périmètre de M15).
 
@@ -52,6 +52,7 @@ en-têtes autonomes, mathématiques déterministes, bibliothèque de jeu sans é
 | Favicon et image sociale | Fait | `site/public/favicon.svg`, `favicon-32.png`, `apple-touch-icon.png` (180 px), `og-orosmo.png` (1200 × 630, 45 Ko) ; balises `og:` et `twitter:` sur la vitrine et la doc |
 | Image Docker | Fait (local) | `docker build -t orosmo-site:m15 site/` (1 min 39 s, 117 Mo) puis `docker run -p 8093:80` : `/`, `/fonctionnalites/`, `/histoire/`, `/installation/`, `/docs/`, un guide, l'image sociale, la foule, les polices → 200 ; `/projet/histoire/` → page de redirection vers `/histoire/` ; adresse inconnue → 404 (page de la vitrine) |
 | README du dépôt | Fait | `README.md` : Oro (capture clair et sombre selon le thème de GitHub), liens du site, extrait vérifié de l'exemple complet, capture d'instanciation |
+| Thème d'interface `argile` (nuit chaude de la charte) | Fait (à relire par l'auteur) | `res/themes/argile.json` (étend `base.json` ; polices `res/fonts/AtkinsonHyperlegibleNext-*.ttf`, `Fraunces-SemiBold.ttf`, faites par `tools/theme_fonts.py`) ; `--theme argile` et menu Theme de la démo, exemple complet (`main.cpp`, `reglages.theme`) ; test `ui/theme` « the argile theme… » (jetons, polices, contrastes WCAG) ; `base.json` : jetons `color.danger`, `color.onDanger` (bouton Quit), dark, light, framed et hud **identiques au pixel près** (15 captures OpenGL avant/après, `tools/compare_png.py --tolerance 0`) ; Fig. 4 de la vitrine refaite (Vulkan, 0 message de validation) ; limites G742, G743 |
 
 **Poids mesurés** (`dist/`, Chrome, 1440 px) :
 

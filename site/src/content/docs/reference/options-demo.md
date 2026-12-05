@@ -53,7 +53,7 @@ Les valeurs de `--api`, `--ui`, `--hud`, `--theme`, `--tab`, `--post`, `--aa`, `
 |---|---|---|---|
 | `--ui` | `off`, `hud`, `full` | `hud` | Aucune interface, panneau de performances seul, ou interface complète. |
 | `--hud` | `off`, `fps`, `full`, `graph` | `full` | Niveau du panneau de performances. `Ctrl+F` passe au suivant : off, fps, full, graph. |
-| `--theme` | `dark`, `light`, `framed` | `dark` | Thème de l'interface. |
+| `--theme` | `dark`, `light`, `framed`, `argile` | `dark` | Thème de l'interface. |
 | `--tab` | `scene`, `widgets`, `controls`, `color`, `windows`, `layout`, `themes` | `scene` | Onglet ouvert de l'interface complète. |
 
 ## Rendu

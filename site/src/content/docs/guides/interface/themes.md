@@ -66,9 +66,10 @@ Dans une vue `.cui`, `.variant("title")` choisit le style `widgets.title`. Pour 
 | `dark.json`, `light.json` | les jetons de couleur seulement (ils étendent `base.json`) |
 | `framed.json` | étend `dark.json` et donne des cadres en neuf parties au panneau et aux boutons |
 | `hud.json` | étend `dark.json` : panneau de performances de la démo (styles `hud`, `hudTitle`, `hudMetric`, `hudDetail`, `hudPlotCpu`, `hudPlotGpu`) |
+| `argile.json` | étend `base.json` : la « nuit chaude » de la charte du site (brun chaud, accent terre cuite, texte crème), plus ronde et plus aérée ; ses polices dans `fonts` (Atkinson Hyperlegible Next, Fraunces pour les titres) |
 
-Pour voir les trois premiers dans la démo : `apps/demo/bin/debug/main --theme light --tab themes` (valeurs de `--theme` :
-`dark`, `light`, `framed`).
+Pour les voir dans la démo : `apps/demo/bin/debug/main --theme light --tab themes` (valeurs de `--theme` :
+`dark`, `light`, `framed`, `argile` ; le menu Theme de la démo les change en direct).
 
 ## Images en neuf parties
 
