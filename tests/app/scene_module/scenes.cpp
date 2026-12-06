@@ -5,12 +5,15 @@
 //        (`speed` : float -> double) ;
 //   v3 : la même classe sans OROSMO_KEEP (+100) : la scène repart.
 // API-31 : `start` attend (`after`) et joue un son court avec `onEnd` ; `reloaded()` attend de nouveau. API-35 : `repeat` aussi.
+// API-37 : `start` lance un travail (`background`), annulé par un rechargement ; `reloaded()` en relance un.
 #include "probe.hpp"
 
 #include <orosmo/orosmo.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 
 #if defined(OROSMO_TEST_SCENES_v1)
@@ -64,6 +67,15 @@ struct Level29 : oro::Scene
         // API-31 : code of this version of the library, run later : dropped by a reload.
         after(0.5f, [this] { ++data<ReloadProbe29>().waits; });
         repeat(0.1f, [this] { ++data<ReloadProbe29>().repeats; }); // API-35 : the same
+        // API-37 : a work of this version (0.3 s at most, it stops when cancelled) and its `then` : cancelled by a reload.
+        background([](oro::Loader &load) {
+            for (int i = 0; i < 30 && !load.stopRequested(); ++i)
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            return kVersion;
+        }).then([this](int version) {
+            ++data<ReloadProbe29>().backgroundThens;
+            data<ReloadProbe29>().backgroundVersion = version;
+        });
         if (!data<ReloadProbe29>().tone.empty())
             playSound(data<ReloadProbe29>().tone).onEnd([this] { ++data<ReloadProbe29>().soundEnds; });
     }
@@ -95,6 +107,7 @@ struct Level29 : oro::Scene
     {
         ++data<ReloadProbe29>().reloaded;
         after(0.0f, [this] { ++data<ReloadProbe29>().rearmed; }); // API-31 : set again by the new code
+        background([] { return kVersion; }).then([this](int version) { data<ReloadProbe29>().backgroundRearmed = version; }); // API-37
     }
 };
 
