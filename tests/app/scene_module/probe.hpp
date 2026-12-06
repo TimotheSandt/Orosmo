@@ -31,4 +31,7 @@ struct ReloadProbe29
     int soundEnds = 0;
     int rearmed = 0;
     int repeats = 0; // API-35 : `repeat` set by `start`, dropped by a reload too
+    // API-39 : a model played once with `Animation::onEnd` by `start` (a glTF file given by the test ; empty : none).
+    std::string arm;
+    int animationEnds = 0;
 };

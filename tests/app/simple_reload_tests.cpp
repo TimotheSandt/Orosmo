@@ -7,6 +7,7 @@
 // (d) est dans build_scheduler_tests.cpp.
 #include <doctest/doctest.h>
 
+#include "app/animated_arm.hpp"
 #include "app/scene_module/probe.hpp"
 #include "audio/test_sounds.hpp"
 #include "renderer/repo_paths.hpp"
@@ -300,7 +301,7 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-31 a reload drops the waits of after (API-35 : and repeat) and the onEnd of the sounds ; reloaded() sets them again")
+    TEST_CASE("API-31 a reload drops the waits of after (API-35 : and repeat), the onEnd of the sounds (API-39 : and of the animations) ; reloaded() sets them again")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
         {
@@ -312,6 +313,8 @@ TEST_SUITE("app/simple/gpu")
                 d.probe().tone = (d.dir.path / "tone.wav").string();
                 // One second : the first picture may count up to `maxFrameDelta` (2 s here) of sound, the steps at most 8.
                 tests::writeConstantWav(d.probe().tone, 0.5f, 48000);
+                d.probe().arm = (d.dir.path / "arm39.gltf").string(); // API-39 : « bend » played once (1 s) with onEnd
+                REQUIRE(orosmo::assets::saveGltf(tests::makeArm39(), d.probe().arm).has_value());
                 d.install("test_scenes_v1");
                 d.game.addScenes({.fromLibrary = true});
                 d.start("level");
@@ -321,6 +324,7 @@ TEST_SUITE("app/simple/gpu")
                 REQUIRE(p.version == 1);
                 CHECK(p.waits == 0);
                 CHECK(p.soundEnds == 0);
+                CHECK(p.animationEnds == 0);
                 int repeats = p.repeats;
                 if (reload)
                 {
@@ -328,7 +332,7 @@ TEST_SUITE("app/simple/gpu")
                     REQUIRE(d.reload());
                     repeats = p.repeats; // API-35 : what ran before the reload
                 }
-                for (int i = 0; i < 90; ++i) // past the end of the sound and the 0.5 s of the wait
+                for (int i = 0; i < 90; ++i) // past the end of the sound, the 0.5 s of the wait and the 1 s of the clip
                     d.frame();
                 // Without a reload, the code of v1 runs ; with one, none of it (it could be the code of a library gone).
                 if (reload)
@@ -337,6 +341,7 @@ TEST_SUITE("app/simple/gpu")
                     CHECK(p.repeats >= repeats + 10); // 1.5 s at least, one run every 0.1 s
                 CHECK(p.waits == (reload ? 0 : 1));
                 CHECK(p.soundEnds == (reload ? 0 : 1));
+                CHECK(p.animationEnds == (reload ? 0 : 1));
                 CHECK(p.rearmed == (reload ? 1 : 0));
                 CHECK(p.reloaded == (reload ? 1 : 0));
                 CHECK(d.game.error().empty());
