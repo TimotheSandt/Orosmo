@@ -562,7 +562,12 @@ assertions) ; suites GPU `app/simple*` et `assets/preload` (OpenGL et Vulkan) 18
 de validation ; ASan + UBSan (après `make fclean` et `make demo-fclean`) sur les mêmes suites, lots 36 et 37 compris : 182 / 182
 cas (38 669 assertions), aucun message ; TSan sur les 10 cas `API-37` : 10 / 10 verts, 51 rapports, tous dans la création du
 périphérique (Mesa, `libxcb`), aucun dans `oro::` ; `make check` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site :
-`npm run build` (79 pages), `check-links` (7 885 liens), `check-anchors` (2 410 ancres) verts. Démo : `make exemple-run`,
+`npm run build` (79 pages), `check-links` (7 885 liens), `check-anchors` (2 410 ancres) verts. Après la fusion de l'API-39 lot 2
+(`feat/API-28-29-integration` 1151412a, fusion 8309b5c0) : `make all-debug` sans avertissement ; tests unitaires 699 / 699 cas
+(319 377 assertions) ; suites GPU `app/simple*` et `assets/preload` (OpenGL et Vulkan) 187 / 187 cas (37 944 assertions), aucun
+message de validation ; ASan + UBSan (après `make fclean` et `make demo-fclean`) sur les 10 cas `API-37` : 10 / 10 (1 760
+assertions), aucun message ; `make check` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site : `npm run build` (79 pages),
+`check-links` (7 885 liens), `check-anchors` (2 413 ancres) verts. Démo : `make exemple-run`,
 la scène « collecte », ramasser 10 pièces ; `./bin/debug/main --desync-delay 0.5..2` dans un projet `--simple` qui appelle
 `inBackground`. Non vérifié : Windows et macOS (G829), clang-format (absent du poste), essai dans une vraie fenêtre.
 Jalon API-39, lot 1 (branche `feat/API-39-L1-animation`, depuis `feat/API-28-29-integration`, demande de l'auteur du
