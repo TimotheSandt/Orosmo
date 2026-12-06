@@ -27,7 +27,9 @@ struct Collecte : oro::Scene
     int posees = 0; // pour placer la pièce suivante
     float fin = -1.0f; // secondes depuis la fin de la partie ; négatif : on joue
     bool partir = false; // le départ vers le menu est demandé
-    OROSMO_KEEP(hud, joueur, lampe, pieces, temps, score, posees, fin, partir) // gardés quand le code est rechargé
+    oro::Entity trophee{}; // à 10 pièces : un rocher, lu en arrière-plan
+    oro::Job lecture;      // sa lecture en cours ; non gardée : un rechargement l'annule, `update` la redemande
+    OROSMO_KEEP(hud, joueur, lampe, pieces, temps, score, posees, fin, partir, trophee) // gardés quand le code est rechargé
 
     static void actions(oro::Actions &a)
     {
@@ -95,6 +97,13 @@ struct Collecte : oro::Scene
 
         if (pressed("piece"))
             poserPiece();
+
+        // Le trophée : lu sur un fil (`Loader`, sans le moteur), fait ici à son arrivée, une image plus tard au moins ; la partie
+        // ne s'arrête pas pendant la lecture. Une lecture annulée (rechargement du code) est `done()` : redemandée.
+        if (score >= 10 && trophee.isNull() && lecture.done())
+            lecture = background([](Loader &load) { return load.object("props/rocher"); }).then([this](Loaded rocher) {
+                trophee = object(rocher, {.position = {0.0f, 0.3f, -6.5f}, .scale = Vec3{0.8f}});
+            });
 
         // La caméra et la lampe suivent le joueur.
         const Vec3 ici{static_cast<float>(moi.x), static_cast<float>(moi.y), static_cast<float>(moi.z)};
