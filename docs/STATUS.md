@@ -597,6 +597,31 @@ pages), `check-links` (7 885 liens), `check-anchors` (2 403 ancres) verts. Démo
 0.4f).loop(); })`) dans une scène de l'API simple ; tests : `ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-39*"` dans
 `apps/demo`. Non vérifié : Windows et macOS (G838), clang-format (absent du poste), essai dans une vraie fenêtre.
 
+Jalon API-39, lot 2 (branche `feat/API-39-L2-couches`, depuis `feat/API-28-29-integration` 432c32c4, forme finale de
+l'auteur) : couches d'animation. **Fait** : moteur (`anim`) `LayerStack` (`include/orosmo/anim/layers.hpp`,
+`src/anim/layers.cpp` : couches numérotées à partir de 1 sur la pose de base, remplacement avec masque (`LayerBones::kAnimated`,
+`Clip::animatedNodes`, `only` et descendants) ou additif (différence à la première image, poids), fondu par clip sans saut,
+état porté par noms avec couche inerte) ; `AnimatedModel::playLayer` / `stopLayer` / `layerClip` / `layerTime` /
+`layerFinished` / `layerInTransition` / `setLayerSpeed` / `setLayerLoop` / `layers` / `freeLayer` / `layerStack`,
+`Playback::layers`, `stop` et `setPose` les retirent. API simple (`src/app/simple_animation.cpp`) : `playOn(e, clip, fondu)`,
+`playOver(e, clip, poids, fondu)`, `Animation::layer(n)`, `keep(...)` (variadique), `bones({...})`, `animation(e, couche)` ;
+`play` arrête toutes les couches sauf `.keep`, `.layer(n)` ne remplace que la couche `n`, plus petite couche libre pour
+`playOn` / `playOver`, arrêt par nom sur toute couche, `stopAnimations` sur toutes, couche jouée une fois qui descend à sa fin
+(`onEnd(Finished)`), plusieurs lectures par modèle (`detail::Plays::byId`), chaîne refaite avec les lectures suivantes de
+l'image (`Scene::redo`), niveaux de détail à jour (`detail::stateOf`, aussi dans `applyDetails` et `setLod`). Règle 2 : test
+qui fige le lecteur à un clip et l'API simple du lot 1, vert avant le changement (commit 374ccc4e). Décisions : A125 (à
+confirmer) ; A123 §8 renvoie vers elle. Manques : G850 à G856 (G839 traité ; G834, G835 mis à jour). Tests :
+`tests/anim/layers_tests.cpp` (`anim/layers`, 3 cas sans GPU), `tests/anim/animated_model_tests.cpp` (+2 cas : lecteur figé,
+couches sur le lecteur), `tests/app/simple_animation_tests.cpp` (+5 cas `app/simple/gpu`, OpenGL et Vulkan : figé, `playOn` /
+`playOver` / couche libre / arrêt par nom, `play` + `keep` / `.layer` / `Stopped` / chaîne dans les deux ordres / os inconnu,
+fin d'une couche / pause / `stopAnimations`, niveaux de détail et `desyncStart`). Résultats (Linux, GCC 13.3, Intel Arc, Mesa,
+2026-12-06, `-j14`) : `make all-debug` sans avertissement ; tests unitaires (binaire lancé hors du verrou, `ENGINE_TEST_NO_GPU=1`, suites GPU exclues) 698 / 698 cas (319 365 assertions) ; suites `app/simple*` et `anim/*` (`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan) 203 / 203 cas (39 267 assertions), aucun message de validation, dont les 21 cas `API-39` ; ASan + UBSan (après `make fclean` et `make demo-fclean`) sur les mêmes suites : 203 / 203 cas (39 471 assertions), aucun message ; `make check` vert ;
+`make e2e-init E2E_RELOAD_MAX=30` vert ; site : `npm run build` (79 pages), `check-links` (7 885 liens), `check-anchors`
+(2 406 ancres) verts. Démo : guide « Animer un modèle », section « Plusieurs animations à la fois » (`playOn(oro, "salut",
+0.2f)`, `playOver(oro, "respire", 0.5f).loop()`, `play(oro, "course", 0.2f).loop().keep("respire")`) ; tests :
+`ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-39*"` dans `apps/demo`. Non vérifié : Windows et macOS (G856),
+clang-format (absent du poste), essai dans une vraie fenêtre.
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

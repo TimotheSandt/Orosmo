@@ -2171,9 +2171,9 @@ bool Scene::setDetails(Entity object, std::vector<DetailLevel> levels, bool shad
             if (model->model != base)
                 if (auto *from = app().animatedModel(model->model))
                     // Only the clip asked by `play` : a level without it must not bring an older one back. API-39 : the
-                    // whole play, fade and pause included.
-                    if (auto *own = app().animatedModel(base); own != nullptr && own->current() == from->current())
-                        if (auto followed = own->setPlayback(from->playback()); !followed)
+                    // whole play, fade and pause included ; lot 2 : the layers of the level drawn (`stateOf`).
+                    if (auto *own = app().animatedModel(base); own != nullptr && own != from)
+                        if (auto followed = own->setPlayback(detail::stateOf(*from, own)); !followed)
                             LOG_WARNING("setLod: ", followed.error().message);
             model->model = base;
         }
@@ -2221,15 +2221,16 @@ void Game::applyDetails(Scene &scene)
         const auto follow = [this, &scene, &key](Scene::Owned::ModelHandle to, Scene::Owned::ModelHandle from) {
             orosmo::anim::AnimatedModel *next = app_->animatedModel(to);
             const orosmo::anim::AnimatedModel *last = app_->animatedModel(from);
-            // The object holds the clip asked by `play` : a level without it must not bring an older one back.
-            if (const auto base = scene.owned_->models.find(key); base != scene.owned_->models.end() && last != nullptr)
-                if (const orosmo::anim::AnimatedModel *own = app_->animatedModel(base->second); own != nullptr && own->current() != last->current())
-                    last = own;
+            // The object holds the clip asked by `play` : a level without it must not bring an older one back (`stateOf` takes
+            // it from the object's own player ; lot 2 : the layers from the level drawn).
+            const orosmo::anim::AnimatedModel *own = nullptr;
+            if (const auto base = scene.owned_->models.find(key); base != scene.owned_->models.end())
+                own = app_->animatedModel(base->second);
             if (next != nullptr && last != nullptr && next != last)
             {
                 // A level without the clip being played is shown at rest, not in an older one. API-39 : the whole play goes on
                 // in the next level, fade and pause included (G614).
-                if (auto followed = next->setPlayback(last->playback()); !followed)
+                if (auto followed = next->setPlayback(detail::stateOf(*last, own)); !followed)
                     LOG_WARNING("level of detail: ", followed.error().message);
             }
         };

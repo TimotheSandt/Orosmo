@@ -943,8 +943,8 @@ struct Promenade : Scene
   `play`. La seconde forme, `onEnd([this](AnimationEnd raison) { ... })`, est appelée à chaque fin avec `Finished` ou `Stopped`.
   Comme pour les sons, l'`onEnd` est **oublié** au changement de scène, au rechargement des scènes (reposez-le dans
   `reloaded()`) et à `detach`.
-- **Arrêt** : `stopAnimation(oro, "salut", 0.3f)` arrête le clip **par son nom** s'il est celui qui joue (sinon rien, et une
-  ligne dans le journal en debug) ; `stopAnimations(oro, 0.3f)` arrête ce qui joue. Le modèle revient à sa **pose de repos**
+- **Arrêt** : `stopAnimation(oro, "salut", 0.3f)` arrête le clip **par son nom**, où qu'il joue (sinon rien, et
+  une ligne dans le journal en debug) ; `stopAnimations(oro, 0.3f)` arrête tout ce qui joue. Le modèle revient à sa **pose de repos**
   (celle de son fichier), tout de suite ou par un fondu de la durée donnée.
 - **État** : `animation(oro)` est le clip joué (vide : aucun ; un clip joué une fois et fini reste le clip joué),
   `animationTime(oro)` son temps en secondes ; `pauseAnimation(oro)` / `resumeAnimation(oro)` / `animationPaused(oro)`. Un
@@ -955,6 +955,29 @@ struct Promenade : Scene
 - Les [niveaux de détail](#détail-selon-la-distance) jouent le clip du même nom, en phase : un fondu continue d'un niveau à
   l'autre et la fin n'est dite qu'une fois. Un modèle demandé dans `desyncStart` reçoit son `play` et ses réglages à son
   arrivée.
+
+### Plusieurs animations à la fois
+
+Un modèle joue une animation par **couche**. `play` joue sur tout le corps (la couche 0) et arrête tout le reste ; les autres
+fonctions posent un clip **par-dessus**, sur la plus petite couche libre :
+
+```cpp
+play(oro, "marche", 0.2f).loop();                  // tout le corps
+playOn(oro, "salut", 0.2f);                        // seulement les os que « salut » anime : il salue en marchant
+playOn(oro, "salut").bones({"epaule_d"});          // seulement l'épaule droite et ce qui est dessous
+playOver(oro, "respire", 0.5f).loop();             // ajouté par-dessus, à moitié (le 3e argument est le poids)
+play(oro, "course", 0.2f).loop().keep("respire");  // tout le corps, et tout s'arrête sauf « respire »
+play(oro, "nage").layer(1);                        // ne remplace que la couche 1
+stopAnimation(oro, "respire", 0.3f);               // par son nom, sur la couche où il joue
+stopAnimations(oro);                               // tout
+```
+
+- `playOn` et `playOver` montent en fondu du temps donné ; joués une fois, ils redescendent à la fin dans le même temps et leur
+  couche redevient libre (`onEnd` est appelé). Dans une couche, un nouveau clip monte pendant que l'ancien descend : pas de saut.
+- `.layer(n)` choisit la couche (1 ou plus pour `playOn` et `playOver`) ; `animation(oro, 1)` dit ce que joue la couche 1, et
+  `animation(oro)` reste le clip de tout le corps.
+- Un os que le modèle n'a pas (`.bones({"queue"})`) défait la lecture : `if (!playOn(oro, "salut").bones({"queue"}))` est vrai,
+  avec un message.
 
 **Changement depuis l'API-39** : `play(modèle, "clip")` bouclait ; il joue maintenant une fois. Écrivez
 `play(modèle, "clip").loop()` pour une boucle, et `play(modèle, "clip").loop().speed(0.5f)` à la place de l'ancienne forme

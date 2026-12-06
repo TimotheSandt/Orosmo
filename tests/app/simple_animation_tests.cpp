@@ -4,6 +4,9 @@
 // Fondu (pose entre les deux clips), fin d'un clip joué une fois (`onEnd` une fois, pas après `stopAnimation`, pas après un
 // changement de scène ; `Stopped` pour la forme à deux cas), arrêt par nom (un nom qui ne joue pas : rien, un message en
 // debug) et `stopAnimations`, `animation`, `animationTime`, pause, modèle arrivé après `desyncStart`, niveaux de détail en phase (fondu et fin).
+// Lot 2 (couches) : `playOn` (os du clip, `.bones`), `playOver` (additif, poids), plus petite couche libre, `.layer(n)`, `play` qui
+// arrête tout sauf `.keep(...)`, arrêt par nom sur toute couche, fin d'une couche (fondu de sortie, `onEnd`), chaîne dans
+// n'importe quel ordre, os inconnu, pause, niveaux de détail et `desyncStart` avec des couches.
 // GPU (headless) : OpenGL et Vulkan. Harnais en `GameBuild::Debug` (les messages de debug sont dits).
 #include <doctest/doctest.h>
 
@@ -88,6 +91,8 @@ struct Probe39 : Scene
     using Scene::pauseAnimation;
     using Scene::placeCamera;
     using Scene::play;
+    using Scene::playOn;
+    using Scene::playOver;
     using Scene::ready;
     using Scene::resumeAnimation;
     using Scene::setLod;
@@ -593,6 +598,353 @@ TEST_SUITE("app/simple/gpu")
             d.frames(3);
             CHECK(d.player(tree)->finished()); // the model itself : at the end too, no second onEnd
             CHECK(ended == 1);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-39 (frozen before the layers) several plays in one picture, the order of the Stopped ends, stopAnimations and a replaced handle")
+    {
+        // Règle 2 : le comportement du lot 1 que les couches (lot 2) ne doivent pas changer pour un jeu qui ne s'en sert pas.
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven39 d(backend);
+            Entity one{}, two{};
+            d.steps().start = [&](Scene &scene) {
+                Probe39 &s = static_cast<Probe39 &>(scene);
+                one = s.model(makeArm39());
+                two = s.model(makeArm39());
+            };
+            d.start();
+            Probe39 &s = d.scene();
+            const an::AnimatedModel *p1 = d.player(one);
+            const an::AnimatedModel *p2 = d.player(two);
+            REQUIRE(p1 != nullptr);
+            REQUIRE(p2 != nullptr);
+            CHECK_FALSE(s.stopAnimations(one)); // nothing played
+
+            // Ends that are not natural, said in the order they happened : the replaced « two », then the stopped « one ».
+            std::vector<int> order;
+            s.play(one, "bend").loop().onEnd([&order](AnimationEnd why) { order.push_back(why == AnimationEnd::Stopped ? 1 : -1); });
+            const Animation first = s.play(two, "bend").onEnd([&order](AnimationEnd why) { order.push_back(why == AnimationEnd::Stopped ? 2 : -2); });
+            d.frames(5);
+            s.play(two, "twist", 0.2f);
+            CHECK(s.stopAnimation(one, "bend"));
+            d.frames(1);
+            CHECK(order == std::vector<int>{2, 1});
+
+            // Three plays in one picture : the last one wins, with its chain ; the first handle no longer changes anything.
+            s.play(two, "bend").loop();
+            s.play(two, "twist").speed(2.0f);
+            const Animation last = s.play(two, "bend", 0.3f).speed(0.5f);
+            CHECK(s.animation(two) == "bend");
+            CHECK(p2->playOptions().speed == 0.5f);
+            CHECK(p2->playOptions().loop == an::LoopMode::kOnce);
+            CHECK(p2->inTransition());
+            const Said39 replaced{"Animation::loop: this play of the model was replaced"};
+            first.loop();
+            CHECK(replaced.now() == 1);
+            CHECK(p2->playOptions().loop == an::LoopMode::kOnce);
+            last.loop();
+            CHECK(p2->playOptions().loop == an::LoopMode::kLoop);
+
+            // stopAnimations : true, then false (fading to rest) ; the handle of the stopped play does nothing.
+            d.frames(3);
+            CHECK(s.stopAnimations(two, 0.2f));
+            CHECK_FALSE(s.stopAnimations(two, 0.2f));
+            CHECK(p2->inTransition());
+            const Said39 stopped{"Animation::speed: this play of the model was replaced"};
+            last.speed(3.0f);
+            CHECK(stopped.now() == 1);
+            d.frames(20);
+            CHECK_FALSE(p2->inTransition());
+            CHECK(s.animation(two).empty());
+            CHECK(s.animationTime(two) == 0.0f);
+            CHECK(p1->current().empty());
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-39 layers: playOn moves the bones of its clip only, playOver adds with a weight, the smallest free layer, stopAnimation on any layer")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven39 d(backend);
+            Entity arm{};
+            d.steps().start = [&](Scene &scene) {
+                Probe39 &s = static_cast<Probe39 &>(scene);
+                s.placeCamera({0, 1, 4}, {0, 1, 0});
+                arm = s.model(makeArm39());
+                REQUIRE(s.play(arm, "twist").loop()); // the whole body : the shoulder turns
+            };
+            d.start();
+            Probe39 &s = d.scene();
+            const an::AnimatedModel *p = d.player(arm);
+            REQUIRE(p != nullptr);
+            d.frames(30);
+
+            // playOn : the elbow only (the bone « bend » animates), on layer 1 ; the shoulder goes on with « twist ».
+            const Animation on = s.playOn(arm, "bend");
+            REQUIRE(on);
+            CHECK(p->layers() == std::vector<int>{1});
+            CHECK(s.animation(arm) == "twist");
+            CHECK(s.animation(arm, 1) == "bend");
+            CHECK(s.animation(arm, 2).empty());
+            const float shoulder = angleOf(p->pose().nodes[1].rotation);
+            d.frames(15);
+            CHECK(angleOf(p->pose().nodes[2].rotation) == doctest::Approx(kBendAngle * p->layerTime(1)).epsilon(0.01));
+            CHECK(angleOf(p->pose().nodes[1].rotation) == doctest::Approx(shoulder + kTwistAngle * 0.25f).epsilon(0.05));
+
+            // playOver : « twist » added to the shoulder at half its weight (layer 2), over the whole body's « twist ».
+            REQUIRE(s.playOver(arm, "twist", 0.5f));
+            CHECK(p->layers() == std::vector<int>{1, 2});
+            d.frames(12);
+            CHECK(angleOf(p->pose().nodes[1].rotation) == doctest::Approx(kTwistAngle * (p->currentTime() + 0.5f * p->layerTime(2))).epsilon(0.01));
+
+            // By name, on whatever layer : « bend » (layer 1), then « twist » (the whole body and layer 2).
+            CHECK(s.stopAnimation(arm, "bend"));
+            CHECK(p->layers() == std::vector<int>{2});
+            CHECK(angleOf(p->pose().nodes[2].rotation) == doctest::Approx(0.0f));
+            CHECK(s.stopAnimation(arm, "twist"));
+            CHECK(s.animation(arm).empty());
+            CHECK(p->layers().empty());
+            CHECK(angleOf(p->pose().nodes[1].rotation) == doctest::Approx(0.0f));
+            const Said39 notPlaying{"stopAnimation: the model does not play \"bend\""};
+            CHECK_FALSE(s.stopAnimation(arm, "bend"));
+            CHECK(notPlaying.now() == 1);
+
+            // The smallest free layer, unless `.layer(n)` ; `.layer(0)` is refused for playOn (logged, it stays where it is).
+            CHECK(s.playOn(arm, "bend").layer(3));
+            CHECK(s.playOn(arm, "twist"));
+            CHECK(s.playOver(arm, "bend", 1.0f));
+            CHECK(p->layers() == std::vector<int>{1, 2, 3});
+            const Said39 layer0{"goes on layer 1 or above, not 0"};
+            s.playOn(arm, "bend").layer(0);
+            CHECK(layer0.now() == 1);
+            CHECK(p->layers() == std::vector<int>{1, 2, 3, 4});
+            CHECK_FALSE(s.playOver(arm, "bend", -1.0f));
+            CHECK_FALSE(s.playOn(arm, "nope"));
+            CHECK(p->layers() == std::vector<int>{1, 2, 3, 4});
+            CHECK(s.stopAnimations(arm));
+            CHECK(p->layerStack().empty());
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-39 layers: play stops every layer but .keep, .layer(n) replaces that layer only, Stopped said ; the chain in any order ; a bone it has not")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven39 d(backend);
+            Entity arm{}, a{}, b{};
+            d.steps().start = [&](Scene &scene) {
+                Probe39 &s = static_cast<Probe39 &>(scene);
+                arm = s.model(makeArm39());
+                a = s.model(makeArm39());
+                b = s.model(makeArm39());
+                for (const Entity e : {arm, a, b})
+                    s.play(e, "twist").loop();
+            };
+            d.start();
+            Probe39 &s = d.scene();
+            const an::AnimatedModel *p = d.player(arm);
+            REQUIRE(p != nullptr);
+            std::vector<AnimationEnd> whys;
+            d.frames(10);
+            s.playOn(arm, "bend").loop().onEnd([&whys](AnimationEnd why) { whys.push_back(why); });
+            d.frames(5);
+
+            // `keep` : the whole body fades to « twist » again, the layer of « bend » goes on (several names : keep("a", "b")).
+            s.play(arm, "twist", 0.2f).loop().keep("bend", std::string("regard"));
+            CHECK(p->layers() == std::vector<int>{1});
+            CHECK(s.animation(arm, 1) == "bend");
+            CHECK(p->inTransition());
+            d.frames(2);
+            CHECK(whys.empty());
+
+            // `.layer(1)` : only layer 1 is replaced (its play is told Stopped), the whole body goes on.
+            s.play(arm, "bend").layer(1).loop();
+            CHECK(s.animation(arm) == "twist");
+            CHECK(s.animation(arm, 1) == "bend");
+            CHECK(p->layerStack().playback().front().clips.back().options.bones == an::LayerBones::kAll);
+            d.frames(2);
+            CHECK(whys == std::vector<AnimationEnd>{AnimationEnd::Stopped});
+
+            // Without `keep` : every layer fades out over the fade of `play`.
+            CHECK(s.playOn(arm, "bend").layer(2).loop());
+            CHECK(p->layers() == std::vector<int>{1, 2});
+            s.play(arm, "bend", 0.2f);
+            CHECK(p->layers().empty());
+            CHECK(p->layerInTransition(1));
+            CHECK(p->layerInTransition(2));
+            d.frames(15);
+            CHECK(p->layerStack().empty());
+            CHECK(s.animation(arm) == "bend");
+
+            // The same settings in two orders : the same layer, the same play, the same pose.
+            s.playOn(a, "bend", 0.2f).layer(2).bones({"elbow"}).loop();
+            s.playOn(b, "bend", 0.2f).loop().bones({"elbow"}).layer(2);
+            const an::AnimatedModel *pa = d.player(a);
+            const an::AnimatedModel *pb = d.player(b);
+            for (const an::AnimatedModel *x : {pa, pb})
+            {
+                CHECK(x->layers() == std::vector<int>{2});
+                const an::LayerClip c = x->layerStack().playback().front().clips.back(); // une copie : playback() rend une valeur
+                CHECK(c.clip == "bend");
+                CHECK(c.options.play.loop == an::LoopMode::kLoop);
+                CHECK(c.options.only == std::vector<std::string>{"elbow"});
+                CHECK(c.options.bones == an::LayerBones::kAnimated);
+            }
+            d.frames(10);
+            CHECK((pa->pose().nodes[2].rotation == pb->pose().nodes[2].rotation));
+            CHECK(angleOf(pa->pose().nodes[2].rotation) > 0.1f);
+
+            // A bone the model has not : the play is undone, false, logged ; `.bones` on play : refused, logged.
+            const Said39 noBone{"no bone named 'nope'"};
+            CHECK_FALSE(s.playOn(a, "twist").bones({"nope"}));
+            CHECK(noBone.now() == 1);
+            CHECK(pa->layers() == std::vector<int>{2});
+            const Said39 whole{"moves the whole body"};
+            s.play(b, "twist").loop().bones({"elbow"});
+            CHECK(whole.now() == 1);
+            CHECK(pb->layers().empty());
+            // Later, `.layer` changes nothing (said in the debug build).
+            const Animation kept = s.playOn(b, "bend").loop();
+            d.frames(1);
+            const Said39 late{"Animation::layer: only in the picture of playOn"};
+            kept.layer(5);
+            CHECK(late.now() == 1);
+            CHECK(pb->layers() == std::vector<int>{1});
+            kept.speed(2.0f); // in place
+            CHECK(pb->layerStack().playback().front().clips.back().options.play.speed == 2.0f);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-39 layers: a layer played once fades out at its end (onEnd Finished) ; stopAnimations stops every layer ; pause holds them")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven39 d(backend);
+            Entity arm{};
+            int ended = 0;
+            d.steps().start = [&](Scene &scene) {
+                Probe39 &s = static_cast<Probe39 &>(scene);
+                arm = s.model(makeArm39());
+                s.play(arm, "twist").loop();
+            };
+            d.start();
+            Probe39 &s = d.scene();
+            const an::AnimatedModel *p = d.player(arm);
+            REQUIRE(p != nullptr);
+            d.frames(5);
+            s.playOn(arm, "bend", 0.1f).speed(2.0f).onEnd([&ended] { ++ended; });
+            d.frames(25);
+            CHECK(ended == 0);
+            CHECK(angleOf(p->pose().nodes[2].rotation) > 1.0f);
+            d.frames(8); // 0.5 s at speed 2 : the end, said at most one picture later ; then it fades out over 0.1 s
+            CHECK(ended == 1);
+            d.frames(8);
+            CHECK(p->layerStack().empty());
+            CHECK(s.animation(arm, 1).empty());
+            CHECK(angleOf(p->pose().nodes[2].rotation) == doctest::Approx(0.0f));
+            CHECK(s.animation(arm) == "twist");
+
+            // Pause : every layer stands still ; resume.
+            s.playOn(arm, "bend").loop();
+            s.playOver(arm, "bend", 0.5f).loop();
+            d.frames(3);
+            s.pauseAnimation(arm);
+            const float t1 = p->layerTime(1);
+            const float t2 = p->layerTime(2);
+            d.frames(5);
+            CHECK(p->layerTime(1) == t1);
+            CHECK(p->layerTime(2) == t2);
+            s.resumeAnimation(arm);
+            d.frames(2);
+            CHECK(p->layerTime(1) > t1);
+
+            // stopAnimations : the whole body and every layer, faded ; then nothing.
+            CHECK(s.stopAnimations(arm, 0.2f));
+            CHECK(p->layers().empty());
+            CHECK(s.animation(arm).empty());
+            CHECK_FALSE(s.stopAnimations(arm));
+            d.frames(15);
+            CHECK(p->layerStack().empty());
+            CHECK(angleOf(p->pose().nodes[2].rotation) == doctest::Approx(0.0f));
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-39 layers: levels of detail carry the layers across a change of level ; asked before the model arrives (desyncStart)")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven39 d(backend);
+            const std::string file = (d.directory.path / "arm39.gltf").string();
+            REQUIRE(orosmo::assets::saveGltf(makeArm39(), file).has_value());
+            Entity tree{}, late{};
+            std::string asked;
+            d.steps().start = [&](Scene &scene) {
+                Probe39 &s = static_cast<Probe39 &>(scene);
+                s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+                tree = s.model(makeArm39(), {.position = {0.0f, 0.0f, -5.0f}});
+                CHECK(s.setLod(tree, {{mesh(makeArm39()), 2.0f}}));
+                CHECK(s.play(tree, "twist").loop());
+            };
+            d.steps().desync = [&](Scene &scene) {
+                Probe39 &s = static_cast<Probe39 &>(scene);
+                late = s.model(file);
+                CHECK(static_cast<bool>(s.playOn(late, "bend").layer(2).loop()));
+                asked = s.animation(late, 2);
+            };
+            d.game.setPrepareBudget(0.0f);
+            d.start();
+            Probe39 &s = d.scene();
+            CHECK(asked == "bend");
+            d.frames(2);
+            const std::uint64_t far = d.shownHandle(tree);
+            s.playOn(tree, "bend").loop();
+            d.frames(12);
+            const an::AnimatedModel *level = d.player(tree);
+            REQUIRE(level != nullptr);
+            CHECK(level->layers() == std::vector<int>{1});
+            const float time = level->layerTime(1);
+            CHECK(time > 0.1f);
+
+            s.placeCamera({0.0f, 0.0f, -4.0f}, {0.0f, 0.0f, -1.0f}); // 1 m : the model itself
+            d.frames(1);
+            REQUIRE(d.shownHandle(tree) != far);
+            const an::AnimatedModel *own = d.player(tree);
+            REQUIRE(own != nullptr);
+            CHECK(own->layers() == std::vector<int>{1});
+            CHECK(own->layerTime(1) == doctest::Approx(time + 1.0f / 60.0f).epsilon(0.05));
+            CHECK(own->current() == "twist");
+            CHECK(s.stopAnimation(tree, "bend"));
+            s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+            d.frames(1);
+            CHECK(d.player(tree)->layers().empty());
+
+            for (int i = 0; i < 3000 && !s.ready(late) && d.game.error().empty(); ++i)
+                d.frames();
+            REQUIRE(s.ready(late));
+            const an::AnimatedModel *arrived = d.player(late);
+            REQUIRE(arrived != nullptr);
+            CHECK(arrived->layers() == std::vector<int>{2});
+            CHECK(arrived->layerClip(2) == "bend");
+            CHECK(s.animation(late, 2) == "bend");
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
         }
