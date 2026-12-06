@@ -711,9 +711,11 @@ void Game::learnUse(const Scene &owner, Preload::Kind kind, const std::string &n
     if (!learning_ || !learning_->pass.open || &owner != scene_.get() || name.empty() || name.starts_with("asset:") || arriving_)
         return;
     detail::Learning::Pass &pass = learning_->pass;
-    const bool desync = collecting_ == &owner;
-    if (pass.started && !desync)
-        return; // API-36 : `update`, `fixedUpdate`, the callbacks : not learned (only what the scene needs to start)
+    if (pass.started)
+        return; // API-36 : `update`, `fixedUpdate`, the callbacks : not learned (only what the scene needs to start) ; API-37 :
+                // `inBackground` there neither
+    const bool desync = collecting_ == &owner; // `desyncStart`, or `inBackground` in `start` : read in the background
+
     if (kind == Preload::Kind::Sound) // a declared sound is read before `start`, always
     {
         for (const Sounds *declared : std::initializer_list<const Sounds *>{&owner.sounds_, &commonSounds_})

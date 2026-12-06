@@ -625,6 +625,7 @@ Game::~Game()
         link->game = nullptr;
     }
     dropPreparations(false); // the application gone : the threads are stopped, nothing of the engine is touched
+    stopBackground();        // API-37 : the same (nothing of the engine is touched)
     releaseAudio(); // before the scenes and monitors are destroyed
     serviceThreads_.stopAll();
     if (scene_)
@@ -744,6 +745,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     app_ = &application;
     error_.clear();
     readDesyncOptions(); // API-32 : the debug delay of `desyncStart`, launch options only
+    desyncClock_ = 0.0;
+    desyncDraw_ = desyncDelay_.seed;
     learnAttach(firstScene); // API-33 : the learned file, the setting, the automatic test
     if (const std::shared_ptr<Link> previous = link_.lock())
     {
@@ -822,6 +825,9 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         advanceScenes(); // first : the requests of the scene being left are dropped ; API-28 : the waits
         runRequests(std::move(requests)); // before the rest of this picture
         if (link->game == nullptr || app_ == nullptr) // a request detached the game
+            return;
+        deliverBackground(); // API-37 : `then` of the works done (asked in an earlier picture)
+        if (link->game == nullptr || app_ == nullptr)
             return;
         detail::Keeper::frameStart(*this); // API-29 : the reload key, the compilation of the scenes
         applySceneRate();
@@ -975,6 +981,7 @@ void Game::detach()
             release(*monitors_[i]);
         monitors_.clear();
     }
+    stopBackground(); // API-37 : after the scene and the monitors (their works are dropped with them)
     closeAudio();
     serviceThreads_.stopAll(); // after the scene : a service sees what `stop()` published
     // Another attach registers it again. Refused during a step : removed at the next picture, or by the next attach.
@@ -992,8 +999,10 @@ void Game::detach()
 void Game::release(Scene &scene)
 {
     scene.threads_.stopAll(); // before `stop()` : nothing else writes the scene any more
+    dropBackground(scene.serial_); // API-37 : its works cancelled, the running ones waited for ; no `then` from now on
     if (std::exchange(scene.started_, false)) // API-28 : a scene that never started is not stopped
         scene.stop();
+    dropBackground(scene.serial_); // those `stop()` asked for
     scene.waits_.clear(); // API-31 : never run once the scene is left (those `stop()` asked for too)
     app_->device().waitIdle(); // its meshes may still be in use by the GPU
     // The view first : its widgets and bindings may point into the scene.
@@ -1119,6 +1128,7 @@ void Game::startScene()
     takePreparation(scene, sceneName_);
     prepareShapes(scene);
     scene.started_ = true;
+    desyncDraw_ = desyncDelay_.seed; // API-32 : the draws of the debug delay, the same for each start (API-37 : `inBackground` too)
     scene.start();
     if (app_ != nullptr && scene_.get() == &scene)
         startDesync(scene); // API-32 : in the same picture
@@ -1294,7 +1304,7 @@ void Game::runRequests(Requests requests)
 {
     for (const std::string &call : requests.refused)
     {
-        const std::string message = "'" + call + "' called from a thread of every / startThread / Service in scene '" + sceneName_ +
+        const std::string message = "'" + call + "' called from a thread of every / startThread / Service / background in scene '" + sceneName_ +
                                     "' : refused (use onMainThread)";
         if (strictThreads_)
             fail(message);

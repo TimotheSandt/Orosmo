@@ -526,6 +526,50 @@ jouer en debug (`make run`), puis `ls assets/preload`, `make release` et `./bin/
 `./bin/debug/main --relearn level`. Non vérifié : Windows et macOS (G818, G819), clang-format (absent du poste), essai dans une
 vraie fenêtre.
 
+Lot 37 (branche `feat/API-37-arriere-plan`, depuis `feat/API-28-29-integration` 954f0629, demande de l'auteur du 2026-12-05) :
+charger et calculer en arrière-plan depuis `update`. **Fait** : `Scene::inBackground(code)` (`desyncStart` à la demande, depuis
+`start`, `update`, `fixedUpdate` et les rappels du fil principal : `Game::collectFrom` / `readCollected`, la collecte, le fil de
+lecture et le budget de l'API-32, que `startDesync` emprunte aussi ; entités invisibles remplies à l'arrivée, réglages rejoués,
+`ready` / `need` / `loadNow`, sons joués à l'arrivée ; un monitor, `loading` ou une scène qui s'arrête : fait tout de suite, un
+avertissement) ; `Scene::background(work)` → `Background<T>` (`then`, `onError`), `Job` (`cancel`, `done`, `cancelled`),
+`Loader` (`model`, `object`, `group`, `texture`, `sound`, `stopRequested` : lecture et décodage par `detail::Reader`, le lecteur
+des préparations, sorti de `Game::Preparation`), `Loaded` ; `Scene::object` / `model` / `loadGroup` / `use` d'un `Loaded`
+(`Game::adopt` : étapes `Game::jobSteps`, séparées de `queueSteps`) ; groupe de fils borné `detail::Background`
+(`Game::setBackgroundThreads`, 2 par défaut, sur `Workers` : le moteur y est refusé) ; `then` au début d'une image suivante, dans
+l'ordre des appels (`Game::deliverBackground`) ; erreur : `onError`, sinon le jeu s'arrête (exception du travail attrapée) ;
+travaux annulés, ceux en cours attendus, au départ de la scène, à `detach` et au rechargement du code (`Game::dropBackground`,
+`Keeper::takeVersion`) ; `--desync-delay` sur les deux formes (horloge depuis `attach`) ; `LoadStats::backgroundStarted` /
+`backgroundDone` / `backgroundCancelled` / `backgroundFailed`. Exemple complet : `Collecte`, un trophée lu en arrière-plan à 10
+pièces. Décisions : A122. Manques : G820 à G829. Tests : `tests/app/simple_background_tests.cpp` (`app/simple`, 1 cas sans GPU ;
+`app/simple/gpu`, OpenGL et Vulkan, 8 cas : `inBackground` depuis `update`, dans `start` avec `need` / `loadNow` et dans un
+monitor, `--desync-delay` et départ de la scène ; valeurs dans l'ordre des appels une image plus tard ; la voiture remplacée sans
+relire le fichier, `object` / `group` / `texture` / `sound` ; `cancel`, départ de la scène, monitor ; travail en file annulé,
+fils bornés ; erreurs, `onError`, exception, `--desync-delay`), un cas `API-37` de `tests/app/simple_reload_tests.cpp`
+(rechargement : travaux annulés, celui en cours attendu, `reloaded()` qui redemande ; `tests/app/scene_module/`). Résultats
+(Linux, GCC 13, Intel Arc, Mesa, 2026-12-05, `-j14`) : `make all-debug` sans avertissement ; tests unitaires (binaire lancé hors
+du verrou, `ENGINE_TEST_NO_GPU=1`, suites GPU exclues) 696 / 696 cas (319 134 assertions) ; suites GPU `app/simple*` et
+`assets/preload` (`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan) 174 / 174 cas (35 028 assertions), aucun message de validation,
+dont les 10 cas `API-37` (trois passages de suite verts) ; un premier passage pendant `make e2e-init` (machine chargée) avait vu
+faillir `API-27 a heavy scene` (mesure de temps, vert seul et au passage suivant) et le cas de rechargement `API-37` (travail de
+0,3 s fini avant le rechargement : il dure maintenant jusqu'à son annulation) ; `make check` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site :
+`npm run build` (79 pages), `check-links` (7 885 liens), `check-anchors` (2 402 ancres) verts. ASan + UBSan (après `make fclean` et `make demo-fclean`, `SANITIZE=address,undefined`) sur `app/simple*` et
+`assets/preload` : 174 / 174 cas (38 066 assertions), aucun message (preuve aussi pour le lot 36, après sa fusion). TSan (`SANITIZE=thread`, après `make fclean` et `make demo-fclean` ; lancé sous `setarch x86_64 -R`, sinon « unexpected
+memory mapping » avec l'ASLR de ce noyau) sur les 10 cas `API-37` : 10 / 10 verts ; 50 rapports, tous dans la création du
+périphérique (`GlDevice::create`, `VulkanDevice::init` : pile réutilisée après un `pthread_barrier_destroy` de Mesa, `libxcb`),
+aucun dans `oro::` ni dans le code de l'arrière-plan (G829). Après la fusion de l'API-39 lot 1 (`feat/API-28-29-integration`
+432c32c4, fusion 266ce871, arbre propre) : `make all-debug` sans avertissement ; tests unitaires 696 / 696 cas (319 134
+assertions) ; suites GPU `app/simple*` et `assets/preload` (OpenGL et Vulkan) 182 / 182 cas (37 000 assertions), aucun message
+de validation ; ASan + UBSan (après `make fclean` et `make demo-fclean`) sur les mêmes suites, lots 36 et 37 compris : 182 / 182
+cas (38 669 assertions), aucun message ; TSan sur les 10 cas `API-37` : 10 / 10 verts, 51 rapports, tous dans la création du
+périphérique (Mesa, `libxcb`), aucun dans `oro::` ; `make check` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site :
+`npm run build` (79 pages), `check-links` (7 885 liens), `check-anchors` (2 410 ancres) verts. Après la fusion de l'API-39 lot 2
+(`feat/API-28-29-integration` 1151412a, fusion 8309b5c0) : `make all-debug` sans avertissement ; tests unitaires 699 / 699 cas
+(319 377 assertions) ; suites GPU `app/simple*` et `assets/preload` (OpenGL et Vulkan) 187 / 187 cas (37 944 assertions), aucun
+message de validation ; ASan + UBSan (après `make fclean` et `make demo-fclean`) sur les 10 cas `API-37` : 10 / 10 (1 760
+assertions), aucun message ; `make check` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site : `npm run build` (79 pages),
+`check-links` (7 885 liens), `check-anchors` (2 413 ancres) verts. Démo : `make exemple-run`,
+la scène « collecte », ramasser 10 pièces ; `./bin/debug/main --desync-delay 0.5..2` dans un projet `--simple` qui appelle
+`inBackground`. Non vérifié : Windows et macOS (G829), clang-format (absent du poste), essai dans une vraie fenêtre.
 Jalon API-39, lot 1 (branche `feat/API-39-L1-animation`, depuis `feat/API-28-29-integration`, demande de l'auteur du
 2026-12-05, forme finale du même jour) : animation d'un modèle dans l'API simple. **Fait** : `Animation Scene::play(Entity,
 clip, float fadeSeconds = 0)` joue **une fois** à la place de tout ce que joue le modèle, coupe nette ou fondu ; **rupture**

@@ -268,12 +268,82 @@ dans la version finale du jeu, `make release` ou `orosmo build --release`, même
 `setDebugTools(true)`) :
 
 ```bash
-./bin/debug/main --desync-delay 3                       # tout ce que desyncStart demande arrive 3 s plus tard
+./bin/debug/main --desync-delay 3                       # tout ce que desyncStart (et inBackground, background) demande arrive 3 s plus tard
 ./bin/debug/main --desync-delay 1..4 --desync-seed 7    # entre 1 et 4 s, tiré pour chaque objet : l'ordre change
 ./bin/debug/main --desync-delay never                   # rien n'arrive, sauf par loadNow
 ```
 
 Le tirage est le même pour la même graine (`--desync-seed`, 1 par défaut), sur toutes les plateformes. `--help` les rappelle.
+
+### Charger et calculer en arrière-plan depuis `update`
+
+Un fichier lourd demandé en cours de jeu (`model`, `object`, `loadGroup` dans `update`) est lu sur le fil principal : l'image
+l'attend. Deux façons de ne pas bloquer la boucle :
+
+**1. `inBackground` : les règles de `desyncStart`, où l'on veut.** Ce que le bloc demande suit exactement les règles de
+`desyncStart` : l'appel rend la main tout de suite, l'objet est là (invisible) et reçoit son maillage à l'arrivée, ce qu'on lui
+demande entre-temps est fait à l'arrivée, un son joue quand son fichier est lu, et `ready`, `need`, `loadNow`, `desyncReady`
+marchent dessus.
+
+```cpp
+void update(float) override
+{
+    if (pressed("boss"))
+        inBackground([&] {
+            boss = object("ennemis/boss", {.position = {0.0f, 0.0f, -20.0f}}); // rendu tout de suite, rempli plus tard
+            boss.setShadow(Shadow::Hero);                                      // fait à son arrivée
+            playSound("sons/rugissement.ogg");                                  // joue quand il est lu
+        });
+    if (!ready(boss)) { /* « le boss arrive... » */ }
+}
+```
+
+Le bloc s'exécute tout de suite, sur le fil principal ; seule la lecture des fichiers part en arrière-plan. Il marche depuis
+`update`, `fixedUpdate`, `start`, `desyncStart` et les rappels du fil principal (`after`, `onMainThread`, `then`). Quitter la
+scène arrête la lecture ; `--desync-delay` s'applique (compté depuis l'appel). Ce qui est demandé ainsi après `start` n'est pas
+appris par le préchargement. Dans un `Monitor` (ou une scène pas encore démarrée), le bloc est fait comme d'habitude, une ligne
+dans le journal le dit.
+
+**2. `background(...).then(...)` : un vrai travail sur un fil, puis la suite sur le fil principal.** Calculer, lire et décoder des
+fichiers sur un fil, puis, une image plus tard au plus tôt, créer les objets sur le fil principal. Par exemple, remplacer la
+voiture par celle qu'on vient de lire :
+
+```cpp
+if (pressed("changer"))
+    background([](oro::Loader &load) {           // sur un fil : calculs, lecture et décodage de fichiers, jamais le moteur
+        return load.model("voiture_rouge.glb");
+    }).then([this](oro::Loaded voiture) {        // ensuite sur le fil principal (une image plus tard au plus tôt)
+        oro::Entity nouvelle = object(voiture);  // création sur le GPU ici, courte : le fichier n'est pas relu
+        nouvelle.setPosition(car.position());
+        destroy(car);
+        car = nouvelle;                          // la voiture est remplacée
+    });
+```
+
+- Le travail prend un `Loader &` ou rien, et rend n'importe quelle valeur (ou rien) : `background([seed] { return
+  genererNiveau(seed); }).then([this](Niveau n) { ... })`. Il ne touche jamais le moteur (refusé, comme sur tout fil du jeu) :
+  ses propres valeurs, le `Loader`, `publish` / `read`.
+- `Loader` lit et décode comme le feraient les appels de la scène (mêmes chemins, même dossier d'assets), sans rien créer :
+  `load.model(fichier)`, `load.object(nom)`, `load.group(nom)`, `load.texture(fichier)`, `load.sound(fichier)`. Dans `then`,
+  `object(loaded)` (un objet ou un modèle lu), `model(loaded)`, `loadGroup(loaded)` en font des objets ; `use(loaded)` rend prête
+  une texture ou un son (`cube({.texture = tex.name()})`, `playSound(son.name())`). Rien n'est relu.
+- `then` vient au début d'une image après celle de l'appel, quand le travail est fini ; plusieurs finis à la même image : dans
+  l'ordre des appels de `background`, quel que soit le fil qui a fini le premier.
+- `background` rend un `Job` à garder si l'on veut : `cancel()` (le `then` ne viendra pas ; un travail en cours voit
+  `load.stopRequested()`), `done()`, `cancelled()`.
+- Quitter la scène annule ses travaux : `then` n'est jamais appelé après. Un travail en cours est **attendu** avant que la scène
+  parte (les appels du `Loader` s'arrêtent tout de suite ; un long calcul à vous regarde `load.stopRequested()`). Ceux d'un
+  `Monitor` continuent d'une scène à l'autre.
+- Rechargement des scènes : les travaux en cours sont annulés (ceux qui tournent sont attendus) et aucun `then` de l'ancien code
+  n'est appelé ; `reloaded()` les relance, comme `after`.
+- Erreur : un fichier illisible (un `Loaded` rendu qui n'est pas `ok()`) ou une exception du travail. Avec
+  `.onError([](const std::string &message) { ... })`, le message arrive là sur le fil principal et le jeu continue ; sans, le jeu
+  s'arrête avec le message, comme `model` d'un fichier qui manque. Un `Loaded` qui n'est pas `ok()` donné à `object` arrête le
+  jeu de même ; `loaded.ok()` et `loaded.error()` permettent de choisir avant.
+- Les travaux tournent sur une petite réserve de fils (2 par défaut, `game.setBackgroundThreads(n)`), pas un fil par appel ;
+  `--desync-delay` s'applique aussi (`never` : `then` ne vient jamais).
+- Dans l'exemple complet (`tools/engine-sdk/examples/complet`, scène `Collecte`), un rocher-trophée est lu ainsi à 10 pièces ;
+  le `Job` gardé dans la scène dit s'il faut le redemander (`lecture.done()`, vrai aussi après un rechargement qui l'a annulé).
 
 ### Sans écrire de `preload` : le préchargement appris
 
@@ -1081,6 +1151,8 @@ startThread([this](const StopSignal &signal) {       // une fois ; à vous de re
 
 Ils sont arrêtés et attendus avant `stop()`. Un fil n'appelle **jamais** le moteur (objets, entrées, `changeScene`, `data`) :
 il écrit des `std::atomic`, ou utilise `publish` / `read`.
+Pour un calcul ou un chargement dont le résultat devient des objets, `background(...).then(...)` fait le travail sur un fil et la
+suite sur le fil principal (voir [Charger et calculer en arrière-plan depuis `update`](#charger-et-calculer-en-arrière-plan-depuis-update)).
 
 ## Lire et déplacer depuis plusieurs fils
 

@@ -31,6 +31,11 @@ struct ReloadProbe29
     int soundEnds = 0;
     int rearmed = 0;
     int repeats = 0; // API-35 : `repeat` set by `start`, dropped by a reload too
+    // API-37 : a work of `background` asked by `start` (cancelled by a reload) and by `reloaded()` : the version of its `then`.
+    int backgroundThens = 0;
+    int backgroundVersion = 0;
+    int backgroundRearmed = 0;
+    int backgroundWorkMs = 300; // how long the work of `start` lasts unless cancelled (read on the main thread, at `start`)
     // API-39 : a model played once with `Animation::onEnd` by `start` (a glTF file given by the test ; empty : none).
     std::string arm;
     int animationEnds = 0;

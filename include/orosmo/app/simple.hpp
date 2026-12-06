@@ -28,7 +28,8 @@
 // While it is being prepared (`WhileLoading`) : the current scene goes on, a loading scene is shown (`setLoadingScene`), or the
 // new scene starts with its own `loading` ; a scene may also prepare the next one and leave when it wants (`changeSceneWhenReady`).
 // What may come later (decor, ambience) is asked in `desyncStart()`, after `start` : read in the background, it arrives while the
-// scene plays (API-32).
+// scene plays (API-32). The same from `update` : `inBackground([&] { boss = object("boss"); })` ; any work on a thread, its result
+// later on the main thread : `background([](Loader &load) { return load.model("car.glb"); }).then(...)` (API-37).
 //
 // Alongside the scenes, for the whole game (added in main, started by `run`) :
 //   - `Service` : its own thread, never touches a scene ; talks through `publish` / `read` (autosave, network...) ;
@@ -349,6 +350,7 @@ struct SceneLink
 struct ObjectBook; // kind, name and file of each object of a scene (simple_debug.cpp, API-25)
 struct Prepared;   // what a preparation made, taken by the scene it was made for (simple_prepare.cpp, API-27)
 struct Learning;   // what the scenes load, learned by playing (simple_learn.cpp, API-33)
+struct ReadJob;    // a file read on a thread, and what it gave (simple_prepare.cpp, API-37)
 
 // API-29 : a name for a type, the same in the executable and in every version of the game library built by the same compiler
 // (an address per type would differ from one to the other). Without RTTI (docs/03 §7).
@@ -902,6 +904,12 @@ struct LoadStats
     std::uint64_t arrivedLate = 0;
     std::uint64_t soundsSkipped = 0;
     std::uint64_t loadedNow = 0;
+    // API-37 (`Scene::background`) : works started ; their `then` called ; cancelled (`Job::cancel`, scene left, reload of the
+    // scenes) ; failed (an exception, a `Loaded` not `ok()` returned : `onError`, or the game stopped).
+    std::uint64_t backgroundStarted = 0;
+    std::uint64_t backgroundDone = 0;
+    std::uint64_t backgroundCancelled = 0;
+    std::uint64_t backgroundFailed = 0;
 };
 
 // ── Changing to a scene that is not ready (API-28) ───────────────────────────
@@ -1075,6 +1083,139 @@ class Service
     Board::ActionsSeen previous_; // and the one before
 };
 
+// ── Work in the background (API-37) ──────────────────────────────────────────
+// `Scene::background(work).then(code)` : `work` runs on a thread of the game (a few, kept ready : `Game::setBackgroundThreads`),
+// `code` later on the main thread with what `work` returned, where the engine may be used :
+//
+//     if (pressed("changer"))
+//         background([](oro::Loader &load) { return load.model("voiture_rouge.glb"); }) // a thread : read and decode, no engine
+//             .then([this](oro::Loaded voiture) {                                    // the main thread, a picture later at least
+//                 oro::Entity nouvelle = object(voiture); // made here (short), the file is not read again
+//                 nouvelle.setPosition(car.position());
+//                 destroy(car);
+//                 car = nouvelle;
+//             });
+//
+// `work` takes a `Loader &` or nothing (`background([] { return genererNiveau(seed); })`) and returns any value (or nothing).
+namespace detail
+{
+struct LoadedData;     // what a `Loader` read (simple_prepare.cpp)
+struct BackgroundTask; // a work, its result and its callbacks (simple_prepare.cpp)
+class Background;      // the threads of `background` and the works of the game (simple_prepare.cpp)
+} // namespace detail
+
+// What a `Loader` read and decoded, nothing of the engine yet. On the main thread, `object(loaded)`, `model(loaded)`,
+// `loadGroup(loaded)` make it into objects ; `use(loaded)` makes a texture or a sound ready (and a model, an object, a group : the
+// next `model` / `object` / `loadGroup` of its name finds it) : the file is not read again. A value : copies share what was read.
+class Loaded
+{
+  public:
+    Loaded() = default;
+    bool ok() const noexcept; // read ; an empty `Loaded` : false
+    explicit operator bool() const noexcept { return ok(); }
+    const std::string &error() const noexcept; // why not, with the file and the folder ; empty when `ok()`
+    const std::string &name() const noexcept;  // as asked : "voiture_rouge.glb", "props/tree", "decor"
+    Preload::Kind kind() const noexcept;       // `Loader::model` : Model, `object` : Object...
+
+  private:
+    friend class Loader;
+    friend class Scene;
+    friend class Game;
+    std::shared_ptr<detail::LoadedData> data_;
+};
+
+// Given to the work of `background`, on its thread : reads and decodes files the way `model`, `object`, `loadGroup`, a textured
+// shape (`Shape::texture`) and `playMusic` find them (same paths, same folder of assets), and makes nothing (no engine on this
+// thread). `copies` : as `Preload` (how many models are made in advance when it is used). A file missing or wrong : a `Loaded`
+// that is not `ok()`, and a line in the log. From the work only.
+class Loader
+{
+  public:
+    Loader(const Loader &) = delete;
+    Loader &operator=(const Loader &) = delete;
+    Loaded model(const std::string &path, int copies = 1);
+    Loaded object(const std::string &name, int copies = 1);
+    Loaded group(const std::string &name, int copies = 1);
+    Loaded texture(const std::string &path);
+    Loaded sound(const std::string &file); // a file, not a declared name
+    // The work was cancelled (`Job::cancel`, its scene left, a reload of the scenes) : stop early, nothing of it will be used ;
+    // what is read from then on is not `ok()`.
+    bool stopRequested() const noexcept;
+
+  private:
+    friend class detail::Background;
+    explicit Loader(detail::BackgroundTask &task) noexcept : task_(&task) {}
+    Loaded read(Preload::Kind kind, const std::string &name, int copies);
+    detail::BackgroundTask *task_;
+};
+
+// A work of `background` : cancelled, done. Copies name the same work ; an empty `Job` (a refused call) is done.
+class Job
+{
+  public:
+    Job() = default;
+    // `then` will not be called. Not started : it never starts ; running : `Loader::stopRequested` turns true, its result is
+    // dropped. Main thread.
+    void cancel() const;
+    // Nothing more will happen : `then` (or the error) was handled, or the work was cancelled (its scene left included).
+    bool done() const noexcept;
+    bool cancelled() const noexcept;
+
+  protected:
+    void setThen(std::function<void(void *)> code) const;
+    void setOnError(std::function<void(const std::string &)> code) const;
+    std::shared_ptr<detail::BackgroundTask> task_;
+
+  private:
+    friend class Scene;
+};
+
+// What `background` returns : `then` (and `onError`), then kept as a `Job` if wanted. `then` and `onError` are set in the same
+// picture as `background` (they are looked at from the next one).
+template <class T> class Background : public Job
+{
+  public:
+    // `code(T)` (`code()` when the work returns nothing) : on the main thread, at the start of a picture after the one of the call,
+    // when the work is done ; never if the work is cancelled, its scene left or the scenes reloaded first. Several done at the same
+    // picture : in the order of the calls of `background`, whatever thread finished first.
+    template <class F> Background &then(F code)
+    {
+        if constexpr (std::is_void_v<T>)
+            setThen([code = std::move(code)](void *) mutable { code(); });
+        else
+            setThen([code = std::move(code)](void *box) mutable { code(std::move(**static_cast<std::optional<T> *>(box))); });
+        return *this;
+    }
+    // A failed work : an exception thrown by it, or a `Loaded` returned that is not `ok()`. With `onError`, `code(message)` on the
+    // main thread instead of `then` ; without, the game stops with the message (as `model` of a missing file).
+    Background &onError(std::function<void(const std::string &message)> code)
+    {
+        setOnError(std::move(code));
+        return *this;
+    }
+
+  private:
+    friend class Scene;
+    explicit Background(Job job) : Job(std::move(job)) {}
+};
+
+namespace detail
+{
+// What `background(work)` runs : `work(loader)` or `work()`, its value in `std::optional` (`bool` when it returns nothing).
+template <class W> consteval bool takesLoader() { return std::invocable<W &, Loader &>; }
+template <class W> struct WorkResult
+{
+    using type = std::remove_cvref_t<std::invoke_result_t<W &, Loader &>>;
+};
+template <class W>
+    requires(!std::invocable<W &, Loader &>)
+struct WorkResult<W>
+{
+    using type = std::remove_cvref_t<std::invoke_result_t<W &>>;
+};
+template <class T> using WorkBox = std::optional<std::conditional_t<std::is_void_v<T>, bool, T>>;
+} // namespace detail
+
 // Picture rate, measured by the engine (zero without a window, except `low1` and the last two).
 struct FrameStats
 {
@@ -1202,6 +1343,31 @@ class Scene
     void loadNow(Entity object);
     void loadNow(const Group &group);
     void loadNow(const std::string &sound);
+    // ── Later, from `update` too (API-37) ──
+    // `code` runs now, on the main thread, and what it asks follows the rules of `desyncStart` : `model`, `object`, `loadGroup`,
+    // textured shapes, `playSound` / `playMusic` of a file not read yet return at once and are read in the background ; the objects
+    // are given invisible and filled on arrival, what is asked of them meanwhile is done then, a sound plays when read ; `ready`,
+    // `need`, `loadNow`, `desyncReady` follow them ; leaving the scene stops it all ; `--desync-delay` applies. From `update`,
+    // `fixedUpdate`, `start`, `desyncStart`, a callback of the main thread (`after`, `onMainThread`, `then`). Not learned by the
+    // preload (only `start` and `desyncStart` are). A monitor, or a scene that has not started (`loading`) : `code` runs as usual
+    // (it reads there), logged once. Refused on a thread that runs on its own.
+    void inBackground(const std::function<void()> &code);
+    // `work` on a thread of the game ; `.then(code)` on the main thread with its value (see `Background`, `Loader`). `work` must
+    // not use the engine (it is refused there, as on any thread of the game) : only its own values, `Loader`, `publish` / `read`.
+    // Cancelled when the scene is left (its running work is waited for before the scene goes : `Loader` calls stop at once, a long
+    // computation of yours looks at `load.stopRequested()`), and when the scenes are reloaded (`reloaded()` asks again). A
+    // monitor's goes on from one scene to the next. `--desync-delay` applies (`never` : `then` never comes). Main thread only ;
+    // refused on a thread (an empty `Job`, done).
+    template <class W> Background<typename detail::WorkResult<W>::type> background(W work);
+    // Made from what a `Loader` read, without reading the file again : as `object(loaded.name(), desc)` and the others ;
+    // `object` takes what `Loader::model` read too (then as `model`). A `Loaded` that is not `ok()` stops the game with its error
+    // (as `object` of a missing file) ; one of another kind too (`loadGroup` for a group, `use` for a texture or a sound).
+    Entity object(const Loaded &loaded, const ModelDesc &desc = {});
+    Entity model(const Loaded &loaded, const ModelDesc &desc = {});
+    Group loadGroup(const Loaded &loaded, const Placement &where = {});
+    // Makes it ready in this scene (models made in advance, a texture, a sound) : the next call that names its file finds it
+    // (`cube({.texture = loaded.name()})`, `playSound(loaded.name())`). Again in the same scene : nothing.
+    void use(const Loaded &loaded);
 
     // ── Animation of a model (API-39 ; `Animation` above) ──
     // Plays the animation `clip` of a model from its start, ONCE (API-39 : before, it looped ; `.loop()` for a loop), in place of
@@ -1582,6 +1748,10 @@ class Scene
     std::vector<Wait> waits_;
     std::uint64_t waitOrder_ = 0;
     void addWait(const char *call, float seconds, std::function<void()> code, double every);
+    // API-37 (simple_prepare.cpp) : `background` without its types ; `box` holds the value of the work for `then`.
+    Job startBackground(std::function<std::string(Loader &)> work, std::shared_ptr<void> box);
+    // `object(loaded)`... : `loaded` made ready in this scene ; false when it cannot (the game stops with why).
+    bool takeLoaded(const Loaded &loaded, Preload::Kind kind, const char *call);
 };
 
 // ── Monitor ──────────────────────────────────────────────────────────────────
@@ -1805,6 +1975,15 @@ class Game
     float prepareDesyncBudget() const noexcept { return prepareDesyncBudget_; }
     LoadStats loadStats() const noexcept { return loads_; }
     bool sceneReady(std::string_view scene) const { return sceneProgress(scene).ready(); }
+    // API-37 : threads that run the works of `Scene::background` (default 2, 1 to 64) ; made at the first work, kept until
+    // `detach`. Set before the first work (later : from the next `attach`). They are not those of the parallel loops
+    // (`setThreadCount`) nor the ones that read for `desyncStart`, `inBackground` and `prepareScene` (A122).
+    Game &setBackgroundThreads(unsigned count) noexcept
+    {
+        backgroundThreads_ = count < 1 ? 1 : count > 64 ? 64 : count;
+        return *this;
+    }
+    unsigned backgroundThreads() const noexcept { return backgroundThreads_; }
 
     // ── Changing to a scene that is not ready (API-28, see `WhileLoading`) ──
     // The loading scene of the game (one of `addScene`) : shown by every `changeScene` that asks nothing else, while the scene
@@ -2044,6 +2223,21 @@ class Game
     orosmo::scene::Entity spawnHere(const orosmo::app::AnimatedModelComponent &model, const orosmo::scene::Transform &transform);
     Entity placeModel(orosmo::core::Handle<orosmo::anim::AnimatedModel> handle, const ModelDesc &desc);
     void dropDesync(); // stops the reading of what `desyncStart` asked (the scene ends, starts again)
+    // API-37 : `code` with the rules of `desyncStart` for `scene` (`inBackground`, and `desyncStart` itself) ; the jobs it added
+    // from `first` on are read.
+    void collectFrom(Scene &scene, const std::function<void()> &code);
+    void readCollected(Scene &scene, std::size_t first);
+    bool inBackgroundSaid_ = false; // `inBackground` of a monitor, or of a scene not started : said once
+    // API-37 : the works of `background` (simple_prepare.cpp).
+    std::shared_ptr<detail::Background> background_;
+    unsigned backgroundThreads_ = 2;
+    void deliverBackground(); // start of a picture : `then` / `onError` of the works done
+    // The works of `owner` (0 : all) cancelled ; the running ones waited for ; nothing of them is called afterwards.
+    void dropBackground(std::uint64_t owner);
+    void stopBackground(); // detach : the works dropped, the threads stopped
+    // The objects and data that `loaded` holds, made in `owner` (`Scene::use`) ; false when it fails (the game stops).
+    bool adopt(Scene &owner, detail::LoadedData &loaded, const char *call);
+    detail::Prepared &preparedOf(Scene &owner); // what was read for `owner` (made when there is none, or for another folder)
     // API-33 (simple_learn.cpp) : learning what the scenes load.
     std::shared_ptr<detail::Learning> learning_;
     detail::Learning &learning();
@@ -2173,7 +2367,7 @@ class Game
     std::shared_ptr<Preparation> desync_;
     const Preparation *findPreparation(std::string_view scene) const;
     Scene *collecting_ = nullptr; // in its `desyncStart`
-    double desyncClock_ = 0.0;    // seconds since `desyncStart`
+    double desyncClock_ = 0.0;    // seconds of the `update`s since `attach` (API-37 : no longer since `desyncStart`)
     std::uint64_t desyncFrame_ = 0; // the picture of `desyncStart`
     // The debug delay (`--desync-delay`, `--desync-seed`, launch options only, debug tools on, not a final build of the game,
     // API-35) : what `desyncStart` asked arrives `low` to `high` seconds after it, or never (`loadNow` only).
@@ -2186,7 +2380,7 @@ class Game
         std::uint64_t seed = 1;
     };
     DesyncDelay desyncDelay_{};
-    std::uint64_t desyncDraw_ = 0; // the draw of the delays, from the seed at each `desyncStart`
+    std::uint64_t desyncDraw_ = 0; // the draw of the delays, from the seed at each `start` of a scene
     static std::optional<DesyncDelay> parseDesyncDelay(std::string_view value);
     static std::optional<std::uint64_t> parseDesyncSeed(std::string_view value);
     void readDesyncOptions(); // at attach, from the launch options
@@ -2200,6 +2394,9 @@ class Game
     void pumpPreparations();
     // The steps that make the job `index` (read) of `p` on the main thread ; API-32 : a failed step of `desyncStart`.
     void queueSteps(Preparation &p, std::size_t index, orosmo::assets::TextureCache &textures);
+    // API-37 : what makes a job read (images to the cache, models made, textures, a sound) into `made`, as steps.
+    void jobSteps(detail::ReadJob &job, detail::Prepared &made, orosmo::assets::TextureCache &textures,
+                  std::deque<std::function<orosmo::core::Result<>()>> &steps);
     void desyncFailed(Preparation &p, std::string message, orosmo::assets::TextureCache &textures);
     bool queueDesync(Preparation &p, orosmo::assets::TextureCache &textures); // the next job of `desyncStart` read : its steps
     bool waitingFor(std::string_view scene) const; // `changeScene` to it waits
@@ -2266,6 +2463,31 @@ template <class View> void Scene::showView(View view)
     app().setGamepadNavigation(false);
     if (auto shown = app().setView(std::move(view)); !shown)
         game_->fail("showView: " + shown.error().message);
+}
+
+template <class W> Background<typename detail::WorkResult<W>::type> Scene::background(W work)
+{
+    using T = typename detail::WorkResult<W>::type;
+    auto box = std::make_shared<detail::WorkBox<T>>();
+    std::function<std::string(Loader &)> run = [box, work = std::move(work)](Loader &load) mutable -> std::string {
+        if constexpr (std::is_void_v<T>)
+        {
+            if constexpr (detail::takesLoader<W>())
+                work(load);
+            else
+                work();
+            box->emplace(true);
+        }
+        else if constexpr (detail::takesLoader<W>())
+            box->emplace(work(load));
+        else
+            box->emplace(work());
+        if constexpr (std::is_same_v<T, Loaded>)
+            return (*box)->ok() ? std::string() : (*box)->error();
+        else
+            return {};
+    };
+    return Background<T>(startBackground(std::move(run), std::move(box)));
 }
 
 template <class T> void Scene::publish(T value)

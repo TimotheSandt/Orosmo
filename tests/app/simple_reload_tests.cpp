@@ -28,6 +28,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace oro;
@@ -344,6 +345,50 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(p.animationEnds == (reload ? 0 : 1));
                 CHECK(p.rearmed == (reload ? 1 : 0));
                 CHECK(p.reloaded == (reload ? 1 : 0));
+                CHECK(d.game.error().empty());
+            }
+        }
+    }
+
+    TEST_CASE("API-37 a reload cancels the works of background (the running one waited for) ; reloaded() asks again")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            for (const bool reload : {false, true})
+            {
+                CAPTURE(reload);
+                Driven29 d(backend);
+                d.install("test_scenes_v1");
+                d.game.addScenes({.fromLibrary = true});
+                // Avec rechargement, le travail de `start` dure jusqu'à son annulation (10 s au plus) : une machine chargée
+                // (copie de la bibliothèque, `dlopen`) ne doit pas le voir finir avant le rechargement.
+                d.probe().backgroundWorkMs = reload ? 10000 : 300;
+                d.start("level");
+                d.frame();
+                ReloadProbe29 &p = d.probe();
+                REQUIRE(p.version == 1);
+                CHECK(p.backgroundThens == 0); // le travail de `start` tourne
+                if (reload)
+                {
+                    d.install("test_scenes_v2");
+                    REQUIRE(d.reload()); // pris à l'image suivante
+                }
+                for (int i = 0; i < 100 && (reload ? p.backgroundRearmed == 0 : p.backgroundThens == 0); ++i)
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                    d.frame();
+                }
+                for (int i = 0; i < 40; ++i) // 0,4 s de plus : sans rechargement, rien de plus ne vient
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    d.frame();
+                }
+                // Sans rechargement, le `then` de v1 ; avec, aucun code de v1, celui de `reloaded()` (v2).
+                CHECK(p.backgroundThens == (reload ? 0 : 1));
+                CHECK(p.backgroundVersion == (reload ? 0 : 1));
+                CHECK(p.backgroundRearmed == (reload ? 2 : 0));
+                CHECK(d.game.loadStats().backgroundCancelled == (reload ? 1 : 0));
                 CHECK(d.game.error().empty());
             }
         }
