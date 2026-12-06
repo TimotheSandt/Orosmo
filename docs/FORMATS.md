@@ -92,6 +92,36 @@ les réglages du `oro::Group` chargé ; deux champs facultatifs, `formatVersion`
 vérifié avant usage (magie, CRC, tailles, indices) ; aucune lecture hors tampon (tests de troncature à chaque octet).
 Même plateforme, mêmes sources : mêmes octets (`tests/assets/object_asset_tests.cpp`) ; entre plateformes, non vérifié (G651).
 
+## Préchargement d'une scène : `<scène>.preload.json`, `<scène>.preload.asset` (API-36, `preload_asset.hpp`)
+
+Un fichier par scène, écrit par le programme de debug en jouant (préchargement appris, A118, A121) ou par un outil (éditeur de
+scènes). Source : `assets/preload/<nom>.preload.json` ; version finale : `bin/release/assets/preload/<nom>.preload.asset`, compilé
+par `orosmo-assets` (`buildAssets`, aussi `--preload-only`), lu sans analyser de JSON.
+
+**Nom du fichier** (`preloadFileStem`, `sceneOfPreloadStem`) : le nom de la scène, octet par octet : `a`-`z`, `0`-`9`, `-`, `_`
+gardés ; tout autre octet (majuscule, espace, point, `/`, octet UTF-8 non ASCII) écrit `%XX` (hexadécimal majuscule) ; un nom
+réservé de Windows (`con`, `prn`, `aux`, `nul`, `com1` à `com9`, `lpt1` à `lpt9`) a sa première lettre écrite `%XX`. Exemples :
+`level` → `level`, `Boss 2` → `%42oss%202`, `con` → `%63on`. Réversible ; seule cette forme est acceptée en lecture (un fichier
+renommé à la main ne correspond à aucune scène : avertissement au démarrage du debug et dans `--check-preload`, erreur de
+`orosmo-assets`). Sûr sous Windows (caractères interdits, noms réservés, disque sans casse : deux scènes qui ne diffèrent que par
+la casse ont deux fichiers), Linux et macOS.
+
+**Source JSON** (`version: 1`) : objet à clés `version` (obligatoire), `about` (texte, ignoré), `scene` (facultatif ; s'il est là,
+le nom de la scène du fichier, sinon erreur), `start` et `desyncStart` (listes facultatives, dans l'ordre de chargement). Élément :
+`{"kind": "model" | "object" | "group" | "texture" | "sound", "name": "<comme le code l'écrit>", "copies": <entier ≥ 1, défaut 1>}`.
+Clé inconnue : erreur (une faute de frappe ne passe pas). Un élément listé deux fois : une fois, à sa première place, le plus grand
+`copies` (dans les deux listes : dans `start`). Écrit par le moteur dans un ordre fixe, deux espaces d'indentation, une ligne par
+élément, fin de ligne finale : mêmes données, mêmes octets. `start` est attendu avant `start()` de la scène ; `desyncStart` est lu en
+arrière-plan, sans être attendu.
+
+**Fichier compilé** : conteneur `.asset` ci-dessus, `kind` 3, `formatVersion` 1 (`kPreloadAssetVersion`), une section `PREL` :
+nom de la scène (u32 taille, octets), u32 nombre d'éléments de `start`, u32 nombre de `desyncStart`, puis chaque élément : u8
+genre (0 model, 1 object, 2 group, 3 texture, 4 sound), trois octets à zéro, u32 `copies`, u32 taille du nom, octets du nom. Lecture :
+tout est vérifié (CRC, tailles, genre, `copies` ≥ 1, nom non vide, aucun octet de trop). Tests : `tests/assets/preload_asset_tests.cpp`.
+
+**Ancien fichier** `assets/preload.learned.json` (API-33, un fichier pour toutes les scènes) : converti une fois par le programme de
+debug (A121), refusé avec un avertissement par `orosmo-assets`.
+
 ## Limites liées
 
 G195 (PBR : un jeu d'UV, un adressage par texture, chemins instanciés hors PBR), G196 (pas de constantes de spécialisation),

@@ -487,6 +487,45 @@ l'exemple complet. Note : les nouveaux tests évitent `Game(title)` et `simpleSe
 `tests/app/view_host_tests.cpp` en a une autre définition, `OROSMO_CUI_RELOADABLE` : une première version des tests faisait
 échouer ce cas-là selon l'ordre de l'édition de liens).
 
+Lot 36 (branche `feat/API-36-preload-par-scene`, depuis `feat/API-28-29-integration`, décisions de l'auteur du 2026-12-05 sur
+A118) : préchargement appris, un fichier par scène. **Fait** : un fichier par scène, `assets/preload/<scène>.preload.json`
+(`orosmo::assets::preloadFileStem` / `sceneOfPreloadStem` : `[a-z0-9-_]` gardés, tout autre octet `%XX`, noms réservés de
+Windows évités ; `writePreloadSource` / `parsePreloadSource` : `version`, `about`, `scene`, `start`, `desyncStart`, éléments
+`kind`, `name`, `copies`, clé inconnue refusée ; `include/orosmo/assets/preload_asset.hpp`, `src/assets/preload_asset.cpp`) ;
+compilé pour la version finale en `<scène>.preload.asset` (`compilePreload` / `loadPreload` : conteneur `.asset`, `kind` 3,
+section `PREL`, sans JSON) par `orosmo-assets` (`buildAssets` : `preload/*.preload.json`, `.asset` sans source retiré,
+`--preload-only`, `BuildOptions::preloadOnly`) ; seuls `start` (et `loading` d'une scène `StartAnyway`) et `desyncStart` sont
+appris (`Game::learnStarted` ferme la passe ; plus de moment `update`) ; fusion au seuil d'un tiers (`detail::mergeLearned`) ;
+`Game::relearn(std::string_view)`, `relearnAll`, `--relearn <scène>|all` (debug du jeu seulement : `build()` puis outils de
+debug, comme `--desync-delay`) ; `testNewScenes` / `--test-new-scenes` (ce que lance `make release`), `make test-scenes`
+rejoue tout ; `--check-preload` nomme aussi les fichiers d'aucune scène ; ancien `assets/preload.learned.json` converti une
+fois (`detail::parseLegacyLearned`) ; avertissement au démarrage pour un fichier d'aucune scène. Préparation : la scène
+n'attend que sa partie `start` (`Preparation::waited`, `hasToPrepare` via `hasLearnedStart`) ; la partie `desyncStart` suit en
+arrière-plan, dans l'ordre appris, au budget `Game::setPrepareDesyncBudget` (1 ms par image par défaut) tant que la scène n'est
+pas courante, puis par la lecture de `desyncStart` (`Game::seedDesync`, `openDesync`, `runDesyncThread`) ;
+`SceneProgress::desyncTotal` / `desyncDone`. `make release` du projet : `--test-new-scenes`, puis `orosmo-assets
+--preload-only`, puis `--check-preload` (`apps/demo/Makefile`, `assets/preload/` hors de la date des assets). Décisions : A118
+(appliquée), A121. Manques : G810 à G819 (G780 à G783 mis à jour, G782 corrigé). Tests : `tests/assets/preload_asset_tests.cpp`
+(`assets/preload`, 4 cas : nom de fichier, JSON, `.asset` et relecture identique, octet changé refusé, `buildAssets`),
+`tests/app/simple_learn_tests.cpp` (`app/simple`, 4 cas : fusion au tiers et `relearn`, ancien fichier, `OROSMO_PRELOAD`,
+fichiers par scène et `--check-preload` en sources et en compilé ; `app/simple/gpu`, OpenGL et Vulkan, 6 cas : rien de `update`
+appris, affinage / tiers / `relearn` / fichier effacé, `relearn` sans apprentissage et refusé sans outils de debug ou en version
+finale, conversion de l'ancien fichier et fichier orphelin, `testScenes` / `testNewScenes`, la scène n'attend que `start` et la
+partie `desyncStart` arrive en arrière-plan, budget 0 puis budget par défaut avant le début, première scène non préparée) ;
+`make e2e-init` vérifie un fichier et un `.asset` par scène (exemple complet : 4 scènes ; jeu `--simple` : `level`), aucun
+ancien fichier, `--check-preload`, et que les `make release` suivants ne rejouent rien. Résultats (Linux, GCC 13, Intel Arc,
+Mesa, 2026-12-05), après fusion de l'API-35 (`feat/API-28-29-integration` ed9e6238, arbre propre, `-j14`) : `make all-debug`
+sans avertissement ; tests unitaires (`demo-test-unit`, binaire lancé hors du verrou) 695 / 695 cas (319 122 assertions) ;
+suites GPU `app/simple*` et `assets/preload` (`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan) 164 / 164 cas (33 196
+assertions), aucun message de validation, dont les 14 cas `API-36` / `API-33` (1 544 assertions) ; `make check` vert ;
+`make e2e-init E2E_RELOAD_MAX=30` vert ; site : `npm run build` (79 pages), `check-links` (7 885 liens), `check-anchors`
+(2 395 ancres) verts. Avant la fusion : `demo-test-unit` 691 / 691 cas (312 887 assertions), GPU 157 / 157 cas (25 978
+assertions), ASan + UBSan (après `make fclean` et `make demo-fclean`) sur `app/simple*` et `assets/preload` : 157 / 157 cas
+(26 753 assertions), aucun message ; ASan + UBSan non relancés après la fusion. Démo : dans un projet `orosmo init --simple`,
+jouer en debug (`make run`), puis `ls assets/preload`, `make release` et `./bin/release/<jeu> --check-preload` ;
+`./bin/debug/main --relearn level`. Non vérifié : Windows et macOS (G818, G819), clang-format (absent du poste), essai dans une
+vraie fenêtre.
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

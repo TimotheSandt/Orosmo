@@ -336,12 +336,14 @@ e2e-init:
 	cp -r "$(E2E_ENGINE)/examples/complet/assets" $(E2E_RUN)/exemple/ && chmod -R u+w $(E2E_RUN)/exemple/assets
 	cd $(E2E_RUN)/exemple && $(E2E_ENV) $(MAKE) release
 	cd $(E2E_RUN)/exemple && test -s bin/release/assets/rochers.asset && test -s bin/release/assets/props/rocher.asset && test -s bin/release/assets/props/borne.asset
-	@# API-33 : `make release` a joué toutes les scènes (debug, sans fenêtre) avant la version finale : le fichier appris est dans
-	@# assets/ et, identique, à côté du programme ; chaque scène y est ; la version finale le trouve (--check-preload).
+	@# API-33, API-36 : `make release` a joué les scènes jamais analysées (debug, sans fenêtre) avant la version finale : un fichier
+	@# par scène dans assets/preload/, compilé en `.preload.asset` à côté du programme ; la version finale les trouve (--check-preload).
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
-	    cd $(E2E_RUN)/exemple && test -s assets/preload.learned.json && cmp assets/preload.learned.json bin/release/assets/preload.learned.json \
-	      && for s in menu balle collecte chargement; do grep -q "\"$$s\": \[" assets/preload.learned.json || { echo "e2e-init : scène $$s absente du préchargement appris"; exit 1; }; done \
-	      && ./bin/release/exemple$(E2E_EXE) --check-preload > ../check-preload.txt 2>&1 && grep -q 'scenes were analysed' ../check-preload.txt; \
+	    cd $(E2E_RUN)/exemple && test ! -e assets/preload.learned.json && test ! -e bin/release/assets/preload.learned.json \
+	      && for s in menu balle collecte chargement; do test -s assets/preload/$$s.preload.json && test -s bin/release/assets/preload/$$s.preload.asset \
+	           && grep -q "\"scene\": \"$$s\"" assets/preload/$$s.preload.json || { echo "e2e-init : scène $$s sans préchargement appris"; exit 1; }; done \
+	      && ./bin/release/exemple$(E2E_EXE) --check-preload > ../check-preload.txt 2>&1 && grep -q 'scenes were analysed' ../check-preload.txt \
+	      && ! grep -q 'warning' ../check-preload.txt; \
 	  fi
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
 	    cd $(E2E_RUN)/exemple && ./bin/release/exemple$(E2E_EXE) --api opengl --headless \
@@ -367,6 +369,11 @@ e2e-init:
 	@# API-09 : le programme de départ de `orosmo init --simple` se construit (et se lance avec un GPU).
 	cd $(E2E_RUN) && $(E2E_SH) orosmo init simplegame --simple
 	cd $(E2E_RUN)/simplegame && $(E2E_ENV) $(MAKE) release
+	@# API-36 : sa scène, jamais analysée, est jouée par `make release` (un projet sans assets/ le reçoit), compilée, trouvée.
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    cd $(E2E_RUN)/simplegame && test -s assets/preload/level.preload.json && test -s bin/release/assets/preload/level.preload.asset \
+	      && ./bin/release/simplegame$(E2E_EXE) --check-preload > ../check-preload-simple.txt 2>&1 && grep -q 'scenes were analysed' ../check-preload-simple.txt; \
+	  fi
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
 	    cd $(E2E_RUN)/simplegame && ./bin/release/simplegame$(E2E_EXE) --api opengl --headless \
 	        --capture "$(abspath $(E2E_RUN))/capture-simple" --capture-frames 5 \

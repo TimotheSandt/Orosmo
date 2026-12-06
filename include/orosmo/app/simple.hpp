@@ -813,6 +813,11 @@ struct SceneProgress
     std::size_t total = 0;
     std::string current{};   // what is being read or made now (`props/rock`) ; empty when nothing is
     std::string error{};     // `Failed` : the message, with the file and the folder
+    // API-36 : the `desyncStart` part learned by playing (`Game::learnPreload`), prepared after the rest and not waited for
+    // (`ready` does not count it) : its items, and those made so far (`Game::setPrepareDesyncBudget` while it is not the
+    // current scene).
+    std::size_t desyncTotal = 0;
+    std::size_t desyncDone = 0;
     bool ready() const noexcept { return state == PrepareState::Ready; }
 };
 
@@ -1669,6 +1674,16 @@ class Game
         return *this;
     }
     float prepareBudget() const noexcept { return prepareBudget_; }
+    // API-36 : time of the main thread given at each picture to the `desyncStart` part learned for a scene prepared in advance,
+    // once the rest is ready and while it is not the current scene (milliseconds, default 1 : less than `prepareBudget`, the
+    // current scene plays). Its files are read on the thread of the preparation whatever this budget ; 0 : nothing more is made
+    // until the scene starts (then within `prepareBudget`, as what its `desyncStart` asks). At least one step when above 0.
+    Game &setPrepareDesyncBudget(float milliseconds) noexcept
+    {
+        prepareDesyncBudget_ = milliseconds > 0.0f ? milliseconds : 0.0f;
+        return *this;
+    }
+    float prepareDesyncBudget() const noexcept { return prepareDesyncBudget_; }
     LoadStats loadStats() const noexcept { return loads_; }
     bool sceneReady(std::string_view scene) const { return sceneProgress(scene).ready(); }
 
@@ -1687,25 +1702,42 @@ class Game
     // The scene a change waits for ; empty : none.
     const std::string &loadingTarget() const noexcept { return loadingTarget_; }
 
-    // ── The preload learned by playing (API-33, simple_learn.cpp, orosmo/app/simple_learn.hpp) ──
-    // While a debug or dev build plays, what each scene loads (models, objects, groups, textures, sounds, in `start`,
-    // `desyncStart`, `update`...) is noted in the order of first use, and merged at the end of the scene into
-    // `learnedPreloadFile()` (`assets/preload.learned.json` of the project). Every build then prepares a scene from that file
-    // (`prepareScene`, `changeScene` with a loading scene or `StartAnyway`), first in that order, then what `static void preload`
-    // lists : no `preload` to write. Default : `OROSMO_PRELOAD` of the project's config.mk (`learn` : on) in the debug and dev
-    // builds, off in the final build. Before `run` / `attach`.
+    // ── The preload learned by playing (API-33 ; one file per scene, API-36 ; simple_learn.cpp, orosmo/app/simple_learn.hpp) ──
+    // While a debug or dev build plays, what each scene loads (models, objects, groups, textures, sounds) in `start` (and
+    // `loading` of a scene started anyway) and in `desyncStart` is noted in the order of first use, and merged at the end of the
+    // scene into `learnedPreloadFile(scene)` (`assets/preload/<scene>.preload.json` of the project) ; nothing of `update`,
+    // `fixedUpdate` or the callbacks. Every build then prepares a scene from that file : a change waits for its `start` part
+    // (with what `static void preload` lists : no `preload` to write) ; its `desyncStart` part is read in the background, in that
+    // order (`setPrepareDesyncBudget` before the scene starts), so that `desyncStart` finds what it asks on its way or ready.
+    // Default : `OROSMO_PRELOAD` of the project's config.mk (`learn` : on) in the debug and dev builds when they read the source
+    // files of the assets, off in the final build (it reads `<scene>.preload.asset`, compiled by orosmo-assets). Before `run` /
+    // `attach`.
     Game &setLearnPreload(bool on) noexcept;
     bool learnPreload() const;
+    // API-36 : the next pass of `scene` replaces what was learned for it (copies too), even when little changed ; learns it even
+    // when `learnPreload` is off. Also `--relearn <scene>` (`--relearn all` : every scene played in this run). Debug and dev builds
+    // of the game only (`build()`, then `debugToolsEnabled` at attach, as `--desync-delay`) ; otherwise a warning. Unlike `testScenes` (every scene, a few
+    // pictures without input, then quits), the game is played as usual : what the player reaches in `start` and `desyncStart`
+    // is learned. Before `run` / `attach`, or later (its next end).
+    Game &relearn(std::string_view scene);
+    Game &relearnAll();
     // Plays every scene `pictures` pictures, without input : the first scene of `run` / `attach`, then the others by name (the
-    // automatic test, also `--test-scenes`) ; what they load is learned and written, then the game quits (`run` gives 0 when no
-    // scene failed). It may miss what only a player reaches. Before `run` / `attach`.
+    // automatic test, also `--test-scenes`, `make test-scenes`) ; what they load is learned and written (a scene played this way
+    // is learned again from nothing), then the game quits (`run` gives 0 when no scene failed). It may miss what only a player
+    // reaches. Before `run` / `attach`.
     Game &testScenes(int pictures = 120);
+    // API-36 : the same, only the scenes never analysed (no file) ; nothing to play : the game quits at once. Also
+    // `--test-new-scenes` (what `make release` runs with `test` in `OROSMO_PRELOAD`).
+    Game &testNewScenes(int pictures = 120);
     bool testingScenes() const noexcept;
-    // What was learned for `scene`, in order of priority (empty : nothing loaded, or never analysed), and whether it was analysed.
+    // What was learned for `scene`, `start` part then `desyncStart` part (empty : nothing loaded, or never analysed), and whether
+    // it was analysed (its file is there).
     Preload learnedPreload(std::string_view scene) const;
     bool sceneAnalysed(std::string_view scene) const;
     std::vector<std::string> scenesNotAnalysed() const; // among those of `addScene`, by name
-    std::filesystem::path learnedPreloadFile() const;   // `assetDirectory() / "preload.learned.json"`
+    // The file of `scene` this build reads : `assetDirectory() / "preload" / <name>.preload.json` (sources), or `.preload.asset`
+    // (compiled). <name> : the scene name, a-z 0-9 - _ kept, any other byte written %XX (orosmo/assets/preload_asset.hpp).
+    std::filesystem::path learnedPreloadFile(std::string_view scene) const;
 
     // ── Debug tools (API-25, simple_debug.cpp) ──
     // The engine's tools (orosmo/ui/debug_tools.hpp) in every game, opened and closed by a key (F12 by default) : console, the
@@ -1896,12 +1928,14 @@ class Game
     void learnUse(const Scene &owner, Preload::Kind kind, const std::string &name); // a file asked by `owner`
     void learnAttach(const std::string &firstScene); // the file read, the setting, the test
     void learnBegin();                               // the scene just made
-    void learnUpdated();                             // after an `update` of the scene
+    void learnStarted();                             // after `start` and `desyncStart` : nothing more is learned
     void learnEnd();                                 // the scene is left : its pass merged and written
     void learnFrame();                               // start of a picture : the automatic test goes on
-    void addLearnedJobs(const std::string &scene, const std::function<void(Preload::Kind, const std::string &, int)> &job) const;
-    bool hasLearned(std::string_view scene) const;
-    int learnOptions(); // `run` : `--check-preload` (its exit code), `--test-scenes` ; -1 : the game goes on
+    // API-36 : the items learned for `scene`, its `start` part (`desync` false) or its `desyncStart` part, whose file is there.
+    void addLearnedJobs(const std::string &scene, bool desync, const std::function<void(Preload::Kind, const std::string &, int)> &job) const;
+    bool hasLearnedStart(std::string_view scene) const;
+    void readLearned(); // the files of the scenes, the old file converted, the files of no scene named (attach)
+    int learnOptions(); // `run` : `--check-preload` (its exit code), `--test-scenes`, `--relearn` ; -1 : the game goes on
     void release(Scene &scene); // threads, `stop()`, view, objects, meshes
     // What the scene and the monitors keep about destroyed objects goes (`releasing` frees its own).
     void forgetDestroyed(const std::vector<Entity> &gone, const Scene *releasing);
@@ -2039,6 +2073,7 @@ class Game
     bool arriving_ = false; // what `desyncStart` asked is being made : its sound is played, not skipped
     mutable std::set<std::string, std::less<>> desyncSaid_; // messages already logged for the current scene
     float prepareBudget_ = 4.0f;
+    float prepareDesyncBudget_ = 1.0f; // API-36
     LoadStats loads_{};
     void pumpPreparations();
     // The steps that make the job `index` (read) of `p` on the main thread ; API-32 : a failed step of `desyncStart`.
@@ -2047,6 +2082,11 @@ class Game
     bool queueDesync(Preparation &p, orosmo::assets::TextureCache &textures); // the next job of `desyncStart` read : its steps
     bool waitingFor(std::string_view scene) const; // `changeScene` to it waits
     void takePreparation(Scene &scene, const std::string &name); // at its start : what was made, or nothing
+    // API-36 : what `desyncStart` will find on its way : the `desyncStart` part of a preparation not made yet (`from`), or the one
+    // learned for the scene ; read from now on, before `start`.
+    void seedDesync(Scene &scene, Preparation *from);
+    Preparation &openDesync(Scene &owner); // `desync_`, made for `owner` if there is none
+    void runDesyncThread(Preparation &p);  // (again) when it has something to read
     void adoptUnits(Scene &scene, std::array<orosmo::core::Handle<orosmo::renderer::Mesh>, 3> &units); // the warm-up's meshes
     void dropPreparations(bool engine); // detach ; end of the game (`engine` false : the application is gone, only the threads stop)
     void releasePrepared(detail::Prepared &prepared); // what the scene did not take

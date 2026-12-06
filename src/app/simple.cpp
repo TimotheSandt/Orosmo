@@ -863,10 +863,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         const auto detached = [this, &link] { return link->game == nullptr || app_ == nullptr; };
         const auto updating = std::chrono::steady_clock::now();
         if (scene_ && scene_->started_)
-        {
             scene_->update(static_cast<float>(time.dt));
-            learnUpdated(); // API-33 : what comes next is used later than `start`
-        }
         else if (scene_) // API-28 : started anyway, waiting for its preparation
             scene_->loading(sceneProgress(sceneName_), static_cast<float>(time.dt));
         for (std::size_t i = 0; !detached() && i < monitors_.size(); ++i)
@@ -1113,12 +1110,16 @@ void Game::startScene()
 {
     Scene &scene = *scene_;
     (void)preloadSounds(scene.sounds_, "scene '" + sceneName_ + "'"); // prepared : already read
-    takePreparation(scene, sceneName_); // API-27 : what was prepared for it, used by `start` instead of reading the files
+    // API-27 : what was prepared for it, used by `start` instead of reading the files ; API-36 : its `desyncStart` part learned
+    // (what is left of it) read from now on, in the background.
+    takePreparation(scene, sceneName_);
     prepareShapes(scene);
     scene.started_ = true;
     scene.start();
     if (app_ != nullptr && scene_.get() == &scene)
         startDesync(scene); // API-32 : in the same picture
+    if (app_ != nullptr && scene_.get() == &scene)
+        learnStarted(); // API-36 : `update`, `fixedUpdate` and the callbacks are not learned
     applySceneRate();
 }
 

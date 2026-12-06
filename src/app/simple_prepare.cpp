@@ -136,7 +136,8 @@ struct Game::Preparation
         std::string name;           // as written by the game : messages, progress
         std::string key;            // resolved file, or logical name : where the scene finds it
         std::filesystem::path path; // models, textures, sounds
-        int copies = 1;
+        int copies = 1;    // API-32 : under `mutex` in `desyncStart` (the thread reads it when it takes the job)
+        int asked = 0;     // API-36 : times `desyncStart` asked it (a job seeded from the learned file : 0 at first)
         bool done = false; // made (main thread)
         // Written by the thread before it publishes `read` ; read by the main thread after.
         std::string error;
@@ -151,7 +152,12 @@ struct Game::Preparation
     };
 
     std::string scene;
-    std::vector<Job> jobs; // sized before the thread starts, never resized
+    // A deque : API-36, `desyncStart` adds jobs while the thread reads (under `mutex` ; a job never moves). A preparation of a
+    // scene has all its jobs before its thread starts : [0, waited) are waited for (`start` part learned, `preload`, declared
+    // sounds), the rest is the `desyncStart` part learned, made after the warm-up and not waited for.
+    std::deque<Job> jobs;
+    std::size_t waited = 0;
+    std::size_t seeded = 0; // API-36 : `desyncStart` : jobs there before it was called (learned, or left by a preparation)
     std::filesystem::path root;
     as::AssetFiles files = as::AssetFiles::kSources;
     orosmo::rhi::Capabilities caps{};
@@ -261,7 +267,7 @@ struct Game::Preparation
         job.shapeTextures.emplace_back(name, object);
     }
 
-    void readJob(Job &job) const
+    void readJob(Job &job, int copies) const
     {
         switch (job.kind)
         {
@@ -274,7 +280,7 @@ struct Game::Preparation
             }
             job.model = std::make_shared<const as::Model>(std::move(*loaded));
             decodeImages(job, *job.model);
-            for (int i = 0; i < job.copies; ++i)
+            for (int i = 0; i < copies; ++i)
                 job.toMake.emplace_back(job.model.get(), as::Model(*job.model));
             return;
         }
@@ -287,7 +293,7 @@ struct Game::Preparation
             }
             job.object = std::make_shared<const as::LoadedObject>(std::move(*opened));
             std::map<const as::Model *, std::pair<std::shared_ptr<const as::Model>, int>> counts;
-            count(counts, *job.object, job.copies);
+            count(counts, *job.object, copies);
             makeLater(job, counts);
             shapeTexture(job, job.name, job.object);
             return;
@@ -305,7 +311,7 @@ struct Game::Preparation
             for (const as::OpenedEntry &entry : job.group->entries)
                 if (entry.object)
                 {
-                    count(counts, *entry.object, job.copies);
+                    count(counts, *entry.object, copies);
                     if (textured.insert(entry.object.get()).second)
                         shapeTexture(job, entry.path, entry.object);
                 }
@@ -354,11 +360,11 @@ struct Game::Preparation
                 const std::lock_guard lock(mutex);
                 reading = jobs[i].name;
             }
-            readJob(jobs[i]);
+            readJob(jobs[i], jobs[i].copies);
             const std::lock_guard lock(mutex);
             read = i + 1;
-            if (!jobs[i].error.empty())
-                break; // the rest is not read : the preparation has failed
+            if (!jobs[i].error.empty() && i < waited)
+                break; // the rest is not read : the preparation has failed (API-36 : a job of the `desyncStart` part fails alone)
         }
         const std::lock_guard lock(mutex);
         reading.clear();
@@ -370,16 +376,25 @@ struct Game::Preparation
         for (;;)
         {
             std::size_t index = kNone;
+            Job *job = nullptr;
+            int copies = 1;
             {
                 const std::lock_guard lock(mutex);
                 if (cancel.load() || pending.empty())
+                {
+                    // Under the same lock as the check : a job added after it finds `finished` and starts a thread again.
+                    reading.clear();
+                    finished = true;
                     break;
+                }
                 index = pending.front();
                 pending.pop_front();
                 readingJob = index;
-                reading = jobs[index].name;
+                job = &jobs[index];
+                reading = job->name;
+                copies = job->copies;
             }
-            readJob(jobs[index]);
+            readJob(*job, copies);
             {
                 const std::lock_guard lock(mutex);
                 readOrder.push_back(index);
@@ -388,15 +403,12 @@ struct Game::Preparation
             }
             readCv.notify_all();
         }
-        {
-            const std::lock_guard lock(mutex);
-            reading.clear();
-            finished = true;
-        }
         readCv.notify_all();
     }
 
-    std::size_t total() const noexcept { return 2 * jobs.size() + 1; }
+    std::size_t total() const noexcept { return 2 * (desync ? jobs.size() : waited) + 1; }
+    // API-36 : the `desyncStart` part of a preparation, once the rest is ready : made within `prepareDesyncBudget_`.
+    bool laterLeft() const noexcept { return !desync && state == PrepareState::Ready && (next < jobs.size() || !steps.empty()); }
 };
 
 // ── Starting, following, stopping ────────────────────────────────────────────
@@ -475,7 +487,7 @@ Game &Game::prepareScene(const std::string &scene)
         }
         }
     };
-    addLearnedJobs(scene, item); // API-33 : what playing taught, in its order of priority, first
+    addLearnedJobs(scene, false, item); // API-33 : what playing taught `start` to load, in its order, first
     for (const Preload::Item &listed : factory->second.preload.items())
         item(listed.kind, listed.name, listed.copies);
     for (const auto &[name, entry] : factory->second.sounds.sounds_) // its declared sounds, without asking
@@ -484,6 +496,8 @@ Game &Game::prepareScene(const std::string &scene)
         if (!hasClip(file))
             job(Preload::Kind::Sound, entry.file, file.string(), file, 1);
     }
+    p.waited = p.jobs.size();
+    addLearnedJobs(scene, true, item); // API-36 : what `desyncStart` loads, after the rest, not waited for
     ++loads_.preparations;
     p.thread = std::thread([raw = preparation.get()] { raw->run(); });
     preparations_.emplace(scene, std::move(preparation));
@@ -513,7 +527,10 @@ SceneProgress Game::sceneProgress(std::string_view scene) const
     }
     progress.state = p.state;
     progress.total = p.total();
-    progress.done = std::min(progress.total, read + p.jobsMade + (p.warmed ? 1 : 0));
+    progress.done = std::min(progress.total, std::min(read, p.waited) + std::min(p.jobsMade, p.waited) + (p.warmed ? 1 : 0));
+    progress.desyncTotal = p.jobs.size() - p.waited; // API-36
+    for (std::size_t i = p.waited; i < p.jobs.size(); ++i)
+        progress.desyncDone += p.jobs[i].done ? 1 : 0;
     progress.fraction = p.state == PrepareState::Ready ? 1.0f : p.fraction;
     if (p.state == PrepareState::Preparing)
         progress.current = !p.making.empty() ? p.making : reading;
@@ -591,16 +608,140 @@ void Game::takePreparation(Scene &scene, const std::string &name)
 {
     const auto found = preparations_.find(name);
     if (found == preparations_.end())
+    {
+        seedDesync(scene, nullptr); // API-36 : not prepared in advance : its learned `desyncStart` part is read from now on
         return;
+    }
     const std::shared_ptr<Preparation> p = found->second;
     preparations_.erase(found);
     if (p->state != PrepareState::Ready)
     {
         stopPreparation(*p, true); // failed : the scene loads as if nothing had been prepared, and fails as it would
+        seedDesync(scene, nullptr);
         return;
     }
     scene.prepared_ = std::exchange(p->made, std::make_shared<detail::Prepared>());
     adoptUnits(scene, scene.prepared_->units);
+    seedDesync(scene, p.get()); // API-36 : what is left of its `desyncStart` part goes on with the scene
+    stopPreparation(*p, false);
+}
+
+void Game::seedDesync(Scene &scene, Preparation *from)
+{
+    dropDesync(); // nothing should be left : what a scene before it asked
+    if (app_ == nullptr)
+        return;
+    std::vector<std::pair<Preparation::Job, bool>> seeds; // and whether it was read already
+    if (from != nullptr)
+    {
+        if (!from->steps.empty()) // the job being made : finished now (the texture cache holds its images)
+            if (auto loader = app_->modelLoader())
+                while (!from->steps.empty())
+                {
+                    auto step = std::move(from->steps.front());
+                    from->steps.pop_front();
+                    if (auto done = step(); !done)
+                        desyncFailed(*from, done.error().message, (*loader)->textures());
+                }
+        from->join(); // what it read stays read : its results are complete
+        std::size_t read = 0;
+        {
+            const std::lock_guard lock(from->mutex);
+            read = from->read;
+        }
+        for (std::size_t i = from->waited; i < from->jobs.size(); ++i)
+            if (!from->jobs[i].done && from->jobs[i].error.empty())
+                seeds.emplace_back(std::move(from->jobs[i]), i < read);
+    }
+    else
+        addLearnedJobs(sceneName_, true, [&](Preload::Kind kind, const std::string &name, int copies) {
+            Preparation::Job job;
+            job.kind = kind;
+            job.name = name;
+            job.copies = copies;
+            switch (kind)
+            {
+            case Preload::Kind::Model:
+            case Preload::Kind::Texture:
+                job.path = resolved(*app_, name);
+                job.key = job.path.generic_string();
+                break;
+            case Preload::Kind::Object:
+            case Preload::Kind::Group: {
+                const auto stem = as::assetStem(name);
+                job.key = stem ? *stem : name;
+                break;
+            }
+            case Preload::Kind::Sound:
+                job.path = soundPath(name);
+                job.key = job.path.string();
+                if (hasClip(job.path))
+                    return; // already read
+                break;
+            }
+            seeds.emplace_back(std::move(job), false);
+        });
+    if (seeds.empty())
+        return;
+    Preparation &p = openDesync(scene);
+    for (auto &[job, read] : seeds)
+    {
+        job.asked = 0;
+        p.jobs.push_back(std::move(job)); // no thread yet
+        if (read)
+        {
+            p.readOrder.push_back(p.jobs.size() - 1);
+            ++p.read;
+        }
+        else
+            p.pending.push_back(p.jobs.size() - 1);
+    }
+    p.seeded = p.jobs.size();
+    runDesyncThread(p); // read while `start` runs : `desyncStart` finds them on their way
+}
+
+Game::Preparation &Game::openDesync(Scene &owner)
+{
+    if (desync_)
+        return *desync_;
+    desync_ = std::make_shared<Preparation>();
+    Preparation &p = *desync_;
+    p.desync = true;
+    p.scene = sceneName_;
+    p.root = assetDirectory();
+    p.files = toAssets(assetFiles());
+    p.caps = app_->device().capabilities();
+    p.shadows = app_->shadows() != nullptr;
+    p.warmQueued = p.warmed = true; // the scene made its shapes before `start`
+    if (!owner.prepared_ || owner.prepared_->root != p.root || owner.prepared_->files != p.files)
+    {
+        if (owner.prepared_)
+            releasePrepared(*owner.prepared_);
+        owner.prepared_ = std::make_shared<detail::Prepared>();
+        owner.prepared_->root = p.root;
+        owner.prepared_->files = p.files;
+    }
+    p.made = owner.prepared_; // shared : the scene finds there what arrives
+    return p;
+}
+
+void Game::runDesyncThread(Preparation &p)
+{
+    {
+        const std::lock_guard lock(p.mutex);
+        if (p.thread.joinable() && !p.finished)
+            return; // it reads : it sees what was added (`finished` is set under the lock where it found nothing left)
+        if (p.pending.empty())
+            return;
+    }
+    if (p.thread.joinable())
+        p.thread.join();
+    {
+        const std::lock_guard lock(p.mutex);
+        p.finished = false;
+    }
+    p.cancel.store(false);
+    p.thread = std::thread([raw = &p] { raw->run(); });
 }
 
 // ── The main thread's part ───────────────────────────────────────────────────
@@ -733,9 +874,15 @@ void Game::pumpPreparations()
 {
     if (app_ == nullptr || (preparations_.empty() && !desync_)) // API-32 : what `desyncStart` asked too
         return;
-    // One at a time : the one `changeScene` waits for, else what the scene playing asked in `desyncStart`, else the first being
-    // prepared (the texture cache holds the images of one job only).
+    // One at a time (the texture cache holds the images of one job) : API-36, a job whose steps are under way first ; then the
+    // one `changeScene` waits for, else what the scene playing asked in `desyncStart`, else the first being prepared, else the
+    // `desyncStart` part of a scene prepared in advance (within `prepareDesyncBudget_`).
     Preparation *p = nullptr;
+    for (auto it = preparations_.begin(); p == nullptr && it != preparations_.end(); ++it)
+        if (!it->second->steps.empty())
+            p = it->second.get();
+    if (p == nullptr && desync_ && !desync_->steps.empty())
+        p = desync_.get();
     for (const std::string *name : {&loadingTarget_, &nextScene_}) // API-28 : the one a change waits for, or is about to
         if (const auto wanted = preparations_.find(*name); p == nullptr && wanted != preparations_.end() &&
                                                            wanted->second->state == PrepareState::Preparing)
@@ -745,8 +892,14 @@ void Game::pumpPreparations()
     for (auto it = preparations_.begin(); p == nullptr && it != preparations_.end(); ++it)
         if (it->second->state == PrepareState::Preparing)
             p = it->second.get();
+    for (auto it = preparations_.begin(); p == nullptr && it != preparations_.end(); ++it)
+        if (it->second->laterLeft())
+            p = it->second.get();
     if (p == nullptr)
         return;
+    const bool background = p->laterLeft(); // API-36 : ready, its `desyncStart` part goes on more slowly
+    if (background && prepareDesyncBudget_ <= 0.0f && p->steps.empty())
+        return; // 0 : nothing more made before the scene starts
 
     const auto failed = [this](Preparation &q, std::string message) {
         LOG_WARNING("prepareScene '", q.scene, "': ", message, " (changeScene loads it as if nothing had been prepared)");
@@ -762,7 +915,7 @@ void Game::pumpPreparations()
     }
     as::TextureCache &textures = (*loader)->textures();
 
-    // The steps of the next job read by the thread ; false when there is none yet (or the preparation ended).
+    // The steps of the next job read by the thread ; false when there is none yet (or the preparation ended, or became ready).
     const auto queue = [&](Preparation &q) -> bool {
         if (q.desync)
             return queueDesync(q, textures);
@@ -773,8 +926,10 @@ void Game::pumpPreparations()
             read = q.read;
             finished = q.finished;
         }
-        if (q.next < read)
+        if (q.next < q.waited)
         {
+            if (q.next >= read)
+                return false; // the thread is reading
             const std::size_t index = q.next++;
             if (!q.jobs[index].error.empty())
             {
@@ -784,8 +939,6 @@ void Game::pumpPreparations()
             queueSteps(q, index, textures);
             return true;
         }
-        if (q.next < q.jobs.size() || !finished)
-            return false; // the thread is reading
         if (!q.warmQueued)
         {
             q.warmQueued = true;
@@ -807,17 +960,38 @@ void Game::pumpPreparations()
             q.stepsDone = 0;
             return true;
         }
-        q.join(); // finished : nothing left to wait for
-        q.state = PrepareState::Ready;
-        q.fraction = 1.0f;
-        readyNotices_.push_back(q.scene); // API-28 : `onSceneReady`
+        if (q.state == PrepareState::Preparing)
+        {
+            q.state = PrepareState::Ready; // API-36 : what `start` waits for is made ; the `desyncStart` part is not waited for
+            q.fraction = 1.0f;
+            readyNotices_.push_back(q.scene); // API-28 : `onSceneReady`
+            if (q.next >= q.jobs.size())
+                q.join(); // nothing left to wait for
+            return false;
+        }
+        // API-36 : the `desyncStart` part. A file that fails is not made here : read again when the scene asks for it, it fails
+        // there with its message.
+        while (q.next < read && !q.jobs[q.next].error.empty())
+        {
+            q.jobs[q.next].done = true;
+            ++q.jobsMade;
+            ++q.next;
+        }
+        if (q.next < read)
+        {
+            queueSteps(q, q.next++, textures);
+            return true;
+        }
+        if (q.next >= q.jobs.size() && finished)
+            q.join();
         return false;
     };
+    const auto working = [](const Preparation &q) { return q.state == PrepareState::Preparing || q.laterLeft(); };
 
     const auto began = std::chrono::steady_clock::now();
-    const std::chrono::duration<double, std::milli> budget(prepareBudget_);
+    const std::chrono::duration<double, std::milli> budget(background ? prepareDesyncBudget_ : prepareBudget_);
     bool first = true;
-    while (p->state == PrepareState::Preparing && (first || std::chrono::steady_clock::now() - began < budget))
+    while (working(*p) && (first || std::chrono::steady_clock::now() - began < budget))
     {
         if (p->steps.empty() && !queue(*p))
             break;
@@ -825,7 +999,8 @@ void Game::pumpPreparations()
         p->steps.pop_front();
         if (auto done = step(); !done)
         {
-            if (p->desync)
+            // API-32 : a failed step of `desyncStart` ; API-36 : or of the `desyncStart` part of a preparation : that one only.
+            if (p->desync || (p->current != Preparation::kNone && p->current >= p->waited))
             {
                 desyncFailed(*p, done.error().message, textures);
                 continue;
@@ -843,8 +1018,10 @@ void Game::pumpPreparations()
             const std::lock_guard lock(p->mutex);
             read = p->read;
         }
+        const std::size_t counted = p->desync ? p->jobs.size() : p->waited;
         const double partial = p->stepsOfJob > 0 && !p->steps.empty() ? static_cast<double>(p->stepsDone) / static_cast<double>(p->stepsOfJob) : 0.0;
-        const double done = static_cast<double>(read + p->jobsMade + (p->warmed ? 1 : 0)) + partial;
+        const double done =
+            static_cast<double>(std::min(read, counted) + std::min(p->jobsMade, counted) + (p->warmed ? 1 : 0)) + partial;
         p->fraction = std::max(p->fraction, static_cast<float>(std::min(done / static_cast<double>(p->total()), 0.999)));
     }
 }
@@ -870,7 +1047,7 @@ bool Game::hasToPrepare(const std::string &name) const
     const auto factory = factories_.find(name);
     if (factory == factories_.end())
         return false;
-    if (!factory->second.preload.items().empty() || hasLearned(name)) // API-33 : learned by playing
+    if (!factory->second.preload.items().empty() || hasLearnedStart(name)) // API-33 ; API-36 : what `start` waits for only
         return true;
     for (const auto &[sound, entry] : factory->second.sounds.sounds_) // its declared sounds, unless already read
         if (!hasClip(soundPath(entry.file)))
@@ -956,7 +1133,7 @@ void Game::advanceScenes()
 
 void Game::startDesync(Scene &scene)
 {
-    dropDesync(); // nothing should be left : what a scene before it asked
+    // API-36 : `desync_` may hold what was seeded for this scene (`takePreparation`) : kept.
     desyncClock_ = 0.0;
     desyncFrame_ = app_->frameIndex();
     desyncDraw_ = desyncDelay_.seed;
@@ -966,12 +1143,17 @@ void Game::startDesync(Scene &scene)
     if (!desync_ || app_ == nullptr)
         return; // nothing to read (or detached meanwhile : `detach` stopped it)
     Preparation &p = *desync_;
-    for (const std::size_t index : p.urgent) // `need` in `desyncStart` : first
-        p.pending.push_back(index);
-    for (std::size_t i = 0; i < p.jobs.size(); ++i) // then in the order of the calls
-        if (std::ranges::find(p.urgent, i) == p.urgent.end())
-            p.pending.push_back(i);
-    p.thread = std::thread([raw = &p] { raw->run(); });
+    {
+        // The jobs `desyncStart` added : `need` first (before what was seeded and not read yet), then in the order of the calls.
+        const std::lock_guard lock(p.mutex);
+        for (auto index = p.urgent.rbegin(); index != p.urgent.rend(); ++index)
+            if (*index >= p.seeded)
+                p.pending.push_front(*index);
+        for (std::size_t i = p.seeded; i < p.jobs.size(); ++i)
+            if (std::ranges::find(p.urgent, i) == p.urgent.end())
+                p.pending.push_back(i);
+    }
+    runDesyncThread(p);
 }
 
 std::optional<std::size_t> Game::collect(Scene &owner, Preload::Kind kind, const std::string &name, std::string key, std::filesystem::path path)
@@ -988,33 +1170,15 @@ std::optional<std::size_t> Game::collect(Scene &owner, Preload::Kind kind, const
             return std::nullopt;
     if (kind == Preload::Kind::Sound && hasClip(path))
         return std::nullopt;
-    if (!desync_)
-    {
-        desync_ = std::make_shared<Preparation>();
-        Preparation &p = *desync_;
-        p.desync = true;
-        p.scene = sceneName_;
-        p.root = assetDirectory();
-        p.files = toAssets(assetFiles());
-        p.caps = app_->device().capabilities();
-        p.shadows = app_->shadows() != nullptr;
-        p.warmQueued = p.warmed = true; // the scene made its shapes before `start`
-        if (!owner.prepared_ || owner.prepared_->root != p.root || owner.prepared_->files != p.files)
-        {
-            if (owner.prepared_)
-                releasePrepared(*owner.prepared_);
-            owner.prepared_ = std::make_shared<detail::Prepared>();
-            owner.prepared_->root = p.root;
-            owner.prepared_->files = p.files;
-        }
-        p.made = owner.prepared_; // shared : the scene finds there what arrives
-    }
-    Preparation &p = *desync_;
+    Preparation &p = openDesync(owner);
     for (std::size_t i = 0; i < p.jobs.size(); ++i)
         if (p.jobs[i].kind == kind && p.jobs[i].key == key)
         {
+            // API-36 : a job seeded from the learned file counts what `desyncStart` asks from 0 (its learned copies first).
+            const std::lock_guard lock(p.mutex); // the thread takes `copies` with the job
+            ++p.jobs[i].asked;
             if (kind == Preload::Kind::Model || kind == Preload::Kind::Object || kind == Preload::Kind::Group)
-                ++p.jobs[i].copies; // one more of the same : made in advance too
+                p.jobs[i].copies = std::max(p.jobs[i].copies, p.jobs[i].asked); // one more of the same : made in advance too
             return i;
         }
     Preparation::Job job;
@@ -1023,6 +1187,8 @@ std::optional<std::size_t> Game::collect(Scene &owner, Preload::Kind kind, const
     job.key = std::move(key);
     job.path = std::move(path);
     job.copies = 1;
+    job.asked = 1;
+    const std::lock_guard lock(p.mutex); // the thread may be reading what was seeded
     p.jobs.push_back(std::move(job));
     return p.jobs.size() - 1;
 }
@@ -1102,7 +1268,7 @@ void Game::forceJob(std::size_t index)
         }
         if (here)
         {
-            p.readJob(job);
+            p.readJob(job, job.copies);
             const std::lock_guard lock(p.mutex);
             p.readOrder.push_back(index);
             ++p.read;

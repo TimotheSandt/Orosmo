@@ -16,14 +16,14 @@ installé (`$OROSMO_HOME/engines/<version>/make/engine.mk`, `cmake/`).
 | Commande | Équivalent make | Effet |
 |---|---|---|
 | `orosmo build` | `make debug` | `bin/debug/main` (`-O1 -g -DDEBUG`) |
-| `orosmo build --release` | `make release` | `bin/release/<PROJECT_NAME>` (`-O3 -DNDEBUG`) ; jeu de l'API simple : avant, `make test-scenes` si `OROSMO_PRELOAD` (config.mk) contient `test` (un échec n'arrête pas le build), puis `assets/preload.learned.json` copié dans `bin/release/assets/` et scènes jamais analysées nommées (`--check-preload`). [Préchargement appris](/reference/api-simple/#préchargement-appris-en-jouant-lot-33) |
-| `orosmo build-assets` | `make assets` | `bin/release/assets/**.asset` : le dossier `assets/` du projet compilé (toujours en release, jamais en debug) ; `make release` le fait aussi. [Objets et groupes en fichiers](/guides/contenus/objets-et-groupes/) |
+| `orosmo build --release` | `make release` | `bin/release/<PROJECT_NAME>` (`-O3 -DNDEBUG`) ; jeu de l'API simple : avant, les scènes jamais analysées sont jouées (`--test-new-scenes`) si `OROSMO_PRELOAD` (config.mk) contient `test` (un échec n'arrête pas le build), puis `assets/preload/<scène>.preload.json` compilés en `bin/release/assets/preload/<scène>.preload.asset` et scènes jamais analysées nommées (`--check-preload`). [Préchargement appris](/reference/api-simple/#préchargement-appris-en-jouant-lots-33-et-36) |
+| `orosmo build-assets` | `make assets` | `bin/release/assets/**.asset` : le dossier `assets/` du projet compilé (toujours en release, jamais en debug), préchargement appris compris (`preload/*.preload.asset`) ; `make release` le fait aussi. [Objets et groupes en fichiers](/guides/contenus/objets-et-groupes/) |
 | `orosmo build --game` | `make game` | bibliothèque de jeu seule (`bin/debug/game.so`, `.dylib` ou `.dll`) |
 | `orosmo run [-- args]` | `make run-debug` | compile si besoin, puis lance le programme |
 | `orosmo clean` | `make clean` | supprime `obj/` et `Generated/` |
 
-Autres cibles du `Makefile` : `test-scenes` (API simple : construit le debug et joue chaque scène sans fenêtre, ce qu'elles chargent
-va dans `assets/preload.learned.json`), `dev` (`-O0 -g3`), `run` (le binaire le plus récent, debug ou release), `run-release`, `test`,
+Autres cibles du `Makefile` : `test-scenes` (API simple : construit le debug et rejoue chaque scène sans fenêtre, ce qu'elles chargent
+va dans `assets/preload/<scène>.preload.json`), `dev` (`-O0 -g3`), `run` (le binaire le plus récent, debug ou release), `run-release`, `test`,
 `benchmark`, `compile-commands` (écrit `compile_commands.json` pour clangd), `fclean` (supprime aussi `bin/`), `info` (moteur
 trouvé, version, archives), `add-dep`, `install-deps`, `search-dep` (bibliothèques du jeu, plus bas). `orosmo build --json`
 donne la même compilation en événements JSON : voir [Commande orosmo](/reference/commande-orosmo/#format-de-build-json).
