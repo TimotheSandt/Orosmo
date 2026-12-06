@@ -215,8 +215,10 @@ struct Driven32
     std::unique_ptr<Game> game;
     std::unique_ptr<app::Application> application;
 
-    // `options` : les options de lancement (`--desync-delay 3`) ; `debugTools` : `setDebugTools`.
-    explicit Driven32(rhi::Backend backend, std::vector<std::string> options = {}, bool debugTools = true)
+    // `options` : les options de lancement (`--desync-delay 3`) ; `debugTools` : `setDebugTools` ; `build` : la version du jeu
+    // (API-35 ; les tests sont compilés avec NDEBUG : sans elle, le jeu serait une version finale et l'option refusée).
+    explicit Driven32(rhi::Backend backend, std::vector<std::string> options = {}, bool debugTools = true,
+                      GameBuild build = GameBuild::Debug)
     {
         args.emplace_back("api32");
         for (std::string &option : options)
@@ -224,7 +226,7 @@ struct Driven32
         for (std::string &arg : args)
             argv.push_back(arg.data());
         argv.push_back(nullptr);
-        game = std::make_unique<Game>(settings32(backend, &clock), static_cast<int>(args.size()), argv.data());
+        game = std::make_unique<Game>(settings32(backend, &clock), static_cast<int>(args.size()), argv.data(), build);
         Files32::model = (exampleAssets32() / "props" / "rocher_loin.glb").string();
         Files32::texture = (exampleAssets32() / "props" / "pierre.png").string();
         Files32::sound = (directory.path / "tone.wav").string();
@@ -479,11 +481,45 @@ TEST_SUITE("app/simple/gpu")
             }
             {
                 const Said32 refused{"the debug tools are off"};
-                Driven32 d(backend, {"--desync-delay", "never"}, false); // comme le jeu final : refusée
+                Driven32 d(backend, {"--desync-delay", "never"}, false); // outils coupés par le jeu : refusée
                 d.start("level");
                 CHECK(refused.now() == 1);
                 d.untilReady();
                 CHECK(d.seen().arrivals.size() == 4);
+                CHECK(d.game->error().empty());
+            }
+        }
+    }
+
+    TEST_CASE("API-35 --desync-delay is refused in the final build of the game, even with setDebugTools(true)")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            for (const bool tools : {true, false})
+            {
+                CAPTURE(tools);
+                const Said32 refused{"not in the final build of the game"};
+                const Said32 off{"the debug tools are off"};
+                Driven32 d(backend, {"--desync-delay", "never", "--desync-seed", "3"}, tools, GameBuild::Final);
+                CHECK(d.game->build() == GameBuild::Final);
+                CHECK(d.game->debugToolsEnabled() == tools); // `setDebugTools(true)` les garde, l'option reste refusée
+                d.start("level");
+                CHECK(refused.now() == 1);
+                CHECK(off.now() == 0); // un seul message : la version finale d'abord
+                d.untilReady();        // ignorée : tout arrive
+                CHECK(d.seen().arrivals.size() == 4);
+                CHECK(d.game->error().empty());
+            }
+            {
+                // La même chose dans une version de debug du jeu : prise (rien n'arrive sans `loadNow`).
+                const Said32 refused{"not in the final build of the game"};
+                Driven32 d(backend, {"--desync-delay", "never"}, true, GameBuild::Debug);
+                d.start("level");
+                d.frames(120);
+                CHECK(refused.now() == 0);
+                CHECK(d.seen().arrivals.empty());
+                CHECK(d.seen().allReadyAt < 0);
                 CHECK(d.game->error().empty());
             }
         }

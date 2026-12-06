@@ -1475,15 +1475,39 @@ class Monitor : public Scene
 };
 
 // ── Game ─────────────────────────────────────────────────────────────────────
+// API-35 : how the code of the GAME was built, whatever the build of the engine it links. `Final` : the final build
+// (`make release`, `orosmo build --release` : the game is compiled with `NDEBUG`) ; `Debug` : debug and dev builds.
+enum class GameBuild : std::uint8_t
+{
+    Debug,
+    Final,
+};
+namespace detail
+{
+// The build of the code that includes this header, read where `Game` is made (the default argument of its constructors is
+// evaluated by the caller : `main` of the game). Not `inline` : each translation unit has its own (internal linkage), so the
+// engine compiled otherwise (the tests link a release engine) cannot lend its value.
+#if defined(NDEBUG)
+constexpr GameBuild kGameBuildHere = GameBuild::Final;
+#else
+constexpr GameBuild kGameBuildHere = GameBuild::Debug;
+#endif
+} // namespace detail
+
 class Game
 {
   public:
-    // `argc` / `argv` give the command line options (--help lists them).
-    explicit Game(std::string title, int argc = 0, char **argv = nullptr)
-        : Game(simpleSettings(std::move(title)), argc, argv)
+    // `argc` / `argv` give the command line options (--help lists them). `build` : leave it out, the game's own build is taken
+    // (`NDEBUG` where `Game` is made) ; given, it is for tests (a final build that passes `Debug` turns its guards off on purpose).
+    explicit Game(std::string title, int argc = 0, char **argv = nullptr, GameBuild build = detail::kGameBuildHere)
+        : Game(simpleSettings(std::move(title)), argc, argv, build)
     {
     }
-    explicit Game(orosmo::app::ApplicationSettings settings, int argc = 0, char **argv = nullptr);
+    explicit Game(orosmo::app::ApplicationSettings settings, int argc = 0, char **argv = nullptr,
+                  GameBuild build = detail::kGameBuildHere);
+    // API-35 : the build of the game, as given at its making. `Final` refuses the debug launch options (`--desync-delay`,
+    // `--desync-seed`) even when `setDebugTools(true)` keeps the debug tools.
+    GameBuild build() const noexcept { return build_; }
     // `defaultSettings`, without the game library when the project has none (no src/game/) : nothing to warn about.
     static orosmo::app::ApplicationSettings simpleSettings(std::string title)
     {
@@ -1906,6 +1930,7 @@ class Game
     AssetFiles assetFiles_ = AssetFiles::Auto;
     int argc_ = 0;
     char **argv_ = nullptr;
+    GameBuild build_ = GameBuild::Debug; // API-35 : given by the constructor, from the game's code
     ShadowQuality shadowQuality_ = ShadowQuality::High;
     bool shadowQualityAsked_ = false; // `enableShadows` was called
     float shadowMaxDistance_ = 0.0f;
@@ -1994,8 +2019,8 @@ class Game
     Scene *collecting_ = nullptr; // in its `desyncStart`
     double desyncClock_ = 0.0;    // seconds since `desyncStart`
     std::uint64_t desyncFrame_ = 0; // the picture of `desyncStart`
-    // The debug delay (`--desync-delay`, `--desync-seed`, launch options only, debug tools on) : what `desyncStart` asked
-    // arrives `low` to `high` seconds after it, or never (`loadNow` only).
+    // The debug delay (`--desync-delay`, `--desync-seed`, launch options only, debug tools on, not a final build of the game,
+    // API-35) : what `desyncStart` asked arrives `low` to `high` seconds after it, or never (`loadNow` only).
     struct DesyncDelay
     {
         bool on = false;

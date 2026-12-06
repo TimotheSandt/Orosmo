@@ -602,8 +602,8 @@ struct Game::Smoothed
     }
 };
 
-Game::Game(app::ApplicationSettings settings, int argc, char **argv)
-    : settings_(std::move(settings)), argc_(argc), argv_(argv), history_(std::make_unique<orosmo::ui::FrameHistory>())
+Game::Game(app::ApplicationSettings settings, int argc, char **argv, GameBuild build)
+    : settings_(std::move(settings)), argc_(argc), argv_(argv), build_(build), history_(std::make_unique<orosmo::ui::FrameHistory>())
 {
     smoothed_ = std::make_unique<Smoothed>();
     initAudio();
