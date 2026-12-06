@@ -4,7 +4,7 @@
 //   v2 : même classe, autre logique (+10), un champ nouveau (`extra`), un champ retiré (`name`), un champ d'un autre type
 //        (`speed` : float -> double) ;
 //   v3 : la même classe sans OROSMO_KEEP (+100) : la scène repart.
-// API-31 : `start` attend (`after`) et joue un son court avec `onEnd` ; `reloaded()` attend de nouveau.
+// API-31 : `start` attend (`after`) et joue un son court avec `onEnd` ; `reloaded()` attend de nouveau. API-35 : `repeat` aussi.
 #include "probe.hpp"
 
 #include <orosmo/orosmo.hpp>
@@ -63,6 +63,7 @@ struct Level29 : oro::Scene
         every(0.001f, [this] { onMainThread([this] { ++data<ReloadProbe29>().threadTicks; }); });
         // API-31 : code of this version of the library, run later : dropped by a reload.
         after(0.5f, [this] { ++data<ReloadProbe29>().waits; });
+        repeat(0.1f, [this] { ++data<ReloadProbe29>().repeats; }); // API-35 : the same
         if (!data<ReloadProbe29>().tone.empty())
             playSound(data<ReloadProbe29>().tone).onEnd([this] { ++data<ReloadProbe29>().soundEnds; });
     }

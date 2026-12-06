@@ -264,7 +264,8 @@ arrête le jeu à son arrivée, comme `model` l'a toujours fait. Une scène rela
 refait `start` puis `desyncStart` ; gardée (`keep`), ce qui attendait continue d'arriver. Un `Monitor` n'a pas de `desyncStart`.
 
 **Tester les retards** (options de lancement seulement, jamais dans le code du jeu, jamais par défaut ; refusées avec un message
-dans la version finale) :
+dans la version finale du jeu, `make release` ou `orosmo build --release`, même si le jeu a gardé ses outils de debug avec
+`setDebugTools(true)`) :
 
 ```bash
 ./bin/debug/main --desync-delay 3                       # tout ce que desyncStart demande arrive 3 s plus tard
@@ -946,6 +947,25 @@ résultat change d'une bibliothèque standard à l'autre). Chaque appel prend un
 se partagent la suite dans l'ordre où ils arrivent (l'ordre, lui, n'est plus fixé). Le rechargement des scènes ne la remet pas
 à zéro : elle continue.
 
+### Une suite à soi : `Random`
+
+Une seule suite pour tout le jeu se décale dès qu'on tire un nombre de plus quelque part : le niveau généré change parce que le
+butin a tiré une fois de plus. Pour des suites qui ne se gênent pas, un objet `Random` par usage, chacun avec sa graine :
+
+```cpp
+Random niveau(graine);                    // la même carte pour la même graine, quoi que tirent les autres
+Random butin(1234);
+int salles = niveau.random(5, 9);         // mêmes formes, mêmes bornes que random(min, max)
+float pieces = butin.random(10.0f, 20.0f);
+Color teinte = niveau.color();            // le tirage de Color::random()
+```
+
+`Random(graine)` donne exactement les nombres de la suite partagée après `game.setRandomSeed(graine)`, sur toutes les
+plateformes ; ses tirages ne décalent ni la suite partagée ni les autres objets. Fait sans graine (`Random r;`), il prend un
+tirage de la suite partagée comme graine : deux objets ainsi faits diffèrent, et tout reste le même d'une partie à l'autre
+(la suite partagée avance d'un tirage). C'est une valeur : copiée, elle continue de la même façon. **Pas de verrou** : un objet
+utilisé par plusieurs fils à la fois demande un verrou à vous (ou un objet par fil).
+
 ## Attendre dans le jeu
 
 ```cpp
@@ -959,6 +979,17 @@ fil principal et peut tout faire (objets, sons, `changeScene`). Le temps est cel
 `after(0, ...)` attend le pas suivant ; depuis `fixedUpdate`, il tourne à la fin de ce pas. Il n'y a pas d'annulation (comme
 `every`) : les attentes d'une scène sont **oubliées** quand on la quitte, et au rechargement des scènes (relancez-les dans
 `reloaded()`) ; celles d'un moniteur continuent d'une scène à l'autre.
+
+```cpp
+repeat(5.0f, [this] { if (vagues) lancerVague(); });   // toutes les 5 s de jeu, sur le fil principal
+```
+
+`repeat` est le pendant répété d'`after`, avec ses règles : fil principal, fin du pas, temps du jeu, même vie (oublié quand
+la scène est quittée et au rechargement, ceux d'un moniteur continuent). La première fois `seconds` après l'appel, puis toutes
+les `seconds` sur une grille fixe, sans dérive : `repeat(0.25f, ...)` tourne aux pas 15, 30, 45, 60 à 60 pas par seconde. Avec
+les attentes d'`after` dues au même pas : par heure prévue, puis dans l'ordre des appels. Un temps plus court qu'un pas (ou 0)
+tourne **une fois par pas**, sans rattraper les heures manquées. Il n'y a pas encore de moyen de l'arrêter, sauf en quittant
+la scène : testez un membre à vous dans le code, comme `vagues` ci-dessus.
 
 ## Fils d'une scène
 
@@ -1106,6 +1137,8 @@ Dessinés seuls, un appel chacun : les modèles (un par maillage du modèle), le
 
 ## Limites
 
+- Attentes : ni `after`, ni `repeat`, ni `every` ne s'arrêtent avant la fin de la scène ; `repeat` est précis à un pas et
+  tourne au plus une fois par pas ; un `Random` n'expose pas son état pour une sauvegarde (G801 à G803).
 - Son : les fichiers sont lus en entier en mémoire au premier appel (environ 23 Mo par minute de stéréo), sans lecture en
   continu ; pas d'échos, pas d'effet Doppler.
 - Matériaux PBR complets (relief, métal...) et sauvegarde d'une scène passent encore par `app()`.

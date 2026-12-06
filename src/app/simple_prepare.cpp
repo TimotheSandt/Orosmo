@@ -1339,9 +1339,16 @@ void Game::readDesyncOptions()
     }
     if (!asked)
         return;
+    // API-35 : the build of the game (`NDEBUG` where `Game` was made), not the one of the engine nor `setDebugTools(true)`.
+    if (build_ == GameBuild::Final)
+    {
+        LOG_WARNING("--desync-delay, --desync-seed: not in the final build of the game (make release, orosmo build --release), even "
+                    "with Game::setDebugTools(true) : refused, ignored");
+        return;
+    }
     if (!debugToolsEnabled())
     {
-        LOG_WARNING("--desync-delay, --desync-seed: the debug tools are off (final build, or Game::setDebugTools(false)) : refused, ignored");
+        LOG_WARNING("--desync-delay, --desync-seed: the debug tools are off (Game::setDebugTools(false)) : refused, ignored");
         return;
     }
     if (delay)

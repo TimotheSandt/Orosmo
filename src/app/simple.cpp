@@ -402,7 +402,7 @@ rd::ShadowSettings shadowSettings(ShadowQuality quality)
     return settings;
 }
 
-// The generator of `Color::random()` and `random(min, max)`, one for the program (engine side : a reload of the scenes keeps it).
+// The generator of `Color::random()`, `random(min, max)` and of `Random()`'s seed, one for the program (engine side : a reload of the scenes keeps it).
 struct RandomSource
 {
     std::mutex mutex;
@@ -413,13 +413,6 @@ RandomSource &randomSource()
     static RandomSource source;
     return source;
 }
-std::uint64_t drawBits()
-{
-    RandomSource &source = randomSource();
-    const std::lock_guard lock(source.mutex);
-    return source.random.nextU64();
-}
-
 int clampRate(int stepsPerSecond) { return std::clamp(stepsPerSecond, 1, 1000); }
 std::chrono::nanoseconds stepOf(int rate) { return std::chrono::nanoseconds(1'000'000'000LL / rate); }
 // A slow picture may owe several steps : up to 100 ms of them are played, the rest is dropped.
@@ -491,23 +484,21 @@ scn::Transform at(const Vec3 &position)
 // ── Numbers at random (API-31) ───────────────────────────────────────────────
 // Conversions of our own, with fixed-width integers and IEEE arithmetic only : the same numbers on every platform (rule 9).
 
-std::uint64_t detail::randomBelow(std::uint64_t span)
+std::uint64_t detail::randomBelow(orosmo::core::Random &generator, std::uint64_t span)
 {
-    RandomSource &source = randomSource();
-    const std::lock_guard lock(source.mutex); // the draws thrown away and the one kept follow each other
-    std::uint64_t bits = source.random.nextU64();
+    std::uint64_t bits = generator.nextU64();
     if (span == 0)
         return bits;
     // Without bias : the draws below 2^64 mod span are thrown away (fewer than one in two, almost never for a small span).
     const std::uint64_t threshold = (0u - span) % span;
     while (bits < threshold)
-        bits = source.random.nextU64();
+        bits = generator.nextU64();
     return bits % span;
 }
 
-double detail::randomBetween(double min, double max)
+double detail::randomBetween(orosmo::core::Random &generator, double min, double max)
 {
-    const double t = static_cast<double>(drawBits() >> 11u) * 0x1.0p-53; // [0, 1), 53 bits : exact
+    const double t = static_cast<double>(generator.nextU64() >> 11u) * 0x1.0p-53; // [0, 1), 53 bits : exact
     if (max < min)
         std::swap(min, max);
     if (!std::isfinite(min) || !std::isfinite(max) || !(min < max))
@@ -518,9 +509,9 @@ double detail::randomBetween(double min, double max)
     return value < min ? min : value < max ? value : std::nextafter(max, min);
 }
 
-float detail::randomBetween(float min, float max)
+float detail::randomBetween(orosmo::core::Random &generator, float min, float max)
 {
-    const double t = static_cast<double>(drawBits() >> 40u) * 0x1.0p-24; // [0, 1), 24 bits : as many as a float holds
+    const double t = static_cast<double>(generator.nextU64() >> 40u) * 0x1.0p-24; // [0, 1), 24 bits : as many as a float holds
     if (max < min)
         std::swap(min, max);
     if (!std::isfinite(min) || !std::isfinite(max) || !(min < max))
@@ -530,16 +521,9 @@ float detail::randomBetween(float min, float max)
     return value < min ? min : value < max ? value : std::nextafter(max, min);
 }
 
-// ── Colour ───────────────────────────────────────────────────────────────────
-
-Color Color::random()
+Color detail::randomColor(orosmo::core::Random &generator)
 {
-    float hue = 0.0f;
-    {
-        RandomSource &source = randomSource();
-        const std::lock_guard lock(source.mutex);
-        hue = source.random.nextFloat() * 6.0f;
-    }
+    const float hue = generator.nextFloat() * 6.0f;
     // Hue at random, saturation and value fixed : always bright, never mud.
     const float value = 0.9f;
     const float low = value * 0.25f;
@@ -554,6 +538,37 @@ Color Color::random()
     case 4: return {rise, low, value, 1.0f};
     default: return {value, low, fall, 1.0f};
     }
+}
+
+// The shared sequence : the same conversions, under the lock (the draws thrown away and the one kept follow each other).
+std::uint64_t detail::randomBelow(std::uint64_t span)
+{
+    RandomSource &source = randomSource();
+    const std::lock_guard lock(source.mutex);
+    return randomBelow(source.random, span);
+}
+
+double detail::randomBetween(double min, double max)
+{
+    RandomSource &source = randomSource();
+    const std::lock_guard lock(source.mutex);
+    return randomBetween(source.random, min, max);
+}
+
+float detail::randomBetween(float min, float max)
+{
+    RandomSource &source = randomSource();
+    const std::lock_guard lock(source.mutex);
+    return randomBetween(source.random, min, max);
+}
+
+// ── Colour ───────────────────────────────────────────────────────────────────
+
+Color Color::random()
+{
+    RandomSource &source = randomSource();
+    const std::lock_guard lock(source.mutex);
+    return detail::randomColor(source.random);
 }
 
 // ── Game ─────────────────────────────────────────────────────────────────────
@@ -587,8 +602,8 @@ struct Game::Smoothed
     }
 };
 
-Game::Game(app::ApplicationSettings settings, int argc, char **argv)
-    : settings_(std::move(settings)), argc_(argc), argv_(argv), history_(std::make_unique<orosmo::ui::FrameHistory>())
+Game::Game(app::ApplicationSettings settings, int argc, char **argv, GameBuild build)
+    : settings_(std::move(settings)), argc_(argc), argv_(argv), build_(build), history_(std::make_unique<orosmo::ui::FrameHistory>())
 {
     smoothed_ = std::make_unique<Smoothed>();
     initAudio();
@@ -2678,13 +2693,16 @@ void Scene::every(float seconds, std::function<void()> code)
     });
 }
 
-void Scene::after(float seconds, std::function<void()> code)
+void Scene::addWait(const char *call, float seconds, std::function<void()> code, double every)
 {
-    if (!allowedHere("after") || !code)
+    if (!allowedHere(call) || !code)
         return;
     const double wait = std::isfinite(seconds) && seconds > 0.0f ? static_cast<double>(seconds) : 0.0;
-    waits_.push_back({game_->stepClock_ + wait, std::move(code)});
+    waits_.push_back({game_->stepClock_ + wait, std::move(code), every < 0.0 ? -1.0 : wait, waitOrder_++});
 }
+
+void Scene::after(float seconds, std::function<void()> code) { addWait("after", seconds, std::move(code), -1.0); }
+void Scene::repeat(float seconds, std::function<void()> code) { addWait("repeat", seconds, std::move(code), 0.0); }
 
 bool Game::runWaits(Scene &scene)
 {
@@ -2701,14 +2719,25 @@ bool Game::runWaits(Scene &scene)
         due.push_back(std::move(wait));
         return true;
     });
-    // By their time, then in the order of the calls. Held here : the code may call `after` again, or the scene may go.
-    std::stable_sort(due.begin(), due.end(), [](const Scene::Wait &a, const Scene::Wait &b) { return a.due < b.due; });
+    // By their time, then in the order of the calls (a repeat keeps the order of its call). Held here : the code may call
+    // `after` again, or the scene may go.
+    std::stable_sort(due.begin(), due.end(),
+                     [](const Scene::Wait &a, const Scene::Wait &b) { return a.due < b.due || (a.due == b.due && a.order < b.order); });
     const std::shared_ptr<Link> link = link_.lock();
     for (Scene::Wait &wait : due)
     {
         wait.code();
         if (!link || link->game == nullptr || app_ == nullptr) // detached by that code : the scene is gone
             return false;
+        if (wait.every < 0.0)
+            continue;
+        // API-35 : `repeat` again, on its grid (no drift) ; once per step at most : the times this step passed are skipped.
+        // A change of scene happens at the next picture : the scene is still there (`release` drops what is put back now).
+        double next = wait.due + wait.every;
+        if (next <= now)
+            next = wait.every > 0.0 ? next + (std::floor((now - next) / wait.every) + 1.0) * wait.every : now + kSlack;
+        wait.due = next > now ? next : now + kSlack; // a rounding that would land on this step : the next one
+        scene.waits_.push_back(std::move(wait));
     }
     return true;
 }
