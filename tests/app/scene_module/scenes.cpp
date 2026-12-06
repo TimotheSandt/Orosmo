@@ -5,6 +5,7 @@
 //        (`speed` : float -> double) ;
 //   v3 : la même classe sans OROSMO_KEEP (+100) : la scène repart.
 // API-31 : `start` attend (`after`) et joue un son court avec `onEnd` ; `reloaded()` attend de nouveau. API-35 : `repeat` aussi.
+// API-39 : `start` joue une fois le clip d'un modèle avec `Animation::onEnd`.
 #include "probe.hpp"
 
 #include <orosmo/orosmo.hpp>
@@ -66,6 +67,8 @@ struct Level29 : oro::Scene
         repeat(0.1f, [this] { ++data<ReloadProbe29>().repeats; }); // API-35 : the same
         if (!data<ReloadProbe29>().tone.empty())
             playSound(data<ReloadProbe29>().tone).onEnd([this] { ++data<ReloadProbe29>().soundEnds; });
+        if (!data<ReloadProbe29>().arm.empty())
+            play(model(data<ReloadProbe29>().arm), "bend").onEnd([this] { ++data<ReloadProbe29>().animationEnds; });
     }
     void update(float) override
     {

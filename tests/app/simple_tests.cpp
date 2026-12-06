@@ -1283,7 +1283,7 @@ TEST_SUITE("app/simple/gpu")
                     const Entity arm = model(makeSimpleArm(), {.position = {-2.0f, -1.0f, 0.0f}});
                     const auto names = animations(arm);
                     data<Log>().fixed = static_cast<int>(names.size());
-                    data<Log>().updates = !names.empty() && play(arm, names.front()) ? 1 : 0;
+                    data<Log>().updates = !names.empty() && play(arm, names.front()).loop() ? 1 : 0;
                     data<Log>().padPresses = play(arm, "no such clip") ? 1 : 0;
                     destroy(model(makeSimpleArm()));
                 }
@@ -1449,7 +1449,7 @@ TEST_SUITE("app/simple/gpu")
                     CHECK(setShadowLod(box, {{mesh(makeSimpleArm()), 30.0f}}));
                     CHECK_FALSE(setLod(box, {{mesh(makeSimpleArm()), 20.0f}}));                                  // not a model
                     CHECK_FALSE(setLod(tree, {{mesh(makeSimpleArm()), 20.0f}, {mesh(makeSimpleArm()), 10.0f}})); // order
-                    CHECK(play(tree, animations(tree).front()));
+                    CHECK(play(tree, animations(tree).front()).loop());
                 }
                 void update(float) override
                 {
@@ -2227,13 +2227,13 @@ TEST_SUITE("app/simple/gpu")
                 REQUIRE(component != nullptr);
                 return h.application->animatedModel(component->model);
             };
-            CHECK(scene.play(tree, "bend"));
+            CHECK(scene.play(tree, "bend").loop());
             h.frames(2);
             CHECK(shown()->current() == "bend");
-            CHECK(scene.play(tree, "twist"));
+            CHECK(scene.play(tree, "twist").loop());
             h.frames(2);
             CHECK(shown()->current().empty());
-            CHECK(scene.play(tree, "bend"));
+            CHECK(scene.play(tree, "bend").loop());
             h.frames(1);
             CHECK(shown()->current() == "bend");
         }
