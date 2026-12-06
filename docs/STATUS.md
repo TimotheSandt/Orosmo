@@ -576,7 +576,7 @@ confirmer) ; A123 §8 renvoie vers elle. Manques : G850 à G856 (G839 traité ; 
 couches sur le lecteur), `tests/app/simple_animation_tests.cpp` (+5 cas `app/simple/gpu`, OpenGL et Vulkan : figé, `playOn` /
 `playOver` / couche libre / arrêt par nom, `play` + `keep` / `.layer` / `Stopped` / chaîne dans les deux ordres / os inconnu,
 fin d'une couche / pause / `stopAnimations`, niveaux de détail et `desyncStart`). Résultats (Linux, GCC 13.3, Intel Arc, Mesa,
-2026-12-06, `-j14`) : `make all-debug` sans avertissement ; tests unitaires (binaire lancé hors du verrou, `ENGINE_TEST_NO_GPU=1`, suites GPU exclues) 698 / 698 cas (319 365 assertions) ; suites `app/simple*` et `anim/*` (`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan) 203 / 203 cas (39 267 assertions), aucun message de validation, dont les 21 cas `API-39` ; @ASAN@ ; `make check` vert ;
+2026-12-06, `-j14`) : `make all-debug` sans avertissement ; tests unitaires (binaire lancé hors du verrou, `ENGINE_TEST_NO_GPU=1`, suites GPU exclues) 698 / 698 cas (319 365 assertions) ; suites `app/simple*` et `anim/*` (`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan) 203 / 203 cas (39 267 assertions), aucun message de validation, dont les 21 cas `API-39` ; ASan + UBSan (après `make fclean` et `make demo-fclean`) sur les mêmes suites : 203 / 203 cas (39 471 assertions), aucun message ; `make check` vert ;
 `make e2e-init E2E_RELOAD_MAX=30` vert ; site : `npm run build` (79 pages), `check-links` (7 885 liens), `check-anchors`
 (2 406 ancres) verts. Démo : guide « Animer un modèle », section « Plusieurs animations à la fois » (`playOn(oro, "salut",
 0.2f)`, `playOver(oro, "respire", 0.5f).loop()`, `play(oro, "course", 0.2f).loop().keep("respire")`) ; tests :
