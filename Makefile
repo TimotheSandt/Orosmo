@@ -352,7 +352,9 @@ e2e-init:
 	  fi
 	@# API-21 : le dossier assets/ du projet (un objet, un groupe, un LOD) n'est compilé qu'en release (`orosmo build-assets` ou
 	@# `make release`) ; debug ne compile rien ; deux compilations donnent les mêmes octets.
-	cp -r tools/e2e/assets/. $(E2E_RUN)/exemple/assets/
+	@# G846 : make 3.81 (macOS) compare les dates à la seconde près ; copiés dans la seconde de `make release`, les fichiers ne sont
+	@# pas plus récents que l'estampille : on la retire (et de même avant chaque fichier écrit juste après une compilation).
+	cp -r tools/e2e/assets/. $(E2E_RUN)/exemple/assets/ && rm -f $(E2E_RUN)/exemple/obj/release/assets.stamp
 	cd $(E2E_RUN)/exemple && $(E2E_ENV) $(MAKE) debug && test ! -e bin/debug/assets
 	@# API-22 : le programme de debug lit les JSON de assets/ (le menu charge le groupe `rochers` ; une erreur arrête le jeu, code 1).
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
@@ -364,7 +366,7 @@ e2e-init:
 	cd $(E2E_RUN)/exemple && test -s bin/release/assets/scene.asset && test -s bin/release/assets/props/quad.asset && test -s bin/release/assets/props/cube.asset
 	cd $(E2E_RUN)/exemple && rm -rf "$(abspath $(E2E_RUN))/assets-1" && cp -r bin/release/assets "$(abspath $(E2E_RUN))/assets-1" \
 	    && rm -rf bin/release/assets obj/release/assets.stamp && $(E2E_SH) orosmo build-assets && diff -r bin/release/assets "$(abspath $(E2E_RUN))/assets-1"
-	cd $(E2E_RUN)/exemple && printf '{"version":1,"mesh":"props/ghost.glb"}' > assets/broken.object.json \
+	cd $(E2E_RUN)/exemple && rm -f obj/release/assets.stamp && printf '{"version":1,"mesh":"props/ghost.glb"}' > assets/broken.object.json \
 	    && { ! $(E2E_ENV) $(MAKE) assets 2>"$(abspath $(E2E_RUN))/assets-error.txt"; } && grep -q "broken.object.json" "$(abspath $(E2E_RUN))/assets-error.txt" && rm assets/broken.object.json
 	@# API-09 : le programme de départ de `orosmo init --simple` se construit (et se lance avec un GPU).
 	cd $(E2E_RUN) && $(E2E_SH) orosmo init simplegame --simple
