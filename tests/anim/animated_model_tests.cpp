@@ -547,4 +547,62 @@ TEST_SUITE("anim/animated-model")
             }
         }
     }
+
+    TEST_CASE("API-39 (frozen before the change) the player: a clip played once holds its last pose, stop rests, followPlayer drops a fade")
+    {
+        tests::TempDir dir("animated_model");
+        const std::vector<Backend> backends = tests::backendsToRun();
+        if (backends.empty())
+        {
+            MESSAGE("no GPU device: skipped");
+            return;
+        }
+        Gpu gpu(backends.front());
+        REQUIRE(gpu.device);
+        auto context = rd::RenderContext::create(*gpu.device, shaderDir());
+        auto arm = an::AnimatedModel::create(*context, writeArm(dir.path));
+        auto other = an::AnimatedModel::create(*context, writeArm(dir.path));
+        REQUIRE(arm.has_value());
+        REQUIRE(other.has_value());
+        const an::Pose rest = an::restPose((*arm)->model());
+
+        // Joué une fois : le temps s'arrête à la durée, le clip reste le clip courant, sa dernière pose est tenue.
+        REQUIRE((*arm)->play("bend", {.loop = an::LoopMode::kOnce}).has_value());
+        REQUIRE((*arm)->update(0.6f).has_value());
+        REQUIRE((*arm)->update(0.6f).has_value());
+        CHECK((*arm)->current() == "bend");
+        CHECK((*arm)->currentTime() == doctest::Approx(1.0f));
+        const glm::quat held = (*arm)->pose().nodes[2].rotation;
+        REQUIRE((*arm)->update(5.0f).has_value());
+        CHECK(((*arm)->pose().nodes[2].rotation == held));
+        CHECK_FALSE((*arm)->inTransition());
+
+        // Fondu : poids = temps écoulé / durée, puis fini (plus de transition) ; pose entre les deux clips au milieu.
+        REQUIRE((*arm)->crossFade("twist", 0.4f).has_value());
+        CHECK((*arm)->inTransition());
+        CHECK((*arm)->blendWeight() == doctest::Approx(0.0f));
+        REQUIRE((*arm)->update(0.2f).has_value());
+        CHECK((*arm)->blendWeight() == doctest::Approx(0.5f));
+        CHECK((*arm)->current() == "twist");
+
+        // followPlayer reprend clip, temps et vitesse, sans le fondu (G614).
+        REQUIRE((*other)->followPlayer(**arm).has_value());
+        CHECK((*other)->current() == "twist");
+        CHECK((*other)->currentTime() == doctest::Approx((*arm)->currentTime()));
+        CHECK_FALSE((*other)->inTransition());
+
+        REQUIRE((*arm)->update(0.2f).has_value());
+        CHECK_FALSE((*arm)->inTransition());
+
+        // stop : plus de clip, pose de repos tout de suite, et `update` la garde.
+        REQUIRE((*arm)->stop().has_value());
+        CHECK((*arm)->current().empty());
+        CHECK_FALSE((*arm)->inTransition());
+        REQUIRE((*arm)->update(0.5f).has_value());
+        CHECK(((*arm)->pose().nodes[2].rotation == rest.nodes[2].rotation));
+        CHECK(((*arm)->pose().nodes[1].rotation == rest.nodes[1].rotation));
+        // followPlayer d'un modèle qui ne joue rien : rien ne change.
+        REQUIRE((*other)->followPlayer(**arm).has_value());
+        CHECK((*other)->current() == "twist");
+    }
 }
