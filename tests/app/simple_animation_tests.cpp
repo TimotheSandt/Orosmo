@@ -796,7 +796,7 @@ TEST_SUITE("app/simple/gpu")
             for (const an::AnimatedModel *x : {pa, pb})
             {
                 CHECK(x->layers() == std::vector<int>{2});
-                const an::LayerClip &c = x->layerStack().playback().front().clips.back();
+                const an::LayerClip c = x->layerStack().playback().front().clips.back(); // une copie : playback() rend une valeur
                 CHECK(c.clip == "bend");
                 CHECK(c.options.play.loop == an::LoopMode::kLoop);
                 CHECK(c.options.only == std::vector<std::string>{"elbow"});

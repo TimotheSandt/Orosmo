@@ -798,6 +798,10 @@ TEST_SUITE("anim/animated-model")
             REQUIRE(clips[clip].sample(time, pose).has_value());
             return pose;
         };
+        // Une couche pose son clip par `blend` (slerp normalisé) : égal à 1e-5 près, pas au bit.
+        const auto close = [](const glm::quat &a, const glm::quat &b) {
+            return std::abs(a.x - b.x) < 1e-5f && std::abs(a.y - b.y) < 1e-5f && std::abs(a.z - b.z) < 1e-5f && std::abs(a.w - b.w) < 1e-5f;
+        };
 
         // Layer 0 : the whole body, as crossFade ; options other than replace / weight 1 / every node refused there.
         REQUIRE((*arm)->playLayer(0, "twist").has_value());
@@ -813,7 +817,7 @@ TEST_SUITE("anim/animated-model")
         REQUIRE((*arm)->update(0.4f).has_value());
         CHECK((*arm)->layerTime(1) == doctest::Approx(0.4f));
         CHECK(((*arm)->pose().nodes[1].rotation == sampled(1, 0.4f).nodes[1].rotation));
-        CHECK(((*arm)->pose().nodes[2].rotation == sampled(0, 0.4f).nodes[2].rotation));
+        CHECK(close((*arm)->pose().nodes[2].rotation, sampled(0, 0.4f).nodes[2].rotation));
 
         // The state carries the layers ; pause holds them.
         REQUIRE((*other)->setPlayback((*arm)->playback()).has_value());
@@ -849,7 +853,7 @@ TEST_SUITE("anim/animated-model")
         REQUIRE((*other)->playLayer(1, "bend", 0.0f, {.bones = an::LayerBones::kAnimated}).has_value());
         REQUIRE((*other)->update(0.5f).has_value());
         CHECK(((*other)->pose().nodes[1].rotation == pose.nodes[1].rotation));
-        CHECK(((*other)->pose().nodes[2].rotation == sampled(0, 0.5f).nodes[2].rotation));
+        CHECK(close((*other)->pose().nodes[2].rotation, sampled(0, 0.5f).nodes[2].rotation));
         CHECK(gpu->validationErrorCount() == 0);
     }
 }
