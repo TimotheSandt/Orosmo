@@ -8,7 +8,7 @@ sidebar:
 Toutes les fonctions de l'API simple (`oro`), avec leur signature et leur comportement. Pour apprendre pas à pas : le guide
 [API simple](/guides/application/api-simple/). Signatures : `include/orosmo/app/simple.hpp` et `simple_audio.hpp` ; état du
 lot 28 (sons joués par leur nom avec `playSound`, salves de sons, transitions de scène), du lot 31 (`random`, `after`,
-`Sound::onEnd`) du lot 35 (`Random`, `repeat`, version finale du jeu) et de l'API-39, lot 1 (animation : `play` une fois, `Animation`, arrêts).
+`Sound::onEnd`) du lot 35 (`Random`, `repeat`, version finale du jeu) et de l'API-39, lots 1 et 2 (animation : `play` une fois, `Animation`, arrêts ; couches : `playOn`, `playOver`, `.layer`, `.keep`, `.bones`).
 
 Conventions de ce document :
 - **[FP]** : fil principal seulement. L'appel fait depuis un fil qui tourne seul (`every`, `startThread`, `Service`) est refusé :
@@ -543,15 +543,18 @@ Aucune rotation à la création (ni `Shape` ni `ModelDesc`) : `cube({...}).setRo
 
 | Signature | Rôle |
 | --- | --- |
-| `Animation play(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Joue le clip une fois depuis son début, à la place de tout ce que joue le modèle : coupe nette, ou fondu de `fadeSeconds` depuis ce qui était montré. À la fin, la dernière pose est tenue. Lève une pause. Faux (`!play(...)`, message) : pas un modèle de la scène, clip absent, fondu négatif. |
-| `bool stopAnimation(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Arrête `clip` s'il est celui que joue le modèle : pose de repos du modèle (celle de son fichier), tout de suite ou par fondu. Autre nom, ou rien : faux, rien de fait, une ligne en version de debug du jeu. |
-| `bool stopAnimations(Entity model, float fadeSeconds = 0.0f)` | Arrête ce que joue le modèle (au lot 2 : toutes les couches) ; même pose de repos. Faux : rien ne jouait. |
-| `std::string animation(Entity model) const` | Clip joué (un clip joué une fois et fini compris) ; vide : aucun, ou fondu vers le repos. Modèle en attente (`desyncStart`) : le clip demandé. |
+| `Animation play(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Joue le clip une fois depuis son début sur tout le corps (couche 0), à la place de tout ce que joue le modèle : coupe nette, ou fondu de `fadeSeconds` depuis ce qui était montré ; les autres couches descendent dans le même fondu, sauf les clips de `.keep(...)` ; avec `.layer(n)`, seule la couche `n` est remplacée. À la fin, la dernière pose est tenue. Lève une pause. Faux (`!play(...)`, message) : pas un modèle de la scène, clip absent, fondu négatif. |
+| `Animation playOn(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Joue le clip sur les seuls os qu'il anime (`.bones({...})` : moins), par-dessus ce que joue le modèle : le reste du corps continue. Plus petite couche libre à partir de 1 (`.layer(n)` : celle-là). Monte en `fadeSeconds` ; joué une fois, à sa fin il descend dans le même temps et sa couche redevient libre (`onEnd` : `Finished`). Faux : comme `play`. |
+| `Animation playOver(Entity model, const std::string &clip, float weight, float fadeSeconds = 0.0f)` | Ajoute le clip par-dessus ce que joue le modèle : ce qu'il bouge depuis sa première image, fois `weight` (0 : rien, 1 : tel que fait ; négatif ou non fini : refusé, faux). Couche, fin et `.bones` : comme `playOn`. |
+| `bool stopAnimation(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Arrête `clip` par son nom, sur toutes les couches où il joue : le corps vers la pose de repos du modèle (celle de son fichier), une couche vers rien, tout de suite ou par fondu. Clip qui ne joue pas : faux, rien de fait, une ligne en version de debug du jeu. |
+| `bool stopAnimations(Entity model, float fadeSeconds = 0.0f)` | Arrête ce que joue le modèle, toutes les couches ; même pose de repos. Faux : rien ne jouait. |
+| `std::string animation(Entity model) const` | Clip joué sur tout le corps, couche 0 (un clip joué une fois et fini compris) ; vide : aucun, ou fondu vers le repos. Modèle en attente (`desyncStart`) : le clip demandé. |
+| `std::string animation(Entity model, int layer) const` | Clip de la couche `layer` (0 : comme ci-dessus) ; vide : aucun, ou en train de descendre. Modèle en attente : le clip demandé avec `.layer(layer)`. |
 | `float animationTime(Entity model) const` | Temps du clip joué, en secondes (0 : aucun). |
 | `void pauseAnimation(Entity model)` / `void resumeAnimation(Entity model)` / `bool animationPaused(Entity model) const` | Pause : ni le temps ni un fondu n'avancent. |
 | `std::vector<std::string> animations(Entity model)` | Noms des clips. |
 
-`class Animation` (rendue par `play`, 24 octets, se copie et se garde) : réglages **chaînés**, `const`, qui rendent la poignée.
+`class Animation` (rendue par `play`, `playOn`, `playOver` ; 24 octets, se copie et se garde) : réglages **chaînés**, `const`, qui rendent la poignée.
 
 | Méthode | Rôle |
 | --- | --- |
@@ -559,20 +562,28 @@ Aucune rotation à la création (ni `Shape` ni `ModelDesc`) : `cube({...}).setRo
 | `Animation speed(float speed) const` | Vitesse (1 : telle que faite ; 0 : immobile ; négative : à l'envers ; non finie : refusée, message). |
 | `Animation onEnd(std::function<void()> code) const` | Une fois, à la fin naturelle d'un clip joué une fois (jamais en boucle, ni après un arrêt ou un autre `play`). |
 | `Animation onEnd(std::function<void(AnimationEnd why)> code) const` | À chaque fin : `AnimationEnd::Finished`, ou `Stopped` (`stopAnimation`, `stopAnimations`, autre `play`, modèle détruit, clip absent à l'arrivée). |
+| `Animation layer(int layer) const` | Ne remplace que la couche `layer` (`play` : 0 ou plus ; `playOn` / `playOver` : 1 ou plus, sinon refusé, message). |
+| `Animation keep(const Clips &...clips) const` | `play` sans `.layer` : arrête tout sauf ces clips (`keep("respire", "regard")`) ; un clip gardé sur la couche 0 est remplacé quand même. Sur `playOn` / `playOver` : rien à garder (message en debug). |
+| `Animation bones(std::vector<std::string> bones) const` | `playOn` / `playOver` : seulement ces os et ceux qui sont dessous, parmi ceux que le clip anime. Os absent : la lecture est défaite, faux, message. Sur `play` : refusé (message). |
 | `explicit operator bool() const` | La lecture a été acceptée (`if (!play(...))`). `bool ok = play(...)` ne compile pas : `static_cast<bool>` ou `auto`. |
 | `Entity model() const` | Le modèle. |
 
 - **Chaîne** : dans l'image du `play`, chaque réglage refait la lecture depuis ce que montrait le modèle avant, avec tous les
   réglages déjà donnés : l'ordre ne change rien, la pose est calculée une fois, après `update`. Plus tard, `loop` et `speed`
-  changent la lecture en place (temps gardé). Poignée remplacée par un autre `play` ou un arrêt : rien (une ligne en debug) ;
-  scène partie : avertissement.
+  changent la lecture en place (temps gardé) ; `layer`, `keep` et `bones` ne font plus rien (une ligne en debug). Un réglage refait
+  aussi les lectures suivantes du même modèle dans cette image. Poignée remplacée (même couche, ou `play` sans `keep`) ou arrêtée :
+  rien (une ligne en debug) ; scène partie : avertissement.
 - **`onEnd`** : fil principal, après `update` de la scène et des moniteurs, au plus une image après la fin ; une fois. Oublié au
   changement de scène, au rechargement des scènes (`reloaded()` le repose) et à `detach`.
 - **Niveaux de détail** : chacun joue le clip du même nom ; fondu, pause et fin suivent d'un niveau à l'autre. Un niveau sans
   le clip est au repos (et le clip n'avance pas tant qu'il est montré). Seul le modèle dessiné avance : caché ou inactif, il ne
   finit pas son clip (G832).
 - **`desyncStart`** : `play`, ses réglages, la pause et les arrêts demandés avant l'arrivée du modèle sont faits à son arrivée.
-- Manques : G830 à G839 ; lot 2 (couches : `.layer`, `.keep`, `playOn`, `playOver`) proposé en A123 §8.
+- **Couches** (lot 2) : la couche 0 est le corps entier ; les couches 1 et plus sont posées dessus dans l'ordre de leurs numéros.
+  Dans une couche, un nouveau clip monte pendant que l'ancien descend de là où il en était : pas de saut. Une pause vaut pour
+  toutes les couches ; tout `play`, `playOn` ou `playOver` la lève. Les niveaux de détail portent les couches (un niveau sans
+  le clip d'une couche la garde, sans effet).
+- Manques : G830 à G838, G850 à G856 ; décisions A123 et A125.
 
 ### `Entity` : la poignée chaînable
 
