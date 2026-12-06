@@ -686,8 +686,11 @@ Sounds &Sounds::add(const std::string &name, const std::string &file, const Soun
         LOG_WARNING("Sounds::add: a name and a file are needed (sound '" + name + "', file '" + file + "')");
         return *this;
     }
+    // Field by field, not `entry = {}` : GCC 16 (MinGW, -O3) sees the temporary's strings as maybe uninitialized (-Werror).
     Entry &entry = sounds_[name];
-    entry = {};
+    entry.recent.clear();
+    entry.voices.clear();
+    entry.stats = {};
     entry.file = file;
     entry.desc = desc;
     // Nonsense becomes no rule rather than a sound that is never heard.
