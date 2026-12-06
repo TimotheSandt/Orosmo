@@ -376,8 +376,18 @@ prépare d'après son fichier (`prepareScene`, `changeScene` avec un écran de c
 
 Les fichiers se gardent avec le projet (`git add assets/preload`) : ni date ni compteur, réécrits seulement s'ils changent.
 Le format est simple à écrire par un outil ([format](/reference/api-simple/#préchargement-appris-en-jouant-lots-33-et-36)).
-Le nom du fichier est celui de la scène, en minuscules, chiffres, `-` et `_` ; tout autre caractère s'écrit `%XX`
-(`Menu` → `%4Denu.preload.json`), pour que Windows et macOS, qui ne distinguent pas la casse, ne confondent pas deux scènes.
+Le fichier porte le **nom de la scène**, tel quel : `Menu` → `Menu.preload.json`, `Niveau été` → `Niveau été.preload.json`.
+Le nom d'une scène doit donc pouvoir être un nom de fichier partout : ni `/ \ : * ? " < > | %` ni caractère de contrôle, ni point
+ni espace au début ou à la fin, pas un nom réservé de Windows (`CON`, `NUL`, `COM1`…), 200 octets au plus ; et deux scènes ne
+peuvent pas différer seulement par la casse (`Menu` et `menu`), car Windows et macOS n'en feraient qu'un fichier. Sinon le jeu
+refuse de démarrer et dit quoi changer :
+
+```text
+run: scene names "Menu" and "menu" differ only by case : their preload files would be one on Windows and macOS : rename one of them
+```
+
+Les fichiers écrits avant cette règle (`%4Denu.preload.json`) sont renommés une fois au lancement en debug (un avertissement :
+validez le changement).
 Chaque partie remplace ce qui a été appris (ce qui n'a pas servi en sort) et garde le plus grand nombre de copies ; si plus
 d'**un tiers** a changé (le code de la scène a été refait), tout repart de cette partie, avec un avertissement. Pour
 réapprendre une scène exprès : `./bin/debug/main --relearn level` (ou `--relearn all`, ou `game.relearn("level")`) puis jouer
@@ -1125,9 +1135,9 @@ Contrairement à `every` (un fil à part, au temps de l'horloge, qui n'a pas dro
 fil principal et peut tout faire (objets, sons, `changeScene`). Le temps est celui du jeu : les pas de la physique. Il tourne
 à la fin du premier pas qui atteint son heure, après `fixedUpdate` de la scène et des moniteurs : précis à un pas près
 (1/60 s par défaut), le même à chaque partie quel que soit le nombre d'images par seconde. Depuis `start` ou `update`,
-`after(0, ...)` attend le pas suivant ; depuis `fixedUpdate`, il tourne à la fin de ce pas. Il n'y a pas d'annulation (comme
-`every`) : les attentes d'une scène sont **oubliées** quand on la quitte, et au rechargement des scènes (relancez-les dans
-`reloaded()`) ; celles d'un moniteur continuent d'une scène à l'autre.
+`after(0, ...)` attend le pas suivant ; depuis `fixedUpdate`, il tourne à la fin de ce pas. Les attentes d'une scène sont
+**oubliées** quand on la quitte, et au rechargement des scènes (relancez-les dans `reloaded()`) ; celles d'un moniteur
+continuent d'une scène à l'autre. Pour l'annuler avant, gardez son [`Timer`](#arrêter-une-attente-ou-une-répétition).
 
 ```cpp
 repeat(5.0f, [this] { if (vagues) lancerVague(); });   // toutes les 5 s de jeu, sur le fil principal
@@ -1137,8 +1147,42 @@ repeat(5.0f, [this] { if (vagues) lancerVague(); });   // toutes les 5 s de jeu,
 la scène est quittée et au rechargement, ceux d'un moniteur continuent). La première fois `seconds` après l'appel, puis toutes
 les `seconds` sur une grille fixe, sans dérive : `repeat(0.25f, ...)` tourne aux pas 15, 30, 45, 60 à 60 pas par seconde. Avec
 les attentes d'`after` dues au même pas : par heure prévue, puis dans l'ordre des appels. Un temps plus court qu'un pas (ou 0)
-tourne **une fois par pas**, sans rattraper les heures manquées. Il n'y a pas encore de moyen de l'arrêter, sauf en quittant
-la scène : testez un membre à vous dans le code, comme `vagues` ci-dessus.
+tourne **une fois par pas**, sans rattraper les heures manquées. Pour l'arrêter, gardez son `Timer` (ci-dessous).
+
+### Arrêter une attente ou une répétition
+
+`after`, `repeat` et `every` rendent un `Timer`. Le garder n'est pas obligatoire (`after(1.0f, ...);` reste juste, sans
+avertissement) ; gardé, il arrête la minuterie :
+
+```cpp
+Timer vagues;                                                    // membre de la scène
+
+void start() override { vagues = repeat(5.0f, [this] { lancerVague(); }); }
+void update(float) override
+{
+    if (bossVaincu)
+        vagues.stop();                                           // plus aucune vague ; rien d'autre à faire
+}
+```
+
+Après `stop()`, **aucun appel ne commence** ; un appel déjà en cours finit normalement. `done()` dit que plus rien ne viendra
+(l'attente a tourné, a été arrêtée, ou sa scène est partie), `stopped()` que `stop()` a été demandé, et `if (vagues)` qu'elle
+peut encore tourner. `stop()` est sans danger à tout moment : après la fin, après le départ de la scène, depuis n'importe quel
+fil, et depuis le code de la minuterie elle-même (`repeat` ne revient plus ensuite). Un `Timer` vide (`Timer t;`) est fini.
+
+Pour `every`, qui tourne sur son fil, le membre `Timer` n'est écrit qu'après le retour d'`every` : le code du fil ne doit pas le
+lire. Il reçoit plutôt sa propre poignée (la même forme existe pour `repeat`) :
+
+```cpp
+every(0.5f, [this](const Timer &self) {
+    if (++bips == 10)
+        self.stop();                                             // le dixième bip est le dernier
+});
+```
+
+`stop()` d'un `every` n'attend pas l'appel en cours (il ne fige pas l'image) : `done()` devient vrai quand cet appel est fini.
+Au rechargement des scènes, les minuteries sont oubliées (comme avant) : un `Timer` gardé ailleurs, par exemple dans `data<T>()`,
+est alors fini, et `reloaded()` les relance.
 
 ## Fils d'une scène
 
@@ -1291,8 +1335,11 @@ Dessinés seuls, un appel chacun : les modèles (un par maillage du modèle), le
 - Animation : la couche du corps entier ne mélange que deux poses, un fondu lancé pendant un fondu peut donc sauter un peu ; ni
   le poids ni les os d'une couche ne changent après la lecture (G850 à G856) ; un modèle caché, inactif ou dont le niveau de détail n'a pas le clip ne fait pas avancer son clip ; pas d'appel à chaque
   tour d'un clip en boucle (G830 à G839).
-- Attentes : ni `after`, ni `repeat`, ni `every` ne s'arrêtent avant la fin de la scène ; `repeat` est précis à un pas et
-  tourne au plus une fois par pas ; un `Random` n'expose pas son état pour une sauvegarde (G801 à G803).
+- Attentes : `stop()` d'un `every` n'attend pas l'appel en cours ; un `Timer` n'est pas gardé par `OROSMO_KEEP` (fini après un
+  rechargement) ; `repeat` est précis à un pas et tourne au plus une fois par pas ; un `Random` n'expose pas son état pour une
+  sauvegarde (G802, G803, G840, G841).
+- Noms de scène : la casse n'est repliée que pour les lettres latines, grecques et cyrilliques, et les formes Unicode
+  décomposées ne sont pas comparées (G842) ; noms et chemins non vérifiés sous Windows et macOS (G844).
 - Son : les fichiers sont lus en entier en mémoire au premier appel (environ 23 Mo par minute de stéréo), sans lecture en
   continu ; pas d'échos, pas d'effet Doppler.
 - Matériaux PBR complets (relief, métal...) et sauvegarde d'une scène passent encore par `app()`.

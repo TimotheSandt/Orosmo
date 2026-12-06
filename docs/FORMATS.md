@@ -98,13 +98,21 @@ Un fichier par scène, écrit par le programme de debug en jouant (préchargemen
 scènes). Source : `assets/preload/<nom>.preload.json` ; version finale : `bin/release/assets/preload/<nom>.preload.asset`, compilé
 par `orosmo-assets` (`buildAssets`, aussi `--preload-only`), lu sans analyser de JSON.
 
-**Nom du fichier** (`preloadFileStem`, `sceneOfPreloadStem`) : le nom de la scène, octet par octet : `a`-`z`, `0`-`9`, `-`, `_`
-gardés ; tout autre octet (majuscule, espace, point, `/`, octet UTF-8 non ASCII) écrit `%XX` (hexadécimal majuscule) ; un nom
-réservé de Windows (`con`, `prn`, `aux`, `nul`, `com1` à `com9`, `lpt1` à `lpt9`) a sa première lettre écrite `%XX`. Exemples :
-`level` → `level`, `Boss 2` → `%42oss%202`, `con` → `%63on`. Réversible ; seule cette forme est acceptée en lecture (un fichier
-renommé à la main ne correspond à aucune scène : avertissement au démarrage du debug et dans `--check-preload`, erreur de
-`orosmo-assets`). Sûr sous Windows (caractères interdits, noms réservés, disque sans casse : deux scènes qui ne diffèrent que par
-la casse ont deux fichiers), Linux et macOS.
+**Nom du fichier** (API-38, A124 ; `checkSceneName`, `preloadFileStem`, `sceneOfPreloadStem`) : le **nom lisible de la scène**,
+tel quel (`level` → `level.preload.json`, `Niveau été` → `Niveau été.preload.json`, UTF-8). Un nom de scène doit donc être un nom
+de fichier sûr sous Windows, Linux et macOS : UTF-8 valide, 1 à 200 octets ; ni `/ \ : * ? " < > | %`, ni caractère de contrôle ;
+ni point ni espace au début ; ni point ni espace à la fin ; pas un nom réservé de Windows (CON, PRN, AUX, NUL, COM1 à COM9, LPT1 à
+LPT9, COM¹ à COM³, LPT¹ à LPT³, CONIN$, CONOUT$, en toute casse, pour la partie avant le premier point). Deux scènes dont les noms ne
+diffèrent que par la casse (`Menu`, `menu` ; `Été`, `été`) sont refusées (`checkSceneNames`) : un disque sans casse n'en ferait qu'un
+fichier. Refus : au démarrage du jeu (`run`, `attach`), au rechargement de la bibliothèque du jeu, et par `orosmo-assets` (erreur
+du fichier), avec ce qui ne va pas et quoi changer. Un fichier dont le nom n'est celui d'aucune scène : avertissement au démarrage
+du debug et dans `--check-preload`.
+
+**Anciens noms** (API-36 à API-37, `legacyPreloadFileStem`, `sceneOfLegacyPreloadStem`) : `a`-`z`, `0`-`9`, `-`, `_` gardés, tout
+autre octet écrit `%XX`, noms réservés de Windows avec la première lettre en `%XX` (`Boss 2` → `%42oss%202`). Le programme de debug
+les renomme une fois au nom de la scène (avertissement « commit the change » ; si le nouveau est déjà là, l'ancien reste) ; la
+version finale lit l'ancien `.preload.asset` si le nouveau manque ; `orosmo-assets` compile un ancien source sous le nouveau nom
+(avertissement) et retire l'ancien `.preload.asset`.
 
 **Source JSON** (`version: 1`) : objet à clés `version` (obligatoire), `about` (texte, ignoré), `scene` (facultatif ; s'il est là,
 le nom de la scène du fichier, sinon erreur), `start` et `desyncStart` (listes facultatives, dans l'ordre de chargement). Élément :
