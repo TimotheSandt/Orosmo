@@ -774,4 +774,82 @@ TEST_SUITE("anim/animated-model")
         CHECK((*arm)->playback().clip.empty());
         CHECK((*arm)->playback().from.empty());
     }
+
+    TEST_CASE("API-39 layers on the player: layer 0 is crossFade, layers over the base, stop(seconds) fades them, setPose and stop() clear them")
+    {
+        tests::TempDir dir("animated_model");
+        const std::vector<Backend> backends = tests::backendsToRun();
+        if (backends.empty())
+        {
+            MESSAGE("no GPU device: skipped");
+            return;
+        }
+        Gpu gpu(backends.front());
+        REQUIRE(gpu.device);
+        auto context = rd::RenderContext::create(*gpu.device, shaderDir());
+        auto arm = an::AnimatedModel::create(*context, writeArm(dir.path));
+        auto other = an::AnimatedModel::create(*context, writeArm(dir.path));
+        REQUIRE(arm.has_value());
+        REQUIRE(other.has_value());
+        const an::Pose rest = an::restPose((*arm)->model());
+        const auto &clips = (*arm)->clips();
+        const auto sampled = [&](std::size_t clip, float time) {
+            an::Pose pose = rest;
+            REQUIRE(clips[clip].sample(time, pose).has_value());
+            return pose;
+        };
+
+        // Layer 0 : the whole body, as crossFade ; options other than replace / weight 1 / every node refused there.
+        REQUIRE((*arm)->playLayer(0, "twist").has_value());
+        CHECK((*arm)->current() == "twist");
+        CHECK((*arm)->layerClip(0) == "twist");
+        CHECK((errorOf((*arm)->playLayer(0, "bend", 0.0f, {.weight = 0.5f})) == ErrorCode::kInvalidArgument));
+        CHECK((errorOf((*arm)->playLayer(-1, "bend")) == ErrorCode::kInvalidArgument));
+        CHECK((errorOf((*arm)->playLayer(1, "nope")) == ErrorCode::kNotFound));
+        // Layer 1 : « bend » on the elbow only, over « twist » on the shoulder.
+        REQUIRE((*arm)->playLayer(1, "bend", 0.0f, {.bones = an::LayerBones::kAnimated}).has_value());
+        CHECK((*arm)->layers() == std::vector<int>{1});
+        CHECK((*arm)->freeLayer() == 2);
+        REQUIRE((*arm)->update(0.4f).has_value());
+        CHECK((*arm)->layerTime(1) == doctest::Approx(0.4f));
+        CHECK(((*arm)->pose().nodes[1].rotation == sampled(1, 0.4f).nodes[1].rotation));
+        CHECK(((*arm)->pose().nodes[2].rotation == sampled(0, 0.4f).nodes[2].rotation));
+
+        // The state carries the layers ; pause holds them.
+        REQUIRE((*other)->setPlayback((*arm)->playback()).has_value());
+        CHECK((*other)->layers() == std::vector<int>{1});
+        CHECK(((*other)->pose().nodes[2].rotation == (*arm)->pose().nodes[2].rotation));
+        (*arm)->setPaused(true);
+        REQUIRE((*arm)->update(0.3f).has_value());
+        CHECK((*arm)->layerTime(1) == doctest::Approx(0.4f));
+        (*arm)->setPaused(false);
+
+        // stopLayer(0) : the base only ; stop(seconds) : the base and the layers fade out ; then nothing.
+        REQUIRE((*arm)->stopLayer(0, 0.0f).has_value());
+        CHECK((*arm)->current().empty());
+        CHECK((*arm)->layers() == std::vector<int>{1});
+        CHECK(((*arm)->pose().nodes[1].rotation == rest.nodes[1].rotation));
+        REQUIRE((*arm)->playLayer(0, "twist").has_value());
+        REQUIRE((*arm)->stop(0.2f).has_value());
+        CHECK((*arm)->layers().empty());
+        CHECK((*arm)->layerInTransition(1));
+        REQUIRE((*arm)->update(0.25f).has_value());
+        CHECK((*arm)->layerStack().empty());
+        CHECK(((*arm)->pose().nodes[2].rotation == rest.nodes[2].rotation));
+
+        // stop() and setPose : the layers go at once.
+        REQUIRE((*other)->stop().has_value());
+        CHECK((*other)->layerStack().empty());
+        REQUIRE((*other)->playLayer(2, "bend").has_value());
+        an::Pose pose = rest;
+        pose.nodes[1].rotation = glm::angleAxis(0.4f, Vec3(0, 1, 0));
+        REQUIRE((*other)->setPose(pose).has_value());
+        CHECK((*other)->layerStack().empty());
+        // A layer played over a model that plays nothing : over its held pose.
+        REQUIRE((*other)->playLayer(1, "bend", 0.0f, {.bones = an::LayerBones::kAnimated}).has_value());
+        REQUIRE((*other)->update(0.5f).has_value());
+        CHECK(((*other)->pose().nodes[1].rotation == pose.nodes[1].rotation));
+        CHECK(((*other)->pose().nodes[2].rotation == sampled(0, 0.5f).nodes[2].rotation));
+        CHECK(gpu->validationErrorCount() == 0);
+    }
 }
