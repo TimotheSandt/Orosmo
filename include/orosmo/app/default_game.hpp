@@ -11,6 +11,10 @@
 //     projet et le type sont déduits du chemin de l'exécutable, `<projet>/bin/<type>/` (G363). Sinon : rien (vue liée) ;
 //   - `defaultSettings(titre)` : les deux, plus les couches de validation et le journal `logs/log.log` en debug seulement
 //     (`DEBUG`) ; sans `DEBUG`, pas de validation et le journal horodaté du dossier de données.
+//
+// `static` (liaison interne) : chaque fichier garde SA version. En `inline` seul, l'éditeur de liens n'en gardait qu'une parmi
+// les copies du moteur (compilé sans `OROSMO_CUI_RELOADABLE`, via `simple.hpp`) et du projet : sous macOS (ld64), celle du
+// moteur gagnait et `defaultSettings` perdait la commande de construction des vues (CI macOS, view_host_tests).
 #pragma once
 
 #include <orosmo/app/application.hpp>
@@ -25,7 +29,7 @@
 namespace orosmo::app
 {
 
-inline GameSource defaultGame()
+static inline GameSource defaultGame()
 {
 #if defined(OROSMO_GAME_STATIC)
     return GameSource::fromApi(orosmoGameApi());
@@ -34,7 +38,7 @@ inline GameSource defaultGame()
 #endif
 }
 
-inline ViewHostSettings defaultViews()
+static inline ViewHostSettings defaultViews()
 {
     ViewHostSettings views;
 #if defined(OROSMO_CUI_RELOADABLE)
@@ -47,7 +51,7 @@ inline ViewHostSettings defaultViews()
     return views;
 }
 
-inline ApplicationSettings defaultSettings(std::string title)
+static inline ApplicationSettings defaultSettings(std::string title)
 {
     ApplicationSettings settings;
     settings.title = std::move(title);

@@ -277,18 +277,25 @@ TEST_SUITE("assets/preload")
 
         // La scène « Boss 2 » renommée : son `.asset` est retiré ; un nom de fichier qui ne peut pas être celui d'une scène échoue seul.
         fs::remove(root / "preload" / "Boss 2.preload.json");
-        write36(root / "preload" / "Boss:2.preload.json", R"({"version": 1})"); // `:` refusé
+#if defined(_WIN32)
+        // Windows : `Boss:2` serait le flux NTFS « 2.preload.json » du fichier `Boss` ; une espace au début, permise par le disque,
+        // est refusée par la règle des noms de scène.
+        const std::string badStem = " Boss2", badWhy = "starts with a space";
+#else
+        const std::string badStem = "Boss:2", badWhy = "':'"; // `:` refusé
+#endif
+        write36(root / "preload" / (badStem + ".preload.json"), R"({"version": 1})");
         options.preloadOnly = true;
         report = as::buildAssets(options);
         REQUIRE(report.has_value());
         CHECK(report->removed == std::vector<std::string>{"preload/Boss 2.preload.asset"});
         CHECK_FALSE(fs::exists(out / "preload" / "Boss 2.preload.asset"));
         REQUIRE(report->failures.size() == 1);
-        CHECK(report->failures[0].file == "preload/Boss:2.preload.json");
-        CHECK(report->failures[0].error.message.find("':'") != std::string::npos);
+        CHECK(report->failures[0].file == "preload/" + badStem + ".preload.json");
+        CHECK(report->failures[0].error.message.find(badWhy) != std::string::npos);
         CHECK(std::ranges::find(report->unchanged, "preload/level.preload.asset") != report->unchanged.end());
         CHECK(std::ranges::find(report->unchanged, "props/ball.asset") == report->unchanged.end()); // `preloadOnly` : rien d'autre
-        fs::remove(root / "preload" / "Boss:2.preload.json");
+        fs::remove(root / "preload" / (badStem + ".preload.json"));
 
         // Un fichier faux : l'erreur nomme le fichier, son `.asset` déjà là reste (pas retiré pour une faute de frappe).
         write36(root / "preload" / "level.preload.json", R"({"version": 1, "start": [{"kind": "mesh", "name": "x"}]})");
@@ -331,16 +338,24 @@ TEST_SUITE("assets/preload")
             return w.find("%42oss%202.preload.json") != std::string::npos && w.find("rename it Boss 2.preload.json") != std::string::npos;
         }));
         CHECK(report->removed == std::vector<std::string>{"preload/%42oss%202.preload.asset"});
-        // `level` et `Level` : refusés tous les deux, le message dit quoi faire.
-        REQUIRE(report->failures.size() == 2);
-        for (const as::BuildFailure &f : report->failures)
+        // `level` et `Level` : refusés tous les deux, le message dit quoi faire. Seulement sur un disque qui distingue la casse :
+        // sous macOS (APFS) et Windows, `Level.preload.json` a remplacé `level.preload.json`, il n'y a qu'un fichier.
+        const bool caseSensitiveDisk =
+            !fs::equivalent(root / "preload" / "level.preload.json", root / "preload" / "Level.preload.json");
+        if (caseSensitiveDisk)
         {
-            CAPTURE(f.file);
-            CHECK((f.file == "preload/Level.preload.json" || f.file == "preload/level.preload.json"));
-            CHECK(f.error.message.find("only by case") != std::string::npos);
-            CHECK(f.error.message.find("rename one of the scenes") != std::string::npos);
+            REQUIRE(report->failures.size() == 2);
+            for (const as::BuildFailure &f : report->failures)
+            {
+                CAPTURE(f.file);
+                CHECK((f.file == "preload/Level.preload.json" || f.file == "preload/level.preload.json"));
+                CHECK(f.error.message.find("only by case") != std::string::npos);
+                CHECK(f.error.message.find("rename one of the scenes") != std::string::npos);
+            }
+            CHECK_FALSE(fs::exists(out / "preload" / "level.preload.asset"));
         }
-        CHECK_FALSE(fs::exists(out / "preload" / "level.preload.asset"));
+        else
+            MESSAGE("disk without case: two files differing only by case cannot exist here, part skipped");
 
         // L'ancien et le nouveau nom à la fois : le nouveau est compilé, l'ancien ignoré avec un avertissement.
         fs::remove(root / "preload" / "Level.preload.json");
