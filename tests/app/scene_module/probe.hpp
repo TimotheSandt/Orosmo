@@ -2,6 +2,8 @@
 // le nom du type entre l'exécutable des tests et chaque version de la bibliothèque).
 #pragma once
 
+#include <orosmo/app/simple.hpp>
+
 #include <cstdint>
 #include <string>
 
@@ -39,4 +41,8 @@ struct ReloadProbe29
     // API-39 : a model played once with `Animation::onEnd` by `start` (a glTF file given by the test ; empty : none).
     std::string arm;
     int animationEnds = 0;
+    // API-38 : the `Timer`s of `start` (`after`, `repeat`, `every`), kept here, outside the library : a reload drops their timers.
+    oro::Timer afterTimer;
+    oro::Timer repeatTimer;
+    oro::Timer everyTimer;
 };

@@ -350,6 +350,61 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("API-38 a Timer kept outside the game library outlives a reload : done, stop() does nothing ; without a reload it runs")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            for (const bool reload : {false, true})
+            {
+                CAPTURE(reload);
+                Driven29 d(backend);
+                d.install("test_scenes_v1");
+                d.game.addScenes({.fromLibrary = true});
+                d.start("level");
+                for (int i = 0; i < 3; ++i)
+                    d.frame();
+                ReloadProbe29 &p = d.probe();
+                REQUIRE(p.version == 1);
+                CHECK_FALSE(p.afterTimer.done());
+                CHECK_FALSE(p.repeatTimer.done());
+                CHECK_FALSE(p.everyTimer.done());
+                if (reload)
+                {
+                    d.install("test_scenes_v2");
+                    REQUIRE(d.reload());
+                    d.frame(); // taken at the next picture
+                    REQUIRE(p.version == 2);
+                    // The code of v1 is dropped with its waits and threads : the timers kept are over, not stopped.
+                    for (const Timer *timer : {&p.afterTimer, &p.repeatTimer, &p.everyTimer})
+                    {
+                        CHECK(timer->done());
+                        CHECK_FALSE(timer->stopped());
+                        timer->stop(); // nothing to stop : no effect, no crash
+                        CHECK_FALSE(timer->stopped());
+                    }
+                }
+                for (int i = 0; i < 40; ++i) // past the 0.5 s of `after`
+                    d.frame();
+                CHECK(p.afterTimer.done());
+                CHECK(p.waits == (reload ? 0 : 1));
+                CHECK(p.repeatTimer.done() == reload);
+                CHECK(p.everyTimer.done() == reload);
+                if (!reload)
+                {
+                    const int repeats = p.repeats;
+                    p.repeatTimer.stop(); // stopped from the executable : the code of the library runs no more
+                    p.everyTimer.stop();
+                    for (int i = 0; i < 20; ++i)
+                        d.frame();
+                    CHECK(p.repeats == repeats);
+                    CHECK(p.repeatTimer.done());
+                }
+                CHECK(d.game.error().empty());
+            }
+        }
+    }
+
     TEST_CASE("API-37 a reload cancels the works of background (the running one waited for) ; reloaded() asks again")
     {
         for (const rhi::Backend backend : tests::backendsToRun())

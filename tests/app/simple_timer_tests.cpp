@@ -1,5 +1,5 @@
 // API-31 : numbers at random (`oro::random`), waiting in the game (`Scene::after`) and the end of a sound (`Sound::onEnd`).
-// API-35 : sequences of their own (`oro::Random`) and waits again and again (`Scene::repeat`).
+// API-35 : sequences of their own (`oro::Random`) and waits again and again (`Scene::repeat`). API-38 : their `Timer` (`stop`).
 // `random` and `Random` without a GPU (also under the sanitizers) ; `after`, `repeat` and `onEnd` on a headless application,
 // without a sound card : the pictures move the sounds on (GPU tests, skipped without a device).
 #include <doctest/doctest.h>
@@ -160,6 +160,67 @@ struct Leaving : Scene
     void stop() override { after(0.0f, [this] { record(data<Seen>(), "from stop"); }); }
 };
 
+// API-38 : the `Timer` of `after`, `repeat` and `every` : stopped from outside, from its own code, after its end, from a thread.
+struct Stopping : Scene
+{
+    using Scene::changeScene;
+    Timer stoppedAfter;  // stopped at step 10, before its time (step 30)
+    Timer endedAfter;    // runs at step 15, `stop()` after does nothing
+    Timer stoppedRepeat; // every 0.1 s, stopped at step 20 before the waits of that step
+    Timer selfRepeat;    // stops itself at its third run (member form)
+    Timer selfForm;      // stops itself at its second run (the form that gives the code its `Timer`)
+    Timer sameStep;      // due at step 30 with `stoppedAfter`, stopped by a wait of the same step that runs before it
+    Timer tick;          // `every`, stopped by the test
+    Timer selfTick;      // `every` that stops itself at its third call
+    int selfRuns = 0;
+    std::atomic<int> ticks{0};
+    std::atomic<int> selfTicks{0};
+    std::atomic<bool> threadTimerEmpty{false}; // `after` from a thread : refused, an empty `Timer`
+
+    void start() override
+    {
+        stoppedAfter = after(0.5f, [this] { record(data<Seen>(), "stopped after"); });
+        endedAfter = after(0.25f, [this] { record(data<Seen>(), "ended after"); });
+        after(1.0f, [this] { record(data<Seen>(), "ignored"); }); // the value may be dropped : no warning
+        stoppedRepeat = repeat(0.1f, [this] { record(data<Seen>(), "stopped repeat"); });
+        selfRepeat = repeat(0.05f, [this] {
+            record(data<Seen>(), "self repeat");
+            if (++selfRuns == 3)
+            {
+                selfRepeat.stop();
+                record(data<Seen>(), selfRepeat.done() ? "done inside" : "running inside"); // its call goes on
+            }
+        });
+        selfForm = repeat(0.0f, [this](const Timer &self) {
+            record(data<Seen>(), "self form");
+            if (data<Seen>().steps == 2)
+                self.stop();
+        });
+        after(0.5f, [this] { sameStep.stop(); }); // called before `sameStep` : same time, earlier call
+        sameStep = after(0.5f, [this] { record(data<Seen>(), "same step"); });
+        tick = every(0.001f, [this] { ++ticks; });
+        selfTick = every(0.001f, [this](const Timer &self) {
+            if (++selfTicks == 3)
+                self.stop();
+        });
+        every(0.001f, [this] {
+            if (!threadTimerEmpty.load())
+                threadTimerEmpty = !after(0.0f, [] {}) && after(0.0f, [] {}).done();
+        });
+    }
+    void fixedUpdate(float) override
+    {
+        const int step = ++data<Seen>().steps;
+        if (step == 10)
+        {
+            stoppedAfter.stop();
+            record(data<Seen>(), stoppedAfter.done() && stoppedAfter.stopped() && !stoppedAfter ? "stopped ok" : "stopped wrong");
+        }
+        if (step == 20)
+            stoppedRepeat.stop();
+    }
+};
+
 struct Other : Scene
 {
     void fixedUpdate(float) override { ++data<Seen>().steps; }
@@ -241,6 +302,7 @@ struct Driven
         game.addScene<Timed>("timed").addScene<Leaving>("leaving").addScene<Other>("other");
         game.addScene<Player>("player").addScene<Radio>("radio");
         game.addScene<Repeating>("repeating").addScene<LeavingRepeat>("leaving repeat");
+        game.addScene<Stopping>("stopping");
     }
     ~Driven() { game.detach(); }
 
@@ -606,6 +668,122 @@ TEST_SUITE("app/simple/gpu")
             CHECK(monitor[0] == 30); // its grid, whatever the scenes did meanwhile
             CHECK(monitor[1] == 60);
             CHECK(d.game.error().empty()); // a lenient game : the call from the thread is only logged
+        }
+    }
+
+    TEST_CASE("API-38 Timer: stop() before the time, after the end, from its own code, at the same step ; never from a thread")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven d(backend, false);
+            d.start("stopping");
+            auto &scene = *static_cast<Stopping *>(d.game.scene());
+            CHECK(static_cast<bool>(scene.stoppedAfter));
+            CHECK_FALSE(scene.stoppedAfter.done());
+            d.frames(17);
+            REQUIRE(d.seen().steps >= 15);
+            // Ran at its time : done, not stopped ; `stop()` after the end changes nothing.
+            CHECK(d.stepsOf("ended after") == std::vector<int>{15});
+            CHECK(scene.endedAfter.done());
+            CHECK_FALSE(scene.endedAfter.stopped());
+            scene.endedAfter.stop();
+            CHECK_FALSE(scene.endedAfter.stopped());
+            CHECK(scene.endedAfter.done());
+            // Stopped at step 10 : done and stopped at once.
+            CHECK(d.count("stopped ok") == 1);
+            CHECK(d.count("stopped wrong") == 0);
+            // Its own code : the third run (steps 3, 6, 9), not done inside its call, nothing after.
+            CHECK(d.stepsOf("self repeat") == std::vector<int>{3, 6, 9});
+            CHECK(d.count("running inside") == 1);
+            CHECK(scene.selfRepeat.done());
+            CHECK(scene.selfRepeat.stopped());
+            CHECK(d.stepsOf("self form") == std::vector<int>{1, 2});
+            CHECK(scene.selfForm.done());
+            d.frames(70); // past 1 s
+            CHECK(d.count("stopped after") == 0);
+            CHECK(d.stepsOf("stopped repeat") == std::vector<int>{6, 12, 18});
+            CHECK(scene.stoppedRepeat.done());
+            CHECK(d.count("same step") == 0); // stopped by a wait that ran before it in the same step
+            CHECK(scene.sameStep.done());
+            CHECK(d.count("ignored") == 1);
+            CHECK(d.stepsOf("self repeat") == std::vector<int>{3, 6, 9});
+            CHECK(d.stepsOf("self form") == std::vector<int>{1, 2});
+            CHECK(scene.threadTimerEmpty.load()); // `after` from a thread : refused, an empty `Timer` (done)
+            // An empty `Timer` : done, `stop()` does nothing.
+            const Timer empty;
+            CHECK(empty.done());
+            CHECK_FALSE(static_cast<bool>(empty));
+            empty.stop();
+            CHECK_FALSE(empty.stopped());
+            CHECK(d.count("not on the main thread") == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-38 Timer of every: no call starts after stop() ; the call running ends, then done ; stop() from its own code")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven d(backend, false);
+            d.start("stopping");
+            d.frames(1);
+            auto &scene = *static_cast<Stopping *>(d.game.scene());
+            const auto waitFor = [](const auto &ready) {
+                for (int i = 0; i < 2000 && !ready(); ++i)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                return ready();
+            };
+            REQUIRE(waitFor([&] { return scene.ticks.load() >= 5; }));
+            CHECK(static_cast<bool>(scene.tick));
+            scene.tick.stop();
+            const bool doneAtOnce = scene.tick.done(); // false only if a call was running
+            const int atStop = scene.ticks.load();
+            CHECK(scene.tick.stopped());
+            REQUIRE(waitFor([&] { return scene.tick.done(); }));
+            const int atDone = scene.ticks.load();
+            CHECK(atDone <= atStop + (doneAtOnce ? 0 : 1)); // at most the call that was running
+            std::this_thread::sleep_for(std::chrono::milliseconds(30)); // 30 periods
+            CHECK(scene.ticks.load() == atDone);
+            // Its own code : the third call, none after.
+            REQUIRE(waitFor([&] { return scene.selfTick.done(); }));
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+            CHECK(scene.selfTicks.load() == 3);
+            CHECK(scene.selfTick.stopped());
+            d.frames(2); // `every` again : the thread of the stopped one is joined and dropped
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-38 Timer after its scene is left : done, stop() does nothing ; a monitor's goes on")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven d(backend, false);
+            d.start("stopping");
+            d.frames(5);
+            auto &scene = *static_cast<Stopping *>(d.game.scene());
+            const Timer kept = scene.stoppedRepeat; // a copy names the same timer
+            const Timer keptTick = scene.tick;
+            const Timer keptAfter = scene.stoppedAfter;
+            CHECK_FALSE(kept.done());
+            CHECK_FALSE(keptTick.done());
+            static_cast<Stopping *>(d.game.scene())->changeScene("other");
+            d.frames(3);
+            REQUIRE(d.game.sceneName() == "other");
+            CHECK(kept.done()); // its scene left : dropped, never run again
+            CHECK(keptTick.done());
+            CHECK(keptAfter.done());
+            CHECK_FALSE(kept.stopped());
+            kept.stop(); // no effect, no crash : the scene is gone
+            keptTick.stop();
+            CHECK_FALSE(kept.stopped());
+            CHECK(d.game.error().empty());
         }
     }
 
