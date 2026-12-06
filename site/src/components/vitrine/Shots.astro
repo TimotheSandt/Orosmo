@@ -6,7 +6,8 @@
 // n'apparaissent qu'en développement (FigLabel.astro).
 // Disposition : deux colonnes ; à gauche Fig. 2 puis Fig. 6 (carrée, elle prend la hauteur qui reste), à droite
 // Fig. 3, 4 et 5. Sur mobile, une colonne dans l'ordre 2 à 6.
-// Fig. 6 : WebP animé (public/captures/, réduit : 800 × 450, 15 images/s) chargé en loading="lazy" ; sous
+// Fig. 6 : un seul Oro entre, s'arrête, salue et repart (WebP animé carré, public/captures/, réduit : 720 × 720,
+// 15 images/s) chargé en loading="lazy" ; sous
 // prefers-reduced-motion, l'image fixe le remplace (<picture>, sans JavaScript).
 import { Image, getImage } from 'astro:assets';
 import ImageTheme from './ImageTheme.astro';
@@ -16,16 +17,16 @@ import ombres from '../../assets/captures/vallee-ombres.webp';
 import reglages from '../../assets/captures/ecran-reglages.webp';
 import instClair from '../../assets/rendus/orosmo-instances-clair-1600x900.webp';
 import instChaude from '../../assets/rendus/orosmo-instances-sombre-1600x900.webp';
-import danseClair from '../../assets/rendus/orosmo-foule-danse-clair-960x540-fixe.webp';
-import danseChaude from '../../assets/rendus/orosmo-foule-danse-sombre-960x540-fixe.webp';
+import salutClair from '../../assets/rendus/orosmo-oro-salut-clair-960x960-fixe.webp';
+import salutChaude from '../../assets/rendus/orosmo-oro-salut-sombre-960x960-fixe.webp';
 
-const fixe = async (src: ImageMetadata) => (await getImage({ src, width: 800, format: 'webp', quality: 80 })).src;
-const danse = [
-  { classe: 'vu-clair', anime: '/captures/orosmo-foule-danse-clair-800x450.webp', fixe: await fixe(danseClair) },
-  { classe: 'vu-chaude', anime: '/captures/orosmo-foule-danse-sombre-800x450.webp', fixe: await fixe(danseChaude) },
+const fixe = async (src: ImageMetadata) => (await getImage({ src, width: 720, format: 'webp', quality: 80 })).src;
+const salut = [
+  { classe: 'vu-clair', anime: '/captures/orosmo-oro-salut-clair-720x720.webp', fixe: await fixe(salutClair) },
+  { classe: 'vu-chaude', anime: '/captures/orosmo-oro-salut-sombre-720x720.webp', fixe: await fixe(salutChaude) },
 ];
-const altDanse =
-  'Capture animée du moteur : quinze cailloux à visage, avec de petits bras et de petites jambes, dansent sur un sol uni, chacun avec une pousse sur la tête ; bras et jambes suivent le squelette ; ils sautent, s’écrasent à l’atterrissage et se balancent, chacun décalé dans le temps.';
+const altSalut =
+  'Capture animée du moteur : un caillou orange à visage, avec de petits bras, de petites jambes et une pousse sur la tête, entre en trottinant par la gauche, s’arrête au milieu, se tourne vers nous et salue en agitant le bras, puis repart vers la droite et disparaît ; bras et jambes plient en suivant son squelette, ses pieds restent posés au sol.';
 ---
 
 <section class="section section--tint section--num" aria-labelledby="h-shots">
@@ -52,16 +53,16 @@ const altDanse =
         <figure class="shot shot--anime reveal" style="--ordre:5;--delay:90ms">
           <div class="shot__frame">
             {
-              danse.map((d) => (
+              salut.map((d) => (
                 <picture class={d.classe}>
                   <source media="(prefers-reduced-motion: reduce)" srcset={d.fixe} />
-                  <img src={d.anime} width="800" height="450" loading="lazy" decoding="async" alt={altDanse} />
+                  <img src={d.anime} width="720" height="720" loading="lazy" decoding="async" alt={altSalut} />
                 </picture>
               ))
             }
           </div>
           <figcaption>
-            <FigLabel n={6} genre="Capture animée" /><span>Animation par squelette : bras et jambes suivent les os, déformés sur le GPU.</span>
+            <FigLabel n={6} genre="Capture animée" /><span>Animation par squelette : Oro marche, s’arrête et salue ; bras et jambes suivent les os, déformés sur le GPU.</span>
           </figcaption>
         </figure>
       </div>
