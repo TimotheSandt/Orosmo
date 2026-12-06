@@ -8,7 +8,7 @@ sidebar:
 Toutes les fonctions de l'API simple (`oro`), avec leur signature et leur comportement. Pour apprendre pas à pas : le guide
 [API simple](/guides/application/api-simple/). Signatures : `include/orosmo/app/simple.hpp` et `simple_audio.hpp` ; état du
 lot 28 (sons joués par leur nom avec `playSound`, salves de sons, transitions de scène), du lot 31 (`random`, `after`,
-`Sound::onEnd`) du lot 35 (`Random`, `repeat`, version finale du jeu) et de l'API-39, lots 1 et 2 (animation : `play` une fois, `Animation`, arrêts ; couches : `playOn`, `playOver`, `.layer`, `.keep`, `.bones`).
+`Sound::onEnd`) du lot 35 (`Random`, `repeat`, version finale du jeu), du lot 38 (`Timer`, noms lisibles des fichiers de préchargement) et de l'API-39, lots 1 et 2 (animation : `play` une fois, `Animation`, arrêts ; couches : `playOn`, `playOver`, `.layer`, `.keep`, `.bones`).
 
 Conventions de ce document :
 - **[FP]** : fil principal seulement. L'appel fait depuis un fil qui tourne seul (`every`, `startThread`, `Service`) est refusé :
@@ -416,14 +416,20 @@ JSON, la version finale `preload/<scène>.preload.asset` (compilé par `orosmo-a
 | `Game &Game::setPrepareDesyncBudget(float ms)` ; `float prepareDesyncBudget() const` | Temps du fil principal donné à chaque image à la partie `desyncStart` d'une scène préparée d'avance, une fois le reste prêt et tant qu'elle n'est pas la scène courante. Défaut 1 ms ; 0 : rien de plus jusqu'au début de la scène. Les fichiers sont lus par le fil de la préparation quel que soit ce budget. |
 | `Preload Game::learnedPreload(std::string_view scene) const` | Ce qui a été appris pour la scène, partie `start` puis partie `desyncStart` (lu dans le fichier si le jeu n'est pas lancé). |
 | `bool Game::sceneAnalysed(std::string_view scene) const` ; `std::vector<std::string> scenesNotAnalysed() const` | La scène a son fichier (des listes vides comptent) ; celles de `addScene` qui n'en ont pas, par nom. |
-| `std::filesystem::path Game::learnedPreloadFile(std::string_view scene) const` | `assetDirectory() / "preload" / "<nom>.preload.json"` (sources) ou `.preload.asset` (version finale, `bin/release/assets/`). |
+| `std::filesystem::path Game::learnedPreloadFile(std::string_view scene) const` | `assetDirectory() / "preload" / "<scène>.preload.json"` (sources) ou `.preload.asset` (version finale, `bin/release/assets/` ; l'ancien nom `%XX` si le nouveau manque) ; vide pour un nom refusé (lot 38). |
 | `SceneProgress::desyncTotal`, `desyncDone` | La partie `desyncStart` apprise : ses éléments et ceux déjà faits ; `ready()`, `fraction`, `done`, `total` ne la comptent pas. |
 | option `--check-preload` | Sans fenêtre : nomme sur la sortie d'erreur les scènes jamais analysées et les fichiers d'aucune scène, sinon « preload: the N scenes were analysed », puis rend 0. Lancée par `make release`. |
 
-**Nom du fichier** (`orosmo::assets::preloadFileStem`, `sceneOfPreloadStem`, `orosmo/assets/preload_asset.hpp`) : les octets
-`a`-`z`, `0`-`9`, `-`, `_` du nom de la scène sont gardés, tout autre est écrit `%XX` (hexadécimal majuscule) : `level` →
-`level.preload.json`, `Boss 2` → `%42oss%202.preload.json`. Un nom réservé de Windows (`con`, `nul`, `com1`…) a sa première lettre
-écrite `%XX`. Réversible, une seule forme acceptée.
+**Nom du fichier** (lot 38 ; `orosmo/assets/preload_asset.hpp`) : le **nom de la scène**, tel quel : `level` →
+`level.preload.json`, `Niveau été` → `Niveau été.preload.json`. Règle des noms de scène :
+
+| Signature | Rôle |
+| --- | --- |
+| `core::Result<> orosmo::assets::checkSceneName(std::string_view scene)` | Refuse (`kInvalidArgument`, message qui dit quoi changer) : vide ou plus de 200 octets (`kMaxSceneNameBytes`) ; pas de l'UTF-8 ; un de `/ \ : * ? " < > | %` (`kRefusedInSceneNames`) ou un caractère de contrôle ; point ou espace au début ; point ou espace à la fin ; nom réservé de Windows en toute casse avant le premier point (CON, PRN, AUX, NUL, COM1 à COM9, LPT1 à LPT9, COM¹ à COM³, LPT¹ à LPT³, CONIN$, CONOUT$). |
+| `core::Result<> checkSceneNames(std::span<const std::string> scenes)` | Chaque nom, et deux noms égaux à la casse près (`sceneNameKey` : lettres ASCII, latines, grecques, cyrilliques) ; une ligne par problème. Appelée par `Game::run` (avant la fenêtre), `Game::attach` et le rechargement de la bibliothèque du jeu (version refusée, l'ancien code continue). |
+| `std::string preloadFileStem(std::string_view scene)` ; `std::optional<std::string> sceneOfPreloadStem(std::string_view stem)` | Le nom lui-même (vide / `nullopt` s'il est refusé). |
+| `std::string legacyPreloadFileStem(std::string_view)` ; `std::optional<std::string> sceneOfLegacyPreloadStem(std::string_view)` | L'ancienne forme (lots 36 et 37 : `%XX` hors `a-z 0-9 - _`, `Boss 2` → `%42oss%202`). Le debug renomme ces fichiers une fois (avertissement) ; la version finale lit l'ancien `.preload.asset` si le nouveau manque ; `orosmo-assets` compile un ancien source sous le nouveau nom (avertissement). |
+| `std::filesystem::path utf8Path(std::string_view)` ; `std::string utf8Name(const std::filesystem::path &)` | Chemin d'un nom UTF-8 et nom UTF-8 d'un chemin (sous Windows, sans la page de code). |
 
 **Fichier** (`writePreloadSource`, `parsePreloadSource`) : `{"version": 1, "about": "...", "scene": "<scène>", "start": [...],
 "desyncStart": [...]}`, éléments `{"kind": "model|object|group|texture|sound", "name": "...", "copies": N}` dans l'ordre de
@@ -1205,7 +1211,8 @@ Ses sons sont arrêtés à chaque changement de scène comme les autres (A103.5)
 | Signature | Rôle / contraintes |
 | --- | --- |
 | `void startThread(std::function<void(const StopSignal &signal)> code)` | `code` une fois sur son fil ; regarder `signal.requested()` ou `while (signal.wait(0.1f))`. |
-| `void every(float seconds, std::function<void()> code)` | `code` répété sur son fil, `seconds` d'écart (≥ 0,001 s, secondes de l'horloge, pas du jeu) ; **le premier appel a lieu après `seconds`**. Pour du code qui touche au moteur, voir `after`. |
+| `Timer every(float seconds, std::function<void()> code)` | `code` répété sur son fil, `seconds` d'écart (≥ 0,001 s, secondes de l'horloge, pas du jeu) ; **le premier appel a lieu après `seconds`**. Pour du code qui touche au moteur, voir `after`. Lot 38 : jusqu'à `Timer::stop()` (aucun appel ne commence ensuite ; celui en cours n'est pas attendu) ou l'arrêt des fils de la scène. |
+| `Timer every(float seconds, std::function<void(const Timer &self)> code)` | Lot 38 : la même, le code reçoit son `Timer` pour s'arrêter lui-même (le membre qui garde le `Timer` est écrit après le retour d'`every` : le fil ne doit pas le lire). |
 
 Arrêtés et attendus **avant** `stop()`. `StopSignal` : `bool requested() const`, `bool wait(float seconds) const` (vrai tant que
 le fil doit continuer). `Workers` (`start`, `stopAll`) est la même mécanique, disponible pour soi.
@@ -1234,8 +1241,25 @@ créé à la main.
 
 | Signature | Rôle / contraintes |
 | --- | --- |
-| `void after(float seconds, std::function<void()> code)` [S, FP] | `code` **une fois**, sur le fil principal, dans `seconds` de temps de jeu. `seconds` < 0 ou NaN : 0. Pas d'annulation (comme `every`). |
-| `void repeat(float seconds, std::function<void()> code)` [S, FP] | `code` **toutes les `seconds`** de temps de jeu, la première fois dans `seconds`, avec les règles d'`after`. Grille fixe (appel + k × `seconds`, sans dérive) ; une fois par pas au plus (plus court qu'un pas, 0 compris : à chaque pas, heures manquées sautées, jamais rattrapées). `seconds` < 0 ou NaN : 0. Pas de moyen d'arrêt (G801, proposition A120 §5). |
+| `Timer after(float seconds, std::function<void()> code)` [S, FP] | `code` **une fois**, sur le fil principal, dans `seconds` de temps de jeu. `seconds` < 0 ou NaN : 0. Annulation : `Timer::stop()` (lot 38). Refusé depuis un fil : un `Timer` vide. |
+| `Timer repeat(float seconds, std::function<void()> code)` [S, FP] | `code` **toutes les `seconds`** de temps de jeu, la première fois dans `seconds`, avec les règles d'`after`. Grille fixe (appel + k × `seconds`, sans dérive) ; une fois par pas au plus (plus court qu'un pas, 0 compris : à chaque pas, heures manquées sautées, jamais rattrapées). `seconds` < 0 ou NaN : 0. Arrêt : `Timer::stop()` (lot 38). |
+| `Timer repeat(float seconds, std::function<void(const Timer &self)> code)` [S, FP] | Lot 38 : la même, le code reçoit son `Timer`. |
+
+**`Timer`** (lot 38, A124) : rendu par `after`, `repeat` et `every` ; l'ignorer est permis (pas de `[[nodiscard]]`). Les copies
+nomment la même minuterie ; un `Timer{}` (ou un appel refusé) est fini.
+
+| Signature | Rôle |
+| --- | --- |
+| `void Timer::stop() const` | Aucun appel ne commence après son retour ; un appel en cours finit normalement (pour `every`, il n'est pas attendu). Sûr depuis tout fil, à tout moment : après la fin, après le départ de la scène ou un rechargement (sans effet), depuis le code de la minuterie (`repeat` ne revient plus). |
+| `bool done() const noexcept` | Plus rien ne viendra : `after` exécuté, arrêtée sans appel en cours, scène quittée, rechargement des scènes. |
+| `bool stopped() const noexcept` | `stop()` demandé avant la fin. |
+| `explicit operator bool() const noexcept` | `!done()` : elle peut encore tourner. |
+
+```cpp
+Timer vagues = repeat(5.0f, [this] { lancerVague(); });
+vagues.stop();                                               // plus de vague
+every(0.5f, [this](const Timer &self) { if (++bips == 10) self.stop(); });
+```
 
 Temps de jeu : celui des pas de la physique. `code` tourne à la fin du premier pas qui atteint son heure (étape 3 de l'image,
 après `fixedUpdate` de la scène puis des monitors ; les attentes de la scène, puis celles de chaque monitor) : précis à un pas
@@ -1245,7 +1269,8 @@ puis dans l'ordre des appels (`after` et `repeat` mêlés ; une répétition gar
 peut `fixedUpdate` (objets, sons, `changeScene`, un autre `after`). Les répétitions suivent les mêmes règles.
 **Oubliées sans être exécutées** : quand la scène est quittée (y compris celles demandées dans `stop()`), et au rechargement
 gardé ou relancé des scènes (à reposer dans `reloaded()`) ; celles d'un monitor continuent d'une scène à l'autre. Depuis un
-fil qui tourne seul : refusé comme les autres appels [FP].
+fil qui tourne seul : refusé comme les autres appels [FP]. Un `Timer` gardé après l'oubli (scène quittée, rechargement ; par
+exemple dans `data<T>()`) est fini : `done()` vrai, `stop()` sans effet. `Timer` n'est pas un type de `OROSMO_KEEP` (G841).
 
 ### Boucles parallèles que l'image attend [S, FP]
 

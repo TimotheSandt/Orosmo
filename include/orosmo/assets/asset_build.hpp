@@ -16,7 +16,9 @@ namespace orosmo::assets
 
 // API-36 : le préchargement de chaque scène (`root/preload/<scène>.preload.json`, preload_asset.hpp) est compilé en
 // `out/preload/<scène>.preload.asset` ; un `.preload.asset` de `out/preload/` sans source est retiré (scène renommée ou supprimée).
-// Un nom de fichier qui n'est pas celui d'une scène (`preloadFileStem`) est une erreur. L'ancien fichier unique
+// API-38 : le fichier porte le nom de la scène ; un nom refusé (`checkSceneName`) ou deux fichiers dont les noms ne diffèrent que
+// par la casse sont des erreurs ; un ancien nom `%XX` (API-36) est compilé sous le nouveau nom avec un avertissement (ignoré, avec
+// un avertissement, si le fichier au nouveau nom est là aussi). L'ancien fichier unique
 // (`root/preload.learned.json`, API-33) n'est plus copié : un avertissement (le programme de debug le convertit).
 struct BuildOptions
 {

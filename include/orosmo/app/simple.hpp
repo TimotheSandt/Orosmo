@@ -991,8 +991,59 @@ class Workers
     {
         StopSignal signal;
         std::thread thread;
+        std::atomic<bool> over{false}; // its code returned : joined and dropped by the next `start` (API-38)
     };
     std::vector<std::unique_ptr<Worker>> workers_;
+};
+
+// ── Timers (API-38) ──────────────────────────────────────────────────────────
+namespace detail
+{
+struct TimerState; // a timer of `after`, `repeat` or `every` : stop asked, a call running, over (simple.cpp)
+// Held by what runs a timer (a wait of `after` / `repeat`, the thread of `every`) : the timer is over when it is dropped.
+class TimerHold
+{
+  public:
+    TimerHold() = default;
+    explicit TimerHold(std::shared_ptr<TimerState> state) noexcept : state_(std::move(state)) {}
+    TimerHold(TimerHold &&other) noexcept = default;
+    TimerHold &operator=(TimerHold &&other) noexcept;
+    TimerHold(const TimerHold &) = delete;
+    TimerHold &operator=(const TimerHold &) = delete;
+    ~TimerHold();
+    TimerState *get() const noexcept { return state_.get(); }
+
+  private:
+    std::shared_ptr<TimerState> state_;
+};
+} // namespace detail
+
+// What `after`, `repeat` and `every` return : stop the timer, ask whether it is over. Ignoring it is fine (`after(1, code);`) ;
+// copies name the same timer ; an empty `Timer` (made by hand, or a refused call) is done.
+//
+//     Timer vagues = repeat(2.0f, [this] { vague(); });
+//     ...
+//     vagues.stop(); // no more waves ; the call running (if any) ends normally
+//
+// A value of the engine (no code of the game in it) : safe to keep after its scene is left or after a reload of the scenes, where
+// its timer is dropped (A120 §6) : `done()` is then true and `stop()` does nothing (`reloaded()` sets the timer again).
+class Timer
+{
+  public:
+    Timer() = default;
+    // No call starts after `stop()` returns. A call running meanwhile (`every` on its thread, or the code of the timer itself) is
+    // not waited for : it ends normally, and `done()` turns true when it has. Any thread, any time : after the end, after the scene
+    // is left, from the code of the timer itself (`repeat` then never runs again).
+    void stop() const;
+    // Nothing more will run : `after` ran (or was dropped), `stop()` and no call running, the scene left, a reload of the scenes.
+    bool done() const noexcept;
+    bool stopped() const noexcept; // `stop()` was asked before the timer was over
+    explicit operator bool() const noexcept { return !done(); } // it may still run
+
+  private:
+    friend class Scene;
+    explicit Timer(std::shared_ptr<detail::TimerState> state) noexcept : state_(std::move(state)) {}
+    std::shared_ptr<detail::TimerState> state_;
 };
 
 // ── Messages between scenes, monitors, services and threads ──────────────────
@@ -1466,8 +1517,12 @@ class Scene
     // Such a call is refused ; debug and dev builds then stop the game with its name, the final build logs it once.
     // `code` runs once on its own thread ; it looks at `signal.requested()` or `signal.wait(seconds)` to end.
     void startThread(std::function<void(const StopSignal &signal)> code);
-    // `code` runs again and again on its own thread, `seconds` apart (seconds of the clock, not of the game).
-    void every(float seconds, std::function<void()> code);
+    // `code` runs again and again on its own thread, `seconds` apart (seconds of the clock, not of the game). API-38 : until
+    // `Timer::stop()` (no call starts after it ; the one running is not waited for) or the end of the scene's threads. The second
+    // form gives the code its own `Timer` (`every(1, [](const Timer &self) { if (fini) self.stop(); })`) : the member that keeps
+    // the `Timer` is written on the main thread after `every` returns, so the code of the thread must not read it.
+    Timer every(float seconds, std::function<void()> code);
+    Timer every(float seconds, std::function<void(const Timer &self)> code);
 
     // ── Waiting in the game (API-31) ──
     // `code` runs once, `seconds` of game time from now, on the main thread : it may use the engine (`playMusic`, objects,
@@ -1476,17 +1531,20 @@ class Scene
     // waits for the next step ; from `fixedUpdate`, it runs at the end of this one). Precise to a step (1/60 s by default),
     // the same at each run whatever the picture rate. Several due at the same step : in the order of their time, then of the
     // calls. Dropped, never run, when the scene is left (a monitor's go on) and when a reload of the scenes keeps its values
-    // (as `every` : start them again in `reloaded()`). Seconds below 0 (or not a number) : 0. Main thread only.
-    void after(float seconds, std::function<void()> code);
+    // (as `every` : start them again in `reloaded()`). Seconds below 0 (or not a number) : 0. Main thread only (from a thread :
+    // refused, an empty `Timer`). API-38 : `Timer::stop()` before its time : it never runs.
+    Timer after(float seconds, std::function<void()> code);
     // API-35 : `code` runs every `seconds` of game time, the first time `seconds` from now : `after` again and again, with its
     // rules (main thread, the end of the step that reaches it, after `fixedUpdate` of the scene and the monitors ; with the waits
     // of `after`, by their time, then in the order of the calls, a repeat keeping the place of its call). On a fixed grid
     // (now + k x seconds) : no drift, `repeat(0.5f, ...)` runs at steps 30, 60, 90... at 60 steps per second. At most once per
     // step : a time shorter than a step (0 included) runs once at each step, the times missed are skipped, never caught up.
     // Same life as `after` : dropped when the scene is left (a monitor's go on) and when a reload of the scenes keeps its values
-    // (`reloaded()` starts them again). No way to stop it yet but leaving the scene (G801) : test a member of yours in `code`.
-    // Seconds below 0 (or not a number) : 0. Main thread only.
-    void repeat(float seconds, std::function<void()> code);
+    // (`reloaded()` starts them again). API-38 : `Timer::stop()` ends it, from anywhere (its own code included : the call running
+    // ends, none comes after ; the second form gives the code its own `Timer`). Seconds below 0 (or not a number) : 0. Main thread
+    // only.
+    Timer repeat(float seconds, std::function<void()> code);
+    Timer repeat(float seconds, std::function<void(const Timer &self)> code);
 
     // ── Parallel loops the picture waits for (call them from `update` or `fixedUpdate`) ──
     // `fn(i)` for i in [0, count) on the threads of the game and this one ; returns when all is done. `fn` may use `position`,
@@ -1744,10 +1802,11 @@ class Scene
         std::function<void()> code;
         double every = -1.0;     // API-35 : `repeat`, its time (0 : each step) ; below 0 : once (`after`)
         std::uint64_t order = 0; // the order of the calls (`waitOrder_`) : kept by a repeat
+        detail::TimerHold timer; // API-38 : what its `Timer` looks at ; over when the wait is dropped
     };
     std::vector<Wait> waits_;
     std::uint64_t waitOrder_ = 0;
-    void addWait(const char *call, float seconds, std::function<void()> code, double every);
+    Timer addWait(const char *call, float seconds, std::function<void()> code, double every, std::shared_ptr<detail::TimerState> state);
     // API-37 (simple_prepare.cpp) : `background` without its types ; `box` holds the value of the work for `then`.
     Job startBackground(std::function<std::string(Loader &)> work, std::shared_ptr<void> box);
     // `object(loaded)`... : `loaded` made ready in this scene ; false when it cannot (the game stops with why).
@@ -2034,7 +2093,12 @@ class Game
     bool sceneAnalysed(std::string_view scene) const;
     std::vector<std::string> scenesNotAnalysed() const; // among those of `addScene`, by name
     // The file of `scene` this build reads : `assetDirectory() / "preload" / <name>.preload.json` (sources), or `.preload.asset`
-    // (compiled). <name> : the scene name, a-z 0-9 - _ kept, any other byte written %XX (orosmo/assets/preload_asset.hpp).
+    // (compiled). API-38 : <name> is the name of the scene itself (`Niveau été.preload.json`). So a scene name must be a safe file
+    // name everywhere (orosmo/assets/preload_asset.hpp, `checkSceneName` : no `/ \ : * ? " < > | %` nor control character, no dot
+    // or space at either end except a dot inside, not a reserved name of Windows, 200 bytes at most), and two scene names may not
+    // differ only by case : `run` / `attach` refuse such scenes with what to change (a reload of the scenes keeps the old code).
+    // The old names (%XX, API-36) are renamed once by the builds that read the sources (a warning) ; a compiled build reads the
+    // old `.preload.asset` if the new one is not there (a warning : run orosmo-assets again). Empty for a name refused.
     std::filesystem::path learnedPreloadFile(std::string_view scene) const;
 
     // ── Debug tools (API-25, simple_debug.cpp) ──
@@ -2251,6 +2315,8 @@ class Game
     void addLearnedJobs(const std::string &scene, bool desync, const std::function<void(Preload::Kind, const std::string &, int)> &job) const;
     bool hasLearnedStart(std::string_view scene) const;
     void readLearned(); // the files of the scenes, the old file converted, the files of no scene named (attach)
+    // API-38 : the names of the scenes are those of their preload files : each a safe file name, no two equal but for case.
+    orosmo::core::Result<> checkSceneNames() const;
     int learnOptions(); // `run` : `--check-preload` (its exit code), `--test-scenes`, `--relearn` ; -1 : the game goes on
     void release(Scene &scene); // threads, `stop()`, view, objects, meshes
     // What the scene and the monitors keep about destroyed objects goes (`releasing` frees its own).

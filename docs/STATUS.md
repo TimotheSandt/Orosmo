@@ -669,6 +669,38 @@ fin d'une couche / pause / `stopAnimations`, niveaux de détail et `desyncStart`
 `ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-39*"` dans `apps/demo`. Non vérifié : Windows et macOS (G856),
 clang-format (absent du poste), essai dans une vraie fenêtre.
 
+Lot 38 (branche `feat/API-38-timer-noms`, depuis `feat/API-28-29-integration` c11421a6, décisions de l'auteur du 2026-12-05 sur
+A120 §5 et A121 §1) : arrêt des minuteries et noms lisibles des fichiers de préchargement. **Fait** : `after`, `repeat` et `every`
+rendent un `oro::Timer` (`stop()`, `done()`, `stopped()`, `explicit operator bool` ; pas de `[[nodiscard]]`) : état du moteur
+`detail::TimerState` (verrou et atomiques) tenu par l'attente (`Scene::Wait::timer`) ou le fil d'`every` par
+`detail::TimerHold`, fini quand il est lâché (exécuté, scène quittée, rechargement, fil fini) ; aucun appel ne commence après
+`stop()`, l'appel en cours d'`every` n'est pas attendu ; formes `repeat` / `every` qui donnent au code son `Timer` ;
+`Workers::start` rejoint les fils finis (`src/app/simple.cpp`, `Game::runWaits`). Préchargement : le fichier porte le nom de
+la scène (`orosmo::assets::checkSceneName`, `checkSceneNames`, `sceneNameKey`, `preloadFileStem`, `sceneOfPreloadStem`,
+`utf8Path`, `utf8Name` dans `src/assets/preload_asset.cpp`) ; noms refusés et noms égaux à la casse près refusés par
+`Game::run` (avant la fenêtre), `Game::attach`, `Keeper::takeVersion` (version refusée) et `buildAssets` (`orosmo-assets`) ;
+anciens noms `%XX` renommés une fois par le debug (`renameLegacyFiles` dans `src/app/simple_learn.cpp`), lus en repli en
+version finale (`learnedPreloadFile`), compilés sous le nouveau nom par `orosmo-assets`. Décisions : A124 (à confirmer ; A120 §5
+et A121 §1 y renvoient). Manques : G840 à G845 (G801 traité ; G770, G813, G816, G819 mis à jour). Tests (12 cas `API-38`) :
+`tests/assets/preload_asset_tests.cpp` (`assets/preload`, 5 cas : nom lisible, noms refusés et message, casse, anciens noms,
+`buildAssets` avec casse et ancien nom ; le cas `API-36` de `buildAssets` passé aux noms lisibles),
+`tests/app/simple_learn_tests.cpp` (`app/simple`, 2 cas : `run` refuse avant la fenêtre, repli d'un ancien `.preload.asset` ;
+`app/simple/gpu`, 1 cas : ancien fichier renommé une fois, nom accentué écrit lisible), `tests/app/simple_timer_tests.cpp`
+(`app/simple/gpu`, 3 cas : `stop()` avant l'heure, après la fin, depuis son code, au même pas, `after` refusé depuis un fil,
+valeur ignorée ; `every` ; scène quittée), `tests/app/simple_reload_tests.cpp` (1 cas : `Timer` gardé dans `data<T>()` après
+un rechargement ; `tests/app/scene_module/`). Résultats (Linux, GCC 13.3, Intel Arc, Mesa, 2026-12-06, `-j14`) :
+`make all-debug` sans avertissement ; tests unitaires (binaire lancé hors du verrou, `ENGINE_TEST_NO_GPU=1`, suites GPU
+exclues) 705 / 705 cas (319 617 assertions) ; suites `app/simple*` et `assets/preload*` (`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et
+Vulkan) 198 / 198 cas (38 878 assertions), aucun message de validation ; les 12 cas `API-38` trois fois de suite verts (932
+assertions) ; ASan + UBSan (après `make fclean` et `make demo-fclean`, `ENGINE_TEST_REQUIRE_GPU=1`) sur les suites `app/simple*` et
+`assets/preload*` : 198 / 198 cas (39 763 assertions), aucun rapport ; TSan (`setarch x86_64 -R`) sur les 12 cas `API-38` : 12 / 12 verts (932
+assertions), 21 rapports, tous dans Mesa (barrières de `libgallium` et `libvulkan_intel` à la création du périphérique) ou
+`libxcb`, aucun dans `Timer`, `every` ni `Workers` ; build normal remis ensuite ; `make check` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site : `npm run build`
+(79 pages), `check-links` (7 885 liens), `check-anchors` (2 417 ancres) verts. Démo : guide de l'API simple, « Arrêter une
+attente ou une répétition » (`Timer vagues = repeat(5.0f, ...)`, `vagues.stop()`, `every(0.5f, [this](const Timer &self) {
+... })`) ; tests : `ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-38*"` dans `apps/demo`. Non vérifié : Windows et
+macOS (G844), le refus d'un nom au rechargement (G843), clang-format (absent du poste), essai dans une vraie fenêtre.
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

@@ -7,6 +7,7 @@
 // API-31 : `start` attend (`after`) et joue un son court avec `onEnd` ; `reloaded()` attend de nouveau. API-35 : `repeat` aussi.
 // API-37 : `start` lance un travail (`background`), annulé par un rechargement ; `reloaded()` en relance un.
 // API-39 : `start` joue une fois le clip d'un modèle avec `Animation::onEnd`.
+// API-38 : les `Timer` de `after`, `repeat` et `every` de `start` sont gardés dans la sonde (hors de la bibliothèque).
 #include "probe.hpp"
 
 #include <orosmo/orosmo.hpp>
@@ -64,10 +65,11 @@ struct Level29 : oro::Scene
         ball = cube({.position = {0.0f, 1.0f, 0.0f}, .color = oro::Color::orange});
         speed = 1.5;
         inner.points.push_back({1.0f, 2.0f, 3.0f});
-        every(0.001f, [this] { onMainThread([this] { ++data<ReloadProbe29>().threadTicks; }); });
+        // API-38 : their `Timer`s kept in the probe (the executable) : done after a reload.
+        data<ReloadProbe29>().everyTimer = every(0.001f, [this] { onMainThread([this] { ++data<ReloadProbe29>().threadTicks; }); });
         // API-31 : code of this version of the library, run later : dropped by a reload.
-        after(0.5f, [this] { ++data<ReloadProbe29>().waits; });
-        repeat(0.1f, [this] { ++data<ReloadProbe29>().repeats; }); // API-35 : the same
+        data<ReloadProbe29>().afterTimer = after(0.5f, [this] { ++data<ReloadProbe29>().waits; });
+        data<ReloadProbe29>().repeatTimer = repeat(0.1f, [this] { ++data<ReloadProbe29>().repeats; }); // API-35 : the same
         // API-37 : a work of this version (`backgroundWorkMs`, 0.3 s by default ; it stops when cancelled) and its `then` :
         // cancelled by a reload.
         background([steps = data<ReloadProbe29>().backgroundWorkMs / 10](oro::Loader &load) {
