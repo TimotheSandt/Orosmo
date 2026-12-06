@@ -277,18 +277,25 @@ TEST_SUITE("assets/preload")
 
         // La scène « Boss 2 » renommée : son `.asset` est retiré ; un nom de fichier qui ne peut pas être celui d'une scène échoue seul.
         fs::remove(root / "preload" / "Boss 2.preload.json");
-        write36(root / "preload" / "Boss:2.preload.json", R"({"version": 1})"); // `:` refusé
+#if defined(_WIN32)
+        // Windows : `Boss:2` serait le flux NTFS « 2.preload.json » du fichier `Boss` ; une espace au début, permise par le disque,
+        // est refusée par la règle des noms de scène.
+        const std::string badStem = " Boss2", badWhy = "starts with a space";
+#else
+        const std::string badStem = "Boss:2", badWhy = "':'"; // `:` refusé
+#endif
+        write36(root / "preload" / (badStem + ".preload.json"), R"({"version": 1})");
         options.preloadOnly = true;
         report = as::buildAssets(options);
         REQUIRE(report.has_value());
         CHECK(report->removed == std::vector<std::string>{"preload/Boss 2.preload.asset"});
         CHECK_FALSE(fs::exists(out / "preload" / "Boss 2.preload.asset"));
         REQUIRE(report->failures.size() == 1);
-        CHECK(report->failures[0].file == "preload/Boss:2.preload.json");
-        CHECK(report->failures[0].error.message.find("':'") != std::string::npos);
+        CHECK(report->failures[0].file == "preload/" + badStem + ".preload.json");
+        CHECK(report->failures[0].error.message.find(badWhy) != std::string::npos);
         CHECK(std::ranges::find(report->unchanged, "preload/level.preload.asset") != report->unchanged.end());
         CHECK(std::ranges::find(report->unchanged, "props/ball.asset") == report->unchanged.end()); // `preloadOnly` : rien d'autre
-        fs::remove(root / "preload" / "Boss:2.preload.json");
+        fs::remove(root / "preload" / (badStem + ".preload.json"));
 
         // Un fichier faux : l'erreur nomme le fichier, son `.asset` déjà là reste (pas retiré pour une faute de frappe).
         write36(root / "preload" / "level.preload.json", R"({"version": 1, "start": [{"kind": "mesh", "name": "x"}]})");
