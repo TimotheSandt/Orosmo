@@ -458,6 +458,35 @@ l'API-33 (`feat/API-28-29-integration` c3b889e0, depuis un arbre propre) : `make
 `make check` vert ; site : 79 pages, `check-links` (7 884 liens), `check-anchors` (2 388 ancres) verts. ASan + UBSan : mesuré
 avant la fusion seulement.
 
+Lot 35 (branche `feat/API-35-retours-hasard`, depuis `feat/API-28-29-integration`, décisions de l'auteur du 2026-12-05 sur A116
+et A117) : version finale, suite à soi, attente répétée. **Fait** : `--desync-delay` / `--desync-seed` **refusés dans la version
+finale du jeu même avec `setDebugTools(true)`** (`Game::readDesyncOptions`, `src/app/simple_prepare.cpp`) ; la version vient du
+jeu : `oro::GameBuild`, `detail::kGameBuildHere` (constante à liaison interne selon `NDEBUG`), argument par défaut des
+constructeurs de `Game`, `Game::build()` (`include/orosmo/app/simple.hpp`). `oro::Random` (`Random(seed)`, `Random()` dont la
+graine est un tirage de la suite partagée, `random(min, max)` avec les surcharges et conversions de la fonction libre, `color()`,
+`==`) ; les fonctions libres `random` et `Color::random` restent, leur suite est inchangée (`detail::randomBelow` /
+`randomBetween` / `randomColor` prennent le générateur, `src/app/simple.cpp`). `Scene::repeat(seconds, code)` (`Scene::addWait`,
+`Wait::every` / `order`, `Game::runWaits` : grille fixe, une fois par pas au plus, ordre heure puis appels avec `after`, même
+vie qu'`after`). Vérifié : `after` est oublié au changement de scène (sauf `Monitor`) et au rechargement, `keep` compris (écart
+avec la demande du lot, à confirmer : A120 §6). Pas de moyen d'arrêt pour `after`, `repeat`, `every` : proposition A120 §5.
+Décisions : A116 §9, A117, A120. Manques : G800 à G803 (G770, G772 mis à jour). Tests : `tests/app/simple_timer_tests.cpp`
+(`app/simple` : 2 cas `API-35` `Random` ; `app/simple/gpu`, OpenGL et Vulkan : 2 cas `API-35` `repeat`),
+`tests/app/simple_build_debug_tests.cpp` et `simple_build_final_tests.cpp` (unités compilées sans et avec `NDEBUG`, même moteur
+release : `Debug` / `Final`), `tests/app/simple_desync_tests.cpp` (cas `API-35` : refus en version finale avec et sans outils
+de debug, prise en debug ; le harnais passe `GameBuild::Debug`), cas `API-31` de `tests/app/simple_reload_tests.cpp` étendu
+(`repeat` oublié au rechargement). Résultats (Linux, GCC 13, Intel Arc, Mesa, 2026-12-05) : `make -j8 all-debug` sans
+avertissement ; `make -j8 demo-test-unit` 692 / 692 cas (318 988 assertions) ; suites GPU `app/simple*`
+(`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan) 159 / 159 cas (32 663 assertions), aucun message de validation, dont les 7 cas
+`API-35` et le cas de rechargement (7 423 assertions) ; ASan + UBSan (après `make fclean` et `make demo-fclean`) sur
+`app/simple*` : 159 / 159 cas (33 168 assertions), aucun message ; `make check` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert (`-j14`) ; site : `npm run build`
+(79 pages), `check-links` (7 884 liens), `check-anchors` (2 394 ancres) verts. Démo (projet `--simple` de `make e2e-init`) :
+`./bin/release/simplegame --api opengl --headless --frames 5 --desync-delay 3` écrit « not in the final build of the game »
+(option ignorée), `./bin/debug/main` avec les mêmes options écrit « what desyncStart asks arrives 3.000000 s later » ;
+`Random` et `repeat` par le code du jeu. Non vérifié : Windows et macOS, clang-format (absent du poste), essai dans une vraie fenêtre ; pas d'usage dans
+l'exemple complet. Note : les nouveaux tests évitent `Game(title)` et `simpleSettings` (`defaultSettings` est inline et
+`tests/app/view_host_tests.cpp` en a une autre définition, `OROSMO_CUI_RELOADABLE` : une première version des tests faisait
+échouer ce cas-là selon l'ordre de l'édition de liens).
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

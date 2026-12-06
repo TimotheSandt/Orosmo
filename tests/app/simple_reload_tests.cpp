@@ -300,7 +300,7 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-31 a reload drops the waits of after and the onEnd of the sounds ; reloaded() sets them again")
+    TEST_CASE("API-31 a reload drops the waits of after (API-35 : and repeat) and the onEnd of the sounds ; reloaded() sets them again")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
         {
@@ -321,14 +321,20 @@ TEST_SUITE("app/simple/gpu")
                 REQUIRE(p.version == 1);
                 CHECK(p.waits == 0);
                 CHECK(p.soundEnds == 0);
+                int repeats = p.repeats;
                 if (reload)
                 {
                     d.install("test_scenes_v2");
                     REQUIRE(d.reload());
+                    repeats = p.repeats; // API-35 : what ran before the reload
                 }
                 for (int i = 0; i < 90; ++i) // past the end of the sound and the 0.5 s of the wait
                     d.frame();
                 // Without a reload, the code of v1 runs ; with one, none of it (it could be the code of a library gone).
+                if (reload)
+                    CHECK(p.repeats == repeats);
+                else
+                    CHECK(p.repeats >= repeats + 10); // 1.5 s at least, one run every 0.1 s
                 CHECK(p.waits == (reload ? 0 : 1));
                 CHECK(p.soundEnds == (reload ? 0 : 1));
                 CHECK(p.rearmed == (reload ? 1 : 0));

@@ -43,6 +43,7 @@
 #include <orosmo/app/default_game.hpp>
 #include <orosmo/app/simple_audio.hpp>
 #include <orosmo/core/math_types.hpp>
+#include <orosmo/core/random.hpp>
 #include <orosmo/scene/entity.hpp>
 
 #include <array>
@@ -128,13 +129,27 @@ inline constexpr Color Color::orange{0.92f, 0.50f, 0.18f, 1.0f};
 inline constexpr Color Color::purple{0.58f, 0.30f, 0.80f, 1.0f};
 inline constexpr Color Color::brown{0.48f, 0.30f, 0.16f, 1.0f};
 
-// ── Numbers at random (API-31) ───────────────────────────────────────────────
+// ── Numbers at random (API-31, API-35) ───────────────────────────────────────
 namespace detail
 {
 // One 64-bit draw (more when it must be thrown away) of the generator of `Color::random`, under its lock (simple.cpp).
 std::uint64_t randomBelow(std::uint64_t span); // in [0, span) ; span 0 : the 64 bits as they are
 float randomBetween(float min, float max);
 double randomBetween(double min, double max);
+// API-35 : the same conversions from the draws of `generator` (an `oro::Random`, no lock), so both give the same numbers.
+std::uint64_t randomBelow(orosmo::core::Random &generator, std::uint64_t span);
+float randomBetween(orosmo::core::Random &generator, float min, float max);
+double randomBetween(orosmo::core::Random &generator, double min, double max);
+Color randomColor(orosmo::core::Random &generator); // one 32-bit draw : the hue
+// A whole number in [min, max] from `below(span)` : one rule for `oro::random` and `oro::Random::random`.
+template <std::integral T, class Below> T randomWhole(T min, T max, Below &&below)
+{
+    if (max < min)
+        std::swap(min, max);
+    const auto low = static_cast<std::uint64_t>(min);
+    const auto span = static_cast<std::uint64_t>(static_cast<std::uint64_t>(max) - low + 1u); // 0 : all 64 bits
+    return static_cast<T>(low + below(span));
+}
 } // namespace detail
 
 // `random(1, 6)` : a whole number from `min` to `max`, both included. `random(20.0f, 60.0f)` : a real number from `min`
@@ -144,15 +159,12 @@ double randomBetween(double min, double max);
 // (its own conversion of the draws : no `std::uniform_*_distribution`, whose results differ from one library to the other).
 // Each call takes one draw (more, rarely, for a whole number). Safe from any thread ; several threads drawing at once share
 // the sequence in the order they come. Not reset by a reload of the scenes (the generator belongs to the engine).
+// Several sequences that must not shift each other (the level, the loot, the enemies) : `oro::Random` below.
 template <std::integral T>
     requires(!std::same_as<T, bool>)
 T random(T min, T max)
 {
-    if (max < min)
-        std::swap(min, max);
-    const auto low = static_cast<std::uint64_t>(min);
-    const auto span = static_cast<std::uint64_t>(static_cast<std::uint64_t>(max) - low + 1u); // 0 : all 64 bits
-    return static_cast<T>(low + detail::randomBelow(span));
+    return detail::randomWhole(min, max, [](std::uint64_t span) { return detail::randomBelow(span); });
 }
 template <std::floating_point T>
     requires(std::same_as<T, float> || std::same_as<T, double>)
@@ -160,6 +172,49 @@ T random(T min, T max)
 {
     return detail::randomBetween(min, max);
 }
+
+// API-35 : a sequence of its own, apart from the one `random(min, max)` and `Color::random` share. One object per use : the
+// level drawn from its seed stays the same however many times the loot or the enemies drew before or in between.
+//
+//     Random level(seed);                 // the same map for the same seed
+//     const int rooms = level.random(5, 9);
+//     Random loot(1234);
+//     const float gold = loot.random(10.0f, 20.0f);
+//
+// `random(min, max)` : exactly the overloads, bounds and conversions of the free function (whole numbers in [min, max], reals
+// in [min, max), swapped bounds, a real bound not finite gives `min`), and `color()` the draw of `Color::random`. Its own PCG32
+// (orosmo/core/random.hpp, rule 9 : no `rand`, no clock) : `Random(s)` gives the numbers the shared sequence gives after
+// `Game::setRandomSeed(s)`, on every platform. A value : copied, it goes on twice the same way (a save of a game keeps it).
+// Not locked : an object used by several threads at once needs a lock of yours (or one object per thread).
+class Random
+{
+  public:
+    // Its seed is one draw of the shared sequence (`random`, `Color::random`) : two objects made this way differ, and the whole
+    // stays the same at each run under `Game::setRandomSeed` ; the shared sequence moves on by that draw. A sequence that must
+    // not depend on anything else : give it a seed.
+    Random() : Random(detail::randomBelow(0)) {}
+    explicit Random(std::uint64_t seed) noexcept : generator_(seed) {}
+
+    template <std::integral T>
+        requires(!std::same_as<T, bool>)
+    T random(T min, T max)
+    {
+        return detail::randomWhole(min, max, [this](std::uint64_t span) { return detail::randomBelow(generator_, span); });
+    }
+    template <std::floating_point T>
+        requires(std::same_as<T, float> || std::same_as<T, double>)
+    T random(T min, T max)
+    {
+        return detail::randomBetween(generator_, min, max);
+    }
+    // A bright colour, the draw of `Color::random`.
+    Color color() { return detail::randomColor(generator_); }
+
+    friend bool operator==(const Random &, const Random &) noexcept = default;
+
+  private:
+    orosmo::core::Random generator_;
+};
 
 // A shape to create : `cube({.position = {0, 1, 0}, .color = Color::red})`.
 struct Shape
@@ -1147,6 +1202,15 @@ class Scene
     // calls. Dropped, never run, when the scene is left (a monitor's go on) and when a reload of the scenes keeps its values
     // (as `every` : start them again in `reloaded()`). Seconds below 0 (or not a number) : 0. Main thread only.
     void after(float seconds, std::function<void()> code);
+    // API-35 : `code` runs every `seconds` of game time, the first time `seconds` from now : `after` again and again, with its
+    // rules (main thread, the end of the step that reaches it, after `fixedUpdate` of the scene and the monitors ; with the waits
+    // of `after`, by their time, then in the order of the calls, a repeat keeping the place of its call). On a fixed grid
+    // (now + k x seconds) : no drift, `repeat(0.5f, ...)` runs at steps 30, 60, 90... at 60 steps per second. At most once per
+    // step : a time shorter than a step (0 included) runs once at each step, the times missed are skipped, never caught up.
+    // Same life as `after` : dropped when the scene is left (a monitor's go on) and when a reload of the scenes keeps its values
+    // (`reloaded()` starts them again). No way to stop it yet but leaving the scene (G801) : test a member of yours in `code`.
+    // Seconds below 0 (or not a number) : 0. Main thread only.
+    void repeat(float seconds, std::function<void()> code);
 
     // ── Parallel loops the picture waits for (call them from `update` or `fixedUpdate`) ──
     // `fn(i)` for i in [0, count) on the threads of the game and this one ; returns when all is done. `fn` may use `position`,
@@ -1383,13 +1447,17 @@ class Scene
     Actions actions_;
     Sounds sounds_;
     Workers threads_;
-    // API-31 : the waits of `after`, in the order of the calls. Not moved to the new code by a reload (`Keeper::swapBase`).
+    // API-31 : the waits of `after` (and API-35 `repeat`). Not moved to the new code by a reload (`Keeper::swapBase`).
     struct Wait
     {
         double due = 0.0; // on the clock of the steps (`Game::stepClock_`)
         std::function<void()> code;
+        double every = -1.0;     // API-35 : `repeat`, its time (0 : each step) ; below 0 : once (`after`)
+        std::uint64_t order = 0; // the order of the calls (`waitOrder_`) : kept by a repeat
     };
     std::vector<Wait> waits_;
+    std::uint64_t waitOrder_ = 0;
+    void addWait(const char *call, float seconds, std::function<void()> code, double every);
 };
 
 // ── Monitor ──────────────────────────────────────────────────────────────────
@@ -1407,15 +1475,39 @@ class Monitor : public Scene
 };
 
 // ── Game ─────────────────────────────────────────────────────────────────────
+// API-35 : how the code of the GAME was built, whatever the build of the engine it links. `Final` : the final build
+// (`make release`, `orosmo build --release` : the game is compiled with `NDEBUG`) ; `Debug` : debug and dev builds.
+enum class GameBuild : std::uint8_t
+{
+    Debug,
+    Final,
+};
+namespace detail
+{
+// The build of the code that includes this header, read where `Game` is made (the default argument of its constructors is
+// evaluated by the caller : `main` of the game). Not `inline` : each translation unit has its own (internal linkage), so the
+// engine compiled otherwise (the tests link a release engine) cannot lend its value.
+#if defined(NDEBUG)
+constexpr GameBuild kGameBuildHere = GameBuild::Final;
+#else
+constexpr GameBuild kGameBuildHere = GameBuild::Debug;
+#endif
+} // namespace detail
+
 class Game
 {
   public:
-    // `argc` / `argv` give the command line options (--help lists them).
-    explicit Game(std::string title, int argc = 0, char **argv = nullptr)
-        : Game(simpleSettings(std::move(title)), argc, argv)
+    // `argc` / `argv` give the command line options (--help lists them). `build` : leave it out, the game's own build is taken
+    // (`NDEBUG` where `Game` is made) ; given, it is for tests (a final build that passes `Debug` turns its guards off on purpose).
+    explicit Game(std::string title, int argc = 0, char **argv = nullptr, GameBuild build = detail::kGameBuildHere)
+        : Game(simpleSettings(std::move(title)), argc, argv, build)
     {
     }
-    explicit Game(orosmo::app::ApplicationSettings settings, int argc = 0, char **argv = nullptr);
+    explicit Game(orosmo::app::ApplicationSettings settings, int argc = 0, char **argv = nullptr,
+                  GameBuild build = detail::kGameBuildHere);
+    // API-35 : the build of the game, as given at its making. `Final` refuses the debug launch options (`--desync-delay`,
+    // `--desync-seed`) even when `setDebugTools(true)` keeps the debug tools.
+    GameBuild build() const noexcept { return build_; }
     // `defaultSettings`, without the game library when the project has none (no src/game/) : nothing to warn about.
     static orosmo::app::ApplicationSettings simpleSettings(std::string title)
     {
@@ -1838,6 +1930,7 @@ class Game
     AssetFiles assetFiles_ = AssetFiles::Auto;
     int argc_ = 0;
     char **argv_ = nullptr;
+    GameBuild build_ = GameBuild::Debug; // API-35 : given by the constructor, from the game's code
     ShadowQuality shadowQuality_ = ShadowQuality::High;
     bool shadowQualityAsked_ = false; // `enableShadows` was called
     float shadowMaxDistance_ = 0.0f;
@@ -1926,8 +2019,8 @@ class Game
     Scene *collecting_ = nullptr; // in its `desyncStart`
     double desyncClock_ = 0.0;    // seconds since `desyncStart`
     std::uint64_t desyncFrame_ = 0; // the picture of `desyncStart`
-    // The debug delay (`--desync-delay`, `--desync-seed`, launch options only, debug tools on) : what `desyncStart` asked
-    // arrives `low` to `high` seconds after it, or never (`loadNow` only).
+    // The debug delay (`--desync-delay`, `--desync-seed`, launch options only, debug tools on, not a final build of the game,
+    // API-35) : what `desyncStart` asked arrives `low` to `high` seconds after it, or never (`loadNow` only).
     struct DesyncDelay
     {
         bool on = false;
