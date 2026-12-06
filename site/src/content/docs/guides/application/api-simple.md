@@ -1288,8 +1288,8 @@ Dessinés seuls, un appel chacun : les modèles (un par maillage du modèle), le
 
 ## Limites
 
-- Animation : une seule animation à la fois par modèle (les couches, `playOn`, `playOver`, `.layer`, `.keep`, viendront au lot
-  2) ; un modèle caché, inactif ou dont le niveau de détail n'a pas le clip ne fait pas avancer son clip ; pas d'appel à chaque
+- Animation : la couche du corps entier ne mélange que deux poses, un fondu lancé pendant un fondu peut donc sauter un peu ; ni
+  le poids ni les os d'une couche ne changent après la lecture (G850 à G856) ; un modèle caché, inactif ou dont le niveau de détail n'a pas le clip ne fait pas avancer son clip ; pas d'appel à chaque
   tour d'un clip en boucle (G830 à G839).
 - Attentes : ni `after`, ni `repeat`, ni `every` ne s'arrêtent avant la fin de la scène ; `repeat` est précis à un pas et
   tourne au plus une fois par pas ; un `Random` n'expose pas son état pour une sauvegarde (G801 à G803).
