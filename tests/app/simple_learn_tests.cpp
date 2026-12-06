@@ -384,9 +384,10 @@ struct Driven36
     std::unique_ptr<Game> game;
     std::unique_ptr<app::Application> application;
 
-    Driven36(rhi::Backend backend, const Project36 &project, bool learn = true)
+    // `build` : API-35, les tests sont compilés avec NDEBUG (une version finale par défaut) : le jeu d'un debug est donné.
+    Driven36(rhi::Backend backend, const Project36 &project, bool learn = true, GameBuild build = GameBuild::Debug)
     {
-        game = std::make_unique<Game>(settings36(backend, &clock));
+        game = std::make_unique<Game>(settings36(backend, &clock), 0, nullptr, build);
         game->setAssetDirectory(project.assets).setAssetFiles(AssetFiles::Sources);
         game->enableShadows();
         game->setLearnPreload(learn);
@@ -542,7 +543,7 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-36 relearn: learns even when learning is off ; refused without the debug tools")
+    TEST_CASE("API-36 relearn: learns even when learning is off ; refused without the debug tools or in the final build")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
         {
@@ -564,7 +565,19 @@ TEST_SUITE("app/simple/gpu")
                 Driven36 d(backend, project, false);
                 d.game->setDebugTools(false);
                 d.game->relearnAll();
-                const Said36 refused{"refused, ignored"};
+                const Said36 refused{"the debug tools are off (Game::setDebugTools(false)) : refused, ignored"};
+                d.start("menu");
+                CHECK(refused.now() == 1);
+                d.frame();
+                d.playLevel();
+                CHECK_FALSE(fs::exists(project.file("level")));
+            }
+            {
+                // API-35 : la version finale du jeu refuse, même avec les outils de debug.
+                Driven36 d(backend, project, false, GameBuild::Final);
+                CHECK(d.game->build() == GameBuild::Final);
+                d.game->relearn("level");
+                const Said36 refused{"not in the final build of the game"};
                 d.start("menu");
                 CHECK(refused.now() == 1);
                 d.frame();

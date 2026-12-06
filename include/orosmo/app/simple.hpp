@@ -1715,8 +1715,8 @@ class Game
     Game &setLearnPreload(bool on) noexcept;
     bool learnPreload() const;
     // API-36 : the next pass of `scene` replaces what was learned for it (copies too), even when little changed ; learns it even
-    // when `learnPreload` is off. Also `--relearn <scene>` (`--relearn all` : every scene played in this run). Debug tools on only
-    // (`debugToolsEnabled` at attach : debug and dev builds) ; otherwise a warning. Unlike `testScenes` (every scene, a few
+    // when `learnPreload` is off. Also `--relearn <scene>` (`--relearn all` : every scene played in this run). Debug and dev builds
+    // of the game only (`build()`, then `debugToolsEnabled` at attach, as `--desync-delay`) ; otherwise a warning. Unlike `testScenes` (every scene, a few
     // pictures without input, then quits), the game is played as usual : what the player reaches in `start` and `desyncStart`
     // is learned. Before `run` / `attach`, or later (its next end).
     Game &relearn(std::string_view scene);

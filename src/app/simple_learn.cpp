@@ -620,10 +620,12 @@ void Game::learnAttach(const std::string &firstScene)
     const bool compiled = assetFiles() == AssetFiles::Compiled;
     if (l.wanted)
         l.on = *l.wanted;
+    else if (build_ == GameBuild::Final)
+        l.on = false; // API-35 : the final build of the game plays : it learns nothing
     else
     {
 #if defined(NDEBUG)
-        l.on = false; // the final build plays : it learns nothing
+        l.on = false; // the engine of a final build : it learns nothing
 #else
         // `OROSMO_PRELOAD` of the project (config.mk, then config.local.mk ; the environment first, as make takes it).
         const fs::path project = assetDirectory().parent_path();
@@ -649,10 +651,15 @@ void Game::learnAttach(const std::string &firstScene)
         l.relearnAll = false;
         l.testPictures = 0;
     }
-    l.relearnAllowed = debugToolsEnabled();
+    // API-35's rule (as `--desync-delay`) : the build of the game (`NDEBUG` where `Game` was made), then the debug tools.
+    l.relearnAllowed = build_ == GameBuild::Debug && debugToolsEnabled();
     if ((!l.relearn.empty() || l.relearnAll) && !l.relearnAllowed)
     {
-        LOG_WARNING("--relearn, Game::relearn: the debug tools are off (final build, or Game::setDebugTools(false)) : refused, ignored");
+        if (build_ == GameBuild::Final)
+            LOG_WARNING("--relearn, Game::relearn: not in the final build of the game (make release, orosmo build --release), even with "
+                        "Game::setDebugTools(true) : refused, ignored");
+        else
+            LOG_WARNING("--relearn, Game::relearn: the debug tools are off (Game::setDebugTools(false)) : refused, ignored");
         l.relearn.clear();
         l.relearnAll = false;
     }
