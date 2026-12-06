@@ -688,4 +688,90 @@ TEST_SUITE("anim/animated-model")
         CHECK(((*arm)->pose().nodes[1].rotation == rest.nodes[1].rotation));
         CHECK((errorOf((*arm)->stop(std::numeric_limits<float>::infinity())) == ErrorCode::kInvalidArgument));
     }
+
+    TEST_CASE("API-39 (frozen before the layers) the player: poses of a play, a fade, a fade to rest and a carried playback, node by node")
+    {
+        // Règle 2 : la pose rendue par le lecteur à un seul clip (et son fondu) avant l'arrivée des couches (lot 2), calculée ici
+        // à la main depuis les clips (`Clip::sample` sur la pose de repos, `blendPoses`) : les couches ne doivent rien y changer.
+        tests::TempDir dir("animated_model");
+        const std::vector<Backend> backends = tests::backendsToRun();
+        if (backends.empty())
+        {
+            MESSAGE("no GPU device: skipped");
+            return;
+        }
+        Gpu gpu(backends.front());
+        REQUIRE(gpu.device);
+        auto context = rd::RenderContext::create(*gpu.device, shaderDir());
+        auto arm = an::AnimatedModel::create(*context, writeArm(dir.path));
+        auto other = an::AnimatedModel::create(*context, writeArm(dir.path));
+        REQUIRE(arm.has_value());
+        REQUIRE(other.has_value());
+        const an::Pose rest = an::restPose((*arm)->model());
+        const auto &clips = (*arm)->clips();
+        const auto sampled = [&](std::size_t clip, float time) {
+            an::Pose pose = rest;
+            REQUIRE(clips[clip].sample(time, pose).has_value());
+            return pose;
+        };
+        const auto same = [](const an::Pose &a, const an::Pose &b) {
+            REQUIRE(a.nodes.size() == b.nodes.size());
+            for (std::size_t n = 0; n < a.nodes.size(); ++n)
+            {
+                INFO("node ", n);
+                CHECK(a.nodes[n].rotation.x == doctest::Approx(b.nodes[n].rotation.x).epsilon(1e-5));
+                CHECK(a.nodes[n].rotation.y == doctest::Approx(b.nodes[n].rotation.y).epsilon(1e-5));
+                CHECK(a.nodes[n].rotation.z == doctest::Approx(b.nodes[n].rotation.z).epsilon(1e-5));
+                CHECK(a.nodes[n].rotation.w == doctest::Approx(b.nodes[n].rotation.w).epsilon(1e-5));
+                CHECK(a.nodes[n].translation == b.nodes[n].translation);
+                CHECK(a.nodes[n].scale == b.nodes[n].scale);
+            }
+        };
+
+        REQUIRE((*arm)->play("bend").has_value()); // en boucle par défaut (PlayOptions)
+        same((*arm)->pose(), sampled(0, 0.0f));
+        REQUIRE((*arm)->update(0.3f).has_value());
+        same((*arm)->pose(), sampled(0, 0.3f));
+        REQUIRE((*arm)->crossFade("twist", 0.5f).has_value());
+        REQUIRE((*arm)->update(0.2f).has_value());
+        same((*arm)->pose(), *an::blendPoses(sampled(0, 0.5f), sampled(1, 0.2f), 0.4f));
+        REQUIRE((*arm)->update(0.4f).has_value());
+        CHECK_FALSE((*arm)->inTransition());
+        same((*arm)->pose(), sampled(1, 0.6f));
+        REQUIRE((*arm)->stop(0.4f).has_value());
+        REQUIRE((*arm)->update(0.1f).has_value());
+        same((*arm)->pose(), *an::blendPoses(sampled(1, 0.7f), rest, 0.25f));
+
+        // L'état porté : champs du fondu vers le repos, et la même pose sur l'autre modèle.
+        const an::Playback state = (*arm)->playback();
+        CHECK(state.clip.empty());
+        CHECK(state.from == "twist");
+        CHECK(state.fromTime == doctest::Approx(0.7f));
+        CHECK(state.fadeElapsed == doctest::Approx(0.1f));
+        CHECK(state.fadeDuration == doctest::Approx(0.4f));
+        CHECK_FALSE(state.paused);
+        REQUIRE((*other)->setPlayback(state).has_value());
+        same((*other)->pose(), (*arm)->pose());
+        REQUIRE((*arm)->update(0.5f).has_value());
+        REQUIRE((*other)->update(0.5f).has_value());
+        same((*arm)->pose(), rest);
+        same((*other)->pose(), rest);
+        CHECK_FALSE((*arm)->inTransition());
+
+        // Joué une fois à rebours depuis 0 : le temps reste à 0, ce n'est pas une fin.
+        REQUIRE((*arm)->play("bend", {.loop = an::LoopMode::kOnce, .speed = -1.0f}).has_value());
+        REQUIRE((*arm)->update(0.5f).has_value());
+        CHECK((*arm)->currentTime() == 0.0f);
+        CHECK_FALSE((*arm)->finished());
+        // Une pose imposée arrête le lecteur ; `update` la garde ; `stop()` rend le repos.
+        an::Pose pose = rest;
+        pose.nodes[1].rotation = glm::angleAxis(0.4f, Vec3(0, 1, 0));
+        REQUIRE((*arm)->setPose(pose).has_value());
+        REQUIRE((*arm)->update(0.5f).has_value());
+        same((*arm)->pose(), pose);
+        REQUIRE((*arm)->stop().has_value());
+        same((*arm)->pose(), rest);
+        CHECK((*arm)->playback().clip.empty());
+        CHECK((*arm)->playback().from.empty());
+    }
 }

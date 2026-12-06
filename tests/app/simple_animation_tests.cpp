@@ -597,4 +597,68 @@ TEST_SUITE("app/simple/gpu")
             CHECK(d.game.error().empty());
         }
     }
+
+    TEST_CASE("API-39 (frozen before the layers) several plays in one picture, the order of the Stopped ends, stopAnimations and a replaced handle")
+    {
+        // Règle 2 : le comportement du lot 1 que les couches (lot 2) ne doivent pas changer pour un jeu qui ne s'en sert pas.
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven39 d(backend);
+            Entity one{}, two{};
+            d.steps().start = [&](Scene &scene) {
+                Probe39 &s = static_cast<Probe39 &>(scene);
+                one = s.model(makeArm39());
+                two = s.model(makeArm39());
+            };
+            d.start();
+            Probe39 &s = d.scene();
+            const an::AnimatedModel *p1 = d.player(one);
+            const an::AnimatedModel *p2 = d.player(two);
+            REQUIRE(p1 != nullptr);
+            REQUIRE(p2 != nullptr);
+            CHECK_FALSE(s.stopAnimations(one)); // nothing played
+
+            // Ends that are not natural, said in the order they happened : the replaced « two », then the stopped « one ».
+            std::vector<int> order;
+            s.play(one, "bend").loop().onEnd([&order](AnimationEnd why) { order.push_back(why == AnimationEnd::Stopped ? 1 : -1); });
+            const Animation first = s.play(two, "bend").onEnd([&order](AnimationEnd why) { order.push_back(why == AnimationEnd::Stopped ? 2 : -2); });
+            d.frames(5);
+            s.play(two, "twist", 0.2f);
+            CHECK(s.stopAnimation(one, "bend"));
+            d.frames(1);
+            CHECK(order == std::vector<int>{2, 1});
+
+            // Three plays in one picture : the last one wins, with its chain ; the first handle no longer changes anything.
+            s.play(two, "bend").loop();
+            s.play(two, "twist").speed(2.0f);
+            const Animation last = s.play(two, "bend", 0.3f).speed(0.5f);
+            CHECK(s.animation(two) == "bend");
+            CHECK(p2->playOptions().speed == 0.5f);
+            CHECK(p2->playOptions().loop == an::LoopMode::kOnce);
+            CHECK(p2->inTransition());
+            const Said39 replaced{"Animation::loop: this play of the model was replaced"};
+            first.loop();
+            CHECK(replaced.now() == 1);
+            CHECK(p2->playOptions().loop == an::LoopMode::kOnce);
+            last.loop();
+            CHECK(p2->playOptions().loop == an::LoopMode::kLoop);
+
+            // stopAnimations : true, then false (fading to rest) ; the handle of the stopped play does nothing.
+            d.frames(3);
+            CHECK(s.stopAnimations(two, 0.2f));
+            CHECK_FALSE(s.stopAnimations(two, 0.2f));
+            CHECK(p2->inTransition());
+            const Said39 stopped{"Animation::speed: this play of the model was replaced"};
+            last.speed(3.0f);
+            CHECK(stopped.now() == 1);
+            d.frames(20);
+            CHECK_FALSE(p2->inTransition());
+            CHECK(s.animation(two).empty());
+            CHECK(s.animationTime(two) == 0.0f);
+            CHECK(p1->current().empty());
+            CHECK(d.game.error().empty());
+        }
+    }
 }
