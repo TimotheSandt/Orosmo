@@ -225,7 +225,7 @@ TEST_SUITE("app/simple")
             game.addScene("Boss 2", [] { return std::make_unique<Scene>(); });
             CHECK(game.learnedPreloadFile("level") ==
                   (compiled ? directory.path / "out" / "preload" / "level.preload.asset" : assets / "preload" / "level.preload.json"));
-            CHECK(game.learnedPreloadFile("Boss 2").filename().string().starts_with("%42oss%202.preload."));
+            CHECK(game.learnedPreloadFile("Boss 2").filename().string().starts_with("Boss 2.preload.")); // API-38 : le nom lisible
             const Preload learned = game.learnedPreload("level"); // `start`, puis `desyncStart`
             REQUIRE(learned.items().size() == 2);
             CHECK(learned.items()[0].kind == Preload::Kind::Model);
@@ -247,6 +247,56 @@ TEST_SUITE("app/simple")
             CHECK(err.str().find("old-level.preload.") != std::string::npos); // le fichier d'aucune scène
             CHECK(err.str().find("the file of no scene") != std::string::npos);
         }
+    }
+
+    TEST_CASE("API-38 run refuses, before the window, scene names that differ only by case or cannot be file names, and says what to change")
+    {
+        const auto refused = [](const std::vector<std::string> &names, const std::vector<std::string> &said) {
+            CAPTURE(names.size());
+            Game game("api-38");
+            for (const std::string &name : names)
+                game.addScene(name, [] { return std::make_unique<Scene>(); });
+            std::ostringstream err;
+            std::streambuf *old = std::cerr.rdbuf(err.rdbuf());
+            const int code = game.run(names.front());
+            std::cerr.rdbuf(old);
+            CAPTURE(err.str());
+            CHECK(code == EXIT_FAILURE);
+            for (const std::string &text : said)
+                CHECK(err.str().find(text) != std::string::npos);
+        };
+        refused({"menu", "Menu"}, {"\"Menu\" and \"menu\"", "differ only by case", "rename one of them"});
+        refused({"Niveau \xC3\xA9t\xC3\xA9", "NIVEAU \xC3\x89T\xC3\x89"}, {"differ only by case"});
+        refused({"menu", "menu/options"}, {"\"menu/options\"", "'/'", "remove or replace it"});
+        refused({"menu", "con"}, {"a reserved file name on Windows", "\"con_\" for instance"});
+        refused({"menu", "level "}, {"ends with a space"});
+        refused({"menu", "a..b", ".."}, {"\"..\"", "starts with '.'"});
+    }
+
+    TEST_CASE("API-38 a compiled build reads an old %XX .preload.asset when the new one is not there")
+    {
+        tests::TempDir directory{"api38"};
+        const fs::path out = directory.path / "out";
+        LearnedScene boss = scene36({item36(AKind::Model, "boss.glb", 3)});
+        boss.scene = "Boss 2";
+        const auto bytes = as::compilePreload(boss);
+        REQUIRE(bytes.has_value());
+        fs::create_directories(out / "preload");
+        std::ofstream(out / "preload" / "%42oss%202.preload.asset", std::ios::binary)
+            .write(reinterpret_cast<const char *>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
+        Game game("api-38");
+        game.setAssetDirectory(out).setAssetFiles(AssetFiles::Compiled);
+        game.addScene("Boss 2", [] { return std::make_unique<Scene>(); });
+        CHECK(game.learnedPreloadFile("Boss 2") == out / "preload" / "%42oss%202.preload.asset");
+        const Preload learned = game.learnedPreload("Boss 2");
+        REQUIRE(learned.items().size() == 1);
+        CHECK(learned.items()[0].name == "boss.glb");
+        CHECK(learned.items()[0].copies == 3);
+        // Compilé de nouveau sous le nouveau nom : celui-là est lu.
+        std::ofstream(out / "preload" / "Boss 2.preload.asset", std::ios::binary)
+            .write(reinterpret_cast<const char *>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
+        CHECK(game.learnedPreloadFile("Boss 2") == out / "preload" / "Boss 2.preload.asset");
+        CHECK(game.learnedPreloadFile("a/b").empty()); // un nom refusé : pas de fichier
     }
 }
 
@@ -611,6 +661,57 @@ TEST_SUITE("app/simple/gpu")
             CHECK(project.learned("level").desync == std::vector<LearnedItem>{item36(AKind::Group, "rochers")});
             CHECK(project.learned("menu").start.empty());
             CHECK(d.game->sceneAnalysed("level"));
+            d.frame();
+            CHECK(d.game->error().empty());
+        }
+    }
+
+    TEST_CASE("API-38 at the start: an old %XX file renamed once to the name of its scene ; capitals and accents give a readable file")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Project36 project;
+            const std::string ete = "Niveau \xC3\xA9t\xC3\xA9";
+            LearnedScene level = scene36({item36(AKind::Model, "tree.glb", 2)});
+            const fs::path old = project.assets / "preload" / "level.preload.json"; // sans majuscule : le même nom, rien à faire
+            writeFile36(old, as::writePreloadSource(level));
+            LearnedScene boss;
+            boss.scene = "Boss 2";
+            boss.start = {item36(AKind::Model, "boss.glb")};
+            writeFile36(project.assets / "preload" / "%42oss%202.preload.json", as::writePreloadSource(boss));
+            LearnedScene both;
+            both.scene = "Credits";
+            writeFile36(project.assets / "preload" / "%43redits.preload.json", as::writePreloadSource(both)); // le nouveau est là aussi
+            writeFile36(project.assets / "preload" / "Credits.preload.json", as::writePreloadSource(both));
+            Driven36 d(backend, project, true);
+            d.game->addScene<Menu36>("Boss 2").addScene<Menu36>(ete).addScene<Menu36>("Credits");
+            const Said36 renamed{"%42oss%202.preload.json renamed"};
+            const Said36 twice{"%43redits.preload.json: the old name (%XX, before API-38) of scene 'Credits', whose file"};
+            d.start("menu");
+            CHECK(renamed.now() == 1);
+            CHECK(twice.now() == 1);
+            CHECK_FALSE(fs::exists(project.assets / "preload" / "%42oss%202.preload.json"));
+            REQUIRE(fs::exists(project.file("Boss 2")));
+            CHECK(project.learned("Boss 2").start == std::vector<LearnedItem>{item36(AKind::Model, "boss.glb")});
+            CHECK(d.game->sceneAnalysed("Boss 2"));
+            CHECK(fs::exists(project.assets / "preload" / "%43redits.preload.json")); // laissé : le nouveau l'emporte
+            CHECK(fs::exists(old));
+            // Une scène au nom accentué, jouée puis quittée : son fichier porte son nom, lisible.
+            d.seen().change = ete;
+            d.frames(3);
+            REQUIRE(d.game->sceneName() == ete);
+            d.seen().change = "menu";
+            d.frames(3);
+            REQUIRE(d.game->sceneName() == "menu");
+            CHECK(fs::exists(project.assets / "preload" / as::utf8Path(ete + ".preload.json")));
+            CHECK(project.learned(ete).scene == ete);
+            // Redémarré : plus rien à renommer.
+            d.game->detach();
+            d.application.reset();
+            const Said36 again{".preload.json renamed"};
+            d.start("menu");
+            CHECK(again.now() == 0);
             d.frame();
             CHECK(d.game->error().empty());
         }

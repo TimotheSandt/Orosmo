@@ -730,6 +730,11 @@ int Game::run(const std::string &firstScene)
         std::cerr << "run: no scene named '" << firstScene << "' (see addScene)\n";
         return EXIT_FAILURE;
     }
+    if (auto names = checkSceneNames(); !names) // API-38 : before the window (the scenes of the game library : at attach)
+    {
+        std::cerr << "run: " << names.error().message << '\n';
+        return EXIT_FAILURE;
+    }
     if (const int checked = learnOptions(); checked >= 0) // API-33 : --check-preload (no window), --test-scenes
         return checked;
     static char fallbackName[] = "game";
@@ -749,6 +754,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         return std::unexpected(listed.error());
     if (!factories_.contains(firstScene))
         return orosmo::core::makeError(ErrorCode::kNotFound, "no scene named '" + firstScene + "' (see addScene)");
+    if (auto names = checkSceneNames(); !names) // API-38 : their preload files are named after them
+        return std::unexpected(names.error());
     if (app_ != nullptr) // its objects and meshes belong to that application : detach first
         return orosmo::core::makeError(ErrorCode::kBusy, "Game::attach: already attached (detach first)");
     app_ = &application;

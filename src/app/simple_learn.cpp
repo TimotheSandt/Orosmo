@@ -321,7 +321,7 @@ template <typename Scenes> std::vector<std::string> orphansIn(const fs::path &fo
         return out;
     for (const fs::directory_entry &entry : fs::directory_iterator(folder, ignored))
     {
-        const std::string file = entry.path().filename().string();
+        const std::string file = as::utf8Name(entry.path());
         if (!entry.is_regular_file(ignored) || file.size() <= suffix.size() || !file.ends_with(suffix))
             continue;
         const auto scene = as::sceneOfPreloadStem(std::string_view(file).substr(0, file.size() - suffix.size()));
@@ -330,6 +330,52 @@ template <typename Scenes> std::vector<std::string> orphansIn(const fs::path &fo
     }
     std::ranges::sort(out);
     return out;
+}
+
+// API-38 : the files named the old way (%XX, API-36) take the name of their scene, once (the builds that read the sources). A
+// file of that name already there wins (the old one is left, a warning) ; a scene whose name is refused now keeps its old file.
+void renameLegacyFiles(const fs::path &folder)
+{
+    std::error_code ignored;
+    if (!fs::is_directory(folder, ignored))
+        return;
+    const std::string_view suffix = as::kPreloadSourceSuffix;
+    std::vector<fs::path> old;
+    for (const fs::directory_entry &entry : fs::directory_iterator(folder, ignored))
+    {
+        const std::string file = as::utf8Name(entry.path());
+        if (entry.is_regular_file(ignored) && file.size() > suffix.size() && file.ends_with(suffix) && file.find('%') != std::string::npos)
+            old.push_back(entry.path());
+    }
+    std::ranges::sort(old);
+    for (const fs::path &path : old)
+    {
+        const std::string file = as::utf8Name(path);
+        const auto scene = as::sceneOfLegacyPreloadStem(std::string_view(file).substr(0, file.size() - suffix.size()));
+        if (!scene)
+            continue; // not the old form : a file of no scene (said with the others)
+        if (auto checked = as::checkSceneName(*scene); !checked)
+        {
+            LOG_WARNING("preload: ", path.string(), ": the old name (%XX, before API-38) of a scene whose name is refused now (",
+                        checked.error().message, ") : not renamed");
+            continue;
+        }
+        const fs::path renamed = folder / as::utf8Path(*scene + std::string(suffix));
+        if (fs::exists(renamed, ignored))
+        {
+            LOG_WARNING("preload: ", path.string(), ": the old name (%XX, before API-38) of scene '", *scene, "', whose file ",
+                        renamed.string(), " is there too : the new one is used ; delete the old one");
+            continue;
+        }
+        std::error_code error;
+        fs::rename(path, renamed, error);
+        if (error)
+            LOG_WARNING("preload: cannot rename ", path.string(), " to ", renamed.string(), " (", error.message(),
+                        ") : rename it by hand (the files carry the name of their scene since API-38)");
+        else
+            LOG_WARNING("preload: ", path.string(), " renamed ", renamed.string(),
+                        " (the files carry the name of their scene since API-38) : commit the change");
+    }
 }
 
 } // namespace
@@ -393,8 +439,28 @@ bool Game::testingScenes() const noexcept { return learning_ && learning_->testi
 fs::path Game::learnedPreloadFile(std::string_view scene) const
 {
     const bool compiled = assetFiles() == AssetFiles::Compiled;
-    return assetDirectory() / as::kPreloadFolder /
-           (as::preloadFileStem(scene) + std::string(compiled ? as::kPreloadAssetSuffix : as::kPreloadSourceSuffix));
+    const std::string_view suffix = compiled ? as::kPreloadAssetSuffix : as::kPreloadSourceSuffix;
+    const fs::path folder = assetDirectory() / as::kPreloadFolder;
+    const std::string stem = as::preloadFileStem(scene);
+    if (stem.empty()) // API-38 : a name refused (`checkSceneName`) : no file
+        return {};
+    fs::path file = folder / as::utf8Path(stem + std::string(suffix));
+    if (compiled) // API-38 : compiled before the files took the name of their scene : the old one, until orosmo-assets runs again
+    {
+        std::error_code ignored;
+        if (fs::path old = folder / as::utf8Path(as::legacyPreloadFileStem(scene) + std::string(suffix)); old != file &&
+            !fs::exists(file, ignored) && fs::exists(old, ignored))
+            return old;
+    }
+    return file;
+}
+
+orosmo::core::Result<> Game::checkSceneNames() const
+{
+    std::vector<std::string> names;
+    for (const auto &[name, type] : factories_)
+        names.push_back(name);
+    return as::checkSceneNames(names);
 }
 
 Preload Game::learnedPreload(std::string_view scene) const
@@ -520,7 +586,7 @@ void Game::readLearned()
                 const std::string stem = as::preloadFileStem(name);
                 if (stem.empty())
                     continue;
-                const fs::path file = folder / (stem + std::string(as::kPreloadSourceSuffix));
+                const fs::path file = folder / as::utf8Path(stem + std::string(as::kPreloadSourceSuffix));
                 if (fs::exists(file, ignored))
                     continue; // already a file of its own : it wins
                 fs::create_directories(folder, ignored);
@@ -541,10 +607,16 @@ void Game::readLearned()
                         failed ? std::string() : std::string(" ; the old file is removed : commit the change"));
         }
     }
+    if (!compiled)
+        renameLegacyFiles(folder);
     for (const auto &[name, type] : factories_)
     {
         bool there = false;
-        auto read = readSceneFile(learnedPreloadFile(name), compiled, name, there);
+        const fs::path file = learnedPreloadFile(name);
+        if (compiled && as::utf8Name(file) != as::preloadFileStem(name) + std::string(as::kPreloadAssetSuffix))
+            LOG_WARNING("preload: ", file.string(), ": the old name (%XX, before API-38) of scene '", name, "' : read ; run orosmo-assets "
+                        "again (make assets) to compile it under its new name");
+        auto read = readSceneFile(file, compiled, name, there);
         if (there)
             l.there.insert(name);
         if (read)
@@ -554,7 +626,7 @@ void Game::readLearned()
     if (!compiled)
         if (const std::vector<std::string> orphans = orphansIn(folder, as::kPreloadSourceSuffix, factories_); !orphans.empty())
             LOG_WARNING("preload: ", folder.string(), ": ", joined(orphans), " : the file of no scene (renamed or removed ? rename the file : ",
-                        "the scene name, a-z 0-9 - _ kept and any other byte written %XX ; or delete it)");
+                        "the scene name followed by ", as::kPreloadSourceSuffix, " ; or delete it)");
 }
 
 int Game::learnOptions()
@@ -755,7 +827,7 @@ void Game::learnEnd()
     l.relearn.erase(scene);
     if (l.relearnAll)
         l.relearnedAll.insert(scene);
-    const fs::path file = assetDirectory() / as::kPreloadFolder / (as::preloadFileStem(scene) + std::string(as::kPreloadSourceSuffix));
+    const fs::path file = assetDirectory() / as::kPreloadFolder / as::utf8Path(as::preloadFileStem(scene) + std::string(as::kPreloadSourceSuffix));
     bool there = false;
     std::optional<detail::LearnedScene> known = readSceneFile(file, false, scene, there); // as it is now (another run, or by hand)
     if (!there && l.there.contains(scene))

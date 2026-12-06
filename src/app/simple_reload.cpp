@@ -11,6 +11,7 @@
 
 #include <orosmo/app/game_module.hpp>
 #include <orosmo/app/view_host.hpp>
+#include <orosmo/assets/preload_asset.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/ui/layout.hpp>
 #include <orosmo/ui/menus.hpp>
@@ -829,6 +830,25 @@ void Keeper::takeVersion(Game &game, Reloading &r, app::GameModule &module)
         notify(game, r.stats.lastError + "\nThe old scenes go on.", orosmo::ui::NotificationKind::kError);
         return;
     }
+    SceneList list;
+    std::bit_cast<void (*)(SceneList &)>(*symbol)(list);
+    {
+        // API-38 : the names of the new scenes are those of their preload files : a name refused keeps the old code.
+        std::vector<std::string> names;
+        for (const auto &[name, type] : game.factories_)
+            if (std::ranges::find(r.registered, name) == r.registered.end()) // added in main : still there
+                names.push_back(name);
+        for (const SceneCode &code : list.entries_)
+            if (!code.monitor)
+                names.push_back(code.name);
+        if (auto checked = orosmo::assets::checkSceneNames(names); !checked)
+        {
+            ++r.stats.failedReloads;
+            r.stats.lastError = checked.error().message;
+            notify(game, r.stats.lastError + "\nThe old scenes go on.", orosmo::ui::NotificationKind::kError);
+            return;
+        }
+    }
     // API-31 : the `onEnd` of the sounds may run code of the old library : dropped, whoever set them (`reloaded()` sets them
     // again). The waits of `after` go with the scenes rebuilt or restarted below. API-39 : the `onEnd` of the animations too.
     game.dropSoundCallbacks();
@@ -836,8 +856,6 @@ void Keeper::takeVersion(Game &game, Reloading &r, app::GameModule &module)
     // cancelled, the running ones waited for (`reloaded()` asks again).
     game.dropBackground(0);
     game.dropAnimationCallbacks();
-    SceneList list;
-    std::bit_cast<void (*)(SceneList &)>(*symbol)(list);
     if (std::shared_ptr<const void> code = module.retainCode())
         r.retained.push_back(std::move(code));
     const std::vector<SceneCode> old = std::exchange(r.list, {});

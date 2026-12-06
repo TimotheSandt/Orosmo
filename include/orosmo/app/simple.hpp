@@ -2093,7 +2093,12 @@ class Game
     bool sceneAnalysed(std::string_view scene) const;
     std::vector<std::string> scenesNotAnalysed() const; // among those of `addScene`, by name
     // The file of `scene` this build reads : `assetDirectory() / "preload" / <name>.preload.json` (sources), or `.preload.asset`
-    // (compiled). <name> : the scene name, a-z 0-9 - _ kept, any other byte written %XX (orosmo/assets/preload_asset.hpp).
+    // (compiled). API-38 : <name> is the name of the scene itself (`Niveau été.preload.json`). So a scene name must be a safe file
+    // name everywhere (orosmo/assets/preload_asset.hpp, `checkSceneName` : no `/ \ : * ? " < > | %` nor control character, no dot
+    // or space at either end except a dot inside, not a reserved name of Windows, 200 bytes at most), and two scene names may not
+    // differ only by case : `run` / `attach` refuse such scenes with what to change (a reload of the scenes keeps the old code).
+    // The old names (%XX, API-36) are renamed once by the builds that read the sources (a warning) ; a compiled build reads the
+    // old `.preload.asset` if the new one is not there (a warning : run orosmo-assets again). Empty for a name refused.
     std::filesystem::path learnedPreloadFile(std::string_view scene) const;
 
     // ── Debug tools (API-25, simple_debug.cpp) ──
@@ -2310,6 +2315,8 @@ class Game
     void addLearnedJobs(const std::string &scene, bool desync, const std::function<void(Preload::Kind, const std::string &, int)> &job) const;
     bool hasLearnedStart(std::string_view scene) const;
     void readLearned(); // the files of the scenes, the old file converted, the files of no scene named (attach)
+    // API-38 : the names of the scenes are those of their preload files : each a safe file name, no two equal but for case.
+    orosmo::core::Result<> checkSceneNames() const;
     int learnOptions(); // `run` : `--check-preload` (its exit code), `--test-scenes`, `--relearn` ; -1 : the game goes on
     void release(Scene &scene); // threads, `stop()`, view, objects, meshes
     // What the scene and the monitors keep about destroyed objects goes (`releasing` frees its own).

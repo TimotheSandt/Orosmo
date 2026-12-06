@@ -29,15 +29,6 @@ constexpr std::array<std::pair<PreloadKind, const char *>, 5> kKinds{{
     {PreloadKind::Sound, "sound"},
 }};
 
-bool kept(unsigned char c) noexcept { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'; }
-
-bool reserved(std::string_view stem) noexcept
-{
-    if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul")
-        return true;
-    return stem.size() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem[3] >= '1' && stem[3] <= '9';
-}
-
 int hexValue(char c) noexcept
 {
     if (c >= '0' && c <= '9')
@@ -141,14 +132,241 @@ std::optional<PreloadKind> preloadKindFrom(std::string_view name) noexcept
 
 // ── Nom de fichier ───────────────────────────────────────────────────────────
 
+namespace
+{
+
+// API-36 : l'ancienne forme (%XX), gardée pour reprendre les fichiers déjà écrits.
+bool legacyKept(unsigned char c) noexcept { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'; }
+
+bool legacyReserved(std::string_view stem) noexcept
+{
+    if (stem == "con" || stem == "prn" || stem == "aux" || stem == "nul")
+        return true;
+    return stem.size() == 4 && (stem.starts_with("com") || stem.starts_with("lpt")) && stem[3] >= '1' && stem[3] <= '9';
+}
+
+// Le point de code UTF-8 qui commence à `at` (avancé) ; nullopt : pas de l'UTF-8 (surlong, demi-paire, au-delà de U+10FFFF).
+std::optional<char32_t> nextCodePoint(std::string_view text, std::size_t &at) noexcept
+{
+    const auto byte = [&](std::size_t i) { return static_cast<unsigned char>(text[i]); };
+    const unsigned char first = byte(at);
+    std::size_t count = 0;
+    char32_t cp = 0;
+    if (first < 0x80)
+    {
+        ++at;
+        return first;
+    }
+    if ((first & 0xE0U) == 0xC0U)
+    {
+        count = 1;
+        cp = first & 0x1FU;
+    }
+    else if ((first & 0xF0U) == 0xE0U)
+    {
+        count = 2;
+        cp = first & 0x0FU;
+    }
+    else if ((first & 0xF8U) == 0xF0U)
+    {
+        count = 3;
+        cp = first & 0x07U;
+    }
+    else
+        return std::nullopt;
+    if (text.size() - at <= count)
+        return std::nullopt;
+    for (std::size_t i = 1; i <= count; ++i)
+    {
+        const unsigned char next = byte(at + i);
+        if ((next & 0xC0U) != 0x80U)
+            return std::nullopt;
+        cp = (cp << 6U) | (next & 0x3FU);
+    }
+    static constexpr char32_t kSmallest[] = {0, 0x80, 0x800, 0x10000};
+    if (cp < kSmallest[count] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+        return std::nullopt;
+    at += count + 1;
+    return cp;
+}
+
+// Ce que voit un disque sans casse (Windows, macOS) : les lettres ASCII, latines (Latin-1, Latin étendu A), grecques et
+// cyrilliques ramenées à la minuscule. Les autres écritures et les formes décomposées ne sont pas repliées (G842).
+char32_t folded(char32_t c) noexcept
+{
+    if (c >= 'A' && c <= 'Z')
+        return c + 32;
+    if ((c >= 0xC0 && c <= 0xDE && c != 0xD7))
+        return c + 32;
+    if (c == 0x178) // Ÿ
+        return 0xFF;
+    if ((c >= 0x100 && c <= 0x137) || (c >= 0x14A && c <= 0x177))
+        return c | 1U;
+    if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E))
+        return (c & 1U) != 0 ? c + 1 : c;
+    if (c >= 0x391 && c <= 0x3AB && c != 0x3A2)
+        return c + 32;
+    if (c >= 0x410 && c <= 0x42F)
+        return c + 32;
+    if (c >= 0x400 && c <= 0x40F)
+        return c + 80;
+    return c;
+}
+
+void appendUtf8(std::string &out, char32_t c)
+{
+    if (c < 0x80)
+        out += static_cast<char>(c);
+    else if (c < 0x800)
+    {
+        out += static_cast<char>(0xC0U | (c >> 6U));
+        out += static_cast<char>(0x80U | (c & 0x3FU));
+    }
+    else if (c < 0x10000)
+    {
+        out += static_cast<char>(0xE0U | (c >> 12U));
+        out += static_cast<char>(0x80U | ((c >> 6U) & 0x3FU));
+        out += static_cast<char>(0x80U | (c & 0x3FU));
+    }
+    else
+    {
+        out += static_cast<char>(0xF0U | (c >> 18U));
+        out += static_cast<char>(0x80U | ((c >> 12U) & 0x3FU));
+        out += static_cast<char>(0x80U | ((c >> 6U) & 0x3FU));
+        out += static_cast<char>(0x80U | (c & 0x3FU));
+    }
+}
+
+// Un nom réservé de Windows, quelle que soit la casse, pour la partie avant le premier point (`con.x.preload.json` l'est aussi) ;
+// les espaces de fin de cette partie ne comptent pas (`con .x` aussi).
+bool windowsReserved(std::string_view scene)
+{
+    std::string_view base = scene.substr(0, scene.find('.'));
+    while (!base.empty() && base.back() == ' ')
+        base.remove_suffix(1);
+    std::string lower;
+    for (const char c : base)
+        lower += (c >= 'A' && c <= 'Z') ? static_cast<char>(c + 32) : c;
+    if (lower == "con" || lower == "prn" || lower == "aux" || lower == "nul" || lower == "conin$" || lower == "conout$")
+        return true;
+    if (lower.starts_with("com") || lower.starts_with("lpt"))
+    {
+        const std::string_view digit = std::string_view(lower).substr(3);
+        // 1 à 9, et les chiffres en exposant ¹ ² ³ (U+00B9, U+00B2, U+00B3) que Windows réserve aussi.
+        return (digit.size() == 1 && digit[0] >= '1' && digit[0] <= '9') || digit == "\xC2\xB9" || digit == "\xC2\xB2" || digit == "\xC2\xB3";
+    }
+    return false;
+}
+
+std::string shown(unsigned char c)
+{
+    static constexpr char kHex[] = "0123456789ABCDEF";
+    if (c < 0x20 || c == 0x7F)
+        return std::string("\\x") + kHex[c >> 4U] + kHex[c & 0xFU] + " (a control character)";
+    return std::string("'") + static_cast<char>(c) + "'";
+}
+
+} // namespace
+
+core::Result<> checkSceneName(std::string_view scene)
+{
+    const auto refused = [&](const std::string &why) {
+        return makeError(ErrorCode::kInvalidArgument, "scene name " + quoted(std::string(scene)) + ": " + why);
+    };
+    if (scene.empty())
+        return refused("empty : a scene needs a name (its preload file is named after it)");
+    if (scene.size() > kMaxSceneNameBytes)
+        return refused(std::to_string(scene.size()) + " bytes, at most " + std::to_string(kMaxSceneNameBytes) +
+                       " (its preload file is named after it) : shorten it");
+    for (std::size_t at = 0; at < scene.size();)
+        if (!nextCodePoint(scene, at))
+            return refused("not UTF-8 : write the name in UTF-8");
+    for (const char c : scene)
+    {
+        const auto byte = static_cast<unsigned char>(c);
+        if (byte < 0x20 || byte == 0x7F || std::string_view(kRefusedInSceneNames).find(c) != std::string_view::npos)
+            return refused("the character " + shown(byte) + " cannot be in a file name on every system : remove or replace it (" +
+                           std::string(kRefusedInSceneNames) + " and the control characters are refused)");
+    }
+    if (scene.front() == '.')
+        return refused("starts with '.' (a hidden file, or . and ..) : remove the dot");
+    if (scene.front() == ' ' || scene.back() == ' ')
+        return refused(std::string(scene.front() == ' ' ? "starts" : "ends") + " with a space (Windows drops it at the end) : remove it");
+    if (scene.back() == '.')
+        return refused("ends with '.' (Windows drops it) : remove it");
+    if (windowsReserved(scene))
+        return refused("a reserved file name on Windows (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, CONIN$, CONOUT$, in any case, "
+                       "before any dot) : change it (\"" + std::string(scene.substr(0, scene.find('.'))) + "_\" for instance)");
+    return {};
+}
+
+std::string sceneNameKey(std::string_view scene)
+{
+    std::string out;
+    for (std::size_t at = 0; at < scene.size();)
+    {
+        const std::size_t from = at;
+        const auto cp = nextCodePoint(scene, at);
+        if (!cp)
+        {
+            out += scene[from]; // pas de l'UTF-8 : l'octet tel quel (le nom est refusé par ailleurs)
+            at = from + 1;
+            continue;
+        }
+        appendUtf8(out, folded(*cp));
+    }
+    return out;
+}
+
+core::Result<> checkSceneNames(std::span<const std::string> scenes)
+{
+    std::string problems;
+    const auto add = [&](const std::string &line) { problems += (problems.empty() ? "" : "\n") + line; };
+    std::map<std::string, std::vector<std::string>> byKey;
+    for (const std::string &scene : scenes)
+    {
+        if (auto checked = checkSceneName(scene); !checked)
+            add(checked.error().message);
+        auto &same = byKey[sceneNameKey(scene)];
+        if (std::ranges::find(same, scene) == same.end())
+            same.push_back(scene);
+    }
+    for (auto &[key, same] : byKey)
+        if (same.size() > 1)
+        {
+            std::ranges::sort(same); // the same message whatever the order of the scenes
+            std::string names;
+            for (const std::string &scene : same)
+                names += (names.empty() ? "" : " and ") + quoted(scene);
+            add("scene names " + names + " differ only by case : their preload files would be one on Windows and macOS : rename one of them");
+        }
+    if (!problems.empty())
+        return makeError(ErrorCode::kInvalidArgument, problems);
+    return {};
+}
+
 std::string preloadFileStem(std::string_view scene)
+{
+    if (!checkSceneName(scene))
+        return {};
+    return std::string(scene);
+}
+
+std::optional<std::string> sceneOfPreloadStem(std::string_view stem)
+{
+    if (!checkSceneName(stem))
+        return std::nullopt;
+    return std::string(stem);
+}
+
+std::string legacyPreloadFileStem(std::string_view scene)
 {
     static constexpr char kHex[] = "0123456789ABCDEF";
     std::string out;
     for (const char c : scene)
     {
         const auto byte = static_cast<unsigned char>(c);
-        if (kept(byte))
+        if (legacyKept(byte))
             out += c;
         else
         {
@@ -157,7 +375,7 @@ std::string preloadFileStem(std::string_view scene)
             out += kHex[byte & 0xFU];
         }
     }
-    if (reserved(out)) // `con.preload.json` est réservé sous Windows, quelle que soit l'extension
+    if (legacyReserved(out)) // `con.preload.json` est réservé sous Windows, quelle que soit l'extension
     {
         const auto first = static_cast<unsigned char>(out[0]);
         out = std::string("%") + kHex[first >> 4U] + kHex[first & 0xFU] + out.substr(1);
@@ -165,8 +383,10 @@ std::string preloadFileStem(std::string_view scene)
     return out;
 }
 
-std::optional<std::string> sceneOfPreloadStem(std::string_view stem)
+std::optional<std::string> sceneOfLegacyPreloadStem(std::string_view stem)
 {
+    if (stem.find('%') == std::string_view::npos) // sans `%` : les deux formes sont le même nom
+        return std::nullopt;
     std::string scene;
     for (std::size_t i = 0; i < stem.size(); ++i)
     {
@@ -184,9 +404,28 @@ std::optional<std::string> sceneOfPreloadStem(std::string_view stem)
         scene += static_cast<char>((high << 4) | low);
         i += 2;
     }
-    if (scene.empty() || preloadFileStem(scene) != stem) // seulement la forme écrite : une seule par scène
+    if (scene.empty() || legacyPreloadFileStem(scene) != stem) // seulement la forme écrite : une seule par scène
         return std::nullopt;
     return scene;
+}
+
+std::filesystem::path utf8Path(std::string_view name)
+{
+    std::u8string text;
+    text.reserve(name.size());
+    for (const char c : name)
+        text += static_cast<char8_t>(c);
+    return std::filesystem::path(text);
+}
+
+std::string utf8Name(const std::filesystem::path &path)
+{
+    const std::u8string text = path.filename().u8string();
+    std::string out;
+    out.reserve(text.size());
+    for (const char8_t c : text)
+        out += static_cast<char>(c);
+    return out;
 }
 
 // ── Source JSON ──────────────────────────────────────────────────────────────
