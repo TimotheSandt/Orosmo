@@ -858,7 +858,7 @@ struct Arene : Scene
     void start() override
     {
         boss = model("boss.glb", {.position = {0, 0, -30}}).setName("boss").setActive(false);   // là, mais pas encore
-        play(boss, "rugir");                     // demandé maintenant : l'animation attend, figée
+        play(boss, "rugir").loop();              // demandé maintenant : l'animation attend, figée
         playSoundOn("souffle.ogg", boss, Loop);  // le son aussi attend, en pause
     }
     void update(float) override
@@ -898,11 +898,67 @@ l'animation repart du même temps.
 ```cpp
 cube({.position = {0, 1, 0}, .texture = "caisse.png"});          // PNG, JPEG ou KTX2 ; `color` la teinte
 const Entity heros = model("heros.glb", {.position = {2, 0, 0}}); // glTF, avec ses textures et animations
-play(heros, "marche");                                            // en boucle ; play(heros, "saut", false) : une fois
+play(heros, "marche").loop();                                     // en boucle ; play(heros, "saut") : une fois
 for (const std::string &nom : animations(heros)) { }
 ```
 
 Les chemins relatifs sont cherchés depuis le programme, puis dans ses ressources.
+
+## Animer un modèle
+
+`play(modèle, "clip")` joue un clip du fichier glTF **une fois**, à la place de tout ce que joue le modèle ; à la fin, sa
+dernière pose est tenue. Le troisième argument est un **fondu** en secondes depuis ce qui était montré (0 : coupe nette). Ce que
+rend `play` se règle par appels **chaînés**, comme une [`Entity`](#objets-chaînés--entity) : `.loop()` pour boucler,
+`.speed(x)` pour la vitesse, `.onEnd(code)` pour la suite. Oro qui marche, s'arrête, salue et repart :
+
+```cpp
+struct Promenade : Scene
+{
+    Entity oro{};
+    void start() override
+    {
+        sunLight({-0.5f, -0.8f, -0.4f});
+        oro = model("oro.glb");
+        play(oro, "marche").loop();                         // en boucle
+    }
+    void update(float) override
+    {
+        if (keyPressed(Key::Space) && animation(oro) == "marche")
+            arreterEtSaluer();
+    }
+    void arreterEtSaluer()
+    {
+        play(oro, "repos", 0.3f).loop();                    // fondu de 0,3 s de la marche au repos
+        after(1.0f, [this] {
+            play(oro, "salut", 0.2f).onEnd([this] {         // une fois, puis...
+                play(oro, "marche", 0.4f).loop();           // ...il repart
+            });
+        });
+    }
+};
+```
+
+- **Fin** : `onEnd` est appelé une fois quand un clip joué une fois arrive au bout tout seul, sur le fil principal, après
+  `update` (au plus une image après la fin). Jamais pour un clip en boucle, ni pour un clip arrêté ou remplacé par un autre
+  `play`. La seconde forme, `onEnd([this](AnimationEnd raison) { ... })`, est appelée à chaque fin avec `Finished` ou `Stopped`.
+  Comme pour les sons, l'`onEnd` est **oublié** au changement de scène, au rechargement des scènes (reposez-le dans
+  `reloaded()`) et à `detach`.
+- **Arrêt** : `stopAnimation(oro, "salut", 0.3f)` arrête le clip **par son nom** s'il est celui qui joue (sinon rien, et une
+  ligne dans le journal en debug) ; `stopAnimations(oro, 0.3f)` arrête ce qui joue. Le modèle revient à sa **pose de repos**
+  (celle de son fichier), tout de suite ou par un fondu de la durée donnée.
+- **État** : `animation(oro)` est le clip joué (vide : aucun ; un clip joué une fois et fini reste le clip joué),
+  `animationTime(oro)` son temps en secondes ; `pauseAnimation(oro)` / `resumeAnimation(oro)` / `animationPaused(oro)`. Un
+  nouveau `play` lève la pause.
+- **Chaîne** : les réglages s'appliquent ensemble, dans l'image du `play`, quel que soit leur ordre. Une poignée gardée
+  (`Animation salut = play(...)`) change encore `loop` et `speed` plus tard, tant qu'aucun autre `play` ne l'a remplacée.
+  `if (!play(oro, "salut"))` : le modèle n'a pas ce clip (message).
+- Les [niveaux de détail](#détail-selon-la-distance) jouent le clip du même nom, en phase : un fondu continue d'un niveau à
+  l'autre et la fin n'est dite qu'une fois. Un modèle demandé dans `desyncStart` reçoit son `play` et ses réglages à son
+  arrivée.
+
+**Changement depuis l'API-39** : `play(modèle, "clip")` bouclait ; il joue maintenant une fois. Écrivez
+`play(modèle, "clip").loop()` pour une boucle, et `play(modèle, "clip").loop().speed(0.5f)` à la place de l'ancienne forme
+`play(modèle, "clip", true, 0.5f)`, retirée.
 
 ## Objets et groupes décrits par des fichiers
 
@@ -1209,6 +1265,9 @@ Dessinés seuls, un appel chacun : les modèles (un par maillage du modèle), le
 
 ## Limites
 
+- Animation : une seule animation à la fois par modèle (les couches, `playOn`, `playOver`, `.layer`, `.keep`, viendront au lot
+  2) ; un modèle caché, inactif ou dont le niveau de détail n'a pas le clip ne fait pas avancer son clip ; pas d'appel à chaque
+  tour d'un clip en boucle (G830 à G839).
 - Attentes : ni `after`, ni `repeat`, ni `every` ne s'arrêtent avant la fin de la scène ; `repeat` est précis à un pas et
   tourne au plus une fois par pas ; un `Random` n'expose pas son état pour une sauvegarde (G801 à G803).
 - Son : les fichiers sont lus en entier en mémoire au premier appel (environ 23 Mo par minute de stéréo), sans lecture en

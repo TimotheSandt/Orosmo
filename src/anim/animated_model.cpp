@@ -303,11 +303,14 @@ core::Result<> AnimatedModel::update(float dt)
     {
         return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::update: the time step is not finite");
     }
-    dt = std::max(dt, 0.0f);
-    if (currentClip_ >= 0)
+    dt = paused_ ? 0.0f : std::max(dt, 0.0f);
+    if (currentClip_ >= 0 || previous_) // API-39 : un fondu vers la pose de repos avance aussi
     {
-        const Clip &cur = clips_[static_cast<std::size_t>(currentClip_)];
-        currentTime_ = advanceClipTime(currentTime_, dt * currentOptions_.speed, cur.duration(), currentOptions_.loop).time;
+        if (currentClip_ >= 0)
+        {
+            const Clip &cur = clips_[static_cast<std::size_t>(currentClip_)];
+            currentTime_ = advanceClipTime(currentTime_, dt * currentOptions_.speed, cur.duration(), currentOptions_.loop).time;
+        }
         if (previous_)
         {
             const Clip &prev = clips_[static_cast<std::size_t>(previous_->clip)];
@@ -332,6 +335,124 @@ core::Result<> AnimatedModel::stop()
     return setPose(rest_);
 }
 
+core::Result<> AnimatedModel::stop(float seconds)
+{
+    if (!std::isfinite(seconds))
+    {
+        return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::stop: the duration is not finite");
+    }
+    if (currentClip_ < 0 && previous_ && seconds > 0.0f)
+    {
+        return {}; // déjà en fondu vers la pose de repos
+    }
+    if (currentClip_ < 0 || !(seconds > 0.0f))
+    {
+        return stop();
+    }
+    previous_ = Playing{currentClip_, currentTime_, currentOptions_};
+    fadeElapsed_ = 0.0f;
+    fadeDuration_ = seconds;
+    currentClip_ = -1;
+    currentTime_ = 0.0f;
+    if (auto r = evaluate(); !r)
+    {
+        return r;
+    }
+    return applyPose();
+}
+
+core::Result<> AnimatedModel::setSpeed(float speed)
+{
+    if (!std::isfinite(speed))
+    {
+        return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::setSpeed: the speed is not finite");
+    }
+    if (currentClip_ >= 0)
+    {
+        currentOptions_.speed = speed;
+    }
+    return {};
+}
+
+void AnimatedModel::setLoop(LoopMode loop) noexcept
+{
+    if (currentClip_ >= 0)
+    {
+        currentOptions_.loop = loop;
+    }
+}
+
+bool AnimatedModel::finished() const noexcept
+{
+    if (currentClip_ < 0 || currentOptions_.loop != LoopMode::kOnce)
+    {
+        return false;
+    }
+    const float duration = clips_[static_cast<std::size_t>(currentClip_)].duration();
+    return duration <= 0.0f || currentTime_ >= duration;
+}
+
+Playback AnimatedModel::playback() const
+{
+    Playback out;
+    out.clip = current();
+    out.time = currentTime_;
+    out.options = currentOptions_;
+    if (previous_)
+    {
+        out.from = clips_[static_cast<std::size_t>(previous_->clip)].name();
+        out.fromTime = previous_->time;
+        out.fromOptions = previous_->options;
+        out.fadeElapsed = fadeElapsed_;
+        out.fadeDuration = fadeDuration_;
+    }
+    out.paused = paused_;
+    return out;
+}
+
+core::Result<> AnimatedModel::setPlayback(const Playback &state)
+{
+    for (const float value : {state.time, state.options.speed, state.fromTime, state.fromOptions.speed, state.fadeElapsed, state.fadeDuration})
+    {
+        if (!std::isfinite(value))
+        {
+            return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::setPlayback: a value is not finite");
+        }
+    }
+    paused_ = state.paused;
+    const int clip = state.clip.empty() ? -1 : clipIndex(state.clip);
+    const int from = state.from.empty() ? -1 : clipIndex(state.from);
+    const bool fading = from >= 0 && state.fadeElapsed < state.fadeDuration;
+    if (clip < 0 && (!state.clip.empty() || !fading))
+    {
+        return stop(); // un clip que ce modèle n'a pas, ou rien : pose de repos
+    }
+    // Temps ramené dans le clip de ce modèle (un clip plus court en boucle reprend à la même phase, comme `followPlayer`).
+    const auto within = [this](int index, float time, const PlayOptions &options) {
+        return advanceClipTime(time, 0.0f, clips_[static_cast<std::size_t>(index)].duration(), options.loop).time;
+    };
+    currentClip_ = clip;
+    currentOptions_ = state.options;
+    currentTime_ = clip >= 0 ? within(clip, state.time, state.options) : 0.0f;
+    if (fading)
+    {
+        previous_ = Playing{from, within(from, state.fromTime, state.fromOptions), state.fromOptions};
+        fadeElapsed_ = std::max(state.fadeElapsed, 0.0f);
+        fadeDuration_ = state.fadeDuration;
+    }
+    else
+    {
+        previous_.reset();
+        fadeElapsed_ = 0.0f;
+        fadeDuration_ = 0.0f;
+    }
+    if (auto r = evaluate(); !r)
+    {
+        return r;
+    }
+    return applyPose();
+}
+
 core::Result<> AnimatedModel::setPose(const Pose &pose)
 {
     if (pose.nodes.size() != rest_.nodes.size())
@@ -346,11 +467,15 @@ core::Result<> AnimatedModel::setPose(const Pose &pose)
 
 core::Result<> AnimatedModel::evaluate()
 {
-    // Même calcul que `StateMachine::evaluate` : chaque clip est échantillonné sur la pose de repos, puis mélangé.
+    // Même calcul que `StateMachine::evaluate` : chaque clip est échantillonné sur la pose de repos, puis mélangé. Sans clip
+    // courant (API-39, `stop(seconds)`) : le fondu va vers la pose de repos.
     Pose target = rest_;
-    if (auto r = clips_[static_cast<std::size_t>(currentClip_)].sample(currentTime_, target); !r)
+    if (currentClip_ >= 0)
     {
-        return r;
+        if (auto r = clips_[static_cast<std::size_t>(currentClip_)].sample(currentTime_, target); !r)
+        {
+            return r;
+        }
     }
     if (!previous_)
     {

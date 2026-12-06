@@ -36,4 +36,7 @@ struct ReloadProbe29
     int backgroundVersion = 0;
     int backgroundRearmed = 0;
     int backgroundWorkMs = 300; // how long the work of `start` lasts unless cancelled (read on the main thread, at `start`)
+    // API-39 : a model played once with `Animation::onEnd` by `start` (a glTF file given by the test ; empty : none).
+    std::string arm;
+    int animationEnds = 0;
 };

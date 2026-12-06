@@ -459,7 +459,7 @@ TEST_SUITE("app/simple/gpu")
                 s.placeCamera({0, 1, 4}, {0, 1, 0});
                 s.ambientLight(1.0f);
                 arm = s.model(makeArm34());
-                REQUIRE(s.play(arm, "bend", true, 0.25f)); // 4 s per turn : no loop back during the test
+                REQUIRE(s.play(arm, "bend").loop().speed(0.25f)); // 4 s per turn : no loop back during the test
             };
             d.start();
             d.frames(10);
@@ -472,7 +472,7 @@ TEST_SUITE("app/simple/gpu")
             arm.setActive(false);
             d.frames(30);
             CHECK(player->currentTime() == before); // frozen
-            d.scene().play(arm, "bend", true, 0.25f); // asked while inactive : from 0, still frozen
+            d.scene().play(arm, "bend").loop().speed(0.25f); // asked while inactive : from 0, still frozen
             d.frames(5);
             CHECK(player->currentTime() == 0.0f);
             arm.setActive(true);

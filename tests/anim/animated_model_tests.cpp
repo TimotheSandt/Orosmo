@@ -547,4 +547,145 @@ TEST_SUITE("anim/animated-model")
             }
         }
     }
+
+    TEST_CASE("API-39 (frozen before the change) the player: a clip played once holds its last pose, stop rests, followPlayer drops a fade")
+    {
+        tests::TempDir dir("animated_model");
+        const std::vector<Backend> backends = tests::backendsToRun();
+        if (backends.empty())
+        {
+            MESSAGE("no GPU device: skipped");
+            return;
+        }
+        Gpu gpu(backends.front());
+        REQUIRE(gpu.device);
+        auto context = rd::RenderContext::create(*gpu.device, shaderDir());
+        auto arm = an::AnimatedModel::create(*context, writeArm(dir.path));
+        auto other = an::AnimatedModel::create(*context, writeArm(dir.path));
+        REQUIRE(arm.has_value());
+        REQUIRE(other.has_value());
+        const an::Pose rest = an::restPose((*arm)->model());
+
+        // Joué une fois : le temps s'arrête à la durée, le clip reste le clip courant, sa dernière pose est tenue.
+        REQUIRE((*arm)->play("bend", {.loop = an::LoopMode::kOnce}).has_value());
+        REQUIRE((*arm)->update(0.6f).has_value());
+        REQUIRE((*arm)->update(0.6f).has_value());
+        CHECK((*arm)->current() == "bend");
+        CHECK((*arm)->currentTime() == doctest::Approx(1.0f));
+        const glm::quat held = (*arm)->pose().nodes[2].rotation;
+        REQUIRE((*arm)->update(5.0f).has_value());
+        CHECK(((*arm)->pose().nodes[2].rotation == held));
+        CHECK_FALSE((*arm)->inTransition());
+
+        // Fondu : poids = temps écoulé / durée, puis fini (plus de transition) ; pose entre les deux clips au milieu.
+        REQUIRE((*arm)->crossFade("twist", 0.4f).has_value());
+        CHECK((*arm)->inTransition());
+        CHECK((*arm)->blendWeight() == doctest::Approx(0.0f));
+        REQUIRE((*arm)->update(0.2f).has_value());
+        CHECK((*arm)->blendWeight() == doctest::Approx(0.5f));
+        CHECK((*arm)->current() == "twist");
+
+        // followPlayer reprend clip, temps et vitesse, sans le fondu (G614).
+        REQUIRE((*other)->followPlayer(**arm).has_value());
+        CHECK((*other)->current() == "twist");
+        CHECK((*other)->currentTime() == doctest::Approx((*arm)->currentTime()));
+        CHECK_FALSE((*other)->inTransition());
+
+        REQUIRE((*arm)->update(0.2f).has_value());
+        CHECK_FALSE((*arm)->inTransition());
+
+        // stop : plus de clip, pose de repos tout de suite, et `update` la garde.
+        REQUIRE((*arm)->stop().has_value());
+        CHECK((*arm)->current().empty());
+        CHECK_FALSE((*arm)->inTransition());
+        REQUIRE((*arm)->update(0.5f).has_value());
+        CHECK(((*arm)->pose().nodes[2].rotation == rest.nodes[2].rotation));
+        CHECK(((*arm)->pose().nodes[1].rotation == rest.nodes[1].rotation));
+        // followPlayer d'un modèle qui ne joue rien : rien ne change.
+        REQUIRE((*other)->followPlayer(**arm).has_value());
+        CHECK((*other)->current() == "twist");
+    }
+
+    TEST_CASE("API-39 the player: finished, stop with a fade to rest, speed and loop in place, pause, playback carried with its fade")
+    {
+        tests::TempDir dir("animated_model");
+        const std::vector<Backend> backends = tests::backendsToRun();
+        if (backends.empty())
+        {
+            MESSAGE("no GPU device: skipped");
+            return;
+        }
+        Gpu gpu(backends.front());
+        REQUIRE(gpu.device);
+        auto context = rd::RenderContext::create(*gpu.device, shaderDir());
+        auto arm = an::AnimatedModel::create(*context, writeArm(dir.path));
+        auto other = an::AnimatedModel::create(*context, writeArm(dir.path));
+        REQUIRE(arm.has_value());
+        REQUIRE(other.has_value());
+        const an::Pose rest = an::restPose((*arm)->model());
+
+        // finished : only a clip played once, at its end.
+        CHECK_FALSE((*arm)->finished());
+        REQUIRE((*arm)->play("bend").has_value());
+        REQUIRE((*arm)->update(3.0f).has_value());
+        CHECK_FALSE((*arm)->finished()); // loops
+        (*arm)->setLoop(an::LoopMode::kOnce); // in place : time kept
+        CHECK((*arm)->playOptions().loop == an::LoopMode::kOnce);
+        REQUIRE((*arm)->update(0.5f).has_value());
+        CHECK_FALSE((*arm)->finished());
+        REQUIRE((*arm)->setSpeed(4.0f).has_value());
+        CHECK((errorOf((*arm)->setSpeed(std::numeric_limits<float>::quiet_NaN())) == ErrorCode::kInvalidArgument));
+        REQUIRE((*arm)->update(0.2f).has_value());
+        CHECK((*arm)->finished());
+        CHECK((*arm)->current() == "bend");
+
+        // Pause : neither the time nor the fade move.
+        REQUIRE((*arm)->crossFade("twist", 0.4f).has_value());
+        REQUIRE((*arm)->update(0.1f).has_value());
+        (*arm)->setPaused(true);
+        const float time = (*arm)->currentTime();
+        const float weight = (*arm)->blendWeight();
+        REQUIRE((*arm)->update(1.0f).has_value());
+        CHECK((*arm)->currentTime() == time);
+        CHECK((*arm)->blendWeight() == weight);
+
+        // The whole state, fade and pause included, on another model ; then on with it.
+        REQUIRE((*other)->setPlayback((*arm)->playback()).has_value());
+        CHECK((*other)->current() == "twist");
+        CHECK((*other)->inTransition());
+        CHECK((*other)->blendWeight() == doctest::Approx(weight));
+        CHECK((*other)->paused());
+        (*arm)->setPaused(false);
+        (*other)->setPaused(false);
+        REQUIRE((*arm)->update(0.1f).has_value());
+        REQUIRE((*other)->update(0.1f).has_value());
+        for (std::size_t n = 0; n < rest.nodes.size(); ++n)
+            CHECK(((*arm)->pose().nodes[n].rotation == (*other)->pose().nodes[n].rotation));
+        // A clip this model has not : rest. Not finite : refused.
+        an::Playback missing = (*arm)->playback();
+        missing.clip = "nope";
+        REQUIRE((*other)->setPlayback(missing).has_value());
+        CHECK((*other)->current().empty());
+        CHECK_FALSE((*other)->inTransition());
+        missing.time = std::numeric_limits<float>::infinity();
+        CHECK((errorOf((*other)->setPlayback(missing)) == ErrorCode::kInvalidArgument));
+
+        // stop(seconds) : no clip at once, a fade to the rest pose, then rest.
+        REQUIRE((*arm)->update(0.5f).has_value());
+        const float bent = std::abs((*arm)->pose().nodes[1].rotation.y);
+        CHECK(bent > 0.05f);
+        REQUIRE((*arm)->stop(0.4f).has_value());
+        CHECK((*arm)->current().empty());
+        CHECK((*arm)->inTransition());
+        REQUIRE((*arm)->stop(0.4f).has_value()); // already fading : unchanged
+        REQUIRE((*arm)->update(0.2f).has_value());
+        CHECK(std::abs((*arm)->pose().nodes[1].rotation.y) < bent);
+        CHECK(std::abs((*arm)->pose().nodes[1].rotation.y) > 0.0f);
+        REQUIRE((*other)->setPlayback((*arm)->playback()).has_value()); // the fade to rest is carried too
+        CHECK((*other)->inTransition());
+        REQUIRE((*arm)->update(0.3f).has_value());
+        CHECK_FALSE((*arm)->inTransition());
+        CHECK(((*arm)->pose().nodes[1].rotation == rest.nodes[1].rotation));
+        CHECK((errorOf((*arm)->stop(std::numeric_limits<float>::infinity())) == ErrorCode::kInvalidArgument));
+    }
 }

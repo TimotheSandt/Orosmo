@@ -830,11 +830,12 @@ void Keeper::takeVersion(Game &game, Reloading &r, app::GameModule &module)
         return;
     }
     // API-31 : the `onEnd` of the sounds may run code of the old library : dropped, whoever set them (`reloaded()` sets them
-    // again). The waits of `after` go with the scenes rebuilt or restarted below.
+    // again). The waits of `after` go with the scenes rebuilt or restarted below. API-39 : the `onEnd` of the animations too.
     game.dropSoundCallbacks();
     // API-37 : the works of `background` are code of the old library, and their `then` would reach the old object of the scene :
     // cancelled, the running ones waited for (`reloaded()` asks again).
     game.dropBackground(0);
+    game.dropAnimationCallbacks();
     SceneList list;
     std::bit_cast<void (*)(SceneList &)>(*symbol)(list);
     if (std::shared_ptr<const void> code = module.retainCode())

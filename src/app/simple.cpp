@@ -1,6 +1,7 @@
 // Simple game API (`oro::Game`, `oro::Scene`) over `app::Application`.
 #include <orosmo/app/simple.hpp>
 
+#include "simple_animation_impl.hpp" // API-39
 #include "simple_reload_impl.hpp" // API-29
 
 #include <orosmo/anim/animated_model.hpp>
@@ -173,6 +174,7 @@ struct Scene::Owned
     // API-34 : the inactive objects, and the visibility asked for each (`setVisible` while inactive) : given back when active.
     std::map<std::uint64_t, bool> inactive;
     std::map<std::uint64_t, bool> activeAsked; // API-34 : `setActive` on an object that waits (API-32), until it arrives
+    detail::Plays plays;                       // API-39 : the last `play` of each model (simple_animation.cpp)
 };
 
 Scene::Scene() : owned_(std::make_unique<Owned>()) {}
@@ -892,6 +894,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             applyDetails(*monitor);
             applyShadowDistances(*monitor);
         }
+        if (!endAnimations()) // API-39 : the `Animation::onEnd` due (the code may detach the game)
+            return;
         updateAudio(static_cast<float>(time.dt)); // after the updates : the objects and the camera are in their places
     });
     app_->onExit([this, link](app::Application &) {
@@ -2166,9 +2170,10 @@ bool Scene::setDetails(Entity object, std::vector<DetailLevel> levels, bool shad
             const Owned::ModelHandle base = owned_->models.at(keyOf(object));
             if (model->model != base)
                 if (auto *from = app().animatedModel(model->model))
-                    // Only the clip asked by `play` : a level without it must not bring an older one back.
+                    // Only the clip asked by `play` : a level without it must not bring an older one back. API-39 : the
+                    // whole play, fade and pause included.
                     if (auto *own = app().animatedModel(base); own != nullptr && own->current() == from->current())
-                        if (auto followed = own->followPlayer(*from); !followed)
+                        if (auto followed = own->setPlayback(from->playback()); !followed)
                             LOG_WARNING("setLod: ", followed.error().message);
             model->model = base;
         }
@@ -2222,9 +2227,9 @@ void Game::applyDetails(Scene &scene)
                     last = own;
             if (next != nullptr && last != nullptr && next != last)
             {
-                // A level without the clip being played is shown at rest, not in an older one.
-                const bool lacks = !last->current().empty() && next->clipIndex(last->current()) < 0;
-                if (auto followed = lacks ? next->stop() : next->followPlayer(*last); !followed)
+                // A level without the clip being played is shown at rest, not in an older one. API-39 : the whole play goes on
+                // in the next level, fade and pause included (G614).
+                if (auto followed = next->setPlayback(last->playback()); !followed)
                     LOG_WARNING("level of detail: ", followed.error().message);
             }
         };
@@ -2250,38 +2255,35 @@ void Game::applyDetails(Scene &scene)
     }
 }
 
-bool Scene::play(Entity entity, const std::string &clip, bool loop, float speed)
+// API-39 : `play`, `stopAnimation`, `animation`... are in simple_animation.cpp.
+detail::Players Scene::players(Entity model) const
 {
-    if (!allowedHere("play"))
-        return false;
-    if (later(entity, [entity, clip, loop, speed](Scene &s) { (void)s.play(entity, clip, loop, speed); }))
-        return true; // API-32 : when the model arrives
-    const auto found = owned_->models.find(keyOf(entity));
-    orosmo::anim::AnimatedModel *animated = found != owned_->models.end() ? app().animatedModel(found->second) : nullptr;
-    if (animated == nullptr)
-    {
-        LOG_WARNING("play: this object is not a model of this scene");
-        return false;
-    }
-    orosmo::anim::PlayOptions options;
-    options.loop = loop ? orosmo::anim::LoopMode::kLoop : orosmo::anim::LoopMode::kOnce;
-    options.speed = speed;
-    if (auto played = animated->play(clip, options); !played)
-    {
-        LOG_WARNING("play " + clip + ": " + played.error().message);
-        return false;
-    }
-    // Its levels of detail play along ; one without this clip goes to rest rather than keep an older one.
-    if (const auto levels = owned_->details.find(keyOf(entity)); levels != owned_->details.end())
+    detail::Players out;
+    const auto found = owned_->models.find(keyOf(model));
+    if (found == owned_->models.end() || game_->app_ == nullptr || !game_->app_->world().alive(model))
+        return out;
+    app::Application &a = *game_->app_;
+    out.own = a.animatedModel(found->second);
+    if (out.own == nullptr)
+        return out;
+    const app::AnimatedModelComponent *component = std::as_const(a.world()).get(model, a.components().animatedModel);
+    out.shown = component != nullptr ? a.animatedModel(component->model) : nullptr;
+    if (out.shown == nullptr)
+        out.shown = out.own;
+    const auto add = [&out](orosmo::anim::AnimatedModel *player) {
+        if (player != nullptr && std::ranges::find(out.all, player) == out.all.end())
+            out.all.push_back(player);
+    };
+    add(out.shown);
+    add(out.own);
+    if (const auto levels = owned_->details.find(keyOf(model)); levels != owned_->details.end())
         for (const auto *list : {&levels->second.drawn, &levels->second.cast})
             for (const Owned::Level &level : *list)
-                if (orosmo::anim::AnimatedModel *other = app().animatedModel(level.model); other != nullptr)
-                {
-                    if (auto done = other->clipIndex(clip) >= 0 ? other->play(clip, options) : other->stop(); !done)
-                        LOG_WARNING("play " + clip + " (level of detail): " + done.error().message);
-                }
-    return true;
+                add(a.animatedModel(level.model));
+    return out;
 }
+
+detail::Plays &Scene::plays() const { return owned_->plays; }
 
 std::vector<std::string> Scene::animations(Entity entity)
 {
@@ -2332,6 +2334,7 @@ void Scene::forget(Entity entity)
     owned_->chosen.erase(keyOf(entity));
     owned_->inactive.erase(keyOf(entity)); // API-34
     owned_->activeAsked.erase(keyOf(entity));
+    owned_->plays.forget(keyOf(entity)); // API-39 : its `onEnd` is told `Stopped`
     dropDetails(entity);
     owned_->shadows.erase(keyOf(entity));
     owned_->spheres.erase(keyOf(entity));

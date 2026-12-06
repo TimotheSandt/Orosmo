@@ -559,6 +559,37 @@ périphérique (`GlDevice::create`, `VulkanDevice::init` : pile réutilisée apr
 aucun dans `oro::` ni dans le code de l'arrière-plan (G829). Démo : `make exemple-run`,
 la scène « collecte », ramasser 10 pièces ; `./bin/debug/main --desync-delay 0.5..2` dans un projet `--simple` qui appelle
 `inBackground`. Non vérifié : Windows et macOS (G829), clang-format (absent du poste), essai dans une vraie fenêtre.
+Jalon API-39, lot 1 (branche `feat/API-39-L1-animation`, depuis `feat/API-28-29-integration`, demande de l'auteur du
+2026-12-05, forme finale du même jour) : animation d'un modèle dans l'API simple. **Fait** : `Animation Scene::play(Entity,
+clip, float fadeSeconds = 0)` joue **une fois** à la place de tout ce que joue le modèle, coupe nette ou fondu ; **rupture**
+(G830) : `play(e, clip)` bouclait, et `play(e, clip, loop, speed)` est retiré (`play(e, c).loop().speed(s)`) ; poignée
+`oro::Animation` aux réglages chaînés `loop()`, `speed(x)`, `onEnd(code)` / `onEnd(code(AnimationEnd))`, appliqués ensemble
+dans l'image du `play` (`Scene::replay` refait la lecture depuis l'état gardé), en place plus tard ; `stopAnimation(e, nom,
+fondu)`, `stopAnimations(e, fondu)` (pose de repos du modèle), `animation`, `animationTime`, `pauseAnimation` /
+`resumeAnimation` / `animationPaused` (`src/app/simple_animation.cpp`, `simple_animation_impl.hpp`) ; `onEnd` dit par
+`Game::endAnimations` (après `update` et le choix des niveaux), oublié avec la scène, au rechargement
+(`dropAnimationCallbacks`) et à `detach` ; modèle en attente (`desyncStart`) : fait à l'arrivée ; niveaux de détail en phase
+(fondu, pause, fin : `Scene::players`, `applyDetails`, `setLod`, G614). Moteur (`anim`) : `AnimatedModel::finished`,
+`stop(seconds)`, `setSpeed`, `setLoop`, `setPaused` / `paused`, `playOptions`, `playback` / `setPlayback` (`Playback`), après
+un test qui fige le lecteur existant. Appelants convertis (`.loop()`) : `tests/app/simple_tests.cpp`, `simple_active_tests.cpp`,
+guide et référence du site (l'exemple complet, les modèles `orosmo init --simple` et le tutoriel n'appelaient pas `play`).
+Décisions : A123 (lot 2, couches : `.layer`, `.keep`, `playOn`, `playOver`, proposé avec sa règle, non fait : G839). Manques :
+G830 à G839 (G614, G251 mis à jour ; G752 est sur `feat/M15-site`). Tests : `tests/anim/animated_model_tests.cpp` (2 cas
+`API-39` : lecteur figé avant le changement, nouvelles fonctions du lecteur), `tests/app/simple_animation_tests.cpp`
+(`app/simple/gpu`, OpenGL et Vulkan, 8 cas : fondu entre deux clips et une fois par défaut, `onEnd` une fois au plus une image
+après la fin et jamais en boucle, arrêt par nom / autre nom / `stopAnimations` / remplacement / destruction, oubli au
+changement de scène, chaîne dans n'importe quel ordre et réglages plus tard, état et pause, `desyncStart`, niveaux de
+détail), cas `API-31` de `simple_reload_tests.cpp` étendu (`onEnd` d'une animation oublié au rechargement), bras animé
+partagé `tests/app/animated_arm.hpp`. Résultats (Linux, GCC 13.3, Intel Arc, Mesa, 2026-12-05/06, base
+`feat/API-28-29-integration` 954f0629, `-j14`) : `make all-debug` sans avertissement ; tests unitaires (binaire lancé hors du
+verrou, `ENGINE_TEST_NO_GPU=1`, suites GPU exclues) 695 / 695 cas (319 122 assertions) ; suites GPU `app/simple*` et `anim/*`
+(`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan) 193 / 193 cas (38 115 assertions), aucun message de validation, dont les 11 cas
+`API-39` (2 700 assertions) ; ASan + UBSan (après `make fclean` et `make demo-fclean`) sur les mêmes suites : 193 / 193 cas
+(38 725 assertions), aucun message ; `make check` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site : `npm run build` (79
+pages), `check-links` (7 885 liens), `check-anchors` (2 403 ancres) verts. Démo : l'exemple du guide (« Animer un modèle » :
+`play(oro, "marche").loop()`, `play(oro, "repos", 0.3f).loop()`, `play(oro, "salut", 0.2f).onEnd([this] { play(oro, "marche",
+0.4f).loop(); })`) dans une scène de l'API simple ; tests : `ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-39*"` dans
+`apps/demo`. Non vérifié : Windows et macOS (G838), clang-format (absent du poste), essai dans une vraie fenêtre.
 
 ## M8 lot L15 : démo, documentation, release (A79)
 
