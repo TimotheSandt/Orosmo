@@ -67,9 +67,10 @@ struct Level29 : oro::Scene
         // API-31 : code of this version of the library, run later : dropped by a reload.
         after(0.5f, [this] { ++data<ReloadProbe29>().waits; });
         repeat(0.1f, [this] { ++data<ReloadProbe29>().repeats; }); // API-35 : the same
-        // API-37 : a work of this version (0.3 s at most, it stops when cancelled) and its `then` : cancelled by a reload.
-        background([](oro::Loader &load) {
-            for (int i = 0; i < 30 && !load.stopRequested(); ++i)
+        // API-37 : a work of this version (`backgroundWorkMs`, 0.3 s by default ; it stops when cancelled) and its `then` :
+        // cancelled by a reload.
+        background([steps = data<ReloadProbe29>().backgroundWorkMs / 10](oro::Loader &load) {
+            for (int i = 0; i < steps && !load.stopRequested(); ++i)
                 std::this_thread::sleep_for(std::chrono::milliseconds(10));
             return kVersion;
         }).then([this](int version) {

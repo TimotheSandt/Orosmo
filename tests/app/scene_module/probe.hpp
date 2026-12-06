@@ -35,4 +35,5 @@ struct ReloadProbe29
     int backgroundThens = 0;
     int backgroundVersion = 0;
     int backgroundRearmed = 0;
+    int backgroundWorkMs = 300; // how long the work of `start` lasts unless cancelled (read on the main thread, at `start`)
 };

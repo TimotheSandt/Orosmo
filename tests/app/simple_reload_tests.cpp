@@ -356,11 +356,14 @@ TEST_SUITE("app/simple/gpu")
                 Driven29 d(backend);
                 d.install("test_scenes_v1");
                 d.game.addScenes({.fromLibrary = true});
+                // Avec rechargement, le travail de `start` dure jusqu'à son annulation (10 s au plus) : une machine chargée
+                // (copie de la bibliothèque, `dlopen`) ne doit pas le voir finir avant le rechargement.
+                d.probe().backgroundWorkMs = reload ? 10000 : 300;
                 d.start("level");
                 d.frame();
                 ReloadProbe29 &p = d.probe();
                 REQUIRE(p.version == 1);
-                CHECK(p.backgroundThens == 0); // le travail de `start` tourne (0,3 s)
+                CHECK(p.backgroundThens == 0); // le travail de `start` tourne
                 if (reload)
                 {
                     d.install("test_scenes_v2");
@@ -371,7 +374,7 @@ TEST_SUITE("app/simple/gpu")
                     std::this_thread::sleep_for(std::chrono::milliseconds(5));
                     d.frame();
                 }
-                for (int i = 0; i < 40; ++i) // 0,4 s de plus : le travail de v1 aurait fini
+                for (int i = 0; i < 40; ++i) // 0,4 s de plus : sans rechargement, rien de plus ne vient
                 {
                     std::this_thread::sleep_for(std::chrono::milliseconds(10));
                     d.frame();
