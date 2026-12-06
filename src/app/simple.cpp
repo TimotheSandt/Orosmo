@@ -241,12 +241,21 @@ void StopSignal::request()
 
 void Workers::start(std::function<void(const StopSignal &)> code)
 {
+    // API-38 : the threads whose code returned (an `every` stopped) are joined and dropped here, not kept until the scene ends.
+    std::erase_if(workers_, [](const std::unique_ptr<Worker> &worker) {
+        if (!worker->over.load())
+            return false;
+        if (worker->thread.joinable())
+            worker->thread.join();
+        return true;
+    });
     auto worker = std::make_unique<Worker>();
     Worker *raw = worker.get();
     workers_.push_back(std::move(worker));
     raw->thread = std::thread([raw, code = std::move(code)] {
         freeThread = true;
         code(raw->signal);
+        raw->over.store(true);
     });
 }
 
@@ -2698,25 +2707,123 @@ void Scene::setPhysicsRate(int stepsPerSecond)
 }
 void Scene::startThread(std::function<void(const StopSignal &)> code) { threads_.start(std::move(code)); }
 
-void Scene::every(float seconds, std::function<void()> code)
+// ── Timers (API-38) ──
+
+namespace detail
 {
-    const float pause = std::max(seconds, 0.001f);
-    threads_.start([pause, code = std::move(code)](const StopSignal &signal) {
-        while (signal.wait(pause))
-            code();
-    });
+// Written under `mutex` (read without it) : `stop()` and the start of a call exclude each other, so no call starts once `stop()`
+// returned. Nothing of the code of the game is in it : it may outlive the library that asked for it (rule 13).
+struct TimerState
+{
+    std::mutex mutex;
+    std::atomic<bool> stopAsked{false};
+    std::atomic<bool> calling{false};
+    std::atomic<bool> over{false};
+
+    // A call may start : false once a stop was asked (the call is skipped).
+    bool begin()
+    {
+        const std::lock_guard lock(mutex);
+        if (stopAsked.load())
+            return false;
+        calling.store(true);
+        return true;
+    }
+    void end() { calling.store(false); }
+    void stop()
+    {
+        const std::lock_guard lock(mutex);
+        if (!over.load())
+            stopAsked.store(true);
+    }
+    void finish()
+    {
+        const std::lock_guard lock(mutex);
+        over.store(true);
+    }
+    bool done() const noexcept { return over.load() || (stopAsked.load() && !calling.load()); }
+};
+
+TimerHold &TimerHold::operator=(TimerHold &&other) noexcept
+{
+    if (this != &other)
+    {
+        if (state_)
+            state_->finish();
+        state_ = std::move(other.state_);
+    }
+    return *this;
 }
 
-void Scene::addWait(const char *call, float seconds, std::function<void()> code, double every)
+TimerHold::~TimerHold()
+{
+    if (state_)
+        state_->finish();
+}
+} // namespace detail
+
+void Timer::stop() const
+{
+    if (state_)
+        state_->stop();
+}
+
+bool Timer::done() const noexcept { return !state_ || state_->done(); }
+bool Timer::stopped() const noexcept { return state_ && state_->stopAsked.load(); }
+
+Timer Scene::every(float seconds, std::function<void()> code)
+{
+    if (!code)
+        return {};
+    return every(seconds, [code = std::move(code)](const Timer &) { code(); });
+}
+
+Timer Scene::every(float seconds, std::function<void(const Timer &)> code)
+{
+    if (!code)
+        return {};
+    const float pause = std::max(seconds, 0.001f);
+    auto state = std::make_shared<detail::TimerState>();
+    threads_.start([pause, code = std::move(code), self = Timer(state), hold = std::make_shared<detail::TimerHold>(state)](const StopSignal &signal) {
+        detail::TimerState &timer = *hold->get();
+        // API-38 : a stop asked is seen before the next call ; the thread then ends (its code freed, the timer over).
+        while (signal.wait(pause) && timer.begin())
+        {
+            code(self);
+            timer.end();
+        }
+        timer.finish();
+    });
+    return Timer(std::move(state));
+}
+
+Timer Scene::addWait(const char *call, float seconds, std::function<void()> code, double every, std::shared_ptr<detail::TimerState> state)
 {
     if (!allowedHere(call) || !code)
-        return;
+        return {};
     const double wait = std::isfinite(seconds) && seconds > 0.0f ? static_cast<double>(seconds) : 0.0;
-    waits_.push_back({game_->stepClock_ + wait, std::move(code), every < 0.0 ? -1.0 : wait, waitOrder_++});
+    waits_.push_back({game_->stepClock_ + wait, std::move(code), every < 0.0 ? -1.0 : wait, waitOrder_++, detail::TimerHold(state)});
+    return Timer(std::move(state));
 }
 
-void Scene::after(float seconds, std::function<void()> code) { addWait("after", seconds, std::move(code), -1.0); }
-void Scene::repeat(float seconds, std::function<void()> code) { addWait("repeat", seconds, std::move(code), 0.0); }
+Timer Scene::after(float seconds, std::function<void()> code)
+{
+    return addWait("after", seconds, std::move(code), -1.0, std::make_shared<detail::TimerState>());
+}
+
+Timer Scene::repeat(float seconds, std::function<void()> code)
+{
+    return addWait("repeat", seconds, std::move(code), 0.0, std::make_shared<detail::TimerState>());
+}
+
+Timer Scene::repeat(float seconds, std::function<void(const Timer &)> code)
+{
+    if (!code)
+        return addWait("repeat", seconds, {}, 0.0, nullptr); // refused (and reported from a thread) as the other form
+    auto state = std::make_shared<detail::TimerState>();
+    // The code holds its `Timer` (the state only : nothing of the game in it, no cycle).
+    return addWait("repeat", seconds, [code = std::move(code), self = Timer(state)] { code(self); }, 0.0, state);
+}
 
 bool Game::runWaits(Scene &scene)
 {
@@ -2728,6 +2835,8 @@ bool Game::runWaits(Scene &scene)
     const double now = stepClock_ + kSlack;
     std::vector<Scene::Wait> due;
     std::erase_if(scene.waits_, [&](Scene::Wait &wait) {
+        if (wait.timer.get()->stopAsked.load()) // API-38 : stopped, dropped (its `Timer` is over)
+            return true;
         if (wait.due > now)
             return false;
         due.push_back(std::move(wait));
@@ -2740,10 +2849,14 @@ bool Game::runWaits(Scene &scene)
     const std::shared_ptr<Link> link = link_.lock();
     for (Scene::Wait &wait : due)
     {
+        detail::TimerState &timer = *wait.timer.get();
+        if (!timer.begin()) // API-38 : stopped by a call before it at this step (or from a thread) : skipped
+            continue;
         wait.code();
+        timer.end();
         if (!link || link->game == nullptr || app_ == nullptr) // detached by that code : the scene is gone
             return false;
-        if (wait.every < 0.0)
+        if (wait.every < 0.0 || timer.stopAsked.load()) // once, or stopped by its own code : over when dropped below
             continue;
         // API-35 : `repeat` again, on its grid (no drift) ; once per step at most : the times this step passed are skipped.
         // A change of scene happens at the next picture : the scene is still there (`release` drops what is put back now).
