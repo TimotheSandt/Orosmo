@@ -43,6 +43,7 @@
 #include <orosmo/app/default_game.hpp>
 #include <orosmo/app/simple_audio.hpp>
 #include <orosmo/core/math_types.hpp>
+#include <orosmo/core/random.hpp>
 #include <orosmo/scene/entity.hpp>
 
 #include <array>
@@ -128,13 +129,27 @@ inline constexpr Color Color::orange{0.92f, 0.50f, 0.18f, 1.0f};
 inline constexpr Color Color::purple{0.58f, 0.30f, 0.80f, 1.0f};
 inline constexpr Color Color::brown{0.48f, 0.30f, 0.16f, 1.0f};
 
-// ── Numbers at random (API-31) ───────────────────────────────────────────────
+// ── Numbers at random (API-31, API-35) ───────────────────────────────────────
 namespace detail
 {
 // One 64-bit draw (more when it must be thrown away) of the generator of `Color::random`, under its lock (simple.cpp).
 std::uint64_t randomBelow(std::uint64_t span); // in [0, span) ; span 0 : the 64 bits as they are
 float randomBetween(float min, float max);
 double randomBetween(double min, double max);
+// API-35 : the same conversions from the draws of `generator` (an `oro::Random`, no lock), so both give the same numbers.
+std::uint64_t randomBelow(orosmo::core::Random &generator, std::uint64_t span);
+float randomBetween(orosmo::core::Random &generator, float min, float max);
+double randomBetween(orosmo::core::Random &generator, double min, double max);
+Color randomColor(orosmo::core::Random &generator); // one 32-bit draw : the hue
+// A whole number in [min, max] from `below(span)` : one rule for `oro::random` and `oro::Random::random`.
+template <std::integral T, class Below> T randomWhole(T min, T max, Below &&below)
+{
+    if (max < min)
+        std::swap(min, max);
+    const auto low = static_cast<std::uint64_t>(min);
+    const auto span = static_cast<std::uint64_t>(static_cast<std::uint64_t>(max) - low + 1u); // 0 : all 64 bits
+    return static_cast<T>(low + below(span));
+}
 } // namespace detail
 
 // `random(1, 6)` : a whole number from `min` to `max`, both included. `random(20.0f, 60.0f)` : a real number from `min`
@@ -144,15 +159,12 @@ double randomBetween(double min, double max);
 // (its own conversion of the draws : no `std::uniform_*_distribution`, whose results differ from one library to the other).
 // Each call takes one draw (more, rarely, for a whole number). Safe from any thread ; several threads drawing at once share
 // the sequence in the order they come. Not reset by a reload of the scenes (the generator belongs to the engine).
+// Several sequences that must not shift each other (the level, the loot, the enemies) : `oro::Random` below.
 template <std::integral T>
     requires(!std::same_as<T, bool>)
 T random(T min, T max)
 {
-    if (max < min)
-        std::swap(min, max);
-    const auto low = static_cast<std::uint64_t>(min);
-    const auto span = static_cast<std::uint64_t>(static_cast<std::uint64_t>(max) - low + 1u); // 0 : all 64 bits
-    return static_cast<T>(low + detail::randomBelow(span));
+    return detail::randomWhole(min, max, [](std::uint64_t span) { return detail::randomBelow(span); });
 }
 template <std::floating_point T>
     requires(std::same_as<T, float> || std::same_as<T, double>)
@@ -160,6 +172,49 @@ T random(T min, T max)
 {
     return detail::randomBetween(min, max);
 }
+
+// API-35 : a sequence of its own, apart from the one `random(min, max)` and `Color::random` share. One object per use : the
+// level drawn from its seed stays the same however many times the loot or the enemies drew before or in between.
+//
+//     Random level(seed);                 // the same map for the same seed
+//     const int rooms = level.random(5, 9);
+//     Random loot(1234);
+//     const float gold = loot.random(10.0f, 20.0f);
+//
+// `random(min, max)` : exactly the overloads, bounds and conversions of the free function (whole numbers in [min, max], reals
+// in [min, max), swapped bounds, a real bound not finite gives `min`), and `color()` the draw of `Color::random`. Its own PCG32
+// (orosmo/core/random.hpp, rule 9 : no `rand`, no clock) : `Random(s)` gives the numbers the shared sequence gives after
+// `Game::setRandomSeed(s)`, on every platform. A value : copied, it goes on twice the same way (a save of a game keeps it).
+// Not locked : an object used by several threads at once needs a lock of yours (or one object per thread).
+class Random
+{
+  public:
+    // Its seed is one draw of the shared sequence (`random`, `Color::random`) : two objects made this way differ, and the whole
+    // stays the same at each run under `Game::setRandomSeed` ; the shared sequence moves on by that draw. A sequence that must
+    // not depend on anything else : give it a seed.
+    Random() : Random(detail::randomBelow(0)) {}
+    explicit Random(std::uint64_t seed) noexcept : generator_(seed) {}
+
+    template <std::integral T>
+        requires(!std::same_as<T, bool>)
+    T random(T min, T max)
+    {
+        return detail::randomWhole(min, max, [this](std::uint64_t span) { return detail::randomBelow(generator_, span); });
+    }
+    template <std::floating_point T>
+        requires(std::same_as<T, float> || std::same_as<T, double>)
+    T random(T min, T max)
+    {
+        return detail::randomBetween(generator_, min, max);
+    }
+    // A bright colour, the draw of `Color::random`.
+    Color color() { return detail::randomColor(generator_); }
+
+    friend bool operator==(const Random &, const Random &) noexcept = default;
+
+  private:
+    orosmo::core::Random generator_;
+};
 
 // A shape to create : `cube({.position = {0, 1, 0}, .color = Color::red})`.
 struct Shape

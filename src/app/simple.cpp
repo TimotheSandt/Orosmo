@@ -402,7 +402,7 @@ rd::ShadowSettings shadowSettings(ShadowQuality quality)
     return settings;
 }
 
-// The generator of `Color::random()` and `random(min, max)`, one for the program (engine side : a reload of the scenes keeps it).
+// The generator of `Color::random()`, `random(min, max)` and of `Random()`'s seed, one for the program (engine side : a reload of the scenes keeps it).
 struct RandomSource
 {
     std::mutex mutex;
@@ -413,13 +413,6 @@ RandomSource &randomSource()
     static RandomSource source;
     return source;
 }
-std::uint64_t drawBits()
-{
-    RandomSource &source = randomSource();
-    const std::lock_guard lock(source.mutex);
-    return source.random.nextU64();
-}
-
 int clampRate(int stepsPerSecond) { return std::clamp(stepsPerSecond, 1, 1000); }
 std::chrono::nanoseconds stepOf(int rate) { return std::chrono::nanoseconds(1'000'000'000LL / rate); }
 // A slow picture may owe several steps : up to 100 ms of them are played, the rest is dropped.
@@ -491,23 +484,21 @@ scn::Transform at(const Vec3 &position)
 // ── Numbers at random (API-31) ───────────────────────────────────────────────
 // Conversions of our own, with fixed-width integers and IEEE arithmetic only : the same numbers on every platform (rule 9).
 
-std::uint64_t detail::randomBelow(std::uint64_t span)
+std::uint64_t detail::randomBelow(orosmo::core::Random &generator, std::uint64_t span)
 {
-    RandomSource &source = randomSource();
-    const std::lock_guard lock(source.mutex); // the draws thrown away and the one kept follow each other
-    std::uint64_t bits = source.random.nextU64();
+    std::uint64_t bits = generator.nextU64();
     if (span == 0)
         return bits;
     // Without bias : the draws below 2^64 mod span are thrown away (fewer than one in two, almost never for a small span).
     const std::uint64_t threshold = (0u - span) % span;
     while (bits < threshold)
-        bits = source.random.nextU64();
+        bits = generator.nextU64();
     return bits % span;
 }
 
-double detail::randomBetween(double min, double max)
+double detail::randomBetween(orosmo::core::Random &generator, double min, double max)
 {
-    const double t = static_cast<double>(drawBits() >> 11u) * 0x1.0p-53; // [0, 1), 53 bits : exact
+    const double t = static_cast<double>(generator.nextU64() >> 11u) * 0x1.0p-53; // [0, 1), 53 bits : exact
     if (max < min)
         std::swap(min, max);
     if (!std::isfinite(min) || !std::isfinite(max) || !(min < max))
@@ -518,9 +509,9 @@ double detail::randomBetween(double min, double max)
     return value < min ? min : value < max ? value : std::nextafter(max, min);
 }
 
-float detail::randomBetween(float min, float max)
+float detail::randomBetween(orosmo::core::Random &generator, float min, float max)
 {
-    const double t = static_cast<double>(drawBits() >> 40u) * 0x1.0p-24; // [0, 1), 24 bits : as many as a float holds
+    const double t = static_cast<double>(generator.nextU64() >> 40u) * 0x1.0p-24; // [0, 1), 24 bits : as many as a float holds
     if (max < min)
         std::swap(min, max);
     if (!std::isfinite(min) || !std::isfinite(max) || !(min < max))
@@ -530,16 +521,9 @@ float detail::randomBetween(float min, float max)
     return value < min ? min : value < max ? value : std::nextafter(max, min);
 }
 
-// ── Colour ───────────────────────────────────────────────────────────────────
-
-Color Color::random()
+Color detail::randomColor(orosmo::core::Random &generator)
 {
-    float hue = 0.0f;
-    {
-        RandomSource &source = randomSource();
-        const std::lock_guard lock(source.mutex);
-        hue = source.random.nextFloat() * 6.0f;
-    }
+    const float hue = generator.nextFloat() * 6.0f;
     // Hue at random, saturation and value fixed : always bright, never mud.
     const float value = 0.9f;
     const float low = value * 0.25f;
@@ -554,6 +538,37 @@ Color Color::random()
     case 4: return {rise, low, value, 1.0f};
     default: return {value, low, fall, 1.0f};
     }
+}
+
+// The shared sequence : the same conversions, under the lock (the draws thrown away and the one kept follow each other).
+std::uint64_t detail::randomBelow(std::uint64_t span)
+{
+    RandomSource &source = randomSource();
+    const std::lock_guard lock(source.mutex);
+    return randomBelow(source.random, span);
+}
+
+double detail::randomBetween(double min, double max)
+{
+    RandomSource &source = randomSource();
+    const std::lock_guard lock(source.mutex);
+    return randomBetween(source.random, min, max);
+}
+
+float detail::randomBetween(float min, float max)
+{
+    RandomSource &source = randomSource();
+    const std::lock_guard lock(source.mutex);
+    return randomBetween(source.random, min, max);
+}
+
+// ── Colour ───────────────────────────────────────────────────────────────────
+
+Color Color::random()
+{
+    RandomSource &source = randomSource();
+    const std::lock_guard lock(source.mutex);
+    return detail::randomColor(source.random);
 }
 
 // ── Game ─────────────────────────────────────────────────────────────────────

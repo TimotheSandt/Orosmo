@@ -46,6 +46,21 @@ std::vector<double> sequence(Game &game, std::uint64_t seed)
     return out;
 }
 
+// API-35 : the same mix drawn from an object of its own.
+std::vector<double> sequence(Random &generator)
+{
+    std::vector<double> out;
+    for (int i = 0; i < 20; ++i)
+    {
+        out.push_back(generator.random(1, 6));
+        out.push_back(generator.random(20.0f, 60.0f));
+        out.push_back(generator.random(-1.0, 1.0));
+        out.push_back(static_cast<double>(generator.random(std::int64_t{-5}, std::int64_t{5})));
+        out.push_back(generator.color().r);
+    }
+    return out;
+}
+
 // What the scenes write for the test : copied by `data<T>()`, it outlives them.
 struct Seen
 {
@@ -318,6 +333,110 @@ TEST_SUITE("app/simple")
         for (std::thread &thread : threads)
             thread.join();
         CHECK(outside == 0);
+    }
+}
+
+TEST_SUITE("app/simple")
+{
+    TEST_CASE("API-35 Random: the numbers of the shared sequence after setRandomSeed, without shifting it or being shifted")
+    {
+        Game game("random");
+        for (const std::uint64_t seed : {std::uint64_t{1}, std::uint64_t{7}, std::uint64_t{42}, std::uint64_t{0xdeadbeefcafeull}})
+        {
+            CAPTURE(seed);
+            Random own(seed);
+            CHECK(sequence(own) == sequence(game, seed)); // same conversions, colours included
+        }
+        // Frozen as the free function : a change here changes every game's sequence.
+        Random dice(42);
+        CHECK(dice.random(1, 6) == 4);
+        CHECK(dice.random(1, 6) == 4);
+        CHECK(dice.random(1, 6) == 3);
+        CHECK(dice.random(1, 6) == 6);
+        CHECK(dice.random(0.0f, 1.0f) == 0x1.cc3e6p-1f);
+        CHECK(dice.random(20.0f, 60.0f) == 0x1.bf24dp+4f);
+        CHECK(dice.random(-1000.0, 1000.0) == 0x1.ab9e56d54b45cp+9);
+        CHECK(dice.random(std::uint64_t{0}, std::numeric_limits<std::uint64_t>::max()) == std::uint64_t{3143815829495972235u});
+
+        // Separate sequences : the level drawn from its seed stays the same, whatever the loot and the shared one drew.
+        Random level(5);
+        const std::vector<double> alone = sequence(level);
+        Random levelAgain(5);
+        Random loot(6);
+        std::vector<double> mixed;
+        for (int i = 0; i < 20; ++i)
+        {
+            (void)loot.random(0, 100);
+            (void)random(0, 100);
+            (void)Color::random();
+            mixed.push_back(levelAgain.random(1, 6));
+            mixed.push_back(levelAgain.random(20.0f, 60.0f));
+            mixed.push_back(levelAgain.random(-1.0, 1.0));
+            mixed.push_back(static_cast<double>(levelAgain.random(std::int64_t{-5}, std::int64_t{5})));
+            mixed.push_back(levelAgain.color().r);
+        }
+        CHECK(mixed == alone);
+        // And the shared sequence is not shifted by the objects.
+        game.setRandomSeed(9);
+        const int a = random(0, 1'000'000);
+        game.setRandomSeed(9);
+        Random other(9);
+        for (int i = 0; i < 10; ++i)
+            (void)other.random(0, 1'000'000);
+        CHECK(random(0, 1'000'000) == a);
+        // A value : a copy goes on the same way.
+        Random copy = loot;
+        CHECK(copy == loot);
+        CHECK(copy.random(0.0, 1.0) == loot.random(0.0, 1.0));
+        CHECK(copy == loot);
+    }
+
+    TEST_CASE("API-35 Random: bounds as the free function ; made without a seed, it takes one draw of the shared sequence")
+    {
+        Random r(3);
+        bool one = false;
+        bool six = false;
+        for (int i = 0; i < 2000; ++i)
+        {
+            const int d = r.random(1, 6);
+            REQUIRE((d >= 1 && d <= 6));
+            one = one || d == 1;
+            six = six || d == 6;
+            const float f = r.random(20.0f, 60.0f);
+            REQUIRE((f >= 20.0f && f < 60.0f));
+            const auto small = r.random(std::uint8_t{250}, std::uint8_t{255});
+            REQUIRE((small >= 250 && small <= 255));
+        }
+        CHECK(one);
+        CHECK(six);
+        const float next = std::nextafter(1.0f, 2.0f);
+        for (int i = 0; i < 200; ++i)
+            REQUIRE(r.random(1.0f, next) == 1.0f);
+        CHECK(r.random(4, 4) == 4);
+        const int swapped = r.random(6, 1);
+        CHECK((swapped >= 1 && swapped <= 6));
+        CHECK(r.random(0.0f, std::numeric_limits<float>::infinity()) == 0.0f);
+        CHECK(std::isnan(r.random(std::numeric_limits<double>::quiet_NaN(), 1.0)));
+        (void)r.random(std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()); // UBSan
+
+        // Without a seed : one draw of the shared sequence (the same at each run under `setRandomSeed`), two objects differ.
+        Game game("random");
+        game.setRandomSeed(12);
+        const std::uint64_t firstSeed = random(std::uint64_t{0}, std::numeric_limits<std::uint64_t>::max());
+        const int afterIt = random(0, 1'000'000);
+        game.setRandomSeed(12);
+        Random a;
+        Random b;
+        CHECK(a == Random(firstSeed));
+        CHECK(a != b);
+        game.setRandomSeed(12);
+        (void)random(std::uint64_t{0}, std::numeric_limits<std::uint64_t>::max());
+        Random c(firstSeed);
+        CHECK(sequence(c) == sequence(a));
+        game.setRandomSeed(12);
+        Random d;
+        (void)d;
+        CHECK(random(0, 1'000'000) == afterIt); // the shared sequence moved on by that draw
     }
 }
 
