@@ -43,6 +43,9 @@ class Clip
     // Écrit les nœuds animés de `pose` au temps `time` (borné à [0, duration]) ; les nœuds sans piste ne changent pas.
     // kInvalidArgument si la pose n'a pas `nodeCount()` nœuds.
     core::Result<> sample(float time, Pose &pose) const;
+    // API-39 (lot 2) : 1 pour chaque nœud qu'une piste de translation, rotation ou échelle anime, 0 sinon (`nodeCount()` valeurs) ;
+    // le masque des couches qui ne touchent que les os du clip (`LayerBones::kAnimated`).
+    std::vector<float> animatedNodes() const;
 
     // Ajoute à `out` les événements franchis en avançant de `from` (exclu) à `to` (inclus). `laps` : nombre de tours de boucle
     // faits (0 : sans bouclage). Les événements sortent dans l'ordre du parcours. Avec laps >= 1 : (from, duration], puis laps-1 passages complets, puis [0, to] ; un événement

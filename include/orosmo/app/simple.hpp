@@ -485,11 +485,15 @@ enum class AnimationEnd : std::uint8_t
     Stopped,  // `stopAnimation`, another `play` on the same model, the model destroyed, or its clip missing on arrival (API-32)
 };
 
-// The clip `Scene::play` has just started on a model (once, by default), set by chained calls (like the setters of `Entity`) :
+// The clip `Scene::play` (or `playOn`, `playOver`) has just started on a model (once, by default), set by chained calls (like
+// the setters of `Entity`) :
 //
 //     play(oro, "marche", 0.2f).loop();                        // in a loop, faded in over 0.2 s from what was shown
 //     play(oro, "salut").speed(1.5f)                           // once, cut
 //         .onEnd([this] { play(oro, "depart", 0.3f); });       // when it has played to its end
+//     play(oro, "course", 0.2f).loop().keep("salut");          // lot 2 : stops everything but the clips named
+//     play(oro, "nage").layer(1);                              // replaces layer 1 only
+//     playOn(oro, "salut").bones({"epaule_d"});                // only these bones (and those under them)
 //
 // The settings of the chain apply together : in the picture of `play`, each setter makes the play again from what the model
 // showed before it, with every setting given so far (nothing has moved yet : the model advances after `update`) ; the pose is
@@ -513,11 +517,27 @@ class Animation
     // a reload of the scenes (no code of the old library is kept : set it again in `reloaded()`), at `Game::detach`.
     Animation onEnd(std::function<void()> code) const;
     Animation onEnd(std::function<void(AnimationEnd why)> code) const;
+    // Lot 2, layers (in the picture of the play only ; later : nothing, said in the debug build). A model plays one clip per
+    // layer, laid one over the other by their numbers ; 0 is the whole body. `layer(n)` : this play replaces what layer `n`
+    // plays and nothing else (`play` : on 0 or above ; `playOn` / `playOver` : 1 or above, else refused, logged).
+    Animation layer(int layer) const;
+    // `play` without `layer` stops everything the model plays, but the clips named here (on their own layers : layer 0 is
+    // replaced anyway). Several : `keep("respire", "regard")`.
+    template <typename... Clips>
+        requires(std::constructible_from<std::string, const Clips &> && ...)
+    Animation keep(const Clips &...clips) const
+    {
+        return keepClips({std::string(clips)...});
+    }
+    // `playOn` / `playOver` : only these bones and those under them, among those the clip animates. A bone the model has not :
+    // the play is undone, false (logged).
+    Animation bones(std::vector<std::string> bones) const;
 
     Entity model() const noexcept { return model_; }
 
   private:
     friend class Scene;
+    Animation keepClips(std::vector<std::string> clips) const;
     Animation(Entity model, std::uint64_t id) noexcept : model_(model), id_(id) {}
     Scene *scene(const char *call) const; // null when refused, or when its scene is gone (a warning)
     Entity model_{};
@@ -927,6 +947,7 @@ struct Reloading;
 struct Plays; // API-39 (simple_animation_impl.hpp) : the plays of the models of a scene
 struct Play;
 struct Players;
+enum class PlayKind : std::uint8_t;
 } // namespace detail
 
 // ── Threads ──────────────────────────────────────────────────────────────────
@@ -1190,16 +1211,28 @@ class Scene
     // clip of that name. A paused model plays again. Its levels of detail play the clip of the same name, in step with it
     // (fade, pause and end included). API-39 : the older `play(model, clip, loop, speed)` is gone (`play(e, c, true, s)` is
     // `play(e, c).loop().speed(s)`).
+    // Lot 2 : everything else it plays is stopped too (faded out over the same time), but the clips of `.keep(...)` ; with
+    // `.layer(n)`, only layer `n` is replaced.
     Animation play(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
-    // Stops `clip` if it is the one the model plays, by its name : to the rest pose of the model (the pose of its file), at once
-    // or by a fade of `fadeSeconds` (`onEnd` : `Stopped`). Another clip or none : nothing is done (said in the debug build of
-    // the game), false.
+    // Lot 2 : plays `clip` on the bones it animates only (`.bones({...})` : fewer), over what the model plays : the rest of the
+    // body goes on. On the smallest free layer from 1 (`.layer(n)` : that one). Faded in over `fadeSeconds` ; played once, at
+    // its end it fades out over the same time and its layer is free again (`onEnd` : `Finished`).
+    Animation playOn(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
+    // Lot 2 : adds `clip` over what the model plays (what it moves from its first picture), times `weight` (0 : nothing, 1 :
+    // as made ; >= 0, finite, else refused). Its layer, its end and `.bones` : as `playOn`.
+    Animation playOver(Entity model, const std::string &clip, float weight, float fadeSeconds = 0.0f);
+    // Stops `clip` by its name, on whatever layer it plays : at once or by a fade of `fadeSeconds` (`onEnd` : `Stopped`) ; the
+    // whole body goes to the rest pose of the model (the pose of its file), a layer to nothing. A clip it does not play :
+    // nothing is done (said in the debug build of the game), false.
     bool stopAnimation(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
-    // Stops whatever the model plays (lot 2 : every layer) : the same rest pose, at once or faded. False : nothing played.
+    // Stops whatever the model plays, every layer : the same rest pose, at once or faded. False : nothing played.
     bool stopAnimations(Entity model, float fadeSeconds = 0.0f);
-    // The clip the model plays (also one played once and ended : its last pose is held) ; empty : none (rest, or fading to it).
-    // A model that waits for its file (API-32) : the clip asked.
+    // The clip the model plays on its whole body, layer 0 (also one played once and ended : its last pose is held) ; empty :
+    // none (rest, or fading to it). A model that waits for its file (API-32) : the clip asked.
     std::string animation(Entity model) const;
+    // Lot 2 : the clip that layer `layer` plays (0 : as above) ; empty : none (or fading out). Waiting for its file : the clip
+    // asked with `.layer(layer)`.
+    std::string animation(Entity model, int layer) const;
     float animationTime(Entity model) const; // seconds into that clip (0 : none)
     // The clip stands still where it is (a fade too) ; `resumeAnimation` goes on from there, `play` starts anew.
     void pauseAnimation(Entity model);
@@ -1460,8 +1493,13 @@ class Scene
     // API-39 (simple_animation.cpp) : the players of a model (the one drawn now, its own, those of its levels), its plays.
     detail::Players players(Entity model) const;
     detail::Plays &plays() const;
-    bool startPlay(Entity model, std::uint64_t id); // the play `id` (still the last one) on the players ; false : refused
-    void replay(detail::Play &play, const char *call); // a setter of `Animation` changed `play` : made again, or changed in place
+    // `play`, `playOn`, `playOver` : checked, kept, made (or on arrival, API-32).
+    Animation startPlay(Entity model, const std::string &clip, float fadeSeconds, detail::PlayKind kind, float weight, const char *call);
+    void arrive(Entity model, std::uint64_t id);                // API-32 : the play `id`, asked before the model arrived
+    bool makePlay(detail::Play &play);                          // on the players ; false : refused (logged), nothing changed
+    void replay(detail::Play &play, const char *call);          // a setter of `Animation` changed `play` : made again, or changed in place
+    void redo(detail::Play &play, bool drop, const char *call); // in its picture : made again (or undone) with the later ones
+    bool freshPlay(const detail::Play &play); // still in the picture of its chain : a setter makes it again
     // The last play of the model of `animation`, if it is still that one (else said, null) ; `call` names the setter.
     detail::Play *playOf(const Animation &animation, const char *call);
     void collectAnimationEnds(std::vector<std::pair<std::function<void(AnimationEnd)>, AnimationEnd>> &ends);

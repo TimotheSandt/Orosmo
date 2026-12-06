@@ -1,5 +1,6 @@
-// API-39 (simple_animation.cpp) : what a scene keeps about the plays of its models (`Scene::play`, `oro::Animation`). Inside
-// `Scene::Owned` : it goes with the scene (its `onEnd` are never run once the scene is gone) and moves with it at a reload.
+// API-39 (simple_animation.cpp) : what a scene keeps about the plays of its models (`Scene::play`, `playOn`, `playOver`,
+// `oro::Animation`). Inside `Scene::Owned` : it goes with the scene (its `onEnd` are never run once the scene is gone) and moves
+// with it at a reload. Lot 2 : a model has several plays at once, one per layer (0 : the whole body).
 #pragma once
 
 #include <orosmo/anim/animated_model.hpp>
@@ -9,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -27,7 +29,18 @@ struct Players
     std::vector<orosmo::anim::AnimatedModel *> all;
 };
 
-// The last `play` of a model, what its `Animation` changes.
+// The whole state of a model's players : the one drawn (it advances), with the clip of the whole body of the model's own when
+// the level drawn has not that clip (it rests while its own keeps it). Lot 2 : the layers of the one drawn (kept by name).
+orosmo::anim::Playback stateOf(const orosmo::anim::AnimatedModel &shown, const orosmo::anim::AnimatedModel *own);
+
+enum class PlayKind : std::uint8_t
+{
+    Body, // `play` : the whole body (layer 0, or the layer of `.layer(n)`)
+    On,   // `playOn` : the bones the clip animates (`.bones`), on a layer of its own
+    Over, // `playOver` : added over the rest, with a weight
+};
+
+// A play of a model, what its `Animation` changes.
 struct Play
 {
     Entity model{};
@@ -35,44 +48,84 @@ struct Play
     std::string clip;
     orosmo::anim::PlayOptions options{};
     float fade = 0.0f;
+    PlayKind kind = PlayKind::Body;
+    float weight = 1.0f;            // `playOver`
+    int layer = -1;                 // asked by `.layer(n)` ; -1 : none (`play` : the whole body ; the others : the smallest free)
+    std::vector<std::string> keep;  // `.keep(...)` : clips `play` does not stop
+    std::vector<std::string> bones; // `.bones({...})`
+    int placed = 0;                 // the layer it plays on
     std::function<void(AnimationEnd)> onEnd;
-    bool waiting = false;            // API-32 : the model waits for its file ; started on arrival
-    bool ended = false;              // over : its end was said (or nothing is left to say)
-    std::uint64_t frame = 0;         // the picture it started in : `fade` may still be set
-    orosmo::anim::Playback before{}; // what the leading player played then : a `fade` set by the chain starts from it
+    bool waiting = false;            // API-32 : the model waits for its file ; made on arrival
+    bool ended = false;              // its natural end was said (it may still hold its last pose : layer 0)
+    std::uint64_t frame = 0;         // the picture it was made in, and the window of its chain (closed at each delivery of the
+    std::uint64_t window = 0;        // ends) : while both still hold, its settings make it again
+    orosmo::anim::Playback before{}; // what the model played before it : the chain makes it again from there
+    std::uint64_t replacedBy = 0;    // the play that took its place (undone if the chain of that play changes it)
+    std::uint64_t order = 0;         // when it was replaced : the order of the `Stopped` ends
 };
 
 struct Plays
 {
-    std::map<std::uint64_t, Play> byModel; // by entity
+    std::map<std::uint64_t, Play> byId; // live plays, and those replaced whose end is not said yet
     std::uint64_t next = 0;
-    // Ends that are not natural (`Stopped`), said at the next delivery, in their order.
-    std::vector<std::pair<std::function<void(AnimationEnd)>, AnimationEnd>> stoppedEnds;
+    std::uint64_t window = 1;
+    std::uint64_t order = 0;
+    // Ends that are not natural (`Stopped`) of plays already gone, said at the next delivery, by `order`.
+    std::vector<std::tuple<std::uint64_t, std::function<void(AnimationEnd)>, AnimationEnd>> stoppedEnds;
 
-    // `play` is over without reaching its end : its `onEnd` is told `Stopped`.
+    // `play` is over without reaching its end : its `onEnd` is told `Stopped` ; the caller erases it.
     void stopped(Play &play)
     {
         if (play.onEnd && !play.ended)
-            stoppedEnds.emplace_back(std::move(play.onEnd), AnimationEnd::Stopped);
+            stoppedEnds.emplace_back(++order, std::move(play.onEnd), AnimationEnd::Stopped);
         play.onEnd = nullptr;
         play.ended = true;
     }
-    // The model is gone : its play is forgotten (said `Stopped`).
-    void forget(std::uint64_t key)
+    // Every play of `model` (key of the entity) that `which` accepts is stopped and erased ; how many.
+    template <typename Which> std::size_t stopIf(std::uint64_t model, Which which)
     {
-        if (const auto found = byModel.find(key); found != byModel.end())
+        std::size_t count = 0;
+        for (auto it = byId.begin(); it != byId.end();)
         {
-            stopped(found->second);
-            byModel.erase(found);
+            Play &play = it->second;
+            if (keyOf(play.model) == model && which(play))
+            {
+                if (play.replacedBy != 0) // replaced : its end keeps its place in the order
+                {
+                    if (play.onEnd && !play.ended)
+                        stoppedEnds.emplace_back(play.order, std::move(play.onEnd), AnimationEnd::Stopped);
+                    play.onEnd = nullptr;
+                }
+                else
+                    stopped(play);
+                it = byId.erase(it);
+                ++count;
+            }
+            else
+                ++it;
         }
+        return count;
+    }
+    // The model is gone : its plays are forgotten (said `Stopped`).
+    void forget(std::uint64_t model)
+    {
+        (void)stopIf(model, [](const Play &) { return true; });
+    }
+    // A stop on the model : the chains of its plays no longer make them again (settings change them in place).
+    void settle(std::uint64_t model)
+    {
+        for (auto &[id, play] : byId)
+            if (keyOf(play.model) == model)
+                play.window = 0;
     }
     // Reload of the scenes : no code of the old library is kept.
     void dropCode()
     {
-        for (auto &[key, play] : byModel)
+        for (auto &[id, play] : byId)
             play.onEnd = nullptr;
         stoppedEnds.clear();
     }
+    static std::uint64_t keyOf(Entity entity) { return (static_cast<std::uint64_t>(entity.generation) << 32) | entity.index; }
 };
 
 } // namespace detail
