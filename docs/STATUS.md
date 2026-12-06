@@ -568,6 +568,107 @@ jouer en debug (`make run`), puis `ls assets/preload`, `make release` et `./bin/
 `./bin/debug/main --relearn level`. Non vérifié : Windows et macOS (G818, G819), clang-format (absent du poste), essai dans une
 vraie fenêtre.
 
+Lot 37 (branche `feat/API-37-arriere-plan`, depuis `feat/API-28-29-integration` 954f0629, demande de l'auteur du 2026-12-05) :
+charger et calculer en arrière-plan depuis `update`. **Fait** : `Scene::inBackground(code)` (`desyncStart` à la demande, depuis
+`start`, `update`, `fixedUpdate` et les rappels du fil principal : `Game::collectFrom` / `readCollected`, la collecte, le fil de
+lecture et le budget de l'API-32, que `startDesync` emprunte aussi ; entités invisibles remplies à l'arrivée, réglages rejoués,
+`ready` / `need` / `loadNow`, sons joués à l'arrivée ; un monitor, `loading` ou une scène qui s'arrête : fait tout de suite, un
+avertissement) ; `Scene::background(work)` → `Background<T>` (`then`, `onError`), `Job` (`cancel`, `done`, `cancelled`),
+`Loader` (`model`, `object`, `group`, `texture`, `sound`, `stopRequested` : lecture et décodage par `detail::Reader`, le lecteur
+des préparations, sorti de `Game::Preparation`), `Loaded` ; `Scene::object` / `model` / `loadGroup` / `use` d'un `Loaded`
+(`Game::adopt` : étapes `Game::jobSteps`, séparées de `queueSteps`) ; groupe de fils borné `detail::Background`
+(`Game::setBackgroundThreads`, 2 par défaut, sur `Workers` : le moteur y est refusé) ; `then` au début d'une image suivante, dans
+l'ordre des appels (`Game::deliverBackground`) ; erreur : `onError`, sinon le jeu s'arrête (exception du travail attrapée) ;
+travaux annulés, ceux en cours attendus, au départ de la scène, à `detach` et au rechargement du code (`Game::dropBackground`,
+`Keeper::takeVersion`) ; `--desync-delay` sur les deux formes (horloge depuis `attach`) ; `LoadStats::backgroundStarted` /
+`backgroundDone` / `backgroundCancelled` / `backgroundFailed`. Exemple complet : `Collecte`, un trophée lu en arrière-plan à 10
+pièces. Décisions : A122. Manques : G820 à G829. Tests : `tests/app/simple_background_tests.cpp` (`app/simple`, 1 cas sans GPU ;
+`app/simple/gpu`, OpenGL et Vulkan, 8 cas : `inBackground` depuis `update`, dans `start` avec `need` / `loadNow` et dans un
+monitor, `--desync-delay` et départ de la scène ; valeurs dans l'ordre des appels une image plus tard ; la voiture remplacée sans
+relire le fichier, `object` / `group` / `texture` / `sound` ; `cancel`, départ de la scène, monitor ; travail en file annulé,
+fils bornés ; erreurs, `onError`, exception, `--desync-delay`), un cas `API-37` de `tests/app/simple_reload_tests.cpp`
+(rechargement : travaux annulés, celui en cours attendu, `reloaded()` qui redemande ; `tests/app/scene_module/`). Résultats
+(Linux, GCC 13, Intel Arc, Mesa, 2026-12-05, `-j14`) : `make all-debug` sans avertissement ; tests unitaires (binaire lancé hors
+du verrou, `ENGINE_TEST_NO_GPU=1`, suites GPU exclues) 696 / 696 cas (319 134 assertions) ; suites GPU `app/simple*` et
+`assets/preload` (`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan) 174 / 174 cas (35 028 assertions), aucun message de validation,
+dont les 10 cas `API-37` (trois passages de suite verts) ; un premier passage pendant `make e2e-init` (machine chargée) avait vu
+faillir `API-27 a heavy scene` (mesure de temps, vert seul et au passage suivant) et le cas de rechargement `API-37` (travail de
+0,3 s fini avant le rechargement : il dure maintenant jusqu'à son annulation) ; `make check` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site :
+`npm run build` (79 pages), `check-links` (7 885 liens), `check-anchors` (2 402 ancres) verts. ASan + UBSan (après `make fclean` et `make demo-fclean`, `SANITIZE=address,undefined`) sur `app/simple*` et
+`assets/preload` : 174 / 174 cas (38 066 assertions), aucun message (preuve aussi pour le lot 36, après sa fusion). TSan (`SANITIZE=thread`, après `make fclean` et `make demo-fclean` ; lancé sous `setarch x86_64 -R`, sinon « unexpected
+memory mapping » avec l'ASLR de ce noyau) sur les 10 cas `API-37` : 10 / 10 verts ; 50 rapports, tous dans la création du
+périphérique (`GlDevice::create`, `VulkanDevice::init` : pile réutilisée après un `pthread_barrier_destroy` de Mesa, `libxcb`),
+aucun dans `oro::` ni dans le code de l'arrière-plan (G829). Après la fusion de l'API-39 lot 1 (`feat/API-28-29-integration`
+432c32c4, fusion 266ce871, arbre propre) : `make all-debug` sans avertissement ; tests unitaires 696 / 696 cas (319 134
+assertions) ; suites GPU `app/simple*` et `assets/preload` (OpenGL et Vulkan) 182 / 182 cas (37 000 assertions), aucun message
+de validation ; ASan + UBSan (après `make fclean` et `make demo-fclean`) sur les mêmes suites, lots 36 et 37 compris : 182 / 182
+cas (38 669 assertions), aucun message ; TSan sur les 10 cas `API-37` : 10 / 10 verts, 51 rapports, tous dans la création du
+périphérique (Mesa, `libxcb`), aucun dans `oro::` ; `make check` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site :
+`npm run build` (79 pages), `check-links` (7 885 liens), `check-anchors` (2 410 ancres) verts. Après la fusion de l'API-39 lot 2
+(`feat/API-28-29-integration` 1151412a, fusion 8309b5c0) : `make all-debug` sans avertissement ; tests unitaires 699 / 699 cas
+(319 377 assertions) ; suites GPU `app/simple*` et `assets/preload` (OpenGL et Vulkan) 187 / 187 cas (37 944 assertions), aucun
+message de validation ; ASan + UBSan (après `make fclean` et `make demo-fclean`) sur les 10 cas `API-37` : 10 / 10 (1 760
+assertions), aucun message ; `make check` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site : `npm run build` (79 pages),
+`check-links` (7 885 liens), `check-anchors` (2 413 ancres) verts. Démo : `make exemple-run`,
+la scène « collecte », ramasser 10 pièces ; `./bin/debug/main --desync-delay 0.5..2` dans un projet `--simple` qui appelle
+`inBackground`. Non vérifié : Windows et macOS (G829), clang-format (absent du poste), essai dans une vraie fenêtre.
+Jalon API-39, lot 1 (branche `feat/API-39-L1-animation`, depuis `feat/API-28-29-integration`, demande de l'auteur du
+2026-12-05, forme finale du même jour) : animation d'un modèle dans l'API simple. **Fait** : `Animation Scene::play(Entity,
+clip, float fadeSeconds = 0)` joue **une fois** à la place de tout ce que joue le modèle, coupe nette ou fondu ; **rupture**
+(G830) : `play(e, clip)` bouclait, et `play(e, clip, loop, speed)` est retiré (`play(e, c).loop().speed(s)`) ; poignée
+`oro::Animation` aux réglages chaînés `loop()`, `speed(x)`, `onEnd(code)` / `onEnd(code(AnimationEnd))`, appliqués ensemble
+dans l'image du `play` (`Scene::replay` refait la lecture depuis l'état gardé), en place plus tard ; `stopAnimation(e, nom,
+fondu)`, `stopAnimations(e, fondu)` (pose de repos du modèle), `animation`, `animationTime`, `pauseAnimation` /
+`resumeAnimation` / `animationPaused` (`src/app/simple_animation.cpp`, `simple_animation_impl.hpp`) ; `onEnd` dit par
+`Game::endAnimations` (après `update` et le choix des niveaux), oublié avec la scène, au rechargement
+(`dropAnimationCallbacks`) et à `detach` ; modèle en attente (`desyncStart`) : fait à l'arrivée ; niveaux de détail en phase
+(fondu, pause, fin : `Scene::players`, `applyDetails`, `setLod`, G614). Moteur (`anim`) : `AnimatedModel::finished`,
+`stop(seconds)`, `setSpeed`, `setLoop`, `setPaused` / `paused`, `playOptions`, `playback` / `setPlayback` (`Playback`), après
+un test qui fige le lecteur existant. Appelants convertis (`.loop()`) : `tests/app/simple_tests.cpp`, `simple_active_tests.cpp`,
+guide et référence du site (l'exemple complet, les modèles `orosmo init --simple` et le tutoriel n'appelaient pas `play`).
+Décisions : A123 (lot 2, couches : `.layer`, `.keep`, `playOn`, `playOver`, proposé avec sa règle, non fait : G839). Manques :
+G830 à G839 (G614, G251 mis à jour ; G752 est sur `feat/M15-site`). Tests : `tests/anim/animated_model_tests.cpp` (2 cas
+`API-39` : lecteur figé avant le changement, nouvelles fonctions du lecteur), `tests/app/simple_animation_tests.cpp`
+(`app/simple/gpu`, OpenGL et Vulkan, 8 cas : fondu entre deux clips et une fois par défaut, `onEnd` une fois au plus une image
+après la fin et jamais en boucle, arrêt par nom / autre nom / `stopAnimations` / remplacement / destruction, oubli au
+changement de scène, chaîne dans n'importe quel ordre et réglages plus tard, état et pause, `desyncStart`, niveaux de
+détail), cas `API-31` de `simple_reload_tests.cpp` étendu (`onEnd` d'une animation oublié au rechargement), bras animé
+partagé `tests/app/animated_arm.hpp`. Résultats (Linux, GCC 13.3, Intel Arc, Mesa, 2026-12-05/06, base
+`feat/API-28-29-integration` 954f0629, `-j14`) : `make all-debug` sans avertissement ; tests unitaires (binaire lancé hors du
+verrou, `ENGINE_TEST_NO_GPU=1`, suites GPU exclues) 695 / 695 cas (319 122 assertions) ; suites GPU `app/simple*` et `anim/*`
+(`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan) 193 / 193 cas (38 115 assertions), aucun message de validation, dont les 11 cas
+`API-39` (2 700 assertions) ; ASan + UBSan (après `make fclean` et `make demo-fclean`) sur les mêmes suites : 193 / 193 cas
+(38 725 assertions), aucun message ; `make check` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site : `npm run build` (79
+pages), `check-links` (7 885 liens), `check-anchors` (2 403 ancres) verts. Démo : l'exemple du guide (« Animer un modèle » :
+`play(oro, "marche").loop()`, `play(oro, "repos", 0.3f).loop()`, `play(oro, "salut", 0.2f).onEnd([this] { play(oro, "marche",
+0.4f).loop(); })`) dans une scène de l'API simple ; tests : `ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-39*"` dans
+`apps/demo`. Non vérifié : Windows et macOS (G838), clang-format (absent du poste), essai dans une vraie fenêtre.
+
+Jalon API-39, lot 2 (branche `feat/API-39-L2-couches`, depuis `feat/API-28-29-integration` 432c32c4, forme finale de
+l'auteur) : couches d'animation. **Fait** : moteur (`anim`) `LayerStack` (`include/orosmo/anim/layers.hpp`,
+`src/anim/layers.cpp` : couches numérotées à partir de 1 sur la pose de base, remplacement avec masque (`LayerBones::kAnimated`,
+`Clip::animatedNodes`, `only` et descendants) ou additif (différence à la première image, poids), fondu par clip sans saut,
+état porté par noms avec couche inerte) ; `AnimatedModel::playLayer` / `stopLayer` / `layerClip` / `layerTime` /
+`layerFinished` / `layerInTransition` / `setLayerSpeed` / `setLayerLoop` / `layers` / `freeLayer` / `layerStack`,
+`Playback::layers`, `stop` et `setPose` les retirent. API simple (`src/app/simple_animation.cpp`) : `playOn(e, clip, fondu)`,
+`playOver(e, clip, poids, fondu)`, `Animation::layer(n)`, `keep(...)` (variadique), `bones({...})`, `animation(e, couche)` ;
+`play` arrête toutes les couches sauf `.keep`, `.layer(n)` ne remplace que la couche `n`, plus petite couche libre pour
+`playOn` / `playOver`, arrêt par nom sur toute couche, `stopAnimations` sur toutes, couche jouée une fois qui descend à sa fin
+(`onEnd(Finished)`), plusieurs lectures par modèle (`detail::Plays::byId`), chaîne refaite avec les lectures suivantes de
+l'image (`Scene::redo`), niveaux de détail à jour (`detail::stateOf`, aussi dans `applyDetails` et `setLod`). Règle 2 : test
+qui fige le lecteur à un clip et l'API simple du lot 1, vert avant le changement (commit 374ccc4e). Décisions : A125 (à
+confirmer) ; A123 §8 renvoie vers elle. Manques : G850 à G856 (G839 traité ; G834, G835 mis à jour). Tests :
+`tests/anim/layers_tests.cpp` (`anim/layers`, 3 cas sans GPU), `tests/anim/animated_model_tests.cpp` (+2 cas : lecteur figé,
+couches sur le lecteur), `tests/app/simple_animation_tests.cpp` (+5 cas `app/simple/gpu`, OpenGL et Vulkan : figé, `playOn` /
+`playOver` / couche libre / arrêt par nom, `play` + `keep` / `.layer` / `Stopped` / chaîne dans les deux ordres / os inconnu,
+fin d'une couche / pause / `stopAnimations`, niveaux de détail et `desyncStart`). Résultats (Linux, GCC 13.3, Intel Arc, Mesa,
+2026-12-06, `-j14`) : `make all-debug` sans avertissement ; tests unitaires (binaire lancé hors du verrou, `ENGINE_TEST_NO_GPU=1`, suites GPU exclues) 698 / 698 cas (319 365 assertions) ; suites `app/simple*` et `anim/*` (`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan) 203 / 203 cas (39 267 assertions), aucun message de validation, dont les 21 cas `API-39` ; ASan + UBSan (après `make fclean` et `make demo-fclean`) sur les mêmes suites : 203 / 203 cas (39 471 assertions), aucun message ; `make check` vert ;
+`make e2e-init E2E_RELOAD_MAX=30` vert ; site : `npm run build` (79 pages), `check-links` (7 885 liens), `check-anchors`
+(2 406 ancres) verts. Démo : guide « Animer un modèle », section « Plusieurs animations à la fois » (`playOn(oro, "salut",
+0.2f)`, `playOver(oro, "respire", 0.5f).loop()`, `play(oro, "course", 0.2f).loop().keep("respire")`) ; tests :
+`ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-39*"` dans `apps/demo`. Non vérifié : Windows et macOS (G856),
+clang-format (absent du poste), essai dans une vraie fenêtre.
+
 ## M8 lot L15 : démo, documentation, release (A79)
 
 Branche `feat/M8-L15-finalisation` (depuis `dev` à `305c643`). Choix : `docs/QUESTIONS.md`, A79, « Lot L15 ». Critères de

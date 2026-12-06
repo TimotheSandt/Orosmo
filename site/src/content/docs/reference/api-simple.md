@@ -8,7 +8,7 @@ sidebar:
 Toutes les fonctions de l'API simple (`oro`), avec leur signature et leur comportement. Pour apprendre pas à pas : le guide
 [API simple](/guides/application/api-simple/). Signatures : `include/orosmo/app/simple.hpp` et `simple_audio.hpp` ; état du
 lot 28 (sons joués par leur nom avec `playSound`, salves de sons, transitions de scène), du lot 31 (`random`, `after`,
-`Sound::onEnd`) et du lot 35 (`Random`, `repeat`, version finale du jeu).
+`Sound::onEnd`) du lot 35 (`Random`, `repeat`, version finale du jeu) et de l'API-39, lots 1 et 2 (animation : `play` une fois, `Animation`, arrêts ; couches : `playOn`, `playOver`, `.layer`, `.keep`, `.bones`).
 
 Conventions de ce document :
 - **[FP]** : fil principal seulement. L'appel fait depuis un fil qui tourne seul (`every`, `startThread`, `Service`) est refusé :
@@ -189,7 +189,7 @@ Le constructeur d'une scène ne doit appeler aucun appel du moteur (`app()` y d�
 1. **Début d'image** (`onFrameStart`) : places exactes remises (fin du lissage précédent) → lecture clavier, souris, manette →
    prise des demandes `onMainThread` → préparations (lot 27) et ce que `desyncStart` a demandé (lot 32 : fait, puis arrivé) → `onSceneReady` des scènes devenues prêtes (lot 28) → **changement
    de scène demandé ou attente qui finit** (stop de l'ancienne, `start` puis `desyncStart` de la nouvelle ; voir `WhileLoading`) → exécution des
-   demandes `onMainThread` (celles de la scène quittée sont jetées) → rythme de physique de la scène appliqué → lecture des actions.
+   demandes `onMainThread` (celles de la scène quittée sont jetées) → `then` / `onError` des travaux de `background` finis (lot 37, dans l'ordre des appels) → rythme de physique de la scène appliqué → lecture des actions.
 2. Bibliothèque de jeu rechargeable (`src/game/`), si le projet en a une.
 3. **`fixedUpdate` 0 à n fois** (selon le temps écoulé) : la scène, puis chaque monitor, puis à la fin du pas les attentes
    d'`after` et de `repeat` arrivées à leur heure (lots 31 et 35). Un appui ou un relâché est vu par exactement un pas.
@@ -275,7 +275,7 @@ Une scène déclare ce qu'elle utilisera dans `static void preload(Preload &p)`,
 | `SceneProgress Game::sceneProgress(std::string_view scene) const` ; `SceneProgress sceneProgress(std::string_view name) const` [S] | `state` (`PrepareState::None`, `Preparing`, `Ready`, `Failed`), `fraction` (0 à 1, ne fait que croître, 1 quand prête), `done` / `total` (étapes : chaque élément lu puis fait, et le préchauffage), `current` (ce qui est lu ou fait), `error` (le message, avec le fichier et le dossier), `ready()`. |
 | `void Game::dropPreparedScene(std::string_view scene)` [FP] ; même nom sur `Scene` [S, FP] | Arrête le fil (même en pleine lecture) et libère ce qui a été fait. |
 | `Game &Game::setPrepareBudget(float milliseconds)` ; `float prepareBudget() const` | Temps du fil principal donné aux préparations à chaque image (4 ms par défaut, 0 : une étape par image). Au moins une étape par image ; une étape (un modèle, une texture) peut durer plus. |
-| `LoadStats Game::loadStats() const` | Depuis `attach` : `fromFiles` (modèles, objets, groupes, textures, sons lus depuis leur fichier par le fil principal), `fromPreparation` (pris d'une préparation à la place), `preparations` ; lot 32 : `arrivedLate` (demandés dans `desyncStart`, faits à leur arrivée, comptés aussi dans `fromPreparation`), `soundsSkipped` (sons demandés hors de `desyncStart` avant l'arrivée de leur fichier : pas joués), `loadedNow` (faits par `loadNow`). |
+| `LoadStats Game::loadStats() const` | Depuis `attach` : `fromFiles` (modèles, objets, groupes, textures, sons lus depuis leur fichier par le fil principal), `fromPreparation` (pris d'une préparation à la place), `preparations` ; lot 32 : `arrivedLate` (demandés dans `desyncStart`, faits à leur arrivée, comptés aussi dans `fromPreparation`), `soundsSkipped` (sons demandés hors de `desyncStart` avant l'arrivée de leur fichier : pas joués), `loadedNow` (faits par `loadNow`) ; lot 37 : `backgroundStarted`, `backgroundDone`, `backgroundCancelled`, `backgroundFailed`. |
 
 Ce qui est fait : les modèles (`addAnimatedModel`, autant que `copies`, niveaux de détail compris), les textures (dans le cache
 de textures, les images décodées par le fil), les sons (dans le cache des sons), puis le préchauffage des formes
@@ -363,13 +363,39 @@ debug sont coupés (`setDebugTools(false)`) ; lues à `attach`, rappelées par `
 
 | Option | Effet |
 | --- | --- |
-| `--desync-delay S` | Tout ce que `desyncStart` demande arrive S secondes après elle (au plus tôt ; s'il est fait plus tard, à ce moment-là). |
+| `--desync-delay S` | Tout ce que `desyncStart` demande arrive S secondes après elle (au plus tôt ; s'il est fait plus tard, à ce moment-là) ; lot 37 : de même pour `inBackground` et le `then` de `background`, comptés depuis leur appel. |
 | `--desync-delay A..B` | Un délai tiré pour chaque appel entre A et B secondes : l'ordre d'arrivée change. |
 | `--desync-seed N` | La graine du tirage (1 par défaut) : la même graine, le même ordre, sur toutes les plateformes (splitmix64, ni `rand` ni horloge). |
 | `--desync-delay never` | Rien n'arrive, sauf par `loadNow`. |
 
 Une valeur fausse arrête `run` avant la fenêtre. Le temps compté est celui des `update` (`dt`). Limites : G760 à G764, G800.
 Décision : A116, A120 §2.
+
+### Charger et calculer en arrière-plan depuis `update` (lot 37)
+
+```cpp
+inBackground([&] { boss = object("ennemis/boss"); playSound("rugissement.ogg"); });   // règles de desyncStart, ici
+background([](oro::Loader &load) { return load.model("voiture_rouge.glb"); })          // sur un fil de la réserve
+    .then([this](oro::Loaded voiture) { car = object(voiture); })                       // fil principal, une image plus tard au plus tôt
+    .onError([](const std::string &message) { /* sans onError : le jeu s'arrête */ });
+```
+
+| Signature [S] | Rôle |
+| --- | --- |
+| `void inBackground(const std::function<void()> &code)` | `code` tourne tout de suite sur le fil principal ; ce qu'il demande suit les règles de `desyncStart` (tableau ci-dessus) : objets rendus invisibles et remplis à l'arrivée, réglages gardés, sons joués à l'arrivée, `ready` / `need` / `loadNow` / `desyncReady`, arrêt en quittant la scène, `--desync-delay` (compté depuis l'appel). Même lecture que `desyncStart` (`Game::collectFrom`, un fil, budget `setPrepareBudget`). Depuis `update`, `fixedUpdate`, `start`, `desyncStart`, un rappel du fil principal. Pas appris par le préchargement après `start`. Un `Monitor` ou une scène pas démarrée (`loading`, `stop`) : `code` fait comme d'habitude, `LOG_WARNING` une fois. Refusé depuis un fil. |
+| `template <class W> Background<T> background(W work)` | `work(Loader &)` ou `work()` sur un fil de la réserve (`Game::setBackgroundThreads`, 2 par défaut ; les fils sont ceux de `Workers` : le moteur y est refusé). `T` : ce que rend `work` (`void` permis). Annulé en quittant la scène (le travail en cours est attendu avant que la scène parte) et au rechargement des scènes ; celui d'un `Monitor` continue. Refusé depuis un fil, ou avant `start` : un `Job` vide. |
+| `Background<T> &Background<T>::then(F code)` | `code(T)` (`code()` si `void`) au début d'une image après celle de l'appel, sur le fil principal, quand `work` a fini ; plusieurs à la même image : dans l'ordre des appels de `background`. Jamais après `cancel`, la fin de la scène ou un rechargement. À poser dans la même image que `background`. |
+| `Background<T> &Background<T>::onError(std::function<void(const std::string &)> code)` | Travail en échec (exception lancée, `Loaded` rendu qui n'est pas `ok()`) : `code(message)` à la place de `then`. Sans `onError` : le jeu s'arrête avec le message (comme `model` d'un fichier absent). `LoadStats::backgroundFailed`. |
+| `void Job::cancel() const` ; `bool done() const` ; `bool cancelled() const` | Annule (pas commencé : ne commence pas ; en cours : `Loader::stopRequested()` vrai, résultat jeté). `done` : `then` / l'erreur traités, ou annulé. Un `Job` vide est `done`. |
+| `Loaded Loader::model(path, copies = 1)` ; `object(name, copies = 1)` ; `group(name, copies = 1)` ; `texture(path)` ; `sound(file)` ; `bool stopRequested() const` | Sur le fil du travail : lit et décode comme `model`, `object`, `loadGroup`, une forme texturée, `playMusic` (mêmes chemins, dossier d'assets et type de fichiers de l'appel), rien du moteur. Échec : un `Loaded` pas `ok()` et une ligne dans le journal. |
+| `bool Loaded::ok() const` ; `const std::string &error() const` ; `const std::string &name() const` ; `Preload::Kind kind() const` | Ce qui a été lu (une valeur partagée entre ses copies). |
+| `Entity object(const Loaded &, const ModelDesc & = {})` ; `Entity model(const Loaded &, const ModelDesc & = {})` ; `Group loadGroup(const Loaded &, const Placement & = {})` ; `void use(const Loaded &)` | Fil principal : fait ce qui a été lu dans la scène (modèles faits d'avance selon `copies`, images au cache, texture, son ; `Game::adopt` par les mêmes étapes qu'une préparation), puis l'appel de même nom sans relire le fichier. `object` prend aussi un modèle lu. `use` : une texture (`cube({.texture = loaded.name()})`), un son (`playSound(loaded.name())`), ou d'avance. Un `Loaded` pas `ok()` ou d'une autre sorte : le jeu s'arrête avec le message. |
+| `Game &Game::setBackgroundThreads(unsigned)` ; `unsigned backgroundThreads() const` | Fils de la réserve, 1 à 64 (défaut 2), faits au premier travail, arrêtés par `detach`. Ni ceux des boucles parallèles ni ceux de lecture de `desyncStart` / `prepareScene` (A122). |
+| `LoadStats::backgroundStarted`, `backgroundDone`, `backgroundCancelled`, `backgroundFailed` | Travaux lancés, `then` appelés, annulés, en échec. |
+
+Le `then` d'un travail capture le plus souvent `this` : il n'est jamais appelé pour une scène partie, ni après un rechargement
+(le code et la valeur du travail sont jetés sur le fil principal avant ; `reloaded()` relance). Limites : G820 à G829. Décision :
+A122.
 
 ### Préchargement appris en jouant (lots 33 et 36)
 
@@ -536,12 +562,54 @@ struct ModelDesc { Vec3 position{0}; Vec3 scale{1}; };
 `Shape::texture` : PNG, JPEG ou KTX2, teinté par `color`. Chemins relatifs : depuis le programme, puis ses ressources.
 Aucune rotation à la création (ni `Shape` ni `ModelDesc`) : `cube({...}).setRotation({0, 45, 0})`.
 
-Animations [S, FP] :
+### Animations (API-39) [S, FP]
+
+**Rupture (API-39)** : `play(e, clip)` **bouclait**, il joue maintenant **une fois** ; l'ancienne forme
+`play(e, clip, bool loop, float speed)` est retirée : `play(e, c, true, s)` s'écrit `play(e, c).loop().speed(s)` (A123 §2).
 
 | Signature | Rôle |
 | --- | --- |
-| `bool play(Entity model, const std::string &clip, bool loop = true, float speed = 1.0f)` | Joue le clip ; faux (et message) s'il n'existe pas. |
+| `Animation play(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Joue le clip une fois depuis son début sur tout le corps (couche 0), à la place de tout ce que joue le modèle : coupe nette, ou fondu de `fadeSeconds` depuis ce qui était montré ; les autres couches descendent dans le même fondu, sauf les clips de `.keep(...)` ; avec `.layer(n)`, seule la couche `n` est remplacée. À la fin, la dernière pose est tenue. Lève une pause. Faux (`!play(...)`, message) : pas un modèle de la scène, clip absent, fondu négatif. |
+| `Animation playOn(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Joue le clip sur les seuls os qu'il anime (`.bones({...})` : moins), par-dessus ce que joue le modèle : le reste du corps continue. Plus petite couche libre à partir de 1 (`.layer(n)` : celle-là). Monte en `fadeSeconds` ; joué une fois, à sa fin il descend dans le même temps et sa couche redevient libre (`onEnd` : `Finished`). Faux : comme `play`. |
+| `Animation playOver(Entity model, const std::string &clip, float weight, float fadeSeconds = 0.0f)` | Ajoute le clip par-dessus ce que joue le modèle : ce qu'il bouge depuis sa première image, fois `weight` (0 : rien, 1 : tel que fait ; négatif ou non fini : refusé, faux). Couche, fin et `.bones` : comme `playOn`. |
+| `bool stopAnimation(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Arrête `clip` par son nom, sur toutes les couches où il joue : le corps vers la pose de repos du modèle (celle de son fichier), une couche vers rien, tout de suite ou par fondu. Clip qui ne joue pas : faux, rien de fait, une ligne en version de debug du jeu. |
+| `bool stopAnimations(Entity model, float fadeSeconds = 0.0f)` | Arrête ce que joue le modèle, toutes les couches ; même pose de repos. Faux : rien ne jouait. |
+| `std::string animation(Entity model) const` | Clip joué sur tout le corps, couche 0 (un clip joué une fois et fini compris) ; vide : aucun, ou fondu vers le repos. Modèle en attente (`desyncStart`) : le clip demandé. |
+| `std::string animation(Entity model, int layer) const` | Clip de la couche `layer` (0 : comme ci-dessus) ; vide : aucun, ou en train de descendre. Modèle en attente : le clip demandé avec `.layer(layer)`. |
+| `float animationTime(Entity model) const` | Temps du clip joué, en secondes (0 : aucun). |
+| `void pauseAnimation(Entity model)` / `void resumeAnimation(Entity model)` / `bool animationPaused(Entity model) const` | Pause : ni le temps ni un fondu n'avancent. |
 | `std::vector<std::string> animations(Entity model)` | Noms des clips. |
+
+`class Animation` (rendue par `play`, `playOn`, `playOver` ; 24 octets, se copie et se garde) : réglages **chaînés**, `const`, qui rendent la poignée.
+
+| Méthode | Rôle |
+| --- | --- |
+| `Animation loop(bool loop = true) const` | En boucle (`loop(false)` : une fois). |
+| `Animation speed(float speed) const` | Vitesse (1 : telle que faite ; 0 : immobile ; négative : à l'envers ; non finie : refusée, message). |
+| `Animation onEnd(std::function<void()> code) const` | Une fois, à la fin naturelle d'un clip joué une fois (jamais en boucle, ni après un arrêt ou un autre `play`). |
+| `Animation onEnd(std::function<void(AnimationEnd why)> code) const` | À chaque fin : `AnimationEnd::Finished`, ou `Stopped` (`stopAnimation`, `stopAnimations`, autre `play`, modèle détruit, clip absent à l'arrivée). |
+| `Animation layer(int layer) const` | Ne remplace que la couche `layer` (`play` : 0 ou plus ; `playOn` / `playOver` : 1 ou plus, sinon refusé, message). |
+| `Animation keep(const Clips &...clips) const` | `play` sans `.layer` : arrête tout sauf ces clips (`keep("respire", "regard")`) ; un clip gardé sur la couche 0 est remplacé quand même. Sur `playOn` / `playOver` : rien à garder (message en debug). |
+| `Animation bones(std::vector<std::string> bones) const` | `playOn` / `playOver` : seulement ces os et ceux qui sont dessous, parmi ceux que le clip anime. Os absent : la lecture est défaite, faux, message. Sur `play` : refusé (message). |
+| `explicit operator bool() const` | La lecture a été acceptée (`if (!play(...))`). `bool ok = play(...)` ne compile pas : `static_cast<bool>` ou `auto`. |
+| `Entity model() const` | Le modèle. |
+
+- **Chaîne** : dans l'image du `play`, chaque réglage refait la lecture depuis ce que montrait le modèle avant, avec tous les
+  réglages déjà donnés : l'ordre ne change rien, la pose est calculée une fois, après `update`. Plus tard, `loop` et `speed`
+  changent la lecture en place (temps gardé) ; `layer`, `keep` et `bones` ne font plus rien (une ligne en debug). Un réglage refait
+  aussi les lectures suivantes du même modèle dans cette image. Poignée remplacée (même couche, ou `play` sans `keep`) ou arrêtée :
+  rien (une ligne en debug) ; scène partie : avertissement.
+- **`onEnd`** : fil principal, après `update` de la scène et des moniteurs, au plus une image après la fin ; une fois. Oublié au
+  changement de scène, au rechargement des scènes (`reloaded()` le repose) et à `detach`.
+- **Niveaux de détail** : chacun joue le clip du même nom ; fondu, pause et fin suivent d'un niveau à l'autre. Un niveau sans
+  le clip est au repos (et le clip n'avance pas tant qu'il est montré). Seul le modèle dessiné avance : caché ou inactif, il ne
+  finit pas son clip (G832).
+- **`desyncStart`** : `play`, ses réglages, la pause et les arrêts demandés avant l'arrivée du modèle sont faits à son arrivée.
+- **Couches** (lot 2) : la couche 0 est le corps entier ; les couches 1 et plus sont posées dessus dans l'ordre de leurs numéros.
+  Dans une couche, un nouveau clip monte pendant que l'ancien descend de là où il en était : pas de saut. Une pause vaut pour
+  toutes les couches ; tout `play`, `playOn` ou `playOver` la lève. Les niveaux de détail portent les couches (un niveau sans
+  le clip d'une couche la garde, sans effet).
+- Manques : G830 à G838, G850 à G856 ; décisions A123 et A125.
 
 ### `Entity` : la poignée chaînable
 
@@ -973,7 +1041,7 @@ struct SoundStats { std::uint64_t played, tooSoon, tooMany, cut; std::uint64_t i
   moment, avec le nom du son.
 - **Ni nom déclaré ni fichier existant** : message une fois par nom, `Sound` vide, le jeu continue.
 - Comptes et historique d'une scène : remis à zéro à chaque entrée ; ceux des sons communs et des monitors : pour tout le jeu.
-- `play(modèle, "clip", ...)` est l'animation (§5) ; `play` / `playAt` / `playOn` du lot 23 sont devenus `playSound` /
+- `play(modèle, "clip", fondu)` est l'animation (§5) ; `play` / `playAt` / `playOn` du lot 23 sont devenus `playSound` /
   `playSoundAt` / `playSoundOn` (lot 28).
 
 Avancé (`Game`) : `orosmo::audio::Mixer &mixer() noexcept`, `Game &setManualSoundRendering(bool manual = true) noexcept`

@@ -16,9 +16,16 @@
 // Lecteur : `play` coupe net, `crossFade` mélange la pose du clip quitté (qui continue d'avancer) vers celle du nouveau pendant
 // `seconds` secondes ; même calcul que `StateMachine` (le nouveau clip part de 0, poids = temps écoulé / durée). Pour piloter la
 // pose autrement (machine à états, couches), `setPose` l'impose directement. Pas d'événements de clip (G251).
+// API-39 : fin d'un clip joué une fois (`finished`), arrêt en fondu vers la pose de repos (`stop(seconds)`), vitesse et mode
+// changés sans relancer (`setSpeed`, `setLoop`), pause (`setPaused`), et l'état entier du lecteur (`playback` / `setPlayback`,
+// fondu compris) pour le reprendre sur un autre modèle aux mêmes noms de clips (niveaux de détail, G614) ou plus tard.
+// API-39 (lot 2) : des couches par-dessus le clip du corps entier (couche 0) : `playLayer(n, clip, fondu, options)` (n >= 1 :
+// remplacement ou additif, poids, masque d'os ; `LayerStack`), `stopLayer`, lectures par couche ; `stop` les arrête toutes et
+// `playback` / `setPlayback` les portent (une couche dont ce modèle n'a pas le clip reste inerte, gardée par son nom).
 #pragma once
 
 #include "orosmo/anim/clip.hpp"
+#include "orosmo/anim/layers.hpp"
 #include "orosmo/anim/pose.hpp"
 #include "orosmo/anim/skinning.hpp"
 #include "orosmo/assets/model.hpp"
@@ -47,10 +54,19 @@ struct AnimatedModelOptions
     bool forceCpuSkinning = false; // repli CPU même si le compute est disponible (tests, comparaison)
 };
 
-struct PlayOptions
+// API-39 : l'état entier du lecteur, par noms de clips (un autre modèle aux mêmes noms le reprend : niveaux de détail).
+struct Playback
 {
-    LoopMode loop = LoopMode::kLoop;
-    float speed = 1.0f;
+    std::string clip;      // clip joué ; vide : aucun (pose de repos, ou fondu vers elle si `from` est donné)
+    float time = 0.0f;     // temps local du clip
+    PlayOptions options{};
+    std::string from;      // pendant un fondu : le clip quitté (vide : pas de fondu)
+    float fromTime = 0.0f;
+    PlayOptions fromOptions{};
+    float fadeElapsed = 0.0f;
+    float fadeDuration = 0.0f;
+    bool paused = false;
+    std::vector<LayerPlayback> layers; // API-39 (lot 2) : les couches >= 1, dans l'ordre
 };
 
 enum class SkinningPath : std::uint8_t
@@ -86,9 +102,43 @@ class AnimatedModel
     // Reprend le clip, le temps et la vitesse de `other` (même noms de clips : niveaux de détail d'un même objet), sans fondu.
     // Rien si `other` ne joue rien ou si ce modèle n'a pas ce clip.
     core::Result<> followPlayer(const AnimatedModel &other);
-    // Arrête le lecteur et rend la pose de repos.
+    // Arrête le lecteur et rend la pose de repos (couches comprises).
     core::Result<> stop();
-    // Impose une pose (une transformation par nœud du modèle) ; le lecteur est arrêté (le prochain `play` le relance).
+    // API-39 : arrêt en fondu de `seconds` secondes vers la pose de repos (le clip quitté continue d'avancer, comme `crossFade`) ;
+    // `current()` est vide tout de suite, `inTransition()` vrai jusqu'à la fin du fondu. 0 (ou rien de joué) : comme `stop()`.
+    // Déjà en fondu vers le repos : rien ne change. kInvalidArgument pour une durée non finie. API-39 (lot 2) : les couches
+    // descendent vers rien dans le même fondu (0 : retirées).
+    core::Result<> stop(float seconds);
+    // API-39 (lot 2) : couches. `layer` 0 est le clip du corps entier (`crossFade`, et `stop(seconds)` sans toucher aux couches ;
+    // seules les options par défaut de remplacement y sont admises) ; `layer` >= 1 : `LayerStack::play` / `stop`, appliquées
+    // par-dessus dans l'ordre des numéros. Erreurs : kInvalidArgument (couche négative, valeur non finie), kNotFound (clip ou
+    // nœud absent) ; rien ne change alors.
+    core::Result<> playLayer(int layer, std::string_view clip, float seconds = 0.0f, const LayerOptions &options = {});
+    core::Result<> stopLayer(int layer, float seconds = 0.0f);
+    const std::string &layerClip(int layer) const; // vide : aucun (ou en fondu vers rien)
+    float layerTime(int layer) const;
+    bool layerFinished(int layer) const;
+    bool layerInTransition(int layer) const;
+    core::Result<> setLayerSpeed(int layer, float speed);
+    void setLayerLoop(int layer, LoopMode loop) noexcept;
+    std::vector<int> layers() const { return layers_.playing(); } // couches >= 1 qui jouent un clip
+    int freeLayer() const { return layers_.freeLayer(); }          // la plus petite >= 1 sans rien
+    const LayerStack &layerStack() const noexcept { return layers_; }
+    // API-39 : vitesse et mode du clip joué, changés sans le relancer (temps et fondu gardés). Sans clip : rien. Une vitesse non
+    // finie : kInvalidArgument. Passer de kOnce à kLoop après la fin repart en boucle depuis la fin.
+    core::Result<> setSpeed(float speed);
+    void setLoop(LoopMode loop) noexcept;
+    // API-39 : en pause, `update` n'avance ni le temps des clips ni le fondu (la pose est renvoyée telle quelle). `play`,
+    // `crossFade` et `stop` ne la lèvent pas.
+    void setPaused(bool paused) noexcept { paused_ = paused; }
+    bool paused() const noexcept { return paused_; }
+    // API-39 : l'état entier du lecteur, et sa reprise. `setPlayback` : le clip au temps donné (enroulé en boucle, borné à la
+    // durée d'un clip joué une fois), ses options, le fondu (sauté si ce modèle n'a pas le clip quitté, ou s'il est fini) et la
+    // pause. Un clip que ce modèle n'a pas : pose de repos (comme `stop()`). kInvalidArgument pour une valeur non finie.
+    Playback playback() const;
+    core::Result<> setPlayback(const Playback &state);
+    // Impose une pose (une transformation par nœud du modèle) ; le lecteur est arrêté, couches comprises (le prochain `play` le
+    // relance ; une couche jouée ensuite se pose sur cette pose).
     core::Result<> setPose(const Pose &pose);
 
     // Skinning GPU : enregistre les dispatchs (hors passe de rendu), à soumettre avant les dessins. Rien en repli CPU.
@@ -128,6 +178,11 @@ class AnimatedModel
     float currentTime() const noexcept { return currentTime_; }
     bool inTransition() const noexcept { return previous_.has_value(); }
     float blendWeight() const noexcept;
+    // API-39 : options du clip joué (sans clip : celles du dernier joué).
+    const PlayOptions &playOptions() const noexcept { return currentOptions_; }
+    // API-39 : le clip joué une fois (kOnce) est arrivé à sa fin (temps = durée ; une durée nulle : tout de suite) ; la dernière
+    // pose est tenue. Faux en boucle, sans clip, et pour une vitesse négative (le temps borné à 0 n'est pas une fin).
+    bool finished() const noexcept;
     // Os déformés (sommets) par image.
     std::size_t skinnedVertexCount() const noexcept;
 
@@ -150,6 +205,10 @@ class AnimatedModel
     };
     core::Result<> buildRender();
     core::Result<> evaluate();
+    core::Result<> evaluateBase(); // le clip du corps entier (et son fondu) dans `base_`
+    core::Result<> compose();      // `pose_` = `base_` + les couches
+    void restBase();               // plus de clip de base : pose de repos (sans toucher aux couches)
+    core::Result<> stopBase(float seconds);
     core::Result<> applyPose();
 
     const renderer::RenderContext *context_ = nullptr;
@@ -161,6 +220,8 @@ class AnimatedModel
     std::vector<Clip> clips_;
     Pose rest_;
     Pose pose_;
+    Pose base_; // API-39 (lot 2) : la pose du corps entier, sous les couches
+    LayerStack layers_;
     glm::mat4 transform_{1.0f};
 
     int currentClip_ = -1;
@@ -169,6 +230,7 @@ class AnimatedModel
     std::optional<Playing> previous_;
     float fadeElapsed_ = 0.0f;
     float fadeDuration_ = 0.0f;
+    bool paused_ = false;
 
     // Ordre de destruction : skinning avant le modèle dessinable qu'il référence.
     std::unique_ptr<assets::RenderModel> render_;

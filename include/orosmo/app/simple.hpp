@@ -28,7 +28,8 @@
 // While it is being prepared (`WhileLoading`) : the current scene goes on, a loading scene is shown (`setLoadingScene`), or the
 // new scene starts with its own `loading` ; a scene may also prepare the next one and leave when it wants (`changeSceneWhenReady`).
 // What may come later (decor, ambience) is asked in `desyncStart()`, after `start` : read in the background, it arrives while the
-// scene plays (API-32).
+// scene plays (API-32). The same from `update` : `inBackground([&] { boss = object("boss"); })` ; any work on a thread, its result
+// later on the main thread : `background([](Loader &load) { return load.model("car.glb"); }).then(...)` (API-37).
 //
 // Alongside the scenes, for the whole game (added in main, started by `run`) :
 //   - `Service` : its own thread, never touches a scene ; talks through `publish` / `read` (autosave, network...) ;
@@ -349,6 +350,7 @@ struct SceneLink
 struct ObjectBook; // kind, name and file of each object of a scene (simple_debug.cpp, API-25)
 struct Prepared;   // what a preparation made, taken by the scene it was made for (simple_prepare.cpp, API-27)
 struct Learning;   // what the scenes load, learned by playing (simple_learn.cpp, API-33)
+struct ReadJob;    // a file read on a thread, and what it gave (simple_prepare.cpp, API-37)
 
 // API-29 : a name for a type, the same in the executable and in every version of the game library built by the same compiler
 // (an address per type would differ from one to the other). Without RTTI (docs/03 §7).
@@ -471,9 +473,77 @@ class Entity : public orosmo::scene::Entity
   private:
     friend class Scene;
     friend class Group;
+    friend class Animation;
     Scene *scene(const char *call) const; // null (and a warning) when the scene is gone or unknown
     const detail::SceneLink *link_ = nullptr;
     std::uint64_t serial_ = 0;
+};
+
+// ── Animation of a model : `Animation` (API-39) ──────────────────────────────
+// Why the clip of an `Animation` ended (`Animation::onEnd`).
+enum class AnimationEnd : std::uint8_t
+{
+    Finished, // played once, it reached its end by itself (a clip that loops never does)
+    Stopped,  // `stopAnimation`, another `play` on the same model, the model destroyed, or its clip missing on arrival (API-32)
+};
+
+// The clip `Scene::play` (or `playOn`, `playOver`) has just started on a model (once, by default), set by chained calls (like
+// the setters of `Entity`) :
+//
+//     play(oro, "marche", 0.2f).loop();                        // in a loop, faded in over 0.2 s from what was shown
+//     play(oro, "salut").speed(1.5f)                           // once, cut
+//         .onEnd([this] { play(oro, "depart", 0.3f); });       // when it has played to its end
+//     play(oro, "course", 0.2f).loop().keep("salut");          // lot 2 : stops everything but the clips named
+//     play(oro, "nage").layer(1);                              // replaces layer 1 only
+//     playOn(oro, "salut").bones({"epaule_d"});                // only these bones (and those under them)
+//
+// The settings of the chain apply together : in the picture of `play`, each setter makes the play again from what the model
+// showed before it, with every setting given so far (nothing has moved yet : the model advances after `update`) ; the pose is
+// worked out once, after. Later, `loop`, `speed` and `onEnd` change the play where it is (time kept) while it is still the
+// play of its model. A model that waits for its file (API-32, `desyncStart`) takes them all on arrival. Once another `play`
+// or a stop replaced it, a setter does nothing (said in the debug build of the game) ; once its scene is gone, a warning.
+// False (`if (!play(...))`) : not a model of this scene, or no clip of that name (logged) ; its setters then do nothing. A
+// copy names the same play (the model and a number) : cheap to keep. Main thread only.
+class Animation
+{
+  public:
+    Animation() noexcept = default;
+    explicit operator bool() const noexcept { return id_ != 0; } // the play was accepted
+
+    Animation loop(bool loop = true) const; // in a loop until another play or a stop (`loop(false)` : once again)
+    Animation speed(float speed) const;     // 1 : as made ; 0 : stands still ; negative : backwards ; not finite : refused (logged)
+    // `code` runs once, when this clip, played once, has played to its end by itself (`AnimationEnd::Finished`) : not when it is
+    // stopped or replaced, never for a clip that loops (`.loop()`). The second form runs at every end, with why. On the main
+    // thread, after `update` of the scene and the monitors, at the first picture that sees the end : at most one picture after
+    // it. Again : replaces the previous one. Dropped, never run : when the scene that played it is left (a monitor's go on), at
+    // a reload of the scenes (no code of the old library is kept : set it again in `reloaded()`), at `Game::detach`.
+    Animation onEnd(std::function<void()> code) const;
+    Animation onEnd(std::function<void(AnimationEnd why)> code) const;
+    // Lot 2, layers (in the picture of the play only ; later : nothing, said in the debug build). A model plays one clip per
+    // layer, laid one over the other by their numbers ; 0 is the whole body. `layer(n)` : this play replaces what layer `n`
+    // plays and nothing else (`play` : on 0 or above ; `playOn` / `playOver` : 1 or above, else refused, logged).
+    Animation layer(int layer) const;
+    // `play` without `layer` stops everything the model plays, but the clips named here (on their own layers : layer 0 is
+    // replaced anyway). Several : `keep("respire", "regard")`.
+    template <typename... Clips>
+        requires(std::constructible_from<std::string, const Clips &> && ...)
+    Animation keep(const Clips &...clips) const
+    {
+        return keepClips({std::string(clips)...});
+    }
+    // `playOn` / `playOver` : only these bones and those under them, among those the clip animates. A bone the model has not :
+    // the play is undone, false (logged).
+    Animation bones(std::vector<std::string> bones) const;
+
+    Entity model() const noexcept { return model_; }
+
+  private:
+    friend class Scene;
+    Animation keepClips(std::vector<std::string> clips) const;
+    Animation(Entity model, std::uint64_t id) noexcept : model_(model), id_(id) {}
+    Scene *scene(const char *call) const; // null when refused, or when its scene is gone (a warning)
+    Entity model_{};
+    std::uint64_t id_ = 0; // the play, in its scene (0 : refused)
 };
 
 // ── Groups of objects : `Group` ──────────────────────────────────────────────
@@ -834,6 +904,12 @@ struct LoadStats
     std::uint64_t arrivedLate = 0;
     std::uint64_t soundsSkipped = 0;
     std::uint64_t loadedNow = 0;
+    // API-37 (`Scene::background`) : works started ; their `then` called ; cancelled (`Job::cancel`, scene left, reload of the
+    // scenes) ; failed (an exception, a `Loaded` not `ok()` returned : `onError`, or the game stopped).
+    std::uint64_t backgroundStarted = 0;
+    std::uint64_t backgroundDone = 0;
+    std::uint64_t backgroundCancelled = 0;
+    std::uint64_t backgroundFailed = 0;
 };
 
 // ── Changing to a scene that is not ready (API-28) ───────────────────────────
@@ -876,6 +952,10 @@ namespace detail
 {
 class Keeper;
 struct Reloading;
+struct Plays; // API-39 (simple_animation_impl.hpp) : the plays of the models of a scene
+struct Play;
+struct Players;
+enum class PlayKind : std::uint8_t;
 } // namespace detail
 
 // ── Threads ──────────────────────────────────────────────────────────────────
@@ -1003,6 +1083,139 @@ class Service
     Board::ActionsSeen previous_; // and the one before
 };
 
+// ── Work in the background (API-37) ──────────────────────────────────────────
+// `Scene::background(work).then(code)` : `work` runs on a thread of the game (a few, kept ready : `Game::setBackgroundThreads`),
+// `code` later on the main thread with what `work` returned, where the engine may be used :
+//
+//     if (pressed("changer"))
+//         background([](oro::Loader &load) { return load.model("voiture_rouge.glb"); }) // a thread : read and decode, no engine
+//             .then([this](oro::Loaded voiture) {                                    // the main thread, a picture later at least
+//                 oro::Entity nouvelle = object(voiture); // made here (short), the file is not read again
+//                 nouvelle.setPosition(car.position());
+//                 destroy(car);
+//                 car = nouvelle;
+//             });
+//
+// `work` takes a `Loader &` or nothing (`background([] { return genererNiveau(seed); })`) and returns any value (or nothing).
+namespace detail
+{
+struct LoadedData;     // what a `Loader` read (simple_prepare.cpp)
+struct BackgroundTask; // a work, its result and its callbacks (simple_prepare.cpp)
+class Background;      // the threads of `background` and the works of the game (simple_prepare.cpp)
+} // namespace detail
+
+// What a `Loader` read and decoded, nothing of the engine yet. On the main thread, `object(loaded)`, `model(loaded)`,
+// `loadGroup(loaded)` make it into objects ; `use(loaded)` makes a texture or a sound ready (and a model, an object, a group : the
+// next `model` / `object` / `loadGroup` of its name finds it) : the file is not read again. A value : copies share what was read.
+class Loaded
+{
+  public:
+    Loaded() = default;
+    bool ok() const noexcept; // read ; an empty `Loaded` : false
+    explicit operator bool() const noexcept { return ok(); }
+    const std::string &error() const noexcept; // why not, with the file and the folder ; empty when `ok()`
+    const std::string &name() const noexcept;  // as asked : "voiture_rouge.glb", "props/tree", "decor"
+    Preload::Kind kind() const noexcept;       // `Loader::model` : Model, `object` : Object...
+
+  private:
+    friend class Loader;
+    friend class Scene;
+    friend class Game;
+    std::shared_ptr<detail::LoadedData> data_;
+};
+
+// Given to the work of `background`, on its thread : reads and decodes files the way `model`, `object`, `loadGroup`, a textured
+// shape (`Shape::texture`) and `playMusic` find them (same paths, same folder of assets), and makes nothing (no engine on this
+// thread). `copies` : as `Preload` (how many models are made in advance when it is used). A file missing or wrong : a `Loaded`
+// that is not `ok()`, and a line in the log. From the work only.
+class Loader
+{
+  public:
+    Loader(const Loader &) = delete;
+    Loader &operator=(const Loader &) = delete;
+    Loaded model(const std::string &path, int copies = 1);
+    Loaded object(const std::string &name, int copies = 1);
+    Loaded group(const std::string &name, int copies = 1);
+    Loaded texture(const std::string &path);
+    Loaded sound(const std::string &file); // a file, not a declared name
+    // The work was cancelled (`Job::cancel`, its scene left, a reload of the scenes) : stop early, nothing of it will be used ;
+    // what is read from then on is not `ok()`.
+    bool stopRequested() const noexcept;
+
+  private:
+    friend class detail::Background;
+    explicit Loader(detail::BackgroundTask &task) noexcept : task_(&task) {}
+    Loaded read(Preload::Kind kind, const std::string &name, int copies);
+    detail::BackgroundTask *task_;
+};
+
+// A work of `background` : cancelled, done. Copies name the same work ; an empty `Job` (a refused call) is done.
+class Job
+{
+  public:
+    Job() = default;
+    // `then` will not be called. Not started : it never starts ; running : `Loader::stopRequested` turns true, its result is
+    // dropped. Main thread.
+    void cancel() const;
+    // Nothing more will happen : `then` (or the error) was handled, or the work was cancelled (its scene left included).
+    bool done() const noexcept;
+    bool cancelled() const noexcept;
+
+  protected:
+    void setThen(std::function<void(void *)> code) const;
+    void setOnError(std::function<void(const std::string &)> code) const;
+    std::shared_ptr<detail::BackgroundTask> task_;
+
+  private:
+    friend class Scene;
+};
+
+// What `background` returns : `then` (and `onError`), then kept as a `Job` if wanted. `then` and `onError` are set in the same
+// picture as `background` (they are looked at from the next one).
+template <class T> class Background : public Job
+{
+  public:
+    // `code(T)` (`code()` when the work returns nothing) : on the main thread, at the start of a picture after the one of the call,
+    // when the work is done ; never if the work is cancelled, its scene left or the scenes reloaded first. Several done at the same
+    // picture : in the order of the calls of `background`, whatever thread finished first.
+    template <class F> Background &then(F code)
+    {
+        if constexpr (std::is_void_v<T>)
+            setThen([code = std::move(code)](void *) mutable { code(); });
+        else
+            setThen([code = std::move(code)](void *box) mutable { code(std::move(**static_cast<std::optional<T> *>(box))); });
+        return *this;
+    }
+    // A failed work : an exception thrown by it, or a `Loaded` returned that is not `ok()`. With `onError`, `code(message)` on the
+    // main thread instead of `then` ; without, the game stops with the message (as `model` of a missing file).
+    Background &onError(std::function<void(const std::string &message)> code)
+    {
+        setOnError(std::move(code));
+        return *this;
+    }
+
+  private:
+    friend class Scene;
+    explicit Background(Job job) : Job(std::move(job)) {}
+};
+
+namespace detail
+{
+// What `background(work)` runs : `work(loader)` or `work()`, its value in `std::optional` (`bool` when it returns nothing).
+template <class W> consteval bool takesLoader() { return std::invocable<W &, Loader &>; }
+template <class W> struct WorkResult
+{
+    using type = std::remove_cvref_t<std::invoke_result_t<W &, Loader &>>;
+};
+template <class W>
+    requires(!std::invocable<W &, Loader &>)
+struct WorkResult<W>
+{
+    using type = std::remove_cvref_t<std::invoke_result_t<W &>>;
+};
+template <class T> using WorkBox = std::optional<std::conditional_t<std::is_void_v<T>, bool, T>>;
+} // namespace detail
+
 // Picture rate, measured by the engine (zero without a window, except `low1` and the last two).
 struct FrameStats
 {
@@ -1073,8 +1286,8 @@ class Scene
     virtual void onSceneReady([[maybe_unused]] std::string_view scene) {}
 
     // API-29 : on the new code, after a reload that kept the values of the scene (`OROSMO_KEEP`, simple_reload.hpp). The threads of
-    // `every` / `startThread` were stopped by the reload, the waits of `after` and the `Sound::onEnd` dropped (API-31) : start
-    // them again here.
+    // `every` / `startThread` were stopped by the reload, the waits of `after`, the `Sound::onEnd` (API-31) and the
+    // `Animation::onEnd` (API-39) dropped : start them again here.
     virtual void reloaded() {}
 
     // API-29 : a scene is given room to spare, so that the next version of its code can be built in the same place (the views
@@ -1130,9 +1343,67 @@ class Scene
     void loadNow(Entity object);
     void loadNow(const Group &group);
     void loadNow(const std::string &sound);
+    // ── Later, from `update` too (API-37) ──
+    // `code` runs now, on the main thread, and what it asks follows the rules of `desyncStart` : `model`, `object`, `loadGroup`,
+    // textured shapes, `playSound` / `playMusic` of a file not read yet return at once and are read in the background ; the objects
+    // are given invisible and filled on arrival, what is asked of them meanwhile is done then, a sound plays when read ; `ready`,
+    // `need`, `loadNow`, `desyncReady` follow them ; leaving the scene stops it all ; `--desync-delay` applies. From `update`,
+    // `fixedUpdate`, `start`, `desyncStart`, a callback of the main thread (`after`, `onMainThread`, `then`). Not learned by the
+    // preload (only `start` and `desyncStart` are). A monitor, or a scene that has not started (`loading`) : `code` runs as usual
+    // (it reads there), logged once. Refused on a thread that runs on its own.
+    void inBackground(const std::function<void()> &code);
+    // `work` on a thread of the game ; `.then(code)` on the main thread with its value (see `Background`, `Loader`). `work` must
+    // not use the engine (it is refused there, as on any thread of the game) : only its own values, `Loader`, `publish` / `read`.
+    // Cancelled when the scene is left (its running work is waited for before the scene goes : `Loader` calls stop at once, a long
+    // computation of yours looks at `load.stopRequested()`), and when the scenes are reloaded (`reloaded()` asks again). A
+    // monitor's goes on from one scene to the next. `--desync-delay` applies (`never` : `then` never comes). Main thread only ;
+    // refused on a thread (an empty `Job`, done).
+    template <class W> Background<typename detail::WorkResult<W>::type> background(W work);
+    // Made from what a `Loader` read, without reading the file again : as `object(loaded.name(), desc)` and the others ;
+    // `object` takes what `Loader::model` read too (then as `model`). A `Loaded` that is not `ok()` stops the game with its error
+    // (as `object` of a missing file) ; one of another kind too (`loadGroup` for a group, `use` for a texture or a sound).
+    Entity object(const Loaded &loaded, const ModelDesc &desc = {});
+    Entity model(const Loaded &loaded, const ModelDesc &desc = {});
+    Group loadGroup(const Loaded &loaded, const Placement &where = {});
+    // Makes it ready in this scene (models made in advance, a texture, a sound) : the next call that names its file finds it
+    // (`cube({.texture = loaded.name()})`, `playSound(loaded.name())`). Again in the same scene : nothing.
+    void use(const Loaded &loaded);
 
-    // Plays the animation `clip` of a model ; false (and logged) if it has none of that name.
-    bool play(Entity model, const std::string &clip, bool loop = true, float speed = 1.0f);
+    // ── Animation of a model (API-39 ; `Animation` above) ──
+    // Plays the animation `clip` of a model from its start, ONCE (API-39 : before, it looped ; `.loop()` for a loop), in place of
+    // everything the model played : a cut, or a cross-fade of `fadeSeconds` from what it showed (another clip, the same one,
+    // its rest pose), as `stopAnimation`. At the end its last pose is held. The `Animation` given back sets this play by
+    // chained calls : `play(oro, "salut", 0.2f).speed(1.5f).onEnd(...)`. False (`!play(...)`, and logged) if the model has no
+    // clip of that name. A paused model plays again. Its levels of detail play the clip of the same name, in step with it
+    // (fade, pause and end included). API-39 : the older `play(model, clip, loop, speed)` is gone (`play(e, c, true, s)` is
+    // `play(e, c).loop().speed(s)`).
+    // Lot 2 : everything else it plays is stopped too (faded out over the same time), but the clips of `.keep(...)` ; with
+    // `.layer(n)`, only layer `n` is replaced.
+    Animation play(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
+    // Lot 2 : plays `clip` on the bones it animates only (`.bones({...})` : fewer), over what the model plays : the rest of the
+    // body goes on. On the smallest free layer from 1 (`.layer(n)` : that one). Faded in over `fadeSeconds` ; played once, at
+    // its end it fades out over the same time and its layer is free again (`onEnd` : `Finished`).
+    Animation playOn(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
+    // Lot 2 : adds `clip` over what the model plays (what it moves from its first picture), times `weight` (0 : nothing, 1 :
+    // as made ; >= 0, finite, else refused). Its layer, its end and `.bones` : as `playOn`.
+    Animation playOver(Entity model, const std::string &clip, float weight, float fadeSeconds = 0.0f);
+    // Stops `clip` by its name, on whatever layer it plays : at once or by a fade of `fadeSeconds` (`onEnd` : `Stopped`) ; the
+    // whole body goes to the rest pose of the model (the pose of its file), a layer to nothing. A clip it does not play :
+    // nothing is done (said in the debug build of the game), false.
+    bool stopAnimation(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
+    // Stops whatever the model plays, every layer : the same rest pose, at once or faded. False : nothing played.
+    bool stopAnimations(Entity model, float fadeSeconds = 0.0f);
+    // The clip the model plays on its whole body, layer 0 (also one played once and ended : its last pose is held) ; empty :
+    // none (rest, or fading to it). A model that waits for its file (API-32) : the clip asked.
+    std::string animation(Entity model) const;
+    // Lot 2 : the clip that layer `layer` plays (0 : as above) ; empty : none (or fading out). Waiting for its file : the clip
+    // asked with `.layer(layer)`.
+    std::string animation(Entity model, int layer) const;
+    float animationTime(Entity model) const; // seconds into that clip (0 : none)
+    // The clip stands still where it is (a fade too) ; `resumeAnimation` goes on from there, `play` starts anew.
+    void pauseAnimation(Entity model);
+    void resumeAnimation(Entity model);
+    bool animationPaused(Entity model) const;
     std::vector<std::string> animations(Entity model); // names of its clips
     // A model (`model()`) drawn with simpler meshes far from the camera ; distances grow from one level to the next, `{}`
     // removes them. Each object loads its own levels. A level plays the clips of the same names. False (and logged) when refused.
@@ -1382,8 +1653,22 @@ class Scene
     friend class Monitor;
     friend class Entity;
     friend class Group;
+    friend class Animation;
     friend class detail::Keeper; // API-29 : a new version of the code takes over what the scene made
     struct Owned; // objects and meshes this scene made, destroyed with it
+    // API-39 (simple_animation.cpp) : the players of a model (the one drawn now, its own, those of its levels), its plays.
+    detail::Players players(Entity model) const;
+    detail::Plays &plays() const;
+    // `play`, `playOn`, `playOver` : checked, kept, made (or on arrival, API-32).
+    Animation startPlay(Entity model, const std::string &clip, float fadeSeconds, detail::PlayKind kind, float weight, const char *call);
+    void arrive(Entity model, std::uint64_t id);                // API-32 : the play `id`, asked before the model arrived
+    bool makePlay(detail::Play &play);                          // on the players ; false : refused (logged), nothing changed
+    void replay(detail::Play &play, const char *call);          // a setter of `Animation` changed `play` : made again, or changed in place
+    void redo(detail::Play &play, bool drop, const char *call); // in its picture : made again (or undone) with the later ones
+    bool freshPlay(const detail::Play &play); // still in the picture of its chain : a setter makes it again
+    // The last play of the model of `animation`, if it is still that one (else said, null) ; `call` names the setter.
+    detail::Play *playOf(const Animation &animation, const char *call);
+    void collectAnimationEnds(std::vector<std::pair<std::function<void(AnimationEnd)>, AnimationEnd>> &ends);
     bool setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow);
     // Entity and Group handles of this scene.
     Entity handle(Entity entity) const;
@@ -1463,6 +1748,10 @@ class Scene
     std::vector<Wait> waits_;
     std::uint64_t waitOrder_ = 0;
     void addWait(const char *call, float seconds, std::function<void()> code, double every);
+    // API-37 (simple_prepare.cpp) : `background` without its types ; `box` holds the value of the work for `then`.
+    Job startBackground(std::function<std::string(Loader &)> work, std::shared_ptr<void> box);
+    // `object(loaded)`... : `loaded` made ready in this scene ; false when it cannot (the game stops with why).
+    bool takeLoaded(const Loaded &loaded, Preload::Kind kind, const char *call);
 };
 
 // ── Monitor ──────────────────────────────────────────────────────────────────
@@ -1686,6 +1975,15 @@ class Game
     float prepareDesyncBudget() const noexcept { return prepareDesyncBudget_; }
     LoadStats loadStats() const noexcept { return loads_; }
     bool sceneReady(std::string_view scene) const { return sceneProgress(scene).ready(); }
+    // API-37 : threads that run the works of `Scene::background` (default 2, 1 to 64) ; made at the first work, kept until
+    // `detach`. Set before the first work (later : from the next `attach`). They are not those of the parallel loops
+    // (`setThreadCount`) nor the ones that read for `desyncStart`, `inBackground` and `prepareScene` (A122).
+    Game &setBackgroundThreads(unsigned count) noexcept
+    {
+        backgroundThreads_ = count < 1 ? 1 : count > 64 ? 64 : count;
+        return *this;
+    }
+    unsigned backgroundThreads() const noexcept { return backgroundThreads_; }
 
     // ── Changing to a scene that is not ready (API-28, see `WhileLoading`) ──
     // The loading scene of the game (one of `addScene`) : shown by every `changeScene` that asks nothing else, while the scene
@@ -1799,6 +2097,9 @@ class Game
     // API-31 : the sounds over are forgotten and their `onEnd` called ; false when one of those detached the game.
     bool endSounds();
     void dropSoundCallbacks(); // reload of the scenes : no code of the old library is kept
+    // API-39 (simple_animation.cpp) : the `Animation::onEnd` due (false when one of them detached the game) ; dropped at a reload.
+    bool endAnimations();
+    void dropAnimationCallbacks();
     // API-31 : the waits of `after` of `scene` that the clock of the steps reached ; false when one of those detached the game.
     bool runWaits(Scene &scene);
     void closeAudio();                              // detach
@@ -1922,6 +2223,21 @@ class Game
     orosmo::scene::Entity spawnHere(const orosmo::app::AnimatedModelComponent &model, const orosmo::scene::Transform &transform);
     Entity placeModel(orosmo::core::Handle<orosmo::anim::AnimatedModel> handle, const ModelDesc &desc);
     void dropDesync(); // stops the reading of what `desyncStart` asked (the scene ends, starts again)
+    // API-37 : `code` with the rules of `desyncStart` for `scene` (`inBackground`, and `desyncStart` itself) ; the jobs it added
+    // from `first` on are read.
+    void collectFrom(Scene &scene, const std::function<void()> &code);
+    void readCollected(Scene &scene, std::size_t first);
+    bool inBackgroundSaid_ = false; // `inBackground` of a monitor, or of a scene not started : said once
+    // API-37 : the works of `background` (simple_prepare.cpp).
+    std::shared_ptr<detail::Background> background_;
+    unsigned backgroundThreads_ = 2;
+    void deliverBackground(); // start of a picture : `then` / `onError` of the works done
+    // The works of `owner` (0 : all) cancelled ; the running ones waited for ; nothing of them is called afterwards.
+    void dropBackground(std::uint64_t owner);
+    void stopBackground(); // detach : the works dropped, the threads stopped
+    // The objects and data that `loaded` holds, made in `owner` (`Scene::use`) ; false when it fails (the game stops).
+    bool adopt(Scene &owner, detail::LoadedData &loaded, const char *call);
+    detail::Prepared &preparedOf(Scene &owner); // what was read for `owner` (made when there is none, or for another folder)
     // API-33 (simple_learn.cpp) : learning what the scenes load.
     std::shared_ptr<detail::Learning> learning_;
     detail::Learning &learning();
@@ -2051,7 +2367,7 @@ class Game
     std::shared_ptr<Preparation> desync_;
     const Preparation *findPreparation(std::string_view scene) const;
     Scene *collecting_ = nullptr; // in its `desyncStart`
-    double desyncClock_ = 0.0;    // seconds since `desyncStart`
+    double desyncClock_ = 0.0;    // seconds of the `update`s since `attach` (API-37 : no longer since `desyncStart`)
     std::uint64_t desyncFrame_ = 0; // the picture of `desyncStart`
     // The debug delay (`--desync-delay`, `--desync-seed`, launch options only, debug tools on, not a final build of the game,
     // API-35) : what `desyncStart` asked arrives `low` to `high` seconds after it, or never (`loadNow` only).
@@ -2064,7 +2380,7 @@ class Game
         std::uint64_t seed = 1;
     };
     DesyncDelay desyncDelay_{};
-    std::uint64_t desyncDraw_ = 0; // the draw of the delays, from the seed at each `desyncStart`
+    std::uint64_t desyncDraw_ = 0; // the draw of the delays, from the seed at each `start` of a scene
     static std::optional<DesyncDelay> parseDesyncDelay(std::string_view value);
     static std::optional<std::uint64_t> parseDesyncSeed(std::string_view value);
     void readDesyncOptions(); // at attach, from the launch options
@@ -2078,6 +2394,9 @@ class Game
     void pumpPreparations();
     // The steps that make the job `index` (read) of `p` on the main thread ; API-32 : a failed step of `desyncStart`.
     void queueSteps(Preparation &p, std::size_t index, orosmo::assets::TextureCache &textures);
+    // API-37 : what makes a job read (images to the cache, models made, textures, a sound) into `made`, as steps.
+    void jobSteps(detail::ReadJob &job, detail::Prepared &made, orosmo::assets::TextureCache &textures,
+                  std::deque<std::function<orosmo::core::Result<>()>> &steps);
     void desyncFailed(Preparation &p, std::string message, orosmo::assets::TextureCache &textures);
     bool queueDesync(Preparation &p, orosmo::assets::TextureCache &textures); // the next job of `desyncStart` read : its steps
     bool waitingFor(std::string_view scene) const; // `changeScene` to it waits
@@ -2144,6 +2463,31 @@ template <class View> void Scene::showView(View view)
     app().setGamepadNavigation(false);
     if (auto shown = app().setView(std::move(view)); !shown)
         game_->fail("showView: " + shown.error().message);
+}
+
+template <class W> Background<typename detail::WorkResult<W>::type> Scene::background(W work)
+{
+    using T = typename detail::WorkResult<W>::type;
+    auto box = std::make_shared<detail::WorkBox<T>>();
+    std::function<std::string(Loader &)> run = [box, work = std::move(work)](Loader &load) mutable -> std::string {
+        if constexpr (std::is_void_v<T>)
+        {
+            if constexpr (detail::takesLoader<W>())
+                work(load);
+            else
+                work();
+            box->emplace(true);
+        }
+        else if constexpr (detail::takesLoader<W>())
+            box->emplace(work(load));
+        else
+            box->emplace(work());
+        if constexpr (std::is_same_v<T, Loaded>)
+            return (*box)->ok() ? std::string() : (*box)->error();
+        else
+            return {};
+    };
+    return Background<T>(startBackground(std::move(run), std::move(box)));
 }
 
 template <class T> void Scene::publish(T value)

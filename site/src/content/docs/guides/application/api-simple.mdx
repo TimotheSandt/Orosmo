@@ -270,12 +270,82 @@ dans la version finale du jeu, `make release` ou `orosmo build --release`, même
 `setDebugTools(true)`) :
 
 ```bash
-./bin/debug/main --desync-delay 3                       # tout ce que desyncStart demande arrive 3 s plus tard
+./bin/debug/main --desync-delay 3                       # tout ce que desyncStart (et inBackground, background) demande arrive 3 s plus tard
 ./bin/debug/main --desync-delay 1..4 --desync-seed 7    # entre 1 et 4 s, tiré pour chaque objet : l'ordre change
 ./bin/debug/main --desync-delay never                   # rien n'arrive, sauf par loadNow
 ```
 
 Le tirage est le même pour la même graine (`--desync-seed`, 1 par défaut), sur toutes les plateformes. `--help` les rappelle.
+
+### Charger et calculer en arrière-plan depuis `update`
+
+Un fichier lourd demandé en cours de jeu (`model`, `object`, `loadGroup` dans `update`) est lu sur le fil principal : l'image
+l'attend. Deux façons de ne pas bloquer la boucle :
+
+**1. `inBackground` : les règles de `desyncStart`, où l'on veut.** Ce que le bloc demande suit exactement les règles de
+`desyncStart` : l'appel rend la main tout de suite, l'objet est là (invisible) et reçoit son maillage à l'arrivée, ce qu'on lui
+demande entre-temps est fait à l'arrivée, un son joue quand son fichier est lu, et `ready`, `need`, `loadNow`, `desyncReady`
+marchent dessus.
+
+```cpp
+void update(float) override
+{
+    if (pressed("boss"))
+        inBackground([&] {
+            boss = object("ennemis/boss", {.position = {0.0f, 0.0f, -20.0f}}); // rendu tout de suite, rempli plus tard
+            boss.setShadow(Shadow::Hero);                                      // fait à son arrivée
+            playSound("sons/rugissement.ogg");                                  // joue quand il est lu
+        });
+    if (!ready(boss)) { /* « le boss arrive... » */ }
+}
+```
+
+Le bloc s'exécute tout de suite, sur le fil principal ; seule la lecture des fichiers part en arrière-plan. Il marche depuis
+`update`, `fixedUpdate`, `start`, `desyncStart` et les rappels du fil principal (`after`, `onMainThread`, `then`). Quitter la
+scène arrête la lecture ; `--desync-delay` s'applique (compté depuis l'appel). Ce qui est demandé ainsi après `start` n'est pas
+appris par le préchargement. Dans un `Monitor` (ou une scène pas encore démarrée), le bloc est fait comme d'habitude, une ligne
+dans le journal le dit.
+
+**2. `background(...).then(...)` : un vrai travail sur un fil, puis la suite sur le fil principal.** Calculer, lire et décoder des
+fichiers sur un fil, puis, une image plus tard au plus tôt, créer les objets sur le fil principal. Par exemple, remplacer la
+voiture par celle qu'on vient de lire :
+
+```cpp
+if (pressed("changer"))
+    background([](oro::Loader &load) {           // sur un fil : calculs, lecture et décodage de fichiers, jamais le moteur
+        return load.model("voiture_rouge.glb");
+    }).then([this](oro::Loaded voiture) {        // ensuite sur le fil principal (une image plus tard au plus tôt)
+        oro::Entity nouvelle = object(voiture);  // création sur le GPU ici, courte : le fichier n'est pas relu
+        nouvelle.setPosition(car.position());
+        destroy(car);
+        car = nouvelle;                          // la voiture est remplacée
+    });
+```
+
+- Le travail prend un `Loader &` ou rien, et rend n'importe quelle valeur (ou rien) : `background([seed] { return
+  genererNiveau(seed); }).then([this](Niveau n) { ... })`. Il ne touche jamais le moteur (refusé, comme sur tout fil du jeu) :
+  ses propres valeurs, le `Loader`, `publish` / `read`.
+- `Loader` lit et décode comme le feraient les appels de la scène (mêmes chemins, même dossier d'assets), sans rien créer :
+  `load.model(fichier)`, `load.object(nom)`, `load.group(nom)`, `load.texture(fichier)`, `load.sound(fichier)`. Dans `then`,
+  `object(loaded)` (un objet ou un modèle lu), `model(loaded)`, `loadGroup(loaded)` en font des objets ; `use(loaded)` rend prête
+  une texture ou un son (`cube({.texture = tex.name()})`, `playSound(son.name())`). Rien n'est relu.
+- `then` vient au début d'une image après celle de l'appel, quand le travail est fini ; plusieurs finis à la même image : dans
+  l'ordre des appels de `background`, quel que soit le fil qui a fini le premier.
+- `background` rend un `Job` à garder si l'on veut : `cancel()` (le `then` ne viendra pas ; un travail en cours voit
+  `load.stopRequested()`), `done()`, `cancelled()`.
+- Quitter la scène annule ses travaux : `then` n'est jamais appelé après. Un travail en cours est **attendu** avant que la scène
+  parte (les appels du `Loader` s'arrêtent tout de suite ; un long calcul à vous regarde `load.stopRequested()`). Ceux d'un
+  `Monitor` continuent d'une scène à l'autre.
+- Rechargement des scènes : les travaux en cours sont annulés (ceux qui tournent sont attendus) et aucun `then` de l'ancien code
+  n'est appelé ; `reloaded()` les relance, comme `after`.
+- Erreur : un fichier illisible (un `Loaded` rendu qui n'est pas `ok()`) ou une exception du travail. Avec
+  `.onError([](const std::string &message) { ... })`, le message arrive là sur le fil principal et le jeu continue ; sans, le jeu
+  s'arrête avec le message, comme `model` d'un fichier qui manque. Un `Loaded` qui n'est pas `ok()` donné à `object` arrête le
+  jeu de même ; `loaded.ok()` et `loaded.error()` permettent de choisir avant.
+- Les travaux tournent sur une petite réserve de fils (2 par défaut, `game.setBackgroundThreads(n)`), pas un fil par appel ;
+  `--desync-delay` s'applique aussi (`never` : `then` ne vient jamais).
+- Dans l'exemple complet (`tools/engine-sdk/examples/complet`, scène `Collecte`), un rocher-trophée est lu ainsi à 10 pièces ;
+  le `Job` gardé dans la scène dit s'il faut le redemander (`lecture.done()`, vrai aussi après un rechargement qui l'a annulé).
 
 ### Sans écrire de `preload` : le préchargement appris
 
@@ -794,7 +864,7 @@ struct Arene : Scene
     void start() override
     {
         boss = model("boss.glb", {.position = {0, 0, -30}}).setName("boss").setActive(false);   // là, mais pas encore
-        play(boss, "rugir");                     // demandé maintenant : l'animation attend, figée
+        play(boss, "rugir").loop();              // demandé maintenant : l'animation attend, figée
         playSoundOn("souffle.ogg", boss, Loop);  // le son aussi attend, en pause
     }
     void update(float) override
@@ -834,11 +904,90 @@ l'animation repart du même temps.
 ```cpp
 cube({.position = {0, 1, 0}, .texture = "caisse.png"});          // PNG, JPEG ou KTX2 ; `color` la teinte
 const Entity heros = model("heros.glb", {.position = {2, 0, 0}}); // glTF, avec ses textures et animations
-play(heros, "marche");                                            // en boucle ; play(heros, "saut", false) : une fois
+play(heros, "marche").loop();                                     // en boucle ; play(heros, "saut") : une fois
 for (const std::string &nom : animations(heros)) { }
 ```
 
 Les chemins relatifs sont cherchés depuis le programme, puis dans ses ressources.
+
+## Animer un modèle
+
+`play(modèle, "clip")` joue un clip du fichier glTF **une fois**, à la place de tout ce que joue le modèle ; à la fin, sa
+dernière pose est tenue. Le troisième argument est un **fondu** en secondes depuis ce qui était montré (0 : coupe nette). Ce que
+rend `play` se règle par appels **chaînés**, comme une [`Entity`](#objets-chaînés--entity) : `.loop()` pour boucler,
+`.speed(x)` pour la vitesse, `.onEnd(code)` pour la suite. Oro qui marche, s'arrête, salue et repart :
+
+```cpp
+struct Promenade : Scene
+{
+    Entity oro{};
+    void start() override
+    {
+        sunLight({-0.5f, -0.8f, -0.4f});
+        oro = model("oro.glb");
+        play(oro, "marche").loop();                         // en boucle
+    }
+    void update(float) override
+    {
+        if (keyPressed(Key::Space) && animation(oro) == "marche")
+            arreterEtSaluer();
+    }
+    void arreterEtSaluer()
+    {
+        play(oro, "repos", 0.3f).loop();                    // fondu de 0,3 s de la marche au repos
+        after(1.0f, [this] {
+            play(oro, "salut", 0.2f).onEnd([this] {         // une fois, puis...
+                play(oro, "marche", 0.4f).loop();           // ...il repart
+            });
+        });
+    }
+};
+```
+
+- **Fin** : `onEnd` est appelé une fois quand un clip joué une fois arrive au bout tout seul, sur le fil principal, après
+  `update` (au plus une image après la fin). Jamais pour un clip en boucle, ni pour un clip arrêté ou remplacé par un autre
+  `play`. La seconde forme, `onEnd([this](AnimationEnd raison) { ... })`, est appelée à chaque fin avec `Finished` ou `Stopped`.
+  Comme pour les sons, l'`onEnd` est **oublié** au changement de scène, au rechargement des scènes (reposez-le dans
+  `reloaded()`) et à `detach`.
+- **Arrêt** : `stopAnimation(oro, "salut", 0.3f)` arrête le clip **par son nom**, où qu'il joue (sinon rien, et
+  une ligne dans le journal en debug) ; `stopAnimations(oro, 0.3f)` arrête tout ce qui joue. Le modèle revient à sa **pose de repos**
+  (celle de son fichier), tout de suite ou par un fondu de la durée donnée.
+- **État** : `animation(oro)` est le clip joué (vide : aucun ; un clip joué une fois et fini reste le clip joué),
+  `animationTime(oro)` son temps en secondes ; `pauseAnimation(oro)` / `resumeAnimation(oro)` / `animationPaused(oro)`. Un
+  nouveau `play` lève la pause.
+- **Chaîne** : les réglages s'appliquent ensemble, dans l'image du `play`, quel que soit leur ordre. Une poignée gardée
+  (`Animation salut = play(...)`) change encore `loop` et `speed` plus tard, tant qu'aucun autre `play` ne l'a remplacée.
+  `if (!play(oro, "salut"))` : le modèle n'a pas ce clip (message).
+- Les [niveaux de détail](#détail-selon-la-distance) jouent le clip du même nom, en phase : un fondu continue d'un niveau à
+  l'autre et la fin n'est dite qu'une fois. Un modèle demandé dans `desyncStart` reçoit son `play` et ses réglages à son
+  arrivée.
+
+### Plusieurs animations à la fois
+
+Un modèle joue une animation par **couche**. `play` joue sur tout le corps (la couche 0) et arrête tout le reste ; les autres
+fonctions posent un clip **par-dessus**, sur la plus petite couche libre :
+
+```cpp
+play(oro, "marche", 0.2f).loop();                  // tout le corps
+playOn(oro, "salut", 0.2f);                        // seulement les os que « salut » anime : il salue en marchant
+playOn(oro, "salut").bones({"epaule_d"});          // seulement l'épaule droite et ce qui est dessous
+playOver(oro, "respire", 0.5f).loop();             // ajouté par-dessus, à moitié (le 3e argument est le poids)
+play(oro, "course", 0.2f).loop().keep("respire");  // tout le corps, et tout s'arrête sauf « respire »
+play(oro, "nage").layer(1);                        // ne remplace que la couche 1
+stopAnimation(oro, "respire", 0.3f);               // par son nom, sur la couche où il joue
+stopAnimations(oro);                               // tout
+```
+
+- `playOn` et `playOver` montent en fondu du temps donné ; joués une fois, ils redescendent à la fin dans le même temps et leur
+  couche redevient libre (`onEnd` est appelé). Dans une couche, un nouveau clip monte pendant que l'ancien descend : pas de saut.
+- `.layer(n)` choisit la couche (1 ou plus pour `playOn` et `playOver`) ; `animation(oro, 1)` dit ce que joue la couche 1, et
+  `animation(oro)` reste le clip de tout le corps.
+- Un os que le modèle n'a pas (`.bones({"queue"})`) défait la lecture : `if (!playOn(oro, "salut").bones({"queue"}))` est vrai,
+  avec un message.
+
+**Changement depuis l'API-39** : `play(modèle, "clip")` bouclait ; il joue maintenant une fois. Écrivez
+`play(modèle, "clip").loop()` pour une boucle, et `play(modèle, "clip").loop().speed(0.5f)` à la place de l'ancienne forme
+`play(modèle, "clip", true, 0.5f)`, retirée.
 
 ## Objets et groupes décrits par des fichiers
 
@@ -1010,6 +1159,8 @@ startThread([this](const StopSignal &signal) {       // une fois ; à vous de re
 
 Ils sont arrêtés et attendus avant `stop()`. Un fil n'appelle **jamais** le moteur (objets, entrées, `changeScene`, `data`) :
 il écrit des `std::atomic`, ou utilise `publish` / `read`.
+Pour un calcul ou un chargement dont le résultat devient des objets, `background(...).then(...)` fait le travail sur un fil et la
+suite sur le fil principal (voir [Charger et calculer en arrière-plan depuis `update`](#charger-et-calculer-en-arrière-plan-depuis-update)).
 
 ## Lire et déplacer depuis plusieurs fils
 
@@ -1145,6 +1296,9 @@ Dessinés seuls, un appel chacun : les modèles (un par maillage du modèle), le
 
 ## Limites
 
+- Animation : la couche du corps entier ne mélange que deux poses, un fondu lancé pendant un fondu peut donc sauter un peu ;
+  ni le poids ni les os d'une couche ne changent après la lecture (G850 à G856) ; un modèle caché, inactif ou dont le niveau de détail n'a pas le clip ne fait pas avancer son clip ; pas d'appel à chaque
+  tour d'un clip en boucle (G830 à G839).
 - Attentes : ni `after`, ni `repeat`, ni `every` ne s'arrêtent avant la fin de la scène ; `repeat` est précis à un pas et
   tourne au plus une fois par pas ; un `Random` n'expose pas son état pour une sauvegarde (G801 à G803).
 - Son : les fichiers sont lus en entier en mémoire au premier appel (environ 23 Mo par minute de stéréo), sans lecture en
