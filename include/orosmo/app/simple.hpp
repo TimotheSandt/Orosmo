@@ -471,9 +471,57 @@ class Entity : public orosmo::scene::Entity
   private:
     friend class Scene;
     friend class Group;
+    friend class Animation;
     Scene *scene(const char *call) const; // null (and a warning) when the scene is gone or unknown
     const detail::SceneLink *link_ = nullptr;
     std::uint64_t serial_ = 0;
+};
+
+// ── Animation of a model : `Animation` (API-39) ──────────────────────────────
+// Why the clip of an `Animation` ended (`Animation::onEnd`).
+enum class AnimationEnd : std::uint8_t
+{
+    Finished, // played once, it reached its end by itself (a clip that loops never does)
+    Stopped,  // `stopAnimation`, another `play` on the same model, the model destroyed, or its clip missing on arrival (API-32)
+};
+
+// The clip `Scene::play` has just started on a model (once, by default), set by chained calls (like the setters of `Entity`) :
+//
+//     play(oro, "marche", 0.2f).loop();                        // in a loop, faded in over 0.2 s from what was shown
+//     play(oro, "salut").speed(1.5f)                           // once, cut
+//         .onEnd([this] { play(oro, "depart", 0.3f); });       // when it has played to its end
+//
+// The settings of the chain apply together : in the picture of `play`, each setter makes the play again from what the model
+// showed before it, with every setting given so far (nothing has moved yet : the model advances after `update`) ; the pose is
+// worked out once, after. Later, `loop`, `speed` and `onEnd` change the play where it is (time kept) while it is still the
+// play of its model. A model that waits for its file (API-32, `desyncStart`) takes them all on arrival. Once another `play`
+// or a stop replaced it, a setter does nothing (said in the debug build of the game) ; once its scene is gone, a warning.
+// False (`if (!play(...))`) : not a model of this scene, or no clip of that name (logged) ; its setters then do nothing. A
+// copy names the same play (the model and a number) : cheap to keep. Main thread only.
+class Animation
+{
+  public:
+    Animation() noexcept = default;
+    explicit operator bool() const noexcept { return id_ != 0; } // the play was accepted
+
+    Animation loop(bool loop = true) const; // in a loop until another play or a stop (`loop(false)` : once again)
+    Animation speed(float speed) const;     // 1 : as made ; 0 : stands still ; negative : backwards ; not finite : refused (logged)
+    // `code` runs once, when this clip, played once, has played to its end by itself (`AnimationEnd::Finished`) : not when it is
+    // stopped or replaced, never for a clip that loops (`.loop()`). The second form runs at every end, with why. On the main
+    // thread, after `update` of the scene and the monitors, at the first picture that sees the end : at most one picture after
+    // it. Again : replaces the previous one. Dropped, never run : when the scene that played it is left (a monitor's go on), at
+    // a reload of the scenes (no code of the old library is kept : set it again in `reloaded()`), at `Game::detach`.
+    Animation onEnd(std::function<void()> code) const;
+    Animation onEnd(std::function<void(AnimationEnd why)> code) const;
+
+    Entity model() const noexcept { return model_; }
+
+  private:
+    friend class Scene;
+    Animation(Entity model, std::uint64_t id) noexcept : model_(model), id_(id) {}
+    Scene *scene(const char *call) const; // null when refused, or when its scene is gone (a warning)
+    Entity model_{};
+    std::uint64_t id_ = 0; // the play, in its scene (0 : refused)
 };
 
 // ── Groups of objects : `Group` ──────────────────────────────────────────────
@@ -876,6 +924,9 @@ namespace detail
 {
 class Keeper;
 struct Reloading;
+struct Plays; // API-39 (simple_animation_impl.hpp) : the plays of the models of a scene
+struct Play;
+struct Players;
 } // namespace detail
 
 // ── Threads ──────────────────────────────────────────────────────────────────
@@ -1073,8 +1124,8 @@ class Scene
     virtual void onSceneReady([[maybe_unused]] std::string_view scene) {}
 
     // API-29 : on the new code, after a reload that kept the values of the scene (`OROSMO_KEEP`, simple_reload.hpp). The threads of
-    // `every` / `startThread` were stopped by the reload, the waits of `after` and the `Sound::onEnd` dropped (API-31) : start
-    // them again here.
+    // `every` / `startThread` were stopped by the reload, the waits of `after`, the `Sound::onEnd` (API-31) and the
+    // `Animation::onEnd` (API-39) dropped : start them again here.
     virtual void reloaded() {}
 
     // API-29 : a scene is given room to spare, so that the next version of its code can be built in the same place (the views
@@ -1131,8 +1182,29 @@ class Scene
     void loadNow(const Group &group);
     void loadNow(const std::string &sound);
 
-    // Plays the animation `clip` of a model ; false (and logged) if it has none of that name.
-    bool play(Entity model, const std::string &clip, bool loop = true, float speed = 1.0f);
+    // ── Animation of a model (API-39 ; `Animation` above) ──
+    // Plays the animation `clip` of a model from its start, ONCE (API-39 : before, it looped ; `.loop()` for a loop), in place of
+    // everything the model played : a cut, or a cross-fade of `fadeSeconds` from what it showed (another clip, the same one,
+    // its rest pose), as `stopAnimation`. At the end its last pose is held. The `Animation` given back sets this play by
+    // chained calls : `play(oro, "salut", 0.2f).speed(1.5f).onEnd(...)`. False (`!play(...)`, and logged) if the model has no
+    // clip of that name. A paused model plays again. Its levels of detail play the clip of the same name, in step with it
+    // (fade, pause and end included). API-39 : the older `play(model, clip, loop, speed)` is gone (`play(e, c, true, s)` is
+    // `play(e, c).loop().speed(s)`).
+    Animation play(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
+    // Stops `clip` if it is the one the model plays, by its name : to the rest pose of the model (the pose of its file), at once
+    // or by a fade of `fadeSeconds` (`onEnd` : `Stopped`). Another clip or none : nothing is done (said in the debug build of
+    // the game), false.
+    bool stopAnimation(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
+    // Stops whatever the model plays (lot 2 : every layer) : the same rest pose, at once or faded. False : nothing played.
+    bool stopAnimations(Entity model, float fadeSeconds = 0.0f);
+    // The clip the model plays (also one played once and ended : its last pose is held) ; empty : none (rest, or fading to it).
+    // A model that waits for its file (API-32) : the clip asked.
+    std::string animation(Entity model) const;
+    float animationTime(Entity model) const; // seconds into that clip (0 : none)
+    // The clip stands still where it is (a fade too) ; `resumeAnimation` goes on from there, `play` starts anew.
+    void pauseAnimation(Entity model);
+    void resumeAnimation(Entity model);
+    bool animationPaused(Entity model) const;
     std::vector<std::string> animations(Entity model); // names of its clips
     // A model (`model()`) drawn with simpler meshes far from the camera ; distances grow from one level to the next, `{}`
     // removes them. Each object loads its own levels. A level plays the clips of the same names. False (and logged) when refused.
@@ -1382,8 +1454,17 @@ class Scene
     friend class Monitor;
     friend class Entity;
     friend class Group;
+    friend class Animation;
     friend class detail::Keeper; // API-29 : a new version of the code takes over what the scene made
     struct Owned; // objects and meshes this scene made, destroyed with it
+    // API-39 (simple_animation.cpp) : the players of a model (the one drawn now, its own, those of its levels), its plays.
+    detail::Players players(Entity model) const;
+    detail::Plays &plays() const;
+    bool startPlay(Entity model, std::uint64_t id); // the play `id` (still the last one) on the players ; false : refused
+    void replay(detail::Play &play, const char *call); // a setter of `Animation` changed `play` : made again, or changed in place
+    // The last play of the model of `animation`, if it is still that one (else said, null) ; `call` names the setter.
+    detail::Play *playOf(const Animation &animation, const char *call);
+    void collectAnimationEnds(std::vector<std::pair<std::function<void(AnimationEnd)>, AnimationEnd>> &ends);
     bool setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow);
     // Entity and Group handles of this scene.
     Entity handle(Entity entity) const;
@@ -1799,6 +1880,9 @@ class Game
     // API-31 : the sounds over are forgotten and their `onEnd` called ; false when one of those detached the game.
     bool endSounds();
     void dropSoundCallbacks(); // reload of the scenes : no code of the old library is kept
+    // API-39 (simple_animation.cpp) : the `Animation::onEnd` due (false when one of them detached the game) ; dropped at a reload.
+    bool endAnimations();
+    void dropAnimationCallbacks();
     // API-31 : the waits of `after` of `scene` that the clock of the steps reached ; false when one of those detached the game.
     bool runWaits(Scene &scene);
     void closeAudio();                              // detach
