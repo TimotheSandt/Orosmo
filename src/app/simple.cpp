@@ -2692,13 +2692,16 @@ void Scene::every(float seconds, std::function<void()> code)
     });
 }
 
-void Scene::after(float seconds, std::function<void()> code)
+void Scene::addWait(const char *call, float seconds, std::function<void()> code, double every)
 {
-    if (!allowedHere("after") || !code)
+    if (!allowedHere(call) || !code)
         return;
     const double wait = std::isfinite(seconds) && seconds > 0.0f ? static_cast<double>(seconds) : 0.0;
-    waits_.push_back({game_->stepClock_ + wait, std::move(code)});
+    waits_.push_back({game_->stepClock_ + wait, std::move(code), every < 0.0 ? -1.0 : wait, waitOrder_++});
 }
+
+void Scene::after(float seconds, std::function<void()> code) { addWait("after", seconds, std::move(code), -1.0); }
+void Scene::repeat(float seconds, std::function<void()> code) { addWait("repeat", seconds, std::move(code), 0.0); }
 
 bool Game::runWaits(Scene &scene)
 {
@@ -2715,14 +2718,25 @@ bool Game::runWaits(Scene &scene)
         due.push_back(std::move(wait));
         return true;
     });
-    // By their time, then in the order of the calls. Held here : the code may call `after` again, or the scene may go.
-    std::stable_sort(due.begin(), due.end(), [](const Scene::Wait &a, const Scene::Wait &b) { return a.due < b.due; });
+    // By their time, then in the order of the calls (a repeat keeps the order of its call). Held here : the code may call
+    // `after` again, or the scene may go.
+    std::stable_sort(due.begin(), due.end(),
+                     [](const Scene::Wait &a, const Scene::Wait &b) { return a.due < b.due || (a.due == b.due && a.order < b.order); });
     const std::shared_ptr<Link> link = link_.lock();
     for (Scene::Wait &wait : due)
     {
         wait.code();
         if (!link || link->game == nullptr || app_ == nullptr) // detached by that code : the scene is gone
             return false;
+        if (wait.every < 0.0)
+            continue;
+        // API-35 : `repeat` again, on its grid (no drift) ; once per step at most : the times this step passed are skipped.
+        // A change of scene happens at the next picture : the scene is still there (`release` drops what is put back now).
+        double next = wait.due + wait.every;
+        if (next <= now)
+            next = wait.every > 0.0 ? next + (std::floor((now - next) / wait.every) + 1.0) * wait.every : now + kSlack;
+        wait.due = next > now ? next : now + kSlack; // a rounding that would land on this step : the next one
+        scene.waits_.push_back(std::move(wait));
     }
     return true;
 }

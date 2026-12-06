@@ -1202,6 +1202,15 @@ class Scene
     // calls. Dropped, never run, when the scene is left (a monitor's go on) and when a reload of the scenes keeps its values
     // (as `every` : start them again in `reloaded()`). Seconds below 0 (or not a number) : 0. Main thread only.
     void after(float seconds, std::function<void()> code);
+    // API-35 : `code` runs every `seconds` of game time, the first time `seconds` from now : `after` again and again, with its
+    // rules (main thread, the end of the step that reaches it, after `fixedUpdate` of the scene and the monitors ; with the waits
+    // of `after`, by their time, then in the order of the calls, a repeat keeping the place of its call). On a fixed grid
+    // (now + k x seconds) : no drift, `repeat(0.5f, ...)` runs at steps 30, 60, 90... at 60 steps per second. At most once per
+    // step : a time shorter than a step (0 included) runs once at each step, the times missed are skipped, never caught up.
+    // Same life as `after` : dropped when the scene is left (a monitor's go on) and when a reload of the scenes keeps its values
+    // (`reloaded()` starts them again). No way to stop it yet but leaving the scene (G801) : test a member of yours in `code`.
+    // Seconds below 0 (or not a number) : 0. Main thread only.
+    void repeat(float seconds, std::function<void()> code);
 
     // ── Parallel loops the picture waits for (call them from `update` or `fixedUpdate`) ──
     // `fn(i)` for i in [0, count) on the threads of the game and this one ; returns when all is done. `fn` may use `position`,
@@ -1438,13 +1447,17 @@ class Scene
     Actions actions_;
     Sounds sounds_;
     Workers threads_;
-    // API-31 : the waits of `after`, in the order of the calls. Not moved to the new code by a reload (`Keeper::swapBase`).
+    // API-31 : the waits of `after` (and API-35 `repeat`). Not moved to the new code by a reload (`Keeper::swapBase`).
     struct Wait
     {
         double due = 0.0; // on the clock of the steps (`Game::stepClock_`)
         std::function<void()> code;
+        double every = -1.0;     // API-35 : `repeat`, its time (0 : each step) ; below 0 : once (`after`)
+        std::uint64_t order = 0; // the order of the calls (`waitOrder_`) : kept by a repeat
     };
     std::vector<Wait> waits_;
+    std::uint64_t waitOrder_ = 0;
+    void addWait(const char *call, float seconds, std::function<void()> code, double every);
 };
 
 // ── Monitor ──────────────────────────────────────────────────────────────────

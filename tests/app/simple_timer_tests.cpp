@@ -1,6 +1,7 @@
 // API-31 : numbers at random (`oro::random`), waiting in the game (`Scene::after`) and the end of a sound (`Sound::onEnd`).
-// `random` without a GPU (also under the sanitizers) ; `after` and `onEnd` on a headless application, without a sound card : the
-// pictures move the sounds on (GPU tests, skipped without a device).
+// API-35 : sequences of their own (`oro::Random`) and waits again and again (`Scene::repeat`).
+// `random` and `Random` without a GPU (also under the sanitizers) ; `after`, `repeat` and `onEnd` on a headless application,
+// without a sound card : the pictures move the sounds on (GPU tests, skipped without a device).
 #include <doctest/doctest.h>
 
 #include "audio/test_sounds.hpp"
@@ -105,6 +106,47 @@ struct Timed : Scene
     void update(float) override { ++data<Seen>().updates; }
 };
 
+// API-35 : `repeat` on its grid, shorter than a step, every step, and with `after` at the same step.
+struct Repeating : Scene
+{
+    void start() override
+    {
+        after(0.5f, [this] { record(data<Seen>(), "after before"); });
+        repeat(0.25f, [this] { record(data<Seen>(), "quarter"); });
+        after(0.5f, [this] { record(data<Seen>(), "after after"); });
+        repeat(0.001f, [this] { record(data<Seen>(), "short"); }); // shorter than a step : once per step
+        repeat(-1.0f, [this] { record(data<Seen>(), "zero"); });   // as 0 : each step
+        repeat(0.04f, [this] { record(data<Seen>(), "odd"); });    // 2.4 steps : steps 3, 5, 8, 10, 12, 15...
+    }
+    void fixedUpdate(float) override
+    {
+        if (++data<Seen>().steps == 10)
+            repeat(0.0f, [this] { record(data<Seen>(), "from step 10"); }); // the end of this step, then each step
+    }
+    void update(float) override { ++data<Seen>().updates; }
+};
+
+// Left before its repeats are due ; a monitor's go on.
+struct LeavingRepeat : Scene
+{
+    using Scene::changeScene;
+    void start() override
+    {
+        repeat(0.1f, [this] { record(data<Seen>(), "scene repeat"); });
+        every(0.001f, [this] { repeat(0.0f, [this] { record(data<Seen>(), "from a thread"); }); }); // refused there
+    }
+    void fixedUpdate(float) override { ++data<Seen>().steps; }
+    void stop() override { repeat(0.0f, [this] { record(data<Seen>(), "from stop"); }); }
+};
+
+struct Ticker : Monitor
+{
+    void start() override
+    {
+        repeat(0.5f, [this] { record(data<Seen>(), "monitor repeat"); });
+    }
+};
+
 // Left before its waits are due ; a monitor's go on.
 struct Leaving : Scene
 {
@@ -198,6 +240,7 @@ struct Driven
         game.setStrictThreads(false);
         game.addScene<Timed>("timed").addScene<Leaving>("leaving").addScene<Other>("other");
         game.addScene<Player>("player").addScene<Radio>("radio");
+        game.addScene<Repeating>("repeating").addScene<LeavingRepeat>("leaving repeat");
     }
     ~Driven() { game.detach(); }
 
@@ -223,6 +266,15 @@ struct Driven
     }
     Seen &seen() { return game.data<Seen>(); }
     Player &player() { return *static_cast<Player *>(game.scene()); }
+    // The steps at which `event` came, in order.
+    std::vector<int> stepsOf(const std::string &event)
+    {
+        std::vector<int> out;
+        for (std::size_t i = 0; i < seen().events.size(); ++i)
+            if (seen().events[i] == event)
+                out.push_back(seen().atStep[i]);
+        return out;
+    }
     // How many times `event` came, and the step of the first.
     int count(const std::string &event) { return static_cast<int>(std::count(seen().events.begin(), seen().events.end(), event)); }
     int stepOf(const std::string &event)
@@ -488,6 +540,72 @@ TEST_SUITE("app/simple/gpu")
             CHECK(d.count("monitor") == 1);
             CHECK(d.stepOf("monitor") == 60); // its time, whatever the scenes did meanwhile
             CHECK(d.game.error().empty());    // a lenient game : the call from the thread is only logged
+        }
+    }
+
+    TEST_CASE("API-35 repeat: on its grid after fixedUpdate, once per step at most, ordered with after by time then call")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven d(backend, false);
+            d.start("repeating");
+            d.frames(61);
+            REQUIRE(d.seen().steps >= 60);
+            const int steps = d.seen().steps;
+            CHECK(d.stepsOf("quarter") == std::vector<int>{15, 30, 45, 60}); // 0.25 s at 60 steps per second, no drift
+            CHECK(d.stepOf("after before") == 30);
+            CHECK(d.count("after before") == 1);
+            // At step 30 : the time of the three is the same, so the order of the calls (the repeat keeps the place of its call).
+            std::vector<std::string> at30;
+            for (std::size_t i = 0; i < d.seen().events.size(); ++i)
+                if (d.seen().atStep[i] == 30 && (d.seen().events[i].starts_with("after") || d.seen().events[i] == "quarter"))
+                    at30.push_back(d.seen().events[i]);
+            CHECK(at30 == std::vector<std::string>{"after before", "quarter", "after after"});
+            // Shorter than a step, and 0 : once at each step from the first, never caught up.
+            std::vector<int> each(static_cast<std::size_t>(steps));
+            for (int i = 0; i < steps; ++i)
+                each[static_cast<std::size_t>(i)] = i + 1;
+            CHECK(d.stepsOf("short") == each);
+            CHECK(d.stepsOf("zero") == each);
+            // 0.04 s = 2.4 steps : the first step that reaches each time of the grid.
+            const std::vector<int> odd = d.stepsOf("odd");
+            REQUIRE(odd.size() >= 5);
+            CHECK(std::vector<int>(odd.begin(), odd.begin() + 5) == std::vector<int>{3, 5, 8, 10, 12});
+            CHECK(static_cast<int>(odd.size()) == steps * 10 / 24); // the k with ceil(2.4 k) <= steps
+            // Set in `fixedUpdate` with 0 : the end of that step, then each step.
+            const std::vector<int> late = d.stepsOf("from step 10");
+            REQUIRE(!late.empty());
+            CHECK(late.front() == 10);
+            CHECK(static_cast<int>(late.size()) == steps - 9);
+            CHECK(d.count("not on the main thread") == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-35 repeat: dropped when the scene is left (stop() included), refused from a thread ; a monitor's go on")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven d(backend, false);
+            d.game.addMonitor<Ticker>();
+            d.start("leaving repeat");
+            d.frames(13); // steps 1 to 13 at least : the scene's ran at 6 and 12
+            const int before = d.count("scene repeat");
+            CHECK(before >= 2);
+            static_cast<LeavingRepeat *>(d.game.scene())->changeScene("other");
+            d.frames(80);
+            CHECK(d.count("scene repeat") == before);
+            CHECK(d.count("from stop") == 0);
+            CHECK(d.count("from a thread") == 0);
+            const std::vector<int> monitor = d.stepsOf("monitor repeat");
+            REQUIRE(monitor.size() >= 2);
+            CHECK(monitor[0] == 30); // its grid, whatever the scenes did meanwhile
+            CHECK(monitor[1] == 60);
+            CHECK(d.game.error().empty()); // a lenient game : the call from the thread is only logged
         }
     }
 
