@@ -556,7 +556,13 @@ faillir `API-27 a heavy scene` (mesure de temps, vert seul et au passage suivant
 `assets/preload` : 174 / 174 cas (38 066 assertions), aucun message (preuve aussi pour le lot 36, après sa fusion). TSan (`SANITIZE=thread`, après `make fclean` et `make demo-fclean` ; lancé sous `setarch x86_64 -R`, sinon « unexpected
 memory mapping » avec l'ASLR de ce noyau) sur les 10 cas `API-37` : 10 / 10 verts ; 50 rapports, tous dans la création du
 périphérique (`GlDevice::create`, `VulkanDevice::init` : pile réutilisée après un `pthread_barrier_destroy` de Mesa, `libxcb`),
-aucun dans `oro::` ni dans le code de l'arrière-plan (G829). Démo : `make exemple-run`,
+aucun dans `oro::` ni dans le code de l'arrière-plan (G829). Après la fusion de l'API-39 lot 1 (`feat/API-28-29-integration`
+432c32c4, fusion 266ce871, arbre propre) : `make all-debug` sans avertissement ; tests unitaires 696 / 696 cas (319 134
+assertions) ; suites GPU `app/simple*` et `assets/preload` (OpenGL et Vulkan) 182 / 182 cas (37 000 assertions), aucun message
+de validation ; ASan + UBSan (après `make fclean` et `make demo-fclean`) sur les mêmes suites, lots 36 et 37 compris : 182 / 182
+cas (38 669 assertions), aucun message ; TSan sur les 10 cas `API-37` : 10 / 10 verts, 51 rapports, tous dans la création du
+périphérique (Mesa, `libxcb`), aucun dans `oro::` ; `make check` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site :
+`npm run build` (79 pages), `check-links` (7 885 liens), `check-anchors` (2 410 ancres) verts. Démo : `make exemple-run`,
 la scène « collecte », ramasser 10 pièces ; `./bin/debug/main --desync-delay 0.5..2` dans un projet `--simple` qui appelle
 `inBackground`. Non vérifié : Windows et macOS (G829), clang-format (absent du poste), essai dans une vraie fenêtre.
 Jalon API-39, lot 1 (branche `feat/API-39-L1-animation`, depuis `feat/API-28-29-integration`, demande de l'auteur du
