@@ -331,16 +331,24 @@ TEST_SUITE("assets/preload")
             return w.find("%42oss%202.preload.json") != std::string::npos && w.find("rename it Boss 2.preload.json") != std::string::npos;
         }));
         CHECK(report->removed == std::vector<std::string>{"preload/%42oss%202.preload.asset"});
-        // `level` et `Level` : refusés tous les deux, le message dit quoi faire.
-        REQUIRE(report->failures.size() == 2);
-        for (const as::BuildFailure &f : report->failures)
+        // `level` et `Level` : refusés tous les deux, le message dit quoi faire. Seulement sur un disque qui distingue la casse :
+        // sous macOS (APFS) et Windows, `Level.preload.json` a remplacé `level.preload.json`, il n'y a qu'un fichier.
+        const bool caseSensitiveDisk =
+            !fs::equivalent(root / "preload" / "level.preload.json", root / "preload" / "Level.preload.json");
+        if (caseSensitiveDisk)
         {
-            CAPTURE(f.file);
-            CHECK((f.file == "preload/Level.preload.json" || f.file == "preload/level.preload.json"));
-            CHECK(f.error.message.find("only by case") != std::string::npos);
-            CHECK(f.error.message.find("rename one of the scenes") != std::string::npos);
+            REQUIRE(report->failures.size() == 2);
+            for (const as::BuildFailure &f : report->failures)
+            {
+                CAPTURE(f.file);
+                CHECK((f.file == "preload/Level.preload.json" || f.file == "preload/level.preload.json"));
+                CHECK(f.error.message.find("only by case") != std::string::npos);
+                CHECK(f.error.message.find("rename one of the scenes") != std::string::npos);
+            }
+            CHECK_FALSE(fs::exists(out / "preload" / "level.preload.asset"));
         }
-        CHECK_FALSE(fs::exists(out / "preload" / "level.preload.asset"));
+        else
+            MESSAGE("disk without case: two files differing only by case cannot exist here, part skipped");
 
         // L'ancien et le nouveau nom à la fois : le nouveau est compilé, l'ancien ignoré avec un avertissement.
         fs::remove(root / "preload" / "Level.preload.json");
