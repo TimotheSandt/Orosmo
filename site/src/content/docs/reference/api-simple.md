@@ -283,7 +283,7 @@ changeScene("niveau", {.whileLoading = WhileLoading::StartAnyway});
 | `virtual void loading(const SceneProgress &progress, float dt)` | Scène lancée avec `StartAnyway` : à chaque image à la place d'`update`, jusqu'à ce qu'elle soit prête ; pas de `fixedUpdate`. Ce qu'elle crée reste. |
 | `virtual void onSceneReady(std::string_view scene)` | Une fois, au début de l'image où la préparation de `scene` devient prête, sur la scène en cours (si elle a démarré) et les monitors, avant le changement de scène. Pas appelé en cas d'échec. |
 
-Seulement pour une scène qui a quelque chose à préparer (un `preload` non vide, un préchargement appris (lot 33), ou des sons
+Seulement pour une scène qui a quelque chose à préparer (un `preload` non vide, une partie `start` apprise (lots 33 et 36), ou des sons
 déclarés pas encore lus) et qui
 n'est pas prête ; sinon (rien à préparer, prête, en échec), le changement est immédiat quel que soit le mode.
 
@@ -349,43 +349,63 @@ version finale par défaut ; lues à `attach`, rappelées par `--help`) :
 Une valeur fausse arrête `run` avant la fenêtre. Le temps compté est celui des `update` (`dt`). Limites : G760 à G764.
 Décision : A116.
 
-### Préchargement appris en jouant (lot 33)
+### Préchargement appris en jouant (lots 33 et 36)
 
 En debug et dev, ce que la scène en cours charge est noté (`model`, `object`, `loadGroup`, forme avec `texture`, niveaux
 `mesh("fichier")`, `playSound` / `playMusic` d'un fichier ; pas les sons déclarés ni ce que chargent les `Monitor`), dans l'ordre de
-première utilisation, avec le moment (`start` — `loading` compris —, `desyncStart`, plus tard). À la sortie de la scène (et à la
-fin du jeu), le fichier est relu, fusionné et réécrit s'il change : `assets/preload.learned.json` du projet
-(`Game::assetDirectory`). Toute version le lit à `attach` et prépare une scène d'après lui.
+première utilisation, **seulement dans `start`** (`loading` d'une scène `StartAnyway` compris) **et dans `desyncStart`** : la fin de
+`start` ferme la passe (rien de `update`, `fixedUpdate` ni des rappels ; ce qui arrive plus tard d'un `desyncStart` n'est pas
+compté deux fois). À la sortie de la scène (et à la fin du jeu), son fichier est relu, fusionné et réécrit s'il change :
+`assets/preload/<scène>.preload.json` du projet (`Game::assetDirectory`). Toute version le lit à `attach` : le debug lit le
+JSON, la version finale `preload/<scène>.preload.asset` (compilé par `orosmo-assets`).
 
 | Signature | Rôle / contraintes |
 | --- | --- |
-| `Game &Game::setLearnPreload(bool on)` ; `bool learnPreload() const` | Apprendre et affiner. Défaut : `OROSMO_PRELOAD` du `config.mk` du projet (mot `learn`) en debug et dev, relu à `attach` (`config.mk`, puis `config.local.mk`, l'environnement d'abord pour `?=`) ; jamais en version finale. Avant `run` / `attach`. |
-| `Game &Game::testScenes(int pictures = 120)` ; `bool testingScenes() const` | Test automatique : la première scène de `run` / `attach`, puis les autres par nom, chacune `pictures` images sans entrée (changement en `Stay`) ; apprend même si l'apprentissage est coupé ; écrit le fichier, puis quitte (`run` rend 0 si aucune scène n'a échoué). Une scène qui ne démarre pas en `10 × pictures + 600` images est sautée (avertissement). Option : `--test-scenes`. |
-| `Preload Game::learnedPreload(std::string_view scene) const` | Ce qui a été appris pour la scène, dans l'ordre de priorité (lu dans le fichier si le jeu n'est pas lancé). |
-| `bool Game::sceneAnalysed(std::string_view scene) const` ; `std::vector<std::string> scenesNotAnalysed() const` | La scène est dans le fichier (une liste vide compte) ; celles de `addScene` qui n'y sont pas, par nom. |
-| `std::filesystem::path Game::learnedPreloadFile() const` | `assetDirectory() / "preload.learned.json"` (version finale : `bin/release/assets/`). |
-| option `--check-preload` | Version finale, sans fenêtre : nomme sur la sortie d'erreur les scènes jamais analysées, puis rend 0. Lancée par `make release`. |
+| `Game &Game::setLearnPreload(bool on)` ; `bool learnPreload() const` | Apprendre et affiner. Défaut : `OROSMO_PRELOAD` du `config.mk` du projet (mot `learn`) en debug et dev, relu à `attach` (`config.mk`, puis `config.local.mk`, l'environnement d'abord pour `?=`) ; jamais quand le jeu lit les `.asset` (version finale). Avant `run` / `attach`. |
+| `Game &Game::relearn(std::string_view scene)` ; `Game &Game::relearnAll()` | La prochaine fin de la scène (de chaque scène jouée : `relearnAll`) remplace ce qui a été appris, copies comprises, une fois, même si l'apprentissage est coupé. Outils de debug seulement (debug et dev) : sinon un avertissement. Scène inconnue : avertissement. Options : `--relearn <scène>`, `--relearn all`. Contrairement à `testScenes`, la partie se joue normalement. |
+| `Game &Game::testScenes(int pictures = 120)` ; `bool testingScenes() const` | Test automatique : la première scène de `run` / `attach`, puis les autres par nom, chacune `pictures` images sans entrée (changement en `Stay`) ; chacune réapprise ; écrit les fichiers, puis quitte (`run` rend 0 si aucune scène n'a échoué). Une scène qui ne démarre pas en `10 × pictures + 600` images est sautée (avertissement). Option : `--test-scenes` (`make test-scenes`). |
+| `Game &Game::testNewScenes(int pictures = 120)` | La même chose pour les seules scènes sans fichier ; aucune : quitte à la première image. Option : `--test-new-scenes` (`make release`). |
+| `Game &Game::setPrepareDesyncBudget(float ms)` ; `float prepareDesyncBudget() const` | Temps du fil principal donné à chaque image à la partie `desyncStart` d'une scène préparée d'avance, une fois le reste prêt et tant qu'elle n'est pas la scène courante. Défaut 1 ms ; 0 : rien de plus jusqu'au début de la scène. Les fichiers sont lus par le fil de la préparation quel que soit ce budget. |
+| `Preload Game::learnedPreload(std::string_view scene) const` | Ce qui a été appris pour la scène, partie `start` puis partie `desyncStart` (lu dans le fichier si le jeu n'est pas lancé). |
+| `bool Game::sceneAnalysed(std::string_view scene) const` ; `std::vector<std::string> scenesNotAnalysed() const` | La scène a son fichier (des listes vides comptent) ; celles de `addScene` qui n'en ont pas, par nom. |
+| `std::filesystem::path Game::learnedPreloadFile(std::string_view scene) const` | `assetDirectory() / "preload" / "<nom>.preload.json"` (sources) ou `.preload.asset` (version finale, `bin/release/assets/`). |
+| `SceneProgress::desyncTotal`, `desyncDone` | La partie `desyncStart` apprise : ses éléments et ceux déjà faits ; `ready()`, `fraction`, `done`, `total` ne la comptent pas. |
+| option `--check-preload` | Sans fenêtre : nomme sur la sortie d'erreur les scènes jamais analysées et les fichiers d'aucune scène, sinon « preload: the N scenes were analysed », puis rend 0. Lancée par `make release`. |
 
-**Fichier** : `{"version": 1, "about": "...", "scenes": {"<scène>": [{"kind": "model|object|group|texture|sound", "name": "...",
-"copies": N, "when": "start|desync|update"}, ...]}}` ; scènes par nom, éléments dans l'ordre de priorité, ni date ni compteur.
-`copies` : appels `model` / `object` / `loadGroup` du même fichier avant le premier `update`. Illisible ou d'une autre version : un
-avertissement, réécrit depuis la partie.
+**Nom du fichier** (`orosmo::assets::preloadFileStem`, `sceneOfPreloadStem`, `orosmo/assets/preload_asset.hpp`) : les octets
+`a`-`z`, `0`-`9`, `-`, `_` du nom de la scène sont gardés, tout autre est écrit `%XX` (hexadécimal majuscule) : `level` →
+`level.preload.json`, `Boss 2` → `%42oss%202.preload.json`. Un nom réservé de Windows (`con`, `nul`, `com1`…) a sa première lettre
+écrite `%XX`. Réversible, une seule forme acceptée.
 
-**Fusion** (`detail::mergeLearned`, `orosmo/app/simple_learn.hpp`) : si plus de la moitié des éléments de `start` et
-`desyncStart` diffère entre le fichier et la partie, la scène est apprise de nouveau (« changed too much ») ; sinon ces éléments
-sont ceux de la partie, les autres sont gardés (un élément qui n'est plus au début passe en `update`), un élément nouveau se place
-après celui que la partie a utilisé juste avant, un élément pas revu dont le fichier a disparu est retiré. Fichier supprimé à la
-main : la fin de scène suivante repart de rien (« was deleted »).
+**Fichier** (`writePreloadSource`, `parsePreloadSource`) : `{"version": 1, "about": "...", "scene": "<scène>", "start": [...],
+"desyncStart": [...]}`, éléments `{"kind": "model|object|group|texture|sound", "name": "...", "copies": N}` dans l'ordre de
+priorité. Seuls `version` et les éléments utiles sont obligatoires (`copies` : 1) ; une clé inconnue, ou un `scene` différent du
+nom du fichier (scène renommée), est une erreur. Illisible ou d'une autre version : un avertissement, réécrit depuis la partie.
+`.preload.asset` : le conteneur des `.asset` (`kind` 3, section `PREL`), voir `docs/FORMATS.md` du dépôt.
 
-**Préparation** : `prepareScene` prend d'abord les éléments appris (un fichier disparu est sauté), puis `static void preload`
-(un élément des deux : une fois, le plus grand `copies`), puis les sons déclarés. Une scène qui a un préchargement appris « a
-quelque chose à préparer » : `LoadingScene`, `StartAnyway` et `changeSceneWhenReady` l'attendent ; `Stay` ne prépare rien de
-lui-même.
+**Fusion** (`detail::mergeLearned`, `orosmo/app/simple_learn.hpp`) : les deux parties sont celles de la partie jouée (ordre et
+liste : ce qui n'a pas servi est retiré). Si plus d'**un tiers** des éléments diffère entre le fichier et la partie, ou après
+`relearn`, la partie remplace tout, copies comprises (« changed too much » ou « learned again ») ; sinon `copies` est le plus
+grand des deux. Fichier supprimé à la main : la fin de scène suivante repart de rien (« was deleted »). Au démarrage en debug,
+un fichier de `assets/preload/` qui n'est celui d'aucune scène est signalé.
+
+**Préparation** : `prepareScene` prend d'abord la partie `start` apprise (un fichier disparu est sauté), puis `static void preload`
+(un élément des deux : une fois, le plus grand `copies`), puis les sons déclarés : c'est ce qui est attendu (`Ready`, 
+`onSceneReady`). La partie `desyncStart` suit : lue par le fil de la préparation, faite dans `setPrepareDesyncBudget` ; au début de
+la scène, ce qui reste passe à la lecture de `desyncStart` (lu avant même `start`, dans l'ordre appris), et un appel de
+`desyncStart` trouve son élément en route ou prêt. Une scène qui n'est pas préparée (première scène, `Stay`) lit aussi sa partie
+`desyncStart` apprise en arrière-plan dès son début. Une scène « a quelque chose à préparer » si sa partie `start` apprise ou son
+`preload` n'est pas vide : `LoadingScene`, `StartAnyway` et `changeSceneWhenReady` l'attendent ; `Stay` ne prépare rien de lui-même.
+
+**Ancien fichier** : `assets/preload.learned.json` (lot 33) est converti une fois au démarrage d'un programme qui lit les sources :
+chaque scène dans son fichier (ce qui était noté pour `update` est oublié ; un fichier déjà là l'emporte), puis il est supprimé,
+avec un avertissement. `orosmo-assets` ne le copie plus.
 
 **Réglage du projet** (`config.mk`) : `OROSMO_PRELOAD ?= learn test` (mots `learn`, `test`, `off`). `make test-scenes` construit le
-debug et lance `bin/debug/main --test-scenes --headless` ; `make release` (jeu de l'API simple seulement) lance d'abord
-`make test-scenes` si `test` est là (un échec : un avertissement), copie le fichier dans `bin/release/assets/` (aussi
-`orosmo build-assets`), puis `--check-preload`. Limites : G780 à G785. Décision : A118.
+debug et lance `bin/debug/main --test-scenes --headless` (toutes les scènes) ; `make release` (jeu de l'API simple seulement)
+lance d'abord `--test-new-scenes` si `test` est là (un échec : un avertissement), compile les fichiers en `.preload.asset`
+(`orosmo-assets --preload-only`, aussi `orosmo build-assets`), puis `--check-preload`. Limites : G780 à G785, G810 à G819.
+Décisions : A118, A121.
 
 ### Modifier les scènes en direct (lot 29)
 

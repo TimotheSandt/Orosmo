@@ -277,42 +277,55 @@ Le tirage est le même pour la même graine (`--desync-seed`, 1 par défaut), su
 ### Sans écrire de `preload` : le préchargement appris
 
 Il suffit de **jouer en debug**. Pendant une partie (`make run`, `./bin/debug/main`), le moteur note ce que charge chaque scène
-(modèles, objets, groupes, textures, sons), dans `start`, dans `desyncStart` et plus tard dans `update`, dans l'ordre de première
-utilisation. Quand on quitte la scène, il l'ajoute au fichier `assets/preload.learned.json` du projet. Ensuite, en debug comme
-dans la version finale, une scène se prépare d'après ce fichier (`prepareScene`, `changeScene` avec un écran de chargement ou
-`StartAnyway`, `changeSceneWhenReady`), dans cet ordre de priorité : ce que `start` utilise d'abord, puis `desyncStart`, puis le
-reste. Le `static void preload` reste possible ; il s'ajoute à ce qui est appris.
+(modèles, objets, groupes, textures, sons) dans `start` et dans `desyncStart`, dans l'ordre de première utilisation. Ce que
+`update`, `fixedUpdate` ou un rappel charge plus tard n'est pas noté : on ne précharge que ce qui sert au début (un jeu de
+voitures qui n'en charge qu'une à la fois ne précharge pas les autres). Quand on quitte la scène, il l'écrit dans
+**un fichier par scène** : `assets/preload/<scène>.preload.json`. Ensuite, en debug comme dans la version finale, une scène se
+prépare d'après son fichier (`prepareScene`, `changeScene` avec un écran de chargement ou `StartAnyway`,
+`changeSceneWhenReady`) :
+
+- la scène n'**attend que la partie `start`** (avec ce que liste un `static void preload`, qui reste possible) ;
+- la partie `desyncStart` se charge **en arrière-plan**, dans l'ordre appris : quand la scène appelle `desyncStart`, ce qu'elle
+  demande est déjà en route ou prêt. Préparée d'avance, cette partie avance doucement tant que la scène n'est pas la scène
+  courante (`game.setPrepareDesyncBudget(ms)`, 1 ms par image par défaut, pour ne pas ralentir la scène qui joue).
 
 ```json
 {
   "version": 1,
   "about": "...",
-  "scenes": {
-    "level": [
-      {"kind": "model", "name": "modeles/joueur.glb", "copies": 1, "when": "start"},
-      {"kind": "group", "name": "rochers", "copies": 1, "when": "desync"},
-      {"kind": "sound", "name": "sons/porte.ogg", "copies": 1, "when": "update"}
-    ],
-    "menu": []
-  }
+  "scene": "level",
+  "start": [
+    {"kind": "model", "name": "modeles/joueur.glb", "copies": 1}
+  ],
+  "desyncStart": [
+    {"kind": "group", "name": "rochers", "copies": 1}
+  ]
 }
 ```
 
-Le fichier se garde avec le projet (`git add assets/preload.learned.json`) : il n'a ni date ni compteur, ses scènes sont rangées
-par nom, et il n'est réécrit que s'il change. Chaque partie l'**affine** : ce qu'un joueur atteint plus tard s'ajoute, à sa place
-dans l'ordre ; un fichier qui n'existe plus en sort. Si plus de la moitié de ce que font `start` et `desyncStart` a changé (le code
-de la scène a été refait), la scène est apprise de nouveau depuis cette partie ; pour tout reprendre de zéro, supprimez le fichier.
-Au lancement, le journal nomme les scènes encore jamais analysées.
+Les fichiers se gardent avec le projet (`git add assets/preload`) : ni date ni compteur, réécrits seulement s'ils changent.
+Le format est simple à écrire par un outil ([format](/reference/api-simple/#préchargement-appris-en-jouant-lots-33-et-36)).
+Le nom du fichier est celui de la scène, en minuscules, chiffres, `-` et `_` ; tout autre caractère s'écrit `%XX`
+(`Menu` → `%4Denu.preload.json`), pour que Windows et macOS, qui ne distinguent pas la casse, ne confondent pas deux scènes.
+Chaque partie remplace ce qui a été appris (ce qui n'a pas servi en sort) et garde le plus grand nombre de copies ; si plus
+d'**un tiers** a changé (le code de la scène a été refait), tout repart de cette partie, avec un avertissement. Pour
+réapprendre une scène exprès : `./bin/debug/main --relearn level` (ou `--relearn all`, ou `game.relearn("level")`) puis jouer
+normalement. Au lancement en debug, le journal nomme les scènes jamais analysées et les fichiers d'aucune scène (scène
+renommée ou supprimée).
 
-**Test automatique** : `make test-scenes` joue chaque scène 120 images, sans fenêtre et sans entrée, et complète le fichier (même
-chose : `./bin/debug/main --test-scenes`, ou `game.testScenes()` dans le code). Il ne voit pas ce que seul un joueur atteint.
-Par défaut, `make release` le lance avant la version finale (un échec n'arrête pas le build), copie le fichier à côté du
-programme (`bin/release/assets/`) et nomme les scènes jamais analysées.
+**Version finale** : `make release` compile chaque fichier en `bin/release/assets/preload/<scène>.preload.asset` (comme les
+autres `.asset`) ; le jeu final le lit sans analyser de JSON. Un ancien fichier `assets/preload.learned.json` (lot 33) est
+converti une fois en fichiers par scène au premier lancement en debug, puis supprimé.
+
+**Test automatique** : `make test-scenes` joue chaque scène 120 images, sans fenêtre et sans entrée, et réapprend leurs fichiers
+(même chose : `./bin/debug/main --test-scenes`, ou `game.testScenes()` dans le code). Il ne voit pas ce que seul un joueur
+atteint : c'est la différence avec `--relearn`, qui se joue à la main. Par défaut, `make release` ne joue que les scènes
+**jamais analysées** (`--test-new-scenes` ; un échec n'arrête pas le build), puis nomme celles qui restent sans fichier.
 
 Le réglage est dans `config.mk` du projet :
 
 ```make
-OROSMO_PRELOAD ?= learn test   # learn : le debug apprend ; test : make release lance make test-scenes ; off : ni l'un ni l'autre
+OROSMO_PRELOAD ?= learn test   # learn : le debug apprend ; test : make release joue les scènes nouvelles ; off : ni l'un ni l'autre
 ```
 
 `make release OROSMO_PRELOAD=learn` saute le test une fois ; `game.setLearnPreload(false)` coupe l'apprentissage dans le code.
