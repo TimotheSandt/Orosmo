@@ -10,7 +10,7 @@
 #   make debug        build debug binary
 #   make release      build release binary
 #   make game         rebuild only the reloadable game library (src/game/), while the program runs
-#   make test-scenes  simple API : play every scene (debug, no window), learn what each one loads (assets/preload.learned.json)
+#   make test-scenes  simple API : play every scene (debug, no window), learn what each one loads (assets/preload/<scene>.preload.json)
 #   make run          run last built binary
 #   make clean        remove objects + Generated/
 #   make fclean       remove objects, Generated/, and bin/
@@ -325,21 +325,25 @@ ASSETS_OUT      ?= $(BIN_DIR)/assets
 ASSETS_TOOL_SRC := $(wildcard $(ENGINE_DIR)/tools/assets/orosmo_assets.cpp)
 ASSETS_TOOL     := $(OBJ_DIR)/tools/orosmo-assets$(ENGINE_EXE_EXT)
 ASSETS_STAMP    := $(OBJ_DIR)/assets.stamp
-ASSETS_FILES    := $(shell find $(ASSETS_DIR) -type f 2>/dev/null)
+# API-36 : preload/ (written by the debug builds while they play) is compiled apart (--preload-only) : not a reason to compile all.
+ASSETS_FILES    := $(shell find $(ASSETS_DIR) -type f -not -path '$(ASSETS_DIR)/preload/*' 2>/dev/null)
 _ASSETS_READY   := $(and $(wildcard $(ASSETS_DIR)),$(ASSETS_TOOL_SRC))
 ASSETS_GOAL     := $(if $(filter release,$(BUILD_TYPE)),$(if $(_ASSETS_READY),assets))
 # Les prérequis d'une règle sont lus tout de suite : celle de `all debug dev release` (plus haut) a vu ASSETS_GOAL vide (API-22).
 all debug dev release: $(ASSETS_GOAL)
 
 .PHONY: assets
-ifneq ($(_ASSETS_READY),)
-assets: $(ASSETS_STAMP)
-
+ifneq ($(ASSETS_TOOL_SRC),)
 $(ASSETS_TOOL): $(ASSETS_TOOL_SRC) $(ENGINE_LIBS)
 	@mkdir -p "$(dir $@)"
 	$(call ors_compile,CXX)
 	$(ORS_Q)$(CXX) $(ENGINE_CXXFLAGS) $(ENGINE_INCLUDES) $< $(ENGINE_LINK_LIBS) $(ENGINE_LDFLAGS) -o $@
 	$(ors_end)
+endif
+
+ifneq ($(_ASSETS_READY),)
+assets: $(ASSETS_STAMP)
+	@./$(ASSETS_TOOL) "$(ASSETS_DIR)" "$(ASSETS_OUT)" --preload-only --quiet
 
 $(ASSETS_STAMP): $(ASSETS_TOOL) $(ASSETS_FILES)
 	@./$(ASSETS_TOOL) "$(ASSETS_DIR)" "$(ASSETS_OUT)"
@@ -349,15 +353,17 @@ assets:
 	@echo "assets: no $(ASSETS_DIR)/ folder in this project (or this engine has no tools/assets): nothing to compile" >&2; exit 1
 endif
 
-# ── Preload learned by playing (API-33) ───────────────────────────────────────
-# A game of the simple API (OROSMO_SCENES or addScene in src/) learns in its debug and dev builds what each scene loads, in
-# $(ASSETS_DIR)/preload.learned.json (versioned with the project ; the game reads OROSMO_PRELOAD of config.mk : `learn`).
-#   make test-scenes   plays every scene of the debug build, without a window, and completes that file ;
-#   make release       with `test` in OROSMO_PRELOAD : test-scenes first (a failure is a warning : the build goes on with the
-#                      file as it was) ; the file is copied beside the final program ($(ASSETS_OUT), with the compiled assets) ;
-#                      then the final program names the scenes never analysed (--check-preload, warnings only).
+# ── Preload learned by playing (API-33, one file per scene : API-36) ─────────
+# A game of the simple API (OROSMO_SCENES or addScene in src/) learns in its debug and dev builds what each scene loads in start
+# and desyncStart, one file per scene : $(ASSETS_DIR)/preload/<scene>.preload.json (versioned with the project ; the game reads
+# OROSMO_PRELOAD of config.mk : `learn`).
+#   make test-scenes   plays every scene of the debug build, without a window, and refines their files ;
+#   make release       with `test` in OROSMO_PRELOAD : first plays the scenes never analysed (no file yet ; --test-new-scenes ; a
+#                      failure is a warning : the build goes on with the files as they are) ; the files are compiled beside the
+#                      final program ($(ASSETS_OUT)/preload/<scene>.preload.asset, orosmo-assets --preload-only) ; then the final
+#                      program names the scenes never analysed (--check-preload, warnings only).
 OROSMO_PRELOAD    ?= learn test
-PRELOAD_FILE      := $(ASSETS_DIR)/preload.learned.json
+PRELOAD_DIR       := $(ASSETS_DIR)/preload
 PRELOAD_TEST_ARGS ?= --headless
 SIMPLE_GAME       := $(if $(shell grep -rlE 'OROSMO_SCENES|addScene' $(SRC_DIR) 2>/dev/null),1)
 _PRELOAD_TEST     := $(and $(SIMPLE_GAME),$(filter release,$(BUILD_TYPE)),$(filter test,$(OROSMO_PRELOAD)),preload-test)
@@ -371,16 +377,18 @@ test-scenes:
 	./$(_DBG_BIN) --test-scenes $(PRELOAD_TEST_ARGS)
 
 preload-test:
-	@echo "preload: make test-scenes before the final build (OROSMO_PRELOAD = $(OROSMO_PRELOAD))"
-	@{ $(MAKE) --no-print-directory BUILD_TYPE=debug debug && ./$(_DBG_BIN) --test-scenes $(PRELOAD_TEST_ARGS); } \
-	    || echo "warning: preload: make test-scenes failed (above) : the final build goes on with $(PRELOAD_FILE) as it was" >&2
+	@echo "preload: the scenes never analysed are played before the final build (OROSMO_PRELOAD = $(OROSMO_PRELOAD) ; all : make test-scenes)"
+	@{ $(MAKE) --no-print-directory BUILD_TYPE=debug debug && ./$(_DBG_BIN) --test-new-scenes $(PRELOAD_TEST_ARGS); } \
+	    || echo "warning: preload: the test of the scenes failed (above) : the final build goes on with $(PRELOAD_DIR) as it is" >&2
 
 ifneq ($(_PRELOAD_TEST),)
 $(ASSETS_STAMP): | $(_PRELOAD_TEST)
 endif
 
+# Without assets/ when make started (`assets` is not a goal then), the files the test just wrote are compiled here.
 preload-release: $(TARGET) $(ASSETS_GOAL) | $(_PRELOAD_TEST)
-	@if [ -f "$(PRELOAD_FILE)" ]; then mkdir -p "$(ASSETS_OUT)" && cp "$(PRELOAD_FILE)" "$(ASSETS_OUT)/"; fi
+	@if [ -z "$(ASSETS_GOAL)" ] && [ -n "$(ASSETS_TOOL_SRC)" ] && [ -d "$(PRELOAD_DIR)" ]; then \
+	    $(MAKE) --no-print-directory BUILD_TYPE=release "$(ASSETS_TOOL)" && ./$(ASSETS_TOOL) "$(ASSETS_DIR)" "$(ASSETS_OUT)" --preload-only --quiet; fi
 	@./$(TARGET) --check-preload || echo "warning: preload: $(TARGET) --check-preload failed" >&2
 
 # run-debug / run-dev / run-release: build the requested variant if needed, then run it.
