@@ -342,6 +342,8 @@ if (pressed("changer"))
   jeu de même ; `loaded.ok()` et `loaded.error()` permettent de choisir avant.
 - Les travaux tournent sur une petite réserve de fils (2 par défaut, `game.setBackgroundThreads(n)`), pas un fil par appel ;
   `--desync-delay` s'applique aussi (`never` : `then` ne vient jamais).
+- Dans l'exemple complet (`tools/engine-sdk/examples/complet`, scène `Collecte`), un rocher-trophée est lu ainsi à 10 pièces ;
+  le `Job` gardé dans la scène dit s'il faut le redemander (`lecture.done()`, vrai aussi après un rechargement qui l'a annulé).
 
 ### Sans écrire de `preload` : le préchargement appris
 
