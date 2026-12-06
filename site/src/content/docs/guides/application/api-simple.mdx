@@ -266,7 +266,8 @@ arrête le jeu à son arrivée, comme `model` l'a toujours fait. Une scène rela
 refait `start` puis `desyncStart` ; gardée (`keep`), ce qui attendait continue d'arriver. Un `Monitor` n'a pas de `desyncStart`.
 
 **Tester les retards** (options de lancement seulement, jamais dans le code du jeu, jamais par défaut ; refusées avec un message
-dans la version finale) :
+dans la version finale du jeu, `make release` ou `orosmo build --release`, même si le jeu a gardé ses outils de debug avec
+`setDebugTools(true)`) :
 
 ```bash
 ./bin/debug/main --desync-delay 3                       # tout ce que desyncStart demande arrive 3 s plus tard
@@ -279,42 +280,55 @@ Le tirage est le même pour la même graine (`--desync-seed`, 1 par défaut), su
 ### Sans écrire de `preload` : le préchargement appris
 
 Il suffit de **jouer en debug**. Pendant une partie (`make run`, `./bin/debug/main`), le moteur note ce que charge chaque scène
-(modèles, objets, groupes, textures, sons), dans `start`, dans `desyncStart` et plus tard dans `update`, dans l'ordre de première
-utilisation. Quand on quitte la scène, il l'ajoute au fichier `assets/preload.learned.json` du projet. Ensuite, en debug comme
-dans la version finale, une scène se prépare d'après ce fichier (`prepareScene`, `changeScene` avec un écran de chargement ou
-`StartAnyway`, `changeSceneWhenReady`), dans cet ordre de priorité : ce que `start` utilise d'abord, puis `desyncStart`, puis le
-reste. Le `static void preload` reste possible ; il s'ajoute à ce qui est appris.
+(modèles, objets, groupes, textures, sons) dans `start` et dans `desyncStart`, dans l'ordre de première utilisation. Ce que
+`update`, `fixedUpdate` ou un rappel charge plus tard n'est pas noté : on ne précharge que ce qui sert au début (un jeu de
+voitures qui n'en charge qu'une à la fois ne précharge pas les autres). Quand on quitte la scène, il l'écrit dans
+**un fichier par scène** : `assets/preload/<scène>.preload.json`. Ensuite, en debug comme dans la version finale, une scène se
+prépare d'après son fichier (`prepareScene`, `changeScene` avec un écran de chargement ou `StartAnyway`,
+`changeSceneWhenReady`) :
+
+- la scène n'**attend que la partie `start`** (avec ce que liste un `static void preload`, qui reste possible) ;
+- la partie `desyncStart` se charge **en arrière-plan**, dans l'ordre appris : quand la scène appelle `desyncStart`, ce qu'elle
+  demande est déjà en route ou prêt. Préparée d'avance, cette partie avance doucement tant que la scène n'est pas la scène
+  courante (`game.setPrepareDesyncBudget(ms)`, 1 ms par image par défaut, pour ne pas ralentir la scène qui joue).
 
 ```json
 {
   "version": 1,
   "about": "...",
-  "scenes": {
-    "level": [
-      {"kind": "model", "name": "modeles/joueur.glb", "copies": 1, "when": "start"},
-      {"kind": "group", "name": "rochers", "copies": 1, "when": "desync"},
-      {"kind": "sound", "name": "sons/porte.ogg", "copies": 1, "when": "update"}
-    ],
-    "menu": []
-  }
+  "scene": "level",
+  "start": [
+    {"kind": "model", "name": "modeles/joueur.glb", "copies": 1}
+  ],
+  "desyncStart": [
+    {"kind": "group", "name": "rochers", "copies": 1}
+  ]
 }
 ```
 
-Le fichier se garde avec le projet (`git add assets/preload.learned.json`) : il n'a ni date ni compteur, ses scènes sont rangées
-par nom, et il n'est réécrit que s'il change. Chaque partie l'**affine** : ce qu'un joueur atteint plus tard s'ajoute, à sa place
-dans l'ordre ; un fichier qui n'existe plus en sort. Si plus de la moitié de ce que font `start` et `desyncStart` a changé (le code
-de la scène a été refait), la scène est apprise de nouveau depuis cette partie ; pour tout reprendre de zéro, supprimez le fichier.
-Au lancement, le journal nomme les scènes encore jamais analysées.
+Les fichiers se gardent avec le projet (`git add assets/preload`) : ni date ni compteur, réécrits seulement s'ils changent.
+Le format est simple à écrire par un outil ([format](/reference/api-simple/#préchargement-appris-en-jouant-lots-33-et-36)).
+Le nom du fichier est celui de la scène, en minuscules, chiffres, `-` et `_` ; tout autre caractère s'écrit `%XX`
+(`Menu` → `%4Denu.preload.json`), pour que Windows et macOS, qui ne distinguent pas la casse, ne confondent pas deux scènes.
+Chaque partie remplace ce qui a été appris (ce qui n'a pas servi en sort) et garde le plus grand nombre de copies ; si plus
+d'**un tiers** a changé (le code de la scène a été refait), tout repart de cette partie, avec un avertissement. Pour
+réapprendre une scène exprès : `./bin/debug/main --relearn level` (ou `--relearn all`, ou `game.relearn("level")`) puis jouer
+normalement. Au lancement en debug, le journal nomme les scènes jamais analysées et les fichiers d'aucune scène (scène
+renommée ou supprimée).
 
-**Test automatique** : `make test-scenes` joue chaque scène 120 images, sans fenêtre et sans entrée, et complète le fichier (même
-chose : `./bin/debug/main --test-scenes`, ou `game.testScenes()` dans le code). Il ne voit pas ce que seul un joueur atteint.
-Par défaut, `make release` le lance avant la version finale (un échec n'arrête pas le build), copie le fichier à côté du
-programme (`bin/release/assets/`) et nomme les scènes jamais analysées.
+**Version finale** : `make release` compile chaque fichier en `bin/release/assets/preload/<scène>.preload.asset` (comme les
+autres `.asset`) ; le jeu final le lit sans analyser de JSON. Un ancien fichier `assets/preload.learned.json` (lot 33) est
+converti une fois en fichiers par scène au premier lancement en debug, puis supprimé.
+
+**Test automatique** : `make test-scenes` joue chaque scène 120 images, sans fenêtre et sans entrée, et réapprend leurs fichiers
+(même chose : `./bin/debug/main --test-scenes`, ou `game.testScenes()` dans le code). Il ne voit pas ce que seul un joueur
+atteint : c'est la différence avec `--relearn`, qui se joue à la main. Par défaut, `make release` ne joue que les scènes
+**jamais analysées** (`--test-new-scenes` ; un échec n'arrête pas le build), puis nomme celles qui restent sans fichier.
 
 Le réglage est dans `config.mk` du projet :
 
 ```make
-OROSMO_PRELOAD ?= learn test   # learn : le debug apprend ; test : make release lance make test-scenes ; off : ni l'un ni l'autre
+OROSMO_PRELOAD ?= learn test   # learn : le debug apprend ; test : make release joue les scènes nouvelles ; off : ni l'un ni l'autre
 ```
 
 `make release OROSMO_PRELOAD=learn` saute le test une fois ; `game.setLearnPreload(false)` coupe l'apprentissage dans le code.
@@ -941,6 +955,25 @@ résultat change d'une bibliothèque standard à l'autre). Chaque appel prend un
 se partagent la suite dans l'ordre où ils arrivent (l'ordre, lui, n'est plus fixé). Le rechargement des scènes ne la remet pas
 à zéro : elle continue.
 
+### Une suite à soi : `Random`
+
+Une seule suite pour tout le jeu se décale dès qu'on tire un nombre de plus quelque part : le niveau généré change parce que le
+butin a tiré une fois de plus. Pour des suites qui ne se gênent pas, un objet `Random` par usage, chacun avec sa graine :
+
+```cpp
+Random niveau(graine);                    // la même carte pour la même graine, quoi que tirent les autres
+Random butin(1234);
+int salles = niveau.random(5, 9);         // mêmes formes, mêmes bornes que random(min, max)
+float pieces = butin.random(10.0f, 20.0f);
+Color teinte = niveau.color();            // le tirage de Color::random()
+```
+
+`Random(graine)` donne exactement les nombres de la suite partagée après `game.setRandomSeed(graine)`, sur toutes les
+plateformes ; ses tirages ne décalent ni la suite partagée ni les autres objets. Fait sans graine (`Random r;`), il prend un
+tirage de la suite partagée comme graine : deux objets ainsi faits diffèrent, et tout reste le même d'une partie à l'autre
+(la suite partagée avance d'un tirage). C'est une valeur : copiée, elle continue de la même façon. **Pas de verrou** : un objet
+utilisé par plusieurs fils à la fois demande un verrou à vous (ou un objet par fil).
+
 ## Attendre dans le jeu
 
 ```cpp
@@ -954,6 +987,17 @@ fil principal et peut tout faire (objets, sons, `changeScene`). Le temps est cel
 `after(0, ...)` attend le pas suivant ; depuis `fixedUpdate`, il tourne à la fin de ce pas. Il n'y a pas d'annulation (comme
 `every`) : les attentes d'une scène sont **oubliées** quand on la quitte, et au rechargement des scènes (relancez-les dans
 `reloaded()`) ; celles d'un moniteur continuent d'une scène à l'autre.
+
+```cpp
+repeat(5.0f, [this] { if (vagues) lancerVague(); });   // toutes les 5 s de jeu, sur le fil principal
+```
+
+`repeat` est le pendant répété d'`after`, avec ses règles : fil principal, fin du pas, temps du jeu, même vie (oublié quand
+la scène est quittée et au rechargement, ceux d'un moniteur continuent). La première fois `seconds` après l'appel, puis toutes
+les `seconds` sur une grille fixe, sans dérive : `repeat(0.25f, ...)` tourne aux pas 15, 30, 45, 60 à 60 pas par seconde. Avec
+les attentes d'`after` dues au même pas : par heure prévue, puis dans l'ordre des appels. Un temps plus court qu'un pas (ou 0)
+tourne **une fois par pas**, sans rattraper les heures manquées. Il n'y a pas encore de moyen de l'arrêter, sauf en quittant
+la scène : testez un membre à vous dans le code, comme `vagues` ci-dessus.
 
 ## Fils d'une scène
 
@@ -1101,6 +1145,8 @@ Dessinés seuls, un appel chacun : les modèles (un par maillage du modèle), le
 
 ## Limites
 
+- Attentes : ni `after`, ni `repeat`, ni `every` ne s'arrêtent avant la fin de la scène ; `repeat` est précis à un pas et
+  tourne au plus une fois par pas ; un `Random` n'expose pas son état pour une sauvegarde (G801 à G803).
 - Son : les fichiers sont lus en entier en mémoire au premier appel (environ 23 Mo par minute de stéréo), sans lecture en
   continu ; pas d'échos, pas d'effet Doppler.
 - Matériaux PBR complets (relief, métal...) et sauvegarde d'une scène passent encore par `app()`.

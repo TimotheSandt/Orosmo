@@ -14,15 +14,16 @@
 namespace orosmo::assets
 {
 
-// API-33 : copiés tels quels de `root` vers `out` quand ils existent (le jeu les lit à côté des `.asset`) : ce qu'apprend la couche
-// simple en jouant (`assets/preload.learned.json`).
-inline constexpr const char *kCopiedAssetFiles[] = {"preload.learned.json"};
-
+// API-36 : le préchargement de chaque scène (`root/preload/<scène>.preload.json`, preload_asset.hpp) est compilé en
+// `out/preload/<scène>.preload.asset` ; un `.preload.asset` de `out/preload/` sans source est retiré (scène renommée ou supprimée).
+// Un nom de fichier qui n'est pas celui d'une scène (`preloadFileStem`) est une erreur. L'ancien fichier unique
+// (`root/preload.learned.json`, API-33) n'est plus copié : un avertissement (le programme de debug le convertit).
 struct BuildOptions
 {
     std::filesystem::path root;
     std::filesystem::path out;
     CompileOptions compile;
+    bool preloadOnly = false; // seulement `preload/` (`orosmo-assets --preload-only`, `make release` après le test des scènes)
 };
 
 struct BuildFailure
@@ -33,10 +34,11 @@ struct BuildFailure
 
 struct BuildReport
 {
-    std::vector<std::string> written;   // `.asset` créés ou modifiés (chemins relatifs à `out`) ; API-33 : et les copiés
+    std::vector<std::string> written;   // `.asset` créés ou modifiés (chemins relatifs à `out`)
     std::vector<std::string> unchanged; // déjà à jour
     std::vector<BuildFailure> failures; // les autres fichiers sont tout de même compilés
-    std::vector<std::string> warnings;  // champs inconnus des JSON
+    std::vector<std::string> warnings;  // champs inconnus des JSON ; API-36 : ancien fichier de préchargement
+    std::vector<std::string> removed;   // API-36 : `.preload.asset` sans source, retirés de `out`
     bool ok() const noexcept { return failures.empty(); }
 };
 

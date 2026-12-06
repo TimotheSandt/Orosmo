@@ -1,5 +1,7 @@
 #include "orosmo/assets/asset_build.hpp"
 
+#include "orosmo/assets/preload_asset.hpp"
+
 #include <algorithm>
 #include <fstream>
 #include <iterator>
@@ -50,17 +52,24 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
     if (!fs::is_directory(o.root, ec))
         return core::makeError(ErrorCode::kNotFound, "assets folder not found: " + o.root.string());
     std::vector<std::string> sources;
+    std::vector<std::string> preloads; // API-36 : `preload/<scène>.preload.json`
+    std::vector<std::string> strayPreloads;
+    const std::string preloadSuffix(kPreloadSourceSuffix);
     for (fs::recursive_directory_iterator it(o.root, fs::directory_options::skip_permission_denied, ec), end; it != end && !ec; it.increment(ec))
     {
         if (!it->is_regular_file(ec))
             continue;
         const std::string rel = it->path().lexically_relative(o.root).generic_string();
-        if (endsWith(rel, ".object.json") || endsWith(rel, ".group.json"))
+        if (endsWith(rel, preloadSuffix.c_str()))
+            (it->path().parent_path() == o.root / kPreloadFolder ? preloads : strayPreloads).push_back(rel);
+        else if (!o.preloadOnly && (endsWith(rel, ".object.json") || endsWith(rel, ".group.json")))
             sources.push_back(rel);
     }
     if (ec)
         return core::makeError(ErrorCode::kIo, "cannot read " + o.root.string() + ": " + ec.message());
     std::sort(sources.begin(), sources.end());
+    std::sort(preloads.begin(), preloads.end());
+    std::sort(strayPreloads.begin(), strayPreloads.end());
 
     BuildReport report;
     const ReadText read = fileReader(o.root.generic_string());
@@ -106,17 +115,60 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
                 store(f.path, f.bytes, src);
         }
     }
-    for (const char *copied : kCopiedAssetFiles) // API-33 : tels quels
+    // API-36 : le préchargement de chaque scène, compilé ; ce qui reste de scènes disparues, retiré.
+    std::vector<std::string> compiledPreloads;
+    for (const std::string &src : preloads)
     {
-        const fs::path from = o.root / copied;
-        if (!fs::is_regular_file(from, ec))
+        const std::string file = fs::path(src).filename().generic_string();
+        const std::string stem = file.substr(0, file.size() - preloadSuffix.size());
+        const auto scene = sceneOfPreloadStem(stem);
+        if (!scene)
+        {
+            report.failures.push_back({src, core::makeError(ErrorCode::kInvalidArgument, src + ": not the file name of a scene (preloadFileStem : "
+                                                                                           "a-z 0-9 - _ kept, any other byte written %XX)")
+                                                .error()});
             continue;
-        std::ifstream in(from, std::ios::binary);
-        const std::vector<char> text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-        std::vector<std::byte> bytes(text.size());
-        std::transform(text.begin(), text.end(), bytes.begin(), [](char c) { return static_cast<std::byte>(c); });
-        store(copied, bytes, copied);
+        }
+        std::ifstream in(o.root / src, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        auto parsed = parsePreloadSource(text, *scene);
+        if (!parsed)
+        {
+            report.failures.push_back({src, core::makeError(parsed.error().code, src + ": " + parsed.error().message).error()});
+            continue;
+        }
+        auto bytes = compilePreload(*parsed);
+        if (!bytes)
+        {
+            report.failures.push_back({src, bytes.error()});
+            continue;
+        }
+        const std::string rel = std::string(kPreloadFolder) + "/" + stem + std::string(kPreloadAssetSuffix);
+        compiledPreloads.push_back(rel);
+        store(rel, *bytes, src);
     }
+    for (const std::string &stray : strayPreloads)
+        report.warnings.push_back(stray + ": a preload file outside " + std::string(kPreloadFolder) + "/ : ignored");
+    if (const fs::path outPreload = o.out / kPreloadFolder; fs::is_directory(outPreload, ec))
+    {
+        std::vector<std::string> stale;
+        for (const fs::directory_entry &entry : fs::directory_iterator(outPreload, ec))
+        {
+            const std::string rel = std::string(kPreloadFolder) + "/" + entry.path().filename().generic_string();
+            if (entry.is_regular_file(ec) && endsWith(rel, std::string(kPreloadAssetSuffix).c_str()) &&
+                std::ranges::find(compiledPreloads, rel) == compiledPreloads.end() &&
+                std::ranges::none_of(report.failures, [&](const BuildFailure &f) { return f.file == rel.substr(0, rel.size() - kPreloadAssetSuffix.size()) + preloadSuffix; }))
+                stale.push_back(rel);
+        }
+        std::sort(stale.begin(), stale.end());
+        for (const std::string &rel : stale)
+            if (fs::remove(o.out / rel, ec))
+                report.removed.push_back(rel);
+    }
+    if (fs::is_regular_file(o.root / kLegacyPreloadFile, ec))
+        report.warnings.push_back(std::string(kLegacyPreloadFile) + ": the old preload file (one for all scenes) is no longer used : run the "
+                                  "debug build once, it converts it into " + std::string(kPreloadFolder) + "/<scene>" + preloadSuffix +
+                                  " (A121)");
     // Un même fichier peut être écrit par un objet et par un groupe : une seule ligne dans le rapport.
     for (auto *list : {&report.written, &report.unchanged})
     {

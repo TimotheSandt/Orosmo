@@ -1,11 +1,12 @@
-// API-33 : le préchargement appris en jouant. Sans GPU : le fichier (écrit, relu, déterministe, erreurs), la fusion de deux passes
-// (ordre de priorité start / desyncStart / update, affinage, remise à zéro quand plus de la moitié de ce que font start et
-// desyncStart a changé, fichiers disparus retirés), le réglage OROSMO_PRELOAD (config.mk, config.local.mk, environnement),
-// `learnedPreload` / `sceneAnalysed` / `scenesNotAnalysed` avant `run`, `--check-preload` (sans fenêtre). GPU (headless, OpenGL et
-// Vulkan) : ce que chargent `start`, `desyncStart` et `update` est noté dans l'ordre de première utilisation et écrit à la fin de
-// la scène ; affinage d'une partie à l'autre ; fichier supprimé à la main ; avertissement pour une scène jamais analysée ; test
-// automatique (`testScenes`) ; préparation d'après le fichier (`prepareScene`, `changeScene` avec `StartAnyway`) : rien n'est lu
-// au démarrage de la scène, ni dans son `update`.
+// API-33 / API-36 : le préchargement appris en jouant, un fichier par scène. Sans GPU : la fusion de deux passes (`start` et
+// `desyncStart` remplacés par la passe, appris de nouveau quand plus d'un tiers change ou avec `relearn`, sinon le plus grand
+// `copies`), l'ancien fichier unique (ce que `update` utilisait oublié), le réglage OROSMO_PRELOAD (config.mk, config.local.mk,
+// environnement), `learnedPreload` / `sceneAnalysed` / `scenesNotAnalysed` avant `run`, `--check-preload` (sans fenêtre ; sources et
+// `.asset`, fichiers d'aucune scène). GPU (headless, OpenGL et Vulkan) : ce que chargent `start` et `desyncStart` est noté dans
+// l'ordre de première utilisation et écrit à la fin de la scène dans son fichier, rien de `update` ; affinage d'une partie à l'autre,
+// `relearn`, fichier supprimé à la main ; ancien fichier converti et fichier d'aucune scène signalé au démarrage ; test automatique
+// (`testScenes`, `testNewScenes`) ; préparation d'après le fichier : la scène n'attend que la partie `start`, la partie `desyncStart`
+// arrive en arrière-plan, plus lentement (`setPrepareDesyncBudget`) tant que la scène n'est pas la scène courante.
 #include <doctest/doctest.h>
 
 #include "audio/test_sounds.hpp"
@@ -18,6 +19,7 @@
 #include <orosmo/core/time.hpp>
 #include <orosmo/orosmo.hpp>
 
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -31,21 +33,28 @@
 
 using namespace oro;
 namespace app = orosmo::app;
+namespace as = orosmo::assets;
 namespace rhi = orosmo::rhi;
 namespace fs = std::filesystem;
 using detail::LearnedItem;
-using detail::LearnedWhen;
-using Kind = Preload::Kind;
+using detail::LearnedScene;
+using AKind = orosmo::assets::PreloadKind;
 
 namespace
 {
 
-LearnedItem item33(Kind kind, std::string name, LearnedWhen when, int copies = 1)
+LearnedItem item36(AKind kind, std::string name, int copies = 1) { return {.kind = kind, .name = std::move(name), .copies = copies}; }
+
+LearnedScene scene36(std::vector<LearnedItem> start, std::vector<LearnedItem> desync = {})
 {
-    return {.kind = kind, .name = std::move(name), .copies = copies, .when = when};
+    LearnedScene out;
+    out.scene = "level";
+    out.start = std::move(start);
+    out.desync = std::move(desync);
+    return out;
 }
 
-std::vector<std::string> names33(const std::vector<LearnedItem> &items)
+std::vector<std::string> names36(const std::vector<LearnedItem> &items)
 {
     std::vector<std::string> out;
     for (const LearnedItem &item : items)
@@ -53,7 +62,7 @@ std::vector<std::string> names33(const std::vector<LearnedItem> &items)
     return out;
 }
 
-std::string readFile33(const fs::path &file)
+std::string readFile36(const fs::path &file)
 {
     std::ifstream in(file, std::ios::binary);
     std::ostringstream text;
@@ -61,14 +70,14 @@ std::string readFile33(const fs::path &file)
     return text.str();
 }
 
-void writeFile33(const fs::path &file, std::string_view text)
+void writeFile36(const fs::path &file, std::string_view text)
 {
     fs::create_directories(file.parent_path());
     std::ofstream(file, std::ios::binary) << text;
 }
 
 // Les messages qui contiennent `text`, répétitions comprises (on compte la différence).
-std::size_t said33(std::string_view text)
+std::size_t said36(std::string_view text)
 {
     std::size_t count = 0;
     for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(0))
@@ -76,113 +85,90 @@ std::size_t said33(std::string_view text)
     return count;
 }
 
-struct Said33
+struct Said36
 {
     std::string text;
-    std::size_t before = said33(text);
-    std::size_t now() const { return said33(text) - before; }
+    std::size_t before = said36(text);
+    std::size_t now() const { return said36(text) - before; }
 };
 
 } // namespace
 
 TEST_SUITE("app/simple")
 {
-    TEST_CASE("API-33 the learned file: written in a stable order, read back the same, wrong files refused")
+    TEST_CASE("API-36 merge: start and desyncStart those of the pass ; more than a third changed or relearn : learned again")
     {
-        detail::LearnedScenes scenes;
-        scenes["level"] = {item33(Kind::Model, "models/tree.glb", LearnedWhen::Start, 3), item33(Kind::Group, "rocks", LearnedWhen::Desync),
-                           item33(Kind::Sound, "sounds/wind \"loud\".ogg", LearnedWhen::Update)};
-        scenes["menu"] = {};
-        scenes["a-first"] = {item33(Kind::Texture, "textures/ground.png", LearnedWhen::Start), item33(Kind::Object, "props/rock", LearnedWhen::Update, 2)};
-        const std::string text = detail::writeLearned(scenes);
-        CHECK(text == detail::writeLearned(scenes)); // pas d'horloge, pas d'ordre de hachage
-        CHECK(text.find("\"version\": 1") != std::string::npos);
-        CHECK(text.find("a-first") < text.find("level")); // scènes par nom
-        CHECK(text.find("level") < text.find("menu"));
-        CHECK(text.find("models/tree.glb") < text.find("rocks")); // éléments dans leur ordre de priorité
-        CHECK(text.find("\"menu\": []") != std::string::npos);
-        CHECK(text.back() == '\n');
-        auto read = detail::parseLearned(text);
-        REQUIRE(read.has_value());
-        CHECK(*read == scenes);
-        CHECK(detail::writeLearned(*read) == text);
+        const LearnedItem a = item36(AKind::Model, "a.glb", 2);
+        const LearnedItem b = item36(AKind::Texture, "b.png");
+        const LearnedItem c = item36(AKind::Group, "c");
+        const LearnedItem d = item36(AKind::Sound, "d.ogg");
 
-        CHECK_FALSE(detail::parseLearned("not json").has_value());
-        CHECK_FALSE(detail::parseLearned(R"({"version": 2, "scenes": {}})").has_value());
-        CHECK_FALSE(detail::parseLearned(R"({"version": 1})").has_value());
-        CHECK_FALSE(detail::parseLearned(R"({"version": 1, "scenes": {"a": [{"kind": "mesh", "name": "x"}]}})").has_value());
-        CHECK_FALSE(detail::parseLearned(R"({"version": 1, "scenes": {"a": [{"kind": "model", "name": "x", "copies": 0}]}})").has_value());
-        CHECK_FALSE(detail::parseLearned(R"({"version": 1, "scenes": {"a": [{"kind": "model", "name": "x", "when": "later"}]}})").has_value());
-        // Écrit à la main : `copies` et `when` facultatifs, un élément listé deux fois une seule fois.
-        auto hand = detail::parseLearned(R"({"version": 1, "scenes": {"a": [{"kind": "model", "name": "x"}, {"kind": "model", "name": "x"}]}})");
-        REQUIRE(hand.has_value());
-        REQUIRE(hand->at("a").size() == 1);
-        CHECK(hand->at("a")[0] == item33(Kind::Model, "x", LearnedWhen::Start));
-    }
+        // Première fois : la passe telle quelle.
+        LearnedScene file = scene36({});
+        detail::LearnedMerge merged = detail::mergeLearned(file, scene36({a, b}, {c}));
+        CHECK_FALSE(merged.reset); // rien de connu : on ajoute
+        CHECK(merged.added == 3);
+        CHECK(file == scene36({a, b}, {c}));
 
-    TEST_CASE("API-33 merge: priority start, desyncStart, update ; a pass refines the file ; files gone are dropped")
-    {
-        const auto always = [](const LearnedItem &) { return true; };
-        // Première passe sur un fichier vide : l'ordre de première utilisation.
-        std::vector<LearnedItem> file;
-        const std::vector<LearnedItem> first = {item33(Kind::Model, "ground.glb", LearnedWhen::Start), item33(Kind::Model, "player.glb", LearnedWhen::Start, 2),
-                                                item33(Kind::Group, "decor", LearnedWhen::Desync), item33(Kind::Sound, "jump.ogg", LearnedWhen::Update),
-                                                item33(Kind::Object, "props/door", LearnedWhen::Update)};
-        detail::LearnedMerge merged = detail::mergeLearned(file, first, always);
+        // Un élément ajouté, ordre et partie de la passe ; `copies` : le plus grand des deux (moins d'un tiers change).
+        merged = detail::mergeLearned(file, scene36({b, item36(AKind::Model, "a.glb", 1)}, {c, d}));
         CHECK_FALSE(merged.reset);
-        CHECK(names33(file) == std::vector<std::string>{"ground.glb", "player.glb", "decor", "jump.ogg", "props/door"});
-        CHECK(file[1].copies == 2);
-
-        // Deuxième passe : même début, le joueur va ailleurs : la porte n'est pas vue, une clé et une musique le sont.
-        const std::vector<LearnedItem> second = {item33(Kind::Model, "ground.glb", LearnedWhen::Start), item33(Kind::Model, "player.glb", LearnedWhen::Start, 2),
-                                                 item33(Kind::Group, "decor", LearnedWhen::Desync), item33(Kind::Object, "props/key", LearnedWhen::Update),
-                                                 item33(Kind::Sound, "jump.ogg", LearnedWhen::Update), item33(Kind::Sound, "boss.ogg", LearnedWhen::Update)};
-        merged = detail::mergeLearned(file, second, always);
-        CHECK_FALSE(merged.reset);
-        CHECK(merged.differ == 0);
-        CHECK(merged.added == 2);
-        // La clé, vue juste après le début, passe en tête du reste ; la musique vient après le saut ; la porte reste.
-        CHECK(names33(file) == std::vector<std::string>{"ground.glb", "player.glb", "decor", "props/key", "jump.ogg", "boss.ogg", "props/door"});
-        CHECK(file[3].when == LearnedWhen::Update);
-
-        // Un élément du début ajouté (moins de la moitié change) : affinage ; ce qui n'est plus au début passe plus tard.
-        const std::vector<LearnedItem> third = {item33(Kind::Model, "ground.glb", LearnedWhen::Start), item33(Kind::Model, "player.glb", LearnedWhen::Start, 4),
-                                                item33(Kind::Texture, "sky.png", LearnedWhen::Start)};
-        merged = detail::mergeLearned(file, third, always);
-        CHECK_FALSE(merged.reset);
-        CHECK(merged.differ == 2); // le ciel est nouveau, le décor n'est plus dans desyncStart
+        CHECK(merged.differ == 1);
         CHECK(merged.compared == 4);
-        CHECK(names33(file) == std::vector<std::string>{"ground.glb", "player.glb", "sky.png", "decor", "props/key", "jump.ogg", "boss.ogg", "props/door"});
-        CHECK(file[1].copies == 4); // ce que fait `start` : celui de la passe
-        CHECK(file[3].when == LearnedWhen::Update);
+        CHECK(names36(file.start) == std::vector<std::string>{"b.png", "a.glb"});
+        CHECK(file.start[1].copies == 2); // la partie précédente en faisait deux
+        CHECK(names36(file.desync) == std::vector<std::string>{"c", "d.ogg"});
 
-        // Un fichier disparu, pas vu dans la passe : retiré.
-        const auto noDoor = [](const LearnedItem &item) { return item.name != "props/door"; };
-        merged = detail::mergeLearned(file, third, noDoor);
-        CHECK(merged.pruned == 1);
-        CHECK(names33(file) == std::vector<std::string>{"ground.glb", "player.glb", "sky.png", "decor", "props/key", "jump.ogg", "boss.ogg"});
-    }
+        // Ce que la passe n'a pas utilisé est retiré (un jeu qui ne charge qu'une voiture garde la dernière) ; un tiers pile :
+        // affinage.
+        file = scene36({a, b}, {c});
+        merged = detail::mergeLearned(file, scene36({a, b}));
+        CHECK_FALSE(merged.reset);
+        CHECK(merged.dropped == 1);
+        CHECK(merged.differ * 3 == merged.compared);
+        CHECK(file == scene36({a, b}));
 
-    TEST_CASE("API-33 merge: more than half of start / desyncStart changed : learned again from the pass")
-    {
-        std::vector<LearnedItem> file = {item33(Kind::Model, "a.glb", LearnedWhen::Start), item33(Kind::Model, "b.glb", LearnedWhen::Start),
-                                         item33(Kind::Sound, "late.ogg", LearnedWhen::Update)};
-        // {a, b} contre {a, c, d} : b, c, d diffèrent sur 4 : remise à zéro.
-        const std::vector<LearnedItem> pass = {item33(Kind::Model, "a.glb", LearnedWhen::Start), item33(Kind::Model, "c.glb", LearnedWhen::Start),
-                                               item33(Kind::Model, "d.glb", LearnedWhen::Desync)};
-        const detail::LearnedMerge merged = detail::mergeLearned(file, pass, {});
+        // Plus d'un tiers : appris de nouveau, `copies` de la passe.
+        file = scene36({a, b}, {c});
+        merged = detail::mergeLearned(file, scene36({item36(AKind::Model, "a.glb", 1), d}));
         CHECK(merged.reset);
         CHECK(merged.differ == 3);
         CHECK(merged.compared == 4);
-        CHECK(file == pass); // le son appris plus tard est oublié aussi
+        CHECK(file == scene36({item36(AKind::Model, "a.glb", 1), d}));
+        // Un remplacé sur trois : 2 sur 4 diffèrent, plus d'un tiers (l'ancienne règle, la moitié, ne l'aurait pas vu).
+        file = scene36({a, b, c});
+        CHECK(detail::mergeLearned(file, scene36({a, b, d})).reset);
+        // Un remplacé sur six : 2 sur 7.
+        file = scene36({a, b, c, item36(AKind::Model, "e.glb"), item36(AKind::Model, "f.glb"), item36(AKind::Model, "g.glb")});
+        CHECK_FALSE(detail::mergeLearned(file, scene36({a, b, c, item36(AKind::Model, "e.glb"), item36(AKind::Model, "f.glb"), d})).reset);
+        // `relearn` : la passe, même sans changement (copies comprises).
+        file = scene36({a, b}, {c});
+        merged = detail::mergeLearned(file, scene36({item36(AKind::Model, "a.glb", 1), b}, {c}), true);
+        CHECK(merged.reset);
+        CHECK(merged.differ == 0);
+        CHECK(file.start[0].copies == 1);
+        // Une scène qui ne charge plus rien : tout diffère.
+        file = scene36({a});
+        CHECK(detail::mergeLearned(file, scene36({})).reset);
+        CHECK(file.start.empty());
+    }
 
-        // Moitié exacte : affinage (plus de la moitié seulement).
-        std::vector<LearnedItem> half = {item33(Kind::Model, "a.glb", LearnedWhen::Start)};
-        CHECK_FALSE(detail::mergeLearned(half, {item33(Kind::Model, "a.glb", LearnedWhen::Start), item33(Kind::Model, "b.glb", LearnedWhen::Start)}, {}).reset);
-        // Une scène qui ne charge plus rien au début : tout diffère.
-        std::vector<LearnedItem> empty = {item33(Kind::Model, "a.glb", LearnedWhen::Start)};
-        CHECK(detail::mergeLearned(empty, {}, {}).reset);
-        CHECK(empty.empty());
+    TEST_CASE("API-36 the old file (one for all scenes) : read to be converted, what update used dropped")
+    {
+        auto old = detail::parseLegacyLearned(
+            R"({"version": 1, "about": "x", "scenes": {"level": [{"kind": "model", "name": "tree.glb", "copies": 2, "when": "start"},)"
+            R"( {"kind": "group", "name": "rocks", "when": "desync"}, {"kind": "sound", "name": "wind.ogg", "when": "update"},)"
+            R"( {"kind": "texture", "name": "t.png"}], "menu": []}})");
+        REQUIRE(old.has_value());
+        REQUIRE(old->size() == 2);
+        const LearnedScene &level = old->at("level");
+        CHECK(level.scene == "level");
+        CHECK(level.start == std::vector<LearnedItem>{item36(AKind::Model, "tree.glb", 2), item36(AKind::Texture, "t.png")});
+        CHECK(level.desync == std::vector<LearnedItem>{item36(AKind::Group, "rocks")});
+        CHECK(old->at("menu").start.empty());
+        CHECK_FALSE(detail::parseLegacyLearned("not json").has_value());
+        CHECK_FALSE(detail::parseLegacyLearned(R"({"version": 2, "scenes": {}})").has_value());
+        CHECK_FALSE(detail::parseLegacyLearned(R"({"version": 1, "scenes": {"a": [{"kind": "model", "name": "x", "when": "later"}]}})").has_value());
     }
 
     TEST_CASE("API-33 OROSMO_PRELOAD: read as make does (config.mk, config.local.mk, environment)")
@@ -203,40 +189,64 @@ TEST_SUITE("app/simple")
         CHECK(odd.unknown == std::vector<std::string>{"tset"});
     }
 
-    TEST_CASE("API-33 Game: what was learned, before run ; --check-preload names the scenes never analysed, without a window")
+    TEST_CASE("API-36 Game: one file per scene, before run ; --check-preload names the scenes never analysed and the files of no scene")
     {
-        tests::TempDir directory{"api33"};
+        tests::TempDir directory{"api36"};
         const fs::path assets = directory.path / "assets";
-        writeFile33(assets / "preload.learned.json",
-                    R"({"version": 1, "scenes": {"level": [{"kind": "model", "name": "tree.glb", "copies": 2, "when": "start"},)"
-                    R"( {"kind": "sound", "name": "wind.ogg", "when": "update"}], "menu": []}})");
-        char program[] = "game";
-        char check[] = "--check-preload";
-        char *argv[] = {program, check, nullptr};
-        Game game("api-33", 2, argv);
-        game.setAssetDirectory(assets);
-        game.addScene("menu", [] { return std::make_unique<Scene>(); });
-        game.addScene("level", [] { return std::make_unique<Scene>(); });
-        game.addScene("credits", [] { return std::make_unique<Scene>(); });
-        CHECK(game.learnedPreloadFile() == assets / "preload.learned.json");
-        const Preload level = game.learnedPreload("level");
-        REQUIRE(level.items().size() == 2);
-        CHECK(level.items()[0].kind == Kind::Model);
-        CHECK(level.items()[0].name == "tree.glb");
-        CHECK(level.items()[0].copies == 2);
-        CHECK(level.items()[1].kind == Kind::Sound);
-        CHECK(game.sceneAnalysed("menu"));
-        CHECK_FALSE(game.sceneAnalysed("credits"));
-        CHECK(game.scenesNotAnalysed() == std::vector<std::string>{"credits"});
+        LearnedScene level = scene36({item36(AKind::Model, "tree.glb", 2)}, {item36(AKind::Sound, "wind.ogg")});
+        LearnedScene menu;
+        menu.scene = "menu";
+        LearnedScene gone;
+        gone.scene = "old-level";
+        writeFile36(assets / "preload" / "level.preload.json", as::writePreloadSource(level));
+        writeFile36(assets / "preload" / "menu.preload.json", as::writePreloadSource(menu));
+        writeFile36(assets / "preload" / "old-level.preload.json", as::writePreloadSource(gone));
+        fs::create_directories(directory.path / "out" / "preload");
+        for (const LearnedScene *scene : {&level, &menu, &gone})
+        {
+            const auto bytes = as::compilePreload(*scene);
+            REQUIRE(bytes.has_value());
+            std::ofstream(directory.path / "out" / "preload" / (scene->scene + ".preload.asset"), std::ios::binary)
+                .write(reinterpret_cast<const char *>(bytes->data()), static_cast<std::streamsize>(bytes->size()));
+        }
 
-        std::ostringstream err;
-        std::streambuf *old = std::cerr.rdbuf(err.rdbuf());
-        const int code = game.run("menu");
-        std::cerr.rdbuf(old);
-        CHECK(code == EXIT_SUCCESS);
-        CHECK(err.str().find("never analysed") != std::string::npos);
-        CHECK(err.str().find("credits") != std::string::npos);
-        CHECK(err.str().find("level") == std::string::npos);
+        for (const bool compiled : {false, true})
+        {
+            CAPTURE(compiled);
+            char program[] = "game";
+            char check[] = "--check-preload";
+            char *argv[] = {program, check, nullptr};
+            Game game("api-36", 2, argv);
+            game.setAssetDirectory(compiled ? directory.path / "out" : assets);
+            game.setAssetFiles(compiled ? AssetFiles::Compiled : AssetFiles::Sources);
+            game.addScene("menu", [] { return std::make_unique<Scene>(); });
+            game.addScene("level", [] { return std::make_unique<Scene>(); });
+            game.addScene("credits", [] { return std::make_unique<Scene>(); });
+            game.addScene("Boss 2", [] { return std::make_unique<Scene>(); });
+            CHECK(game.learnedPreloadFile("level") ==
+                  (compiled ? directory.path / "out" / "preload" / "level.preload.asset" : assets / "preload" / "level.preload.json"));
+            CHECK(game.learnedPreloadFile("Boss 2").filename().string().starts_with("%42oss%202.preload."));
+            const Preload learned = game.learnedPreload("level"); // `start`, puis `desyncStart`
+            REQUIRE(learned.items().size() == 2);
+            CHECK(learned.items()[0].kind == Preload::Kind::Model);
+            CHECK(learned.items()[0].name == "tree.glb");
+            CHECK(learned.items()[0].copies == 2);
+            CHECK(learned.items()[1].kind == Preload::Kind::Sound);
+            CHECK(game.sceneAnalysed("menu"));
+            CHECK_FALSE(game.sceneAnalysed("credits"));
+            CHECK(game.scenesNotAnalysed() == std::vector<std::string>{"Boss 2", "credits"});
+
+            std::ostringstream err;
+            std::streambuf *old = std::cerr.rdbuf(err.rdbuf());
+            const int code = game.run("menu");
+            std::cerr.rdbuf(old);
+            CHECK(code == EXIT_SUCCESS);
+            CHECK(err.str().find("never analysed") != std::string::npos);
+            CHECK(err.str().find("credits") != std::string::npos);
+            CHECK(err.str().find("level,") == std::string::npos);
+            CHECK(err.str().find("old-level.preload.") != std::string::npos); // le fichier d'aucune scène
+            CHECK(err.str().find("the file of no scene") != std::string::npos);
+        }
     }
 }
 
@@ -245,7 +255,7 @@ TEST_SUITE("app/simple")
 namespace
 {
 
-struct Files33
+struct Files36
 {
     static inline std::string tree;  // modèle de `start`, deux fois
     static inline std::string far;   // modèle de `update`
@@ -254,72 +264,82 @@ struct Files33
     static inline const Game *game = nullptr; // pour lire `loadStats` depuis la scène
 };
 
-struct Seen33
+struct Seen36
 {
-    std::string change;     // demandé au prochain `update`
-    bool other = false;     // `start` charge autre chose (remise à zéro)
-    bool lateObject = true; // `update` charge l'objet de la borne
+    std::string change; // demandé au prochain `update`
+    bool other = false; // `start` charge autre chose (remise à zéro)
+    bool fewer = false; // `start` fait l'arbre une fois au lieu de deux
+    bool late = true;   // `update` charge un modèle, la musique et l'objet de la borne
     int updates = 0;
-    LoadStats atStart{};    // `loadStats` vus au début de `start`
-    LoadStats afterUpdate{}; // après le troisième `update`
+    LoadStats atStart{};              // `loadStats` vus au début de `start`
+    bool desyncAtFirstUpdate = false; // `desyncReady()` au premier `update`
+    bool desyncDone = false;
+    LoadStats afterDesync{}; // quand `desyncReady()` est devenu vrai
 };
 
-struct Menu33 : Scene
+struct Menu36 : Scene
 {
     void start() override { plane({.size = {10.0f, 1.0f, 10.0f}}); }
     void update(float) override
     {
-        if (Seen33 &seen = data<Seen33>(); !seen.change.empty())
+        if (Seen36 &seen = data<Seen36>(); !seen.change.empty())
             changeScene(std::exchange(seen.change, {}));
     }
 };
 
 // `start` : un modèle deux fois et une forme texturée ; `desyncStart` : un objet et un groupe ; au troisième `update` : un autre
-// modèle, la musique et l'objet de la borne.
-struct Level33 : Scene
+// modèle, la musique et l'objet de la borne (jamais appris).
+struct Level36 : Scene
 {
     void start() override
     {
-        Seen33 &seen = data<Seen33>();
-        seen.atStart = Files33::game->loadStats();
+        Seen36 &seen = data<Seen36>();
+        seen.atStart = Files36::game->loadStats();
         seen.updates = 0;
+        seen.desyncDone = false;
         sunLight({-0.5f, -0.8f, -0.4f});
         if (seen.other)
         {
-            model(Files33::far);
+            model(Files36::far);
             return;
         }
-        model(Files33::tree, {.position = {-2.0f, 0.0f, 0.0f}});
-        model(Files33::tree, {.position = {2.0f, 0.0f, 0.0f}});
-        cube({.position = {0.0f, 0.5f, -3.0f}, .texture = Files33::stone});
+        model(Files36::tree, {.position = {-2.0f, 0.0f, 0.0f}});
+        if (!seen.fewer)
+            model(Files36::tree, {.position = {2.0f, 0.0f, 0.0f}});
+        cube({.position = {0.0f, 0.5f, -3.0f}, .texture = Files36::stone});
     }
     void desyncStart() override
     {
-        if (data<Seen33>().other)
+        if (data<Seen36>().other)
             return;
         object("props/rocher", {.position = {3.0f, 0.0f, 0.0f}});
         loadGroup("rochers");
     }
     void update(float) override
     {
-        Seen33 &seen = data<Seen33>();
-        if (++seen.updates == 3)
+        Seen36 &seen = data<Seen36>();
+        if (++seen.updates == 1)
+            seen.desyncAtFirstUpdate = desyncReady();
+        if (!seen.desyncDone && desyncReady())
         {
-            model(Files33::far, {.position = {0.0f, 0.0f, 4.0f}});
-            playMusic(Files33::music);
-            if (seen.lateObject)
-                object("props/borne");
-            seen.afterUpdate = Files33::game->loadStats();
+            seen.desyncDone = true;
+            seen.afterDesync = Files36::game->loadStats();
+        }
+        if (seen.updates == 3 && seen.late)
+        {
+            model(Files36::far, {.position = {0.0f, 0.0f, 4.0f}});
+            playMusic(Files36::music);
+            object("props/borne");
         }
         if (!seen.change.empty())
             changeScene(std::exchange(seen.change, {}));
     }
 };
 
-app::ApplicationSettings settings33(rhi::Backend backend, const orosmo::core::IClock *clock)
+app::ApplicationSettings settings36(rhi::Backend backend, const orosmo::core::IClock *clock)
 {
     app::ApplicationSettings s;
-    s.title = "api-33 test";
+    s.title = "api-36 test";
     s.width = 96;
     s.height = 64;
     s.backend = backend;
@@ -334,49 +354,52 @@ app::ApplicationSettings settings33(rhi::Backend backend, const orosmo::core::IC
     return s;
 }
 
-// Un dossier d'assets à soi (le fichier appris y est écrit), copié de l'exemple complet.
-struct Project33
+// Un dossier d'assets à soi (les fichiers appris y sont écrits), copié de l'exemple complet.
+struct Project36
 {
-    tests::TempDir directory{"api33"};
+    tests::TempDir directory{"api36"};
     fs::path assets = directory.path / "assets";
-    Project33()
+    Project36()
     {
         fs::copy(tests::repoRoot(__FILE__) / "tools" / "engine-sdk" / "examples" / "complet" / "assets", assets, fs::copy_options::recursive);
-        Files33::tree = (assets / "props" / "rocher.glb").string();
-        Files33::far = (assets / "props" / "rocher_loin.glb").string();
-        Files33::stone = (assets / "props" / "pierre.png").string();
-        Files33::music = (directory.path / "tone.wav").string();
-        tests::writeConstantWav(Files33::music, 0.5f);
+        fs::remove_all(assets / "preload"); // l'exemple a les siens
+        Files36::tree = (assets / "props" / "rocher.glb").string();
+        Files36::far = (assets / "props" / "rocher_loin.glb").string();
+        Files36::stone = (assets / "props" / "pierre.png").string();
+        Files36::music = (directory.path / "tone.wav").string();
+        tests::writeConstantWav(Files36::music, 0.5f);
     }
-    fs::path file() const { return assets / "preload.learned.json"; }
-    detail::LearnedScenes learned() const
+    fs::path file(std::string_view scene) const { return assets / "preload" / (std::string(scene) + ".preload.json"); }
+    LearnedScene learned(std::string_view scene) const
     {
-        auto read = detail::parseLearned(readFile33(file()));
+        auto read = as::parsePreloadSource(readFile36(file(scene)), scene);
         REQUIRE(read.has_value());
         return *read;
     }
 };
 
-struct Driven33
+struct Driven36
 {
     orosmo::core::ManualClock clock;
     std::unique_ptr<Game> game;
     std::unique_ptr<app::Application> application;
 
-    Driven33(rhi::Backend backend, const Project33 &project, bool learn = true)
+    // `build` : API-35, les tests sont compilés avec NDEBUG (une version finale par défaut) : le jeu d'un debug est donné.
+    Driven36(rhi::Backend backend, const Project36 &project, bool learn = true, GameBuild build = GameBuild::Debug)
     {
-        game = std::make_unique<Game>(settings33(backend, &clock));
+        game = std::make_unique<Game>(settings36(backend, &clock), 0, nullptr, build);
         game->setAssetDirectory(project.assets).setAssetFiles(AssetFiles::Sources);
         game->enableShadows();
         game->setLearnPreload(learn);
-        game->addScene<Menu33>("menu").addScene<Level33>("level");
-        Files33::game = game.get();
+        game->setDebugTools(true); // `relearn` : les outils de debug (les tests lient le moteur en release)
+        game->addScene<Menu36>("menu").addScene<Level36>("level");
+        Files36::game = game.get();
     }
-    ~Driven33() { game->detach(); }
-    Driven33(const Driven33 &) = delete;
-    Driven33 &operator=(const Driven33 &) = delete;
+    ~Driven36() { game->detach(); }
+    Driven36(const Driven36 &) = delete;
+    Driven36 &operator=(const Driven36 &) = delete;
 
-    Seen33 &seen() { return game->data<Seen33>(); }
+    Seen36 &seen() { return game->data<Seen36>(); }
     void start(const std::string &scene)
     {
         auto created = app::Application::create(game->settings());
@@ -410,174 +433,267 @@ struct Driven33
         frames(2);
         REQUIRE(game->sceneName() == "menu");
     }
+    // Jusqu'au `update` numéro `n` du niveau.
+    void untilLevelUpdates(int n = 1)
+    {
+        for (int i = 0; i < 3000 && (game->sceneName() != "level" || seen().updates < n); ++i)
+            frame();
+        REQUIRE(game->sceneName() == "level");
+        REQUIRE(seen().updates >= n);
+    }
 };
-
-std::vector<std::pair<Kind, LearnedWhen>> shape33(const std::vector<LearnedItem> &items)
-{
-    std::vector<std::pair<Kind, LearnedWhen>> out;
-    for (const LearnedItem &item : items)
-        out.emplace_back(item.kind, item.when);
-    return out;
-}
 
 } // namespace
 
 TEST_SUITE("app/simple/gpu")
 {
-    TEST_CASE("API-33 learning: start, desyncStart and update noted in order of first use, written when the scene ends")
+    TEST_CASE("API-36 learning: start and desyncStart noted in order of first use, one file per scene, nothing of update")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(rhi::toString(backend));
-            Project33 project;
+            Project36 project;
             {
-                Driven33 d(backend, project);
-                const Said33 never{"never analysed"};
+                Driven36 d(backend, project);
+                const Said36 never{"never analysed"};
                 d.start("menu");
-                CHECK(never.now() == 1); // ni menu ni niveau dans un fichier qui n'existe pas
+                CHECK(never.now() == 1); // ni menu ni niveau n'ont de fichier
                 d.frame();
-                CHECK_FALSE(fs::exists(project.file())); // écrit à la fin d'une scène
+                CHECK_FALSE(fs::exists(project.file("menu"))); // écrit à la fin d'une scène
                 d.playLevel();
-                REQUIRE(fs::exists(project.file()));
-                const detail::LearnedScenes learned = project.learned();
-                REQUIRE(learned.contains("level"));
-                REQUIRE(learned.contains("menu")); // quitté : analysé, rien à charger
-                CHECK(learned.at("menu").empty());
-                const std::vector<LearnedItem> &level = learned.at("level");
-                CHECK(names33(level) == std::vector<std::string>{Files33::tree, Files33::stone, "props/rocher", "rochers", Files33::far,
-                                                                  Files33::music, "props/borne"});
-                CHECK(shape33(level) == std::vector<std::pair<Kind, LearnedWhen>>{
-                                            {Kind::Model, LearnedWhen::Start},    {Kind::Texture, LearnedWhen::Start},
-                                            {Kind::Object, LearnedWhen::Desync},  {Kind::Group, LearnedWhen::Desync},
-                                            {Kind::Model, LearnedWhen::Update},   {Kind::Sound, LearnedWhen::Update},
-                                            {Kind::Object, LearnedWhen::Update}});
-                CHECK(level[0].copies == 2); // deux `model` dans `start`
+                REQUIRE(fs::exists(project.file("level")));
+                REQUIRE(fs::exists(project.file("menu"))); // quitté : analysé, rien à charger
+                CHECK(project.learned("menu").start.empty());
+                CHECK(project.learned("menu").desync.empty());
+                const LearnedScene level = project.learned("level");
+                CHECK(level.start == std::vector<LearnedItem>{item36(AKind::Model, Files36::tree, 2), item36(AKind::Texture, Files36::stone)});
+                CHECK(level.desync == std::vector<LearnedItem>{item36(AKind::Object, "props/rocher"), item36(AKind::Group, "rochers")});
+                // Ni le modèle, ni la musique, ni la borne de `update` (une voiture choisie en jouant n'est pas préchargée).
+                CHECK(readFile36(project.file("level")).find("rocher_loin") == std::string::npos);
+                CHECK(readFile36(project.file("level")).find("borne") == std::string::npos);
+                CHECK(readFile36(project.file("level")).find("tone.wav") == std::string::npos);
                 CHECK(d.game->sceneAnalysed("level"));
                 CHECK(d.game->scenesNotAnalysed().empty());
                 CHECK(d.game->error().empty());
                 CHECK(d.application->device().validationErrorCount() == 0);
             }
-            // Le même jeu, sans apprendre : le fichier ne change pas (le jeu final ne l'écrit jamais).
-            const std::string before = readFile33(project.file());
+            // Le même jeu, sans apprendre : les fichiers ne changent pas (le jeu final ne les écrit jamais).
+            const std::string before = readFile36(project.file("level"));
             {
-                Driven33 d(backend, project, false);
+                Driven36 d(backend, project, false);
                 d.seen() = {};
-                d.seen().lateObject = false;
+                d.seen().fewer = true;
                 d.start("menu");
                 d.frame();
                 d.playLevel();
                 CHECK(d.game->error().empty());
             }
-            CHECK(readFile33(project.file()) == before);
+            CHECK(readFile36(project.file("level")) == before);
         }
     }
 
-    TEST_CASE("API-33 refined from one run to the next ; learned again when start changed too much or the file was deleted")
+    TEST_CASE("API-36 refined from one run to the next ; learned again when a third changed, on relearn, or when the file was deleted")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(rhi::toString(backend));
-            Project33 project;
-            Driven33 d(backend, project);
-            d.seen().lateObject = false; // première partie : pas la borne
+            Project36 project;
+            Driven36 d(backend, project);
             d.start("menu");
             d.frame();
             d.playLevel();
-            CHECK(names33(project.learned().at("level")).size() == 6);
-            const std::string first = readFile33(project.file());
+            const std::string first = readFile36(project.file("level"));
+            CHECK(project.learned("level").start[0].copies == 2);
 
-            // La même partie : rien de neuf, le fichier n'est pas réécrit (mêmes octets).
+            // La même partie : rien de neuf, le fichier n'est pas réécrit ; l'arbre fait une fois : on garde 2 d'avance.
             d.playLevel();
-            CHECK(readFile33(project.file()) == first);
+            CHECK(readFile36(project.file("level")) == first);
+            d.seen().fewer = true;
+            d.playLevel();
+            CHECK(readFile36(project.file("level")) == first);
 
-            // Le joueur atteint la borne : ajoutée, le reste gardé.
-            d.seen().lateObject = true;
+            // `relearn` : la passe suivante remplace, `copies` compris ; une fois seulement.
+            const Said36 again{"learned again (relearn)"};
+            d.game->relearn("level");
             d.playLevel();
-            const std::vector<LearnedItem> refined = project.learned().at("level");
-            CHECK(refined.size() == 7);
-            CHECK(refined.back().name == "props/borne");
+            CHECK(again.now() == 1);
+            CHECK(project.learned("level").start[0].copies == 1);
+            d.seen().fewer = false;
+            d.playLevel();
+            CHECK(again.now() == 1);
+            CHECK(project.learned("level").start[0].copies == 2);
 
             // `start` ne charge plus du tout la même chose : appris de nouveau depuis cette partie.
-            const Said33 tooMuch{"changed too much"};
+            const Said36 tooMuch{"changed too much"};
             d.seen().other = true;
-            d.seen().lateObject = false;
             d.playLevel();
             CHECK(tooMuch.now() == 1);
-            CHECK(names33(project.learned().at("level")) == std::vector<std::string>{Files33::far, Files33::music});
+            CHECK(project.learned("level").start == std::vector<LearnedItem>{item36(AKind::Model, Files36::far)});
+            CHECK(project.learned("level").desync.empty());
 
-            // Le fichier supprimé à la main : on repart de rien (la première fin de scène, celle du menu, écrit le menu seul).
-            fs::remove(project.file());
-            const Said33 deleted{"was deleted"};
+            // Le fichier supprimé à la main : on repart de rien.
+            fs::remove(project.file("level"));
+            const Said36 deleted{"was deleted"};
             d.seen().other = false;
-            d.seen().change = "level";
-            d.frames(2);
-            REQUIRE(d.game->sceneName() == "level");
+            d.playLevel();
             CHECK(deleted.now() == 1);
-            const detail::LearnedScenes alone = project.learned();
-            CHECK(alone.size() == 1);
-            CHECK(alone.contains("menu"));
-            d.frames(30);
-            d.seen().change = "menu";
-            d.frames(2);
-            CHECK(deleted.now() == 1);
-            const detail::LearnedScenes again = project.learned();
-            CHECK(again.size() == 2);
-            CHECK(again.at("level").size() == 6);
+            CHECK(project.learned("level").start.size() == 2);
+            CHECK(project.learned("level").desync.size() == 2);
             CHECK(d.game->error().empty());
         }
     }
 
-    TEST_CASE("API-33 the automatic test plays every scene, learns them, then quits")
+    TEST_CASE("API-36 relearn: learns even when learning is off ; refused without the debug tools or in the final build")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(rhi::toString(backend));
-            Project33 project;
-            Driven33 d(backend, project, false); // le test apprend même quand l'apprentissage est coupé
-            d.game->testScenes(5);
-            d.start("menu");
-            CHECK(d.game->testingScenes());
-            for (int i = 0; i < 200 && d.game->testingScenes(); ++i)
-                d.frame();
-            CHECK_FALSE(d.game->testingScenes());
-            CHECK(d.game->error().empty());
-            const detail::LearnedScenes learned = project.learned();
-            CHECK(learned.size() == 2);
-            REQUIRE(learned.contains("level"));
-            // Cinq images sans entrée : `start`, `desyncStart` et le troisième `update` ; rien n'est manqué ici.
-            CHECK(names33(learned.at("level")).size() == 7);
-            CHECK(d.game->sceneName() == "level");
-        }
-    }
-
-    TEST_CASE("API-33 a scene is prepared from the learned file : nothing is read when it starts, nor later in its update")
-    {
-        for (const rhi::Backend backend : tests::backendsToRun())
-        {
-            CAPTURE(rhi::toString(backend));
-            Project33 project;
+            Project36 project;
             {
-                Driven33 d(backend, project);
+                Driven36 d(backend, project, false);
+                d.game->relearn("level").relearn("nowhere");
+                const Said36 unknown{"no scene named nowhere"};
+                d.start("menu");
+                CHECK(unknown.now() == 1);
+                d.frame();
+                d.playLevel();
+                CHECK(fs::exists(project.file("level")));
+                CHECK_FALSE(fs::exists(project.file("menu"))); // seulement la scène demandée
+            }
+            fs::remove(project.file("level"));
+            {
+                Driven36 d(backend, project, false);
+                d.game->setDebugTools(false);
+                d.game->relearnAll();
+                const Said36 refused{"the debug tools are off (Game::setDebugTools(false)) : refused, ignored"};
+                d.start("menu");
+                CHECK(refused.now() == 1);
+                d.frame();
+                d.playLevel();
+                CHECK_FALSE(fs::exists(project.file("level")));
+            }
+            {
+                // API-35 : la version finale du jeu refuse, même avec les outils de debug.
+                Driven36 d(backend, project, false, GameBuild::Final);
+                CHECK(d.game->build() == GameBuild::Final);
+                d.game->relearn("level");
+                const Said36 refused{"not in the final build of the game"};
+                d.start("menu");
+                CHECK(refused.now() == 1);
+                d.frame();
+                d.playLevel();
+                CHECK_FALSE(fs::exists(project.file("level")));
+            }
+        }
+    }
+
+    TEST_CASE("API-36 at the start: the old file converted once, a file of no scene reported")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Project36 project;
+            const fs::path legacy = project.assets / "preload.learned.json";
+            writeFile36(legacy, R"({"version": 1, "scenes": {"level": [{"kind": "model", "name": "tree.glb", "copies": 2, "when": "start"},)"
+                                R"( {"kind": "group", "name": "rochers", "when": "desync"}, {"kind": "sound", "name": "wind.ogg", "when": "update"}],)"
+                                R"( "menu": []}})");
+            LearnedScene gone;
+            gone.scene = "old-level";
+            writeFile36(project.assets / "preload" / "old-level.preload.json", as::writePreloadSource(gone));
+            Driven36 d(backend, project, false);
+            const Said36 converted{"converted into 2 files"};
+            const Said36 orphan{"old-level.preload.json : the file of no scene"};
+            d.start("menu");
+            CHECK(converted.now() == 1);
+            CHECK(orphan.now() == 1);
+            CHECK_FALSE(fs::exists(legacy));
+            CHECK(project.learned("level").start == std::vector<LearnedItem>{item36(AKind::Model, "tree.glb", 2)});
+            CHECK(project.learned("level").desync == std::vector<LearnedItem>{item36(AKind::Group, "rochers")});
+            CHECK(project.learned("menu").start.empty());
+            CHECK(d.game->sceneAnalysed("level"));
+            d.frame();
+            CHECK(d.game->error().empty());
+        }
+    }
+
+    TEST_CASE("API-36 the automatic test: every scene, or only those never analysed")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Project36 project;
+            {
+                Driven36 d(backend, project, false); // le test apprend même quand l'apprentissage est coupé
+                d.game->testScenes(5);
+                d.start("menu");
+                CHECK(d.game->testingScenes());
+                for (int i = 0; i < 200 && d.game->testingScenes(); ++i)
+                    d.frame();
+                CHECK_FALSE(d.game->testingScenes());
+                CHECK(d.game->error().empty());
+                CHECK(fs::exists(project.file("menu")));
+                // Cinq images sans entrée : `start` et `desyncStart` ; rien de `update`.
+                CHECK(project.learned("level").start.size() == 2);
+                CHECK(project.learned("level").desync.size() == 2);
+                CHECK(d.game->sceneName() == "level");
+            }
+            // Seulement les scènes jamais analysées : le menu est joué, le niveau (première scène de `run`) ne l'est pas.
+            fs::remove(project.file("menu"));
+            const std::string level = readFile36(project.file("level"));
+            {
+                Driven36 d(backend, project, false);
+                d.seen() = {};
+                d.seen().other = true; // joué, il changerait son fichier
+                d.game->testNewScenes(5);
+                d.start("level");
+                for (int i = 0; i < 200 && d.game->testingScenes(); ++i)
+                    d.frame();
+                CHECK_FALSE(d.game->testingScenes());
+                CHECK(fs::exists(project.file("menu")));
+                CHECK(readFile36(project.file("level")) == level);
+                CHECK(d.game->error().empty());
+            }
+            // Rien à jouer : le jeu s'arrête tout de suite.
+            {
+                Driven36 d(backend, project, false);
+                const Said36 nothing{"nothing to play"};
+                d.game->testNewScenes(5);
+                d.start("menu");
+                CHECK(nothing.now() == 1);
+                d.frame();
+                CHECK_FALSE(d.game->testingScenes());
+            }
+        }
+    }
+
+    TEST_CASE("API-36 a prepared scene waits for its start part only ; its desyncStart part comes in the background, slower before it starts")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Project36 project;
+            {
+                Driven36 d(backend, project);
                 d.start("menu");
                 d.frame();
                 d.playLevel();
             }
+            // Préparée d'avance, budget 0 pour la partie `desyncStart` : prête sans elle, rien de plus tant que le menu joue ; à
+            // son début, elle n'attend pas cette partie, qui arrive ensuite en arrière-plan (rien n'est lu par le fil principal).
             for (const bool startAnyway : {false, true})
             {
                 CAPTURE(startAnyway);
-                Driven33 d(backend, project, false); // comme le jeu final : il lit le fichier, il n'apprend pas
-                d.game->setPrepareBudget(0.0f);
+                Driven36 d(backend, project, false); // comme le jeu final : il lit les fichiers, il n'apprend pas
+                d.game->setPrepareDesyncBudget(0.0f);
                 d.seen() = {};
+                d.seen().late = false;
                 d.start("menu");
                 d.frame();
                 const LoadStats before = d.game->loadStats();
                 if (startAnyway)
                 {
-                    // Le changement attend la préparation (rien dans `preload` : seul le fichier appris la demande).
                     d.game->setWhileLoading(WhileLoading::StartAnyway);
                     d.seen().change = "level";
-                    d.frames(2);
-                    CHECK(d.game->loadingTarget() == "level");
                 }
                 else
                 {
@@ -585,16 +701,58 @@ TEST_SUITE("app/simple/gpu")
                     for (int i = 0; i < 3000 && !d.game->sceneReady("level"); ++i)
                         d.frame();
                     REQUIRE(d.game->sceneReady("level"));
+                    const SceneProgress progress = d.game->sceneProgress("level");
+                    CHECK(progress.desyncTotal == 2);
+                    CHECK(progress.desyncDone == 0);
+                    CHECK(progress.done == progress.total);
+                    d.frames(10);
+                    CHECK(d.game->sceneProgress("level").desyncDone == 0);
                     d.seen().change = "level";
                 }
-                for (int i = 0; i < 3000 && d.seen().updates < 4; ++i)
+                d.untilLevelUpdates();
+                CHECK(d.seen().atStart.fromFiles == before.fromFiles); // la partie `start` : préparée
+                CHECK_FALSE(d.seen().desyncAtFirstUpdate);             // la partie `desyncStart` : pas attendue
+                for (int i = 0; i < 3000 && !d.seen().desyncDone; ++i)
                     d.frame();
-                REQUIRE(d.seen().updates >= 4);
-                CHECK(d.seen().atStart.fromFiles == before.fromFiles);
-                CHECK(d.seen().afterUpdate.fromFiles == before.fromFiles); // le modèle et l'objet de `update` aussi
-                CHECK(d.seen().afterUpdate.fromPreparation > before.fromPreparation);
+                REQUIRE(d.seen().desyncDone);
+                CHECK(d.seen().afterDesync.fromFiles == before.fromFiles);
+                CHECK(d.seen().afterDesync.arrivedLate == before.arrivedLate + 2);
                 CHECK(d.game->error().empty());
                 CHECK(d.application->device().validationErrorCount() == 0);
+            }
+            // Le budget par défaut (1 ms) : la partie `desyncStart` est faite pendant que le menu joue ; `desyncStart` la trouve prête.
+            {
+                Driven36 d(backend, project, false);
+                CHECK(d.game->prepareDesyncBudget() == doctest::Approx(1.0f));
+                d.seen() = {};
+                d.seen().late = false;
+                d.start("menu");
+                d.frame();
+                const LoadStats before = d.game->loadStats();
+                d.game->prepareScene("level");
+                for (int i = 0; i < 3000 && d.game->sceneProgress("level").desyncDone < 2; ++i)
+                    d.frame();
+                CHECK(d.game->sceneReady("level"));
+                CHECK(d.game->sceneProgress("level").desyncDone == 2);
+                d.seen().change = "level";
+                d.untilLevelUpdates();
+                CHECK(d.seen().desyncAtFirstUpdate);
+                CHECK(d.game->loadStats().arrivedLate == before.arrivedLate);
+                CHECK(d.game->loadStats().fromFiles == before.fromFiles);
+                CHECK(d.game->error().empty());
+            }
+            // Pas préparée (première scène) : sa partie `desyncStart` est lue dès son début, en arrière-plan.
+            {
+                Driven36 d(backend, project, false);
+                d.seen() = {};
+                d.seen().late = false;
+                d.start("level");
+                d.untilLevelUpdates();
+                for (int i = 0; i < 3000 && !d.seen().desyncDone; ++i)
+                    d.frame();
+                REQUIRE(d.seen().desyncDone);
+                CHECK(d.seen().afterDesync.arrivedLate == 2);
+                CHECK(d.game->error().empty());
             }
         }
     }

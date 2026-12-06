@@ -1147,8 +1147,18 @@ Keeper::Arguments Keeper::takeOptions(Game &game)
             }
             continue;
         }
-        if (i > 0 && (arg == "--test-scenes" || arg == "--check-preload")) // API-33 : read by `run` (`Game::learnOptions`)
+        if (i > 0 && (arg == "--test-scenes" || arg == "--test-new-scenes" || arg == "--check-preload")) // API-33, 36 : `learnOptions`
             continue;
+        if (i > 0 && arg == "--relearn") // API-36 : read by `run` (`Game::learnOptions`)
+        {
+            if (i + 1 >= game.argc_ || game.argv_[i + 1] == nullptr || std::string_view(game.argv_[i + 1]).empty())
+            {
+                out.error = "missing value for --relearn (a scene, or all)";
+                return out;
+            }
+            ++i;
+            continue;
+        }
         if (i > 0 && (arg == "--help" || arg == "-h"))
             out.help = true;
         r.arguments.push_back(argument);
@@ -1174,12 +1184,16 @@ void Keeper::printHelp()
                  "                               (auto), on F5 or the `reload` command of the console (manual, default), never (off)\n"
                  "  --reload-scene keep|restart  the running scene goes on with the values it names (OROSMO_KEEP, default) or starts\n"
                  "                               again\n"
-                 "  --desync-delay S|A..B|never  debug and dev builds (refused in the final build): what Scene::desyncStart asks\n"
-                 "                               arrives S seconds later, A to B seconds (drawn for each object), or never\n"
-                 "                               (loadNow only)\n"
+                 "  --desync-delay S|A..B|never  debug and dev builds (refused in the final build of the game, debug tools or not): what\n"
+                 "                               Scene::desyncStart asks arrives S seconds later, A to B seconds (drawn for\n"
+                 "                               each object), or never (loadNow only)\n"
                  "  --desync-seed N              the draw of --desync-delay A..B (default 1): the same seed, the same order\n"
                  "  --test-scenes                plays every scene 120 pictures without input, notes what each one loads in\n"
-                 "                               assets/preload.learned.json, then quits (make test-scenes, make release)\n"
+                 "                               start and desyncStart in assets/preload/<scene>.preload.json, then quits\n"
+                 "                               (make test-scenes)\n"
+                 "  --test-new-scenes            the same, only the scenes never analysed (no file) (make release)\n"
+                 "  --relearn SCENE|all          debug and dev builds: the next end of SCENE (of every scene played) replaces\n"
+                 "                               what was learned for it, even when little changed\n"
                  "  --check-preload              final build, no window: names the scenes never analysed, then quits\n";
 }
 

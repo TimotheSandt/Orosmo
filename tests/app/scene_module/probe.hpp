@@ -30,4 +30,5 @@ struct ReloadProbe29
     int waits = 0;
     int soundEnds = 0;
     int rearmed = 0;
+    int repeats = 0; // API-35 : `repeat` set by `start`, dropped by a reload too
 };
