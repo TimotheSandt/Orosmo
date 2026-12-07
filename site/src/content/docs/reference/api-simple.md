@@ -635,7 +635,11 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Entity setRotation(Vec3 degrees) const` | `setRotation(e, d)` | Rotation absolue, degrés autour de X, puis Y, puis Z. |
 | `Entity rotate(Vec3 degrees) const` | `rotate(e, d)` | Tourne davantage, autour des axes du monde. |
 | `Entity setVisible(bool visible) const` | `setVisible(e, v)` | Caché : ni dessiné ni ombre ; garde sa place. Sans effet sur une lumière. |
-| `Entity setActive(bool active) const` | `setActive(e, a)` | Lot 34. Inactif : gardé dans la scène sans effet (voir plus bas) ; `true` le reprend là où il était. Formes et modèles ; une lumière est refusée (message). |
+| `Entity setActive(bool active) const` | `setActive(e, a)` | Lot 34. Inactif : gardé dans la scène sans effet (voir plus bas) ; `true` le reprend là où il était. Formes, modèles et (API-40) lumières : une lumière inactive n'éclaire plus et ne projette plus d'ombre, ses réglages restent. |
+| `Entity setGlow(Color color, float strength = 1.0f) const` | `setGlow(e, c, s)` | API-40. L'objet luit (couleur × force). Forme : par-dessus sa couleur, dessinée seule tant qu'elle luit ; modèle : **remplace** l'émission de ses matériaux (`setGlow(Color::black, 0)` l'éteint). Force négative : refusée. |
+| `Entity removeGlow() const` | `removeGlow(e)` | API-40. Plus de lueur à soi : un modèle luit de nouveau comme ses matériaux le disent. |
+| `Entity setSpotAngle(float degrees) const` | `setSpotAngle(e, d)` | API-40, projecteurs. Demi-ouverture (de l'axe au bord), entre 0 et 180 exclus ; le bord garde sa douceur. |
+| `Entity setSpotSoftness(float softness) const` | `setSpotSoftness(e, s)` | API-40, projecteurs. Bord : 0 net, 1 fondu depuis l'axe ; 0,2 par défaut. |
 | `Entity setInstanced(bool instanced) const` | `setInstanced(e, i)`, `bool instancedOf(e) const` | Cubes, sphères, plans : dessinés avec les autres formes du même genre en un appel (défaut) ou seuls (`false`). Modèles et formes texturées : toujours seuls, `true` refusé (avertissement). §16. |
 | `Entity setShadow(Shadow flags) const` | `setShadow(e, f)` | Drapeaux d'ombre (§8). |
 | `Entity setShadowImportance(ShadowImportance importance) const` | `setShadowImportance(e, i)` | `Hero`/`Normal`/`Minor` (§8). |
@@ -669,7 +673,8 @@ Gardés : place, réglages, groupe, nom, obstacle, niveaux de détail. Listé pa
 (console `objects` : « (inactive) » ; Entities : « boss (model, inactive) »). `setActive(true)` : dessiné si `visible()`, sons
 repris (sauf ceux mis en pause par le jeu), animation au même temps. Détruit inactif : ses sons s'arrêtent (`SoundEnd::Stopped`),
 quel que soit `AfterDestroy`. Le code du jeu n'est pas arrêté (`fixedUpdate` le déplace encore) ; l'API simple n'a pas de
-physique à elle. Rien sur les objets accrochés par `app().world().setParent` (G790).
+physique à elle. Rien sur les objets accrochés par `app().world().setParent` (G790). Une lumière inactive (API-40, A126) :
+ni lumière, ni ombre, ni place dans l'atlas des ombres ; intensité, couleur et réglages d'ombre gardés ; F12 la dit inactive.
 
 ### Lire, écrire, détruire depuis la scène [S, FP]
 
@@ -721,7 +726,7 @@ decor.add(vieilArbre);                                          // un objet de l
 | `Group setLod(std::vector<DetailLevel> levels) const` | Modèles ; chaque objet charge ses propres niveaux. |
 | `Group setShadowLod(std::vector<DetailLevel> levels) const` | Formes et modèles. |
 | `Group setVisible(bool visible) const` | |
-| `Group setActive(bool active) const` / `bool active() const` | Lot 34 : `setActive` de chaque membre qui n'a pas choisi lui-même ; lumières non concernées. `active()` : ce que le groupe définit (vrai s'il ne définit rien). |
+| `Group setActive(bool active) const` / `bool active() const` | Lot 34 : `setActive` de chaque membre qui n'a pas choisi lui-même ; ses lumières aussi (API-40). `active()` : ce que le groupe définit (vrai s'il ne définit rien). |
 | `Group unset(GroupSetting setting) const` | Le groupe ne définit plus ce réglage ; les objets **gardent** leur valeur du moment. |
 | `Group move(Position delta) const` | Décale chaque objet (sauf ceux accrochés à un autre objet du groupe, qui le suivent). |
 | `Group setPosition(Position where) const` / `Position position() const` | Origine du groupe ((0, 0, 0) pour `group`, emplacement de `loadGroup`) ; la changer déplace tout de la différence. |
@@ -887,9 +892,12 @@ caillou.setShadow(Shadow::Minor);
 | `Entity sunLight(Vec3 direction, Color color = Color::white, float intensity = 0.85f)` [S, FP] | Lumière directionnelle ; `direction` va du soleil vers le sol. Projette des ombres si `enableShadows`. |
 | `Entity pointLight(Vec3 position, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` [S, FP] | Lumière ponctuelle ; se déplace par `setPosition(lampe, …)`. |
 | `Entity ambientLight(float intensity, Color color = Color::white)` [S, FP] | Lumière ambiante. |
+| `Entity spotLight(Vec3 position, Vec3 direction, float angleDegrees = 30.0f, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` [S, FP] | API-40. Projecteur : un cône depuis `position` vers `direction`, `angleDegrees` = demi-ouverture ; bord adouci (`setSpotSoftness`, 0,2). Projette une ombre si `enableShadows` (jusqu'à 85°), avec `setShadow`, `setShadowResolution`, `setShadowPriority`. |
+| `void setSpotAngle(Entity spot, float degrees)` / `void setSpotSoftness(Entity spot, float softness)` | API-40 : `Entity::setSpotAngle`, `Entity::setSpotSoftness`. |
+| `void setGlow(Entity object, Color color, float strength = 1.0f)` / `void removeGlow(Entity object)` | API-40 : `Entity::setGlow`, `Entity::removeGlow`. |
 | `void placeCamera(Vec3 position, Vec3 lookingAt)` [S, FP] | Place la caméra (pas une `Entity`). Remise à (0, 2, 6) → origine à chaque changement de scène. |
 
-Pas de projecteur (`spotLight`), pas de changement de direction du soleil, pas de lecture de la caméra (position, angle de vue)
+Pas de lumière de surface (G860), pas de changement de direction du soleil, pas de lecture de la caméra (position, angle de vue)
 dans l'API simple : `app().camera()` (§17). Les lumières sont détruites avec la scène.
 
 ```cpp
