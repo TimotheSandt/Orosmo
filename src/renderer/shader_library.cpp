@@ -40,6 +40,13 @@ void ShaderProgram::mergeReflection()
             }
         }
         merged.pushConstantSize = std::max(merged.pushConstantSize, stage.pushConstantSize);
+        for (const rhi::ReflectedMember &m : stage.pushConstantMembers) // API-42 : par nom, celui du premier étage qui le déclare
+        {
+            if (std::ranges::none_of(merged.pushConstantMembers, [&](const rhi::ReflectedMember &k) { return k.name == m.name; }))
+            {
+                merged.pushConstantMembers.push_back(m);
+            }
+        }
         merged.colorOutputs = std::max(merged.colorOutputs, stage.colorOutputs);
         for (std::size_t i = 0; i < 3; ++i)
         {

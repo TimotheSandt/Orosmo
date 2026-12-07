@@ -955,6 +955,10 @@ TEST_SUITE("app/application-gpu")
         }
     }
 
+    // API-26 : avant, le caster d'un maillage `kInstanced` était le maillage lui-même, placé à la transformation de la DERNIÈRE
+    // instance (`Mesh::modelMatrix`, G353). Maintenant chaque instance projette à sa place, par un `ObjectSet` du système : le
+    // maillage n'est plus déplacé. La place des ombres est vérifiée en pixels par `API-26 instanced shapes look like shapes drawn
+    // alone, shadows included` (tests/app/simple_instancing_tests.cpp).
     TEST_CASE("Shadow casters: an instanced mesh that casts follows the instance transform")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -970,14 +974,21 @@ TEST_SUITE("app/application-gpu")
             const scn::Entity e = a.spawn(app::MeshRenderer{.mesh = *cube, .mode = app::DrawMode::kInstanced, .castShadows = true},
                                           {.position = {1.0, 2.0, 3.0}});
             REQUIRE_FALSE(e.isNull());
+            const scn::Entity other = a.spawn(app::MeshRenderer{.mesh = *cube, .mode = app::DrawMode::kInstanced, .castShadows = true},
+                                              {.position = {4.0, 0.5, 0.0}});
+            REQUIRE_FALSE(other.isNull());
             REQUIRE(a.frame().has_value());
-            REQUIRE(a.sceneSystem().stats().instances == 1);
-            CHECK(a.mesh(*cube)->modelMatrix()[3].x == doctest::Approx(1.0f));
-            CHECK(a.mesh(*cube)->modelMatrix()[3].y == doctest::Approx(2.0f));
+            REQUIRE(a.sceneSystem().stats().instances == 2);
+            CHECK(a.sceneSystem().stats().instancedCasters == 2); // une ombre par instance, pas une par maillage
+            CHECK(a.sceneSystem().stats().shadowCasters == 2);
+            CHECK(a.mesh(*cube)->modelMatrix() == glm::mat4(1.0f)); // le maillage partagé n'est plus déplacé
             REQUIRE(a.world().setTransform(e, {.position = {-2.0, 0.5, 0.0}}).has_value());
             REQUIRE(a.frame().has_value());
-            CHECK(a.mesh(*cube)->modelMatrix()[3].x == doctest::Approx(-2.0f));
-            CHECK(a.mesh(*cube)->modelMatrix()[3].y == doctest::Approx(0.5f));
+            CHECK(a.sceneSystem().stats().instancedCasters == 2);
+            REQUIRE(a.world().destroy(other));
+            REQUIRE(a.frame().has_value());
+            CHECK(a.sceneSystem().stats().instancedCasters == 1);
+            CHECK(a.sceneSystem().stats().shadowCasters == 1);
             CHECK(a.device().validationErrorCount() == 0);
         }
     }

@@ -47,6 +47,10 @@ struct InstanceBatch
 
 // Instance prête pour le GPU : matrice des normales calculée ici (une fois par instance, pas par sommet).
 GpuInstance makeGpuInstance(const glm::mat4 &model, const glm::vec4 &color = glm::vec4(1.0f), float dither = 0.0f) noexcept;
+// API-24 : l'instance reçoit-elle les ombres (défaut : oui) ? `normal[1].w` vaut 1 quand elle n'en reçoit pas (mesh_instanced.vert,
+// recopié tel quel par gpu_cull.comp) ; même pipeline pour toutes les instances.
+inline void setReceivesShadows(GpuInstance &instance, bool receives) noexcept { instance.normal[1].w = receives ? 0.0f : 1.0f; }
+inline bool receivesShadows(const GpuInstance &instance) noexcept { return instance.normal[1].w == 0.0f; }
 
 class InstanceBatchBuilder
 {

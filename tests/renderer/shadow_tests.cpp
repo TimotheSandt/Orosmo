@@ -534,6 +534,30 @@ struct ShadowScene
 
 TEST_SUITE("renderer/shadows-gpu")
 {
+    TEST_CASE("Mesh::setReceivesShadows: a receiver that refuses shadows stays lit under the caster, same program, per draw (API-24)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            ShadowScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            REQUIRE(scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic).has_value());
+            scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
+            CHECK(scene.ground.receivesShadows()); // the default
+            scene.frame();
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+            const auto program = scene.ground.program();
+            scene.ground.setReceivesShadows(false);
+            scene.frame();
+            CHECK(scene.red(-4.0f, 0.0f) > kLit); // no shadow : lit as anywhere else
+            CHECK(scene.red(4.0f, 0.0f) > kLit);
+            CHECK(scene.ground.program() == program); // a bit of the model block, not another pipeline
+            scene.ground.setReceivesShadows(true);
+            scene.frame();
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("ShadowFeature: cascaded shadow under a caster, lit elsewhere, same image in camera-relative rendering (REN-07)")
     {
         FOR_EACH_BACKEND(backend)

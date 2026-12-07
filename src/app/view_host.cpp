@@ -6,7 +6,10 @@
 #include <orosmo/ui/ui.hpp>
 #include <orosmo/ui/view_state.hpp>
 
+#include <cstdint>
+#include <cstring>
 #include <utility>
+#include <vector>
 
 namespace orosmo::app
 {
@@ -61,15 +64,35 @@ ViewHost::~ViewHost()
     impl_->code.reset();
 }
 
-core::Result<> ViewHost::mountLinked(std::shared_ptr<const void> view, LinkedBuild build)
+core::Result<> ViewHost::mountLinked(std::shared_ptr<const void> view, std::size_t size, LinkedBuild build)
 {
     if (impl_->ui->updating())
         return core::makeError(core::ErrorCode::kBusy, "ViewHost::setRoot during Ui::update");
     std::unique_ptr<ui::Widget> root = build(view.get(), *impl_->ui);
     auto installed = impl_->install(std::move(root), nullptr);
     if (installed)
+    {
         impl_->view = std::move(view); // les gestionnaires de l'arbre peuvent viser la structure (blocs @cui-cpp)
+        impl_->size = size;
+    }
     return installed;
+}
+
+std::vector<std::size_t> ViewHost::addressesInto(const void *begin, std::size_t size) const
+{
+    std::vector<std::size_t> found;
+    if (!impl_->view || begin == nullptr)
+        return found;
+    const auto *bytes = static_cast<const unsigned char *>(impl_->view.get());
+    const auto low = reinterpret_cast<std::uintptr_t>(begin);
+    for (std::size_t at = 0; at + sizeof(std::uintptr_t) <= impl_->size; at += alignof(void *))
+    {
+        std::uintptr_t word = 0;
+        std::memcpy(&word, bytes + at, sizeof word); // lecture des octets : la structure n'est pas modifiée
+        if (word >= low && word - low < size)
+            found.push_back(static_cast<std::size_t>(word - low));
+    }
+    return found;
 }
 
 core::Result<> ViewHost::clear()

@@ -20,7 +20,8 @@ class Sysv(unittest.TestCase):
                      ("api::calls", "b", ".bss"), ("counter()::c", "V", ".bss._ZZ7countervE1c"),
                      ("kTable", "r", ".rodata"), ("vtable for Base", "V", ".data.rel.ro"),
                      ("__dso_handle", "d", ".data"), ("completed.0", "b", ".bss"),
-                     ("DW.ref.__gxx_personality_v0", "V", ".data")])
+                     ("DW.ref.__gxx_personality_v0", "V", ".data"),
+                     ("__aarch64_have_lse_atomics", "b", ".bss")])  # libgcc sur aarch64 (CI Linux arm64, API-37)
         names = [n for n, _ in cgs.parse_sysv(text)]
         self.assertEqual(names, ["gCounter", "tFrames", "tStart", "api::calls", "counter()::c"])
 

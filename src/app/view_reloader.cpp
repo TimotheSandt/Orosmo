@@ -177,6 +177,8 @@ class DevReloader final : public ViewHost::Reloader
 
 } // namespace
 
+void ViewHost::keepLibraryViews() noexcept {} // dans ce fichier : la nommer fait lier `mountFromLibrary` (view_host.hpp)
+
 core::Result<> ViewHost::mountFromLibrary(const char *name, std::uint64_t bindings, std::size_t size, std::shared_ptr<const void> view)
 {
     Impl &impl = *impl_;

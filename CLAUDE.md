@@ -81,6 +81,7 @@ make check                              # dépôt, couches, isolation des API, e
 make demo-test-unit                     # tests sans GPU ni fenêtre ; make demo-test-gpu : seulement l'intégration graphique
 make cui-test                           # tests du compilateur .cui
 make e2e-init                           # paquet + orosmo init + compilation + exemple minimal
+make exemple-run ARGS="--api opengl"    # exemple complet de l'API simple en projet (build/exemple/projet), refait seulement ce qui a changé ; debug par défaut (F12 ; F5 recharge les scènes modifiées dans build/exemple/projet/src) ; EXEMPLE_TYPE=release
 python3 -m unittest discover -s tests/tools # outils Python (compare_png)
 
 # 4. Captures et comparaison d'images

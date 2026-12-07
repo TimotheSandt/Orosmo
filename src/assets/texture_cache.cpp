@@ -68,7 +68,52 @@ renderer::TextureInfo infoFor(rhi::Format format, std::uint32_t width, std::uint
     return info;
 }
 
+// Chemin d'un fichier tel que la clé du cache l'écrit.
+std::string normalized(const std::filesystem::path &path)
+{
+    std::error_code ec;
+    std::filesystem::path canonical = std::filesystem::weakly_canonical(path, ec);
+    if (ec)
+    {
+        canonical = std::filesystem::absolute(path, ec).lexically_normal();
+    }
+    return canonical.generic_string();
+}
+
+// Identité d'une image en mémoire : sa taille et son empreinte FNV-1a 64 bits.
+std::string contentKey(std::span<const std::byte> bytes)
+{
+    std::uint64_t hash = 14695981039346656037ull;
+    for (const std::byte b : bytes)
+    {
+        hash = (hash ^ std::to_integer<std::uint64_t>(b)) * 1099511628211ull;
+    }
+    return std::to_string(bytes.size()) + "-" + std::to_string(hash);
+}
+
 } // namespace
+
+core::Result<DecodedTexture> decodeTexture(std::span<const std::byte> encoded, const rhi::Capabilities &caps, std::string_view name)
+{
+    DecodedTexture out;
+    if (isKtx2(encoded))
+    {
+        auto levels = decodeKtx2(encoded, caps, name);
+        if (!levels)
+        {
+            return std::unexpected(levels.error());
+        }
+        out.levels = std::move(*levels);
+        return out;
+    }
+    auto image = decodeImage(encoded, name);
+    if (!image)
+    {
+        return std::unexpected(image.error());
+    }
+    out.image = std::move(*image);
+    return out;
+}
 
 core::Result<renderer::Texture> createTexture(rhi::Device &device, const DecodedImage &image, const TextureRequest &request,
                                               std::string debugName)
@@ -116,32 +161,81 @@ core::Result<renderer::Texture> TextureCache::build(std::span<const std::byte> e
     return createTexture(*device_, *image, request, name);
 }
 
+core::Result<renderer::Texture> TextureCache::buildDecoded(const DecodedTexture &decoded, const TextureRequest &request, const std::string &name)
+{
+    ++providedUsed_;
+    if (decoded.levels)
+    {
+        return createTexture(*device_, *decoded.levels, request, name);
+    }
+    if (decoded.image)
+    {
+        return createTexture(*device_, *decoded.image, request, name);
+    }
+    return makeError(ErrorCode::kInvalidArgument, "TextureCache: a provided image is empty (" + name + ")");
+}
+
+void TextureCache::provide(const std::filesystem::path &file, std::shared_ptr<const DecodedTexture> decoded)
+{
+    if (decoded)
+    {
+        providedFiles_[normalized(file)] = std::move(decoded);
+    }
+}
+
+void TextureCache::provide(std::span<const std::byte> encoded, std::shared_ptr<const DecodedTexture> decoded)
+{
+    if (!encoded.empty())
+    {
+        provideEncoded(contentKey(encoded), std::move(decoded));
+    }
+}
+
+void TextureCache::provideEncoded(std::string key, std::shared_ptr<const DecodedTexture> decoded)
+{
+    if (decoded && !key.empty())
+    {
+        providedEncoded_[std::move(key)] = std::move(decoded);
+    }
+}
+
+std::string TextureCache::encodedKey(std::span<const std::byte> encoded) { return contentKey(encoded); }
+
+void TextureCache::withdrawProvided() noexcept
+{
+    providedFiles_.clear();
+    providedEncoded_.clear();
+}
+
 core::Result<std::shared_ptr<renderer::Texture>> TextureCache::load(const std::filesystem::path &path, const TextureRequest &request)
 {
-    std::error_code ec;
-    std::filesystem::path canonical = std::filesystem::weakly_canonical(path, ec);
-    if (ec)
-    {
-        canonical = std::filesystem::absolute(path, ec).lexically_normal();
-    }
-    Key key{canonical.generic_string(), request.role, request.filter, request.address};
+    const std::string canonical = normalized(path);
+    Key key{canonical, request.role, request.filter, request.address};
     if (auto it = entries_.find(key); it != entries_.end())
     {
         return it->second.texture;
     }
     const auto stamp = stampOf(path);
-    auto bytes = readFile(path);
-    if (!bytes)
+    core::Result<renderer::Texture> texture = makeError(ErrorCode::kIo, "TextureCache: not read");
+    if (const auto provided = providedFiles_.find(canonical); provided != providedFiles_.end())
     {
-        return std::unexpected(bytes.error());
+        texture = buildDecoded(*provided->second, request, path.filename().generic_string());
     }
-    auto texture = build(*bytes, request, path.filename().generic_string());
+    else
+    {
+        auto bytes = readFile(path);
+        if (!bytes)
+        {
+            return std::unexpected(bytes.error());
+        }
+        texture = build(*bytes, request, path.filename().generic_string());
+    }
     if (!texture)
     {
         return std::unexpected(texture.error());
     }
     auto shared = std::make_shared<renderer::Texture>(std::move(*texture));
-    entries_.emplace(std::move(key), Entry{shared, canonical, stamp.first, stamp.second});
+    entries_.emplace(std::move(key), Entry{shared, std::filesystem::path(canonical), stamp.first, stamp.second});
     return shared;
 }
 
@@ -153,7 +247,8 @@ core::Result<std::shared_ptr<renderer::Texture>> TextureCache::loadFromMemory(co
     {
         return it->second.texture;
     }
-    auto texture = build(encoded, request, key);
+    const auto provided = providedEncoded_.empty() ? providedEncoded_.end() : providedEncoded_.find(contentKey(encoded));
+    auto texture = provided != providedEncoded_.end() ? buildDecoded(*provided->second, request, key) : build(encoded, request, key);
     if (!texture)
     {
         return std::unexpected(texture.error());

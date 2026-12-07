@@ -269,6 +269,7 @@ core::Result<> Simulation::setStep(core::Nanoseconds step, int maxStepsPerFrame)
     settings_.step = step;
     settings_.maxStepsPerFrame = maxStepsPerFrame;
     dt_ = std::chrono::duration<double>(step).count();
+    dropped_ += stepper_.droppedSteps();
     stepper_ = core::FixedStepper(step, maxStepsPerFrame);
     return {};
 }
@@ -482,6 +483,7 @@ void Simulation::restore(const Snapshot &snapshot)
     step_ = snapshot.step;
     pending_ = snapshot.pending;
     std::erase_if(log_, [&](const Input &input) { return input.step >= step_; });
+    dropped_ += stepper_.droppedSteps();
     stepper_ = core::FixedStepper(settings_.step, settings_.maxStepsPerFrame);
     events_.clear();
     replayEnd_ = snapshot.replayEnd; // rejeu interrompu à la capture : la reprise filtre comme une reprise directe

@@ -10,10 +10,12 @@
 
 struct Level : oro::Scene
 {
-    HudState hud;
+    HudState hud; // first : the view points to it (new fields go below)
     oro::Entity ball{};
     float speedY = 0.0f;
     int bounces = 0;
+    // What goes on when the code is reloaded (F5) ; the rest starts again from its value above.
+    OROSMO_KEEP(hud, ball, speedY, bounces)
 
     static void actions(oro::Actions &a) { a.add("jump", {oro::Key::Space, oro::Pad::A}); }
 
@@ -44,9 +46,9 @@ struct Level : oro::Scene
 
     void update(float) override
     {
-        if (started("jump"))
+        if (pressed("jump"))
             speedY = 6.0f;
-        if (started("quit"))
+        if (pressed("quit"))
             quit();
         hud.line = "Bounces: " + std::to_string(bounces);
     }

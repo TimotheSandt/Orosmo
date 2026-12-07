@@ -158,6 +158,9 @@ class Simulation
     int advance(core::Nanoseconds frameDelta);
     // Fraction du pas suivant déjà écoulée (interpolation du rendu).
     double alpha() const { return stepper_.alpha(); }
+    // Pas dus mais abandonnés par `advance` (retard au-delà de `maxStepsPerFrame`), depuis la création ; `setStep` et
+    // `restore` ne le remettent pas à zéro.
+    std::uint64_t droppedSteps() const noexcept { return dropped_ + stepper_.droppedSteps(); }
     // Nombre de pas joués = numéro du prochain pas.
     std::uint64_t stepIndex() const noexcept { return step_; }
 
@@ -216,6 +219,7 @@ class Simulation
     SimulationSettings settings_;
     double dt_;
     core::FixedStepper stepper_;
+    std::uint64_t dropped_ = 0; // abandonnés par les `stepper_` précédents
     scene::World world_;
     core::Random random_;
     std::uint64_t step_ = 0;

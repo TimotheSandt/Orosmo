@@ -5,6 +5,7 @@
 #include "audio/test_sounds.hpp"
 #include "renderer/repo_paths.hpp"
 #include "rhi/backends.hpp"
+#include "support/result_support.hpp"
 #include "support/temp_dir.hpp"
 #include "support/test_support.hpp"
 
@@ -20,12 +21,14 @@
 #include <orosmo/ui/layout.hpp>
 #include <orosmo/anim/animated_model.hpp>
 #include <orosmo/app/scene_render_system.hpp>
+#include <orosmo/assets/asset_build.hpp>
 #include <orosmo/assets/model.hpp>
 #include <orosmo/renderer/camera.hpp>
 
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <thread>
@@ -373,7 +376,8 @@ TEST_SUITE("app/simple/gpu")
             h.frames(3);
             CHECK(h.game.sceneName() == "menu");
             CHECK(h.application->world().entityCount() == 7);
-            CHECK(h.application->resources().meshes.size() == 3); // the two red cubes share one mesh
+            // API-26 : one unit mesh per kind (cube, sphere, plane), made by the warm-up when the scene starts, shared by its shapes.
+            CHECK(h.application->resources().meshes.size() == 3);
 
             h.game.simulateKey(Key::Enter, true);
             h.frames(1); // `update` asks for the level
@@ -381,7 +385,7 @@ TEST_SUITE("app/simple/gpu")
             h.frames(1);
             CHECK(h.game.sceneName() == "level");
             CHECK(h.application->world().entityCount() == 2);
-            CHECK(h.application->resources().meshes.size() == 1);
+            CHECK(h.application->resources().meshes.size() == 3); // those of the menu freed, the level's own three unit meshes (API-26)
             CHECK(log.events == std::vector<std::string>{"menu.start", "menu.stop", "level.start"});
 
             h.frames(3);
@@ -626,7 +630,7 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-03 actions: started, active, ended, axes, common ones, rebinding, and one start per fixed step")
+    TEST_CASE("API-03 actions: pressed, held, released, axes, common ones, rebinding, and one press per fixed step")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -634,7 +638,7 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             struct Seen
             {
-                int started = 0, active = 0, ended = 0, fixedStarted = 0, pause = 0;
+                int pressed = 0, held = 0, released = 0, fixedPressed = 0, pause = 0;
                 float move = 0.0f;
                 bool rebind = false;
             };
@@ -649,10 +653,10 @@ TEST_SUITE("app/simple/gpu")
                 void update(float) override
                 {
                     Seen &s = data<Seen>();
-                    s.started += started("jump") ? 1 : 0;
-                    s.active += active("jump") ? 1 : 0;
-                    s.ended += ended("jump") ? 1 : 0;
-                    s.pause += started("pause") ? 1 : 0;
+                    s.pressed += pressed("jump") ? 1 : 0;
+                    s.held += held("jump") ? 1 : 0;
+                    s.released += released("jump") ? 1 : 0;
+                    s.pause += pressed("pause") ? 1 : 0;
                     s.move = value("move");
                     if (s.rebind)
                     {
@@ -660,7 +664,7 @@ TEST_SUITE("app/simple/gpu")
                         s.rebind = false;
                     }
                 }
-                void fixedUpdate(float) override { data<Seen>().fixedStarted += started("jump") ? 1 : 0; }
+                void fixedUpdate(float) override { data<Seen>().fixedPressed += pressed("jump") ? 1 : 0; }
             };
             Harness h(backend);
             h.game.addScene<Play>("play").setPhysicsRate(100).setStrictActions(true);
@@ -671,12 +675,12 @@ TEST_SUITE("app/simple/gpu")
 
             h.game.simulateKey(Key::Space, true);
             h.frames(3, std::chrono::milliseconds(40));
-            CHECK(seen.started == 1);
-            CHECK(seen.active == 3);
-            CHECK(seen.fixedStarted == 1);
+            CHECK(seen.pressed == 1);
+            CHECK(seen.held == 3);
+            CHECK(seen.fixedPressed == 1);
             h.game.simulateKey(Key::Space, false);
             h.frames(2);
-            CHECK(seen.ended == 1);
+            CHECK(seen.released == 1);
 
             h.game.simulateKey(Key::Left, true);
             h.frames(1);
@@ -705,10 +709,10 @@ TEST_SUITE("app/simple/gpu")
             h.frames(1);
             h.game.simulateKey(Key::Space, true);
             h.frames(2);
-            CHECK(seen.started == 1); // Space no longer jumps
+            CHECK(seen.pressed == 1); // Space no longer jumps
             h.game.simulateKey(Key::J, true);
             h.frames(2);
-            CHECK(seen.started == 2);
+            CHECK(seen.pressed == 2);
             CHECK(h.game.error().empty());
         }
     }
@@ -721,7 +725,7 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             struct Typo : Scene
             {
-                void update(float) override { CHECK_FALSE(started("jmup")); }
+                void update(float) override { CHECK_FALSE(pressed("jmup")); }
             };
             Harness strict(backend);
             strict.game.addScene<Typo>("typo").setStrictActions(true);
@@ -737,32 +741,55 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API-03 a service sees an action that started since its previous update, however short")
+    TEST_CASE("API-03 a service sees an action pressed and released since its previous update, however short, and held")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(rhi::toString(backend));
+            struct Seen
+            {
+                std::atomic<int> presses{0};
+                std::atomic<int> releases{0};
+                std::atomic<bool> down{false};
+            };
             struct Counter : Service
             {
-                std::atomic<int> *count;
-                explicit Counter(std::atomic<int> *c) : count(c) { setInterval(0.02f); }
-                void update() override { *count += started("shoot") ? 1 : 0; }
+                Seen *seen;
+                explicit Counter(Seen *s) : seen(s) { setInterval(0.02f); }
+                void update() override
+                {
+                    seen->presses += pressed("shoot") ? 1 : 0;
+                    seen->releases += released("shoot") ? 1 : 0;
+                    seen->down = held("shoot");
+                }
             };
-            std::atomic<int> count{0};
+            Seen seen;
             Harness h(backend);
             h.game.addScene<Level>("level");
             h.game.actions().add("shoot", {Key::F});
-            h.game.addService<Counter>(&count);
+            h.game.addService<Counter>(&seen);
             h.start("level");
             h.frames(1);
             h.game.simulateKey(Key::F, true);
             h.frames(1);
             h.game.simulateKey(Key::F, false); // released at once, long before the service looks again
             h.frames(1);
-            CHECK(eventually([&] { return count == 1; }));
+            CHECK(eventually([&] { return seen.presses == 1 && seen.releases == 1; }));
             std::this_thread::sleep_for(std::chrono::milliseconds(60));
-            CHECK(count == 1);
+            CHECK(seen.presses == 1);
+            CHECK(seen.releases == 1);
+            CHECK_FALSE(seen.down);
+
+            h.game.simulateKey(Key::F, true); // held : the service sees it down until the release
+            h.frames(2);
+            CHECK(eventually([&] { return seen.down.load(); }));
+            CHECK(seen.presses == 2);
+            CHECK(seen.releases == 1);
+            h.game.simulateKey(Key::F, false);
+            h.frames(2);
+            CHECK(eventually([&] { return !seen.down && seen.releases == 2; }));
+            CHECK(seen.presses == 2);
         }
     }
 
@@ -833,15 +860,15 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             struct Second : Scene
             {
-                void fixedUpdate(float) override { data<Log>().fixed += started("next") ? 1 : 0; }
+                void fixedUpdate(float) override { data<Log>().fixed += pressed("next") ? 1 : 0; }
             };
             struct First : Scene
             {
                 static void actions(Actions &a) { a.add("jump", {Key::J}); }
                 void update(float) override
                 {
-                    data<Log>().updates += started("jump") ? 1 : 0;
-                    if (started("next"))
+                    data<Log>().updates += pressed("jump") ? 1 : 0;
+                    if (pressed("next"))
                         changeScene("second");
                 }
             };
@@ -853,7 +880,7 @@ TEST_SUITE("app/simple/gpu")
                 explicit Counter(std::atomic<int> *c) : count(c) { setInterval(0.001f); }
                 void update() override
                 {
-                    *count += started("jump") ? 1 : 0;
+                    *count += pressed("jump") ? 1 : 0;
                     ++passes;
                 }
             };
@@ -888,7 +915,7 @@ TEST_SUITE("app/simple/gpu")
 
             struct Broken : Scene
             {
-                void start() override { (void)started("nothing"); }
+                void start() override { (void)pressed("nothing"); }
             };
             std::atomic<int> starts{0};
             std::atomic<int> stops{0};
@@ -1136,7 +1163,9 @@ TEST_SUITE("app/simple/gpu")
                     REQUIRE(attached.has_value());
                     for (int i = 0; i < 4; ++i)
                         REQUIRE((*created)->frame().has_value());
-                    CHECK((*created)->resources().meshes.size() == (on ? 4u : 2u)); // with shadows : ground, two cubes, one spare
+                    // API-26 : the three unit meshes of the warm-up (cube, sphere, plane), shared by every shape, shadows or not
+                    // (before : 2 meshes, and 4 with shadows : ground, two cubes, one spare).
+                    CHECK((*created)->resources().meshes.size() == 3u);
                     auto image = (*created)->readOutput();
                     REQUIRE(image.has_value());
                     images[on ? 1 : 0] = *image;
@@ -1254,7 +1283,7 @@ TEST_SUITE("app/simple/gpu")
                     const Entity arm = model(makeSimpleArm(), {.position = {-2.0f, -1.0f, 0.0f}});
                     const auto names = animations(arm);
                     data<Log>().fixed = static_cast<int>(names.size());
-                    data<Log>().updates = !names.empty() && play(arm, names.front()) ? 1 : 0;
+                    data<Log>().updates = !names.empty() && play(arm, names.front()).loop() ? 1 : 0;
                     data<Log>().padPresses = play(arm, "no such clip") ? 1 : 0;
                     destroy(model(makeSimpleArm()));
                 }
@@ -1268,7 +1297,7 @@ TEST_SUITE("app/simple/gpu")
             CHECK(log.updates == 1);
             CHECK(log.padPresses == 0);
             CHECK(h.application->resources().animatedModels.size() == 1);
-            CHECK(h.application->resources().meshes.size() == 1);
+            CHECK(h.application->resources().meshes.size() == 4); // the textured cube, and the three unit meshes of the warm-up (API-26)
             auto shown = h.application->readOutput();
             REQUIRE(shown.has_value());
             const std::size_t centre = (static_cast<std::size_t>(shown->height / 2) * shown->width + shown->width / 2) * 4;
@@ -1420,7 +1449,7 @@ TEST_SUITE("app/simple/gpu")
                     CHECK(setShadowLod(box, {{mesh(makeSimpleArm()), 30.0f}}));
                     CHECK_FALSE(setLod(box, {{mesh(makeSimpleArm()), 20.0f}}));                                  // not a model
                     CHECK_FALSE(setLod(tree, {{mesh(makeSimpleArm()), 20.0f}, {mesh(makeSimpleArm()), 10.0f}})); // order
-                    CHECK(play(tree, animations(tree).front()));
+                    CHECK(play(tree, animations(tree).front()).loop());
                 }
                 void update(float) override
                 {
@@ -1930,7 +1959,7 @@ struct Hooks
 };
 struct Probe : Scene
 {
-    using Scene::active;
+    using Scene::held;
     using Scene::ambientLight;
     using Scene::app;
     using Scene::bind;
@@ -1941,7 +1970,17 @@ struct Probe : Scene
     using Scene::setSoundsAfterDestroy;
     using Scene::changeScene;
     using Scene::cube;
+    using Scene::exists;
+    using Scene::group;
+    using Scene::loadGroup;
+    using Scene::object;
     using Scene::model;
+    using Scene::plane;
+    using Scene::setCastShadows;
+    using Scene::setStatic;
+    using Scene::setVisible;
+    using Scene::sphere;
+    using Scene::visibleOf;
     using Scene::onMainThread;
     using Scene::placeCamera;
     using Scene::play;
@@ -2188,13 +2227,13 @@ TEST_SUITE("app/simple/gpu")
                 REQUIRE(component != nullptr);
                 return h.application->animatedModel(component->model);
             };
-            CHECK(scene.play(tree, "bend"));
+            CHECK(scene.play(tree, "bend").loop());
             h.frames(2);
             CHECK(shown()->current() == "bend");
-            CHECK(scene.play(tree, "twist"));
+            CHECK(scene.play(tree, "twist").loop());
             h.frames(2);
             CHECK(shown()->current().empty());
-            CHECK(scene.play(tree, "bend"));
+            CHECK(scene.play(tree, "bend").loop());
             h.frames(1);
             CHECK(shown()->current() == "bend");
         }
@@ -2419,10 +2458,10 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(eventually([&] { return done->load(); }));
             h.game.simulateKey(Key::Space, true);
             h.frames(2);
-            CHECK_FALSE(scene.active("jump"));
+            CHECK_FALSE(scene.held("jump"));
             h.game.simulateKey(Key::Enter, true);
             h.frames(2);
-            CHECK(scene.active("jump")); // the keys are still those of the game
+            CHECK(scene.held("jump")); // the keys are still those of the game
         }
     }
 
@@ -2569,6 +2608,907 @@ TEST_SUITE("app/simple/gpu")
             CHECK(h.application->resources().animatedModels.remove(base));
             CHECK(scene.setLod(tree, {}));
             h.frames(1);
+        }
+    }
+}
+
+// ── API-16 : chained setters and shadow flags ; API-17 : groups ──────────────
+namespace
+{
+const app::MeshRenderer *shapeOf(Harness &h, Entity entity)
+{
+    return std::as_const(h.application->world()).get(entity, h.application->components().mesh);
+}
+const app::LightComponent *lightOf(Harness &h, Entity entity)
+{
+    return std::as_const(h.application->world()).get(entity, h.application->components().light);
+}
+} // namespace
+
+TEST_SUITE("app/simple/gpu")
+{
+    TEST_CASE("API-16 chained setters change the object and give it back ; shadow flags name only what changes")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity ball{}, ground{}, wall{}, sun{}, hero{};
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                ball = s.sphere({.position = {0.0f, 4.0f, 0.0f}}).setShadow(Shadow::Dynamic | Shadow::Receive);
+                ground = s.plane({.size = {12.0f, 1.0f, 12.0f}}).setShadow(Shadow::Static);
+                wall = s.cube({.position = {3.0f, 0.0f, 0.0f}}).setShadow(Shadow::Static | Shadow::NoCast);
+                hero = s.cube({.position = {-3.0f, 0.0f, 0.0f}}).setShadow(Shadow::Hero).setPosition({-3.0, 1.0, 0.0}).setScale(2.0f);
+                sun = s.sunLight({-0.5f, -0.8f, -0.4f}).setShadow(Shadow::Cached).setShadowResolution(2048).setShadowPriority(7);
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            h.frames(1);
+            CHECK(shapeOf(h, ball)->castShadows);   // a sphere casts by default : not named, not changed
+            CHECK_FALSE(shapeOf(h, ball)->staticShadow);
+            CHECK_FALSE(shapeOf(h, ground)->castShadows); // a plane does not, and `Static` alone leaves it so
+            CHECK(shapeOf(h, ground)->staticShadow);
+            CHECK_FALSE(shapeOf(h, wall)->castShadows);
+            CHECK(shapeOf(h, wall)->staticShadow);
+            CHECK(shapeOf(h, hero)->dedicatedRadius > 0.0f);
+            CHECK(shapeOf(h, hero)->castShadows);
+            CHECK(hero.position().y == doctest::Approx(1.0));
+            CHECK(hero.scale().x == doctest::Approx(2.0f));
+            CHECK(lightOf(h, sun)->shadowCached);
+            CHECK(lightOf(h, sun)->shadowResolution == 2048);
+            CHECK(lightOf(h, sun)->shadowPriority == 7);
+
+            // The plane may cast when asked ; the others come back.
+            ground.setShadow(Shadow::Cast).setShadow(Shadow::Ordinary).setVisible(false);
+            CHECK(shapeOf(h, ground)->castShadows);
+            CHECK_FALSE(ground.visible());
+            wall.setShadow(Shadow::Dynamic | Shadow::Cast | Shadow::Dedicated);
+            CHECK(shapeOf(h, wall)->castShadows);
+            CHECK_FALSE(shapeOf(h, wall)->staticShadow);
+            CHECK(shapeOf(h, wall)->dedicatedRadius > 0.0f);
+            hero.setShadow(Shadow::Minor); // ordinary again, no shadow beyond 15 m
+            CHECK(shapeOf(h, hero)->dedicatedRadius == 0.0f);
+            sun.setShadow(Shadow::Uncached);
+            CHECK_FALSE(lightOf(h, sun)->shadowCached);
+        }
+    }
+
+    TEST_CASE("API-16 a refused flag changes nothing : opposite flags, a flag that does not suit, NoReceive on a light")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity box{}, sun{};
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                box = s.cube();
+                sun = s.sunLight({-0.5f, -0.8f, -0.4f});
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            box.setShadow(Shadow::Cast | Shadow::NoCast | Shadow::Static);
+            CHECK_FALSE(shapeOf(h, box)->staticShadow);
+            box.setShadow(Shadow::Static | Shadow::Cached); // Cached is for lights : the whole call is refused
+            CHECK_FALSE(shapeOf(h, box)->staticShadow);
+            box.setShadow(Shadow::NoReceive | Shadow::Receive | Shadow::Static);
+            CHECK_FALSE(shapeOf(h, box)->staticShadow);
+            CHECK(shapeOf(h, box)->receiveShadows);
+            box.setShadow(Shadow::Hero | Shadow::Minor | Shadow::Static);
+            CHECK_FALSE(shapeOf(h, box)->staticShadow);
+            sun.setShadow(Shadow::Static); // not for a light
+            sun.setShadow(Shadow::Dedicated);
+            sun.setShadow(Shadow::NoReceive | Shadow::Cached); // API-24 : a light receives nothing, NoReceive is a mistake
+            CHECK_FALSE(lightOf(h, sun)->shadowCached);
+            sun.setShadow(Shadow::Cached | Shadow::Cast | Shadow::Receive); // a mix that suits a light
+            CHECK(lightOf(h, sun)->shadowCached);
+            box.setShadow(Shadow::Receive); // what every object does : accepted, nothing to change
+            CHECK(shapeOf(h, box)->castShadows);
+        }
+    }
+
+    TEST_CASE("API-16 the old Scene setters still work and the chained ones do the same")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity a{}, b{};
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                a = s.cube();
+                b = s.cube();
+                s.setCastShadows(a, false);
+                s.setStatic(a, true);
+                s.setShadow(b, Shadow::Dedicated);
+                s.setShadowImportance(b, ShadowImportance::Minor);
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            CHECK_FALSE(shapeOf(h, a)->castShadows);
+            CHECK(shapeOf(h, a)->staticShadow);
+            CHECK(shapeOf(h, b)->dedicatedRadius == 0.0f); // Minor : ordinary
+            Entity c = a;
+            c.setShadow(Shadow::Cast | Shadow::Dynamic);
+            CHECK(shapeOf(h, a)->castShadows);
+            CHECK_FALSE(shapeOf(h, a)->staticShadow);
+        }
+    }
+
+    TEST_CASE("API-16 a handle does not dangle : after a change of scene, a destroyed object, a raw or empty handle")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity first{}, second{}, kept{};
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                if (h.game.sceneName() == "one")
+                    kept = first = s.cube({.position = {1.0f, 0.0f, 0.0f}});
+                else
+                    second = s.cube({.position = {2.0f, 0.0f, 0.0f}});
+            };
+            h.game.addScene<Probe>("one");
+            h.game.addScene<Probe>("two");
+            h.start("one");
+            REQUIRE(first.exists());
+            Entity mine = first;
+            mine.destroy(); // the object is gone : its handle says so and does nothing
+            h.frames(1);
+            CHECK_FALSE(first.exists());
+            first.setPosition({9.0, 9.0, 9.0}).setShadow(Shadow::Static).setVisible(false);
+            CHECK(first.position().x == 0.0);
+
+            static_cast<Probe *>(h.game.scene())->changeScene("two");
+            h.frames(2);
+            REQUIRE(h.game.sceneName() == "two");
+            REQUIRE(second.exists());
+            // The handle of the scene that went : no effect, not on the new scene's objects either, even if its link was reused.
+            kept.setPosition({7.0, 7.0, 7.0}).setScale(3.0f).setShadow(Shadow::Static);
+            CHECK_FALSE(kept.exists());
+            CHECK(second.position().x == doctest::Approx(2.0));
+            CHECK(second.scale().x == doctest::Approx(1.0f));
+            CHECK_FALSE(shapeOf(h, second)->staticShadow);
+
+            // A raw engine handle and an empty one know no scene : the setters do nothing.
+            Entity raw = orosmo::scene::Entity{second.index, second.generation};
+            raw.setPosition({5.0, 5.0, 5.0});
+            CHECK(second.position().x == doctest::Approx(2.0));
+            CHECK(raw == second);
+            Entity none;
+            none.setShadow(Shadow::Static).setScale(2.0f).destroy();
+            CHECK(none.isNull());
+            CHECK(second.exists());
+        }
+    }
+
+    TEST_CASE("API-16 the chained LOD setters give the same levels as the Scene calls")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity tree{};
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+                tree = s.model(makeSimpleArm(), {.position = {0.0f, 0.0f, -5.0f}})
+                           .setLod({{mesh(makeSimpleArm()), 2.0f}})
+                           .setShadowLod({{mesh(makeSimpleArm()), 3.0f}});
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            const auto animated = [&] { return std::as_const(h.application->world()).get(tree, h.application->components().animatedModel); };
+            const auto base = animated()->model;
+            h.frames(2);
+            CHECK(animated()->model != base); // beyond 2 m : the simpler model is drawn
+            CHECK(animated()->shadowModel != orosmo::core::Handle<orosmo::anim::AnimatedModel>{});
+        }
+    }
+}
+
+TEST_SUITE("app/simple/gpu")
+{
+    TEST_CASE("API-17 a group applies its settings to the objects it holds, and an object keeps its own choices")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity a{}, b{}, own{}, late{}, outside{};
+            Group decor;
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                decor = s.group("decor");
+                outside = s.cube();
+                a = decor.cube({.position = {1.0f, 0.0f, 0.0f}});
+                b = decor.sphere({.position = {2.0f, 0.0f, 0.0f}});
+                own = decor.cube({.position = {3.0f, 0.0f, 0.0f}}).setShadow(Shadow::Dynamic); // its own choice
+                decor.setShadow(Shadow::Static | Shadow::NoCast).setVisible(false);
+                late = decor.cube({.position = {4.0f, 0.0f, 0.0f}}); // made after : same settings
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            h.frames(1);
+            REQUIRE(decor);
+            CHECK(decor.name() == "decor");
+            CHECK(decor.members().size() == 4);
+            for (const Entity e : {a, b, late})
+            {
+                CHECK(shapeOf(h, e)->staticShadow);
+                CHECK_FALSE(shapeOf(h, e)->castShadows);
+                CHECK_FALSE(e.visible());
+            }
+            CHECK_FALSE(shapeOf(h, own)->staticShadow); // kept its own Dynamic
+            CHECK_FALSE(shapeOf(h, own)->castShadows);  // but took what it did not decide
+            CHECK_FALSE(own.visible());
+            CHECK(outside.visible()); // not in the group
+            CHECK(shapeOf(h, outside)->castShadows);
+            CHECK(a.group() == decor);
+
+            // Changing the group later reaches everyone without their own value.
+            decor.setVisible(true).setShadow(Shadow::Cast);
+            CHECK(a.visible());
+            CHECK(shapeOf(h, a)->castShadows);
+            CHECK(shapeOf(h, own)->castShadows);
+            own.setVisible(false); // its own now
+            decor.setVisible(true);
+            CHECK_FALSE(own.visible());
+            CHECK(a.visible());
+            // Back to the group's value.
+            own.inherit(GroupSetting::Visible);
+            CHECK(own.visible());
+            own.setShadow(Shadow::Static);
+            decor.setShadow(Shadow::Dynamic);
+            CHECK(shapeOf(h, own)->staticShadow);   // chosen
+            CHECK_FALSE(shapeOf(h, a)->staticShadow);
+            own.inherit();
+            CHECK_FALSE(shapeOf(h, own)->staticShadow);
+
+            // A setting the group stops defining : the objects keep what they have.
+            decor.setVisible(false);
+            decor.unset(GroupSetting::Visible);
+            decor.setVisible(true).unset(GroupSetting::Visible);
+            decor.setShadowMaxDistance(50.0f).unset(GroupSetting::ShadowDistance);
+            CHECK(a.visible());
+        }
+    }
+
+    TEST_CASE("API-17 a group distance, importance and shadow LOD reach its objects ; move shifts them together")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity far{}, near{}, tree{}, plain{}, child{}, parent{};
+            Group crowd;
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+                crowd = s.group("crowd");
+                far = crowd.cube({.position = {0.0f, 0.0f, -60.0f}});
+                near = crowd.cube({.position = {0.0f, 0.0f, -5.0f}});
+                plain = crowd.cube({.position = {0.0f, 0.0f, -70.0f}}).setShadowMaxDistance(0.0f); // no limit : its own
+                tree = crowd.model(makeSimpleArm(), {.position = {1.0f, 0.0f, -5.0f}});
+                parent = crowd.cube({.position = {9.0f, 0.0f, 0.0f}});
+                child = crowd.cube({.position = {1.0f, 0.0f, 0.0f}});
+                REQUIRE(s.app().world().setParent(child, parent).has_value());
+                crowd.setShadowMaxDistance(30.0f);
+                crowd.setShadowLod({{mesh(makeSimpleArm()), 3.0f}});
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            h.frames(2);
+            CHECK_FALSE(shapeOf(h, far)->castShadows);   // beyond the group's 30 m
+            CHECK(shapeOf(h, near)->castShadows);
+            CHECK(shapeOf(h, plain)->castShadows);       // its own : no limit
+            const auto *model = std::as_const(h.application->world()).get(tree, h.application->components().animatedModel);
+            CHECK(model->shadowModel != orosmo::core::Handle<orosmo::anim::AnimatedModel>{});
+            CHECK(shapeOf(h, near)->shadowModel != orosmo::core::Handle<orosmo::anim::AnimatedModel>{});
+
+            crowd.setShadow(Shadow::Hero);
+            CHECK(shapeOf(h, near)->dedicatedRadius > 0.0f);
+            CHECK(shapeOf(h, far)->dedicatedRadius > 0.0f);
+            crowd.setShadow(Shadow::Ordinary);
+            CHECK(shapeOf(h, near)->dedicatedRadius == 0.0f);
+
+            // `move` : the child follows its parent, which is moved once.
+            const double before = parent.position().x;
+            crowd.move({2.0, 0.0, 0.0});
+            CHECK(parent.position().x == doctest::Approx(before + 2.0));
+            CHECK(child.position().x == doctest::Approx(1.0));
+            CHECK(near.position().x == doctest::Approx(2.0));
+        }
+    }
+
+    TEST_CASE("API-17 adding, leaving, moving between groups, destroying and dissolving a group")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity a{}, b{}, c{}, stranger{};
+            Group one, two, again;
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                one = s.group("one");
+                two = s.group("two");
+                again = s.group("one");
+                a = s.cube();
+                b = s.cube();
+                c = s.cube();
+                stranger = s.app().spawn(app::LightComponent{}); // not made by the scene
+                one.setVisible(false);
+                two.setVisible(true).setShadow(Shadow::Static);
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            auto &probe = *static_cast<Probe *>(h.game.scene());
+            CHECK(again == one); // same name : the same group
+            CHECK(one != two);
+            CHECK(one.add(a));
+            CHECK(one.add(a)); // twice : still one
+            CHECK(one.add(b));
+            CHECK(one.members().size() == 2);
+            CHECK_FALSE(a.visible());
+            CHECK_FALSE(one.add(stranger)); // not made by the scene
+            CHECK_FALSE(one.add(Entity{}));
+
+            // One group at most : the object moves and takes the new group's values for what the new group defines.
+            CHECK(two.add(a));
+            CHECK(one.members().size() == 1);
+            CHECK_FALSE(one.contains(a));
+            CHECK(two.contains(a));
+            CHECK(a.visible());
+            CHECK(shapeOf(h, a)->staticShadow);
+            CHECK_FALSE(b.visible());
+
+            // Leaving : it keeps what it has now.
+            CHECK(two.remove(a));
+            CHECK_FALSE(two.remove(a));
+            CHECK(a.visible());
+            CHECK_FALSE(a.group());
+            two.setVisible(false);
+            CHECK(a.visible());
+
+            // A destroyed object leaves its group.
+            CHECK(one.add(c));
+            c.destroy();
+            h.frames(1);
+            CHECK(one.members().size() == 1);
+
+            // dissolve : the objects stay, the handle goes.
+            one.dissolve();
+            CHECK_FALSE(one);
+            CHECK_FALSE(again);
+            CHECK(b.exists());
+            CHECK_FALSE(b.group());
+            one.setVisible(true); // no effect, no crash
+            CHECK_FALSE(b.visible());
+            Group fresh = probe.group("one"); // the name is free again, and it is not the old one
+            CHECK(fresh);
+            CHECK(fresh != one);
+            CHECK(fresh.members().empty());
+
+            // destroy : the objects and the group.
+            Entity x = fresh.cube(), y = fresh.sphere();
+            REQUIRE(fresh.members().size() == 2);
+            fresh.destroy();
+            h.frames(1);
+            CHECK_FALSE(x.exists());
+            CHECK_FALSE(y.exists());
+            CHECK_FALSE(fresh);
+            CHECK(fresh.cube().isNull()); // a gone group makes nothing
+            CHECK(b.exists());
+        }
+    }
+
+    TEST_CASE("API-17 a group goes with its scene ; the handle of an old scene does nothing in the next")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Group old, now;
+            Entity inOld{}, inNow{};
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                if (h.game.sceneName() == "one")
+                {
+                    old = s.group("g");
+                    inOld = old.cube();
+                }
+                else
+                {
+                    now = s.group("g");
+                    inNow = now.cube();
+                }
+            };
+            h.game.addScene<Probe>("one");
+            h.game.addScene<Probe>("two");
+            h.start("one");
+            REQUIRE(old);
+            static_cast<Probe *>(h.game.scene())->changeScene("two");
+            h.frames(2);
+            REQUIRE(h.game.sceneName() == "two");
+            CHECK_FALSE(old);
+            CHECK(now);
+            old.setVisible(false).setShadow(Shadow::Static).move({5.0, 0.0, 0.0});
+            old.destroy();
+            CHECK(old.cube().isNull());
+            CHECK(inNow.visible());
+            CHECK(inNow.position().x == doctest::Approx(0.0));
+            CHECK(now.members().size() == 1);
+            CHECK_FALSE(now.add(inOld)); // an object of another scene
+        }
+    }
+
+    TEST_CASE("API-17 a group refuses a flag it cannot spread and a bad level list, and changes nothing")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity a{};
+            Group g;
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                g = s.group("g");
+                a = g.cube();
+                g.setShadow(Shadow::Cached | Shadow::Static);
+                g.setShadow(Shadow::NoReceive | Shadow::Receive | Shadow::Static);
+                g.setShadow(Shadow::Cast | Shadow::NoCast | Shadow::Static);
+                g.setShadowLod({{mesh(makeSimpleArm()), 5.0f}, {mesh(makeSimpleArm()), 2.0f}}); // not increasing
+                g.setLod({{MeshSource{}, 5.0f}}); // no mesh
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            CHECK_FALSE(shapeOf(h, a)->staticShadow);
+            CHECK(shapeOf(h, a)->shadowModel == orosmo::core::Handle<orosmo::anim::AnimatedModel>{});
+        }
+    }
+}
+
+// ── API-22 : objects and groups described by files, read as JSON (development) or as .asset (final build) ─────────
+namespace
+{
+// A project's assets folder (`root`) and its compiled copy (`out`), as `make release` writes it.
+struct AssetsProject
+{
+    tests::TempDir dir{"api22_gpu"};
+    std::filesystem::path root = dir.path / "assets";
+    std::filesystem::path out = dir.path / "bin" / "assets";
+
+    AssetsProject()
+    {
+        namespace as = orosmo::assets;
+        std::filesystem::create_directories(root / "props");
+        REQUIRE(as::saveGltf(makePlate(1.0f), root / "props" / "plate.glb").has_value());
+        REQUIRE(as::saveGltf(makePlate(0.5f), root / "props" / "plate_far.glb").has_value());
+        REQUIRE(as::saveGltf(makePlate(0.25f), root / "props" / "plate_shadow.glb").has_value());
+        orosmo::renderer::Image image;
+        image.width = image.height = 4;
+        image.rgba.assign(64, std::uint8_t{180});
+        REQUIRE(orosmo::renderer::savePng(image, root / "props" / "wood.png").has_value());
+        const auto write = [this](const char *file, const char *text) { std::ofstream(root / file, std::ios::binary) << text; };
+        write("props/plate.object.json", R"({"version":1,"mesh":"plate.glb","scale":[2,2,2],
+            "lod":[{"mesh":"plate_far.glb","distance":2}],
+            "shadow":{"cast":true,"importance":"hero","lod":[{"mesh":"plate_shadow.glb","distance":3}]}})");
+        write("props/box.object.json", R"({"version":1,"shape":"cube","scale":[1,2,1],
+            "material":{"texture":"wood.png","tint":[0.9,0.4,0.2,1]},"shadow":{"static":false,"maxDistance":5}})");
+        write("props/crate.object.json", R"({"version":1,"shape":"cube"})");
+        write("decor.group.json", R"({"version":1,"name":"decor","position":[10,0,0],
+            "defaults":{"shadow":{"cast":false,"static":true}},
+            "objects":[{"ref":"props/box.object.json","position":[1,0,0]},
+                       {"ref":"props/crate.object.json","position":[0,0,2],"scale":[2,2,2]}]})");
+        as::BuildOptions options;
+        options.root = root;
+        options.out = out;
+        options.compile.texture.uastcLevel = 0;
+        options.compile.texture.zstd = false;
+        const auto report = tests::valueOf(as::buildAssets(options));
+        REQUIRE(report.ok());
+    }
+};
+
+// What a test sees of an object, to compare the two kinds of files.
+struct Seen
+{
+    bool casts = false, fixed = false, dedicated = false, lodSwitched = false, shadowLod = false;
+    Vec3 scale{0.0f};
+    bool operator==(const Seen &) const = default;
+};
+} // namespace
+
+TEST_SUITE("app/simple/gpu")
+{
+    TEST_CASE("API-22 object() reads the JSON in development and the .asset in the final build : same mesh, levels and shadows")
+    {
+        REQUIRE_GPU_ALLOWED();
+        AssetsProject project;
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            std::vector<std::pair<Seen, Seen>> results;
+            for (const AssetFiles files : {AssetFiles::Sources, AssetFiles::Compiled})
+            {
+                CAPTURE(static_cast<int>(files));
+                Harness h(backend);
+                h.game.enableShadows(ShadowQuality::Low);
+                h.game.setAssetFiles(files).setAssetDirectory(files == AssetFiles::Sources ? project.root : project.out);
+                CHECK(h.game.assetFiles() == files);
+                Entity plate{}, box{}, far{};
+                h.game.data<Hooks>().start = [&](Probe &s) {
+                    s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
+                    plate = s.object("props/plate", {.position = {0.0f, 0.0f, -5.0f}});
+                    box = s.object("props/box", {.position = {0.0f, 0.0f, -1.0f}});
+                    far = s.object("props/box.object.json", {.position = {0.0f, 0.0f, -10.0f}}); // a suffix is fine
+                };
+                h.game.addScene<Probe>("probe");
+                h.start("probe");
+                REQUIRE(h.game.error().empty());
+                REQUIRE(plate.exists());
+                REQUIRE(box.exists());
+                const auto animated = [&] { return std::as_const(h.application->world()).get(plate, h.application->components().animatedModel); };
+                REQUIRE(animated() != nullptr);
+                const auto base = animated()->model;
+                h.frames(2);
+                Seen p;
+                p.casts = animated()->castShadows;
+                p.dedicated = animated()->dedicatedRadius > 0.0f; // importance hero
+                p.lodSwitched = animated()->model != base;        // 5 m > 2 m : the simpler mesh of the file
+                p.shadowLod = animated()->shadowModel != orosmo::core::Handle<orosmo::anim::AnimatedModel>{};
+                p.scale = plate.scale();
+                Seen b;
+                b.casts = shapeOf(h, box)->castShadows; // within its 5 m
+                b.fixed = shapeOf(h, box)->staticShadow;
+                b.scale = box.scale();
+                CHECK(p.casts);
+                CHECK(p.dedicated);
+                CHECK(p.lodSwitched);
+                CHECK(p.shadowLod);
+                CHECK(p.scale == Vec3{2.0f});
+                CHECK(b.scale == Vec3{1.0f, 2.0f, 1.0f});
+                CHECK(b.casts);
+                CHECK_FALSE(b.fixed);
+                CHECK_FALSE(shapeOf(h, far)->castShadows); // beyond the 5 m of its file
+                results.emplace_back(p, b);
+            }
+            REQUIRE(results.size() == 2);
+            CHECK(results[0].first == results[1].first);
+            CHECK(results[0].second == results[1].second);
+        }
+    }
+
+    TEST_CASE("API-22 loadGroup : objects placed in the group, the file's defaults are the group's, the object's own wins ; the code places it")
+    {
+        REQUIRE_GPU_ALLOWED();
+        AssetsProject project;
+        for (const rhi::Backend backend : tests::backendsToRun())
+            for (const AssetFiles files : {AssetFiles::Sources, AssetFiles::Compiled})
+            {
+                CAPTURE(rhi::toString(backend));
+                CAPTURE(static_cast<int>(files));
+                Harness h(backend);
+                h.game.enableShadows(ShadowQuality::Low);
+                h.game.setAssetFiles(files).setAssetDirectory(files == AssetFiles::Sources ? project.root : project.out);
+                Group decor, moved;
+                Entity extra{};
+                h.game.data<Hooks>().start = [&](Probe &s) {
+                    decor = s.loadGroup("decor");
+                    moved = s.loadGroup("decor", {.position = Vec3{0.0f, 5.0f, 0.0f}});
+                    extra = decor.object("props/crate", {.position = {0.0f, 0.0f, 30.0f}});
+                };
+                h.game.addScene<Probe>("probe");
+                h.start("probe");
+                h.frames(1);
+                REQUIRE(h.game.error().empty());
+                REQUIRE(decor);
+                CHECK(decor.name() == "decor");
+                CHECK(decor != moved); // each call : a new group
+                const std::vector<Entity> members = decor.members();
+                REQUIRE(members.size() == 3);
+                const Entity box = members[0], crate = members[1];
+                // Placed relative to the group, which stands where its file says.
+                CHECK(decor.position() == Position{10.0, 0.0, 0.0});
+                CHECK(box.position() == Position{11.0, 0.0, 0.0});
+                CHECK(crate.position() == Position{10.0, 0.0, 2.0});
+                CHECK(crate.scale() == Vec3{2.0f});
+                CHECK(box.scale() == Vec3{1.0f, 2.0f, 1.0f});
+                // The group's settings : no shadow, static ; the box set `static: false` itself and keeps it.
+                CHECK_FALSE(shapeOf(h, crate)->castShadows);
+                CHECK(shapeOf(h, crate)->staticShadow);
+                CHECK_FALSE(shapeOf(h, box)->castShadows);
+                CHECK_FALSE(shapeOf(h, box)->staticShadow);
+                CHECK_FALSE(shapeOf(h, extra)->castShadows); // made in the group later : its settings too
+                // The code changes the group : what an object did not set follows, its own choice stays.
+                decor.setShadow(Shadow::Cast | Shadow::Dynamic);
+                CHECK(shapeOf(h, crate)->castShadows);
+                CHECK_FALSE(shapeOf(h, crate)->staticShadow);
+                CHECK(shapeOf(h, box)->castShadows);
+                decor.setShadow(Shadow::Static);
+                CHECK(shapeOf(h, crate)->staticShadow);
+                CHECK_FALSE(shapeOf(h, box)->staticShadow);
+                box.inherit(GroupSetting::Static); // back to the group's value
+                CHECK(shapeOf(h, box)->staticShadow);
+                // The place given by the code wins over the file's ; the group moves as a whole.
+                REQUIRE(moved.members().size() == 2);
+                CHECK(moved.position() == Position{0.0, 5.0, 0.0});
+                CHECK(moved.members()[0].position() == Position{1.0, 5.0, 0.0});
+                moved.setPosition({20.0, 5.0, 0.0});
+                CHECK(moved.members()[0].position() == Position{21.0, 5.0, 0.0});
+                CHECK(moved.members()[1].position() == Position{20.0, 5.0, 2.0});
+                CHECK(moved.position() == Position{20.0, 5.0, 0.0});
+            }
+    }
+
+    TEST_CASE("API-22 a missing or broken file : an empty handle, the message names the file and the folder, the game stops")
+    {
+        REQUIRE_GPU_ALLOWED();
+        AssetsProject project;
+        std::ofstream(project.root / "props" / "bad.object.json", std::ios::binary) << R"({"version":1,"shape":)";
+        std::ofstream(project.root / "props" / "new.object.json", std::ios::binary) << R"({"version":42,"shape":"cube"})";
+        struct Case
+        {
+            AssetFiles files;
+            std::filesystem::path folder;
+            bool group;
+            std::string name, expected;
+        };
+        const std::vector<Case> cases{
+            {AssetFiles::Sources, project.root, false, "props/ghost", "props/ghost.object.json not found in"},
+            {AssetFiles::Sources, project.root, false, "props/bad", "props/bad.object.json"},
+            {AssetFiles::Sources, project.root, false, "props/new", "version"},
+            {AssetFiles::Compiled, project.out, false, "props/ghost", "build-assets"},
+            {AssetFiles::Compiled, project.dir.path / "nowhere", true, "decor", "nowhere"},
+            {AssetFiles::Sources, project.root, true, "missing", "missing.group.json not found in"},
+        };
+        for (const rhi::Backend backend : tests::backendsToRun())
+            for (const Case &c : cases)
+            {
+                CAPTURE(rhi::toString(backend));
+                CAPTURE(c.name);
+                Harness h(backend);
+                h.game.setAssetFiles(c.files).setAssetDirectory(c.folder);
+                Entity made{};
+                Group group;
+                h.game.data<Hooks>().start = [&](Probe &s) {
+                    if (c.group)
+                        group = s.loadGroup(c.name);
+                    else
+                        made = s.object(c.name);
+                };
+                h.game.addScene<Probe>("probe");
+                auto created = app::Application::create(h.game.settings());
+                REQUIRE(created.has_value());
+                h.application = std::move(*created);
+                // The failure happens in start() : the game stops at once, attach reports it.
+                const auto attached = h.game.attach(*h.application, "probe");
+                CHECK_FALSE(attached.has_value());
+                CHECK(made.isNull());
+                CHECK_FALSE(group);
+                CHECK(h.game.error().find(c.expected) != std::string::npos);
+                CHECK(h.game.error().find(c.name) != std::string::npos);
+            }
+    }
+}
+
+// ── API-24 : an object that receives no shadow (`Shadow::NoReceive`, `shadow.receive`) ─────────────────────────────
+namespace
+{
+const app::AnimatedModelComponent *modelOf(Harness &h, Entity entity)
+{
+    return std::as_const(h.application->world()).get(entity, h.application->components().animatedModel);
+}
+
+// Variants of the picture : bits.
+struct ReceiveCase
+{
+    int variant = 0;
+};
+constexpr int kFloorNoReceive = 1;
+constexpr int kBoxHero = 2;  // dedicated shadow
+constexpr int kTwoPictures = 4; // the light keeps a fixed picture and a moving one ; the box is in the fixed one
+constexpr int kFloorInGroup = 8; // the floor takes NoReceive from its group
+
+struct ReceiveScene : Scene
+{
+    void start() override
+    {
+        const int v = data<ReceiveCase>().variant;
+        Entity ground{};
+        if ((v & kFloorInGroup) != 0)
+        {
+            Group floor = group("floor");
+            ground = floor.plane({.size = {12.0f, 1.0f, 12.0f}});
+            floor.setShadow(Shadow::NoReceive);
+        }
+        else
+            ground = plane({.size = {12.0f, 1.0f, 12.0f}});
+        const Entity box = cube({.position = {0.0f, 2.0f, 0.0f}, .size = {2.0f, 0.5f, 2.0f}});
+        const Entity sun = sunLight({-0.5f, -1.0f, 0.0f}); // the shadow falls beside the box, on the left
+        ambientLight(0.2f);
+        placeCamera({0.0f, 10.0f, 6.0f}, {0.0f, 0.0f, 0.0f});
+        if ((v & kFloorNoReceive) != 0)
+            ground.setShadow(Shadow::NoReceive);
+        if ((v & kBoxHero) != 0)
+            box.setShadow(Shadow::Hero);
+        if ((v & kTwoPictures) != 0)
+        {
+            box.setShadow(Shadow::Static);
+            sun.setShadowResolution(ShadowResolution{.fixed = 1024, .moving = 512});
+        }
+    }
+};
+} // namespace
+
+TEST_SUITE("app/simple/gpu")
+{
+    TEST_CASE("API-24 NoReceive / Receive on shapes, models and groups : the object wins, inherit and unset give the group's back")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Harness h(backend);
+            h.game.enableShadows(ShadowQuality::Low);
+            Entity box{}, arm{}, a{}, b{}, sun{};
+            Group g;
+            h.game.data<Hooks>().start = [&](Probe &s) {
+                box = s.cube();
+                arm = s.model(makeSimpleArm(), {.position = {0.0f, 0.0f, -5.0f}});
+                sun = s.sunLight({-0.5f, -0.8f, -0.4f});
+                g = s.group("g");
+                a = g.cube();
+                b = g.cube({.position = {3.0f, 0.0f, 0.0f}});
+            };
+            h.game.addScene<Probe>("probe");
+            h.start("probe");
+            CHECK(shapeOf(h, box)->receiveShadows); // the default
+            CHECK(modelOf(h, arm)->receiveShadows);
+            box.setShadow(Shadow::NoReceive);
+            CHECK_FALSE(shapeOf(h, box)->receiveShadows);
+            CHECK(shapeOf(h, box)->castShadows); // casting is another setting
+            box.setShadow(Shadow::Static);       // not named : unchanged
+            CHECK_FALSE(shapeOf(h, box)->receiveShadows);
+            box.setShadow(Shadow::Receive);
+            CHECK(shapeOf(h, box)->receiveShadows);
+            arm.setShadow(Shadow::NoReceive | Shadow::Hero);
+            CHECK_FALSE(modelOf(h, arm)->receiveShadows);
+            CHECK(modelOf(h, arm)->dedicatedRadius > 0.0f);
+            sun.setShadow(Shadow::Receive); // accepted on a light, nothing to change (as before API-24)
+
+            // A group : common setting ; an object's own choice wins ; inherit takes the group's back.
+            b.setShadow(Shadow::Receive);
+            g.setShadow(Shadow::NoReceive);
+            CHECK_FALSE(shapeOf(h, a)->receiveShadows);
+            CHECK(shapeOf(h, b)->receiveShadows);
+            b.inherit(GroupSetting::Receive);
+            CHECK_FALSE(shapeOf(h, b)->receiveShadows);
+            const Entity c = g.cube({.position = {6.0f, 0.0f, 0.0f}}); // a newcomer takes it at once
+            CHECK_FALSE(shapeOf(h, c)->receiveShadows);
+            g.unset(GroupSetting::Receive);
+            const Entity d = g.cube({.position = {9.0f, 0.0f, 0.0f}});
+            CHECK(shapeOf(h, d)->receiveShadows);   // nothing defined any more
+            CHECK_FALSE(shapeOf(h, a)->receiveShadows); // the members keep what they had
+            g.setShadow(Shadow::Receive);
+            CHECK(shapeOf(h, a)->receiveShadows);
+            h.frames(2);
+            CHECK(h.game.error().empty());
+            CHECK(h.application->device().validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("API-24 shadow.receive of an object file and of a group's defaults, from the JSON and from the .asset")
+    {
+        REQUIRE_GPU_ALLOWED();
+        tests::TempDir dir{"api24_gpu"};
+        const std::filesystem::path root = dir.path / "assets";
+        const std::filesystem::path out = dir.path / "bin" / "assets";
+        std::filesystem::create_directories(root);
+        const auto write = [&](const char *file, const char *text) { std::ofstream(root / file, std::ios::binary) << text; };
+        write("floor.object.json", R"({"version":1,"shape":"plane","shadow":{"receive":false}})");
+        write("crate.object.json", R"({"version":1,"shape":"cube"})");
+        write("lit.object.json", R"({"version":1,"shape":"cube","shadow":{"receive":true}})");
+        write("set.group.json", R"({"version":1,"defaults":{"shadow":{"receive":false}},"objects":["crate.object.json","lit.object.json"]})");
+        orosmo::assets::BuildOptions options;
+        options.root = root;
+        options.out = out;
+        options.compile.texture.uastcLevel = 0;
+        options.compile.texture.zstd = false;
+        REQUIRE(tests::valueOf(orosmo::assets::buildAssets(options)).ok());
+        for (const rhi::Backend backend : tests::backendsToRun())
+            for (const AssetFiles files : {AssetFiles::Sources, AssetFiles::Compiled})
+            {
+                CAPTURE(rhi::toString(backend));
+                CAPTURE(static_cast<int>(files));
+                Harness h(backend);
+                h.game.enableShadows(ShadowQuality::Low);
+                h.game.setAssetFiles(files).setAssetDirectory(files == AssetFiles::Sources ? root : out);
+                Entity floor{}, crate{};
+                Group set;
+                h.game.data<Hooks>().start = [&](Probe &s) {
+                    floor = s.object("floor");
+                    crate = s.object("crate");
+                    set = s.loadGroup("set");
+                };
+                h.game.addScene<Probe>("probe");
+                h.start("probe");
+                REQUIRE(h.game.error().empty());
+                CHECK_FALSE(shapeOf(h, floor)->receiveShadows);
+                CHECK(shapeOf(h, crate)->receiveShadows); // a file that does not say : receives
+                const std::vector<Entity> members = set.members();
+                REQUIRE(members.size() == 2);
+                CHECK_FALSE(shapeOf(h, members[0])->receiveShadows); // the group's defaults
+                CHECK(shapeOf(h, members[1])->receiveShadows);       // its own value wins
+                members[1].inherit(GroupSetting::Receive);
+                CHECK_FALSE(shapeOf(h, members[1])->receiveShadows);
+            }
+    }
+
+    TEST_CASE("API-24 a floor with NoReceive shows no shadow (cascades, dedicated, two pictures) ; with Receive it does")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            const auto picture = [&](bool shadows, int variant) {
+                orosmo::core::ManualClock clock;
+                auto settings = testSettings(backend, &clock);
+                settings.width = settings.height = 128;
+                Game game(settings);
+                game.addScene<ReceiveScene>("floor");
+                game.data<ReceiveCase>().variant = variant;
+                if (shadows)
+                    game.enableShadows();
+                auto created = app::Application::create(game.settings());
+                REQUIRE(created.has_value());
+                auto attached = game.attach(**created, "floor");
+                INFO((attached ? std::string() : attached.error().message));
+                REQUIRE(attached.has_value());
+                for (int i = 0; i < 4; ++i)
+                {
+                    clock.advance(std::chrono::microseconds(16667));
+                    REQUIRE((*created)->frame().has_value());
+                }
+                auto image = (*created)->readOutput();
+                REQUIRE(image.has_value());
+                CHECK((*created)->device().validationErrorCount() == 0);
+                CHECK(game.error().empty());
+                game.detach();
+                return *image;
+            };
+            const auto unlit = picture(false, 0); // no shadow at all
+            const auto darker = [&](const orosmo::renderer::Image &image) {
+                REQUIRE(image.rgba.size() == unlit.rgba.size());
+                std::size_t count = 0;
+                for (std::size_t i = 0; i < image.rgba.size(); i += 4)
+                    count += image.rgba[i] + 20 < unlit.rgba[i] ? 1u : 0u;
+                return count;
+            };
+            for (const int extra : {0, kBoxHero, kTwoPictures})
+            {
+                CAPTURE(extra);
+                const std::size_t received = darker(picture(true, extra));
+                const std::size_t refused = darker(picture(true, extra | kFloorNoReceive));
+                CAPTURE(received);
+                CAPTURE(refused);
+                CHECK(received > 100); // the shadow beside the box, on a 128 x 128 picture
+                CHECK(refused < 5);    // the floor stays lit ; the box still casts (the Receive picture proves it)
+            }
+            CHECK(darker(picture(true, kFloorInGroup)) < 5); // from the group
         }
     }
 }

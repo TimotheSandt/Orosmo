@@ -29,6 +29,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -111,6 +112,12 @@ class DebugTools
     // Entité choisie dans l'onglet Entities (kNullEntity : aucune).
     void selectEntity(scene::Entity entity);
     scene::Entity selectedEntity() const noexcept;
+    // API-25 : nom donné par l'application à une entité (« caisse (cube) ») : en tête de sa ligne dans l'onglet Entities et de
+    // son panneau ; vide : rien. Relu à chaque rafraîchissement. Nul (défaut) : aucun nom.
+    void setEntityLabel(std::function<std::string(scene::Entity)> label) { entityLabel_ = std::move(label); }
+    // API-25 : lignes de l'application en tête de l'onglet Profiler (scène, nombre d'objets, statistiques de la physique...),
+    // relues à chaque rafraîchissement du profileur. Nul (défaut) : aucune.
+    void setProfilerLines(std::function<std::vector<std::string>()> lines) { profilerLines_ = std::move(lines); }
 
     // F12 dans les raccourcis de l'image (`InputFrame::shortcuts`) : ouvre ou ferme ; vrai si les outils ont basculé.
     bool handleToggle(const InputFrame &input);
@@ -163,9 +170,11 @@ class DebugTools
     std::uint32_t selectedIndex_ = 0xFFFFFFFFu;
     std::uint32_t selectedGeneration_ = 0;
     std::string selectedSignature_;
+    std::function<std::string(scene::Entity)> entityLabel_;
     Widget *entityList_ = nullptr;
     Widget *entityBody_ = nullptr;
     // Profileur
+    std::function<std::vector<std::string>()> profilerLines_;
     std::vector<std::string> profilerText_;
     Widget *profilerList_ = nullptr;
     std::string frameText_;

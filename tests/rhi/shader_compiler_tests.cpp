@@ -8,6 +8,7 @@
 
 #include <orosmo/rhi/shader_compiler.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 
@@ -68,6 +69,39 @@ TEST_SUITE("rhi/shader")
         CHECK((cs->reflection.bindings[0].type == BindingType::kStorageBuffer));
         CHECK((cs->reflection.bindings[1].type == BindingType::kStorageImage));
         CHECK(cs->reflection.bindings[1].set == 2);
+    }
+
+    TEST_CASE("API-42 reflection: the members of the push_constant block by name, offset, kind and size")
+    {
+        constexpr const char *source = R"(#version 450
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0, std430) buffer Out { float data[]; };
+layout(push_constant) uniform Params { float rate; int steps; uint seed; vec2 wind; vec4 tint; float weights[3]; mat4 m; } params;
+void main() { data[0] = params.rate + float(params.steps) + float(params.seed) + params.wind.x + params.tint.w + params.weights[1] + params.m[0][0]; })";
+        auto cs = compileGlsl(ShaderStage::kCompute, source, {.name = "params.comp"});
+        INFO((cs ? std::string() : cs.error().message));
+        REQUIRE(cs.has_value());
+        const auto &members = cs->reflection.pushConstantMembers;
+        REQUIRE(members.size() == 7);
+        const auto find = [&](const char *name) {
+            const auto it = std::find_if(members.begin(), members.end(), [&](const ReflectedMember &m) { return m.name == name; });
+            REQUIRE(it != members.end());
+            return *it;
+        };
+        CHECK(find("rate").offset == 0);
+        CHECK((find("rate").kind == ScalarKind::kFloat));
+        CHECK(find("steps").offset == 4);
+        CHECK((find("steps").kind == ScalarKind::kInt));
+        CHECK(find("seed").offset == 8);
+        CHECK((find("seed").kind == ScalarKind::kUint));
+        CHECK(find("wind").offset == 16); // vec2 : aligned on 8
+        CHECK(find("wind").components == 2);
+        CHECK(find("tint").offset == 32);
+        CHECK(find("tint").size == 16);
+        CHECK(find("weights").arraySize == 3);
+        CHECK(find("m").components == 16);
+        CHECK(std::is_sorted(members.begin(), members.end(), [](const auto &a, const auto &b) { return a.offset < b.offset; }));
+        CHECK(cs->reflection.pushConstantSize == find("m").offset + 64);
     }
 
     TEST_CASE("translation to GLSL 430 flattens (set, binding) and turns push constants into a uniform block")

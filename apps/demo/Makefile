@@ -10,6 +10,7 @@
 #   make debug        build debug binary
 #   make release      build release binary
 #   make game         rebuild only the reloadable game library (src/game/), while the program runs
+#   make test-scenes  simple API : play every scene (debug, no window), learn what each one loads (assets/preload/<scene>.preload.json)
 #   make run          run last built binary
 #   make clean        remove objects + Generated/
 #   make fclean       remove objects, Generated/, and bin/
@@ -82,6 +83,8 @@ ifneq ($(findstring debug,$(MAKECMDGOALS)),)
 else ifneq ($(findstring dev,$(MAKECMDGOALS)),)
     BUILD_TYPE := dev
 else ifneq ($(findstring release,$(MAKECMDGOALS)),)
+    BUILD_TYPE := release
+else ifneq ($(filter assets,$(MAKECMDGOALS)),)
     BUILD_TYPE := release
 endif
 
@@ -246,7 +249,7 @@ endif
 # tests/**/test_module/ : sources de bibliothèques chargées par les tests (platform::DynamicLibrary), pas de l'exécutable.
 # tests/**/game_module/ : bibliothèque de jeu de test (A79 L5), construite en plusieurs versions, et sa version statique.
 # tests/**/view_module/ : bibliothèques de jeu de test qui contiennent une vue .cui (UI-08, A79 L8), voir plus bas.
-TEST_SRCS   := $(shell find $(TEST_DIR) -type f -name "*.cpp" -not -path "*/test_module/*" -not -path "*/game_module/*" -not -path "*/view_module/*" 2>/dev/null)
+TEST_SRCS   := $(shell find $(TEST_DIR) -type f -name "*.cpp" -not -path "*/test_module/*" -not -path "*/game_module/*" -not -path "*/view_module/*" -not -path "*/scene_module/*" 2>/dev/null)
 # UI-11 : les vues .cui des tests (sauf les cas d'erreur de cui_errors/) sont compilées par cui, puis avec les tests.
 TEST_CUI_SRCS := $(shell find $(TEST_DIR) -type f -name "*.cui" -not -path "*/cui_errors/*" -not -path "*/view_module/*" 2>/dev/null)
 TEST_GEN_CPP  := $(patsubst $(TEST_DIR)/%.cui,$(ENGINE_GEN_DIR)/tests/%.gen.cpp,$(TEST_CUI_SRCS))
@@ -266,6 +269,13 @@ TEST_GAME_SRC       := $(wildcard $(TEST_GAME_DIR)/game.cpp)
 TEST_GAME_VARIANTS  := v1 v2 v3 badabi failinit
 TEST_GAMELIB_OBJS   := $(if $(TEST_GAME_SRC),$(foreach v,$(TEST_GAME_VARIANTS),$(OBJ_DIR)/tests/app/game_module/game_$(v).o))
 TEST_GAMES          := $(if $(TEST_GAME_SRC),$(foreach v,$(TEST_GAME_VARIANTS),bin/tests/test_game_$(v)$(ENGINE_MODULE_EXT)))
+# API-29 : bibliothèque de scènes de test (tests/app/scene_module/scenes.cpp, OROSMO_SCENES), une par version (-DOROSMO_TEST_SCENES_<v>),
+# chargée et rechargée par tests/app/simple_reload_tests.cpp ; contrôlée comme celles du jeu (moteur non copié, règle 13).
+TEST_SCENES_DIR      := $(TEST_DIR)/app/scene_module
+TEST_SCENES_SRC      := $(wildcard $(TEST_SCENES_DIR)/scenes.cpp)
+TEST_SCENES_VARIANTS := v1 v2 v3
+TEST_SCENES_OBJS     := $(if $(TEST_SCENES_SRC),$(foreach v,$(TEST_SCENES_VARIANTS),$(OBJ_DIR)/tests/app/scene_module/scenes_$(v).o))
+TEST_SCENES          := $(if $(TEST_SCENES_SRC),$(foreach v,$(TEST_SCENES_VARIANTS),bin/tests/test_scenes_$(v)$(ENGINE_MODULE_EXT)))
 # UI-08 (A79 L8) : une bibliothèque de jeu de test par version de la vue tests/app/view_module/<v>/HotView.cui (son C++ généré
 # + tests/app/view_module/game.cpp), chargée et rechargée par tests/app/view_host_tests.cpp ; la v1 est aussi liée dans
 # bin/tests/test_game_static (forme liée de app::ViewHost, sans le code de rechargement des vues).
@@ -304,6 +314,82 @@ endif
 .PHONY: all debug dev release run run-debug run-dev run-release
 
 all debug dev release: $(TARGET) $(GAME_MODULE)
+
+# ── Assets compilés (API-21) ──────────────────────────────────────────────────
+# Les sources (*.object.json, *.group.json, maillages glTF, images) sont rangées dans $(ASSETS_DIR) (assets/ à la racine du projet).
+# Le développement (debug, dev) ne compile rien : le jeu lit ces fichiers tels quels. Seul le build RELEASE (ou `make assets`, toujours
+# en release) les compile en fichiers `.asset`, en miroir sous $(ASSETS_OUT) (bin/release/assets/ : à côté du programme et de res/).
+# L'outil est construit ici depuis $(ENGINE_DIR)/tools/assets/orosmo_assets.cpp avec le moteur du projet ; sans assets/ rien ne change.
+ASSETS_DIR      ?= assets
+ASSETS_OUT      ?= $(BIN_DIR)/assets
+ASSETS_TOOL_SRC := $(wildcard $(ENGINE_DIR)/tools/assets/orosmo_assets.cpp)
+ASSETS_TOOL     := $(OBJ_DIR)/tools/orosmo-assets$(ENGINE_EXE_EXT)
+ASSETS_STAMP    := $(OBJ_DIR)/assets.stamp
+# API-36 : preload/ (written by the debug builds while they play) is compiled apart (--preload-only) : not a reason to compile all.
+ASSETS_FILES    := $(shell find $(ASSETS_DIR) -type f -not -path '$(ASSETS_DIR)/preload/*' 2>/dev/null)
+_ASSETS_READY   := $(and $(wildcard $(ASSETS_DIR)),$(ASSETS_TOOL_SRC))
+ASSETS_GOAL     := $(if $(filter release,$(BUILD_TYPE)),$(if $(_ASSETS_READY),assets))
+# Les prérequis d'une règle sont lus tout de suite : celle de `all debug dev release` (plus haut) a vu ASSETS_GOAL vide (API-22).
+all debug dev release: $(ASSETS_GOAL)
+
+.PHONY: assets
+ifneq ($(ASSETS_TOOL_SRC),)
+$(ASSETS_TOOL): $(ASSETS_TOOL_SRC) $(ENGINE_LIBS)
+	@mkdir -p "$(dir $@)"
+	$(call ors_compile,CXX)
+	$(ORS_Q)$(CXX) $(ENGINE_CXXFLAGS) $(ENGINE_INCLUDES) $< $(ENGINE_LINK_LIBS) $(ENGINE_LDFLAGS) -o $@
+	$(ors_end)
+endif
+
+ifneq ($(_ASSETS_READY),)
+assets: $(ASSETS_STAMP)
+	@./$(ASSETS_TOOL) "$(ASSETS_DIR)" "$(ASSETS_OUT)" --preload-only --quiet
+
+$(ASSETS_STAMP): $(ASSETS_TOOL) $(ASSETS_FILES)
+	@./$(ASSETS_TOOL) "$(ASSETS_DIR)" "$(ASSETS_OUT)"
+	@mkdir -p "$(dir $@)" && touch "$@"
+else
+assets:
+	@echo "assets: no $(ASSETS_DIR)/ folder in this project (or this engine has no tools/assets): nothing to compile" >&2; exit 1
+endif
+
+# ── Preload learned by playing (API-33, one file per scene : API-36) ─────────
+# A game of the simple API (OROSMO_SCENES or addScene in src/) learns in its debug and dev builds what each scene loads in start
+# and desyncStart, one file per scene : $(ASSETS_DIR)/preload/<scene>.preload.json (versioned with the project ; the game reads
+# OROSMO_PRELOAD of config.mk : `learn`).
+#   make test-scenes   plays every scene of the debug build, without a window, and refines their files ;
+#   make release       with `test` in OROSMO_PRELOAD : first plays the scenes never analysed (no file yet ; --test-new-scenes ; a
+#                      failure is a warning : the build goes on with the files as they are) ; the files are compiled beside the
+#                      final program ($(ASSETS_OUT)/preload/<scene>.preload.asset, orosmo-assets --preload-only) ; then the final
+#                      program names the scenes never analysed (--check-preload, warnings only).
+OROSMO_PRELOAD    ?= learn test
+PRELOAD_DIR       := $(ASSETS_DIR)/preload
+PRELOAD_TEST_ARGS ?= --headless
+SIMPLE_GAME       := $(if $(shell grep -rlE 'OROSMO_SCENES|addScene' $(SRC_DIR) 2>/dev/null),1)
+_PRELOAD_TEST     := $(and $(SIMPLE_GAME),$(filter release,$(BUILD_TYPE)),$(filter test,$(OROSMO_PRELOAD)),preload-test)
+_PRELOAD_RELEASE  := $(and $(SIMPLE_GAME),$(filter release,$(BUILD_TYPE)),preload-release)
+all debug dev release: $(_PRELOAD_RELEASE)
+
+.PHONY: test-scenes preload-test preload-release
+test-scenes:
+	@$(if $(SIMPLE_GAME),:,echo "test-scenes: no scene of the simple API in $(SRC_DIR)/ (OROSMO_SCENES, addScene)" >&2; exit 1)
+	@$(MAKE) --no-print-directory BUILD_TYPE=debug debug
+	./$(_DBG_BIN) --test-scenes $(PRELOAD_TEST_ARGS)
+
+preload-test:
+	@echo "preload: the scenes never analysed are played before the final build (OROSMO_PRELOAD = $(OROSMO_PRELOAD) ; all : make test-scenes)"
+	@{ $(MAKE) --no-print-directory BUILD_TYPE=debug debug && ./$(_DBG_BIN) --test-new-scenes $(PRELOAD_TEST_ARGS); } \
+	    || echo "warning: preload: the test of the scenes failed (above) : the final build goes on with $(PRELOAD_DIR) as it is" >&2
+
+ifneq ($(_PRELOAD_TEST),)
+$(ASSETS_STAMP): | $(_PRELOAD_TEST)
+endif
+
+# Without assets/ when make started (`assets` is not a goal then), the files the test just wrote are compiled here.
+preload-release: $(TARGET) $(ASSETS_GOAL) | $(_PRELOAD_TEST)
+	@if [ -z "$(ASSETS_GOAL)" ] && [ -n "$(ASSETS_TOOL_SRC)" ] && [ -d "$(PRELOAD_DIR)" ]; then \
+	    $(MAKE) --no-print-directory BUILD_TYPE=release "$(ASSETS_TOOL)" && ./$(ASSETS_TOOL) "$(ASSETS_DIR)" "$(ASSETS_OUT)" --preload-only --quiet; fi
+	@./$(TARGET) --check-preload || echo "warning: preload: $(TARGET) --check-preload failed" >&2
 
 # run-debug / run-dev / run-release: build the requested variant if needed, then run it.
 # BUILD_TYPE is set at parse time via the findstring block above, so $(TARGET) already
@@ -410,7 +496,7 @@ $(BIN_DIR)/icon.rc: $(ICON_NAME) | $(BIN_DIR)
 # ── Tests ─────────────────────────────────────────────────────────────────────
 .PHONY: test
 TEST_ARGS ?=
-test: $(TEST_TARGET) $(TEST_MODULE) $(TEST_GAMES) $(TEST_VIEW_LIBS) $(TEST_GAME_STATIC)
+test: $(TEST_TARGET) $(TEST_MODULE) $(TEST_GAMES) $(TEST_SCENES) $(TEST_VIEW_LIBS) $(TEST_GAME_STATIC)
 	@./$(TEST_TARGET) $(TEST_ARGS)
 	$(if $(TEST_GAME_STATIC),@./$(TEST_GAME_STATIC))
 
@@ -454,6 +540,22 @@ $(TEST_GAMELIB_OBJS): $(OBJ_DIR)/tests/app/game_module/game_%.o: $(TEST_GAME_DIR
 	@mkdir -p "$(dir $@)"
 	$(call ors_compile,CXX)
 	$(ORS_Q)$(CCACHE) $(CXX) $(ENGINE_CXXFLAGS) $(ENGINE_MODULE_CXXFLAGS) -DOROSMO_TEST_GAME_VARIANT_$* -MMD -MP $(ENGINE_INCLUDES) -I$(TEST_DIR) -c $< -o $@
+	$(ors_end)
+
+# API-29 : les bibliothèques de scènes de test, liées et contrôlées comme celles du jeu ci-dessus.
+$(TEST_SCENES): bin/tests/test_scenes_%$(ENGINE_MODULE_EXT): $(OBJ_DIR)/tests/app/scene_module/scenes_%.o $(if $(filter Windows,$(ENGINE_OS)),$(TEST_TARGET)) | bin/tests
+	$(call ors_link,LD)
+	$(ORS_Q)$(CXX) $(ENGINE_CXXFLAGS) $< $(call engine_module_ldflags,$(TEST_TARGET)) -o $@
+	$(ors_end)
+	$(if $(filter Linux,$(ENGINE_OS)),@syms=$$(nm -DC --defined-only $@) || { rm -f $@; exit 1; }; \
+	    ! printf '%s\n' "$$syms" | grep -E ' [TDBR] orosmo::' \
+	    || { echo "$@ : le moteur est copié dans la bibliothèque (symboles orosmo:: définis ci-dessus)"; rm -f $@; exit 1; })
+	$(if $(_GAME_STATIC_CHECK),@python3 "$(_GAME_STATIC_CHECK)" --quiet $(if $(filter Windows,$(ENGINE_OS)),$<,$@) || { rm -f $@; exit 1; })
+
+$(TEST_SCENES_OBJS): $(OBJ_DIR)/tests/app/scene_module/scenes_%.o: $(TEST_SCENES_DIR)/scenes.cpp
+	@mkdir -p "$(dir $@)"
+	$(call ors_compile,CXX)
+	$(ORS_Q)$(CCACHE) $(CXX) $(ENGINE_CXXFLAGS) $(ENGINE_MODULE_CXXFLAGS) -DOROSMO_TEST_SCENES_$* -MMD -MP $(ENGINE_INCLUDES) -I$(TEST_DIR) -c $< -o $@
 	$(ors_end)
 
 # UI-08 : bibliothèques de test avec une vue .cui, contrôlées comme celles du jeu (moteur non copié, aucun état : le C++ généré
@@ -739,7 +841,7 @@ info:
 -include $(wildcard $(TEST_OBJS:.o=.d))
 -include $(wildcard $(TEST_MODULE_OBJS:.o=.d))
 -include $(wildcard $(GAME_MODULE_OBJS:.o=.d))
--include $(wildcard $(TEST_GAMELIB_OBJS:.o=.d) $(TEST_GAME_STATIC_OBJS:.o=.d) $(TEST_VIEW_OBJS:.o=.d) $(TEST_VIEW_GAME_OBJ:.o=.d))
+-include $(wildcard $(TEST_GAMELIB_OBJS:.o=.d) $(TEST_SCENES_OBJS:.o=.d) $(TEST_GAME_STATIC_OBJS:.o=.d) $(TEST_VIEW_OBJS:.o=.d) $(TEST_VIEW_GAME_OBJ:.o=.d))
 -include $(wildcard $(BENCH_OBJS:.o=.d))
 
 # ── Installer (packaging) ─────────────────────────────────────────────────────

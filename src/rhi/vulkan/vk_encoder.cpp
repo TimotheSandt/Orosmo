@@ -93,8 +93,9 @@ void VkEncoder::releaseCommandBuffers() noexcept
 
 void VkEncoder::noteBuffer(BufferHandle handle, const BufferRes *buffer)
 {
-    // Seuls les tampons kUpload comptent (écriture directe de `updateBuffer`) ; doublons consécutifs évités.
-    if (buffer != nullptr && buffer->desc.memory == MemoryKind::kUpload && (uploadBuffers_.empty() || uploadBuffers_.back() != handle))
+    // Seuls les tampons visibles du CPU comptent : kUpload (écriture directe de `updateBuffer`) et, API-42, kReadback (lecture
+    // de `readBuffer` sans attendre le travail qui ne le touche pas) ; doublons consécutifs évités.
+    if (buffer != nullptr && buffer->desc.memory != MemoryKind::kGpuOnly && (uploadBuffers_.empty() || uploadBuffers_.back() != handle))
         uploadBuffers_.push_back(handle);
 }
 

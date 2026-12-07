@@ -68,6 +68,9 @@ core::Result<std::unique_ptr<ShadowFeature>> ShadowFeature::create(rhi::Device &
             return std::unexpected(r.error());
         }
     }
+    // Les deux programmes de base sont les variantes sans définition en plus.
+    f->receiverVariants_.emplace(std::pair{std::vector<Define>{}, false}, f->receiverProgram_);
+    f->receiverVariants_.emplace(std::pair{std::vector<Define>{}, true}, f->instancedReceiverProgram_);
     auto compare = device.createSampler({.minFilter = rhi::Filter::kLinear,
                                          .magFilter = rhi::Filter::kLinear,
                                          .mipFilter = std::nullopt,
@@ -233,13 +236,23 @@ void ShadowFeature::appendReceiverBindings(rhi::BindGroupDesc &desc, rhi::Textur
 
 core::Result<std::shared_ptr<ShaderProgram>> ShadowFeature::receiverProgramWith(const std::vector<Define> &extraDefines, bool instanced) const
 {
+    // API-26 : chaque appel créait un programme (étages compilés, surveillés, puis un pipeline à lui) : un gel et une fuite par forme.
+    if (const auto found = receiverVariants_.find({extraDefines, instanced}); found != receiverVariants_.end())
+    {
+        return found->second;
+    }
     std::vector<Define> defines = extraDefines;
     defines.emplace_back("OROSMO_SHADOWS", "1");
     if (instanced)
     {
         defines.emplace_back("OROSMO_INSTANCED", "1");
     }
-    return library_.loadGraphics(shaderDirectory_ / (instanced ? "mesh_instanced.vert" : "mesh.vert"), shaderDirectory_ / "mesh.frag", defines);
+    auto program = library_.loadGraphics(shaderDirectory_ / (instanced ? "mesh_instanced.vert" : "mesh.vert"), shaderDirectory_ / "mesh.frag", defines);
+    if (program)
+    {
+        receiverVariants_.emplace(std::pair{extraDefines, instanced}, *program);
+    }
+    return program;
 }
 
 void ShadowFeature::setLightParams(std::size_t lightIndex, const LightShadowParams &params) { params_[lightIndex] = params; }
@@ -353,6 +366,22 @@ core::Result<> ShadowFeature::setCasterDedicated(CasterId id, std::uint64_t grou
 void ShadowFeature::removeCaster(CasterId id)
 {
     std::erase_if(casters_, [&](const Caster &c) { return c.id == id; });
+}
+
+core::Result<> ShadowFeature::prepareCasterPipelines(const Mesh &mesh)
+{
+    if (!mesh.valid())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "ShadowFeature::prepareCasterPipelines: empty mesh");
+    }
+    for (const bool instanced : {false, true})
+    {
+        if (auto pipeline = casterPipeline(mesh, instanced, false); !pipeline)
+        {
+            return std::unexpected(pipeline.error());
+        }
+    }
+    return {};
 }
 
 // ── Préparation de l'image (CPU) ───────────────────────────────────────────────────────────────────────────────────

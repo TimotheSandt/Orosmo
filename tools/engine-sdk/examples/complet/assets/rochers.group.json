@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "rochers",
+  "position": [-4.5, 0, -8],
+  "defaults": {
+    "shadow": { "maxDistance": 50, "mode": "ordinary" }
+  },
+  "objects": [
+    { "ref": "props/rocher.object.json", "position": [0, 0.3, 0], "scale": [1.6, 1.6, 1.6] },
+    { "ref": "props/rocher.object.json", "position": [1.6, 0.2, 0.8], "rotation": [0, 40, 0], "scale": [1, 1, 1] },
+    { "ref": "props/rocher.object.json", "position": [-1.2, 0.15, 1.1], "rotation": [0, 110, 0], "scale": [0.6, 0.6, 0.6] },
+    { "ref": "props/borne.object.json", "position": [2.4, 0.6, -1.2] }
+  ]
+}

@@ -6,6 +6,7 @@
 #include <orosmo/assets/model_loader.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/paths.hpp>
+#include <orosmo/core/system.hpp>
 #include <orosmo/platform/window.hpp>
 #include <orosmo/renderer/canvas_renderer.hpp>
 #include <orosmo/renderer/draw_list.hpp>
@@ -15,6 +16,7 @@
 #include <orosmo/renderer/shadow_feature.hpp>
 #include <orosmo/platform/gamepad.hpp>
 #include <orosmo/ui/gamepad_navigation.hpp>
+#include <orosmo/ui/debug_tools.hpp>
 #include <orosmo/ui/font.hpp>
 #include <orosmo/ui/text_renderer.hpp>
 #include <orosmo/ui/ui.hpp>
@@ -67,6 +69,19 @@ fs::path defaultResourceDirectory()
 {
     std::error_code ec;
     return fs::is_directory(fs::path("res") / "shader" / "rhi", ec) ? fs::path("res") : fs::path(".");
+}
+
+// API-26 : dossier du cache SPIR-V sur disque ; vide : en mémoire seulement (ApplicationSettings::shaderCache).
+fs::path shaderCacheDirectory(const ApplicationSettings &settings)
+{
+    if (!settings.shaderCache)
+        return {};
+    if (!settings.shaderCacheDirectory.empty())
+        return settings.shaderCacheDirectory;
+    if (const char *dir = std::getenv("OROSMO_SHADER_CACHE_DIR"); dir != nullptr && *dir != '\0')
+        return fs::path(dir);
+    const fs::path base = core::system::userDataDirectory();
+    return base.empty() ? base : base / "Orosmo" / "shader_cache";
 }
 
 } // namespace
@@ -186,6 +201,13 @@ struct Application::Impl
     std::unique_ptr<renderer::SceneRenderer> scene;
     std::unique_ptr<renderer::CanvasRenderer> canvas;
     renderer::ShadowFeature *shadows = nullptr;
+    // API-40 : bloom (créé la première fois qu'il sert ; avec `hdr`, à la création, avant le tonemapping).
+    std::shared_ptr<renderer::PostContext> post;
+    renderer::BloomFeature *bloom = nullptr;
+    renderer::TonemapFeature *bloomTonemap = nullptr; // sans `hdr` : retour en [0, 1] sans changer les couleurs
+    renderer::TonemapFeature *hdrTonemap = nullptr;   // avec `hdr` : celui de la création (refait après le bloom)
+    BloomMode bloomMode = BloomMode::kOff;
+    bool bloomOn = false;
     std::unique_ptr<assets::ModelLoader> loader;
     SceneResources resources;
     std::unique_ptr<sim::Simulation> simulation;
@@ -203,6 +225,7 @@ struct Application::Impl
     };
     std::vector<std::unique_ptr<Overlay>> overlays; // par pointeur : un retrait ne réaffecte aucune couche
     bool walkingOverlays = false;                   // parcours en cours : ni ajout ni retrait
+    std::unique_ptr<ui::debug::DebugTools> debugTools; // API-25 : outils de debug (F12), avant l'interface et le monde
 
     renderer::RenderTarget composed;
     renderer::RenderTarget resized; // image en cours à une nouvelle taille : devient `composed` si elle réussit (revue PR #37)
@@ -240,6 +263,7 @@ struct Application::Impl
         onExit = nullptr;
         onUi = nullptr;
         onUpdate = nullptr;
+        debugTools.reset(); // tient la police et regarde le monde et l'interface
         overlays.clear();
         views.reset(); // l'arbre de la vue part avant la bibliothèque de jeu qui a pu le construire
         game.reset();  // retire ses actions de l'interface et ses systèmes de la simulation
@@ -253,7 +277,10 @@ struct Application::Impl
         resized.reset();
         composed.reset();
         canvas.reset();
-        scene.reset();
+        bloom = nullptr;
+        bloomTonemap = hdrTonemap = nullptr;
+        scene.reset(); // ses effets tiennent `post` aussi
+        post.reset();  // API-40 : avant le contexte et le périphérique
         simulation.reset();
         context.reset();
         device.reset();
@@ -311,7 +338,10 @@ struct Application::Impl
         }
         LOG_INFO("Graphics device: ", backendName(backend), " ", device->capabilities().deviceName);
 
-        context = renderer::RenderContext::create(*device, settings.shaderDirectory.empty() ? resourceDirectory / "shader" / "rhi" : settings.shaderDirectory);
+        renderer::ShaderLibraryConfig shaderConfig;
+        shaderConfig.cacheDirectory = shaderCacheDirectory(settings);
+        context = renderer::RenderContext::create(*device, settings.shaderDirectory.empty() ? resourceDirectory / "shader" / "rhi" : settings.shaderDirectory,
+                                                  std::move(shaderConfig));
         auto createdScene = renderer::SceneRenderer::create(*context);
         if (!createdScene)
             return makeError(createdScene.error().code, "scene renderer: " + createdScene.error().message);
@@ -335,15 +365,100 @@ struct Application::Impl
         {
             if (auto format = scene->setSceneColorFormat(rhi::Format::kRGBA16Float); !format)
                 return makeError(format.error().code, "HDR: " + format.error().message);
-            auto post = renderer::PostContext::create(*context);
-            if (!post)
-                return makeError(post.error().code, "tonemapping: " + post.error().message);
-            auto tonemap = renderer::TonemapFeature::create(*post);
+            auto made = renderer::PostContext::create(*context);
+            if (!made)
+                return makeError(made.error().code, "tonemapping: " + made.error().message);
+            post = std::move(*made);
+            auto tonemap = renderer::TonemapFeature::create(post);
             if (!tonemap)
                 return makeError(tonemap.error().code, "tonemapping: " + tonemap.error().message);
-            if (auto added = scene->addFeature(std::move(*tonemap)); !added)
+            auto added = scene->addFeature(std::move(*tonemap));
+            if (!added)
                 return makeError(added.error().code, "tonemapping: " + added.error().message);
+            hdrTonemap = static_cast<renderer::TonemapFeature *>(*added);
         }
+        return {};
+    }
+
+    // API-40 : l'effet de bloom, éteint, enregistré à la suite des plugins déjà là ; avec `hdr`, le tonemapping de la création
+    // est refait après lui (mêmes réglages), le bloom devant être ajouté à la scène HDR avant.
+    core::Result<> addBloom()
+    {
+        if (!post)
+        {
+            auto made = renderer::PostContext::create(*context);
+            if (!made)
+                return makeError(made.error().code, "bloom: " + made.error().message);
+            post = std::move(*made);
+        }
+        auto made = renderer::BloomFeature::create(post);
+        if (!made)
+            return makeError(made.error().code, "bloom: " + made.error().message);
+        // Ce qui dépasse le blanc rayonne (une lueur, un reflet très fort) ; une surface éclairée ordinaire, à peine.
+        renderer::BloomSettings &tuned = (*made)->settings();
+        tuned.threshold = 1.0f;
+        tuned.knee = 0.25f;
+        tuned.intensity = 0.12f;
+        (*made)->setEnabled(false);
+        auto added = scene->addFeature(std::move(*made));
+        if (!added)
+            return makeError(added.error().code, "bloom: " + added.error().message);
+        bloom = static_cast<renderer::BloomFeature *>(*added);
+        if (hdrTonemap != nullptr)
+        {
+            const renderer::TonemapSettings kept = hdrTonemap->settings();
+            const bool enabled = hdrTonemap->enabled();
+            scene->removeFeature(renderer::TonemapFeature::kName); // hors d'une image : retiré tout de suite
+            hdrTonemap = nullptr;
+            auto tonemap = renderer::TonemapFeature::create(post);
+            if (!tonemap)
+                return makeError(tonemap.error().code, "tonemapping: " + tonemap.error().message);
+            (*tonemap)->settings() = kept;
+            (*tonemap)->setEnabled(enabled);
+            auto again = scene->addFeature(std::move(*tonemap));
+            if (!again)
+                return makeError(again.error().code, "tonemapping: " + again.error().message);
+            hdrTonemap = static_cast<renderer::TonemapFeature *>(*again);
+        }
+        return {};
+    }
+
+    // API-40 : avant `beginFrame` de la scène, le bloom de cette image (format de la scène compris, pris par ce `beginFrame`).
+    core::Result<> syncBloom()
+    {
+        const bool wanted = bloomMode == BloomMode::kOn || (bloomMode == BloomMode::kAuto && system && system->stats().glowing > 0);
+        if (wanted == bloomOn)
+            return {};
+        if (wanted && bloom == nullptr)
+        {
+            if (auto added = addBloom(); !added)
+                return added;
+            if (!settings.hdr)
+            {
+                auto tonemap = renderer::TonemapFeature::create(post);
+                if (!tonemap)
+                    return makeError(tonemap.error().code, "bloom: " + tonemap.error().message);
+                renderer::TonemapSettings &plain = (*tonemap)->settings();
+                plain.tonemapper = renderer::Tonemapper::kClamp; // les couleurs de la scène RGBA8, bornées de même
+                plain.encodeSrgb = false;
+                plain.exposureEv = 0.0f;
+                plain.useAutoExposure = false;
+                (*tonemap)->setEnabled(false);
+                auto added = scene->addFeature(std::move(*tonemap));
+                if (!added)
+                    return makeError(added.error().code, "bloom: " + added.error().message);
+                bloomTonemap = static_cast<renderer::TonemapFeature *>(*added);
+            }
+        }
+        if (bloom == nullptr)
+            return {};
+        bloom->setEnabled(wanted);
+        if (bloomTonemap != nullptr)
+            bloomTonemap->setEnabled(wanted);
+        if (!settings.hdr)
+            if (auto format = scene->setSceneColorFormat(wanted ? rhi::Format::kRGBA16Float : rhi::Format::kRGBA8Unorm); !format)
+                return makeError(format.error().code, "bloom: " + format.error().message);
+        bloomOn = wanted;
         return {};
     }
 
@@ -609,6 +724,8 @@ core::Result<bool> Application::frame()
     const float dt = static_cast<float>(time.dt);
     if (s.views)
         s.views->update(); // développement : vue reconstruite après un .cui enregistré (hors de Ui::update)
+    for (const auto &overlay : s.overlays)
+        overlay->host->update(); // API-29 : vue d'une couche construite par la bibliothèque de jeu, reconstruite de même
     if (s.ui)
     {
         ui::InputFrame input = s.window ? ui::readWindowInput(*s.window, dt) : ui::InputFrame{};
@@ -619,6 +736,25 @@ core::Result<bool> Application::frame()
                                      static_cast<float>(viewH) / static_cast<float>(s.window->getHeight()));
         }
         input.deltaTime = dt;
+        if (s.debugTools && s.debugTools->isOpen())
+        {
+            // API-25 : les outils de debug d'abord (dessinés au-dessus) ; l'interface ne reçoit pas ce qu'ils prennent.
+            s.debugTools->inspect(s.ui.get());
+            s.debugTools->update(input, {static_cast<float>(viewW), static_cast<float>(viewH)});
+            if (s.debugTools->wantsMouse())
+            {
+                input.mouse = glm::vec2(-1.0e9f);
+                input.mouseDown = input.secondaryDown = false;
+                input.wheel = glm::vec2(0.0f);
+            }
+            if (s.debugTools->wantsKeyboard())
+            {
+                input.text.clear();
+                input.keys.clear();
+                input.events.clear();
+                input.shortcuts.clear();
+            }
+        }
         // Toujours suivi (un bouton tenu à l'activation n'est pas un nouvel appui) ; transmis seulement si la navigation est active.
         s.gamepadNavigator.apply(s.gamepads.first(), input);
         if (!s.gamepadNavigation)
@@ -662,6 +798,8 @@ core::Result<bool> Application::frame()
     if (auto updated = s.system->update(s.animationsPaused ? 0.0f : dt); !updated)
         return std::unexpected(updated.error());
     (void)s.system->applyCamera(s.camera); // sans caméra dans la scène : celle de l'application
+    if (auto bloomed = s.syncBloom(); !bloomed) // API-40 : avant `beginFrame` (format de la scène)
+        return std::unexpected(bloomed.error());
 
     auto encoder = s.device->createCommandEncoder();
     core::Result<> ok = s.system->dispatch(*encoder); // skinning en compute : hors passe, avant beginFrame (A75.2)
@@ -690,6 +828,8 @@ core::Result<bool> Application::frame()
         s.ui->draw(list);
         for (const auto &overlay : s.overlays)
             overlay->ui->draw(list);
+        if (s.debugTools && s.debugTools->isOpen())
+            s.debugTools->draw(list); // au-dessus de tout ; fermés : rien
         ok = s.canvas->render(*encoder, list, {composed.color(0), rhi::Format::kRGBA8Unorm, size}, true);
     }
     if (ok)
@@ -752,11 +892,44 @@ core::Result<ViewHost *> Application::addOverlay()
         if (auto theme = overlay->ui->themes().load(s.resourceDirectory / s.settings.theme); !theme)
             return std::unexpected(theme.error());
     }
-    overlay->host = std::make_unique<ViewHost>(*overlay->ui);
+    // API-29 : avec le module de jeu, une vue construite par sa bibliothèque (`setRoot`) est reconstruite après chaque version.
+    overlay->host = std::make_unique<ViewHost>(*overlay->ui, ViewHostSettings{.game = s.game ? &*s.game : nullptr});
     ViewHost *host = overlay->host.get();
     s.overlays.push_back(std::move(overlay));
     return host;
 }
+
+core::Result<ui::debug::DebugTools *> Application::enableDebugTools()
+{
+    Impl &s = *impl_;
+    if (s.debugTools)
+        return s.debugTools.get();
+    if (!s.ui)
+        return makeError(ErrorCode::kUnsupported, "Application::enableDebugTools: created with settings.ui = false");
+    if (s.ui->updating() || s.walkingOverlays)
+        return makeError(ErrorCode::kBusy, "Application::enableDebugTools during Ui::update");
+    auto tools = std::make_unique<ui::debug::DebugTools>(*s.font);
+    const fs::path theme = s.settings.theme.empty() ? fs::path("themes/dark.json") : s.settings.theme;
+    if (auto loaded = tools->ui().themes().load(s.resourceDirectory / theme); !loaded)
+        return makeError(loaded.error().code, "debug tools: " + loaded.error().message);
+    if (s.window)
+        ui::useSystemClipboard(tools->ui(), *s.window);
+    tools->inspectWorld(&s.simulation->world());
+    tools->inspect(s.ui.get());
+    s.debugTools = std::move(tools);
+    return s.debugTools.get();
+}
+
+bool Application::disableDebugTools()
+{
+    Impl &s = *impl_;
+    if ((s.ui && (s.ui->updating() || s.walkingOverlays)) || (s.debugTools && s.debugTools->ui().updating()))
+        return false; // une commande de la console ne détruit pas les outils qui l'appellent
+    s.debugTools.reset();
+    return true;
+}
+
+ui::debug::DebugTools *Application::debugTools() noexcept { return impl_->debugTools.get(); }
 
 bool Application::removeOverlay(ViewHost *overlay)
 {
@@ -801,6 +974,9 @@ bool Application::gamepadNavigation() const noexcept { return impl_->gamepadNavi
 void Application::pauseSimulation(bool paused) noexcept { impl_->paused = paused; }
 bool Application::simulationPaused() const noexcept { return impl_->paused; }
 void Application::pauseAnimations(bool paused) noexcept { impl_->animationsPaused = paused; }
+void Application::setBloom(BloomMode mode) noexcept { impl_->bloomMode = mode; }
+BloomMode Application::bloom() const noexcept { return impl_->bloomMode; }
+bool Application::bloomActive() const noexcept { return impl_->bloomOn; }
 bool Application::animationsPaused() const noexcept { return impl_->animationsPaused; }
 
 scene::World &Application::world() noexcept { return impl_->simulation->world(); }

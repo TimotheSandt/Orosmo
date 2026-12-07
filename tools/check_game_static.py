@@ -35,6 +35,7 @@ WHITELIST = {
     "__dyld_private",   # Mach-O : mot réservé à dyld par l'éditeur de liens (ld64), dans (__DATA,__data)
     "std::__ioinit",    # objet d'initialisation de <iostream> (un par unité qui l'inclut ; état de la bibliothèque standard)
     "_ZStL8__ioinit",
+    "__aarch64_have_lse_atomics",  # libgcc (aarch64, -moutline-atomics) : le processeur a-t-il LSE, lu une fois au chargement
 }
 
 ELF_PE_STATE = re.compile(r"^(\.data(?!\.rel\.ro)(\..*|\$.*)?|\.bss(\..*|\$.*)?|\.tdata(\..*)?|\.tbss(\..*)?|\.tls(\$.*)?)$")

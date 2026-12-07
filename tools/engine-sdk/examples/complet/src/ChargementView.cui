@@ -1,0 +1,18 @@
+// L'écran de chargement : sa structure seulement. L'apparence vient du thème ; la barre est un curseur qui ne fait qu'afficher.
+import "orosmo/ui"
+import "chargement_state.hpp"
+
+view ChargementView {
+    @Mutable var state: ChargementState
+
+    Overlay {
+        Panel {
+            Label("\(state.titre)").variant("title").id("titre")
+            Slider(state.avancement, min: 0, max: 1).focusable(false).width(.fill).id("avancement")
+            Label("\(state.detail)").variant("caption").id("detail")
+        }
+        .width(360)
+        .height(.fit)
+        .align(.center)
+    }
+}

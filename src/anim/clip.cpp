@@ -127,6 +127,19 @@ core::Result<> Clip::sample(float time, Pose &pose) const
     return {};
 }
 
+std::vector<float> Clip::animatedNodes() const
+{
+    std::vector<float> out(nodeCount_, 0.0f);
+    for (const assets::AnimationChannel &ch : data_.channels)
+    {
+        if (ch.path != assets::AnimationPath::kWeights)
+        {
+            out[static_cast<std::size_t>(ch.node)] = 1.0f;
+        }
+    }
+    return out;
+}
+
 void Clip::collectEvents(float from, float to, std::size_t laps, std::vector<AnimationEvent> &out) const
 {
     // events_ est trié par temps ; chaque intervalle est émis dans l'ordre du parcours.

@@ -14,8 +14,10 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <utility>
+#include <vector>
 
 namespace oro
 {
@@ -48,8 +50,16 @@ struct SoundState
         bool placed = false;
         orosmo::core::DVec3 position{0.0};
         std::optional<AfterDestroy> afterDestroy;
+        // API-31 : run when it is seen over (`Game::endSounds`) ; `stopped` : ended by the game, not by itself.
+        std::function<void(SoundEnd)> onEnd;
+        bool stopped = false;
+        // API-34 : `held` while its object is inactive (paused for that) ; `paused` : asked by the game (`pause`, `pauseSounds...`).
+        // The mixer pauses it when either is true : each one is given back alone.
+        bool held = false;
+        bool paused = false;
     };
     std::map<au::Mixer::Id, Playing> sounds;
+    std::uint64_t drops = 0; // API-31 : callbacks dropped (change of scene, reload, detach) : those being run stop there
 
     AfterDestroy afterDestroy; // of the game
     struct Object              // what was asked about an object
@@ -61,11 +71,32 @@ struct SoundState
         AcousticShape shape = AcousticShape::Box;
         std::shared_ptr<const au::AcousticMesh> mesh;
         std::optional<std::pair<Vec3, Vec3>> bounds; // centre and half extents, in its space
+        bool inactive = false; // API-34 : `setActive(false)` : no obstacle, its sounds held
     };
     std::map<std::uint64_t, Object> objects; // by owner
     std::optional<au::Listener> listener;    // else the camera
     bool obstaclesSent = false;
     std::set<std::string, std::less<>> unknownCategories; // already logged
+
+    // The clip of a file (relative : from the program, then its resources), read once ; null and `error` set if it cannot be.
+    std::shared_ptr<const au::Clip> clipOf(const std::string &file, std::string &error)
+    {
+        const std::filesystem::path path = game->soundPath(file);
+        auto &clip = clips[path.string()];
+        if (!clip)
+        {
+            ++game->loads_.fromFiles; // API-27 : not prepared in advance
+            auto loaded = au::loadClip(path);
+            if (!loaded)
+            {
+                clips.erase(path.string());
+                error = loaded.error().message;
+                return nullptr;
+            }
+            clip = std::move(*loaded);
+        }
+        return clip;
+    }
 
     static std::uint64_t ownerOf(Entity entity)
     {
@@ -114,7 +145,7 @@ struct SoundState
         for (const auto &[owner, object] : objects)
         {
             au::Occluder occluder;
-            if (!object.acoustic || !placeOf(world, object.entity, occluder.position, occluder.linear))
+            if (!object.acoustic || object.inactive || !placeOf(world, object.entity, occluder.position, occluder.linear))
                 continue;
             occluder.owner = owner;
             occluder.transmission = object.acoustic->transmission;
@@ -236,12 +267,24 @@ float Sound::volume() const
 void Sound::pause()
 {
     if (const auto state = use("Sound::pause"))
+    {
+        if (const auto found = state->sounds.find(id_); found != state->sounds.end())
+            found->second.paused = true;
         state->mixer->setPaused(id_, true);
+    }
 }
 void Sound::resume()
 {
     if (const auto state = use("Sound::resume"))
+    {
+        if (const auto found = state->sounds.find(id_); found != state->sounds.end())
+        {
+            found->second.paused = false;
+            if (found->second.held) // API-34 : its object is inactive : it goes on when the object is active again
+                return;
+        }
         state->mixer->setPaused(id_, false);
+    }
 }
 bool Sound::paused() const
 {
@@ -251,12 +294,36 @@ bool Sound::paused() const
 void Sound::stop()
 {
     if (const auto state = use("Sound::stop"))
+    {
+        if (const auto found = state->sounds.find(id_); found != state->sounds.end() && state->mixer->alive(id_))
+            found->second.stopped = true;
         state->mixer->stop(id_);
+    }
 }
 void Sound::fadeOut(float seconds)
 {
     if (const auto state = use("Sound::fadeOut"))
+    {
+        if (const auto found = state->sounds.find(id_); found != state->sounds.end() && state->mixer->alive(id_))
+            found->second.stopped = true;
         state->mixer->fadeOut(id_, seconds);
+    }
+}
+Sound &Sound::onEnd(std::function<void()> code)
+{
+    if (!code)
+        return onEnd(std::function<void(SoundEnd)>{});
+    return onEnd([code = std::move(code)](SoundEnd why) {
+        if (why == SoundEnd::Finished)
+            code();
+    });
+}
+Sound &Sound::onEnd(std::function<void(SoundEnd why)> code)
+{
+    if (const auto state = use("Sound::onEnd"))
+        if (const auto found = state->sounds.find(id_); found != state->sounds.end())
+            found->second.onEnd = std::move(code);
+    return *this;
 }
 std::string Sound::file() const
 {
@@ -274,7 +341,7 @@ std::string Sound::category() const
     const auto found = state->sounds.find(id_);
     return found != state->sounds.end() ? found->second.category : std::string{};
 }
-Entity Sound::object() const
+orosmo::scene::Entity Sound::object() const
 {
     const auto state = use("Sound::object");
     if (!state)
@@ -284,6 +351,21 @@ Entity Sound::object() const
 }
 
 // ── Game ─────────────────────────────────────────────────────────────────────
+
+std::filesystem::path Game::soundPath(const std::string &file) const
+{
+    std::error_code ignored;
+    const std::filesystem::path given(file);
+    return given.is_absolute() || std::filesystem::exists(given, ignored) || app_ == nullptr ? given : app_->resourcePath(given);
+}
+
+bool Game::hasClip(const std::filesystem::path &path) const { return sounds_->clips.contains(path.string()); }
+
+void Game::provideClip(const std::filesystem::path &path, std::shared_ptr<const au::Clip> clip)
+{
+    if (clip)
+        sounds_->clips[path.string()] = std::move(clip);
+}
 
 void Game::initAudio()
 {
@@ -305,6 +387,16 @@ Sound Game::startSound(Scene &owner, const std::string &file, const SoundOptions
 {
     State &state = *sounds_;
     if (app_ == nullptr)
+        return {};
+    learnUse(owner, Preload::Kind::Sound, file); // API-33 (a declared sound is not noted : it is always read before `start`)
+    // API-32 : asked in `desyncStart`, its file not read yet : read in the background, played when it arrives. Asked elsewhere
+    // while `desyncStart` still reads it : not played (late, it would be out of time).
+    if (const std::string path = soundPath(file).string(); collecting_ == &owner && !hasClip(path))
+    {
+        if (collectSound(owner, file, path, options, where, object, music))
+            return {};
+    }
+    else if (desyncSkips(owner, path, file))
         return {};
     State::Playing playing;
     playing.file = file;
@@ -340,21 +432,12 @@ Sound Game::startSound(Scene &owner, const std::string &file, const SoundOptions
         playing.placed = true;
     }
 
-    std::error_code ignored;
-    const std::filesystem::path given(file);
-    const std::filesystem::path path =
-        given.is_absolute() || std::filesystem::exists(given, ignored) ? given : app_->resourcePath(given);
-    auto &clip = state.clips[path.string()];
+    std::string error;
+    const std::shared_ptr<const au::Clip> clip = state.clipOf(file, error);
     if (!clip)
     {
-        auto loaded = au::loadClip(path);
-        if (!loaded)
-        {
-            state.clips.erase(path.string());
-            owner.game_->fail(loaded.error().message);
-            return {};
-        }
-        clip = std::move(*loaded);
+        owner.game_->fail(error);
+        return {};
     }
 
     if (!state.manual && !state.deviceTried && app_->window() != nullptr) // without a window (tests, captures) : silence
@@ -385,6 +468,12 @@ Sound Game::startSound(Scene &owner, const std::string &file, const SoundOptions
     const au::Mixer::Id id = state.mixer->play(clip, desc);
     if (id == 0)
         return {};
+    // API-34 : played on an inactive object : it waits, paused, for the object to be active again.
+    if (const auto found = state.objects.find(playing.owner); playing.owner != 0 && found != state.objects.end() && found->second.inactive)
+    {
+        state.mixer->setPaused(id, true);
+        playing.held = true;
+    }
     state.sounds.emplace(id, std::move(playing));
     return Sound(sounds_, id);
 }
@@ -395,11 +484,30 @@ void Game::noteShape(Entity shape, Vec3 halfExtents)
         sounds_->object(shape).bounds = std::pair{Vec3{0.0f}, glm::abs(halfExtents)};
 }
 
-void Game::updateAudio(float dt)
+void Game::holdSoundsOf(Entity object, bool hold)
 {
     State &state = *sounds_;
+    const std::uint64_t owner = State::ownerOf(object);
+    if (hold)
+        state.object(object).inactive = true;
+    else if (const auto found = state.objects.find(owner); found != state.objects.end())
+        found->second.inactive = false;
+    for (auto &[id, sound] : state.sounds)
+    {
+        if (sound.owner != owner || !sound.follows || sound.held == hold || !state.mixer->alive(id))
+            continue;
+        sound.held = hold;
+        if (hold || !sound.paused)
+            state.mixer->setPaused(id, hold);
+    }
+}
+
+void Game::updateAudio(float dt)
+{
+    if (!endSounds()) // API-31 : those over since the last picture (stopped by the game, or played out on the sound card)
+        return;
+    State &state = *sounds_;
     const scn::World &world = std::as_const(app_->world());
-    std::erase_if(state.sounds, [&](const auto &entry) { return !state.mixer->alive(entry.first); });
     const au::Listener listener = state.heardFrom();
     state.mixer->setListener(listener);
     for (auto &[id, sound] : state.sounds)
@@ -413,6 +521,12 @@ void Game::updateAudio(float dt)
             continue;
         }
         sound.follows = false; // destroyed : it stays where it was, as long as asked
+        if (sound.held) // API-34 : its object was inactive : silent, it would never go on
+        {
+            state.mixer->stop(id);
+            sound.stopped = true;
+            continue;
+        }
         AfterDestroy after = state.afterDestroy;
         if (const auto found = state.objects.find(sound.owner); found != state.objects.end() && found->second.afterDestroy)
             after = *found->second.afterDestroy;
@@ -421,6 +535,8 @@ void Game::updateAudio(float dt)
             state.mixer->stop(id);
         else if (after.maxSeconds > 0.0f)
             state.mixer->stopAfter(id, after.maxSeconds);
+        if (!after.keep || after.maxSeconds > 0.0f) // API-31 : cut by the game (even if the limit is longer than what is left)
+            sound.stopped = true;
     }
     // What was asked about destroyed objects goes ; their volume stays while one of their sounds does.
     std::erase_if(state.objects, [&](const auto &entry) {
@@ -450,12 +566,52 @@ void Game::updateAudio(float dt)
     }
 
     if (!state.manual && (!state.device || !state.device->running()))
+    {
         state.mixer->advance(static_cast<double>(dt));
+        (void)endSounds(); // API-31 : those played out just now, in this picture
+    }
+}
+
+bool Game::endSounds()
+{
+    State &state = *sounds_;
+    std::vector<std::pair<std::function<void(SoundEnd)>, SoundEnd>> ended;
+    for (auto it = state.sounds.begin(); it != state.sounds.end();)
+    {
+        if (state.mixer->alive(it->first))
+        {
+            ++it;
+            continue;
+        }
+        if (it->second.onEnd)
+            ended.emplace_back(std::move(it->second.onEnd), it->second.stopped ? SoundEnd::Stopped : SoundEnd::Finished);
+        it = state.sounds.erase(it);
+    }
+    // In the order they were played. Held here : the code may play, stop, or change everything.
+    const std::uint64_t drops = state.drops;
+    const std::shared_ptr<Link> link = link_.lock();
+    for (auto &[code, why] : ended)
+    {
+        if (!link || link->game == nullptr || app_ == nullptr)
+            return false; // detached by the previous one
+        if (state.drops != drops)
+            break; // dropped meanwhile : what is left belongs to code that is gone
+        code(why);
+    }
+    return link && link->game != nullptr && app_ != nullptr;
+}
+
+void Game::dropSoundCallbacks()
+{
+    ++sounds_->drops;
+    for (auto &[id, sound] : sounds_->sounds)
+        sound.onEnd = nullptr;
 }
 
 void Game::stopAllSounds()
 {
     State &state = *sounds_;
+    ++state.drops; // API-31 : their `onEnd` is never run (the scene that set it is gone)
     state.mixer->stopAll();
     state.sounds.clear();
     state.listener.reset();
@@ -464,6 +620,7 @@ void Game::stopAllSounds()
 void Game::closeAudio()
 {
     State &state = *sounds_;
+    ++state.drops; // API-31
     state.worker.reset();
     state.device.reset(); // before the voices go
     state.deviceTried = false;
@@ -520,19 +677,208 @@ Game &Game::setManualSoundRendering(bool manual) noexcept
 }
 std::uint64_t Game::occlusionsComputed() const noexcept { return sounds_->worker ? sounds_->worker->computed() : 0u; }
 
+// ── Declared sounds ──────────────────────────────────────────────────────────
+
+Sounds &Sounds::add(const std::string &name, const std::string &file, const SoundDesc &desc)
+{
+    if (name.empty() || file.empty())
+    {
+        LOG_WARNING("Sounds::add: a name and a file are needed (sound '" + name + "', file '" + file + "')");
+        return *this;
+    }
+    // Field by field, not `entry = {}` : GCC 16 (MinGW, -O3) sees the temporary's strings as maybe uninitialized (-Werror).
+    Entry &entry = sounds_[name];
+    entry.recent.clear();
+    entry.voices.clear();
+    entry.stats = {};
+    entry.file = file;
+    entry.desc = desc;
+    // Nonsense becomes no rule rather than a sound that is never heard.
+    entry.desc.cooldown = std::isfinite(desc.cooldown) && desc.cooldown > 0.0f ? desc.cooldown : 0.0f;
+    entry.desc.radius = std::isfinite(desc.radius) && desc.radius > 0.0f ? desc.radius : 0.0f;
+    entry.desc.maxVoices = std::max(desc.maxVoices, 0);
+    entry.desc.maxPerCooldown = std::max(desc.maxPerCooldown, 1);
+    return *this;
+}
+
+bool Game::preloadSounds(Sounds &sounds, const std::string &owner)
+{
+    if (app_ == nullptr)
+        return false;
+    for (const auto &[name, entry] : sounds.sounds_)
+    {
+        std::string error;
+        if (!sounds_->clipOf(entry.file, error))
+        {
+            fail("sound '" + name + "' of " + owner + " : " + error);
+            return false;
+        }
+    }
+    return true;
+}
+
+double Game::soundClock() const noexcept { return inFixedStep_ ? stepClock_ : stepClock_ + frameAlpha_ * frameStep_; }
+
+Sounds::Entry *Game::findSound(Scene &owner, std::string_view name)
+{
+    if (const auto found = owner.sounds_.sounds_.find(name); found != owner.sounds_.sounds_.end())
+        return &found->second;
+    if (const auto found = commonSounds_.sounds_.find(name); found != commonSounds_.sounds_.end())
+        return &found->second;
+    return nullptr;
+}
+
+Sound Game::playNamed(Scene &owner, const std::string &sound, const SoundOptions *options, const Position *where, const Entity *object,
+                      const char *call)
+{
+    if (app_ == nullptr)
+        return {};
+    // A declared name first (the scene's, else the common one), then a file.
+    if (Sounds::Entry *entry = findSound(owner, sound))
+        return playDeclared(owner, *entry, options, where, object);
+    std::error_code ignored;
+    const std::filesystem::path path = soundPath(sound);
+    if (sound.empty() || (!hasClip(path) && !std::filesystem::is_regular_file(path, ignored)))
+    {
+        if (unknownSounds_.emplace(sound).second)
+            LOG_WARNING(std::string(call) + ": no sound named '" + sound + "' in " +
+                        (owner.monitor_ ? std::string("this monitor") : "scene '" + sceneName_ + "'") +
+                        " (static void sounds, game.sounds()) and no such file (" + path.string() + ") : nothing is played");
+        return {};
+    }
+    return startSound(owner, sound, options != nullptr ? *options : SoundOptions{}, where, object, false);
+}
+
+Sound Game::playDeclared(Scene &owner, Sounds::Entry &declared, const SoundOptions *given, const Position *where, const Entity *object)
+{
+    State &state = *sounds_;
+    Sounds::Entry *entry = &declared;
+    const SoundDesc &desc = entry->desc;
+    // Where it would be heard from, for the rule of distance.
+    Position at{0.0};
+    bool placed = false;
+    if (object != nullptr)
+    {
+        orosmo::core::DMat3 linear{1.0};
+        placed = State::placeOf(std::as_const(app_->world()), *object, at, linear);
+    }
+    else if (where != nullptr && finite(*where))
+    {
+        at = *where;
+        placed = true;
+    }
+    if ((object != nullptr || where != nullptr) && !placed)
+        return startSound(owner, entry->file, {}, where, object, false); // refused there, with its message
+
+    const double now = soundClock();
+    if (desc.cooldown > 0.0f)
+    {
+        const double cooldown = desc.cooldown;
+        // Older plays no longer count ; a clock that went back (a new attach) forgets them all.
+        std::erase_if(entry->recent, [&](const Sounds::Recent &r) { return now - r.time >= cooldown || r.time > now; });
+        const double radius = desc.radius;
+        const auto nearby = std::count_if(entry->recent.begin(), entry->recent.end(), [&](const Sounds::Recent &r) {
+            return radius <= 0.0 || !r.placed || !placed || glm::length(r.where - at) < radius;
+        });
+        if (nearby >= std::max(desc.maxPerCooldown, 1)) // API-28 : so many together, then the rest is ignored
+        {
+            ++entry->stats.tooSoon;
+            return {};
+        }
+    }
+    std::erase_if(entry->voices, [&](std::uint64_t id) { return !state.mixer->alive(id); });
+    if (desc.maxVoices > 0 && entry->voices.size() >= static_cast<std::size_t>(desc.maxVoices))
+    {
+        if (desc.whenFull == WhenFull::Refuse)
+        {
+            ++entry->stats.tooMany;
+            return {};
+        }
+        while (entry->voices.size() >= static_cast<std::size_t>(desc.maxVoices))
+        {
+            if (const auto cut = state.sounds.find(entry->voices.front()); cut != state.sounds.end())
+                cut->second.stopped = true; // API-31
+            state.mixer->fadeOut(entry->voices.front(), 0.01f); // no click ; no longer one of its voices
+            entry->voices.erase(entry->voices.begin());
+            ++entry->stats.cut;
+        }
+    }
+
+    SoundOptions options;
+    options.category = desc.category;
+    options.mix = desc.mix;
+    options.volume = desc.volume;
+    options.loop = desc.loop;
+    options.fadeIn = desc.fadeIn;
+    options.distance = desc.distance;
+    options.range = desc.range;
+    options.afterDestroy = desc.afterDestroy;
+    if (given != nullptr) // API-28 : what the call says (not a default) wins over the declaration ; the rules stay
+    {
+        const SoundOptions plain{};
+        if (!given->category.empty())
+            options.category = given->category;
+        if (given->mix)
+            options.mix = given->mix;
+        if (given->volume != plain.volume)
+            options.volume = given->volume;
+        if (given->loop)
+            options.loop = given->loop;
+        if (given->fadeIn != plain.fadeIn)
+            options.fadeIn = given->fadeIn;
+        if (given->distance != plain.distance)
+            options.distance = given->distance;
+        if (given->range != plain.range)
+            options.range = given->range;
+        if (given->afterDestroy)
+            options.afterDestroy = given->afterDestroy;
+    }
+    Sound sound = startSound(owner, entry->file, options, where, object, false);
+    if (sound.id_ == 0)
+        return sound;
+    entry->voices.push_back(sound.id_);
+    if (desc.cooldown > 0.0f)
+        entry->recent.push_back({now, at, placed});
+    ++entry->stats.played;
+    return sound;
+}
+
 // ── Scene ────────────────────────────────────────────────────────────────────
 
-Sound Scene::playSound(const std::string &file, const SoundOptions &options)
+SoundStats Scene::soundStats(std::string_view sound) const
 {
-    return allowedHere("playSound") ? game_->startSound(*this, file, options, nullptr, nullptr, false) : Sound{};
+    if (!allowedHere("soundStats"))
+        return {};
+    if (const auto found = sounds_.sounds_.find(sound); found != sounds_.sounds_.end())
+        return found->second.stats;
+    if (const auto found = game_->commonSounds_.sounds_.find(sound); found != game_->commonSounds_.sounds_.end())
+        return found->second.stats;
+    return {};
 }
-Sound Scene::playSoundAt(const std::string &file, Position where, const SoundOptions &options)
+
+Sound Scene::playSound(const std::string &sound)
 {
-    return allowedHere("playSoundAt") ? game_->startSound(*this, file, options, &where, nullptr, false) : Sound{};
+    return allowedHere("playSound") ? game_->playNamed(*this, sound, nullptr, nullptr, nullptr, "playSound") : Sound{};
 }
-Sound Scene::playSoundOn(const std::string &file, Entity object, const SoundOptions &options)
+Sound Scene::playSound(const std::string &sound, const SoundOptions &options)
 {
-    return allowedHere("playSoundOn") ? game_->startSound(*this, file, options, nullptr, &object, false) : Sound{};
+    return allowedHere("playSound") ? game_->playNamed(*this, sound, &options, nullptr, nullptr, "playSound") : Sound{};
+}
+Sound Scene::playSoundAt(const std::string &sound, Position where)
+{
+    return allowedHere("playSoundAt") ? game_->playNamed(*this, sound, nullptr, &where, nullptr, "playSoundAt") : Sound{};
+}
+Sound Scene::playSoundAt(const std::string &sound, Position where, const SoundOptions &options)
+{
+    return allowedHere("playSoundAt") ? game_->playNamed(*this, sound, &options, &where, nullptr, "playSoundAt") : Sound{};
+}
+Sound Scene::playSoundOn(const std::string &sound, Entity object)
+{
+    return allowedHere("playSoundOn") ? game_->playNamed(*this, sound, nullptr, nullptr, &object, "playSoundOn") : Sound{};
+}
+Sound Scene::playSoundOn(const std::string &sound, Entity object, const SoundOptions &options)
+{
+    return allowedHere("playSoundOn") ? game_->playNamed(*this, sound, &options, nullptr, &object, "playSoundOn") : Sound{};
 }
 Sound Scene::playMusic(const std::string &file, const SoundOptions &options)
 {
@@ -673,8 +1019,8 @@ void Scene::listenWithCamera()
 
 void Scene::setAcoustic(Entity object, Acoustic acoustic)
 {
-    if (!allowedHere("setAcoustic"))
-        return;
+    if (!allowedHere("setAcoustic") || later(object, [object, acoustic](Scene &s) { s.setAcoustic(object, acoustic); }))
+        return; // API-32 : a placeholder takes it when its mesh arrives
     scn::World &world = app().world();
     const app::AnimatedModelComponent *model =
         world.alive(object) ? std::as_const(world).get(object, app().components().animatedModel) : nullptr;
@@ -694,7 +1040,7 @@ void Scene::setAcoustic(Entity object, Acoustic acoustic)
 
 void Scene::removeAcoustic(Entity object)
 {
-    if (!allowedHere("removeAcoustic"))
+    if (!allowedHere("removeAcoustic") || later(object, [object](Scene &s) { s.removeAcoustic(object); }))
         return;
     if (const auto found = game_->sounds_->objects.find(detail::SoundState::ownerOf(object)); found != game_->sounds_->objects.end())
         found->second.acoustic.reset();
