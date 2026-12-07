@@ -225,6 +225,10 @@ TEST_SUITE("anim/layers")
         REQUIRE(layers.play(1, "wave", 0.0f, arm).has_value());
         REQUIRE(layers.play(3, "walk", 0.0f, {.bones = an::LayerBones::kAnimated}).has_value());
         CHECK(layers.freeLayer() == 2);
+        CHECK(layers.freeLayer(2) == 2); // API-41 : à partir d'une couche donnée
+        CHECK(layers.freeLayer(3) == 4);
+        CHECK(layers.freeLayer(0) == 2); // jamais sous 1
+        CHECK(layers.freeLayer(7) == 7);
         REQUIRE(layers.stopAll(0.2f).has_value());
         CHECK(layers.playing().empty());
         layers.advance(0.2f);

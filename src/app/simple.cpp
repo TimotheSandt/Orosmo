@@ -75,7 +75,7 @@ std::vector<Entity> family(const orosmo::scene::World &world, Entity entity)
 namespace
 {
 constexpr std::uint32_t bitOf(GroupSetting setting) { return 1u << static_cast<unsigned>(setting); }
-constexpr std::uint32_t kEverySetting = (1u << (static_cast<unsigned>(GroupSetting::Active) + 1)) - 1;
+constexpr std::uint32_t kEverySetting = (1u << (static_cast<unsigned>(GroupSetting::AnimationEndPose) + 1)) - 1;
 } // namespace
 
 // A group of the scene : what it defines (`optional` : not defined) and who is in it.
@@ -86,6 +86,7 @@ struct Scene::GroupState
     bool alive = false;
     std::vector<Entity> members;
     std::optional<bool> cast, fixed, dedicated, visible, receive, active;
+    std::optional<AnimationEndPose> endPose; // API-41
     std::optional<float> maxDistance; // negative : the one of the scene ; 0 : no limit
     std::optional<std::vector<DetailLevel>> lod, shadowLod;
     Position origin{0.0}; // where the group stands (`Group::setPosition`) : moved with it
@@ -1996,6 +1997,16 @@ Entity Scene::spawnFile(const FileObject &file, GroupState *group, std::uint32_t
         choose(made, bitOf(GroupSetting::Lod));
     if (!o.shadowLod.empty() && setDetails(made, levelsOf(o.shadowLod), true))
         choose(made, bitOf(GroupSetting::ShadowLod));
+    // API-41 : the animation the file gives (its own file only : a choice of the object).
+    if (o.endPose)
+    {
+        if (applyEndPose(made, *o.endPose == as::EndPose::kRest ? AnimationEndPose::RestPose : AnimationEndPose::HoldLastPose))
+            choose(made, bitOf(GroupSetting::AnimationEndPose));
+        else
+            LOG_WARNING("object ", file.name, ": animationEndPose concerns animated models (ignored)");
+    }
+    if (!o.defaultAnimation.empty())
+        (void)setDefaultAnimation(handle(made), o.defaultAnimation, o.defaultAnimationFade);
     return handle(made);
 }
 
@@ -2578,6 +2589,18 @@ void Scene::setActive(Entity entity, bool active)
         LOG_WARNING("setActive: this object does not exist or is not a shape or a model (a light cannot be made inactive)");
     else
         choose(entity, bitOf(GroupSetting::Active));
+}
+
+void Scene::setAnimationEndPose(Entity entity, AnimationEndPose pose)
+{
+    if (!allowedHere("setAnimationEndPose"))
+        return;
+    if (later(entity, [entity, pose](Scene &s) { s.setAnimationEndPose(entity, pose); }))
+        return; // API-32 : made when it arrives, after what its group sets
+    if (!applyEndPose(entity, pose))
+        LOG_WARNING("setAnimationEndPose: this object is not a model of this scene");
+    else
+        choose(entity, bitOf(GroupSetting::AnimationEndPose));
 }
 
 bool Scene::activeOf(Entity entity) const
@@ -3430,6 +3453,8 @@ void Scene::applyGroup(GroupState &state, Entity object, std::uint32_t settings)
         (void)applyReceive(object, *state.receive);
     if (wants(GroupSetting::Active) && state.active) // API-34 : a light of the group is not concerned
         (void)applyActive(object, *state.active);
+    if (wants(GroupSetting::AnimationEndPose) && state.endPose && owned_->models.contains(keyOf(object))) // API-41 : models
+        (void)applyEndPose(object, *state.endPose);
     if (wants(GroupSetting::ShadowLod) && state.shadowLod && known)
         (void)setDetails(object, *state.shadowLod, true);
     if (wants(GroupSetting::Lod) && state.lod && owned_->models.contains(keyOf(object)))
@@ -3524,6 +3549,19 @@ bool Entity::active() const
 {
     Scene *s = scene("active");
     return s != nullptr && s->activeOf(*this);
+}
+
+Entity Entity::setAnimationEndPose(AnimationEndPose pose) const
+{
+    if (Scene *s = scene("setAnimationEndPose"))
+        s->setAnimationEndPose(*this, pose);
+    return *this;
+}
+
+AnimationEndPose Entity::animationEndPose() const
+{
+    Scene *s = scene("animationEndPose");
+    return s != nullptr ? s->animationEndPoseOf(*this) : AnimationEndPose::HoldLastPose;
 }
 
 Entity Entity::setVisible(bool visible) const
@@ -3888,6 +3926,21 @@ Group Group::setActive(bool active) const
     return *this;
 }
 
+Group Group::setAnimationEndPose(AnimationEndPose pose) const
+{
+    Scene *s = scene("setAnimationEndPose");
+    if (s == nullptr || !s->allowedHere("Group::setAnimationEndPose"))
+        return *this;
+    if (Scene::GroupState *state = s->groupState(*this, "setAnimationEndPose"))
+    {
+        state->endPose = pose;
+        const std::vector<Entity> members = state->members;
+        for (const Entity &member : members)
+            s->applyGroup(*state, member, bitOf(GroupSetting::AnimationEndPose));
+    }
+    return *this;
+}
+
 bool Group::active() const
 {
     Scene *s = scene("active");
@@ -3914,6 +3967,7 @@ Group Group::unset(GroupSetting setting) const
         case GroupSetting::Visible: state->visible.reset(); break;
         case GroupSetting::Receive: state->receive.reset(); break;
         case GroupSetting::Active: state->active.reset(); break;
+        case GroupSetting::AnimationEndPose: state->endPose.reset(); break;
         }
     return *this;
 }

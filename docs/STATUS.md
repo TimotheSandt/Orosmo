@@ -627,6 +627,29 @@ fin d'une couche / pause / `stopAnimations`, niveaux de détail et `desyncStart`
 `ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-39*"` dans `apps/demo`. Non vérifié : Windows et macOS (G856),
 clang-format (absent du poste), essai dans une vraie fenêtre.
 
+Lot API-41 (branche `feat/API-41-animation-defaut`, depuis `feat/API-40-41-integration` 06ab3df5, décisions de l'auteur du
+2026-12-06) : animation par défaut, fin de clip réglable, `playWhile`. **Fait** : numéros des couches de l'API simple (0
+l'animation par défaut, 1 `play`, 2 et plus `playOn` / `playOver` ; `LayerStack::freeLayer(from)`) ; `setDefaultAnimation` /
+`defaultAnimation` (en boucle, mise en pause par `play`, reprise au même temps avec le fondu du `play` ou de l'arrêt,
+`Scene::resumeDefault`), `stopAnimations` qui la garde, retrait par `""` ou par son nom ; `AnimationEndPose` (`HoldLastPose`
+par défaut, `RestPose`) par objet, par groupe (`GroupSetting::AnimationEndPose`) et dans `*.object.json` (`defaultAnimation`,
+`defaultAnimationFade`, `animationEndPose`, compilés dans le `.asset`) ; `playWhile` → `PlayRule` (`priority`, `speed`, `stop`,
+`playing`), demandées dans `Game::endAnimations` après les `onEnd` (`Scene::askRules`), puis fins de la couche 1 réglées
+(`Scene::settleEnded`) ; règles retirées à la destruction, à la scène quittée et au rechargement (`Plays::dropCode`).
+Décisions : A127 (à confirmer) ; A123 et A125 y renvoient. Manques : G870 à G879. Tests : `tests/app/simple_animation_default_tests.cpp`
+(6 cas `app/simple/gpu`, OpenGL et Vulkan), `tests/app/simple_animation_tests.cpp` (lot 2 renuméroté),
+`tests/anim/layers_tests.cpp` (`freeLayer(from)`), `tests/assets/object_desc_tests.cpp` et `object_asset_tests.cpp` (+1 cas
+chacun). Résultats (Linux, GCC 13.3, Intel Arc, Mesa, 2026-12-07, `-j14`) : `make all-debug` sans avertissement ; tests sans
+GPU (binaire lancé hors du verrou, `ENGINE_TEST_NO_GPU=1`, suites GPU exclues) 707 / 707 cas (319 660 assertions) ; suites
+GPU (`ENGINE_TEST_REQUIRE_GPU=1`) 543 / 544 cas (103 822 assertions) : seul `PLAT-01 the framebuffer size...` (vraie
+fenêtre sous COSMIC, la taille donnée par le compositeur) échoue par moments, aussi avec le binaire du dépôt principal (1 fois
+sur 3), vert relancé ; les 8 cas `API-41` : 8 / 8 (1 192 assertions) ; suites `app/simple*`, `anim/*`, `assets/*` : 343 / 343
+(46 830 assertions) ; ASan + UBSan (arbre propre) : 1 251 / 1 251 cas (425 101 assertions), aucun signalement, `test_game_static` OK ; `make check` vert ; `make cui-test` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site :
+`npm run build` (79 pages), `check-links` (7 885 liens), `check-anchors` (2 424 ancres) verts (`check-extraits` n'existe pas
+sur cette branche). Démo : guide « Animer un modèle », sections « Animation par défaut » et « Jouer tant qu'une condition est
+vraie » ; tests : `ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-41*"` dans `apps/demo`. Non vérifié : Windows et
+macOS (G879), clang-format, essai dans une vraie fenêtre, rechargement à chaud des règles (G876).
+
 Lot 38 (branche `feat/API-38-timer-noms`, depuis `feat/API-28-29-integration` c11421a6, décisions de l'auteur du 2026-12-05 sur
 A120 §5 et A121 §1) : arrêt des minuteries et noms lisibles des fichiers de préchargement. **Fait** : `after`, `repeat` et `every`
 rendent un `oro::Timer` (`stop()`, `done()`, `stopped()`, `explicit operator bool` ; pas de `[[nodiscard]]`) : état du moteur

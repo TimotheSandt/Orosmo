@@ -122,7 +122,7 @@ class AnimatedModel
     core::Result<> setLayerSpeed(int layer, float speed);
     void setLayerLoop(int layer, LoopMode loop) noexcept;
     std::vector<int> layers() const { return layers_.playing(); } // couches >= 1 qui jouent un clip
-    int freeLayer() const { return layers_.freeLayer(); }          // la plus petite >= 1 sans rien
+    int freeLayer(int from = 1) const { return layers_.freeLayer(from); } // la plus petite >= from (>= 1) sans rien
     const LayerStack &layerStack() const noexcept { return layers_; }
     // API-39 : vitesse et mode du clip joué, changés sans le relancer (temps et fondu gardés). Sans clip : rien. Une vitesse non
     // finie : kInvalidArgument. Passer de kOnce à kLoop après la fin repart en boucle depuis la fin.

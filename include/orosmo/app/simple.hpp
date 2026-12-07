@@ -421,6 +421,16 @@ enum class GroupSetting : std::uint8_t
     Visible,
     Receive,        // receives shadows or not (API-24)
     Active,         // `setActive` (API-34)
+    AnimationEndPose, // `setAnimationEndPose` (API-41)
+};
+
+// API-41 : what a model shows when a clip it played once (`Scene::play`) reaches its end and it has no default animation
+// (`Scene::setDefaultAnimation` : with one, the end always goes back to it). Said once per object (`Entity::setAnimationEndPose`),
+// per group, or in its `*.object.json` (`"animationEndPose": "hold"` or `"rest"`), not at each `play`.
+enum class AnimationEndPose : std::uint8_t
+{
+    HoldLastPose, // the last pose of the clip stays (the default, as before API-41)
+    RestPose,     // back to the rest pose of the model, faded over the fade of the `play`
 };
 
 // An object, a light : the handle every creation call gives, and the way to set it. Every setter returns the object, so they chain :
@@ -461,6 +471,9 @@ class Entity : public orosmo::scene::Entity
     // `setActive(true)` takes it back where it was : the sounds go on, the animation from the same time, shown as `setVisible`
     // says. `setVisible` stays apart (hides only). Shapes and models ; a light is refused (logged).
     Entity setActive(bool active) const;
+    // API-41 : models ; what the end of a clip played once shows when there is no default animation (see `AnimationEndPose`).
+    Entity setAnimationEndPose(AnimationEndPose pose) const;
+    AnimationEndPose animationEndPose() const;
 
     // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
     // Flags : see `Shadow`. Replaces `setCastShadows`, `setStatic`, `setShadowCached` and the older `setShadow`.
@@ -497,6 +510,7 @@ class Entity : public orosmo::scene::Entity
     friend class Scene;
     friend class Group;
     friend class Animation;
+    friend class PlayRule;
     Scene *scene(const char *call) const; // null (and a warning) when the scene is gone or unknown
     const detail::SceneLink *link_ = nullptr;
     std::uint64_t serial_ = 0;
@@ -517,8 +531,12 @@ enum class AnimationEnd : std::uint8_t
 //     play(oro, "salut").speed(1.5f)                           // once, cut
 //         .onEnd([this] { play(oro, "depart", 0.3f); });       // when it has played to its end
 //     play(oro, "course", 0.2f).loop().keep("salut");          // lot 2 : stops everything but the clips named
-//     play(oro, "nage").layer(1);                              // replaces layer 1 only
+//     play(oro, "nage").layer(2);                              // replaces layer 2 only
 //     playOn(oro, "salut").bones({"epaule_d"});                // only these bones (and those under them)
+//
+// Layers (API-41 numbers) : 0 is the default animation (`Scene::setDefaultAnimation`, always in a loop), 1 is `play` (the whole
+// body ; it pauses layer 0, which goes on where it was when the play ends or is stopped), 2 and above are `playOn` / `playOver`
+// (and `play(...).layer(n)`), laid over the others by their numbers.
 //
 // The settings of the chain apply together : in the picture of `play`, each setter makes the play again from what the model
 // showed before it, with every setting given so far (nothing has moved yet : the model advances after `update`) ; the pose is
@@ -543,11 +561,12 @@ class Animation
     Animation onEnd(std::function<void()> code) const;
     Animation onEnd(std::function<void(AnimationEnd why)> code) const;
     // Lot 2, layers (in the picture of the play only ; later : nothing, said in the debug build). A model plays one clip per
-    // layer, laid one over the other by their numbers ; 0 is the whole body. `layer(n)` : this play replaces what layer `n`
-    // plays and nothing else (`play` : on 0 or above ; `playOn` / `playOver` : 1 or above, else refused, logged).
+    // layer, laid one over the other by their numbers (API-41 : 0 the default animation, 1 `play`, 2 and above the others).
+    // `layer(n)` : this play replaces what layer `n` plays and nothing else (`play` : on 1 or above, 0 is the default
+    // animation ; `playOn` / `playOver` : 2 or above ; else refused, logged).
     Animation layer(int layer) const;
-    // `play` without `layer` stops everything the model plays, but the clips named here (on their own layers : layer 0 is
-    // replaced anyway). Several : `keep("respire", "regard")`.
+    // `play` without `layer` stops everything the model plays on layers 2 and above, but the clips named here (layer 1 is
+    // replaced anyway ; the default animation, layer 0, is paused, not stopped). Several : `keep("respire", "regard")`.
     template <typename... Clips>
         requires(std::constructible_from<std::string, const Clips &> && ...)
     Animation keep(const Clips &...clips) const
@@ -567,6 +586,46 @@ class Animation
     Scene *scene(const char *call) const; // null when refused, or when its scene is gone (a warning)
     Entity model_{};
     std::uint64_t id_ = 0; // the play, in its scene (0 : refused)
+};
+
+// API-41 : a rule given by `Scene::playWhile` : while its condition is true, its clip plays in a loop on the whole body (layer 1),
+// as `play(...).loop()` would :
+//
+//     playWhile(oro, "court", [this] { return playerSpeed > 10; }, 0.2f).priority(1);
+//     playWhile(oro, "marche", [this] { return playerSpeed > 1; }, 0.2f);
+//
+// Every picture, on the main thread, after `update` of the scene and the monitors (and after the `Animation::onEnd` due), before
+// the models move, the conditions of a model are asked, the highest priority first (the first declared first between equal
+// priorities), up to the first that is true : that rule wins. Its clip fades in over its fade ; from one rule to another, the
+// clips fade directly from one to the other (the fade of the new one) ; when no condition is true any more, the clip stops,
+// faded over the fade of its rule, and the default animation goes on (no default animation : the rest pose). An explicit `play`
+// on layer 1 wins over the rules while it plays (they are not asked) ; at its end, the rules are asked before the default
+// animation comes back. Not asked for an inactive object (`setActive(false)`), a paused model (`pauseAnimation`) or a model
+// waiting for its file. While its condition stays true, a stop of its clip (`stopAnimation`) lasts one picture. Gone with the
+// model, with the scene, at a reload of the scenes (the condition is code of the game : set them again in `reloaded()`), or by
+// `stop()`. A copy names the same rule. Main thread only.
+class PlayRule
+{
+  public:
+    PlayRule() noexcept = default;
+    explicit operator bool() const; // the rule is still there (accepted, not stopped, its model and scene still there, no reload)
+
+    // Among the rules of the model whose condition is true, the highest priority wins (default 0 ; between equal priorities, the
+    // one declared first). May change at any time : taken at the next picture.
+    PlayRule priority(int priority) const;
+    PlayRule speed(float speed) const; // of its clip, as `Animation::speed` (now too, when it plays)
+    // Removes the rule ; if its clip plays because of it, the next picture stops it (or another rule takes over).
+    void stop() const;
+    // Its condition was true at the last picture and its clip plays because of it.
+    bool playing() const;
+    Entity model() const noexcept { return model_; }
+
+  private:
+    friend class Scene;
+    PlayRule(Entity model, std::uint64_t id) noexcept : model_(model), id_(id) {}
+    Scene *scene(const char *call) const; // null when refused, or when its scene is gone (a warning)
+    Entity model_{};
+    std::uint64_t id_ = 0;
 };
 
 // ── Groups of objects : `Group` ──────────────────────────────────────────────
@@ -615,6 +674,8 @@ class Group
     // an object added later takes it. Lights of the group : not concerned.
     Group setActive(bool active) const;
     bool active() const; // what the group defines : false after `setActive(false)`, true otherwise (also once `unset`)
+    // API-41 : `Entity::setAnimationEndPose` for every model of the group that did not set its own.
+    Group setAnimationEndPose(AnimationEndPose pose) const;
     // The group no longer defines this setting : the objects keep what they have now.
     Group unset(GroupSetting setting) const;
     // Shifts every object by `delta` (not the ones that hang on another object of the group : they follow it).
@@ -1452,26 +1513,45 @@ class Scene
     // (fade, pause and end included). API-39 : the older `play(model, clip, loop, speed)` is gone (`play(e, c, true, s)` is
     // `play(e, c).loop().speed(s)`).
     // Lot 2 : everything else it plays is stopped too (faded out over the same time), but the clips of `.keep(...)` ; with
-    // `.layer(n)`, only layer `n` is replaced.
+    // `.layer(n)`, only layer `n` is replaced. API-41 : on layer 1 ; the default animation (layer 0) is paused, not stopped, and
+    // goes on at the end (see `setDefaultAnimation`) ; without one, the end shows what `setAnimationEndPose` says (default : the
+    // last pose is held).
     Animation play(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
     // Lot 2 : plays `clip` on the bones it animates only (`.bones({...})` : fewer), over what the model plays : the rest of the
-    // body goes on. On the smallest free layer from 1 (`.layer(n)` : that one). Faded in over `fadeSeconds` ; played once, at
-    // its end it fades out over the same time and its layer is free again (`onEnd` : `Finished`).
+    // body goes on. On the smallest free layer from 2 (API-41 ; `.layer(n)` : that one). Faded in over `fadeSeconds` ; played
+    // once, at its end it fades out over the same time and its layer is free again (`onEnd` : `Finished`). A `play` that ends
+    // later leaves it playing, over the default animation.
     Animation playOn(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
     // Lot 2 : adds `clip` over what the model plays (what it moves from its first picture), times `weight` (0 : nothing, 1 :
     // as made ; >= 0, finite, else refused). Its layer, its end and `.bones` : as `playOn`.
     Animation playOver(Entity model, const std::string &clip, float weight, float fadeSeconds = 0.0f);
     // Stops `clip` by its name, on whatever layer it plays : at once or by a fade of `fadeSeconds` (`onEnd` : `Stopped`) ; the
-    // whole body goes to the rest pose of the model (the pose of its file), a layer to nothing. A clip it does not play :
-    // nothing is done (said in the debug build of the game), false.
+    // whole body goes to the rest pose of the model (the pose of its file), a layer to nothing. API-41 : the whole body goes
+    // back to the default animation instead, if there is one (where it was, over `fadeSeconds`) ; the default animation itself,
+    // named here, is stopped and removed. A clip it does not play : nothing is done (said in the debug build of the game), false.
     bool stopAnimation(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
-    // Stops whatever the model plays, every layer : the same rest pose, at once or faded. False : nothing played.
+    // Stops whatever the model plays, every layer : the same rest pose, at once or faded. False : nothing played. API-41 : but
+    // the default animation, which goes on (where it was) ; a model that plays only its default animation : false.
     bool stopAnimations(Entity model, float fadeSeconds = 0.0f);
-    // The clip the model plays on its whole body, layer 0 (also one played once and ended : its last pose is held) ; empty :
-    // none (rest, or fading to it). A model that waits for its file (API-32) : the clip asked.
+    // API-41 : the animation the model plays when nothing else does, layer 0, always in a loop (faded in over `fadeSeconds`).
+    // A `play` (layer 1) pauses it ; when that play ends or is stopped, it goes on where it was, faded over the fade of the
+    // `play` (or of the stop). `playOn` / `playOver` play over it. The same clip again : nothing changes. `""` removes it (the
+    // model fades to its rest pose if it showed it). False (logged) : not a model of this scene, no clip of that name. A model
+    // that waits for its file (API-32) takes it on arrival. Also `"defaultAnimation"` in its `*.object.json`.
+    bool setDefaultAnimation(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
+    std::string defaultAnimation(Entity model) const; // empty : none
+    // API-41 : while `condition` is true, plays `clip` in a loop on the whole body (layer 1), faded over `fadeSeconds` ; see
+    // `PlayRule`. False (logged) : not a model of this scene, no clip of that name, no condition, a fade that is not finite.
+    PlayRule playWhile(Entity model, const std::string &clip, std::function<bool()> condition, float fadeSeconds = 0.0f);
+    // API-41 : what the end of a clip played once shows without a default animation (`Entity::setAnimationEndPose`).
+    void setAnimationEndPose(Entity model, AnimationEndPose pose);
+    AnimationEndPose animationEndPoseOf(Entity model) const;
+    // The clip the model shows on its whole body : the one of `play` (layer 1 ; also one played once and ended : its last pose
+    // is held), else the default animation (layer 0) ; empty : none (rest, or fading to it). A model that waits for its file
+    // (API-32) : the clip asked.
     std::string animation(Entity model) const;
-    // Lot 2 : the clip that layer `layer` plays (0 : as above) ; empty : none (or fading out). Waiting for its file : the clip
-    // asked with `.layer(layer)`.
+    // Lot 2 : the clip that layer `layer` plays (API-41 : 0 the default animation, even paused ; 1 the clip of `play`) ; empty :
+    // none (or fading out). Waiting for its file : the clip asked with `.layer(layer)`.
     std::string animation(Entity model, int layer) const;
     float animationTime(Entity model) const; // seconds into that clip (0 : none)
     // The clip stands still where it is (a fade too) ; `resumeAnimation` goes on from there, `play` starts anew.
@@ -1759,6 +1839,7 @@ class Scene
     friend class Entity;
     friend class Group;
     friend class Animation;
+    friend class PlayRule;
     friend class detail::Keeper; // API-29 : a new version of the code takes over what the scene made
     struct Owned; // objects and meshes this scene made, destroyed with it
     // API-39 (simple_animation.cpp) : the players of a model (the one drawn now, its own, those of its levels), its plays.
@@ -1774,6 +1855,14 @@ class Scene
     // The last play of the model of `animation`, if it is still that one (else said, null) ; `call` names the setter.
     detail::Play *playOf(const Animation &animation, const char *call);
     void collectAnimationEnds(std::vector<std::pair<std::function<void(AnimationEnd)>, AnimationEnd>> &ends);
+    // API-41 : the default animation of `model` goes on where it was, faded from what the whole body shows ; false : none.
+    bool resumeDefault(Entity model, float fadeSeconds);
+    void showDefault(Entity model); // it is not covered by a play : shown now (from what was shown, its fade)
+    bool applyEndPose(Entity object, AnimationEndPose pose); // false : not a model of this scene
+    // API-41 : the rules of `playWhile`, asked (false : a condition detached the game) ; then the plays of layer 1 that ended
+    // and that no rule took : the default animation, the rest pose or the last pose held.
+    bool askRules(const std::function<bool()> &attached);
+    void settleEnded();
     bool setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow);
     // Entity and Group handles of this scene.
     Entity handle(Entity entity) const;

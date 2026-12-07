@@ -1,6 +1,8 @@
 // API-39 (simple_animation.cpp) : what a scene keeps about the plays of its models (`Scene::play`, `playOn`, `playOver`,
 // `oro::Animation`). Inside `Scene::Owned` : it goes with the scene (its `onEnd` are never run once the scene is gone) and moves
-// with it at a reload. Lot 2 : a model has several plays at once, one per layer (0 : the whole body).
+// with it at a reload. Lot 2 : a model has several plays at once, one per layer. API-41 : layer 0 is the default animation
+// (`Default`, not a `Play` : it has no handle), layer 1 the plays of `play` ; both are the whole body of the engine player (its
+// layer 0) ; layers 2 and above are those of the engine. The rules of `playWhile` (`Rule`) make plays on layer 1.
 #pragma once
 
 #include <orosmo/anim/animated_model.hpp>
@@ -53,7 +55,7 @@ struct Play
     int layer = -1;                 // asked by `.layer(n)` ; -1 : none (`play` : the whole body ; the others : the smallest free)
     std::vector<std::string> keep;  // `.keep(...)` : clips `play` does not stop
     std::vector<std::string> bones; // `.bones({...})`
-    int placed = 0;                 // the layer it plays on
+    int placed = 0;                 // the layer it plays on (API-41 numbers : 1 the whole body, 2 and above the engine's)
     std::function<void(AnimationEnd)> onEnd;
     bool waiting = false;            // API-32 : the model waits for its file ; made on arrival
     bool ended = false;              // its natural end was said (it may still hold its last pose : layer 0)
@@ -62,6 +64,30 @@ struct Play
     orosmo::anim::Playback before{}; // what the model played before it : the chain makes it again from there
     std::uint64_t replacedBy = 0;    // the play that took its place (undone if the chain of that play changes it)
     std::uint64_t order = 0;         // when it was replaced : the order of the `Stopped` ends
+    std::uint64_t rule = 0;          // API-41 : made by this rule of `playWhile` (0 : by the game)
+    bool fromRule = false;           // made by a rule (kept at a reload, when the rules are dropped : the new rules may take it)
+};
+
+// API-41 : the default animation of a model (layer 0).
+struct Default
+{
+    std::string clip;
+    float fade = 0.0f;   // its fade in
+    float time = 0.0f;   // where it stood when a play covered it : it goes on from there
+    bool arrived = true; // false : asked before its model arrived (API-32), made then
+};
+
+// API-41 : a rule of `playWhile`.
+struct Rule
+{
+    std::uint64_t id = 0; // in this scene, from 1 ; the order of declaration
+    Entity model{};
+    std::string clip;
+    std::function<bool()> condition; // code of the game : dropped at a reload
+    float fade = 0.0f;
+    float speed = 1.0f;
+    int priority = 0;
+    std::uint64_t play = 0; // the play it made, while its clip plays because of it (0 : none)
 };
 
 struct Plays
@@ -72,6 +98,40 @@ struct Plays
     std::uint64_t order = 0;
     // Ends that are not natural (`Stopped`) of plays already gone, said at the next delivery, by `order`.
     std::vector<std::tuple<std::uint64_t, std::function<void(AnimationEnd)>, AnimationEnd>> stoppedEnds;
+    // API-41
+    std::map<std::uint64_t, Default> defaults;            // by model
+    std::map<std::uint64_t, AnimationEndPose> endPoses;   // by model ; absent : `HoldLastPose`
+    std::vector<Rule> rules;                              // in the order of declaration
+    std::uint64_t nextRule = 0;
+    std::vector<std::uint64_t> ended;                     // plays of layer 1 that ended in this picture, settled after the rules
+
+    Rule *rule(std::uint64_t id)
+    {
+        for (Rule &r : rules)
+            if (r.id == id)
+                return &r;
+        return nullptr;
+    }
+    bool hasRules(std::uint64_t model) const
+    {
+        for (const Rule &r : rules)
+            if (keyOf(r.model) == model)
+                return true;
+        return false;
+    }
+    // The live play of layer 1 of `model` (not waiting, not replaced) ; null : none (its default animation shows, if any).
+    Play *body(std::uint64_t model, std::uint64_t except = 0)
+    {
+        for (auto &[id, play] : byId)
+            if (id != except && keyOf(play.model) == model && play.placed == 1 && play.replacedBy == 0 && !play.waiting)
+                return &play;
+        return nullptr;
+    }
+    AnimationEndPose endPose(std::uint64_t model) const
+    {
+        const auto found = endPoses.find(model);
+        return found != endPoses.end() ? found->second : AnimationEndPose::HoldLastPose;
+    }
 
     // `play` is over without reaching its end : its `onEnd` is told `Stopped` ; the caller erases it.
     void stopped(Play &play)
@@ -106,10 +166,13 @@ struct Plays
         }
         return count;
     }
-    // The model is gone : its plays are forgotten (said `Stopped`).
+    // The model is gone : its plays are forgotten (said `Stopped`), its default animation, its setting and its rules too.
     void forget(std::uint64_t model)
     {
         (void)stopIf(model, [](const Play &) { return true; });
+        defaults.erase(model);
+        endPoses.erase(model);
+        std::erase_if(rules, [model](const Rule &r) { return keyOf(r.model) == model; });
     }
     // A stop on the model : the chains of its plays no longer make them again (settings change them in place).
     void settle(std::uint64_t model)
@@ -118,12 +181,17 @@ struct Plays
             if (keyOf(play.model) == model)
                 play.window = 0;
     }
-    // Reload of the scenes : no code of the old library is kept.
+    // Reload of the scenes : no code of the old library is kept. API-41 : the rules go (their conditions are code) ; the plays
+    // they made stay, without a rule : the rules set again in `reloaded()` take them over (or the next picture stops them).
     void dropCode()
     {
         for (auto &[id, play] : byId)
+        {
             play.onEnd = nullptr;
+            play.rule = 0;
+        }
         stoppedEnds.clear();
+        rules.clear();
     }
     static std::uint64_t keyOf(Entity entity) { return (static_cast<std::uint64_t>(entity.generation) << 32) | entity.index; }
 };

@@ -275,6 +275,24 @@ TEST_SUITE("assets/object_asset")
         CHECK_FALSE(as::isKtx2(s.shapeTexture)); // développement : le PNG source tel quel
     }
 
+    TEST_CASE("API-41 the animation keys of an object are kept, compiled or from source ; absent in an older file")
+    {
+        tests::TempDir dir;
+        const auto r = object(R"({"version":1,"shape":"cube","defaultAnimation":"respire","defaultAnimationFade":0.25,"animationEndPose":"rest"})", dir.path);
+        const auto c = tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(r, dir.path, fast()))));
+        const auto s = tests::valueOf(as::loadObjectSource(r, dir.path));
+        for (const auto *o : {&c, &s})
+        {
+            CHECK(o->defaultAnimation == "respire");
+            CHECK(o->defaultAnimationFade == doctest::Approx(0.25f));
+            CHECK(*o->endPose == as::EndPose::kRest);
+        }
+        const auto plain = object(R"({"version":1,"shape":"cube"})", dir.path);
+        const auto p = tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(plain, dir.path, fast()))));
+        CHECK(p.defaultAnimation.empty());
+        CHECK_FALSE(p.endPose.has_value());
+    }
+
     TEST_CASE("API-20 an animated object embeds the original glTF, applies the override on load and refuses autoLod")
     {
         tests::TempDir dir;

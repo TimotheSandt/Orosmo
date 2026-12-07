@@ -8,7 +8,7 @@ sidebar:
 Toutes les fonctions de l'API simple (`oro`), avec leur signature et leur comportement. Pour apprendre pas à pas : le guide
 [API simple](/guides/application/api-simple/). Signatures : `include/orosmo/app/simple.hpp` et `simple_audio.hpp` ; état du
 lot 28 (sons joués par leur nom avec `playSound`, salves de sons, transitions de scène), du lot 31 (`random`, `after`,
-`Sound::onEnd`) du lot 35 (`Random`, `repeat`, version finale du jeu), du lot 38 (`Timer`, noms lisibles des fichiers de préchargement) et de l'API-39, lots 1 et 2 (animation : `play` une fois, `Animation`, arrêts ; couches : `playOn`, `playOver`, `.layer`, `.keep`, `.bones`).
+`Sound::onEnd`) du lot 35 (`Random`, `repeat`, version finale du jeu), du lot 38 (`Timer`, noms lisibles des fichiers de préchargement) et de l'API-39, lots 1 et 2 (animation : `play` une fois, `Animation`, arrêts ; couches : `playOn`, `playOver`, `.layer`, `.keep`, `.bones`) et de l'API-41 (animation par défaut, `AnimationEndPose`, `playWhile`, nouveaux numéros des couches).
 
 Conventions de ce document :
 - **[FP]** : fil principal seulement. L'appel fait depuis un fil qui tourne seul (`every`, `startThread`, `Service`) est refusé :
@@ -575,13 +575,17 @@ Aucune rotation à la création (ni `Shape` ni `ModelDesc`) : `cube({...}).setRo
 
 | Signature | Rôle |
 | --- | --- |
-| `Animation play(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Joue le clip une fois depuis son début sur tout le corps (couche 0), à la place de tout ce que joue le modèle : coupe nette, ou fondu de `fadeSeconds` depuis ce qui était montré ; les autres couches descendent dans le même fondu, sauf les clips de `.keep(...)` ; avec `.layer(n)`, seule la couche `n` est remplacée. À la fin, la dernière pose est tenue. Lève une pause. Faux (`!play(...)`, message) : pas un modèle de la scène, clip absent, fondu négatif. |
-| `Animation playOn(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Joue le clip sur les seuls os qu'il anime (`.bones({...})` : moins), par-dessus ce que joue le modèle : le reste du corps continue. Plus petite couche libre à partir de 1 (`.layer(n)` : celle-là). Monte en `fadeSeconds` ; joué une fois, à sa fin il descend dans le même temps et sa couche redevient libre (`onEnd` : `Finished`). Faux : comme `play`. |
+| `Animation play(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Joue le clip une fois depuis son début sur tout le corps (couche 1), à la place de ce qu'il montrait : coupe nette, ou fondu de `fadeSeconds` depuis ce qui était montré ; l'animation par défaut (couche 0) se met en pause et reprend à la fin, là où elle était, avec le même fondu ; les couches 2 et plus descendent dans le même fondu, sauf les clips de `.keep(...)` ; avec `.layer(n)`, seule la couche `n` est remplacée. À la fin, sans animation par défaut : la dernière pose est tenue, ou la pose de repos (`setAnimationEndPose`). Lève une pause. Faux (`!play(...)`, message) : pas un modèle de la scène, clip absent, fondu négatif. |
+| `Animation playOn(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Joue le clip sur les seuls os qu'il anime (`.bones({...})` : moins), par-dessus ce que joue le modèle : le reste du corps continue. Plus petite couche libre à partir de 2 (`.layer(n)` : celle-là). Monte en `fadeSeconds` ; joué une fois, à sa fin il descend dans le même temps et sa couche redevient libre (`onEnd` : `Finished`). Faux : comme `play`. |
 | `Animation playOver(Entity model, const std::string &clip, float weight, float fadeSeconds = 0.0f)` | Ajoute le clip par-dessus ce que joue le modèle : ce qu'il bouge depuis sa première image, fois `weight` (0 : rien, 1 : tel que fait ; négatif ou non fini : refusé, faux). Couche, fin et `.bones` : comme `playOn`. |
 | `bool stopAnimation(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Arrête `clip` par son nom, sur toutes les couches où il joue : le corps vers la pose de repos du modèle (celle de son fichier), une couche vers rien, tout de suite ou par fondu. Clip qui ne joue pas : faux, rien de fait, une ligne en version de debug du jeu. |
-| `bool stopAnimations(Entity model, float fadeSeconds = 0.0f)` | Arrête ce que joue le modèle, toutes les couches ; même pose de repos. Faux : rien ne jouait. |
-| `std::string animation(Entity model) const` | Clip joué sur tout le corps, couche 0 (un clip joué une fois et fini compris) ; vide : aucun, ou fondu vers le repos. Modèle en attente (`desyncStart`) : le clip demandé. |
-| `std::string animation(Entity model, int layer) const` | Clip de la couche `layer` (0 : comme ci-dessus) ; vide : aucun, ou en train de descendre. Modèle en attente : le clip demandé avec `.layer(layer)`. |
+| `bool stopAnimations(Entity model, float fadeSeconds = 0.0f)` | Arrête ce que joue le modèle, toutes les couches ; même pose de repos. Faux : rien ne jouait. API-41 : sauf l'animation par défaut, qui reprend (faux si elle seule jouait). |
+| `bool setDefaultAnimation(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | API-41 : l'animation jouée quand rien d'autre ne joue (couche 0), en boucle, fondu d'entrée `fadeSeconds`. Mise en pause par `play`, reprise à sa fin là où elle était. Même clip : rien ne change ; `""` la retire (fondu vers le repos) ; `stopAnimation` sur son nom l'arrête et la retire. Faux (message) : pas un modèle de la scène, clip absent. Fichier : `"defaultAnimation"`, `"defaultAnimationFade"`. |
+| `std::string defaultAnimation(Entity model) const` | API-41 : son nom ; vide : aucune. |
+| `PlayRule playWhile(Entity model, const std::string &clip, std::function<bool()> condition, float fadeSeconds = 0.0f)` | API-41 : tant que `condition` est vraie, joue `clip` en boucle sur la couche 1 (les couches 2 et plus continuent), fondu `fadeSeconds` ; fausse : le clip s'arrête avec ce fondu, l'animation par défaut reprend (sans elle : pose de repos). Voir `PlayRule` plus bas. Faux (message) : pas un modèle, clip absent, pas de condition, fondu négatif. |
+| `void setAnimationEndPose(Entity model, AnimationEndPose pose)` / `AnimationEndPose animationEndPoseOf(Entity model) const` | API-41 : fin d'un `play` joué une fois sans animation par défaut : `HoldLastPose` (défaut, la dernière pose) ou `RestPose` (fondu du `play` vers la pose de repos). Aussi `Entity::setAnimationEndPose`, `Group::setAnimationEndPose`, `"animationEndPose": "hold"` / `"rest"`. |
+| `std::string animation(Entity model) const` | Clip que montre tout le corps : celui de `play` (couche 1 ; un clip joué une fois et fini compris), sinon l'animation par défaut ; vide : aucun, ou fondu vers le repos. Modèle en attente (`desyncStart`) : le clip demandé. |
+| `std::string animation(Entity model, int layer) const` | Clip de la couche `layer` (API-41 : 0 l'animation par défaut, même en pause ; 1 le clip de `play`) ; vide : aucun, ou en train de descendre. Modèle en attente : le clip demandé avec `.layer(layer)`. |
 | `float animationTime(Entity model) const` | Temps du clip joué, en secondes (0 : aucun). |
 | `void pauseAnimation(Entity model)` / `void resumeAnimation(Entity model)` / `bool animationPaused(Entity model) const` | Pause : ni le temps ni un fondu n'avancent. |
 | `std::vector<std::string> animations(Entity model)` | Noms des clips. |
@@ -594,8 +598,8 @@ Aucune rotation à la création (ni `Shape` ni `ModelDesc`) : `cube({...}).setRo
 | `Animation speed(float speed) const` | Vitesse (1 : telle que faite ; 0 : immobile ; négative : à l'envers ; non finie : refusée, message). |
 | `Animation onEnd(std::function<void()> code) const` | Une fois, à la fin naturelle d'un clip joué une fois (jamais en boucle, ni après un arrêt ou un autre `play`). |
 | `Animation onEnd(std::function<void(AnimationEnd why)> code) const` | À chaque fin : `AnimationEnd::Finished`, ou `Stopped` (`stopAnimation`, `stopAnimations`, autre `play`, modèle détruit, clip absent à l'arrivée). |
-| `Animation layer(int layer) const` | Ne remplace que la couche `layer` (`play` : 0 ou plus ; `playOn` / `playOver` : 1 ou plus, sinon refusé, message). |
-| `Animation keep(const Clips &...clips) const` | `play` sans `.layer` : arrête tout sauf ces clips (`keep("respire", "regard")`) ; un clip gardé sur la couche 0 est remplacé quand même. Sur `playOn` / `playOver` : rien à garder (message en debug). |
+| `Animation layer(int layer) const` | Ne remplace que la couche `layer` (`play` : 1 ou plus, 0 est l'animation par défaut ; `playOn` / `playOver` : 2 ou plus ; sinon refusé, message). |
+| `Animation keep(const Clips &...clips) const` | `play` sans `.layer` : arrête tout sauf ces clips (`keep("respire", "regard")`) ; un clip gardé sur la couche 1 est remplacé quand même ; l'animation par défaut n'est jamais arrêtée par `play`. Sur `playOn` / `playOver` : rien à garder (message en debug). |
 | `Animation bones(std::vector<std::string> bones) const` | `playOn` / `playOver` : seulement ces os et ceux qui sont dessous, parmi ceux que le clip anime. Os absent : la lecture est défaite, faux, message. Sur `play` : refusé (message). |
 | `explicit operator bool() const` | La lecture a été acceptée (`if (!play(...))`). `bool ok = play(...)` ne compile pas : `static_cast<bool>` ou `auto`. |
 | `Entity model() const` | Le modèle. |
@@ -611,11 +615,33 @@ Aucune rotation à la création (ni `Shape` ni `ModelDesc`) : `cube({...}).setRo
   le clip est au repos (et le clip n'avance pas tant qu'il est montré). Seul le modèle dessiné avance : caché ou inactif, il ne
   finit pas son clip (G832).
 - **`desyncStart`** : `play`, ses réglages, la pause et les arrêts demandés avant l'arrivée du modèle sont faits à son arrivée.
-- **Couches** (lot 2) : la couche 0 est le corps entier ; les couches 1 et plus sont posées dessus dans l'ordre de leurs numéros.
+- **Couches** (lot 2 ; numéros de l'API-41) : 0 l'animation par défaut, 1 `play` (les deux sont le corps entier), 2 et plus
+  `playOn` / `playOver`, posées dessus dans l'ordre de leurs numéros. Avant l'API-41 : 0 était `play` et les couches libres
+  partaient de 1.
   Dans une couche, un nouveau clip monte pendant que l'ancien descend de là où il en était : pas de saut. Une pause vaut pour
   toutes les couches ; tout `play`, `playOn` ou `playOver` la lève. Les niveaux de détail portent les couches (un niveau sans
   le clip d'une couche la garde, sans effet).
-- Manques : G830 à G838, G850 à G856 ; décisions A123 et A125.
+- Manques : G830 à G838, G850 à G856, G870 à G879 ; décisions A123, A125 et A127.
+
+`class PlayRule` (API-41, rendue par `playWhile` ; se copie et se garde) :
+
+| Méthode | Rôle |
+| --- | --- |
+| `PlayRule priority(int priority) const` | Parmi les règles du modèle dont la condition est vraie, la plus haute priorité gagne (défaut 0 ; à égalité, la première déclarée). Changeable plus tard : prise à l'image suivante. |
+| `PlayRule speed(float speed) const` | Vitesse du clip (aussi pendant qu'il joue). |
+| `void stop() const` | Retire la règle ; son clip, s'il jouait par elle, s'arrête à l'image suivante (ou une autre règle prend la main). |
+| `bool playing() const` | Sa condition était vraie à la dernière image et son clip joue par elle. |
+| `explicit operator bool() const` | La règle existe encore (ni `stop()`, ni modèle détruit, ni scène partie, ni rechargement). |
+| `Entity model() const` | Le modèle. |
+
+- **Moment** : chaque image, sur le fil principal, après `update` de la scène et des moniteurs et après les `onEnd` dus,
+  avant que les modèles avancent. Conditions demandées par priorité décroissante puis ordre de déclaration, jusqu'à la première
+  vraie. D'une règle à l'autre : fondu direct (celui de la règle qui gagne) ; même clip : il continue.
+- **`play` explicite** : il l'emporte tant qu'il joue (conditions non demandées) ; à sa fin, les règles sont demandées avant de
+  revenir à l'animation par défaut. Un arrêt du clip d'une règle encore vraie ne dure qu'une image.
+- **Non demandées** : objet inactif, modèle en pause, modèle en attente de son fichier. **Retirées** : objet détruit, scène
+  quittée, rechargement des scènes (la condition est du code du jeu ; redonnez-les dans `reloaded()`, elles reprennent le clip
+  en cours s'il est le même).
 
 ### `Entity` : la poignée chaînable
 
@@ -635,6 +661,7 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Entity setRotation(Vec3 degrees) const` | `setRotation(e, d)` | Rotation absolue, degrés autour de X, puis Y, puis Z. |
 | `Entity rotate(Vec3 degrees) const` | `rotate(e, d)` | Tourne davantage, autour des axes du monde. |
 | `Entity setVisible(bool visible) const` | `setVisible(e, v)` | Caché : ni dessiné ni ombre ; garde sa place. Sans effet sur une lumière. |
+| `Entity setAnimationEndPose(AnimationEndPose pose) const` / `AnimationEndPose animationEndPose() const` | `setAnimationEndPose(e, p)` / `animationEndPoseOf(e)` | API-41 : modèles ; fin d'un `play` sans animation par défaut (`HoldLastPose`, défaut ; `RestPose`). |
 | `Entity setActive(bool active) const` | `setActive(e, a)` | Lot 34. Inactif : gardé dans la scène sans effet (voir plus bas) ; `true` le reprend là où il était. Formes et modèles ; une lumière est refusée (message). |
 | `Entity setInstanced(bool instanced) const` | `setInstanced(e, i)`, `bool instancedOf(e) const` | Cubes, sphères, plans : dessinés avec les autres formes du même genre en un appel (défaut) ou seuls (`false`). Modèles et formes texturées : toujours seuls, `true` refusé (avertissement). §16. |
 | `Entity setShadow(Shadow flags) const` | `setShadow(e, f)` | Drapeaux d'ombre (§8). |
@@ -721,6 +748,7 @@ decor.add(vieilArbre);                                          // un objet de l
 | `Group setLod(std::vector<DetailLevel> levels) const` | Modèles ; chaque objet charge ses propres niveaux. |
 | `Group setShadowLod(std::vector<DetailLevel> levels) const` | Formes et modèles. |
 | `Group setVisible(bool visible) const` | |
+| `Group setAnimationEndPose(AnimationEndPose pose) const` | API-41 : `setAnimationEndPose` de chaque modèle qui n'a pas choisi lui-même. |
 | `Group setActive(bool active) const` / `bool active() const` | Lot 34 : `setActive` de chaque membre qui n'a pas choisi lui-même ; lumières non concernées. `active()` : ce que le groupe définit (vrai s'il ne définit rien). |
 | `Group unset(GroupSetting setting) const` | Le groupe ne définit plus ce réglage ; les objets **gardent** leur valeur du moment. |
 | `Group move(Position delta) const` | Décale chaque objet (sauf ceux accrochés à un autre objet du groupe, qui le suivent). |
@@ -729,7 +757,7 @@ decor.add(vieilArbre);                                          // un objet de l
 | `void dissolve() const` | Le groupe seulement ; les objets restent tels quels. |
 | `friend bool operator==(const Group &, const Group &)` | Même groupe (pas deux homonymes de scènes différentes). |
 
-`GroupSetting` : `Cast, Static, Dedicated, ShadowDistance, ShadowLod, Lod, Visible, Receive, Active`.
+`GroupSetting` : `Cast, Static, Dedicated, ShadowDistance, ShadowLod, Lod, Visible, Receive, Active, AnimationEndPose` (API-41).
 
 `setVisible` et `setActive` sont deux réglages à part : un membre est dessiné s'il est visible **et** actif. Le groupe qui
 cache ses membres ne les rend pas inactifs, et l'inverse ; chacun suit la règle « l'objet l'emporte » de son côté.

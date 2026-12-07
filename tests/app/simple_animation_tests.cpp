@@ -7,6 +7,7 @@
 // Lot 2 (couches) : `playOn` (os du clip, `.bones`), `playOver` (additif, poids), plus petite couche libre, `.layer(n)`, `play` qui
 // arrête tout sauf `.keep(...)`, arrêt par nom sur toute couche, fin d'une couche (fondu de sortie, `onEnd`), chaîne dans
 // n'importe quel ordre, os inconnu, pause, niveaux de détail et `desyncStart` avec des couches.
+// API-41 : numéros des couches (0 l'animation par défaut, 1 `play`, 2 et plus `playOn` / `playOver`) : les tests du lot 2 suivent.
 // GPU (headless) : OpenGL et Vulkan. Harnais en `GameBuild::Debug` (les messages de debug sont dits).
 #include <doctest/doctest.h>
 
@@ -687,27 +688,29 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(p != nullptr);
             d.frames(30);
 
-            // playOn : the elbow only (the bone « bend » animates), on layer 1 ; the shoulder goes on with « twist ».
+            // playOn : the elbow only (the bone « bend » animates), on layer 2 (API-41 : the smallest free from 2) ; the shoulder goes on with « twist ».
             const Animation on = s.playOn(arm, "bend");
             REQUIRE(on);
-            CHECK(p->layers() == std::vector<int>{1});
+            CHECK(p->layers() == std::vector<int>{2});
             CHECK(s.animation(arm) == "twist");
-            CHECK(s.animation(arm, 1) == "bend");
-            CHECK(s.animation(arm, 2).empty());
+            CHECK(s.animation(arm, 1) == "twist"); // API-41 : layer 1, the play of the whole body
+            CHECK(s.animation(arm, 0).empty());    // no default animation
+            CHECK(s.animation(arm, 2) == "bend");
+            CHECK(s.animation(arm, 3).empty());
             const float shoulder = angleOf(p->pose().nodes[1].rotation);
             d.frames(15);
-            CHECK(angleOf(p->pose().nodes[2].rotation) == doctest::Approx(kBendAngle * p->layerTime(1)).epsilon(0.01));
+            CHECK(angleOf(p->pose().nodes[2].rotation) == doctest::Approx(kBendAngle * p->layerTime(2)).epsilon(0.01));
             CHECK(angleOf(p->pose().nodes[1].rotation) == doctest::Approx(shoulder + kTwistAngle * 0.25f).epsilon(0.05));
 
-            // playOver : « twist » added to the shoulder at half its weight (layer 2), over the whole body's « twist ».
+            // playOver : « twist » added to the shoulder at half its weight (layer 3), over the whole body's « twist ».
             REQUIRE(s.playOver(arm, "twist", 0.5f));
-            CHECK(p->layers() == std::vector<int>{1, 2});
+            CHECK(p->layers() == std::vector<int>{2, 3});
             d.frames(12);
-            CHECK(angleOf(p->pose().nodes[1].rotation) == doctest::Approx(kTwistAngle * (p->currentTime() + 0.5f * p->layerTime(2))).epsilon(0.01));
+            CHECK(angleOf(p->pose().nodes[1].rotation) == doctest::Approx(kTwistAngle * (p->currentTime() + 0.5f * p->layerTime(3))).epsilon(0.01));
 
-            // By name, on whatever layer : « bend » (layer 1), then « twist » (the whole body and layer 2).
+            // By name, on whatever layer : « bend » (layer 2), then « twist » (the whole body and layer 3).
             CHECK(s.stopAnimation(arm, "bend"));
-            CHECK(p->layers() == std::vector<int>{2});
+            CHECK(p->layers() == std::vector<int>{3});
             CHECK(angleOf(p->pose().nodes[2].rotation) == doctest::Approx(0.0f));
             CHECK(s.stopAnimation(arm, "twist"));
             CHECK(s.animation(arm).empty());
@@ -717,18 +720,22 @@ TEST_SUITE("app/simple/gpu")
             CHECK_FALSE(s.stopAnimation(arm, "bend"));
             CHECK(notPlaying.now() == 1);
 
-            // The smallest free layer, unless `.layer(n)` ; `.layer(0)` is refused for playOn (logged, it stays where it is).
-            CHECK(s.playOn(arm, "bend").layer(3));
+            // The smallest free layer from 2, unless `.layer(n)` ; `.layer(0)` and `.layer(1)` are refused for playOn (logged, it
+            // stays where it is).
+            CHECK(s.playOn(arm, "bend").layer(4));
             CHECK(s.playOn(arm, "twist"));
             CHECK(s.playOver(arm, "bend", 1.0f));
-            CHECK(p->layers() == std::vector<int>{1, 2, 3});
-            const Said39 layer0{"goes on layer 1 or above, not 0"};
+            CHECK(p->layers() == std::vector<int>{2, 3, 4});
+            const Said39 layer0{"goes on layer 2 or above, not 0"};
+            const Said39 layer1{"goes on layer 2 or above, not 1"};
             s.playOn(arm, "bend").layer(0);
+            s.playOver(arm, "bend", 1.0f).layer(1);
             CHECK(layer0.now() == 1);
-            CHECK(p->layers() == std::vector<int>{1, 2, 3, 4});
+            CHECK(layer1.now() == 1);
+            CHECK(p->layers() == std::vector<int>{2, 3, 4, 5, 6});
             CHECK_FALSE(s.playOver(arm, "bend", -1.0f));
             CHECK_FALSE(s.playOn(arm, "nope"));
-            CHECK(p->layers() == std::vector<int>{1, 2, 3, 4});
+            CHECK(p->layers() == std::vector<int>{2, 3, 4, 5, 6});
             CHECK(s.stopAnimations(arm));
             CHECK(p->layerStack().empty());
             CHECK(d.application->device().validationErrorCount() == 0);
@@ -763,39 +770,41 @@ TEST_SUITE("app/simple/gpu")
 
             // `keep` : the whole body fades to « twist » again, the layer of « bend » goes on (several names : keep("a", "b")).
             s.play(arm, "twist", 0.2f).loop().keep("bend", std::string("regard"));
-            CHECK(p->layers() == std::vector<int>{1});
-            CHECK(s.animation(arm, 1) == "bend");
+            CHECK(p->layers() == std::vector<int>{2});
+            CHECK(s.animation(arm, 2) == "bend");
             CHECK(p->inTransition());
             d.frames(2);
             CHECK(whys.empty());
 
-            // `.layer(1)` : only layer 1 is replaced (its play is told Stopped), the whole body goes on.
-            s.play(arm, "bend").layer(1).loop();
+            // `.layer(2)` : only layer 2 is replaced (its play is told Stopped), the whole body goes on. `.layer(0)` : refused.
+            const Said39 layer0{"layer 0 is the default animation"};
+            s.play(arm, "bend").layer(2).loop().layer(0);
+            CHECK(layer0.now() == 1);
             CHECK(s.animation(arm) == "twist");
-            CHECK(s.animation(arm, 1) == "bend");
+            CHECK(s.animation(arm, 2) == "bend");
             CHECK(p->layerStack().playback().front().clips.back().options.bones == an::LayerBones::kAll);
             d.frames(2);
             CHECK(whys == std::vector<AnimationEnd>{AnimationEnd::Stopped});
 
             // Without `keep` : every layer fades out over the fade of `play`.
-            CHECK(s.playOn(arm, "bend").layer(2).loop());
-            CHECK(p->layers() == std::vector<int>{1, 2});
+            CHECK(s.playOn(arm, "bend").layer(3).loop());
+            CHECK(p->layers() == std::vector<int>{2, 3});
             s.play(arm, "bend", 0.2f);
             CHECK(p->layers().empty());
-            CHECK(p->layerInTransition(1));
             CHECK(p->layerInTransition(2));
+            CHECK(p->layerInTransition(3));
             d.frames(15);
             CHECK(p->layerStack().empty());
             CHECK(s.animation(arm) == "bend");
 
             // The same settings in two orders : the same layer, the same play, the same pose.
-            s.playOn(a, "bend", 0.2f).layer(2).bones({"elbow"}).loop();
-            s.playOn(b, "bend", 0.2f).loop().bones({"elbow"}).layer(2);
+            s.playOn(a, "bend", 0.2f).layer(3).bones({"elbow"}).loop();
+            s.playOn(b, "bend", 0.2f).loop().bones({"elbow"}).layer(3);
             const an::AnimatedModel *pa = d.player(a);
             const an::AnimatedModel *pb = d.player(b);
             for (const an::AnimatedModel *x : {pa, pb})
             {
-                CHECK(x->layers() == std::vector<int>{2});
+                CHECK(x->layers() == std::vector<int>{3});
                 const an::LayerClip c = x->layerStack().playback().front().clips.back(); // une copie : playback() rend une valeur
                 CHECK(c.clip == "bend");
                 CHECK(c.options.play.loop == an::LoopMode::kLoop);
@@ -810,7 +819,7 @@ TEST_SUITE("app/simple/gpu")
             const Said39 noBone{"no bone named 'nope'"};
             CHECK_FALSE(s.playOn(a, "twist").bones({"nope"}));
             CHECK(noBone.now() == 1);
-            CHECK(pa->layers() == std::vector<int>{2});
+            CHECK(pa->layers() == std::vector<int>{3});
             const Said39 whole{"moves the whole body"};
             s.play(b, "twist").loop().bones({"elbow"});
             CHECK(whole.now() == 1);
@@ -821,7 +830,7 @@ TEST_SUITE("app/simple/gpu")
             const Said39 late{"Animation::layer: only in the picture of playOn"};
             kept.layer(5);
             CHECK(late.now() == 1);
-            CHECK(pb->layers() == std::vector<int>{1});
+            CHECK(pb->layers() == std::vector<int>{2});
             kept.speed(2.0f); // in place
             CHECK(pb->layerStack().playback().front().clips.back().options.play.speed == 2.0f);
             CHECK(d.game.error().empty());
@@ -855,7 +864,7 @@ TEST_SUITE("app/simple/gpu")
             CHECK(ended == 1);
             d.frames(8);
             CHECK(p->layerStack().empty());
-            CHECK(s.animation(arm, 1).empty());
+            CHECK(s.animation(arm, 2).empty());
             CHECK(angleOf(p->pose().nodes[2].rotation) == doctest::Approx(0.0f));
             CHECK(s.animation(arm) == "twist");
 
@@ -864,14 +873,14 @@ TEST_SUITE("app/simple/gpu")
             s.playOver(arm, "bend", 0.5f).loop();
             d.frames(3);
             s.pauseAnimation(arm);
-            const float t1 = p->layerTime(1);
-            const float t2 = p->layerTime(2);
+            const float t1 = p->layerTime(2);
+            const float t2 = p->layerTime(3);
             d.frames(5);
-            CHECK(p->layerTime(1) == t1);
-            CHECK(p->layerTime(2) == t2);
+            CHECK(p->layerTime(2) == t1);
+            CHECK(p->layerTime(3) == t2);
             s.resumeAnimation(arm);
             d.frames(2);
-            CHECK(p->layerTime(1) > t1);
+            CHECK(p->layerTime(2) > t1);
 
             // stopAnimations : the whole body and every layer, faded ; then nothing.
             CHECK(s.stopAnimations(arm, 0.2f));
@@ -920,8 +929,8 @@ TEST_SUITE("app/simple/gpu")
             d.frames(12);
             const an::AnimatedModel *level = d.player(tree);
             REQUIRE(level != nullptr);
-            CHECK(level->layers() == std::vector<int>{1});
-            const float time = level->layerTime(1);
+            CHECK(level->layers() == std::vector<int>{2});
+            const float time = level->layerTime(2);
             CHECK(time > 0.1f);
 
             s.placeCamera({0.0f, 0.0f, -4.0f}, {0.0f, 0.0f, -1.0f}); // 1 m : the model itself
@@ -929,8 +938,8 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(d.shownHandle(tree) != far);
             const an::AnimatedModel *own = d.player(tree);
             REQUIRE(own != nullptr);
-            CHECK(own->layers() == std::vector<int>{1});
-            CHECK(own->layerTime(1) == doctest::Approx(time + 1.0f / 60.0f).epsilon(0.05));
+            CHECK(own->layers() == std::vector<int>{2});
+            CHECK(own->layerTime(2) == doctest::Approx(time + 1.0f / 60.0f).epsilon(0.05));
             CHECK(own->current() == "twist");
             CHECK(s.stopAnimation(tree, "bend"));
             s.placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f});
