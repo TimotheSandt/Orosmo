@@ -143,6 +143,14 @@ struct GameSource
     }
 };
 
+// API-40 : bloom de la scène (`Application::setBloom`).
+enum class BloomMode : std::uint8_t
+{
+    kOff,  // aucun (défaut) : ni effet ni changement de format, image identique au pixel
+    kAuto, // seulement aux images où quelque chose de visible brille (`SceneRenderStats::glowing`)
+    kOn,   // toujours
+};
+
 // Usine de périphérique (défaut : `rhi::createDevice`) ; un test la remplace pour provoquer un échec de backend.
 using DeviceFactory = std::function<core::Result<std::unique_ptr<rhi::Device>>(const rhi::DeviceDesc &)>;
 
@@ -286,6 +294,13 @@ class Application
     // (`kCrowd`) suivent le `time` de leurs composants, que le jeu fait avancer.
     void pauseAnimations(bool paused) noexcept;
     bool animationsPaused() const noexcept;
+    // API-40 : bloom (REN-18, `renderer::BloomFeature`), décidé avant chaque image. Créé la première fois qu'il sert (avec `hdr`,
+    // le tonemapping de la création est alors refait après lui, mêmes réglages). Sans `hdr`, la scène passe en RGBA16F, suivie
+    // d'un tonemapping « clamp » sans sRGB (couleurs inchangées, bornées à [0, 1]) seulement aux images où il est actif ; sinon
+    // elle reste en RGBA8, sans effet de plus.
+    void setBloom(BloomMode mode) noexcept;
+    BloomMode bloom() const noexcept;
+    bool bloomActive() const noexcept; // appliqué à la dernière image
 
     // ── Scène ─────────────────────────────────────────────────────────────────
     scene::World &world() noexcept;

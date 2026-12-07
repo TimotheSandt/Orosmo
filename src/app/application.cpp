@@ -201,6 +201,13 @@ struct Application::Impl
     std::unique_ptr<renderer::SceneRenderer> scene;
     std::unique_ptr<renderer::CanvasRenderer> canvas;
     renderer::ShadowFeature *shadows = nullptr;
+    // API-40 : bloom (créé la première fois qu'il sert ; avec `hdr`, à la création, avant le tonemapping).
+    std::shared_ptr<renderer::PostContext> post;
+    renderer::BloomFeature *bloom = nullptr;
+    renderer::TonemapFeature *bloomTonemap = nullptr; // sans `hdr` : retour en [0, 1] sans changer les couleurs
+    renderer::TonemapFeature *hdrTonemap = nullptr;   // avec `hdr` : celui de la création (refait après le bloom)
+    BloomMode bloomMode = BloomMode::kOff;
+    bool bloomOn = false;
     std::unique_ptr<assets::ModelLoader> loader;
     SceneResources resources;
     std::unique_ptr<sim::Simulation> simulation;
@@ -355,15 +362,100 @@ struct Application::Impl
         {
             if (auto format = scene->setSceneColorFormat(rhi::Format::kRGBA16Float); !format)
                 return makeError(format.error().code, "HDR: " + format.error().message);
-            auto post = renderer::PostContext::create(*context);
-            if (!post)
-                return makeError(post.error().code, "tonemapping: " + post.error().message);
-            auto tonemap = renderer::TonemapFeature::create(*post);
+            auto made = renderer::PostContext::create(*context);
+            if (!made)
+                return makeError(made.error().code, "tonemapping: " + made.error().message);
+            post = std::move(*made);
+            auto tonemap = renderer::TonemapFeature::create(post);
             if (!tonemap)
                 return makeError(tonemap.error().code, "tonemapping: " + tonemap.error().message);
-            if (auto added = scene->addFeature(std::move(*tonemap)); !added)
+            auto added = scene->addFeature(std::move(*tonemap));
+            if (!added)
                 return makeError(added.error().code, "tonemapping: " + added.error().message);
+            hdrTonemap = static_cast<renderer::TonemapFeature *>(*added);
         }
+        return {};
+    }
+
+    // API-40 : l'effet de bloom, éteint, enregistré à la suite des plugins déjà là ; avec `hdr`, le tonemapping de la création
+    // est refait après lui (mêmes réglages), le bloom devant être ajouté à la scène HDR avant.
+    core::Result<> addBloom()
+    {
+        if (!post)
+        {
+            auto made = renderer::PostContext::create(*context);
+            if (!made)
+                return makeError(made.error().code, "bloom: " + made.error().message);
+            post = std::move(*made);
+        }
+        auto made = renderer::BloomFeature::create(post);
+        if (!made)
+            return makeError(made.error().code, "bloom: " + made.error().message);
+        // Ce qui dépasse le blanc rayonne (une lueur, un reflet très fort) ; une surface éclairée ordinaire, à peine.
+        renderer::BloomSettings &tuned = (*made)->settings();
+        tuned.threshold = 1.0f;
+        tuned.knee = 0.25f;
+        tuned.intensity = 0.12f;
+        (*made)->setEnabled(false);
+        auto added = scene->addFeature(std::move(*made));
+        if (!added)
+            return makeError(added.error().code, "bloom: " + added.error().message);
+        bloom = static_cast<renderer::BloomFeature *>(*added);
+        if (hdrTonemap != nullptr)
+        {
+            const renderer::TonemapSettings kept = hdrTonemap->settings();
+            const bool enabled = hdrTonemap->enabled();
+            scene->removeFeature(renderer::TonemapFeature::kName); // hors d'une image : retiré tout de suite
+            hdrTonemap = nullptr;
+            auto tonemap = renderer::TonemapFeature::create(post);
+            if (!tonemap)
+                return makeError(tonemap.error().code, "tonemapping: " + tonemap.error().message);
+            (*tonemap)->settings() = kept;
+            (*tonemap)->setEnabled(enabled);
+            auto again = scene->addFeature(std::move(*tonemap));
+            if (!again)
+                return makeError(again.error().code, "tonemapping: " + again.error().message);
+            hdrTonemap = static_cast<renderer::TonemapFeature *>(*again);
+        }
+        return {};
+    }
+
+    // API-40 : avant `beginFrame` de la scène, le bloom de cette image (format de la scène compris, pris par ce `beginFrame`).
+    core::Result<> syncBloom()
+    {
+        const bool wanted = bloomMode == BloomMode::kOn || (bloomMode == BloomMode::kAuto && system && system->stats().glowing > 0);
+        if (wanted == bloomOn)
+            return {};
+        if (wanted && bloom == nullptr)
+        {
+            if (auto added = addBloom(); !added)
+                return added;
+            if (!settings.hdr)
+            {
+                auto tonemap = renderer::TonemapFeature::create(post);
+                if (!tonemap)
+                    return makeError(tonemap.error().code, "bloom: " + tonemap.error().message);
+                renderer::TonemapSettings &plain = (*tonemap)->settings();
+                plain.tonemapper = renderer::Tonemapper::kClamp; // les couleurs de la scène RGBA8, bornées de même
+                plain.encodeSrgb = false;
+                plain.exposureEv = 0.0f;
+                plain.useAutoExposure = false;
+                (*tonemap)->setEnabled(false);
+                auto added = scene->addFeature(std::move(*tonemap));
+                if (!added)
+                    return makeError(added.error().code, "bloom: " + added.error().message);
+                bloomTonemap = static_cast<renderer::TonemapFeature *>(*added);
+            }
+        }
+        if (bloom == nullptr)
+            return {};
+        bloom->setEnabled(wanted);
+        if (bloomTonemap != nullptr)
+            bloomTonemap->setEnabled(wanted);
+        if (!settings.hdr)
+            if (auto format = scene->setSceneColorFormat(wanted ? rhi::Format::kRGBA16Float : rhi::Format::kRGBA8Unorm); !format)
+                return makeError(format.error().code, "bloom: " + format.error().message);
+        bloomOn = wanted;
         return {};
     }
 
@@ -703,6 +795,8 @@ core::Result<bool> Application::frame()
     if (auto updated = s.system->update(s.animationsPaused ? 0.0f : dt); !updated)
         return std::unexpected(updated.error());
     (void)s.system->applyCamera(s.camera); // sans caméra dans la scène : celle de l'application
+    if (auto bloomed = s.syncBloom(); !bloomed) // API-40 : avant `beginFrame` (format de la scène)
+        return std::unexpected(bloomed.error());
 
     auto encoder = s.device->createCommandEncoder();
     core::Result<> ok = s.system->dispatch(*encoder); // skinning en compute : hors passe, avant beginFrame (A75.2)
@@ -877,6 +971,9 @@ bool Application::gamepadNavigation() const noexcept { return impl_->gamepadNavi
 void Application::pauseSimulation(bool paused) noexcept { impl_->paused = paused; }
 bool Application::simulationPaused() const noexcept { return impl_->paused; }
 void Application::pauseAnimations(bool paused) noexcept { impl_->animationsPaused = paused; }
+void Application::setBloom(BloomMode mode) noexcept { impl_->bloomMode = mode; }
+BloomMode Application::bloom() const noexcept { return impl_->bloomMode; }
+bool Application::bloomActive() const noexcept { return impl_->bloomOn; }
 bool Application::animationsPaused() const noexcept { return impl_->animationsPaused; }
 
 scene::World &Application::world() noexcept { return impl_->simulation->world(); }
