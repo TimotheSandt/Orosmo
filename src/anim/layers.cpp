@@ -436,11 +436,15 @@ std::vector<int> LayerStack::playing() const
     return out;
 }
 
-int LayerStack::freeLayer() const
+int LayerStack::freeLayer(int from) const
 {
-    int layer = 1;
-    for (const Layer &l : layers_) // triées : le premier trou
+    int layer = std::max(from, 1);
+    for (const Layer &l : layers_) // triées : le premier trou à partir de `from`
     {
+        if (l.index < layer)
+        {
+            continue;
+        }
         if (l.index != layer)
         {
             break;

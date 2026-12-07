@@ -111,8 +111,9 @@ class LayerStack
     bool empty() const noexcept { return layers_.empty(); }
     // Couches qui jouent un clip (pas celles qui descendent vers rien), dans l'ordre.
     std::vector<int> playing() const;
-    // La plus petite couche >= 1 sans rien (ni clip ni fondu de sortie).
-    int freeLayer() const;
+    // La plus petite couche >= `from` (et >= 1) sans rien (ni clip ni fondu de sortie). API-41 : `from` (l'API simple garde la
+    // couche 1 pour `play`, ses couches libres partent de 2).
+    int freeLayer(int from = 1) const;
     const std::string &clip(int layer) const; // vide : aucun
     float time(int layer) const;
     bool inTransition(int layer) const;
