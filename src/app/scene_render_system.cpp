@@ -576,7 +576,7 @@ struct SceneRenderSystem::Impl
             .each(
                 [&](scene::Entity, scene::Transform &t, LightComponent &c)
                 {
-                    if (c.type == renderer::LightType::kNone)
+                    if (c.type == renderer::LightType::kNone || !c.enabled) // API-40 : éteinte, comme absente
                         return;
                     if (c.type == renderer::LightType::kAmbient)
                     {
@@ -679,11 +679,28 @@ core::Result<> SceneRenderSystem::update(float dt)
                 return;
         s.singleModels.push_back(handle);
     };
+    // API-40 : ce qui brille et sera dessiné (lueur propre, ou matériau qui émet), pour le bloom automatique.
+    std::uint32_t glowing = 0;
+    const auto glows = [](const core::Vec4 &glow) { return glow.x > 0.0f || glow.y > 0.0f || glow.z > 0.0f; };
+    const auto emits = [&s](core::Handle<anim::AnimatedModel> handle)
+    {
+        anim::AnimatedModel *model = s.resources->animatedModels.get(handle);
+        if (model == nullptr)
+            return false;
+        for (const auto &material : model->renderModel().materials())
+            if (material && (material->params().emissive.x > 0.0f || material->params().emissive.y > 0.0f || material->params().emissive.z > 0.0f))
+                return true;
+        return false;
+    };
     s.world->view(s.types.animatedModel)
         .each(
             [&](scene::Entity, AnimatedModelComponent &c)
             {
-                if (!c.visible || c.mode != DrawMode::kSingle)
+                if (!c.visible)
+                    return;
+                if (c.mode == DrawMode::kSingle && c.glow.w > 0.0f ? glows(c.glow) : emits(c.model))
+                    ++glowing;
+                if (c.mode != DrawMode::kSingle)
                     return;
                 play(c.model);
                 play(c.shadowModel); // avance même sans projeter : il reste à l'heure du modèle
@@ -692,9 +709,12 @@ core::Result<> SceneRenderSystem::update(float dt)
         .each(
             [&](scene::Entity, MeshRenderer &c)
             {
+                if (c.visible && c.mode == DrawMode::kSingle && glows(c.glow))
+                    ++glowing;
                 if (c.visible && c.castShadows)
                     play(c.shadowModel);
             });
+    s.stats.glowing = glowing;
     for (const auto &handle : s.singleModels)
     {
         if (auto updated = s.resources->animatedModels.get(handle)->update(dt); !updated)
@@ -742,8 +762,10 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
 {
     Impl &s = *impl_;
     const std::uint32_t lightCount = s.stats.lights;
+    const std::uint32_t glowing = s.stats.glowing;
     s.stats = {};
     s.stats.lights = lightCount;
+    s.stats.glowing = glowing;
     s.forgetStale();
     s.resetCasterUse();
     s.prepareQueued(scene);
@@ -833,6 +855,7 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                 mesh->setHistorySlot(drawsOfMesh[mesh]++);
                 mesh->setModelMatrix(model);
                 mesh->setReceivesShadows(c.receiveShadows); // par dessin : le maillage peut être partagé
+                mesh->setGlow(c.glow);                      // API-40 : de même
                 if (auto drawn = scene.drawMesh(*mesh); !drawn)
                 {
                     failure = drawn;
@@ -914,7 +937,10 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                 model->setTransform(world);
                 assets::RenderModel &drawable = model->renderModel(); // par dessin : le modèle peut être partagé
                 for (std::size_t i = 0; i < drawable.meshCount(); ++i)
+                {
                     drawable.mesh(i).setReceivesShadows(c.receiveShadows);
+                    drawable.mesh(i).setGlow(c.glow); // API-40
+                }
                 if (c.castShadows && s.shadows != nullptr) // a proxy has placed its own
                     if (auto placed = s.placeModelCasters(c.model, *model); !placed)
                     {

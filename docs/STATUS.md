@@ -627,6 +627,34 @@ fin d'une couche / pause / `stopAnimations`, niveaux de détail et `desyncStart`
 `ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-39*"` dans `apps/demo`. Non vérifié : Windows et macOS (G856),
 clang-format (absent du poste), essai dans une vraie fenêtre.
 
+Lot API-40 (branche `feat/API-40-lumieres`, depuis `feat/API-40-41-integration` 06ab3df5, décisions de l'auteur du
+2026-12-06) : lumières, lueur, bloom, G810. **Fait** : lumière inactive (`app::LightComponent::enabled`, ignorée par
+`SceneRenderSystem::syncLights` : ni lumière, ni vue d'ombre, ni place dans l'atlas ; réglages gardés), `Entity::setActive` et
+`Group::setActive` l'acceptent (remplace A119 §8), `ObjectInfo::active` et F12 la disent inactive ; projecteur
+`Scene::spotLight(position, direction, angle, couleur, force, portée)`, `setSpotAngle`, `setSpotSoftness`, `ObjectKind::SpotLight`
+(« spot light »), ombre du projecteur avec les réglages du soleil ; lueur `Entity::setGlow` / `removeGlow`, `Shape::glow`
+(`MeshRenderer::glow`, `AnimatedModelComponent::glow`, `renderer::Mesh::setGlow` : demi-flottants du bloc du modèle, lus par
+`mesh.vert`, `mesh_textured.vert`, `mesh_pbr.vert`, ajoutés dans `mesh.frag`, à la place de l'émission dans `mesh_pbr.frag`),
+émission glTF prise par défaut, clé `material.glow` des `*.object.json` (`assets::GlowDesc`, META `glow`) ; bloom
+`Game::setBloom(Bloom::Auto|On|Off)` (Auto par défaut) sur `Application::setBloom(BloomMode)` / `bloomActive` (effet créé au
+premier usage, `SceneRenderStats::glowing`) ; G810 : `Game::dropUnasked` libère à la fin de `desyncStart` ce que le fichier
+appris a préparé et qui n'est pas demandé. Décisions : A126 (à confirmer). Manques : G860 à G869 (G790 pour les lumières et
+G810 traités). Tests : `tests/app/simple_light_tests.cpp` (7 cas `app/simple/gpu`, OpenGL et Vulkan : lumière inactive et
+ombre, point / projecteur / ambiante / groupe, F12, projecteur, lueur des formes, émission glTF, bloom dont « rien ne luit :
+image identique à `Off` » octet pour octet), `tests/app/simple_learn_tests.cpp` (`API-40 (G810)`, première scène et scène
+préparée d'avance), `tests/app/simple_active_tests.cpp` (lumière inactive, lumière d'un groupe), `tests/assets/object_desc_tests.cpp`
+et `object_asset_tests.cpp` (`material.glow`). Résultats (Linux, GCC 13.3, Intel Arc, Mesa, 2026-12-06/07, `-j14`) : `make
+all-debug` sans avertissement ; tests unitaires (binaire lancé hors du verrou, `ENGINE_TEST_NO_GPU=1`, suites GPU exclues)
+707 / 707 cas (319 652 assertions) ; suites GPU de `make demo-test-gpu` (`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan) :
+`renderer/*` 219 / 219 cas (68 651 assertions), les autres 327 cas verts, dont trois lancés une seconde fois seuls (un blocage
+de `FrameData (REN-03)` et de `API-02 random colours` sous la charge des autres agents, `PLAT-01 the framebuffer size` dans une
+vraie fenêtre redimensionnée par le compositeur), aucun message de validation ; ASan + UBSan (après `make fclean` et `make
+demo-fclean`) sur `app/simple*`, `app/application*`, `assets/*` : 336 / 336 cas (dont les 10 cas `API-40`), aucun message ;
+`make check` vert ; `make cui-test` vert (35 + 18 cas) ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site : `npm run build`
+(79 pages), `check-links` (7 885 liens), `check-anchors` (2 420 ancres) verts (`check-extraits` n'existe pas sur cette
+branche). Démo : guide du site « Projecteurs, lueur et bloom (API-40) » ; tests : `ENGINE_TEST_REQUIRE_GPU=1
+./bin/tests/tests -tc="*API-40*"` dans `apps/demo`. Non vérifié : Windows et macOS (G868), clang-format (absent du poste),
+essai dans une vraie fenêtre.
 Lot API-41 (branche `feat/API-41-animation-defaut`, depuis `feat/API-40-41-integration` 06ab3df5, décisions de l'auteur du
 2026-12-06) : animation par défaut, fin de clip réglable, `playWhile`. **Fait** : numéros des couches de l'API simple (0
 l'animation par défaut, 1 `play`, 2 et plus `playOn` / `playOver` ; `LayerStack::freeLayer(from)`) ; `setDefaultAnimation` /

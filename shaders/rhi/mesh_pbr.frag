@@ -192,6 +192,10 @@ void main()
 #ifdef OROSMO_PBR_EMISSIVE_MAP
     emission *= texture(emissiveMap, uv).rgb;
 #endif
+    if (drawGlow.a > 0.0)
+    {
+        emission = drawGlow.rgb; // API-40 : la lueur du dessin remplace l'émission du matériau (Mesh::setGlow)
+    }
     vec3 n = shadingNormal();
 
 #ifdef OROSMO_PBR_UNLIT

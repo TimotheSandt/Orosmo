@@ -39,6 +39,9 @@ layout(location = 6) flat out uint objectId;
 // API-24 : réglages d'ombre de l'objet lus par shadow_receiver.glsl (bit 0 : ne reçoit pas d'ombre) ; toujours écrit, que le
 // fragment shader soit récepteur ou non.
 layout(location = 9) flat out uint shadowFlags;
+// API-40 : lueur du dessin (Mesh::setGlow, `info.z` et `info.w` : demi-flottants) lue par shadow_flags.glsl : rgb ajouté à la
+// couleur, a > 0 : remplace l'émission du matériau PBR. Toujours écrite.
+layout(location = 10) flat out vec4 drawGlow;
 
 void main()
 {
@@ -46,6 +49,7 @@ void main()
     normal = mat3(model.normalMatrix) * aNormal;
     uv = aUv;
     shadowFlags = model.info.y;
+    drawGlow = vec4(unpackHalf2x16(model.info.z), unpackHalf2x16(model.info.w));
     gl_Position = camera.matrix * vec4(crntPos, 1.0f);
 #ifdef OROSMO_AOV_MOTION
     currentClip = gl_Position;

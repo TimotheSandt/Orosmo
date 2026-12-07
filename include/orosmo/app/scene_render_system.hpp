@@ -89,6 +89,9 @@ struct SceneRenderStats
     std::uint32_t skipped = 0;     // poignée vide ou périmée, clip hors limites, foule non prise en charge
     std::uint32_t shadowCasters = 0; // casters inscrits par le système (une entité `kInstanced` compte pour un)
     std::uint32_t instancedCasters = 0; // API-26 : entités `kInstanced` dont l'ombre est dessinée par instances
+    // API-40 : entités visibles qui brillent, vues par le dernier `update` : lueur propre (`glow`, `kSingle`) ou modèle dont un
+    // matériau émet (sans lueur qui le remplace). Lu par le bloom automatique de l'application (`Application::setBloom`).
+    std::uint32_t glowing = 0;
 };
 
 class SceneRenderSystem

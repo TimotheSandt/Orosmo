@@ -461,6 +461,8 @@ core::Result<Bytes> compileObject(const ResolvedObject &r, const fs::path &root,
     }
     if (r.endPose)
         meta["animationEndPose"] = static_cast<int>(*r.endPose);
+    if (r.glow) // API-40 : facultatif, comme `receive` (les anciens moteurs l'ignorent)
+        meta["glow"] = jv(*r.glow);
 
     std::vector<Bytes> meshes, gltfs;
     const auto texImage = [&]() -> core::Result<ImageData> {
@@ -670,6 +672,8 @@ void readOptional(LoadedObject &o, const Json &meta)
         o.defaultAnimationFade = std::max(num(*j), 0.0f);
     if (const Json *j = get("animationEndPose"))
         o.endPose = static_cast<EndPose>(std::clamp(integer(*j), 0, 1));
+    if (const Json *j = get("glow")) // API-40 : absent des fichiers plus anciens
+        o.glow = vec4(*j);
 }
 
 } // namespace
@@ -885,6 +889,7 @@ core::Result<LoadedObject> loadObjectSource(const ResolvedObject &r, const fs::p
     o.defaultAnimation = r.defaultAnimation; // API-41
     o.defaultAnimationFade = r.defaultAnimationFade;
     o.endPose = r.endPose;
+    o.glow = r.glow;
     if (r.shape)
     {
         o.shape = r.shape;

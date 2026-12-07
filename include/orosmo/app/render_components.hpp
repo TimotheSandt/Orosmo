@@ -73,6 +73,9 @@ struct MeshRenderer
     core::Vec3 size{1.0f};
     // API-26 : couleur de l'instance (`kInstanced`), multipliée à celle des sommets ; sans effet en `kSingle`.
     core::Vec4 color{1.0f};
+    // API-40 : lueur du dessin (`renderer::Mesh::setGlow`) : rgb, émission linéaire (couleur × force) ajoutée à la couleur ; w > 0,
+    // elle remplace l'émission d'un matériau PBR. `kSingle` seulement (un dessin instancié n'en a pas : G861). Défaut : aucune.
+    core::Vec4 glow{0.0f};
 };
 
 // Lumière. Position : celle de l'entité (Transform monde) ; `direction` (sens de PROPAGATION, comme les fabriques d'A75.10) est
@@ -93,6 +96,9 @@ struct LightComponent
     // Deux résolutions : casters fixes gardés dans une image (`shadowResolution`), mobiles redessinés dans une autre.
     bool shadowSplit = false;
     std::uint32_t shadowMovingResolution = 0; // 0 : celle des réglages
+    // API-40 : interrupteur. Faux : la lumière n'éclaire plus et ne projette plus d'ombre (elle n'est pas envoyée au
+    // `LightManager` : ni vue d'ombre, ni place dans l'atlas, ni rang dans les priorités) ; ses autres champs restent tels quels.
+    bool enabled = true;
 };
 
 // Caméra : position de l'entité ; `forward` et `up` tournés par sa rotation monde. La première caméra `active` (ordre dense du
@@ -123,6 +129,9 @@ struct AnimatedModelComponent
     core::Vec3 dedicatedCenter{0.0f};                // comme `MeshRenderer` : ombre dédiée si `dedicatedRadius` > 0
     float dedicatedRadius = 0.0f;
     bool receiveShadows = true; // comme `MeshRenderer` ; `kCrowd` : une foule reçoit toujours (G671)
+    // API-40 : comme `MeshRenderer::glow`, posé sur chaque maillage du modèle à chaque dessin (w > 0 : remplace l'émission de ses
+    // matériaux ; 0 : ils gardent la leur). `kSingle` seulement (une foule garde l'émission de ses matériaux : G861).
+    core::Vec4 glow{0.0f};
 };
 
 // Noms d'enregistrement dans le `scene::World` (registerRenderComponents).
@@ -164,7 +173,7 @@ template <> struct orosmo::core::Reflect<orosmo::app::MeshRenderer>
                                field("castShadows", &T::castShadows), field("staticShadow", &T::staticShadow),
                                field("shadowModel", &T::shadowModel), field("dedicatedCenter", &T::dedicatedCenter),
                                field("dedicatedRadius", &T::dedicatedRadius), field("receiveShadows", &T::receiveShadows),
-                               field("size", &T::size), field("color", &T::color));
+                               field("size", &T::size), field("color", &T::color), field("glow", &T::glow));
     }
 };
 
@@ -180,7 +189,8 @@ template <> struct orosmo::core::Reflect<orosmo::app::LightComponent>
                                field("innerAngleDegrees", &T::innerAngleDegrees, range(0.0, 180.0)),
                                field("castShadows", &T::castShadows), field("shadowCached", &T::shadowCached),
                                field("shadowResolution", &T::shadowResolution), field("shadowPriority", &T::shadowPriority),
-                               field("shadowSplit", &T::shadowSplit), field("shadowMovingResolution", &T::shadowMovingResolution));
+                               field("shadowSplit", &T::shadowSplit), field("shadowMovingResolution", &T::shadowMovingResolution),
+                               field("enabled", &T::enabled));
     }
 };
 
@@ -205,6 +215,6 @@ template <> struct orosmo::core::Reflect<orosmo::app::AnimatedModelComponent>
         return std::make_tuple(field("model", &T::model), field("mode", &T::mode), field("clip", &T::clip), field("time", &T::time),
                                field("visible", &T::visible), field("castShadows", &T::castShadows), field("shadowModel", &T::shadowModel),
                                field("dedicatedCenter", &T::dedicatedCenter), field("dedicatedRadius", &T::dedicatedRadius),
-                               field("receiveShadows", &T::receiveShadows));
+                               field("receiveShadows", &T::receiveShadows), field("glow", &T::glow));
     }
 };
