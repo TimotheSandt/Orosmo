@@ -259,7 +259,9 @@ Result<std::vector<std::byte>> VulkanDevice::readBuffer(BufferHandle handle, std
     {
         if (auto r = flushPending(); !r)
             return std::unexpected(r.error());
-        if (auto r = waitSerial(lastSubmitted_); !r)
+        // API-42 : seulement le dernier travail soumis qui lit ou écrit CE tampon (`gpuUse`, suivi pour les mémoires visibles du
+        // CPU) : un tampon kReadback copié il y a quelques images se lit sans attendre l'image en cours.
+        if (auto r = waitSerial(buffer->gpuUse); !r)
             return std::unexpected(r.error());
         vmaInvalidateAllocation(allocator_, buffer->allocation, offset, size);
         std::memcpy(out.data(), static_cast<const std::byte *>(buffer->mapped) + offset, size);
