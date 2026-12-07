@@ -43,6 +43,12 @@ core::Result<bool> writeIfChanged(const fs::path &path, const std::vector<std::b
     return true;
 }
 
+// API-42 : sources GLSL des programmes de calcul (`Scene::compute`, `addEffect`), compilées par le jeu à leur chargement (cache SPIR-V).
+bool isShaderSource(const std::string &rel)
+{
+    return endsWith(rel, ".comp") || endsWith(rel, ".glsl") || endsWith(rel, ".vert") || endsWith(rel, ".frag");
+}
+
 } // namespace
 
 core::Result<BuildReport> buildAssets(const BuildOptions &o)
@@ -51,6 +57,7 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
     if (!fs::is_directory(o.root, ec))
         return core::makeError(ErrorCode::kNotFound, "assets folder not found: " + o.root.string());
     std::vector<std::string> sources;
+    std::vector<std::string> shaders; // API-42 : copiés tels quels
     std::vector<std::string> preloads; // API-36 : `preload/<scène>.preload.json`
     std::vector<std::string> strayPreloads;
     const std::string preloadSuffix(kPreloadSourceSuffix);
@@ -68,10 +75,13 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
         }
         else if (!o.preloadOnly && (endsWith(rel, ".object.json") || endsWith(rel, ".group.json")))
             sources.push_back(rel);
+        else if (!o.preloadOnly && isShaderSource(rel))
+            shaders.push_back(rel);
     }
     if (ec)
         return core::makeError(ErrorCode::kIo, "cannot read " + o.root.string() + ": " + ec.message());
     std::sort(sources.begin(), sources.end());
+    std::sort(shaders.begin(), shaders.end());
     std::sort(preloads.begin(), preloads.end());
     std::sort(strayPreloads.begin(), strayPreloads.end());
 
@@ -121,6 +131,19 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
             for (const CompiledFile &f : compiled->objects)
                 store(f.path, f.bytes, src);
         }
+    }
+    // API-42 : les sources des shaders, copiées en miroir (le jeu final les compile à leur chargement, puis les lit du cache).
+    for (const std::string &src : shaders)
+    {
+        std::ifstream in(o.root / fs::path(src), std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (!in && !in.eof())
+        {
+            report.failures.push_back({src, core::makeError(ErrorCode::kIo, "cannot read " + src).error()});
+            continue;
+        }
+        const auto *first = reinterpret_cast<const std::byte *>(text.data());
+        store(src, std::vector<std::byte>(first, first + text.size()), src);
     }
     // API-36 : le préchargement de chaque scène, compilé ; ce qui reste de scènes disparues, retiré. API-38 : le fichier porte le
     // nom de la scène ; un nom refusé (`checkSceneName`) ou deux noms égaux à la casse près sont des erreurs ; un ancien nom `%XX`

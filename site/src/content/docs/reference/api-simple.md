@@ -28,7 +28,7 @@ Conventions de ce document :
 6. [Groupes : `Group`](#6-groupes--group)
 7. [Niveaux de détail : `setLod`, `setShadowLod`, `mesh`, `MeshBuilder`](#7-niveaux-de-détail)
 8. [Ombres](#8-ombres)
-9. [Lumières et caméra](#9-lumières-et-caméra)
+9. [Lumières et caméra](#9-lumières-et-caméra) ; [calcul sur le GPU : `compute`, `GpuBuffer`, `GpuImage`](#calcul-sur-le-gpu-api-42)
 10. [Son](#10-son)
 11. [Objets et groupes en fichiers](#11-objets-et-groupes-en-fichiers)
 12. [Données entre scènes et sauvegarde](#12-données-entre-scènes-et-sauvegarde)
@@ -899,6 +899,30 @@ const Vec3 ici{float(moi.x), float(moi.y), float(moi.z)};   // Position (double)
 placeCamera(ici + Vec3{0, 9, 8}, ici);
 setPosition(lampe, {moi.x, 2.0, moi.z});
 ```
+
+### Calcul sur le GPU (API-42)
+
+En-tête `orosmo/app/simple_compute.hpp` (inclus par `orosmo.hpp`). Guide et exemple d'érosion :
+[Calcul sur le GPU](/guides/application/calcul-gpu/).
+
+| Signature | Rôle |
+| --- | --- |
+| `Compute compute(const std::string &path, const std::vector<std::pair<std::string, std::string>> &defines = {})` [S, FP] | Compute shader GLSL 450 de `assets/` (ou chemin absolu). Erreur de compilation : `fichier:ligne` au journal, `Compute` vide (`ok()` faux, `error()`), le jeu continue. Rechargé à chaud en debug et dev. |
+| `GpuBuffer gpuBuffer<T>(std::size_t count)` [S, FP] | `count` éléments de `T` (copiable bit à bit), à zéro. |
+| `GpuImage gpuImage(std::uint32_t w, std::uint32_t h, GpuFormat format = GpuFormat::RGBA8)` [S, FP] | Image 2D de stockage, à zéro. `GpuFormat` : `R32F`, `RG32F`, `RGBA16F`, `RGBA8`, `R32UI`. |
+| `Entity heightPlane(const GpuImage &heights, const HeightPlane &plane = {})` [S, FP] | Grille déplacée par le canal rouge de l'image (`size.y` par unité), normales recalculées, éclairée, sans ombre. `HeightPlane` : `position`, `size`, `color`, `colors` (image), `resolution`. |
+| `Effect addEffect(const std::string &path, defines = {})` [S, FP] | Calcul sur l'image de la scène, avant l'interface, dans l'ordre des appels. Slot 0 : `sampler2D` (l'image) ; slot 1 : `image2D` (`OROSMO_EFFECT_FORMAT`, le résultat) ; slots 2 à 7 au jeu. `Effect::remove()`. |
+| `bool computeAvailable() const` [S] | Le périphérique a le calcul et les tampons de stockage (`Capabilities`) ; sinon les appels ci-dessus refusent avec un message. |
+| `Compute::bind(slot, tampon)`, `bind(slot, image)`, `set(nom, valeur)`, `params(const T &)` | `set = 0`, slots 0 à 7. Paramètres par nom dans le bloc `push_constant` (nombre, `Vec2`, `Vec3`, `Vec4` ; 128 octets au plus), lus au moment du `run`. Chaînables. |
+| `Compute::run(gx, gy = 1, gz = 1)`, `runOver(w, h = 1, d = 1)` | Mis en file **dans l'ordre des appels**, joué à l'image en cours après `update`, avant le dessin de la scène ; barrières posées par le moteur. |
+| `GpuBuffer::write(valeurs, first = 0)`, `GpuImage::write(valeurs)` | `std::span` ou `std::vector` ; données copiées tout de suite, envoyées dans l'ordre des appels. |
+| `read([](std::span<const T> v) { … })` | Asynchrone : rappel une fois, sur le fil principal, au début de l'image `F + framesInFlight + 1` (3 images plus tard par défaut). Oublié au rechargement du code et à la sortie de la scène. |
+| `swap(a, b)` | Ping-pong : échange les ressources de deux tampons (ou images) de même taille et format ; les copies des poignées, les formes et les plans suivent. |
+| `Shape::image` | Une `GpuImage` comme texture d'une forme (`cube`, `sphere`, `plane`), sans repasser par le CPU. |
+
+Vie : tout est libéré à la sortie de la scène (ce qu'un `Monitor` crée vit avec lui) ; les poignées sont gardables par
+`OROSMO_KEEP`. Résultats float non identiques au bit près d'un GPU à l'autre : entiers ou virgule fixe pour un résultat
+identique partout.
 
 ---
 

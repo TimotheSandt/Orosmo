@@ -1083,6 +1083,14 @@ L'exemple complet l'affiche dans son `Monitor` (`compteur.hpp`).
 Avec une vue [`.cui`](/guides/interface/langage-cui/) : `showView(cui::HudView{.state = &state})` pour un affichage en jeu,
 `showMenu(...)` pour un menu que la manette parcourt (croix ou stick, A, B). `hideView()` la retire.
 
+## Calcul sur le GPU
+
+`compute("shaders/erosion.comp")` charge un compute shader des assets ; `gpuBuffer<T>(n)` et `gpuImage(l, h, format)` créent
+des tampons et des images qui restent sur le GPU ; `bind`, `set("nom", valeur)` et `run` / `runOver` le lancent, dans l'ordre
+des appels ; `swap(a, b)` fait le ping-pong ; `read` rend les valeurs au CPU quelques images plus tard sans attendre. Le résultat
+s'affiche sans repasser par le CPU : `cube({.image = couleurs})`, `heightPlane(hauteurs)`, `addEffect("shaders/contour.comp")`.
+Tout, avec l'exemple d'une érosion de terrain : [Calcul sur le GPU](/guides/application/calcul-gpu/).
+
 ## Couleur au hasard et mesure des images
 
 `Color::random()` rend une couleur vive différente à chaque appel ; la suite est la même d'un lancement à l'autre, sauf

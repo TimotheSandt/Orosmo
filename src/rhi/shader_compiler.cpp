@@ -208,7 +208,32 @@ core::Result<ShaderReflection> reflect(const std::vector<std::uint32_t> &spirv, 
         if (!resources.push_constant_buffers.empty())
         {
             const auto &pc = resources.push_constant_buffers.front();
-            out.pushConstantSize = static_cast<std::uint32_t>(compiler.get_declared_struct_size(compiler.get_type(pc.base_type_id)));
+            const spirv_cross::SPIRType &block = compiler.get_type(pc.base_type_id);
+            out.pushConstantSize = static_cast<std::uint32_t>(compiler.get_declared_struct_size(block));
+            // API-42 : membres de premier niveau (écriture par nom, `oro::Compute::set`). Les noms restent : SPIR-V non optimisé.
+            for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(block.member_types.size()); ++i)
+            {
+                const spirv_cross::SPIRType &member = compiler.get_type(block.member_types[i]);
+                ReflectedMember m;
+                m.name = compiler.get_member_name(pc.base_type_id, i);
+                m.offset = compiler.type_struct_member_offset(block, i);
+                m.size = static_cast<std::uint32_t>(compiler.get_declared_struct_member_size(block, i));
+                m.components = member.vecsize * member.columns;
+                if (member.array.size() == 1 && member.array_size_literal[0])
+                    m.arraySize = member.array[0];
+                else if (!member.array.empty())
+                    m.arraySize = 0;
+                switch (member.basetype)
+                {
+                    case spirv_cross::SPIRType::Float: m.kind = ScalarKind::kFloat; break;
+                    case spirv_cross::SPIRType::Int: m.kind = ScalarKind::kInt; break;
+                    case spirv_cross::SPIRType::UInt: m.kind = ScalarKind::kUint; break;
+                    case spirv_cross::SPIRType::Boolean: m.kind = ScalarKind::kBool; break;
+                    default: m.kind = ScalarKind::kOther; break;
+                }
+                out.pushConstantMembers.push_back(std::move(m));
+            }
+            std::ranges::sort(out.pushConstantMembers, {}, &ReflectedMember::offset);
         }
         if (stage == ShaderStage::kCompute)
         {

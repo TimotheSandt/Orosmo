@@ -845,6 +845,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         deliverBackground(); // API-37 : `then` of the works done (asked in an earlier picture)
         if (link->game == nullptr || app_ == nullptr)
             return;
+        if (!deliverComputeReads()) // API-42 : the `read` of buffers and images the GPU has finished
+            return;
         detail::Keeper::frameStart(*this); // API-29 : the reload key, the compilation of the scenes
         applySceneRate();
         sampleActions(actions_);
@@ -912,6 +914,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         }
         if (!endAnimations()) // API-39 : the `Animation::onEnd` due (the code may detach the game)
             return;
+        refreshComputeShapes(); // API-42 : the shapes whose image of the GPU was swapped, before they are drawn
         updateAudio(static_cast<float>(time.dt)); // after the updates : the objects and the camera are in their places
     });
     app_->onExit([this, link](app::Application &) {
@@ -925,6 +928,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             fail("shadows: " + set.error().message);
     }
     startServices();
+    startCompute(); // API-42 : the commands of the compute programs, the height planes (`Application::onRender`)
     unknownActions_.clear();
     refusedLogged_.clear();
     {
@@ -997,6 +1001,7 @@ void Game::detach()
             release(*monitors_[i]);
         monitors_.clear();
     }
+    stopCompute(); // API-42 : after the scene and the monitors (what they made is freed with them)
     stopBackground(); // API-37 : after the scene and the monitors (their works are dropped with them)
     closeAudio();
     serviceThreads_.stopAll(); // after the scene : a service sees what `stop()` published
@@ -1081,6 +1086,7 @@ void Game::release(Scene &scene)
     scene.owned_->waiting.clear(); // API-32 : nothing arrives in a scene that is gone
     if (scene.prepared_) // API-27 : what its preparation made and it did not use
         releasePrepared(*std::exchange(scene.prepared_, {}));
+    releaseCompute(scene.serial_); // API-42 : its programs, buffers, images, effects and height planes
     closeLink(scene); // the handles it gave stop here
 }
 
@@ -1492,6 +1498,11 @@ Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape, std::span
         fail("texture " + shape.texture + ": " + texture.error().message);
         return scn::kNullEntity;
     }
+    return spawnWithTexture(owner, kind, shape, *texture);
+}
+
+Entity Game::spawnWithTexture(Scene &owner, int kind, const Shape &shape, std::shared_ptr<rd::Texture> texture)
+{
     rd::MeshBuilder builder(rd::MeshLayout::kPbr);
     if (kind == kCube)
         builder.addBox(shape.size * 0.5f);
@@ -1500,11 +1511,11 @@ Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape, std::span
     else
         builder.addPlane({shape.size.x, shape.size.z});
     rd::PbrMaterialDesc material;
-    material.name = shape.texture;
+    material.name = shape.texture.empty() ? std::string("gpu-image") : shape.texture;
     material.params.baseColorFactor = {shape.color.r, shape.color.g, shape.color.b, shape.color.a};
     material.params.metallic = 0.0f;
     material.params.roughness = 0.8f;
-    material.maps[static_cast<std::size_t>(rd::PbrMap::kBaseColor)] = *texture;
+    material.maps[static_cast<std::size_t>(rd::PbrMap::kBaseColor)] = std::move(texture);
     auto mesh = app_->addMesh(builder, material);
     if (!mesh)
     {
@@ -1622,6 +1633,8 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
         fail("shape: position, size and colour must be finite numbers");
         return scn::kNullEntity;
     }
+    if (shape.image) // API-42 : an image of the GPU, nothing to read
+        return spawnImageShape(owner, kind, shape);
     // API-32 : asked in `desyncStart`, its picture not read yet : the shape waits for it.
     if (!shape.texture.empty() && encoded.empty())
     {
