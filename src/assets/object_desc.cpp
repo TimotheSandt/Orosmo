@@ -553,7 +553,8 @@ core::Result<ObjectDesc> parseObject(std::string_view text, std::string_view fil
     auto j = parseDocument(c, text);
     if (!j)
         return std::unexpected(j.error());
-    checkKeys(c, *j, "", {"version", "name", "mesh", "shape", "material", "scale", "lod", "autoLod", "shadow"});
+    checkKeys(c, *j, "", {"version", "name", "mesh", "shape", "material", "scale", "lod", "autoLod", "shadow", "defaultAnimation", "defaultAnimationFade",
+                          "animationEndPose"});
     auto common = getCommon(c, *j, "");
     if (!common)
         return std::unexpected(common.error());
@@ -574,6 +575,19 @@ core::Result<ObjectDesc> parseObject(std::string_view text, std::string_view fil
     out.name = *name ? *name : std::optional<std::string>(stemOf(file));
     out.mesh = std::move(*mesh);
     out.shape = *shape;
+    // API-41 : animation (the object's own file only).
+    auto clip = getString(c, *j, "defaultAnimation", "");
+    if (!clip)
+        return std::unexpected(clip.error());
+    auto fade = getNumber(c, *j, "defaultAnimationFade", "", 0.0f, false);
+    if (!fade)
+        return std::unexpected(fade.error());
+    auto end = getEnum<EndPose>(c, *j, "animationEndPose", "", {{"hold", EndPose::kHold}, {"rest", EndPose::kRest}});
+    if (!end)
+        return std::unexpected(end.error());
+    out.defaultAnimation = std::move(*clip);
+    out.defaultAnimationFade = *fade;
+    out.endPose = *end;
     return out;
 }
 
@@ -638,6 +652,9 @@ ObjectDesc mergeObjectDesc(const ObjectDesc &h, const ObjectDesc &l)
     o.shadow.receive = pick(h.shadow.receive, l.shadow.receive);
     o.shadow.lod = pick(h.shadow.lod, l.shadow.lod);
     o.shadow.autoLod = mergeAuto(h.shadow.autoLod, l.shadow.autoLod);
+    o.defaultAnimation = pick(h.defaultAnimation, l.defaultAnimation);
+    o.defaultAnimationFade = pick(h.defaultAnimationFade, l.defaultAnimationFade);
+    o.endPose = pick(h.endPose, l.endPose);
     return o;
 }
 
@@ -667,6 +684,9 @@ core::Result<ResolvedObject> resolveObject(const ObjectDesc &object, std::span<c
     r.isStatic = m.shadow.isStatic;
     r.receive = m.shadow.receive;
     r.shadowLod = m.shadow.lod.value_or(std::vector<LodEntry>{});
+    r.defaultAnimation = m.defaultAnimation.value_or("");
+    r.defaultAnimationFade = m.defaultAnimationFade.value_or(0.0f);
+    r.endPose = m.endPose;
     if (r.shape && (!r.lod.empty() || m.autoLod.ratios || m.autoLod.distances))
         return makeError(ErrorCode::kInvalidArgument, w + ": a primitive shape has no levels of detail (lod / autoLod need a \"mesh\")");
     auto a = resolveAuto(m.autoLod, r.lod, w, "autoLod");

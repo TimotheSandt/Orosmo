@@ -366,4 +366,30 @@ TEST_SUITE("assets/object_desc")
         CHECK(*tests::valueOf(as::resolveObject(on, chain)).receive == true);
         CHECK(*as::mergeObjectDesc(on, defaults).shadow.receive == true);
     }
+
+    TEST_CASE("API-41 defaultAnimation, defaultAnimationFade and animationEndPose : optional, checked, resolved")
+    {
+        const auto old = tests::valueOf(as::parseObject(kMinimal, "old.object.json")); // a file written before API-41
+        CHECK_FALSE(old.defaultAnimation.has_value());
+        CHECK_FALSE(old.endPose.has_value());
+        const auto none = tests::valueOf(as::resolveObject(old));
+        CHECK(none.defaultAnimation.empty());
+        CHECK(none.defaultAnimationFade == 0.0f);
+        CHECK_FALSE(none.endPose.has_value());
+        const auto hero = tests::valueOf(as::parseObject(
+            R"({"version":1,"mesh":"hero.glb","defaultAnimation":"respire","defaultAnimationFade":0.3,"animationEndPose":"rest"})", "hero.object.json"));
+        const auto r = tests::valueOf(as::resolveObject(hero));
+        CHECK(r.defaultAnimation == "respire");
+        CHECK(r.defaultAnimationFade == doctest::Approx(0.3f));
+        CHECK(*r.endPose == as::EndPose::kRest);
+        CHECK(*tests::valueOf(as::parseObject(R"({"version":1,"mesh":"a.glb","animationEndPose":"hold"})", "a.object.json")).endPose == as::EndPose::kHold);
+        for (const char *wrong : {R"({"version":1,"mesh":"a.glb","animationEndPose":"keep"})", R"({"version":1,"mesh":"a.glb","defaultAnimationFade":-1})",
+                                  R"({"version":1,"mesh":"a.glb","defaultAnimation":""})", R"({"version":1,"mesh":"a.glb","defaultAnimation":3})"})
+        {
+            CAPTURE(wrong);
+            auto bad = as::parseObject(wrong, "a.object.json");
+            REQUIRE_FALSE(bad.has_value());
+            CHECK((bad.error().code == ErrorCode::kParse));
+        }
+    }
 }

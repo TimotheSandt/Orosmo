@@ -63,6 +63,9 @@ struct LoadedObject
     std::optional<float> maxDistance;
     std::optional<bool> isStatic;
     std::optional<bool> receive; // API-24 : reçoit les ombres ; absent : oui (anciens fichiers)
+    std::string defaultAnimation; // API-41 : animation par défaut (vide : aucune ; absent des fichiers plus anciens)
+    float defaultAnimationFade = 0.0f;
+    std::optional<EndPose> endPose;
 };
 
 // Chemin du `.asset` d'un fichier source : `props/tree.object.json` -> `props/tree.asset` (même dossier, sortie en miroir).

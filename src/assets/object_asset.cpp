@@ -454,6 +454,13 @@ core::Result<Bytes> compileObject(const ResolvedObject &r, const fs::path &root,
         meta["static"] = *r.isStatic;
     if (r.receive)
         meta["receive"] = *r.receive;
+    if (!r.defaultAnimation.empty()) // API-41
+    {
+        meta["defaultAnimation"] = r.defaultAnimation;
+        meta["defaultAnimationFade"] = r.defaultAnimationFade;
+    }
+    if (r.endPose)
+        meta["animationEndPose"] = static_cast<int>(*r.endPose);
 
     std::vector<Bytes> meshes, gltfs;
     const auto texImage = [&]() -> core::Result<ImageData> {
@@ -657,6 +664,12 @@ void readOptional(LoadedObject &o, const Json &meta)
         o.isStatic = boolean(*j);
     if (const Json *j = get("receive")) // API-24 : absent des fichiers plus anciens
         o.receive = boolean(*j);
+    if (const Json *j = get("defaultAnimation"); j != nullptr && j->is_string()) // API-41 : absents des fichiers plus anciens
+        o.defaultAnimation = j->get<std::string>();
+    if (const Json *j = get("defaultAnimationFade"))
+        o.defaultAnimationFade = std::max(num(*j), 0.0f);
+    if (const Json *j = get("animationEndPose"))
+        o.endPose = static_cast<EndPose>(std::clamp(integer(*j), 0, 1));
 }
 
 } // namespace
@@ -869,6 +882,9 @@ core::Result<LoadedObject> loadObjectSource(const ResolvedObject &r, const fs::p
     o.maxDistance = r.maxDistance;
     o.isStatic = r.isStatic;
     o.receive = r.receive;
+    o.defaultAnimation = r.defaultAnimation; // API-41
+    o.defaultAnimationFade = r.defaultAnimationFade;
+    o.endPose = r.endPose;
     if (r.shape)
     {
         o.shape = r.shape;
