@@ -277,7 +277,10 @@ struct Application::Impl
         resized.reset();
         composed.reset();
         canvas.reset();
-        scene.reset();
+        bloom = nullptr;
+        bloomTonemap = hdrTonemap = nullptr;
+        scene.reset(); // ses effets tiennent `post` aussi
+        post.reset();  // API-40 : avant le contexte et le périphérique
         simulation.reset();
         context.reset();
         device.reset();
