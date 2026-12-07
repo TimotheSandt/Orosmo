@@ -7,6 +7,7 @@
 
 #include <map>
 #include <string>
+#include <vector>
 
 namespace as = orosmo::assets;
 using orosmo::core::ErrorCode;
@@ -365,5 +366,57 @@ TEST_SUITE("assets/object_desc")
         const auto on = tests::valueOf(as::parseObject(R"({"version":1,"mesh":"a.glb","shadow":{"receive":true}})", "a.object.json"));
         CHECK(*tests::valueOf(as::resolveObject(on, chain)).receive == true);
         CHECK(*as::mergeObjectDesc(on, defaults).shadow.receive == true);
+    }
+
+    TEST_CASE("API-41 defaultAnimation, defaultAnimationFade and animationEndPose : optional, checked, resolved")
+    {
+        const auto old = tests::valueOf(as::parseObject(kMinimal, "old.object.json")); // a file written before API-41
+        CHECK_FALSE(old.defaultAnimation.has_value());
+        CHECK_FALSE(old.endPose.has_value());
+        const auto none = tests::valueOf(as::resolveObject(old));
+        CHECK(none.defaultAnimation.empty());
+        CHECK(none.defaultAnimationFade == 0.0f);
+        CHECK_FALSE(none.endPose.has_value());
+        const auto hero = tests::valueOf(as::parseObject(
+            R"({"version":1,"mesh":"hero.glb","defaultAnimation":"respire","defaultAnimationFade":0.3,"animationEndPose":"rest"})", "hero.object.json"));
+        const auto r = tests::valueOf(as::resolveObject(hero));
+        CHECK(r.defaultAnimation == "respire");
+        CHECK(r.defaultAnimationFade == doctest::Approx(0.3f));
+        CHECK(*r.endPose == as::EndPose::kRest);
+        CHECK(*tests::valueOf(as::parseObject(R"({"version":1,"mesh":"a.glb","animationEndPose":"hold"})", "a.object.json")).endPose == as::EndPose::kHold);
+        for (const char *wrong : {R"({"version":1,"mesh":"a.glb","animationEndPose":"keep"})", R"({"version":1,"mesh":"a.glb","defaultAnimationFade":-1})",
+                                  R"({"version":1,"mesh":"a.glb","defaultAnimation":""})", R"({"version":1,"mesh":"a.glb","defaultAnimation":3})"})
+        {
+            CAPTURE(wrong);
+            auto bad = as::parseObject(wrong, "a.object.json");
+            REQUIRE_FALSE(bad.has_value());
+            CHECK((bad.error().code == ErrorCode::kParse));
+        }
+    }
+
+    TEST_CASE("API-40 material.glow : colour and strength, each a leaf merged on its own ; absent : no glow of its own")
+    {
+        const auto plain = tests::valueOf(as::resolveObject(tests::valueOf(as::parseObject(kMinimal, "o.object.json"))));
+        CHECK_FALSE(plain.glow.has_value());
+        const auto d = tests::valueOf(as::parseObject(R"({"version":1,"shape":"cube","material":{"glow":{"color":[1,0.5,0],"strength":4}}})", "o.object.json"));
+        CHECK(*d.material.glow.color == orosmo::core::Vec3{1.0f, 0.5f, 0.0f});
+        CHECK(*d.material.glow.strength == doctest::Approx(4.0));
+        CHECK(*tests::valueOf(as::resolveObject(d)).glow == orosmo::core::Vec4{1.0f, 0.5f, 0.0f, 4.0f});
+        // Only a strength : white ; only a colour : strength 1.
+        const auto strength = tests::valueOf(as::parseObject(R"({"version":1,"shape":"cube","material":{"glow":{"strength":2}}})", "o.object.json"));
+        CHECK(*tests::valueOf(as::resolveObject(strength)).glow == orosmo::core::Vec4{1.0f, 1.0f, 1.0f, 2.0f});
+        const auto color = tests::valueOf(as::parseObject(R"({"version":1,"shape":"cube","material":{"glow":{"color":[0,1,0]}}})", "o.object.json"));
+        CHECK(*tests::valueOf(as::resolveObject(color)).glow == orosmo::core::Vec4{0.0f, 1.0f, 0.0f, 1.0f});
+        // The object's colour, the group's strength.
+        const auto m = as::mergeObjectDesc(color, strength);
+        CHECK(*tests::valueOf(as::resolveObject(m)).glow == orosmo::core::Vec4{0.0f, 1.0f, 0.0f, 2.0f});
+        // Errors name the field ; an unknown key is a warning.
+        auto bad = [](const char *text) { return errorMessage(as::parseObject(text, "o.object.json")); };
+        CHECK(has(bad(R"({"version":1,"shape":"cube","material":{"glow":{"strength":-1}}})"), "material.glow.strength: must be at least"));
+        CHECK(has(bad(R"({"version":1,"shape":"cube","material":{"glow":{"color":[1,-1,0]}}})"), "material.glow.color[1]: value out of range"));
+        CHECK(has(bad(R"({"version":1,"shape":"cube","material":{"glow":3}})"), "material.glow: expected an object"));
+        std::vector<std::string> warnings;
+        (void)tests::valueOf(as::parseObject(R"({"version":1,"shape":"cube","material":{"glow":{"colour":[1,1,1]}}})", "o.object.json", &warnings));
+        CHECK(warnings.size() == 1);
     }
 }

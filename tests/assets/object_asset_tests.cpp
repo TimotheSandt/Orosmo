@@ -275,6 +275,24 @@ TEST_SUITE("assets/object_asset")
         CHECK_FALSE(as::isKtx2(s.shapeTexture)); // développement : le PNG source tel quel
     }
 
+    TEST_CASE("API-41 the animation keys of an object are kept, compiled or from source ; absent in an older file")
+    {
+        tests::TempDir dir;
+        const auto r = object(R"({"version":1,"shape":"cube","defaultAnimation":"respire","defaultAnimationFade":0.25,"animationEndPose":"rest"})", dir.path);
+        const auto c = tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(r, dir.path, fast()))));
+        const auto s = tests::valueOf(as::loadObjectSource(r, dir.path));
+        for (const auto *o : {&c, &s})
+        {
+            CHECK(o->defaultAnimation == "respire");
+            CHECK(o->defaultAnimationFade == doctest::Approx(0.25f));
+            CHECK(*o->endPose == as::EndPose::kRest);
+        }
+        const auto plain = object(R"({"version":1,"shape":"cube"})", dir.path);
+        const auto p = tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(plain, dir.path, fast()))));
+        CHECK(p.defaultAnimation.empty());
+        CHECK_FALSE(p.endPose.has_value());
+    }
+
     TEST_CASE("API-20 an animated object embeds the original glTF, applies the override on load and refuses autoLod")
     {
         tests::TempDir dir;
@@ -452,5 +470,19 @@ TEST_SUITE("assets/object_asset")
         CHECK(again.group == compiled.group);
         // un groupe n'est pas un objet et inversement
         CHECK((tests::errorOf(as::readGroupIndex(compiled.objects[0].bytes)) == ErrorCode::kInvalidArgument));
+    }
+    TEST_CASE("API-40 the glow of an object file is kept, compiled or from source ; an object without one has none")
+    {
+        tests::TempDir dir;
+        const auto r = object(R"({"version":1,"shape":"sphere","material":{"glow":{"color":[1,0.5,0],"strength":3}}})", dir.path);
+        const auto c = tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(r, dir.path, fast()))));
+        const auto s = tests::valueOf(as::loadObjectSource(r, dir.path));
+        for (const auto *o : {&c, &s})
+        {
+            REQUIRE(o->glow.has_value());
+            CHECK(*o->glow == orosmo::core::Vec4{1.0f, 0.5f, 0.0f, 3.0f});
+        }
+        const auto plain = object(R"({"version":1,"shape":"sphere"})", dir.path);
+        CHECK_FALSE(tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(plain, dir.path, fast())))).glow.has_value());
     }
 }

@@ -71,7 +71,7 @@ Le moteur n'a pas de moteur physique : la gravité et les collisions sont les v�
   Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace. Chaque objet créé se règle aussi
   en chaîne (`cube({...}).setShadow(...)`, voir [Objets chaînés](#objets-chaînés--entity)) et peut entrer dans un groupe
   (`group("decor")`).
-- **Lumières et caméra** : `sunLight`, `pointLight`, `ambientLight`, `placeCamera`.
+- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`).
 - **Entrées** : `keyDown` / `keyPressed` / `keyReleased`, `mouseDown`, `mousePosition`, `padDown` / `padPressed`,
   `leftStick`, `rightStick`. Un appui lu dans `fixedUpdate` n'est vu que par un seul pas.
 
@@ -900,8 +900,38 @@ l'animation repart du même temps.
   L'API simple n'a pas de physique ni de collision à elle : rien d'autre à couper.
 - Un groupe : `arene.setActive(false)` pour tous ses membres, sauf ceux qui ont choisi eux-mêmes (comme `setVisible`) ;
   `inherit(GroupSetting::Active)` rend le choix au groupe. Un objet ajouté ensuite le prend.
-- Une lumière ne peut pas être inactive (refusé, message) ; dans un groupe, elle n'est pas concernée.
+- Une lumière aussi (API-40) : inactive, elle n'éclaire plus et ne projette plus d'ombre (aucune image d'ombre, aucune place
+  dans l'atlas), et garde tous ses réglages ; `setActive(true)` la rallume telle qu'elle était. Un groupe éteint ses lumières
+  avec le reste.
 - Dans `desyncStart`, sur un objet pas encore arrivé : gardé et fait à son arrivée ; `active()` dit déjà ce qu'il sera.
+
+## Projecteurs, lueur et bloom (API-40)
+
+```cpp
+Entity lampe;   // membre de la scène
+
+void start() override
+{
+    // Un cône de lumière : position, direction, demi-ouverture (degrés), couleur, force, portée.
+    lampe = spotLight({0, 4, 0}, {0, -1, 0}, 25.0f, Color::yellow, 2.0f, 12.0f).setSpotSoftness(0.4f);
+    cube({.position = {2, 0.5f, 0}, .glow = {Color::orange, 3.0f}});   // une forme qui luit
+    model("lanterne.glb");                                            // l'émission du glTF luit sans rien appeler
+}
+void update(float) override
+{
+    if (keyPressed(Key::L))
+        lampe.setActive(!lampe.active());                             // l'interrupteur
+}
+```
+
+- `spotLight` : `angleDegrees` est la **demi-ouverture**, de l'axe au bord (30 par défaut) ; `setSpotAngle` la change,
+  `setSpotSoftness` adoucit le bord (0 net, 1 fondu depuis l'axe, 0,2 par défaut). Avec `game.enableShadows()`, il projette
+  une ombre comme le soleil (`setShadow`, `setShadowResolution`, `setShadowPriority`), jusqu'à 85°.
+- `setGlow(couleur, force)` : l'objet luit. Une forme luit par-dessus sa couleur (dessinée seule tant qu'elle luit) ; un modèle
+  : la lueur **remplace** celle de ses matériaux (`setGlow(Color::black, 0)` éteint une lanterne), `removeGlow()` la rend. Ce
+  qui luit n'éclaire pas les autres objets (il faudrait l'éclairage global) : posez une `pointLight` à côté si besoin.
+- Bloom (le halo autour de ce qui luit) : `game.setBloom(Bloom::Auto)` par défaut, seulement quand quelque chose de visible
+  luit ; une scène où rien ne luit donne exactement la même image qu'avec `Bloom::Off`. `Bloom::On` : toujours.
 
 ## Textures et modèles 3D
 
@@ -955,7 +985,7 @@ struct Promenade : Scene
   `reloaded()`) et à `detach`.
 - **Arrêt** : `stopAnimation(oro, "salut", 0.3f)` arrête le clip **par son nom**, où qu'il joue (sinon rien, et
   une ligne dans le journal en debug) ; `stopAnimations(oro, 0.3f)` arrête tout ce qui joue. Le modèle revient à sa **pose de repos**
-  (celle de son fichier), tout de suite ou par un fondu de la durée donnée.
+  (celle de son fichier), ou à son [animation par défaut](#animation-par-défaut), tout de suite ou par un fondu de la durée donnée.
 - **État** : `animation(oro)` est le clip joué (vide : aucun ; un clip joué une fois et fini reste le clip joué),
   `animationTime(oro)` son temps en secondes ; `pauseAnimation(oro)` / `resumeAnimation(oro)` / `animationPaused(oro)`. Un
   nouveau `play` lève la pause.
@@ -966,10 +996,48 @@ struct Promenade : Scene
   l'autre et la fin n'est dite qu'une fois. Un modèle demandé dans `desyncStart` reçoit son `play` et ses réglages à son
   arrivée.
 
+### Animation par défaut
+
+Un modèle peut avoir une **animation par défaut** : celle qu'il joue quand rien d'autre ne joue, toujours en boucle (la couche
+0). Un `play` la met en **pause** ; quand il finit, ou qu'on l'arrête, elle **reprend là où elle s'était arrêtée**, avec le
+fondu du `play` :
+
+```cpp
+setDefaultAnimation(oro, "respire", 0.3f); // en boucle, fondu d'entrée de 0,3 s
+play(oro, "salut", 0.2f);                  // « respire » se met en pause (fondu 0,2 s)...
+                                           // ...et reprend toute seule à la fin de « salut » (fondu 0,2 s)
+play(oro, "danse").loop();                 // ne finit jamais : « respire » reste en pause jusqu'à un arrêt
+stopAnimations(oro);                       // arrête tout sauf l'animation par défaut, qui reprend
+setDefaultAnimation(oro, "");              // la retire (stopAnimation(oro, "respire") aussi)
+```
+
+- `playOn` et `playOver` restent par-dessus : lancés pendant un `play`, ils continuent sur l'animation par défaut quand il finit.
+- Dans le fichier `*.object.json` du modèle : `"defaultAnimation": "respire"` (et, si l'on veut, `"defaultAnimationFade": 0.3`).
+- **Sans animation par défaut**, la fin d'un `play` joué une fois garde sa **dernière pose**. Pour revenir à la pose de repos
+  (avec le fondu du `play`), dites-le **une fois** pour l'objet : `oro.setAnimationEndPose(AnimationEndPose::RestPose)`, pour un
+  groupe (`decor.setAnimationEndPose(...)`) ou dans son fichier (`"animationEndPose": "rest"` ; `"hold"` : la dernière pose).
+
+### Jouer tant qu'une condition est vraie
+
+`playWhile` joue un clip en boucle **tant qu'une condition est vraie**, et l'arrête quand elle redevient fausse (l'animation
+par défaut reprend) :
+
+```cpp
+playWhile(oro, "court", [this] { return vitesse > 10; }, 0.2f).priority(1);
+playWhile(oro, "marche", [this] { return vitesse > 1; }, 0.2f);
+```
+
+- Les conditions sont demandées à chaque image, après `update`. Parmi celles qui sont vraies, la **plus haute priorité** gagne
+  (`.priority(n)`, 0 par défaut ; à égalité, la première déclarée). Passer de « marche » à « court » fait un fondu direct.
+- Un `play` l'emporte tant qu'il joue ; à sa fin, les conditions sont redemandées avant de revenir à l'animation par défaut.
+- Ce que rend `playWhile` (`PlayRule`) se garde : `.priority(5)` ou `.speed(2)` plus tard, `stop()` pour retirer la règle,
+  `playing()` pour savoir si son clip joue. Les règles partent avec l'objet, avec la scène, et au rechargement des scènes
+  (redonnez-les dans `reloaded()`) ; un objet inactif ou en pause n'est pas regardé.
+
 ### Plusieurs animations à la fois
 
-Un modèle joue une animation par **couche**. `play` joue sur tout le corps (la couche 0) et arrête tout le reste ; les autres
-fonctions posent un clip **par-dessus**, sur la plus petite couche libre :
+Un modèle joue une animation par **couche** : 0 l'animation par défaut, 1 `play` (tout le corps), 2 et plus les clips posés
+**par-dessus**, sur la plus petite couche libre. `play` arrête tout ce qui est par-dessus :
 
 ```cpp
 play(oro, "marche", 0.2f).loop();                  // tout le corps
@@ -977,17 +1045,21 @@ playOn(oro, "salut", 0.2f);                        // seulement les os que « sa
 playOn(oro, "salut").bones({"epaule_d"});          // seulement l'épaule droite et ce qui est dessous
 playOver(oro, "respire", 0.5f).loop();             // ajouté par-dessus, à moitié (le 3e argument est le poids)
 play(oro, "course", 0.2f).loop().keep("respire");  // tout le corps, et tout s'arrête sauf « respire »
-play(oro, "nage").layer(1);                        // ne remplace que la couche 1
+play(oro, "nage").layer(2);                        // ne remplace que la couche 2
 stopAnimation(oro, "respire", 0.3f);               // par son nom, sur la couche où il joue
 stopAnimations(oro);                               // tout
 ```
 
 - `playOn` et `playOver` montent en fondu du temps donné ; joués une fois, ils redescendent à la fin dans le même temps et leur
   couche redevient libre (`onEnd` est appelé). Dans une couche, un nouveau clip monte pendant que l'ancien descend : pas de saut.
-- `.layer(n)` choisit la couche (1 ou plus pour `playOn` et `playOver`) ; `animation(oro, 1)` dit ce que joue la couche 1, et
-  `animation(oro)` reste le clip de tout le corps.
+- `.layer(n)` choisit la couche (1 ou plus pour `play`, 2 ou plus pour `playOn` et `playOver`) ; `animation(oro, 2)` dit ce
+  que joue la couche 2, `animation(oro, 0)` l'animation par défaut, et `animation(oro)` ce que montre tout le corps (le clip de
+  `play`, sinon l'animation par défaut).
 - Un os que le modèle n'a pas (`.bones({"queue"})`) défait la lecture : `if (!playOn(oro, "salut").bones({"queue"}))` est vrai,
   avec un message.
+
+**Changement de l'API-41** : les numéros des couches ont bougé (avant : 0 pour `play`, couches libres à partir de 1) ;
+`play(...).layer(0)` est refusé.
 
 **Changement depuis l'API-39** : `play(modèle, "clip")` bouclait ; il joue maintenant une fois. Écrivez
 `play(modèle, "clip").loop()` pour une boucle, et `play(modèle, "clip").loop().speed(0.5f)` à la place de l'ancienne forme
@@ -1082,6 +1154,14 @@ L'exemple complet l'affiche dans son `Monitor` (`compteur.hpp`).
 
 Avec une vue [`.cui`](/guides/interface/langage-cui/) : `showView(cui::HudView{.state = &state})` pour un affichage en jeu,
 `showMenu(...)` pour un menu que la manette parcourt (croix ou stick, A, B). `hideView()` la retire.
+
+## Calcul sur le GPU
+
+`compute("shaders/erosion.comp")` charge un compute shader des assets ; `gpuBuffer<T>(n)` et `gpuImage(l, h, format)` créent
+des tampons et des images qui restent sur le GPU ; `bind`, `set("nom", valeur)` et `run` / `runOver` le lancent, dans l'ordre
+des appels ; `swap(a, b)` fait le ping-pong ; `read` rend les valeurs au CPU quelques images plus tard sans attendre. Le résultat
+s'affiche sans repasser par le CPU : `cube({.image = couleurs})`, `heightPlane(hauteurs)`, `addEffect("shaders/contour.comp")`.
+Tout, avec l'exemple d'une érosion de terrain : [Calcul sur le GPU](/guides/application/calcul-gpu/).
 
 ## Couleur au hasard et mesure des images
 
@@ -1333,7 +1413,8 @@ Dessinés seuls, un appel chacun : les modèles (un par maillage du modèle), le
 ## Limites
 
 - Animation : la couche du corps entier ne mélange que deux poses, un fondu lancé pendant un fondu peut donc sauter un peu ; ni
-  le poids ni les os d'une couche ne changent après la lecture (G850 à G856) ; un modèle caché, inactif ou dont le niveau de détail n'a pas le clip ne fait pas avancer son clip ; pas d'appel à chaque
+  le poids ni les os d'une couche ne changent après la lecture (G850 à G856) ; `playWhile` ne joue que sur tout le corps et sa
+  condition n'a pas de seuil double (G870 à G879) ; un modèle caché, inactif ou dont le niveau de détail n'a pas le clip ne fait pas avancer son clip ; pas d'appel à chaque
   tour d'un clip en boucle (G830 à G839).
 - Attentes : `stop()` d'un `every` n'attend pas l'appel en cours ; un `Timer` n'est pas gardé par `OROSMO_KEEP` (fini après un
   rechargement) ; `repeat` est précis à un pas et tourne au plus une fois par pas ; un `Random` n'expose pas son état pour une

@@ -35,6 +35,7 @@
 //     };
 //
 // Kept types : bool, integers, floating point, scoped enums, std::string, Vec2/Vec3/Vec4, Position, Quat, Color, Entity, Group,
+// Compute, GpuBuffer, GpuImage, Effect (API-42 : the same program, buffer, image or effect of the engine goes on),
 // std::atomic, std::vector / std::array / std::optional of those, and structs that have `OROSMO_KEEP` themselves.
 // The threads of `every` / `startThread` are stopped by a reload that keeps the values : start them again in `reloaded()`.
 #pragma once
@@ -169,6 +170,10 @@ class Keep
     bool io(std::string_view name, double *numbers, std::size_t count);
     bool io(std::string_view name, Entity &value);
     bool io(std::string_view name, Group &value);
+    bool io(std::string_view name, Compute &value); // API-42
+    bool io(std::string_view name, GpuBuffer &value);
+    bool io(std::string_view name, GpuImage &value);
+    bool io(std::string_view name, Effect &value);
     // A list (vector, array, optional) : `count` given when saving, read back otherwise ; its items have empty names.
     bool beginList(std::string_view name, std::size_t &count);
     void endList();
@@ -282,7 +287,8 @@ template <class T> void Keep::one(std::string_view name, T &value)
             value = Color{static_cast<float>(numbers[0]), static_cast<float>(numbers[1]), static_cast<float>(numbers[2]),
                           static_cast<float>(numbers[3])};
     }
-    else if constexpr (std::is_same_v<T, Entity> || std::is_same_v<T, Group>)
+    else if constexpr (std::is_same_v<T, Entity> || std::is_same_v<T, Group> || std::is_same_v<T, Compute> || std::is_same_v<T, GpuBuffer> ||
+                       std::is_same_v<T, GpuImage> || std::is_same_v<T, Effect>)
         (void)io(name, value);
     else if constexpr (detail::IsStdVector<T>::value)
     {

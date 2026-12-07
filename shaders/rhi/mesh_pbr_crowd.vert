@@ -36,6 +36,8 @@ layout(location = 8) out vec4 vertexColor;
 // API-24 : réglages d'ombre de l'objet lus par shadow_receiver.glsl (bit 0 : ne reçoit pas d'ombre) ; une foule reçoit toujours (G671) ; toujours écrit, que le
 // fragment shader soit récepteur ou non.
 layout(location = 9) flat out uint shadowFlags;
+// API-40 : lueur du dessin lue par shadow_flags.glsl ; aucune ici (toujours écrite, nulle).
+layout(location = 10) flat out vec4 drawGlow;
 
 void main()
 {
@@ -51,5 +53,6 @@ void main()
     uv = aUv;
     vertexColor = aColor;
     shadowFlags = 0u;
+    drawGlow = vec4(0.0);
     gl_Position = camera.matrix * vec4(crntPos, 1.0f);
 }

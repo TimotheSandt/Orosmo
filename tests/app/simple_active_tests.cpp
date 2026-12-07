@@ -343,8 +343,10 @@ TEST_SUITE("app/simple/gpu")
                 d.scene().setActive(e, true);
                 CHECK(d.drawn(e));
             }
-            // A light : refused, it stays active ; a destroyed object : not active.
+            // API-40 : a light is made inactive too (API-34 : refused) ; a destroyed object : not active.
             sun.setActive(false);
+            CHECK_FALSE(sun.active());
+            sun.setActive(true);
             CHECK(sun.active());
             d.scene().destroy(box);
             CHECK_FALSE(box.active());
@@ -558,7 +560,7 @@ TEST_SUITE("app/simple/gpu")
                 own = boss.sphere().setActive(true); // its own choice
                 outside = s.cube();
                 lamp = s.pointLight({0, 3, 0});
-                (void)boss.add(lamp); // a light of the group : not concerned
+                (void)boss.add(lamp); // API-40 : a light of the group follows it too
             };
             d.start();
             d.frames();
@@ -572,7 +574,7 @@ TEST_SUITE("app/simple/gpu")
             }
             CHECK(own.active()); // chose itself
             CHECK(outside.active());
-            CHECK(lamp.active());
+            CHECK_FALSE(lamp.active()); // API-40 (API-34 : not concerned)
             const Entity late = boss.cube(); // made after : inactive like the group
             CHECK_FALSE(late.active());
 

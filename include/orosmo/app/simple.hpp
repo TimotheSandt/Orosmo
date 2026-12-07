@@ -30,6 +30,9 @@
 // What may come later (decor, ambience) is asked in `desyncStart()`, after `start` : read in the background, it arrives while the
 // scene plays (API-32). The same from `update` : `inBackground([&] { boss = object("boss"); })` ; any work on a thread, its result
 // later on the main thread : `background([](Loader &load) { return load.model("car.glb"); }).then(...)` (API-37).
+// Compute shaders (API-42, simple_compute.hpp) : `compute("shaders/erosion.comp")`, `gpuBuffer<T>(n)`, `gpuImage(w, h, format)`,
+// `bind(...).set("rate", 0.2f).run(16, 16)`, `swap(a, b)`, `read(code)` ; shown without the CPU (`Shape::image`, `heightPlane`,
+// `addEffect`).
 //
 // Alongside the scenes, for the whole game (added in main, started by `run`) :
 //   - `Service` : its own thread, never touches a scene ; talks through `publish` / `read` (autosave, network...) ;
@@ -43,6 +46,7 @@
 #include <orosmo/app/application.hpp>
 #include <orosmo/app/default_game.hpp>
 #include <orosmo/app/simple_audio.hpp>
+#include <orosmo/app/simple_compute.hpp>
 #include <orosmo/core/math_types.hpp>
 #include <orosmo/core/random.hpp>
 #include <orosmo/scene/entity.hpp>
@@ -87,6 +91,10 @@ class AnimatedModel;
 namespace orosmo::audio
 {
 struct Clip;
+}
+namespace orosmo::renderer
+{
+class Texture;
 }
 namespace orosmo::core
 {
@@ -218,6 +226,15 @@ class Random
 };
 
 // A shape to create : `cube({.position = {0, 1, 0}, .color = Color::red})`.
+// API-40 : light an object gives off itself (emission), its colour times `strength` : `{Color::orange, 4.0f}`. It does not light
+// the other objects (that needs global illumination, not in the engine yet). Strength 0 : no glow. With the bloom of the game
+// (`Game::setBloom`, Auto by default), what glows brighter than white gets a halo.
+struct Glow
+{
+    Color color = Color::white;
+    float strength = 0.0f;
+};
+
 struct Shape
 {
     Vec3 position{0.0f};
@@ -225,6 +242,22 @@ struct Shape
     Color color = Color::white;
     // An image (PNG, JPEG, KTX2) laid on the shape ; `color` tints it. Relative paths : from the program, then its resources.
     std::string texture{}; // a default initializer : `{.color = ...}` alone must not warn
+    Glow glow{};           // API-40 : `cube({.glow = {Color::yellow, 3.0f}})` ; see `Entity::setGlow`
+    // API-42 : instead, an image of the GPU (`gpuImage`, written by a compute program) : what the program writes is shown, without
+    // the CPU. Wins over `texture`. A swap of the image (`swap(a, b)`) is followed.
+    GpuImage image{};
+};
+
+// API-42 : a grid whose heights are read from an image of the GPU (`Scene::heightPlane`) : the terrain of an erosion, shown as the
+// compute programs change it, without the CPU. Lit by the lights of the scene (no shadow cast or received).
+struct HeightPlane
+{
+    Vec3 position{0.0f};
+    // x and z : the extent (metres) ; y : the height of a texel worth 1 (the red channel of the image : R32F, RG32F, RGBA16F or RGBA8).
+    Vec3 size{10.0f, 1.0f, 10.0f};
+    Color color = Color::white; // tints it
+    GpuImage colors{};          // optional : the colour of each texel (RGBA8, RGBA16F), the same size or not ; else `color`
+    std::uint32_t resolution = 0; // vertices per side, 2 to 1024 ; 0 : the width of the image (at most 1024)
 };
 
 // A model to place : `model("hero.glb", {.position = {0, 0, 0}})`.
@@ -328,6 +361,15 @@ struct ShadowResolution
     std::uint32_t moving = 0;
 };
 
+// API-40 : the halo around what glows (`Game::setBloom`). Auto : only while something seen glows (`setGlow`, `Shape::glow`, a
+// glTF model whose material has an emission) ; a picture where nothing glows is exactly the one without bloom.
+enum class Bloom : std::uint8_t
+{
+    Auto,
+    On,  // always : what the lights make brighter than white glows a little too
+    Off, // never : what glows is still bright, without a halo
+};
+
 enum class ShadowQuality : std::uint8_t
 {
     Low,    // short range, small pictures of the shadows : weak machines
@@ -398,6 +440,16 @@ enum class GroupSetting : std::uint8_t
     Visible,
     Receive,        // receives shadows or not (API-24)
     Active,         // `setActive` (API-34)
+    AnimationEndPose, // `setAnimationEndPose` (API-41)
+};
+
+// API-41 : what a model shows when a clip it played once (`Scene::play`) reaches its end and it has no default animation
+// (`Scene::setDefaultAnimation` : with one, the end always goes back to it). Said once per object (`Entity::setAnimationEndPose`),
+// per group, or in its `*.object.json` (`"animationEndPose": "hold"` or `"rest"`), not at each `play`.
+enum class AnimationEndPose : std::uint8_t
+{
+    HoldLastPose, // the last pose of the clip stays (the default, as before API-41)
+    RestPose,     // back to the rest pose of the model, faded over the fade of the `play`
 };
 
 // An object, a light : the handle every creation call gives, and the way to set it. Every setter returns the object, so they chain :
@@ -436,8 +488,19 @@ class Entity : public orosmo::scene::Entity
     // paused (those played on it meanwhile wait too), no longer an obstacle for the sound, its animation stopped where it is.
     // Its place, settings, group and name stay ; it is still listed by `objects()`, `find` and the debug tools (F12, "inactive").
     // `setActive(true)` takes it back where it was : the sounds go on, the animation from the same time, shown as `setVisible`
-    // says. `setVisible` stays apart (hides only). Shapes and models ; a light is refused (logged).
+    // says. `setVisible` stays apart (hides only). Shapes, models and lights : API-40, an inactive light no longer lights nor
+    // casts a shadow (no picture of its shadow, no room in the atlas) and keeps all its settings ; back, it lights as before.
     Entity setActive(bool active) const;
+    // API-41 : models ; what the end of a clip played once shows when there is no default animation (see `AnimationEndPose`).
+    Entity setAnimationEndPose(AnimationEndPose pose) const;
+    AnimationEndPose animationEndPose() const;
+    // API-40 : the object gives off light of this colour, times `strength` (see `Glow`). A shape glows on top of its colour ; a
+    // model's glow REPLACES what its materials give off (`setGlow(Color::black, 0)` : a glTF lamp switched off). A cube, sphere or
+    // plane that glows is drawn alone (one draw call more), back with the others of its kind once it no longer glows. Strength
+    // negative or not finite : refused (logged).
+    Entity setGlow(Color color, float strength = 1.0f) const;
+    // No glow of its own any more : a shape no longer glows, a model glows as its materials say (the default).
+    Entity removeGlow() const;
 
     // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
     // Flags : see `Shadow`. Replaces `setCastShadows`, `setStatic`, `setShadowCached` and the older `setShadow`.
@@ -449,6 +512,12 @@ class Entity : public orosmo::scene::Entity
     Entity setShadowMaxDistance(float metres) const;             // shapes and models ; 0 : no limit
     Entity setLod(std::vector<DetailLevel> levels) const;        // models
     Entity setShadowLod(std::vector<DetailLevel> levels) const;  // shapes and models
+
+    // ── Spot lights (API-40, `Scene::spotLight`) ──
+    // Half the opening of the cone : from its axis to its edge, in degrees, more than 0 and less than 180 (else refused, logged).
+    Entity setSpotAngle(float degrees) const;
+    // How the edge fades : 0, a sharp edge ; 1, the light fades from the axis to the edge ; 0.2 by default. Within [0, 1].
+    Entity setSpotSoftness(float softness) const;
 
     // ── Group (see `Group`) ──
     // The group of the object (an empty `Group` when it is in none).
@@ -474,6 +543,7 @@ class Entity : public orosmo::scene::Entity
     friend class Scene;
     friend class Group;
     friend class Animation;
+    friend class PlayRule;
     Scene *scene(const char *call) const; // null (and a warning) when the scene is gone or unknown
     const detail::SceneLink *link_ = nullptr;
     std::uint64_t serial_ = 0;
@@ -494,8 +564,12 @@ enum class AnimationEnd : std::uint8_t
 //     play(oro, "salut").speed(1.5f)                           // once, cut
 //         .onEnd([this] { play(oro, "depart", 0.3f); });       // when it has played to its end
 //     play(oro, "course", 0.2f).loop().keep("salut");          // lot 2 : stops everything but the clips named
-//     play(oro, "nage").layer(1);                              // replaces layer 1 only
+//     play(oro, "nage").layer(2);                              // replaces layer 2 only
 //     playOn(oro, "salut").bones({"epaule_d"});                // only these bones (and those under them)
+//
+// Layers (API-41 numbers) : 0 is the default animation (`Scene::setDefaultAnimation`, always in a loop), 1 is `play` (the whole
+// body ; it pauses layer 0, which goes on where it was when the play ends or is stopped), 2 and above are `playOn` / `playOver`
+// (and `play(...).layer(n)`), laid over the others by their numbers.
 //
 // The settings of the chain apply together : in the picture of `play`, each setter makes the play again from what the model
 // showed before it, with every setting given so far (nothing has moved yet : the model advances after `update`) ; the pose is
@@ -520,11 +594,12 @@ class Animation
     Animation onEnd(std::function<void()> code) const;
     Animation onEnd(std::function<void(AnimationEnd why)> code) const;
     // Lot 2, layers (in the picture of the play only ; later : nothing, said in the debug build). A model plays one clip per
-    // layer, laid one over the other by their numbers ; 0 is the whole body. `layer(n)` : this play replaces what layer `n`
-    // plays and nothing else (`play` : on 0 or above ; `playOn` / `playOver` : 1 or above, else refused, logged).
+    // layer, laid one over the other by their numbers (API-41 : 0 the default animation, 1 `play`, 2 and above the others).
+    // `layer(n)` : this play replaces what layer `n` plays and nothing else (`play` : on 1 or above, 0 is the default
+    // animation ; `playOn` / `playOver` : 2 or above ; else refused, logged).
     Animation layer(int layer) const;
-    // `play` without `layer` stops everything the model plays, but the clips named here (on their own layers : layer 0 is
-    // replaced anyway). Several : `keep("respire", "regard")`.
+    // `play` without `layer` stops everything the model plays on layers 2 and above, but the clips named here (layer 1 is
+    // replaced anyway ; the default animation, layer 0, is paused, not stopped). Several : `keep("respire", "regard")`.
     template <typename... Clips>
         requires(std::constructible_from<std::string, const Clips &> && ...)
     Animation keep(const Clips &...clips) const
@@ -544,6 +619,46 @@ class Animation
     Scene *scene(const char *call) const; // null when refused, or when its scene is gone (a warning)
     Entity model_{};
     std::uint64_t id_ = 0; // the play, in its scene (0 : refused)
+};
+
+// API-41 : a rule given by `Scene::playWhile` : while its condition is true, its clip plays in a loop on the whole body (layer 1),
+// as `play(...).loop()` would :
+//
+//     playWhile(oro, "court", [this] { return playerSpeed > 10; }, 0.2f).priority(1);
+//     playWhile(oro, "marche", [this] { return playerSpeed > 1; }, 0.2f);
+//
+// Every picture, on the main thread, after `update` of the scene and the monitors (and after the `Animation::onEnd` due), before
+// the models move, the conditions of a model are asked, the highest priority first (the first declared first between equal
+// priorities), up to the first that is true : that rule wins. Its clip fades in over its fade ; from one rule to another, the
+// clips fade directly from one to the other (the fade of the new one) ; when no condition is true any more, the clip stops,
+// faded over the fade of its rule, and the default animation goes on (no default animation : the rest pose). An explicit `play`
+// on layer 1 wins over the rules while it plays (they are not asked) ; at its end, the rules are asked before the default
+// animation comes back. Not asked for an inactive object (`setActive(false)`), a paused model (`pauseAnimation`) or a model
+// waiting for its file. While its condition stays true, a stop of its clip (`stopAnimation`) lasts one picture. Gone with the
+// model, with the scene, at a reload of the scenes (the condition is code of the game : set them again in `reloaded()`), or by
+// `stop()`. A copy names the same rule. Main thread only.
+class PlayRule
+{
+  public:
+    PlayRule() noexcept = default;
+    explicit operator bool() const; // the rule is still there (accepted, not stopped, its model and scene still there, no reload)
+
+    // Among the rules of the model whose condition is true, the highest priority wins (default 0 ; between equal priorities, the
+    // one declared first). May change at any time : taken at the next picture.
+    PlayRule priority(int priority) const;
+    PlayRule speed(float speed) const; // of its clip, as `Animation::speed` (now too, when it plays)
+    // Removes the rule ; if its clip plays because of it, the next picture stops it (or another rule takes over).
+    void stop() const;
+    // Its condition was true at the last picture and its clip plays because of it.
+    bool playing() const;
+    Entity model() const noexcept { return model_; }
+
+  private:
+    friend class Scene;
+    PlayRule(Entity model, std::uint64_t id) noexcept : model_(model), id_(id) {}
+    Scene *scene(const char *call) const; // null when refused, or when its scene is gone (a warning)
+    Entity model_{};
+    std::uint64_t id_ = 0;
 };
 
 // ── Groups of objects : `Group` ──────────────────────────────────────────────
@@ -589,9 +704,11 @@ class Group
     Group setShadowLod(std::vector<DetailLevel> levels) const; // shapes and models
     Group setVisible(bool visible) const;
     // API-34 : `Entity::setActive` for every object of the group that did not set its own (the object wins, as for `setVisible`) ;
-    // an object added later takes it. Lights of the group : not concerned.
+    // an object added later takes it. API-40 : the lights of the group too (a boss room and its lamps), unlike `setVisible`.
     Group setActive(bool active) const;
     bool active() const; // what the group defines : false after `setActive(false)`, true otherwise (also once `unset`)
+    // API-41 : `Entity::setAnimationEndPose` for every model of the group that did not set its own.
+    Group setAnimationEndPose(AnimationEndPose pose) const;
     // The group no longer defines this setting : the objects keep what they have now.
     Group unset(GroupSetting setting) const;
     // Shifts every object by `delta` (not the ones that hang on another object of the group : they follow it).
@@ -626,8 +743,9 @@ enum class ObjectKind : std::uint8_t
     SunLight,
     PointLight,
     AmbientLight,
+    SpotLight, // API-40 : `spotLight(...)`
 };
-// "cube", "sphere", "plane", "model", "file", "sun light", "point light", "ambient light".
+// "cube", "sphere", "plane", "model", "file", "sun light", "point light", "ambient light", "spot light".
 std::string_view kindName(ObjectKind kind) noexcept;
 
 // One object of a scene, as it is now (a copy : read it again to see it change).
@@ -640,7 +758,7 @@ struct ObjectInfo
     bool visible = true; // `setVisible` ; a light is always true
     std::string group{}; // name of its group (`Scene::group`, `loadGroup`) ; empty : none, or a group without a name
     std::string file{};  // `model("hero.glb")` : the path given ; `object("props/tree")` : the name given ; else empty
-    bool active = true;  // API-34 : `setActive` ; a light is always true
+    bool active = true;  // API-34 : `setActive` (API-40 : a light too)
 };
 
 // ── Input ────────────────────────────────────────────────────────────────────
@@ -1429,26 +1547,45 @@ class Scene
     // (fade, pause and end included). API-39 : the older `play(model, clip, loop, speed)` is gone (`play(e, c, true, s)` is
     // `play(e, c).loop().speed(s)`).
     // Lot 2 : everything else it plays is stopped too (faded out over the same time), but the clips of `.keep(...)` ; with
-    // `.layer(n)`, only layer `n` is replaced.
+    // `.layer(n)`, only layer `n` is replaced. API-41 : on layer 1 ; the default animation (layer 0) is paused, not stopped, and
+    // goes on at the end (see `setDefaultAnimation`) ; without one, the end shows what `setAnimationEndPose` says (default : the
+    // last pose is held).
     Animation play(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
     // Lot 2 : plays `clip` on the bones it animates only (`.bones({...})` : fewer), over what the model plays : the rest of the
-    // body goes on. On the smallest free layer from 1 (`.layer(n)` : that one). Faded in over `fadeSeconds` ; played once, at
-    // its end it fades out over the same time and its layer is free again (`onEnd` : `Finished`).
+    // body goes on. On the smallest free layer from 2 (API-41 ; `.layer(n)` : that one). Faded in over `fadeSeconds` ; played
+    // once, at its end it fades out over the same time and its layer is free again (`onEnd` : `Finished`). A `play` that ends
+    // later leaves it playing, over the default animation.
     Animation playOn(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
     // Lot 2 : adds `clip` over what the model plays (what it moves from its first picture), times `weight` (0 : nothing, 1 :
     // as made ; >= 0, finite, else refused). Its layer, its end and `.bones` : as `playOn`.
     Animation playOver(Entity model, const std::string &clip, float weight, float fadeSeconds = 0.0f);
     // Stops `clip` by its name, on whatever layer it plays : at once or by a fade of `fadeSeconds` (`onEnd` : `Stopped`) ; the
-    // whole body goes to the rest pose of the model (the pose of its file), a layer to nothing. A clip it does not play :
-    // nothing is done (said in the debug build of the game), false.
+    // whole body goes to the rest pose of the model (the pose of its file), a layer to nothing. API-41 : the whole body goes
+    // back to the default animation instead, if there is one (where it was, over `fadeSeconds`) ; the default animation itself,
+    // named here, is stopped and removed. A clip it does not play : nothing is done (said in the debug build of the game), false.
     bool stopAnimation(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
-    // Stops whatever the model plays, every layer : the same rest pose, at once or faded. False : nothing played.
+    // Stops whatever the model plays, every layer : the same rest pose, at once or faded. False : nothing played. API-41 : but
+    // the default animation, which goes on (where it was) ; a model that plays only its default animation : false.
     bool stopAnimations(Entity model, float fadeSeconds = 0.0f);
-    // The clip the model plays on its whole body, layer 0 (also one played once and ended : its last pose is held) ; empty :
-    // none (rest, or fading to it). A model that waits for its file (API-32) : the clip asked.
+    // API-41 : the animation the model plays when nothing else does, layer 0, always in a loop (faded in over `fadeSeconds`).
+    // A `play` (layer 1) pauses it ; when that play ends or is stopped, it goes on where it was, faded over the fade of the
+    // `play` (or of the stop). `playOn` / `playOver` play over it. The same clip again : nothing changes. `""` removes it (the
+    // model fades to its rest pose if it showed it). False (logged) : not a model of this scene, no clip of that name. A model
+    // that waits for its file (API-32) takes it on arrival. Also `"defaultAnimation"` in its `*.object.json`.
+    bool setDefaultAnimation(Entity model, const std::string &clip, float fadeSeconds = 0.0f);
+    std::string defaultAnimation(Entity model) const; // empty : none
+    // API-41 : while `condition` is true, plays `clip` in a loop on the whole body (layer 1), faded over `fadeSeconds` ; see
+    // `PlayRule`. False (logged) : not a model of this scene, no clip of that name, no condition, a fade that is not finite.
+    PlayRule playWhile(Entity model, const std::string &clip, std::function<bool()> condition, float fadeSeconds = 0.0f);
+    // API-41 : what the end of a clip played once shows without a default animation (`Entity::setAnimationEndPose`).
+    void setAnimationEndPose(Entity model, AnimationEndPose pose);
+    AnimationEndPose animationEndPoseOf(Entity model) const;
+    // The clip the model shows on its whole body : the one of `play` (layer 1 ; also one played once and ended : its last pose
+    // is held), else the default animation (layer 0) ; empty : none (rest, or fading to it). A model that waits for its file
+    // (API-32) : the clip asked.
     std::string animation(Entity model) const;
-    // Lot 2 : the clip that layer `layer` plays (0 : as above) ; empty : none (or fading out). Waiting for its file : the clip
-    // asked with `.layer(layer)`.
+    // Lot 2 : the clip that layer `layer` plays (API-41 : 0 the default animation, even paused ; 1 the clip of `play`) ; empty :
+    // none (or fading out). Waiting for its file : the clip asked with `.layer(layer)`.
     std::string animation(Entity model, int layer) const;
     float animationTime(Entity model) const; // seconds into that clip (0 : none)
     // The clip stands still where it is (a fade too) ; `resumeAnimation` goes on from there, `play` starts anew.
@@ -1489,12 +1626,48 @@ class Scene
     // A shape drawn with the others of its kind in one draw call (the default), or alone (API-26, `Entity::setInstanced`).
     void setInstanced(Entity shape, bool instanced);
     bool instancedOf(Entity shape) const;
+    // API-40 : light the object gives off (`Entity::setGlow`, `Entity::removeGlow`).
+    void setGlow(Entity object, Color color, float strength = 1.0f);
+    void removeGlow(Entity object);
+
+    // ── Compute shaders (API-42, orosmo/app/simple_compute.hpp) ──
+    // A compute program from the game's assets (`assets/shaders/erosion.comp` : `compute("shaders/erosion.comp")`), GLSL 450 as the
+    // engine's shaders, `#include` relative to the file then from the assets folder. `defines` : `#define name value` before it.
+    // Debug and dev builds : compiled again when the file (or an included one) changes ; the final build reads it beside the
+    // program (`orosmo build-assets` copies `assets/shaders`) and keeps the compiled code in the cache of shaders. Not compiled :
+    // logged with `file:line`, an empty `Compute`, the game goes on. Main thread.
+    Compute compute(const std::string &path, const std::vector<std::pair<std::string, std::string>> &defines = {});
+    // A buffer of `count` elements of type T (std430 layout : a `vec3` takes 16 bytes), filled with zeros.
+    template <class T> GpuBuffer gpuBuffer(std::size_t count)
+    {
+        static_assert(std::is_trivially_copyable_v<T>, "gpuBuffer: T must be trivially copyable");
+        return makeGpuBuffer(sizeof(T), count);
+    }
+    // A 2D image (see `GpuFormat`), filled with zeros ; at most the texture size of the device.
+    GpuImage gpuImage(std::uint32_t width, std::uint32_t height, GpuFormat format = GpuFormat::RGBA8);
+    // A plane made of `resolution` x `resolution` vertices lifted by `heights` (see `HeightPlane`) ; an object of the scene that
+    // moves, turns, scales and is destroyed as the others (`setVisible` does not hide it yet).
+    Entity heightPlane(const GpuImage &heights, const HeightPlane &plane = {});
+    // An effect on the picture of the scene (see `Effect`), after those added before ; `effect.remove()` takes it away.
+    Effect addEffect(const std::string &path, const std::vector<std::pair<std::string, std::string>> &defines = {});
+    // The device runs compute programs on storage buffers (read in its capabilities ; OpenGL 4.3 and Vulkan do). Without, every
+    // call above is refused once, with the reason, and gives an empty handle.
+    bool computeAvailable() const;
 
     // ── Lights and camera ──
     // `direction` : where the light goes (from the sun to the ground).
     Entity sunLight(Vec3 direction, Color color = Color::white, float intensity = 0.85f);
     Entity pointLight(Vec3 position, Color color = Color::white, float intensity = 1.0f, float range = 10.0f);
     Entity ambientLight(float intensity, Color color = Color::white);
+    // API-40 : a light from `position` along `direction` (where it goes), within a cone : `angleDegrees` from its axis to its edge
+    // (half the opening, more than 0 and less than 180), the edge faded (`setSpotSoftness`, 0.2 by default), up to `range` metres.
+    // With `game.enableShadows()` it casts a shadow, as the sun : `setShadow(Shadow::NoCast)`, `setShadowResolution`,
+    // `setShadowPriority`, `Cached` work the same (not beyond 85 degrees : its shadow is then not drawn, logged). Turning the
+    // object (`setRotation`, `rotate`) turns the beam.
+    Entity spotLight(Vec3 position, Vec3 direction, float angleDegrees = 30.0f, Color color = Color::white, float intensity = 1.0f,
+                     float range = 10.0f);
+    void setSpotAngle(Entity spot, float degrees);       // `Entity::setSpotAngle`
+    void setSpotSoftness(Entity spot, float softness);   // `Entity::setSpotSoftness`
     void placeCamera(Vec3 position, Vec3 lookingAt);
 
     // ── Keyboard, mouse, gamepad ──
@@ -1712,6 +1885,7 @@ class Scene
     friend class Entity;
     friend class Group;
     friend class Animation;
+    friend class PlayRule;
     friend class detail::Keeper; // API-29 : a new version of the code takes over what the scene made
     struct Owned; // objects and meshes this scene made, destroyed with it
     // API-39 (simple_animation.cpp) : the players of a model (the one drawn now, its own, those of its levels), its plays.
@@ -1727,6 +1901,14 @@ class Scene
     // The last play of the model of `animation`, if it is still that one (else said, null) ; `call` names the setter.
     detail::Play *playOf(const Animation &animation, const char *call);
     void collectAnimationEnds(std::vector<std::pair<std::function<void(AnimationEnd)>, AnimationEnd>> &ends);
+    // API-41 : the default animation of `model` goes on where it was, faded from what the whole body shows ; false : none.
+    bool resumeDefault(Entity model, float fadeSeconds);
+    void showDefault(Entity model); // it is not covered by a play : shown now (from what was shown, its fade)
+    bool applyEndPose(Entity object, AnimationEndPose pose); // false : not a model of this scene
+    // API-41 : the rules of `playWhile`, asked (false : a condition detached the game) ; then the plays of layer 1 that ended
+    // and that no rule took : the default animation, the rest pose or the last pose held.
+    bool askRules(const std::function<bool()> &attached);
+    void settleEnded();
     bool setDetails(Entity object, std::vector<DetailLevel> levels, bool shadow);
     // Entity and Group handles of this scene.
     Entity handle(Entity entity) const;
@@ -1734,7 +1916,9 @@ class Scene
     // does not suit the object. The public calls log, mark and call these.
     bool applyShadow(Entity object, Shadow flags, bool mark, bool log);
     bool applyVisible(Entity object, bool visible);
-    bool applyActive(Entity object, bool active); // API-34 : false for what is not a shape or a model
+    bool applyActive(Entity object, bool active); // API-34 : false for what is not a shape, a model or (API-40) a light
+    // API-40 : `glow` (rgb : emission, w : 1 to replace a model's own) or none ; false for what is not a shape or a model.
+    bool applyGlow(Entity object, std::optional<orosmo::core::Vec4> glow);
     bool applyCast(Entity object, bool casts);
     bool applyStatic(Entity object, bool fixed);
     bool applyReceive(Entity object, bool receives);
@@ -1783,6 +1967,7 @@ class Scene
     // API-27 : what its preparation made (null : none) ; kept while the scene lives, the rest freed with it.
     std::shared_ptr<detail::Prepared> prepared_;
     bool started_ = false; // API-28 : `start` was called (a scene started anyway waits for its preparation)
+    GpuBuffer makeGpuBuffer(std::size_t elementSize, std::size_t count); // API-42 : `gpuBuffer<T>`
     Entity placeLoaded(orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> loaded, const ModelDesc &desc,
                       const std::string &file, const std::string &call);
 
@@ -2003,6 +2188,9 @@ class Game
         return *this;
     }
     bool warmUp() const noexcept { return warmUp_; }
+    // API-40 : bloom, the halo around what glows (see `Bloom` ; Auto by default). Any time, from the main thread.
+    Game &setBloom(Bloom bloom);
+    Bloom bloom() const noexcept { return bloom_; }
 
     // ── Preparing scenes (API-27, see `Preload`) ──
     // Starts preparing `scene` : what its `static void preload` lists, its declared sounds, the warm-up of the shapes. Nothing
@@ -2268,6 +2456,10 @@ class Game
     void noticeReady();                               // `onSceneReady` of the scenes prepared lately
     // API-32 (simple_prepare.cpp) : `desyncStart` of the scene just started, and the reading of what it asked.
     void startDesync(Scene &scene);
+    // API-40 (G810) : at the end of `desyncStart`, what was prepared from the learned file and that it did not ask is released
+    // (not read yet : never read ; being read or made : released once done).
+    void dropUnasked();
+    void releaseJob(detail::ReadJob &job, detail::Prepared &made);
     // In `desyncStart` of `owner` : the job that reads `key` (made or found), its index ; empty : not in `desyncStart`, or
     // already there (prepared, read) : the caller makes it now.
     std::optional<std::size_t> collect(Scene &owner, Preload::Kind kind, const std::string &name, std::string key,
@@ -2302,6 +2494,19 @@ class Game
     // The objects and data that `loaded` holds, made in `owner` (`Scene::use`) ; false when it fails (the game stops).
     bool adopt(Scene &owner, detail::LoadedData &loaded, const char *call);
     detail::Prepared &preparedOf(Scene &owner); // what was read for `owner` (made when there is none, or for another folder)
+    // API-42 (simple_compute.cpp) : compute programs, their buffers and images, effects and height planes, by owner (scene serial).
+    friend class detail::ComputeHub;
+    std::shared_ptr<detail::ComputeHub> compute_;
+    detail::ComputeHub *computeHub(const char *call); // made at the first use ; null (logged once) without compute on the device
+    void startCompute();                         // attach : the commands of the pictures run before the scene is drawn
+    void stopCompute();                          // detach : everything freed
+    void releaseCompute(std::uint64_t owner);    // a scene or a monitor is left : what it made is freed
+    void dropComputeCallbacks();                 // reload of the scenes : the `read` callbacks not called yet are dropped
+    bool deliverComputeReads();                  // start of a picture : false when one of them detached the game
+    void refreshComputeShapes();                 // after `update` : the shapes whose image was swapped
+    Entity spawnImageShape(Scene &owner, int kind, const Shape &shape);
+    // A shape drawn with `texture` (a file's, or an image of the GPU), a material of its own (simple.cpp).
+    Entity spawnWithTexture(Scene &owner, int kind, const Shape &shape, std::shared_ptr<orosmo::renderer::Texture> texture);
     // API-33 (simple_learn.cpp) : learning what the scenes load.
     std::shared_ptr<detail::Learning> learning_;
     detail::Learning &learning();
@@ -2423,6 +2628,8 @@ class Game
     // Debug tools (simple_debug.cpp) : made, opened and fed at each picture ; they take the mouse or the keyboard from the game.
     std::optional<bool> debugToolsWanted_; // empty : the default of the build
     bool warmUp_ = true;
+    Bloom bloom_ = Bloom::Auto; // API-40
+    std::uint8_t bloomBefore_ = 0; // API-40 : the application's own mode, given back at `detach`
     void prepareShapes(Scene &owner); // API-26 : warm-up of the shapes, before `start`
 
     // API-27 (simple_prepare.cpp) : preparations of scenes, by name ; the thread of each reads the files, `pumpPreparations`

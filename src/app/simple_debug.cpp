@@ -40,7 +40,10 @@ namespace
 {
 std::uint64_t keyOf(const scn::Entity &entity) { return (static_cast<std::uint64_t>(entity.generation) << 32) | entity.index; }
 
-bool isLight(ObjectKind kind) { return kind == ObjectKind::SunLight || kind == ObjectKind::PointLight || kind == ObjectKind::AmbientLight; }
+bool isLight(ObjectKind kind)
+{
+    return kind == ObjectKind::SunLight || kind == ObjectKind::PointLight || kind == ObjectKind::AmbientLight || kind == ObjectKind::SpotLight;
+}
 
 std::string number(double value)
 {
@@ -62,6 +65,7 @@ std::string_view kindName(ObjectKind kind) noexcept
     case ObjectKind::SunLight: return "sun light";
     case ObjectKind::PointLight: return "point light";
     case ObjectKind::AmbientLight: return "ambient light";
+    case ObjectKind::SpotLight: return "spot light";
     }
     return "object";
 }
@@ -112,7 +116,7 @@ std::vector<ObjectInfo> Scene::objects() const
         if (const scn::Transform *transform = world.transform(entity))
             info.position = transform->position;
         info.visible = isLight(info.kind) || visibleOf(entity);
-        info.active = isLight(info.kind) || activeOf(entity); // API-34
+        info.active = activeOf(entity); // API-34 ; API-40 : a light too
         if (const Group group = info.entity.group())
             info.group = group.name();
         out.push_back(std::move(info));
@@ -250,7 +254,7 @@ void Game::updateDebugTools()
                 if (found == owner.book_->notes.end())
                     return {};
                 std::string kind(kindName(found->second.kind));
-                if (!isLight(found->second.kind) && !owner.activeOf(entity))
+                if (!owner.activeOf(entity)) // API-40 : a light too
                     kind += ", inactive"; // API-34
                 return found->second.name.empty() ? "(" + kind + ")" : found->second.name + " (" + kind + ")";
             };

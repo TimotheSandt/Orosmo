@@ -627,6 +627,57 @@ fin d'une couche / pause / `stopAnimations`, niveaux de détail et `desyncStart`
 `ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-39*"` dans `apps/demo`. Non vérifié : Windows et macOS (G856),
 clang-format (absent du poste), essai dans une vraie fenêtre.
 
+Lot API-40 (branche `feat/API-40-lumieres`, depuis `feat/API-40-41-integration` 06ab3df5, décisions de l'auteur du
+2026-12-06) : lumières, lueur, bloom, G810. **Fait** : lumière inactive (`app::LightComponent::enabled`, ignorée par
+`SceneRenderSystem::syncLights` : ni lumière, ni vue d'ombre, ni place dans l'atlas ; réglages gardés), `Entity::setActive` et
+`Group::setActive` l'acceptent (remplace A119 §8), `ObjectInfo::active` et F12 la disent inactive ; projecteur
+`Scene::spotLight(position, direction, angle, couleur, force, portée)`, `setSpotAngle`, `setSpotSoftness`, `ObjectKind::SpotLight`
+(« spot light »), ombre du projecteur avec les réglages du soleil ; lueur `Entity::setGlow` / `removeGlow`, `Shape::glow`
+(`MeshRenderer::glow`, `AnimatedModelComponent::glow`, `renderer::Mesh::setGlow` : demi-flottants du bloc du modèle, lus par
+`mesh.vert`, `mesh_textured.vert`, `mesh_pbr.vert`, ajoutés dans `mesh.frag`, à la place de l'émission dans `mesh_pbr.frag`),
+émission glTF prise par défaut, clé `material.glow` des `*.object.json` (`assets::GlowDesc`, META `glow`) ; bloom
+`Game::setBloom(Bloom::Auto|On|Off)` (Auto par défaut) sur `Application::setBloom(BloomMode)` / `bloomActive` (effet créé au
+premier usage, `SceneRenderStats::glowing`) ; G810 : `Game::dropUnasked` libère à la fin de `desyncStart` ce que le fichier
+appris a préparé et qui n'est pas demandé. Décisions : A126 (à confirmer). Manques : G860 à G869 (G790 pour les lumières et
+G810 traités). Tests : `tests/app/simple_light_tests.cpp` (7 cas `app/simple/gpu`, OpenGL et Vulkan : lumière inactive et
+ombre, point / projecteur / ambiante / groupe, F12, projecteur, lueur des formes, émission glTF, bloom dont « rien ne luit :
+image identique à `Off` » octet pour octet), `tests/app/simple_learn_tests.cpp` (`API-40 (G810)`, première scène et scène
+préparée d'avance), `tests/app/simple_active_tests.cpp` (lumière inactive, lumière d'un groupe), `tests/assets/object_desc_tests.cpp`
+et `object_asset_tests.cpp` (`material.glow`). Résultats (Linux, GCC 13.3, Intel Arc, Mesa, 2026-12-06/07, `-j14`) : `make
+all-debug` sans avertissement ; tests unitaires (binaire lancé hors du verrou, `ENGINE_TEST_NO_GPU=1`, suites GPU exclues)
+707 / 707 cas (319 652 assertions) ; suites GPU de `make demo-test-gpu` (`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan) :
+`renderer/*` 219 / 219 cas (68 651 assertions), les autres 327 cas verts, dont trois lancés une seconde fois seuls (un blocage
+de `FrameData (REN-03)` et de `API-02 random colours` sous la charge des autres agents, `PLAT-01 the framebuffer size` dans une
+vraie fenêtre redimensionnée par le compositeur), aucun message de validation ; ASan + UBSan (après `make fclean` et `make
+demo-fclean`) sur `app/simple*`, `app/application*`, `assets/*` : 336 / 336 cas (dont les 10 cas `API-40`), aucun message ;
+`make check` vert ; `make cui-test` vert (35 + 18 cas) ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site : `npm run build`
+(79 pages), `check-links` (7 885 liens), `check-anchors` (2 420 ancres) verts (`check-extraits` n'existe pas sur cette
+branche). Démo : guide du site « Projecteurs, lueur et bloom (API-40) » ; tests : `ENGINE_TEST_REQUIRE_GPU=1
+./bin/tests/tests -tc="*API-40*"` dans `apps/demo`. Non vérifié : Windows et macOS (G868), clang-format (absent du poste),
+essai dans une vraie fenêtre.
+Lot API-41 (branche `feat/API-41-animation-defaut`, depuis `feat/API-40-41-integration` 06ab3df5, décisions de l'auteur du
+2026-12-06) : animation par défaut, fin de clip réglable, `playWhile`. **Fait** : numéros des couches de l'API simple (0
+l'animation par défaut, 1 `play`, 2 et plus `playOn` / `playOver` ; `LayerStack::freeLayer(from)`) ; `setDefaultAnimation` /
+`defaultAnimation` (en boucle, mise en pause par `play`, reprise au même temps avec le fondu du `play` ou de l'arrêt,
+`Scene::resumeDefault`), `stopAnimations` qui la garde, retrait par `""` ou par son nom ; `AnimationEndPose` (`HoldLastPose`
+par défaut, `RestPose`) par objet, par groupe (`GroupSetting::AnimationEndPose`) et dans `*.object.json` (`defaultAnimation`,
+`defaultAnimationFade`, `animationEndPose`, compilés dans le `.asset`) ; `playWhile` → `PlayRule` (`priority`, `speed`, `stop`,
+`playing`), demandées dans `Game::endAnimations` après les `onEnd` (`Scene::askRules`), puis fins de la couche 1 réglées
+(`Scene::settleEnded`) ; règles retirées à la destruction, à la scène quittée et au rechargement (`Plays::dropCode`).
+Décisions : A127 (à confirmer) ; A123 et A125 y renvoient. Manques : G870 à G879. Tests : `tests/app/simple_animation_default_tests.cpp`
+(6 cas `app/simple/gpu`, OpenGL et Vulkan), `tests/app/simple_animation_tests.cpp` (lot 2 renuméroté),
+`tests/anim/layers_tests.cpp` (`freeLayer(from)`), `tests/assets/object_desc_tests.cpp` et `object_asset_tests.cpp` (+1 cas
+chacun). Résultats (Linux, GCC 13.3, Intel Arc, Mesa, 2026-12-07, `-j14`) : `make all-debug` sans avertissement ; tests sans
+GPU (binaire lancé hors du verrou, `ENGINE_TEST_NO_GPU=1`, suites GPU exclues) 707 / 707 cas (319 660 assertions) ; suites
+GPU (`ENGINE_TEST_REQUIRE_GPU=1`) 543 / 544 cas (103 822 assertions) : seul `PLAT-01 the framebuffer size...` (vraie
+fenêtre sous COSMIC, la taille donnée par le compositeur) échoue par moments, aussi avec le binaire du dépôt principal (1 fois
+sur 3), vert relancé ; les 8 cas `API-41` : 8 / 8 (1 192 assertions) ; suites `app/simple*`, `anim/*`, `assets/*` : 343 / 343
+(46 830 assertions) ; ASan + UBSan (arbre propre) : 1 251 / 1 251 cas (425 101 assertions), aucun signalement, `test_game_static` OK ; `make check` vert ; `make cui-test` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert ; site :
+`npm run build` (79 pages), `check-links` (7 885 liens), `check-anchors` (2 424 ancres) verts (`check-extraits` n'existe pas
+sur cette branche). Démo : guide « Animer un modèle », sections « Animation par défaut » et « Jouer tant qu'une condition est
+vraie » ; tests : `ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-41*"` dans `apps/demo`. Non vérifié : Windows et
+macOS (G879), clang-format, essai dans une vraie fenêtre, rechargement à chaud des règles (G876).
+
 Lot 38 (branche `feat/API-38-timer-noms`, depuis `feat/API-28-29-integration` c11421a6, décisions de l'auteur du 2026-12-05 sur
 A120 §5 et A121 §1) : arrêt des minuteries et noms lisibles des fichiers de préchargement. **Fait** : `after`, `repeat` et `every`
 rendent un `oro::Timer` (`stop()`, `done()`, `stopped()`, `explicit operator bool` ; pas de `[[nodiscard]]`) : état du moteur
@@ -658,6 +709,40 @@ assertions), 21 rapports, tous dans Mesa (barrières de `libgallium` et `libvulk
 attente ou une répétition » (`Timer vagues = repeat(5.0f, ...)`, `vagues.stop()`, `every(0.5f, [this](const Timer &self) {
 ... })`) ; tests : `ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-38*"` dans `apps/demo`. Non vérifié : Windows et
 macOS (G844), le refus d'un nom au rechargement (G843), clang-format (absent du poste), essai dans une vraie fenêtre.
+Lot API-42 (branche `feat/API-42-compute`, depuis `feat/API-40-41-integration` 06ab3df5, demande de l'auteur du 2026-12-06,
+forme acceptée gardée) : compute shaders dans l'API simple. **Fait** : `Scene::compute(chemin, defines)` (fichier de `assets/`,
+erreur de compilation `fichier:ligne` au journal et `Compute` vide, le jeu continue ; rechargé à chaud quand `Game::build()` est
+`Debug`), `gpuBuffer<T>(n)` (`write`, `read` asynchrone), `gpuImage(l, h, GpuFormat)` (`R32F`, `RG32F`, `RGBA16F`, `RGBA8`,
+`R32UI`), `swap(a, b)` (ping-pong), `Compute::bind` / `set(nom, valeur)` (membres du bloc `push_constant` par réflexion :
+`rhi::ShaderReflection::pushConstantMembers`) / `params(const T &)` / `run` / `runOver` ; commandes dans l'ordre des appels,
+jouées sur la liste de l'image dans `Application::onRender` (avant les passes de la scène) ; `read` remis une fois au début de
+l'image `F + framesInFlight + 1` (Vulkan : `readBuffer` d'un tampon `kReadback` n'attend que son dernier usage GPU) ;
+`Shape::image` (texture d'une forme, suivie à travers `swap`), `heightPlane` (grille déplacée sur le GPU, normales recalculées,
+éclairée : `shaders/rhi/simple_height.vert` / `.frag`), `addEffect` / `Effect::remove` (fonctionnalité de rendu `oro.effects`,
+une passe de calcul par effet sur l'image de la scène) ; `computeAvailable()` et refus propre selon `Capabilities` ; tout libéré à
+la sortie de la scène (sauf ce d'un `Monitor`), rappels de `read` oubliés au rechargement, poignées gardables par `OROSMO_KEEP` ;
+`orosmo-assets` copie les sources GLSL pour la version finale (compilées au premier chargement, cache SPIR-V). Code :
+`include/orosmo/app/simple_compute.hpp`, `src/app/simple_compute.cpp`. Décisions : A128 (à confirmer). Manques : G880 à G889.
+Tests : `tests/app/simple_compute_tests.cpp` (`app/simple/gpu`, OpenGL et Vulkan, 8 cas : noyau contre le CPU et paramètres par
+nom et par structure ; ordre des `run` d'une image et `read` une fois à `framesInFlight + 1` ; ping-pong ; image du GPU sur une
+forme et `swap` suivi (capture) ; `heightPlane` (capture) ; `addEffect`, réglage, `remove` (capture) ; programme qui ne compile
+pas (`broken.comp:3` dans l'erreur), fichier absent, rechargement à chaud, programme réparé ; l'érosion du guide, shaders lus
+dans la page, comparée au CPU), `tests/rhi/shader_compiler_tests.cpp` (1 cas : membres du bloc), `tests/assets/asset_build_tests.cpp`
+(1 cas : sources GLSL copiées), le cas `API-29 (a)` étendu (un `GpuBuffer` gardé au rechargement, lectures oubliées ; bibliothèque
+`tests/app/scene_module/`). Résultats (Linux, GCC 13.3, Intel Arc, Mesa, 2026-12-07, `-j14`, compilation sous le verrou, tests
+hors du verrou) : `make all-debug` sans avertissement ; tests unitaires (`ENGINE_TEST_NO_GPU=1`, suites GPU exclues) 707 / 707
+cas (319 656 assertions), `test_game_static` OK ; suites GPU (`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan, lancées en deux fois
+car la première a atteint la limite de 50 min, machine partagée) : 359 / 359 puis 190 / 191 cas (87 556 + 29 280 assertions),
+le seul échec (`G192: a reused GpuTimer…`, OpenGL, sans lien avec le lot) vert 5 fois de suite seul ; cas `API-42`, `API-29`,
+`API-21` : 25 / 25 (13 701 assertions), aucun message de validation ; ASan + UBSan (après `make fclean` et `make demo-fclean`) :
+tests unitaires 707 / 707 (319 656 assertions), suites `app/simple*` et `assets/*` sur GPU 314 / 314 (55 854 assertions), aucun
+rapport ; `make check` vert ; `make cui-test` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert (un premier essai a dépassé la limite
+de rechargement, 105 s, pendant les tests GPU ; refait : 13,65 s) ; site : `npm run build` (80 pages), `check-links` (8 066 liens),
+`check-anchors` (2 464 ancres) verts ; le programme du guide (`src/main.cpp` extrait par `tools/extract_doc_code.py`) compilé avec
+`-Wall -Wextra -Wpedantic -Werror` (`-fsyntax-only`). Démo : guide « Calcul sur le GPU » (érosion) ; tests :
+`ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-42*"` dans `apps/demo`. Non vérifié : Windows et macOS (G887), refus sans
+`Capabilities::compute` (G887), `npm run check-extraits` (absent de cette base), clang-format (absent du poste), essai dans une
+vraie fenêtre.
 
 ## M8 lot L15 : démo, documentation, release (A79)
 

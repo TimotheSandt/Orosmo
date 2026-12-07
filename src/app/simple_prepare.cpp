@@ -142,6 +142,9 @@ struct ReadJob
     int copies = 1;    // API-32 : under `mutex` in `desyncStart` (the thread reads it when it takes the job)
     int asked = 0;     // API-36 : times `desyncStart` asked it (a job seeded from the learned file : 0 at first)
     bool done = false; // made (main thread)
+    // API-40 (G810) : learned, not asked by `desyncStart` : released (main thread). A later call reads its file again.
+    bool dropped = false;
+    std::vector<std::shared_ptr<rd::Texture>> madeTextures; // API-40 : the textures it made (main thread), to release them
     // Written by the thread before it publishes `read` ; read by the main thread after.
     std::string error;
     std::shared_ptr<const as::Model> model;
@@ -644,6 +647,7 @@ void Game::seedDesync(Scene &scene, Preparation *from)
     if (app_ == nullptr)
         return;
     std::vector<std::pair<Preparation::Job, bool>> seeds; // and whether it was read already
+    std::vector<Preparation::Job> made; // API-40 (G810) : made in advance : kept with what they made, released if not asked
     if (from != nullptr)
     {
         if (!from->steps.empty()) // the job being made : finished now (the texture cache holds its images)
@@ -662,8 +666,12 @@ void Game::seedDesync(Scene &scene, Preparation *from)
             read = from->read;
         }
         for (std::size_t i = from->waited; i < from->jobs.size(); ++i)
-            if (!from->jobs[i].done && from->jobs[i].error.empty())
+            if (!from->jobs[i].error.empty())
+                continue;
+            else if (!from->jobs[i].done)
                 seeds.emplace_back(std::move(from->jobs[i]), i < read);
+            else
+                made.push_back(std::move(from->jobs[i]));
     }
     else
         addLearnedJobs(sceneName_, true, [&](Preload::Kind kind, const std::string &name, int copies) {
@@ -693,9 +701,17 @@ void Game::seedDesync(Scene &scene, Preparation *from)
             }
             seeds.emplace_back(std::move(job), false);
         });
-    if (seeds.empty())
+    if (seeds.empty() && made.empty())
         return;
     Preparation &p = openDesync(scene);
+    for (Preparation::Job &job : made)
+    {
+        job.asked = 0;
+        p.jobs.push_back(std::move(job));
+        p.readOrder.push_back(p.jobs.size() - 1);
+        ++p.read;
+        ++p.jobsMade;
+    }
     for (auto &[job, read] : seeds)
     {
         job.asked = 0;
@@ -792,11 +808,12 @@ void Game::jobSteps(detail::ReadJob &job, detail::Prepared &made, as::TextureCac
             return {};
         });
     for (const auto &[name, object] : job.shapeTextures)
-        steps.emplace_back([&textures, &made, name, object]() -> orosmo::core::Result<> {
+        steps.emplace_back([&textures, &made, &job, name, object]() -> orosmo::core::Result<> {
             auto texture = textures.loadFromMemory("asset:" + name, object->shapeTexture);
             if (!texture)
                 return orosmo::core::makeError(texture.error().code, "object " + name + ": " + texture.error().message);
             made.textures.push_back(*texture);
+            job.madeTextures.push_back(*texture);
             return {};
         });
     if (job.texture)
@@ -806,6 +823,7 @@ void Game::jobSteps(detail::ReadJob &job, detail::Prepared &made, as::TextureCac
             if (!texture)
                 return orosmo::core::makeError(texture.error().code, "texture " + job.name + ": " + texture.error().message);
             made.textures.push_back(*texture);
+            job.madeTextures.push_back(*texture);
             made.textureFiles.insert(job.key);
             return {};
         });
@@ -823,7 +841,7 @@ void Game::queueSteps(Preparation &q, std::size_t index, as::TextureCache &textu
     q.making = job.name;
     jobSteps(job, *q.made, textures, q.steps);
     // Last : the cache forgets the images (the textures stay), the thread's copies go.
-    q.steps.emplace_back([&q, &job, &textures] {
+    q.steps.emplace_back([this, &q, &job, &textures] {
         textures.withdrawProvided();
         job.images.clear();
         job.toMake.clear();
@@ -831,6 +849,8 @@ void Game::queueSteps(Preparation &q, std::size_t index, as::TextureCache &textu
         ++q.jobsMade;
         q.making.clear();
         q.current = Preparation::kNone;
+        if (job.dropped) // API-40 (G810) : nobody asked for it while it was made
+            releaseJob(job, *q.made);
         return orosmo::core::Result<>{};
     });
     q.stepsOfJob = q.steps.size();
@@ -871,7 +891,13 @@ bool Game::queueDesync(Preparation &q, as::TextureCache &textures)
             break;
         }
     for (std::size_t i = 0; next == Preparation::kNone && i < read.size(); ++i)
-        if (!q.jobs[read[i]].done)
+        if (Preparation::Job &job = q.jobs[read[i]]; !job.done && job.dropped)
+        {
+            releaseJob(job, *q.made); // API-40 (G810) : read while nobody asked for it : not made
+            job.done = true;
+            ++q.jobsMade;
+        }
+        else if (!job.done)
             next = read[i];
     if (next == Preparation::kNone)
     {
@@ -1161,6 +1187,108 @@ void Game::startDesync(Scene &scene)
     // goes on from scene to scene (what is asked arrives `delay` after its call) ; its draw starts again in `startScene`.
     desyncFrame_ = app_->frameIndex();
     collectFrom(scene, [&scene] { scene.desyncStart(); });
+    if (app_ != nullptr && scene_.get() == &scene)
+        dropUnasked(); // API-40 (G810)
+}
+
+void Game::dropUnasked()
+{
+    if (!desync_)
+        return;
+    Preparation &p = *desync_;
+    for (std::size_t i = 0; i < p.jobs.size(); ++i)
+    {
+        Preparation::Job &job = p.jobs[i];
+        if (job.asked > 0 || job.dropped)
+            continue;
+        job.dropped = true;
+        if (job.done) // made : released now (what the scene took in `start` stays its own)
+        {
+            releaseJob(job, *p.made);
+            continue;
+        }
+        if (p.current == i)
+            continue; // its steps go on : released at their end (`queueSteps`)
+        bool reading = false, read = false;
+        {
+            const std::lock_guard lock(p.mutex);
+            if (const auto found = std::ranges::find(p.pending, i); found != p.pending.end())
+                p.pending.erase(found); // never read
+            else
+            {
+                reading = p.readingJob == i;
+                read = std::ranges::find(p.readOrder, i) != p.readOrder.end();
+            }
+        }
+        if (reading)
+            continue; // the thread writes it : released once read (`queueDesync`)
+        if (read)
+            releaseJob(job, *p.made); // read, not made : what it read goes
+        else
+        {
+            // Not read : nothing to release. Counted as read, so the order of the others stays as it is.
+            const std::lock_guard lock(p.mutex);
+            p.readOrder.push_back(i);
+            ++p.read;
+        }
+        job.done = true;
+        ++p.jobsMade;
+    }
+    if (p.jobsMade == p.jobs.size() && p.steps.empty())
+    {
+        p.state = PrepareState::Ready; // nothing left to read or make
+        p.fraction = 1.0f;
+    }
+}
+
+void Game::releaseJob(detail::ReadJob &job, detail::Prepared &made)
+{
+    // The models made in advance from what it read : each kept in `ready` by its data.
+    std::set<const as::Model *> data;
+    const auto addObject = [&data](const as::LoadedObject &object) {
+        data.insert(object.model.get());
+        for (const as::LoadedLevel &level : object.lod)
+            data.insert(level.model.get());
+        for (const as::LoadedLevel &level : object.shadowLod)
+            data.insert(level.model.get());
+    };
+    data.insert(job.model.get());
+    if (job.object)
+        addObject(*job.object);
+    if (job.group)
+        for (const as::OpenedEntry &entry : job.group->entries)
+            if (entry.object)
+                addObject(*entry.object);
+    data.erase(nullptr);
+    for (const as::Model *model : data)
+        if (const auto found = made.ready.find(model); found != made.ready.end())
+        {
+            if (app_ != nullptr)
+                for (const ModelHandle handle : found->second)
+                    (void)app_->resources().animatedModels.remove(handle);
+            made.ready.erase(found);
+        }
+    // What the scene finds by name : only if it is what this job read.
+    if (const auto found = made.models.find(job.key); job.model && found != made.models.end() && found->second == job.model)
+        made.models.erase(found);
+    if (const auto found = made.objects.find(job.key); job.object && found != made.objects.end() && found->second == job.object)
+        made.objects.erase(found);
+    if (const auto found = made.groups.find(job.key); job.group && found != made.groups.end() && found->second == job.group)
+        made.groups.erase(found);
+    for (const std::shared_ptr<rd::Texture> &texture : job.madeTextures)
+        if (const auto found = std::ranges::find(made.textures, texture); found != made.textures.end())
+            made.textures.erase(found); // the texture cache may keep it, as `releasePrepared` leaves it
+    if (job.kind == Preload::Kind::Texture)
+        made.textureFiles.erase(job.key);
+    // A sound read stays in the game's clips (`provideClip`) : G864.
+    job.madeTextures.clear();
+    job.images.clear();
+    job.toMake.clear();
+    job.shapeTextures.clear();
+    job.model.reset();
+    job.object.reset();
+    job.group.reset();
+    job.texture.reset();
 }
 
 void Game::collectFrom(Scene &scene, const std::function<void()> &code)
@@ -1203,25 +1331,39 @@ std::optional<std::size_t> Game::collect(Scene &owner, Preload::Kind kind, const
         learnUse(owner, kind, name);
     if (collecting_ != &owner || app_ == nullptr)
         return std::nullopt;
+    // API-40 (G810) : a job seeded from the learned file is asked, even when it is made already : kept.
+    std::optional<std::size_t> seeded;
+    if (desync_)
+        for (std::size_t i = 0; !seeded && i < desync_->jobs.size(); ++i)
+            if (const Preparation::Job &job = desync_->jobs[i]; job.kind == kind && job.key == key && !job.dropped)
+                seeded = i;
     // Already there (its preparation, a scene before) : made now, as without `desyncStart`.
     if (const detail::Prepared *made = owner.prepared_.get();
         made != nullptr && made->root == assetDirectory() && made->files == toAssets(assetFiles()))
         if ((kind == Preload::Kind::Model && made->models.contains(key)) || (kind == Preload::Kind::Object && made->objects.contains(key)) ||
             (kind == Preload::Kind::Group && made->groups.contains(key)) || (kind == Preload::Kind::Texture && made->textureFiles.contains(key)))
-            return std::nullopt;
-    if (kind == Preload::Kind::Sound && hasClip(path))
-        return std::nullopt;
-    Preparation &p = openDesync(owner);
-    for (std::size_t i = 0; i < p.jobs.size(); ++i)
-        if (p.jobs[i].kind == kind && p.jobs[i].key == key)
         {
-            // API-36 : a job seeded from the learned file counts what `desyncStart` asks from 0 (its learned copies first).
-            const std::lock_guard lock(p.mutex); // the thread takes `copies` with the job
-            ++p.jobs[i].asked;
-            if (kind == Preload::Kind::Model || kind == Preload::Kind::Object || kind == Preload::Kind::Group)
-                p.jobs[i].copies = std::max(p.jobs[i].copies, p.jobs[i].asked); // one more of the same : made in advance too
-            return i;
+            if (seeded)
+                ++desync_->jobs[*seeded].asked; // done : the thread no longer takes it
+            return std::nullopt;
         }
+    if (kind == Preload::Kind::Sound && hasClip(path))
+    {
+        if (seeded)
+            ++desync_->jobs[*seeded].asked;
+        return std::nullopt;
+    }
+    Preparation &p = openDesync(owner);
+    if (seeded)
+    {
+        const std::size_t i = *seeded;
+        // API-36 : a job seeded from the learned file counts what `desyncStart` asks from 0 (its learned copies first).
+        const std::lock_guard lock(p.mutex); // the thread takes `copies` with the job
+        ++p.jobs[i].asked;
+        if (kind == Preload::Kind::Model || kind == Preload::Kind::Object || kind == Preload::Kind::Group)
+            p.jobs[i].copies = std::max(p.jobs[i].copies, p.jobs[i].asked); // one more of the same : made in advance too
+        return i;
+    }
     Preparation::Job job;
     job.kind = kind;
     job.name = name;
