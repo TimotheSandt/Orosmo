@@ -101,7 +101,14 @@ Ces fonctions n'existent pas encore. Le plan est dans
 connues dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
 
 - Validation sur macOS et backend Metal (jalon M9). Metal est reconnu par le RHI mais refusé : il n'est pas disponible.
-- Extensions de rendu : voxels et ray tracing, ajoutés comme plugins du renderer (jalon M10).
-- Modules et addons, puis registre d'addons (jalons M11 et M12).
+- Éclairage avancé : lumières de surface, objets lumineux qui éclairent, éclairage global et réflexions, éclairage
+  précalculé, ombres avancées, qualité d'ombre selon l'importance des objets (jalon M10).
+- Finition : documentation, nettoyage, performance, paquets ; matériaux avancés, profondeur de champ et flou de
+  mouvement, transparence indépendante de l'ordre (jalon M10 bis).
+- Modules et addons, aussi rapides que le code du moteur, puis registre d'addons (jalons M11 et M12).
 - Effets livrés comme modules : brouillard, particules, occlusion ambiante, eau, réfraction (jalon M13).
-- Manettes au-delà de la navigation de l'interface (vibrations, remappage), après le jalon M10.
+- Un éditeur de scènes (jalon M16, en fin de plan).
+- Manettes au-delà de la navigation de l'interface (vibrations, remappage), après le jalon M10 bis.
+
+Les voxels et le ray tracing ne sont pas au plan du moteur : l'auteur les écrira en addon, avec le mécanisme des
+[plugins de rendu](/guides/avance/plugin-de-rendu/).

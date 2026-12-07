@@ -145,7 +145,8 @@ ne les suppose jamais. C'est ce que font `GpuDrivenFeature::supportedBy` et `Cro
 
 ## Limites
 
-- Il n'existe pas encore de plugin voxel ni de tracé de rayons ; ils s'écriraient avec le mécanisme de cette page.
+- Il n'existe pas encore de plugin voxel ni de tracé de rayons ; ils s'écriraient avec le mécanisme de cette page, en addon
+  (l'auteur prévoit de les écrire lui-même).
 - Détail : [État du moteur](/projet/etat/).
 
 ## Voir aussi
