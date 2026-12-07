@@ -453,4 +453,18 @@ TEST_SUITE("assets/object_asset")
         // un groupe n'est pas un objet et inversement
         CHECK((tests::errorOf(as::readGroupIndex(compiled.objects[0].bytes)) == ErrorCode::kInvalidArgument));
     }
+    TEST_CASE("API-40 the glow of an object file is kept, compiled or from source ; an object without one has none")
+    {
+        tests::TempDir dir;
+        const auto r = object(R"({"version":1,"shape":"sphere","material":{"glow":{"color":[1,0.5,0],"strength":3}}})", dir.path);
+        const auto c = tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(r, dir.path, fast()))));
+        const auto s = tests::valueOf(as::loadObjectSource(r, dir.path));
+        for (const auto *o : {&c, &s})
+        {
+            REQUIRE(o->glow.has_value());
+            CHECK(*o->glow == orosmo::core::Vec4{1.0f, 0.5f, 0.0f, 3.0f});
+        }
+        const auto plain = object(R"({"version":1,"shape":"sphere"})", dir.path);
+        CHECK_FALSE(tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(plain, dir.path, fast())))).glow.has_value());
+    }
 }

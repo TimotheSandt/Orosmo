@@ -10,7 +10,8 @@
 //
 // Schéma 1 d'un objet (docs : site/ « Objets et groupes en fichiers ») :
 //   { "version": 1, "name": "hero", "mesh": "hero.glb" | "shape": "cube|sphere|plane",
-//     "material": { "texture": "albedo.png", "textureMode": "override|fallback", "tint": [r,g,b,a] }, "scale": [x,y,z],
+//     "material": { "texture": "albedo.png", "textureMode": "override|fallback", "tint": [r,g,b,a],
+//                   "glow": { "color": [r,g,b], "strength": 4 } }, "scale": [x,y,z],          (`glow` : API-40, facultatif)
 //     "lod": [ { "mesh": "hero_lod1.glb", "distance": 20 } ], "autoLod": { "ratios": [0.5, 0.25], "distances": [20, 60], "error": 0.01 },
 //     "shadow": { "cast": true, "mode": "ordinary|dedicated", "importance": "hero|normal|minor", "maxDistance": 80, "static": false,
 //                 "receive": true, "lod": [ ... ], "autoLod": { ... } } }    (`receive` : API-24, facultatif, défaut true)
@@ -80,11 +81,20 @@ struct AutoLodDesc
     bool operator==(const AutoLodDesc &) const = default;
 };
 
+// API-40 : lueur de l'objet (`material.glow` : `{"color": [r, g, b], "strength": 4}`), comme `oro::Entity::setGlow`. Deux feuilles.
+struct GlowDesc
+{
+    std::optional<core::Vec3> color;  // composantes >= 0 ; absente : blanc
+    std::optional<float> strength;    // >= 0 ; absente : 1
+    bool operator==(const GlowDesc &) const = default;
+};
+
 struct MaterialDesc
 {
     std::optional<std::string> texture; // texture de couleur de base, voir `textureMode`
     std::optional<TextureMode> textureMode;
     std::optional<core::Vec4> tint;     // multiplie la couleur de base
+    GlowDesc glow;                      // API-40
     bool operator==(const MaterialDesc &) const = default;
 };
 
@@ -173,6 +183,7 @@ struct ResolvedObject
     std::string texture;              // vide : celle du maillage
     TextureMode textureMode = TextureMode::kOverride;
     core::Vec4 tint{1.0f};
+    std::optional<core::Vec4> glow; // API-40 : couleur (x, y, z) et force (w) ; absente : aucune lueur à soi
     core::Vec3 scale{1.0f};
     std::vector<LodEntry> lod;
     std::optional<ResolvedAutoLod> autoLod;

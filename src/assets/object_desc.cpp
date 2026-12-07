@@ -298,7 +298,7 @@ core::Result<MaterialDesc> getMaterial(const Ctx &c, const Json &obj, const std:
     if (!*f)
         return out;
     const std::string p = sub(path, "material");
-    checkKeys(c, **f, p, {"texture", "textureMode", "tint"});
+    checkKeys(c, **f, p, {"texture", "textureMode", "tint", "glow"});
     auto tex = getPath(c, **f, "texture", p);
     if (!tex)
         return std::unexpected(tex.error());
@@ -311,6 +311,23 @@ core::Result<MaterialDesc> getMaterial(const Ctx &c, const Json &obj, const std:
     out.texture = std::move(*tex);
     out.textureMode = *mode;
     out.tint = *tint;
+    // API-40 : `glow` : { "color": [r, g, b], "strength": s }.
+    auto g = object(c, **f, "glow", p);
+    if (!g)
+        return std::unexpected(g.error());
+    if (*g)
+    {
+        const std::string gp = sub(p, "glow");
+        checkKeys(c, **g, gp, {"color", "strength"});
+        auto color = getVec<3>(c, **g, "color", gp, 0.0f, false, true);
+        if (!color)
+            return std::unexpected(color.error());
+        auto strength = getNumber(c, **g, "strength", gp, 0.0f, false);
+        if (!strength)
+            return std::unexpected(strength.error());
+        out.glow.color = *color;
+        out.glow.strength = *strength;
+    }
     return out;
 }
 
@@ -627,6 +644,8 @@ ObjectDesc mergeObjectDesc(const ObjectDesc &h, const ObjectDesc &l)
     o.material.texture = pick(h.material.texture, l.material.texture);
     o.material.textureMode = pick(h.material.textureMode, l.material.textureMode);
     o.material.tint = pick(h.material.tint, l.material.tint);
+    o.material.glow.color = pick(h.material.glow.color, l.material.glow.color);
+    o.material.glow.strength = pick(h.material.glow.strength, l.material.glow.strength);
     o.scale = pick(h.scale, l.scale);
     o.lod = pick(h.lod, l.lod);
     o.autoLod = mergeAuto(h.autoLod, l.autoLod);
@@ -658,6 +677,8 @@ core::Result<ResolvedObject> resolveObject(const ObjectDesc &object, std::span<c
     r.texture = m.material.texture.value_or("");
     r.textureMode = m.material.textureMode.value_or(TextureMode::kOverride);
     r.tint = m.material.tint.value_or(core::Vec4{1.0f});
+    if (m.material.glow.color || m.material.glow.strength)
+        r.glow = core::Vec4(m.material.glow.color.value_or(core::Vec3{1.0f}), m.material.glow.strength.value_or(1.0f));
     r.scale = m.scale.value_or(core::Vec3{1.0f});
     r.lod = m.lod.value_or(std::vector<LodEntry>{});
     r.cast = m.shadow.cast;
@@ -682,7 +703,7 @@ core::Result<ResolvedObject> resolveObject(const ObjectDesc &object, std::span<c
 
 bool sameGeometry(const ResolvedObject &a, const ResolvedObject &b)
 {
-    return a.mesh == b.mesh && a.shape == b.shape && a.texture == b.texture && a.textureMode == b.textureMode && a.tint == b.tint && a.lod == b.lod &&
+    return a.mesh == b.mesh && a.shape == b.shape && a.texture == b.texture && a.textureMode == b.textureMode && a.tint == b.tint && a.glow == b.glow && a.lod == b.lod &&
            a.autoLod == b.autoLod && a.shadowLod == b.shadowLod && a.shadowAutoLod == b.shadowAutoLod;
 }
 

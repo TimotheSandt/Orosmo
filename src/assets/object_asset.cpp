@@ -454,6 +454,8 @@ core::Result<Bytes> compileObject(const ResolvedObject &r, const fs::path &root,
         meta["static"] = *r.isStatic;
     if (r.receive)
         meta["receive"] = *r.receive;
+    if (r.glow) // API-40 : facultatif, comme `receive` (les anciens moteurs l'ignorent)
+        meta["glow"] = jv(*r.glow);
 
     std::vector<Bytes> meshes, gltfs;
     const auto texImage = [&]() -> core::Result<ImageData> {
@@ -657,6 +659,8 @@ void readOptional(LoadedObject &o, const Json &meta)
         o.isStatic = boolean(*j);
     if (const Json *j = get("receive")) // API-24 : absent des fichiers plus anciens
         o.receive = boolean(*j);
+    if (const Json *j = get("glow")) // API-40 : absent des fichiers plus anciens
+        o.glow = vec4(*j);
 }
 
 } // namespace
@@ -869,6 +873,7 @@ core::Result<LoadedObject> loadObjectSource(const ResolvedObject &r, const fs::p
     o.maxDistance = r.maxDistance;
     o.isStatic = r.isStatic;
     o.receive = r.receive;
+    o.glow = r.glow;
     if (r.shape)
     {
         o.shape = r.shape;
