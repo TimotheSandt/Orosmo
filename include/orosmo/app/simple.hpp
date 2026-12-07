@@ -43,6 +43,7 @@
 #include <orosmo/app/application.hpp>
 #include <orosmo/app/default_game.hpp>
 #include <orosmo/app/simple_audio.hpp>
+#include <orosmo/app/simple_compute.hpp>
 #include <orosmo/core/math_types.hpp>
 #include <orosmo/core/random.hpp>
 #include <orosmo/scene/entity.hpp>
@@ -87,6 +88,10 @@ class AnimatedModel;
 namespace orosmo::audio
 {
 struct Clip;
+}
+namespace orosmo::renderer
+{
+class Texture;
 }
 namespace orosmo::core
 {
@@ -225,6 +230,21 @@ struct Shape
     Color color = Color::white;
     // An image (PNG, JPEG, KTX2) laid on the shape ; `color` tints it. Relative paths : from the program, then its resources.
     std::string texture{}; // a default initializer : `{.color = ...}` alone must not warn
+    // API-42 : instead, an image of the GPU (`gpuImage`, written by a compute program) : what the program writes is shown, without
+    // the CPU. Wins over `texture`. A swap of the image (`swap(a, b)`) is followed.
+    GpuImage image{};
+};
+
+// API-42 : a grid whose heights are read from an image of the GPU (`Scene::heightPlane`) : the terrain of an erosion, shown as the
+// compute programs change it, without the CPU. Lit by the lights of the scene (no shadow cast or received).
+struct HeightPlane
+{
+    Vec3 position{0.0f};
+    // x and z : the extent (metres) ; y : the height of a texel worth 1 (the red channel of the image ; R32UI : its integer).
+    Vec3 size{10.0f, 1.0f, 10.0f};
+    Color color = Color::white; // tints it
+    GpuImage colors{};          // optional : the colour of each texel (RGBA8, RGBA16F), the same size or not ; else `color`
+    std::uint32_t resolution = 0; // vertices per side, 2 to 1024 ; 0 : the width of the image (at most 1024)
 };
 
 // A model to place : `model("hero.glb", {.position = {0, 0, 0}})`.
@@ -1490,6 +1510,30 @@ class Scene
     void setInstanced(Entity shape, bool instanced);
     bool instancedOf(Entity shape) const;
 
+    // ── Compute shaders (API-42, orosmo/app/simple_compute.hpp) ──
+    // A compute program from the game's assets (`assets/shaders/erosion.comp` : `compute("shaders/erosion.comp")`), GLSL 450 as the
+    // engine's shaders, `#include` relative to the file then from the assets folder. `defines` : `#define name value` before it.
+    // Debug and dev builds : compiled again when the file (or an included one) changes ; the final build reads it beside the
+    // program (`orosmo build-assets` copies `assets/shaders`) and keeps the compiled code in the cache of shaders. Not compiled :
+    // logged with `file:line`, an empty `Compute`, the game goes on. Main thread.
+    Compute compute(const std::string &path, const std::vector<std::pair<std::string, std::string>> &defines = {});
+    // A buffer of `count` elements of type T (std430 layout : a `vec3` takes 16 bytes), filled with zeros.
+    template <class T> GpuBuffer gpuBuffer(std::size_t count)
+    {
+        static_assert(std::is_trivially_copyable_v<T>, "gpuBuffer: T must be trivially copyable");
+        return makeGpuBuffer(sizeof(T), count);
+    }
+    // A 2D image (see `GpuFormat`), filled with zeros ; at most the texture size of the device.
+    GpuImage gpuImage(std::uint32_t width, std::uint32_t height, GpuFormat format = GpuFormat::RGBA8);
+    // A plane made of `resolution` x `resolution` vertices lifted by `heights` (see `HeightPlane`) ; an object of the scene that
+    // moves, turns, scales and is destroyed as the others (`setVisible` does not hide it yet).
+    Entity heightPlane(const GpuImage &heights, const HeightPlane &plane = {});
+    // An effect on the picture of the scene (see `Effect`), after those added before ; `effect.remove()` takes it away.
+    Effect addEffect(const std::string &path, const std::vector<std::pair<std::string, std::string>> &defines = {});
+    // The device runs compute programs on storage buffers (read in its capabilities ; OpenGL 4.3 and Vulkan do). Without, every
+    // call above is refused once, with the reason, and gives an empty handle.
+    bool computeAvailable() const;
+
     // ── Lights and camera ──
     // `direction` : where the light goes (from the sun to the ground).
     Entity sunLight(Vec3 direction, Color color = Color::white, float intensity = 0.85f);
@@ -1783,6 +1827,7 @@ class Scene
     // API-27 : what its preparation made (null : none) ; kept while the scene lives, the rest freed with it.
     std::shared_ptr<detail::Prepared> prepared_;
     bool started_ = false; // API-28 : `start` was called (a scene started anyway waits for its preparation)
+    GpuBuffer makeGpuBuffer(std::size_t elementSize, std::size_t count); // API-42 : `gpuBuffer<T>`
     Entity placeLoaded(orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> loaded, const ModelDesc &desc,
                       const std::string &file, const std::string &call);
 
@@ -2302,6 +2347,19 @@ class Game
     // The objects and data that `loaded` holds, made in `owner` (`Scene::use`) ; false when it fails (the game stops).
     bool adopt(Scene &owner, detail::LoadedData &loaded, const char *call);
     detail::Prepared &preparedOf(Scene &owner); // what was read for `owner` (made when there is none, or for another folder)
+    // API-42 (simple_compute.cpp) : compute programs, their buffers and images, effects and height planes, by owner (scene serial).
+    friend class detail::ComputeHub;
+    std::shared_ptr<detail::ComputeHub> compute_;
+    detail::ComputeHub *computeHub(const char *call); // made at the first use ; null (logged once) without compute on the device
+    void startCompute();                         // attach : the commands of the pictures run before the scene is drawn
+    void stopCompute();                          // detach : everything freed
+    void releaseCompute(std::uint64_t owner);    // a scene or a monitor is left : what it made is freed
+    void dropComputeCallbacks();                 // reload of the scenes : the `read` callbacks not called yet are dropped
+    bool deliverComputeReads();                  // start of a picture : false when one of them detached the game
+    void refreshComputeShapes();                 // after `update` : the shapes whose image was swapped
+    Entity spawnImageShape(Scene &owner, int kind, const Shape &shape);
+    // A shape drawn with `texture` (a file's, or an image of the GPU), a material of its own (simple.cpp).
+    Entity spawnWithTexture(Scene &owner, int kind, const Shape &shape, std::shared_ptr<orosmo::renderer::Texture> texture);
     // API-33 (simple_learn.cpp) : learning what the scenes load.
     std::shared_ptr<detail::Learning> learning_;
     detail::Learning &learning();

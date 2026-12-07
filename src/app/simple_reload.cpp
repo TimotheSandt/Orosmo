@@ -856,6 +856,7 @@ void Keeper::takeVersion(Game &game, Reloading &r, app::GameModule &module)
     // cancelled, the running ones waited for (`reloaded()` asks again).
     game.dropBackground(0);
     game.dropAnimationCallbacks();
+    game.dropComputeCallbacks(); // API-42 : the `read` callbacks of buffers and images not called yet
     if (std::shared_ptr<const void> code = module.retainCode())
         r.retained.push_back(std::move(code));
     const std::vector<SceneCode> old = std::exchange(r.list, {});
