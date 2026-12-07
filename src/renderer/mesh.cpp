@@ -3,11 +3,13 @@
 #include "orosmo/renderer/material.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/packing.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <numeric>
 #include <string>
@@ -23,7 +25,7 @@ struct ModelBlock
     glm::mat4 model;
     glm::mat4 normalMatrix;
     glm::mat4 prevModel;
-    glm::uvec4 info; // x : identifiant d'objet ; y : réglages d'ombre (kNoReceiveBit)
+    glm::uvec4 info; // x : identifiant d'objet ; y : réglages d'ombre (kNoReceiveBit) ; z, w : lueur (API-40, demi-flottants r g, b a)
 };
 constexpr std::uint32_t kNoReceiveBit = 1u; // shadow_receiver.glsl : le dessin ne reçoit pas d'ombre (API-24)
 static_assert(sizeof(glm::mat4) == 64);
@@ -244,7 +246,7 @@ core::Result<> Mesh::prepareTransform(const glm::vec3 &origin, const TransformHi
     }
     // Les normales se transforment par l'inverse transposée de la partie 3x3 (juste aussi avec une échelle non uniforme) ; calculée
     // une fois par objet ici plutôt qu'à chaque sommet. Matrice non inversible (échelle nulle) : identité, la normale est inutile.
-    ModelBlock block{world, glm::mat4(1.0f), world, glm::uvec4(objectId_, receivesShadows_ ? 0u : kNoReceiveBit, 0u, 0u)};
+    ModelBlock block{world, glm::mat4(1.0f), world, glm::uvec4(objectId_, receivesShadows_ ? 0u : kNoReceiveBit, glowPacked_[0], glowPacked_[1])};
     block.model[3] -= glm::vec4(origin, 0.0f); // translation relative à `origin` (0 : repère monde)
     block.prevModel = block.model;
     if (history.frame != 0)
@@ -345,6 +347,17 @@ core::Result<> Mesh::updateInstances(std::span<const float> data, std::size_t of
     return instanceBuffer_.update(offsetFloats * sizeof(float), std::as_bytes(data));
 }
 
+void Mesh::setGlow(const glm::vec4 &glow) noexcept
+{
+    const auto clean = [](float v) { return std::isfinite(v) && v > 0.0f ? std::min(v, 65504.0f) : 0.0f; };
+    const glm::vec4 kept(clean(glow.r), clean(glow.g), clean(glow.b), clean(glow.a));
+    if (kept == glow_)
+        return;
+    glow_ = kept;
+    glowPacked_ = {glm::packHalf2x16(glm::vec2(kept.r, kept.g)), glm::packHalf2x16(glm::vec2(kept.b, kept.a))};
+    transformDirty_ = true; // la lueur voyage dans le bloc du modèle
+}
+
 void Mesh::reset() noexcept
 {
     if (device_ != nullptr)
@@ -424,6 +437,8 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(historySlot_, other.historySlot_);
     std::swap(objectId_, other.objectId_);
     std::swap(receivesShadows_, other.receivesShadows_);
+    std::swap(glow_, other.glow_);
+    std::swap(glowPacked_, other.glowPacked_);
     std::swap(aovMaterial_, other.aovMaterial_);
     std::swap(modelBlock_, other.modelBlock_);
 }

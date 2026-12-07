@@ -173,7 +173,7 @@ void writeAovs()
     aovLinearDepth = -(frame.view * vec4(crntPos, 1.0)).z;
 #endif
 #ifdef OROSMO_AOV_EMISSION
-    aovEmission = vec4(0.0); // aucune émission avant REN-09
+    aovEmission = vec4(drawGlow.rgb, 0.0); // API-40 : la lueur du dessin (sans elle : 0, comme avant)
 #endif
 #ifdef OROSMO_AOV_ALBEDO
 #ifdef OROSMO_TEXTURED
@@ -209,6 +209,7 @@ void main()
     else
     {
         FragColor = fillRender();
+        FragColor.rgb += drawGlow.rgb; // API-40 : lueur du dessin (Mesh::setGlow ; nulle : couleur inchangée)
     }
 #ifdef OROSMO_TRANSPARENT
     float alpha = pc.alpha;
