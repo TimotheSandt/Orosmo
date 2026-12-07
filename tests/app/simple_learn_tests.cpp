@@ -325,6 +325,10 @@ struct Seen36
     bool desyncAtFirstUpdate = false; // `desyncReady()` au premier `update`
     bool desyncDone = false;
     LoadStats afterDesync{}; // quand `desyncReady()` est devenu vrai
+    // API-40 (G810) : `desyncStart` ne demande que l'objet ; au troisième `update`, l'objet puis le groupe, comptés.
+    bool onlyObject = false;
+    int objectFromFiles = -1; // fichiers lus par `object("props/rocher")` au troisième `update`
+    int groupFromFiles = -1;  // et par `loadGroup("rochers")`
 };
 
 struct Menu36 : Scene
@@ -363,7 +367,8 @@ struct Level36 : Scene
         if (data<Seen36>().other)
             return;
         object("props/rocher", {.position = {3.0f, 0.0f, 0.0f}});
-        loadGroup("rochers");
+        if (!data<Seen36>().onlyObject)
+            loadGroup("rochers");
     }
     void update(float) override
     {
@@ -374,6 +379,15 @@ struct Level36 : Scene
         {
             seen.desyncDone = true;
             seen.afterDesync = Files36::game->loadStats();
+        }
+        if (seen.updates == 3 && seen.onlyObject)
+        {
+            const std::uint64_t before = Files36::game->loadStats().fromFiles;
+            object("props/rocher", {.position = {-3.0f, 0.0f, 0.0f}});
+            const std::uint64_t between = Files36::game->loadStats().fromFiles;
+            loadGroup("rochers", Placement{.position = Vec3{0.0f, 0.0f, -6.0f}});
+            seen.objectFromFiles = static_cast<int>(between - before);
+            seen.groupFromFiles = static_cast<int>(Files36::game->loadStats().fromFiles - between);
         }
         if (seen.updates == 3 && seen.late)
         {
@@ -854,6 +868,49 @@ TEST_SUITE("app/simple/gpu")
                 REQUIRE(d.seen().desyncDone);
                 CHECK(d.seen().afterDesync.arrivedLate == 2);
                 CHECK(d.game->error().empty());
+            }
+        }
+    }
+    TEST_CASE("API-40 (G810) at the end of desyncStart, what the learned file prepared and nobody asked is released ; what it asked stays")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Project36 project;
+            {
+                Driven36 d(backend, project);
+                d.start("menu");
+                d.frame();
+                d.playLevel(); // learned : `desyncStart` asks the object and the group
+            }
+            REQUIRE(project.learned("level").desync.size() == 2);
+            // `prepared` : the whole `desyncStart` part made in advance (done before the scene starts) ; else the first scene, its
+            // part read from its start (pending or being read when `desyncStart` ends).
+            for (const bool prepared : {false, true})
+            {
+                CAPTURE(prepared);
+                Driven36 d(backend, project, false);
+                d.seen() = {};
+                d.seen().late = false;
+                d.seen().onlyObject = true; // this time, the group is not asked
+                if (prepared)
+                {
+                    d.start("menu");
+                    d.frame();
+                    d.game->prepareScene("level");
+                    for (int i = 0; i < 3000 && d.game->sceneProgress("level").desyncDone < 2; ++i)
+                        d.frame();
+                    REQUIRE(d.game->sceneProgress("level").desyncDone == 2);
+                    d.seen().change = "level";
+                }
+                else
+                    d.start("level");
+                d.untilLevelUpdates(4);
+                CHECK(d.seen().desyncDone); // what was dropped does not keep `desyncReady` false
+                CHECK(d.seen().objectFromFiles == 0); // asked : kept, made again without reading its file
+                CHECK(d.seen().groupFromFiles >= 1);  // not asked : released, read from its file
+                CHECK(d.game->error().empty());
+                CHECK(d.application->device().validationErrorCount() == 0);
             }
         }
     }

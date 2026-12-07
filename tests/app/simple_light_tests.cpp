@@ -1,0 +1,491 @@
+// API-40 : lumières inactives (`setActive(false)` : plus de lumière ni d'ombre, réglages gardés), projecteur (`spotLight`, angle,
+// bord), lueur (`setGlow`, `Shape::glow`, émission des matériaux glTF par défaut) et bloom (`Game::setBloom` : Auto, On, Off ; une
+// image sans rien qui luise est exactement celle sans bloom). GPU (headless) : OpenGL et Vulkan.
+#include <doctest/doctest.h>
+
+#include "renderer/repo_paths.hpp"
+#include "rhi/backends.hpp"
+#include "support/test_support.hpp"
+
+#include <orosmo/assets/model.hpp>
+#include <orosmo/core/time.hpp>
+#include <orosmo/orosmo.hpp>
+#include <orosmo/renderer/image.hpp>
+#include <orosmo/renderer/shadow_feature.hpp>
+#include <orosmo/scene/world.hpp>
+#include <orosmo/ui/debug_tools.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <functional>
+#include <memory>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace oro;
+namespace app = orosmo::app;
+namespace rhi = orosmo::rhi;
+
+namespace
+{
+
+// Un panneau carré de 2 m face à +z, un matériau qui émet `emissive` (noir : rien).
+orosmo::assets::Model makePanel40(orosmo::core::Vec3 emissive)
+{
+    namespace as = orosmo::assets;
+    as::Model m;
+    as::MeshPrimitive prim;
+    for (int y = 0; y <= 1; ++y)
+        for (int x = 0; x <= 1; ++x)
+        {
+            prim.positions.emplace_back(static_cast<float>(x) * 2.0f - 1.0f, static_cast<float>(y) * 2.0f - 1.0f, 0.0f);
+            prim.normals.emplace_back(0.0f, 0.0f, 1.0f);
+            prim.uv0.emplace_back(static_cast<float>(x), static_cast<float>(y));
+        }
+    prim.indices = {0, 1, 3, 0, 3, 2};
+    prim.material = 0;
+    m.meshes.push_back({"panel", {prim}});
+    m.materials.push_back({});
+    m.materials.back().emissiveFactor = emissive;
+    m.materials.back().doubleSided = true;
+    m.nodes.resize(1);
+    m.nodes[0].name = "panel";
+    m.nodes[0].mesh = 0;
+    m.scenes.push_back({"s", {0}});
+    m.defaultScene = 0;
+    return m;
+}
+
+struct Steps40
+{
+    std::function<void(Scene &)> start;
+};
+
+struct Probe40 : Scene
+{
+    void start() override
+    {
+        if (data<Steps40>().start)
+            data<Steps40>().start(*this);
+    }
+    using Scene::ambientLight;
+    using Scene::cube;
+    using Scene::group;
+    using Scene::model;
+    using Scene::objects;
+    using Scene::placeCamera;
+    using Scene::plane;
+    using Scene::pointLight;
+    using Scene::setGlow;
+    using Scene::sphere;
+    using Scene::spotLight;
+    using Scene::sunLight;
+};
+
+app::ApplicationSettings settings40(rhi::Backend backend, const orosmo::core::IClock *clock, bool ui = false)
+{
+    app::ApplicationSettings s;
+    s.title = "api-40 test";
+    s.width = 128;
+    s.height = 128;
+    s.backend = backend;
+    s.backendFallback = false;
+    s.headless = true;
+    s.resourceDirectory = tests::repoRoot(__FILE__) / "res";
+    s.shaderDirectory = tests::repoRoot(__FILE__) / "shaders" / "rhi";
+    s.ui = ui;
+    s.frames = 100000;
+    s.clock = clock;
+    s.maxFrameDelta = std::chrono::seconds(2);
+    return s;
+}
+
+struct Driven40
+{
+    orosmo::core::ManualClock clock;
+    Game game;
+    std::unique_ptr<app::Application> application;
+
+    explicit Driven40(rhi::Backend backend, bool ui = false) : game(settings40(backend, &clock, ui)) { game.addScene<Probe40>("probe"); }
+    ~Driven40() { game.detach(); }
+    Driven40(const Driven40 &) = delete;
+    Driven40 &operator=(const Driven40 &) = delete;
+
+    Steps40 &steps() { return game.data<Steps40>(); }
+    Probe40 &scene() { return *static_cast<Probe40 *>(game.scene()); }
+    void start()
+    {
+        auto created = app::Application::create(game.settings());
+        INFO((created ? std::string() : created.error().message));
+        REQUIRE(created.has_value());
+        application = std::move(*created);
+        auto attached = game.attach(*application, "probe");
+        INFO((attached ? std::string() : attached.error().message));
+        REQUIRE(attached.has_value());
+    }
+    void frames(int count = 1)
+    {
+        for (int i = 0; i < count; ++i)
+        {
+            clock.advance(std::chrono::microseconds(16667));
+            auto frame = application->frame();
+            INFO((frame ? std::string() : frame.error().message));
+            REQUIRE(frame.has_value());
+        }
+    }
+    orosmo::renderer::Image picture()
+    {
+        frames(3);
+        auto image = application->readOutput();
+        REQUIRE(image.has_value());
+        return *image;
+    }
+    const app::LightComponent &light(Entity entity)
+    {
+        const app::LightComponent *c = std::as_const(application->world()).get(entity, application->components().light);
+        REQUIRE(c != nullptr);
+        return *c;
+    }
+    std::uint32_t shadowViews() { return application->shadows() != nullptr ? application->shadows()->stats().views : 0u; }
+};
+
+int largestDifference(const orosmo::renderer::Image &a, const orosmo::renderer::Image &b)
+{
+    REQUIRE(a.rgba.size() == b.rgba.size());
+    int largest = 0;
+    for (std::size_t i = 0; i < a.rgba.size(); ++i)
+        largest = std::max(largest, std::abs(static_cast<int>(a.rgba[i]) - static_cast<int>(b.rgba[i])));
+    return largest;
+}
+
+std::size_t darkerPixels(const orosmo::renderer::Image &with, const orosmo::renderer::Image &without)
+{
+    std::size_t darker = 0;
+    for (std::size_t i = 0; i < with.rgba.size(); i += 4)
+        darker += with.rgba[i] + 20 < without.rgba[i] ? 1u : 0u;
+    return darker;
+}
+
+// Canal `c` (0 rouge) du pixel (x, y).
+int channel(const orosmo::renderer::Image &image, std::uint32_t x, std::uint32_t y, int c)
+{
+    return image.rgba[(static_cast<std::size_t>(y) * image.width + x) * 4 + static_cast<std::size_t>(c)];
+}
+
+} // namespace
+
+TEST_SUITE("app/simple/gpu")
+{
+    TEST_CASE("API-40 an inactive light no longer lights nor casts a shadow ; it keeps its settings ; back, the same picture")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity sun{};
+            d.steps().start = [&sun](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {12.0f, 1.0f, 12.0f}});
+                s.cube({.position = {0.0f, 2.0f, 0.0f}, .size = {2.0f, 0.5f, 2.0f}});
+                sun = s.sunLight({-0.5f, -1.0f, 0.0f}, Color::white, 0.9f).setShadowResolution(1024).setShadowPriority(3);
+                s.ambientLight(0.2f);
+                s.placeCamera({0.0f, 10.0f, 6.0f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto lit = d.picture();
+            CHECK(d.shadowViews() > 0);
+
+            sun.setActive(false);
+            CHECK_FALSE(sun.active());
+            CHECK_FALSE(d.scene().objects()[2].active);
+            const auto dark = d.picture();
+            CHECK(d.shadowViews() == 0); // no picture of its shadow, no room in the atlas
+            CHECK(darkerPixels(dark, lit) > 1000);
+            const app::LightComponent &kept = d.light(sun);
+            CHECK_FALSE(kept.enabled);
+            CHECK(kept.intensity == doctest::Approx(0.9)); // a real switch, not intensity 0
+            CHECK(kept.castShadows);
+            CHECK(kept.shadowResolution == 1024u);
+            CHECK(kept.shadowPriority == 3);
+
+            sun.setActive(true);
+            CHECK(sun.active());
+            const auto back = d.picture();
+            CHECK(d.shadowViews() > 0);
+            CHECK(largestDifference(lit, back) <= 2);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-40 point, spot and ambient lights switch off and on too ; a light of a group follows it, its own choice wins")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            Entity point{}, spot{}, ambient{}, own{};
+            Group lamps;
+            d.steps().start = [&](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {12.0f, 1.0f, 12.0f}});
+                point = s.pointLight({-2.0f, 1.5f, 0.0f}, Color::red, 2.0f, 6.0f);
+                spot = s.spotLight({2.0f, 3.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 30.0f, Color::green, 2.0f, 8.0f);
+                ambient = s.ambientLight(0.3f);
+                own = s.pointLight({0.0f, 1.5f, 2.0f}, Color::blue, 2.0f, 6.0f);
+                lamps = s.group("lamps");
+                (void)lamps.add(point);
+                (void)lamps.add(own);
+                own.setActive(true); // its own choice
+                s.placeCamera({0.0f, 10.0f, 4.0f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto all = d.picture();
+            for (const Entity light : {point, spot, ambient})
+            {
+                light.setActive(false);
+                CHECK_FALSE(light.active());
+                const auto without = d.picture();
+                CHECK(largestDifference(all, without) > 20);
+                light.setActive(true);
+                CHECK(largestDifference(all, d.picture()) <= 2);
+            }
+            lamps.setActive(false);
+            CHECK_FALSE(point.active());
+            CHECK(own.active());
+            CHECK_FALSE(d.light(point).enabled);
+            CHECK(d.light(own).enabled);
+            lamps.setActive(true);
+            CHECK(largestDifference(all, d.picture()) <= 2);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-40 the debug tools (F12) list an inactive light as inactive")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend, true);
+            d.game.setDebugTools(true);
+            d.steps().start = [](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.sunLight({0.0f, -1.0f, 0.0f}).setName("sun").setActive(false);
+                s.spotLight({0.0f, 3.0f, 0.0f}, {0.0f, -1.0f, 0.0f}).setName("torch");
+            };
+            d.start();
+            d.frames();
+            orosmo::ui::debug::DebugTools *tools = d.game.debugTools();
+            REQUIRE(tools != nullptr);
+            const auto listed = tools->console().execute("objects");
+            REQUIRE(listed.has_value());
+            const auto lineOf = [&listed](const std::string &name) {
+                const std::size_t at = listed->find("\"" + name + "\"");
+                return at == std::string::npos ? std::string() : listed->substr(at, listed->find('\n', at) - at);
+            };
+            CHECK(lineOf("sun").find("(inactive)") != std::string::npos);
+            CHECK_FALSE(lineOf("torch").empty());
+            CHECK(lineOf("torch").find("(inactive)") == std::string::npos);
+            tools->open();
+            tools->selectTab(orosmo::ui::debug::DebugTab::kEntities);
+            d.frames(2);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-40 spotLight : a cone of light ; angle and softness, refused out of range ; it casts a shadow")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity spot{}, sun{};
+            d.steps().start = [&](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {20.0f, 1.0f, 20.0f}});
+                spot = s.spotLight({0.0f, 4.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 20.0f, Color::white, 3.0f, 10.0f).setName("torch");
+                sun = s.sunLight({0.0f, -1.0f, 0.0f}).setActive(false);
+                s.ambientLight(0.0f);
+                s.placeCamera({0.0f, 12.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto cone = d.picture();
+            CHECK(channel(cone, 64, 64, 1) > 100); // under the spot
+            CHECK(channel(cone, 4, 4, 1) < 10);    // far outside its cone
+            const std::vector<ObjectInfo> list = d.scene().objects();
+            REQUIRE(list.size() == 3);
+            CHECK(list[1].kind == ObjectKind::SpotLight);
+            CHECK(kindName(ObjectKind::SpotLight) == "spot light");
+
+            const app::LightComponent &c = d.light(spot);
+            CHECK(c.type == orosmo::renderer::LightType::kSpot);
+            CHECK(c.outerAngleDegrees == doctest::Approx(20.0));
+            CHECK(c.innerAngleDegrees == doctest::Approx(16.0)); // softness 0.2
+            CHECK(c.castShadows);
+            spot.setSpotAngle(40.0f);
+            CHECK(d.light(spot).outerAngleDegrees == doctest::Approx(40.0));
+            CHECK(d.light(spot).innerAngleDegrees == doctest::Approx(32.0));
+            spot.setSpotSoftness(0.5f);
+            CHECK(d.light(spot).innerAngleDegrees == doctest::Approx(20.0));
+            spot.setSpotAngle(180.0f).setSpotAngle(0.0f).setSpotSoftness(1.5f).setSpotSoftness(-0.1f); // refused, logged
+            CHECK(d.light(spot).outerAngleDegrees == doctest::Approx(40.0));
+            CHECK(d.light(spot).innerAngleDegrees == doctest::Approx(20.0));
+            sun.setSpotAngle(10.0f); // not a spot : refused
+            CHECK(d.light(sun).outerAngleDegrees == doctest::Approx(30.0));
+            const auto wider = d.picture();
+            CHECK(channel(wider, 44, 64, 1) > channel(cone, 44, 64, 1) + 20); // the cone is wider (about 2 m from its axis)
+
+            d.scene().cube({.position = {0.0f, 1.5f, 0.0f}, .size = {1.0f, 0.2f, 1.0f}, .color = Color::grey});
+            d.frames(3);
+            CHECK(d.shadowViews() >= 1); // a view of the spot
+            spot.setActive(false);
+            d.frames(3);
+            CHECK(d.shadowViews() == 0);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-40 a shape glows with setGlow or Shape::glow, drawn alone while it glows ; removeGlow gives the same picture back")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            Entity box{}, ball{};
+            d.steps().start = [&](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                box = s.cube({.position = {-1.5f, 0.0f, 0.0f}, .color = Color::grey});
+                ball = s.sphere({.position = {1.5f, 0.0f, 0.0f}, .color = Color::grey, .glow = {Color::blue, 2.0f}});
+                s.ambientLight(0.1f);
+                s.placeCamera({0.0f, 0.0f, 6.0f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto mesh = [&d](Entity e) {
+                const app::MeshRenderer *r = std::as_const(d.application->world()).get(e, d.application->components().mesh);
+                REQUIRE(r != nullptr);
+                return *r;
+            };
+            const auto before = d.picture();
+            CHECK(channel(before, 96, 64, 2) > 200); // the ball glows blue
+            CHECK(channel(before, 96, 64, 0) < 60);
+            CHECK(mesh(ball).mode == app::DrawMode::kSingle);
+            CHECK(mesh(box).mode == app::DrawMode::kInstanced);
+            CHECK(d.application->bloomActive()); // Auto : something glows
+
+            box.setGlow(Color::red, 1.5f);
+            CHECK(mesh(box).mode == app::DrawMode::kSingle);
+            const auto red = d.picture();
+            CHECK(channel(red, 32, 64, 0) > channel(before, 32, 64, 0) + 100);
+            box.setInstanced(true); // refused while it glows
+            CHECK(mesh(box).mode == app::DrawMode::kSingle);
+            box.setGlow(Color::red, -1.0f); // refused
+            CHECK(mesh(box).glow.r == doctest::Approx(1.5));
+
+            box.removeGlow();
+            ball.removeGlow();
+            CHECK(mesh(box).mode == app::DrawMode::kInstanced);
+            CHECK(mesh(ball).mode == app::DrawMode::kInstanced);
+            const auto none = d.picture();
+            CHECK_FALSE(d.application->bloomActive());
+            ball.setGlow(Color::blue, 2.0f);
+            CHECK(largestDifference(before, d.picture()) <= 2);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+            (void)none;
+        }
+    }
+
+    TEST_CASE("API-40 a glTF material that gives off light glows with no call ; setGlow replaces it, removeGlow gives it back")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            Entity lamp{};
+            d.steps().start = [&lamp](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                lamp = s.model(makePanel40({1.0f, 0.5f, 0.0f}));
+                s.ambientLight(0.0f);
+                s.placeCamera({0.0f, 0.0f, 4.0f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto glowing = d.picture();
+            CHECK(channel(glowing, 64, 64, 0) > 200);
+            CHECK(channel(glowing, 64, 64, 1) > 60);
+            CHECK(channel(glowing, 64, 64, 2) < 40);
+            CHECK(d.application->bloomActive()); // Auto : the material glows
+
+            lamp.setGlow(Color::black, 0.0f); // the lamp switched off
+            const auto off = d.picture();
+            CHECK(channel(off, 64, 64, 0) < 40);
+            CHECK_FALSE(d.application->bloomActive());
+            lamp.setGlow(Color::green, 1.0f);
+            const auto green = d.picture();
+            CHECK(channel(green, 64, 64, 1) > 200);
+            CHECK(channel(green, 64, 64, 0) < 40);
+            lamp.removeGlow();
+            CHECK(largestDifference(glowing, d.picture()) <= 2);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("API-40 bloom : Auto without anything glowing is exactly the picture without bloom ; On, Off ; detach gives it back")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            CHECK(d.game.bloom() == Bloom::Auto);
+            d.steps().start = [](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {12.0f, 1.0f, 12.0f}});
+                s.cube({.position = {0.0f, 1.0f, 0.0f}, .color = Color::orange});
+                s.sphere({.position = {2.0f, 1.0f, 0.0f}, .color = Color::white});
+                s.sunLight({-0.5f, -1.0f, -0.3f}, Color::white, 1.0f);
+                s.pointLight({-2.0f, 1.0f, 1.0f}, Color::yellow, 3.0f);
+                s.ambientLight(0.2f);
+                s.placeCamera({0.0f, 6.0f, 8.0f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto automatic = d.picture();
+            CHECK_FALSE(d.application->bloomActive());
+            d.game.setBloom(Bloom::Off);
+            CHECK(d.game.bloom() == Bloom::Off);
+            const auto off = d.picture();
+            CHECK(largestDifference(automatic, off) == 0); // rule 2 : nothing glows, the same picture
+
+            d.game.setBloom(Bloom::On);
+            const auto on = d.picture();
+            CHECK(d.application->bloomActive());
+            d.game.setBloom(Bloom::Off);
+            CHECK(largestDifference(off, d.picture()) == 0);
+            CHECK_FALSE(d.application->bloomActive());
+            d.game.setBloom(Bloom::Auto);
+            d.scene().cube({.position = {-2.0f, 1.0f, 0.0f}, .glow = {Color::white, 4.0f}});
+            d.frames(2);
+            CHECK(d.application->bloomActive());
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+            d.game.detach();
+            CHECK(d.application->bloom() == app::BloomMode::kOff); // the application's own again
+            (void)on;
+        }
+    }
+}
