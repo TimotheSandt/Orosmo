@@ -71,7 +71,7 @@ Le moteur n'a pas de moteur physique : la gravité et les collisions sont les v�
   Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace. Chaque objet créé se règle aussi
   en chaîne (`cube({...}).setShadow(...)`, voir [Objets chaînés](#objets-chaînés--entity)) et peut entrer dans un groupe
   (`group("decor")`).
-- **Lumières et caméra** : `sunLight`, `pointLight`, `ambientLight`, `placeCamera`.
+- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`).
 - **Entrées** : `keyDown` / `keyPressed` / `keyReleased`, `mouseDown`, `mousePosition`, `padDown` / `padPressed`,
   `leftStick`, `rightStick`. Un appui lu dans `fixedUpdate` n'est vu que par un seul pas.
 
@@ -900,8 +900,38 @@ l'animation repart du même temps.
   L'API simple n'a pas de physique ni de collision à elle : rien d'autre à couper.
 - Un groupe : `arene.setActive(false)` pour tous ses membres, sauf ceux qui ont choisi eux-mêmes (comme `setVisible`) ;
   `inherit(GroupSetting::Active)` rend le choix au groupe. Un objet ajouté ensuite le prend.
-- Une lumière ne peut pas être inactive (refusé, message) ; dans un groupe, elle n'est pas concernée.
+- Une lumière aussi (API-40) : inactive, elle n'éclaire plus et ne projette plus d'ombre (aucune image d'ombre, aucune place
+  dans l'atlas), et garde tous ses réglages ; `setActive(true)` la rallume telle qu'elle était. Un groupe éteint ses lumières
+  avec le reste.
 - Dans `desyncStart`, sur un objet pas encore arrivé : gardé et fait à son arrivée ; `active()` dit déjà ce qu'il sera.
+
+## Projecteurs, lueur et bloom (API-40)
+
+```cpp
+Entity lampe;   // membre de la scène
+
+void start() override
+{
+    // Un cône de lumière : position, direction, demi-ouverture (degrés), couleur, force, portée.
+    lampe = spotLight({0, 4, 0}, {0, -1, 0}, 25.0f, Color::yellow, 2.0f, 12.0f).setSpotSoftness(0.4f);
+    cube({.position = {2, 0.5f, 0}, .glow = {Color::orange, 3.0f}});   // une forme qui luit
+    model("lanterne.glb");                                            // l'émission du glTF luit sans rien appeler
+}
+void update(float) override
+{
+    if (keyPressed(Key::L))
+        lampe.setActive(!lampe.active());                             // l'interrupteur
+}
+```
+
+- `spotLight` : `angleDegrees` est la **demi-ouverture**, de l'axe au bord (30 par défaut) ; `setSpotAngle` la change,
+  `setSpotSoftness` adoucit le bord (0 net, 1 fondu depuis l'axe, 0,2 par défaut). Avec `game.enableShadows()`, il projette
+  une ombre comme le soleil (`setShadow`, `setShadowResolution`, `setShadowPriority`), jusqu'à 85°.
+- `setGlow(couleur, force)` : l'objet luit. Une forme luit par-dessus sa couleur (dessinée seule tant qu'elle luit) ; un modèle
+  : la lueur **remplace** celle de ses matériaux (`setGlow(Color::black, 0)` éteint une lanterne), `removeGlow()` la rend. Ce
+  qui luit n'éclaire pas les autres objets (il faudrait l'éclairage global) : posez une `pointLight` à côté si besoin.
+- Bloom (le halo autour de ce qui luit) : `game.setBloom(Bloom::Auto)` par défaut, seulement quand quelque chose de visible
+  luit ; une scène où rien ne luit donne exactement la même image qu'avec `Bloom::Off`. `Bloom::On` : toujours.
 
 ## Textures et modèles 3D
 

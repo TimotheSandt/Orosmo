@@ -1102,7 +1102,8 @@ Objet (`*.object.json` ; les commentaires `//` et les `a|b` ne sont là que pour
 ```json
 { "version": 1, "name": "rocher",
   "mesh": "rocher.glb",                  // ou "shape": "cube" | "sphere" | "plane" (l'un des deux)
-  "material": { "texture": "pierre.png", "textureMode": "override|fallback", "tint": [1, 1, 1, 1] },
+  "material": { "texture": "pierre.png", "textureMode": "override|fallback", "tint": [1, 1, 1, 1],
+                "glow": { "color": [1, 0.6, 0.2], "strength": 3 } },          // API-40, facultatif
   "scale": [1, 1, 1],
   "lod": [ { "mesh": "rocher_loin.glb", "distance": 25 } ],
   "autoLod": { "ratios": [0.5], "distances": [12], "error": 0.01 },
@@ -1122,6 +1123,7 @@ Groupe (`*.group.json`) :
 
 - Chemins relatifs au fichier, `/` partout ; `..` ne sort pas de `assets/` ; chemins absolus refusés.
 - Champ absent : non défini (le moteur choisit) ; `null` refusé ; champ inconnu : avertissement.
+- Pas de lumière dans ces fichiers (G866) : les lumières se créent par le code.
 - Priorité champ par champ : objet > `defaults` du groupe le plus proche > groupe qui le contient > moteur ; un tableau remplace
   en entier. `name`, `mesh`, `shape` interdits dans `defaults`. Entrées : seulement `position`, `rotation`, `scale`. Huit niveaux
   d'imbrication au plus, cycles refusés.
