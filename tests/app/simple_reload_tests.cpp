@@ -261,6 +261,9 @@ TEST_SUITE("app/simple/gpu")
             CHECK(p.speed == doctest::Approx(1.5));
             CHECK(p.monitorTicks == 3);
             CHECK(p.ballExists);
+            CHECK(p.cellsAlive);
+            CHECK(p.cellCount == 8);
+            CHECK(p.cellReads == 0); // read at each picture, delivered 3 pictures later : still waiting
             const std::uint32_t ball = p.ball;
             const std::size_t objects = d.game.scene()->objectCount();
             const Scene *before = d.game.scene();
@@ -294,9 +297,17 @@ TEST_SUITE("app/simple/gpu")
             CHECK(said(stats, "extra: new"));
             CHECK(said(stats, "name: no longer kept"));
             std::printf("API-29 [%s] reload of the scenes (values kept): %.2f ms\n", rhi::toString(backend), stats.lastReloadMilliseconds);
+            CHECK(p.cellsAlive); // API-42 : the same buffer of the engine (OROSMO_KEEP), with its values
+            CHECK(p.cellCount == 8);
             for (int i = 0; i < 2; ++i)
                 d.frame();
             CHECK(p.counter == 33);
+            for (int i = 0; i < 3; ++i)
+                d.frame();
+            // The read of the first picture is due at the start of the picture that applies the reload, before it (the old code
+            // is still the scene's) ; those of the 2nd and 3rd pictures are dropped by the reload ; the one of `reloaded()` comes.
+            CHECK(p.cellReads == 2);
+            CHECK(p.cellValue == doctest::Approx(2.5f));
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
         }

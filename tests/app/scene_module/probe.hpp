@@ -4,6 +4,7 @@
 
 #include <orosmo/app/simple.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 
@@ -45,4 +46,9 @@ struct ReloadProbe29
     oro::Timer afterTimer;
     oro::Timer repeatTimer;
     oro::Timer everyTimer;
+    // API-42 : a `GpuBuffer` of the scene (8 floats, 2.5), kept by a reload that keeps the values ; its reads (`cellReads`).
+    bool cellsAlive = false;
+    std::size_t cellCount = 0;
+    int cellReads = 0;
+    float cellValue = 0.0f;
 };

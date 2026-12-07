@@ -124,6 +124,10 @@ struct KeepNode
         Numbers,
         Entity,
         Group,
+        Compute, // API-42 : handles of the engine, kept as they are
+        GpuBuffer,
+        GpuImage,
+        Effect,
         List,
         Struct,
     };
@@ -137,6 +141,10 @@ struct KeepNode
     std::vector<double> numbers;
     oro::Entity entity{};
     oro::Group group{};
+    oro::Compute compute{};
+    oro::GpuBuffer buffer{};
+    oro::GpuImage image{};
+    oro::Effect effect{};
     std::vector<KeepNode> children; // fields of a struct, items of a list
 };
 
@@ -421,6 +429,35 @@ bool Keep::io(std::string_view name, Group &value)
     value = node->group;
     return true;
 }
+
+// API-42 : a program, buffer, image or effect is a handle of the engine (its state lives in the engine, not in the game library) :
+// the new code goes on with the same one ; the scene keeps its serial, so nothing of it was freed.
+namespace
+{
+template <class T> bool keepHandle(detail::KeepState &s, std::string_view name, T &value, Kind kind, T detail::KeepNode::*member)
+{
+    if (s.saving)
+    {
+        s.add(name, kind).*member = value;
+        return true;
+    }
+    const detail::KeepNode *node = s.find(name);
+    if (node == nullptr)
+        return false;
+    if (node->kind != kind)
+    {
+        s.changed(name);
+        return false;
+    }
+    value = node->*member;
+    return true;
+}
+} // namespace
+
+bool Keep::io(std::string_view name, Compute &value) { return keepHandle(*state_, name, value, Kind::Compute, &detail::KeepNode::compute); }
+bool Keep::io(std::string_view name, GpuBuffer &value) { return keepHandle(*state_, name, value, Kind::GpuBuffer, &detail::KeepNode::buffer); }
+bool Keep::io(std::string_view name, GpuImage &value) { return keepHandle(*state_, name, value, Kind::GpuImage, &detail::KeepNode::image); }
+bool Keep::io(std::string_view name, Effect &value) { return keepHandle(*state_, name, value, Kind::Effect, &detail::KeepNode::effect); }
 
 bool Keep::beginList(std::string_view name, std::size_t &count)
 {
