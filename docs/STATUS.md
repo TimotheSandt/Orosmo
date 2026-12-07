@@ -658,6 +658,40 @@ assertions), 21 rapports, tous dans Mesa (barrières de `libgallium` et `libvulk
 attente ou une répétition » (`Timer vagues = repeat(5.0f, ...)`, `vagues.stop()`, `every(0.5f, [this](const Timer &self) {
 ... })`) ; tests : `ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-38*"` dans `apps/demo`. Non vérifié : Windows et
 macOS (G844), le refus d'un nom au rechargement (G843), clang-format (absent du poste), essai dans une vraie fenêtre.
+Lot API-42 (branche `feat/API-42-compute`, depuis `feat/API-40-41-integration` 06ab3df5, demande de l'auteur du 2026-12-06,
+forme acceptée gardée) : compute shaders dans l'API simple. **Fait** : `Scene::compute(chemin, defines)` (fichier de `assets/`,
+erreur de compilation `fichier:ligne` au journal et `Compute` vide, le jeu continue ; rechargé à chaud quand `Game::build()` est
+`Debug`), `gpuBuffer<T>(n)` (`write`, `read` asynchrone), `gpuImage(l, h, GpuFormat)` (`R32F`, `RG32F`, `RGBA16F`, `RGBA8`,
+`R32UI`), `swap(a, b)` (ping-pong), `Compute::bind` / `set(nom, valeur)` (membres du bloc `push_constant` par réflexion :
+`rhi::ShaderReflection::pushConstantMembers`) / `params(const T &)` / `run` / `runOver` ; commandes dans l'ordre des appels,
+jouées sur la liste de l'image dans `Application::onRender` (avant les passes de la scène) ; `read` remis une fois au début de
+l'image `F + framesInFlight + 1` (Vulkan : `readBuffer` d'un tampon `kReadback` n'attend que son dernier usage GPU) ;
+`Shape::image` (texture d'une forme, suivie à travers `swap`), `heightPlane` (grille déplacée sur le GPU, normales recalculées,
+éclairée : `shaders/rhi/simple_height.vert` / `.frag`), `addEffect` / `Effect::remove` (fonctionnalité de rendu `oro.effects`,
+une passe de calcul par effet sur l'image de la scène) ; `computeAvailable()` et refus propre selon `Capabilities` ; tout libéré à
+la sortie de la scène (sauf ce d'un `Monitor`), rappels de `read` oubliés au rechargement, poignées gardables par `OROSMO_KEEP` ;
+`orosmo-assets` copie les sources GLSL pour la version finale (compilées au premier chargement, cache SPIR-V). Code :
+`include/orosmo/app/simple_compute.hpp`, `src/app/simple_compute.cpp`. Décisions : A128 (à confirmer). Manques : G880 à G889.
+Tests : `tests/app/simple_compute_tests.cpp` (`app/simple/gpu`, OpenGL et Vulkan, 8 cas : noyau contre le CPU et paramètres par
+nom et par structure ; ordre des `run` d'une image et `read` une fois à `framesInFlight + 1` ; ping-pong ; image du GPU sur une
+forme et `swap` suivi (capture) ; `heightPlane` (capture) ; `addEffect`, réglage, `remove` (capture) ; programme qui ne compile
+pas (`broken.comp:3` dans l'erreur), fichier absent, rechargement à chaud, programme réparé ; l'érosion du guide, shaders lus
+dans la page, comparée au CPU), `tests/rhi/shader_compiler_tests.cpp` (1 cas : membres du bloc), `tests/assets/asset_build_tests.cpp`
+(1 cas : sources GLSL copiées), le cas `API-29 (a)` étendu (un `GpuBuffer` gardé au rechargement, lectures oubliées ; bibliothèque
+`tests/app/scene_module/`). Résultats (Linux, GCC 13.3, Intel Arc, Mesa, 2026-12-07, `-j14`, compilation sous le verrou, tests
+hors du verrou) : `make all-debug` sans avertissement ; tests unitaires (`ENGINE_TEST_NO_GPU=1`, suites GPU exclues) 707 / 707
+cas (319 656 assertions), `test_game_static` OK ; suites GPU (`ENGINE_TEST_REQUIRE_GPU=1`, OpenGL et Vulkan, lancées en deux fois
+car la première a atteint la limite de 50 min, machine partagée) : 359 / 359 puis 190 / 191 cas (87 556 + 29 280 assertions),
+le seul échec (`G192: a reused GpuTimer…`, OpenGL, sans lien avec le lot) vert 5 fois de suite seul ; cas `API-42`, `API-29`,
+`API-21` : 25 / 25 (13 701 assertions), aucun message de validation ; ASan + UBSan (après `make fclean` et `make demo-fclean`) :
+tests unitaires 707 / 707 (319 656 assertions), suites `app/simple*` et `assets/*` sur GPU 314 / 314 (55 854 assertions), aucun
+rapport ; `make check` vert ; `make cui-test` vert ; `make e2e-init E2E_RELOAD_MAX=30` vert (un premier essai a dépassé la limite
+de rechargement, 105 s, pendant les tests GPU ; refait : 13,65 s) ; site : `npm run build` (80 pages), `check-links` (8 066 liens),
+`check-anchors` (2 464 ancres) verts ; le programme du guide (`src/main.cpp` extrait par `tools/extract_doc_code.py`) compilé avec
+`-Wall -Wextra -Wpedantic -Werror` (`-fsyntax-only`). Démo : guide « Calcul sur le GPU » (érosion) ; tests :
+`ENGINE_TEST_REQUIRE_GPU=1 ./bin/tests/tests -tc="*API-42*"` dans `apps/demo`. Non vérifié : Windows et macOS (G887), refus sans
+`Capabilities::compute` (G887), `npm run check-extraits` (absent de cette base), clang-format (absent du poste), essai dans une
+vraie fenêtre.
 
 ## M8 lot L15 : démo, documentation, release (A79)
 
