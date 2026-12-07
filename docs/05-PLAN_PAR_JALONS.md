@@ -231,14 +231,29 @@ Une branche `feat/M8-L<n>-…` par lot, créée depuis `dev`, une PR vers `dev` 
 **Démo** : visualiseur sur un Mac.
 **Terminé** : CI macOS verte ; limites connues dans `docs/GAPS.md`.
 
-## M10 · Extensions et finition
+## M10 · Éclairage avancé (redéfini par l'auteur le 2026-12-06)
 
-- Vérifier que les points d'accroche tiennent : un plugin voxel minimal (EXT-01) s'ajoute **sans modifier** le renderer ni les backends ; l'interface d'accélération de rayons (EXT-03) est présente dans le RHI, désactivée dans OpenGL.
+Le jalon ne contient que l'éclairage et la qualité des ombres. **Voxels et ray tracing retirés du plan** (EXT-01, EXT-02, EXT-04, EXT-05 ; décision de l'auteur, 2026-12-06) : l'auteur les fera lui-même, en addon (voir M11, MOD-10 et MOD-11) ; l'IA explique sur demande l'API nécessaire et propose des idées, sans les implémenter. L'interface d'accélération de rayons du RHI (EXT-03) n'a plus de jalon : un addon ne peut pas appeler l'API graphique lui-même (règle 4), elle sera donc faite dans le RHI quand l'addon de l'auteur en aura besoin, à sa demande.
+
+- **REN-42 — Lumières de surface** : rectangle, puis disque, dans le forward+ clusterisé ; ombres approchées ; exposées dans l'API simple.
+- **REN-43 — Objets lumineux qui éclairent** : un objet qui brille (émission du matériau ou de sa texture, `setGlow`) éclaire réellement les autres si on le demande, par un seul choix oui ou non (décision de l'auteur) ; formes simples approchées par des lumières de surface, le reste par l'éclairage global (REN-15).
+- **REN-15 — Réflexions et éclairage global** : réflexions écran (SSR) ; éclairage global par sondes, sans matériel de ray tracing. Les variantes par voxels ou par rayons (P3) relèvent des addons de l'auteur.
+- **REN-16 — Éclairage précalculé** : lightmaps ou sondes cuites par un outil hors ligne, consommées par les lumières `Baked`.
+- **REN-09 — Ombres avancées** : ombres des lumières ponctuelles (cubemap), pénombre variable (PCSS), ombres d'horizon (si un terrain les utilise).
+- Qualité d'ombre selon l'importance des objets (A80, G290 ; demandé par l'auteur le 2026-11-26, **fonctionnement à confirmer par l'auteur avant d'être validé**) : ombre dédiée aux objets importants, maillage simplifié pour l'ombre des objets secondaires, distance d'ombre par caster.
+- Capacités optionnelles lues dans `Capabilities`, avec un chemin de repli (règle 11).
+
+**Démo** : une scène éclairée par des lumières de surface et des objets lumineux, avec éclairage global et réflexions, comparée avec et sans chaque effet.
+**Terminé** : tests d'image par backend dans la tolérance, coût GPU mesuré par passe, API simple et site documentés.
+
+## M10 bis · Finition (décidé par l'auteur le 2026-12-06)
+
 - Revue de documentation, schémas, guide de démarrage.
 - Nettoyage : TODO restants, code mort, avertissements.
 - Passe de performance : budgets de mémoire et de temps notés par système.
-- Qualité d'ombre selon l'importance des objets (A80, G290 ; demandé par l'auteur le 2026-11-26, **fonctionnement à confirmer par l'auteur avant d'être validé**) : ombre dédiée aux objets importants, maillage simplifié pour l'ombre des objets secondaires, distance d'ombre par caster.
 - Emballage : binaires des démos, README principal.
+- Les fonctions de rendu restées sans jalon : **REN-12** (vernis, tissu, transmission, parallaxe), **REN-20** (profondeur de champ, flou de mouvement, upscaling), **REN-40** (transparence indépendante de l'ordre).
+- Les identifiants de rendu restés « Partiel » après leur jalon (voir `docs/GAPS.md`) : terminés, ou leur limite justifiée.
 
 **Terminé** : passe de confirmation de `docs/04` (§« Confirmation de la couverture ») sans écart non justifié.
 
@@ -254,6 +269,9 @@ Objectif : garder une release cœur 100 % générique par défaut, tout en renda
 - **MOD-04 — Preuve de bout en bout (module pilote)** : empaqueter un module pilote via `MOD-01..03` et prouver en CI qu'un projet créé avec `orosmo init` reste 100 % générique par défaut, puis compile et s'exécute avec le module après `orosmo addon add`, sans modifier le cœur du moteur. Candidat naturel : le monde procédural retiré du cœur (branche `archive/procedural-world`), qui devient ainsi le premier addon.
 
 - **MOD-09 — Modèles de démarrage multiples** (A40) : `orosmo init --template minimal|starter|demo|<nom>` ; l'utilisateur peut enregistrer un de ses projets comme modèle par défaut.
+
+- **MOD-10 — Aussi rapide que le code natif** (exigence de l'auteur, 2026-12-06) : un addon est compilé et lié statiquement avec le jeu, comme le code du moteur (mêmes options d'optimisation) ; aucune frontière dynamique dans les chemins chauds ; le seul coût propre à l'addon est l'appel de ses points d'accroche (par passe ou par image, jamais par objet ni par voxel). Vérifié par une mesure : le même travail écrit dans le moteur et en addon, écart dans le bruit de mesure.
+- **MOD-11 — Guide d'écriture d'un addon de rendu** (demande de l'auteur, 2026-12-06) : documentation claire des points d'accroche (plugin du graphe de passes, compute, dessin indirect, tampons persistants, culling GPU, `Capabilities`) et des règles d'optimisation, avec les voxels de l'auteur comme fil conducteur, sans les implémenter.
 
 **Démo** : `orosmo init mygame` produit un projet générique ; `orosmo addon add ./mon-addon.zip` installe le module, `make debug` lie automatiquement ses archives, shaders et ressources sans édition manuelle du `Makefile`.
 **Terminé** : manifeste spécifié et validé par tests, les deux modes (`bundled` et `addon`) vérifiés en CI de bout en bout, guide `docs/MODULES_AND_ADDONS.md` écrit, zéro régression sur la release cœur générique.
@@ -302,7 +320,7 @@ Objectif : fournir un **site de présentation** du moteur Orosmo et un **wiki co
 
 ## M15 · Façade du projet : site vitrine, documentation simplifiée, présentation (décidé par l'auteur le 2026-11-26, A78)
 
-Jalon de fin de plan (après M10 à M13), pour polir la présentation du projet une fois le moteur assez complet pour être montré. Le site actuel (M14, Starlight, `orosmo.gasshog.fr`) est une version de développement.
+Jalon de fin de plan (après M10 à M13 ; seul M16 vient après), pour polir la présentation du projet une fois le moteur assez complet pour être montré. Le site actuel (M14, Starlight, `orosmo.gasshog.fr`) est une version de développement.
 
 - **Site vitrine** soigné et agréable : accueil qui présente l'essentiel, projets faits avec Orosmo (quand il y en aura), installation, fonctionnalités principales.
 - **Partie documentation** séparée et plus simple, qui présente seulement la documentation du projet.
@@ -312,9 +330,17 @@ Jalon de fin de plan (après M10 à M13), pour polir la présentation du projet 
 
 **Terminé** : site vitrine et documentation en ligne, conformes à la charte et au wireframe de l'auteur, relus par lui ; liens, ancres et build vérifiés en CI.
 
+## M16 · Éditeur (décidé par l'auteur le 2026-12-06)
+
+Jalon de fin, après M15. Un éditeur de scènes à la manière de celui de Unity, construit avec le moteur et `orosmo::ui` : placer et régler les objets d'une scène, les groupes et leurs réglages par défaut, les lumières et les animations (fichiers `*.object.json`), lancer le jeu depuis l'éditeur. Il génère aussi les fichiers de préchargement et les assets de groupes (prévu par l'auteur, A121). Il appelle les mêmes fonctions que le code, sans logique propre (règle 12).
+
+- Spécifications (contenu, ergonomie, format des fichiers, ce qui reste du code) à décider avec l'auteur au début du jalon, dans `docs/QUESTIONS.md`.
+
+**Terminé** : à définir avec l'auteur au début du jalon.
+
 ## Fonctions non rattachées à un jalon
 
-Les identifiants de priorité P2 ou P3 non cités ci-dessus (par exemple REN-09, REN-12, REN-15, REN-16, REN-20, REN-40, RHI-19, PLAT-03 ; TOOL-03 est passé en M0) sont traités après M10, par ordre d'intérêt décidé avec l'auteur. RHI-11 (minuteries GPU), RHI-17 (dispatch indirect), CORE-03, CORE-05, CORE-08, PLAT-05 et REN-36 (texte) sont à placer par l'IA dans le jalon où elles servent en premier, et à signaler dans `docs/STATUS.md`. Aucun identifiant ne doit rester sans jalon : l'audit produit la table de rattachement dans `docs/GAPS.md`.
+Les identifiants de priorité P2 ou P3 non cités ci-dessus (par exemple RHI-19, PLAT-03 ; TOOL-03 est passé en M0 ; REN-09, REN-15, REN-16 en M10 et REN-12, REN-20, REN-40 en M10 bis depuis le 2026-12-06) sont traités après M10 bis, par ordre d'intérêt décidé avec l'auteur. RHI-11 (minuteries GPU), RHI-17 (dispatch indirect), CORE-03, CORE-05, CORE-08, PLAT-05 et REN-36 (texte) sont à placer par l'IA dans le jalon où elles servent en premier, et à signaler dans `docs/STATUS.md`. EXT-01 à EXT-05 sont hors plan (M10) ; aucun autre identifiant ne doit rester sans jalon : l'audit produit la table de rattachement dans `docs/GAPS.md`.
 
 ## Règles de conduite pour tous les jalons
 
