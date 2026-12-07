@@ -41,7 +41,7 @@
 // missing, a parameter of no such name...) is logged once per program and the call does nothing.
 //
 // Same result everywhere ? Not with floating point : two graphics cards or drivers may round a `float` differently (fused
-// multiply-add, `exp`, `sin`...). The same machine and driver give the same result at each run. For results identical on every
+// multiply-add, `exp`, `sin`...) ; the same machine and driver usually repeat a result, without promise. For results identical on every
 // machine (a replay, a network game), compute with integers or fixed point in the shader (`int`, `uint`, `R32UI`). Nothing here
 // draws at random or reads a clock : the seed and the time are what the game gives to `set`.
 #pragma once
@@ -79,7 +79,8 @@ class Game;
 //   RGBA8   : four bytes 0 to 1   `rgba8`    colours (the default)
 //   R32UI   : one unsigned int    `r32ui`    integers : the same result on every machine, atomics
 // Sampled (`sampler2D`, a texture of a shape) : R32F, RG32F and R32UI are read texel by texel (no filtering : not every card
-// filters 32-bit texels), RGBA16F and RGBA8 are filtered. A R32UI image is read as `usampler2D` / `uimage2D`.
+// filters 32-bit texels), RGBA16F and RGBA8 are filtered. A R32UI image is read as `usampler2D` / `uimage2D`, in compute programs
+// only : not shown on a shape nor by a `heightPlane`.
 enum class GpuFormat : std::uint8_t
 {
     R32F,

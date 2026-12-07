@@ -30,6 +30,9 @@
 // What may come later (decor, ambience) is asked in `desyncStart()`, after `start` : read in the background, it arrives while the
 // scene plays (API-32). The same from `update` : `inBackground([&] { boss = object("boss"); })` ; any work on a thread, its result
 // later on the main thread : `background([](Loader &load) { return load.model("car.glb"); }).then(...)` (API-37).
+// Compute shaders (API-42, simple_compute.hpp) : `compute("shaders/erosion.comp")`, `gpuBuffer<T>(n)`, `gpuImage(w, h, format)`,
+// `bind(...).set("rate", 0.2f).run(16, 16)`, `swap(a, b)`, `read(code)` ; shown without the CPU (`Shape::image`, `heightPlane`,
+// `addEffect`).
 //
 // Alongside the scenes, for the whole game (added in main, started by `run`) :
 //   - `Service` : its own thread, never touches a scene ; talks through `publish` / `read` (autosave, network...) ;
@@ -240,7 +243,7 @@ struct Shape
 struct HeightPlane
 {
     Vec3 position{0.0f};
-    // x and z : the extent (metres) ; y : the height of a texel worth 1 (the red channel of the image ; R32UI : its integer).
+    // x and z : the extent (metres) ; y : the height of a texel worth 1 (the red channel of the image : R32F, RG32F, RGBA16F or RGBA8).
     Vec3 size{10.0f, 1.0f, 10.0f};
     Color color = Color::white; // tints it
     GpuImage colors{};          // optional : the colour of each texel (RGBA8, RGBA16F), the same size or not ; else `color`
