@@ -233,7 +233,7 @@ Une branche `feat/M8-L<n>-…` par lot, créée depuis `dev`, une PR vers `dev` 
 
 ## M10 · Éclairage avancé (redéfini par l'auteur le 2026-12-06)
 
-Le jalon ne contient que l'éclairage et la qualité des ombres. **Voxels et ray tracing retirés du plan** (EXT-01, EXT-02, EXT-04, EXT-05 ; décision de l'auteur, 2026-12-06) : l'auteur les fera lui-même, en addon (voir M11, MOD-10 et MOD-11) ; l'IA explique sur demande l'API nécessaire et propose des idées, sans les implémenter. L'interface d'accélération de rayons du RHI (EXT-03) n'a plus de jalon : un addon ne peut pas appeler l'API graphique lui-même (règle 4), elle sera donc faite dans le RHI quand l'addon de l'auteur en aura besoin, à sa demande.
+Le jalon ne contient que l'éclairage et la qualité des ombres. **Voxels et ray tracing retirés du plan** (EXT-01, EXT-02, EXT-04, EXT-05 ; décision de l'auteur, 2026-12-06) : l'auteur les fera lui-même, en addon (voir M11, MOD-10 et MOD-11) ; l'IA explique sur demande l'API nécessaire et propose des idées, sans les implémenter. L'interface d'accélération de rayons du RHI (EXT-03) passe en M10 bis : un addon ne peut pas appeler l'API graphique lui-même (règle 4), le moteur doit donc la fournir.
 
 - **REN-42 — Lumières de surface** : rectangle, puis disque, dans le forward+ clusterisé ; ombres approchées ; exposées dans l'API simple.
 - **REN-43 — Objets lumineux qui éclairent** : un objet qui brille (émission du matériau ou de sa texture, `setGlow`) éclaire réellement les autres si on le demande, par un seul choix oui ou non (décision de l'auteur) ; formes simples approchées par des lumières de surface, le reste par l'éclairage global (REN-15).
@@ -253,6 +253,7 @@ Le jalon ne contient que l'éclairage et la qualité des ombres. **Voxels et ray
 - Passe de performance : budgets de mémoire et de temps notés par système.
 - Emballage : binaires des démos, README principal.
 - Les fonctions de rendu restées sans jalon : **REN-12** (vernis, tissu, transmission, parallaxe), **REN-20** (profondeur de champ, flou de mouvement, upscaling), **REN-40** (transparence indépendante de l'ordre).
+- **EXT-03 — Accès au ray tracing dans le RHI** (décision de l'auteur, 2026-12-06) : structures d'accélération (BLAS, TLAS : création, construction, mise à jour) et requêtes de rayon depuis les shaders (compute et fragment), derrière `Capabilities::rayQuery` ; refus propre là où elles manquent (OpenGL, matériel sans ray tracing). Le but est de **permettre d'écrire** du ray tracing, dans un addon ou dans le moteur : pas de ray tracing complet du rendu (EXT-04 reste un addon de l'auteur). Preuve : un test qui construit une structure et lance des rayons en compute sur Vulkan, et la page du guide d'addon de rendu (MOD-11) qui l'explique.
 - Les identifiants de rendu restés « Partiel » après leur jalon (voir `docs/GAPS.md`) : terminés, ou leur limite justifiée.
 
 **Terminé** : passe de confirmation de `docs/04` (§« Confirmation de la couverture ») sans écart non justifié.
@@ -340,7 +341,7 @@ Jalon de fin, après M15. Un éditeur de scènes à la manière de celui de Unit
 
 ## Fonctions non rattachées à un jalon
 
-Les identifiants de priorité P2 ou P3 non cités ci-dessus (par exemple RHI-19, PLAT-03 ; TOOL-03 est passé en M0 ; REN-09, REN-15, REN-16 en M10 et REN-12, REN-20, REN-40 en M10 bis depuis le 2026-12-06) sont traités après M10 bis, par ordre d'intérêt décidé avec l'auteur. RHI-11 (minuteries GPU), RHI-17 (dispatch indirect), CORE-03, CORE-05, CORE-08, PLAT-05 et REN-36 (texte) sont à placer par l'IA dans le jalon où elles servent en premier, et à signaler dans `docs/STATUS.md`. EXT-01 à EXT-05 sont hors plan (M10) ; aucun autre identifiant ne doit rester sans jalon : l'audit produit la table de rattachement dans `docs/GAPS.md`.
+Les identifiants de priorité P2 ou P3 non cités ci-dessus (par exemple RHI-19, PLAT-03 ; TOOL-03 est passé en M0 ; REN-09, REN-15, REN-16 en M10 et REN-12, REN-20, REN-40, EXT-03 en M10 bis depuis le 2026-12-06) sont traités après M10 bis, par ordre d'intérêt décidé avec l'auteur. RHI-11 (minuteries GPU), RHI-17 (dispatch indirect), CORE-03, CORE-05, CORE-08, PLAT-05 et REN-36 (texte) sont à placer par l'IA dans le jalon où elles servent en premier, et à signaler dans `docs/STATUS.md`. EXT-01, EXT-02, EXT-04 et EXT-05 sont hors plan (M10) ; aucun autre identifiant ne doit rester sans jalon : l'audit produit la table de rattachement dans `docs/GAPS.md`.
 
 ## Règles de conduite pour tous les jalons
 

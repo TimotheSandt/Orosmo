@@ -104,11 +104,12 @@ connues dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/do
 - Éclairage avancé : lumières de surface, objets lumineux qui éclairent, éclairage global et réflexions, éclairage
   précalculé, ombres avancées, qualité d'ombre selon l'importance des objets (jalon M10).
 - Finition : documentation, nettoyage, performance, paquets ; matériaux avancés, profondeur de champ et flou de
-  mouvement, transparence indépendante de l'ordre (jalon M10 bis).
+  mouvement, transparence indépendante de l'ordre ; accès au ray tracing matériel dans le RHI, pour écrire ses propres
+  effets (jalon M10 bis).
 - Modules et addons, aussi rapides que le code du moteur, puis registre d'addons (jalons M11 et M12).
 - Effets livrés comme modules : brouillard, particules, occlusion ambiante, eau, réfraction (jalon M13).
 - Un éditeur de scènes (jalon M16, en fin de plan).
 - Manettes au-delà de la navigation de l'interface (vibrations, remappage), après le jalon M10 bis.
 
-Les voxels et le ray tracing ne sont pas au plan du moteur : l'auteur les écrira en addon, avec le mécanisme des
+Les voxels et un rendu complet en ray tracing ne sont pas au plan du moteur : l'auteur les écrira en addon, avec le mécanisme des
 [plugins de rendu](/guides/avance/plugin-de-rendu/).
