@@ -65,6 +65,9 @@ assets/
 | `shadow.importance` | `hero`, `normal`, `minor`. Appliquée d'abord : `mode` et `maxDistance` écrits à côté l'emportent. | `setShadowImportance` |
 | `shadow.maxDistance` | Distance maximale de l'ombre, en mètres (`0` : pas de limite). | `setShadowMaxDistance` |
 | `shadow.lod[]`, `shadow.autoLod` | Maillages plus simples pour l'ombre, comme `lod` et `autoLod`. | `setShadowLod` |
+| `defaultAnimation` | Modèle animé : l'animation jouée quand rien d'autre ne joue, en boucle (facultatif ; l'objet seulement, pas les `defaults` d'un groupe). | `setDefaultAnimation` |
+| `defaultAnimationFade` | Son fondu d'entrée, en secondes (facultatif, `0` par défaut). | 3e argument de `setDefaultAnimation` |
+| `animationEndPose` | Fin d'un clip joué une fois sans animation par défaut : `hold` (la dernière pose, défaut) ou `rest` (la pose de repos). | `setAnimationEndPose` |
 
 Un champ **absent** n'est pas défini : le moteur choisit (un plan, par exemple, ne projette pas d'ombre). `null` est refusé. Un champ inconnu est ignoré avec un avertissement.
 
