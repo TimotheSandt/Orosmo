@@ -2,7 +2,9 @@
 // Parcourt `root` (ordre alphabétique des chemins, jamais celui du système de fichiers), compile chaque `*.object.json` et chaque
 // `*.group.json`, écrit le résultat sous `out` en miroir de l'arborescence source (`root/props/tree.object.json` ->
 // `out/props/tree.asset`). Un fichier ne change pas sur disque si ses octets sont déjà ceux-là (date conservée). Le mode
-// développement ne l'appelle pas : le jeu lit directement les JSON (`loadObjectSource`).
+// développement ne l'appelle pas : le jeu lit directement les JSON (`loadObjectSource`). API-42 : les sources GLSL (`*.comp`, `*.glsl`,
+// `*.vert`, `*.frag`) sont copiées telles quelles au même chemin (`root/shaders/erosion.comp` -> `out/shaders/erosion.comp`) : le jeu
+// final les compile à leur premier chargement (`Scene::compute`, `addEffect`), puis les lit du cache SPIR-V. Pas avec `preloadOnly`.
 #pragma once
 
 #include "orosmo/assets/object_asset.hpp"

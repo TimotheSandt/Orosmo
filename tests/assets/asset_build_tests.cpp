@@ -155,4 +155,27 @@ TEST_SUITE("assets/asset_build")
             CHECK(src.objects[i]->lod.size() == compiled.objects[i]->lod.size());
         }
     }
+
+    TEST_CASE("API-42 shader sources are copied as they are, at the same path ; not with --preload-only")
+    {
+        tests::TempDir dir;
+        makeProject(dir.path / "assets");
+        const std::string kernel = "#version 450\nlayout(local_size_x = 8) in;\n#include \"common.glsl\"\nvoid main() {}\n";
+        write(dir.path / "assets" / "shaders" / "erosion.comp", kernel);
+        write(dir.path / "assets" / "shaders" / "common.glsl", "float twice(float x) { return 2.0 * x; }\n");
+        write(dir.path / "assets" / "notes.txt", "not a shader");
+        auto preloadOnly = options(dir.path / "assets", dir.path / "first");
+        preloadOnly.preloadOnly = true;
+        (void)tests::valueOf(as::buildAssets(preloadOnly));
+        CHECK_FALSE(fs::exists(dir.path / "first" / "shaders" / "erosion.comp"));
+
+        const auto report = tests::valueOf(as::buildAssets(options(dir.path / "assets", dir.path / "out")));
+        CHECK(report.ok());
+        CHECK(report.written ==
+              std::vector<std::string>{"props/ball.asset", "props/crate.asset", "scene.asset", "shaders/common.glsl", "shaders/erosion.comp"});
+        CHECK(read(dir.path / "out" / "shaders" / "erosion.comp") == kernel);
+        CHECK_FALSE(fs::exists(dir.path / "out" / "notes.txt"));
+        const auto again = tests::valueOf(as::buildAssets(options(dir.path / "assets", dir.path / "out")));
+        CHECK(again.written.empty()); // unchanged : not written again
+    }
 }
