@@ -5,7 +5,9 @@ Demandé par l'auteur le 2026-11-28 (A100), hors des jalons numérotés de `docs
 jalon**, à décider par l'auteur (voir « À confirmer »). Ni tag ni release.
 
 Lots 1 à 4 : PR #54 à #57, fusionnées dans `milestone/API`. Lots 5 à 15 et corrections de revue : PR #67
-(`feat/API-15-son`), qui contient les branches des PR #58 à #66 et #68.
+(`feat/API-15-son`), qui contient les branches des PR #58 à #66 et #68. Lots 16 à 39 et corrections de la CI : PR #70
+(`feat/API-28-29-integration`). Lots 40 à 42 : PR #72 (`feat/API-40-41-integration`). Le jalon entre dans `dev` par la
+PR #69 (2026-12-07).
 
 ## Ce qui change
 
@@ -42,6 +44,19 @@ fait de scènes (une classe, une chargée à la fois). Guide : `site/src/content
 | 27 | Préparer une scène sans figer le jeu | `static void preload(Preload &)` (`model`, `object`, `group`, `texture`, `sound`, `copies`) ; `prepareScene` / `sceneProgress` / `dropPreparedScene` (sur `Game` et `Scene`), `SceneProgress`, `PrepareState`, `Game::setPrepareBudget`, `Game::loadStats` ; un fil lit et décode, le fil principal fait modèles, textures et préchauffage dans un budget par image ; `changeScene` attend une scène en préparation (la scène actuelle continue), puis `start` ne relit rien ; moteur : `assets::decodeTexture`, `TextureCache::provide` ; exemple : le menu prépare la balle et montre la progression ; correction : un modèle sans peau ne charge plus `skin.comp` (A111, G699 à G703) | `API-27` (`tests/app/simple_prepare_tests.cpp`, `tests/assets/texture_loading_tests.cpp`), `make e2e-init` |
 | 28 | Réponses de l'auteur : noms des sons, salves de sons, transitions de scène | sons déclarés joués par `playSound("rebond")`, `playSoundAt`, `playSoundOn` (nom déclaré d'abord, sinon fichier ; ni l'un ni l'autre : message une fois ; `play` / `playAt` / `playOn` retirés) ; `SoundDesc::maxPerCooldown` ; `changeScene(nom, SceneChange)`, `WhileLoading` (`Stay`, `LoadingScene`, `StartAnyway`), `Game::setLoadingScene` / `setWhileLoading` / `loadingTarget`, `Scene::loading`, `onSceneReady`, `sceneReady`, `changeSceneWhenReady` ; exemple complet : écran de chargement (`scenes/chargement.hpp`), fin de la collecte en « porte », `maxPerCooldown = 3` ; `make exemple` en debug par défaut, touche des outils dans une version finale : un message ; A110 confirmé | `tests/app/simple_declared_sound_tests.cpp`, `simple_transition_tests.cpp`, `simple_debug_tests.cpp` (`API-28`) ; A112 ; G704 à G707 |
 | 29 | Modifier les scènes en direct | scènes et `Monitor` d'un projet de l'API simple dans la bibliothèque de jeu en debug et dev (`OROSMO_SCENES`, `Game::addScenes(oro::projectScenes())`, liées dans l'exécutable en version finale) ; construction lancée par le programme (`make game`, `app::BuildScheduler` : 1 s de calme, une à la fois) ; `--reload auto\|manual\|off` / `Game::setHotReload` (défaut `manual` : F5, commande `reload`, `make game` à la main) ; `--reload-scene keep\|restart` / `Game::setReloadScene` ; valeurs nommées par `OROSMO_KEEP` relues par nom (`oro::Keep`), scène reconstruite à la même place, vues gardées, `Scene::reloaded()` ; erreur de compilation : l'ancien code continue, erreur à l'écran et au journal ; `data<T>()` rangé par nom de type ; `Game::reloadStats` ; modèle `--simple` et exemple complet passés à `src/game/scenes.cpp` (A113, G603 fermé, G720 à G729) | `API-29` (`tests/app/simple_reload_tests.cpp`, `tests/app/build_scheduler_tests.cpp`), `make e2e-init` (`tools/e2e_simple_reload.py`) |
+| 30 | Noms des requêtes d'actions | `pressed`, `held`, `released` (anciens `started`, `active`, `ended`, sans alias) ; `Service::released` (A115) | `API-30` |
+| 31 | Hasard, attente, fin d'un son | `oro::random(min, max)`, `Scene::after(secondes, code)`, `Sound::onEnd` (`SoundEnd::Finished` / `Stopped`) (A117) | `API-31` |
+| 32 | Ce qui peut arriver plus tard | `Scene::desyncStart()` : lu en arrière-plan, objets rendus tout de suite et remplis à l'arrivée ; `ready`, `desyncReady`, `need`, `loadNow` ; `--desync-delay`, `--desync-seed` (debug) (A116) | `API-32` |
+| 33 | Préchargement appris | en debug, ce que chaque scène charge est appris et sert à la préparation et aux transitions ; `make test-scenes`, `make release` (A118) | `API-33` |
+| 34 | Objet sans effet | `setActive` / `active` sur `Entity`, `Scene` et `Group` (`GroupSetting::Active`) : caché, sans ombre, animation figée, sons tenus, tout gardé (A119) | `API-34` (`tests/app/simple_active_tests.cpp`) |
+| 35 | Version finale, `oro::Random`, `repeat` | `GameBuild` (lu par `NDEBUG` dans le `main` du jeu), `oro::Random`, `Scene::repeat` (A120) | `API-35` |
+| 36 | Un fichier de préchargement par scène | `assets/preload/<scène>.preload.json`, compilé en `.preload.asset` ; seuls `start` et `desyncStart` appris ; `--relearn`, `Game::relearn` (A121) | `API-36` |
+| 37 | Arrière-plan depuis `update` | `inBackground(code)`, `background(travail).then(suite).onError(...)`, `Loader`, `Job::cancel`, `Game::setBackgroundThreads` (A122) | `API-37` |
+| 38 | Minuteries et noms des scènes | `after`, `repeat`, `every` rendent un `oro::Timer` (`stop`, `done`, `stopped`) ; fichiers de préchargement au nom lisible de la scène, règles des noms (A124) | `API-38` |
+| 39 | Animation | lot 1 : `play(e, clip, fondu)` joue une fois, `.loop()`, `.speed()`, `.onEnd()`, `stopAnimation`, `stopAnimations`, pause ; lot 2 : couches `playOn`, `playOver`, `.layer`, `.keep`, `.bones` ; moteur `anim/layers.hpp` (A123, A125) | `API-39` |
+| 40 | Lumières et lueur | lumière inactive (aussi par un groupe), `spotLight`, `setSpotAngle`, `setSpotSoftness`, `setGlow` / `removeGlow`, `Shape::glow`, clé `material.glow`, émission glTF par défaut, bloom automatique (`Game::setBloom`) ; G810 : partie `desyncStart` non demandée libérée (A126) | `API-40` (`tests/app/simple_light_tests.cpp`) |
+| 41 | Animation par défaut et `playWhile` | `setDefaultAnimation` (couche 0, mise en pause par `play`, reprise au même temps), `AnimationEndPose`, `playWhile(...).priority(n)`, clés `defaultAnimation`, `animationEndPose` ; couches renumérotées (A127) | `API-41` (`tests/app/simple_animation_default_tests.cpp`) |
+| 42 | Compute | `compute`, `gpuBuffer<T>`, `gpuImage`, `swap`, `run` / `runOver`, `read` asynchrone, `Shape::image`, `heightPlane`, `addEffect` ; guide « Calcul sur le GPU » avec une érosion (A128) | `API-42` (`tests/app/simple_compute_tests.cpp`) |
 
 Les noms `API-nn` sont des numéros de lot de ce jalon, pas des identifiants de `docs/02` : aucun état de `docs/02` n'est
 modifié ici.
@@ -58,6 +73,13 @@ attendre qu'une image ait passé.
   `~/vcpkg/vcpkg install`. OGG est lu par `stb_vorbis` (paquet `stb`, déjà présent).
 - `mk/engine.mk`, paquet du SDK et CMake mis à jour pour `libaudio.a`.
 - `docs/01` : le son de base entre dans le périmètre (décision de l'auteur du 2026-11-30).
+- Lots 16 à 42 : aucune dépendance neuve. Nouveau cache utilisateur `<données utilisateur>/Orosmo/shader_cache`
+  (`OROSMO_SHADER_CACHE_DIR`). `MeshRenderer` reçoit `size`, `color` et `glow` ; `LightComponent` reçoit `enabled`.
+- **Ruptures d'API** : lot 30, `started` / `active` / `ended` deviennent `pressed` / `held` / `released` ; lot 39,
+  `play(e, clip)` joue une fois et `play(e, clip, loop, speed)` est retiré (`play(e, clip).loop().speed(s)`) ; lot 41,
+  couches renumérotées (0 animation par défaut, 1 `play`, 2 et plus `playOn` / `playOver`) ; lot 28, `play` / `playAt` /
+  `playOn` des sons deviennent `playSound*`.
+- Projets `orosmo init --simple` : la liste des scènes passe dans `src/game/scenes.cpp` (`OROSMO_SCENES`).
 
 ## Commande de démo
 
@@ -145,6 +167,10 @@ Choix pris sans réponse de l'auteur ; le détail est dans `docs/QUESTIONS.md`.
 - **A113** (lot 29) : rechargement `manual` par défaut (F5), `keep` par défaut, transfert par nom (`OROSMO_KEEP`) jamais
   par copie de mémoire, scène reconstruite à la même place (1,5 fois sa taille réservée), relance avec message sinon, toutes
   les versions de la bibliothèque gardées chargées, `data<T>()` par nom de type, `Service` non rechargés.
+- **Lots 28 à 42** : A112, A113, A115 à A128 (`docs/QUESTIONS.md`) ; chaque entrée sépare les décisions de l'auteur des
+  choix faits par l'IA. Les plus visibles : préchargement appris (A118, A121), arrière-plan (A122), `Timer` (A124),
+  couches et animation par défaut (A125, A127), lumières et bloom (A126), compute (A128 : résultats en float non
+  identiques d'un GPU à l'autre, G884).
 - **Module `app`** (A79, choix 3, déjà en attente depuis M8) : toute l'API simple y est.
 - **Numéro de version** de ce jalon, et `docs/releases` sous le nom `API`.
 
@@ -162,6 +188,10 @@ Choix pris sans réponse de l'auteur ; le détail est dans `docs/QUESTIONS.md`.
 | Appels de dessin (lot 26) | modèles et formes texturées ni instanciés ni préchauffés, pas d'AOV en instancié, pas de fusion des formes fixes, SPIR-V non compilés au build, pipelines de programmes morts gardés | G692 à G698 |
 | Préparer une scène (lot 27) | une étape (un modèle) d'un coup, pipelines des modèles non préchauffés, pas de préparation avant `run` ni des modèles fabriqués par le programme, pas d'écran d'attente fourni, un programme de calcul par modèle à peau | G699 à G703 |
 | Modifier les scènes en direct (lot 29) | `Service` non rechargés, types gardés limités, pointeurs des vues vérifiés en partie, versions de la bibliothèque gardées en mémoire, Windows et macOS non vérifiés, `data<T>()` par nom, actions et sons remis, `Monitor` de l'exécutable aveugle aux scènes de la bibliothèque, un seul fichier compilé | G720 à G729 |
+| Lots 30 à 39 | préchargement, arrière-plan, minuteries, animation et couches : limites notées | G730 à G856 |
+| Lumières et lueur (lot 40) | pas de lumière de surface (jalon M10), la lueur n'éclaire pas les autres objets (REN-43, M10), bloom sans réglage | G860 à G869 |
+| Animation par défaut (lot 41) | `playWhile` pour le corps entier seulement, rechargement des règles non testé | G870 à G879 |
+| Compute (lot 42) | pas de SPIR-V précompilé en version finale, `heightPlane` sans ombre, résultats float non identiques d'un GPU à l'autre | G880 à G889 |
 | Remarques de revue non traitées | notées | G625 |
 | Tests liés à l'horloge réelle | peuvent échouer sur une machine très chargée | G646 |
 | Partie non rejouable si le rythme de physique change | limite | G600 |
