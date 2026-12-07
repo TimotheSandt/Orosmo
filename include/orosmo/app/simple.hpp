@@ -218,6 +218,15 @@ class Random
 };
 
 // A shape to create : `cube({.position = {0, 1, 0}, .color = Color::red})`.
+// API-40 : light an object gives off itself (emission), its colour times `strength` : `{Color::orange, 4.0f}`. It does not light
+// the other objects (that needs global illumination, not in the engine yet). Strength 0 : no glow. With the bloom of the game
+// (`Game::setBloom`, Auto by default), what glows brighter than white gets a halo.
+struct Glow
+{
+    Color color = Color::white;
+    float strength = 0.0f;
+};
+
 struct Shape
 {
     Vec3 position{0.0f};
@@ -225,6 +234,7 @@ struct Shape
     Color color = Color::white;
     // An image (PNG, JPEG, KTX2) laid on the shape ; `color` tints it. Relative paths : from the program, then its resources.
     std::string texture{}; // a default initializer : `{.color = ...}` alone must not warn
+    Glow glow{};           // API-40 : `cube({.glow = {Color::yellow, 3.0f}})` ; see `Entity::setGlow`
 };
 
 // A model to place : `model("hero.glb", {.position = {0, 0, 0}})`.
@@ -326,6 +336,15 @@ struct ShadowResolution
 {
     std::uint32_t fixed = 0;
     std::uint32_t moving = 0;
+};
+
+// API-40 : the halo around what glows (`Game::setBloom`). Auto : only while something seen glows (`setGlow`, `Shape::glow`, a
+// glTF model whose material has an emission) ; a picture where nothing glows is exactly the one without bloom.
+enum class Bloom : std::uint8_t
+{
+    Auto,
+    On,  // always : what the lights make brighter than white glows a little too
+    Off, // never : what glows is still bright, without a halo
 };
 
 enum class ShadowQuality : std::uint8_t
@@ -436,8 +455,16 @@ class Entity : public orosmo::scene::Entity
     // paused (those played on it meanwhile wait too), no longer an obstacle for the sound, its animation stopped where it is.
     // Its place, settings, group and name stay ; it is still listed by `objects()`, `find` and the debug tools (F12, "inactive").
     // `setActive(true)` takes it back where it was : the sounds go on, the animation from the same time, shown as `setVisible`
-    // says. `setVisible` stays apart (hides only). Shapes and models ; a light is refused (logged).
+    // says. `setVisible` stays apart (hides only). Shapes, models and lights : API-40, an inactive light no longer lights nor
+    // casts a shadow (no picture of its shadow, no room in the atlas) and keeps all its settings ; back, it lights as before.
     Entity setActive(bool active) const;
+    // API-40 : the object gives off light of this colour, times `strength` (see `Glow`). A shape glows on top of its colour ; a
+    // model's glow REPLACES what its materials give off (`setGlow(Color::black, 0)` : a glTF lamp switched off). A cube, sphere or
+    // plane that glows is drawn alone (one draw call more), back with the others of its kind once it no longer glows. Strength
+    // negative or not finite : refused (logged).
+    Entity setGlow(Color color, float strength = 1.0f) const;
+    // No glow of its own any more : a shape no longer glows, a model glows as its materials say (the default).
+    Entity removeGlow() const;
 
     // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
     // Flags : see `Shadow`. Replaces `setCastShadows`, `setStatic`, `setShadowCached` and the older `setShadow`.
@@ -449,6 +476,12 @@ class Entity : public orosmo::scene::Entity
     Entity setShadowMaxDistance(float metres) const;             // shapes and models ; 0 : no limit
     Entity setLod(std::vector<DetailLevel> levels) const;        // models
     Entity setShadowLod(std::vector<DetailLevel> levels) const;  // shapes and models
+
+    // ── Spot lights (API-40, `Scene::spotLight`) ──
+    // Half the opening of the cone : from its axis to its edge, in degrees, more than 0 and less than 180 (else refused, logged).
+    Entity setSpotAngle(float degrees) const;
+    // How the edge fades : 0, a sharp edge ; 1, the light fades from the axis to the edge ; 0.2 by default. Within [0, 1].
+    Entity setSpotSoftness(float softness) const;
 
     // ── Group (see `Group`) ──
     // The group of the object (an empty `Group` when it is in none).
@@ -589,7 +622,7 @@ class Group
     Group setShadowLod(std::vector<DetailLevel> levels) const; // shapes and models
     Group setVisible(bool visible) const;
     // API-34 : `Entity::setActive` for every object of the group that did not set its own (the object wins, as for `setVisible`) ;
-    // an object added later takes it. Lights of the group : not concerned.
+    // an object added later takes it. API-40 : the lights of the group too (a boss room and its lamps), unlike `setVisible`.
     Group setActive(bool active) const;
     bool active() const; // what the group defines : false after `setActive(false)`, true otherwise (also once `unset`)
     // The group no longer defines this setting : the objects keep what they have now.
@@ -626,8 +659,9 @@ enum class ObjectKind : std::uint8_t
     SunLight,
     PointLight,
     AmbientLight,
+    SpotLight, // API-40 : `spotLight(...)`
 };
-// "cube", "sphere", "plane", "model", "file", "sun light", "point light", "ambient light".
+// "cube", "sphere", "plane", "model", "file", "sun light", "point light", "ambient light", "spot light".
 std::string_view kindName(ObjectKind kind) noexcept;
 
 // One object of a scene, as it is now (a copy : read it again to see it change).
@@ -640,7 +674,7 @@ struct ObjectInfo
     bool visible = true; // `setVisible` ; a light is always true
     std::string group{}; // name of its group (`Scene::group`, `loadGroup`) ; empty : none, or a group without a name
     std::string file{};  // `model("hero.glb")` : the path given ; `object("props/tree")` : the name given ; else empty
-    bool active = true;  // API-34 : `setActive` ; a light is always true
+    bool active = true;  // API-34 : `setActive` (API-40 : a light too)
 };
 
 // ── Input ────────────────────────────────────────────────────────────────────
@@ -1489,12 +1523,24 @@ class Scene
     // A shape drawn with the others of its kind in one draw call (the default), or alone (API-26, `Entity::setInstanced`).
     void setInstanced(Entity shape, bool instanced);
     bool instancedOf(Entity shape) const;
+    // API-40 : light the object gives off (`Entity::setGlow`, `Entity::removeGlow`).
+    void setGlow(Entity object, Color color, float strength = 1.0f);
+    void removeGlow(Entity object);
 
     // ── Lights and camera ──
     // `direction` : where the light goes (from the sun to the ground).
     Entity sunLight(Vec3 direction, Color color = Color::white, float intensity = 0.85f);
     Entity pointLight(Vec3 position, Color color = Color::white, float intensity = 1.0f, float range = 10.0f);
     Entity ambientLight(float intensity, Color color = Color::white);
+    // API-40 : a light from `position` along `direction` (where it goes), within a cone : `angleDegrees` from its axis to its edge
+    // (half the opening, more than 0 and less than 180), the edge faded (`setSpotSoftness`, 0.2 by default), up to `range` metres.
+    // With `game.enableShadows()` it casts a shadow, as the sun : `setShadow(Shadow::NoCast)`, `setShadowResolution`,
+    // `setShadowPriority`, `Cached` work the same (not beyond 85 degrees : its shadow is then not drawn, logged). Turning the
+    // object (`setRotation`, `rotate`) turns the beam.
+    Entity spotLight(Vec3 position, Vec3 direction, float angleDegrees = 30.0f, Color color = Color::white, float intensity = 1.0f,
+                     float range = 10.0f);
+    void setSpotAngle(Entity spot, float degrees);       // `Entity::setSpotAngle`
+    void setSpotSoftness(Entity spot, float softness);   // `Entity::setSpotSoftness`
     void placeCamera(Vec3 position, Vec3 lookingAt);
 
     // ── Keyboard, mouse, gamepad ──
@@ -1734,7 +1780,9 @@ class Scene
     // does not suit the object. The public calls log, mark and call these.
     bool applyShadow(Entity object, Shadow flags, bool mark, bool log);
     bool applyVisible(Entity object, bool visible);
-    bool applyActive(Entity object, bool active); // API-34 : false for what is not a shape or a model
+    bool applyActive(Entity object, bool active); // API-34 : false for what is not a shape, a model or (API-40) a light
+    // API-40 : `glow` (rgb : emission, w : 1 to replace a model's own) or none ; false for what is not a shape or a model.
+    bool applyGlow(Entity object, std::optional<orosmo::core::Vec4> glow);
     bool applyCast(Entity object, bool casts);
     bool applyStatic(Entity object, bool fixed);
     bool applyReceive(Entity object, bool receives);
@@ -2003,6 +2051,9 @@ class Game
         return *this;
     }
     bool warmUp() const noexcept { return warmUp_; }
+    // API-40 : bloom, the halo around what glows (see `Bloom` ; Auto by default). Any time, from the main thread.
+    Game &setBloom(Bloom bloom);
+    Bloom bloom() const noexcept { return bloom_; }
 
     // ── Preparing scenes (API-27, see `Preload`) ──
     // Starts preparing `scene` : what its `static void preload` lists, its declared sounds, the warm-up of the shapes. Nothing
@@ -2268,6 +2319,10 @@ class Game
     void noticeReady();                               // `onSceneReady` of the scenes prepared lately
     // API-32 (simple_prepare.cpp) : `desyncStart` of the scene just started, and the reading of what it asked.
     void startDesync(Scene &scene);
+    // API-40 (G810) : at the end of `desyncStart`, what was prepared from the learned file and that it did not ask is released
+    // (not read yet : never read ; being read or made : released once done).
+    void dropUnasked();
+    void releaseJob(detail::ReadJob &job, detail::Prepared &made);
     // In `desyncStart` of `owner` : the job that reads `key` (made or found), its index ; empty : not in `desyncStart`, or
     // already there (prepared, read) : the caller makes it now.
     std::optional<std::size_t> collect(Scene &owner, Preload::Kind kind, const std::string &name, std::string key,
@@ -2423,6 +2478,8 @@ class Game
     // Debug tools (simple_debug.cpp) : made, opened and fed at each picture ; they take the mouse or the keyboard from the game.
     std::optional<bool> debugToolsWanted_; // empty : the default of the build
     bool warmUp_ = true;
+    Bloom bloom_ = Bloom::Auto; // API-40
+    std::uint8_t bloomBefore_ = 0; // API-40 : the application's own mode, given back at `detach`
     void prepareShapes(Scene &owner); // API-26 : warm-up of the shapes, before `start`
 
     // API-27 (simple_prepare.cpp) : preparations of scenes, by name ; the thread of each reads the files, `pumpPreparations`

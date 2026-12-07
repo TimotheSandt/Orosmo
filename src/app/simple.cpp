@@ -174,6 +174,7 @@ struct Scene::Owned
     // API-34 : the inactive objects, and the visibility asked for each (`setVisible` while inactive) : given back when active.
     std::map<std::uint64_t, bool> inactive;
     std::map<std::uint64_t, bool> activeAsked; // API-34 : `setActive` on an object that waits (API-32), until it arrives
+    std::set<std::uint64_t> glowAlone;          // API-40 : shapes drawn alone because they glow (back with the others after)
     detail::Plays plays;                       // API-39 : the last `play` of each model (simple_animation.cpp)
 };
 
@@ -760,6 +761,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         return orosmo::core::makeError(ErrorCode::kBusy, "Game::attach: already attached (detach first)");
     app_ = &application;
     error_.clear();
+    bloomBefore_ = static_cast<std::uint8_t>(app_->bloom()); // API-40
+    (void)setBloom(bloom_);
     readDesyncOptions(); // API-32 : the debug delay of `desyncStart`, launch options only
     desyncClock_ = 0.0;
     desyncDraw_ = desyncDelay_.seed;
@@ -813,6 +816,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
                                                }});
     if (!added)
     {
+        app_->setBloom(static_cast<app::BloomMode>(bloomBefore_)); // API-40 : as it was
         app_ = nullptr; // nothing was attached
         link->game = nullptr;
         return std::unexpected(added.error());
@@ -1009,7 +1013,17 @@ void Game::detach()
         requests_.clear();
         refused_.clear();
     }
+    if (app_ != nullptr)
+        app_->setBloom(static_cast<app::BloomMode>(bloomBefore_)); // API-40 : the application's own again
     app_ = nullptr;
+}
+
+Game &Game::setBloom(Bloom bloom)
+{
+    bloom_ = bloom;
+    if (app_ != nullptr)
+        app_->setBloom(bloom == Bloom::On ? app::BloomMode::kOn : bloom == Bloom::Off ? app::BloomMode::kOff : app::BloomMode::kAuto);
+    return *this;
 }
 
 void Game::release(Scene &scene)
@@ -1633,8 +1647,20 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
             return owner.waitFor(std::move(waiting), Position(shape.position), Vec3{1.0f});
         }
     }
+    // API-40 : `Shape::glow`, as `setGlow` (a plain shape that glows is drawn alone).
+    const auto glowing = [&owner, &shape](Entity made) {
+        if (made.isNull() || shape.glow.strength == 0.0f)
+            return made;
+        const Glow &g = shape.glow;
+        if (!std::isfinite(g.strength) || g.strength < 0.0f || !std::isfinite(g.color.r) || !std::isfinite(g.color.g) || !std::isfinite(g.color.b))
+            LOG_WARNING("shape: the strength of its glow is 0 or more, its colour finite (no glow)");
+        else
+            (void)owner.applyGlow(made, orosmo::core::Vec4{std::max(g.color.r, 0.0f) * g.strength, std::max(g.color.g, 0.0f) * g.strength,
+                                                            std::max(g.color.b, 0.0f) * g.strength, 1.0f});
+        return made;
+    };
     if (!shape.texture.empty() || !encoded.empty())
-        return spawnTextured(owner, kind, shape, encoded);
+        return glowing(spawnTextured(owner, kind, shape, encoded));
     const Scene::Owned::Key key = shapeKey(kind, shape);
     const bool shadowed = app_->shadows() != nullptr;
     const bool casts = shadowed && kind != kPlane; // a ground only receives
@@ -1660,7 +1686,7 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
     owner.owned_->shapes.emplace(keyOf(entity), key);
     if (!instanced && shadowed)
         owner.owned_->own.emplace(keyOf(entity), std::pair{key, handle});
-    return entity;
+    return glowing(entity);
 }
 
 void Game::prepareShapes(Scene &owner)
@@ -1983,6 +2009,8 @@ Entity Scene::spawnFile(const FileObject &file, GroupState *group, std::uint32_t
         choose(made, bitOf(GroupSetting::Lod));
     if (!o.shadowLod.empty() && setDetails(made, levelsOf(o.shadowLod), true))
         choose(made, bitOf(GroupSetting::ShadowLod));
+    if (o.glow) // API-40 : `material.glow` of the file (x, y, z : colour ; w : strength)
+        (void)applyGlow(made, orosmo::core::Vec4{o.glow->x * o.glow->w, o.glow->y * o.glow->w, o.glow->z * o.glow->w, 1.0f});
     return handle(made);
 }
 
@@ -2351,6 +2379,7 @@ void Scene::forget(Entity entity)
     owned_->chosen.erase(keyOf(entity));
     owned_->inactive.erase(keyOf(entity)); // API-34
     owned_->activeAsked.erase(keyOf(entity));
+    owned_->glowAlone.erase(keyOf(entity)); // API-40
     owned_->plays.forget(keyOf(entity)); // API-39 : its `onEnd` is told `Stopped`
     dropDetails(entity);
     owned_->shadows.erase(keyOf(entity));
@@ -2531,12 +2560,25 @@ bool Scene::applyActive(Entity entity, bool active)
     scn::World &world = app().world();
     app::MeshRenderer *mesh = world.get(entity, app().components().mesh);
     app::AnimatedModelComponent *model = mesh == nullptr ? world.get(entity, app().components().animatedModel) : nullptr;
-    if (mesh == nullptr && model == nullptr)
+    app::LightComponent *light = mesh == nullptr && model == nullptr ? world.get(entity, app().components().light) : nullptr;
+    if (mesh == nullptr && model == nullptr && light == nullptr)
         return false;
-    bool &shown = mesh != nullptr ? mesh->visible : model->visible;
     const auto found = owned_->inactive.find(keyOf(entity));
     if (active == (found == owned_->inactive.end()))
         return true; // already so
+    if (light != nullptr)
+    {
+        // API-40 : the switch of the light (`LightComponent::enabled`) : no light, no shadow, no room in the atlas ; every other
+        // setting stays as it is. Not its intensity set to 0.
+        light->enabled = active;
+        if (active)
+            owned_->inactive.erase(found);
+        else
+            owned_->inactive.emplace(keyOf(entity), true);
+        game_->holdSoundsOf(entity, !active);
+        return true;
+    }
+    bool &shown = mesh != nullptr ? mesh->visible : model->visible;
     if (active)
     {
         shown = found->second;
@@ -2562,7 +2604,7 @@ void Scene::setActive(Entity entity, bool active)
     }
     owned_->activeAsked.erase(keyOf(entity));
     if (!applyActive(entity, active))
-        LOG_WARNING("setActive: this object does not exist or is not a shape or a model (a light cannot be made inactive)");
+        LOG_WARNING("setActive: this object does not exist or is not a shape, a model or a light");
     else
         choose(entity, bitOf(GroupSetting::Active));
 }
@@ -2588,6 +2630,15 @@ void Scene::setInstanced(Entity shape, bool instanced)
 {
     if (!allowedHere("setInstanced") || later(shape, [shape, instanced](Scene &s) { s.setInstanced(shape, instanced); }))
         return;
+    if (const auto glowing = owned_->glowAlone.find(keyOf(shape)); glowing != owned_->glowAlone.end())
+    {
+        // API-40 : drawn alone while it glows. Alone : its own choice from now on (it stays alone once it no longer glows).
+        if (instanced)
+            LOG_WARNING("setInstanced: a shape that glows is drawn alone (removeGlow first)");
+        else
+            owned_->glowAlone.erase(glowing);
+        return;
+    }
     if (!app().world().alive(shape) || !game_->setShapeInstanced(*this, shape, instanced))
         LOG_WARNING("setInstanced: only the cubes, spheres and planes of this scene without a texture can be drawn with others "
                     "(models and textured shapes are always drawn alone)");
@@ -2601,13 +2652,71 @@ bool Scene::instancedOf(Entity shape) const
     return mesh != nullptr && mesh->mode == app::DrawMode::kInstanced;
 }
 
+// API-40 : a shape's glow is added to its colour (mesh.frag) ; a model's replaces what its materials give off (mesh_pbr.frag).
+bool Scene::applyGlow(Entity object, std::optional<orosmo::core::Vec4> glow)
+{
+    scn::World &world = app().world();
+    const orosmo::core::Vec4 value = glow.value_or(orosmo::core::Vec4{0.0f});
+    if (app::AnimatedModelComponent *model = world.get(object, app().components().animatedModel))
+    {
+        model->glow = value;
+        return true;
+    }
+    app::MeshRenderer *mesh = world.get(object, app().components().mesh);
+    if (mesh == nullptr)
+        return false;
+    const bool glows = value.x > 0.0f || value.y > 0.0f || value.z > 0.0f;
+    const std::uint64_t key = keyOf(object);
+    if (glows && mesh->mode == app::DrawMode::kInstanced && owned_->shapes.contains(key))
+    {
+        // Drawn with the others, it has no glow of its own (the instances carry none) : alone while it glows.
+        if (!game_->setShapeInstanced(*this, object, false))
+            return false;
+        owned_->glowAlone.insert(key);
+        mesh = world.get(object, app().components().mesh); // read again : a mesh may have been made
+        if (mesh == nullptr)
+            return false;
+    }
+    mesh->glow = value;
+    if (!glows)
+        if (const auto alone = owned_->glowAlone.find(key); alone != owned_->glowAlone.end())
+        {
+            owned_->glowAlone.erase(alone);
+            (void)game_->setShapeInstanced(*this, object, true);
+        }
+    return true;
+}
+
+void Scene::setGlow(Entity object, Color color, float strength)
+{
+    if (!allowedHere("setGlow") || later(object, [object, color, strength](Scene &s) { s.setGlow(object, color, strength); }))
+        return;
+    if (!std::isfinite(strength) || strength < 0.0f || !std::isfinite(color.r) || !std::isfinite(color.g) || !std::isfinite(color.b))
+    {
+        LOG_WARNING("setGlow: the strength is 0 or more, the colour finite (nothing changed)");
+        return;
+    }
+    const orosmo::core::Vec4 glow{std::max(color.r, 0.0f) * strength, std::max(color.g, 0.0f) * strength, std::max(color.b, 0.0f) * strength, 1.0f};
+    if (!applyGlow(object, glow))
+        LOG_WARNING("setGlow: this object does not exist or is not a shape or a model");
+}
+
+void Scene::removeGlow(Entity object)
+{
+    if (!allowedHere("removeGlow") || later(object, [object](Scene &s) { s.removeGlow(object); }))
+        return;
+    if (!applyGlow(object, std::nullopt))
+        LOG_WARNING("removeGlow: this object does not exist or is not a shape or a model");
+}
+
 bool Scene::visibleOf(Entity entity) const
 {
     if (!allowedHere("visibleOf"))
         return false;
     const scn::World &world = std::as_const(game_->app_->world());
-    if (const auto inactive = owned_->inactive.find(keyOf(entity)); inactive != owned_->inactive.end() && world.alive(entity))
-        return inactive->second; // API-34 : as asked, hidden only while inactive
+    if (const auto inactive = owned_->inactive.find(keyOf(entity));
+        inactive != owned_->inactive.end() && world.alive(entity) && world.get(entity, game_->app_->components().light) == nullptr)
+        return inactive->second; // API-34 : as asked, hidden only while inactive (API-40 : a light is not seen, inactive or not)
     if (const app::MeshRenderer *mesh = world.get(entity, game_->app_->components().mesh))
         return mesh->visible;
     const app::AnimatedModelComponent *model = world.get(entity, game_->app_->components().animatedModel);
@@ -2670,6 +2779,95 @@ Entity Scene::ambientLight(float intensity, Color color)
     light.color = {color.r, color.g, color.b};
     light.intensity = intensity;
     return note(game_->track(*this, app().spawn(light)), ObjectKind::AmbientLight);
+}
+
+namespace
+{
+constexpr float kSpotSoftness = 0.2f; // API-40 : the edge of a new spot light
+constexpr float kSpotShadowMaxDegrees = 85.0f; // `renderer::kMaxSpotShadowHalfAngle` : wider, its shadow is not drawn
+
+bool spotAngleValid(float degrees) { return std::isfinite(degrees) && degrees > 0.0f && degrees < 180.0f; }
+
+// The softness of a spot as its angles say it (`inner = outer × (1 - softness)`).
+float softnessOf(const app::LightComponent &light)
+{
+    return light.outerAngleDegrees > 0.0f ? std::clamp(1.0f - light.innerAngleDegrees / light.outerAngleDegrees, 0.0f, 1.0f) : kSpotSoftness;
+}
+
+void warnWideShadow(const app::LightComponent &light, const char *call)
+{
+    if (light.castShadows && light.outerAngleDegrees > kSpotShadowMaxDegrees)
+        LOG_WARNING(std::string(call) + ": a spot light wider than 85 degrees from its axis casts no shadow (it lights all the same)");
+}
+} // namespace
+
+Entity Scene::spotLight(Vec3 where, Vec3 direction, float angleDegrees, Color color, float intensity, float range)
+{
+    if (!allowedHere("spotLight"))
+        return Entity{};
+    if (!spotAngleValid(angleDegrees))
+    {
+        LOG_WARNING("spotLight: the angle is from the axis to the edge, more than 0 and less than 180 degrees : 30 is used");
+        angleDegrees = 30.0f;
+    }
+    app::LightComponent light;
+    light.type = rd::LightType::kSpot;
+    light.color = {color.r, color.g, color.b};
+    light.intensity = intensity;
+    light.direction = direction;
+    light.range = range;
+    light.outerAngleDegrees = angleDegrees;
+    light.innerAngleDegrees = angleDegrees * (1.0f - kSpotSoftness);
+    light.castShadows = app().shadows() != nullptr; // as the sun
+    warnWideShadow(light, "spotLight");
+    return note(game_->track(*this, app().spawn(light, at(where))), ObjectKind::SpotLight);
+}
+
+namespace
+{
+app::LightComponent *spotOf(app::Application &application, Entity spot, const char *call)
+{
+    app::LightComponent *light = application.world().get(spot, application.components().light);
+    if (light == nullptr || light->type != rd::LightType::kSpot)
+    {
+        LOG_WARNING(std::string(call) + ": this object does not exist or is not a spot light");
+        return nullptr;
+    }
+    return light;
+}
+} // namespace
+
+void Scene::setSpotAngle(Entity spot, float degrees)
+{
+    if (!allowedHere("setSpotAngle"))
+        return;
+    app::LightComponent *light = spotOf(app(), spot, "setSpotAngle");
+    if (light == nullptr)
+        return;
+    if (!spotAngleValid(degrees))
+    {
+        LOG_WARNING("setSpotAngle: the angle is from the axis to the edge, more than 0 and less than 180 degrees (nothing changed)");
+        return;
+    }
+    const float softness = softnessOf(*light);
+    light->outerAngleDegrees = degrees;
+    light->innerAngleDegrees = degrees * (1.0f - softness);
+    warnWideShadow(*light, "setSpotAngle");
+}
+
+void Scene::setSpotSoftness(Entity spot, float softness)
+{
+    if (!allowedHere("setSpotSoftness"))
+        return;
+    app::LightComponent *light = spotOf(app(), spot, "setSpotSoftness");
+    if (light == nullptr)
+        return;
+    if (!std::isfinite(softness) || softness < 0.0f || softness > 1.0f)
+    {
+        LOG_WARNING("setSpotSoftness: from 0 (a sharp edge) to 1 (fades from the axis) (nothing changed)");
+        return;
+    }
+    light->innerAngleDegrees = light->outerAngleDegrees * (1.0f - softness);
 }
 
 void Scene::placeCamera(Vec3 where, Vec3 lookingAt)
@@ -3415,7 +3613,7 @@ void Scene::applyGroup(GroupState &state, Entity object, std::uint32_t settings)
         (void)applyVisible(object, *state.visible);
     if (wants(GroupSetting::Receive) && state.receive)
         (void)applyReceive(object, *state.receive);
-    if (wants(GroupSetting::Active) && state.active) // API-34 : a light of the group is not concerned
+    if (wants(GroupSetting::Active) && state.active) // API-40 : its lights too (API-34 : they were not)
         (void)applyActive(object, *state.active);
     if (wants(GroupSetting::ShadowLod) && state.shadowLod && known)
         (void)setDetails(object, *state.shadowLod, true);
@@ -3547,6 +3745,30 @@ Entity Entity::setShadowResolution(ShadowResolution pixels) const
 {
     if (Scene *s = scene("setShadowResolution"))
         s->setShadowResolution(*this, pixels);
+    return *this;
+}
+Entity Entity::setGlow(Color color, float strength) const
+{
+    if (Scene *s = scene("setGlow"))
+        s->setGlow(*this, color, strength);
+    return *this;
+}
+Entity Entity::removeGlow() const
+{
+    if (Scene *s = scene("removeGlow"))
+        s->removeGlow(*this);
+    return *this;
+}
+Entity Entity::setSpotAngle(float degrees) const
+{
+    if (Scene *s = scene("setSpotAngle"))
+        s->setSpotAngle(*this, degrees);
+    return *this;
+}
+Entity Entity::setSpotSoftness(float softness) const
+{
+    if (Scene *s = scene("setSpotSoftness"))
+        s->setSpotSoftness(*this, softness);
     return *this;
 }
 Entity Entity::setShadowPriority(int priority) const
