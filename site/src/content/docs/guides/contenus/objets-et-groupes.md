@@ -32,7 +32,8 @@ assets/
   "version": 1,
   "name": "quad",
   "mesh": "quad.glb",
-  "material": { "texture": "tex.png", "textureMode": "override", "tint": [1, 1, 1, 1] },
+  "material": { "texture": "tex.png", "textureMode": "override", "tint": [1, 1, 1, 1],
+                "glow": { "color": [1, 0.6, 0.2], "strength": 3 } },
   "scale": [1, 1, 1],
   "lod": [ { "mesh": "quad_lod.glb", "distance": 20 } ],
   "autoLod": { "ratios": [0.25], "distances": [60] },
@@ -56,6 +57,7 @@ assets/
 | `material.texture` | Image de couleur de base (PNG, JPG, TGA, BMP). | `Shape::texture` |
 | `material.textureMode` | `override` (défaut) : la texture de l'objet remplace celle de chaque matériau du glTF. `fallback` : texture de secours, utilisée seulement par les matériaux qui n'en ont pas. | |
 | `material.tint` | Couleur multipliée à celle de chaque matériau. | `Shape::color` |
+| `material.glow` | API-40, facultatif. L'objet luit : `color` (trois nombres ≥ 0, blanc si absent) fois `strength` (≥ 0, 1 si absent), deux champs fusionnés chacun avec le groupe. Une forme luit par-dessus sa couleur ; un modèle : remplace l'émission de ses matériaux (sans `glow`, l'émission du glTF luit telle quelle). N'éclaire pas les autres objets. | `Shape::glow`, `Entity::setGlow` |
 | `scale` | Taille de l'objet. | `ModelDesc::scale` |
 | `lod[]` | Autres maillages à partir d'une distance (strictement croissante). | `setLod` |
 | `autoLod` | Niveaux fabriqués par simplification du maillage de base : `ratios` (part des triangles gardée, décroissante), `distances` (même nombre), `error` (facultatif). | `setLod` |
@@ -65,6 +67,9 @@ assets/
 | `shadow.importance` | `hero`, `normal`, `minor`. Appliquée d'abord : `mode` et `maxDistance` écrits à côté l'emportent. | `setShadowImportance` |
 | `shadow.maxDistance` | Distance maximale de l'ombre, en mètres (`0` : pas de limite). | `setShadowMaxDistance` |
 | `shadow.lod[]`, `shadow.autoLod` | Maillages plus simples pour l'ombre, comme `lod` et `autoLod`. | `setShadowLod` |
+| `defaultAnimation` | Modèle animé : l'animation jouée quand rien d'autre ne joue, en boucle (facultatif ; l'objet seulement, pas les `defaults` d'un groupe). | `setDefaultAnimation` |
+| `defaultAnimationFade` | Son fondu d'entrée, en secondes (facultatif, `0` par défaut). | 3e argument de `setDefaultAnimation` |
+| `animationEndPose` | Fin d'un clip joué une fois sans animation par défaut : `hold` (la dernière pose, défaut) ou `rest` (la pose de repos). | `setAnimationEndPose` |
 
 Un champ **absent** n'est pas défini : le moteur choisit (un plan, par exemple, ne projette pas d'ombre). `null` est refusé. Un champ inconnu est ignoré avec un avertissement.
 

@@ -8,6 +8,8 @@
 // API-37 : `start` lance un travail (`background`), annulé par un rechargement ; `reloaded()` en relance un.
 // API-39 : `start` joue une fois le clip d'un modèle avec `Animation::onEnd`.
 // API-38 : les `Timer` de `after`, `repeat` et `every` de `start` sont gardés dans la sonde (hors de la bibliothèque).
+// API-42 : un `GpuBuffer` gardé (OROSMO_KEEP) ; v1 le lit à chaque image (lectures oubliées par le rechargement), v2 une fois dans
+// `reloaded()`.
 #include "probe.hpp"
 
 #include <orosmo/orosmo.hpp>
@@ -16,6 +18,7 @@
 #include <chrono>
 #include <string>
 #include <thread>
+#include <span>
 #include <vector>
 
 #if defined(OROSMO_TEST_SCENES_v1)
@@ -52,11 +55,20 @@ struct Level29 : oro::Scene
     std::vector<int> hits;
     Inner29 inner;
     std::atomic<int> beats{0};
+    oro::GpuBuffer cells;
 #if defined(OROSMO_TEST_SCENES_v1)
-    OROSMO_KEEP(ball, counter, speed, name, hits, inner, beats)
+    OROSMO_KEEP(ball, counter, speed, name, hits, inner, beats, cells)
 #elif defined(OROSMO_TEST_SCENES_v2)
-    OROSMO_KEEP(ball, counter, speed, hits, inner, extra, beats)
+    OROSMO_KEEP(ball, counter, speed, hits, inner, extra, beats, cells)
 #endif
+
+    void readCells()
+    {
+        cells.read([this](std::span<const float> values) {
+            ++data<ReloadProbe29>().cellReads;
+            data<ReloadProbe29>().cellValue = values.empty() ? -1.0f : values[0];
+        });
+    }
 
     void start() override
     {
@@ -65,6 +77,8 @@ struct Level29 : oro::Scene
         ball = cube({.position = {0.0f, 1.0f, 0.0f}, .color = oro::Color::orange});
         speed = 1.5;
         inner.points.push_back({1.0f, 2.0f, 3.0f});
+        cells = gpuBuffer<float>(8);
+        cells.write(std::vector<float>(8, 2.5f));
         // API-38 : their `Timer`s kept in the probe (the executable) : done after a reload.
         data<ReloadProbe29>().everyTimer = every(0.001f, [this] { onMainThread([this] { ++data<ReloadProbe29>().threadTicks; }); });
         // API-31 : code of this version of the library, run later : dropped by a reload.
@@ -107,11 +121,17 @@ struct Level29 : oro::Scene
         probe.ball = ball.index;
         probe.ballExists = ball.exists();
         probe.sawReloadKey = probe.sawReloadKey || keyPressed(oro::Key::F5);
+        probe.cellsAlive = static_cast<bool>(cells);
+        probe.cellCount = cells.count();
+#if defined(OROSMO_TEST_SCENES_v1)
+        readCells(); // delivered 3 pictures later : those still waiting are dropped by a reload
+#endif
     }
     void stop() override { ++data<ReloadProbe29>().stops; }
     void reloaded() override
     {
         ++data<ReloadProbe29>().reloaded;
+        readCells(); // API-42 : the kept buffer, read by the new code
         after(0.0f, [this] { ++data<ReloadProbe29>().rearmed; }); // API-31 : set again by the new code
         background([] { return kVersion; }).then([this](int version) { data<ReloadProbe29>().backgroundRearmed = version; }); // API-37
     }

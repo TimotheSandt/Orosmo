@@ -30,10 +30,32 @@ struct ReflectedBinding
     std::uint32_t count = 1; // tableau de ressources : occupe les bindings [binding, binding + count)
 };
 
+// API-42 : nature des composantes d'un membre du bloc push_constant.
+enum class ScalarKind : std::uint8_t
+{
+    kFloat,
+    kInt,
+    kUint,
+    kBool,  // 4 octets (comme un uint)
+    kOther, // structure, double... : non écrit par nom
+};
+
+// API-42 : membre de premier niveau du bloc push_constant (nom tel qu'écrit dans le shader, décalage dans le bloc).
+struct ReflectedMember
+{
+    std::string name;
+    std::uint32_t offset = 0;
+    std::uint32_t size = 0; // octets occupés (tableau compris)
+    ScalarKind kind = ScalarKind::kOther;
+    std::uint32_t components = 1; // composantes d'un élément : vecsize x colonnes (vec3 : 3, mat4 : 16)
+    std::uint32_t arraySize = 1;  // éléments d'un tableau de taille fixe (1 : pas un tableau ; 0 : tableau non pris en charge)
+};
+
 struct ShaderReflection
 {
     std::vector<ReflectedBinding> bindings; // triées par (set, binding)
     std::uint32_t pushConstantSize = 0;     // 0 : pas de bloc push_constant
+    std::vector<ReflectedMember> pushConstantMembers; // API-42 : membres du bloc, par décalage croissant
     std::array<std::uint32_t, 3> localSize{0, 0, 0}; // compute
     std::uint32_t colorOutputs = 0;         // fragment : nombre de sorties couleur
 };

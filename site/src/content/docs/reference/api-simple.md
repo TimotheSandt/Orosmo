@@ -8,7 +8,7 @@ sidebar:
 Toutes les fonctions de l'API simple (`oro`), avec leur signature et leur comportement. Pour apprendre pas à pas : le guide
 [API simple](/guides/application/api-simple/). Signatures : `include/orosmo/app/simple.hpp` et `simple_audio.hpp` ; état du
 lot 28 (sons joués par leur nom avec `playSound`, salves de sons, transitions de scène), du lot 31 (`random`, `after`,
-`Sound::onEnd`) du lot 35 (`Random`, `repeat`, version finale du jeu), du lot 38 (`Timer`, noms lisibles des fichiers de préchargement) et de l'API-39, lots 1 et 2 (animation : `play` une fois, `Animation`, arrêts ; couches : `playOn`, `playOver`, `.layer`, `.keep`, `.bones`).
+`Sound::onEnd`) du lot 35 (`Random`, `repeat`, version finale du jeu), du lot 38 (`Timer`, noms lisibles des fichiers de préchargement) et de l'API-39, lots 1 et 2 (animation : `play` une fois, `Animation`, arrêts ; couches : `playOn`, `playOver`, `.layer`, `.keep`, `.bones`) et de l'API-41 (animation par défaut, `AnimationEndPose`, `playWhile`, nouveaux numéros des couches).
 
 Conventions de ce document :
 - **[FP]** : fil principal seulement. L'appel fait depuis un fil qui tourne seul (`every`, `startThread`, `Service`) est refusé :
@@ -28,7 +28,7 @@ Conventions de ce document :
 6. [Groupes : `Group`](#6-groupes--group)
 7. [Niveaux de détail : `setLod`, `setShadowLod`, `mesh`, `MeshBuilder`](#7-niveaux-de-détail)
 8. [Ombres](#8-ombres)
-9. [Lumières et caméra](#9-lumières-et-caméra)
+9. [Lumières et caméra](#9-lumières-et-caméra) ; [calcul sur le GPU : `compute`, `GpuBuffer`, `GpuImage`](#calcul-sur-le-gpu-api-42)
 10. [Son](#10-son)
 11. [Objets et groupes en fichiers](#11-objets-et-groupes-en-fichiers)
 12. [Données entre scènes et sauvegarde](#12-données-entre-scènes-et-sauvegarde)
@@ -575,13 +575,17 @@ Aucune rotation à la création (ni `Shape` ni `ModelDesc`) : `cube({...}).setRo
 
 | Signature | Rôle |
 | --- | --- |
-| `Animation play(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Joue le clip une fois depuis son début sur tout le corps (couche 0), à la place de tout ce que joue le modèle : coupe nette, ou fondu de `fadeSeconds` depuis ce qui était montré ; les autres couches descendent dans le même fondu, sauf les clips de `.keep(...)` ; avec `.layer(n)`, seule la couche `n` est remplacée. À la fin, la dernière pose est tenue. Lève une pause. Faux (`!play(...)`, message) : pas un modèle de la scène, clip absent, fondu négatif. |
-| `Animation playOn(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Joue le clip sur les seuls os qu'il anime (`.bones({...})` : moins), par-dessus ce que joue le modèle : le reste du corps continue. Plus petite couche libre à partir de 1 (`.layer(n)` : celle-là). Monte en `fadeSeconds` ; joué une fois, à sa fin il descend dans le même temps et sa couche redevient libre (`onEnd` : `Finished`). Faux : comme `play`. |
+| `Animation play(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Joue le clip une fois depuis son début sur tout le corps (couche 1), à la place de ce qu'il montrait : coupe nette, ou fondu de `fadeSeconds` depuis ce qui était montré ; l'animation par défaut (couche 0) se met en pause et reprend à la fin, là où elle était, avec le même fondu ; les couches 2 et plus descendent dans le même fondu, sauf les clips de `.keep(...)` ; avec `.layer(n)`, seule la couche `n` est remplacée. À la fin, sans animation par défaut : la dernière pose est tenue, ou la pose de repos (`setAnimationEndPose`). Lève une pause. Faux (`!play(...)`, message) : pas un modèle de la scène, clip absent, fondu négatif. |
+| `Animation playOn(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Joue le clip sur les seuls os qu'il anime (`.bones({...})` : moins), par-dessus ce que joue le modèle : le reste du corps continue. Plus petite couche libre à partir de 2 (`.layer(n)` : celle-là). Monte en `fadeSeconds` ; joué une fois, à sa fin il descend dans le même temps et sa couche redevient libre (`onEnd` : `Finished`). Faux : comme `play`. |
 | `Animation playOver(Entity model, const std::string &clip, float weight, float fadeSeconds = 0.0f)` | Ajoute le clip par-dessus ce que joue le modèle : ce qu'il bouge depuis sa première image, fois `weight` (0 : rien, 1 : tel que fait ; négatif ou non fini : refusé, faux). Couche, fin et `.bones` : comme `playOn`. |
 | `bool stopAnimation(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | Arrête `clip` par son nom, sur toutes les couches où il joue : le corps vers la pose de repos du modèle (celle de son fichier), une couche vers rien, tout de suite ou par fondu. Clip qui ne joue pas : faux, rien de fait, une ligne en version de debug du jeu. |
-| `bool stopAnimations(Entity model, float fadeSeconds = 0.0f)` | Arrête ce que joue le modèle, toutes les couches ; même pose de repos. Faux : rien ne jouait. |
-| `std::string animation(Entity model) const` | Clip joué sur tout le corps, couche 0 (un clip joué une fois et fini compris) ; vide : aucun, ou fondu vers le repos. Modèle en attente (`desyncStart`) : le clip demandé. |
-| `std::string animation(Entity model, int layer) const` | Clip de la couche `layer` (0 : comme ci-dessus) ; vide : aucun, ou en train de descendre. Modèle en attente : le clip demandé avec `.layer(layer)`. |
+| `bool stopAnimations(Entity model, float fadeSeconds = 0.0f)` | Arrête ce que joue le modèle, toutes les couches ; même pose de repos. Faux : rien ne jouait. API-41 : sauf l'animation par défaut, qui reprend (faux si elle seule jouait). |
+| `bool setDefaultAnimation(Entity model, const std::string &clip, float fadeSeconds = 0.0f)` | API-41 : l'animation jouée quand rien d'autre ne joue (couche 0), en boucle, fondu d'entrée `fadeSeconds`. Mise en pause par `play`, reprise à sa fin là où elle était. Même clip : rien ne change ; `""` la retire (fondu vers le repos) ; `stopAnimation` sur son nom l'arrête et la retire. Faux (message) : pas un modèle de la scène, clip absent. Fichier : `"defaultAnimation"`, `"defaultAnimationFade"`. |
+| `std::string defaultAnimation(Entity model) const` | API-41 : son nom ; vide : aucune. |
+| `PlayRule playWhile(Entity model, const std::string &clip, std::function<bool()> condition, float fadeSeconds = 0.0f)` | API-41 : tant que `condition` est vraie, joue `clip` en boucle sur la couche 1 (les couches 2 et plus continuent), fondu `fadeSeconds` ; fausse : le clip s'arrête avec ce fondu, l'animation par défaut reprend (sans elle : pose de repos). Voir `PlayRule` plus bas. Faux (message) : pas un modèle, clip absent, pas de condition, fondu négatif. |
+| `void setAnimationEndPose(Entity model, AnimationEndPose pose)` / `AnimationEndPose animationEndPoseOf(Entity model) const` | API-41 : fin d'un `play` joué une fois sans animation par défaut : `HoldLastPose` (défaut, la dernière pose) ou `RestPose` (fondu du `play` vers la pose de repos). Aussi `Entity::setAnimationEndPose`, `Group::setAnimationEndPose`, `"animationEndPose": "hold"` / `"rest"`. |
+| `std::string animation(Entity model) const` | Clip que montre tout le corps : celui de `play` (couche 1 ; un clip joué une fois et fini compris), sinon l'animation par défaut ; vide : aucun, ou fondu vers le repos. Modèle en attente (`desyncStart`) : le clip demandé. |
+| `std::string animation(Entity model, int layer) const` | Clip de la couche `layer` (API-41 : 0 l'animation par défaut, même en pause ; 1 le clip de `play`) ; vide : aucun, ou en train de descendre. Modèle en attente : le clip demandé avec `.layer(layer)`. |
 | `float animationTime(Entity model) const` | Temps du clip joué, en secondes (0 : aucun). |
 | `void pauseAnimation(Entity model)` / `void resumeAnimation(Entity model)` / `bool animationPaused(Entity model) const` | Pause : ni le temps ni un fondu n'avancent. |
 | `std::vector<std::string> animations(Entity model)` | Noms des clips. |
@@ -594,8 +598,8 @@ Aucune rotation à la création (ni `Shape` ni `ModelDesc`) : `cube({...}).setRo
 | `Animation speed(float speed) const` | Vitesse (1 : telle que faite ; 0 : immobile ; négative : à l'envers ; non finie : refusée, message). |
 | `Animation onEnd(std::function<void()> code) const` | Une fois, à la fin naturelle d'un clip joué une fois (jamais en boucle, ni après un arrêt ou un autre `play`). |
 | `Animation onEnd(std::function<void(AnimationEnd why)> code) const` | À chaque fin : `AnimationEnd::Finished`, ou `Stopped` (`stopAnimation`, `stopAnimations`, autre `play`, modèle détruit, clip absent à l'arrivée). |
-| `Animation layer(int layer) const` | Ne remplace que la couche `layer` (`play` : 0 ou plus ; `playOn` / `playOver` : 1 ou plus, sinon refusé, message). |
-| `Animation keep(const Clips &...clips) const` | `play` sans `.layer` : arrête tout sauf ces clips (`keep("respire", "regard")`) ; un clip gardé sur la couche 0 est remplacé quand même. Sur `playOn` / `playOver` : rien à garder (message en debug). |
+| `Animation layer(int layer) const` | Ne remplace que la couche `layer` (`play` : 1 ou plus, 0 est l'animation par défaut ; `playOn` / `playOver` : 2 ou plus ; sinon refusé, message). |
+| `Animation keep(const Clips &...clips) const` | `play` sans `.layer` : arrête tout sauf ces clips (`keep("respire", "regard")`) ; un clip gardé sur la couche 1 est remplacé quand même ; l'animation par défaut n'est jamais arrêtée par `play`. Sur `playOn` / `playOver` : rien à garder (message en debug). |
 | `Animation bones(std::vector<std::string> bones) const` | `playOn` / `playOver` : seulement ces os et ceux qui sont dessous, parmi ceux que le clip anime. Os absent : la lecture est défaite, faux, message. Sur `play` : refusé (message). |
 | `explicit operator bool() const` | La lecture a été acceptée (`if (!play(...))`). `bool ok = play(...)` ne compile pas : `static_cast<bool>` ou `auto`. |
 | `Entity model() const` | Le modèle. |
@@ -611,11 +615,33 @@ Aucune rotation à la création (ni `Shape` ni `ModelDesc`) : `cube({...}).setRo
   le clip est au repos (et le clip n'avance pas tant qu'il est montré). Seul le modèle dessiné avance : caché ou inactif, il ne
   finit pas son clip (G832).
 - **`desyncStart`** : `play`, ses réglages, la pause et les arrêts demandés avant l'arrivée du modèle sont faits à son arrivée.
-- **Couches** (lot 2) : la couche 0 est le corps entier ; les couches 1 et plus sont posées dessus dans l'ordre de leurs numéros.
+- **Couches** (lot 2 ; numéros de l'API-41) : 0 l'animation par défaut, 1 `play` (les deux sont le corps entier), 2 et plus
+  `playOn` / `playOver`, posées dessus dans l'ordre de leurs numéros. Avant l'API-41 : 0 était `play` et les couches libres
+  partaient de 1.
   Dans une couche, un nouveau clip monte pendant que l'ancien descend de là où il en était : pas de saut. Une pause vaut pour
   toutes les couches ; tout `play`, `playOn` ou `playOver` la lève. Les niveaux de détail portent les couches (un niveau sans
   le clip d'une couche la garde, sans effet).
-- Manques : G830 à G838, G850 à G856 ; décisions A123 et A125.
+- Manques : G830 à G838, G850 à G856, G870 à G879 ; décisions A123, A125 et A127.
+
+`class PlayRule` (API-41, rendue par `playWhile` ; se copie et se garde) :
+
+| Méthode | Rôle |
+| --- | --- |
+| `PlayRule priority(int priority) const` | Parmi les règles du modèle dont la condition est vraie, la plus haute priorité gagne (défaut 0 ; à égalité, la première déclarée). Changeable plus tard : prise à l'image suivante. |
+| `PlayRule speed(float speed) const` | Vitesse du clip (aussi pendant qu'il joue). |
+| `void stop() const` | Retire la règle ; son clip, s'il jouait par elle, s'arrête à l'image suivante (ou une autre règle prend la main). |
+| `bool playing() const` | Sa condition était vraie à la dernière image et son clip joue par elle. |
+| `explicit operator bool() const` | La règle existe encore (ni `stop()`, ni modèle détruit, ni scène partie, ni rechargement). |
+| `Entity model() const` | Le modèle. |
+
+- **Moment** : chaque image, sur le fil principal, après `update` de la scène et des moniteurs et après les `onEnd` dus,
+  avant que les modèles avancent. Conditions demandées par priorité décroissante puis ordre de déclaration, jusqu'à la première
+  vraie. D'une règle à l'autre : fondu direct (celui de la règle qui gagne) ; même clip : il continue.
+- **`play` explicite** : il l'emporte tant qu'il joue (conditions non demandées) ; à sa fin, les règles sont demandées avant de
+  revenir à l'animation par défaut. Un arrêt du clip d'une règle encore vraie ne dure qu'une image.
+- **Non demandées** : objet inactif, modèle en pause, modèle en attente de son fichier. **Retirées** : objet détruit, scène
+  quittée, rechargement des scènes (la condition est du code du jeu ; redonnez-les dans `reloaded()`, elles reprennent le clip
+  en cours s'il est le même).
 
 ### `Entity` : la poignée chaînable
 
@@ -635,7 +661,12 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Entity setRotation(Vec3 degrees) const` | `setRotation(e, d)` | Rotation absolue, degrés autour de X, puis Y, puis Z. |
 | `Entity rotate(Vec3 degrees) const` | `rotate(e, d)` | Tourne davantage, autour des axes du monde. |
 | `Entity setVisible(bool visible) const` | `setVisible(e, v)` | Caché : ni dessiné ni ombre ; garde sa place. Sans effet sur une lumière. |
-| `Entity setActive(bool active) const` | `setActive(e, a)` | Lot 34. Inactif : gardé dans la scène sans effet (voir plus bas) ; `true` le reprend là où il était. Formes et modèles ; une lumière est refusée (message). |
+| `Entity setAnimationEndPose(AnimationEndPose pose) const` / `AnimationEndPose animationEndPose() const` | `setAnimationEndPose(e, p)` / `animationEndPoseOf(e)` | API-41 : modèles ; fin d'un `play` sans animation par défaut (`HoldLastPose`, défaut ; `RestPose`). |
+| `Entity setActive(bool active) const` | `setActive(e, a)` | Lot 34. Inactif : gardé dans la scène sans effet (voir plus bas) ; `true` le reprend là où il était. Formes, modèles et (API-40) lumières : une lumière inactive n'éclaire plus et ne projette plus d'ombre, ses réglages restent. |
+| `Entity setGlow(Color color, float strength = 1.0f) const` | `setGlow(e, c, s)` | API-40. L'objet luit (couleur × force). Forme : par-dessus sa couleur, dessinée seule tant qu'elle luit ; modèle : **remplace** l'émission de ses matériaux (`setGlow(Color::black, 0)` l'éteint). Force négative : refusée. |
+| `Entity removeGlow() const` | `removeGlow(e)` | API-40. Plus de lueur à soi : un modèle luit de nouveau comme ses matériaux le disent. |
+| `Entity setSpotAngle(float degrees) const` | `setSpotAngle(e, d)` | API-40, projecteurs. Demi-ouverture (de l'axe au bord), entre 0 et 180 exclus ; le bord garde sa douceur. |
+| `Entity setSpotSoftness(float softness) const` | `setSpotSoftness(e, s)` | API-40, projecteurs. Bord : 0 net, 1 fondu depuis l'axe ; 0,2 par défaut. |
 | `Entity setInstanced(bool instanced) const` | `setInstanced(e, i)`, `bool instancedOf(e) const` | Cubes, sphères, plans : dessinés avec les autres formes du même genre en un appel (défaut) ou seuls (`false`). Modèles et formes texturées : toujours seuls, `true` refusé (avertissement). §16. |
 | `Entity setShadow(Shadow flags) const` | `setShadow(e, f)` | Drapeaux d'ombre (§8). |
 | `Entity setShadowImportance(ShadowImportance importance) const` | `setShadowImportance(e, i)` | `Hero`/`Normal`/`Minor` (§8). |
@@ -669,7 +700,8 @@ Gardés : place, réglages, groupe, nom, obstacle, niveaux de détail. Listé pa
 (console `objects` : « (inactive) » ; Entities : « boss (model, inactive) »). `setActive(true)` : dessiné si `visible()`, sons
 repris (sauf ceux mis en pause par le jeu), animation au même temps. Détruit inactif : ses sons s'arrêtent (`SoundEnd::Stopped`),
 quel que soit `AfterDestroy`. Le code du jeu n'est pas arrêté (`fixedUpdate` le déplace encore) ; l'API simple n'a pas de
-physique à elle. Rien sur les objets accrochés par `app().world().setParent` (G790).
+physique à elle. Rien sur les objets accrochés par `app().world().setParent` (G790). Une lumière inactive (API-40, A126) :
+ni lumière, ni ombre, ni place dans l'atlas des ombres ; intensité, couleur et réglages d'ombre gardés ; F12 la dit inactive.
 
 ### Lire, écrire, détruire depuis la scène [S, FP]
 
@@ -721,7 +753,8 @@ decor.add(vieilArbre);                                          // un objet de l
 | `Group setLod(std::vector<DetailLevel> levels) const` | Modèles ; chaque objet charge ses propres niveaux. |
 | `Group setShadowLod(std::vector<DetailLevel> levels) const` | Formes et modèles. |
 | `Group setVisible(bool visible) const` | |
-| `Group setActive(bool active) const` / `bool active() const` | Lot 34 : `setActive` de chaque membre qui n'a pas choisi lui-même ; lumières non concernées. `active()` : ce que le groupe définit (vrai s'il ne définit rien). |
+| `Group setAnimationEndPose(AnimationEndPose pose) const` | API-41 : `setAnimationEndPose` de chaque modèle qui n'a pas choisi lui-même. |
+| `Group setActive(bool active) const` / `bool active() const` | Lot 34 : `setActive` de chaque membre qui n'a pas choisi lui-même ; ses lumières aussi (API-40). `active()` : ce que le groupe définit (vrai s'il ne définit rien). |
 | `Group unset(GroupSetting setting) const` | Le groupe ne définit plus ce réglage ; les objets **gardent** leur valeur du moment. |
 | `Group move(Position delta) const` | Décale chaque objet (sauf ceux accrochés à un autre objet du groupe, qui le suivent). |
 | `Group setPosition(Position where) const` / `Position position() const` | Origine du groupe ((0, 0, 0) pour `group`, emplacement de `loadGroup`) ; la changer déplace tout de la différence. |
@@ -729,7 +762,7 @@ decor.add(vieilArbre);                                          // un objet de l
 | `void dissolve() const` | Le groupe seulement ; les objets restent tels quels. |
 | `friend bool operator==(const Group &, const Group &)` | Même groupe (pas deux homonymes de scènes différentes). |
 
-`GroupSetting` : `Cast, Static, Dedicated, ShadowDistance, ShadowLod, Lod, Visible, Receive, Active`.
+`GroupSetting` : `Cast, Static, Dedicated, ShadowDistance, ShadowLod, Lod, Visible, Receive, Active, AnimationEndPose` (API-41).
 
 `setVisible` et `setActive` sont deux réglages à part : un membre est dessiné s'il est visible **et** actif. Le groupe qui
 cache ses membres ne les rend pas inactifs, et l'inverse ; chacun suit la règle « l'objet l'emporte » de son côté.
@@ -887,9 +920,12 @@ caillou.setShadow(Shadow::Minor);
 | `Entity sunLight(Vec3 direction, Color color = Color::white, float intensity = 0.85f)` [S, FP] | Lumière directionnelle ; `direction` va du soleil vers le sol. Projette des ombres si `enableShadows`. |
 | `Entity pointLight(Vec3 position, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` [S, FP] | Lumière ponctuelle ; se déplace par `setPosition(lampe, …)`. |
 | `Entity ambientLight(float intensity, Color color = Color::white)` [S, FP] | Lumière ambiante. |
+| `Entity spotLight(Vec3 position, Vec3 direction, float angleDegrees = 30.0f, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` [S, FP] | API-40. Projecteur : un cône depuis `position` vers `direction`, `angleDegrees` = demi-ouverture ; bord adouci (`setSpotSoftness`, 0,2). Projette une ombre si `enableShadows` (jusqu'à 85°), avec `setShadow`, `setShadowResolution`, `setShadowPriority`. |
+| `void setSpotAngle(Entity spot, float degrees)` / `void setSpotSoftness(Entity spot, float softness)` | API-40 : `Entity::setSpotAngle`, `Entity::setSpotSoftness`. |
+| `void setGlow(Entity object, Color color, float strength = 1.0f)` / `void removeGlow(Entity object)` | API-40 : `Entity::setGlow`, `Entity::removeGlow`. |
 | `void placeCamera(Vec3 position, Vec3 lookingAt)` [S, FP] | Place la caméra (pas une `Entity`). Remise à (0, 2, 6) → origine à chaque changement de scène. |
 
-Pas de projecteur (`spotLight`), pas de changement de direction du soleil, pas de lecture de la caméra (position, angle de vue)
+Pas de lumière de surface (G860), pas de changement de direction du soleil, pas de lecture de la caméra (position, angle de vue)
 dans l'API simple : `app().camera()` (§17). Les lumières sont détruites avec la scène.
 
 ```cpp
@@ -899,6 +935,30 @@ const Vec3 ici{float(moi.x), float(moi.y), float(moi.z)};   // Position (double)
 placeCamera(ici + Vec3{0, 9, 8}, ici);
 setPosition(lampe, {moi.x, 2.0, moi.z});
 ```
+
+### Calcul sur le GPU (API-42)
+
+En-tête `orosmo/app/simple_compute.hpp` (inclus par `orosmo.hpp`). Guide et exemple d'érosion :
+[Calcul sur le GPU](/guides/application/calcul-gpu/).
+
+| Signature | Rôle |
+| --- | --- |
+| `Compute compute(const std::string &path, const std::vector<std::pair<std::string, std::string>> &defines = {})` [S, FP] | Compute shader GLSL 450 de `assets/` (ou chemin absolu). Erreur de compilation : `fichier:ligne` au journal, `Compute` vide (`ok()` faux, `error()`), le jeu continue. Rechargé à chaud en debug et dev. |
+| `GpuBuffer gpuBuffer<T>(std::size_t count)` [S, FP] | `count` éléments de `T` (copiable bit à bit), à zéro. |
+| `GpuImage gpuImage(std::uint32_t w, std::uint32_t h, GpuFormat format = GpuFormat::RGBA8)` [S, FP] | Image 2D de stockage, à zéro. `GpuFormat` : `R32F`, `RG32F`, `RGBA16F`, `RGBA8`, `R32UI`. |
+| `Entity heightPlane(const GpuImage &heights, const HeightPlane &plane = {})` [S, FP] | Grille déplacée par le canal rouge de l'image (`size.y` par unité), normales recalculées, éclairée, sans ombre. `HeightPlane` : `position`, `size`, `color`, `colors` (image), `resolution`. |
+| `Effect addEffect(const std::string &path, defines = {})` [S, FP] | Calcul sur l'image de la scène, avant l'interface, dans l'ordre des appels. Slot 0 : `sampler2D` (l'image) ; slot 1 : `image2D` (`OROSMO_EFFECT_FORMAT`, le résultat) ; slots 2 à 7 au jeu. `Effect::remove()`. |
+| `bool computeAvailable() const` [S] | Le périphérique a le calcul et les tampons de stockage (`Capabilities`) ; sinon les appels ci-dessus refusent avec un message. |
+| `Compute::bind(slot, tampon)`, `bind(slot, image)`, `set(nom, valeur)`, `params(const T &)` | `set = 0`, slots 0 à 7. Paramètres par nom dans le bloc `push_constant` (nombre, `Vec2`, `Vec3`, `Vec4` ; 128 octets au plus), lus au moment du `run`. Chaînables. |
+| `Compute::run(gx, gy = 1, gz = 1)`, `runOver(w, h = 1, d = 1)` | Mis en file **dans l'ordre des appels**, joué à l'image en cours après `update`, avant le dessin de la scène ; barrières posées par le moteur. |
+| `GpuBuffer::write(valeurs, first = 0)`, `GpuImage::write(valeurs)` | `std::span` ou `std::vector` ; données copiées tout de suite, envoyées dans l'ordre des appels. |
+| `read([](std::span<const T> v) { … })` | Asynchrone : rappel une fois, sur le fil principal, au début de l'image `F + framesInFlight + 1` (3 images plus tard par défaut). Oublié au rechargement du code et à la sortie de la scène. |
+| `swap(a, b)` | Ping-pong : échange les ressources de deux tampons (ou images) de même taille et format ; les copies des poignées, les formes et les plans suivent. |
+| `Shape::image` | Une `GpuImage` comme texture d'une forme (`cube`, `sphere`, `plane`), sans repasser par le CPU. |
+
+Vie : tout est libéré à la sortie de la scène (ce qu'un `Monitor` crée vit avec lui) ; les poignées sont gardables par
+`OROSMO_KEEP`. Résultats float non identiques au bit près d'un GPU à l'autre : entiers ou virgule fixe pour un résultat
+identique partout.
 
 ---
 
@@ -1094,7 +1154,8 @@ Objet (`*.object.json` ; les commentaires `//` et les `a|b` ne sont là que pour
 ```json
 { "version": 1, "name": "rocher",
   "mesh": "rocher.glb",                  // ou "shape": "cube" | "sphere" | "plane" (l'un des deux)
-  "material": { "texture": "pierre.png", "textureMode": "override|fallback", "tint": [1, 1, 1, 1] },
+  "material": { "texture": "pierre.png", "textureMode": "override|fallback", "tint": [1, 1, 1, 1],
+                "glow": { "color": [1, 0.6, 0.2], "strength": 3 } },          // API-40, facultatif
   "scale": [1, 1, 1],
   "lod": [ { "mesh": "rocher_loin.glb", "distance": 25 } ],
   "autoLod": { "ratios": [0.5], "distances": [12], "error": 0.01 },
@@ -1114,6 +1175,7 @@ Groupe (`*.group.json`) :
 
 - Chemins relatifs au fichier, `/` partout ; `..` ne sort pas de `assets/` ; chemins absolus refusés.
 - Champ absent : non défini (le moteur choisit) ; `null` refusé ; champ inconnu : avertissement.
+- Pas de lumière dans ces fichiers (G866) : les lumières se créent par le code.
 - Priorité champ par champ : objet > `defaults` du groupe le plus proche > groupe qui le contient > moteur ; un tableau remplace
   en entier. `name`, `mesh`, `shape` interdits dans `defaults`. Entrées : seulement `position`, `rotation`, `scale`. Huit niveaux
   d'imbrication au plus, cycles refusés.

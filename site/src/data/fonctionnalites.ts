@@ -144,8 +144,10 @@ export const ETATS: Record<Etat, { nom: string; pill: string }> = {
 /** Prévu (docs/05-PLAN_PAR_JALONS.md). */
 export const PREVU = [
   { m: 'M9', texte: 'Validation sur macOS et backend Metal.' },
-  { m: 'M10', texte: 'Extensions de rendu : voxels et ray tracing, ajoutés comme plugins du renderer.' },
-  { m: 'M11 · M12', texte: 'Modules et addons, puis registre d’addons.' },
+  { m: 'M10', texte: 'Éclairage avancé : lumières de surface, objets lumineux qui éclairent, éclairage global et réflexions, éclairage précalculé, ombres avancées, qualité d’ombre selon l’importance des objets.' },
+  { m: 'M10 bis', texte: 'Finition : documentation, nettoyage, performance, paquets ; matériaux avancés, profondeur de champ et flou de mouvement, transparence indépendante de l’ordre ; accès au ray tracing matériel dans le RHI, pour écrire ses propres effets.' },
+  { m: 'M11 · M12', texte: 'Modules et addons, aussi rapides que le code du moteur, puis registre d’addons.' },
   { m: 'M13', texte: 'Effets livrés comme modules : brouillard, particules, occlusion ambiante, eau, réfraction.' },
-  { m: 'après M10', texte: 'Manettes au-delà de la navigation de l’interface (vibrations, remappage).' },
+  { m: 'M16', texte: 'Un éditeur de scènes, en fin de plan.' },
+  { m: 'après M10 bis', texte: 'Manettes au-delà de la navigation de l’interface (vibrations, remappage).' },
 ];
