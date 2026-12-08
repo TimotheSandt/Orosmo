@@ -1,8 +1,8 @@
 # Jalon « API simple » : jeux écrits avec `oro::Game` et `oro::Scene`
 
 Demandé par l'auteur le 2026-11-28 (A100), hors des jalons numérotés de `docs/05-PLAN_PAR_JALONS.md`. Branche
-`milestone/API`, à proposer à `dev`. Version inchangée dans les fichiers (`0.7.0`) : **aucun numéro n'a été attribué à ce
-jalon**, à décider par l'auteur (voir « À confirmer »). Ni tag ni release.
+`milestone/API`, à proposer à `dev`. Fusionné dans `main` par la PR #74 (2026-12-08). Version **`0.8.0`** (proposée le 2026-12-08 : nouvelles fonctions et
+changements incompatibles de l'API simple, avant la 1.0 ; PR `chore/version-0.8.0`) ; tag `v0.8.0` et release par l'auteur.
 
 Lots 1 à 4 : PR #54 à #57, fusionnées dans `milestone/API`. Lots 5 à 15 et corrections de revue : PR #67
 (`feat/API-15-son`), qui contient les branches des PR #58 à #66 et #68. Lots 16 à 39 et corrections de la CI : PR #70
@@ -196,7 +196,7 @@ Choix pris sans réponse de l'auteur ; le détail est dans `docs/QUESTIONS.md`.
   couches et animation par défaut (A125, A127), lumières et bloom (A126), compute (A128 : résultats en float non
   identiques d'un GPU à l'autre, G884).
 - **Module `app`** (A79, choix 3, déjà en attente depuis M8) : toute l'API simple y est.
-- **Numéro de version** de ce jalon, et `docs/releases` sous le nom `API`.
+- **Numéro de version** : `0.8.0` proposé (voir l'en-tête) ; `docs/releases` sous le nom `API`.
 
 ## Non fait, et pourquoi
 
