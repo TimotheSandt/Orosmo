@@ -10,7 +10,6 @@
 
 #include <glm/glm.hpp>
 
-#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -18,14 +17,15 @@
 
 namespace
 {
-// Empreinte de buildValley(kDay, kValleySeed), mesurée sur Linux x64 (GCC 13, -O3) : à mettre à jour (et à justifier) si le
+// Empreinte de buildValley(kDay, kValleySeed), mesurée sur Linux x64 (GCC 13, -O3), zéros comptés sans signe (2026-12-08 :
+// macOS et Windows, dont glm vient de vcpkg, donnaient +0 où Linux donnait -0) : à mettre à jour (et à justifier) si le
 // paysage change volontairement.
-constexpr std::uint64_t kDayFingerprint = 0x27a6043382589cd7u;
+constexpr std::uint64_t kDayFingerprint = 0x2260adc94124ce57u;
 
 // Empreinte d'une partie seulement : affichée quand l'empreinte totale diffère, pour savoir sur une autre plateforme quelle
-// partie a changé (relief seul, puis chaque maillage). Valeurs de Linux x64 (GCC 13.3, -O3, 2026-12-08) : relief
-// 0x7a41afec5ad98783, 609 arbres, 9 maisons, 4 lanternes ; ground 0xab7721808224716e, props 0xdfd51b729f3901c3,
-// water 0x5cbb2ea75dbb73dd, glow 0x0e920495fa58039b, backdrop 0x62866d3c62b32a92.
+// partie a changé (relief seul, puis chaque maillage ; zéros sans signe). Valeurs de Linux x64 (GCC 13.3, -O3, 2026-12-08) :
+// relief 0x7a41afec5ad98783, 609 arbres, 9 maisons, 4 lanternes ; ground 0xab7721808224716e, props 0x1e23951c02abcc43,
+// water 0x5cbb2ea75dbb73dd, glow 0xe88e429b6620069b, backdrop 0xb6fa57446a99b992.
 std::uint64_t partFingerprint(const orosmo::renderer::MeshBuilder &builder)
 {
     orosmo::core::Fnv1a h;
@@ -33,12 +33,12 @@ std::uint64_t partFingerprint(const orosmo::renderer::MeshBuilder &builder)
     {
         for (int k = 0; k < 3; ++k)
         {
-            h.f32(v.position[k]);
-            h.f32(v.normal[k]);
+            h.f32(v.position[k] == 0.0f ? 0.0f : v.position[k]); // zéros sans signe, comme valleyFingerprint
+            h.f32(v.normal[k] == 0.0f ? 0.0f : v.normal[k]);
         }
         for (int k = 0; k < 4; ++k)
         {
-            h.f32(v.color[k]);
+            h.f32(v.color[k] == 0.0f ? 0.0f : v.color[k]);
         }
     }
     for (const std::uint32_t i : builder.indices())
@@ -67,30 +67,6 @@ void printParts(const demo::ValleyGeometry &g)
         std::printf("valley part %s: %u vertices, %u indices, 0x%016llx\n", name, static_cast<unsigned>(builder->vertexCount()),
                     static_cast<unsigned>(builder->indexCount()), static_cast<unsigned long long>(partFingerprint(*builder)));
     }
-}
-
-// Sommet par sommet (empreinte de chaque sommet du fond, valeurs exactes en hexadécimal) : le premier qui diffère de Linux x64.
-std::uint64_t vertexHash(const orosmo::renderer::MeshVertex &v)
-{
-    orosmo::core::Fnv1a h;
-    for (int k = 0; k < 3; ++k)
-    {
-        h.f32(v.position[k]);
-        h.f32(v.normal[k]);
-    }
-    for (int k = 0; k < 4; ++k)
-    {
-        h.f32(v.color[k]);
-    }
-    return h.value();
-}
-
-void printVertex(const char *what, std::size_t i, const orosmo::renderer::MeshVertex &v)
-{
-    std::printf("valley %s vertex %zu: position %a %a %a, normal %a %a %a, color %a %a %a\n", what, i, static_cast<double>(v.position.x),
-                static_cast<double>(v.position.y), static_cast<double>(v.position.z), static_cast<double>(v.normal.x),
-                static_cast<double>(v.normal.y), static_cast<double>(v.normal.z), static_cast<double>(v.color.x),
-                static_cast<double>(v.color.y), static_cast<double>(v.color.z));
 }
 
 bool unitNormals(const orosmo::renderer::MeshBuilder &builder)
@@ -126,25 +102,6 @@ TEST_SUITE("demo/valley")
         {
             std::printf("valley fingerprint: 0x%016llx\n", static_cast<unsigned long long>(value));
             printParts(day);
-            // Empreintes des sommets du fond par blocs de 1024 (pour trouver le premier sommet différent d'une plateforme à l'autre).
-            const auto &verts = day.backdrop.vertices();
-            for (std::size_t start = 0; start < verts.size(); start += 1024)
-            {
-                orosmo::core::Fnv1a block;
-                for (std::size_t i = start; i < std::min(verts.size(), start + 1024); ++i)
-                {
-                    block.u64(vertexHash(verts[i]));
-                }
-                std::printf("valley backdrop block %zu: 0x%016llx\n", start / 1024, static_cast<unsigned long long>(block.value()));
-            }
-            for (const std::size_t i : {std::size_t{0}, std::size_t{1}, std::size_t{2}, std::size_t{13776}, std::size_t{13793},
-                                        std::size_t{13794}, std::size_t{16000}})
-            {
-                if (i < verts.size())
-                {
-                    printVertex("backdrop", i, verts[i]);
-                }
-            }
         }
         CHECK(value == kDayFingerprint);
     }

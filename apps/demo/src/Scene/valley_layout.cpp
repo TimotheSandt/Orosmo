@@ -1061,7 +1061,16 @@ ValleyGeometry buildValley(ValleyMood mood, std::uint64_t seed)
 
 std::uint64_t valleyFingerprint(const ValleyGeometry &geometry)
 {
-    orosmo::core::Fnv1a h;
+    // Zéros sans signe : -0 et +0 sont la même valeur, mais la négation d'un vecteur n'a pas le même signe de zéro selon la
+    // version de glm (paquet Debian 0.9.9.8 : -v.x ; glm de vcpkg, Windows et macOS : 0 - v.x). La vallée est la même ; son
+    // empreinte ne doit pas en dépendre.
+    struct Hasher
+    {
+        orosmo::core::Fnv1a fnv;
+        void u64(std::uint64_t v) { fnv.u64(v); }
+        void f32(float v) { fnv.f32(v == 0.0f ? 0.0f : v); }
+        std::uint64_t value() const { return fnv.value(); }
+    } h;
     for (const rd::MeshBuilder *b : {&geometry.ground, &geometry.props, &geometry.water, &geometry.glow, &geometry.backdrop})
     {
         h.u64(b->vertexCount());
