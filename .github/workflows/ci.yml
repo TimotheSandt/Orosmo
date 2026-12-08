@@ -37,6 +37,10 @@ jobs:
   # green, so skipping before the result exists (or after a failure) would hide it behind a green PR check, and not waiting
   # would run everything twice. A failed, cancelled or missing push run does not count: the PR then gets its own run.
   # Otherwise (fork, diverged main) the PR gets its own run.
+  # Docs only: when every changed file is under site/ (built by site.yml), a Markdown file of docs/ (not docs/BASELINE/, whose
+  # reference images the captures compare against) or a Markdown file at the root, the C++ jobs are skipped and only the
+  # repository checks run (job `docs-only`). Changed files: the PR diff from its base, or the pushed range; a new branch or an
+  # unknown range runs everything.
   plan:
     name: Plan (skip a run that already exists)
     runs-on: ubuntu-24.04
@@ -46,11 +50,35 @@ jobs:
       actions: read
     outputs:
       skip: ${{ steps.decide.outputs.skip }}
+      docs_only: ${{ steps.docs.outputs.docs_only }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request'
+        if: github.event_name != 'workflow_dispatch'
         with:
           fetch-depth: 0
+      - id: docs
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          docs_only=false
+          files=""
+          if [ "$EVENT" = "pull_request" ]; then
+            files=$(git diff --name-only "$BASE_SHA...$HEAD_SHA") || files=""
+          elif [ "$EVENT" = "push" ] && [ -n "$BEFORE" ] && ! echo "$BEFORE" | grep -q '^0*$' \
+               && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            files=$(git diff --name-only "$BEFORE" "$GITHUB_SHA") || files=""
+          fi
+          if [ -n "$files" ]; then
+            # Files that still need the C++ jobs (anything but site/, Markdown of docs/ outside docs/BASELINE/, root Markdown).
+            other=$(echo "$files" | awk '/^site\//{next} /^docs\/BASELINE\//{print; next} /^docs\/.*\.md$/{next} /^[^\/]*\.md$/{next} NF{print}')
+            if [ -z "$other" ]; then docs_only=true; fi
+          fi
+          echo "changed files:"; echo "$files" | head -50
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "docs_only=$docs_only"
       - id: decide
         env:
           GH_TOKEN: ${{ github.token }}
@@ -82,11 +110,22 @@ jobs:
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
           echo "skip=$skip"
 
+  # ── Docs only (see `plan`) : the C++ jobs are skipped ; the repository checks still run (binaries, case, CRLF). ──
+  docs-only:
+    name: Docs only (repository checks)
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only == 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Repository checks
+        run: sh tools/check-repo.sh
+
   # ── Linux : reference platform. apt for everything it has, vcpkg for glad (v1) and msdfgen. ──
   linux:
     name: Linux x64 (build, tests, checks, capture)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' }}
+    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -105,16 +144,34 @@ jobs:
           key: cargo-linux-${{ hashFiles('tools/Cargo.lock') }}
           restore-keys: cargo-linux-
 
+      # .deb gardés d'un run à l'autre : le miroir d'Ubuntu descend parfois à 30 ko/s (29 min pour 55 Mo, 2026-12-08).
+      - name: Restore apt archives
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .apt-archives
+          key: apt-linux-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: apt-linux-${{ runner.arch }}-
       - name: Install system packages (apt)
         run: |
+          mkdir -p .apt-archives/partial
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$PWD/.apt-archives" -o APT::Keep-Downloaded-Packages=true \
             build-essential cmake python3 pkg-config curl zip unzip tar git \
             autoconf autoconf-archive automake libtool \
             libwayland-dev libxkbcommon-dev wayland-protocols libglm-dev libstb-dev libshaderc-dev glslc doctest-dev \
             libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
             libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             xvfb libgl1-mesa-dri mesa-vulkan-drivers ccache
+      - name: Prepare apt archives for the cache
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" .apt-archives && rm -f .apt-archives/lock
+      - name: Save apt archives (cache)
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .apt-archives
+          key: apt-linux-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
 
       - name: Bootstrap vcpkg
         run: |
@@ -230,7 +287,7 @@ jobs:
   linux-arm64:
     name: Linux arm64 (build, tests)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' }}
+    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04-arm
     env:
       VCPKG_FORCE_SYSTEM_BINARIES: "1"
@@ -251,16 +308,34 @@ jobs:
           key: cargo-linux-arm64-${{ hashFiles('tools/Cargo.lock') }}
           restore-keys: cargo-linux-arm64-
 
+      # .deb gardés d'un run à l'autre : le miroir d'Ubuntu descend parfois à 30 ko/s (29 min pour 55 Mo, 2026-12-08).
+      - name: Restore apt archives
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .apt-archives
+          key: apt-linux-arm64-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: apt-linux-arm64-${{ runner.arch }}-
       - name: Install system packages (apt)
         run: |
+          mkdir -p .apt-archives/partial
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$PWD/.apt-archives" -o APT::Keep-Downloaded-Packages=true \
             build-essential cmake ninja-build python3 pkg-config curl zip unzip tar git \
             autoconf autoconf-archive automake libtool \
             libwayland-dev libxkbcommon-dev wayland-protocols libglm-dev libstb-dev libshaderc-dev glslc doctest-dev \
             libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
             libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             xvfb libgl1-mesa-dri mesa-vulkan-drivers ccache
+      - name: Prepare apt archives for the cache
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" .apt-archives && rm -f .apt-archives/lock
+      - name: Save apt archives (cache)
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .apt-archives
+          key: apt-linux-arm64-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
 
       - name: Bootstrap vcpkg
         run: |
@@ -321,26 +396,61 @@ jobs:
           key: ccache-linux-arm64-${{ github.run_id }}
 
   # ── Sanitizers : ASan + UBSan on a clean tree (the flags are not part of the object dependencies) ──
-  sanitizers:
-    name: Linux x64 (ASan + UBSan tests)
+  # Four parts run in parallel (the tests took 46 minutes in one job, 25 of them for app/simple/gpu under ASan and Mesa's
+  # software rasterizers). The filters are complements of each other, so every test case runs in exactly one part, new suites
+  # and new API-nn cases included: renderer/* ; every other suite but app/simple/gpu ; app/simple/gpu without API-3x and
+  # API-4x ; app/simple/gpu, API-3x and API-4x. Times measured on 2026-12-08 (run 47982149009) : 15, 6, 14 and 11 minutes.
+  # The job `sanitizers` below keeps the name that the rulesets require (docs/06 §5) and is green only if every part is.
+  sanitizer-parts:
+    name: Linux x64 (ASan + UBSan, ${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: renderer
+            args: --test-suite=renderer/*
+          - part: other suites
+            args: --test-suite-exclude=renderer/*,app/simple/gpu
+          - part: simple API 1
+            args: --test-suite=app/simple/gpu --test-case-exclude=API-3*,API-4*
+          - part: simple API 2
+            args: --test-suite=app/simple/gpu --test-case=API-3*,API-4*
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' }}
+    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # branch stable, pinned: the branch moves
         with:
           toolchain: stable
+      # .deb gardés d'un run à l'autre : le miroir d'Ubuntu descend parfois à 30 ko/s (29 min pour 55 Mo, 2026-12-08).
+      - name: Restore apt archives
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .apt-archives
+          key: apt-sanitizer-parts-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: apt-sanitizer-parts-${{ runner.arch }}-
       - name: Install system packages (apt)
         run: |
+          mkdir -p .apt-archives/partial
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$PWD/.apt-archives" -o APT::Keep-Downloaded-Packages=true \
             build-essential cmake python3 pkg-config curl zip unzip tar git \
             autoconf autoconf-archive automake libtool \
             libwayland-dev libxkbcommon-dev wayland-protocols libglm-dev libstb-dev libshaderc-dev glslc doctest-dev \
             libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
             libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             xvfb libgl1-mesa-dri mesa-vulkan-drivers ccache
+      - name: Prepare apt archives for the cache
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" .apt-archives && rm -f .apt-archives/lock
+      - name: Save apt archives (cache)
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .apt-archives
+          key: apt-sanitizer-parts-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
       - name: Bootstrap vcpkg
         run: |
           git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" --depth=1
@@ -382,7 +492,7 @@ jobs:
         env:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-        run: LIBGL_ALWAYS_SOFTWARE=1 ENGINE_TEST_REQUIRE_GPU=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test SANITIZE=address,undefined
+        run: LIBGL_ALWAYS_SOFTWARE=1 ENGINE_TEST_REQUIRE_GPU=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test SANITIZE=address,undefined TEST_ARGS='${{ matrix.args }}'
 
       - name: ccache statistics
         if: always()
@@ -395,28 +505,59 @@ jobs:
           path: .ccache
           key: ccache-linux-asan-${{ github.run_id }}
 
+  sanitizers:
+    name: Linux x64 (ASan + UBSan tests)
+    needs: [plan, sanitizer-parts]
+    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every part is green
+        env:
+          RESULT: ${{ needs.sanitizer-parts.result }}
+        run: |
+          echo "ASan + UBSan parts: $RESULT"
+          test "$RESULT" = success
+
   # ── ThreadSanitizer (M8, A79 lot L1) : unit tests (no GPU, no window) under TSan, in a job of its own because TSan cannot be
   #    combined with ASan. Covers core::SpscQueue between two threads, TaskSystem, and later the simulation thread (lot L4). ──
   tsan:
     name: Linux x64 (TSan unit tests)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' }}
+    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # branch stable, pinned: the branch moves
         with:
           toolchain: stable
+      # .deb gardés d'un run à l'autre : le miroir d'Ubuntu descend parfois à 30 ko/s (29 min pour 55 Mo, 2026-12-08).
+      - name: Restore apt archives
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .apt-archives
+          key: apt-tsan-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: apt-tsan-${{ runner.arch }}-
       - name: Install system packages (apt)
         run: |
+          mkdir -p .apt-archives/partial
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$PWD/.apt-archives" -o APT::Keep-Downloaded-Packages=true \
             build-essential cmake python3 pkg-config curl zip unzip tar git \
             autoconf autoconf-archive automake libtool \
             libwayland-dev libxkbcommon-dev wayland-protocols libglm-dev libstb-dev libshaderc-dev glslc doctest-dev \
             libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
             libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             ccache
+      - name: Prepare apt archives for the cache
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" .apt-archives && rm -f .apt-archives/lock
+      - name: Save apt archives (cache)
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .apt-archives
+          key: apt-tsan-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
       - name: Bootstrap vcpkg
         run: |
           git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" --depth=1
@@ -475,7 +616,7 @@ jobs:
   other-platforms:
     name: ${{ matrix.name }} (build, tests)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' }}
+    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -487,6 +628,11 @@ jobs:
           - name: macOS arm64
             os: macos-latest
             triplet: arm64-osx
+          # The release builds a macOS Intel package (build-engine.yml) : its libc++ lacks some C++ features that arm64 has
+          # (std::from_chars of floating types, G891), which only the build of main used to find.
+          - name: macOS x64
+            os: macos-15-intel
+            triplet: x64-osx
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # branch stable, pinned: the branch moves
