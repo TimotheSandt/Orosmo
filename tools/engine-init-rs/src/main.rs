@@ -21,6 +21,7 @@ thread_local! {
 // The engine package itself is never embedded: `orosmo install` downloads it (or `--package <zip>` offline).
 
 const TPL_SRC_ZIP:   &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/templates/src.zip"));
+const TPL_SIMPLE_ZIP: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/templates/simple.zip"));
 const TPL_MAKEFILE:  &str  = include_str!(concat!(env!("OUT_DIR"), "/templates/Makefile"));
 const TPL_CONFIG_MK: &str  = include_str!(concat!(env!("OUT_DIR"), "/templates/config.mk"));
 const TPL_GITIGNORE: &str  = include_str!(concat!(env!("OUT_DIR"), "/templates/gitignore"));
@@ -166,6 +167,7 @@ fn run() -> Result<i32, String> {
         "update"        => ok(cmd_update(rest)),
         "migrate"       => cmd_migrate(rest),
         "build"         => cmd_build(rest),
+        "build-assets"  => cmd_build_assets(rest),
         "run"           => cmd_run(rest),
         "clean"         => cmd_clean(rest),
         "self-update"   => ok(cmd_self_update(rest)),
@@ -350,11 +352,12 @@ fn latest_engine(home: &Path) -> Result<(String, PathBuf), String> {
     }
 }
 
-// ── orosmo init [project-name] [--vendor] ─────────────────────────────────────
+// ── orosmo init [project-name] [--vendor] [--simple] ─────────────────────────────
 
 fn cmd_init(args: &[String]) -> Result<(), String> {
     let mut args = args.to_vec();
     let vendor = take_flag(&mut args, "--vendor");
+    let simple = take_flag(&mut args, "--simple");
     reject_unknown_options(&args, "init")?;
     let (name, dir, in_place) = match args.first() {
         Some(n) => {
@@ -394,7 +397,7 @@ fn cmd_init(args: &[String]) -> Result<(), String> {
         (v.clone(), format!("{v}, {}", p.display()))
     };
 
-    create_sources(&dir, &name)?;
+    create_sources(&dir, &name, if simple { TPL_SIMPLE_ZIP } else { TPL_SRC_ZIP })?;
     write_tracked_file(&dir.join("Makefile"),     &render(TPL_MAKEFILE,  &name), TPL_MAKEFILE)?;
     write_tracked_file(&dir.join(".gitignore"),   &render(TPL_GITIGNORE, &name), TPL_GITIGNORE)?;
     let config = project::set_orosmo_version(&render_version(TPL_CONFIG_MK, &name, &version), &version);
@@ -731,6 +734,16 @@ fn cmd_build(args: &[String]) -> Result<i32, String> {
     makerun::run_make(&o.dir, &goals, if o.json { Output::Json } else { Output::Human })
 }
 
+/// `orosmo build-assets [-C dir]` (API-21) : compile le dossier d'assets du projet (`assets/`) en fichiers `.asset` sous
+/// `bin/release/assets/` (`make assets` : toujours en release, jamais en debug ; le développement lit les JSON tels quels).
+fn cmd_build_assets(args: &[String]) -> Result<i32, String> {
+    let o = parse_build_options(args, "build-assets", false)?;
+    if !o.program_args.is_empty() || o.release || o.game {
+        return Err("build-assets takes only -C <dir> (assets are always compiled for release)".to_string());
+    }
+    makerun::run_make(&o.dir, &make_goals("assets"), Output::Human)
+}
+
 fn cmd_run(args: &[String]) -> Result<i32, String> {
     let o = parse_build_options(args, "run", false)?;
     let code = makerun::run_make(&o.dir, &build_goals(o.release), Output::Human)?;
@@ -1016,8 +1029,8 @@ fn update_tool_binary(project_dir: &Path, release: Option<&Release>) -> Result<(
 
 // ── Source files ──────────────────────────────────────────────────────────────
 
-fn create_sources(project_dir: &Path, name: &str) -> Result<(), String> {
-    let cursor = Cursor::new(TPL_SRC_ZIP);
+fn create_sources(project_dir: &Path, name: &str, template: &[u8]) -> Result<(), String> {
+    let cursor = Cursor::new(template);
     let mut archive = ZipArchive::new(cursor)
         .map_err(|e| format!("failed to read embedded src template: {e}"))?;
 
@@ -1235,11 +1248,12 @@ fn print_usage() {
     eprintln!("  orosmo path <version>             print the engine directory (exit code 1 if not installed)");
     eprintln!();
     eprintln!("Projects:");
-    eprintln!("  orosmo init [name] [--vendor]     create a project (current directory if no name); installs the engine if needed");
+    eprintln!("  orosmo init [name] [--vendor] [--simple]   create a project (--simple: scenes with the simple API)");
     eprintln!("  orosmo update [path]              move the project to the latest engine, refresh Makefile and .gitignore");
     eprintln!("  orosmo migrate [path]             old project with orosmo/ -> shared engine (orosmo/ removed after a successful build)");
     eprintln!("  orosmo build [--release] [--json] [-C dir]   build with make (debug by default)");
     eprintln!("  orosmo build --game [--json] [-C dir]        rebuild only the game library (reloaded by the running program)");
+    eprintln!("  orosmo build-assets [-C dir]      compile assets/ (*.object.json, *.group.json) into bin/release/assets/*.asset (release only)");
     eprintln!("  orosmo run [--release] [-C dir] [-- args...] build, then run the program with args");
     eprintln!("  orosmo clean [-C dir]             make clean");
     eprintln!();
@@ -1278,6 +1292,22 @@ mod tests {
         assert!(parse_build_options(&args(&["--game"]), "run", false).is_err()); // build seulement
         assert_eq!(make_goals("game").last().map(String::as_str), Some("game"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn build_assets_takes_only_a_project_directory() {
+        // API-21 : toujours en release ; --release, --game et les arguments du programme n'ont pas de sens ici.
+        let dir = std::env::temp_dir().join(format!("orosmo_assets_args_{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Makefile"), "assets:\n\t@true\n").unwrap();
+        let with = |a: &[&str]| -> Vec<String> {
+            ["-C".to_string(), dir.display().to_string()].into_iter().chain(a.iter().map(|s| s.to_string())).collect()
+        };
+        assert!(cmd_build_assets(&with(&["--release"])).is_err());
+        assert!(cmd_build_assets(&with(&["--", "x"])).is_err());
+        assert!(cmd_build_assets(&with(&["--game"])).is_err());
+        assert!(cmd_build_assets(&["-C".to_string(), "/nonexistent-orosmo-dir".to_string()]).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

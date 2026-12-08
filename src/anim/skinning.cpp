@@ -109,15 +109,9 @@ core::Result<SkinnedModel> SkinnedModel::create(rhi::Device &device, renderer::S
     {
         return makeError(ErrorCode::kUnsupported, "SkinnedModel: compute shaders and 4 storage buffer bindings are required");
     }
-    auto program = library.loadCompute(shaderDirectory / "skin.comp");
-    if (!program)
-    {
-        return std::unexpected(program.error());
-    }
     SkinnedModel out;
     out.device_ = &device;
     out.pipelines_ = &pipelines;
-    out.program_ = *program;
     out.render_ = &render;
     out.parents_ = nodeParents(model);
     out.skins_ = model.skins;
@@ -198,6 +192,17 @@ core::Result<SkinnedModel> SkinnedModel::create(rhi::Device &device, renderer::S
         }
         e.group = *group;
         out.entries_.push_back(std::move(e));
+    }
+    // API-27 : le programme de calcul seulement s'il sert. Le charger pour un modèle sans peau (un rocher, un arbre) coûtait
+    // environ 90 ms par modèle (`loadCompute` crée un programme à chaque appel) : c'était l'essentiel du gel au début d'une scène.
+    if (!out.entries_.empty())
+    {
+        auto program = library.loadCompute(shaderDirectory / "skin.comp");
+        if (!program)
+        {
+            return std::unexpected(program.error());
+        }
+        out.program_ = *program;
     }
     return out;
 }

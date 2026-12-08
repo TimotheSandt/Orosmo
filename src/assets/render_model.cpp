@@ -481,6 +481,14 @@ core::Result<> RenderModel::rebuildMaterials(const renderer::ShadowFeature *shad
     return {};
 }
 
+void RenderModel::placeMeshes() noexcept
+{
+    for (const Item &item : items_)
+    {
+        meshes_[item.mesh]->setModelMatrix(root_ * world_[static_cast<std::size_t>(item.node)]);
+    }
+}
+
 core::Result<> RenderModel::draw(renderer::SceneRenderer &scene, const renderer::Camera &camera)
 {
     for (std::size_t i = 0; i < items_.size(); ++i)

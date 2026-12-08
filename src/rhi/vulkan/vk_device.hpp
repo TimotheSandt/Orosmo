@@ -76,8 +76,9 @@ struct BufferRes
     VmaAllocation allocation = nullptr;
     BufferDesc desc;
     void *mapped = nullptr; // non nul pour kUpload et kReadback (mémoire visible par le CPU, mappée en permanence)
-    // Dernière série qui lit ou écrit le tampon (soumission d'un encodeur qui l'utilise, lot qui le copie). `updateBuffer` n'écrit
-    // directement un tampon kUpload que si cette série est finie ; sinon, copie ordonnée (résultat identique à l'ancien chemin).
+    // Dernière série qui lit ou écrit le tampon (soumission d'un encodeur qui l'utilise, lot qui le copie), suivie pour kUpload et
+    // kReadback. `updateBuffer` n'écrit directement un tampon kUpload que si cette série est finie ; sinon, copie ordonnée (résultat
+    // identique à l'ancien chemin). API-42 : `readBuffer` d'un tampon mappé n'attend que cette série.
     Serial gpuUse = 0;
 };
 

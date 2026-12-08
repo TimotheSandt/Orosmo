@@ -177,6 +177,30 @@ ShadowViewFit fitCascade(const CameraShape &camera, float nearDistance, float fa
     return fit;
 }
 
+ShadowViewFit fitSphere(const glm::vec3 &center, float radius, const glm::vec3 &toLight, std::uint32_t resolution) noexcept
+{
+    ShadowViewFit fit;
+    resolution = std::max(resolution, 16u);
+    radius = std::max(radius, 0.01f);
+    const glm::vec3 lightDir = glm::length(toLight) > 0.0f ? glm::normalize(toLight) : glm::vec3(0.0f, 1.0f, 0.0f);
+    const glm::mat4 rotation = glm::lookAtRH(glm::vec3(0.0f), -lightDir, stableUp(lightDir));
+    glm::vec3 c = glm::vec3(rotation * glm::vec4(center, 1.0f));
+    const float texel = 2.0f * radius / static_cast<float>(resolution - 10u); // 5 texels de chaque côté
+    const float half = 0.5f * texel * static_cast<float>(resolution);
+    c.x = std::floor(c.x / texel) * texel;
+    c.y = std::floor(c.y / texel) * texel;
+    const float nearPlane = -c.z - radius - texel; // le repère regarde vers -z
+    const float farPlane = -c.z + radius + texel;
+    fit.view = rotation;
+    fit.projection = glm::orthoRH_ZO(c.x - half, c.x + half, c.y - half, c.y + half, nearPlane, farPlane);
+    fit.viewProjection = fit.projection * fit.view;
+    fit.center = center;
+    fit.radius = radius;
+    fit.texelWorld = texel;
+    fit.depthRange = farPlane - nearPlane;
+    return fit;
+}
+
 ShadowViewFit fitSpot(const glm::vec3 &position, const glm::vec3 &direction, float halfAngle, float nearPlane, float farPlane,
                       std::uint32_t resolution) noexcept
 {

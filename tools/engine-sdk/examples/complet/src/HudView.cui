@@ -1,0 +1,19 @@
+// Affichage en jeu, commun aux deux scènes jouables.
+import "orosmo/ui"
+import "hud_state.hpp"
+
+view HudView {
+    @Mutable var state: HudState
+
+    Overlay {
+        Panel {
+            Label("\(state.titre)").variant("title")
+            Label("\(state.ligne)").id("ligne")
+            Label("\(state.aide)").variant("caption")
+        }
+        .width(360)
+        .height(.fit)
+        .margin(12)
+        .align(.start)
+    }
+}

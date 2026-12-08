@@ -33,6 +33,7 @@ layout(location = 6) flat in uint objectId;
 #endif
 layout(location = 7) in vec4 tangent;
 layout(location = 8) in vec4 vertexColor;
+#include "shadow_flags.glsl" // API-24 : entrée lue même sans ombres (validation Vulkan)
 
 layout(location = 0) out vec4 FragColor;
 
@@ -191,6 +192,10 @@ void main()
 #ifdef OROSMO_PBR_EMISSIVE_MAP
     emission *= texture(emissiveMap, uv).rgb;
 #endif
+    if (drawGlow.a > 0.0)
+    {
+        emission = drawGlow.rgb; // API-40 : la lueur du dessin remplace l'émission du matériau (Mesh::setGlow)
+    }
     vec3 n = shadingNormal();
 
 #ifdef OROSMO_PBR_UNLIT

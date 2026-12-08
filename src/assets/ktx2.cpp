@@ -10,12 +10,14 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <string>
 
 namespace orosmo::assets
@@ -127,6 +129,27 @@ rhi::Format transcodeTargetFor(const rhi::Capabilities &caps, bool srgb) noexcep
     return srgb ? rhi::Format::kRGBA8Srgb : rhi::Format::kRGBA8Unorm;
 }
 
+namespace
+{
+// API-27 : une scène se prépare sur un autre fil (`oro::Game::prepareScene`), qui peut transcoder pendant que le fil principal le
+// fait aussi. libktx initialise son transcodeur Basis au premier appel, sans verrou : ce premier appel se fait seul, les suivants
+// en parallèle (le transcodage d'une texture n'a pas d'état partagé).
+std::mutex firstTranscodeMutex;
+std::atomic<bool> firstTranscodeDone{false};
+
+KTX_error_code transcodeBasis(ktxTexture2 *texture, ktx_transcode_fmt_e target)
+{
+    if (firstTranscodeDone.load(std::memory_order_acquire))
+    {
+        return ktxTexture2_TranscodeBasis(texture, target, 0);
+    }
+    const std::lock_guard lock(firstTranscodeMutex);
+    const KTX_error_code r = ktxTexture2_TranscodeBasis(texture, target, 0);
+    firstTranscodeDone.store(true, std::memory_order_release);
+    return r;
+}
+} // namespace
+
 core::Result<TextureLevels> decodeKtx2(std::span<const std::byte> bytes, const rhi::Capabilities &caps, std::string_view name)
 {
     if (!isKtx2(bytes))
@@ -156,7 +179,7 @@ core::Result<TextureLevels> decodeKtx2(std::span<const std::byte> bytes, const r
     {
         format = transcodeTargetFor(caps, srgb);
         const ktx_transcode_fmt_e target = bc7(format) ? KTX_TTF_BC7_RGBA : astc(format) ? KTX_TTF_ASTC_4x4_RGBA : KTX_TTF_RGBA32;
-        if (const KTX_error_code r = ktxTexture2_TranscodeBasis(texture.get(), target, 0); r != KTX_SUCCESS)
+        if (const KTX_error_code r = transcodeBasis(texture.get(), target); r != KTX_SUCCESS)
         {
             return makeError(ErrorCode::kParse, ktxMessage("decodeKtx2: cannot transcode", name, r));
         }

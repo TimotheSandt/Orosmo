@@ -146,6 +146,7 @@ Result<> World::resetEntities(const EntityTable &table)
         liveCount_ += isFree[i] ? 0u : 1u;
     }
     freeIndices_ = table.freeIndices;
+    queued_.clear();
     dirty_.clear();
     return {};
 }
@@ -432,7 +433,7 @@ Result<> World::setParent(Entity child, Entity parent)
                 return core::makeError(ErrorCode::kInvalidArgument, "setParent: the parent is the child itself or one of its descendants");
     if (records_[child.index].parent == (parent.isNull() ? kNone : parent.index))
         return {};
-    reserveGrowth(dirty_, dirty_.size() + 1u); // place pour le marquage avant de toucher aux liens
+    queued_.reserveOne(); // place pour le marquage avant de toucher aux liens
     detach(child.index);
     if (!parent.isNull())
     {
@@ -480,10 +481,18 @@ std::vector<Entity> World::children(Entity entity) const
 void World::markDirty(std::uint32_t index)
 {
     EntityRecord &r = records_[index];
-    if (r.dirty)
+    // Échange indivisible (GCC et Clang) : deux fils qui marquent la même entité ne l'inscrivent qu'une fois.
+    if (__atomic_exchange_n(&r.dirty, true, __ATOMIC_RELAXED))
         return;
-    dirty_.push_back(index); // inscrit avant de marquer : un échec ne laisse pas d'entité sale hors de la file
-    r.dirty = true;
+    try
+    {
+        queued_.push(index);
+    }
+    catch (...)
+    {
+        r.dirty = false; // jamais d'entité sale hors des files
+        throw;
+    }
 }
 
 void World::markTransformDirty(Entity entity)
@@ -517,6 +526,49 @@ Transform *World::editTransform(Entity entity)
 }
 
 const Transform *World::transform(Entity entity) const noexcept { return get(entity, transformType_); }
+
+bool World::setPositionNow(Entity entity, const core::DVec3 &position)
+{
+    Transform *t = get(entity, transformType_);
+    if (t == nullptr)
+        return false;
+    t->position = position;
+    ComponentPool &transforms = slots_[transformType_.id.index].pool;
+    const Transform *above = nullptr;
+    for (std::uint32_t a = records_[entity.index].parent; a != kNone; a = records_[a].parent)
+    {
+        if (records_[a].dirty) // son recalcul refera ce sous-arbre
+        {
+            markDirty(entity.index);
+            return true;
+        }
+        if (above == nullptr)
+            if (const void *data = transforms.find(a))
+                above = detail::componentCast<Transform>(data);
+    }
+    composeWorld(*t, above);
+    if (records_[entity.index].firstChild != kNone)
+    {
+        std::vector<std::pair<std::uint32_t, const Transform *>> stack; // locale : plusieurs fils sur des arbres distincts
+        for (std::uint32_t child = records_[entity.index].firstChild; child != kNone; child = records_[child].nextSibling)
+            stack.emplace_back(child, t);
+        while (!stack.empty())
+        {
+            const auto [index, parent] = stack.back();
+            stack.pop_back();
+            const Transform *passed = parent;
+            if (void *data = transforms.find(index))
+            {
+                Transform *own = detail::componentCast<Transform>(data);
+                composeWorld(*own, parent);
+                passed = own;
+            }
+            for (std::uint32_t child = records_[index].firstChild; child != kNone; child = records_[child].nextSibling)
+                stack.emplace_back(child, passed);
+        }
+    }
+    return true;
+}
 
 void World::recomputeSubtree(std::uint32_t root, const Transform *parentWorld, std::size_t &count)
 {
@@ -591,6 +643,7 @@ std::size_t World::updateTransforms()
             r.coverPass = 0;
         coverPass_ = 1;
     }
+    queued_.drainInto(dirty_);
     std::vector<std::uint32_t> roots;
     for (const std::uint32_t index : dirty_)
         if (records_[index].alive && records_[index].dirty && !coveredByDirtyAncestor(index))

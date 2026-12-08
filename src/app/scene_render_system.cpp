@@ -9,16 +9,20 @@
 #include <orosmo/renderer/instance_batch.hpp>
 #include <orosmo/renderer/instance_renderer.hpp>
 #include <orosmo/renderer/mesh.hpp>
+#include <orosmo/renderer/object_set.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
 #include <orosmo/scene/transform.hpp>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <map>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -38,6 +42,12 @@ template <typename T> std::uint64_t keyOf(core::Handle<T> handle) noexcept
 }
 
 glm::mat4 worldMatrix(const scene::Transform &transform) { return scene::relativeMatrix(transform, core::WorldPosition{}); }
+
+// API-26 : matrice du dessin d'un maillage : celle de l'entité, puis la taille propre du dessin (`MeshRenderer::size`).
+glm::mat4 drawMatrix(const glm::mat4 &world, const core::Vec3 &size)
+{
+    return size == core::Vec3(1.0f) ? world : glm::scale(world, glm::vec3(size));
+}
 
 // Vecteur local tourné par la partie linéaire monde de l'entité, normalisé ; `fallback` s'il est nul ou non fini.
 glm::vec3 rotated(const scene::Transform &transform, const core::Vec3 &local, const glm::vec3 &fallback)
@@ -72,7 +82,8 @@ renderer::Light toLight(const LightComponent &c, const scene::Transform &t)
         light = renderer::directionalLight({.direction = direction, .color = c.color, .intensity = c.intensity});
         break;
     }
-    light.shadowMode = c.castShadows ? renderer::ShadowMode::kDynamic : renderer::ShadowMode::kNone;
+    const renderer::ShadowMode mode = c.shadowCached ? renderer::ShadowMode::kCached : renderer::ShadowMode::kDynamic;
+    light.shadowMode = c.castShadows ? mode : renderer::ShadowMode::kNone;
     return light;
 }
 
@@ -142,17 +153,84 @@ struct SceneRenderSystem::Impl
     {
         core::Handle<renderer::Mesh> handle;
         renderer::ShadowFeature::CasterId id = 0;
-        bool used = true; // demandé par une entité pendant le `draw` en cours
+        renderer::CasterMobility mobility = renderer::CasterMobility::kMovable;
+        bool used = true;   // demandé par une entité pendant le `draw` en cours
+        bool mixed = false; // des entités fixes et mobiles le partagent
+        std::uint64_t group = 0; // ombre dédiée donnée au plugin
     };
     std::vector<MeshCaster> meshCasters;
+    // Réglages d'ombre d'une lumière : résolution, priorité, deux résolutions, résolution des mobiles.
+    using LightShadow = std::tuple<std::uint32_t, std::int32_t, bool, std::uint32_t>;
+    std::vector<LightShadow> appliedShadows;
     struct ModelCasters
     {
         core::Handle<anim::AnimatedModel> handle;
         const assets::RenderModel *render = nullptr; // reconstruit (rebuild) : casters à refaire
         std::vector<renderer::ShadowFeature::CasterId> ids;
+        renderer::CasterMobility mobility = renderer::CasterMobility::kMovable;
         bool used = true;
+        std::uint64_t group = 0; // ombre dédiée donnée au plugin
     };
     std::vector<ModelCasters> modelCasters;
+
+    // Ombre dédiée d'une entité : sa sphère (repère de l'entité) portée dans le monde, donnée à ses casters.
+    struct Dedicated
+    {
+        std::uint64_t group = 0;
+        glm::vec3 center{0.0f};
+        float radius = 0.0f;
+    };
+
+    // API-26 : ombres des entités `kInstanced` dessinées par l'InstanceRenderer. Chacune projette la sienne : deux ensembles d'objets
+    // (mobiles, fixes) remplis à chaque image et inscrits une fois au plugin d'ombres, qui les dessine en UN appel instancié par
+    // maillage et par vue (rejet par vue d'ombre sur la boîte du maillage). L'ensemble n'est refait que si son contenu change : le
+    // cache des lumières `kCached` garde la géométrie fixe.
+    struct InstanceShadow
+    {
+        std::uint32_t mesh = 0; // identifiant de l'InstanceRenderer
+        glm::mat4 model{1.0f};
+        bool operator==(const InstanceShadow &) const = default;
+    };
+    struct InstanceCasters
+    {
+        renderer::ObjectSet set;
+        renderer::ShadowFeature::CasterId id = 0;
+        std::vector<InstanceShadow> wanted; // demandés par le `draw` en cours
+        std::vector<InstanceShadow> held;   // contenu de `set`
+    };
+    std::array<std::unique_ptr<InstanceCasters>, 2> instanceCasters; // [0] mobiles, [1] fixes
+    // Ombre dédiée (ou maillage sans boîte) d'une entité `kInstanced` : un caster maillage à elle, posé à sa place.
+    struct EntityCaster
+    {
+        std::uint64_t entity = 0;
+        core::Handle<renderer::Mesh> handle;
+        renderer::ShadowFeature::CasterId id = 0;
+        renderer::CasterMobility mobility = renderer::CasterMobility::kMovable;
+        bool used = true;
+    };
+    std::vector<EntityCaster> entityCasters;
+    std::vector<core::Handle<renderer::Mesh>> toPrepare; // préchauffage, au prochain `draw`
+
+    void prepareQueued(renderer::SceneRenderer &scene)
+    {
+        if (toPrepare.empty())
+            return;
+        auto info = scene.sceneDrawInfo();
+        for (const auto handle : std::exchange(toPrepare, {}))
+        {
+            const renderer::Mesh *mesh = resources->meshes.get(handle);
+            if (mesh == nullptr || !info)
+                continue;
+            auto entry = instancedEntry(handle, *mesh);
+            core::Result<> done = entry ? core::Result<>{} : core::Result<>(std::unexpected(entry.error()));
+            if (done && *entry != nullptr)
+                done = instancer->preparePipeline(*info, (*entry)->mesh, (*entry)->material);
+            if (done && shadows != nullptr)
+                done = shadows->prepareCasterPipelines(*mesh);
+            if (!done)
+                LOG_WARNING("SceneRenderSystem: a mesh could not be prepared in advance (it will be when drawn): ", done.error().message);
+        }
+    }
 
     // Foules : une par poignée de modèle `kCrowd`.
     struct Crowd
@@ -178,6 +256,14 @@ struct SceneRenderSystem::Impl
             shadows->removeCaster(it->id);
             it = meshCasters.erase(it);
         }
+        std::erase_if(entityCasters,
+                      [this](const EntityCaster &c)
+                      {
+                          const bool gone = !resources->meshes.contains(c.handle);
+                          if (gone)
+                              shadows->removeCaster(c.id);
+                          return gone;
+                      });
         for (auto it = modelCasters.begin(); it != modelCasters.end();)
         {
             const anim::AnimatedModel *model = resources->animatedModels.get(it->handle);
@@ -207,6 +293,11 @@ struct SceneRenderSystem::Impl
             c.used = false;
         for (ModelCasters &c : modelCasters)
             c.used = false;
+        for (EntityCaster &c : entityCasters)
+            c.used = false;
+        for (auto &casters : instanceCasters)
+            if (casters)
+                casters->wanted.clear();
     }
 
     // Fin d'un `draw` réussi : les casters qu'aucune entité n'a demandés (détruite, cachée, sans ombre, autre mode) partent.
@@ -227,39 +318,132 @@ struct SceneRenderSystem::Impl
                                   shadows->removeCaster(id);
                           return !c.used;
                       });
+        std::erase_if(entityCasters,
+                      [this](const EntityCaster &c)
+                      {
+                          if (!c.used)
+                              shadows->removeCaster(c.id);
+                          return !c.used;
+                      });
     }
 
-    core::Result<> ensureMeshCaster(core::Handle<renderer::Mesh> handle, const renderer::Mesh &mesh)
+    // Ensembles des casters instanciés : refaits seulement si ce que le `draw` a demandé a changé.
+    core::Result<> syncInstanceCasters()
     {
-        if (shadows == nullptr)
-            return {};
-        for (MeshCaster &c : meshCasters)
-            if (c.handle == handle)
+        for (auto &casters : instanceCasters)
+        {
+            if (!casters || casters->wanted == casters->held)
+                continue;
+            casters->set.clear();
+            for (const InstanceShadow &w : casters->wanted)
             {
-                c.used = true;
-                return {};
+                const renderer::Mesh *mesh = instancer->mesh(w.mesh);
+                renderer::ObjectDesc desc;
+                // `assign` plutôt que `= {w.mesh}` : GCC 13 avec -fsanitize voit à tort une lecture hors limites (-Warray-bounds).
+                desc.lodMeshes.assign(1, w.mesh);
+                desc.localBounds = mesh->localBounds();
+                desc.transform = w.model;
+                if (auto added = casters->set.add(desc); !added)
+                    return std::unexpected(added.error());
             }
-        auto id = shadows->addMeshCaster(mesh, renderer::Aabb::empty(), renderer::CasterMobility::kMovable);
-        if (!id)
-            return std::unexpected(id.error());
-        meshCasters.push_back({handle, *id});
+            casters->held = casters->wanted;
+        }
         return {};
     }
 
-    core::Result<> ensureModelCasters(core::Handle<anim::AnimatedModel> handle, anim::AnimatedModel &model)
+    // Ombre d'une entité `kInstanced` : dans l'ensemble instancié (fixe ou mobile), ou un caster à elle (ombre dédiée, maillage
+    // sans boîte).
+    core::Result<> castInstance(scene::Entity entity, core::Handle<renderer::Mesh> handle, const renderer::Mesh &mesh, std::uint32_t meshId,
+                                const glm::mat4 &model, bool fixed, const Dedicated &dedicated)
     {
         if (shadows == nullptr)
             return {};
-        for (ModelCasters &c : modelCasters)
-            if (c.handle == handle)
-            {
-                c.used = true;
-                return {};
-            }
-        ModelCasters casters{handle, &model.renderModel(), {}};
-        for (std::size_t i = 0; i < model.renderModel().meshCount(); ++i)
+        if (dedicated.group == 0 && mesh.localBounds().valid())
         {
-            auto id = shadows->addMeshCaster(model.renderModel().mesh(i), renderer::Aabb::empty(), renderer::CasterMobility::kMovable);
+            std::unique_ptr<InstanceCasters> &casters = instanceCasters[fixed ? 1 : 0];
+            if (!casters)
+            {
+                casters = std::make_unique<InstanceCasters>();
+                casters->id = shadows->addObjectCasters(casters->set, *instancer,
+                                                        fixed ? renderer::CasterMobility::kStatic : renderer::CasterMobility::kMovable);
+            }
+            casters->wanted.push_back({meshId, model});
+            return {};
+        }
+        const std::uint64_t key = (static_cast<std::uint64_t>(entity.generation) << 32) | entity.index;
+        const auto mobility = fixed ? renderer::CasterMobility::kStatic : renderer::CasterMobility::kMovable;
+        auto it = std::find_if(entityCasters.begin(), entityCasters.end(), [&](const EntityCaster &c) { return c.entity == key; });
+        if (it != entityCasters.end() && (it->handle != handle || it->mobility != mobility))
+        {
+            shadows->removeCaster(it->id); // autre maillage ou autre mobilité : caster refait
+            entityCasters.erase(it);
+            it = entityCasters.end();
+        }
+        if (it == entityCasters.end())
+        {
+            auto id = shadows->addMeshCaster(mesh, renderer::Aabb::empty(), mobility);
+            if (!id)
+                return std::unexpected(id.error());
+            entityCasters.push_back({key, handle, *id, mobility, true});
+            it = std::prev(entityCasters.end());
+        }
+        it->used = true;
+        if (auto placed = shadows->setCasterPlacement(it->id, model); !placed)
+            return placed;
+        return shadows->setCasterDedicated(it->id, dedicated.group, dedicated.center, dedicated.radius);
+    }
+
+    core::Result<> ensureMeshCaster(core::Handle<renderer::Mesh> handle, const renderer::Mesh &mesh, bool fixed)
+    {
+        if (shadows == nullptr)
+            return {};
+        const auto mobility = fixed ? renderer::CasterMobility::kStatic : renderer::CasterMobility::kMovable;
+        bool mixed = false;
+        for (auto it = meshCasters.begin(); it != meshCasters.end(); ++it)
+            if (it->handle == handle)
+            {
+                // Maillage partagé entre entités fixes et mobiles : « mobile » l'emporte, sans refaire le caster à chaque image.
+                it->mixed = it->mixed || (it->used && it->mobility != mobility);
+                if (it->mobility == mobility || (it->mixed && it->mobility == renderer::CasterMobility::kMovable))
+                {
+                    it->used = true;
+                    return {};
+                }
+                mixed = it->mixed;
+                shadows->removeCaster(it->id); // mobilité changée : caster refait
+                meshCasters.erase(it);
+                break;
+            }
+        auto id = shadows->addMeshCaster(mesh, renderer::Aabb::empty(), mobility);
+        if (!id)
+            return std::unexpected(id.error());
+        meshCasters.push_back({handle, *id, mobility, true, mixed});
+        return {};
+    }
+
+    core::Result<> ensureModelCasters(core::Handle<anim::AnimatedModel> handle, anim::AnimatedModel &model, bool fixed = false)
+    {
+        if (shadows == nullptr)
+            return {};
+        const auto mobility = fixed ? renderer::CasterMobility::kStatic : renderer::CasterMobility::kMovable;
+        for (auto it = modelCasters.begin(); it != modelCasters.end(); ++it)
+            if (it->handle == handle)
+            {
+                if (it->mobility == mobility)
+                {
+                    it->used = true;
+                    return {};
+                }
+                for (const auto id : it->ids) // mobilité changée : casters refaits
+                    shadows->removeCaster(id);
+                modelCasters.erase(it);
+                break;
+            }
+        ModelCasters casters{handle, &model.renderModel(), {}, mobility};
+        // Un caster par dessin (nœud, primitive) : une géométrie partagée par plusieurs nœuds projette depuis chacun.
+        for (const auto &item : model.renderModel().items())
+        {
+            auto id = shadows->addMeshCaster(model.renderModel().mesh(item.mesh), renderer::Aabb::empty(), mobility);
             if (!id)
             {
                 for (const auto added : casters.ids)
@@ -281,9 +465,10 @@ struct SceneRenderSystem::Impl
             // (`Mesh::setTextures` détruit l'ancien groupe) : le matériau d'instance suit, l'entrée reste.
             const renderer::InstanceMaterial *cached = instancer->material(it->second.material);
             if (cached != nullptr && (cached->textures != mesh.textureGroup() || cached->pushConstants != mesh.pushConstants() ||
-                                      cached->cull != mesh.cullMode()))
+                                      cached->cull != mesh.cullMode() || cached->program != mesh.instancedProgram()))
             {
                 renderer::InstanceMaterial material = *cached;
+                material.program = mesh.instancedProgram();
                 material.textures = mesh.textureGroup();
                 material.pushConstants = mesh.pushConstants();
                 material.cull = mesh.cullMode();
@@ -304,6 +489,7 @@ struct SceneRenderSystem::Impl
         if (!id)
             return static_cast<const Instanced *>(nullptr);
         renderer::InstanceMaterial material;
+        material.program = mesh.instancedProgram(); // nul : celui de l'InstanceRenderer
         material.textures = mesh.textureGroup();
         material.pushConstants = mesh.pushConstants();
         material.cull = mesh.cullMode();
@@ -313,15 +499,84 @@ struct SceneRenderSystem::Impl
         return &it->second;
     }
 
+    // Chaque caster d'un modèle à la place de son dessin, telle que le modèle est posé maintenant.
+    core::Result<> placeModelCasters(core::Handle<anim::AnimatedModel> handle, const anim::AnimatedModel &model)
+    {
+        for (const ModelCasters &c : modelCasters)
+            if (c.handle == handle)
+                for (std::size_t i = 0; i < c.ids.size() && i < model.renderModel().drawCount(); ++i)
+                    if (auto set = shadows->setCasterPlacement(c.ids[i], model.renderModel().itemMatrix(i)); !set)
+                        return set;
+        return {};
+    }
+
+    // Casters du modèle d'ombre d'une entité, posé à `world` ; faux si l'entité n'en a pas (ou plus).
+    core::Result<bool> castFromProxy(core::Handle<anim::AnimatedModel> handle, const glm::mat4 &world, bool fixed)
+    {
+        anim::AnimatedModel *proxy = resources->animatedModels.get(handle);
+        if (proxy == nullptr)
+            return false;
+        proxy->setTransform(world);
+        proxy->renderModel().placeMeshes(); // jamais dessiné : ses casters lisent la matrice des maillages
+        if (auto added = ensureModelCasters(handle, *proxy, fixed); !added)
+            return std::unexpected(added.error());
+        if (shadows != nullptr)
+            if (auto placed = placeModelCasters(handle, *proxy); !placed)
+                return std::unexpected(placed.error());
+        return true;
+    }
+
+    static Dedicated dedicatedOf(scene::Entity entity, const glm::mat4 &world, const core::Vec3 &center, float radius)
+    {
+        if (!(radius > 0.0f))
+            return {};
+        // Borne supérieure de l'étirement maximal : plus grande somme de ligne de MᵀM (exacte sans cisaillement ; une échelle
+        // parentale non uniforme suivie d'une rotation étire plus que la norme de chaque colonne).
+        const glm::mat3 linear(world);
+        const glm::mat3 gram = glm::transpose(linear) * linear;
+        float stretch = 0.0f;
+        for (int i = 0; i < 3; ++i)
+            stretch = std::max(stretch, std::abs(gram[i][0]) + std::abs(gram[i][1]) + std::abs(gram[i][2]));
+        const float scale = std::sqrt(stretch);
+        if (!(radius * scale > 0.0f)) // objet réduit à un point : rien à cadrer
+            return {};
+        return {((static_cast<std::uint64_t>(entity.generation) << 32) | entity.index) + 1, glm::vec3(world * glm::vec4(center, 1.0f)), radius * scale};
+    }
+
+    core::Result<> dedicateMesh(core::Handle<renderer::Mesh> handle, const Dedicated &d)
+    {
+        for (MeshCaster &c : meshCasters)
+            if (c.handle == handle && (d.group != 0 || c.group != 0)) // rien à dire d'un caster qui n'en a jamais eu
+            {
+                c.group = d.group;
+                return shadows->setCasterDedicated(c.id, d.group, d.center, d.radius);
+            }
+        return {};
+    }
+
+    core::Result<> dedicateModel(core::Handle<anim::AnimatedModel> handle, const Dedicated &d)
+    {
+        for (ModelCasters &c : modelCasters)
+            if (c.handle == handle && (d.group != 0 || c.group != 0))
+            {
+                c.group = d.group;
+                for (const auto id : c.ids)
+                    if (auto set = shadows->setCasterDedicated(id, d.group, d.center, d.radius); !set)
+                        return set;
+            }
+        return {};
+    }
+
     core::Result<> syncLights()
     {
         std::vector<renderer::Light> wanted;
+        std::vector<LightShadow> shadowed; // par index de lumière
         renderer::Light ambient = renderer::ambientLight(glm::vec3(1.0f), 0.0f);
         world->view(world->transformType(), types.light)
             .each(
                 [&](scene::Entity, scene::Transform &t, LightComponent &c)
                 {
-                    if (c.type == renderer::LightType::kNone)
+                    if (c.type == renderer::LightType::kNone || !c.enabled) // API-40 : éteinte, comme absente
                         return;
                     if (c.type == renderer::LightType::kAmbient)
                     {
@@ -329,6 +584,7 @@ struct SceneRenderSystem::Impl
                         return;
                     }
                     wanted.push_back(toLight(c, t));
+                    shadowed.emplace_back(c.shadowResolution, c.shadowPriority, c.shadowSplit, c.shadowMovingResolution);
                 });
         if (!(lights.ambient() == ambient))
             lights.setAmbientLight(ambient.color, ambient.strength);
@@ -346,6 +602,21 @@ struct SceneRenderSystem::Impl
         for (std::size_t i = common; i < wanted.size(); ++i)
             lights.addLight(wanted[i]);
         stats.lights = static_cast<std::uint32_t>(wanted.size());
+        // Réglages d'ombre par lumière : transmis seulement quand un composant les change (un réglage posé à la main reste).
+        if (shadows != nullptr)
+        {
+            appliedShadows.resize(std::max(appliedShadows.size(), shadowed.size()));
+            for (std::size_t i = 0; i < appliedShadows.size(); ++i)
+            {
+                const auto value = i < shadowed.size() ? shadowed[i] : LightShadow{};
+                if (value == appliedShadows[i])
+                    continue;
+                renderer::LightShadowParams params = shadows->lightParams(i); // plans et fondu d'un projecteur gardés
+                std::tie(params.maxResolution, params.priority, params.splitMoving, params.movingResolution) = value;
+                shadows->setLightParams(i, params);
+                appliedShadows[i] = value;
+            }
+        }
         if (lights.dirty())
             return lights.upload();
         return {};
@@ -363,6 +634,11 @@ SceneRenderSystem::~SceneRenderSystem()
     for (const auto &m : impl_->modelCasters)
         for (const auto id : m.ids)
             impl_->shadows->removeCaster(id);
+    for (const auto &c : impl_->entityCasters)
+        impl_->shadows->removeCaster(c.id);
+    for (const auto &set : impl_->instanceCasters)
+        if (set)
+            impl_->shadows->removeCaster(set->id);
 }
 
 core::Result<std::unique_ptr<SceneRenderSystem>> SceneRenderSystem::create(const renderer::RenderContext &context, scene::World &world,
@@ -394,17 +670,51 @@ core::Result<> SceneRenderSystem::update(float dt)
     s.world->updateTransforms();
 
     s.singleModels.clear();
+    const auto play = [&s](core::Handle<anim::AnimatedModel> handle)
+    {
+        if (!s.resources->animatedModels.contains(handle))
+            return;
+        for (const auto &h : s.singleModels)
+            if (h == handle)
+                return;
+        s.singleModels.push_back(handle);
+    };
+    // API-40 : ce qui brille et sera dessiné (lueur propre, ou matériau qui émet), pour le bloom automatique.
+    std::uint32_t glowing = 0;
+    const auto glows = [](const core::Vec4 &glow) { return glow.x > 0.0f || glow.y > 0.0f || glow.z > 0.0f; };
+    const auto emits = [&s](core::Handle<anim::AnimatedModel> handle)
+    {
+        anim::AnimatedModel *model = s.resources->animatedModels.get(handle);
+        if (model == nullptr)
+            return false;
+        for (const auto &material : model->renderModel().materials())
+            if (material && (material->params().emissive.x > 0.0f || material->params().emissive.y > 0.0f || material->params().emissive.z > 0.0f))
+                return true;
+        return false;
+    };
     s.world->view(s.types.animatedModel)
         .each(
             [&](scene::Entity, AnimatedModelComponent &c)
             {
-                if (!c.visible || c.mode != DrawMode::kSingle || !s.resources->animatedModels.contains(c.model))
+                if (!c.visible)
                     return;
-                for (const auto &h : s.singleModels)
-                    if (h == c.model)
-                        return;
-                s.singleModels.push_back(c.model);
+                if (c.mode == DrawMode::kSingle && c.glow.w > 0.0f ? glows(c.glow) : emits(c.model))
+                    ++glowing;
+                if (c.mode != DrawMode::kSingle)
+                    return;
+                play(c.model);
+                play(c.shadowModel); // avance même sans projeter : il reste à l'heure du modèle
             });
+    s.world->view(s.types.mesh)
+        .each(
+            [&](scene::Entity, MeshRenderer &c)
+            {
+                if (c.visible && c.mode == DrawMode::kSingle && glows(c.glow))
+                    ++glowing;
+                if (c.visible && c.castShadows)
+                    play(c.shadowModel);
+            });
+    s.stats.glowing = glowing;
     for (const auto &handle : s.singleModels)
     {
         if (auto updated = s.resources->animatedModels.get(handle)->update(dt); !updated)
@@ -452,10 +762,13 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
 {
     Impl &s = *impl_;
     const std::uint32_t lightCount = s.stats.lights;
+    const std::uint32_t glowing = s.stats.glowing;
     s.stats = {};
     s.stats.lights = lightCount;
+    s.stats.glowing = glowing;
     s.forgetStale();
     s.resetCasterUse();
+    s.prepareQueued(scene);
 
     core::Result<> failure;
     std::unordered_map<const renderer::Mesh *, std::uint32_t> drawsOfMesh; // emplacements d'historique (vecteurs de mouvement)
@@ -464,7 +777,7 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
     // ── Maillages ─────────────────────────────────────────────────────────────
     s.world->view(s.world->transformType(), s.types.mesh)
         .each(
-            [&](scene::Entity, scene::Transform &t, MeshRenderer &c)
+            [&](scene::Entity entity, scene::Transform &t, MeshRenderer &c)
             {
                 if (!failure || !c.visible)
                     return;
@@ -474,15 +787,10 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                     ++s.stats.skipped;
                     return;
                 }
-                if (c.castShadows)
-                {
-                    if (auto added = s.ensureMeshCaster(c.mesh, *mesh); !added)
-                    {
-                        failure = added;
-                        return;
-                    }
-                }
-                const glm::mat4 model = worldMatrix(t);
+                const glm::mat4 world = worldMatrix(t);
+                const glm::mat4 model = drawMatrix(world, c.size);
+                // `kInstanced` : dessiné par l'InstanceRenderer si le maillage s'y prête (sinon seul : PBR, instances propres, G352).
+                const Impl::Instanced *instancedAs = nullptr;
                 if (c.mode != DrawMode::kSingle)
                 {
                     auto entry = s.instancedEntry(c.mesh, *mesh);
@@ -491,16 +799,63 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                         failure = std::unexpected(entry.error());
                         return;
                     }
-                    if (*entry != nullptr)
+                    instancedAs = *entry;
+                }
+                bool ownShadow = c.castShadows;
+                if (ownShadow)
+                {
+                    const auto proxied = s.castFromProxy(c.shadowModel, world, c.staticShadow);
+                    if (!proxied)
                     {
-                        if (c.castShadows)
-                            mesh->setModelMatrix(model); // le caster suit la dernière transformation donnée au maillage
-                        s.batches.add({(*entry)->mesh, (*entry)->material}, model);
+                        failure = std::unexpected(proxied.error());
+                        return;
+                    }
+                    ownShadow = !*proxied;
+                    if (*proxied)
+                    {
+                        const auto d = Impl::dedicatedOf(entity, world, c.dedicatedCenter, c.dedicatedRadius);
+                        if (auto set = s.dedicateModel(c.shadowModel, d); !set)
+                        {
+                            failure = set;
+                            return;
+                        }
+                    }
+                }
+                if (ownShadow && instancedAs != nullptr)
+                {
+                    // API-26 : l'ombre de CETTE entité, à sa place (instanciée avec les autres, ou à elle si elle est dédiée).
+                    const auto d = Impl::dedicatedOf(entity, world, c.dedicatedCenter, c.dedicatedRadius);
+                    if (auto cast = s.castInstance(entity, c.mesh, *mesh, instancedAs->mesh, model, c.staticShadow, d); !cast)
+                    {
+                        failure = cast;
                         return;
                     }
                 }
+                else if (ownShadow)
+                {
+                    if (auto added = s.ensureMeshCaster(c.mesh, *mesh, c.staticShadow); !added)
+                    {
+                        failure = added;
+                        return;
+                    }
+                    if (s.shadows != nullptr)
+                        if (auto set = s.dedicateMesh(c.mesh, Impl::dedicatedOf(entity, world, c.dedicatedCenter, c.dedicatedRadius)); !set)
+                        {
+                            failure = set;
+                            return;
+                        }
+                }
+                if (instancedAs != nullptr)
+                {
+                    renderer::GpuInstance instance = renderer::makeGpuInstance(model, glm::vec4(c.color));
+                    renderer::setReceivesShadows(instance, c.receiveShadows);
+                    s.batches.add({instancedAs->mesh, instancedAs->material}, instance);
+                    return;
+                }
                 mesh->setHistorySlot(drawsOfMesh[mesh]++);
                 mesh->setModelMatrix(model);
+                mesh->setReceivesShadows(c.receiveShadows); // par dessin : le maillage peut être partagé
+                mesh->setGlow(c.glow);                      // API-40 : de même
                 if (auto drawn = scene.drawMesh(*mesh); !drawn)
                 {
                     failure = drawn;
@@ -510,6 +865,8 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
             });
     if (!failure)
         return std::unexpected(failure.error());
+    if (auto synced = s.syncInstanceCasters(); !synced)
+        return std::unexpected(synced.error());
     if (s.batches.size() > 0)
     {
         s.batches.build();
@@ -529,7 +886,7 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
     }
     s.world->view(s.world->transformType(), s.types.animatedModel)
         .each(
-            [&](scene::Entity, scene::Transform &t, AnimatedModelComponent &c)
+            [&](scene::Entity entity, scene::Transform &t, AnimatedModelComponent &c)
             {
                 if (!failure || !c.visible)
                     return;
@@ -556,19 +913,47 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                 }
                 if (c.castShadows)
                 {
-                    if (auto added = s.ensureModelCasters(c.model, *model); !added)
+                    const auto proxied = s.castFromProxy(c.shadowModel, world, false);
+                    if (!proxied)
                     {
-                        failure = added;
+                        failure = std::unexpected(proxied.error());
                         return;
                     }
+                    if (!*proxied)
+                        if (auto added = s.ensureModelCasters(c.model, *model); !added)
+                        {
+                            failure = added;
+                            return;
+                        }
+                    if (s.shadows != nullptr)
+                        if (auto set = s.dedicateModel(*proxied ? c.shadowModel : c.model,
+                                                       Impl::dedicatedOf(entity, world, c.dedicatedCenter, c.dedicatedRadius));
+                            !set)
+                        {
+                            failure = set;
+                            return;
+                        }
                 }
                 model->setTransform(world);
+                assets::RenderModel &drawable = model->renderModel(); // par dessin : le modèle peut être partagé
+                for (std::size_t i = 0; i < drawable.meshCount(); ++i)
+                {
+                    drawable.mesh(i).setReceivesShadows(c.receiveShadows);
+                    drawable.mesh(i).setGlow(c.glow); // API-40
+                }
+                if (c.castShadows && s.shadows != nullptr) // a proxy has placed its own
+                    if (auto placed = s.placeModelCasters(c.model, *model); !placed)
+                    {
+                        failure = placed;
+                        return;
+                    }
                 if (auto drawn = model->draw(scene, camera); !drawn)
                 {
                     failure = drawn;
                     return;
                 }
                 ++s.stats.animatedDraws;
+                s.stats.modelDraws += static_cast<std::uint32_t>(drawable.drawCount());
             });
     if (!failure)
         return std::unexpected(failure.error());
@@ -604,11 +989,19 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
     }
 
     s.removeUnusedCasters(); // vide sans plugin d'ombres
-    std::uint32_t casters = static_cast<std::uint32_t>(s.meshCasters.size());
+    std::uint32_t casters = static_cast<std::uint32_t>(s.meshCasters.size() + s.entityCasters.size());
     for (const auto &m : s.modelCasters)
         casters += static_cast<std::uint32_t>(m.ids.size());
-    s.stats.shadowCasters = casters;
+    for (const auto &set : s.instanceCasters)
+        if (set)
+            s.stats.instancedCasters += static_cast<std::uint32_t>(set->held.size());
+    s.stats.shadowCasters = casters + s.stats.instancedCasters;
     return s.stats;
+}
+
+void SceneRenderSystem::prepare(std::span<const core::Handle<renderer::Mesh>> meshes)
+{
+    impl_->toPrepare.insert(impl_->toPrepare.end(), meshes.begin(), meshes.end());
 }
 
 renderer::LightManager &SceneRenderSystem::lights() noexcept { return impl_->lights; }

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "name": "borne",
+  "shape": "cube",
+  "material": { "tint": [0.95, 0.82, 0.2, 1] },
+  "scale": [0.4, 1.2, 0.4],
+  "shadow": { "mode": "dedicated" }
+}

@@ -45,6 +45,14 @@ bloc `IblBlock` (7).
 
 Dans un programme de maillage, le premier entier des push constants est le drapeau fil de fer de `mesh.frag`.
 
+Réglages d'ombre d'un dessin (API-24) : chaque vertex shader de maillage éclairé (`mesh.vert`, `mesh_textured.vert`,
+`mesh_instanced.vert`, `mesh_pbr.vert`, `mesh_pbr_crowd.vert`) écrit `layout(location = 9) flat out uint shadowFlags`, lu par
+`shadow_receiver.glsl` (bit 0 : le dessin ne reçoit pas d'ombre, `orosmoLightShadow` rend 1). Source : `ModelBlock.info.y`
+(`Mesh::setReceivesShadows`) ou `GpuInstance::normal[1].w` (`renderer::setReceivesShadows`). Un nouveau vertex shader associé à
+`mesh.frag` ou `mesh_pbr.frag` doit l'écrire, et tout fragment shader associé à ces vertex shaders inclut `shadow_flags.glsl`
+(déclaration de l'entrée, gardée contre une double inclusion ; `shadow_receiver.glsl` l'inclut aussi), même sans s'en servir :
+la couche de validation Vulkan signale une sortie non lue.
+
 ## Bloc FrameData
 
 `#include "frame_data.glsl"` (dans `shaders/rhi/`) déclare `frame` au groupe 0, liaison 2, en std140. Même disposition que
@@ -98,7 +106,7 @@ compiler les programmes de maillage.
 
 | Dossier | Contenu |
 |---|---|
-| `shaders/rhi/` | Shaders des maillages, ombres, clusters, culling GPU, 2D, interface ; `frame_data.glsl`, `aov.glsl`, `clusters.glsl`, `ibl.glsl`, `shadow_receiver.glsl`, `light_block.glsl` ; `post/` pour les post-traitements. |
+| `shaders/rhi/` | Shaders des maillages, ombres, clusters, culling GPU, 2D, interface ; `frame_data.glsl`, `aov.glsl`, `clusters.glsl`, `ibl.glsl`, `shadow_receiver.glsl`, `shadow_flags.glsl`, `light_block.glsl` ; `post/` pour les post-traitements. |
 | `shaders/include/orosmo/` | Boîte à outils : `math`, `coords`, `depth`, `noise`, `pbr`, `lights`, `shadow` (`.glsl`). |
 
 Deux triangles plein écran de référence : `blit.vert` (uv avec v = 0 en haut) et le sommet `gl_VertexIndex` de

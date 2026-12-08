@@ -151,6 +151,7 @@ ne les suppose jamais. C'est ce que font `GpuDrivenFeature::supportedBy` et `Cro
 
 ## Voir aussi
 
+- [Calcul sur le GPU depuis l'API simple](/guides/application/calcul-gpu/) : un effet sur l'image sans écrire de plugin (`addEffect`)
 - [Renderer et graphe de passes](/interne/renderer/)
 - [Écrire et recharger des shaders](/guides/avance/shaders/)
 - [Mélanger 2D et 3D](/guides/rendu-2d/melange-2d-3d/)

@@ -259,6 +259,21 @@ Simulation::Simulation(SimulationSettings settings)
 {
 }
 
+core::Result<> Simulation::setStep(core::Nanoseconds step, int maxStepsPerFrame)
+{
+    // Gel (`init` d'un module de jeu) : un `init` qui échoue est annulé, la durée du pas ne l'est pas.
+    if (stepping_ || frozen_)
+        return core::makeError(core::ErrorCode::kBusy, "Simulation::setStep during a step or a game init");
+    if (step.count() <= 0 || maxStepsPerFrame <= 0)
+        return core::makeError(core::ErrorCode::kInvalidArgument, "Simulation::setStep: step and maxStepsPerFrame must be positive");
+    settings_.step = step;
+    settings_.maxStepsPerFrame = maxStepsPerFrame;
+    dt_ = std::chrono::duration<double>(step).count();
+    dropped_ += stepper_.droppedSteps();
+    stepper_ = core::FixedStepper(step, maxStepsPerFrame);
+    return {};
+}
+
 // ── Systèmes ──────────────────────────────────────────────────────────────────
 
 Result<> Simulation::addSystem(SystemDesc system)
@@ -468,6 +483,7 @@ void Simulation::restore(const Snapshot &snapshot)
     step_ = snapshot.step;
     pending_ = snapshot.pending;
     std::erase_if(log_, [&](const Input &input) { return input.step >= step_; });
+    dropped_ += stepper_.droppedSteps();
     stepper_ = core::FixedStepper(settings_.step, settings_.maxStepsPerFrame);
     events_.clear();
     replayEnd_ = snapshot.replayEnd; // rejeu interrompu à la capture : la reprise filtre comme une reprise directe

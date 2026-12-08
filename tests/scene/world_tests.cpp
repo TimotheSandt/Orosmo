@@ -1,6 +1,7 @@
 // ECS-01 (A79 lot L2) : entités, composants enregistrés par nom, stockage contigu, requêtes.
 #include <doctest/doctest.h>
 
+#include <orosmo/core/tasks.hpp>
 #include <orosmo/scene/world.hpp>
 
 #include <cstddef>
@@ -553,5 +554,64 @@ TEST_SUITE("scene/world")
     TEST_CASE("World: a view needs at least one component type")
     {
         CHECK_FALSE(CanViewNothing<World>);
+    }
+
+    TEST_CASE("API-05 editTransform from several threads loses no object; copies keep what is queued")
+    {
+        orosmo::scene::World world;
+        std::vector<orosmo::scene::Entity> entities;
+        for (int i = 0; i < 4000; ++i)
+        {
+            entities.push_back(world.create());
+            REQUIRE(world.setTransform(entities.back(), {}).has_value());
+        }
+        world.updateTransforms();
+        REQUIRE(world.dirtyTransformCount() == 0);
+        orosmo::core::TaskSystem tasks(4);
+        for (int round = 1; round <= 5; ++round)
+        {
+            tasks.parallelFor(entities.size(), 16, [&](std::size_t i) {
+                world.editTransform(entities[i])->position.x = static_cast<double>(round) + static_cast<double>(i);
+                world.editTransform(entities[i])->position.y = 1.0; // twice : listed once
+            });
+            CHECK(world.dirtyTransformCount() == entities.size());
+            if (round == 3)
+            {
+                orosmo::scene::World copy = world;
+                CHECK(copy.dirtyTransformCount() == entities.size());
+                CHECK(copy.updateTransforms() == entities.size());
+            }
+            CHECK(world.updateTransforms() == entities.size());
+            std::size_t stale = 0;
+            for (std::size_t i = 0; i < entities.size(); ++i)
+                stale += world.transform(entities[i])->worldPosition.x == static_cast<double>(round) + static_cast<double>(i) ? 0u : 1u;
+            CHECK(stale == 0);
+        }
+    }
+
+    TEST_CASE("API-05 setPositionNow places at once, children included, without queueing; a queued ancestor takes over")
+    {
+        orosmo::scene::World world;
+        const auto parent = world.create();
+        const auto child = world.create();
+        REQUIRE(world.setTransform(parent, {}).has_value());
+        orosmo::scene::Transform local;
+        local.position = {0.0, 1.0, 0.0};
+        REQUIRE(world.setTransform(child, local).has_value());
+        REQUIRE(world.setParent(child, parent).has_value());
+        world.updateTransforms();
+
+        CHECK(world.setPositionNow(parent, {3.0, 0.0, 0.0}));
+        CHECK(world.transform(parent)->worldPosition.x == 3.0);
+        CHECK(world.transform(child)->worldPosition.x == 3.0);
+        CHECK(world.transform(child)->worldPosition.y == 1.0);
+        CHECK(world.dirtyTransformCount() == 0);
+
+        world.editTransform(parent)->position.x = 10.0; // queued, not yet recomputed
+        CHECK(world.setPositionNow(child, {0.0, 2.0, 0.0}));
+        world.updateTransforms();
+        CHECK(world.transform(child)->worldPosition.x == 10.0);
+        CHECK(world.transform(child)->worldPosition.y == 2.0);
+        CHECK_FALSE(world.setPositionNow(orosmo::scene::kNullEntity, {}));
     }
 }

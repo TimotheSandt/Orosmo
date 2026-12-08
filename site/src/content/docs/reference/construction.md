@@ -16,12 +16,14 @@ installé (`$OROSMO_HOME/engines/<version>/make/engine.mk`, `cmake/`).
 | Commande | Équivalent make | Effet |
 |---|---|---|
 | `orosmo build` | `make debug` | `bin/debug/main` (`-O1 -g -DDEBUG`) |
-| `orosmo build --release` | `make release` | `bin/release/<PROJECT_NAME>` (`-O3 -DNDEBUG`) |
+| `orosmo build --release` | `make release` | `bin/release/<PROJECT_NAME>` (`-O3 -DNDEBUG`) ; jeu de l'API simple : avant, les scènes jamais analysées sont jouées (`--test-new-scenes`) si `OROSMO_PRELOAD` (config.mk) contient `test` (un échec n'arrête pas le build), puis `assets/preload/<scène>.preload.json` compilés en `bin/release/assets/preload/<scène>.preload.asset` et scènes jamais analysées nommées (`--check-preload`). [Préchargement appris](/reference/api-simple/#préchargement-appris-en-jouant-lots-33-et-36) |
+| `orosmo build-assets` | `make assets` | `bin/release/assets/**.asset` : le dossier `assets/` du projet compilé (toujours en release, jamais en debug), préchargement appris compris (`preload/*.preload.asset`) ; `make release` le fait aussi. [Objets et groupes en fichiers](/guides/contenus/objets-et-groupes/) |
 | `orosmo build --game` | `make game` | bibliothèque de jeu seule (`bin/debug/game.so`, `.dylib` ou `.dll`) |
 | `orosmo run [-- args]` | `make run-debug` | compile si besoin, puis lance le programme |
 | `orosmo clean` | `make clean` | supprime `obj/` et `Generated/` |
 
-Autres cibles du `Makefile` : `dev` (`-O0 -g3`), `run` (le binaire le plus récent, debug ou release), `run-release`, `test`,
+Autres cibles du `Makefile` : `test-scenes` (API simple : construit le debug et rejoue chaque scène sans fenêtre, ce qu'elles chargent
+va dans `assets/preload/<scène>.preload.json`), `dev` (`-O0 -g3`), `run` (le binaire le plus récent, debug ou release), `run-release`, `test`,
 `benchmark`, `compile-commands` (écrit `compile_commands.json` pour clangd), `fclean` (supprime aussi `bin/`), `info` (moteur
 trouvé, version, archives), `add-dep`, `install-deps`, `search-dep` (bibliothèques du jeu, plus bas). `orosmo build --json`
 donne la même compilation en événements JSON : voir [Commande orosmo](/reference/commande-orosmo/#format-de-build-json).
@@ -40,6 +42,14 @@ sur une vue modifiée, et le programme de départ (`app::ViewHost`) lance lui-m�
 enregistré, puis recrée l'interface en gardant focus, défilement et sections ouvertes. Une erreur garde l'ancienne interface et
 s'affiche en notification. Si les champs d'une vue changent (`@Mutable`, `@Snapshot`, `@cui-cpp`), relancez le programme
 reconstruit. `make CUI_IN_GAME=0` garde les vues dans l'exécutable seulement.
+
+Projet de l'API simple (`orosmo init --simple`, lot 29) : `src/game/scenes.cpp` (`OROSMO_SCENES`) met les scènes et les
+`Monitor` dans cette bibliothèque. Le programme lance lui-même `make game BUILD_TYPE=<type>` dans son projet
+(`<projet>/bin/<type>/<programme>`) : sur F5 ou la commande `reload` (`--reload manual`, par défaut), sur un enregistrement
+dans `src/` après une seconde sans changement (`--reload auto`), jamais deux à la fois ; il observe alors aussi les `.cui` et
+ne lance pas de seconde construction pour eux ; une bibliothèque refaite à la main (`make game`) est prise aussi. `--reload off` :
+rien n'est observé. La version finale (`make release`) lie les scènes dans l'exécutable, sans `make` ni chargeur. Voir
+[Modifier les scènes en direct](/guides/application/api-simple/#modifier-les-scènes-en-direct).
 
 ### Trouver le moteur
 
@@ -101,10 +111,11 @@ bibliothèque installée autrement.
 | `demo-test-unit`, `demo-test-gpu` | tests sans GPU ni fenêtre / seulement l'intégration graphique |
 | `check` | `check-repo`, `check-layers`, `check-api`, `check-headers` : bloquants |
 | `cui-test` | tests du compilateur `.cui` |
+| `exemple`, `exemple-run` | exemple complet de l'API simple construit comme un projet (`build/exemple/projet`, moteur dans `build/exemple/home`), seul ce qui a changé ; en debug par défaut (outils de debug, F12), `EXEMPLE_TYPE=release` pour la version finale, `ARGS="--api opengl"` |
 | `e2e-init` | paquet extrait en lecture seule, `orosmo init`, compilation sans vcpkg, lancement, exemple minimal, CMake |
 | `demo-capture` | captures hors écran de la démo, comparées aux références |
 | `demo-vulkan-check` | parité OpenGL / Vulkan et validation Vulkan à zéro message |
-| `dist` | paquet `dist/orosmo-pkg-<plateforme>.zip`, avec `deps/` (bibliothèques tierces copiées par `tools/package-deps.sh`) et `VERSION` |
+| `dist` | paquet `dist/orosmo-pkg-<plateforme>.zip`, avec `deps/` (bibliothèques tierces copiées par `tools/package-deps.sh`) et `VERSION` ; `DIST_TYPES=release` : archives d'un seul type (paquet incomplet, pour `make exemple`) |
 | `engine-tool` | outil `orosmo` (`dist/orosmo-<plateforme>`) |
 | `compile-commands` | `compile_commands.json` pour clangd |
 | `install-deps`, `install-deps-demo`, `install-deps-all` | dépendances vcpkg du dépôt (le dépôt en a besoin ; un projet de jeu, non) |

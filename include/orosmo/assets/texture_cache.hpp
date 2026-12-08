@@ -13,8 +13,10 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <tuple>
 
 namespace orosmo::assets
@@ -34,6 +36,17 @@ core::Result<renderer::Texture> createTexture(rhi::Device &device, const Decoded
 core::Result<renderer::Texture> createTexture(rhi::Device &device, const TextureLevels &levels, const TextureRequest &request,
                                               std::string debugName);
 
+// API-27 : une image lue et décodée d'avance (préparation d'une scène, sur un autre fil) : PNG, JPG, TGA, BMP en RGBA8, ou les
+// niveaux d'un KTX2 (transcodés pour `caps`).
+struct DecodedTexture
+{
+    std::optional<DecodedImage> image;
+    std::optional<TextureLevels> levels;
+};
+// Décode `encoded` comme le fait le cache (KTX2 reconnu à son en-tête). Sans GPU : sûr depuis n'importe quel fil. `name` sert
+// aux messages.
+core::Result<DecodedTexture> decodeTexture(std::span<const std::byte> encoded, const rhi::Capabilities &caps, std::string_view name);
+
 class TextureCache
 {
   public:
@@ -52,6 +65,18 @@ class TextureCache
     // illisible garde l'ancienne texture et l'erreur est journalisée. Renvoie le nombre de textures rechargées.
     std::size_t reloadChanged();
 
+    // API-27 : images décodées d'avance (`decodeTexture`). Tant qu'elles sont fournies, `load` de ce fichier (chemin normalisé
+    // comme la clé) ou `loadFromMemory` de ces octets (reconnus à leur taille et à leur empreinte FNV-1a 64 bits) crée la texture
+    // sans lire ni décoder, quel que soit l'usage demandé. `withdrawProvided` les retire ; les textures créées restent au cache.
+    void provide(const std::filesystem::path &file, std::shared_ptr<const DecodedTexture> decoded);
+    void provide(std::span<const std::byte> encoded, std::shared_ptr<const DecodedTexture> decoded);
+    // Même chose avec `encodedKey(encoded)` calculée ailleurs (sur le fil qui a décodé l'image).
+    void provideEncoded(std::string key, std::shared_ptr<const DecodedTexture> decoded);
+    static std::string encodedKey(std::span<const std::byte> encoded);
+    void withdrawProvided() noexcept;
+    // Textures créées à partir d'une image fournie, depuis la création du cache.
+    std::size_t providedUsed() const noexcept { return providedUsed_; }
+
     std::size_t size() const noexcept { return entries_.size(); }
     // Oublie les textures que plus personne ne tient (seul le cache les garde). Renvoie le nombre d'entrées retirées.
     std::size_t purgeUnused();
@@ -67,9 +92,13 @@ class TextureCache
         std::uintmax_t size = 0;
     };
     core::Result<renderer::Texture> build(std::span<const std::byte> encoded, const TextureRequest &request, const std::string &name);
+    core::Result<renderer::Texture> buildDecoded(const DecodedTexture &decoded, const TextureRequest &request, const std::string &name);
 
     rhi::Device *device_;
     std::map<Key, Entry> entries_;
+    std::map<std::string, std::shared_ptr<const DecodedTexture>> providedFiles_;     // par chemin normalisé
+    std::map<std::string, std::shared_ptr<const DecodedTexture>> providedEncoded_;   // par taille et empreinte
+    std::size_t providedUsed_ = 0;
 };
 
 } // namespace orosmo::assets

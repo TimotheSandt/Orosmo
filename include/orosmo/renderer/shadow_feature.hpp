@@ -33,6 +33,7 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace orosmo::renderer
@@ -44,9 +45,19 @@ class InstanceRenderer;
 
 inline constexpr std::uint32_t kMaxShadowCascades = 4;
 inline constexpr std::uint32_t kMaxSpotShadows = 8;
+// Ombres dédiées lues par le récepteur au plus : borne du bloc uniforme (16 Ko garantis) ; la place de l'atlas est atteinte avant.
+inline constexpr std::uint32_t kMaxDedicatedShadows = 128;
 // Liaisons du groupe 1 (matériau) lues par shadow_receiver.glsl.
 inline constexpr std::uint32_t kShadowAtlasBinding = 6;
 inline constexpr std::uint32_t kShadowDataBinding = 7;
+
+// Une tuile de plus lue par le récepteur : images des casters mobiles (deux résolutions) et ombres dédiées.
+struct alignas(16) ShadowTileData
+{
+    glm::mat4 matrix{1.0f}; // repère des shaders -> atlas (projecteur : clip, à diviser par w)
+    glm::vec4 rect{0.0f};   // u0, v0, u1, v1
+    glm::vec4 params{0.0f}; // orthographique : texel (m), 1 / profondeur (m), dessinée ; projecteur : texel à 1 m, proche, lointain, dessinée
+};
 
 // Bloc std140 lu par shaders/rhi/shadow_receiver.glsl (même ordre, mêmes tailles).
 struct alignas(16) ShadowGpuData
@@ -56,18 +67,24 @@ struct alignas(16) ShadowGpuData
     glm::vec4 cascadeParams[kMaxShadowCascades]; // texel (m), 1 / profondeur couverte (m), dessinée (0/1), 0
     glm::vec4 directional{-1.0f, 0.0f, 0.0f, 0.0f}; // index de la lumière (-1 : aucune), cascades, début et fin du fondu (m)
     glm::vec4 filter{0.0f};                       // rayon PCF, biais constant, biais de pente, décalage normal (texels)
-    glm::vec4 atlas{0.0f};                        // 1 / taille, taille, projecteurs, 0
+    glm::vec4 atlas{0.0f};                        // 1 / taille, taille, projecteurs, ombres dédiées
     glm::mat4 spotMatrix[kMaxSpotShadows];        // repère des shaders -> clip (u, v après division par w)
     glm::vec4 spotRect[kMaxSpotShadows];
     glm::vec4 spotParams[kMaxSpotShadows];        // index de la lumière, proche, lointain, texel à 1 m
     glm::vec4 spotPosition[kMaxSpotShadows];      // position (repère des shaders), début du fondu
     glm::vec4 spotDirection[kMaxSpotShadows];     // direction, fin du fondu
+    ShadowTileData cascadeMoving[kMaxShadowCascades]; // casters mobiles d'une lumière à deux résolutions (params.z : 0 sans)
+    ShadowTileData spotMoving[kMaxSpotShadows];       // idem pour les projecteurs, même rang (params.w : 0 sans)
+    ShadowTileData dedicated[kMaxDedicatedShadows];   // ombres dédiées (lumière directionnelle) ; seules les premières envoyées
 };
 static_assert(std::is_standard_layout_v<ShadowGpuData> && std::is_trivially_copyable_v<ShadowGpuData>);
 static_assert(offsetof(ShadowGpuData, cascadeRect) == 256 && offsetof(ShadowGpuData, cascadeParams) == 320);
 static_assert(offsetof(ShadowGpuData, directional) == 384 && offsetof(ShadowGpuData, filter) == 400 && offsetof(ShadowGpuData, atlas) == 416);
 static_assert(offsetof(ShadowGpuData, spotMatrix) == 432 && offsetof(ShadowGpuData, spotRect) == 944 && offsetof(ShadowGpuData, spotParams) == 1072);
-static_assert(offsetof(ShadowGpuData, spotPosition) == 1200 && offsetof(ShadowGpuData, spotDirection) == 1328 && sizeof(ShadowGpuData) == 1456);
+static_assert(offsetof(ShadowGpuData, spotPosition) == 1200 && offsetof(ShadowGpuData, spotDirection) == 1328);
+static_assert(offsetof(ShadowTileData, rect) == 64 && offsetof(ShadowTileData, params) == 80);
+static_assert(sizeof(ShadowTileData) == 96 && offsetof(ShadowGpuData, cascadeMoving) == 1456 && offsetof(ShadowGpuData, spotMoving) == 1840);
+static_assert(offsetof(ShadowGpuData, dedicated) == 2608 && sizeof(ShadowGpuData) == 14896 && sizeof(ShadowGpuData) <= 16384);
 
 struct ShadowSettings
 {
@@ -88,6 +105,7 @@ struct ShadowSettings
     float normalOffset = 1.0f;            // décalage du récepteur le long de la normale, en texels
     std::uint32_t spotResolution = 1024;  // résolution d'un projecteur proche (divisée par deux à chaque doublement de distance)
     std::uint32_t maxSpotShadows = kMaxSpotShadows;
+    std::uint32_t dedicatedResolution = 1024; // côté d'une ombre dédiée (setCasterDedicated) ; jamais réduit : sans place, ombre ordinaire
 };
 
 // Réglages d'une lumière (par index dans le LightManager).
@@ -99,6 +117,11 @@ struct LightShadowParams
     float spotRange = 30.0f;
     float fadeStart = 40.0f;        // projecteur : fondu de l'ombre selon la distance caméra-lumière (m)
     float fadeEnd = 50.0f;          // au-delà : aucune vue (statut kFaded)
+    // Deux résolutions : la géométrie fixe dans une image gardée (maxResolution), les casters mobiles redessinés à chaque mise à jour
+    // dans une seconde (movingResolution, 0 : défaut). Les tailles sont réduites (les plus grandes, les plus loin d'abord) pour que
+    // toutes les vues tiennent dans l'atlas.
+    bool splitMoving = false;
+    std::uint32_t movingResolution = 0;
 };
 
 // Compteurs de la dernière image (outils de debug, mesures du cache).
@@ -118,6 +141,8 @@ struct ShadowStats
     std::uint32_t casterInstances = 0;
     std::uint32_t uploadedInstances = 0;  // instances envoyées au GPU cette image (seulement celles des dessins retenus)
     std::uint32_t mobilityViolations = 0; // lumières Static/Stationary déplacées (cumul depuis la création)
+    std::uint32_t dedicatedViews = 0;     // ombres dédiées servies
+    std::uint32_t dedicatedDropped = 0;   // ombres dédiées sans place : leurs casters restent dans les cascades
 };
 
 class ShadowFeature : public RenderFeature
@@ -147,6 +172,8 @@ class ShadowFeature : public RenderFeature
     // Lumières lues à chaque image (mobilité, mode, position, direction) ; non possédé.
     void setLights(const LightManager *lights) noexcept { lights_ = lights; }
     void setLightParams(std::size_t lightIndex, const LightShadowParams &params);
+    // Réglages actuels de cette lumière (valeurs par défaut s'il n'y en a pas).
+    LightShadowParams lightParams(std::size_t lightIndex) const { return paramsFor(lightIndex); }
     // Change les réglages ; un changement de taille d'atlas recrée les atlas (le groupe récepteur change : relire receiverGroup).
     core::Result<> setSettings(const ShadowSettings &settings);
     const ShadowSettings &settings() const noexcept { return settings_; }
@@ -157,6 +184,19 @@ class ShadowFeature : public RenderFeature
     // Tous les objets de `objects` (culling et LOD par vue d'ombre ; LOD choisi depuis la caméra), maillages de `meshes`.
     CasterId addObjectCasters(ObjectSet &objects, const InstanceRenderer &meshes, CasterMobility mobility);
     void removeCaster(CasterId id);
+    // API-26 (préchauffage) : construit d'avance les pipelines qui dessinent `mesh` dans les vues d'ombre (seul et instancié) : son
+    // premier caster ne crée plus rien. Sans effet sur les casters inscrits.
+    core::Result<> prepareCasterPipelines(const Mesh &mesh);
+    // Ombre dédiée : les casters maillage d'un même `group` (non nul ; 0 : ordinaire) sont dessinés, pour la lumière directionnelle
+    // ombrée, dans une vue à eux cadrée sur la sphère (monde ; plusieurs casters : sphères réunies) au lieu des cascades. Les
+    // projecteurs les gardent. Sans place dans l'atlas, une ombre dédiée prend la
+    // tuile d'une plus lointaine, sinon : ombre ordinaire (quand un groupe perd sa tuile, les cascades sont redessinées la même image,
+    // hors amortissement et budget). À redonner quand l'objet bouge. Casters d'un ObjectSet :
+    // kUnsupported.
+    // Place de CE caster, à la place de celle du maillage : un maillage partagé par plusieurs nœuds projette depuis chacun
+    // (un caster par place). Casters de maillage seulement. kNotFound.
+    core::Result<> setCasterPlacement(CasterId id, const glm::mat4 &model);
+    core::Result<> setCasterDedicated(CasterId id, std::uint64_t group, const glm::vec3 &center, float radius);
     // REN-39 : mode d'ombre d'un caster maillage transparent (défaut : kFull, ombre pleine). kNone : plus dessiné ; kMasked / kDithered :
     // `alpha` et `cutoff` sont lus à chaque image, et leur changement invalide la vue (cache compris) de ce caster. Casters d'un ObjectSet :
     // kUnsupported (ombre pleine).
@@ -171,8 +211,12 @@ class ShadowFeature : public RenderFeature
     // Programmes récepteurs : mesh.vert + mesh.frag (ou mesh_instanced.vert + mesh.frag instancié) avec OROSMO_SHADOWS.
     const std::shared_ptr<ShaderProgram> &receiverProgram() const noexcept { return receiverProgram_; }
     const std::shared_ptr<ShaderProgram> &instancedReceiverProgram() const noexcept { return instancedReceiverProgram_; }
-    // Variante réceptrice avec des définitions en plus (ex. forwardPlusDefines() : forward+ et ombres ensemble).
+    // Variante réceptrice avec des définitions en plus (ex. forwardPlusDefines() : forward+ et ombres ensemble). API-26 : une variante
+    // par (définitions, instancié) est compilée une fois puis gardée par le plugin et rendue à chaque appel (même programme, donc même
+    // pipeline dans le PipelineCache) : ajouter un objet d'un genre déjà vu ne compile rien.
     core::Result<std::shared_ptr<ShaderProgram>> receiverProgramWith(const std::vector<Define> &extraDefines, bool instanced = false) const;
+    // Variantes réceptrices gardées (les deux programmes de base compris).
+    std::size_t receiverVariantCount() const noexcept { return receiverVariants_.size(); }
 
     const ShadowStats &stats() const noexcept { return stats_; }
     ShadowStatus lightStatus(std::size_t lightIndex) const noexcept;
@@ -190,6 +234,10 @@ class ShadowFeature : public RenderFeature
         Aabb localBounds;
         CasterMobility mobility = CasterMobility::kStatic;
         TransparentShadow transparency; // REN-39
+        std::optional<glm::mat4> placement{}; // sinon la matrice du maillage
+        std::uint64_t group = 0;        // ombre dédiée (0 : aucune) et sphère monde qui la cadre
+        glm::vec3 center{0.0f};
+        float radius = 0.0f;
     };
     struct ObjectCasters
     {
@@ -225,6 +273,8 @@ class ShadowFeature : public RenderFeature
     {
         std::size_t light = 0;
         std::uint32_t cascade = 0;
+        std::uint32_t layer = 0;     // 1 : casters mobiles d'une lumière à deux résolutions
+        std::uint64_t group = 0;     // ombre dédiée
         auto operator<=>(const ViewKey &) const = default;
     };
     struct ViewState
@@ -258,6 +308,9 @@ class ShadowFeature : public RenderFeature
         float sliceFar = 0.0f;
         float halfAngle = 0.0f;
         LightShadowParams lightParams;
+        bool split = false; // layer 0 : géométrie fixe seule ; layer 1 : casters mobiles seuls
+        glm::vec3 center{0.0f}; // ombre dédiée
+        float radius = 0.0f;
     };
     struct PlannedView
     {
@@ -275,7 +328,11 @@ class ShadowFeature : public RenderFeature
     LightShadowParams paramsFor(std::size_t light) const;
     void collectRequests(const FrameData &frame, std::vector<Request> &requests);
     void allocateTiles(std::vector<Request> &requests);
-    std::uint64_t gatherCasters(const ShadowViewFit &fit, const glm::vec3 &eye, CasterMobility mobility, std::vector<CasterDraw> &draws);
+    // `group` non nul : les casters de cette ombre dédiée seuls ; sinon, `skipServed` écarte ceux qui ont la leur.
+    std::uint64_t gatherCasters(const ShadowViewFit &fit, const glm::vec3 &eye, CasterMobility mobility, std::vector<CasterDraw> &draws,
+                                std::uint64_t group, bool skipServed);
+    void fitRequestsInAtlas(std::vector<Request> &requests) const;
+    void collectDedicated(const Request &directional, std::vector<Request> &requests) const;
     ShadowViewFit fitFor(const Request &request, std::uint32_t resolution) const;
     void invalidatePending() noexcept;
     core::Result<> uploadFrame();
@@ -302,6 +359,8 @@ class ShadowFeature : public RenderFeature
     std::shared_ptr<ShaderProgram> copyProgram_;
     std::shared_ptr<ShaderProgram> receiverProgram_;
     std::shared_ptr<ShaderProgram> instancedReceiverProgram_;
+    // API-26 : variantes de receiverProgramWith, par (définitions dans l'ordre donné, instancié).
+    mutable std::map<std::pair<std::vector<Define>, bool>, std::shared_ptr<ShaderProgram>> receiverVariants_;
 
     rhi::TextureHandle atlas_;
     rhi::TextureHandle cache_;
@@ -318,6 +377,8 @@ class ShadowFeature : public RenderFeature
     std::map<ViewKey, ViewState> views_;
     std::vector<ViewKey> pending_; // vues mises à jour cette image, pas encore validées (enregistrement de la passe de l'atlas réussi)
     std::vector<Caster> casters_;
+    std::vector<std::uint64_t> served_; // ombres dédiées qui ont une tuile cette image (triées)
+    bool dedicatedWarned_ = false;
     CasterId nextCaster_ = 1;
     std::vector<PlannedView> planned_;
     std::vector<GpuInstance> frameInstances_;

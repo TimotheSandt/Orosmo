@@ -105,7 +105,7 @@ rendu ni `glm` complet. Un en-tête partagé avec `src/main.cpp` (`src/game/spin
 | `orosmo install [version\|latest] [--force]` | télécharge le paquet, vérifie `SHA256SUMS`, l'extrait dans `engines/<version>` (dossier temporaire puis renommage) |
 | `orosmo list` / `orosmo remove <version>` | versions installées (celle du projet courant marquée) / suppression |
 | `orosmo path <version>` | chemin du moteur ; code 1 s'il n'est pas installé (utilisé par le `Makefile`) |
-| `orosmo init [nom] [--vendor]` | crée un projet (dossier courant sans nom) ; `--vendor` copie le moteur dans `orosmo/` (ancien mode) |
+| `orosmo init [nom] [--vendor] [--simple]` | crée un projet (dossier courant sans nom) ; `--vendor` copie le moteur dans `orosmo/` (ancien mode) ; `--simple` : programme de départ en scènes (API simple, sans logique rechargée à chaud) |
 | `orosmo update [chemin]` | (projet Orosmo : `orosmo/`, `OROSMO_VERSION` dans `config.mk` ou `Makefile` d'`orosmo init`) passe le projet à la dernière version (`OROSMO_VERSION`), met à jour `Makefile` et `.gitignore` s'ils sont intacts (sinon confirmation `y/N`), ajoute à `config.mk` les champs nouveaux |
 | `orosmo migrate [chemin]` | ancien projet avec `orosmo/` → moteur partagé ; `orosmo/` renommé `orosmo.old/`, supprimé seulement si le build (avec le moteur installé) réussit, sinon la migration est annulée |
 | `orosmo build [--release] [--json] [-C dir]` | `make -jN debug` (ou `release`) ; `--json` : une ligne JSON par événement |

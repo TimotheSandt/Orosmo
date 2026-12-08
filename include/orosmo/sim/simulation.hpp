@@ -121,6 +121,9 @@ class Simulation
     core::Random &random() noexcept { return random_; }
     const SimulationSettings &settings() const noexcept { return settings_; }
     double stepSeconds() const noexcept { return dt_; }
+    // Change la durée du pas entre deux pas (le temps déjà cumulé est abandonné). Refusé pendant un pas ou l'`init` d'un module de jeu (kBusy), ou si la durée
+    // ou le plafond n'est pas positif. Un rejeu ne porte qu'UNE durée : une partie qui en change n'est pas rejouable (G600).
+    core::Result<> setStep(core::Nanoseconds step, int maxStepsPerFrame);
 
     // ── Systèmes ──────────────────────────────────────────────────────────────
     // kInvalidArgument : nom vide ou fonction vide, ou appel pendant un pas ; kAlreadyExists : nom déjà pris.
@@ -155,6 +158,9 @@ class Simulation
     int advance(core::Nanoseconds frameDelta);
     // Fraction du pas suivant déjà écoulée (interpolation du rendu).
     double alpha() const { return stepper_.alpha(); }
+    // Pas dus mais abandonnés par `advance` (retard au-delà de `maxStepsPerFrame`), depuis la création ; `setStep` et
+    // `restore` ne le remettent pas à zéro.
+    std::uint64_t droppedSteps() const noexcept { return dropped_ + stepper_.droppedSteps(); }
     // Nombre de pas joués = numéro du prochain pas.
     std::uint64_t stepIndex() const noexcept { return step_; }
 
@@ -213,6 +219,7 @@ class Simulation
     SimulationSettings settings_;
     double dt_;
     core::FixedStepper stepper_;
+    std::uint64_t dropped_ = 0; // abandonnés par les `stepper_` précédents
     scene::World world_;
     core::Random random_;
     std::uint64_t step_ = 0;

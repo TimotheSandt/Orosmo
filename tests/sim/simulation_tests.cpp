@@ -100,6 +100,11 @@ TEST_SUITE("sim/simulation")
         Simulation slow({.step = 10ms, .maxStepsPerFrame = 4});
         CHECK(slow.advance(1s) == 4);
         CHECK(slow.advance(1ms) == 0); // les 960 ms de retard ont été abandonnées, pas gardées
+        CHECK(slow.droppedSteps() == 96); // API-23 : comptées
+        REQUIRE(slow.setStep(5ms, 2).has_value()); // le compte survit à un changement de rythme
+        CHECK(slow.advance(20ms) == 2);
+        CHECK(slow.droppedSteps() == 98);
+        REQUIRE(slow.setStep(10ms, 4).has_value());
         CHECK(slow.stepSeconds() == doctest::Approx(0.01));
         // Le plafond casse l'indépendance du découpage : 100 ms d'un coup donnent 4 pas, dix fois 10 ms en donnent 10.
         Simulation capped({.step = 10ms, .maxStepsPerFrame = 4});
@@ -109,6 +114,32 @@ TEST_SUITE("sim/simulation")
         for (int i = 0; i < 10; ++i)
             splitSteps += split.advance(10ms);
         CHECK(splitSteps == 10);
+    }
+
+    TEST_CASE("API-01 Simulation::setStep changes the rate between steps; refused during a step or with a null duration")
+    {
+        Simulation sim({.step = 10ms, .maxStepsPerFrame = 100});
+        bool refused = false;
+        REQUIRE(sim.addSystem({"try", orosmo::sim::Phase::kUpdate, 0, [&](orosmo::sim::StepContext &) {
+                                   refused = !sim.setStep(1ms, 10).has_value();
+                               }})
+                    .has_value());
+        CHECK(sim.advance(40ms) == 4);
+        CHECK(refused);
+        CHECK_FALSE(sim.setStep(0ms, 10).has_value());
+        CHECK_FALSE(sim.setStep(5ms, 0).has_value());
+        CHECK(sim.setStep(5ms, 100).has_value());
+        CHECK(sim.stepSeconds() == doctest::Approx(0.005));
+        CHECK(sim.advance(40ms) == 8);
+        CHECK(sim.stepIndex() == 12);
+        CHECK(sim.setStep(10ms, 100).has_value());
+        CHECK(sim.advance(4ms) == 0); // a remainder...
+        CHECK(sim.setStep(5ms, 100).has_value());
+        CHECK(sim.advance(1ms) == 0); // ...dropped by a change of rate
+        CHECK(sim.advance(4ms) == 1);
+        sim.setFrozen(true);
+        CHECK_FALSE(sim.setStep(1ms, 10).has_value());
+        CHECK(sim.stepSeconds() == doctest::Approx(0.005));
     }
 
     TEST_CASE("Simulation: systems by name, ordered by phase, order and name")

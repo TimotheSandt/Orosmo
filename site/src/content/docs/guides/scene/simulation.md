@@ -48,7 +48,8 @@ simulation.advance(frameDelta);     // 0 à maxStepsPerFrame pas, selon le temps
 | `scratchBytes` | 64 Kio | arène remise à zéro au début de chaque pas (`ctx.scratch`) |
 
 - `advance(delta)` joue autant de pas que le temps cumulé le permet (`core::FixedStepper`) et rend leur nombre ; `alpha()`
-  donne la fraction du pas suivant déjà écoulée, pour interpoler l'affichage.
+  donne la fraction du pas suivant déjà écoulée, pour interpoler l'affichage. `droppedSteps()` compte les pas dus mais
+  abandonnés au-delà de `maxStepsPerFrame`, depuis la création (gardé à travers `setStep` et `restore`).
 - `step()` et `run(n)` jouent des pas sans horloge (tests, programme sans fenêtre).
 - Après chaque pas, `World::updateTransforms()` est appelé.
 
