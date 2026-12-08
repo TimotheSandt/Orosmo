@@ -113,6 +113,30 @@ Pour le son : l'exemple de la section « Son » du guide (aucun des deux program
 
 ## Preuves
 
+### État final : clone propre de `dev` après la PR #69 (2026-12-07)
+
+Clone neuf de `dev` à `8efe2806` (« Merge pull request #69 »), depuis GitHub, dans un dossier vide sous `/mnt/data`,
+supprimé ensuite. Linux x64, g++ 13.3.0, Intel Arc (Meteor Lake), Mesa 26.1.6, session COSMIC (Wayland). Compilation en
+`-j14`, tests lancés à part.
+
+| Commande | Résultat |
+| --- | --- |
+| `~/vcpkg/vcpkg install` | OK (323 s, archives en cache) |
+| `make -j14 all-debug` | OK, aucun avertissement (`-Werror`) |
+| `make -j14 demo-test-unit` | 711 / 711 cas |
+| suites GPU de `demo-test-gpu` (OpenGL et Vulkan, `platform/window` compris) | 560 / 560 cas |
+| `make check` | OK |
+| `make cui-test` | OK |
+| `make e2e-init E2E_RELOAD_MAX=30` | OK (paquet, moteur en lecture seule, `orosmo init`, exemple complet, `--simple`, rechargement de la vue) |
+| `python3 -m unittest discover -s tests/tools` | 47 tests, OK |
+| site : `npm ci`, `npm run build`, `check-links`, `check-anchors` | 80 pages, 8 067 liens et 2 474 ancres, aucun cassé |
+
+CI des PR #70, #72 et #69 : verte (Linux x64 build, tests, contrôles et capture ; ASan + UBSan ; TSan ; Linux arm64 ;
+Windows MinGW ; macOS arm64 ; site). Sur la PR #69, un premier essai du job Linux arm64 a échoué sur un test de durée
+(`API-27 a heavy scene`, 226,4 ms pour une limite de 225,2 ms, image calculée en logiciel ; G646) ; relancé, il est passé.
+
+### Lots 1 à 15 : clone de `feat/API-15-son` (2026-12-01)
+
 Clone neuf de `feat/API-15-son` à `e3905088` (depuis GitHub, dans un dossier vide sous `/mnt/data`, supprimé ensuite),
 2026-12-01, Linux x64, g++ 13.3.0, Mesa, Intel (Core Ultra 7 155H), session COSMIC (Wayland, fenêtres pavées
 automatiquement). Trois cœurs (`taskset -c 0-2`, `-j3`), machine chargée par d'autres programmes (charge moyenne 6 à 15
