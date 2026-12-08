@@ -97,9 +97,12 @@ TEST_SUITE("assets/image")
         const orosmo::rhi::Capabilities caps{};
         std::vector<orosmo::core::Result<as::DecodedTexture>> results(4, orosmo::core::makeError(ErrorCode::kIo, "not run"));
         {
-            std::vector<std::jthread> threads;
+            // std::thread et join, pas std::jthread : absent de la libc++ du runner macOS Intel (macos-15-intel).
+            std::vector<std::thread> threads;
             for (std::size_t i = 0; i < results.size(); ++i)
                 threads.emplace_back([&, i] { results[i] = as::decodeTexture(bytes, caps, "c.png"); });
+            for (std::thread &thread : threads)
+                thread.join();
         }
         for (const auto &result : results)
         {
