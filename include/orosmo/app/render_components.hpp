@@ -46,13 +46,36 @@ enum class DrawMode : std::uint8_t
 };
 
 // Maillage dessiné à la transformation de l'entité. `kInstanced` : maillage à la disposition colorée (`MeshLayout::kColored`,
-// programme `mesh_instanced.vert` + `mesh.frag`) ; un maillage qui porte un matériau PBR est dessiné en `kSingle` (G352).
+// programme `mesh_instanced.vert` + `mesh.frag`, ou `Mesh::instancedProgram`) ; un maillage qui porte un matériau PBR est dessiné en
+// `kSingle` (G352). API-26 : les formes de l'API simple (`oro::Scene::cube`...) sont des maillages unité en `kInstanced`.
 struct MeshRenderer
 {
     core::Handle<renderer::Mesh> mesh{};
     DrawMode mode = DrawMode::kSingle;
     bool visible = true;
     bool castShadows = false; // caster mobile du plugin d'ombres de l'application (s'il y en a un)
+    // Ne bouge pas : son ombre reste dans le cache des lumières `shadowCached` (la déplacer reste permis, le cache est refait).
+    // Le caster est par maillage : toutes les entités qui le partagent suivent le choix de la dernière.
+    bool staticShadow = false;
+    // Valide : l'ombre est projetée par ce modèle (maillage simplifié), posé à la transformation de l'entité, à la place du
+    // maillage ci-dessus. Il doit vivre dans la réserve et n'être donné qu'à UNE entité (la dernière transformation l'emporte).
+    core::Handle<anim::AnimatedModel> shadowModel{};
+    // > 0 : ombre dédiée (`ShadowFeature::setCasterDedicated`), cadrée sur la sphère de centre `dedicatedCenter` et de ce rayon,
+    // dans le repère de l'entité. Le maillage ne doit être donné qu'à UNE entité.
+    core::Vec3 dedicatedCenter{0.0f};
+    float dedicatedRadius = 0.0f;
+    // API-24 : reçoit les ombres du plugin d'ombres (défaut : oui). Par entité, même si le maillage est partagé
+    // (`Mesh::setReceivesShadows` avant chaque dessin ; instance : `renderer::setReceivesShadows`). Ne change pas `castShadows`.
+    bool receiveShadows = true;
+    // API-26 : taille propre du dessin, appliquée au maillage AVANT la transformation de l'entité (ni les enfants ni `Transform`
+    // ne la voient) : un maillage unité partagé dessine des formes de tailles différentes. Ombre comprise ; pas la sphère d'une
+    // ombre dédiée ni le modèle d'ombre (`shadowModel`), donnés dans le repère de l'entité.
+    core::Vec3 size{1.0f};
+    // API-26 : couleur de l'instance (`kInstanced`), multipliée à celle des sommets ; sans effet en `kSingle`.
+    core::Vec4 color{1.0f};
+    // API-40 : lueur du dessin (`renderer::Mesh::setGlow`) : rgb, émission linéaire (couleur × force) ajoutée à la couleur ; w > 0,
+    // elle remplace l'émission d'un matériau PBR. `kSingle` seulement (un dessin instancié n'en a pas : G861). Défaut : aucune.
+    core::Vec4 glow{0.0f};
 };
 
 // Lumière. Position : celle de l'entité (Transform monde) ; `direction` (sens de PROPAGATION, comme les fabriques d'A75.10) est
@@ -67,6 +90,15 @@ struct LightComponent
     float outerAngleDegrees = 30.0f; // projecteur
     float innerAngleDegrees = 25.0f;
     bool castShadows = false; // `ShadowMode::kDynamic` (ombres de l'application activées)
+    bool shadowCached = false;           // `ShadowMode::kCached` : casters fixes gardés en cache
+    std::uint32_t shadowResolution = 0;  // résolution maximale de ses ombres (0 : celle des réglages)
+    std::int32_t shadowPriority = 0;     // plus grand : servi d'abord (atlas et budget)
+    // Deux résolutions : casters fixes gardés dans une image (`shadowResolution`), mobiles redessinés dans une autre.
+    bool shadowSplit = false;
+    std::uint32_t shadowMovingResolution = 0; // 0 : celle des réglages
+    // API-40 : interrupteur. Faux : la lumière n'éclaire plus et ne projette plus d'ombre (elle n'est pas envoyée au
+    // `LightManager` : ni vue d'ombre, ni place dans l'atlas, ni rang dans les priorités) ; ses autres champs restent tels quels.
+    bool enabled = true;
 };
 
 // Caméra : position de l'entité ; `forward` et `up` tournés par sa rotation monde. La première caméra `active` (ordre dense du
@@ -93,6 +125,13 @@ struct AnimatedModelComponent
     float time = 0.0f;
     bool visible = true;
     bool castShadows = false;
+    core::Handle<anim::AnimatedModel> shadowModel{}; // comme `MeshRenderer::shadowModel` (`kSingle` seulement)
+    core::Vec3 dedicatedCenter{0.0f};                // comme `MeshRenderer` : ombre dédiée si `dedicatedRadius` > 0
+    float dedicatedRadius = 0.0f;
+    bool receiveShadows = true; // comme `MeshRenderer` ; `kCrowd` : une foule reçoit toujours (G671)
+    // API-40 : comme `MeshRenderer::glow`, posé sur chaque maillage du modèle à chaque dessin (w > 0 : remplace l'émission de ses
+    // matériaux ; 0 : ils gardent la leur). `kSingle` seulement (une foule garde l'émission de ses matériaux : G861).
+    core::Vec4 glow{0.0f};
 };
 
 // Noms d'enregistrement dans le `scene::World` (registerRenderComponents).
@@ -131,7 +170,10 @@ template <> struct orosmo::core::Reflect<orosmo::app::MeshRenderer>
     {
         using T = orosmo::app::MeshRenderer;
         return std::make_tuple(field("mesh", &T::mesh), field("mode", &T::mode), field("visible", &T::visible),
-                               field("castShadows", &T::castShadows));
+                               field("castShadows", &T::castShadows), field("staticShadow", &T::staticShadow),
+                               field("shadowModel", &T::shadowModel), field("dedicatedCenter", &T::dedicatedCenter),
+                               field("dedicatedRadius", &T::dedicatedRadius), field("receiveShadows", &T::receiveShadows),
+                               field("size", &T::size), field("color", &T::color), field("glow", &T::glow));
     }
 };
 
@@ -145,7 +187,10 @@ template <> struct orosmo::core::Reflect<orosmo::app::LightComponent>
                                field("direction", &T::direction, {}, "propagation direction, rotated by the entity"),
                                field("range", &T::range), field("outerAngleDegrees", &T::outerAngleDegrees, range(0.0, 180.0)),
                                field("innerAngleDegrees", &T::innerAngleDegrees, range(0.0, 180.0)),
-                               field("castShadows", &T::castShadows));
+                               field("castShadows", &T::castShadows), field("shadowCached", &T::shadowCached),
+                               field("shadowResolution", &T::shadowResolution), field("shadowPriority", &T::shadowPriority),
+                               field("shadowSplit", &T::shadowSplit), field("shadowMovingResolution", &T::shadowMovingResolution),
+                               field("enabled", &T::enabled));
     }
 };
 
@@ -168,6 +213,8 @@ template <> struct orosmo::core::Reflect<orosmo::app::AnimatedModelComponent>
     {
         using T = orosmo::app::AnimatedModelComponent;
         return std::make_tuple(field("model", &T::model), field("mode", &T::mode), field("clip", &T::clip), field("time", &T::time),
-                               field("visible", &T::visible), field("castShadows", &T::castShadows));
+                               field("visible", &T::visible), field("castShadows", &T::castShadows), field("shadowModel", &T::shadowModel),
+                               field("dedicatedCenter", &T::dedicatedCenter), field("dedicatedRadius", &T::dedicatedRadius),
+                               field("receiveShadows", &T::receiveShadows), field("glow", &T::glow));
     }
 };

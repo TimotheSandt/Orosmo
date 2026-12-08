@@ -56,6 +56,6 @@ __pycache__/
 /.vcpkg-archives/
 
 # Site vitrine et wiki (M14, site/) : dépendances npm et sorties de build
-site/node_modules/
+site/node_modules
 site/dist/
 site/.astro/

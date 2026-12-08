@@ -57,6 +57,10 @@ class MeshBuilder
     MeshBuilder &addPlane(const glm::vec2 &size, const glm::vec4 &color = glm::vec4(1.0f), const glm::vec3 &center = glm::vec3(0.0f),
                           const glm::vec2 &uvScale = glm::vec2(1.0f));
 
+    // Ellipsoïde de demi-axes `radii` centré en `center` : `rings` bandes de latitude (>= 2) et `segments` tranches (>= 3).
+    MeshBuilder &addSphere(const glm::vec3 &radii, const glm::vec4 &color = glm::vec4(1.0f), const glm::vec3 &center = glm::vec3(0.0f),
+                           std::uint32_t rings = 16, std::uint32_t segments = 24);
+
     MeshLayout layout() const noexcept { return layout_; }
     std::size_t vertexCount() const noexcept { return vertices_.size(); }
     std::size_t indexCount() const noexcept { return indices_.size(); }

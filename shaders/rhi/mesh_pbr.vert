@@ -23,7 +23,7 @@ layout(set = 2, binding = 0, std140) uniform ModelBlock
     mat4 model;
     mat4 normalMatrix;
     mat4 prevModel;
-    uvec4 info; // x : identifiant d'objet
+    uvec4 info; // x : identifiant d'objet ; y : réglages d'ombre (bit 0 : ne reçoit pas, Mesh::setReceivesShadows)
 } model;
 
 layout(location = 0) out vec3 normal;
@@ -38,6 +38,12 @@ layout(location = 6) flat out uint objectId;
 #endif
 layout(location = 7) out vec4 tangent;
 layout(location = 8) out vec4 vertexColor;
+// API-24 : réglages d'ombre de l'objet lus par shadow_receiver.glsl (bit 0 : ne reçoit pas d'ombre) ; toujours écrit, que le
+// fragment shader soit récepteur ou non.
+layout(location = 9) flat out uint shadowFlags;
+// API-40 : lueur du dessin (Mesh::setGlow, `info.z` et `info.w` : demi-flottants) lue par shadow_flags.glsl : rgb ajouté à la
+// couleur, a > 0 : remplace l'émission du matériau PBR. Toujours écrite.
+layout(location = 10) flat out vec4 drawGlow;
 
 void main()
 {
@@ -49,6 +55,8 @@ void main()
     tangent = vec4(linear * aTangent.xyz, determinant(linear) < 0.0 ? -aTangent.w : aTangent.w);
     uv = aUv;
     vertexColor = aColor;
+    shadowFlags = model.info.y;
+    drawGlow = vec4(unpackHalf2x16(model.info.z), unpackHalf2x16(model.info.w));
     gl_Position = camera.matrix * vec4(crntPos, 1.0f);
 #ifdef OROSMO_AOV_MOTION
     currentClip = gl_Position;

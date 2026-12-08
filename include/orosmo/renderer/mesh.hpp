@@ -4,6 +4,7 @@
 
 #include "orosmo/core/error.hpp"
 #include "orosmo/renderer/aov.hpp"
+#include "orosmo/renderer/culling.hpp"
 #include "orosmo/renderer/gpu_buffer.hpp"
 #include "orosmo/renderer/shader_library.hpp"
 #include "orosmo/rhi/device.hpp"
@@ -76,6 +77,10 @@ class Mesh
     // matériau (`setMaterial`), sinon le programme par défaut de la scène pour la disposition kColored (`MeshBuilder`), compilés
     // avec `SceneRenderer::shaderDefines()` et recompilés quand ces définitions changent.
     void setProgram(std::shared_ptr<ShaderProgram> program) { program_ = std::move(program); }
+    // API-26 : programme de ses dessins INSTANCIÉS (`InstanceRenderer` par `app::SceneRenderSystem`, entités `kInstanced`), à la place
+    // du programme par défaut de l'InstanceRenderer ; ex. la variante instanciée réceptrice d'ombres. Nul : le défaut.
+    void setInstancedProgram(std::shared_ptr<ShaderProgram> program) { instancedProgram_ = std::move(program); }
+    const std::shared_ptr<ShaderProgram> &instancedProgram() const noexcept { return instancedProgram_; }
     // A75.5 : matériau PBR partagé, gardé vivant par le maillage. Son groupe 1 (`PbrMaterial::group`, suivi même après
     // `PbrMaterial::rebuild`) remplace les textures et le groupe donné par `setMaterialGroup` ; sa variante choisit le programme
     // au dessin (sauf programme imposé par `setProgram`). Règle aussi les faces éliminées (A75.15 : kBack, kNone si le matériau est
@@ -130,6 +135,26 @@ class Mesh
         transformDirty_ = true; // l'identifiant voyage dans le bloc du modèle
     }
     std::uint32_t objectId() const noexcept { return objectId_; }
+    // API-24 : le dessin reçoit-il les ombres du plugin d'ombres (défaut : oui) ? Un bit du bloc du modèle (`info.y`), lu par le
+    // programme récepteur (shadow_receiver.glsl) : faux, aucune image d'ombre n'assombrit ce maillage (cascades, deux résolutions,
+    // ombres dédiées, projecteurs), même pipeline. Comme la matrice, il voyage dans le bloc copié par CHAQUE dessin : un maillage
+    // partagé peut le changer entre deux `SceneRenderer::drawMesh`. Sans effet sur la projection d'ombre (caster) ni sans récepteur.
+    void setReceivesShadows(bool receives) noexcept
+    {
+        if (receives != receivesShadows_)
+        {
+            receivesShadows_ = receives;
+            transformDirty_ = true;
+        }
+    }
+    bool receivesShadows() const noexcept { return receivesShadows_; }
+    // API-40 : lueur du dessin (émission propre). `rgb` : émission linéaire (couleur × force), ajoutée à la couleur éclairée ;
+    // `a` > 0 : elle REMPLACE l'émission du matériau PBR (facteur et carte), `a` = 0 : le matériau garde la sienne (défaut :
+    // (0, 0, 0, 0), rien de changé). Voyage dans le bloc du modèle (`info.z`, `info.w` : deux demi-flottants chacun, lus par
+    // mesh.vert, mesh_textured.vert et mesh_pbr.vert) : un maillage partagé peut la changer entre deux `drawMesh`. Les dessins
+    // instanciés et les foules n'en ont pas (lueur nulle). Valeur non finie ou négative : 0 ; au-delà de 65504 : 65504.
+    void setGlow(const glm::vec4 &glow) noexcept;
+    const glm::vec4 &glow() const noexcept { return glow_; }
     // Matériau vu des AOV (REN-41) : mode de fusion (appliqué au pipeline : mélange sur la couleur, profondeur non écrite pour les
     // transparents) et AOV demandés explicitement ; un transparent n'écrit AUCUN AOV par défaut.
     void setAovMaterial(const AovMaterial &material) noexcept { aovMaterial_ = material; }
@@ -141,6 +166,9 @@ class Mesh
 
     void reset() noexcept;
     bool valid() const noexcept { return device_ != nullptr && vertexBuffer_.valid(); }
+    // API-26 : boîte des positions des sommets (attribut 0, dans le repère du maillage), calculée par `create` ; vide (non `valid`)
+    // quand l'attribut 0 a moins de trois composantes. Sert au rejet des casters instanciés par vue d'ombre.
+    const Aabb &localBounds() const noexcept { return localBounds_; }
     const std::shared_ptr<ShaderProgram> &program() const noexcept { return program_; }
     std::uint32_t indexCount() const noexcept { return indexCount_; }
     std::uint32_t instanceCount() const noexcept { return instanceCount_; }
@@ -177,6 +205,8 @@ class Mesh
     std::uint32_t indexCount_ = 0;
     std::uint32_t instanceCount_ = 1;
     std::shared_ptr<ShaderProgram> program_;
+    std::shared_ptr<ShaderProgram> instancedProgram_;
+    Aabb localBounds_ = Aabb::empty();
     std::shared_ptr<PbrMaterial> material_;
     std::vector<std::byte> pushConstants_;
     glm::vec3 position_{0.0f};
@@ -203,6 +233,9 @@ class Mesh
     std::vector<MotionHistory> history_ = std::vector<MotionHistory>(1);
     std::uint32_t historySlot_ = 0;
     std::uint32_t objectId_ = 0;
+    bool receivesShadows_ = true;
+    glm::vec4 glow_{0.0f};            // API-40
+    std::array<std::uint32_t, 2> glowPacked_{}; // `info.z`, `info.w` du bloc du modèle
     AovMaterial aovMaterial_;
     std::array<std::byte, kModelBlockSize> modelBlock_{};
 };

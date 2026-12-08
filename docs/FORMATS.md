@@ -66,6 +66,70 @@ de sommets, surdessin, ordre mémoire, LOD par simplification. Erreurs : `kParse
 Limites (G200) : bibliothèque seulement (pas d'exécutable `orosmo-bake`) ; LOD guidés par les positions (coutures d'UV ou de
 normales possibles) et partageant les sommets du LOD 0 ; peaux non reconstruites ; flottants IEEE supposés.
 
+## Objets et groupes : `*.object.json`, `*.group.json`, `.asset` (API-19 à 21, `object_desc.hpp`, `object_asset.hpp`)
+
+**Sources JSON** (schéma `version: 1`) : champs et priorité dans `object_desc.hpp` (en-tête) et dans le guide
+`site/src/content/docs/guides/contenus/objets-et-groupes.md`. Champ absent = non défini ; `null` refusé ; champ inconnu ignoré avec
+un avertissement ; `version` plus récente que le moteur : `kVersionMismatch`. Chemins relatifs au fichier, `/`, jamais hors du
+dossier d'assets.
+
+**Fichier compilé `.asset`** (conteneur de `core/container.hpp`, petit-boutiste, déterministe) :
+
+| Octets | Contenu |
+| --- | --- |
+| 0 à 63 | en-tête : `OROASSET`, `formatVersion` u32 (1), `minReader` u32, `kind` u8 (1 objet, 2 groupe), drapeaux u32 (0), nombre de sections u32, CRC-32 de la table, décalage de la table (64), taille de la table, taille du fichier, CRC-32 des 56 premiers octets |
+| 64 + 32 x i | table : étiquette u32, drapeaux u32 (bit 0 : optionnelle), décalage u64, taille u64, CRC-32 de la section |
+| ensuite | sections alignées sur 16 octets, remplissage à zéro |
+
+Sections d'un objet : `META` (JSON compact, clés triées : nom, échelle, réglages d'ombre, structure du modèle, niveaux `lod` / `shadowLod`
+avec leur distance), `MESH` (un `.omesh` par niveau source), `TEXT` (une texture KTX2 par image et par usage : couleur sRGB, données et
+normales linéaires), `GLTF` (objet animé : le glTF d'origine en `.glb`). Un groupe n'a que `META` : index (nom, emplacement, entrées avec
+chemin du `.asset`, empreinte FNV-1a 64 bits et taille du fichier, repère local, réglages d'objet fixés par le groupe `params` et, depuis
+le lot 22, `own` : les réglages d'ombre que le fichier de l'objet définit lui-même ; à la racine, `defaults` : ceux du groupe, qui deviennent
+les réglages du `oro::Group` chargé ; deux champs facultatifs, `formatVersion` inchangé, G667). Depuis le lot 24, la clé facultative
+`receive` (booléen : l'objet reçoit les ombres, `shadow.receive` de la source) peut figurer parmi les réglages d'ombre de `META`, de
+`params`, de `own` et de `defaults` ; absente (fichier plus ancien) : l'objet reçoit, `formatVersion` inchangé. Lecture : tout est
+vérifié avant usage (magie, CRC, tailles, indices) ; aucune lecture hors tampon (tests de troncature à chaque octet).
+Même plateforme, mêmes sources : mêmes octets (`tests/assets/object_asset_tests.cpp`) ; entre plateformes, non vérifié (G651).
+
+## Préchargement d'une scène : `<scène>.preload.json`, `<scène>.preload.asset` (API-36, `preload_asset.hpp`)
+
+Un fichier par scène, écrit par le programme de debug en jouant (préchargement appris, A118, A121) ou par un outil (éditeur de
+scènes). Source : `assets/preload/<nom>.preload.json` ; version finale : `bin/release/assets/preload/<nom>.preload.asset`, compilé
+par `orosmo-assets` (`buildAssets`, aussi `--preload-only`), lu sans analyser de JSON.
+
+**Nom du fichier** (API-38, A124 ; `checkSceneName`, `preloadFileStem`, `sceneOfPreloadStem`) : le **nom lisible de la scène**,
+tel quel (`level` → `level.preload.json`, `Niveau été` → `Niveau été.preload.json`, UTF-8). Un nom de scène doit donc être un nom
+de fichier sûr sous Windows, Linux et macOS : UTF-8 valide, 1 à 200 octets ; ni `/ \ : * ? " < > | %`, ni caractère de contrôle ;
+ni point ni espace au début ; ni point ni espace à la fin ; pas un nom réservé de Windows (CON, PRN, AUX, NUL, COM1 à COM9, LPT1 à
+LPT9, COM¹ à COM³, LPT¹ à LPT³, CONIN$, CONOUT$, en toute casse, pour la partie avant le premier point). Deux scènes dont les noms ne
+diffèrent que par la casse (`Menu`, `menu` ; `Été`, `été`) sont refusées (`checkSceneNames`) : un disque sans casse n'en ferait qu'un
+fichier. Refus : au démarrage du jeu (`run`, `attach`), au rechargement de la bibliothèque du jeu, et par `orosmo-assets` (erreur
+du fichier), avec ce qui ne va pas et quoi changer. Un fichier dont le nom n'est celui d'aucune scène : avertissement au démarrage
+du debug et dans `--check-preload`.
+
+**Anciens noms** (API-36 à API-37, `legacyPreloadFileStem`, `sceneOfLegacyPreloadStem`) : `a`-`z`, `0`-`9`, `-`, `_` gardés, tout
+autre octet écrit `%XX`, noms réservés de Windows avec la première lettre en `%XX` (`Boss 2` → `%42oss%202`). Le programme de debug
+les renomme une fois au nom de la scène (avertissement « commit the change » ; si le nouveau est déjà là, l'ancien reste) ; la
+version finale lit l'ancien `.preload.asset` si le nouveau manque ; `orosmo-assets` compile un ancien source sous le nouveau nom
+(avertissement) et retire l'ancien `.preload.asset`.
+
+**Source JSON** (`version: 1`) : objet à clés `version` (obligatoire), `about` (texte, ignoré), `scene` (facultatif ; s'il est là,
+le nom de la scène du fichier, sinon erreur), `start` et `desyncStart` (listes facultatives, dans l'ordre de chargement). Élément :
+`{"kind": "model" | "object" | "group" | "texture" | "sound", "name": "<comme le code l'écrit>", "copies": <entier ≥ 1, défaut 1>}`.
+Clé inconnue : erreur (une faute de frappe ne passe pas). Un élément listé deux fois : une fois, à sa première place, le plus grand
+`copies` (dans les deux listes : dans `start`). Écrit par le moteur dans un ordre fixe, deux espaces d'indentation, une ligne par
+élément, fin de ligne finale : mêmes données, mêmes octets. `start` est attendu avant `start()` de la scène ; `desyncStart` est lu en
+arrière-plan, sans être attendu.
+
+**Fichier compilé** : conteneur `.asset` ci-dessus, `kind` 3, `formatVersion` 1 (`kPreloadAssetVersion`), une section `PREL` :
+nom de la scène (u32 taille, octets), u32 nombre d'éléments de `start`, u32 nombre de `desyncStart`, puis chaque élément : u8
+genre (0 model, 1 object, 2 group, 3 texture, 4 sound), trois octets à zéro, u32 `copies`, u32 taille du nom, octets du nom. Lecture :
+tout est vérifié (CRC, tailles, genre, `copies` ≥ 1, nom non vide, aucun octet de trop). Tests : `tests/assets/preload_asset_tests.cpp`.
+
+**Ancien fichier** `assets/preload.learned.json` (API-33, un fichier pour toutes les scènes) : converti une fois par le programme de
+debug (A121), refusé avec un avertissement par `orosmo-assets`.
+
 ## Limites liées
 
 G195 (PBR : un jeu d'UV, un adressage par texture, chemins instanciés hors PBR), G196 (pas de constantes de spécialisation),

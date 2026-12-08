@@ -131,4 +131,5 @@ pas pour OpenGL.
 
 - [Conventions GLSL et définitions](/reference/conventions-glsl/)
 - [Écrire un plugin de rendu](/guides/avance/plugin-de-rendu/)
+- [Calcul sur le GPU depuis l'API simple](/guides/application/calcul-gpu/) : `compute`, tampons et images du GPU, `addEffect`
 - [Pipeline de shaders](/interne/shaders/)

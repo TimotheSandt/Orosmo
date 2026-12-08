@@ -1,0 +1,23 @@
+// Le menu : sa structure seulement. L'apparence vient du thème, les actions sont des fonctions C++ de MenuState.
+import "orosmo/ui"
+import "menu_state.hpp"
+
+view MenuView {
+    @Mutable var state: MenuState
+
+    Overlay {
+        Panel {
+            Label("Exemple Orosmo").variant("title")
+            Label("\(state.record)").variant("caption").id("record")
+            Button("La balle (physique)").onClick(state.jouerBalle).id("balle")
+            Slider(state.avancement, min: 0, max: 1).focusable(false).width(.fill).id("avancement")
+            Label("\(state.preparation)").variant("caption").id("preparation")
+            Button("La collecte (jeu)").onClick(state.jouerCollecte).id("collecte")
+            Button("Quitter").onClick(state.quitter).id("quitter")
+            Label("Souris, Tab + Entrée, ou manette (croix + A)").variant("caption")
+        }
+        .width(320)
+        .height(.fit)
+        .align(.center)
+    }
+}

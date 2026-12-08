@@ -69,12 +69,15 @@ class FixedStepper
     std::uint64_t stepCount() const { return mTotalSteps; }
     // Temps de simulation écoulé : stepCount() * step(), exact, indépendant des deltas.
     Nanoseconds simulationTime() const { return mStep * static_cast<std::int64_t>(mTotalSteps); }
+    // Pas dus mais abandonnés (au-delà de `maxSteps` par appel), depuis la construction.
+    std::uint64_t droppedSteps() const { return mDroppedSteps; }
 
   private:
     Nanoseconds mStep;
     int mMaxSteps;
     Nanoseconds mAccumulator{0};
     std::uint64_t mTotalSteps = 0;
+    std::uint64_t mDroppedSteps = 0;
 };
 
 } // namespace orosmo::core

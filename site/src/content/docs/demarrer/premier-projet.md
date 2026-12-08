@@ -22,6 +22,11 @@ orosmo run              # compile si besoin, puis lance le programme
 Le projet de démarrage ouvre une fenêtre avec un cube coloré, une lumière et un petit panneau `.cui`. Ce parcours (création,
 compilation sans vcpkg, lancement sans fenêtre) est vérifié par `make e2e-init` en CI Linux.
 
+Pour un programme de départ plus court, en scènes ([API simple](/guides/application/api-simple/)) :
+`orosmo init mygame --simple`. Ses scènes sont listées dans `src/game/scenes.cpp` : en debug, une scène modifiée est
+recompilée et rechargée sans fermer le jeu (F5, ou `--reload auto` à chaque enregistrement ; voir
+[Modifier les scènes en direct](/guides/application/api-simple/#modifier-les-scènes-en-direct)).
+
 `orosmo init` sans nom initialise le dossier courant, qui donne son nom au projet. Quand un nom est donné, le dossier ne doit
 pas exister.
 

@@ -17,11 +17,12 @@ Moteurs
   orosmo remove <version>                        supprime une version installée
   orosmo path <version>                          chemin du moteur (code 1 s'il n'est pas installé)
 Projets
-  orosmo init [nom] [--vendor]                   crée un projet ; installe le moteur au besoin
+  orosmo init [nom] [--vendor] [--simple]        crée un projet ; installe le moteur au besoin (--simple : API simple)
   orosmo update [chemin]                         passe le projet à la dernière version du moteur
   orosmo migrate [chemin]                        ancien projet avec orosmo/ -> moteur installé
   orosmo build [--release] [--json] [-C dossier] compile avec make (debug par défaut)
   orosmo build --game [--json] [-C dossier]      ne reconstruit que la bibliothèque de jeu (make game)
+  orosmo build-assets [-C dossier]               compile assets/ en bin/release/assets/*.asset (toujours en release)
   orosmo run [--release] [-C dossier] [-- args]  compile, puis lance le programme
   orosmo clean [-C dossier]                      make clean
 Outil

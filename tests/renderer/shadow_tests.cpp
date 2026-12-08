@@ -269,6 +269,30 @@ TEST_SUITE("shadows")
         CHECK_FALSE(rd::fitSpot({0, 5, 0}, {0, -1, 0}, glm::radians(89.0f), 0.5f, 20.0f, 256).valid);
     }
 
+    TEST_CASE("fitSphere: the sphere is inside the view, with a border, whatever the light (API-14)")
+    {
+        for (const glm::vec3 toLight : {glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.5f, 1.0f, -0.3f), glm::vec3(1.0f, 0.05f, 0.0f)})
+        {
+            const glm::vec3 center(3.3f, -2.0f, 7.7f);
+            const float radius = 1.5f;
+            const rd::ShadowViewFit fit = rd::fitSphere(center, radius, toLight, 256);
+            CHECK(fit.texelWorld == doctest::Approx(3.0f / 246.0f));
+            for (const glm::vec3 axis : {glm::vec3(1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, 0, 1), glm::vec3(-1, 0, 0), glm::vec3(0, -1, 0),
+                                         glm::vec3(0, 0, -1)})
+            {
+                const glm::vec4 clip = fit.viewProjection * glm::vec4(center + axis * radius, 1.0f);
+                CHECK(std::abs(clip.x) <= 1.0f - 8.0f / 256.0f);
+                CHECK(std::abs(clip.y) <= 1.0f - 8.0f / 256.0f);
+                CHECK(clip.z >= 0.0f);
+                CHECK(clip.z <= 1.0f);
+            }
+            // Nearer to the light : smaller depth.
+            const float near = (fit.viewProjection * glm::vec4(center + glm::normalize(toLight) * radius, 1.0f)).z;
+            const float far = (fit.viewProjection * glm::vec4(center - glm::normalize(toLight) * radius, 1.0f)).z;
+            CHECK(near < far);
+        }
+    }
+
     TEST_CASE("nextPowerOfTwo and the atlas allocator: saturation instead of overflow, oversized requests refused (REN-08)")
     {
         CHECK(rd::nextPowerOfTwo(0) == 1);
@@ -510,6 +534,30 @@ struct ShadowScene
 
 TEST_SUITE("renderer/shadows-gpu")
 {
+    TEST_CASE("Mesh::setReceivesShadows: a receiver that refuses shadows stays lit under the caster, same program, per draw (API-24)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            ShadowScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            REQUIRE(scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic).has_value());
+            scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
+            CHECK(scene.ground.receivesShadows()); // the default
+            scene.frame();
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+            const auto program = scene.ground.program();
+            scene.ground.setReceivesShadows(false);
+            scene.frame();
+            CHECK(scene.red(-4.0f, 0.0f) > kLit); // no shadow : lit as anywhere else
+            CHECK(scene.red(4.0f, 0.0f) > kLit);
+            CHECK(scene.ground.program() == program); // a bit of the model block, not another pipeline
+            scene.ground.setReceivesShadows(true);
+            scene.frame();
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("ShadowFeature: cascaded shadow under a caster, lit elsewhere, same image in camera-relative rendering (REN-07)")
     {
         FOR_EACH_BACKEND(backend)
@@ -719,6 +767,99 @@ TEST_SUITE("renderer/shadows-gpu")
             CHECK(scene.shadows->lightStatus(1) == rd::ShadowStatus::kFaded);
             CHECK(s.views == 4);
             CHECK(scene.shadows->gpuData().atlas.z == 0.0f);
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("ShadowFeature: a nearer dedicated shadow takes the tile of a farther one, whose caster is back in the cascades at once (API-14)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings(); // deux cascades de 256 : deux places de 256 de reste
+            settings.dedicatedResolution = 256;
+            settings.cascadeUpdateInterval = {50, 50, 50, 50};
+            settings.maxViewUpdatesPerFrame = 1;
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            const rd::Aabb bounds{{-6, 2, -2}, {-2, 2, 2}};
+            const auto add = [&](std::uint64_t group, glm::vec3 center, float radius) {
+                auto id = scene.shadows->addMeshCaster(scene.caster, bounds, rd::CasterMobility::kStatic);
+                REQUIRE(id.has_value());
+                REQUIRE(scene.shadows->setCasterDedicated(*id, group, center, radius).has_value());
+            };
+            add(1, {-4.0f, 2.0f, 0.0f}, 3.0f); // la plus lointaine (caméra en (0, 10, 0))
+            add(2, {3.0f, 2.0f, 0.0f}, 3.5f);
+            scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
+            scene.frame();
+            rd::ShadowStats s = scene.frame(); // budget d'une vue : les deux cascades sont dessinées
+            CHECK(s.dedicatedViews == 2);
+            const rd::ShadowGpuData &g = scene.shadows->gpuData();
+            const float farTexel = std::min(g.dedicated[0].params.x, g.dedicated[1].params.x); // le plus petit rayon
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+
+            add(3, {0.0f, 6.0f, 0.0f}, 4.0f); // la plus proche
+            s = scene.frame();
+            CHECK(s.dedicatedViews == 2);
+            CHECK(s.dedicatedDropped == 1);
+            for (std::uint32_t i = 0; i < 2; ++i) // celle de la plus lointaine n'y est plus
+            {
+                CHECK(scene.shadows->gpuData().dedicated[i].params.x > farTexel * 1.05f);
+            }
+            CHECK(s.viewsUpdated == 4); // les deux dédiées et les deux cascades, malgré l'intervalle et le budget
+            CHECK(s.deferred == 0);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("Spot shadow in two pictures: each is compared in the pose it was drawn from (budget) (API-14)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.maxViewUpdatesPerFrame = 1;
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            REQUIRE(scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kMovable).has_value());
+            const std::string fs = R"(#version 450
+#define OROSMO_SHADOWS 1
+layout(location = 0) in vec3 normal;
+layout(location = 1) in vec3 crntPos;
+layout(location = 2) in vec3 color;
+layout(location = 0) out vec4 FragColor;
+layout(set = 0, binding = 0, std140) uniform CamBlock { vec3 position; mat4 matrix; } camera;
+#include "shadow_receiver.glsl"
+void main()
+{
+    float s = orosmoLightShadow(0, crntPos, normalize(normal), vec3(0.0, 1.0, 0.0), camera.position);
+    FragColor = vec4(s, 0.0, 0.0, 1.0);
+}
+)";
+            auto program = scene.library->graphicsFromSource("shadow-visibility-split", readText(shaderDir() / "mesh.vert"), fs, {});
+            INFO((program ? std::string() : program.error().message));
+            REQUIRE(program.has_value());
+            auto g = rd::Mesh::create(*scene.gpu.device, quadData(-10, -10, 10, 10, 0.0f, 0.5f, "probe"));
+            REQUIRE(g.has_value());
+            rd::Mesh probe = std::move(*g);
+            probe.setProgram(*program);
+            probe.setMaterialGroup(scene.shadows->receiverGroup());
+
+            rd::Light spot = rd::spotLight({-4, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(30.0f)), 0.95f, 0.0f, 0.0f);
+            spot.shadowMode = rd::ShadowMode::kDynamic;
+            scene.lights.addLight(spot);
+            REQUIRE(scene.lights.upload().has_value());
+            // Image mobile plus grande : servie en premier, donc la plus ancienne après les deux premières images.
+            scene.shadows->setLightParams(0, {.maxResolution = 128, .spotNear = 0.5f, .spotRange = 30.0f, .splitMoving = true, .movingResolution = 256});
+            scene.frame(&probe);
+            scene.frame(&probe);
+            CHECK(scene.red(-4.0f, 0.0f) == 0);
+            spot.position = {-4, 16, 0};
+            REQUIRE(scene.lights.setLight(0, spot).has_value());
+            REQUIRE(scene.lights.upload().has_value());
+            const rd::ShadowStats s = scene.frame(&probe);
+            CHECK(s.viewsUpdated == 1);
+            CHECK(s.deferred == 1);
+            CHECK(scene.red(-4.0f, 0.0f) == 0);
             scene.gpu.expectNoValidationErrors();
         }
     }

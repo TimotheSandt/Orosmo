@@ -6,6 +6,7 @@
 #include "rhi/gpu_fixture.hpp"
 
 #include <orosmo/renderer/camera.hpp>
+#include <orosmo/renderer/instance_batch.hpp>
 #include <orosmo/renderer/instance_renderer.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/mesh.hpp>
@@ -14,6 +15,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <cstring>
 #include <filesystem>
 
 namespace fs = std::filesystem;
@@ -113,6 +115,20 @@ glm::mat4 at(float x, float y, float z = -5.0f) { return glm::translate(glm::mat
 
 TEST_SUITE("renderer/instancing")
 {
+    TEST_CASE("setReceivesShadows on a GpuInstance: one bit (normal[1].w), the normal matrix and the dither untouched (API-24)")
+    {
+        rd::GpuInstance instance = rd::makeGpuInstance(at(1.0f, 2.0f), {1, 0, 0, 1}, 0.5f);
+        CHECK(rd::receivesShadows(instance)); // the default
+        const rd::GpuInstance before = instance;
+        rd::setReceivesShadows(instance, false);
+        CHECK_FALSE(rd::receivesShadows(instance));
+        CHECK(instance.normal[1].w == 1.0f);
+        CHECK(glm::vec3(instance.normal[1]) == glm::vec3(before.normal[1]));
+        CHECK(instance.normal[0] == before.normal[0]); // w : dither
+        rd::setReceivesShadows(instance, true);
+        CHECK(std::memcmp(&instance, &before, sizeof instance) == 0);
+    }
+
     TEST_CASE("InstanceRenderer: each instance has its own transform and color; one draw call per (mesh, material) batch (REN-28)")
     {
         FOR_EACH_BACKEND(backend)

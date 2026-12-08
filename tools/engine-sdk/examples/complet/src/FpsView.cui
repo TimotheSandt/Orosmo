@@ -1,0 +1,22 @@
+// Le compteur d'images, dessiné par un Monitor par-dessus toutes les scènes.
+import "orosmo/ui"
+import "fps_state.hpp"
+
+view FpsView {
+    @Mutable var state: FpsState
+
+    Overlay {
+        Panel {
+            Label("\(state.images)").id("images")
+            Label("\(state.details)").variant("caption").id("details")
+            Label("\(state.scene)").variant("caption").id("scene")
+            Label("\(state.dessins)").variant("caption").id("dessins")
+            Label("\(state.physique)").variant("caption").id("physique")
+            Label("\(state.temps)").variant("caption").id("temps")
+        }
+        .width(420)
+        .height(.fit)
+        .margin(12)
+        .align(.end)
+    }
+}

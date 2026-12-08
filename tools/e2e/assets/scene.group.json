@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "name": "scene",
+  "defaults": {
+    "shadow": {
+      "maxDistance": 30
+    }
+  },
+  "objects": [
+    "props/quad.object.json",
+    {
+      "ref": "props/cube.object.json",
+      "position": [
+        3,
+        0,
+        0
+      ]
+    }
+  ]
+}

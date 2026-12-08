@@ -10,6 +10,15 @@
 
 #define OROSMO_SHADOW_CASCADES 4
 #define OROSMO_SHADOW_SPOTS 8
+#define OROSMO_SHADOW_DEDICATED 128
+
+// Tuile de plus (casters mobiles d'une lumière à deux résolutions, ombre dédiée) : orosmo::renderer::ShadowTileData.
+struct OrosmoShadowTile
+{
+    mat4 matrix;
+    vec4 rect;
+    vec4 params;
+};
 
 layout(set = 1, binding = 6) uniform sampler2DShadow orosmoShadowAtlas;
 
@@ -20,13 +29,20 @@ layout(set = 1, binding = 7, std140) uniform OrosmoShadowBlock
     vec4 cascadeParams[OROSMO_SHADOW_CASCADES]; // x : texel (m), y : 1 / profondeur couverte (m), z : 1 si dessinée
     vec4 directional;                           // x : index de la lumière (-1 : aucune), y : cascades, z, w : fondu (m)
     vec4 filtering;                                // x : rayon PCF, y : biais constant, z : biais de pente, w : décalage normal (texels)
-    vec4 atlas;                                 // x : 1 / taille, y : taille, z : projecteurs
+    vec4 atlas;                                 // x : 1 / taille, y : taille, z : projecteurs, w : ombres dédiées
     mat4 spotMatrix[OROSMO_SHADOW_SPOTS];       // repère des shaders -> clip (u, v après division par w)
     vec4 spotRect[OROSMO_SHADOW_SPOTS];
     vec4 spotParams[OROSMO_SHADOW_SPOTS];       // x : index de la lumière, y : proche, z : lointain, w : texel à 1 m
     vec4 spotPosition[OROSMO_SHADOW_SPOTS];     // xyz : position (repère des shaders), w : début du fondu (distance à la caméra)
     vec4 spotDirection[OROSMO_SHADOW_SPOTS];    // xyz : direction, w : fin du fondu
+    OrosmoShadowTile cascadeMoving[OROSMO_SHADOW_CASCADES];
+    OrosmoShadowTile spotMoving[OROSMO_SHADOW_SPOTS];
+    OrosmoShadowTile dedicated[OROSMO_SHADOW_DEDICATED];
 } orosmoShadows;
+
+// API-24 : réglages d'ombre de l'objet (shadow_flags.glsl) ; bit 0 : l'objet ne reçoit pas d'ombre. Un bit par dessin, pas de
+// variante de pipeline.
+#include "shadow_flags.glsl"
 
 bool orosmoInsideTile(vec2 uv, vec4 rect, float margin)
 {
@@ -38,10 +54,32 @@ float orosmoFade(float distanceToEye, float fadeStart, float fadeEnd)
     return saturate((fadeEnd - distanceToEye) / max(fadeEnd - fadeStart, 1e-4));
 }
 
+// Visibilité dans une tuile orthographique (cascade ou ombre dédiée) ; 1 hors de la tuile. `extend` : l'ombre se prolonge au-delà de
+// la profondeur couverte (ombre dédiée, cadrée sur l'objet seul).
+float orosmoOrthoTile(mat4 matrix, vec4 rect, vec4 params, vec3 position, vec3 n, float nDotL, float margin, bool extend)
+{
+    const vec3 p = position + n * (orosmoShadows.filtering.w * params.x);
+    vec3 coord = (matrix * vec4(p, 1.0)).xyz;
+    if (!orosmoInsideTile(coord.xy, rect, margin) || coord.z < 0.0 || (!extend && coord.z > 1.0))
+    {
+        return 1.0;
+    }
+    coord.z -= shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * params.x * params.y;
+    if (extend)
+    {
+        coord.z = min(coord.z, 0.99999); // au-delà de la vue : derrière tout ce qu'elle contient, devant le fond effacé (1)
+    }
+    return shadowPcf(orosmoShadowAtlas, coord, vec2(orosmoShadows.atlas.x), int(orosmoShadows.filtering.x));
+}
+
 // Visibilité (1 = éclairé) de la lumière `lightIndex` (index dans le tampon des lumières) au point `position`, de normale `n`
 // (normalisée) ; `toLight` : vers la lumière (directionnelle) ; `eye` : position de la caméra (repère des shaders).
 float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec3 eye)
 {
+    if ((shadowFlags & 1u) != 0u) // ne reçoit pas : aucune image d'ombre (cascades, deux résolutions, dédiées, projecteurs)
+    {
+        return 1.0;
+    }
     const int radius = int(orosmoShadows.filtering.x);
     const float margin = (float(radius) + 1.0) * orosmoShadows.atlas.x;
     const vec2 texel = vec2(orosmoShadows.atlas.x);
@@ -55,6 +93,7 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
         }
         const float nDotL = saturate(dot(n, toLight));
         const int count = int(orosmoShadows.directional.y);
+        float visibility = 1.0;
         // Première cascade (la plus fine) qui contient le point, PCF compris ; une cascade pas encore dessinée est sautée.
         for (int c = 0; c < count; ++c)
         {
@@ -70,9 +109,32 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
                 continue;
             }
             coord.z -= shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * params.x * params.y;
-            return mix(1.0, shadowPcf(orosmoShadowAtlas, coord, texel, radius), fade);
+            visibility = shadowPcf(orosmoShadowAtlas, coord, texel, radius);
+            break;
         }
-        return 1.0;
+        // Deux résolutions : à l'ombre si l'une des deux images le dit. L'image des casters mobiles a son propre cadrage : la
+        // première cascade qui contient le point dans la sienne.
+        for (int c = 0; c < count; ++c)
+        {
+            const OrosmoShadowTile moving = orosmoShadows.cascadeMoving[c];
+            if (moving.params.z == 0.0)
+            {
+                continue;
+            }
+            const vec3 coord = (moving.matrix * vec4(position + n * (orosmoShadows.filtering.w * moving.params.x), 1.0)).xyz;
+            if (orosmoInsideTile(coord.xy, moving.rect, margin) && coord.z >= 0.0 && coord.z <= 1.0)
+            {
+                visibility = min(visibility, orosmoOrthoTile(moving.matrix, moving.rect, moving.params, position, n, nDotL, margin, false));
+                break;
+            }
+        }
+        const int dedicated = int(orosmoShadows.atlas.w);
+        for (int d = 0; d < dedicated; ++d)
+        {
+            visibility = min(visibility, orosmoOrthoTile(orosmoShadows.dedicated[d].matrix, orosmoShadows.dedicated[d].rect,
+                                                         orosmoShadows.dedicated[d].params, position, n, nDotL, margin, true));
+        }
+        return mix(1.0, visibility, fade);
     }
     const int spots = int(orosmoShadows.atlas.z);
     for (int s = 0; s < spots; ++s)
@@ -107,7 +169,25 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
         const float d = max(dot(p - origin, axis) - shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * texelWorld,
                             params.y);
         const float ref = params.z * (d - params.y) / (d * (params.z - params.y));
-        return mix(1.0, shadowPcf(orosmoShadowAtlas, vec3(uv, ref), texel, radius), fade);
+        float visibility = shadowPcf(orosmoShadowAtlas, vec3(uv, ref), texel, radius);
+        const OrosmoShadowTile moving = orosmoShadows.spotMoving[s];
+        // Deux résolutions : image des casters mobiles, comparée dans SA pose (sous budget, les deux images peuvent dater
+        // d'instants différents) : le w de son clip est la profondeur le long de son axe.
+        const float movingDepth = moving.params.w != 0.0 ? (moving.matrix * vec4(position, 1.0)).w : 0.0;
+        if (movingDepth > moving.params.y && movingDepth < moving.params.z)
+        {
+            const float movingTexel = moving.params.x * movingDepth;
+            const vec3 q = position + n * (orosmoShadows.filtering.w * movingTexel);
+            const vec4 movingClip = moving.matrix * vec4(q, 1.0);
+            if (movingClip.w > 0.0 && orosmoInsideTile(movingClip.xy / movingClip.w, moving.rect, margin))
+            {
+                const float dm = max(movingClip.w - shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * movingTexel,
+                                     moving.params.y);
+                const float movingRef = moving.params.z * (dm - moving.params.y) / (dm * (moving.params.z - moving.params.y));
+                visibility = min(visibility, shadowPcf(orosmoShadowAtlas, vec3(movingClip.xy / movingClip.w, movingRef), texel, radius));
+            }
+        }
+        return mix(1.0, visibility, fade);
     }
     return 1.0;
 }
