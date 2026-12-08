@@ -144,16 +144,34 @@ jobs:
           key: cargo-linux-${{ hashFiles('tools/Cargo.lock') }}
           restore-keys: cargo-linux-
 
+      # .deb gardés d'un run à l'autre : le miroir d'Ubuntu descend parfois à 30 ko/s (29 min pour 55 Mo, 2026-12-08).
+      - name: Restore apt archives
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .apt-archives
+          key: apt-linux-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: apt-linux-${{ runner.arch }}-
       - name: Install system packages (apt)
         run: |
+          mkdir -p .apt-archives/partial
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$PWD/.apt-archives" -o APT::Keep-Downloaded-Packages=true \
             build-essential cmake python3 pkg-config curl zip unzip tar git \
             autoconf autoconf-archive automake libtool \
             libwayland-dev libxkbcommon-dev wayland-protocols libglm-dev libstb-dev libshaderc-dev glslc doctest-dev \
             libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
             libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             xvfb libgl1-mesa-dri mesa-vulkan-drivers ccache
+      - name: Prepare apt archives for the cache
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" .apt-archives && rm -f .apt-archives/lock
+      - name: Save apt archives (cache)
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .apt-archives
+          key: apt-linux-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
 
       - name: Bootstrap vcpkg
         run: |
@@ -290,16 +308,34 @@ jobs:
           key: cargo-linux-arm64-${{ hashFiles('tools/Cargo.lock') }}
           restore-keys: cargo-linux-arm64-
 
+      # .deb gardés d'un run à l'autre : le miroir d'Ubuntu descend parfois à 30 ko/s (29 min pour 55 Mo, 2026-12-08).
+      - name: Restore apt archives
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .apt-archives
+          key: apt-linux-arm64-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: apt-linux-arm64-${{ runner.arch }}-
       - name: Install system packages (apt)
         run: |
+          mkdir -p .apt-archives/partial
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$PWD/.apt-archives" -o APT::Keep-Downloaded-Packages=true \
             build-essential cmake ninja-build python3 pkg-config curl zip unzip tar git \
             autoconf autoconf-archive automake libtool \
             libwayland-dev libxkbcommon-dev wayland-protocols libglm-dev libstb-dev libshaderc-dev glslc doctest-dev \
             libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
             libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             xvfb libgl1-mesa-dri mesa-vulkan-drivers ccache
+      - name: Prepare apt archives for the cache
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" .apt-archives && rm -f .apt-archives/lock
+      - name: Save apt archives (cache)
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .apt-archives
+          key: apt-linux-arm64-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
 
       - name: Bootstrap vcpkg
         run: |
@@ -387,16 +423,34 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # branch stable, pinned: the branch moves
         with:
           toolchain: stable
+      # .deb gardés d'un run à l'autre : le miroir d'Ubuntu descend parfois à 30 ko/s (29 min pour 55 Mo, 2026-12-08).
+      - name: Restore apt archives
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .apt-archives
+          key: apt-sanitizer-parts-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: apt-sanitizer-parts-${{ runner.arch }}-
       - name: Install system packages (apt)
         run: |
+          mkdir -p .apt-archives/partial
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$PWD/.apt-archives" -o APT::Keep-Downloaded-Packages=true \
             build-essential cmake python3 pkg-config curl zip unzip tar git \
             autoconf autoconf-archive automake libtool \
             libwayland-dev libxkbcommon-dev wayland-protocols libglm-dev libstb-dev libshaderc-dev glslc doctest-dev \
             libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
             libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             xvfb libgl1-mesa-dri mesa-vulkan-drivers ccache
+      - name: Prepare apt archives for the cache
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" .apt-archives && rm -f .apt-archives/lock
+      - name: Save apt archives (cache)
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .apt-archives
+          key: apt-sanitizer-parts-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
       - name: Bootstrap vcpkg
         run: |
           git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" --depth=1
@@ -476,16 +530,34 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # branch stable, pinned: the branch moves
         with:
           toolchain: stable
+      # .deb gardés d'un run à l'autre : le miroir d'Ubuntu descend parfois à 30 ko/s (29 min pour 55 Mo, 2026-12-08).
+      - name: Restore apt archives
+        id: apt-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .apt-archives
+          key: apt-tsan-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
+          restore-keys: apt-tsan-${{ runner.arch }}-
       - name: Install system packages (apt)
         run: |
+          mkdir -p .apt-archives/partial
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends \
+          sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$PWD/.apt-archives" -o APT::Keep-Downloaded-Packages=true \
             build-essential cmake python3 pkg-config curl zip unzip tar git \
             autoconf autoconf-archive automake libtool \
             libwayland-dev libxkbcommon-dev wayland-protocols libglm-dev libstb-dev libshaderc-dev glslc doctest-dev \
             libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
             libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             ccache
+      - name: Prepare apt archives for the cache
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" .apt-archives && rm -f .apt-archives/lock
+      - name: Save apt archives (cache)
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .apt-archives
+          key: apt-tsan-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
       - name: Bootstrap vcpkg
         run: |
           git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" --depth=1
