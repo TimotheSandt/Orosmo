@@ -110,14 +110,15 @@ Les mesures de performance comparées se font avec `tools/perf_compare.py` ([Mes
 
 ## Intégration continue
 
-`.github/workflows/ci.yml` à chaque poussée :
+`.github/workflows/ci.yml` à chaque poussée. Une PR (ou une poussée) qui ne change que `site/`, le Markdown de `docs/`
+(hors `docs/BASELINE/`) ou le Markdown de la racine ne lance que les contrôles du dépôt (tâche « Docs only ») :
 
 | Tâche | Contenu |
 | --- | --- |
 | Linux x64 | `make check`, build debug `-Werror`, `make demo-test` (Mesa llvmpipe et lavapipe sous Xvfb), `make cui-test`, capture et comparaison à la référence, capture sans fenêtre identique à la capture fenêtrée, tests Python, `make demo-capture`, `make e2e-init` (paquet avec `deps/` extrait en lecture seule, `orosmo init`, compilation sans vcpkg, lancement). |
 | Linux arm64 | Build debug et `make demo-test`. |
-| Linux x64 ASan + UBSan | `make demo-test SANITIZE=address,undefined`. |
-| Windows x64 (MinGW), macOS arm64 | Build debug et `make demo-test` par vcpkg, `make e2e-init` sans lancement graphique (`E2E_RUN_GRAPHICS=0`) ; bloquants. Sans `ENGINE_TEST_REQUIRE_GPU`, un test GPU sans pilote y est sauté. |
+| Linux x64 ASan + UBSan | `make demo-test SANITIZE=address,undefined`, en quatre parties parallèles (`renderer/*`, les autres suites, puis `app/simple/gpu` en deux) ; la tâche « Linux x64 (ASan + UBSan tests) » n'est verte que si les quatre le sont. |
+| Windows x64 (MinGW), macOS arm64, macOS x64 (Intel) | Build debug et `make demo-test` par vcpkg, `make e2e-init` sans lancement graphique (`E2E_RUN_GRAPHICS=0`) ; bloquants. Sans `ENGINE_TEST_REQUIRE_GPU`, un test GPU sans pilote y est sauté. |
 
 Les pilotes logiciels de la CI n'ont pas toutes les capacités d'un GPU : un test qui ne passe qu'en CI se reproduit avec la
 même version de Mesa et `LIBGL_ALWAYS_SOFTWARE=1`. Le GPU, le pilote et les mesures de référence sont notés dans
