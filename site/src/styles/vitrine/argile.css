@@ -145,8 +145,8 @@ main { counter-reset: sec; } .section--num { counter-increment: sec; }
 .pill--partiel::before { background: linear-gradient(90deg, currentColor 50%, transparent 50%); border: 1.5px solid currentColor; }
 .pill--absent, .pill--prevu { color: var(--muted); }
 .pill--absent::before, .pill--prevu::before { background: transparent; border: 1.5px solid currentColor; }
-.pill--inedit { color: var(--accent); }
-.pill--inedit::before { border-radius: 2px; transform: rotate(45deg); }
+.pill--nouveau { color: var(--accent); }
+.pill--nouveau::before { border-radius: 2px; transform: rotate(45deg); }
 .callout { border-radius: var(--r-m); padding: var(--s-4) var(--s-5); margin: var(--s-5) 0; background: color-mix(in srgb, var(--second) 9%, var(--card)); border: 1px solid color-mix(in srgb, var(--second) 45%, transparent); border-left: 6px solid var(--second); }
 .callout--caution { background: color-mix(in srgb, var(--accent) 8%, var(--card)); border-color: color-mix(in srgb, var(--accent) 45%, transparent); border-left-color: var(--accent); }
 .callout--try { background: color-mix(in srgb, var(--cote) 7%, var(--card)); border-color: color-mix(in srgb, var(--cote) 40%, transparent); border-left-color: var(--cote); }

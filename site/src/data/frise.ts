@@ -6,7 +6,7 @@ export const FRISE_ACCUEIL = [
   { datetime: '2025-08-19', date: 'août 2025', texte: 'Commencé par l’auteur, avec OpenGL.', tampon: 'L’auteur', classe: '', classeTampon: '' },
   { datetime: '2026-05-16', date: 'mai 2026', texte: 'Arrêté : l’IA utilisée sans cadre, un code sans cohérence.', tampon: 'En pause', classe: 'is-pause', classeTampon: 'pause' },
   { datetime: '2026-11-16', date: '16 nov. 2026', texte: 'Repris avec Claude, sous sa direction, avec des règles écrites.', tampon: 'Auteur + Claude', classe: 'is-repris', classeTampon: 'ia' },
-  { datetime: '2026-12', date: 'déc. 2026', texte: 'Les scènes, le son, le rechargement en direct (pas encore publiés).', tampon: 'En cours', classe: 'is-now', classeTampon: '' },
+  { datetime: '2026-12', date: 'déc. 2026', texte: 'Les scènes, le son, le rechargement en direct, le calcul sur le GPU : la 0.8.0.', tampon: 'En cours', classe: 'is-now', classeTampon: '' },
 ];
 
 /** Couture de la page Histoire : plus de repères (code en ligne autorisé dans `html`). */
@@ -17,5 +17,5 @@ export const FRISE_HISTOIRE = [
   { datetime: '2026-06', date: 'mai → nov. 2026', html: 'pause, puis arrêt', classe: 'is-pause' },
   { datetime: '2026-11-16', date: '16 nov. 2026', html: 'reprise : nettoyage, spécification écrite', classe: '' },
   { datetime: '2026-11-28', date: '18 → 28 nov.', html: 'de <code>v0.1.0</code> à <code>v0.7.0</code>', classe: '' },
-  { datetime: '2026-12', date: 'déc. 2026', html: 'API simple, son, objets en fichiers (non publiés)', classe: 'is-now' },
+  { datetime: '2026-12', date: 'déc. 2026', html: 'API simple, son, objets en fichiers : <code>v0.8.0</code>', classe: 'is-now' },
 ];

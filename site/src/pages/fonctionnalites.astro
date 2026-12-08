@@ -40,7 +40,7 @@ const couches = [
       <div class="filter" role="group" aria-label="Filtrer par état" data-filter hidden>
         <button type="button" data-value="tout" aria-pressed="true">Tout</button>
         {
-          (['fait', 'partiel', 'inedit'] as const).map((e) => (
+          (['fait', 'partiel', 'nouveau'] as const).map((e) => (
             <button type="button" data-value={e} aria-pressed="false">
               <span class={`pill ${ETATS[e].pill}`}>{ETATS[e].nom}</span>
             </button>

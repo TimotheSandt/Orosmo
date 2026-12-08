@@ -1,10 +1,10 @@
 // Page « Fonctionnalités » de la vitrine. Une fonction n'est marquée « Fait » que si elle l'est dans docs/02 avec sa
-// preuve dans docs/STATUS.md ; « Partiel » de même. « Pas encore publié » : l'API simple (lots API-01 à API-29), développée
-// et testée (docs/STATUS.md, « API simple »), mais dans aucune version publiée. Contenu repris de la maquette Argile v3 et
+// preuve dans docs/STATUS.md ; « Partiel » de même. « Nouveau en 0.8.0 » : l'API simple (lots API-01 à API-42), développée
+// et testée (docs/STATUS.md, « API simple »), publiée en 0.8.0, sans ligne à elle dans docs/02. Contenu repris de la maquette Argile v3 et
 // de la page de documentation qui listait les mêmes fonctions (site/src/content/docs/projet/fonctionnalites.md, avant M15),
 // avec le lien de chaque guide.
 
-export type Etat = 'fait' | 'partiel' | 'inedit';
+export type Etat = 'fait' | 'partiel' | 'nouveau';
 
 export interface Fonction {
   /** Texte (HTML court : code, kbd). */
@@ -30,17 +30,22 @@ export const DOMAINES: Domaine[] = [
     id: 'jeu',
     titre: 'Écrire un jeu',
     icone: '<path d="M8 4h11l6 6v18H8z"/><path d="M19 4v6h6"/><path d="M13 17l-2 2.5 2 2.5M19 17l2 2.5-2 2.5"/>',
-    note: 'L’API simple <code>oro::Game</code> / <code>oro::Scene</code>. Développée et testée (lots API-01 à API-29, OpenGL et Vulkan, sous Linux), elle n’est pas encore dans une version publiée : elle arrive avec la prochaine.',
+    note: 'L’API simple <code>oro::Game</code> / <code>oro::Scene</code>. Développée et testée (lots API-01 à API-42, OpenGL et Vulkan, sous Linux), elle est publiée avec la version 0.8.0.',
     fonctions: [
-      { html: 'Un seul en-tête <code>&lt;orosmo/orosmo.hpp&gt;</code> ; un jeu, ce sont des scènes (<code>start</code>, <code>fixedUpdate</code>, <code>update</code>, <code>stop</code>)', etat: 'inedit', guide: `${API}#une-scène` },
-      { html: 'Formes (<code>cube</code>, <code>sphere</code>, <code>plane</code>), lumières, caméra', etat: 'inedit', guide: `${API}#un-jeu-complet` },
-      { html: 'Actions et axes : clavier, souris, manette', etat: 'inedit', guide: `${API}#actions` },
-      { html: 'Données conservées entre scènes (<code>data&lt;T&gt;()</code>), <code>Monitor</code>, <code>Service</code>, <code>parallelFor</code>', etat: 'inedit', guide: `${API}#monitor--le-surveillant` },
-      { html: 'Ombres réglables par objet ou par groupe, niveaux de détail', etat: 'inedit', guide: `${API}#ombres` },
-      { html: 'Objets et groupes décrits en fichiers (<code>*.object.json</code>, <code>*.group.json</code>), compilés pour la version finale', etat: 'inedit', guide: '/guides/contenus/objets-et-groupes/' },
-      { html: 'Sons déclarés par leur nom, <code>playSound</code>, sons 3D, musique (testés sans carte son, pas encore écoutés en fenêtre)', etat: 'inedit', guide: `${API}#son` },
-      { html: 'Préparer une scène à l’avance (<code>static void preload</code>, <code>prepareScene</code>), écran de chargement', etat: 'inedit', guide: `${API}#préparer-une-scène-sans-figer-le-jeu` },
-      { html: 'Modifier les scènes en direct : <kbd>F5</kbd> recompile et recharge, <code>OROSMO_KEEP</code> garde les valeurs', etat: 'inedit', guide: `${API}#modifier-les-scènes-en-direct` },
+      { html: 'Un seul en-tête <code>&lt;orosmo/orosmo.hpp&gt;</code> ; un jeu, ce sont des scènes (<code>start</code>, <code>fixedUpdate</code>, <code>update</code>, <code>stop</code>)', etat: 'nouveau', guide: `${API}#une-scène` },
+      { html: 'Formes (<code>cube</code>, <code>sphere</code>, <code>plane</code>), lumières, caméra', etat: 'nouveau', guide: `${API}#un-jeu-complet` },
+      { html: 'Actions et axes : clavier, souris, manette', etat: 'nouveau', guide: `${API}#actions` },
+      { html: 'Données conservées entre scènes (<code>data&lt;T&gt;()</code>), <code>Monitor</code>, <code>Service</code>, <code>parallelFor</code>', etat: 'nouveau', guide: `${API}#monitor--le-surveillant` },
+      { html: 'Ombres réglables par objet ou par groupe, niveaux de détail', etat: 'nouveau', guide: `${API}#ombres` },
+      { html: 'Objets et groupes décrits en fichiers (<code>*.object.json</code>, <code>*.group.json</code>), compilés pour la version finale', etat: 'nouveau', guide: '/guides/contenus/objets-et-groupes/' },
+      { html: 'Sons déclarés par leur nom, <code>playSound</code>, sons 3D, musique (testés sans carte son, pas encore écoutés en fenêtre)', etat: 'nouveau', guide: `${API}#son` },
+      { html: 'Préparer une scène à l’avance (<code>static void preload</code>, <code>prepareScene</code>), écran de chargement', etat: 'nouveau', guide: `${API}#préparer-une-scène-sans-figer-le-jeu` },
+      { html: 'Modifier les scènes en direct : <kbd>F5</kbd> recompile et recharge, <code>OROSMO_KEEP</code> garde les valeurs', etat: 'nouveau', guide: `${API}#modifier-les-scènes-en-direct` },
+      { html: 'Charger en arrière-plan (<code>desyncStart</code>, <code>inBackground</code>), préchargement appris en debug', etat: 'nouveau', guide: `${API}#préparer-une-scène-sans-figer-le-jeu` },
+      { html: 'Objet, groupe ou scène sans effet (<code>setActive</code>) ; minuteries (<code>after</code>, <code>repeat</code>, <code>every</code>) ; hasard (<code>oro::random</code>, <code>oro::Random</code>)', etat: 'nouveau', guide: `${API}#garder-un-objet-sans-effet--setactive` },
+      { html: 'Lumières : soleil, point, projecteur, éteintes et rallumées ; objets qui luisent (émission glTF, <code>setGlow</code>) et bloom automatique', etat: 'nouveau', guide: `${API}#projecteurs-lueur-et-bloom-api-40` },
+      { html: 'Animations des modèles : <code>play</code>, animation par défaut, <code>playWhile</code> avec priorité, plusieurs couches', etat: 'nouveau', guide: `${API}#animer-un-modèle` },
+      { html: 'Calcul sur le GPU : <code>compute</code>, <code>gpuBuffer</code>, <code>gpuImage</code>, plan déplacé par une image (<code>heightPlane</code>), effets d’écran', etat: 'nouveau', guide: '/guides/application/calcul-gpu/' },
     ],
   },
   {
@@ -138,7 +143,7 @@ export const DOMAINES: Domaine[] = [
 export const ETATS: Record<Etat, { nom: string; pill: string }> = {
   fait: { nom: 'Fait', pill: 'pill--fait' },
   partiel: { nom: 'Partiel', pill: 'pill--partiel' },
-  inedit: { nom: 'Pas encore publié', pill: 'pill--inedit' },
+  nouveau: { nom: 'Nouveau en 0.8.0', pill: 'pill--nouveau' },
 };
 
 /** Prévu (docs/05-PLAN_PAR_JALONS.md). */

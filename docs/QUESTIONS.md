@@ -925,7 +925,7 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
 
 - **A114. Site vitrine « Argile » et documentation habillée (M15, 2026-12-04 ; décisions par défaut appliquées, à confirmer par l'auteur).** Constat : la maquette Argile v3 (`Orosmo-rapports/M15-propositions/F-argile-v3/`) a été retenue comme base du vrai site, avec les rendus d'Orosmo de `commun/rendus/`. Elle est portée dans `site/` (Astro 7, Starlight 0.43 gardé pour la doc) sur `feat/M15-site`. Choix faits par défaut, chacun réversible :
   1. **Mascotte « Oro »** : nom provisoire, écrit une seule fois (`MASCOTTE` dans `site/src/config.ts`), injecté au build dans les textes, `alt` et `aria-label`.
-  2. **Barre d'avancement proportionnelle** aux vrais totaux de `docs/02`, calculés par `site/scripts/etat.mjs` (`src/data/etat.json`, vérifié en CI par `npm run check-etat`) : Fait 68, Partiel 45, Absent 35 sur 148 lignes suivies, soit **Fait à 46 %** de la bande. Le tampon « Approuvé » tombe à côté.
+  2. **Barre d'avancement proportionnelle** aux vrais totaux de `docs/02`, calculés par `site/scripts/etat.mjs` (`src/data/etat.json`, vérifié en CI par `npm run check-etat`) : Fait 68, Partiel 45, Absent 37 sur 150 lignes suivies (après REN-42 et REN-43, 2026-12-06), soit **Fait à 45 %** de la bande. Le tampon « Approuvé » tombe à côté.
   3. **Thème sombre : nuit chaude `#1C1A18`** seulement ; les variantes « cendre » `#1A1A19` et « veillée » `#23201E` ne sont pas portées. Le choix du thème est partagé avec Starlight (clé `starlight-theme`).
   4. **Les 9 étapes de code** sur l'accueil, en onglets ; chaque ligne est une ligne de l'exemple complet et chaque nom de fonction existe dans `include/orosmo/app/simple*.hpp` ou dans l'exemple (`npm run check-extraits`, en CI).
   5. **Logo « il roule »** : une fois par session (`sessionStorage`), sur la première page de la vitrine ; jamais dans la doc ; rien sous `prefers-reduced-motion`. Tout le texte se lit sans JavaScript.
@@ -935,9 +935,10 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
   9. **« Fait avec Orosmo »** : emplacement « bientôt », sans faux projet ; le remonter avant le code est un déplacement de bloc (commentaire dans `MadeWith.astro`).
 
   Questions ouvertes (reprises de la maquette v3) :
-  - (a) **Barre à 46 % ou « vers les 3/4 »** : garder la proportion vraie (proposé), compter Partiel pour moitié (61 %), ou ne compter qu'un périmètre (l'API simple) ?
+  - (a) **Barre à 45 % ou « vers les 3/4 »** : garder la proportion vraie (proposé), compter Partiel pour moitié (60 %), ou ne compter qu'un périmètre (l'API simple) ?
   - (b) **Mot du tampon** : « Approuvé » (gardé) ou « Vérifié », qui dit mieux ce qui est contrôlé (chaque ligne Fait a son fichier, son test et son résultat) ?
   - (c) **Dates de la frise** (`site/src/data/frise.ts`) : « mai 2026, arrêt » est la date du dernier commit avant la pause (tag `pre-cleanup`), pas forcément celle de l'arrêt ; la période « IA sans cadre » n'a pas de date ; « déc. 2026 » pour l'API simple alors que API-01 date du 29 novembre ; `v0.7.0` : un tag local existe mais `docs/STATUS.md` dit « préparée, ni tag ni release ».
   - (d) **9 ou 5 étapes** de code sur l'accueil (jeu, scène, préparer, sons, en direct), les 9 allant dans la doc ?
   - (e) **Le nom « Oro »** : le garder ?
   - (f) **Sources des rendus** : les ranger dans le dépôt (`tools/site-rendus/`) pour qu'un clone puisse refaire les images (G737) ?
+  - (g) **Troisième état de la page Fonctionnalités** (2026-12-08, après la fusion du jalon API simple dans `main`) : « Pas encore publié » devient **« Nouveau en 0.8.0 »** (`nouveau`), pour les fonctions de l'API simple, publiées en 0.8.0 mais sans ligne à elles dans `docs/02` ; lots 30 à 42 ajoutés (arrière-plan, `setActive`, minuteries, lumières et lueur, animations, calcul GPU). Autre choix : les passer en « Fait » après avoir ajouté leurs lignes à `docs/02`.
