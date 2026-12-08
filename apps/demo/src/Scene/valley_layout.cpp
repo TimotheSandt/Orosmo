@@ -335,7 +335,12 @@ vec2 randomDirection(orosmo::core::Random &rng)
 {
     for (;;)
     {
-        const vec2 v(rng.range(-1.0f, 1.0f), rng.range(-1.0f, 1.0f));
+        // Tirages nommés, dans un ordre écrit : l'ordre d'évaluation des arguments d'un appel n'est pas fixé par le C++
+        // (GCC x86-64 : de droite à gauche ; Clang, GCC aarch64 et MinGW : autre), et la vallée doit être la même partout.
+        // Ordre gardé : celui de GCC x86-64, pour garder la vallée des captures (empreinte kDayFingerprint inchangée).
+        const float y = rng.range(-1.0f, 1.0f);
+        const float x = rng.range(-1.0f, 1.0f);
+        const vec2 v(x, y);
         const float len2 = glm::dot(v, v);
         if (len2 > 0.04f && len2 <= 1.0f)
         {
@@ -874,12 +879,19 @@ ValleyGeometry buildValley(ValleyMood mood, std::uint64_t seed)
     const std::array<vec2, 9> houseSpots{{{-6.0f, -2.0f}, {1.0f, -7.0f}, {7.5f, -1.0f}, {-1.5f, 5.0f}, {6.0f, 7.0f}, {-8.5f, 7.5f}, {11.0f, -9.0f}, {-3.0f, -12.0f}, {13.0f, 4.0f}}};
     for (const vec2 &spot : houseSpots)
     {
-        const vec2 axis = glm::normalize(vec2(0.25f, -1.0f) + vec2(rng.range(-0.35f, 0.35f), rng.range(-0.2f, 0.2f)));
+        // Tirages nommés dans l'ordre de GCC x86-64 (voir randomDirection).
+        const float axisY = rng.range(-0.2f, 0.2f);
+        const float axisX = rng.range(-0.35f, 0.35f);
+        const vec2 axis = glm::normalize(vec2(0.25f, -1.0f) + vec2(axisX, axisY));
         const bool dark = rng.nextFloat() < 0.4f;
         const vec3 roof = dark ? kClayDark : kClay;
         const vec3 wall = rng.nextFloat() < 0.75f ? kCream : (kCream + (kClayLight - kCream) * 0.4f);
-        addHouse(props, glow, noise, village + spot + vec2(rng.range(-0.8f, 0.8f), rng.range(-0.8f, 0.8f)), axis, rng.range(4.2f, 6.0f),
-                 rng.range(3.2f, 4.0f), rng.range(2.4f, 3.0f), roof, wall, rng);
+        const float wallHeight = rng.range(2.4f, 3.0f);
+        const float width = rng.range(3.2f, 4.0f);
+        const float length = rng.range(4.2f, 6.0f);
+        const float offsetY = rng.range(-0.8f, 0.8f);
+        const float offsetX = rng.range(-0.8f, 0.8f);
+        addHouse(props, glow, noise, village + spot + vec2(offsetX, offsetY), axis, length, width, wallHeight, roof, wall, rng);
         ++g.houses;
     }
 
@@ -897,8 +909,9 @@ ValleyGeometry buildValley(ValleyMood mood, std::uint64_t seed)
             {
                 const vec2 p = a + dir * s + normal * rng.range(-0.35f, 0.35f);
                 const float r = rng.range(0.38f, 0.55f);
-                addPrism(props, {p.x, heightAt(noise, p.x, p.y) - 0.12f, p.y}, r, 0.3f, randomDirection(rng),
-                         jitterColor(kCream * 0.62f + kOchre * 0.12f, rng, 0.08f));
+                const vec3 stone = jitterColor(kCream * 0.62f + kOchre * 0.12f, rng, 0.08f);
+                const vec2 turn = randomDirection(rng);
+                addPrism(props, {p.x, heightAt(noise, p.x, p.y) - 0.12f, p.y}, r, 0.3f, turn, stone);
             }
         }
     }
