@@ -6,17 +6,67 @@
 #include "Scene/valley_layout.hpp"
 #include "launch_options.hpp"
 
+#include <orosmo/core/hash.hpp>
+
 #include <glm/glm.hpp>
 
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <utility>
 
 namespace
 {
 // Empreinte de buildValley(kDay, kValleySeed), mesurée sur Linux x64 (GCC 13, -O3) : à mettre à jour (et à justifier) si le
 // paysage change volontairement.
 constexpr std::uint64_t kDayFingerprint = 0x27a6043382589cd7u;
+
+// Empreinte d'une partie seulement : affichée quand l'empreinte totale diffère, pour savoir sur une autre plateforme quelle
+// partie a changé (relief seul, puis chaque maillage). Valeurs de Linux x64 (GCC 13.3, -O3, 2026-12-08) : relief
+// 0x7a41afec5ad98783, 609 arbres, 9 maisons, 4 lanternes ; ground 0xab7721808224716e, props 0xdfd51b729f3901c3,
+// water 0x5cbb2ea75dbb73dd, glow 0x0e920495fa58039b, backdrop 0x62866d3c62b32a92.
+std::uint64_t partFingerprint(const orosmo::renderer::MeshBuilder &builder)
+{
+    orosmo::core::Fnv1a h;
+    for (const orosmo::renderer::MeshVertex &v : builder.vertices())
+    {
+        for (int k = 0; k < 3; ++k)
+        {
+            h.f32(v.position[k]);
+            h.f32(v.normal[k]);
+        }
+        for (int k = 0; k < 4; ++k)
+        {
+            h.f32(v.color[k]);
+        }
+    }
+    for (const std::uint32_t i : builder.indices())
+    {
+        h.u64(i);
+    }
+    return h.value();
+}
+
+void printParts(const demo::ValleyGeometry &g)
+{
+    orosmo::core::Fnv1a relief;
+    for (int z = -200; z <= 200; z += 5)
+    {
+        for (int x = -200; x <= 200; x += 5)
+        {
+            relief.f32(demo::valleyHeight(static_cast<float>(x), static_cast<float>(z)));
+        }
+    }
+    std::printf("valley parts: relief 0x%016llx, trees %u, houses %u, lanterns %zu\n", static_cast<unsigned long long>(relief.value()),
+                g.trees, g.houses, g.lanterns.size());
+    const std::pair<const char *, const orosmo::renderer::MeshBuilder *> parts[] = {
+        {"ground", &g.ground}, {"props", &g.props}, {"water", &g.water}, {"glow", &g.glow}, {"backdrop", &g.backdrop}};
+    for (const auto &[name, builder] : parts)
+    {
+        std::printf("valley part %s: %u vertices, %u indices, 0x%016llx\n", name, static_cast<unsigned>(builder->vertexCount()),
+                    static_cast<unsigned>(builder->indexCount()), static_cast<unsigned long long>(partFingerprint(*builder)));
+    }
+}
 
 bool unitNormals(const orosmo::renderer::MeshBuilder &builder)
 {
@@ -45,10 +95,12 @@ TEST_SUITE("demo/valley")
 
     TEST_CASE("the fingerprint of the default valley is frozen on every platform")
     {
-        const std::uint64_t value = demo::valleyFingerprint(demo::buildValley(demo::ValleyMood::kDay));
+        const demo::ValleyGeometry day = demo::buildValley(demo::ValleyMood::kDay);
+        const std::uint64_t value = demo::valleyFingerprint(day);
         if (value != kDayFingerprint)
         {
             std::printf("valley fingerprint: 0x%016llx\n", static_cast<unsigned long long>(value));
+            printParts(day);
         }
         CHECK(value == kDayFingerprint);
     }
