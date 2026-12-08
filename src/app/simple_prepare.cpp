@@ -12,6 +12,7 @@
 #include <orosmo/assets/texture_cache.hpp>
 #include <orosmo/audio/clip.hpp>
 #include <orosmo/core/log.hpp>
+#include <orosmo/core/parse.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/texture.hpp>
@@ -1477,9 +1478,14 @@ std::optional<Game::DesyncDelay> Game::parseDesyncDelay(std::string_view value)
         delay.never = true;
         return delay;
     }
+    // core::parseDouble et non std::from_chars : les flottants de from_chars manquent dans la libc++ des cibles macOS
+    // anciennes (runner macOS Intel de la release, G891).
     const auto number = [](std::string_view text, double &out) {
-        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), out);
-        return error == std::errc{} && end == text.data() + text.size() && std::isfinite(out) && out >= 0.0;
+        const std::optional<double> parsed = orosmo::core::parseDouble(text);
+        if (!parsed)
+            return false;
+        out = *parsed;
+        return std::isfinite(out) && out >= 0.0;
     };
     if (const std::size_t dots = value.find(".."); dots != std::string_view::npos)
     {
