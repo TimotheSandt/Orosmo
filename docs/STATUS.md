@@ -32,6 +32,25 @@ Mis à jour pour le site du jalon M15 (vitrine « Argile », 2026-12-04, `feat/M
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
 
+## M10 lot L2 : lumières de surface (REN-42)
+
+Branche `feat/M10-L2-lumieres-surface` (depuis `milestone/M10`), 2026-12-09. Linux, GCC 13.3, Mesa (Vulkan et OpenGL).
+Décisions à confirmer : A131 (table LTC dans le tampon des lumières, unités, portée, ombre approchée, noms). Limites : G910 à G915.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Rectangle et disque (`LightType::kRect`, `kDisk`) | Fait | `include/orosmo/renderer/area_light.hpp` (`rectLight`, `diskLight`, `RectLightDesc`, `DiskLightDesc`, `areaLightPolygon`), `src/renderer/area_light.cpp` ; suite doctest `renderer/area-light` (`tests/renderer/area_light_tests.cpp`) : 7 cas, 304 assertions |
+| LTC (Heitz et al. 2016) : spéculaire GGX et diffus | Fait (précision : G912) | `shaders/rhi/area_lights.glsl` (`ltcIntegrate`, `areaLightIntegrals`), branches de `mesh_pbr.frag`, `mesh.frag`, `simple_height.frag` ; table `src/renderer/ltc_table.cpp` générée par `tools/ltc_fit.py --size 32 --samples 32` ; facteur de forme à 10⁻⁴ près des formules analytiques, intégration par polygone à 0,2 % de l'intégrale numérique de la LTC, norme à 2 % ; spéculaire à 1–10 % de GGX dans le lobe (rétrodiffusion rasante : G912) ; GLSL identique au CPU (calcul GPU, 1e-3) |
+| Agencement GPU | Fait | `GpuLight` 112 octets (`static_assert`, `light.hpp`), table entre l'en-tête et le tableau (`kLightTableOffset` 48, `kLightArrayOffset` 32816) ; cas « std430 layout » |
+| Clusters du forward+ | Fait | `shaders/rhi/light_clusters.comp` : sphère portée + demi-diagonale et demi-espace devant une lumière à une face ; `areaLightTouchesBox` ; rendu forward+ identique au forward (tolérance 1/255) |
+| Ombre approchée | Partiel (G910) | `ShadowFeature` : projecteur au centre, demi-angle 75° (`kAreaShadowHalfAngle`) ; cas API simple : au moins une vue d'ombre |
+| API simple | Fait | `Scene::rectLight`, `Scene::diskLight`, `Scene::setLightSize`, `Scene::setTwoSided`, `Entity::setLightSize`, `Entity::setTwoSided` (`include/orosmo/app/simple.hpp`) ; `LightComponent::width`, `height`, `widthAxis`, `twoSided` réfléchis ; cas « REN-42 rectLight and diskLight » (`tests/app/simple_light_tests.cpp`) |
+| Plan éclairé par un rectangle (Vulkan et OpenGL) | Fait | cas GPU de `renderer/area-light` : centre du plan = facteur de forme analytique (+ spéculaire), à 2,5/255 et à 5 % du facteur pur |
+| Images existantes inchangées (règle 2) | Fait | démo `--headless --capture --ui off`, avec et sans `--shadows on`, OpenGL et Vulkan : `scene.png` identique à l'ancien binaire (écart max 0) ; Vulkan : « 0 error/warning message(s) » |
+
+Commandes : `make demo-test` : **1286 cas, tous verts** ; `make check` : vert (357 fichiers, 0 violation ; 160 en-têtes autonomes) ;
+`make demo-test SANITIZE=address,undefined` : voir le rapport du lot.
+
 ## M15 : site vitrine et documentation (A78, A114)
 
 Branche `feat/M15-site` (depuis `feat/API-28-29-integration`), 2026-12-04. Linux, Node 24.20.0, npm 11.19.0, Docker,

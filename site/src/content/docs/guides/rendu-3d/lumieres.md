@@ -1,6 +1,6 @@
 ---
 title: "Lumières et forward+"
-description: "Ajouter des lumières ambiante, directionnelle, ponctuelles et projecteurs, puis passer au forward+ clusterisé quand il y en a beaucoup."
+description: "Ajouter des lumières ambiante, directionnelle, ponctuelles, projecteurs et lumières de surface (rectangle, disque), puis passer au forward+ clusterisé quand il y en a beaucoup."
 sidebar:
   order: 3
   label: Lumières
@@ -54,6 +54,39 @@ atténuation ». La portée est le seuil où la lumière devient invisible : à 
 cent, donc une lampe qui doit éclairer franchement à 5 m demande une portée bien plus grande (ou plus d'intensité). `rd::lightDirection(light)` rend le sens de propagation quel que soit le type. Les fabriques d'origine
 ci-dessous restent disponibles.
 
+## Lumières de surface : rectangle et disque (depuis M10)
+
+Un plafonnier, un écran, une fenêtre : la lumière vient d'une surface, pas d'un point, et les reflets en prennent la
+forme. Deux formes : le rectangle et le disque.
+
+```cpp
+#include <orosmo/renderer/area_light.hpp>
+
+lights.addLight(rd::rectLight({.position = {0.0f, 2.8f, 0.0f},     // centre
+                               .direction = {0.0f, -1.0f, 0.0f},    // où va la lumière : la normale de la face qui éclaire
+                               .widthAxis = {1.0f, 0.0f, 0.0f},     // sens de la largeur
+                               .width = 2.0f, .height = 0.6f,       // mètres
+                               .color = {1.0f, 0.95f, 0.85f}, .intensity = 3.0f, .range = 12.0f}));
+lights.addLight(rd::diskLight({.position = {3.0f, 2.5f, 0.0f}, .direction = {0.0f, -1.0f, 0.0f}, .radius = 0.4f,
+                               .intensity = 4.0f, .twoSided = false}));
+```
+
+- **Intensité** : celle d'un soleil. Une lumière de surface qui remplirait tout le ciel éclairerait une surface blanche mate
+  comme `directionalLight` de même intensité au zénith ; une lumière plus petite ou plus loin éclaire en proportion de la
+  part du ciel qu'elle couvre (son *facteur de forme*, entre 0 et 1). Agrandir la lumière éclaire donc davantage.
+- **Une face** par défaut : rien derrière elle ; `.twoSided = true` éclaire des deux côtés.
+- **Portée** : mesurée depuis la surface ; au-delà, la lumière n'apporte rien et le forward+ l'écarte des clusters (sphère
+  de la portée autour de la lumière, et pour une lumière à une face, seulement devant elle).
+- **Ombres** : avec le plugin d'ombres, celle d'un projecteur placé au centre, ouvert à 75° de l'axe. C'est une
+  approximation : bord net, rien hors de ce cône ni derrière une lumière double face.
+
+Le calcul suit les *Linearly Transformed Cosines* (Heitz et al., 2016) : le diffus est exact (facteur de forme du
+polygone), le reflet GGX utilise une table précalculée (`kLtcTable`, 32 × 32, générée par `tools/ltc_fit.py`). Un disque
+est intégré comme un polygone de 16 côtés de même aire. Les deux programmes de maillage (`mesh.frag`, `mesh_pbr.frag`) les
+rendent, en forward comme en forward+, sous Vulkan et OpenGL ; voir
+[`tests/renderer/area_light_tests.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/tests/renderer/area_light_tests.cpp),
+qui compare un plan éclairé par un rectangle au facteur de forme analytique.
+
 ## Sens des champs, type par type
 
 Avec les fabriques d'origine (et dans le champ `Light::direction`), `direction` n'a pas le même sens selon le type : c'est
@@ -65,6 +98,7 @@ le piège le plus courant, que les fabriques à descripteur évitent.
 | `kDirectional` | `directionalLight(direction, couleur, force)` | de la surface **vers** la lumière : `{0, 1, 0}` = soleil au zénith | aucun. |
 | `kPoint` | `pointLight(position, couleur, force, a, b)` | inutilisé | `position` en coordonnées monde ; atténuation `a`, `b`. |
 | `kSpot` | `spotLight(position, direction, couleur, force, outerCone, innerCone, a, b)` | sens du **faisceau**, de la lumière vers la scène : `{0, -1, 0}` éclaire vers le bas | cônes en **cosinus**, atténuation `a`, `b`. |
+| `kRect`, `kDisk` | `rectLight(desc)`, `diskLight(desc)` (`area_light.hpp`) | normale de la face qui **éclaire** (sens de propagation) | `axis` (sens de la largeur), `halfWidth`, `halfHeight` (disque : rayon), `twoSided` ; la portée est codée dans `a`, comme une ponctuelle. |
 
 Unités et formules :
 
@@ -139,7 +173,9 @@ apps/demo/bin/debug/main --lighting forwardplus --lights 1000
 
 ## Limites
 
-- Pas de lumières de surface ; dans les clusters, un projecteur est traité comme une sphère (plus large que son cône).
+- Dans les clusters, un projecteur est traité comme une sphère (plus large que son cône).
+- Lumières de surface : ombre approchée (projecteur au centre), disque intégré comme un polygone de 16 côtés, reflets des
+  matériaux simples approchés, coût non mesuré (G910 à G915).
 - Pas d'éclairage précalculé (lightmaps).
 - En forward+ : un seul `LightManager` par image, et les dessins externes (`drawCustom`, objets instanciés) ne passent pas
   par la pré-passe et lisent toutes les lumières.

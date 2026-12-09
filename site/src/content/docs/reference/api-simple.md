@@ -667,6 +667,8 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Entity removeGlow() const` | `removeGlow(e)` | API-40. Plus de lueur à soi : un modèle luit de nouveau comme ses matériaux le disent. |
 | `Entity setSpotAngle(float degrees) const` | `setSpotAngle(e, d)` | API-40, projecteurs. Demi-ouverture (de l'axe au bord), entre 0 et 180 exclus ; le bord garde sa douceur. |
 | `Entity setSpotSoftness(float softness) const` | `setSpotSoftness(e, s)` | API-40, projecteurs. Bord : 0 net, 1 fondu depuis l'axe ; 0,2 par défaut. |
+| `Entity setLightSize(float width, float height) const` | `setLightSize(e, w, h)` | M10, lumières de surface. Taille en mètres, plus de 0 : rectangle `width` × `height`, disque de diamètre `width` (`height` non lu). Sinon refusé (avertissement). |
+| `Entity setTwoSided(bool twoSided) const` | `setTwoSided(e, b)` | M10, lumières de surface. `true` : éclaire des deux côtés ; `false` (défaut) : seulement là où va `direction`. |
 | `Entity setInstanced(bool instanced) const` | `setInstanced(e, i)`, `bool instancedOf(e) const` | Cubes, sphères, plans : dessinés avec les autres formes du même genre en un appel (défaut) ou seuls (`false`). Modèles et formes texturées : toujours seuls, `true` refusé (avertissement). §16. |
 | `Entity setShadow(Shadow flags) const` | `setShadow(e, f)` | Drapeaux d'ombre (§8). |
 | `Entity setShadowImportance(ShadowImportance importance) const` | `setShadowImportance(e, i)` | `Hero`/`Normal`/`Minor` (§8). |
@@ -922,10 +924,13 @@ caillou.setShadow(Shadow::Minor);
 | `Entity ambientLight(float intensity, Color color = Color::white)` [S, FP] | Lumière ambiante. |
 | `Entity spotLight(Vec3 position, Vec3 direction, float angleDegrees = 30.0f, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` [S, FP] | API-40. Projecteur : un cône depuis `position` vers `direction`, `angleDegrees` = demi-ouverture ; bord adouci (`setSpotSoftness`, 0,2). Projette une ombre si `enableShadows` (jusqu'à 85°), avec `setShadow`, `setShadowResolution`, `setShadowPriority`. |
 | `void setSpotAngle(Entity spot, float degrees)` / `void setSpotSoftness(Entity spot, float softness)` | API-40 : `Entity::setSpotAngle`, `Entity::setSpotSoftness`. |
+| `Entity rectLight(Vec3 position, Vec3 direction, float width, float height, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` | M10 (REN-42). Lumière de surface rectangulaire `width` × `height` (m), centrée sur `position`, qui éclaire là où va `direction` (une face). Force : celle d'un `sunLight` si elle remplissait tout le ciel ; plus petite ou plus loin, en proportion de la part du ciel qu'elle couvre. Largeur horizontale (selon x si elle regarde droit en haut ou en bas) ; tournée avec l'objet. Ombre d'un projecteur au centre (75°) si `enableShadows`. Taille ≤ 0 : 1 m (avertissement). |
+| `Entity diskLight(Vec3 position, Vec3 direction, float radius, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` | M10 (REN-42). La même, en disque de rayon `radius` (m). |
+| `void setLightSize(Entity light, float width, float height)` / `void setTwoSided(Entity light, bool twoSided)` | M10 : `Entity::setLightSize`, `Entity::setTwoSided`. |
 | `void setGlow(Entity object, Color color, float strength = 1.0f)` / `void removeGlow(Entity object)` | API-40 : `Entity::setGlow`, `Entity::removeGlow`. |
 | `void placeCamera(Vec3 position, Vec3 lookingAt)` [S, FP] | Place la caméra (pas une `Entity`). Remise à (0, 2, 6) → origine à chaque changement de scène. |
 
-Pas de lumière de surface (G860), pas de changement de direction du soleil, pas de lecture de la caméra (position, angle de vue)
+Pas de changement de direction du soleil, pas de lecture de la caméra (position, angle de vue)
 dans l'API simple : `app().camera()` (§17). Les lumières sont détruites avec la scène.
 
 ```cpp
