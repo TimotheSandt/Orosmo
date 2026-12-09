@@ -73,7 +73,7 @@ Le moteur n'a pas de moteur physique : la gravité et les collisions sont les v�
   Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace. Chaque objet créé se règle aussi
   en chaîne (`cube({...}).setShadow(...)`, voir [Objets chaînés](#objets-chaînés--entity)) et peut entrer dans un groupe
   (`group("decor")`).
-- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`).
+- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`) ; réflexions (`Game::enableReflections`, `shine`, `setShine`).
 - **Entrées** : `keyDown` / `keyPressed` / `keyReleased`, `mouseDown`, `mousePosition`, `padDown` / `padPressed`,
   `leftStick`, `rightStick`. Un appui lu dans `fixedUpdate` n'est vu que par un seul pas.
 
@@ -938,6 +938,32 @@ void update(float) override
   qui luit n'éclaire pas les autres objets (il faudrait l'éclairage global) : posez une `pointLight` à côté si besoin.
 - Bloom (le halo autour de ce qui luit) : `game.setBloom(Bloom::Auto)` par défaut, seulement quand quelque chose de visible
   luit ; une scène où rien ne luit donne exactement la même image qu'avec `Bloom::Off`. `Bloom::On` : toujours.
+
+## Réflexions (M10 L3)
+
+```cpp
+int main(int argc, char **argv)
+{
+    Game game("Miroir", argc, argv);
+    game.enableReflections(ReflectionQuality::Medium);   // avant run : Low, Medium (défaut) ou High
+    // ...
+}
+
+void start() override
+{
+    plane({.size = {20, 1, 20}, .color = Color::grey, .shine = 0.9f, .metal = 1.0f});   // un sol miroir
+    cube({.position = {0, 0.5f, 0}, .color = Color::red}).setShine(0.6f);            // un cube un peu brillant
+}
+```
+
+- `game.enableReflections(qualité)` se demande **avant** `run` : chaque forme est ensuite dessinée seule (un appel de dessin par
+  forme). `game.setReflections(bool)` et `game.setReflectionStrength(force)` (1 par défaut) marchent à tout moment,
+  depuis le fil principal.
+- `shine` va de 0 (mat, le défaut : rien n'est reflété) à 1 (miroir) ; `metal` à 1 donne un métal, qui reflète dans sa propre
+  couleur (un non-métal reflète surtout en rasant). Seuls les cubes, sphères et plans sans texture le prennent ; un modèle glTF
+  reflète selon son matériau.
+- Ce sont des réflexions **écran** : seul ce qui est à l'image est reflété. Ce qui est hors du cadre, derrière la caméra ou caché
+  derrière un autre objet n'apparaît pas, et le reflet s'efface près des bords de l'image.
 
 ## Textures et modèles 3D
 

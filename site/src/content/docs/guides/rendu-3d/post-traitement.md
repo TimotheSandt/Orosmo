@@ -140,6 +140,39 @@ LUT chaude). L'étalonnage travaille sur les valeurs affichées, après le tonem
 | `softness` | `float` | `0.45` | Largeur de la transition. |
 | `roundness` | `float` | `1` | 1 : cercle ; 0 : ellipse qui suit le cadre. |
 
+## Réflexions écran
+
+`rd::SsrFeature` (M10 L3, `orosmo/renderer/ssr.hpp`) reflète ce qui est à l'image sur les surfaces lisses : pour chaque pixel
+dont la rugosité est sous `maxRoughness`, le rayon réfléchi est suivi dans l'image (profondeur linéaire et normales des sorties
+auxiliaires de la scène) et la couleur trouvée remplace le reflet de l'environnement. Il ne fait pas partie de `addPostEffects` :
+on le crée à part, après l'IBL et avant le bloom et le tonemapping.
+
+```cpp
+auto post = rd::PostContext::create(context);                   // RenderContext du programme
+auto ssr = rd::SsrFeature::create(*post);
+(*ssr)->settings().steps = rd::ssrStepsFor(rd::SsrQuality::kHigh); // 16, 32 (défaut) ou 64 pas par rayon
+(*ssr)->settings().intensity = 1.0f;
+renderer.addFeature(std::move(*ssr));                           // après IblFeature, avant BloomFeature et TonemapFeature
+floor.setSurface(0.05f, 1.0f);                                  // maillage par défaut : rugosité, métal (un PbrMaterial a les siens)
+```
+
+| Option (`SsrSettings`) | Type | Défaut | Effet |
+| --- | --- | --- | --- |
+| `steps` | `uint32_t` | `32` | Pas (marche linéaire) ou itérations (Hi-Z) par rayon, 1 à 256. |
+| `intensity` | `float` | `1` | 0 : aucun effet ; 1 : la réflexion trouvée remplace celle de l'environnement. |
+| `maxRoughness` | `float` | `0.5` | Rugosité à partir de laquelle rien n'est reflété (le défaut des maillages sans matériau est 0,5). |
+| `roughnessFadeStart` | `float` | `0.3` | Réflexion entière jusqu'ici, puis elle s'éteint jusqu'à `maxRoughness`. |
+| `maxDistance` | `float` | `50` | Longueur du rayon (unités du monde). |
+| `thickness` | `float` | `0.5` | Épaisseur supposée d'une surface : derrière, le rayon passe. |
+| `edgeFade` | `float` | `0.1` | Part de l'image, depuis chaque bord, où la réflexion s'efface. |
+| `preferHiZ` | `bool` | `true` | Marche par pyramide de profondeur (compute) ; sans compute ou à `false`, marche linéaire. |
+
+Un rayon qui sort de l'image, va trop loin ou ne touche rien laisse le pixel tel quel : avec l'IBL, le matériau garde le reflet de
+l'environnement. Désactivé (`setEnabled(false)`), l'effet ne déclare aucune passe et l'image ne change pas ; tant qu'il est
+enregistré, la scène écrit les quatre sorties auxiliaires qu'il lit (normales, matériau, profondeur linéaire, albédo).
+Seul ce qui est à l'image est reflété, sans flou selon la rugosité ; les objets instanciés n'y participent pas
+([État du projet](/projet/etat/), G910 à G915).
+
 ## Ordre des effets
 
 L'ordre des passes est l'ordre d'enregistrement. `addPostEffects` enregistre : exposition automatique, bloom, tonemapping,

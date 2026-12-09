@@ -32,6 +32,31 @@ Mis à jour pour le site du jalon M15 (vitrine « Argile », 2026-12-04, `feat/M
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
 
+## M10 lot L3 : réflexions écran (REN-15, A131)
+
+Branche `feat/M10-L3-ssr` (depuis `milestone/M10`), 2026-12-09. Linux x64, g++ 13.3, Mesa 26.1.6, Intel Arc (MTL), OpenGL 4.6 et
+Vulkan 1.3. **REN-15 : Absent → Partiel** (réflexions écran faites ; éclairage global par sondes : lot L6). Choix d'architecture :
+A131 ; limites : G910 à G915.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Effet `post.ssr` (plugin du graphe, après l'IBL, avant bloom et tonemapping) | Fait | `include/orosmo/renderer/ssr.hpp`, `src/renderer/post/ssr.cpp` (`SsrFeature`, `SsrSettings`), `shaders/rhi/post/ssr.frag`, `ssr_common.glsl`, `ssr_hiz.comp` ; lit les AOV normales, matériau, profondeur linéaire, albédo (REN-21) ; passes `post.ssr.hiz` (compute), `post.ssr.trace`, `post.ssr.copy` ; règle 4 : `make check` (`check_api_isolation` 0 infraction) |
+| Marche Hi-Z ou linéaire selon `Capabilities` (règle 11) | Fait | `ssrTraceFor` (Hi-Z si `compute` et `preferHiZ`, sinon linéaire) ; références CPU `ssrTraceLinear`, `ssrTraceHiZ`, `ssrBuildPyramid` ; suite `renderer/ssr` : « SSR settings… », « SSR pyramid… », « SSR reference traces… » (les deux marches touchent le mur au même pixel, à 2 près) |
+| Fondus (bords de l'écran, rugosité avec seuil, distance) | Fait | `ssrRoughnessFade`, `ssrEdgeFade`, `ssrDistanceFade` (mêmes formules dans `ssr_common.glsl`) ; cas « SSR fades… », « SSR ray… » (rayon coupé au bord et avant le plan proche, profondeur corrigée en perspective) |
+| Repli sur l'IBL pour les rayons perdus | Fait | composition `scène + intensité × confiance × S × (touché − E)` (A131 point 4) ; cas GPU « SSR with IBL… » (OpenGL et Vulkan) : le pixel du bord, dont le rayon ne touche rien, garde le reflet bleu de l'IBL à 2/255 près ; là où le cube est trouvé, il remplace le ciel |
+| Sol miroir sous un cube coloré | Fait | cas GPU « SSR on a mirror floor… » (OpenGL et Vulkan, marche linéaire et Hi-Z) : le rouge du cube apparaît dans le sol avec SSR (+60 au moins), pas sans ; effet enregistré mais éteint ou sol rugueux : image inchangée (±1) ; validation 0 |
+| Rugosité et métal des maillages par défaut | Fait | `Mesh::setSurface` / `clearSurface` (`include/orosmo/renderer/mesh.hpp`, bits de `info.y`), `shaders/rhi/mesh.frag` (AOV matériau) ; `MeshRenderer::roughness` / `metallic` (`src/app/scene_render_system.cpp`) ; sans appel, l'AOV d'avant (0,5 ; 0) |
+| Façade et API simple | Fait | `Application::enableReflections` / `removeReflections` / `reflections` ; `Game::enableReflections(ReflectionQuality)`, `setReflections`, `setReflectionStrength`, `Shape::shine` / `metal`, `Entity::setShine` ; `tests/app/simple_reflection_tests.cpp` (suite `app/simple/gpu`, 2 cas, OpenGL et Vulkan) : sans `enableReflections` rien n'est ajouté et l'image est identique (écart 0) ; avec, le reflet du cube apparaît, éteint ou de force 0 l'image est celle sans reflet (±1), `detach` retire l'effet |
+| Désactivé par défaut (règle 2) | Fait | rien d'enregistré sans `enableReflections` ; démo inchangée : `apps/demo/bin/debug/main --headless --capture` en Vulkan (« Vulkan validation: 0 error/warning message(s) ») et `--api opengl` (aucun message) |
+| Coût GPU mesuré | Fait | cas « SSR GPU cost… » (minuteries GPU du profileur par passe, 1280 × 720, 64 pas, Intel Arc, release) : **Vulkan** : marche linéaire 2,13 ms ; Hi-Z 1,46 ms + pyramide 0,45 ms ; recopie 0,15 ms (passe de scène 0,33 ms). **OpenGL** : linéaire 2,03 ms ; Hi-Z 1,50 ms ; recopie 0,09 à 0,11 ms (scène 0,41 ms) ; la pyramide en compute n'est pas mesurée sous OpenGL (0,0006 ms lu, G915) |
+| Documentation | Fait | `src/renderer/README.md` (« Réflexions écran ») ; site : `guides/rendu-3d/post-traitement.md`, `guides/application/api-simple.mdx`, `reference/api-simple.md`, `interne/renderer.md`, `projet/etat.md` ; `site/src/data/etat.json` régénéré (`node scripts/etat.mjs` : Fait 68, Partiel 46, Absent 36) |
+
+Commandes (Linux) : `make all-debug` sans avertissement ; `make demo-test` (construit sous le verrou, exécuté à part) : **1289 / 1289
+cas** (438 343 assertions), dont 11 nouveaux (9 `renderer/ssr*`, 2 `app/simple/gpu`) ; `make check` vert (356 fichiers, 0 violation de
+couche, 0 infraction d'isolation, 160 en-têtes autonomes). Formatage : `clang-format` 23.1.1 (celui de l'extension C++ de VS Code,
+aucun autre ici) appliqué aux quatre fichiers C++ neufs seulement (les fichiers existants ne sont pas au format de cette version :
+G135).
+
 ## M15 : site vitrine et documentation (A78, A114)
 
 Branche `feat/M15-site` (depuis `feat/API-28-29-integration`), 2026-12-04. Linux, Node 24.20.0, npm 11.19.0, Docker,
