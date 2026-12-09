@@ -4,6 +4,7 @@
 // scène, recopiée dans la scène.
 #include "orosmo/renderer/ssr.hpp"
 
+#include "orosmo/renderer/gi_feature.hpp"
 #include "orosmo/renderer/ibl.hpp"
 
 #include <algorithm>
@@ -387,7 +388,7 @@ core::Result<std::unique_ptr<SsrFeature>> SsrFeature::create(std::shared_ptr<Pos
         return makeError(ErrorCode::kInvalidArgument, "SsrFeature::create: null context");
     }
     std::unique_ptr<SsrFeature> feature(new SsrFeature(std::move(context)));
-    if (auto linear = feature->traceProgram(SsrTrace::kLinear, false); !linear)
+    if (auto linear = feature->traceProgram(SsrTrace::kLinear, false, false); !linear)
     {
         return std::unexpected(linear.error());
     }
@@ -412,9 +413,9 @@ core::Result<std::unique_ptr<SsrFeature>> SsrFeature::create(std::shared_ptr<Pos
 
 AovSet SsrFeature::requiredAovs() const { return {Aov::kNormals, Aov::kMaterial, Aov::kLinearDepth, Aov::kAlbedo}; }
 
-core::Result<std::shared_ptr<ShaderProgram>> SsrFeature::traceProgram(SsrTrace trace, bool environment)
+core::Result<std::shared_ptr<ShaderProgram>> SsrFeature::traceProgram(SsrTrace trace, bool environment, bool probes)
 {
-    std::shared_ptr<ShaderProgram> &slot = programs_[trace == SsrTrace::kHiZ ? 1 : 0][environment ? 1 : 0];
+    std::shared_ptr<ShaderProgram> &slot = programs_[trace == SsrTrace::kHiZ ? 1 : 0][environment ? 1 : 0][probes ? 1 : 0];
     if (slot != nullptr)
     {
         return slot;
@@ -427,6 +428,11 @@ core::Result<std::shared_ptr<ShaderProgram>> SsrFeature::traceProgram(SsrTrace t
     if (environment)
     {
         defines.push_back({"OROSMO_SSR_IBL", "1"});
+    }
+    if (probes)
+    {
+        const std::vector<Define> gi = giDefines();
+        defines.insert(defines.end(), gi.begin(), gi.end());
     }
     auto program = context_->library().loadGraphics(context_->shaderDirectory() / "blit.vert",
                                                     context_->shaderDirectory() / "post" / "ssr.frag", defines);
@@ -454,13 +460,15 @@ core::Result<> SsrFeature::declare(RenderGraphBuilder &builder)
     const SsrTrace trace = pyramidReduce_ != nullptr ? ssrTraceFor(builder.capabilities(), settings_) : SsrTrace::kLinear;
     const bool environment = builder.hasFrameBinding(kIblEnvironmentBinding) && builder.hasFrameBinding(kIblBrdfLutBinding) &&
                              builder.hasFrameBinding(kIblParamsBinding);
-    auto program = traceProgram(trace, environment);
+    const bool probes = builder.hasFrameBinding(kGiDataBinding) && builder.hasFrameBinding(kGiReflectionBinding);
+    auto program = traceProgram(trace, environment, probes);
     if (!program)
     {
         return std::unexpected(program.error());
     }
     lastTrace_ = trace;
     usedEnvironment_ = environment;
+    usedProbes_ = probes;
 
     const std::uint32_t levels = pyramidLevels(size);
     RgTexture pyramid;
