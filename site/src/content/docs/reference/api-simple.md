@@ -555,6 +555,7 @@ static void actions(Actions &a)
 ### Créer [S, FP]
 
 ```cpp
+struct Glow      { Color color = Color::white; float strength = 0; bool emissiveLighting = false; };   // emissiveLighting : M10 L5, voir setEmissiveLighting
 struct Shape     { Vec3 position{0}; Vec3 size{1}; Color color = Color::white; std::string texture{}; Glow glow{}; std::optional<float> roughness{}; std::optional<float> metallic{}; GpuImage image{}; };
 struct ModelDesc { Vec3 position{0}; Vec3 scale{1}; };
 ```
@@ -670,6 +671,7 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Entity setActive(bool active) const` | `setActive(e, a)` | Lot 34. Inactif : gardé dans la scène sans effet (voir plus bas) ; `true` le reprend là où il était. Formes, modèles et (API-40) lumières : une lumière inactive n'éclaire plus et ne projette plus d'ombre, ses réglages restent. |
 | `Entity setGlow(Color color, float strength = 1.0f) const` | `setGlow(e, c, s)` | API-40. L'objet luit (couleur × force). Forme : par-dessus sa couleur, dessinée seule tant qu'elle luit ; modèle : **remplace** l'émission de ses matériaux (`setGlow(Color::black, 0)` l'éteint). Force négative : refusée. |
 | `Entity removeGlow() const` | `removeGlow(e)` | API-40. Plus de lueur à soi : un modèle luit de nouveau comme ses matériaux le disent. |
+| `Entity setEmissiveLighting(bool lights = true) const` / `bool emissiveLighting() const` | `setEmissiveLighting(e, b)` / `emissiveLightingOf(e)` | M10 L5 (REN-43). Le seul réglage : la lueur (ou l'émission des matériaux d'un modèle) éclaire aussi les autres objets, par des lumières que le moteur pose à chaque image (plan : ses faces, cube : ses six faces, sphère : son centre, modèle : ses parties qui luisent). Force = lueur × aire ; suit l'objet ; caché ou inactif : rien. Pas d'auto-éclairage, pas d'ombre ; au plus 32 lumières en tout (les moins lumineuses ramenées à une ponctuelle, puis rien). Formes et modèles ; refusé ailleurs (message). Défaut : non. |
 | `Entity setRoughness(float roughness) const` | `setRoughness(e, r)` | M10 L3. Avec `Game::enableReflections` : `roughness` 0 miroir à 1 mat (non réglée : celle du matériau par défaut). Cubes, sphères et plans sans texture ; un modèle ou une forme texturée garde son matériau (message). Valeur bornée à [0, 1], non finie refusée. |
 | `Entity setMetallic(float metallic) const` | `setMetallic(e, m)` | M10 L3. `metallic` 0 à 1 : un métal reflète dans sa propre couleur. Mêmes limites que `setRoughness`. |
 | `Entity setSpotAngle(float degrees) const` | `setSpotAngle(e, d)` | API-40, projecteurs. Demi-ouverture (de l'axe au bord), entre 0 et 180 exclus ; le bord garde sa douceur. |
@@ -935,6 +937,7 @@ caillou.setShadow(Shadow::Minor);
 | `Entity diskLight(Vec3 position, Vec3 direction, float radius, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` | M10 (REN-42). La même, en disque de rayon `radius` (m). |
 | `void setLightSize(Entity light, float width, float height)` / `void setTwoSided(Entity light, bool twoSided)` | M10 : `Entity::setLightSize`, `Entity::setTwoSided`. |
 | `void setGlow(Entity object, Color color, float strength = 1.0f)` / `void removeGlow(Entity object)` | API-40 : `Entity::setGlow`, `Entity::removeGlow`. |
+| `void setEmissiveLighting(Entity object, bool lights = true)` / `bool emissiveLightingOf(Entity object) const` | M10 L5 : `Entity::setEmissiveLighting`, `Entity::emissiveLighting`. |
 | `void setRoughness(Entity shape, float roughness)` | M10 L3 : `Entity::setRoughness`. |
 | `void setMetallic(Entity shape, float metallic)` | M10 L3 : `Entity::setMetallic`. |
 | `void irradianceVolume(Vec3 from, Vec3 to, float spacing = 1.0f)` | M10 L6. Grille d'irradiance (*Irradiance Volume*, *Light Probe Group*) : la boîte de `from` à `to` remplie de sondes à `spacing` m au plus l'une de l'autre (même grille sur toutes les machines) ; dedans, la lumière rebondit (un sol blanc près d'un mur rouge rosit), dehors l'ambiante comme avant. Une par scène (un autre appel la remplace ; `spacing` 0 la retire), 32 768 sondes au plus (sinon avertissement). Avec `game.enableGlobalIllumination()`. |

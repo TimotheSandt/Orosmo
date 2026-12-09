@@ -7,11 +7,14 @@
 #include <orosmo/core/log.hpp>
 #include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/culling.hpp>
+#include <orosmo/renderer/glow_light.hpp>
 #include <orosmo/renderer/instance_batch.hpp>
 #include <orosmo/renderer/instance_renderer.hpp>
+#include <orosmo/renderer/material.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/object_set.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
+#include <orosmo/renderer/texture.hpp>
 #include <orosmo/scene/transform.hpp>
 
 #include <glm/glm.hpp>
@@ -112,6 +115,21 @@ bool sameLight(const renderer::Light &a, const renderer::Light &b)
 {
     return a == b && a.shadowMode == b.shadowMode && a.mobility == b.mobility;
 }
+
+// M10 L5 (REN-43) : émission d'un dessin, comme ses shaders la montrent : la lueur seule pour un maillage sans matériau PBR
+// (mesh.frag l'ajoute), ou quand elle remplace celle du matériau (`glow.w` > 0, mesh_pbr.frag) ; sinon le facteur d'émission du
+// matériau, multiplié par la couleur moyenne de sa carte d'émission quand elle est connue (`Texture::average`, sinon 1 : G931).
+glm::vec3 drawEmission(const renderer::PbrMaterial *material, const core::Vec4 &glow)
+{
+    if (material == nullptr || glow.w > 0.0f)
+        return {glow.x, glow.y, glow.z};
+    glm::vec3 emission = material->params().emissive;
+    if (const auto &map = material->desc().maps[static_cast<std::size_t>(renderer::PbrMap::kEmissive)]; map && map->average())
+        emission *= glm::vec3(*map->average());
+    return emission;
+}
+
+bool emitsLight(const glm::vec3 &emission) { return emission.x > 0.0f || emission.y > 0.0f || emission.z > 0.0f; }
 
 } // namespace
 
@@ -588,6 +606,82 @@ struct SceneRenderSystem::Impl
         return {};
     }
 
+    // M10 L5 (REN-43) : budget des lumières des objets lumineux et sources de l'image (gardées d'une image à l'autre : sans allocation).
+    std::uint32_t glowBudget = renderer::kDefaultGlowLightBudget;
+    std::vector<renderer::GlowSource> glowSources;
+
+    void collectGlowSources()
+    {
+        glowSources.clear();
+        world->view(world->transformType(), types.mesh)
+            .each(
+                [&](scene::Entity, scene::Transform &t, MeshRenderer &c)
+                {
+                    if (!c.emissiveLighting || !c.visible || c.mode != DrawMode::kSingle)
+                        return;
+                    const renderer::Mesh *mesh = resources->meshes.get(c.mesh);
+                    if (mesh == nullptr)
+                        return;
+                    const glm::vec3 emission = drawEmission(mesh->material().get(), c.glow);
+                    if (!emitsLight(emission))
+                        return;
+                    glowSources.push_back({.shape = c.emissiveShape,
+                                           .transform = drawMatrix(worldMatrix(t), c.size),
+                                           .bounds = mesh->localBounds(),
+                                           .area = mesh->localArea(),
+                                           .emission = emission,
+                                           .twoSided = mesh->cullMode() == rhi::CullMode::kNone});
+                });
+        world->view(world->transformType(), types.animatedModel)
+            .each(
+                [&](scene::Entity, scene::Transform &t, AnimatedModelComponent &c)
+                {
+                    if (!c.emissiveLighting || !c.visible || c.mode != DrawMode::kSingle)
+                        return;
+                    anim::AnimatedModel *model = resources->animatedModels.get(c.model);
+                    if (model == nullptr)
+                        return;
+                    const assets::RenderModel &render = model->renderModel();
+                    const glm::mat4 root = worldMatrix(t);
+                    // Un maillage qui émet : sa forme (kAuto) ; plusieurs : une ponctuelle au centre de leurs boîtes, de leur aire et de
+                    // leur émission moyenne (pondérée par l'aire).
+                    std::size_t emitting = 0;
+                    renderer::GlowSource single;
+                    renderer::Aabb box = renderer::Aabb::empty();
+                    glm::vec3 power(0.0f);
+                    float area = 0.0f;
+                    for (const assets::RenderModel::Item &item : render.items())
+                    {
+                        if (item.node < 0 || static_cast<std::size_t>(item.node) >= render.nodeMatrices().size())
+                            continue;
+                        const renderer::Mesh &mesh = render.mesh(item.mesh);
+                        const glm::vec3 emission = drawEmission(render.meshMaterial(item.mesh).get(), c.glow);
+                        if (!emitsLight(emission))
+                            continue;
+                        const glm::mat4 placed = root * render.nodeMatrices()[static_cast<std::size_t>(item.node)];
+                        single = {.shape = renderer::GlowShape::kAuto,
+                                  .transform = placed,
+                                  .bounds = mesh.localBounds(),
+                                  .area = mesh.localArea(),
+                                  .emission = emission,
+                                  .twoSided = mesh.cullMode() == rhi::CullMode::kNone};
+                        const float a = renderer::glowArea(single);
+                        ++emitting;
+                        area += a;
+                        power += emission * a;
+                        if (mesh.localBounds().valid())
+                            box.merge(mesh.localBounds().transformed(placed));
+                    }
+                    if (emitting == 1)
+                        glowSources.push_back(single);
+                    else if (emitting > 1 && area > 0.0f && box.valid())
+                        glowSources.push_back({.shape = renderer::GlowShape::kPoint,
+                                               .transform = glm::translate(glm::mat4(1.0f), box.center()),
+                                               .area = area,
+                                               .emission = power / area});
+                });
+    }
+
     core::Result<> syncLights()
     {
         std::vector<renderer::Light> wanted;
@@ -607,6 +701,13 @@ struct SceneRenderSystem::Impl
                     wanted.push_back(toLight(c, t));
                     shadowed.emplace_back(c.shadowResolution, c.shadowPriority, c.shadowSplit, c.shadowMovingResolution);
                 });
+        // M10 L5 (REN-43) : lumières des objets lumineux, après celles de la scène (leurs réglages d'ombre restent aux index de
+        // celles-ci ; les leurs n'ont pas d'ombre).
+        collectGlowSources();
+        const renderer::GlowLightStats glow = renderer::glowLights(glowSources, glowBudget, wanted);
+        stats.emissiveLights = glow.lights;
+        stats.emissiveReduced = glow.reduced;
+        stats.emissiveDropped = glow.dropped;
         if (!(lights.ambient() == ambient))
             lights.setAmbientLight(ambient.color, ambient.strength);
         const std::size_t common = std::min(wanted.size(), lights.lights().size());
@@ -782,11 +883,13 @@ core::Result<> SceneRenderSystem::dispatch(rhi::CommandEncoder &encoder)
 core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &scene, const renderer::Camera &camera)
 {
     Impl &s = *impl_;
-    const std::uint32_t lightCount = s.stats.lights;
-    const std::uint32_t glowing = s.stats.glowing;
+    const SceneRenderStats updated = s.stats; // ce que le dernier `update` a compté
     s.stats = {};
-    s.stats.lights = lightCount;
-    s.stats.glowing = glowing;
+    s.stats.lights = updated.lights;
+    s.stats.glowing = updated.glowing;
+    s.stats.emissiveLights = updated.emissiveLights;
+    s.stats.emissiveReduced = updated.emissiveReduced;
+    s.stats.emissiveDropped = updated.emissiveDropped;
     s.forgetStale();
     s.resetCasterUse();
     s.prepareQueued(scene);
@@ -1032,6 +1135,10 @@ void SceneRenderSystem::prepare(std::span<const core::Handle<renderer::Mesh>> me
 renderer::LightManager &SceneRenderSystem::lights() noexcept { return impl_->lights; }
 const RenderComponentTypes &SceneRenderSystem::types() const noexcept { return impl_->types; }
 const SceneRenderStats &SceneRenderSystem::stats() const noexcept { return impl_->stats; }
+
+void SceneRenderSystem::setEmissiveLightBudget(std::uint32_t lights) noexcept { impl_->glowBudget = lights; }
+
+std::uint32_t SceneRenderSystem::emissiveLightBudget() const noexcept { return impl_->glowBudget; }
 scene::World &SceneRenderSystem::world() const noexcept { return *impl_->world; }
 
 } // namespace orosmo::app
