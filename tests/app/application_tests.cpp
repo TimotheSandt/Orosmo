@@ -29,6 +29,7 @@
 #include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/render_target.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
+#include <orosmo/renderer/shadow_feature.hpp>
 #include <orosmo/sim/simulation.hpp>
 #include <orosmo/ui/ui.hpp>
 
@@ -951,6 +952,114 @@ TEST_SUITE("app/application-gpu")
             CHECK(casters() == 1);
             REQUIRE(a.world().destroy(m));
             CHECK(casters() == 0);
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
+
+    // M10 L8 (G620) : deux entités `kSingle` qui partagent un maillage gardent chacune leur réglage d'ombre : celle à ombre dédiée a
+    // son caster à elle, les autres partagent celui du maillage (avant : un seul caster, le dernier réglage l'emportait).
+    TEST_CASE("Shadow casters: entities sharing a mesh keep their own dedicated shadow setting (M10 L8)")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            auto settings = headlessSettings(backend);
+            settings.shadows = true;
+            settings.frames = 0;
+            auto application = createApp(settings);
+            app::Application &a = *application;
+            auto cube = a.addMesh(coloredCube());
+            REQUIRE(cube.has_value());
+            REQUIRE_FALSE(a.spawn(app::LightComponent{.direction = {-0.4f, -1.0f, -0.2f}, .castShadows = true}).isNull());
+            std::vector<scn::Entity> boxes;
+            for (int i = 0; i < 3; ++i)
+            {
+                boxes.push_back(a.spawn(app::MeshRenderer{.mesh = *cube, .castShadows = true}, {.position = {-3.0 + 3.0 * i, 1.0, 0.0}}));
+                REQUIRE_FALSE(boxes.back().isNull());
+            }
+            const auto component = [&a](scn::Entity e) { return a.world().get(e, a.components().mesh); };
+            const auto frame = [&a]
+            {
+                REQUIRE(a.frame().has_value());
+                return a.shadows()->stats();
+            };
+            CHECK(frame().dedicatedViews == 0);
+            CHECK(a.sceneSystem().stats().shadowCasters == 1); // le maillage partagé
+            component(boxes[1])->dedicatedRadius = 1.0f;
+            CHECK(frame().dedicatedViews == 1);
+            CHECK(a.sceneSystem().stats().shadowCasters == 2); // le partagé (boîtes 0 et 2) et celui de la boîte 1
+            component(boxes[2])->dedicatedRadius = 1.0f;
+            CHECK(frame().dedicatedViews == 2); // une par entité, pas une seule pour le maillage
+            CHECK(a.sceneSystem().stats().shadowCasters == 3);
+            component(boxes[0])->dedicatedRadius = 1.0f;
+            CHECK(frame().dedicatedViews == 3);
+            CHECK(a.sceneSystem().stats().shadowCasters == 3); // plus d'entité ordinaire : le caster partagé est retiré
+            for (const scn::Entity e : boxes)
+                component(e)->dedicatedRadius = 0.0f;
+            CHECK(frame().dedicatedViews == 0);
+            CHECK(a.sceneSystem().stats().shadowCasters == 1);
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
+
+    // M10 L8 (G620) : une foule ne projette pas d'ombre (G199) ; une entité `kCrowd` qui demande une ombre dédiée la projette depuis
+    // une copie du modèle posée à son clip et à son temps, jamais dessinée. Une copie immobile n'est pas redessinée (G622).
+    TEST_CASE("Shadow casters: a crowd entity with a dedicated shadow casts it from a posed copy of its model (M10 L8)")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            auto settings = headlessSettings(backend);
+            settings.shadows = true;
+            settings.frames = 0;
+            auto application = createApp(settings);
+            app::Application &a = *application;
+            if (!orosmo::anim::CrowdRenderer::supportedBy(a.device().capabilities()))
+            {
+                MESSAGE("crowds unsupported by this device: skipped");
+                continue;
+            }
+            REQUIRE_FALSE(a.spawn(app::LightComponent{.direction = {-0.4f, -1.0f, -0.2f}, .castShadows = true}).isNull());
+            auto arm = a.addAnimatedModel(makeArm());
+            REQUIRE(arm.has_value());
+            std::vector<scn::Entity> agents;
+            for (std::uint32_t i = 0; i < 3; ++i)
+            {
+                agents.push_back(a.spawn(app::AnimatedModelComponent{.model = *arm, .mode = app::DrawMode::kCrowd, .clip = 0, .time = 0.25f * static_cast<float>(i),
+                                                                     .castShadows = true},
+                                         {.position = {-2.0 + 2.0 * i, 0.0, 0.0}}));
+                REQUIRE_FALSE(agents.back().isNull());
+            }
+            const auto component = [&a](scn::Entity e) { return a.world().get(e, a.components().animatedModel); };
+            const auto frame = [&a]
+            {
+                REQUIRE(a.frame().has_value());
+                return a.shadows()->stats();
+            };
+            CHECK(frame().dedicatedViews == 0);
+            CHECK(a.sceneSystem().stats().shadowCasters == 0); // la foule ne projette pas
+            CHECK(a.sceneSystem().stats().crowdAgents == 3);
+            component(agents[1])->dedicatedRadius = 1.2f; // le centre : celui du modèle au repos
+            component(agents[1])->dedicatedCenter = {0.0f, 0.75f, 0.0f};
+            rd::ShadowStats s = frame();
+            CHECK(s.dedicatedViews == 1);
+            CHECK(s.dedicatedUpdated == 1);
+            CHECK(a.sceneSystem().stats().shadowCasters == 1); // un dessin dans le bras
+            CHECK(a.sceneSystem().stats().crowdAgents == 3);   // toujours dessinée dans la foule
+            s = frame();
+            CHECK(s.dedicatedUpdated == 0); // même temps, même pose : gardée
+            component(agents[1])->time = 0.6f;
+            s = frame();
+            CHECK(s.dedicatedUpdated == 1); // autre pose (révision des casters)
+            component(agents[1])->dedicatedRadius = 0.0f;
+            s = frame();
+            CHECK(s.dedicatedViews == 0);
+            CHECK(a.sceneSystem().stats().shadowCasters == 0);
+            component(agents[2])->dedicatedRadius = 1.2f;
+            CHECK(frame().dedicatedViews == 1);
+            REQUIRE(a.world().destroy(agents[2]));
+            CHECK(frame().dedicatedViews == 0);
+            CHECK(a.sceneSystem().stats().shadowCasters == 0);
             CHECK(a.device().validationErrorCount() == 0);
         }
     }

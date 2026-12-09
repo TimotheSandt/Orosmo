@@ -5,6 +5,10 @@
 #include "renderer/repo_paths.hpp"
 #include "rhi/gpu_fixture.hpp"
 
+#include <orosmo/core/log.hpp>
+#include <orosmo/core/profiler.hpp>
+#include <orosmo/renderer/gpu_timer.hpp>
+
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/forward_plus.hpp>
 #include <orosmo/renderer/instance_renderer.hpp>
@@ -22,7 +26,10 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <chrono>
 #include <sstream>
+#include <string>
+#include <vector>
 
 namespace fs = std::filesystem;
 namespace rd = orosmo::renderer;
@@ -1439,6 +1446,424 @@ void main()
             const rd::ShadowStats third = scene.frame();
             CHECK(third.viewsUpdated == 0);
             CHECK(third.cacheHits == 24);
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+}
+
+// ── M10 L8 : ombres dédiées sous toutes les lumières, objets d'un ObjectSet, cache et budget, tailles réduites signalées, coût ──────────
+namespace
+{
+
+// Sol qui sort la visibilité (rouge, 0 à 255) de la lumière d'index 0 telle que la calcule shadow_receiver.glsl.
+rd::Mesh visibilityProbe(ShadowScene &scene)
+{
+    const std::string fs = R"(#version 450
+#define OROSMO_SHADOWS 1
+layout(location = 0) in vec3 normal;
+layout(location = 1) in vec3 crntPos;
+layout(location = 2) in vec3 color;
+layout(location = 0) out vec4 FragColor;
+layout(set = 0, binding = 0, std140) uniform CamBlock { vec3 position; mat4 matrix; } camera;
+#include "shadow_receiver.glsl"
+void main()
+{
+    float s = orosmoLightShadow(0, crntPos, normalize(normal), vec3(0.0, 1.0, 0.0), camera.position);
+    FragColor = vec4(s, 0.0, 0.0, 1.0);
+}
+)";
+    auto program = scene.library->graphicsFromSource("shadow-visibility-dedicated", readText(shaderDir() / "mesh.vert"), fs, {});
+    INFO((program ? std::string() : program.error().message));
+    REQUIRE(program.has_value());
+    auto g = rd::Mesh::create(*scene.gpu.device, quadData(-10, -10, 10, 10, 0.0f, 0.5f, "probe"));
+    REQUIRE(g.has_value());
+    rd::Mesh probe = std::move(*g);
+    probe.setProgram(*program);
+    probe.setMaterialGroup(scene.shadows->receiverGroup());
+    return probe;
+}
+
+// Messages du journal depuis `after` qui contiennent `text` (un doublon regroupé compte autant de fois qu'il a été écrit).
+std::size_t logged(std::uint64_t after, const std::string &text)
+{
+    std::size_t count = 0;
+    for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(after))
+    {
+        if (record.message.find(text) != std::string::npos)
+        {
+            count += record.repetition;
+        }
+    }
+    return count;
+}
+
+} // namespace
+
+TEST_SUITE("shadows")
+{
+    TEST_CASE("fitSphereFromPoint: the sphere is inside the view from the light; refused when the light is inside it or too near (M10 L8)")
+    {
+        const glm::vec3 light(1.0f, 9.0f, -2.0f);
+        const glm::vec3 center(-3.0f, 2.0f, 1.0f);
+        const float radius = 1.5f;
+        const rd::ShadowViewFit fit = rd::fitSphereFromPoint(light, center, radius, 0.1f, 30.0f, 256);
+        REQUIRE(fit.valid);
+        const float distance = glm::length(center - light);
+        CHECK(fit.nearPlane <= distance - radius);
+        CHECK(fit.nearPlane > 0.9f * (distance - radius));
+        CHECK(fit.farPlane == doctest::Approx(30.0f));
+        // Points de la sphère dans la vue, à au moins 4 texels du bord.
+        for (const glm::vec3 &d : {glm::vec3(1, 0, 0), glm::vec3(-1, 0, 0), glm::vec3(0, 1, 0), glm::vec3(0, -1, 0), glm::vec3(0, 0, 1),
+                                   glm::vec3(0, 0, -1), glm::normalize(glm::vec3(1, 1, 1)), glm::normalize(glm::vec3(-1, 1, -1))})
+        {
+            const glm::vec4 clip = fit.viewProjection * glm::vec4(center + d * radius, 1.0f);
+            REQUIRE(clip.w > 0.0f);
+            const glm::vec3 ndc = glm::vec3(clip) / clip.w;
+            CHECK(std::abs(ndc.x) < 1.0f - 8.0f / 256.0f);
+            CHECK(std::abs(ndc.y) < 1.0f - 8.0f / 256.0f);
+            CHECK(ndc.z > 0.0f);
+            CHECK(ndc.z < 1.0f);
+        }
+        CHECK_FALSE(rd::fitSphereFromPoint(center, center, radius, 0.1f, 30.0f, 256).valid);                        // dans la sphère
+        CHECK_FALSE(rd::fitSphereFromPoint(center + glm::vec3(0, 1.6f, 0), center, radius, 0.1f, 30.0f, 256).valid); // trop près
+        CHECK(rd::fitSphereFromPoint(center + glm::vec3(0, 2.0f * radius, 0), center, radius, 0.1f, 30.0f, 256).valid);
+    }
+}
+
+TEST_SUITE("renderer/shadows-gpu")
+{
+    TEST_CASE("Dedicated shadow under a spot light and under a point light: a view from the light framed on the object, the others keep theirs (M10 L8, G620)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.spotResolution = 128;
+            settings.pointResolution = 64;
+            settings.dedicatedResolution = 256;
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            rd::Mesh probe = visibilityProbe(scene);
+            auto o = rd::Mesh::create(*scene.gpu.device, quadData(0, 2, 2, 4, 2.0f, 1.0f, "ordinary"));
+            REQUIRE(o.has_value());
+            rd::Mesh ordinary = std::move(*o);
+            const auto dedicatedId = scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic);
+            REQUIRE(dedicatedId.has_value());
+            REQUIRE(scene.shadows->addMeshCaster(ordinary, {{0, 2, 2}, {2, 2, 4}}, rd::CasterMobility::kStatic).has_value());
+            REQUIRE(scene.shadows->setCasterDedicated(*dedicatedId, 7, {-4.0f, 2.0f, 0.0f}, 2.9f).has_value());
+            scene.lights.setAmbientLight({1, 1, 1}, 0.0f);
+            for (const bool point : {false, true})
+            {
+                INFO("point light ", point);
+                rd::Light light = point ? rd::pointLight({.position = {-1.0f, 8.0f, 0.0f}, .range = 30.0f})
+                                        : rd::spotLight({-1, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(55.0f)), 0.95f, 0.0f, 0.0f);
+                light.shadowMode = rd::ShadowMode::kDynamic;
+                if (scene.lights.lights().empty())
+                {
+                    scene.lights.addLight(light);
+                }
+                else
+                {
+                    REQUIRE(scene.lights.setLight(0, light).has_value());
+                }
+                REQUIRE(scene.lights.upload().has_value());
+                scene.shadows->setLightParams(0, {.spotNear = 0.5f, .spotRange = 20.0f});
+                const rd::ShadowStats s = scene.frame(&probe);
+                CHECK(scene.shadows->lightStatus(0) == rd::ShadowStatus::kRealtime);
+                CHECK(s.dedicatedViews == 1);
+                CHECK(s.views == (point ? 7u : 2u)); // six faces ou un projecteur, et l'ombre dédiée
+                // Le carré dédié n'est dessiné que dans sa vue ; l'autre, dans la vue ordinaire (une face du cube : -Y).
+                CHECK(s.drawCalls == 2);
+                const rd::ShadowGpuData &g = scene.shadows->gpuData();
+                CHECK(g.atlas.w == 0.0f); // aucune pour une directionnelle
+                CHECK(g.points.y == 1.0f);
+                CHECK(g.dedicated[0].params.w == 0.0f); // la lumière 0
+                CHECK(g.dedicated[0].params.y > 3.0f);  // proche : près de la surface de la sphère (6,7 m de la lumière, rayon 2,9)
+                // Lumière en (-1, 8, 0), carré dédié à 2 m (x de -6 à -2) : ombre au sol de x = -7,67 à -2,33 ; z de -2,67 à 2,67.
+                CHECK(scene.red(-4.0f, 0.0f) == 0);
+                CHECK(scene.red(-5.5f, 1.5f) == 0);
+                CHECK(scene.red(-1.6f, 0.0f) == 255);
+                CHECK(scene.red(-4.0f, -3.6f) == 255);
+                CHECK(scene.red(1.5f, 4.0f) == 0); // l'ordinaire (x de 0,33 à 3, z de 2,67 à 5,33)
+                CHECK(scene.red(4.0f, -4.0f) == 255);
+            }
+            // La lumière dans la sphère de l'objet : pas d'ombre dédiée possible, l'ombre ordinaire revient.
+            REQUIRE(scene.shadows->setCasterDedicated(*dedicatedId, 7, {-1.0f, 6.0f, 0.0f}, 2.5f).has_value());
+            const rd::ShadowStats inside = scene.frame(&probe);
+            CHECK(inside.dedicatedViews == 0);
+            CHECK(inside.drawCalls == 2); // les deux carrés dans la face -Y
+            CHECK(scene.red(-4.0f, 0.0f) == 0);
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("Dedicated shadow of one object of an ObjectSet: drawn alone in its view, left out of the cascades (M10 L8, G620)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.dedicatedResolution = 256; // l'atlas de 512 garde la place des deux cascades de 256
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            auto instances = rd::InstanceRenderer::create(*scene.gpu.device, *scene.library, *scene.pipelines, shaderDir());
+            REQUIRE(instances.has_value());
+            auto unit = rd::Mesh::create(*scene.gpu.device, quadData(-1, -1, 1, 1, 0.0f, 1.0f, "unit"));
+            REQUIRE(unit.has_value());
+            auto meshId = (*instances)->addMesh(*unit);
+            REQUIRE(meshId.has_value());
+            rd::ObjectSet objects;
+            const auto add = [&](glm::vec3 at)
+            {
+                rd::ObjectDesc desc;
+                desc.lodMeshes = {*meshId};
+                desc.localBounds = {{-1, 0, -1}, {1, 0, 1}};
+                desc.transform = glm::translate(glm::mat4(1.0f), at);
+                auto id = objects.add(desc);
+                REQUIRE(id.has_value());
+                return *id;
+            };
+            const rd::ObjectId hero = add({-4, 2, 0});
+            add({-4, 2, 5});
+            const auto casters = scene.shadows->addObjectCasters(objects, **instances, rd::CasterMobility::kMovable);
+            scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
+            rd::ShadowStats s = scene.frame();
+            CHECK(s.drawCalls == 2); // un lot par cascade
+            CHECK(s.casterInstances == 4);
+
+            CHECK((scene.shadows->setCasterDedicated(casters, 3, {-4, 2, 0}, 1.5f).error().code == orosmo::core::ErrorCode::kUnsupported));
+            const auto meshCaster = scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic);
+            REQUIRE(meshCaster.has_value());
+            CHECK((scene.shadows->setObjectDedicated(*meshCaster, hero, 3, {-4, 2, 0}, 1.5f).error().code ==
+                   orosmo::core::ErrorCode::kInvalidArgument));
+            scene.shadows->removeCaster(*meshCaster);
+            CHECK((scene.shadows->setObjectDedicated(casters, {99, 0}, 3, {-4, 2, 0}, 1.5f).error().code == orosmo::core::ErrorCode::kNotFound));
+            CHECK((scene.shadows->setObjectDedicated(casters, hero, 3, {-4, 2, 0}, 0.0f).error().code == orosmo::core::ErrorCode::kInvalidArgument));
+            REQUIRE(scene.shadows->setObjectDedicated(casters, hero, 3, {-4, 2, 0}, 1.5f).has_value());
+            s = scene.frame();
+            CHECK(s.dedicatedViews == 1);
+            CHECK(s.drawCalls == 3);       // l'autre objet dans chaque cascade, le héros seul dans sa vue
+            CHECK(s.casterInstances == 3);
+            CHECK(scene.shadows->gpuData().atlas.w == 1.0f);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2)); // ombre dédiée
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 5.0f)), 26, 2)); // ombre ordinaire
+            CHECK(scene.red(-4.0f, -5.0f) > kLit);
+
+            REQUIRE(scene.shadows->setObjectDedicated(casters, hero, 0, {}, 0.0f).has_value()); // ordinaire de nouveau
+            s = scene.frame();
+            CHECK(s.dedicatedViews == 0);
+            CHECK(s.drawCalls == 2);
+            CHECK(s.casterInstances == 4);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+            scene.gpu.expectNoValidationErrors();
+            scene.renderer.reset(); // le plugin référence les objets et les maillages : détruit avant eux
+        }
+    }
+
+    TEST_CASE("Dedicated shadow cache: a still object is not redrawn; moved, deformed or in another light, it is; its updates enter the budget (M10 L8, G622)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.dedicatedResolution = 128;
+            settings.maxViewUpdatesPerFrame = 1;
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            auto o = rd::Mesh::create(*scene.gpu.device, quadData(2, -6, 6, -2, 2.0f, 1.0f, "second"));
+            REQUIRE(o.has_value());
+            rd::Mesh second = std::move(*o);
+            const auto a = scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kMovable);
+            const auto b = scene.shadows->addMeshCaster(second, {{2, 2, -6}, {6, 2, -2}}, rd::CasterMobility::kMovable);
+            REQUIRE(a.has_value());
+            REQUIRE(b.has_value());
+            REQUIRE(scene.shadows->setCasterDedicated(*a, 1, {-4, 2, 0}, 2.9f).has_value());
+            REQUIRE(scene.shadows->setCasterDedicated(*b, 2, {4, 2, -4}, 2.9f).has_value());
+            scene.sun(rd::LightMobility::kStationary, rd::ShadowMode::kCached);
+            rd::ShadowStats s = scene.frame(); // les deux dédiées (jamais dessinées : hors budget) et une cascade
+            CHECK(s.dedicatedUpdated == 2);
+            CHECK(s.viewsUpdated == 3);
+            s = scene.frame(); // la seconde cascade
+            CHECK(s.viewsUpdated == 1);
+            CHECK(s.dedicatedUpdated == 0);
+            s = scene.frame(); // rien ne bouge : rien n'est redessiné
+            CHECK(s.viewsUpdated == 0);
+            CHECK(s.dedicatedUpdated == 0);
+            CHECK(s.cacheHits == 4);
+            CHECK(s.renderPasses == 0);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+            CHECK(near(static_cast<std::uint8_t>(scene.red(4.0f, -4.0f)), 26, 2));
+
+            // L'objet bouge (son cadre aussi) : sa seule vue est redessinée, les cascades (qui ne le contiennent pas) gardées.
+            REQUIRE(scene.shadows->setCasterPlacement(*a, glm::translate(glm::mat4(1.0f), {0.0f, 0.0f, 0.5f})).has_value());
+            REQUIRE(scene.shadows->setCasterDedicated(*a, 1, {-4, 2, 0.5f}, 2.9f).has_value());
+            s = scene.frame();
+            CHECK(s.viewsUpdated == 1);
+            CHECK(s.dedicatedUpdated == 1);
+            // Sommets déformés sans autre matrice (révision) : redessinée aussi.
+            REQUIRE(scene.shadows->setCasterRevision(*a, 7).has_value());
+            s = scene.frame();
+            CHECK(s.dedicatedUpdated == 1);
+            s = scene.frame();
+            CHECK(s.viewsUpdated == 0);
+            // Les deux changent : une seule par image (budget), l'autre attend en gardant son image.
+            REQUIRE(scene.shadows->setCasterRevision(*a, 8).has_value());
+            REQUIRE(scene.shadows->setCasterRevision(*b, 8).has_value());
+            s = scene.frame();
+            CHECK(s.dedicatedUpdated == 1);
+            CHECK(s.deferred == 1);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(4.0f, -4.0f)), 26, 2));
+            s = scene.frame();
+            CHECK(s.dedicatedUpdated == 1);
+            s = scene.frame();
+            CHECK(s.viewsUpdated == 0);
+            // La lumière tourne : les cadres changent, toutes les vues sont refaites (au rythme du budget).
+            scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kCached, glm::normalize(glm::vec3(0.1f, 1.0f, 0.0f)));
+            s = scene.frame();
+            CHECK(s.viewsUpdated == 1);
+            CHECK(s.deferred == 3);
+            CHECK((scene.shadows->setCasterRevision(12345, 1).error().code == orosmo::core::ErrorCode::kNotFound));
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("Shadow sizes reduced to fit the atlas: one warning in the log per change, not one per frame (M10 L8, G623)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            ShadowScene scene(backend); // atlas de 512, deux cascades
+            REQUIRE(scene.gpu.device);
+            REQUIRE(scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic).has_value());
+            scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
+            const std::string warning = "is too small for the shadow sizes asked";
+            const std::uint64_t start = orosmo::core::Logger::LastSequence();
+            for (int i = 0; i < 3; ++i)
+            {
+                CHECK(scene.frame().shrunkViews == 0);
+            }
+            CHECK(logged(start, warning) == 0);
+            // Deux images de 512 par cascade : quatre fois la place de l'atlas.
+            scene.shadows->setLightParams(0, {.maxResolution = 512, .splitMoving = true, .movingResolution = 512});
+            for (int i = 0; i < 4; ++i)
+            {
+                CHECK(scene.frame().shrunkViews > 0);
+            }
+            CHECK(logged(start, warning) == 1);
+            const std::uint64_t later = orosmo::core::Logger::LastSequence();
+            scene.shadows->setLightParams(0, {.maxResolution = 256, .splitMoving = true, .movingResolution = 256}); // tient juste
+            for (int i = 0; i < 3; ++i)
+            {
+                CHECK(scene.frame().shrunkViews == 0);
+            }
+            CHECK(logged(later, warning) == 0);
+            scene.shadows->setLightParams(0, {.maxResolution = 512, .splitMoving = true, .movingResolution = 256});
+            for (int i = 0; i < 3; ++i)
+            {
+                CHECK(scene.frame().shrunkViews > 0);
+            }
+            CHECK(logged(later, warning) == 1); // de nouveau, une fois : les réductions ont changé
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("Dedicated shadows GPU cost: eight views redrawn and the receivers reading them, at 1280x720, measured with the GPU timers (M10 L8, G622)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            ShadowScene scene(backend, rd::ShadowSettings{}); // réglages par défaut : atlas 4096, quatre cascades, dédiées de 1024
+            REQUIRE(scene.gpu.device);
+            if (!scene.gpu.device->capabilities().timestampQueries)
+            {
+                MESSAGE("no timestamp queries: cost not measured");
+                continue;
+            }
+            constexpr std::uint32_t kWidth = 1280;
+            constexpr std::uint32_t kHeight = 720;
+            scene.renderer->setOutputResolution(kWidth, kHeight);
+            scene.camera.setAspect(kWidth, kHeight);
+            std::vector<rd::Mesh> balls;
+            for (int i = 0; i < 8; ++i)
+            {
+                balls.push_back(spheresMesh(*scene.gpu.device, {{-7.0f + 2.0f * static_cast<float>(i), 1.5f, -3.0f + static_cast<float>(i % 3) * 3.0f}}, 0.6f));
+            }
+            std::vector<rd::ShadowFeature::CasterId> ids;
+            for (std::size_t i = 0; i < balls.size(); ++i)
+            {
+                auto id = scene.shadows->addMeshCaster(balls[i], rd::Aabb::empty(), rd::CasterMobility::kMovable);
+                REQUIRE(id.has_value());
+                ids.push_back(*id);
+            }
+            scene.sun(rd::LightMobility::kStationary, rd::ShadowMode::kCached, glm::normalize(glm::vec3(-0.4f, 1.0f, 0.2f)));
+            const TextureHandle out = scene.gpu.target(Format::kRGBA8Unorm, {kWidth, kHeight}, "shadow.cost");
+            rd::ProfilerGpuTimerFactory timers(*scene.gpu.device);
+            orosmo::core::Profiler::SetGpuTimerFactory(&timers);
+            const std::string prefix = scene.renderer->renderGraph().profilePrefix();
+            const auto ms = [&](const char *pass) { return std::chrono::duration<double, std::milli>(orosmo::core::Profiler::GetLastTime(prefix + pass)).count(); };
+            // `bump` : une autre révision à chaque image, comme un modèle animé : ses vues sont redessinées à chaque image. Chaque
+            // image est attendue (`waitIdle`) : sa mesure est lue tout de suite ; le GPU peut être partagé : 40 images par cas,
+            // médiane des 10 dernières lectures.
+            struct Cost
+            {
+                double atlas = 0.0;
+                double scene = 0.0;
+                std::uint32_t updated = 0;
+            };
+            const auto median = [](std::vector<double> v)
+            {
+                std::sort(v.begin(), v.end());
+                return v.empty() ? 0.0 : v[v.size() / 2];
+            };
+            const auto measure = [&](bool dedicated, bool bump)
+            {
+                for (std::size_t i = 0; i < ids.size(); ++i)
+                {
+                    const glm::vec3 center(-7.0f + 2.0f * static_cast<float>(i), 1.5f, -3.0f + static_cast<float>(i % 3) * 3.0f);
+                    REQUIRE(scene.shadows->setCasterDedicated(ids[i], dedicated ? i + 1 : 0, center, 0.7f).has_value());
+                }
+                Cost cost;
+                std::vector<double> atlas;
+                std::vector<double> sceneTimes;
+                constexpr int kFrames = 40;
+                for (int frame = 0; frame < kFrames; ++frame)
+                {
+                    for (const auto id : ids)
+                    {
+                        REQUIRE(scene.shadows->setCasterRevision(id, bump ? static_cast<std::uint64_t>(frame + 1) : 0u).has_value());
+                    }
+                    scene.gpu.run(
+                        [&](CommandEncoder &e)
+                        {
+                            timers.setEncoder(&e);
+                            REQUIRE(scene.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                            REQUIRE(scene.renderer->setCamera(scene.camera).has_value());
+                            REQUIRE(scene.renderer->drawMesh(scene.ground, scene.camera).has_value());
+                            REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {kWidth, kHeight}}).has_value());
+                            timers.setEncoder(nullptr);
+                        });
+                    scene.gpu.device->waitIdle();
+                    orosmo::core::Profiler::Process();
+                    cost.updated = scene.shadows->stats().dedicatedUpdated; // celui de la dernière image
+                    if (frame >= kFrames - 10)
+                    {
+                        atlas.push_back(ms("shadow.atlas"));
+                        sceneTimes.push_back(ms("scene"));
+                    }
+                }
+                cost.atlas = median(atlas);
+                cost.scene = median(sceneTimes);
+                return cost;
+            };
+            (void)measure(false, true); // pipelines et horloges du GPU chauds
+            const Cost ordinary = measure(false, true); // les huit boules dans les quatre cascades, redessinées à chaque image
+            const Cost moving = measure(true, true);
+            const Cost still = measure(true, false);
+            CHECK(ordinary.updated == 0);
+            CHECK(moving.updated == 8);
+            CHECK(still.updated == 0); // immobiles : plus rien à dessiner
+            MESSAGE(std::string(tests::backendName(backend)), " 1280x720, 8 dedicated shadows of 1024 redrawn every frame: atlas pass ",
+                    moving.atlas, " ms (the same balls in 4 cascades of 1024, no dedicated shadow: ", ordinary.atlas, " ms); scene pass ",
+                    moving.scene, " ms reading them (still: ", still.scene, " ms; without dedicated shadows: ", ordinary.scene, " ms)");
+            CHECK(moving.atlas > 0.0);
+            orosmo::core::Profiler::ClearGpuQueries();
+            orosmo::core::Profiler::SetGpuTimerFactory(nullptr);
             scene.gpu.expectNoValidationErrors();
         }
     }
