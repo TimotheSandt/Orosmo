@@ -30,7 +30,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | A. Noyau (`core`) | 13 | 10 | 3 | 0 | |
 | B. Plateforme et entrées | 5 | 0 | 5 | 0 | |
 | C. Couche graphique (RHI) | 19 | 7 | 10 | 2 | |
-| D. Rendu 3D | 43 | 17 | 13 | 13 | |
+| D. Rendu 3D | 43 | 17 | 14 | 12 | |
 | E. Rendu 2D et mélange 2D/3D | 7 | 5 | 0 | 2 | |
 | F. Contenu et animation | 12 | 8 | 1 | 3 | |
 | G. Terrain et monde | 14 | 0 | 0 | 0 | 9 archivés, 5 hors moteur |
@@ -41,7 +41,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | L. Outils, qualité, construction | 11 | 1 | 8 | 0 | 2 archivés |
 | M. Modules et addons | 9 | 0 | 0 | 9 | |
 | N. Site et déploiement | 5 | 1 | 3 | 1 | |
-| Total | 169 | 69 | 47 | 34 | 11 archivés, 7 hors moteur, 1 incompatible |
+| Total | 169 | 69 | 48 | 33 | 11 archivés, 7 hors moteur, 1 incompatible |
 
 ## Jalons livrés
 
