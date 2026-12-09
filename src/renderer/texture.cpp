@@ -3,14 +3,57 @@
 #include <stb_image.h>
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace orosmo::renderer
 {
 
 using core::ErrorCode;
 using core::makeError;
+
+namespace
+{
+float srgbToLinear(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
+
+// M10 L5 : moyenne d'au plus 64 × 64 texels pris en grille (voir Texture::average) ; vide pour un format non lu.
+std::optional<glm::vec4> averageOf(const TextureInfo &info, std::span<const std::byte> pixels)
+{
+    const bool srgb = info.format == rhi::Format::kRGBA8Srgb;
+    const bool bgra = info.format == rhi::Format::kBGRA8Unorm;
+    if (!srgb && !bgra && info.format != rhi::Format::kRGBA8Unorm)
+    {
+        return std::nullopt;
+    }
+    constexpr std::uint32_t kSamples = 64;
+    const std::uint32_t nx = std::min(info.width, kSamples);
+    const std::uint32_t ny = std::min(info.height, kSamples);
+    glm::dvec4 sum(0.0);
+    for (std::uint32_t j = 0; j < ny; ++j)
+    {
+        const std::size_t y = (static_cast<std::size_t>(j) * 2 + 1) * info.height / (2 * ny);
+        for (std::uint32_t i = 0; i < nx; ++i)
+        {
+            const std::size_t x = (static_cast<std::size_t>(i) * 2 + 1) * info.width / (2 * nx);
+            const std::byte *t = pixels.data() + (y * info.width + x) * 4;
+            glm::vec4 c(std::to_integer<int>(t[0]), std::to_integer<int>(t[1]), std::to_integer<int>(t[2]), std::to_integer<int>(t[3]));
+            c /= 255.0f;
+            if (bgra)
+            {
+                std::swap(c.r, c.b);
+            }
+            if (srgb)
+            {
+                c = glm::vec4(srgbToLinear(c.r), srgbToLinear(c.g), srgbToLinear(c.b), c.a);
+            }
+            sum += glm::dvec4(c);
+        }
+    }
+    return glm::vec4(sum / static_cast<double>(nx * ny));
+}
+} // namespace
 
 std::size_t Texture::byteSize() const noexcept
 {
@@ -152,6 +195,7 @@ core::Result<> Texture::uploadLevels(std::span<const std::span<const std::byte>>
             return r;
         }
     }
+    average_ = averageOf(info_, levels.front()); // M10 L5 : vide pour un format compressé
     return {};
 }
 
@@ -189,6 +233,7 @@ core::Result<> Texture::upload(std::span<const std::byte> pixels)
     {
         return r;
     }
+    average_ = averageOf(info_, pixels);
     return buildMips();
 }
 
@@ -220,6 +265,7 @@ core::Result<> Texture::resize(std::uint32_t width, std::uint32_t height)
     }
     device_->destroy(oldTexture);
     device_->destroy(oldSampler);
+    average_.reset(); // contenu indéfini
     return {};
 }
 
@@ -244,6 +290,7 @@ void Texture::reset() noexcept
     sampler_ = {};
     info_ = {};
     mips_ = 1;
+    average_.reset();
 }
 
 } // namespace orosmo::renderer
