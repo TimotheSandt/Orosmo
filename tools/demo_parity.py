@@ -40,6 +40,7 @@ FULL = [
 ] + [
     ("dropdown", ["--ui", "full", "--theme", "dark", "--tab", "widgets", "--click", "fruit"]),
     ("framed", ["--ui", "full", "--theme", "framed", "--tab", "themes"]),
+    ("argile", ["--ui", "full", "--theme", "argile", "--tab", "controls", "--focus", "detailMedium"]),
     ("dialog", ["--ui", "full", "--theme", "dark", "--tab", "windows", "--click", "openDialog"]),
     ("menu", ["--ui", "full", "--theme", "dark", "--tab", "windows", "--click", "menuFile"]),
 ]

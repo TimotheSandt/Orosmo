@@ -1,11 +1,11 @@
 ---
 title: État du moteur
-description: Ce qui est livré, partiel ou absent dans la version 0.7.0, par section de la checklist, avec où trouver les preuves.
+description: Ce qui est livré, partiel ou absent dans la version 0.8.0, par section de la checklist, avec où trouver les preuves.
 sidebar:
   order: 3
 ---
 
-Cette page résume l'état à la version 0.7.0 (M8 livré côté code le 2026-11-27, après M6, M14 et la distribution du SDK ; release à publier par l'auteur). La référence est le dépôt :
+Cette page résume l'état à la version 0.8.0 (jalon API simple, fusionné dans `main` le 2026-12-08, après M8 et la `v0.7.0`). La référence est le dépôt :
 
 - [`docs/02-CHECKLIST_FONCTIONNALITES.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/02-CHECKLIST_FONCTIONNALITES.md) : un identifiant par fonction, avec son critère d'acceptation ;
 - [`docs/STATUS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/STATUS.md) : l'état de chaque identifiant et sa preuve (fichier, symbole, test) ;
@@ -17,12 +17,12 @@ Un identifiant n'est « Fait » que s'il a un test automatisé ou une commande d
 Lire les identifiants : `REN-…`, `RHI-…`, `PLAT-…`, `ASSET-…`, `ANIM-…`, `UI-…` et leurs semblables sont les lignes de la
 checklist (`docs/02`). `Gnnn` est une limite connue dans `docs/GAPS.md`. `Ann` est une décision ou une question dans
 `docs/QUESTIONS.md`. `Mn` est un jalon du plan (`docs/05`) : M8 est la scène, la simulation et la logique de jeu
-rechargeable (livré en `v0.7.0`) ; M9, macOS et Metal ; M11, les modules et addons.
+rechargeable (livré en `v0.7.0`) ; M9, macOS et Metal ; M10, l'éclairage avancé ; M11, les modules et addons.
 :::
 
 ## Décompte par section
 
-167 identifiants. Les états sont Fait, Partiel et Absent, plus trois cas : Archivé (retiré du dépôt principal et conservé
+169 identifiants. Les états sont Fait, Partiel et Absent, plus trois cas : Archivé (retiré du dépôt principal et conservé
 sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (existe mais viole l'architecture).
 
 | Section | Identifiants | Fait | Partiel | Absent | Autres |
@@ -30,7 +30,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | A. Noyau (`core`) | 13 | 10 | 3 | 0 | |
 | B. Plateforme et entrées | 5 | 0 | 5 | 0 | |
 | C. Couche graphique (RHI) | 19 | 7 | 10 | 2 | |
-| D. Rendu 3D | 41 | 16 | 11 | 14 | |
+| D. Rendu 3D | 43 | 16 | 11 | 16 | |
 | E. Rendu 2D et mélange 2D/3D | 7 | 5 | 0 | 2 | |
 | F. Contenu et animation | 12 | 8 | 1 | 3 | |
 | G. Terrain et monde | 14 | 0 | 0 | 0 | 9 archivés, 5 hors moteur |
@@ -41,7 +41,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | L. Outils, qualité, construction | 11 | 1 | 8 | 0 | 2 archivés |
 | M. Modules et addons | 9 | 0 | 0 | 9 | |
 | N. Site et déploiement | 5 | 1 | 3 | 1 | |
-| Total | 167 | 68 | 45 | 35 | 11 archivés, 7 hors moteur, 1 incompatible |
+| Total | 169 | 68 | 45 | 37 | 11 archivés, 7 hors moteur, 1 incompatible |
 
 ## Jalons livrés
 
@@ -56,7 +56,8 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | M6 | import et export glTF 2.0, textures et KTX2, cuisson de maillages, matériaux PBR, éclairage par environnement, skinning GPU, machine à états, courbes, foules | `v0.6.0` |
 | M14 | ce site | |
 | SDK | installeur, outil `orosmo` (install, build, run, migrate…), moteur précompilé avec ses dépendances (`deps/`), installé une fois par machine (A76) | `v0.6.2` |
-| M8 | scène (entités, sauvegarde), simulation à pas fixe rejouable et son thread, logique de jeu et vues rechargées à chaud, navigation au clavier et à la manette, outils de debug, façade `app::Application`, API de rendu et de contenus simplifiées | `v0.7.0` (à publier par l'auteur) |
+| M8 | scène (entités, sauvegarde), simulation à pas fixe rejouable et son thread, logique de jeu et vues rechargées à chaud, navigation au clavier et à la manette, outils de debug, façade `app::Application`, API de rendu et de contenus simplifiées | `v0.7.0` |
+| API simple | jeux écrits en scènes avec `oro::Game` et `oro::Scene` : formes, lumières et lueur, ombres, actions, son, objets et groupes en fichiers, préparation et chargement en arrière-plan, scènes modifiées en direct, animations, calcul sur le GPU (lots API-01 à API-42) | `v0.8.0` |
 
 Notes détaillées de chaque jalon : `docs/releases/`. Le jalon M7 a été supprimé (le moteur reste générique) et son numéro
 n'est pas réattribué.
@@ -100,10 +101,13 @@ Chaque ligne cite l'identifiant de la checklist.
 - 2D : cartes de tuiles, éclairage 2D (R2D-04, R2D-07).
 - Contenu : import OBJ, cinématique inverse, morph targets, retargeting (ASSET-06, ANIM-05, ANIM-06).
 - Backend Metal (RHI-13), transferts asynchrones (RHI-19).
-- Voxels et ray tracing (EXT-01 à EXT-05).
+- Voxels et ray tracing (EXT-01 à EXT-05) : hors du plan du moteur, sauf l'accès au ray tracing matériel dans le RHI (EXT-03,
+  jalon M10 bis) ; l'auteur écrira les voxels et un rendu en ray tracing comme addons.
+- Lumières de surface et objets lumineux qui éclairent les autres (REN-42, REN-43, jalon M10).
 - Modules, addons et registre (MOD-01 à MOD-09).
 
-Le son, le réseau et un éditeur de scène sont hors périmètre pour l'instant.
+Le réseau est hors périmètre pour l'instant. Un éditeur de scènes est prévu en fin de plan (jalon M16). Le son existe dans
+l'API simple (fichiers WAV, MP3, FLAC et OGG, sons 3D, musique), sans ligne de la checklist et pas encore écouté en fenêtre.
 
 ## Ce site
 

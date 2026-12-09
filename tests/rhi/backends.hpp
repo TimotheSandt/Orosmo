@@ -127,6 +127,23 @@ inline const BackendProbe &backendProbe()
 // ENGINE_TEST_BACKENDS.
 inline const std::vector<orosmo::rhi::Backend> &availableBackends() { return detail::backendProbe().available; }
 
+// Pilote logiciel (rendu sur le CPU : Mesa llvmpipe, lavapipe, softpipe, SwiftShader, rendu de base de Windows), reconnu au nom
+// du périphérique. Les tests de durée y gardent le sens de leur comparaison mais pas leurs rapports, mesurés sur un GPU : le
+// CPU partagé de la CI (Linux arm64 surtout) rend ces rapports instables (G646).
+inline bool isSoftwareRenderer(const orosmo::rhi::Capabilities &caps)
+{
+    std::string name = caps.deviceName;
+    std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    for (const std::string_view word : {"llvmpipe", "lavapipe", "softpipe", "swiftshader", "basic render"})
+    {
+        if (name.find(word) != std::string::npos)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 inline bool isBackendAvailable(orosmo::rhi::Backend backend)
 {
     const auto &list = availableBackends();

@@ -1,0 +1,88 @@
+---
+// Accueil de la vitrine (M15, maquette Argile v3). Sections numérotées par compteur CSS : on peut les déplacer sans
+// renuméroter (voir MadeWith.astro pour remonter « Fait avec Orosmo »).
+import Vitrine from '../layouts/Vitrine.astro';
+import Hero from '../components/vitrine/Hero.astro';
+import Wave from '../components/vitrine/Wave.astro';
+import CodeSteps from '../components/vitrine/CodeSteps.astro';
+import Shots from '../components/vitrine/Shots.astro';
+import Pillars from '../components/vitrine/Pillars.astro';
+import ProgressBand from '../components/vitrine/ProgressBand.astro';
+import MadeWith from '../components/vitrine/MadeWith.astro';
+import Frise from '../components/vitrine/Frise.astro';
+import Install from '../components/vitrine/Install.astro';
+import Terminal from '../components/vitrine/Terminal.astro';
+import { DOCS } from '../config';
+import '../styles/vitrine/m15.css';
+
+// Données structurées (schema.org), reprises de l'ancien accueil de la documentation.
+const donnees = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  "name": "Orosmo",
+  "applicationCategory": "DeveloperApplication",
+  "operatingSystem": "Linux, Windows, macOS",
+  "description": "Moteur de jeu 2D et 3D open source écrit en C++23. Rendu Vulkan et OpenGL 4.3 derrière une même couche d'abstraction ; backend Metal prévu, pas encore disponible. Interface décrite dans un langage maison, le .cui, compilé en C++.",
+  "url": "https://orosmo.gasshog.fr/",
+  "codeRepository": "https://github.com/TimotheSandt/Orosmo",
+  "programmingLanguage": "C++",
+  "license": "https://github.com/TimotheSandt/Orosmo/blob/main/LICENSE",
+  "author": {
+    "@type": "Person",
+    "name": "Timothé Sandt",
+    "url": "https://github.com/TimotheSandt"
+  }
+};
+---
+
+<Vitrine
+  title="Orosmo · moteur de jeu 2D et 3D en C++"
+  description="Orosmo, moteur de jeu 2D et 3D open source en C++23 : un en-tête, des scènes, un jeu. Rendu Vulkan et OpenGL, interface décrite en .cui."
+  bodyClass="page-home"
+>
+  <script slot="head" type="application/ld+json" is:inline set:html={JSON.stringify(donnees)} />
+  <Hero />
+  <Wave />
+  <CodeSteps />
+  <Shots />
+  <Pillars />
+
+  <section class="section section--tint section--num" id="etat" aria-labelledby="h-preuves">
+    <div class="wrap">
+      <div class="section__head reveal">
+        <p class="eyebrow"><span class="num num--auto"></span>Fait, partiel, absent</p>
+        <h2 id="h-preuves">Tout est écrit, même ce qui manque</h2>
+      </div>
+      <ProgressBand id="bande-accueil" />
+    </div>
+  </section>
+
+  <MadeWith />
+
+  <section class="section section--tint section--num" aria-labelledby="h-histoire">
+    <div class="wrap story3">
+      <div class="reveal">
+        <p class="eyebrow"><span class="num num--auto"></span>Histoire</p>
+        <h2 id="h-histoire">Qui l’écrit, et comment</h2>
+        <p>Commencé en 2025 par son auteur, arrêté, puis repris en 2026 avec Claude, sous sa direction, avec des règles écrites et des preuves.</p>
+        <a class="link-arrow" href="/histoire/">Histoire et méthode</a>
+      </div>
+      <Frise id="frise-accueil" />
+    </div>
+  </section>
+
+  <section class="section section--num" aria-labelledby="h-fin">
+    <div class="wrap">
+      <div class="closing reveal">
+        <div>
+          <p class="eyebrow"><span class="num num--auto"></span>Essayer</p>
+          <h2 id="h-fin">Prêt à essayer ?</h2>
+          <p>Les mêmes deux étapes sous Linux, macOS et Windows.</p>
+          <Install prefix="i2" />
+          <a class="btn btn--ghost" href={DOCS}>Lire la documentation</a>
+        </div>
+        <Terminal tabs="i2-tabs" id="terminal-accueil" />
+      </div>
+    </div>
+  </section>
+</Vitrine>

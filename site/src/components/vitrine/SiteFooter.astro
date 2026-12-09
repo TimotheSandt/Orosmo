@@ -1,0 +1,47 @@
+---
+// Pied de page de la vitrine. « Histoire et méthode » y est lié (exigence WEB-02).
+import Wordmark from './Wordmark.astro';
+import { REPO, DOCS } from '../../config';
+---
+
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="footer-grid">
+      <div>
+        <a class="brand" href="/" aria-label="Orosmo, accueil"><Wordmark /></a>
+        <p class="muted" style="margin-top:.5rem;max-width:22rem">
+          Moteur de jeu 2D et 3D open source en C++23, écrit et documenté en français.
+        </p>
+      </div>
+      <div>
+        <h2>Apprendre</h2>
+        <ul>
+          <li><a href={DOCS}>Docs</a></li>
+          <li><a href="/installation/">Installer</a></li>
+          <li><a href="/#exemples">Exemples</a></li>
+          <li><a href="/projet/etat/">État du moteur</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2>Le projet</h2>
+        <ul>
+          <li><a href="/histoire/">Histoire et méthode</a></li>
+          <li><a href="/projet/a-propos/">À propos</a></li>
+          <li><a href="/projet/contribuer/">Contribuer</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2>Code</h2>
+        <ul>
+          <li><a href={REPO}>GitHub</a></li>
+          <li><a href={`${REPO}/releases`}>Releases</a></li>
+          <li><a href={`${REPO}/blob/main/LICENSE`}>Licence Apache-2.0</a></li>
+        </ul>
+      </div>
+    </div>
+    <div class="footer-note">
+      <span>Site écrit avec l’aide de Claude, <a href="/histoire/">voir Histoire</a>.</span>
+      <span>Polices Fraunces, Atkinson Hyperlegible Next et JetBrains Mono : <a href="/fonts/OFL-Fraunces.txt">licence OFL</a>.</span>
+    </div>
+  </div>
+</footer>

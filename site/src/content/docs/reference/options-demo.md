@@ -53,7 +53,7 @@ Les valeurs de `--api`, `--ui`, `--hud`, `--theme`, `--tab`, `--post`, `--aa`, `
 |---|---|---|---|
 | `--ui` | `off`, `hud`, `full` | `hud` | Aucune interface, panneau de performances seul, ou interface complète. |
 | `--hud` | `off`, `fps`, `full`, `graph` | `full` | Niveau du panneau de performances. `Ctrl+F` passe au suivant : off, fps, full, graph. |
-| `--theme` | `dark`, `light`, `framed` | `dark` | Thème de l'interface. |
+| `--theme` | `dark`, `light`, `framed`, `argile` | `dark` | Thème de l'interface. |
 | `--tab` | `scene`, `widgets`, `controls`, `color`, `windows`, `layout`, `themes` | `scene` | Onglet ouvert de l'interface complète. |
 
 ## Rendu
@@ -72,7 +72,7 @@ Les valeurs de `--api`, `--ui`, `--hud`, `--theme`, `--tab`, `--post`, `--aa`, `
 
 | Option | Valeurs | Défaut | Effet |
 |---|---|---|---|
-| `--scene` | `default`, `mixed`, `anim` | `default` | `mixed` : transparents triés et 2D dans le monde. `anim` : personnage glTF animé et foule de 1000 agents ; sa texture est rechargée à chaud. |
+| `--scene` | `default`, `mixed`, `anim`, `valley`, `valley-dusk` | `default` | `mixed` : transparents triés et 2D dans le monde. `anim` : personnage glTF animé et foule de 1000 agents ; sa texture est rechargée à chaud. `valley` : paysage low poly généré par le code (graine 7) à la place de la cour, soleil bas, longues ombres avec `--shadows on` ; `valley-dusk` : la même vallée au crépuscule, fenêtres et lanternes allumées (bloom avec `--post bloom` ou `full`). Avec ces deux scènes, `--instances` et `--lights` sont ignorées. |
 | `--instances` | 0 à 1000000 | `0` | N objets instanciés autour de la cour (culling, LOD, un draw call par lot). |
 | `--gpu-driven` | `on`, `off` | `off` | Culling des `--instances` sur le GPU (multi-draw indirect, occlusion Hi-Z). Retombe sur le CPU sans compute. |
 

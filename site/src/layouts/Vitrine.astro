@@ -1,0 +1,70 @@
+---
+// Gabarit des pages de la vitrine (M15, charte « Argile » : site/CHARTE.md). La documentation garde Starlight.
+// Sans JavaScript, tout est lisible : thème du système, animations à leur état final.
+import SiteHeader from '../components/vitrine/SiteHeader.astro';
+import SiteFooter from '../components/vitrine/SiteFooter.astro';
+import '../styles/fonts-texte.css';
+import '../styles/vitrine/fonts-titres.css';
+import '../styles/vitrine/argile.css';
+
+interface Props {
+  title: string;
+  description: string;
+  bodyClass?: string;
+}
+const { title, description, bodyClass } = Astro.props;
+const canonique = new URL(Astro.url.pathname, Astro.site);
+const imageSociale = new URL('/og-orosmo.png', Astro.site);
+---
+
+<!doctype html>
+<html lang="fr" class="no-js">
+  <head>
+    <meta charset="utf-8" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="canonical" href={canonique} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="sitemap" href="/sitemap-index.xml" />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="fr_FR" />
+    <meta property="og:site_name" content="Orosmo" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonique} />
+    <meta property="og:image" content={imageSociale} />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Le logo d’Orosmo : un caillou à visage et le mot orosmo." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preload" href="/fonts/atkinson-hyperlegible-next-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/fonts/fraunces-latin-full-normal.woff2" as="font" type="font/woff2" crossorigin />
+    {/* Thème avant le premier rendu (pas de flash) ; même clé que Starlight. Mouvement permis : classe .motion-ok. */}
+    <script is:inline>
+      (function () {
+        var r = document.documentElement, c = '';
+        r.classList.replace('no-js', 'js');
+        try { c = localStorage.getItem('starlight-theme') || ''; } catch (e) {}
+        r.dataset.theme = c === 'light' ? 'clair' : c === 'dark' ? 'chaude' : matchMedia('(prefers-color-scheme: dark)').matches ? 'chaude' : 'clair';
+        if (!matchMedia('(prefers-reduced-motion: reduce)').matches) r.classList.add('motion-ok');
+      })();
+    </script>
+    <slot name="head" />
+  </head>
+  <body class={bodyClass}>
+    <a class="skip" href="#contenu">Aller au contenu</a>
+    <SiteHeader />
+    <main id="contenu">
+      <slot />
+    </main>
+    <SiteFooter />
+    <script>
+      import '../scripts/vitrine.ts';
+      import '../scripts/logo-anim.ts';
+    </script>
+  </body>
+</html>

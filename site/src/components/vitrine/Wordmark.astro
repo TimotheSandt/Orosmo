@@ -1,0 +1,22 @@
+---
+// Logo « orosmo » : le caillou à visage (la mascotte) et les lettres tracées, sans police.
+// Props : id, intro (« il roule » joue une fois par session, à la première page de la vitrine), build (version de
+// l'animation ; seule « roule » est portée, voir src/scripts/logo-anim.ts), class.
+interface Props {
+  id?: string;
+  intro?: boolean;
+  build?: 'roule';
+  class?: string;
+}
+const { id, intro = false, build, class: classe } = Astro.props;
+---
+
+<svg
+  class:list={['wordmark', classe]}
+  id={id}
+  data-build={build}
+  data-intro={intro ? '' : undefined}
+  viewBox="0 0 492 92"
+  aria-hidden="true"
+  focusable="false"
+><g transform="translate(6.00 82)"><g class="caillou" stroke-linejoin="round"><polygon points="141.74,-51.86 164.74,-68.42 192.34,-71.18 216.26,-56.46 198.78,-49.10 155.54,-45.42" fill="var(--clay-1)" stroke="var(--clay-1)" stroke-width="0.55"/><polygon points="155.54,-45.42 198.78,-49.10 212.58,-25.18 177.62,-8.62 145.42,-22.42" fill="var(--clay-2)" stroke="var(--clay-2)" stroke-width="0.55"/><polygon points="133.46,-27.02 141.74,-51.86 155.54,-45.42 145.42,-22.42" fill="var(--clay-3)" stroke="var(--clay-3)" stroke-width="0.55"/><polygon points="216.26,-56.46 224.54,-28.86 212.58,-25.18 198.78,-49.10" fill="var(--clay-4)" stroke="var(--clay-4)" stroke-width="0.55"/><polygon points="175.78,1.50 143.58,-5.86 133.46,-27.02 145.42,-22.42 177.62,-8.62" fill="var(--clay-4)" stroke="var(--clay-4)" stroke-width="0.55"/><polygon points="224.54,-28.86 211.66,-5.86 175.78,1.50 177.62,-8.62 212.58,-25.18" fill="var(--clay-5)" stroke="var(--clay-5)" stroke-width="0.55"/><g class="face"><ellipse cx="153.12" cy="-23.57" rx="5.75" ry="3.45" fill="var(--cheek)"/><ellipse cx="206.60" cy="-27.59" rx="5.75" ry="3.45" fill="var(--cheek)"/><ellipse class="eye" cx="165.78" cy="-36.79" rx="4.31" ry="6.33" fill="var(--eye)"/><ellipse class="eye" cx="192.23" cy="-39.09" rx="4.31" ry="6.33" fill="var(--eye)"/><circle cx="179.00" cy="-21.84" r="4.03" fill="none" stroke="var(--eye)" stroke-width="2.59"/></g></g><g class="lettres" fill="none" stroke="currentColor" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"><circle pathLength="1" class="l l-o1" cx="36" cy="-36" r="28.5"/><path pathLength="1" class="l l-r" transform="translate(0 0)" d="M90.9 -7.5V-64.5M90.9 -37.42A27.07 27.07 0 0 1 117.98 -64.5"/><path pathLength="1" class="l l-s" transform="translate(16 0)" d="M257.48 -56.94A17.67 14.25 0 1 0 241.88 -36A17.67 14.25 0 1 1 226.28 -15.06"/><path pathLength="1" class="l l-m" transform="translate(16 0)" d="M288.8 -7.5V-64.5M288.8 -43.41A21.09 21.09 0 0 1 330.98 -43.41V-7.5M330.98 -43.41A21.09 21.09 0 0 1 373.16 -43.41V-7.5"/><circle pathLength="1" class="l l-o3" cx="444.06" cy="-36" r="28.5"/></g></g></svg>

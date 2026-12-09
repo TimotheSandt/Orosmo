@@ -1,0 +1,38 @@
+---
+// Frise cousue (accueil) : le fil se trace de date en date (3,4 s), chaque date reçoit le tampon de sa période,
+// le fil fait une boucle lâche pendant la pause. Sans JavaScript ou sous mouvement réduit : cousue et tamponnée d'emblée.
+import { FRISE_ACCUEIL } from '../../data/frise';
+
+interface Props {
+  id: string;
+}
+const { id } = Astro.props;
+import FigLabel from './FigLabel.astro';
+---
+
+<figure class="frise3" id={id}>
+  <div class="frise3__corps">
+    <svg class="frise3__fil" aria-hidden="true" focusable="false">
+      <defs><mask id={`m-fil-${id}`} maskUnits="userSpaceOnUse"><path class="fil-masque"></path></mask></defs>
+      <path class="fil-trace"></path><path class="fil" mask={`url(#m-fil-${id})`}></path>
+    </svg>
+    <ol class="frise3__liste">
+      {
+        FRISE_ACCUEIL.map((f) => (
+          <li data-stamp class={f.classe || undefined}>
+            <span class="f-pt" aria-hidden="true" />
+            <div>
+              <time datetime={f.datetime}>{f.date}</time>
+              <p>{f.texte}</p>
+            </div>
+            <span class:list={['tampon', f.classeTampon]}>{f.tampon}</span>
+          </li>
+        ))
+      }
+    </ol>
+  </div>
+  <figcaption>
+    <FigLabel genre="Illustration" /> Le fil se trace de date en date et se relâche pendant la
+    pause. Repères tirés de l’historique Git. <button class="btn btn--ghost btn--small" type="button" data-replay={id}>Rejouer</button>
+  </figcaption>
+</figure>

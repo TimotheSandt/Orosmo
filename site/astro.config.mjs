@@ -1,14 +1,16 @@
-// Site vitrine et wiki d'Orosmo (M14, WEB-01 et WEB-02). Site statique : `npm run build` écrit dist/,
-// servi par nginx dans l'image Docker (Dockerfile). Hébergement : docs/QUESTIONS.md A74, docs/DEPLOIEMENT_SITE.md.
+// Site vitrine et wiki d'Orosmo (M14, WEB-01 et WEB-02 ; vitrine « Argile » au M15). Site statique : `npm run build`
+// écrit dist/, servi par nginx dans l'image Docker (Dockerfile). La vitrine (accueil, fonctionnalités, histoire,
+// installation, 404) est faite de pages Astro (src/pages/) ; la documentation reste Starlight, son accueil est /docs/. Hébergement : docs/QUESTIONS.md A74, docs/DEPLOIEMENT_SITE.md.
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
 const repo = 'https://github.com/TimotheSandt/Orosmo';
+// Adresse publique (A74 : Cloudflare Pages, domaine de l'auteur). SITE_URL au build la remplace (test local, autre domaine).
+const site = process.env.SITE_URL || 'https://orosmo.gasshog.fr';
 
 export default defineConfig({
-  // Adresse publique (A74 : Cloudflare Pages, domaine de l'auteur). SITE_URL au build la remplace (test local, autre domaine).
   // Starlight en tire la balise canonique de chaque page et le plan du site.
-  site: process.env.SITE_URL || 'https://orosmo.gasshog.fr',
+  site,
   telemetry: false,
   // Anciennes adresses (avant la refonte du wiki).
   redirects: {
@@ -25,7 +27,9 @@ export default defineConfig({
     '/architecture/ui': '/interne/ui/',
     '/architecture/compilateur-cui': '/interne/compilateur-cui/',
     '/etat': '/projet/etat/',
-    '/histoire': '/projet/histoire/',
+    // M15 : ces deux pages de la documentation sont devenues des pages de la vitrine.
+    '/projet/histoire': '/histoire/',
+    '/projet/fonctionnalites': '/fonctionnalites/',
   },
   integrations: [
     starlight({
@@ -34,13 +38,25 @@ export default defineConfig({
       defaultLocale: 'root',
       locales: { root: { label: 'Français', lang: 'fr' } },
       favicon: '/favicon.svg',
+      head: [
+        { tag: 'link', attrs: { rel: 'icon', href: '/favicon-32.png', type: 'image/png', sizes: '32x32' } },
+        { tag: 'link', attrs: { rel: 'apple-touch-icon', href: '/apple-touch-icon.png' } },
+        { tag: 'meta', attrs: { property: 'og:image', content: `${site}/og-orosmo.png` } },
+        { tag: 'meta', attrs: { name: 'twitter:card', content: 'summary_large_image' } },
+      ],
+      // La 404 est celle de la vitrine (src/pages/404.astro).
+      disable404Route: true,
       social: [{ icon: 'github', label: 'GitHub', href: repo }],
       editLink: { baseUrl: `${repo}/edit/dev/site/` },
-      customCss: ['./src/styles/custom.css'],
-      components: { Footer: './src/components/Footer.astro' },
+      customCss: ['./src/styles/fonts-texte.css', './src/styles/custom.css'],
+      components: {
+        Footer: './src/components/Footer.astro',
+        SiteTitle: './src/components/SiteTitle.astro',
+        SocialIcons: './src/components/SocialIcons.astro',
+      },
       credits: false,
       sidebar: [
-        { label: 'Accueil', link: '/' },
+        { label: 'Accueil de la documentation', link: '/docs/' },
         { label: 'Démarrer', items: [{ autogenerate: { directory: 'demarrer' } }] },
         {
           label: 'Guides',
@@ -58,7 +74,16 @@ export default defineConfig({
         },
         { label: 'Référence', items: [{ autogenerate: { directory: 'reference' } }] },
         { label: 'Interne', collapsed: true, items: [{ autogenerate: { directory: 'interne' } }] },
-        { label: 'Projet', collapsed: true, items: [{ autogenerate: { directory: 'projet' } }] },
+        {
+          label: 'Projet',
+          collapsed: true,
+          items: [
+            { autogenerate: { directory: 'projet' } },
+            // Pages de la vitrine (M15), gardées dans la barre latérale.
+            { label: 'Fonctionnalités', link: '/fonctionnalites/' },
+            { label: 'Histoire et méthode', link: '/histoire/' },
+          ],
+        },
       ],
     }),
   ],

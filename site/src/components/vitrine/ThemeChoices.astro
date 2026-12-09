@@ -1,0 +1,29 @@
+---
+// Les trois choix de thème (radio). Le script commun (src/scripts/vitrine.ts) les coche et applique le choix ; sans
+// JavaScript, ils sont masqués (.no-js) et le thème suit le système.
+interface Props {
+  name: string;
+}
+const { name } = Astro.props;
+const choix = [
+  { v: 'auto', nom: 'Selon le système', detail: 'clair, ou nuit chaude' },
+  { v: 'clair', nom: 'Clair', detail: 'argile et papier' },
+  { v: 'chaude', nom: 'Nuit chaude', detail: 'charbon doux et braise' },
+];
+---
+
+<fieldset>
+  <legend>Thème</legend>
+  {
+    choix.map((c) => (
+      <label class="theme-opt">
+        <input type="radio" name={name} value={c.v} data-theme-choice checked={c.v === 'auto'} />
+        <span class={`sw sw--${c.v}`} aria-hidden="true" />
+        <span>
+          {c.nom}
+          <small>{c.detail}</small>
+        </span>
+      </label>
+    ))
+  }
+</fieldset>

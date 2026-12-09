@@ -1,0 +1,24 @@
+/* Ajouts du site réel à la feuille de la maquette (argile.css), notés dans site/CHARTE.md (« Écarts avec la maquette »). */
+
+/* Une image par thème : seule celle du thème affiché est visible (et donc chargée : loading="lazy"). */
+.vu-chaude { display: none !important; }
+:root[data-theme="chaude"] .vu-clair { display: none !important; }
+:root[data-theme="chaude"] .vu-chaude { display: block !important; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .vu-clair { display: none !important; }
+  :root:not([data-theme]) .vu-chaude { display: block !important; }
+}
+picture.vu-clair img, picture.vu-chaude img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 16px 12px 18px 12px; }
+
+/* Héros : le cadre prend la couleur exacte du sol de la capture, rendue sur le fond de la page (#FBF6EF en clair,
+   #1C1A18 en nuit chaude) : aucune coupure entre l'image et son cadre. */
+.mascotte__img { background: #FBF6EF; }
+:root[data-theme="chaude"] .mascotte__img { background: #1C1A18; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme]) .mascotte__img { background: #1C1A18; } }
+.mascotte__img img { object-position: 50% 55%; }
+
+/* Page Installation (absente de la maquette : composée des blocs de l'accueil). */
+.install-page { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: var(--s-7); align-items: start; }
+@media (max-width: 900px) { .install-page { grid-template-columns: minmax(0, 1fr); } }
+.install-page h2 { font-size: var(--t-xl); margin-top: var(--s-6); }
+.install-page ul { padding-left: 1.2rem; }

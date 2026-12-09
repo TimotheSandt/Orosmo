@@ -43,6 +43,22 @@ TEST_SUITE("rhi/backends")
         CHECK(tests::detail::parseBackendList("").empty());
     }
 
+    TEST_CASE("G646 isSoftwareRenderer: Mesa and other CPU renderers by device name, without case ; a GPU is not one")
+    {
+        orosmo::rhi::Capabilities caps;
+        for (const char *name : {"llvmpipe (LLVM 19.1.1, 256 bits)", "llvmpipe (LLVM 20.1.2, 128 bits)", "Lavapipe", "softpipe",
+                                 "SwiftShader Device (Subzero)", "Microsoft Basic Render Driver"})
+        {
+            caps.deviceName = name;
+            CHECK(tests::isSoftwareRenderer(caps));
+        }
+        for (const char *name : {"Mesa Intel(R) Arc(tm) Graphics (MTL)", "NVIDIA GeForce RTX 4070/PCIe/SSE2", "AMD Radeon RX 7800 XT", "Apple M2", ""})
+        {
+            caps.deviceName = name;
+            CHECK_FALSE(tests::isSoftwareRenderer(caps));
+        }
+    }
+
     TEST_CASE("FOR_EACH_BACKEND runs the body once per available backend")
     {
         std::size_t runs = 0;

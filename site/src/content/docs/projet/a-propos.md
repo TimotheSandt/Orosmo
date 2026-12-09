@@ -48,6 +48,6 @@ donne les conditions d'utilisation, de modification et de redistribution.
 
 ## Voir aussi
 
-- [Fonctionnalités](/projet/fonctionnalites/) : ce que le moteur fait aujourd'hui, et ce qui est prévu.
-- [Histoire et méthode de développement](/projet/histoire/) : les débuts du projet, son arrêt, et la reprise avec l'aide d'une IA.
+- [Fonctionnalités](/fonctionnalites/) : ce que le moteur fait aujourd'hui, et ce qui est prévu.
+- [Histoire et méthode de développement](/histoire/) : les débuts du projet, son arrêt, et la reprise avec l'aide d'une IA.
 - [Contribuer](/projet/contribuer/) : proposer un changement au dépôt.

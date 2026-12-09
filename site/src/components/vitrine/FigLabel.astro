@@ -1,0 +1,15 @@
+---
+// Étiquette d'une figure. Le numéro (« Fig. 2 ») sert seulement aux discussions pendant le développement
+// (astro dev) : il n'est pas dans le site construit. Seul le genre « Illustration » reste en production,
+// pour dire qu'une image n'est pas une capture du moteur.
+interface Props {
+  n?: number | string;
+  genre: 'Capture' | 'Capture animée' | 'Illustration';
+  suite?: string;
+}
+const { n, genre, suite = '' } = Astro.props;
+const dev = import.meta.env.DEV;
+const texte = dev ? `Fig.${n !== undefined ? ` ${n}` : ''} · ${genre}` : genre === 'Illustration' ? genre : '';
+---
+
+{texte && <span class="fig-label"><b>{texte}</b>{suite}</span>}

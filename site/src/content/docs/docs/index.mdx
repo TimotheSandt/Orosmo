@@ -1,0 +1,51 @@
+---
+title: Documentation d'Orosmo
+description: "Documentation d'Orosmo, moteur de jeu 2D et 3D en C++23 : installer, créer un projet, guides par domaine, référence, fonctionnement interne."
+---
+
+import { Image } from 'astro:assets';
+import ombres from '../../../assets/captures/vallee-ombres.webp';
+
+Orosmo est un moteur de jeu 2D et 3D open source (Apache-2.0) écrit en C++23, développé par Timothé Sandt. Le rendu
+passe par une couche d'abstraction graphique (le RHI) qui a deux backends, Vulkan et OpenGL 4.3 ; un backend Metal est
+prévu et n'existe pas encore. L'interface s'écrit dans un langage maison, le `.cui`, compilé en C++ ; son apparence vient
+de thèmes JSON.
+
+[Accueil du site](/) · [Installer](/demarrer/installation/) · [Code sur GitHub](https://github.com/TimotheSandt/Orosmo) ·
+[À propos](/projet/a-propos/) · [Fonctionnalités](/fonctionnalites/)
+
+## État
+
+Version 0.8.0, en développement : l'API peut encore changer entre deux versions mineures. Linux est la seule plateforme
+vérifiée ; Windows et macOS sont compilés par la CI. Ce qui est fait, partiel ou absent, avec les preuves :
+[État du moteur](/projet/etat/).
+
+<figure>
+  <Image src={ombres} alt="Vallée low poly en fin d'après-midi : village, rivière, arbres d'automne et longues ombres du soleil bas" />
+  <figcaption>Capture de la démo : <code>--scene valley --shadows on --post full</code>.</figcaption>
+</figure>
+
+## Commencer
+
+1. [Installer Orosmo](/demarrer/installation/) : une commande installe l'outil `orosmo` et le moteur précompilé.
+2. [Créer un projet](/demarrer/premier-projet/) : `orosmo init mygame --simple`, puis `orosmo run`.
+3. [L'API simple](/guides/application/api-simple/) : un jeu en scènes (`oro::Game`, `oro::Scene`), sons, préparation des
+   scènes, scènes modifiées en direct (F5), outils de debug (F12). C'est le point d'entrée conseillé.
+4. Pour aller plus loin que l'API simple : [la boucle d'une application](/demarrer/premiere-application/),
+   [un jeu 3D de bout en bout](/demarrer/tutoriel-jeu-3d/) et [la démo](/demarrer/demo/).
+
+Pour modifier le moteur lui-même, [compilez le dépôt](/demarrer/compiler-le-moteur/).
+
+## Je veux…
+
+- dessiner beaucoup d'objets : [Beaucoup d'objets, instancing et culling](/guides/rendu-3d/instancing-culling/) (choix entre `Mesh`, `InstanceRenderer`, `CrowdRenderer` et le culling GPU) ;
+- afficher une scène 3D : [Dessiner une scène](/guides/rendu-3d/scene/) ;
+- faire du 2D : [Une application 2D de bout en bout](/guides/rendu-2d/application-2d/), puis [Sprites, formes et caméra 2D](/guides/rendu-2d/sprites-formes/) ;
+- afficher du texte : [Texte et polices](/guides/rendu-2d/texte/) ;
+- importer un modèle : [Importer un modèle glTF](/guides/contenus/gltf/) ;
+- faire une interface : [Construire une interface en C++](/guides/interface/premiere-interface/) ;
+- connaître chaque option de la démo : [Options de la démo](/reference/options-demo/).
+
+Le code est sur [GitHub](https://github.com/TimotheSandt/Orosmo), les paquets dans les
+[releases](https://github.com/TimotheSandt/Orosmo/releases). Le projet est écrit avec l'aide d'une IA ; voir
+[Histoire et méthode](/histoire/).

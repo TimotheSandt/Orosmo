@@ -34,7 +34,14 @@ utilise ce module).
 
 Thèmes livrés : `res/themes/base.json` (structure : chaque propriété de chaque widget renvoie à un jeton), `dark.json` et
 `light.json` (jetons seulement), `framed.json` (hérite de `dark.json` et ajoute des cadres en neuf parties, `res/themes/images/`),
-`hud.json` (hérite de `dark.json` : panneau de performances de la démo, styles `hud`, `hudTitle`, `hudMetric`).
+`hud.json` (hérite de `dark.json` : panneau de performances de la démo, styles `hud`, `hudTitle`, `hudMetric`), `argile.json`
+(hérite de `base.json` : la « nuit chaude » de la charte du site, `site/CHARTE.md` ; fond `#1C1A18`, surfaces brun chaud, accent
+terre cuite `#EE9A68`, mousse `#9CCBA9` pour les succès, texte crème `#EFE8E0` ; polices de la section `fonts` : Atkinson
+Hyperlegible Next pour le texte, en gras pour les boutons, onglets et menus, Fraunces pour les titres ; coins de 8 à 18 px,
+anneau de focus de 3 px. Contrastes WCAG vérifiés par `tests/ui/theme_tests.cpp` : texte 8,9:1 (contrôle survolé) à 15,1:1 (champ),
+texte secondaire 5,2:1 ou plus, texte sur l'accent 7,8:1, texte d'un curseur sur sa partie remplie (`color.fill` `#A8401F`)
+5,1:1, anneau de focus 7:1 et bords de contrôle 3,1:1 sur le panneau). `base.json` donne aussi `color.danger` / `color.onDanger` (bouton Quit de la
+démo, `#c0392b` / `#ffffff` dans les autres thèmes).
 Rechargement : `ThemeHost::load` qui échoue garde le thème courant mais observe le thème demandé (et les parents qu'il cherchait) ;
 `ThemeHost::set` installe un thème sans fichier à recharger. Format : `docs/UI_LANGUAGE.md`, section « Thèmes ».
 

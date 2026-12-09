@@ -85,6 +85,7 @@ Le workflow `.github/workflows/build-engine.yml` construit l'outil `orosmo` et l
 
 - `dev` n'a pas de restriction « qui peut mettre à jour » : l'auteur est le seul collaborateur, donc le seul à pouvoir fusionner, et une PR verte se fusionne sans contournement. **Avant d'ajouter un collaborateur**, ajouter la règle « Restrict updates » sur `dev`.
 - Les contrôles requis portent les **noms des jobs** de `ci.yml` : renommer un job demande de mettre les rulesets à jour, sinon la PR reste en attente.
+  Le job « Linux x64 (ASan + UBSan tests) » ne fait plus les tests lui-même (2026-12-08, `chore/ci-duree`) : il attend les quatre parties `Linux x64 (ASan + UBSan, …)`, lancées en parallèle, et n'est vert que si elles le sont ; son nom ne change pas. Le job « macOS x64 (build, tests) » (ajouté le même jour) n'est pas requis par les rulesets : l'auteur peut l'y ajouter. Une PR qui ne touche que `site/`, le Markdown de `docs/` (hors `docs/BASELINE/`) ou le Markdown de la racine saute les jobs C++ : ils apparaissent « skipped », ce qui satisfait les contrôles requis.
 - Les agents IA utilisent le compte de l'auteur : GitHub ne les distingue pas de lui. La règle « seul l'auteur fusionne » ne tient donc, pour eux, que par `CLAUDE.md`.
 - L'IA ne modifie pas ces protections sans demande de l'auteur.
 

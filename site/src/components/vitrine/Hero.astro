@@ -1,0 +1,37 @@
+---
+// Héros de l'accueil : logo (animé une fois par session), une phrase, installer, la mascotte, la fiche du moteur.
+import Wordmark from './Wordmark.astro';
+import Install from './Install.astro';
+import Mascotte from './Mascotte.astro';
+import { DOCS } from '../../config';
+---
+
+<section class="hero">
+  <div class="wrap hero__grid">
+    <div class="hero__text">
+      <p class="eyebrow hero-in" style="--i:0">Moteur de jeu · C++23 · open source</p>
+      <h1 class="hero__title hero-in" style="--i:1"><span class="visually-hidden">Orosmo</span><Wordmark id="wm-hero" build="roule" intro /></h1>
+      <p class="hero__lead hero-in" style="--i:2">Un en-tête, des scènes, un jeu.</p>
+      <p class="hero__line hero-in" style="--i:3">
+        Open source (Apache-2.0). Rendu Vulkan et OpenGL. Interface décrite dans un langage compilé en C++.
+      </p>
+      <div class="hero-in" style="--i:4"><Install prefix="i1" id="installer" /></div>
+      <div class="hero__cta hero-in" style="--i:5">
+        <a class="btn" href="/demarrer/premier-projet/">Créer un premier projet</a>
+        <a class="btn btn--ghost" href={DOCS}>Lire la documentation</a>
+      </div>
+      <p class="hero__state hero-in" style="--i:6">
+        <span class="pill pill--partiel">Version 0.x</span> En développement. Vérifié sous Linux ; Windows et macOS compilés
+        par la CI, pas encore essayés.
+      </p>
+    </div>
+    <div class="hero-in" style="--i:3">
+      <Mascotte />
+      <dl class="fiche" aria-label="Fiche du moteur">
+        <dt>Langage</dt><dd>C++23</dd><dt>Licence</dt><dd>Apache-2.0</dd>
+        <dt>Rendu</dt><dd>Vulkan · OpenGL</dd><dt>Version</dt><dd>0.x</dd>
+        <dt>Interface</dt><dd><code>.cui</code> + thèmes JSON</dd><dt>Vérifié</dt><dd>Linux</dd>
+      </dl>
+    </div>
+  </div>
+</section>

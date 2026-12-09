@@ -1,0 +1,43 @@
+---
+// « Fait avec Orosmo » : emplacement honnête. Aucun projet publié pour l'instant : seul l'exemple officiel, et une
+// tablette de terre fraîche (décor : on y laisse son empreinte, rien n'est envoyé).
+// Quand de vrais projets seront publiés : déplacer <MadeWith /> avant <CodeSteps /> dans src/pages/index.astro ; les
+// numéros de section suivent seuls (compteur CSS .section--num).
+import { EXEMPLE_COMPLET, REPO } from '../../config';
+---
+
+<section class="section section--num" id="exemples" aria-labelledby="h-faits">
+  <div class="wrap">
+    <div class="section__head reveal">
+      <p class="eyebrow"><span class="num num--auto"></span>Exemples</p>
+      <h2 id="h-faits">Fait avec Orosmo</h2>
+      <p>Aucun projet publié pour l’instant.</p>
+    </div>
+    <div class="made">
+      <article class="card card--link made__example reveal">
+        <span class="pill pill--fait">Exemple officiel</span>
+        <h3><a class="stretch" href={EXEMPLE_COMPLET}>Exemple complet</a></h3>
+        <p>Un menu, une balle, un petit jeu de collecte, un écran de chargement.</p>
+        <p class="muted">Compilé et lancé en debug et en release par <code>make e2e-init</code>.</p>
+      </article>
+      <div class="tablette" id="tablette" data-play="dry">
+        <svg viewBox="0 0 400 230" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <rect class="clay" width="400" height="230"></rect>
+          <ellipse class="sheen" cx="130" cy="50" rx="150" ry="36"></ellipse>
+          <path d="M150 40 172 24 214 20 244 34 254 62 236 86 190 92 158 80Z" fill="none" stroke="var(--crack)" stroke-width="2" stroke-dasharray="5 6" stroke-linecap="round" opacity=".7"></path>
+          <path class="crack" pathLength="1" d="M0 150 18 146 30 156 46 152 58 162"></path>
+          <path class="crack" pathLength="1" d="M400 70 384 76 378 90 362 94"></path>
+          <path class="crack" pathLength="1" d="M300 230 296 214 306 204 302 190 314 182"></path>
+          <path class="crack" pathLength="1" d="M30 0 36 14 28 26 40 34"></path>
+        </svg>
+        <div class="tablette__text">
+          <p>
+            <strong>Emplacement libre.</strong> Aucun projet publié pour l’instant : la terre est encore fraîche. Vous avez fait
+            quelque chose avec Orosmo ? <a href={`${REPO}/issues`}>Dites-le sur GitHub.</a>
+          </p>
+          <p class="muted">Touchez la terre : elle garde l’empreinte (décor, rien n’est envoyé).</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
