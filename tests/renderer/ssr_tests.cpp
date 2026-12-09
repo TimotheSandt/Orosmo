@@ -583,6 +583,7 @@ TEST_SUITE("renderer/ssr/gpu")
                             REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {kWidth, kHeight}}).has_value());
                             timers.setEncoder(nullptr);
                         });
+                    scene.gpu.device->waitIdle(); // Vulkan : la soumission n'attend pas, la mesure viendrait des images plus tard
                     core::Profiler::Process();
                 }
                 const auto trace = core::Profiler::GetLastTime(prefix + "post.ssr.trace");
