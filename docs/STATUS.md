@@ -95,8 +95,8 @@ G135).
 
 Branche `feat/M10-L6-gi-sondes` (depuis `milestone/M10`), 2026-12-09. Linux x64, g++ 13.3, Mesa (Xe KMD), Intel Arc, OpenGL 4.6 et
 Vulkan 1.3. **Décision de l'auteur : option A (2026-12-09)** : éclairage global dynamique par grille de sondes, sans matériel de ray
-tracing. **REN-15 : Partiel → Fait** (réflexions écran en L3, grille d'irradiance et sondes de reflet ici ; P3 voxels et rayons :
-extension de l'auteur). Choix à confirmer : A136 ; limites : G960 à G968 (G862 et G916 mis à jour).
+tracing. **REN-15 : reste Partiel, à valider** (réflexions écran en L3, grille d'irradiance et sondes de reflet ici ; « Fait »
+après l'accord de l'auteur : A136, point 8 à trancher). Choix à confirmer : A136 ; limites : G960 à G968 (G862 et G916 mis à jour).
 
 | Fonction | État | Preuve |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ extension de l'auteur). Choix à confirmer : A136 ; limites : G960 à G968 (G862
 | Façade et API simple | Fait | `Application::enableGlobalIllumination` / `removeGlobalIllumination` / `globalIllumination` ; `Scene::irradianceVolume`, `Scene::reflectionProbe`, `Game::enableGlobalIllumination(GlobalIlluminationQuality)`, `setGlobalIllumination`, `globalIllumination` ; `tests/app/simple_gi_tests.cpp` (suite `app/simple/gpu`, 2 cas, OpenGL et Vulkan) : sans demande rien n'est ajouté (image identique, écart 0) ; demandé sans grille, même image (±1) ; avec grille, le sol rosit près d'un mur rouge (rouge − vert : +186 000 sur l'image) ; éteint, l'image d'avant (±1) ; `detach` retire le plugin |
 | Désactivé par défaut (règle 2) | Fait | rien d'enregistré sans demande ; démo inchangée : `apps/demo/bin/debug/main --headless --capture` (Vulkan : « Vulkan validation: 0 error/warning message(s) ») et `--api opengl` (aucun message) : `scene.png` identique au pixel (écart max 0) à celle du binaire de L1 ; `ui.png` ne diffère que par la mémoire RSS affichée (un chiffre) |
 | Coût GPU mesuré | Fait | cas « GI GPU cost » (minuteries GPU du profileur, release, 8 sondes × 6 × 16², 6 dessins) : **Vulkan** : captures 0,21 ms, projection 0,65 ms, capture d'une sonde de reflet 0,12 ms, préfiltrage 0,70 à 1,38 ms (scène 0,09 ms) ; **OpenGL** : captures 4,1 à 5,6 ms (19 ms avant l'envoi des push constants une fois par face, G962), projection non isolée par les requêtes de temps (0,0005 ms lu, comme G921), reflet 0,61 ms, préfiltrage 0,90 à 1,16 ms (scène 0,28 ms) |
-| Documentation | Fait | `src/renderer/README.md` (« Éclairage global par sondes »), `src/rhi/README.md`, `docs/RHI.md`, `docs/ADD_A_BACKEND.md` ; site : `guides/rendu-3d/eclairage-global.md` (nouveau), `guides/rendu-3d/environnement-ibl.md`, `guides/application/api-simple.mdx`, `reference/api-simple.md`, `interne/renderer.md`, `interne/rhi.md`, `interne/ajouter-un-backend.md` ; `site/src/data/etat.json` régénéré (`node scripts/etat.mjs` : Fait 70, Partiel 46, Absent 34) |
+| Documentation | Fait | `src/renderer/README.md` (« Éclairage global par sondes »), `src/rhi/README.md`, `docs/RHI.md`, `docs/ADD_A_BACKEND.md` ; site : `guides/rendu-3d/eclairage-global.md` (nouveau), `guides/rendu-3d/environnement-ibl.md`, `guides/application/api-simple.mdx`, `reference/api-simple.md`, `interne/renderer.md`, `interne/rhi.md`, `interne/ajouter-un-backend.md` ; `site/src/data/etat.json` régénéré (`node scripts/etat.mjs` : Fait 69, Partiel 47, Absent 34) |
 
 Commandes (Linux) : `make all-debug` sans avertissement ; tests du lot (construits sous le verrou, exécutés à part) :
 `--test-suite='renderer/gi/gpu,renderer/probe-volume'` **13 / 13 cas** (2807 assertions), cas `*M10-L6*` (API simple) **2 / 2**,

@@ -88,7 +88,7 @@ Chaque ligne cite l'identifiant de la checklist.
   `--headless` n'est vérifié que sous Linux ; pas de composition IME (G107).
 - RHI : Vulkan n'est vérifié que sous Linux avec un GPU (G142) ; Metal est reconnu mais refusé.
 - Rendu : anticrénelage FXAA, SMAA 1x et TAA livrés, MSAA absent (REN-19) ; lumières de surface (REN-05), ombres de contact (REN-08), variantes de matériaux sans constantes de
-  spécialisation (REN-11, A71), imposteurs (REN-31) ; réflexions limitées à l'écran (REN-15 : SSR du jalon M10, sans sondes ni GI).
+  spécialisation (REN-11, A71), imposteurs (REN-31) ; réflexions et éclairage global (REN-15 : réflexions écran et éclairage global par sondes du jalon M10, à valider ; limites G960 à G968).
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
 - Interface : thèmes avec des tailles encore en dur dans certains widgets (UI-07), rendu économe sans cache par couche (UI-13).
 - Outils (TOOL-03, TEST, DOC-01, BLD-01, BLD-02) : le parcours est vérifié sous Linux seulement.

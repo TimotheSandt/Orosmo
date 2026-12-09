@@ -151,7 +151,7 @@ Générée par l'audit du 2026-11-17 à partir de `docs/AUDIT_REPORT.md`, **mise
 | PLAT-03 | Manettes | Partiel (M8 L9) | Sous-ensemble pour UI-09 (`platform::Gamepads` : boutons, axes, branchement à chaud, manettes à disposition standard). **Manque** : vibrations, remappage, joysticks sans disposition connue, événements par rappel (G223). | Après M10 (P2) |
 | REN-09 | Ombres avancées | Absent | Absent. | Après M10 (P2) |
 | REN-12 | Extensions de matériaux | Absent | Absent. | Après M10 (P2) |
-| REN-15 | Réflexions et GI | Fait (M10 L3 et L6) | Réflexions écran (`SsrFeature`, M10 L3 ; limites G916 à G921) et éclairage global par sondes (`GiFeature` : grille d'irradiance, sondes de reflet, M10 L6 ; preuves : `docs/STATUS.md`, M10 lot L6 ; limites G960 à G968). P3 (voxels, rayons) : extension de l'auteur. | M10 |
+| REN-15 | Réflexions et GI | Partiel (M10 L3 et L6, à valider) | Réflexions écran (`SsrFeature`, M10 L3 ; limites G916 à G921) et éclairage global par sondes (`GiFeature` : grille d'irradiance, sondes de reflet, M10 L6 ; preuves : `docs/STATUS.md`, M10 lot L6 ; limites G960 à G968). **Manque** : la validation de l'auteur (A136, point 8 à trancher) avant « Fait ». | M10 |
 | REN-16 | Éclairage précalculé | Absent | Absent (le mode `Baked` n'existe pas). | Après M10 (P2) |
 | REN-20 | Effets coûteux optionnels | Absent | Absent. | Après M10 (P2) |
 | REN-26 | Nuages volumétriques | Absent | Absent. | M13 |
