@@ -954,5 +954,5 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
   2. **API simple : une ponctuelle ne projette pas d'ombre par défaut** (`pointLight(...).setShadow(Shadow::Cast)` la demande),
      alors que le soleil et le projecteur projettent dès `enableShadows()`. Raison : six images par lumière, et les scènes existantes
      (plusieurs lampes) garderaient sinon une autre image et un autre coût. Question : la faire projeter par défaut, comme les autres
-     (au plus quatre, les plus proches) ? (G913)
+     (au plus quatre, les plus proches) ? (G925)
   3. **Projecteur de plus de 85°** : ombré comme une ponctuelle (faces que le cône touche), plus de journal « pas d'ombre ».

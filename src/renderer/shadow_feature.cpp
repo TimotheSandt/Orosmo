@@ -559,7 +559,7 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
         }
     }
     // REN-09 : de même pour les ombres omnidirectionnelles, au plus maxPointShadows ; une demande par face utile (une seule image :
-    // les deux résolutions ne s'appliquent pas, G910).
+    // les deux résolutions ne s'appliquent pas, G922).
     std::stable_sort(cubes.begin(), cubes.end(), [](const Request &a, const Request &b)
                      { return a.priority != b.priority ? a.priority > b.priority : a.distance < b.distance; });
     for (std::size_t c = 0; c < cubes.size(); ++c)

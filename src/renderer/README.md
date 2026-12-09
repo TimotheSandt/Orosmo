@@ -529,7 +529,7 @@ in mesh.frag` (forward et forward+), `Wide spot shadow`, `Point light shadows: a
 
 Limites : pas d'ombres de contact (écran ; il faudrait une pré-passe de profondeur) ; pas de fondu entre cascades (bascule nette) ;
 une seule directionnelle ombrée ; ponctuelles : une seule image par face (pas de deux résolutions, `splitMoving` sans effet), au plus
-quatre, et les plans `spotNear` / `spotRange` ne suivent pas la portée de la lumière (G910) ; `Baked` sans cuisson (REN-16) ;
+quatre, et les plans `spotNear` / `spotRange` ne suivent pas la portée de la lumière (G922) ; `Baked` sans cuisson (REN-16) ;
 le cache d'une cascade est redessiné dès que la caméra se déplace d'un texel (pas de défilement de la tuile) ; casters des deux faces
 (pas de biais matériel : le RHI n'a pas de `depthBias`), biais dans le récepteur ; les casters `Mesh` à données d'instance propres sont
 refusées ; LOD : les deux niveaux d'un fondu sont dessinés dans l'ombre (pas de tramage).

@@ -137,7 +137,7 @@ struct LightShadowParams
     float fadeEnd = 50.0f;          // au-delà : aucune vue (statut kFaded)
     // Deux résolutions : la géométrie fixe dans une image gardée (maxResolution), les casters mobiles redessinés à chaque mise à jour
     // dans une seconde (movingResolution, 0 : défaut). Les tailles sont réduites (les plus grandes, les plus loin d'abord) pour que
-    // toutes les vues tiennent dans l'atlas. Sans effet sur une ombre omnidirectionnelle (une seule image par face, G910).
+    // toutes les vues tiennent dans l'atlas. Sans effet sur une ombre omnidirectionnelle (une seule image par face, G922).
     bool splitMoving = false;
     std::uint32_t movingResolution = 0;
 };

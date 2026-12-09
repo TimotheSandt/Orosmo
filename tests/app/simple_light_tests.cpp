@@ -401,7 +401,7 @@ TEST_SUITE("app/simple/gpu")
             };
             d.start();
             const auto unshadowed = d.picture();
-            CHECK_FALSE(d.light(lamp).castShadows); // not by default : six pictures each (G913, A129)
+            CHECK_FALSE(d.light(lamp).castShadows); // not by default : six pictures each (G925, A129)
             CHECK(d.shadowViews() == 0);
             lamp.setShadow(Shadow::Cast);
             const auto shadowed = d.picture();
