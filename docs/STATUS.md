@@ -113,7 +113,7 @@ après l'accord de l'auteur : A136, point 8 à trancher). Choix à confirmer : A
 | Capacités (règle 11) | Fait | `GiFeature::supports` (compute) ; `create` rend `kUnsupported` sans compute ; RHI : 16 liaisons par groupe (`rhi::flatBinding`, `include/orosmo/rhi/types.hpp`), suite `rhi/shader` (`tests/rhi/shader_compiler_tests.cpp` : liaisons hautes, tableau à cheval refusé) |
 | Façade et API simple | Fait | `Application::enableGlobalIllumination` / `removeGlobalIllumination` / `globalIllumination` ; `Scene::irradianceVolume`, `Scene::reflectionProbe`, `Game::enableGlobalIllumination(GlobalIlluminationQuality)`, `setGlobalIllumination`, `globalIllumination` ; `tests/app/simple_gi_tests.cpp` (suite `app/simple/gpu`, 2 cas, OpenGL et Vulkan) : sans demande rien n'est ajouté (image identique, écart 0) ; demandé sans grille, même image (±1) ; avec grille, le sol rosit près d'un mur rouge (rouge − vert : +186 000 sur l'image) ; éteint, l'image d'avant (±1) ; `detach` retire le plugin |
 | Désactivé par défaut (règle 2) | Fait | rien d'enregistré sans demande ; démo inchangée : `apps/demo/bin/debug/main --headless --capture` (Vulkan : « Vulkan validation: 0 error/warning message(s) ») et `--api opengl` (aucun message) : `scene.png` identique au pixel (écart max 0) à celle du binaire de L1 ; `ui.png` ne diffère que par la mémoire RSS affichée (un chiffre) |
-| Coût GPU mesuré | Fait | cas « GI GPU cost » (minuteries GPU du profileur, release, 8 sondes × 6 × 16², 6 dessins) : **Vulkan** : captures 0,21 ms, projection 0,65 ms, capture d'une sonde de reflet 0,12 ms, préfiltrage 0,70 à 1,38 ms (scène 0,09 ms) ; **OpenGL** : captures 4,1 à 5,6 ms (19 ms avant l'envoi des push constants une fois par face, G962), projection non isolée par les requêtes de temps (0,0005 ms lu, comme G921), reflet 0,61 ms, préfiltrage 0,90 à 1,16 ms (scène 0,28 ms) |
+| Coût GPU mesuré | Fait | cas « GI GPU cost » (minuteries GPU du profileur, release, 8 sondes × 6 × 16², 6 dessins ; le verdict porte sur les passes exécutées, un temps nul est rapporté « mesure indisponible », comme sous ASan en CI ; garde RAII du fournisseur de minuteries) : **Vulkan** : captures 0,21 ms, projection 0,65 ms, capture d'une sonde de reflet 0,12 ms, préfiltrage 0,70 à 1,38 ms (scène 0,09 ms) ; **OpenGL** : captures 4,1 à 5,6 ms (19 ms avant l'envoi des push constants une fois par face, G962), projection non isolée par les requêtes de temps (0,0005 ms lu, comme G921), reflet 0,61 ms, préfiltrage 0,90 à 1,16 ms (scène 0,28 ms) |
 | Documentation | Fait | `src/renderer/README.md` (« Éclairage global par sondes »), `src/rhi/README.md`, `docs/RHI.md`, `docs/ADD_A_BACKEND.md` ; site : `guides/rendu-3d/eclairage-global.md` (nouveau), `guides/rendu-3d/environnement-ibl.md`, `guides/application/api-simple.mdx`, `reference/api-simple.md`, `interne/renderer.md`, `interne/rhi.md`, `interne/ajouter-un-backend.md` ; `site/src/data/etat.json` régénéré (`node scripts/etat.mjs` : Fait 69, Partiel 47, Absent 34) |
 
 Commandes (Linux) : `make all-debug` sans avertissement ; tests du lot (construits sous le verrou, exécutés à part) :
@@ -124,6 +124,11 @@ Commandes (Linux) : `make all-debug` sans avertissement ; tests du lot (construi
 complète après la fusion : **non lancés en local** (règle de l'auteur du 2026-12-09 : la CI à cinq plateformes les fait et fait foi).
 Formatage : `clang-format` 23.1.5 (paquet pip, dans le dossier temporaire) appliqué aux seules lignes modifiées (`git clang-format`) ;
 shaders à la main (lignes ≤ 140).
+Corrections de la revue de la PR #86 (2026-12-09) : constante `kPi` inutilisée retirée (clang `-Wunused-const-variable`, macOS ;
+clang absent ici, vérification manuelle des constantes des fichiers du lot) ; garde contre `normalize(vec3(0))` dans `giIrradiance`
+et `sampleIrradianceVolume` (cas « Volume sampling » : échantillon sur une sonde, fini) ; cas « GI GPU cost » indépendant d'un temps
+positif. Tests relancés : `renderer/probe-volume` 9 / 9, `renderer/gi/gpu` 4 / 4, `*M10-L6*` 2 / 2, `renderer/ssr*` 9 / 9 (Vulkan et
+OpenGL) ; `make check` vert.
 
 ## M15 : site vitrine et documentation (A78, A114)
 
