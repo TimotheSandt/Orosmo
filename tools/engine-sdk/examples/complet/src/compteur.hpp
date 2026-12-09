@@ -6,18 +6,27 @@
 
 #include "FpsView.gen.h"
 #include "fps_state.hpp"
+#include "sauvegarde.hpp"
 
 #include <format>
 
 struct Compteur : oro::Monitor
 {
     FpsState etat;
-    OROSMO_KEEP(etat)
-
-    void start() override { showView(cui::FpsView{.state = &etat}); }
+    bool affiche = false;
+    OROSMO_KEEP(etat, affiche)
 
     void update(float) override
     {
+        // Montré ou caché selon le réglage du joueur (écran « Réglages », sauvegarde.hpp), relu à chaque image.
+        if (data<Reglages>().compteur != affiche)
+        {
+            affiche = !affiche;
+            if (affiche)
+                showView(cui::FpsView{.state = &etat});
+            else
+                hideView();
+        }
         const oro::FrameStats s = frameStats(); // mesuré par le moteur
         etat.images = std::format("{:.0f} images/s  ({:.2f} ms)", s.average, s.milliseconds);
         etat.details = std::format("min {:.0f}  max {:.0f}  1 % lent {:.0f}", s.min, s.max, s.low1);

@@ -1,0 +1,17 @@
+---
+// Section « Le code » : l'exemple complet en neuf étapes, en onglets (flèches, Début, Fin, « Étape suivante »), avec des
+// renvois numérotés qui éclairent leur ligne. Le HTML coloré vit dans src/data/code-etapes.html (accolades du C++ : pas
+// de gabarit Astro) ; npm run check-extraits le vérifie contre l'exemple complet et l'API simple.
+import etapes from '../../data/code-etapes.html?raw';
+---
+
+<section class="section section--num" aria-labelledby="h-code">
+  <div class="wrap">
+    <div class="section__head reveal">
+      <p class="eyebrow"><span class="num num--auto"></span>Le code</p>
+      <h2 id="h-code">Un jeu, ce sont des scènes</h2>
+      <p>L’exemple complet en neuf étapes : du premier réglage au rechargement en direct. Chaque renvoi éclaire sa ligne.</p>
+    </div>
+    <Fragment set:html={etapes} />
+  </div>
+</section>

@@ -1,0 +1,134 @@
+// L'écran de réglages : sa structure seulement. L'apparence vient du thème (variantes display, heading, settingRow, keycap et
+// buttonPrimary de res/themes/base.json, habillées par argile.json) ; ce que fait chaque réglage est en C++ (scenes/reglages.hpp).
+import "orosmo/ui"
+import "reglages_state.hpp"
+
+view ReglagesView {
+    @Mutable var state: ReglagesState
+
+    Overlay {
+        Panel {
+            Label("Réglages").variant("display")
+            Label("Exemple Orosmo").variant("caption")
+            Tabs(selected: $state.onglet) {
+                Page("Son") {
+                    VBox {
+                        HBox {
+                            VBox {
+                                Label("Volume général").variant("settingName")
+                                Label("Tous les sons du jeu").variant("caption")
+                            }
+                            .width(.fill)
+                            Slider($state.general, min: 0, max: 100, step: 1, default: 100).variant("settingSlider").width(260).align(y: .center).id("general")
+                        }
+                        .variant("settingRow")
+                        HBox {
+                            VBox {
+                                Label("Musique").variant("settingName")
+                                Label("La musique du menu, en boucle").variant("caption")
+                            }
+                            .width(.fill)
+                            Slider($state.musique, min: 0, max: 100, step: 1, default: 100).variant("settingSlider").width(260).align(y: .center).id("musique")
+                        }
+                        .variant("settingRow")
+                        HBox {
+                            VBox {
+                                Label("Effets").variant("settingName")
+                                Label("Rebonds et bruitages : un essai à chaque pas").variant("caption")
+                            }
+                            .width(.fill)
+                            Slider($state.effets, min: 0, max: 100, step: 1, default: 100).variant("settingSlider").width(260).align(y: .center).id("effets")
+                        }
+                        .variant("settingRow")
+                        Label("Clic droit sur un curseur : valeur par défaut. Maj en glissant : réglage fin.").variant("caption").margin(top: 6)
+                    }
+                }
+                Page("Image") {
+                    VBox {
+                        HBox {
+                            VBox {
+                                Label("Qualité des ombres").variant("settingName")
+                                Label("Au prochain lancement").variant("caption")
+                            }
+                            .width(.fill)
+                            HBox {
+                                RadioButton("Basse", value: 0, selected: $state.ombres).id("ombresBasse")
+                                RadioButton("Moyenne", value: 1, selected: $state.ombres).id("ombresMoyenne")
+                                RadioButton("Haute", value: 2, selected: $state.ombres).id("ombresHaute")
+                            }
+                            .align(y: .center)
+                        }
+                        .variant("settingRow")
+                        HBox {
+                            VBox {
+                                Label("Synchronisation verticale").variant("settingName")
+                                Label("Au prochain lancement").variant("caption")
+                            }
+                            .width(.fill)
+                            Checkbox("Activée", checked: $state.vsync).align(y: .center).id("vsync")
+                        }
+                        .variant("settingRow")
+                        HBox {
+                            VBox {
+                                Label("Compteur d'images").variant("settingName")
+                                Label("En haut à droite, par-dessus le jeu").variant("caption")
+                            }
+                            .width(.fill)
+                            Checkbox("Affiché", checked: $state.compteur).align(y: .center).id("compteur")
+                        }
+                        .variant("settingRow")
+                    }
+                }
+                Page("Commandes") {
+                    // Les touches déclarées par les scènes (`static void actions`) et main.cpp, recopiées ici pour les montrer.
+                    Grid(3) {
+                        Label("Action").variant("caption")
+                        Label("Clavier, souris").variant("caption")
+                        Label("Manette").variant("caption")
+                        Label("Se déplacer").variant("settingName")
+                        HBox {
+                            Label("Flèches").variant("keycap")
+                            Label("WASD").variant("keycap")
+                        }
+                        HBox { Label("Stick gauche").variant("keycap") }
+                        Label("Sauter").variant("settingName")
+                        HBox { Label("Espace").variant("keycap") }
+                        HBox { Label("A").variant("keycap") }
+                        Label("Poser une pièce").variant("settingName")
+                        HBox { Label("Clic gauche").variant("keycap") }
+                        HBox { Label("X").variant("keycap") }
+                        Label("Ajouter une balle").variant("settingName")
+                        HBox { Label("Entrée").variant("keycap") }
+                        HBox { Label("Y").variant("keycap") }
+                        Label("Ajouter une caisse").variant("settingName")
+                        HBox { Label("C").variant("keycap") }
+                        HBox { Label("X").variant("keycap") }
+                        Label("Retour, menu").variant("settingName")
+                        HBox { Label("Échap").variant("keycap") }
+                        HBox {
+                            Label("Start").variant("keycap")
+                            Label("B").variant("keycap")
+                        }
+                        Label("Outils de debug").variant("settingName")
+                        HBox { Label("F12").variant("keycap") }
+                        Label("")
+                    }
+                }
+            }
+            .height(292)
+            Separator()
+            HBox {
+                Label("Échap").variant("keycap").align(y: .center)
+                Label("Retour").variant("caption").align(y: .center)
+                Label("Tab").variant("keycap").align(y: .center)
+                Label("Se déplacer").variant("caption").width(.fill).align(y: .center)
+                Button("Par défaut").onClick(state.parDefaut).id("defaut")
+                Button("Retour").onClick(state.retour).variant("buttonPrimary").id("retour")
+            }
+        }
+        .width(600)
+        .height(.fit)
+        .margin(48)
+        .align(x: .start, y: .center)
+    }
+}

@@ -7,6 +7,7 @@
 #include "scenes/chargement.hpp"
 #include "scenes/collecte.hpp"
 #include "scenes/menu.hpp"
+#include "scenes/reglages.hpp"
 
 OROSMO_SCENES(scenes)
 {
@@ -14,6 +15,7 @@ OROSMO_SCENES(scenes)
     scenes.addScene<Menu>("menu");
     scenes.addScene<Balle>("balle");
     scenes.addScene<Collecte>("collecte");
+    scenes.addScene<EcranReglages>("reglages"); // volumes, ombres, vsync, compteur, commandes
     scenes.addScene<Chargement>("chargement"); // l'écran de chargement (game.setLoadingScene dans main.cpp)
     // À côté des scènes, du début à la fin (rechargé lui aussi).
     scenes.addMonitor<Compteur>();

@@ -1,0 +1,96 @@
+---
+// Histoire et méthode de développement (vitrine). Même texte que l'ancienne page de documentation /projet/histoire/
+// (redirigée ici) et, plus court, que la section « Origine et méthode de développement » du README.md du dépôt.
+import Vitrine from '../layouts/Vitrine.astro';
+import Wave from '../components/vitrine/Wave.astro';
+import { FRISE_HISTOIRE } from '../data/frise';
+import { REPO } from '../config';
+import '../styles/vitrine/m15.css';
+
+const roles = [
+  { tampon: 'L’auteur', c: '', html: '<strong>L’auteur décide.</strong> Il fixe la vision, le périmètre et l’architecture, et tranche les questions ouvertes. Un choix non prévu est proposé dans <code>docs/QUESTIONS.md</code>, pas appliqué en silence.' },
+  { tampon: 'L’auteur', c: '', html: '<strong>L’auteur fixe les règles.</strong> <code>CLAUDE.md</code> et les documents de <code>docs/</code> (vision, checklist, architecture, audit, plan par jalons, workflow Git) disent ce que l’IA peut faire et comment.' },
+  { tampon: 'Claude', c: 'ia', html: '<strong>L’IA écrit du code et des tests,</strong> sur une branche par sujet, en petits commits. Chaque commit écrit avec elle porte une ligne <code>Co-Authored-By</code>.' },
+  { tampon: 'La CI', c: 'ci', html: '<strong>Tout est vérifié.</strong> La CI compile sous Linux, Windows et macOS avec les avertissements bloquants, lance les tests (avec ASan et UBSan), contrôle les couches et l’isolation des API graphiques, et compare des images de référence.' },
+  { tampon: 'La règle', c: 'ci', html: '<strong>Preuve avant case cochée.</strong> Une fonction n’est « Fait » qu’avec le fichier et le symbole, un test ou une commande de démo, et le résultat. Sinon elle reste « Partiel » ou « Absent » et ce qui manque est écrit dans <code>docs/GAPS.md</code>.' },
+  { tampon: 'L’auteur', c: '', html: '<strong>L’auteur relit et fusionne.</strong> En fin de jalon, l’IA prépare les notes de version et la description de la merge request, vérifie depuis un clone propre et s’arrête ; l’auteur teste, signale les bugs et fusionne vers <code>main</code>.' },
+];
+const verifier = [
+  { href: `${REPO}/commits/dev`, code: 'git log', texte: 'l’historique, avec les lignes <code>Co-Authored-By</code>' },
+  { href: `${REPO}/blob/dev/CLAUDE.md`, code: 'CLAUDE.md', texte: 'les règles données à l’IA' },
+  { href: `${REPO}/blob/dev/docs/05-PLAN_PAR_JALONS.md`, code: 'docs/05-PLAN_PAR_JALONS.md', texte: 'le plan' },
+  { href: `${REPO}/blob/dev/docs/QUESTIONS.md`, code: 'docs/QUESTIONS.md', texte: 'les décisions' },
+  { href: `${REPO}/blob/dev/docs/STATUS.md`, code: 'docs/STATUS.md', texte: 'l’état et ses preuves' },
+  { href: `${REPO}/tree/dev/docs/releases`, code: 'docs/releases/', texte: 'les notes de chaque jalon' },
+];
+---
+
+<Vitrine
+  title="Histoire et méthode de développement · Orosmo"
+  description="D’où vient Orosmo, pourquoi le projet s’est arrêté, et comment il est développé aujourd’hui avec Claude sous la direction de l’auteur."
+  bodyClass="page-story"
+>
+  <section class="page-hero">
+    <div class="wrap">
+      <p class="eyebrow">Histoire et méthode de développement</p>
+      <h1>Une personne, un moteur, des règles écrites</h1>
+      <p class="page-hero__lead">
+        D’où vient Orosmo, pourquoi le projet s’est arrêté, et comment il est développé aujourd’hui avec Claude sous la direction
+        de l’auteur.
+      </p>
+      <div class="couture frise-wrap" data-sew="scroll" id="frise">
+        <span class="couture__fil" aria-hidden="true"></span>
+        <ol class="frise" aria-label="Repères de l’historique Git">
+          {FRISE_HISTOIRE.map((f) => <li class={f.classe || undefined}><time datetime={f.datetime}>{f.date}</time><Fragment set:html={f.html} /></li>)}
+        </ol>
+      </div>
+      <p class="timeline-note">
+        Repères tirés de l’historique Git et des étiquettes de version. Le fil se coud au fil de la lecture, chaque date dépassée
+        est piquée (déjà cousu sous mouvement réduit).
+      </p>
+    </div>
+  </section>
+  <Wave />
+  <article class="wrap section article">
+    <p class="muted">Le même texte, plus court, figure dans le <code>README.md</code> du dépôt (section « Origine et méthode de développement »).</p>
+
+    <h2 id="debuts">Les débuts</h2>
+    <p class="dropcap">
+      Orosmo a été commencé par son auteur, avec OpenGL, en août 2025. Les premières briques (le logger, le gestionnaire
+      d’entrées, l’éclairage, le texte et un début d’interface dans un langage maison précompilé en C++) datent de cette période.
+      Une partie existe encore dans le moteur actuel ; le logger, par exemple, a été repris tel quel.
+    </p>
+
+    <h2 id="sans-cadre">Une première utilisation de l’IA, sans cadre</h2>
+    <p>
+      L’auteur a utilisé l’IA dès son apparition, mais sans plan ni structure clairs : il lui demandait « fais tel truc » tout en
+      continuant à coder lui-même. Sans architecture écrite, sans règles ni critère pour dire qu’une chose était finie, le code
+      s’est accumulé sans cohérence. Le projet a été mis en pause, puis arrêté.
+    </p>
+
+    <h2 id="reprise">La reprise avec Claude</h2>
+    <p>Le projet a repris récemment avec Claude, l’assistant de programmation d’Anthropic, cette fois dans un cadre écrit.</p>
+    <ul class="roles" role="list">
+      {roles.map((r) => <li><span class:list={['tampon', r.c]} data-stamp>{r.tampon}</span><p set:html={r.html} /></li>)}
+    </ul>
+
+    <h2 id="verifier">Vérifier</h2>
+    <p>Tout est public dans le dépôt. Ce site a été écrit de la même façon.</p>
+    <ul class="verify" role="list">
+      {verifier.map((v) => <li><a href={v.href}><code>{v.code}</code><span set:html={v.texte} /></a></li>)}
+    </ul>
+
+    <h2 id="a-propos">À propos de l’auteur</h2>
+    <blockquote class="quote">
+      <p>
+        J’ai commencé Orosmo parce que je voulais comprendre comment fonctionne un moteur, et parce que j’aime créer les choses à
+        partir de zéro. Je voulais aussi un outil que je comprends, pour faire d’autres projets en 3D avec un moteur simple.
+      </p>
+      <footer>Timothé Sandt, auteur (extrait de la page <a href="/projet/a-propos/">À propos</a>)</footer>
+    </blockquote>
+    <p><a class="link-arrow" href="/projet/a-propos/">La page À propos : pourquoi ce moteur, à quoi il servira, choix techniques, licence</a></p>
+  </article>
+  <script>
+    import '../scripts/couture.ts';
+  </script>
+</Vitrine>

@@ -361,7 +361,11 @@ orosmo::core::Result<> Game::init()
             LOG_WARNING("Lighting: forward+ unavailable, using forward: ", enabled.error().message);
         }
     }
-    this->scene = std::make_unique<demo::DemoScene>();
+    const bool valleyScene = this->landscape != demo::SceneLandscape::kNone;
+    if (valleyScene && this->shadowsEnabled)
+    {
+        this->shadowSettings = demo::ValleyScene::shadowSettings(this->shadowSettings.value_or(rd::ShadowSettings{}));
+    }
     rd::ShadowFeature *shadowFeature = nullptr;
     if (this->shadowsEnabled)
     {
@@ -377,19 +381,41 @@ orosmo::core::Result<> Game::init()
         }
         shadowFeature = static_cast<rd::ShadowFeature *>(*added);
         this->shadowFeature = shadowFeature;
+    }
+    if (valleyScene)
+    {
+        // M15 : le paysage remplace la cour ; --instances, --lights et --debug-view visent la cour et sont sans effet ici.
+        if (this->instanceCount > 0 || this->pointLightCount > 0)
+        {
+            LOG_WARNING("--scene valley: --instances and --lights apply to the courtyard scene and are ignored");
+        }
+        this->instanceCount = 0;
+        this->valley = std::make_unique<demo::ValleyScene>();
+        const demo::ValleyMood mood = this->landscape == demo::SceneLandscape::kValleyDusk ? demo::ValleyMood::kDusk : demo::ValleyMood::kDay;
+        if (auto ready = this->valley->init(*this->device, shadowFeature, mood); !ready)
+        {
+            return orosmo::core::makeError(ready.error().code, "Failed to initialize the valley scene: " + ready.error().message);
+        }
+        this->uiState.scene.fovDegrees = demo::kValleyFovDegrees;
+        this->camera.setFovDegrees(demo::kValleyFovDegrees);
+        this->resetCamera();
+    }
+    else
+    {
+        this->scene = std::make_unique<demo::DemoScene>();
         this->scene->setShadows(shadowFeature);
+        this->scene->setDebugOptions(this->debugView, this->freezeFrustum);
+        if (auto ready = this->scene->init(*this->device, *this->shaders, kShaderDirectory, this->pointLightCount,
+                                           this->sceneRenderer->shaderDefines()); !ready)
+        {
+            return orosmo::core::makeError(ready.error().code, "Failed to initialize the demo scene: " + ready.error().message);
+        }
+        if (auto ready = this->scene->initInstances(*this->device, *this->shaders, *this->pipelines, kShaderDirectory, this->instanceCount); !ready)
+        {
+            return orosmo::core::makeError(ready.error().code, "Failed to create the instanced objects: " + ready.error().message);
+        }
     }
-    this->scene->setDebugOptions(this->debugView, this->freezeFrustum);
-    if (auto ready = this->scene->init(*this->device, *this->shaders, kShaderDirectory, this->pointLightCount,
-                                       this->sceneRenderer->shaderDefines()); !ready)
-    {
-        return orosmo::core::makeError(ready.error().code, "Failed to initialize the demo scene: " + ready.error().message);
-    }
-    if (auto ready = this->scene->initInstances(*this->device, *this->shaders, *this->pipelines, kShaderDirectory, this->instanceCount); !ready)
-    {
-        return orosmo::core::makeError(ready.error().code, "Failed to create the instanced objects: " + ready.error().message);
-    }
-    if (this->gpuDriven && this->instanceCount > 0)
+    if (this->scene && this->gpuDriven && this->instanceCount > 0)
     {
         // REN-29 : culling GPU si possible ; sinon (règle 11) le culling CPU reste en place.
         if (auto enabled = this->scene->enableGpuDriven(*this->sceneRenderer, *this->device, *this->shaders, *this->pipelines, kShaderDirectory);
@@ -527,6 +553,11 @@ void Game::stop()
         this->anim->destroy();
         this->anim.reset();
     }
+    if (this->valley)
+    {
+        this->valley->destroy();
+        this->valley.reset();
+    }
     if (this->scene)
     {
         this->scene->destroy();
@@ -572,8 +603,16 @@ void Game::refreshViewSize()
 
 void Game::resetCamera()
 {
-    this->camera.setPosition(demo::DemoScene::defaultCameraPosition());
-    this->camera.setOrientation(demo::DemoScene::defaultCameraOrientation());
+    if (this->landscape != demo::SceneLandscape::kNone)
+    {
+        this->camera.setPosition(demo::valleyCameraPosition());
+        this->camera.lookAt(demo::valleyCameraTarget());
+    }
+    else
+    {
+        this->camera.setPosition(demo::DemoScene::defaultCameraPosition());
+        this->camera.setOrientation(demo::DemoScene::defaultCameraOrientation());
+    }
     const glm::vec3 forward = this->camera.orientation();
     this->uiState.cameraYawRadians = std::atan2(forward.x, -forward.z);
 }
@@ -709,6 +748,11 @@ PerformanceSample Game::samplePerformance() const
     s.graphMs = Profiler::GetAverageTimeMs("CPU/Graph");
     s.submitMs = Profiler::GetAverageTimeMs("CPU/Submit");
     s.presentMs = Profiler::GetAverageTimeMs("SwapBuffers");
+    if (this->valley)
+    {
+        s.sceneMeshes = this->valley->meshDraws();
+        s.lights = this->valley->lightCount();
+    }
     if (this->scene)
     {
         s.sceneMeshes = this->scene->meshDraws();
@@ -872,7 +916,10 @@ void Game::update()
     }
 
     this->applyGpuTimings();
-    this->scene->update(deltaTime, this->uiState.scene);
+    if (this->scene)
+    {
+        this->scene->update(deltaTime, this->uiState.scene);
+    }
     if (this->anim)
     {
         if (auto animated = this->anim->update(deltaTime); !animated)
@@ -1382,7 +1429,18 @@ void Game::render()
     }
     keep(this->sceneRenderer->beginFrame(encoder, {.clearColor = {clear.r, clear.g, clear.b, clear.a}}), "beginFrame");
     keep(this->sceneRenderer->setCamera(this->camera), "setCamera");
-    Profiler::Profile(this->keyRecordScene, [&]() { keep(this->scene->render(*this->sceneRenderer, this->camera, this->uiState.scene), "scene"); });
+    Profiler::Profile(this->keyRecordScene,
+                      [&]()
+                      {
+                          if (this->valley)
+                          {
+                              keep(this->valley->render(*this->sceneRenderer), "valley scene");
+                          }
+                          else
+                          {
+                              keep(this->scene->render(*this->sceneRenderer, this->camera, this->uiState.scene), "scene");
+                          }
+                      });
     if (this->mixed)
     {
         keep(this->mixed->render(*this->sceneRenderer, this->camera, static_cast<float>(this->renderedFrames) / 60.0f), "mixed scene");

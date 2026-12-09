@@ -1,48 +1,108 @@
-/* Charte : site/CHARTE.md. Une seule couleur d'accent, polices système, texte à largeur limitée. */
+/* Documentation (Starlight), habillée de la charte « Argile » (site/CHARTE.md), en version sobre : mêmes couleurs que la
+   vitrine, deux polices seulement (Atkinson Hyperlegible Next, JetBrains Mono : fonts-texte.css), pas de grain, pas de
+   lueur, pas de forme de galet, pas d'animation. Le logo est celui de la vitrine (Wordmark.astro), immobile. */
 :root {
-  --sl-font: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --sl-font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, 'DejaVu Sans Mono', monospace;
+  --sl-font: 'Atkinson Hyperlegible Next', 'Atkinson Hyperlegible', system-ui, sans-serif;
+  --sl-font-mono: 'JetBrains Mono', ui-monospace, 'DejaVu Sans Mono', monospace;
   --sl-content-width: 46rem;
-  --sl-text-body: 1rem;
-  --sl-line-height: 1.7;
+  --sl-text-body: 1.0625rem;
+  --sl-line-height: 1.65;
 }
-/* Clair : accent #1f5fbf (7,0:1 sur blanc). */
-:root[data-theme='light'] {
-  --sl-color-accent-low: #dde8f8;
-  --sl-color-accent: #1f5fbf;
-  --sl-color-accent-high: #174a96;
-  --sl-color-white: #14181f;
-  --sl-color-gray-1: #23282f;
-  --sl-color-gray-2: #3a4049;
-  --sl-color-gray-3: #555c66;
-  --sl-color-gray-4: #6b727c;
-  --sl-color-gray-5: #d5d9df;
-  --sl-color-gray-6: #eceef1;
-  --sl-color-gray-7: #f6f7f9;
-  --sl-color-black: #ffffff;
-}
-/* Sombre : accent #7fb0ff (8,5:1 sur #16191f). */
+/* Nuit chaude (thème sombre de Starlight) : charbon doux #1C1A18 et braise #EE9A68 (texte 11,9:1, liens 7,8:1). */
 :root,
 :root[data-theme='dark'] {
-  --sl-color-accent-low: #17294a;
-  --sl-color-accent: #7fb0ff;
-  --sl-color-accent-high: #b4d0ff;
-  --sl-color-black: #16191f;
-  --sl-color-gray-6: #1d2128;
-  --sl-color-gray-5: #2b3038;
+  --sl-color-white: #f7f2ec;
+  --sl-color-gray-1: #efe8e0;
+  --sl-color-gray-2: #ddd4ca;
+  --sl-color-gray-3: #bdb2a6;
+  --sl-color-gray-4: #9a8f83;
+  --sl-color-gray-5: #3a3632;
+  --sl-color-gray-6: #24211f;
+  --sl-color-black: #1c1a18;
+  --sl-color-accent-low: #3d2619;
+  --sl-color-accent: #c9663e;
+  --sl-color-accent-high: #ee9a68;
+  --sl-color-bg-inline-code: #2b2825;
+  --doc-surface: #2b2825;
+  --doc-card: #24211f;
+  --doc-line: #3a3632;
+  --doc-border: #8a8075;
+  --doc-second: #9ccba9;
+  --doc-cote: #a9beea;
+  --clay-1: #f5b597; --clay-2: #e88f68; --clay-3: #c9663e; --clay-4: #a04423; --clay-5: #86391c;
+  --cheek: #f2a27e; --eye: #1a1410;
 }
-/* Titres courts et sobres. */
-.sl-markdown-content h1, .sl-markdown-content h2, .sl-markdown-content h3 { font-weight: 600; }
+/* Clair : papier #FBF6EF, encre #2B2118, argile #A8401F (texte 12,0:1, liens 5,7:1). */
+:root[data-theme='light'] {
+  --sl-color-white: #2b2118;
+  --sl-color-gray-1: #33271d;
+  --sl-color-gray-2: #3d2f23;
+  --sl-color-gray-3: #66533f;
+  --sl-color-gray-4: #7a6652;
+  --sl-color-gray-5: #e3d5c3;
+  --sl-color-gray-6: #f3eadd;
+  --sl-color-gray-7: #f7f0e6;
+  --sl-color-black: #fbf6ef;
+  --sl-color-accent-low: #f2dccd;
+  --sl-color-accent: #a8401f;
+  --sl-color-accent-high: #8c3318;
+  --sl-color-bg-inline-code: #f3eadd;
+  --doc-surface: #f3eadd;
+  --doc-card: #fffdf9;
+  --doc-line: #e3d5c3;
+  --doc-border: #8f7a64;
+  --doc-second: #3f6b4f;
+  --doc-cote: #3e5a8c;
+  --clay-1: #f2cdb6; --clay-2: #e3a383; --clay-3: #c8693f; --clay-4: #a8401f; --clay-5: #7a2d14;
+  --cheek: #d98568; --eye: #2b2118;
+}
+.sl-markdown-content h1, .sl-markdown-content h2, .sl-markdown-content h3 { font-weight: 700; letter-spacing: -0.005em; }
+.sl-markdown-content a { text-underline-offset: 0.18em; }
 .sl-markdown-content code { font-size: 0.9em; }
 .sl-markdown-content table { font-size: var(--sl-text-sm); }
 .sl-markdown-content th { text-align: left; }
+:focus-visible { outline: 3px solid var(--sl-color-text-accent); outline-offset: 2px; }
+
+/* En-tête : logo à visage, étiquette « Documentation », liens vers la vitrine (SiteTitle.astro, SocialIcons.astro). */
+.doc-title { display: inline-flex; align-items: center; gap: 0.75rem; min-width: 0; }
+.doc-brand { display: inline-flex; align-items: center; text-decoration: none; color: var(--sl-color-white); min-height: 44px; }
+.doc-brand .wordmark { height: 26px; width: auto; display: block; overflow: visible; }
+.doc-tag {
+  font: 700 0.75rem/1 var(--sl-font-mono);
+  color: var(--sl-color-gray-3);
+  border-left: 1px solid var(--doc-line);
+  padding-left: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.doc-tag:hover { color: var(--sl-color-text-accent); }
+/* « Sombre » tient en entier dans le sélecteur de thème (Starlight le règle à 6,25 em). */
+starlight-theme-select label { --sl-select-width: 7.25em !important; }
+.doc-vitrine { display: flex; gap: 0.25rem; margin-right: 0.5rem; }
+.doc-vitrine a {
+  color: var(--sl-color-white);
+  text-decoration: none;
+  font-weight: 600;
+  font-size: var(--sl-text-sm);
+  padding: 0.5rem 0.6rem;
+  border-radius: 6px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+}
+.doc-vitrine a:hover { background: var(--doc-surface); }
+@media (max-width: 72rem) { .doc-vitrine { display: none; } }
+@media (max-width: 30rem) { .doc-tag { display: none; } .doc-brand .wordmark { height: 22px; } }
+
 .captures {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
   gap: 1rem;
 }
 .captures figure { margin: 0; }
-.captures img { width: 100%; height: auto; border-radius: 0.25rem; }
+.captures img { width: 100%; height: auto; border-radius: 0.5rem; }
 .captures figcaption { font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); margin-top: 0.25rem; }
 .site-footer-links {
   display: flex;
@@ -52,3 +112,44 @@
   font-size: var(--sl-text-sm);
   color: var(--sl-color-gray-3);
 }
+
+/* Encadré « Pour voir » et horloge à pas fixe (components/doc/Horloge.astro) : schéma calculé, rien ne bouge tout seul. */
+.callout {
+  border-left: 3px solid var(--doc-second);
+  background: var(--doc-surface);
+  padding: 0.75rem 1rem;
+  margin: 1.5rem 0;
+  border-radius: 0 8px 8px 0;
+}
+.callout--try { border-left-color: var(--doc-cote); }
+.sl-markdown-content .callout__title { font-weight: 700; margin-bottom: 0.25rem; color: var(--sl-color-white); }
+.horloge { margin-top: 1rem; }
+.horloge svg { display: block; width: 100%; height: auto; background: var(--doc-card); border: 1px solid var(--doc-line); border-radius: 8px; }
+.horloge .h-frame { stroke: var(--sl-color-white); stroke-width: 2; }
+.horloge .h-frame--vide { stroke: var(--sl-color-gray-3); stroke-dasharray: 2 3; }
+.horloge .h-step { fill: var(--doc-second); }
+.horloge .h-link { stroke: var(--doc-second); stroke-width: 1.2; }
+.horloge .h-axis { stroke: var(--doc-border); stroke-width: 1; }
+.horloge .h-lab { font: 600 11px var(--sl-font-mono); fill: var(--sl-color-gray-3); }
+.horloge .h-lab2 { font: 700 11px var(--sl-font-mono); fill: var(--sl-color-white); }
+.horloge .h-n { font: 700 10px var(--sl-font-mono); fill: var(--sl-color-white); text-anchor: middle; }
+.horloge__ctl { display: none; flex-wrap: wrap; gap: 0.5rem 1rem; align-items: center; margin-top: 0.75rem; }
+.horloge-js .horloge__ctl { display: flex; }
+.sl-markdown-content .horloge__ctl fieldset { border: 0; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 0.25rem; align-items: center; }
+.sl-markdown-content .horloge__ctl legend { float: left; font-weight: 700; font-size: var(--sl-text-sm); margin: 0 0.5rem 0 0; padding: 0; }
+.sl-markdown-content .horloge__ctl label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 40px;
+  margin: 0;
+  padding: 0 0.6rem;
+  border: 1px solid var(--doc-border);
+  border-radius: 6px;
+  font-size: var(--sl-text-sm);
+  cursor: pointer;
+  background: var(--doc-card);
+}
+.horloge__ctl label:has(input:checked) { box-shadow: inset 0 0 0 2px var(--sl-color-text-accent); }
+.horloge__ctl input { accent-color: var(--sl-color-text-accent); margin: 0; }
+.sl-markdown-content .horloge output { display: block; font: 500 0.8rem/1.5 var(--sl-font-mono); color: var(--sl-color-gray-3); margin-top: 0.5rem; }

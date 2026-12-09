@@ -1,0 +1,60 @@
+---
+// Installation (vitrine) : les deux étapes par système, le terminal qui les tape, l'essentiel de ce que fait l'installeur.
+// Le détail (options, installation manuelle, mise à jour, désinstallation) reste dans la documentation :
+// /demarrer/installation/ (même source des commandes : src/config.ts).
+import Vitrine from '../layouts/Vitrine.astro';
+import Wave from '../components/vitrine/Wave.astro';
+import Install from '../components/vitrine/Install.astro';
+import Terminal from '../components/vitrine/Terminal.astro';
+import '../styles/vitrine/m15.css';
+---
+
+<Vitrine
+  title="Installer Orosmo"
+  description="Installer Orosmo sous Linux, macOS ou Windows : une commande pour l’outil orosmo et le moteur précompilé, puis orosmo init et orosmo run."
+  bodyClass="page-install"
+>
+  <section class="page-hero">
+    <div class="wrap">
+      <p class="eyebrow">Installation · Linux, macOS, Windows</p>
+      <h1>Installer Orosmo</h1>
+      <p class="page-hero__lead">
+        Deux étapes, les mêmes sur les trois systèmes : installer l’outil <code>orosmo</code> et le moteur précompilé, puis créer
+        un projet et le lancer. Rien à compiler du moteur, pas de vcpkg.
+      </p>
+    </div>
+  </section>
+  <Wave />
+  <div class="wrap section">
+    <div class="install-page">
+      <div>
+        <Install prefix="i1" id="installer" />
+        <h2 id="ce-que-fait">Ce que fait l’installeur</h2>
+        <ul>
+          <li>Il liste les paquets système à installer (compilateur C++23, GNU Make, Python 3, en-têtes OpenGL, X11 et Wayland, chargeur Vulkan) et demande confirmation.</li>
+          <li>Il place l’outil <code>orosmo</code> dans <code>~/.orosmo/bin</code> (<code>%LOCALAPPDATA%\Orosmo</code> sous Windows) et l’ajoute au <code>PATH</code>.</li>
+          <li>Il télécharge le moteur de la dernière release, vérifie son empreinte (<code>SHA256SUMS</code>) et l’extrait dans <code>engines/&lt;version&gt;/</code>.</li>
+        </ul>
+        <p>Vérifier ensuite, dans un nouveau terminal : <code>orosmo doctor</code>.</p>
+        <h2 id="prudence">Lire le script d’abord</h2>
+        <p>
+          Une commande <code>curl … | sh</code> exécute un script sans que vous l’ayez lu. Le plus prudent est de le télécharger,
+          de le lire, puis de le lancer : la marche à suivre et les options (<code>--yes</code>, <code>--version</code>…) sont
+          dans <a href="/demarrer/installation/">la documentation de l’installation</a>.
+        </p>
+      </div>
+      <div>
+        <Terminal tabs="i1-tabs" id="terminal-installation" />
+        <h2 id="limites">Plateformes</h2>
+        <p>
+          Linux (x64, glibc 2.39 ou plus récent, Ubuntu 24.04 et suivants) est la seule plateforme essayée de bout en bout. Sous
+          Windows et macOS, l’outil, le paquet et les installeurs sont construits par la CI mais n’ont pas encore été essayés sur
+          une machine.
+        </p>
+        <p>
+          <a class="btn" href="/demarrer/premier-projet/">Créer un premier projet</a>
+        </p>
+      </div>
+    </div>
+  </div>
+</Vitrine>

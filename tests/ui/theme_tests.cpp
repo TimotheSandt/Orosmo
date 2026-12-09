@@ -7,6 +7,8 @@
 #include <orosmo/core/file_watcher.hpp>
 #include <orosmo/ui/theme.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <thread>
 
 namespace ui = orosmo::ui;
@@ -14,6 +16,21 @@ namespace ui = orosmo::ui;
 namespace
 {
 bool near(const ui::Color &a, const ui::Color &b) { return glm::all(glm::lessThan(glm::abs(a - b), ui::Color(1e-6f))); }
+
+// Rapport de contraste WCAG 2.x entre deux couleurs opaques (composantes sRGB 0..1).
+float contrast(const ui::Color &a, const ui::Color &b)
+{
+    const auto luminance = [](const ui::Color &c) {
+        const auto channel = [](float v) { return v <= 0.04045f ? v / 12.92f : std::pow((v + 0.055f) / 1.055f, 2.4f); };
+        return 0.2126f * channel(c.r) + 0.7152f * channel(c.g) + 0.0722f * channel(c.b);
+    };
+    const float la = luminance(a);
+    const float lb = luminance(b);
+    return (std::max(la, lb) + 0.05f) / (std::min(la, lb) + 0.05f);
+}
+
+// `top` (éventuellement translucide) posé sur `under` (opaque).
+ui::Color over(const ui::Color &top, const ui::Color &under) { return ui::Color(glm::mix(glm::vec3(under), glm::vec3(top), top.a), 1.0f); }
 
 constexpr const char *kBase = R"({
     "name": "base",
@@ -153,6 +170,88 @@ TEST_SUITE("ui/theme")
         CHECK(framed->style("button", ui::WidgetState::kHover).image->name == "frame.buttonHover");
         CHECK(framed->style("panel", ui::WidgetState::kNormal).image->edges == ui::SliceFill::kRepeat);
         CHECK(framed->style("slider", ui::WidgetState::kNormal).image == nullptr);
+    }
+
+    TEST_CASE("the argile theme (res/themes/argile.json) loads with its fonts; its text, focus ring and control borders meet WCAG AA")
+    {
+        const auto root = tests::repoRoot(__FILE__) / "res" / "themes";
+        auto argile = ui::Theme::load(root / "argile.json");
+        auto dark = ui::Theme::load(root / "dark.json");
+        INFO((argile ? std::string() : argile.error().message)); // un jeton, une police ou une image introuvable fait échouer le chargement
+        REQUIRE(argile.has_value());
+        REQUIRE(dark.has_value());
+        CHECK(argile->name() == "argile");
+        // Même structure que les autres thèmes : base.json, tous ses widgets.
+        for (const char *widget : {"panel", "label", "title", "caption", "button", "checkbox", "slider", "textField", "textArea", "dropdown", "popup",
+                                   "item", "tab", "tabs", "scroll", "tooltip", "plot", "section", "sectionHeader", "colorPicker", "separator",
+                                   "radio", "dialog", "dialogTitle", "menuBar", "menu", "menuItem", "toast", "toastSuccess", "toastWarning",
+                                   "toastError", "focusRing", "debugPanel"})
+        {
+            CAPTURE(widget);
+            CHECK(argile->hasWidget(widget));
+        }
+        for (const char *token : {"color.background", "color.surface", "color.surfaceRaised", "color.outline", "color.outlineHover", "color.text",
+                                  "color.textMuted", "color.textDisabled", "color.muted", "color.control", "color.controlHover",
+                                  "color.controlDisabled", "color.field", "color.primary", "color.primaryHover", "color.onPrimary", "color.focus",
+                                  "color.scrollbar", "color.tooltip", "color.onTooltip", "color.success", "color.warning", "color.error",
+                                  "color.backdrop", "color.shadow", "color.danger", "color.onDanger"})
+        {
+            CAPTURE(token);
+            CHECK(dark->token(token).has_value());
+            REQUIRE(argile->token(token).has_value());
+            CHECK(std::holds_alternative<ui::Color>(*argile->token(token)));
+        }
+        // Polices du thème : texte (Atkinson Hyperlegible Next), boutons en gras, titres (Fraunces).
+        const auto font = [&](std::string_view widget) {
+            const auto &face = argile->style(widget, ui::WidgetState::kNormal).font;
+            return face ? face->name : std::string("default");
+        };
+        CHECK(font("label") == "text");
+        CHECK(font("caption") == "text");
+        CHECK(font("button") == "strong");
+        CHECK(font("title") == "title");
+        CHECK(font("dialogTitle") == "title");
+        for (const char *name : {"text", "strong", "title"})
+        {
+            CAPTURE(name);
+            REQUIRE(argile->font(name) != nullptr);
+            CHECK(std::filesystem::exists(argile->font(name)->path));
+        }
+        // Plus rond et plus aéré que dark.
+        CHECK(argile->style("button", ui::WidgetState::kNormal).radius > dark->style("button", ui::WidgetState::kNormal).radius);
+        CHECK(argile->style("panel", ui::WidgetState::kNormal).radius > dark->style("panel", ui::WidgetState::kNormal).radius);
+        CHECK(argile->style("panel", ui::WidgetState::kNormal).padding > dark->style("panel", ui::WidgetState::kNormal).padding);
+
+        const auto color = [&](std::string_view token) { return std::get<ui::Color>(*argile->token(token)); };
+        const ui::Color page = color("color.background");
+        const ui::Color panel = over(argile->style("panel", ui::WidgetState::kNormal).background, page);
+        const ui::Color raised = color("color.surfaceRaised");
+        // Texte : AA (4,5:1) sur chaque fond où il se pose.
+        for (const ui::Color &background : {panel, raised, color("color.control"), color("color.controlHover"), color("color.field")})
+        {
+            CHECK(contrast(color("color.text"), background) >= 4.5f);
+            CHECK(contrast(color("color.textMuted"), background) >= 4.5f);
+        }
+        CHECK(contrast(color("color.onPrimary"), color("color.primary")) >= 4.5f);
+        CHECK(contrast(color("color.onPrimary"), color("color.primaryHover")) >= 4.5f);
+        CHECK(contrast(color("color.onTooltip"), color("color.tooltip")) >= 4.5f);
+        CHECK(contrast(color("color.onDanger"), color("color.danger")) >= 4.5f);
+        // Le texte d'un curseur (couleur du texte) se lit sur sa partie remplie comme sur sa piste.
+        const ui::Style &slider = argile->style("slider", ui::WidgetState::kNormal);
+        CHECK(contrast(slider.foreground, slider.accent) >= 4.5f);
+        CHECK(contrast(slider.foreground, argile->style("slider", ui::WidgetState::kHover).accent) >= 4.5f);
+        CHECK(contrast(slider.foreground, slider.background) >= 4.5f);
+        for (const char *state : {"color.success", "color.warning", "color.error"})
+        {
+            CAPTURE(state);
+            CHECK(contrast(color(state), raised) >= 4.5f);
+        }
+        // Anneau de focus et bords de contrôle : 3:1 (WCAG 1.4.11) sur le panneau.
+        const ui::Style &ring = argile->style("focusRing", ui::WidgetState::kNormal);
+        CHECK(ring.borderWidth >= 2.0f);
+        CHECK(contrast(ring.border, panel) >= 3.0f);
+        CHECK(contrast(argile->style("textField", ui::WidgetState::kNormal).border, panel) >= 3.0f);
+        CHECK(contrast(argile->style("button", ui::WidgetState::kNormal).border, panel) >= 3.0f);
     }
 
     TEST_CASE("hot reload: a modified file installs the new theme; an invalid file keeps the previous one")

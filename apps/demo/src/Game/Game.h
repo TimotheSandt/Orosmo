@@ -12,6 +12,7 @@
 #include "Scene/anim_scene.hpp"
 #include "Scene/demo_scene.hpp"
 #include "Scene/mixed_scene.hpp"
+#include "Scene/valley_scene.hpp"
 #include "Game/debug_world.hpp"
 #include "UI/demo_ui_state.hpp"
 #include "UI/performance_stats.hpp"
@@ -84,6 +85,8 @@ class Game
     void setMixedScene(bool enabled) noexcept { mixedScene = enabled; }
     // --scene anim (M6) : personnage skinné animé et foule de mille agents en plus de la scène ; défaut : inchangée.
     void setAnimScene(bool enabled) noexcept { animScene = enabled; }
+    // --scene valley | valley-dusk (M15) : paysage à la place de la cour (DemoScene n'est pas créée) ; kNone (défaut) : la cour.
+    void setLandscape(demo::SceneLandscape landscape) noexcept { this->landscape = landscape; }
     // REN-39 : ombre des vitres de la scène mêlée (sans valeur : elles ne projettent rien).
     void setTransparentShadow(std::optional<orosmo::renderer::TransparentShadowMode> mode) noexcept { transparentShadow = mode; }
     // --shadow-quality (M8) : réglages passés à ShadowFeature::create (sans valeur : ShadowSettings{}, les défauts du moteur).
@@ -197,6 +200,8 @@ class Game
     bool mixedScene = false;
     std::unique_ptr<demo::AnimScene> anim;
     bool animScene = false;
+    std::unique_ptr<demo::ValleyScene> valley;
+    demo::SceneLandscape landscape = demo::SceneLandscape::kNone;
     std::chrono::steady_clock::time_point lastAnimReload{}; // rechargement de la texture : 2 Hz, horloge réelle (comme le FileWatcher)
     std::optional<orosmo::renderer::TransparentShadowMode> transparentShadow;
     std::optional<orosmo::renderer::ShadowSettings> shadowSettings;

@@ -225,6 +225,9 @@ demo-capture: all-debug
 	./$(DEMO_BIN) --api opengl --headless --ui full --theme dark --tab widgets --click fruit --capture build/demo-capture/dark-dropdown-open --capture-frames 5
 	./$(DEMO_BIN) --api opengl --headless --ui full --theme light --tab widgets --hover volume --capture-frames 60 --capture build/demo-capture/light-tooltip
 	./$(DEMO_BIN) --api opengl --headless --ui full --theme framed --tab themes --capture build/demo-capture/framed-themes --capture-frames 5
+	@# Thème argile (charte du site) : onglet Contrôles avec l'anneau de focus, l'image de la Fig. 4 de la vitrine.
+	./$(DEMO_BIN) --api opengl --headless --ui full --theme argile --tab controls --focus detailMedium --capture build/demo-capture/argile-controls-focus --capture-frames 5
+	test -s build/demo-capture/argile-controls-focus/ui.png
 	./$(DEMO_BIN) --api opengl --headless --ui full --theme dark --tab windows --click openDialog --capture build/demo-capture/dark-dialog --capture-frames 5
 	./$(DEMO_BIN) --api opengl --headless --ui full --theme dark --tab windows --click menuFile --capture build/demo-capture/dark-menu --capture-frames 5
 	./$(DEMO_BIN) --api opengl --headless --ui full --theme light --tab windows --click notifyWarning --capture build/demo-capture/light-notification --capture-frames 5

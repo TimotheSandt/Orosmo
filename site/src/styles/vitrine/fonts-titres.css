@@ -1,0 +1,10 @@
+/* Titres de la vitrine : Fraunces (axes opsz, wght, SOFT, WONK), auto-hébergée (public/fonts/, SIL OFL 1.1).
+   Fichier de Fontsource 5.3.0 (@fontsource-variable/fraunces, « full », sous-ensemble latin). La documentation ne la charge pas. */
+@font-face {
+  font-family: 'Fraunces';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url(/fonts/fraunces-latin-full-normal.woff2) format('woff2-variations');
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}

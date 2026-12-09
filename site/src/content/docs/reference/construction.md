@@ -111,7 +111,7 @@ bibliothèque installée autrement.
 | `demo-test-unit`, `demo-test-gpu` | tests sans GPU ni fenêtre / seulement l'intégration graphique |
 | `check` | `check-repo`, `check-layers`, `check-api`, `check-headers` : bloquants |
 | `cui-test` | tests du compilateur `.cui` |
-| `exemple`, `exemple-run` | exemple complet de l'API simple construit comme un projet (`build/exemple/projet`, moteur dans `build/exemple/home`), seul ce qui a changé ; en debug par défaut (outils de debug, F12), `EXEMPLE_TYPE=release` pour la version finale, `ARGS="--api opengl"` |
+| `exemple`, `exemple-run` | exemple complet de l'API simple construit comme un projet (`build/exemple/projet`, moteur dans `build/exemple/home`), seul ce qui a changé ; en debug par défaut (outils de debug, F12), `EXEMPLE_TYPE=release` pour la version finale, `ARGS="--api opengl"` ; `ARGS="--scene reglages"` : option de l'exemple, commence par cette scène (l'écran de réglages) au lieu du menu |
 | `e2e-init` | paquet extrait en lecture seule, `orosmo init`, compilation sans vcpkg, lancement, exemple minimal, CMake |
 | `demo-capture` | captures hors écran de la démo, comparées aux références |
 | `demo-vulkan-check` | parité OpenGL / Vulkan et validation Vulkan à zéro message |
@@ -140,7 +140,7 @@ Le compilateur est lancé avec `-std=c++23 -Wall -Wextra -Wpedantic` (plus `-Wer
 Pour écrire son propre `Makefile` (sans le gabarit d'`orosmo init`), avec un moteur installé ou un paquet décompressé :
 
 ```makefile
-ENGINE_DIR   := $(shell orosmo path 0.7.0)  # ou le dossier d'un paquet décompressé
+ENGINE_DIR   := $(shell orosmo path 0.8.0)  # ou le dossier d'un paquet décompressé
 GAME_SRC_DIR := src                          # les .cui de ce dossier sont compilés automatiquement
 BUILD_TYPE   ?= release                      # debug | dev | release
 include $(ENGINE_DIR)/make/engine.mk
@@ -197,7 +197,7 @@ moteur et ne s'installent pas à part. `engine.mk` n'écrit jamais dans `ENGINE_
 cmake_minimum_required(VERSION 3.20)
 project(mygame LANGUAGES CXX)
 
-find_package(Orosmo REQUIRED)   # cmake -DCMAKE_PREFIX_PATH="$(orosmo path 0.7.0)" ...
+find_package(Orosmo REQUIRED)   # cmake -DCMAKE_PREFIX_PATH="$(orosmo path 0.8.0)" ...
 
 add_executable(mygame src/main.cpp)
 orosmo_add_cui_views(mygame src/HudView.cui)

@@ -2,13 +2,17 @@ name: Site
 
 # Site vitrine et wiki (M14, WEB-03 et WEB-04 ; procédure : docs/DEPLOIEMENT_SITE.md).
 # Le site est déployé par Cloudflare Pages (branche main, côté Cloudflare) : ce workflow ne publie rien.
-# - pull request qui touche site/ : npm ci + build + liens, shellcheck des installeurs (site/public/install.sh), puis
+# - pull request qui touche site/ (ou les sources lues au build : checklist, exemple complet, en-têtes de l'API simple) :
+#   npm ci + build + liens et ancres, état et extraits de l'accueil (M15) à jour, shellcheck des installeurs (site/public/install.sh), puis
 #   construction de l'image Docker comme contrôle (sans publication).
 on:
   pull_request:
     paths:
       - "site/**"
       - ".github/workflows/site.yml"
+      - "docs/02-CHECKLIST_FONCTIONNALITES.md"
+      - "tools/engine-sdk/examples/complet/**"
+      - "include/orosmo/app/simple*.hpp"
 
 permissions:
   contents: read
@@ -38,6 +42,15 @@ jobs:
       - name: Liens internes
         working-directory: site
         run: npm run check-links
+      - name: Ancres internes
+        working-directory: site
+        run: npm run check-anchors
+      - name: Barre d'avancement de l'accueil à jour (src/data/etat.json contre docs/02)
+        working-directory: site
+        run: npm run check-etat
+      - name: Extraits de code de l'accueil (contre l'exemple complet et l'API simple)
+        working-directory: site
+        run: npm run check-extraits
       - name: Installeurs (shellcheck, POSIX sh)
         run: shellcheck -s sh site/public/install.sh
       - uses: docker/setup-buildx-action@v3
