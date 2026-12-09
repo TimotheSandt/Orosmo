@@ -49,7 +49,7 @@ Décisions à confirmer : A131 (table LTC dans le tampon des lumières, unités,
 | Images existantes inchangées (règle 2) | Fait | démo `--headless --capture --ui off`, avec et sans `--shadows on`, OpenGL et Vulkan : `scene.png` identique à l'ancien binaire (écart max 0) ; Vulkan : « 0 error/warning message(s) » |
 
 Commandes : `make demo-test` : **1286 cas, tous verts** ; `make check` : vert (357 fichiers, 0 violation ; 160 en-têtes autonomes) ;
-`make demo-test SANITIZE=address,undefined` : voir le rapport du lot.
+`make demo-test SANITIZE=address,undefined` (après `make fclean demo-fclean`) : **1286 cas verts, aucun rapport ASan ni UBSan**.
 
 ## M15 : site vitrine et documentation (A78, A114)
 
