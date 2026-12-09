@@ -106,6 +106,10 @@ struct LightComponent
     // Deux résolutions : casters fixes gardés dans une image (`shadowResolution`), mobiles redessinés dans une autre.
     bool shadowSplit = false;
     std::uint32_t shadowMovingResolution = 0; // 0 : celle des réglages
+    // M10 L4 : taille de la source pour les ombres douces (PCSS), noms d'Unreal : rayon (m) d'une ponctuelle, d'un projecteur ou d'une
+    // lumière de surface ; diamètre apparent (degrés) du soleil. Négatif : par défaut (`renderer::pcssSourceRadius`) ; 0 : nette.
+    float sourceRadius = -1.0f;
+    float sourceAngle = -1.0f;
     // API-40 : interrupteur. Faux : la lumière n'éclaire plus et ne projette plus d'ombre (elle n'est pas envoyée au
     // `LightManager` : ni vue d'ombre, ni place dans l'atlas, ni rang dans les priorités) ; ses autres champs restent tels quels.
     bool enabled = true;
@@ -203,6 +207,8 @@ template <> struct orosmo::core::Reflect<orosmo::app::LightComponent>
                                field("twoSided", &T::twoSided), field("castShadows", &T::castShadows), field("shadowCached", &T::shadowCached),
                                field("shadowResolution", &T::shadowResolution), field("shadowPriority", &T::shadowPriority),
                                field("shadowSplit", &T::shadowSplit), field("shadowMovingResolution", &T::shadowMovingResolution),
+                               field("sourceRadius", &T::sourceRadius, {}, "soft shadows : radius of the light (m) ; < 0 : default"),
+                               field("sourceAngle", &T::sourceAngle, {}, "soft shadows : apparent diameter of the sun (degrees) ; < 0 : default"),
                                field("enabled", &T::enabled));
     }
 };
