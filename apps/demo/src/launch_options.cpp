@@ -673,6 +673,14 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
             }
             options.shadowQuality = *quality;
         }
+        else if (matchOption("--soft-shadows", value))
+        {
+            if (!value || (!equalsIgnoreCase(*value, "on") && !equalsIgnoreCase(*value, "off")))
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for --soft-shadows (expected on or off)");
+            }
+            options.softShadows = equalsIgnoreCase(*value, "on");
+        }
         else if (matchOption("--transparent-shadow", value))
         {
             const auto mode = value ? orosmo::renderer::transparentShadowModeFromName(*value) : std::unexpected(makeError(ErrorCode::kInvalidArgument, "").error());
@@ -806,7 +814,7 @@ void printUsage(std::ostream &out)
         << "              [--theme dark|light|framed|argile]"
         << " [--tab scene|widgets|controls|color|windows|layout|themes] [--size WxH]\n"
         << "              [--instances N] [--gpu-driven off|on] [--debug-view none|normals|albedo|overdraw|lod|wireframe|motion] [--freeze-frustum]\n"
-        << "              [--shadows off|on] [--shadow-quality low|medium|high] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
+        << "              [--shadows off|on] [--shadow-quality low|medium|high] [--soft-shadows off|on] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
         << "              [--aa none|fxaa|smaa|taa]\n"
         << "              [--headless] [--vsync [on|off]] [--fps-limit N] [--direct-present on|off] [--gpu-timings auto|on|off]\n"
         << "              [--frames-in-flight 1|2|3] [--graph-cache on|off]\n"
@@ -846,6 +854,7 @@ void printUsage(std::ostream &out)
     out << "          update statistics are logged. Off by default.\n";
     out << "          --shadow-quality low|medium|high picks the shadow preset (cascade and spot resolution, cascade count, atlas size,\n";
     out << "          PCF radius, distance, update rate); high (default) is the engine defaults. Needs --shadows on.\n";
+    out << "          --soft-shadows on widens the edge of the shadows with the distance to what casts them (PCSS). Off by default.\n";
     out << "          --transparent-shadow none|full|masked|dithered makes the panes of --scene mixed cast a shadow of that kind\n";
     out << "          (needs --shadows on; absent: the panes cast no shadow).\n";
     out << "Post:     --post hdr renders the scene in HDR with ACES tonemapping; bloom adds bloom; full adds auto exposure,\n";

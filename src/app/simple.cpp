@@ -403,9 +403,18 @@ glm::vec4 sphereOfModel(const orosmo::assets::Model &model)
     return glm::vec4((low + high) * 0.5f, std::max(glm::length(high - low) * 0.5f * margin, 0.01f));
 }
 
-rd::ShadowSettings shadowSettings(ShadowQuality quality)
+// M10 L4 : the soft shadows (PCSS) of `Game::setSoftShadows`, their samples following the quality.
+void softShadowSettings(rd::ShadowSettings &settings, ShadowQuality quality, bool soft)
+{
+    settings.softShadows = soft;
+    settings.softSamples = quality == ShadowQuality::Low ? 8u : quality == ShadowQuality::Medium ? 12u : 16u;
+    settings.softSearchSamples = quality == ShadowQuality::Low ? 4u : quality == ShadowQuality::Medium ? 6u : 8u;
+}
+
+rd::ShadowSettings shadowSettings(ShadowQuality quality, bool soft)
 {
     rd::ShadowSettings settings{};
+    softShadowSettings(settings, quality, soft);
     if (quality == ShadowQuality::High)
         return settings;
     const bool low = quality == ShadowQuality::Low;
@@ -693,6 +702,33 @@ Game &Game::enableShadows(ShadowQuality quality)
     shadowQuality_ = quality;
     shadowQualityAsked_ = true;
     return *this;
+}
+
+Game &Game::setSoftShadows(bool on)
+{
+    softShadows_ = on;
+    applySoftShadows();
+    return *this;
+}
+
+// M10 L4 : the shadows of the application (when this game asked for them) follow `setSoftShadows` ; before `attach`, kept for it.
+void Game::applySoftShadows()
+{
+    if (app_ == nullptr)
+        return;
+    rd::ShadowFeature *shadows = shadowQualityAsked_ ? app_->shadows() : nullptr;
+    if (shadows == nullptr)
+    {
+        if (softShadows_)
+            LOG_WARNING("setSoftShadows: call game.enableShadows() first (before run) : no shadow to soften");
+        return;
+    }
+    if (shadows->settings().softShadows == softShadows_)
+        return;
+    rd::ShadowSettings settings = shadows->settings();
+    softShadowSettings(settings, shadowQuality_, softShadows_);
+    if (auto set = shadows->setSettings(settings); !set)
+        LOG_WARNING("setSoftShadows: ", set.error().message);
 }
 
 Game &Game::enableReflections(ReflectionQuality quality)
@@ -995,7 +1031,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     // Only when this game asked for a quality (`enableShadows`) : an application given with its own settings keeps them.
     if (rd::ShadowFeature *shadows = shadowQualityAsked_ ? app_->shadows() : nullptr)
     {
-        if (auto set = shadows->setSettings(shadowSettings(shadowQuality_)); !set) // before any shape reads the receiver group
+        if (auto set = shadows->setSettings(shadowSettings(shadowQuality_, softShadows_)); !set) // before any shape reads the receiver group
             fail("shadows: " + set.error().message);
     }
     startServices();
@@ -3659,6 +3695,30 @@ void Scene::setShadowPriority(Entity light, int priority)
             component->shadowPriority = priority;
 }
 
+void Scene::setSourceRadius(Entity light, float metres)
+{
+    if (!std::isfinite(metres))
+    {
+        LOG_WARNING("setSourceRadius: the radius must be finite (nothing changed)");
+        return;
+    }
+    if (allowedHere("setSourceRadius"))
+        if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setSourceRadius"))
+            component->sourceRadius = metres < 0.0f ? -1.0f : metres;
+}
+
+void Scene::setSourceAngle(Entity sun, float degrees)
+{
+    if (!std::isfinite(degrees))
+    {
+        LOG_WARNING("setSourceAngle: the angle must be finite (nothing changed)");
+        return;
+    }
+    if (allowedHere("setSourceAngle"))
+        if (app::LightComponent *component = componentOf(app(), app().components().light, sun, "setSourceAngle"))
+            component->sourceAngle = degrees < 0.0f ? -1.0f : degrees;
+}
+
 void Scene::setShadowMaxDistance(Entity object, float metres)
 {
     if (allowedHere("setShadowMaxDistance") && !later(object, [object, metres](Scene &s) { s.setShadowMaxDistance(object, metres); }))
@@ -4097,6 +4157,18 @@ Entity Entity::setShadowPriority(int priority) const
 {
     if (Scene *s = scene("setShadowPriority"))
         s->setShadowPriority(*this, priority);
+    return *this;
+}
+Entity Entity::setSourceRadius(float metres) const
+{
+    if (Scene *s = scene("setSourceRadius"))
+        s->setSourceRadius(*this, metres);
+    return *this;
+}
+Entity Entity::setSourceAngle(float degrees) const
+{
+    if (Scene *s = scene("setSourceAngle"))
+        s->setSourceAngle(*this, degrees);
     return *this;
 }
 Entity Entity::setShadowMaxDistance(float metres) const

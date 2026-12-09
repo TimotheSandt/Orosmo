@@ -104,6 +104,7 @@ Options de ligne de commande lues par `run` (`src/app/application.cpp`) : `--api
 | `Game &setWindowSize(int width, int height)` | Taille de la fenêtre (défaut 1280 × 720). `--size` l'emporte s'il est donné. |
 | `Game &setPhysicsRate(int stepsPerSecond)` | Pas de `fixedUpdate` par seconde, borné à 1..1000, défaut 60. Au plus 100 ms de pas rattrapés par image (min 8 pas). |
 | `Game &enableShadows(ShadowQuality quality = ShadowQuality::High)` | Active le plugin d'ombres (voir §8). Sans lui, tous les réglages d'ombre ne font rien. |
+| `Game &setSoftShadows(bool on = true)` / `bool softShadows() const noexcept` | M10 L4. Ombres douces (PCSS, comme « Soft Shadows » d'Unity) : le bord s'élargit avec la distance entre l'objet et l'ombre et avec la taille de la lumière (`setSourceRadius`, `setSourceAngle`). Éteintes par défaut ; échantillons selon la qualité (`Low` 8 + 4, `Medium` 12 + 6, `High` 16 + 8) ; à tout moment, après `enableShadows` (sinon avertissement). |
 | `Game &enableReflections(ReflectionQuality quality = ReflectionQuality::Medium)` | M10 L3. Réflexions écran sur ce qui brille (`Shape::roughness`, `setRoughness`, voir §9). Avant `run` (chaque forme est alors dessinée seule). `ReflectionQuality` : `Low` 16, `Medium` 32, `High` 64 pas par rayon. Désactivées sans cet appel. |
 | `Game &setReflections(bool on)` / `Game &setReflectionStrength(float strength)` / `bool reflections() const noexcept` | M10 L3. Montrées ou non, force (1 par défaut, 0 : aucune, négative refusée) ; à tout moment, après `enableReflections`. |
 | `Game &setShadowMaxDistance(float metres) noexcept` | Distance d'ombre par défaut de chaque scène qui n'en fixe pas ; 0 : aucune. |
@@ -682,6 +683,8 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Entity setShadowResolution(std::uint32_t pixels) const` | idem | Lumières. |
 | `Entity setShadowResolution(ShadowResolution pixels) const` | idem | Lumières, deux images (§8). |
 | `Entity setShadowPriority(int priority) const` | idem | Lumières. |
+| `Entity setSourceRadius(float metres) const` | `setSourceRadius(e, m)` | M10 L4, ponctuelles, projecteurs, lumières de surface (« Source Radius » d'Unreal). Rayon de la lumière pour les ombres douces : 0,1 m par défaut, sa vraie taille pour une surface ; 0 : ombre nette ; négatif : par défaut ; non fini : refusé. |
+| `Entity setSourceAngle(float degrees) const` | `setSourceAngle(e, d)` | M10 L4, soleil (« Source Angle » d'Unreal). Diamètre apparent en degrés : 0,5357 par défaut (le vrai soleil) ; plus grand, ombres plus floues ; 0 : nette. |
 | `Entity setShadowMaxDistance(float metres) const` | `setShadowMaxDistance(e, m)` | Formes et modèles ; 0 : sans limite. |
 | `Entity setLod(std::vector<DetailLevel> levels) const` | `bool setLod(e, l)` | Modèles (§7). |
 | `Entity setShadowLod(std::vector<DetailLevel> levels) const` | `bool setShadowLod(e, l)` | Formes et modèles (§7). |
@@ -904,6 +907,7 @@ l'objet au repos, agrandi de moitié pour un modèle animé (G621). Coût GPU no
 | `void setShadowResolution(Entity light, std::uint32_t pixels)` [S, FP] | Au plus tant de pixels de côté (puissance de deux, ≥ 64) ; 0 : celle de la qualité. |
 | `void setShadowResolution(Entity light, ShadowResolution pixels)` [S, FP] | `{.fixed = 4096, .moving = 1024}` : le décor `Static` dans une image fine gardée, le reste redessiné dans une plus grossière. 0 : celle de la qualité ; les deux à 0 : une seule image. **Réduit en silence** pour tenir dans l'atlas (`High` : 4096 → 2048 près, 1024 loin ; G623). |
 | `void setShadowPriority(Entity light, int priority)` [S, FP] | Plus haut : servie d'abord quand la place ou le budget manque. |
+| `void setSourceRadius(Entity light, float metres)` / `void setSourceAngle(Entity sun, float degrees)` [S, FP] | M10 L4 : taille de la lumière pour `game.setSoftShadows(true)` (voir `Entity`). |
 | `void setShadowMaxDistance(Entity object, float metres)` [S, FP] | Distance propre de l'objet (0 : sans limite), l'emporte sur celle de la scène. |
 | `void setShadowMaxDistance(float metres)` [S, FP] | Tous les objets de la scène sans distance propre. |
 | `bool setShadowLod(Entity object, std::vector<DetailLevel> levels)` [S, FP] | §7. |

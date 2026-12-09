@@ -7,6 +7,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <limits>
 
 namespace orosmo::renderer
 {
@@ -349,6 +350,77 @@ std::uint32_t pointShadowFacesForCone(const glm::vec3 &direction, float halfAngl
     }
     return mask;
 }
+
+float pcssPerspectivePenumbra(float radius, float receiver, float blocker, float texelAt1m) noexcept
+{
+    if (!(radius > 0.0f) || !(texelAt1m > 0.0f) || !(blocker > 0.0f) || !(blocker < receiver))
+    {
+        return 0.0f;
+    }
+    return radius * (receiver - blocker) / (blocker * texelAt1m * receiver);
+}
+
+float pcssPerspectiveBlocker(float radius, float receiver, float texels, float texelAt1m) noexcept
+{
+    if (!(radius > 0.0f))
+    {
+        return receiver;
+    }
+    return receiver / (1.0f + std::max(texels, 0.0f) * texelAt1m * receiver / radius);
+}
+
+float pcssOrthoPenumbra(float tanAngle, float height, float texelWorld) noexcept
+{
+    if (!(tanAngle > 0.0f) || !(texelWorld > 0.0f) || !(height > 0.0f))
+    {
+        return 0.0f;
+    }
+    return tanAngle * height / texelWorld;
+}
+
+float pcssOrthoHeight(float tanAngle, float texels, float texelWorld) noexcept
+{
+    if (!(tanAngle > 0.0f))
+    {
+        return std::numeric_limits<float>::infinity();
+    }
+    return std::max(texels, 0.0f) * texelWorld / tanAngle;
+}
+
+float pcssFilterRadius(float penumbra, float minTexels, float maxTexels) noexcept
+{
+    const float lo = std::max(minTexels, 0.0f);
+    return std::clamp(std::isfinite(penumbra) ? penumbra : lo, lo, std::max(lo, maxTexels));
+}
+
+glm::vec2 vogelDiskSample(std::uint32_t index, std::uint32_t count, float rotation) noexcept
+{
+    constexpr float kGoldenAngle = 2.39996323f; // π (3 − √5)
+    const float r = std::sqrt((static_cast<float>(index) + 0.5f) / static_cast<float>(std::max(count, 1u)));
+    const float theta = static_cast<float>(index) * kGoldenAngle + rotation;
+    return r * glm::vec2(std::cos(theta), std::sin(theta));
+}
+
+std::uint32_t pointShadowGuardTexels(int pcfRadius, bool soft, float softMaxRadius) noexcept
+{
+    std::uint32_t kernel = static_cast<std::uint32_t>(std::max(pcfRadius, 0));
+    if (soft && std::isfinite(softMaxRadius))
+    {
+        kernel = std::max(kernel, static_cast<std::uint32_t>(std::ceil(std::clamp(softMaxRadius, 0.0f, 64.0f))));
+    }
+    return kernel + 2u;
+}
+
+float pointShadowGuardOf(float resolution, float tanHalf) noexcept
+{
+    if (!(tanHalf > 1.0f) || !(resolution > 0.0f))
+    {
+        return 0.0f;
+    }
+    return 0.5f * resolution * (1.0f - 1.0f / tanHalf);
+}
+
+float pointShadowKernelBound(float guardTexels) noexcept { return std::max(guardTexels - 1.5f, 0.0f); }
 
 glm::mat4 atlasTileMatrix(const AtlasTile &tile, std::uint32_t atlasSize) noexcept
 {

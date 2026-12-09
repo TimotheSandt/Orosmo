@@ -426,6 +426,61 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("M10-L4 soft shadows : off by default ; setSoftShadows widens the edge ; setSourceAngle 0 is the sharp picture ; refused values")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity sun{}, lamp{};
+            d.steps().start = [&](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {20.0f, 1.0f, 20.0f}});
+                s.cube({.position = {0.0f, 3.0f, 0.0f}, .color = Color::grey}); // floating : a wide penumbra on the ground
+                sun = s.sunLight({-0.2f, -1.0f, -0.1f});
+                lamp = s.pointLight({4.0f, 2.0f, 0.0f}, Color::white, 0.5f, 10.0f);
+                s.ambientLight(0.2f);
+                s.placeCamera({0.0f, 12.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            orosmo::renderer::ShadowFeature *shadows = d.application->shadows();
+            REQUIRE(shadows != nullptr);
+            CHECK_FALSE(d.game.softShadows());
+            CHECK_FALSE(shadows->settings().softShadows); // off by default : the shadows of `enableShadows` as before
+            const auto hard = d.picture();
+            d.game.setSoftShadows(true);
+            CHECK(d.game.softShadows());
+            CHECK(shadows->settings().softShadows);
+            CHECK(shadows->settings().softSamples == 16); // the samples of ShadowQuality::High
+            CHECK(shadows->settings().softSearchSamples == 8);
+            sun.setSourceAngle(10.0f);
+            lamp.setSourceRadius(0.3f);
+            CHECK(d.light(sun).sourceAngle == 10.0f);
+            CHECK(d.light(lamp).sourceRadius == 0.3f);
+            const auto soft = d.picture();
+            CHECK(shadows->lightParams(0).sourceAngle == 10.0f);
+            std::size_t changed = 0;
+            for (std::size_t i = 0; i < soft.rgba.size(); i += 4)
+                changed += std::abs(static_cast<int>(soft.rgba[i]) - static_cast<int>(hard.rgba[i])) > 10 ? 1u : 0u;
+            CHECK(changed >= 20); // the edge of the cube's shadow, wider (Mesa llvmpipe : 30 ; a sharp sun gives 0, checked below)
+            dump(hard, "pcss-hard");
+            dump(soft, "pcss-soft");
+            sun.setSourceAngle(0.0f); // a point-like sun : the ordinary filter, exactly
+            CHECK(largestDifference(d.picture(), hard) == 0);
+            sun.setSourceAngle(std::nanf("")); // refused, logged
+            CHECK(d.light(sun).sourceAngle == 0.0f);
+            sun.setSourceAngle(-3.0f); // back to the default
+            CHECK(d.light(sun).sourceAngle == -1.0f);
+            d.game.setSoftShadows(false);
+            CHECK_FALSE(shadows->settings().softShadows);
+            CHECK(largestDifference(d.picture(), hard) == 0);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
     TEST_CASE("API-40 a shape glows with setGlow or Shape::glow, drawn alone while it glows ; removeGlow gives the same picture back")
     {
         REQUIRE_GPU_ALLOWED();
