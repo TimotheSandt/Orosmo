@@ -179,6 +179,9 @@ class Mesh
     // API-26 : boîte des positions des sommets (attribut 0, dans le repère du maillage), calculée par `create` ; vide (non `valid`)
     // quand l'attribut 0 a moins de trois composantes. Sert au rejet des casters instanciés par vue d'ombre.
     const Aabb &localBounds() const noexcept { return localBounds_; }
+    // M10 L5 (REN-43) : aire des triangles (attribut 0, repère du maillage), calculée par `create` (liste de triangles, indexée ou
+    // non) ; 0 quand l'attribut 0 a moins de trois composantes. Donne l'intensité de la lumière d'un objet lumineux (glow_light.hpp).
+    float localArea() const noexcept { return localArea_; }
     const std::shared_ptr<ShaderProgram> &program() const noexcept { return program_; }
     std::uint32_t indexCount() const noexcept { return indexCount_; }
     std::uint32_t instanceCount() const noexcept { return instanceCount_; }
@@ -217,6 +220,7 @@ class Mesh
     std::shared_ptr<ShaderProgram> program_;
     std::shared_ptr<ShaderProgram> instancedProgram_;
     Aabb localBounds_ = Aabb::empty();
+    float localArea_ = 0.0f; // M10 L5
     std::shared_ptr<PbrMaterial> material_;
     std::vector<std::byte> pushConstants_;
     glm::vec3 position_{0.0f};

@@ -95,6 +95,8 @@ class RenderModel
     };
     const std::vector<Item> &items() const noexcept { return items_; }
     const MeshSource &meshSource(std::size_t i) const noexcept { return sources_[i]; }
+    // M10 L5 : matériau du maillage GPU `i` (son groupe lui est donné par `setMaterialGroup`, pas par `Mesh::setMaterial`).
+    const std::shared_ptr<renderer::PbrMaterial> &meshMaterial(std::size_t i) const noexcept { return materials_[meshMaterials_[i]]; }
     const std::vector<glm::mat4> &nodeMatrices() const noexcept { return world_; }
 
   private:

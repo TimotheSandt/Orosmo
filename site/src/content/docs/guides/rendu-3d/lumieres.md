@@ -87,6 +87,45 @@ rendent, en forward comme en forward+, sous Vulkan et OpenGL ; voir
 [`tests/renderer/area_light_tests.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/tests/renderer/area_light_tests.cpp),
 qui compare un plan éclairé par un rectangle au facteur de forme analytique.
 
+## Objets lumineux qui éclairent (depuis M10)
+
+Un objet qui luit (lueur `Mesh::setGlow`, émission d'un matériau PBR) peut éclairer les autres. Avec la façade d'application,
+c'est un champ du composant :
+
+```cpp
+app::MeshRenderer lampe;                       // un maillage qui luit (glow), dessiné seul (kSingle)
+lampe.glow = {3.0f, 2.4f, 1.6f, 0.0f};
+lampe.emissiveLighting = true;                       // sa lueur éclaire les autres objets
+lampe.emissiveShape = rd::GlowShape::kBox;         // la forme que ses lumières imitent (kAuto : d'après sa boîte et son aire)
+```
+
+`SceneRenderSystem` refait ces lumières à chaque `update` et les ajoute après celles des `LightComponent`. Sans la façade, la
+conversion est une fonction pure :
+
+```cpp
+#include <orosmo/renderer/glow_light.hpp>
+
+std::vector<rd::GlowSource> sources{{.shape = rd::GlowShape::kPlane, .transform = placement, .bounds = mesh.localBounds(),
+                                     .emission = {3.0f, 3.0f, 3.0f}, .twoSided = true}};
+std::vector<rd::Light> lumieres;
+rd::GlowLightStats stats = rd::glowLights(sources, rd::kDefaultGlowLightBudget, lumieres);   // puis lights.addLights(lumieres)
+```
+
+- **Formes** : un plan ou un disque devient une lumière de surface par face qui émet, un cube une par face (tournées vers
+  l'extérieur) ; une sphère, une ponctuelle de même aire en son centre (une sphère lambertienne éclaire exactement comme un point
+  en son centre, en r² / d²) ; un autre maillage, un rectangle à deux faces s'il est plat, sinon une ponctuelle de même aire
+  (`Mesh::localArea`) au centre de sa boîte.
+- **Intensité** : l'émission (couleur × force) est l'intensité des lumières de surface : une surface blanche reçoit
+  émission × facteur de forme. Une carte d'émission compte par sa couleur moyenne (`Texture::average`, formats RGBA8).
+- **Pas d'auto-éclairage** : chaque lumière de surface n'éclaire que devant elle et est posée un peu devant la face qu'elle
+  remplace ; l'objet est donc derrière toutes ses lumières. Ces lumières ne projettent pas d'ombre.
+- **Budget** : `glowLights` donne d'abord une lumière à chaque objet, du plus puissant au moins puissant, puis leur forme
+  complète si le budget le permet, sinon une ponctuelle ; au-delà, plus rien (`GlowLightStats::reduced`, `dropped`).
+  `SceneRenderSystem::setEmissiveLightBudget` règle ce budget (32 par défaut).
+
+Voir [`tests/renderer/glow_light_tests.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/tests/renderer/glow_light_tests.cpp)
+(apport nul sur les faces de l'objet, facteur de forme et r² / d²).
+
 ## Sens des champs, type par type
 
 Avec les fabriques d'origine (et dans le champ `Light::direction`), `direction` n'a pas le même sens selon le type : c'est
@@ -176,6 +215,8 @@ apps/demo/bin/debug/main --lighting forwardplus --lights 1000
 - Dans les clusters, un projecteur est traité comme une sphère (plus large que son cône).
 - Lumières de surface : ombre approchée (projecteur au centre), disque intégré comme un polygone de 16 côtés, reflets des
   matériaux simples approchés, coût non mesuré (G910 à G915).
+- Objets lumineux : lumières sans ombre, maillages quelconques approchés par une ponctuelle, motif d'une carte d'émission
+  perdu, budget de 32 lumières (G930 à G934).
 - Pas d'éclairage précalculé (lightmaps).
 - En forward+ : un seul `LightManager` par image, et les dessins externes (`drawCustom`, objets instanciés) ne passent pas
   par la pré-passe et lisent toutes les lumières.
