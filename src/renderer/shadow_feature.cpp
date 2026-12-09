@@ -1029,6 +1029,8 @@ std::uint64_t ShadowFeature::gatherCasters(const ShadowViewFit &fit, const glm::
                 draws.push_back({mesh, false, fit.viewProjection * object->transform, 0, 1, {}});
                 hash.value(caster.id);
                 hash.value(d.object.index);
+                hash.value(d.object.generation); // un autre objet dans le même emplacement : autre empreinte
+                hash.value(object->lodMeshes[0]); // maillage dessiné (niveau 0) : changé, l'image est refaite
                 hash.value(object->transform);
             }
             continue;
@@ -1037,7 +1039,8 @@ std::uint64_t ShadowFeature::gatherCasters(const ShadowViewFit &fit, const glm::
         std::vector<std::uint32_t> skip;
         for (const DedicatedObject &d : caster.objects.dedicated)
         {
-            if (servedFor(light, d.group))
+            // Emplacement repris par un autre objet (autre génération) : celui-ci n'est pas dédié, il reste dans la vue ordinaire.
+            if (servedFor(light, d.group) && caster.objects.objects->contains(d.object))
             {
                 skip.push_back(d.object.index);
             }
@@ -1081,6 +1084,15 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     frameInstances_.clear();
     const std::vector<std::pair<std::size_t, std::uint64_t>> servedBefore = std::move(served_);
     served_.clear();
+    // Inscriptions dédiées d'objets retirés de leur ObjectSet (emplacement libre ou repris, autre génération) : oubliées.
+    for (Caster &c : casters_)
+    {
+        if (c.object)
+        {
+            std::erase_if(c.objects.dedicated,
+                          [&](const DedicatedObject &d) { return c.objects.objects == nullptr || !c.objects.objects->contains(d.object); });
+        }
+    }
     const glm::dvec3 world = glm::dvec3(frame.cameraWorldHigh) + glm::dvec3(frame.cameraWorldLow);
     const glm::vec3 origin = glm::vec3(world - glm::dvec3(frame.cameraRelativeOrigin));
     const glm::vec3 eye = glm::vec3(world);

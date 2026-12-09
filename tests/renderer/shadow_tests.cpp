@@ -1654,7 +1654,7 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
-    TEST_CASE("Dedicated shadow of one object of an ObjectSet: drawn alone in its view, left out of the cascades (M10 L8, G620)")
+    TEST_CASE("Dedicated shadow of one object of an ObjectSet: drawn alone in its view, left out of the cascades; a reused slot is another object (M10 L8, G620)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -1668,11 +1668,15 @@ TEST_SUITE("renderer/shadows-gpu")
             REQUIRE(unit.has_value());
             auto meshId = (*instances)->addMesh(*unit);
             REQUIRE(meshId.has_value());
+            auto small = rd::Mesh::create(*scene.gpu.device, quadData(-1.0f, -1.0f, 0.0f, 0.0f, 0.0f, 1.0f, "small"));
+            REQUIRE(small.has_value());
+            auto smallId = (*instances)->addMesh(*small);
+            REQUIRE(smallId.has_value());
             rd::ObjectSet objects;
-            const auto add = [&](glm::vec3 at)
+            const auto add = [&](glm::vec3 at, std::uint32_t mesh = 0xFFFFFFFFu)
             {
                 rd::ObjectDesc desc;
-                desc.lodMeshes = {*meshId};
+                desc.lodMeshes = {mesh != 0xFFFFFFFFu ? mesh : *meshId};
                 desc.localBounds = {{-1, 0, -1}, {1, 0, 1}};
                 desc.transform = glm::translate(glm::mat4(1.0f), at);
                 auto id = objects.add(desc);
@@ -1680,7 +1684,7 @@ TEST_SUITE("renderer/shadows-gpu")
                 return *id;
             };
             const rd::ObjectId hero = add({-4, 2, 0});
-            add({-4, 2, 5});
+            const rd::ObjectId other = add({-4, 2, 5});
             const auto casters = scene.shadows->addObjectCasters(objects, **instances, rd::CasterMobility::kMovable);
             scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
             rd::ShadowStats s = scene.frame();
@@ -1713,6 +1717,32 @@ TEST_SUITE("renderer/shadows-gpu")
             CHECK(s.casterInstances == 4);
             CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
 
+            // Un autre objet reprend l'emplacement du héros (autre génération), inscrit dans le même groupe, même sphère, même matrice,
+            // mais un autre maillage : l'image dédiée est refaite (génération et maillage dans son empreinte).
+            REQUIRE(scene.shadows->setObjectDedicated(casters, hero, 3, {-4, 2, 0}, 1.5f).has_value());
+            REQUIRE(scene.shadows->setObjectDedicated(casters, other, 3, {-4, 2, 5}, 1.5f).has_value());
+            s = scene.frame();
+            CHECK(s.dedicatedViews == 1);
+            // Pixels de 0,625 m : (-3,4 ; 0,4) est sous le carré de 2 m seulement, (-4,6 ; -0,4) aussi sous le quart de carré.
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-3.4f, 0.4f)), 26, 2));
+            REQUIRE(objects.remove(hero).has_value());
+            const rd::ObjectId swapped = add({-4, 2, 0}, *smallId);
+            CHECK(swapped.index == hero.index);
+            REQUIRE(scene.shadows->setObjectDedicated(casters, swapped, 3, {-4, 2, 0}, 1.5f).has_value());
+            s = scene.frame();
+            CHECK(s.dedicatedUpdated == 1);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.6f, -0.4f)), 26, 2));
+            CHECK(scene.red(-3.4f, 0.4f) > kLit); // le quart de carré : plus l'ombre de l'ancien
+
+            // Puis un objet NON inscrit reprend cet emplacement ; le groupe reste servi (l'autre membre) : l'inscription périmée ne
+            // l'écarte pas de la vue ordinaire (il projette dans les cascades).
+            REQUIRE(objects.remove(swapped).has_value());
+            const rd::ObjectId plain = add({-4, 2, 0});
+            CHECK(plain.index == hero.index);
+            s = scene.frame();
+            CHECK(s.dedicatedViews == 1);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-3.4f, 0.4f)), 26, 2));
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 5.0f)), 26, 2));
             scene.gpu.expectNoValidationErrors();
             scene.renderer.reset(); // le plugin référence les objets et les maillages : détruit avant eux
         }
