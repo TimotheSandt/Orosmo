@@ -10,6 +10,7 @@
 #include <orosmo/platform/window.hpp>
 #include <orosmo/renderer/canvas_renderer.hpp>
 #include <orosmo/renderer/draw_list.hpp>
+#include <orosmo/renderer/gi_feature.hpp>
 #include <orosmo/renderer/post_effects.hpp>
 #include <orosmo/renderer/render_target.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
@@ -211,6 +212,7 @@ struct Application::Impl
     BloomMode bloomMode = BloomMode::kOff;
     bool bloomOn = false;
     renderer::SsrFeature *ssr = nullptr; // M10 L3 : réflexions écran (`enableReflections`)
+    renderer::GiFeature *gi = nullptr;   // M10 L6 : éclairage global par sondes (`enableGlobalIllumination`)
     std::unique_ptr<assets::ModelLoader> loader;
     SceneResources resources;
     std::unique_ptr<sim::Simulation> simulation;
@@ -283,6 +285,7 @@ struct Application::Impl
         bloom = nullptr;
         bloomTonemap = hdrTonemap = nullptr;
         ssr = nullptr;
+        gi = nullptr;
         scene.reset(); // ses effets tiennent `post` aussi
         post.reset();  // API-40 : avant le contexte et le périphérique
         simulation.reset();
@@ -489,6 +492,38 @@ struct Application::Impl
             (tonemapOfBloom ? bloomTonemap : hdrTonemap) = static_cast<renderer::TonemapFeature *>(*back);
         }
         return ssr;
+    }
+
+    // M10 L6 : l'éclairage global est enregistré après les ombres (ses captures lisent l'atlas de l'image) et avant les réflexions
+    // écran (qui lisent ses sondes de reflet) : si elles existent déjà, elles sont refaites après lui, mêmes réglages, même état.
+    core::Result<renderer::GiFeature *> addGlobalIllumination(const renderer::GiSettings &settings)
+    {
+        if (gi != nullptr)
+        {
+            if (auto r = gi->setSettings(settings); !r)
+                return std::unexpected(r.error());
+            return gi;
+        }
+        auto made = renderer::GiFeature::create(*context, settings);
+        if (!made)
+            return makeError(made.error().code, "global illumination: " + made.error().message);
+        auto added = scene->addFeature(std::move(*made));
+        if (!added)
+            return makeError(added.error().code, "global illumination: " + added.error().message);
+        gi = static_cast<renderer::GiFeature *>(*added);
+        if (ssr != nullptr)
+        {
+            const renderer::SsrSettings kept = ssr->settings();
+            const bool enabled = ssr->enabled();
+            scene->removeFeature(renderer::SsrFeature::kName); // hors d'une image : retiré tout de suite
+            ssr = nullptr;
+            auto again = addReflections();
+            if (!again)
+                return std::unexpected(again.error());
+            (*again)->settings() = kept;
+            (*again)->setEnabled(enabled);
+        }
+        return gi;
     }
 
     // API-40 : avant `beginFrame` de la scène, le bloom de cette image (format de la scène compris, pris par ce `beginFrame`).
@@ -1058,6 +1093,21 @@ void Application::removeReflections()
     impl_->ssr = nullptr;
 }
 renderer::SsrFeature *Application::reflections() noexcept { return impl_->ssr; }
+core::Result<renderer::GiFeature *> Application::enableGlobalIllumination() { return enableGlobalIllumination(renderer::GiSettings{}); }
+core::Result<renderer::GiFeature *> Application::enableGlobalIllumination(const renderer::GiSettings &settings)
+{
+    if (!impl_->scene)
+        return makeError(ErrorCode::kInvalidArgument, "enableGlobalIllumination: no scene renderer (the application is not running)");
+    return impl_->addGlobalIllumination(settings);
+}
+void Application::removeGlobalIllumination()
+{
+    if (impl_->gi == nullptr || !impl_->scene)
+        return;
+    impl_->scene->removeFeature(renderer::GiFeature::kName);
+    impl_->gi = nullptr;
+}
+renderer::GiFeature *Application::globalIllumination() noexcept { return impl_->gi; }
 bool Application::bloomActive() const noexcept { return impl_->bloomOn; }
 bool Application::animationsPaused() const noexcept { return impl_->animationsPaused; }
 

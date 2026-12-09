@@ -22,6 +22,7 @@
 #include <orosmo/platform/window.hpp>
 #include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/camera.hpp>
+#include <orosmo/renderer/gi_feature.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
@@ -169,6 +170,10 @@ struct Scene::Owned
     };
     std::map<std::uint64_t, Details> details;
     float shadowMaxDistance = -1.0f; // negative : the one of the game
+    // M10 L6 : `irradianceVolume` and `reflectionProbe`, given to the renderer by `Game::applyGlobalIllumination` at each change.
+    std::optional<rd::IrradianceVolumeDesc> giVolume;
+    std::vector<rd::ReflectionProbeDesc> giReflections;
+    std::uint64_t giRevision = 1;
 
     std::vector<Scene::GroupState> groups; // by id
     std::map<std::uint64_t, std::uint32_t> groupOf; // by entity : id of its group
@@ -721,6 +726,57 @@ Game &Game::setReflectionStrength(float strength)
     return *this;
 }
 
+Game &Game::enableGlobalIllumination(GlobalIlluminationQuality quality)
+{
+    giAsked_ = true;
+    giOn_ = true;
+    giQuality_ = quality;
+    if (app_ != nullptr)
+        LOG_WARNING("enableGlobalIllumination: call it before run / attach (the shapes made so far are not seen by the probes)");
+    if (app_ != nullptr && app_->globalIllumination() != nullptr)
+        app_->globalIllumination()->setEnabled(giOn_);
+    return *this;
+}
+
+Game &Game::setGlobalIllumination(bool on)
+{
+    giOn_ = on;
+    if (on && !giAsked_)
+        LOG_WARNING("setGlobalIllumination: call game.enableGlobalIllumination() first (before run) : no light bounces");
+    if (app_ != nullptr && app_->globalIllumination() != nullptr)
+        app_->globalIllumination()->setEnabled(giAsked_ && giOn_);
+    return *this;
+}
+
+bool Game::shapesAlone() const { return !app_->scene().aovShaderDefines().empty() || app_->globalIllumination() != nullptr; }
+
+// M10 L6 : the volume and the reflection probes of the scene shown, given to the renderer when they change (or the scene does).
+void Game::applyGlobalIllumination(Scene &scene)
+{
+    rd::GiFeature *gi = app_->globalIllumination();
+    if (gi == nullptr || (giScene_ == scene.owned_.get() && giRevision_ == scene.owned_->giRevision))
+        return;
+    giScene_ = scene.owned_.get();
+    giRevision_ = scene.owned_->giRevision;
+    if (scene.owned_->giVolume)
+    {
+        if (auto r = gi->setVolume(*scene.owned_->giVolume); !r)
+            LOG_WARNING("irradianceVolume: ", r.error().message);
+    }
+    else
+        gi->clearVolume();
+    for (const std::uint32_t id : giReflections_)
+        gi->removeReflectionProbe(id);
+    giReflections_.clear();
+    for (const rd::ReflectionProbeDesc &desc : scene.owned_->giReflections)
+    {
+        if (auto id = gi->addReflectionProbe(desc); id)
+            giReflections_.push_back(*id);
+        else
+            LOG_WARNING("reflectionProbe: ", id.error().message);
+    }
+}
+
 // M10 L3 : the reflections of the application (added by `attach`) follow the game's settings.
 void Game::applyReflections()
 {
@@ -821,6 +877,21 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         else
             LOG_WARNING("enableReflections: ", added.error().message, " (no reflections)");
     }
+    if (giAsked_ && app_->globalIllumination() == nullptr) // M10 L6 : before the first scene makes its shapes (drawn alone)
+    {
+        rd::GiSettings gi;
+        gi.probesPerFrame = giQuality_ == GlobalIlluminationQuality::Low ? 4u : giQuality_ == GlobalIlluminationQuality::High ? 16u : 8u;
+        gi.captureResolution = giQuality_ == GlobalIlluminationQuality::Low ? 8u : 16u;
+        if (auto added = app_->enableGlobalIllumination(gi); added)
+        {
+            giAdded_ = true;
+            (*added)->setEnabled(giOn_);
+        }
+        else
+            LOG_WARNING("enableGlobalIllumination: ", added.error().message, " (no global illumination)");
+    }
+    giScene_ = nullptr;
+    giReflections_.clear();
     applyReflections();
     readDesyncOptions(); // API-32 : the debug delay of `desyncStart`, launch options only
     desyncClock_ = 0.0;
@@ -878,6 +949,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         app_->setBloom(static_cast<app::BloomMode>(bloomBefore_)); // API-40 : as it was
         if (std::exchange(reflectionsAdded_, false)) // M10 L3 : as it was
             app_->removeReflections();
+        if (std::exchange(giAdded_, false)) // M10 L6 : as it was
+            app_->removeGlobalIllumination();
         app_ = nullptr; // nothing was attached
         link->game = nullptr;
         return std::unexpected(added.error());
@@ -971,6 +1044,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         {
             applyDetails(*scene_);
             applyShadowDistances(*scene_);
+            applyGlobalIllumination(*scene_);
         }
         for (const auto &monitor : monitors_)
         {
@@ -1084,6 +1158,10 @@ void Game::detach()
         app_->setBloom(static_cast<app::BloomMode>(bloomBefore_)); // API-40 : the application's own again
         if (std::exchange(reflectionsAdded_, false)) // M10 L3 : the reflections this game added
             app_->removeReflections();
+        if (std::exchange(giAdded_, false)) // M10 L6 : the global illumination this game added
+            app_->removeGlobalIllumination();
+        giScene_ = nullptr;
+        giReflections_.clear();
     }
     app_ = nullptr;
 }
@@ -1748,7 +1826,7 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
     const bool casts = shadowed && kind != kPlane; // a ground only receives
     // API-26 : drawn with the others of its kind, in one call, unless the scene asks for auxiliary outputs (motion, object
     // identifier...) that the instanced program does not write (G692) : then alone, as before.
-    const bool instanced = app_->scene().aovShaderDefines().empty();
+    const bool instanced = !shapesAlone(); // M10 L6 : nor with global illumination (its captures replay single draws)
     const Scene::Owned::MeshHandle handle = instanced ? unitMesh(owner, kind) : singleMesh(owner, key);
     if (!handle.valid())
         return scn::kNullEntity;
@@ -1776,7 +1854,7 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
 void Game::prepareShapes(Scene &owner)
 {
     // Not with auxiliary outputs : the shapes are then drawn alone (G692), each with a mesh at its size.
-    if (!warmUp_ || app_ == nullptr || !app_->scene().aovShaderDefines().empty())
+    if (!warmUp_ || app_ == nullptr || shapesAlone())
         return;
     if (owner.owned_->units[0].valid() && owner.owned_->units[1].valid() && owner.owned_->units[2].valid())
         return; // made and prepared by its preparation (API-27)
@@ -3089,6 +3167,53 @@ void Scene::placeCamera(Vec3 where, Vec3 lookingAt)
         return;
     app().camera().setPosition(where);
     app().camera().lookAt(lookingAt);
+}
+
+void Scene::irradianceVolume(Vec3 from, Vec3 to, float spacing)
+{
+    if (!allowedHere("irradianceVolume"))
+        return;
+    if (spacing == 0.0f)
+    {
+        owned_->giVolume.reset();
+        ++owned_->giRevision;
+        return;
+    }
+    const rd::IrradianceVolumeDesc desc{.boxMin = glm::min(from, to), .boxMax = glm::max(from, to), .spacing = spacing};
+    if (auto layout = rd::IrradianceVolumeLayout::create(desc); !layout)
+    {
+        LOG_WARNING("irradianceVolume: ", layout.error().message, " (nothing changed)");
+        return;
+    }
+    if (!game_->giAsked_)
+        LOG_WARNING("irradianceVolume: call game.enableGlobalIllumination() first (before run) : no light bounces");
+    owned_->giVolume = desc;
+    ++owned_->giRevision;
+}
+
+void Scene::reflectionProbe(Vec3 position, Vec3 size)
+{
+    if (!allowedHere("reflectionProbe"))
+        return;
+    const glm::vec3 half = glm::abs(glm::vec3(size)) * 0.5f;
+    const rd::ReflectionProbeDesc desc{.position = position,
+                                       .boxMin = glm::vec3(position) - half,
+                                       .boxMax = glm::vec3(position) + half,
+                                       .blendDistance = std::min(0.5f, 0.25f * std::min(half.x, std::min(half.y, half.z)))};
+    if (auto valid = rd::validateReflectionProbe(desc); !valid)
+    {
+        LOG_WARNING("reflectionProbe: ", valid.error().message, " (no probe)");
+        return;
+    }
+    if (owned_->giReflections.size() >= rd::kMaxReflectionProbes)
+    {
+        LOG_WARNING("reflectionProbe: at most ", rd::kMaxReflectionProbes, " per scene (no probe)");
+        return;
+    }
+    if (!game_->giAsked_)
+        LOG_WARNING("reflectionProbe: call game.enableGlobalIllumination() first (before run) : nothing is reflected");
+    owned_->giReflections.push_back(desc);
+    ++owned_->giRevision;
 }
 
 // A value outside its enumeration (`Key::kCount`...) is no input : it would read the next device.
