@@ -292,7 +292,7 @@ floor.setSurface(0.05f, 1.0f);                              // maillage par déf
 Coût GPU mesuré (`tests/renderer/ssr_tests.cpp`, cas « SSR GPU cost », minuteries GPU du graphe par `ProfilerGpuTimerFactory`) :
 à 1280 × 720 et 64 pas sur Intel Arc, 2,1 ms en marche linéaire, 1,5 ms en Hi-Z (plus 0,45 ms de pyramide en Vulkan) ; détail dans
 `docs/STATUS.md` (section M10 L3). Application : `Application::enableReflections` (avant bloom et tonemapping) ; API simple :
-`Game::enableReflections`, `setReflections`, `setReflectionStrength`, `Shape::shine` / `metal`, `Entity::setShine`.
+`Game::enableReflections`, `setReflections`, `setReflectionStrength`, `Shape::roughness` / `metallic`, `Entity::setRoughness` / `setMetallic`.
 
 Limites (G916 à G921) : seul ce qui est à l'écran est reflété ; pas de flou selon la rugosité (la réflexion s'éteint au lieu de
 s'étaler) ; objets instanciés et GPU sans AOV (G169) donc ni reflétés ni réfléchissants ; matériau `mesh.frag` sans IBL dans une

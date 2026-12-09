@@ -85,7 +85,7 @@ struct Probe40 : Scene
     using Scene::sphere;
     using Scene::spotLight;
     using Scene::sunLight;
-    using Scene::rectLight;
+    using Scene::areaLight;
     using Scene::diskLight;
 };
 
@@ -558,7 +558,7 @@ TEST_SUITE("app/simple/gpu")
             (void)on;
         }
     }
-    TEST_CASE("REN-42 rectLight and diskLight : light from a surface, one side ; size and sides ; refused values ; a shadow")
+    TEST_CASE("REN-42 areaLight and diskLight : light from a surface, one side ; size and sides ; refused values ; a shadow")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -570,7 +570,7 @@ TEST_SUITE("app/simple/gpu")
             d.steps().start = [&](Scene &scene) {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
-                panel = s.rectLight({0.0f, 2.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 3.0f, 1.0f, Color::white, 2.0f, 100.0f).setName("panel");
+                panel = s.areaLight({0.0f, 2.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 3.0f, 1.0f, Color::white, 2.0f, 100.0f).setName("panel");
                 disk = s.diskLight({5.0f, 2.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 0.5f, Color::white, 1.0f, 100.0f).setActive(false);
                 s.ambientLight(0.0f);
                 s.placeCamera({0.0f, 12.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
@@ -582,9 +582,9 @@ TEST_SUITE("app/simple/gpu")
             CHECK(channel(lit, 64, 64, 1) > channel(lit, 4, 4, 1) + 30);
             const std::vector<ObjectInfo> list = d.scene().objects();
             REQUIRE(list.size() == 4); // the plane, the two lights, the ambient light
-            CHECK(list[1].kind == ObjectKind::RectLight);
+            CHECK(list[1].kind == ObjectKind::AreaLight);
             CHECK(list[2].kind == ObjectKind::DiskLight);
-            CHECK(kindName(ObjectKind::RectLight) == "rect light");
+            CHECK(kindName(ObjectKind::AreaLight) == "area light");
             CHECK(kindName(ObjectKind::DiskLight) == "disk light");
 
             const app::LightComponent &c = d.light(panel);
