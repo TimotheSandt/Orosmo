@@ -877,6 +877,10 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                 mesh->setModelMatrix(model);
                 mesh->setReceivesShadows(c.receiveShadows); // par dessin : le maillage peut être partagé
                 mesh->setGlow(c.glow);                      // API-40 : de même
+                if (c.roughness >= 0.0f)                    // M10 L3 : de même (AOV matériau, réflexions écran)
+                    mesh->setSurface(c.roughness, c.metallic);
+                else
+                    mesh->clearSurface();
                 if (auto drawn = scene.drawMesh(*mesh); !drawn)
                 {
                     failure = drawn;

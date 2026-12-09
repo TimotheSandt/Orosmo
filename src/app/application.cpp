@@ -14,6 +14,7 @@
 #include <orosmo/renderer/render_target.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
+#include <orosmo/renderer/ssr.hpp>
 #include <orosmo/platform/gamepad.hpp>
 #include <orosmo/ui/gamepad_navigation.hpp>
 #include <orosmo/ui/debug_tools.hpp>
@@ -25,6 +26,7 @@
 #include <charconv>
 #include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <vector>
 #include <string>
@@ -208,6 +210,7 @@ struct Application::Impl
     renderer::TonemapFeature *hdrTonemap = nullptr;   // avec `hdr` : celui de la création (refait après le bloom)
     BloomMode bloomMode = BloomMode::kOff;
     bool bloomOn = false;
+    renderer::SsrFeature *ssr = nullptr; // M10 L3 : réflexions écran (`enableReflections`)
     std::unique_ptr<assets::ModelLoader> loader;
     SceneResources resources;
     std::unique_ptr<sim::Simulation> simulation;
@@ -279,6 +282,7 @@ struct Application::Impl
         canvas.reset();
         bloom = nullptr;
         bloomTonemap = hdrTonemap = nullptr;
+        ssr = nullptr;
         scene.reset(); // ses effets tiennent `post` aussi
         post.reset();  // API-40 : avant le contexte et le périphérique
         simulation.reset();
@@ -421,6 +425,70 @@ struct Application::Impl
             hdrTonemap = static_cast<renderer::TonemapFeature *>(*again);
         }
         return {};
+    }
+
+    // M10 L3 : les réflexions lisent la scène HDR linéaire : enregistrées avant le bloom et le tonemapping, refaits après elles.
+    core::Result<renderer::SsrFeature *> addReflections()
+    {
+        if (ssr != nullptr)
+            return ssr;
+        if (!post)
+        {
+            auto made = renderer::PostContext::create(*context);
+            if (!made)
+                return makeError(made.error().code, "reflections: " + made.error().message);
+            post = std::move(*made);
+        }
+        auto made = renderer::SsrFeature::create(post);
+        if (!made)
+            return makeError(made.error().code, "reflections: " + made.error().message);
+        (*made)->setEnabled(false);
+        // Ajoutées d'abord (refusé pendant une image : rien n'est changé), puis le bloom et le tonemapping (un seul des deux
+        // tonemappings existe) sont retirés et refaits après elles, mêmes réglages, même état.
+        auto added = scene->addFeature(std::move(*made));
+        if (!added)
+            return makeError(added.error().code, "reflections: " + added.error().message);
+        ssr = static_cast<renderer::SsrFeature *>(*added);
+        std::optional<std::pair<renderer::BloomSettings, bool>> keptBloom;
+        std::optional<std::pair<renderer::TonemapSettings, bool>> keptTonemap;
+        const bool tonemapOfBloom = bloomTonemap != nullptr;
+        if (bloom != nullptr)
+        {
+            keptBloom.emplace(bloom->settings(), bloom->enabled());
+            scene->removeFeature(renderer::BloomFeature::kName); // hors d'une image : retiré tout de suite
+            bloom = nullptr;
+        }
+        if (renderer::TonemapFeature *tonemap = bloomTonemap != nullptr ? bloomTonemap : hdrTonemap)
+        {
+            keptTonemap.emplace(tonemap->settings(), tonemap->enabled());
+            scene->removeFeature(renderer::TonemapFeature::kName);
+            bloomTonemap = hdrTonemap = nullptr;
+        }
+        if (keptBloom)
+        {
+            auto again = renderer::BloomFeature::create(post);
+            if (!again)
+                return makeError(again.error().code, "bloom: " + again.error().message);
+            (*again)->settings() = keptBloom->first;
+            (*again)->setEnabled(keptBloom->second);
+            auto back = scene->addFeature(std::move(*again));
+            if (!back)
+                return makeError(back.error().code, "bloom: " + back.error().message);
+            bloom = static_cast<renderer::BloomFeature *>(*back);
+        }
+        if (keptTonemap)
+        {
+            auto again = renderer::TonemapFeature::create(post);
+            if (!again)
+                return makeError(again.error().code, "tonemapping: " + again.error().message);
+            (*again)->settings() = keptTonemap->first;
+            (*again)->setEnabled(keptTonemap->second);
+            auto back = scene->addFeature(std::move(*again));
+            if (!back)
+                return makeError(back.error().code, "tonemapping: " + back.error().message);
+            (tonemapOfBloom ? bloomTonemap : hdrTonemap) = static_cast<renderer::TonemapFeature *>(*back);
+        }
+        return ssr;
     }
 
     // API-40 : avant `beginFrame` de la scène, le bloom de cette image (format de la scène compris, pris par ce `beginFrame`).
@@ -976,6 +1044,20 @@ bool Application::simulationPaused() const noexcept { return impl_->paused; }
 void Application::pauseAnimations(bool paused) noexcept { impl_->animationsPaused = paused; }
 void Application::setBloom(BloomMode mode) noexcept { impl_->bloomMode = mode; }
 BloomMode Application::bloom() const noexcept { return impl_->bloomMode; }
+core::Result<renderer::SsrFeature *> Application::enableReflections()
+{
+    if (!impl_->scene)
+        return makeError(ErrorCode::kInvalidArgument, "enableReflections: no scene renderer (the application is not running)");
+    return impl_->addReflections();
+}
+void Application::removeReflections()
+{
+    if (impl_->ssr == nullptr || !impl_->scene)
+        return;
+    impl_->scene->removeFeature(renderer::SsrFeature::kName);
+    impl_->ssr = nullptr;
+}
+renderer::SsrFeature *Application::reflections() noexcept { return impl_->ssr; }
 bool Application::bloomActive() const noexcept { return impl_->bloomOn; }
 bool Application::animationsPaused() const noexcept { return impl_->animationsPaused; }
 

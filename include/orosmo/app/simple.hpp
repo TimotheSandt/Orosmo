@@ -243,6 +243,10 @@ struct Shape
     // An image (PNG, JPEG, KTX2) laid on the shape ; `color` tints it. Relative paths : from the program, then its resources.
     std::string texture{}; // a default initializer : `{.color = ...}` alone must not warn
     Glow glow{};           // API-40 : `cube({.glow = {Color::yellow, 3.0f}})` ; see `Entity::setGlow`
+    // M10 L3 : how much it reflects what is around it, with `Game::enableReflections` : 0 matte (the default), 1 a mirror ;
+    // `metal` 1 : a metal (the reflection takes its colour). See `Entity::setShine`.
+    float shine = 0.0f;
+    float metal = 0.0f;
     // API-42 : instead, an image of the GPU (`gpuImage`, written by a compute program) : what the program writes is shown, without
     // the CPU. Wins over `texture`. A swap of the image (`swap(a, b)`) is followed.
     GpuImage image{};
@@ -368,6 +372,15 @@ enum class Bloom : std::uint8_t
     Auto,
     On,  // always : what the lights make brighter than white glows a little too
     Off, // never : what glows is still bright, without a halo
+};
+
+// M10 L3 : reflections on shiny things (`Game::enableReflections`) : what is seen in the picture is reflected by what shines
+// (`Shape::shine`, `Entity::setShine`). The more steps, the finer and the dearer.
+enum class ReflectionQuality : std::uint8_t
+{
+    Low,    // 16 steps per ray
+    Medium, // 32
+    High,   // 64
 };
 
 enum class ShadowQuality : std::uint8_t
@@ -501,6 +514,11 @@ class Entity : public orosmo::scene::Entity
     Entity setGlow(Color color, float strength = 1.0f) const;
     // No glow of its own any more : a shape no longer glows, a model glows as its materials say (the default).
     Entity removeGlow() const;
+    // M10 L3 : how much a cube, sphere or plane (without a texture) reflects what is around it, with `Game::enableReflections` :
+    // `shine` 0 matte (the default) to 1 a mirror ; `metal` 0 to 1 (a metal reflects in its own colour, a non-metal mostly at
+    // grazing angles). Only what is seen in the picture is reflected (see `Game::enableReflections`). Out of [0, 1] : bounded.
+    // A model or a textured shape keeps its material's (logged).
+    Entity setShine(float shine, float metal = 0.0f) const;
 
     // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
     // Flags : see `Shadow`. Replaces `setCastShadows`, `setStatic`, `setShadowCached` and the older `setShadow`.
@@ -1639,6 +1657,8 @@ class Scene
     // API-40 : light the object gives off (`Entity::setGlow`, `Entity::removeGlow`).
     void setGlow(Entity object, Color color, float strength = 1.0f);
     void removeGlow(Entity object);
+    // M10 L3 : see `Entity::setShine`.
+    void setShine(Entity shape, float shine, float metal = 0.0f);
 
     // ── Compute shaders (API-42, orosmo/app/simple_compute.hpp) ──
     // A compute program from the game's assets (`assets/shaders/erosion.comp` : `compute("shaders/erosion.comp")`), GLSL 450 as the
@@ -2140,6 +2160,14 @@ class Game
     }
     // The sun (`sunLight`) casts shadows : cubes and spheres cast them, every shape receives them.
     Game &enableShadows(ShadowQuality quality = ShadowQuality::High);
+    // M10 L3 : reflections on what shines (`Shape::shine`, `Entity::setShine`), found in the picture itself (screen-space
+    // reflections) : what is not on the screen (behind the camera, hidden, out of the frame) is not reflected, and fades out
+    // near the borders. Before `run` / `attach` (each shape is then drawn alone : one draw call per shape). Off by default.
+    Game &enableReflections(ReflectionQuality quality = ReflectionQuality::Medium);
+    // Shown or not (after `enableReflections` ; any time, from the main thread). Strength : 1 by default, 0 none, more : stronger.
+    Game &setReflections(bool on);
+    Game &setReflectionStrength(float strength);
+    bool reflections() const noexcept { return reflectionsAsked_ && reflectionsOn_; }
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
     // Smooth display of what `fixedUpdate` moves (default : on). At most one step of delay on the picture.
     Game &setSmoothing(bool smooth) noexcept
@@ -2656,6 +2684,12 @@ class Game
     bool warmUp_ = true;
     Bloom bloom_ = Bloom::Auto; // API-40
     std::uint8_t bloomBefore_ = 0; // API-40 : the application's own mode, given back at `detach`
+    bool reflectionsAsked_ = false;  // M10 L3 : `enableReflections`
+    bool reflectionsOn_ = true;
+    bool reflectionsAdded_ = false;  // added to the application by `attach` (removed at `detach`)
+    ReflectionQuality reflectionQuality_ = ReflectionQuality::Medium;
+    float reflectionStrength_ = 1.0f;
+    void applyReflections();
     void prepareShapes(Scene &owner); // API-26 : warm-up of the shapes, before `start`
 
     // API-27 (simple_prepare.cpp) : preparations of scenes, by name ; the thread of each reads the files, `pumpPreparations`

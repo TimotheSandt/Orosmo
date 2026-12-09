@@ -95,6 +95,24 @@ class RenderGraphBuilder
         return {};
     }
 
+    // M10 L3 : vrai si un plugin déclaré avant celui-ci a ajouté la liaison `binding` au groupe 0 de l'image (`addFrameBinding`,
+    // ex. l'IBL en 5 à 7) : un effet qui lie `ctx.frame()->group` choisit ainsi la variante de shader qui la lit.
+    bool hasFrameBinding(std::uint32_t binding) const noexcept
+    {
+        if (frameBindings_ == nullptr)
+        {
+            return false;
+        }
+        for (const rhi::BindGroupEntry &existing : *frameBindings_)
+        {
+            if (existing.binding == binding)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     // Écrire APRÈS la mise à l'échelle (interface, superpositions) : une passe déclarée ici qui écrit `resources().output` suit
     // l'écriture de la mise à l'échelle (écrivains dans l'ordre de déclaration). Écrire AVANT (post-traitement de la scène) :
     // une passe qui écrit `resources().sceneColor` ; la mise à l'échelle la lit avec `readFinal`, donc après elle.

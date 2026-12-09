@@ -88,14 +88,14 @@ Chaque ligne cite l'identifiant de la checklist.
   `--headless` n'est vérifié que sous Linux ; pas de composition IME (G107).
 - RHI : Vulkan n'est vérifié que sous Linux avec un GPU (G142) ; Metal est reconnu mais refusé.
 - Rendu : anticrénelage FXAA, SMAA 1x et TAA livrés, MSAA absent (REN-19) ; lumières de surface (REN-05), ombres de contact (REN-08), variantes de matériaux sans constantes de
-  spécialisation (REN-11, A71), imposteurs (REN-31).
+  spécialisation (REN-11, A71), imposteurs (REN-31) ; réflexions limitées à l'écran (REN-15 : SSR du jalon M10, sans sondes ni GI).
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
 - Interface : thèmes avec des tailles encore en dur dans certains widgets (UI-07), rendu économe sans cache par couche (UI-13).
 - Outils (TOOL-03, TEST, DOC-01, BLD-01, BLD-02) : le parcours est vérifié sous Linux seulement.
 
 ## Absent
 
-- Rendu : occlusion ambiante, réflexions, éclairage précalculé, ciel, brouillard, nuages, eau, particules, décalques,
+- Rendu : occlusion ambiante, réflexions par sondes et GI, éclairage précalculé, ciel, brouillard, nuages, eau, particules, décalques,
   réfraction, transparence indépendante de l'ordre (REN-14 à REN-16, REN-24 à REN-27, REN-33, REN-38, REN-40). Plusieurs sont prévus
   comme modules préinstallés (M13).
 - 2D : cartes de tuiles, éclairage 2D (R2D-04, R2D-07).

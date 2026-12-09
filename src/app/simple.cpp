@@ -26,6 +26,7 @@
 #include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
+#include <orosmo/renderer/ssr.hpp>
 #include <orosmo/scene/world.hpp>
 #include <orosmo/sim/simulation.hpp>
 #include <orosmo/ui/frame_history.hpp>
@@ -688,6 +689,53 @@ Game &Game::enableShadows(ShadowQuality quality)
     return *this;
 }
 
+Game &Game::enableReflections(ReflectionQuality quality)
+{
+    reflectionsAsked_ = true;
+    reflectionsOn_ = true;
+    reflectionQuality_ = quality;
+    if (app_ != nullptr)
+        LOG_WARNING("enableReflections: call it before run / attach (the shapes made so far are not drawn for them)");
+    applyReflections();
+    return *this;
+}
+
+Game &Game::setReflections(bool on)
+{
+    reflectionsOn_ = on;
+    if (on && !reflectionsAsked_)
+        LOG_WARNING("setReflections: call game.enableReflections() first (before run) : nothing is reflected");
+    applyReflections();
+    return *this;
+}
+
+Game &Game::setReflectionStrength(float strength)
+{
+    if (!std::isfinite(strength) || strength < 0.0f)
+    {
+        LOG_WARNING("setReflectionStrength: the strength is 0 or more (nothing changed)");
+        return *this;
+    }
+    reflectionStrength_ = strength;
+    applyReflections();
+    return *this;
+}
+
+// M10 L3 : the reflections of the application (added by `attach`) follow the game's settings.
+void Game::applyReflections()
+{
+    if (app_ == nullptr)
+        return;
+    rd::SsrFeature *ssr = app_->reflections();
+    if (ssr == nullptr)
+        return;
+    ssr->settings().steps = rd::ssrStepsFor(reflectionQuality_ == ReflectionQuality::Low    ? rd::SsrQuality::kLow
+                                            : reflectionQuality_ == ReflectionQuality::High ? rd::SsrQuality::kHigh
+                                                                                            : rd::SsrQuality::kMedium);
+    ssr->settings().intensity = reflectionStrength_;
+    ssr->setEnabled(reflectionsAsked_ && reflectionsOn_);
+}
+
 Game &Game::setRandomSeed(std::uint64_t seed)
 {
     RandomSource &source = randomSource();
@@ -766,6 +814,14 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     error_.clear();
     bloomBefore_ = static_cast<std::uint8_t>(app_->bloom()); // API-40
     (void)setBloom(bloom_);
+    if (reflectionsAsked_ && app_->reflections() == nullptr) // M10 L3 : before the first scene makes its shapes
+    {
+        if (auto added = app_->enableReflections(); added)
+            reflectionsAdded_ = true;
+        else
+            LOG_WARNING("enableReflections: ", added.error().message, " (no reflections)");
+    }
+    applyReflections();
     readDesyncOptions(); // API-32 : the debug delay of `desyncStart`, launch options only
     desyncClock_ = 0.0;
     desyncDraw_ = desyncDelay_.seed;
@@ -820,6 +876,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     if (!added)
     {
         app_->setBloom(static_cast<app::BloomMode>(bloomBefore_)); // API-40 : as it was
+        if (std::exchange(reflectionsAdded_, false)) // M10 L3 : as it was
+            app_->removeReflections();
         app_ = nullptr; // nothing was attached
         link->game = nullptr;
         return std::unexpected(added.error());
@@ -1022,7 +1080,11 @@ void Game::detach()
         refused_.clear();
     }
     if (app_ != nullptr)
+    {
         app_->setBloom(static_cast<app::BloomMode>(bloomBefore_)); // API-40 : the application's own again
+        if (std::exchange(reflectionsAdded_, false)) // M10 L3 : the reflections this game added
+            app_->removeReflections();
+    }
     app_ = nullptr;
 }
 
@@ -1676,7 +1738,11 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
         return made;
     };
     if (!shape.texture.empty() || !encoded.empty())
+    {
+        if (shape.shine != 0.0f || shape.metal != 0.0f) // M10 L3
+            LOG_WARNING("shape: a textured shape keeps the shine of its material (Shape::shine ignored)");
         return glowing(spawnTextured(owner, kind, shape, encoded));
+    }
     const Scene::Owned::Key key = shapeKey(kind, shape);
     const bool shadowed = app_->shadows() != nullptr;
     const bool casts = shadowed && kind != kPlane; // a ground only receives
@@ -1702,6 +1768,8 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
     owner.owned_->shapes.emplace(keyOf(entity), key);
     if (!instanced && shadowed)
         owner.owned_->own.emplace(keyOf(entity), std::pair{key, handle});
+    if (shape.shine != 0.0f || shape.metal != 0.0f) // M10 L3
+        owner.setShine(entity, shape.shine, shape.metal);
     return glowing(entity);
 }
 
@@ -2737,6 +2805,26 @@ void Scene::setGlow(Entity object, Color color, float strength)
     const orosmo::core::Vec4 glow{std::max(color.r, 0.0f) * strength, std::max(color.g, 0.0f) * strength, std::max(color.b, 0.0f) * strength, 1.0f};
     if (!applyGlow(object, glow))
         LOG_WARNING("setGlow: this object does not exist or is not a shape or a model");
+}
+
+void Scene::setShine(Entity shape, float shine, float metal)
+{
+    if (!allowedHere("setShine") || later(shape, [shape, shine, metal](Scene &s) { s.setShine(shape, shine, metal); }))
+        return;
+    if (!std::isfinite(shine) || !std::isfinite(metal))
+    {
+        LOG_WARNING("setShine: shine and metal are finite numbers (nothing changed)");
+        return;
+    }
+    app::MeshRenderer *mesh = app().world().get(shape, app().components().mesh);
+    if (mesh == nullptr || !owned_->shapes.contains(keyOf(shape)))
+    {
+        LOG_WARNING("setShine: only the cubes, spheres and planes of this scene without a texture (a model or a textured shape keeps "
+                    "its material's)");
+        return;
+    }
+    mesh->roughness = 1.0f - std::clamp(shine, 0.0f, 1.0f);
+    mesh->metallic = std::clamp(metal, 0.0f, 1.0f);
 }
 
 void Scene::removeGlow(Entity object)
@@ -3891,6 +3979,12 @@ Entity Entity::setGlow(Color color, float strength) const
 {
     if (Scene *s = scene("setGlow"))
         s->setGlow(*this, color, strength);
+    return *this;
+}
+Entity Entity::setShine(float shine, float metal) const
+{
+    if (Scene *s = scene("setShine"))
+        s->setShine(*this, shine, metal);
     return *this;
 }
 Entity Entity::removeGlow() const
