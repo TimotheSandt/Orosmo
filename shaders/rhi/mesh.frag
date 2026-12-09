@@ -10,6 +10,7 @@
 #include "../include/orosmo/lights.glsl"
 #include "frame_data.glsl"
 #include "light_block.glsl"
+#include "area_lights.glsl"
 #ifdef OROSMO_FORWARD_PLUS
 #include "clusters.glsl"
 #endif
@@ -122,6 +123,25 @@ vec4 lightContribution(int i)
                                        spot ? 64.0f : 16.0f, lght.direction, lght.outerCone, lght.innerCone, spot) *
                         shadow,
                     0.0f);
+    }
+    if (isAreaLight(lght.type))
+    {
+        // REN-42 : diffus exact (facteur de forme) + spéculaire de Phong 0,5 cos^16 intégré sur la surface, approché par le lobe GGX
+        // de même largeur (rugosité 0,58) : 1 / 17 de l'intégrale LTC normalisée. Ombre : projecteur au centre (ShadowFeature).
+        vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
+        vec3 center = lght.position - offset;
+        float window = areaLightWindow(lght, center, crntPos);
+        if (window <= 0.0f)
+        {
+            return vec4(0.0f);
+        }
+        vec3 n = normalize(normal);
+        float formFactor;
+        float specular;
+        vec2 magnitude;
+        areaLightIntegrals(lght, center, crntPos, n, normalize(camera.position - crntPos), 0.58f, formFactor, specular, magnitude);
+        const float shadow = orosmoLightShadow(i, crntPos, n, vec3(0.0f), camera.position);
+        return vec4(lght.color * lght.strength * window * (formFactor + specular / 17.0f) * shadow, 0.0f);
     }
     return vec4(0.0f);
 }

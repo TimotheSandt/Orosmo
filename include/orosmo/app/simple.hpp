@@ -519,6 +519,13 @@ class Entity : public orosmo::scene::Entity
     // How the edge fades : 0, a sharp edge ; 1, the light fades from the axis to the edge ; 0.2 by default. Within [0, 1].
     Entity setSpotSoftness(float softness) const;
 
+    // ── Rect and disk lights (REN-42, `Scene::rectLight`, `Scene::diskLight`) ──
+    // Its size in metres, more than 0 (else refused, logged) : a rectangle `width` × `height` ; a disk of diameter `width`
+    // (`height` is not read).
+    Entity setLightSize(float width, float height) const;
+    // True : it lights on both sides ; false (by default) : only where `direction` goes.
+    Entity setTwoSided(bool twoSided) const;
+
     // ── Group (see `Group`) ──
     // The group of the object (an empty `Group` when it is in none).
     Group group() const;
@@ -744,8 +751,11 @@ enum class ObjectKind : std::uint8_t
     PointLight,
     AmbientLight,
     SpotLight, // API-40 : `spotLight(...)`
+    RectLight, // REN-42 : `rectLight(...)`
+    DiskLight, // REN-42 : `diskLight(...)`
 };
-// "cube", "sphere", "plane", "model", "file", "sun light", "point light", "ambient light", "spot light".
+// "cube", "sphere", "plane", "model", "file", "sun light", "point light", "ambient light", "spot light", "rect light",
+// "disk light".
 std::string_view kindName(ObjectKind kind) noexcept;
 
 // One object of a scene, as it is now (a copy : read it again to see it change).
@@ -1671,6 +1681,19 @@ class Scene
                      float range = 10.0f);
     void setSpotAngle(Entity spot, float degrees);       // `Entity::setSpotAngle`
     void setSpotSoftness(Entity spot, float softness);   // `Entity::setSpotSoftness`
+    // REN-42 : light from a surface, a rectangle `width` × `height` metres centred on `position`, lighting where `direction` goes
+    // (one side ; `setTwoSided(true)` : both), up to `range` metres from it. Its width is horizontal (along x when it faces straight
+    // up or down) ; turning the object turns it. `intensity` : a white matte wall in front of such a light filling its whole sky is
+    // lit as by a `sunLight` of the same intensity ; a smaller or farther one lights less, as much as it covers of the sky (its form
+    // factor). Shiny surfaces show its shape. With `game.enableShadows()` it casts the shadow of a spot light at its centre, 75
+    // degrees from its axis (sharper than a real one, none beyond the cone nor behind it) : `setShadow(Shadow::NoCast)` and the
+    // other light settings work the same.
+    Entity rectLight(Vec3 position, Vec3 direction, float width, float height, Color color = Color::white, float intensity = 1.0f,
+                     float range = 10.0f);
+    // The same with a disk of `radius` metres.
+    Entity diskLight(Vec3 position, Vec3 direction, float radius, Color color = Color::white, float intensity = 1.0f, float range = 10.0f);
+    void setLightSize(Entity light, float width, float height); // `Entity::setLightSize`
+    void setTwoSided(Entity light, bool twoSided);              // `Entity::setTwoSided`
     void placeCamera(Vec3 position, Vec3 lookingAt);
 
     // ── Keyboard, mouse, gamepad ──

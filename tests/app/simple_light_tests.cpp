@@ -85,6 +85,8 @@ struct Probe40 : Scene
     using Scene::sphere;
     using Scene::spotLight;
     using Scene::sunLight;
+    using Scene::rectLight;
+    using Scene::diskLight;
 };
 
 app::ApplicationSettings settings40(rhi::Backend backend, const orosmo::core::IClock *clock, bool ui = false)
@@ -554,6 +556,79 @@ TEST_SUITE("app/simple/gpu")
             d.game.detach();
             CHECK(d.application->bloom() == app::BloomMode::kOff); // the application's own again
             (void)on;
+        }
+    }
+    TEST_CASE("REN-42 rectLight and diskLight : light from a surface, one side ; size and sides ; refused values ; a shadow")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity panel{}, disk{};
+            d.steps().start = [&](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {20.0f, 1.0f, 20.0f}});
+                panel = s.rectLight({0.0f, 2.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 3.0f, 1.0f, Color::white, 2.0f, 100.0f).setName("panel");
+                disk = s.diskLight({5.0f, 2.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 0.5f, Color::white, 1.0f, 100.0f).setActive(false);
+                s.ambientLight(0.0f);
+                s.placeCamera({0.0f, 12.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto lit = d.picture();
+            dump(lit, "rect-light");
+            CHECK(channel(lit, 64, 64, 1) > 60); // under the panel
+            CHECK(channel(lit, 64, 64, 1) > channel(lit, 4, 4, 1) + 30);
+            const std::vector<ObjectInfo> list = d.scene().objects();
+            REQUIRE(list.size() == 4); // the plane, the two lights, the ambient light
+            CHECK(list[1].kind == ObjectKind::RectLight);
+            CHECK(list[2].kind == ObjectKind::DiskLight);
+            CHECK(kindName(ObjectKind::RectLight) == "rect light");
+            CHECK(kindName(ObjectKind::DiskLight) == "disk light");
+
+            const app::LightComponent &c = d.light(panel);
+            CHECK(c.type == orosmo::renderer::LightType::kRect);
+            CHECK(c.width == doctest::Approx(3.0));
+            CHECK(c.height == doctest::Approx(1.0));
+            CHECK(c.widthAxis.x == doctest::Approx(1.0)); // facing straight down : its width along x
+            CHECK_FALSE(c.twoSided);
+            CHECK(c.castShadows);
+            CHECK(d.light(disk).type == orosmo::renderer::LightType::kDisk);
+            CHECK(d.light(disk).width == doctest::Approx(1.0)); // the diameter
+
+            // Turned up : the floor is behind it, dark ; both sides : lit again.
+            panel.setRotation({180.0f, 0.0f, 0.0f});
+            const auto behind = d.picture();
+            CHECK(channel(behind, 64, 64, 1) < 10);
+            panel.setTwoSided(true);
+            CHECK(d.light(panel).twoSided);
+            CHECK(channel(d.picture(), 64, 64, 1) > 60);
+            panel.setRotation({0.0f, 0.0f, 0.0f}).setTwoSided(false);
+
+            panel.setLightSize(6.0f, 2.0f);
+            CHECK(d.light(panel).width == doctest::Approx(6.0));
+            CHECK(d.light(panel).height == doctest::Approx(2.0));
+            const auto bigger = d.picture();
+            CHECK(channel(bigger, 64, 64, 1) > channel(lit, 64, 64, 1) + 10); // more of the sky : brighter
+            panel.setLightSize(0.0f, 1.0f).setLightSize(2.0f, std::nanf("")); // refused, logged
+            CHECK(d.light(panel).width == doctest::Approx(6.0));
+            disk.setLightSize(2.0f, 0.0f); // a disk : its diameter, the height is not read
+            CHECK(d.light(disk).width == doctest::Approx(2.0));
+            Entity sun = d.scene().sunLight({0.0f, -1.0f, 0.0f}).setActive(false);
+            sun.setLightSize(1.0f, 1.0f).setTwoSided(true); // not an area light : refused
+            CHECK(d.light(sun).width == doctest::Approx(1.0));
+            CHECK_FALSE(d.light(sun).twoSided);
+
+            // A shadow : the one of a spot light at its centre.
+            d.scene().cube({.position = {0.0f, 1.0f, 0.0f}, .size = {1.0f, 0.2f, 1.0f}, .color = Color::grey});
+            d.frames(3);
+            CHECK(d.shadowViews() >= 1);
+            panel.setActive(false);
+            d.frames(3);
+            CHECK(d.shadowViews() == 0);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
         }
     }
 }

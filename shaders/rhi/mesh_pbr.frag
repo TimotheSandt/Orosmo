@@ -10,6 +10,7 @@
 #include "../include/orosmo/pbr.glsl"
 #include "frame_data.glsl"
 #include "light_block.glsl"
+#include "area_lights.glsl"
 #ifdef OROSMO_FORWARD_PLUS
 #include "clusters.glsl"
 #endif
@@ -112,6 +113,25 @@ vec3 lightContribution(int i, Surface s)
         }
         const float shadow = orosmoLightShadow(i, crntPos, s.n, vec3(0.0), camera.position); // REN-08, REN-09 : projecteur ou ponctuelle
         return lght.color * lght.strength * attenuation * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness) * shadow;
+    }
+    if (isAreaLight(lght.type))
+    {
+        // REN-42 : diffus = albédo × (1 - métal) × facteur de forme ; spéculaire GGX par LTC (area_lights.glsl). Ombre : celle du
+        // projecteur placé au centre (ShadowFeature), s'il y en a une.
+        vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
+        vec3 center = lght.position - offset;
+        float window = areaLightWindow(lght, center, crntPos);
+        if (window <= 0.0)
+        {
+            return vec3(0.0);
+        }
+        float formFactor;
+        float specular;
+        vec2 magnitude;
+        areaLightIntegrals(lght, center, crntPos, s.n, s.v, s.roughness, formFactor, specular, magnitude);
+        vec3 f0 = baseReflectance(s.albedo, s.metallic);
+        vec3 radiance = s.albedo * (1.0 - s.metallic) * formFactor + specular * (f0 * (magnitude.x - magnitude.y) + magnitude.y);
+        return lght.color * lght.strength * window * radiance * orosmoLightShadow(i, crntPos, s.n, vec3(0.0), camera.position);
     }
     return vec3(0.0);
 }

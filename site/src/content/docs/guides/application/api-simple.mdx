@@ -73,7 +73,7 @@ Le moteur n'a pas de moteur physique : la gravité et les collisions sont les v�
   Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace. Chaque objet créé se règle aussi
   en chaîne (`cube({...}).setShadow(...)`, voir [Objets chaînés](#objets-chaînés--entity)) et peut entrer dans un groupe
   (`group("decor")`).
-- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`).
+- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `rectLight`, `diskLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`).
 - **Entrées** : `keyDown` / `keyPressed` / `keyReleased`, `mouseDown`, `mousePosition`, `padDown` / `padPressed`,
   `leftStick`, `rightStick`. Un appui lu dans `fixedUpdate` n'est vu que par un seul pas.
 
@@ -943,6 +943,27 @@ void update(float) override
   qui luit n'éclaire pas les autres objets (il faudrait l'éclairage global) : posez une `pointLight` à côté si besoin.
 - Bloom (le halo autour de ce qui luit) : `game.setBloom(Bloom::Auto)` par défaut, seulement quand quelque chose de visible
   luit ; une scène où rien ne luit donne exactement la même image qu'avec `Bloom::Off`. `Bloom::On` : toujours.
+
+## Lumières de surface : rectangle et disque (M10)
+
+```cpp
+void start() override
+{
+    // Un plafonnier de 2 × 0,6 m à 2,8 m de haut, tourné vers le bas : position, direction, largeur, hauteur, couleur, force, portée.
+    Entity plafonnier = rectLight({0, 2.8f, 0}, {0, -1, 0}, 2.0f, 0.6f, Color::white, 3.0f, 12.0f);
+    diskLight({3, 2.5f, 0}, {0, -1, 0}, 0.4f, Color::yellow, 4.0f);   // un disque de 40 cm de rayon
+    plafonnier.setTwoSided(true);                                     // éclaire aussi au-dessus
+}
+```
+
+- La lumière vient de toute la surface : plus elle est grande ou proche, plus elle éclaire, et les objets brillants en
+  reflètent la forme. **Force** : une telle lumière qui remplirait tout le ciel éclairerait comme un `sunLight` de même force.
+- Une face par défaut (là où va `direction`) ; `setTwoSided(true)` : les deux. `setLightSize(largeur, hauteur)` la
+  redimensionne (disque : `largeur` est le diamètre). La largeur est horizontale ; tourner l'objet (`setRotation`) tourne la
+  lumière.
+- Avec `game.enableShadows()`, elle projette l'ombre d'un projecteur placé en son centre (75° autour de l'axe) : un bord net,
+  rien derrière une lumière double face. `setShadow`, `setShadowResolution`, `setShadowPriority` et `setActive` marchent
+  comme pour les autres lumières.
 
 ## Textures et modèles 3D
 

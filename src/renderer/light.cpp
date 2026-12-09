@@ -1,5 +1,6 @@
 #include "orosmo/renderer/light.hpp"
 
+#include "orosmo/renderer/area_light.hpp"
 #include "orosmo/renderer/forward_plus.hpp"
 
 #include <glm/trigonometric.hpp>
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <span>
 
 namespace orosmo::renderer
 {
@@ -25,6 +27,10 @@ bool Light::operator==(const Light &o) const
         case LightType::kSpot:
             return position == o.position && direction == o.direction && color == o.color && strength == o.strength && outerCone == o.outerCone &&
                    innerCone == o.innerCone && a == o.a && b == o.b;
+        case LightType::kRect:
+        case LightType::kDisk:
+            return position == o.position && direction == o.direction && color == o.color && strength == o.strength && a == o.a && b == o.b &&
+                   axis == o.axis && halfWidth == o.halfWidth && halfHeight == o.halfHeight && twoSided == o.twoSided;
         case LightType::kNone: return true;
     }
     return false;
@@ -126,7 +132,9 @@ glm::vec3 lightDirection(const Light &light) noexcept
     switch (light.type)
     {
         case LightType::kDirectional: return -light.direction;
-        case LightType::kSpot: return light.direction;
+        case LightType::kSpot:
+        case LightType::kRect:
+        case LightType::kDisk: return light.direction;
         case LightType::kNone:
         case LightType::kAmbient:
         case LightType::kPoint: return glm::vec3(0.0f);
@@ -139,7 +147,7 @@ core::Result<LightManager> LightManager::create(rhi::Device &device, std::uint32
     LightManager out;
     out.capacity_ = std::max(initialCapacity, 1u);
     rhi::BufferDesc desc;
-    desc.size = sizeof(GpuLightHeader) + static_cast<std::uint64_t>(out.capacity_) * sizeof(GpuLight);
+    desc.size = kLightArrayOffset + static_cast<std::uint64_t>(out.capacity_) * sizeof(GpuLight);
     desc.usage = rhi::BufferUsage::kStorage | rhi::BufferUsage::kCopyDst | rhi::BufferUsage::kCopySrc;
     desc.debugName = "lights";
     auto buffer = GpuBuffer::create(device, desc);
@@ -222,13 +230,23 @@ core::Result<> LightManager::upload()
         {
             grown *= 2;
         }
-        if (auto r = buffer_.resize(sizeof(GpuLightHeader) + static_cast<std::uint64_t>(grown) * sizeof(GpuLight), false); !r)
+        if (auto r = buffer_.resize(kLightArrayOffset + static_cast<std::uint64_t>(grown) * sizeof(GpuLight), false); !r)
         {
             return r;
         }
         capacity_ = grown;
+        tableWritten_ = false; // nouveau tampon, sans contenu
     }
-    std::vector<std::byte> bytes(sizeof(GpuLightHeader) + lights_.size() * sizeof(GpuLight));
+    if (!tableWritten_) // REN-42 : la table LTC ne change jamais ; écrite une fois par tampon
+    {
+        if (auto r = buffer_.update(kLightTableOffset, std::as_bytes(std::span(kLtcTable))); !r)
+        {
+            return r;
+        }
+        tableWritten_ = true;
+    }
+    std::vector<std::byte> bytes(sizeof(GpuLightHeader));
+    std::vector<std::byte> array(lights_.size() * sizeof(GpuLight));
     GpuLightHeader header{};
     header.size = static_cast<std::int32_t>(lights_.size());
     header.ambientColor[0] = ambient_.color.x;
@@ -256,11 +274,24 @@ core::Result<> LightManager::upload()
         g.innerCone = l.innerCone;
         g.a = l.a;
         g.b = l.b;
-        std::memcpy(bytes.data() + sizeof header + i * sizeof g, &g, sizeof g);
+        g.axis[0] = l.axis.x;
+        g.axis[1] = l.axis.y;
+        g.axis[2] = l.axis.z;
+        g.halfWidth = l.halfWidth;
+        g.halfHeight = l.halfHeight;
+        g.twoSided = l.twoSided ? 1.0f : 0.0f;
+        std::memcpy(array.data() + i * sizeof g, &g, sizeof g);
     }
     if (auto r = buffer_.update(0, bytes); !r)
     {
         return r;
+    }
+    if (!array.empty())
+    {
+        if (auto r = buffer_.update(kLightArrayOffset, array); !r)
+        {
+            return r;
+        }
     }
     dirty_ = false;
     return {};

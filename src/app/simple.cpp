@@ -20,6 +20,7 @@
 #include <orosmo/platform/gamepad.hpp>
 #include <orosmo/platform/input_manager.hpp>
 #include <orosmo/platform/window.hpp>
+#include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
@@ -2898,6 +2899,102 @@ void Scene::setSpotSoftness(Entity spot, float softness)
     light->innerAngleDegrees = light->outerAngleDegrees * (1.0f - softness);
 }
 
+// ── Rect and disk lights (REN-42) ──
+
+namespace
+{
+bool lightSizeValid(float metres) { return std::isfinite(metres) && metres > 0.0f; }
+
+// A horizontal width : across `direction` and the vertical (along x when it faces straight up or down), in the frame of the object.
+orosmo::core::Vec3 horizontalWidthAxis(Vec3 direction)
+{
+    const glm::vec3 d(direction);
+    const glm::vec3 across = glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), d);
+    const float length = glm::length(across);
+    return length > 1e-4f * glm::length(d) && std::isfinite(length) ? across / length : glm::vec3(1.0f, 0.0f, 0.0f);
+}
+
+app::LightComponent *areaOf(app::Application &application, Entity entity, const char *call)
+{
+    app::LightComponent *light = application.world().get(entity, application.components().light);
+    if (light == nullptr || !rd::isAreaLight(light->type))
+    {
+        LOG_WARNING(std::string(call) + ": this object does not exist or is not a rect or disk light");
+        return nullptr;
+    }
+    return light;
+}
+} // namespace
+
+Entity Scene::rectLight(Vec3 where, Vec3 direction, float width, float height, Color color, float intensity, float range)
+{
+    if (!allowedHere("rectLight"))
+        return Entity{};
+    if (!lightSizeValid(width) || !lightSizeValid(height))
+    {
+        LOG_WARNING("rectLight: the width and the height are more than 0 metres : 1 is used");
+        width = lightSizeValid(width) ? width : 1.0f;
+        height = lightSizeValid(height) ? height : 1.0f;
+    }
+    app::LightComponent light;
+    light.type = rd::LightType::kRect;
+    light.color = {color.r, color.g, color.b};
+    light.intensity = intensity;
+    light.direction = direction;
+    light.widthAxis = horizontalWidthAxis(direction);
+    light.width = width;
+    light.height = height;
+    light.range = range;
+    light.castShadows = app().shadows() != nullptr; // as a spot light
+    return note(game_->track(*this, app().spawn(light, at(where))), ObjectKind::RectLight);
+}
+
+Entity Scene::diskLight(Vec3 where, Vec3 direction, float radius, Color color, float intensity, float range)
+{
+    if (!allowedHere("diskLight"))
+        return Entity{};
+    if (!lightSizeValid(radius))
+    {
+        LOG_WARNING("diskLight: the radius is more than 0 metres : 0.5 is used");
+        radius = 0.5f;
+    }
+    app::LightComponent light;
+    light.type = rd::LightType::kDisk;
+    light.color = {color.r, color.g, color.b};
+    light.intensity = intensity;
+    light.direction = direction;
+    light.width = 2.0f * radius;
+    light.height = 2.0f * radius;
+    light.range = range;
+    light.castShadows = app().shadows() != nullptr;
+    return note(game_->track(*this, app().spawn(light, at(where))), ObjectKind::DiskLight);
+}
+
+void Scene::setLightSize(Entity light, float width, float height)
+{
+    if (!allowedHere("setLightSize"))
+        return;
+    app::LightComponent *component = areaOf(app(), light, "setLightSize");
+    if (component == nullptr)
+        return;
+    const bool disk = component->type == rd::LightType::kDisk;
+    if (!lightSizeValid(width) || (!disk && !lightSizeValid(height)))
+    {
+        LOG_WARNING("setLightSize: the size is more than 0 metres (nothing changed)");
+        return;
+    }
+    component->width = width;
+    component->height = disk ? width : height;
+}
+
+void Scene::setTwoSided(Entity light, bool twoSided)
+{
+    if (!allowedHere("setTwoSided"))
+        return;
+    if (app::LightComponent *component = areaOf(app(), light, "setTwoSided"))
+        component->twoSided = twoSided;
+}
+
 void Scene::placeCamera(Vec3 where, Vec3 lookingAt)
 {
     if (!allowedHere("placeCamera"))
@@ -3812,6 +3909,18 @@ Entity Entity::setSpotSoftness(float softness) const
 {
     if (Scene *s = scene("setSpotSoftness"))
         s->setSpotSoftness(*this, softness);
+    return *this;
+}
+Entity Entity::setLightSize(float width, float height) const
+{
+    if (Scene *s = scene("setLightSize"))
+        s->setLightSize(*this, width, height);
+    return *this;
+}
+Entity Entity::setTwoSided(bool twoSided) const
+{
+    if (Scene *s = scene("setTwoSided"))
+        s->setTwoSided(*this, twoSided);
     return *this;
 }
 Entity Entity::setShadowPriority(int priority) const

@@ -1,5 +1,6 @@
 #include "orosmo/renderer/shadow_feature.hpp"
 
+#include "orosmo/renderer/area_light.hpp"
 #include "orosmo/renderer/frame_data.hpp"
 #include "orosmo/renderer/instance_renderer.hpp"
 #include "orosmo/renderer/mesh.hpp"
@@ -498,7 +499,8 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
                 previous = splits[c];
             }
         }
-        else if (light.type == LightType::kSpot || light.type == LightType::kPoint)
+        else if (light.type == LightType::kSpot || light.type == LightType::kPoint ||
+                 isAreaLight(light.type)) // REN-42 : surface = projecteur au centre (approché)
         {
             const float distance = glm::length(light.position - camera.position);
             if (distance >= params.fadeEnd)
@@ -508,7 +510,8 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
             }
             // `outerCone` : cosinus du demi-angle extérieur (convention de spotLight) ; -1 : 180° ; autres valeurs hors de (-1, 1) : 45°.
             const float halfAngle = light.type == LightType::kPoint ? glm::pi<float>()
-                                    : light.outerCone == -1.0f                       ? glm::pi<float>()
+                                    : isAreaLight(light.type)        ? kAreaShadowHalfAngle
+                                    : light.outerCone == -1.0f       ? glm::pi<float>()
                                     : light.outerCone > -1.0f && light.outerCone < 1.0f ? std::acos(light.outerCone)
                                                                                          : glm::radians(45.0f);
             Request r;

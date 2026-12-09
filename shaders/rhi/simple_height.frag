@@ -1,10 +1,11 @@
 #version 450
 // API-42 : éclairage du plan de hauteurs (simple_height.vert) : ambiante, directionnelles (diffuse), ponctuelles et projecteurs
-// (lights.glsl). Pas d'ombres (GAPS).
+// (lights.glsl), lumières de surface en diffus seul (REN-42, area_lights.glsl). Pas d'ombres (GAPS).
 #include "../include/orosmo/math.glsl"
 #include "../include/orosmo/lights.glsl"
 #include "frame_data.glsl"
 #include "light_block.glsl"
+#include "area_lights.glsl"
 
 layout(location = 0) in vec3 normal;
 layout(location = 1) in vec3 crntPos;
@@ -51,6 +52,11 @@ void main()
             const bool spot = light.type == 4;
             l += localLightRadiance(light.position - offset, light.color, light.strength, light.a, light.b, crntPos, n, camera.position,
                                     spot ? 64.0 : 16.0, light.direction, light.outerCone, light.innerCone, spot);
+        }
+        else if (isAreaLight(light.type))
+        {
+            const vec3 center = light.position - offset;
+            l += light.color * light.strength * areaLightWindow(light, center, crntPos) * areaLightFormFactor(light, center, crntPos, n);
         }
     }
     FragColor = vec4(color * l, pc.color.a);
