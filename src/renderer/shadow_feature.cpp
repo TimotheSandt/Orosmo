@@ -1209,6 +1209,7 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
             if (!state.spot && key.cascade < kMaxShadowCascades)
             {
                 g.cascadeMoving[key.cascade] = {toAtlas * drawn.viewProjection * toWorld, rect, {drawn.texelWorld, inverseDepth, 1.0f, 0.0f}};
+                g.softSun.x = sourceOf(key.light); // revue #88 : aussi sans vue de cascade ordinaire dans views_
             }
             else if (const auto spot = spotOfLight.find(key.light); state.spot && spot != spotOfLight.end())
             {
