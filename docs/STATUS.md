@@ -53,7 +53,9 @@ A131 ; limites : G910 à G915.
 
 Commandes (Linux) : `make all-debug` sans avertissement ; `make demo-test` (construit sous le verrou, exécuté à part) : **1289 / 1289
 cas** (438 343 assertions), dont 11 nouveaux (9 `renderer/ssr*`, 2 `app/simple/gpu`) ; `make check` vert (356 fichiers, 0 violation de
-couche, 0 infraction d'isolation, 160 en-têtes autonomes). Formatage : `clang-format` 23.1.1 (celui de l'extension C++ de VS Code,
+couche, 0 infraction d'isolation, 160 en-têtes autonomes) ; ASan + UBSan depuis un arbre propre (`make fclean`, puis
+`make demo-test SANITIZE=address,undefined`, exécuté avec `ASAN_OPTIONS=alloc_dealloc_mismatch=0` pour `libshaderc`, G76) :
+**1289 / 1289 cas**, aucun message ASan ni UBSan. Formatage : `clang-format` 23.1.1 (celui de l'extension C++ de VS Code,
 aucun autre ici) appliqué aux quatre fichiers C++ neufs seulement (les fichiers existants ne sont pas au format de cette version :
 G135).
 
