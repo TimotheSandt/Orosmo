@@ -299,6 +299,57 @@ s'étaler) ; objets instanciés et GPU sans AOV (G169) donc ni reflétés ni ré
 scène avec IBL : son reflet d'environnement est retiré à tort là où un objet est trouvé ; pas d'historique temporel (scintillement
 possible en mouvement) ; Metal non fait.
 
+### Éclairage global par sondes (M10 L6 : REN-15, seconde moitié)
+
+Option A de l'auteur (2026-12-09, A136) : éclairage global dynamique par une grille de sondes, sans matériel de ray tracing, en
+plugin du graphe (`GiFeature`, nom `gi`). Désactivé par défaut : rien n'est enregistré sans demande, et sans grille ni sonde de
+reflet l'image ne change pas.
+
+| En-tête | Rôle |
+| --- | --- |
+| `probe_volume.hpp` | Données CPU et références des shaders (sans GPU) : `IrradianceVolumeDesc` (boîte, `spacing`), `IrradianceVolumeLayout` (placement déterministe : sondes aux coins des cellules, de `boxMin` à `boxMax`, écart réel ≤ `spacing` ; `probeIndex` / `probeCoords` / `probePosition`, `contains`, `blendWeight`, atlas de visibilité), `IrradianceVolumeData` (9 coefficients SH RGB + état par sonde, moments 8 × 8 octaédriques), `giOctEncode` / `giOctDecode`, faces de capture (`captureFaceView`, `captureTexelDirection`, `captureTexelSolidAngle`), `projectProbeCapture` (SH pondérées par l'angle solide, convolution cosinus, moments de distance, détection « dans un objet »), `blendProbe` (hystérésis), `chebyshevVisibility`, `sampleIrradianceVolume` (référence CPU de `giIrradiance`), atlas de visibilité (`visibilityAtlasTexels`, `visibilityFromAtlas`, bordure), sondes de reflet (`ReflectionProbeDesc`, `reflectionProbeWeight`, `boxProjectedDirection`, `ReflectionProbeData`), sauvegarde (`encode` / `decode` / `save` / `load` `IrradianceVolume` et `ReflectionProbe`, formats « OGIV » et « OGIR » v1, `std::expected`) |
+| `gi_feature.hpp` | `GiFeature` (`setVolume`, `setVolumeData`, `readVolumeData`, `clearVolume`, `addReflectionProbe`, `setReflectionProbeData`, `readReflectionProbe`, `removeReflectionProbe`, `setSettings`, `setEnabled`, `invalidate`, `stats`), `GiSettings` (intensité, budget `probesPerFrame`, `captureResolution`, `hysteresis`, décalages, netteté de Chebyshev, sondes de reflet : taille, niveaux, échantillons), `GiStats`, liaisons `kGiDataBinding` (8), `kGiVisibilityBinding` (9), `kGiReflectionBinding` (10) du groupe 0 |
+| `render_feature.hpp`, `render_graph.hpp` | `RenderFeature::wantsSceneGeometry()` : le renderer garde les dessins opaques de l'image (`FrameResources::geometry`, `SceneGeometryDraw` : maillage, programme, matériau, décalage du modèle) pour qu'un plugin les rejoue dans ses vues |
+
+| Passe | Rôle | Entrées → sorties |
+| --- | --- | --- |
+| `gi.capture` (raster) | `probesPerFrame` sondes (tour à tour), six faces de `captureResolution`² chacune : ciel (ambiante, environnement de l'IBL), puis les dessins de l'image éclairés en diffus (lumières directes avec leurs ombres, grille précédente : rebonds multiples, émission) ; `a` = distance (négative sur une face arrière) | atlas d'ombres, grille → transitoires `gi.capture.atlas` (RGBA16F) et profondeur |
+| `gi.project` (compute) | un groupe de travail par (sonde, tâche) : 100 texels de la tuile de visibilité (moments, bordure comprise) et une tâche SH + état ; mélange avec l'hystérésis (première capture sans hystérésis) | atlas de capture → `gi.data` (SSBO) et `gi.visibility` (RGBA16F) |
+| `gi.reflection.capture` (raster) | une sonde de reflet par image au plus, six faces de `reflectionCaptureResolution`² (spéculaire non capté) | → transitoire |
+| `gi.reflection.filter` (compute) | carte octaédrique de la couche, niveau 0 puis un niveau par rugosité (GGX, échantillonnage d'importance sur les mips de la capture) | capture → `gi.reflections` (tableau 2D RGBA16F, une couche par sonde) |
+
+Choix (A136) : irradiance en **harmoniques sphériques d'ordre 2** (même base que l'IBL, `shBasis` : 9 coefficients, lecture lisse
+et sans couture, coût fixe) plutôt qu'en carte octaédrique ; la **visibilité** (moments de distance, Chebyshev, comme DDGI) en
+**cartes octaédriques 8 × 8** dans un atlas, parce qu'elle doit être nette (mur épais). Les sondes de reflet sont des **cartes
+octaédriques** dans un tableau 2D (une couche par sonde, mips par rugosité) : aucune cubemap dans le RHI, même chemin Vulkan et
+OpenGL. Lecture : `shaders/rhi/gi.glsl` (`giIrradiance` : huit sondes de la cellule, poids trilinéaire × orientation ×
+Chebyshev, fondu vers l'ambiante sur une demi-cellule hors de la boîte ; `giReflection` : sondes de reflet avec projection dans la
+boîte, repli sur l'IBL). `mesh.frag` et `mesh_pbr.frag` remplacent l'ambiante (et le diffus de l'IBL) par la grille ; avec l'IBL,
+le spéculaire vient des sondes de reflet dans leurs boîtes (`iblShadeWeighted`) ; `post/ssr.frag` les prend pour les rayons perdus.
+Les objets lumineux (émission PBR, `setGlow`, lot L5) éclairent ainsi leurs voisins par la grille, sans rien de plus.
+
+Capacités (règle 11) : compute exigé (projection, préfiltrage) ; sans lui, `GiFeature::create` rend `kUnsupported` et
+`Application::enableGlobalIllumination` le dit. Le RHI passe à **16 liaisons par groupe** (8 avant) pour les trois liaisons du
+groupe 0 ; OpenGL garde ses anciens emplacements pour les liaisons 0 à 7 (`rhi::flatBinding`).
+
+```cpp
+auto gi = GiFeature::create(context, {.probesPerFrame = 8});
+(*gi)->setVolume({.boxMin = {-4, 0, -4}, .boxMax = {4, 3, 4}, .spacing = 1.0f}); // 9 × 4 × 9 sondes
+auto probe = (*gi)->addReflectionProbe({.position = {0, 1.5f, 0}, .boxMin = {-4, 0, -4}, .boxMax = {4, 3, 4}});
+renderer.addFeature(std::move(*gi));        // après ShadowFeature et IblFeature, avant SsrFeature
+// L7 (précalcul) : readVolumeData / saveIrradianceVolume, puis loadIrradianceVolume / setVolumeData et dynamicUpdates = false.
+```
+
+Coût GPU mesuré (`tests/renderer/gi_tests.cpp`, cas « GI GPU cost », Intel Arc, release, 8 sondes × 6 faces × 16², 6 dessins) :
+Vulkan : capture 0,21 ms, projection 0,65 ms, capture d'une sonde de reflet 0,12 ms, préfiltrage 0,7 à 1,4 ms ; OpenGL : capture
+4,1 à 5,6 ms (projection non isolée par les requêtes de temps, G921), reflet 0,6 ms, préfiltrage 0,9 à 1,2 ms ; détail dans
+`docs/STATUS.md` (M10 lot L6). Application : `Application::enableGlobalIllumination` ; API simple : `Scene::irradianceVolume`,
+`Scene::reflectionProbe`, `Game::enableGlobalIllumination`, `setGlobalIllumination`.
+
+Limites (G960 à G968) : sondes fixes (murs minces : fuites possibles, pas de déplacement automatique des sondes) ; seuls les
+dessins seuls sont captés (pas les instances, le GPU-driven, les terrains) ; captures diffuses seulement, rebonds progressifs ;
+une grille par scène ; sondes de reflet sans bordure (coutures légères) et une par image ; Metal et macOS non vérifiés.
+
 ### Anticrénelage (M5 : REN-19)
 
 Trois plugins du graphe (`antialiasing.hpp`, `src/renderer/post/antialiasing.cpp` et `taa.cpp`, shaders `shaders/rhi/post/fxaa.frag`,
