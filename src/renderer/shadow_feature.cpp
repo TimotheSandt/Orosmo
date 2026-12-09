@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstring>
 #include <span>
+#include <tuple>
 
 namespace orosmo::renderer
 {
@@ -934,7 +935,9 @@ bool ShadowFeature::servedFor(std::size_t light, std::uint64_t group) const noex
 void ShadowFeature::warnShrunk(const std::vector<Request> &requests)
 {
     // G623 : une vue plus petite que demandée (réduite par fitRequestsInAtlas, ou faute de place) ; signalée une fois par changement.
-    ShadowHash signature;
+    // Signature indépendante de l'ordre des demandes (il suit la distance des lumières à la caméra) : (vue, taille demandée, taille
+    // allouée) triés.
+    std::vector<std::tuple<std::size_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> shrunk;
     std::string detail;
     for (const Request &r : requests)
     {
@@ -950,11 +953,17 @@ void ShadowFeature::warnShrunk(const std::vector<Request> &requests)
                       (r.spot && !r.cube ? std::string() : std::to_string(r.key.cascade)) + (r.key.layer == 1 ? " (moving)" : "") + " " +
                       std::to_string(r.asked) + " -> " + std::to_string(it->second.tile->size);
         }
-        signature.value(r.key.light);
-        signature.value(r.key.cascade);
-        signature.value(r.key.layer);
-        signature.value(r.asked);
-        signature.value(it->second.tile->size);
+        shrunk.emplace_back(r.key.light, r.key.cascade, r.key.layer, r.asked, it->second.tile->size);
+    }
+    std::sort(shrunk.begin(), shrunk.end());
+    ShadowHash signature;
+    for (const auto &[light, cascade, layer, asked, size] : shrunk)
+    {
+        signature.value(static_cast<std::uint64_t>(light));
+        signature.value(cascade);
+        signature.value(layer);
+        signature.value(asked);
+        signature.value(size);
     }
     const std::uint64_t now = stats_.shrunkViews > 0 ? signature.digest() : 0;
     if (now != shrinkSignature_ && stats_.shrunkViews > 0)

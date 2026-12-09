@@ -1854,6 +1854,39 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
+    TEST_CASE("Shadow sizes reduced to fit the atlas: the same reductions in another order (lights nearer or farther) are not a change (M10 L8, G623)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            ShadowScene scene(backend); // atlas de 512
+            REQUIRE(scene.gpu.device);
+            REQUIRE(scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic).has_value());
+            // Deux projecteurs à deux résolutions : quatre images de 512 demandées, toutes réduites à 256.
+            for (const float x : {-5.0f, 5.0f})
+            {
+                rd::Light spot = rd::spotLight({x, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(40.0f)), 0.95f, 0.0f, 0.0f);
+                spot.shadowMode = rd::ShadowMode::kDynamic;
+                scene.lights.addLight(spot);
+            }
+            REQUIRE(scene.lights.upload().has_value());
+            for (std::size_t i = 0; i < 2; ++i)
+            {
+                scene.shadows->setLightParams(i, {.maxResolution = 512, .splitMoving = true, .movingResolution = 512});
+            }
+            const std::string warning = "is too small for the shadow sizes asked";
+            const std::size_t start = logged(warning);
+            scene.camera.setPosition({-3.0f, 10.0f, 0.0f}); // la lumière 0 la plus proche
+            CHECK(scene.frame().shrunkViews == 4);
+            CHECK(scene.frame().shrunkViews == 4);
+            CHECK(logged(warning) - start == 1);
+            scene.camera.setPosition({3.0f, 10.0f, 0.0f}); // la lumière 1 la plus proche : autre ordre, mêmes réductions
+            CHECK(scene.frame().shrunkViews == 4);
+            CHECK(scene.frame().shrunkViews == 4);
+            CHECK(logged(warning) - start == 1);
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("Dedicated shadows GPU cost: eight views redrawn and the receivers reading them, at 1280x720, measured with the GPU timers (M10 L8, G622)")
     {
         FOR_EACH_BACKEND(backend)
