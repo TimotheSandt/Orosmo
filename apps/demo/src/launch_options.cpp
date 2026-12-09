@@ -675,11 +675,11 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
         }
         else if (matchOption("--soft-shadows", value))
         {
-            if (!value || (*value != "on" && *value != "off"))
+            if (!value || (!equalsIgnoreCase(*value, "on") && !equalsIgnoreCase(*value, "off")))
             {
                 return makeError(ErrorCode::kInvalidArgument, "Invalid value for --soft-shadows (expected on or off)");
             }
-            options.softShadows = *value == "on";
+            options.softShadows = equalsIgnoreCase(*value, "on");
         }
         else if (matchOption("--transparent-shadow", value))
         {

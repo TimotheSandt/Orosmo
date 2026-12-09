@@ -297,6 +297,8 @@ TEST_SUITE("Demo launch options")
         Assert(demo::parseLaunchOptions(3, on)->softShadows, "--soft-shadows on");
         const char *off[] = {"Orosmo", "--soft-shadows=off"};
         Assert(!demo::parseLaunchOptions(2, off)->softShadows, "--soft-shadows=off");
+        const char *upper[] = {"Orosmo", "--soft-shadows=ON"};
+        Assert(demo::parseLaunchOptions(2, upper)->softShadows, "--soft-shadows=ON (case ignored like --vsync)");
         const char *bad[] = {"Orosmo", "--soft-shadows", "maybe"};
         Assert(!demo::parseLaunchOptions(3, bad).has_value(), "An unknown --soft-shadows value is refused");
     }
