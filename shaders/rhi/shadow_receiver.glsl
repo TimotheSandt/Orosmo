@@ -11,6 +11,8 @@
 #define OROSMO_SHADOW_CASCADES 4
 #define OROSMO_SHADOW_SPOTS 8
 #define OROSMO_SHADOW_DEDICATED 128
+#define OROSMO_SHADOW_POINTS 4
+#define OROSMO_SHADOW_POINT_FACES 24
 
 // Tuile de plus (casters mobiles d'une lumière à deux résolutions, ombre dédiée) : orosmo::renderer::ShadowTileData.
 struct OrosmoShadowTile
@@ -37,6 +39,11 @@ layout(set = 1, binding = 7, std140) uniform OrosmoShadowBlock
     vec4 spotDirection[OROSMO_SHADOW_SPOTS];    // xyz : direction, w : fin du fondu
     OrosmoShadowTile cascadeMoving[OROSMO_SHADOW_CASCADES];
     OrosmoShadowTile spotMoving[OROSMO_SHADOW_SPOTS];
+    vec4 points;                                       // x : ombres omnidirectionnelles (REN-09)
+    vec4 pointPosition[OROSMO_SHADOW_POINTS];          // xyz : position (repère des shaders), w : début du fondu
+    vec4 pointParams[OROSMO_SHADOW_POINTS];            // x : index de la lumière, y : proche, z : lointain, w : fin du fondu
+    vec4 pointFaceRect[OROSMO_SHADOW_POINT_FACES];     // face f de l'ombre p : p * 6 + f
+    vec4 pointFaceParams[OROSMO_SHADOW_POINT_FACES];   // x : tangente du demi-angle, y : texel à 1 m, z : 1 si dessinée
     OrosmoShadowTile dedicated[OROSMO_SHADOW_DEDICATED];
 } orosmoShadows;
 
@@ -70,6 +77,62 @@ float orosmoOrthoTile(mat4 matrix, vec4 rect, vec4 params, vec3 position, vec3 n
         coord.z = min(coord.z, 0.99999); // au-delà de la vue : derrière tout ce qu'elle contient, devant le fond effacé (1)
     }
     return shadowPcf(orosmoShadowAtlas, coord, vec2(orosmoShadows.atlas.x), int(orosmoShadows.filtering.x));
+}
+
+// REN-09 : faces d'un cube (+X, -X, +Y, -Y, +Z, -Z), même table que orosmo::renderer::pointFaceBasis ; face d'une direction :
+// axe dominant, à égalité x puis y puis z (pointShadowFace).
+const vec3 kOrosmoCubeForward[6] = vec3[6](vec3(1, 0, 0), vec3(-1, 0, 0), vec3(0, 1, 0), vec3(0, -1, 0), vec3(0, 0, 1), vec3(0, 0, -1));
+const vec3 kOrosmoCubeUp[6] = vec3[6](vec3(0, 1, 0), vec3(0, 1, 0), vec3(0, 0, 1), vec3(0, 0, 1), vec3(0, 1, 0), vec3(0, 1, 0));
+const vec3 kOrosmoCubeRight[6] = vec3[6](vec3(0, 0, 1), vec3(0, 0, -1), vec3(1, 0, 0), vec3(-1, 0, 0), vec3(-1, 0, 0), vec3(1, 0, 0));
+
+int orosmoCubeFace(vec3 v)
+{
+    const vec3 a = abs(v);
+    if (a.x >= a.y && a.x >= a.z)
+    {
+        return v.x >= 0.0 ? 0 : 1;
+    }
+    if (a.y >= a.z)
+    {
+        return v.y >= 0.0 ? 2 : 3;
+    }
+    return v.z >= 0.0 ? 4 : 5;
+}
+
+// Visibilité d'une ombre omnidirectionnelle (rang `p`) : la face qui contient le point (décalé le long de la normale), projetée
+// comme la vue dessinée (orosmo::renderer::pointFaceNdc), profondeur recalculée depuis la distance le long de son axe comme un projecteur.
+float orosmoPointShadow(int p, vec3 position, vec3 n, vec3 eye, float margin, int radius)
+{
+    const vec3 origin = orosmoShadows.pointPosition[p].xyz;
+    const vec4 params = orosmoShadows.pointParams[p];
+    const float fade = orosmoFade(length(origin - eye), orosmoShadows.pointPosition[p].w, params.w);
+    const vec3 fromLight = position - origin;
+    const float depth = dot(fromLight, kOrosmoCubeForward[orosmoCubeFace(fromLight)]);
+    if (fade <= 0.0 || depth <= params.y || depth >= params.z) // hors de la portée des vues : avant tout biais
+    {
+        return 1.0;
+    }
+    const float texelWorld = orosmoShadows.pointFaceParams[p * 6 + orosmoCubeFace(fromLight)].y * depth;
+    const float nDotL = saturate(dot(n, normalize(-fromLight)));
+    const vec3 q = fromLight + n * (orosmoShadows.filtering.w * texelWorld);
+    const int face = orosmoCubeFace(q);
+    const vec4 faceParams = orosmoShadows.pointFaceParams[p * 6 + face];
+    const float faceDepth = dot(q, kOrosmoCubeForward[face]);
+    if (faceParams.z == 0.0 || faceDepth <= 0.0) // face pas encore dessinée (ou hors du cône d'un projecteur large)
+    {
+        return 1.0;
+    }
+    const vec2 ndc = vec2(dot(q, kOrosmoCubeRight[face]), dot(q, kOrosmoCubeUp[face])) / (faceDepth * faceParams.x);
+    const vec4 rect = orosmoShadows.pointFaceRect[p * 6 + face];
+    const vec2 uv = vec2(mix(rect.x, rect.z, 0.5 + 0.5 * ndc.x), mix(rect.y, rect.w, 0.5 - 0.5 * ndc.y)); // v = 0 en haut
+    if (!orosmoInsideTile(uv, rect, margin))
+    {
+        return 1.0;
+    }
+    const float faceTexel = faceParams.y * faceDepth;
+    const float d = max(faceDepth - shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * faceTexel, params.y);
+    const float ref = params.z * (d - params.y) / (d * (params.z - params.y));
+    return mix(1.0, shadowPcf(orosmoShadowAtlas, vec3(uv, ref), vec2(orosmoShadows.atlas.x), radius), fade);
 }
 
 // Visibilité (1 = éclairé) de la lumière `lightIndex` (index dans le tampon des lumières) au point `position`, de normale `n`
@@ -188,6 +251,14 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
             }
         }
         return mix(1.0, visibility, fade);
+    }
+    const int points = int(orosmoShadows.points.x);
+    for (int p = 0; p < points; ++p)
+    {
+        if (int(orosmoShadows.pointParams[p].x) == lightIndex)
+        {
+            return orosmoPointShadow(p, position, n, eye, margin, radius);
+        }
     }
     return 1.0;
 }

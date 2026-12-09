@@ -117,8 +117,8 @@ vec4 lightContribution(int i)
         // Positions des lumières en coordonnées monde, ramenées dans l'espace des shaders (rendu relatif à la caméra, REN-02).
         vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
         const bool spot = lght.type == 4;
-        // REN-08 : ombre du projecteur (1 sans OROSMO_SHADOWS ou sans vue d'ombre pour cette lumière).
-        const float shadow = spot ? orosmoLightShadow(i, crntPos, normalize(normal), vec3(0.0f), camera.position) : 1.0f;
+        // REN-08, REN-09 : ombre du projecteur ou de la ponctuelle (1 sans OROSMO_SHADOWS ou sans vue d'ombre pour cette lumière).
+        const float shadow = orosmoLightShadow(i, crntPos, normalize(normal), vec3(0.0f), camera.position);
         return vec4(localLightRadiance(lght.position - offset, lght.color, lght.strength, lght.a, lght.b, crntPos, normal, camera.position,
                                        spot ? 64.0f : 16.0f, lght.direction, lght.outerCone, lght.innerCone, spot) *
                         shadow,

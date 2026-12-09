@@ -955,6 +955,17 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
 
 ## Propositions de M10 (à confirmer par l'auteur)
 
+- **A129. Ombres des lumières ponctuelles (M10 L1, REN-09, 2026-12-09 ; choix prudents appliqués, à confirmer).**
+  1. **Six vues dans l'atlas plutôt qu'une cubemap** : décision d'architecture non prévue par `docs/03`. Les six faces d'un cube
+     sont des vues perspectives dessinées chacune dans une tuile de l'atlas d'ombres existant ; le récepteur choisit la face par
+     l'axe dominant. Aucune capacité nouvelle du RHI (ni cubemap en cible de rendu, ni `samplerCubeShadow`), tout le plugin
+     (allocation, cache, budget) s'applique tel quel. Réversible : une cubemap pourra remplacer les six tuiles derrière la même
+     API (`ShadowStatus`, `LightShadowParams`, `ShadowSettings::pointResolution`) si le coût des tuiles le demande.
+  2. **API simple : une ponctuelle ne projette pas d'ombre par défaut** (`pointLight(...).setShadow(Shadow::Cast)` la demande),
+     alors que le soleil et le projecteur projettent dès `enableShadows()`. Raison : six images par lumière, et les scènes existantes
+     (plusieurs lampes) garderaient sinon une autre image et un autre coût. Question : la faire projeter par défaut, comme les autres
+     (au plus quatre, les plus proches) ? (G925)
+  3. **Projecteur de plus de 85°** : ombré comme une ponctuelle (faces que le cône touche), plus de journal « pas d'ombre ».
 - **A131. Lumières de surface (M10 L2, REN-42, 2026-12-09 ; choix faits ici, réversibles, à confirmer par l'auteur).** Numéro pris à A131 pour ne pas croiser les lots L1 et L3 menés en parallèle.
   1. **Table LTC hors texture.** `docs/03` ne prévoit pas de liaison pour elle et les groupes 0 (caméra, lumières, `FrameData`, clusters, IBL) et 1 (matériau PBR, ombres) sont pleins (`rhi::kBindingsPerGroup` = 8). Options : (a) passer à 16 liaisons par groupe (changement du RHI et de la conversion en emplacements plats d'OpenGL) ; (b) la lier au groupe 2 (tranches du modèle), mais chaque chemin de dessin (instancié, foules, GPU-driven, transparents) a son propre groupe 2 ; (c) **choisi** : la ranger dans le tampon des lumières, entre l'en-tête et le tableau (`kLightTableOffset`, `kLightArrayOffset`, `light_block.glsl`), lue bilinéairement à la main. Aucune liaison ni aucun pipeline de plus ; 32 Kio par `LightManager`, écrits une fois par tampon ; défaire = déplacer `ltcTable` et les deux lectures de `ltcInverse` (G914). À trancher : garder (c), ou (a) quand une autre fonction aura besoin de liaisons.
   2. **Table générée ici.** `tools/ltc_fit.py` réécrit l'ajustement de l'article (aucune donnée ni aucun code copiés : licence du dépôt), 32 × 32 ; les tables publiées (64 × 64) ont une licence à vérifier avant de les embarquer. Précision mesurée par les tests : G912.

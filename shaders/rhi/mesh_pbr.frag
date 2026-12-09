@@ -107,12 +107,11 @@ vec3 lightContribution(int i, Surface s)
             return vec3(0.0);
         }
         vec3 l = d > kEpsilon ? toLight / d : vec3(0.0, 1.0, 0.0);
-        float shadow = 1.0;
         if (lght.type == 4)
         {
             attenuation *= spotCone(lght.direction, l, lght.outerCone, lght.innerCone);
-            shadow = orosmoLightShadow(i, crntPos, s.n, vec3(0.0), camera.position);
         }
+        const float shadow = orosmoLightShadow(i, crntPos, s.n, vec3(0.0), camera.position); // REN-08, REN-09 : projecteur ou ponctuelle
         return lght.color * lght.strength * attenuation * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness) * shadow;
     }
     if (isAreaLight(lght.type))

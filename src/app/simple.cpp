@@ -404,6 +404,7 @@ rd::ShadowSettings shadowSettings(ShadowQuality quality)
         return settings;
     const bool low = quality == ShadowQuality::Low;
     settings.cascadeResolution = settings.spotResolution = low ? 256 : 512;
+    settings.pointResolution = low ? 128 : 256; // REN-09 : six faces par lumière ponctuelle ombrée
     settings.dedicatedResolution = low ? 256 : 512;
     settings.cascadeCount = low ? 2 : 3;
     settings.atlasSize = low ? 1024 : 2048;
@@ -2909,7 +2910,6 @@ Entity Scene::ambientLight(float intensity, Color color)
 namespace
 {
 constexpr float kSpotSoftness = 0.2f; // API-40 : the edge of a new spot light
-constexpr float kSpotShadowMaxDegrees = 85.0f; // `renderer::kMaxSpotShadowHalfAngle` : wider, its shadow is not drawn
 
 bool spotAngleValid(float degrees) { return std::isfinite(degrees) && degrees > 0.0f && degrees < 180.0f; }
 
@@ -2917,12 +2917,6 @@ bool spotAngleValid(float degrees) { return std::isfinite(degrees) && degrees > 
 float softnessOf(const app::LightComponent &light)
 {
     return light.outerAngleDegrees > 0.0f ? std::clamp(1.0f - light.innerAngleDegrees / light.outerAngleDegrees, 0.0f, 1.0f) : kSpotSoftness;
-}
-
-void warnWideShadow(const app::LightComponent &light, const char *call)
-{
-    if (light.castShadows && light.outerAngleDegrees > kSpotShadowMaxDegrees)
-        LOG_WARNING(std::string(call) + ": a spot light wider than 85 degrees from its axis casts no shadow (it lights all the same)");
 }
 } // namespace
 
@@ -2943,8 +2937,7 @@ Entity Scene::spotLight(Vec3 where, Vec3 direction, float angleDegrees, Color co
     light.range = range;
     light.outerAngleDegrees = angleDegrees;
     light.innerAngleDegrees = angleDegrees * (1.0f - kSpotSoftness);
-    light.castShadows = app().shadows() != nullptr; // as the sun
-    warnWideShadow(light, "spotLight");
+    light.castShadows = app().shadows() != nullptr; // as the sun ; wider than 85 degrees : drawn as a point light's (REN-09)
     return note(game_->track(*this, app().spawn(light, at(where))), ObjectKind::SpotLight);
 }
 
@@ -2977,7 +2970,6 @@ void Scene::setSpotAngle(Entity spot, float degrees)
     const float softness = softnessOf(*light);
     light->outerAngleDegrees = degrees;
     light->innerAngleDegrees = degrees * (1.0f - softness);
-    warnWideShadow(*light, "setSpotAngle");
 }
 
 void Scene::setSpotSoftness(Entity spot, float softness)

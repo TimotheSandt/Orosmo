@@ -1,6 +1,6 @@
 ---
 title: "Ajouter des ombres"
-description: "Activer les ombres en cascade du soleil et des projecteurs, déclarer les objets qui projettent, régler l'atlas et le cache."
+description: "Activer les ombres en cascade du soleil, des projecteurs et des lumières ponctuelles, déclarer les objets qui projettent, régler l'atlas et le cache."
 sidebar:
   order: 5
   label: Ombres
@@ -9,7 +9,7 @@ sidebar:
 Les noms des variables (`device`, `renderer`…) et les chemins de ressources des extraits sont expliqués dans les [conventions des exemples](/demarrer/premiere-application/#conventions-des-exemples).
 
 `rd::ShadowFeature` est un plugin qui tient à jour un atlas d'ombres : des cascades pour la première lumière
-directionnelle ombrée et une vue par projecteur ombré. En mode `kCached`, la géométrie fixe est dessinée une fois dans un
+directionnelle ombrée, une vue par projecteur ombré et six vues (les faces d'un cube) par lumière ponctuelle ombrée. En mode `kCached`, la géométrie fixe est dessinée une fois dans un
 cache ; quand rien ne bouge, rien n'est redessiné. Il faut trois choses : le plugin, des objets qui projettent (casters)
 et des matériaux qui reçoivent.
 
@@ -132,7 +132,31 @@ La lumière porte `mobility` (`LightMobility`) et `shadowMode` (`ShadowMode`). L
 
 Une lumière `kStatic` qui bouge ou change de couleur, ou `kStationary` qui bouge, est comptée dans
 `ShadowStats::mobilityViolations` et avertie dans le journal ; l'ombre reste juste. `lightStatus(index)` donne le résultat
-pour une lumière (`ShadowStatus` : `kRealtime`, `kBakedFallback`, `kUnsupportedType` pour une ponctuelle, `kAtlasFull`…).
+pour une lumière (`ShadowStatus` : `kRealtime`, `kBakedFallback`, `kUnsupportedType` pour une seconde directionnelle,
+`kAtlasFull`…).
+
+## Lumières ponctuelles et projecteurs larges
+
+Une lumière ponctuelle se déclare comme les autres : `shadowMode` suffit.
+
+```cpp
+rd::Light lampe = rd::pointLight({.position = {0, 2, 0}, .range = 12.0f});
+lampe.shadowMode = rd::ShadowMode::kCached;       // fixe : la géométrie fixe est dessinée une fois
+lights.addLight(lampe);
+shadows->setLightParams(lights.lights().size() - 1, {.spotNear = 0.1f, .spotRange = 12.0f});   // plans de ses vues (m)
+```
+
+Elle est dessinée en six vues perspectives (les faces d'un cube : +X, -X, +Y, -Y, +Z, -Z), une tuile de l'atlas chacune, comme
+un projecteur : même cache, même budget, mêmes casters. Un projecteur de plus de 85 degrés de demi-ouverture, qu'une seule
+perspective ne peut pas couvrir, est ombré de la même façon, avec seulement les faces que son cône touche (cinq pour un cône de
+100 degrés vers le bas). Chaque face couvre un peu plus de 90 degrés : le filtrage ne déborde jamais d'une face à l'autre, les
+arêtes du cube ne se voient pas. Les six faces d'une lumière sont mises à jour la même image.
+
+Pourquoi pas une cubemap : les six vues dans l'atlas réutilisent tout le plugin (allocation, cache, budget) et ne demandent
+rien de nouveau au RHI, sur Vulkan comme sur OpenGL.
+
+Coût : six tuiles par lumière (`pointResolution`, 512 par défaut) ; au plus `maxPointShadows` (4) lumières ombrées, les plus
+prioritaires puis les plus proches, les autres en `kAtlasFull`. `ShadowStats::pointFaces` compte les faces demandées.
 
 ## Réglages
 
@@ -153,13 +177,15 @@ pour une lumière (`ShadowStatus` : `kRealtime`, `kBakedFallback`, `kUnsupported
 | `normalOffset` | `float` | `1` | Décalage du récepteur le long de la normale (texels). |
 | `spotResolution` | `uint32_t` | `1024` | Résolution d'un projecteur proche. |
 | `maxSpotShadows` | `uint32_t` | `8` | Projecteurs ombrés au plus. |
+| `pointResolution` | `uint32_t` | `512` | Côté d'une face d'une lumière ponctuelle proche (six faces). |
+| `maxPointShadows` | `uint32_t` | `4` | Lumières ponctuelles (et projecteurs de plus de 85°) ombrées au plus. |
 
 Les réglages se passent à `ShadowFeature::create(..., settings)` ou à `setSettings`. Un changement de `atlasSize` recrée
 l'atlas : `receiverGroup()` change, et chaque maillage ou matériau doit être remis à jour (`PbrMaterial::rebuild`,
 `RenderModel::rebuildMaterials`).
 
 Par lumière, `setLightParams(index, params)` règle `LightShadowParams` : `priority` (`0`, plus grand servi d'abord),
-`maxResolution` (`0` : celle par défaut), et pour un projecteur `spotNear` (`0.1`), `spotRange` (`30`), `fadeStart`
+`maxResolution` (`0` : celle par défaut ; par face pour une ponctuelle), et pour un projecteur ou une ponctuelle `spotNear` (`0.1`), `spotRange` (`30`), `fadeStart`
 (`40`) et `fadeEnd` (`50`, au-delà plus d'ombre).
 
 ## Statistiques
@@ -188,7 +214,9 @@ seul. Un caster dont l'opacité s'anime doit être `kMovable`, sinon tout le cac
 
 - Pas d'ombres de contact ni de fondu entre cascades ; le cache d'une cascade est redessiné dès que la caméra bouge d'un
   texel.
-- Une seule lumière directionnelle ombrée ; pas d'ombres des lumières ponctuelles ni de pénombre variable.
+- Une seule lumière directionnelle ombrée ; pas de pénombre variable.
+- Lumières ponctuelles : au plus quatre ombrées, une seule image par face (les deux résolutions ne s'appliquent pas) ; leurs
+  plans (`spotNear`, `spotRange`) ne suivent pas la portée de la lumière.
 - Le mode `kBaked` n'a pas de cuisson : il retombe sur une ombre temps réel.
 - Ombre des transparents : opacité par objet (pas par texel), pas d'ombre colorée ; les objets instanciés projettent une
   ombre pleine.

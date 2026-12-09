@@ -1,3 +1,4 @@
+// M10 L1 : ombre d'une ponctuelle (sur demande) et d'un projecteur de plus de 85 degrés.
 // API-40 : lumières inactives (`setActive(false)` : plus de lumière ni d'ombre, réglages gardés), projecteur (`spotLight`, angle,
 // bord), lueur (`setGlow`, `Shape::glow`, émission des matériaux glTF par défaut) et bloom (`Game::setBloom` : Auto, On, Off ; une
 // image sans rien qui luise est exactement celle sans bloom). GPU (headless) : OpenGL et Vulkan.
@@ -377,6 +378,49 @@ TEST_SUITE("app/simple/gpu")
             spot.setActive(false);
             d.frames(3);
             CHECK(d.shadowViews() == 0);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("M10-L1 a point light casts a shadow when asked ; a spot wider than 85 degrees casts one too (REN-09, G174)")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity lamp{}, spot{};
+            d.steps().start = [&](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {20.0f, 1.0f, 20.0f}});
+                s.cube({.position = {0.0f, 1.0f, 0.0f}, .color = Color::grey});
+                lamp = s.pointLight({2.5f, 3.0f, 0.0f}, Color::white, 1.0f, 100.0f);
+                spot = s.spotLight({2.5f, 3.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 120.0f, Color::white, 1.0f, 100.0f).setActive(false);
+                s.ambientLight(0.0f);
+                s.placeCamera({0.0f, 12.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto unshadowed = d.picture();
+            CHECK_FALSE(d.light(lamp).castShadows); // not by default : six pictures each (G925, A129)
+            CHECK(d.shadowViews() == 0);
+            lamp.setShadow(Shadow::Cast);
+            const auto shadowed = d.picture();
+            CHECK(d.light(lamp).castShadows);
+            CHECK(d.shadowViews() == 6); // the six faces of a cube
+            CHECK(darkerPixels(shadowed, unshadowed) > 100); // the cube's shadow on the ground, away from the lamp
+            dump(shadowed, "point-shadow");
+
+            lamp.setActive(false);
+            spot.setActive(true);
+            CHECK(d.light(spot).castShadows); // as the sun
+            const auto wide = d.picture();
+            CHECK(d.shadowViews() == 5); // the faces its cone reaches (not the one above it)
+            spot.setShadow(Shadow::NoCast);
+            const auto wideUnshadowed = d.picture();
+            CHECK(d.shadowViews() == 0);
+            CHECK(darkerPixels(wide, wideUnshadowed) > 100);
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
         }

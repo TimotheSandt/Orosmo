@@ -10,6 +10,7 @@
 #include <orosmo/renderer/instance_renderer.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/mesh.hpp>
+#include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/object_set.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
@@ -387,6 +388,131 @@ TEST_SUITE("shadows")
         CHECK(h1.digest() == h2.digest());
         CHECK(h1.digest() != h3.digest());
     }
+
+    TEST_CASE("Point shadow faces: right-handed bases, dominant face, view matches lookAt, shader projection matches the matrices (REN-09)")
+    {
+        for (std::uint32_t face = 0; face < rd::kPointShadowFaces; ++face)
+        {
+            const rd::PointFaceBasis b = rd::pointFaceBasis(face);
+            CHECK(glm::dot(b.forward, b.up) == doctest::Approx(0.0f));
+            CHECK(glm::length(b.right) == doctest::Approx(1.0f));
+            CHECK(glm::dot(glm::cross(b.right, b.up), -b.forward) == doctest::Approx(1.0f)); // repère direct (x, y, -z)
+            CHECK(rd::pointShadowFace(b.forward * 3.0f + b.up * 0.5f) == face);            // l'axe de la face la choisit
+        }
+        CHECK(rd::pointShadowFace({1.0f, 1.0f, 1.0f}) == 0);  // à égalité : x, puis y, puis z (comme le shader)
+        CHECK(rd::pointShadowFace({0.0f, -1.0f, 1.0f}) == 3);
+        CHECK(rd::pointShadowFace({0.0f, 0.0f, -2.0f}) == 5);
+        // Bande de garde : 64 texels, garde 3 -> tangente 64 / 58 ; garde démesurée ramenée au quart de la tuile.
+        CHECK(rd::pointShadowTanHalf(64, 3) == doctest::Approx(64.0f / 58.0f));
+        CHECK(rd::pointShadowTanHalf(16, 100) == doctest::Approx(2.0f));
+        CHECK(rd::pointShadowTanHalf(512, 0) == doctest::Approx(1.0f));
+
+        const glm::vec3 light(1.5f, 4.0f, -2.0f);
+        const rd::AtlasTile tile{512, 256, 256};
+        const std::uint32_t atlasSize = 1024;
+        const std::uint32_t guard = 3;
+        const float tanHalf = rd::pointShadowTanHalf(tile.size, guard);
+        for (std::uint32_t face = 0; face < rd::kPointShadowFaces; ++face)
+        {
+            const rd::ShadowViewFit fit = rd::fitPointFace(light, face, 0.2f, 25.0f, tile.size, guard);
+            const rd::PointFaceBasis b = rd::pointFaceBasis(face);
+            const glm::mat4 reference = glm::lookAtRH(light, light + b.forward, b.up);
+            for (int c = 0; c < 4; ++c)
+            {
+                for (int r = 0; r < 4; ++r)
+                {
+                    CHECK(fit.view[c][r] == doctest::Approx(reference[c][r]).epsilon(1e-5).scale(1.0));
+                }
+            }
+            CHECK(1.0f / fit.projection[1][1] == doctest::Approx(tanHalf).epsilon(1e-5));
+            CHECK(fit.texelWorld == doctest::Approx(2.0f * tanHalf / 256.0f));
+            CHECK(fit.nearPlane == doctest::Approx(0.2f));
+            CHECK(fit.farPlane == doctest::Approx(25.0f));
+            // Points de la région dominante de la face, jusqu'à ses arêtes et ses coins : NDC du shader == matrices, et au moins
+            // `guard` texels du bord de la tuile ; profondeur du récepteur == profondeur de la vue.
+            const glm::mat4 toAtlas = rd::atlasTileMatrix(tile, atlasSize) * fit.viewProjection;
+            for (const glm::vec2 st :
+                 {glm::vec2(0.0f), glm::vec2(0.999f, 0.999f), glm::vec2(-0.999f, 0.3f), glm::vec2(0.99f, -0.999f), glm::vec2(-0.4f, -0.7f)})
+            {
+                const float distance = 6.0f;
+                const glm::vec3 fromLight = distance * (b.forward + st.x * b.right + st.y * b.up);
+                REQUIRE(rd::pointShadowFace(fromLight) == face);
+                const glm::vec3 ndc = rd::pointFaceNdc(fromLight, face, tanHalf);
+                const glm::vec4 clip = fit.viewProjection * glm::vec4(light + fromLight, 1.0f);
+                CHECK(ndc.x == doctest::Approx(clip.x / clip.w).epsilon(1e-4).scale(1.0));
+                CHECK(ndc.y == doctest::Approx(clip.y / clip.w).epsilon(1e-4).scale(1.0));
+                CHECK(ndc.z == doctest::Approx(clip.w).epsilon(1e-4));
+                const float n = fit.nearPlane, f = fit.farPlane, d = ndc.z;
+                CHECK(clip.z / clip.w == doctest::Approx(f * (d - n) / (d * (f - n))).epsilon(1e-4)); // formule de shadow_receiver.glsl
+                const glm::vec4 atlas = toAtlas * glm::vec4(light + fromLight, 1.0f);
+                const glm::vec2 uv = glm::vec2(atlas) / atlas.w;
+                // Même calcul que le shader : mix(u0, u1, 0.5 + 0.5 x), mix(v0, v1, 0.5 - 0.5 y).
+                const float u0 = 512.0f / 1024.0f, v0 = 256.0f / 1024.0f, side = 256.0f / 1024.0f;
+                CHECK(uv.x == doctest::Approx(u0 + side * (0.5f + 0.5f * ndc.x)).epsilon(1e-4));
+                CHECK(uv.y == doctest::Approx(v0 + side * (0.5f - 0.5f * ndc.y)).epsilon(1e-4));
+                const float texel = 1.0f / 1024.0f;
+                CHECK(uv.x >= u0 + guard * texel - 1e-5f);
+                CHECK(uv.x <= u0 + side - guard * texel + 1e-5f);
+                CHECK(uv.y >= v0 + guard * texel - 1e-5f);
+                CHECK(uv.y <= v0 + side - guard * texel + 1e-5f);
+            }
+        }
+        // Loin de l'origine : la face reste centrée sur son axe (translation en double précision, comme fitSpot).
+        const glm::vec3 far(3.0e7f, 12.0f, -2.0e7f);
+        const rd::ShadowViewFit farFit = rd::fitPointFace(far, 4, 0.1f, 30.0f, 512, 3);
+        const glm::vec4 onAxis = farFit.viewProjection * glm::vec4(far + glm::vec3(0.0f, 0.0f, 8.0f), 1.0f);
+        CHECK(onAxis.w == doctest::Approx(8.0f).epsilon(1e-3));
+        CHECK(onAxis.x / onAxis.w == doctest::Approx(0.0f).epsilon(1e-3).scale(1.0));
+        CHECK(onAxis.y / onAxis.w == doctest::Approx(0.0f).epsilon(1e-3).scale(1.0));
+    }
+
+    TEST_CASE("Point shadow faces for a wide spot: only the faces the cone reaches; a point light, all six (REN-09, G174)")
+    {
+        const glm::vec3 down(0.0f, -1.0f, 0.0f);
+        const auto bit = [](std::uint32_t face) { return 1u << face; };
+        // 86 et 100 degrés vers le bas : tout sauf la face +Y ; 130 degrés : les six (le cône dépasse l'horizontale de 40 degrés).
+        CHECK(rd::pointShadowFacesForCone(down, glm::radians(86.0f)) == (rd::kAllPointShadowFaces & ~bit(2)));
+        CHECK(rd::pointShadowFacesForCone(down, glm::radians(100.0f)) == (rd::kAllPointShadowFaces & ~bit(2)));
+        CHECK(rd::pointShadowFacesForCone(down, glm::radians(130.0f)) == rd::kAllPointShadowFaces);
+        CHECK(rd::pointShadowFacesForCone(down, glm::pi<float>()) == rd::kAllPointShadowFaces);
+        CHECK(rd::pointShadowFacesForCone(glm::vec3(0.0f), glm::radians(90.0f)) == rd::kAllPointShadowFaces); // sans axe : toutes
+        // Étroit le long de +X : la face +X seule.
+        CHECK(rd::pointShadowFacesForCone({1.0f, 0.0f, 0.0f}, glm::radians(20.0f)) == bit(0));
+        // Conservatif : toute direction du cône tombe dans une face retenue.
+        const glm::vec3 axis = glm::normalize(glm::vec3(0.4f, -1.0f, 0.3f));
+        const float half = glm::radians(95.0f);
+        const std::uint32_t mask = rd::pointShadowFacesForCone(axis, half);
+        for (int i = 0; i < 2000; ++i)
+        {
+            // Directions déterministes sur la sphère (spirale de Fibonacci).
+            const float y = 1.0f - 2.0f * (static_cast<float>(i) + 0.5f) / 2000.0f;
+            const float r = std::sqrt(std::max(0.0f, 1.0f - y * y));
+            const float phi = static_cast<float>(i) * 2.39996323f;
+            const glm::vec3 v(r * std::cos(phi), y, r * std::sin(phi));
+            if (std::acos(std::clamp(glm::dot(v, axis), -1.0f, 1.0f)) < half)
+            {
+                CHECK((mask & bit(rd::pointShadowFace(v))) != 0);
+            }
+        }
+    }
+
+    TEST_CASE("Point shadow atlas budget: default settings fit four cascades and four cubes of 512 in the 4096 atlas (REN-09)")
+    {
+        const rd::ShadowSettings settings;
+        CHECK(settings.pointResolution == 512);
+        CHECK(settings.maxPointShadows == rd::kMaxPointShadows);
+        rd::ShadowAtlasAllocator atlas(settings.atlasSize, settings.minTileSize);
+        for (std::uint32_t c = 0; c < settings.cascadeCount; ++c)
+        {
+            REQUIRE(atlas.allocate(settings.cascadeResolution));
+        }
+        for (std::uint32_t face = 0; face < rd::kMaxPointShadowFaces; ++face)
+        {
+            REQUIRE(atlas.allocate(settings.pointResolution));
+        }
+        // Reste : 16 M - 4 M (cascades) - 24 × 256 K (faces) = 6 M texels, de quoi six projecteurs de 1024.
+        CHECK(atlas.freeArea() == 4096ull * 4096ull - 4ull * 1024ull * 1024ull - 24ull * 512ull * 512ull);
+    }
 }
 
 // ── GPU ────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -416,6 +542,21 @@ rd::MeshData quadData(float x0, float z0, float x1, float z1, float y, float gra
 std::pair<int, int> pixelOf(float x, float z)
 {
     return {static_cast<int>((x + 10.0f) * kSize / 20.0f), static_cast<int>((z + 10.0f) * kSize / 20.0f)};
+}
+
+// REN-09 : boules (sphères de rayon `radius`, sommets colorés) réunies dans un seul maillage caster.
+rd::Mesh spheresMesh(orosmo::rhi::Device &device, const std::vector<glm::vec3> &centers, float radius)
+{
+    rd::MeshBuilder builder(rd::MeshLayout::kColored);
+    builder.setName("spheres");
+    for (const glm::vec3 &center : centers)
+    {
+        builder.addSphere(glm::vec3(radius), glm::vec4(1.0f), center);
+    }
+    auto mesh = builder.create(device);
+    INFO((mesh ? std::string() : mesh.error().message));
+    REQUIRE(mesh.has_value());
+    return std::move(*mesh);
 }
 
 struct ShadowScene
@@ -1082,6 +1223,221 @@ void main()
             CHECK(s.uploadedInstances == 2); // la cascade reportée (budget) n'envoie rien
             scene.gpu.expectNoValidationErrors();
             scene.renderer.reset();
+        }
+    }
+
+    // REN-09 : matériau de test qui sort la visibilité de la lumière 0 (rouge) telle que la calcule shadow_receiver.glsl.
+    TEST_CASE("Point light shadow: spheres all around the light, every face of the cube, lit across the seams, exact visibility (REN-09)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.pointResolution = 128; // six faces de 128 dans l'atlas de 512 : aucune réduction
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            // Lumière à 2 m du sol ; une boule sous elle (face -Y) et une de chaque côté (faces ±X, ±Z) : ombres au sol en (0, 0),
+            // (±6, 0) et (0, ±6) (rayon par le centre de la boule).
+            rd::Mesh spheres = spheresMesh(*scene.gpu.device, {{0, 1, 0}, {3, 1, 0}, {-3, 1, 0}, {0, 1, 3}, {0, 1, -3}}, 0.5f);
+            REQUIRE(scene.shadows->addMeshCaster(spheres, rd::Aabb::empty(), rd::CasterMobility::kStatic).has_value());
+            const std::string fs = R"(#version 450
+#define OROSMO_SHADOWS 1
+layout(location = 0) in vec3 normal;
+layout(location = 1) in vec3 crntPos;
+layout(location = 2) in vec3 color;
+layout(location = 0) out vec4 FragColor;
+layout(set = 0, binding = 0, std140) uniform CamBlock { vec3 position; mat4 matrix; } camera;
+#include "shadow_receiver.glsl"
+void main()
+{
+    float s = orosmoLightShadow(0, crntPos, normalize(normal), vec3(0.0), camera.position);
+    FragColor = vec4(s, 0.0, 0.0, 1.0);
+}
+)";
+            auto program = scene.library->graphicsFromSource("point-shadow-visibility", readText(shaderDir() / "mesh.vert"), fs);
+            INFO((program ? std::string() : program.error().message));
+            REQUIRE(program.has_value());
+            auto g = rd::Mesh::create(*scene.gpu.device, quadData(-10, -10, 10, 10, 0.0f, 0.5f, "probe"));
+            REQUIRE(g.has_value());
+            rd::Mesh probe = std::move(*g);
+            probe.setProgram(*program);
+            probe.setMaterialGroup(scene.shadows->receiverGroup());
+
+            rd::Light point = rd::pointLight({.position = {0, 2, 0}, .range = 20.0f});
+            point.mobility = rd::LightMobility::kStatic;
+            point.shadowMode = rd::ShadowMode::kCached;
+            scene.lights.addLight(point);
+            REQUIRE(scene.lights.upload().has_value());
+            scene.shadows->setLightParams(0, {.spotNear = 0.1f, .spotRange = 20.0f});
+            const rd::ShadowStats s = scene.frame(&probe);
+            CHECK(scene.shadows->lightStatus(0) == rd::ShadowStatus::kRealtime);
+            CHECK(s.views == 6);
+            CHECK(s.pointFaces == 6);
+            CHECK(s.dropped == 0);
+            CHECK(s.viewsUpdated == 6);
+            const rd::ShadowGpuData &data = scene.shadows->gpuData();
+            REQUIRE(data.points.x == 1.0f);
+            CHECK(data.pointParams[0].x == 0.0f);
+            for (std::uint32_t face = 0; face < rd::kPointShadowFaces; ++face)
+            {
+                CHECK(data.pointFaceParams[face].z == 1.0f);
+                CHECK(data.pointFaceParams[face].x == doctest::Approx(rd::pointShadowTanHalf(128, 3)).epsilon(1e-4)); // PCF 1 : garde de 3
+            }
+            for (const auto &[x, z] :
+                 {std::pair{0.0f, 0.0f}, std::pair{6.0f, 0.0f}, std::pair{-6.0f, 0.0f}, std::pair{0.0f, 6.0f}, std::pair{0.0f, -6.0f}})
+            {
+                INFO("shadow at ", x, ", ", z);
+                CHECK(scene.red(x, z) == 0);
+            }
+            // Éclairé : à côté des ombres, et sur les arêtes du cube (diagonales : deux faces se rejoignent), sans fuite ni fausse ombre.
+            for (const auto &[x, z] : {std::pair{6.0f, 2.5f}, std::pair{-6.0f, -2.5f}, std::pair{2.5f, 6.0f}, std::pair{4.0f, 4.0f},
+                                      std::pair{-4.0f, 4.0f}, std::pair{4.0f, -4.0f}, std::pair{-4.0f, -4.0f}, std::pair{1.5f, 1.5f},
+                                      std::pair{-1.5f, -1.5f}})
+            {
+                INFO("lit at ", x, ", ", z);
+                CHECK(scene.red(x, z) == 255);
+            }
+            // Cache : rien ne bouge, rien n'est redessiné.
+            const rd::ShadowStats again = scene.frame(&probe);
+            CHECK(again.viewsUpdated == 0);
+            CHECK(again.cacheHits == 6);
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("Point light shadow in mesh.frag: a sphere shadowed by a point light, forward and forward+ (REN-09, REN-04)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.pointResolution = 128;
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            rd::Mesh sphere = spheresMesh(*scene.gpu.device, {{0, 2, 0}}, 0.6f);
+            const rd::Aabb bounds{{-0.6f, 1.4f, -0.6f}, {0.6f, 2.6f, 0.6f}};
+            REQUIRE(scene.shadows->addMeshCaster(sphere, bounds, rd::CasterMobility::kStatic).has_value());
+            scene.lights.setAmbientLight({1, 1, 1}, 0.0f); // seule la ponctuelle éclaire : à l'ombre, noir
+            rd::Light point = rd::pointLight({0, 4, 0}, {1, 1, 1}, 1.0f, 0.0f, 0.0f);
+            point.shadowMode = rd::ShadowMode::kDynamic;
+            scene.lights.addLight(point);
+            REQUIRE(scene.lights.upload().has_value());
+            for (const bool forwardPlus : {false, true})
+            {
+                INFO("forward+ ", forwardPlus);
+                if (forwardPlus)
+                {
+                    if (!rd::ForwardPlusLighting::supportedBy(scene.gpu.device->capabilities()))
+                    {
+                        MESSAGE("forward+ unsupported by this device: skipped");
+                        break;
+                    }
+                    auto fp = rd::enableForwardPlus(*scene.renderer, *scene.gpu.device, *scene.library, *scene.pipelines, shaderDir());
+                    INFO((fp ? std::string() : fp.error().message));
+                    REQUIRE(fp.has_value());
+                }
+                auto program = scene.shadows->receiverProgramWith(forwardPlus ? rd::forwardPlusDefines() : std::vector<rd::Define>{});
+                INFO((program ? std::string() : program.error().message));
+                REQUIRE(program.has_value());
+                scene.ground.setProgram(*program);
+                scene.shadows->invalidate();
+                scene.frame();
+                CHECK(scene.shadows->lightStatus(0) == rd::ShadowStatus::kRealtime);
+                CHECK(scene.red(0.0f, 0.0f) == 0);   // sous la boule : ombre de la ponctuelle (rayon 1,26 m au sol)
+                CHECK(scene.red(0.5f, -0.5f) == 0);
+                CHECK(scene.red(3.0f, 0.0f) > 60);   // hors de l'ombre : éclairé
+                CHECK(scene.red(-3.0f, 3.0f) > 30);
+                CHECK(scene.red(0.0f, -3.0f) > 60);
+            }
+            rd::disableForwardPlus(*scene.renderer);
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("Wide spot shadow (more than 85 degrees): drawn as the faces of a cube the cone reaches, no longer refused (REN-09, G174)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.pointResolution = 128;
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            scene.lights.setAmbientLight({1, 1, 1}, 0.0f);
+            rd::Mesh spheres = spheresMesh(*scene.gpu.device, {{3, 1, 0}, {0, 1, -3}}, 0.5f);
+            REQUIRE(scene.shadows->addMeshCaster(spheres, rd::Aabb::empty(), rd::CasterMobility::kStatic).has_value());
+            // 100 degrés de l'axe vers le bas : tout le sol et un peu au-dessus de l'horizontale ; aucune face +Y.
+            const float outer = std::cos(glm::radians(100.0f));
+            const float inner = std::cos(glm::radians(95.0f));
+            rd::Light spot = rd::spotLight({0, 2, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, outer, inner, 0.0f, 0.0f); // sans atténuation
+            spot.shadowMode = rd::ShadowMode::kDynamic;
+            scene.lights.addLight(spot);
+            REQUIRE(scene.lights.upload().has_value());
+            const rd::ShadowStats s = scene.frame();
+            CHECK(scene.shadows->lightStatus(0) == rd::ShadowStatus::kRealtime); // kUnsupportedType avant REN-09
+            CHECK(s.pointFaces == 5);
+            CHECK(s.views == 5);
+            CHECK(scene.shadows->gpuData().atlas.z == 0.0f); // pas une vue de projecteur
+            REQUIRE(scene.shadows->gpuData().points.x == 1.0f);
+            CHECK(scene.shadows->gpuData().pointFaceParams[2].z == 0.0f); // face +Y : hors du cône, pas dessinée
+            CHECK(scene.red(6.0f, 0.0f) == 0);  // ombres portées au sol par les faces +X et -Z
+            CHECK(scene.red(0.0f, -6.0f) == 0);
+            CHECK(scene.red(6.0f, 3.0f) > 10);  // éclairé à côté
+            CHECK(scene.red(-6.0f, 0.0f) > 10);
+            CHECK(scene.red(0.0f, 0.0f) > 60);
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("Point light shadows: at most maxPointShadows, faces shrunk to fit the atlas, the faces of a cube updated together (REN-09)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.pointResolution = 512;        // 4 × 6 faces de 512 ne tiennent pas dans 512 x 512 : réduites d'avance
+            settings.maxViewUpdatesPerFrame = 8;   // une lumière (six faces), puis la suivante : elle dépasse le budget, jamais coupée
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            REQUIRE(scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic).has_value());
+            for (int i = 0; i < 5; ++i)
+            {
+                rd::Light point = rd::pointLight({.position = {-8.0f + 4.0f * static_cast<float>(i), 5.0f, 0.0f}, .range = 10.0f});
+                point.shadowMode = rd::ShadowMode::kCached;
+                scene.lights.addLight(point);
+                // Splitmoving demandé : sans effet sur un cube (une seule image par face).
+                scene.shadows->setLightParams(static_cast<std::size_t>(i), {.priority = 4 - i, .spotRange = 20.0f, .splitMoving = true});
+            }
+            REQUIRE(scene.lights.upload().has_value());
+            const rd::ShadowStats first = scene.frame();
+            CHECK(first.views == 24);
+            CHECK(first.pointFaces == 24);
+            CHECK(first.dropped == 0);
+            CHECK(scene.shadows->lightStatus(4) == rd::ShadowStatus::kAtlasFull); // la cinquième, la moins prioritaire
+            CHECK(first.viewsUpdated == 12); // deux cubes entiers : 8 du budget, 4 au-delà pour finir le second
+            CHECK(first.deferred == 12);
+            const auto complete = [&]
+            {
+                const rd::ShadowGpuData &data = scene.shadows->gpuData();
+                for (std::uint32_t p = 0; p < static_cast<std::uint32_t>(data.points.x); ++p)
+                {
+                    for (std::uint32_t face = 0; face < rd::kPointShadowFaces; ++face)
+                    {
+                        const glm::vec4 rect = data.pointFaceRect[p * 6 + face];
+                        const glm::vec4 params = data.pointFaceParams[p * 6 + face];
+                        CHECK(params.z == 1.0f); // une lumière publiée l'est avec ses six faces
+                        const float tile = (rect.z - rect.x) * 512.0f;
+                        CHECK(tile < 512.0f);
+                        CHECK(params.y == doctest::Approx(2.0f * params.x / tile).epsilon(1e-4)); // vue à la taille de la tuile
+                    }
+                }
+            };
+            CHECK(scene.shadows->gpuData().points.x == 2.0f);
+            complete();
+            const rd::ShadowStats second = scene.frame();
+            CHECK(second.viewsUpdated == 12);
+            CHECK(scene.shadows->gpuData().points.x == 4.0f);
+            complete();
+            const rd::ShadowStats third = scene.frame();
+            CHECK(third.viewsUpdated == 0);
+            CHECK(third.cacheHits == 24);
+            scene.gpu.expectNoValidationErrors();
         }
     }
 }

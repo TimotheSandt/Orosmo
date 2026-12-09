@@ -1,7 +1,8 @@
 // REN-06 à REN-08 : partie des ombres SANS dépendance graphique (testable sans GPU). Mobilité des lumières et mode d'ombre (avec le
 // comportement résolu de chaque combinaison), découpage des cascades, ajustement stable d'une cascade (sphère englobante de taille
 // constante, ancrée sur la grille de texels : pas de scintillement quand la caméra bouge ou tourne), matrices des projecteurs,
-// allocateur de l'atlas d'ombres (tuiles carrées en puissances de deux, « buddy »), hachage des listes de casters (cache).
+// faces des ombres omnidirectionnelles (ponctuelles et projecteurs larges, REN-09 : six vues perspectives dans l'atlas), allocateur
+// de l'atlas d'ombres (tuiles carrées en puissances de deux, « buddy »), hachage des listes de casters (cache).
 // Le plugin qui dessine les ombres est `shadow_feature.hpp`.
 #pragma once
 
@@ -45,7 +46,7 @@ enum class ShadowStatus : std::uint8_t
     kRealtime,           // ombre temps réel (Dynamic ou Cached)
     kBakedFallback,      // Baked sur une lumière Static ou Stationary : pas de cuisson (REN-16), repli temps réel en Cached
     kInvalidCombination, // Baked sur une lumière Dynamic (une lumière mobile ne se cuit pas) : repli Dynamic, avertissement
-    kUnsupportedType,    // lumière ponctuelle (cubemaps : REN-09) ou directionnelle au-delà de la première ombrée
+    kUnsupportedType,    // directionnelle au-delà de la première ombrée (ambiante : sans ombre)
     kFaded,              // projecteur au-delà de sa distance de fondu : aucune vue allouée
     kAtlasFull,          // aucune place dans l'atlas, même à la résolution minimale
 };
@@ -111,6 +112,36 @@ ShadowViewFit fitCascade(const CameraShape &camera, float nearDistance, float fa
 inline constexpr float kMaxSpotShadowHalfAngle = 1.4835299f; // 85 degrés
 ShadowViewFit fitSpot(const glm::vec3 &position, const glm::vec3 &direction, float halfAngle, float nearPlane, float farPlane,
                       std::uint32_t resolution) noexcept;
+
+// ── Ombres omnidirectionnelles (REN-09) ───────────────────────────────────────────────────────────────────────────
+// Lumière ponctuelle, ou projecteur de demi-angle au-delà de `kMaxSpotShadowHalfAngle` : six vues perspectives (faces d'un cube)
+// dessinées chacune dans une tuile de l'atlas, comme un projecteur. Faces dans l'ordre +X, -X, +Y, -Y, +Z, -Z ; base de la face f :
+// `forward` (axe), `up`, `right = cross(forward, up)`. Le récepteur (shadow_receiver.glsl) choisit la face par l'axe dominant de
+// (point - lumière) et projette avec la même base : `pointFaceNdc` en est la copie testée sur le CPU.
+inline constexpr std::uint32_t kPointShadowFaces = 6;
+inline constexpr std::uint32_t kAllPointShadowFaces = 0x3Fu; // masque des six faces
+struct PointFaceBasis
+{
+    glm::vec3 forward{0.0f};
+    glm::vec3 up{0.0f};
+    glm::vec3 right{0.0f};
+};
+PointFaceBasis pointFaceBasis(std::uint32_t face) noexcept;
+// Face qui contient la direction `fromLight` (lumière -> point) : axe dominant, à égalité x puis y puis z (même règle que le shader).
+std::uint32_t pointShadowFace(const glm::vec3 &fromLight) noexcept;
+// Tangente du demi-angle d'une face de `resolution` texels : un peu plus de 90 degrés pour qu'une bande de `guardTexels` texels
+// entoure la région où la face est dominante (le PCF et la marge du récepteur ne sortent pas de la tuile près des arêtes du cube).
+float pointShadowTanHalf(std::uint32_t resolution, std::uint32_t guardTexels) noexcept;
+// Vue de la face `face` depuis `position` ; profondeur classique [0, 1] entre `nearPlane` et `farPlane` (bornés comme fitSpot),
+// `texelWorld` à 1 m. Translation en double précision (loin de l'origine, comme fitSpot).
+ShadowViewFit fitPointFace(const glm::vec3 &position, std::uint32_t face, float nearPlane, float farPlane, std::uint32_t resolution,
+                           std::uint32_t guardTexels) noexcept;
+// Coordonnées NDC (x, y dans [-1, 1], y = +1 en haut) de `fromLight` dans la face `face` de demi-angle de tangente `tanHalf` ; z :
+// profondeur le long de l'axe de la face (m). Copie CPU du calcul de shadow_receiver.glsl.
+glm::vec3 pointFaceNdc(const glm::vec3 &fromLight, std::uint32_t face, float tanHalf) noexcept;
+// Faces utiles à un cône d'axe `direction` (sens du faisceau) et de demi-angle `halfAngle` (radians) : celles dont la région dominante
+// (pyramide de 90 degrés) touche le cône. Une ponctuelle (ou un demi-angle d'au moins 180 degrés) : les six (kAllPointShadowFaces).
+std::uint32_t pointShadowFacesForCone(const glm::vec3 &direction, float halfAngle) noexcept;
 
 // Ombre dédiée à un objet : projection orthographique cadrée sur sa sphère englobante (monde), vue depuis la lumière
 // directionnelle (`toLight`). Bord de 5 texels autour de la sphère (PCF et ancrage), centre ancré sur la grille de texels.
