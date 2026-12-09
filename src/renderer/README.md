@@ -430,13 +430,13 @@ le mouvement et la profondeur ; les objets GPU écrivent la profondeur mais pas 
 nul, comme `InstanceRenderer`), donc leur reprojection suppose des objets fixes ; un objet déplacé par `setTransform` peut laisser une
 traînée pendant le TAA.
 
-### Ombres (M5 : REN-06, REN-07, REN-08)
+### Ombres (M5 : REN-06, REN-07, REN-08 ; M10 : REN-09 ponctuelles)
 
 | En-tête | Rôle |
 | --- | --- |
-| `shadows.hpp` | sans GPU : `LightMobility`, `ShadowMode`, `CasterMobility`, `resolveShadowBehavior` (tableau ci-dessous), `cascadeSplits` (schéma pratique), `cameraShapeFrom` (forme de la caméra depuis `FrameData`, jitter ignoré), `fitCascade` (sphère de rayon constant + ancrage sur la grille de texels), `fitSpot`, `atlasTileMatrix`, `ShadowAtlasAllocator` (tuiles carrées en puissances de deux, « buddy », déterministe), `ShadowHash` (FNV-1a) |
-| `shadow_feature.hpp` | `ShadowFeature` (plugin `RenderFeature` « shadows ») : `setLights`, `setLightParams` (priorité, résolution, plans et fondu d'un projecteur), `ShadowSettings` (taille d'atlas, cascades, portée, amortissement, budget, PCF, biais), casters `addMeshCaster(mesh, boîte, mobilité)` et `addObjectCasters(ObjectSet, InstanceRenderer, mobilité)`, `receiverGroup` / `appendReceiverBindings`, `receiverProgram` / `instancedReceiverProgram`, `stats`, `lightStatus`, `gpuData`. **API-26** : programmes récepteurs partagés (une table par (définitions, instancié) : une forme ombrée de plus ne compile plus de programme ni de pipeline, `receiverVariantCount`) ; `prepareCasterPipelines(mesh)` (préchauffage des pipelines d'ombre, seul et instancié) |
-| `shaders/rhi/shadow_receiver.glsl` | `orosmoLightShadow(index, position, normale, vers la lumière, œil)` : rend 1 d'emblée si le dessin ne reçoit pas d'ombre (entrée `flat` `shadowFlags`, emplacement 9, déclarée par `shadow_flags.glsl`, inclus aussi par `mesh.frag`, `mesh_pbr.frag` et `debug_view.frag`, bit 0 : `Mesh::setReceivesShadows(false)` ou `setReceivesShadows(GpuInstance&, false)`, API-24) ; choix de la cascade (la plus fine qui contient le point, PCF compris), décalage normal, biais de pente en mètres, `shadowPcf` (REN-22), fondu ; projecteurs : profondeur recalculée depuis la distance. Groupe 1, bindings 6 (atlas, échantillonneur de comparaison) et 7 (`ShadowGpuData`, std140, vérifié par `static_assert`) |
+| `shadows.hpp` | sans GPU : `LightMobility`, `ShadowMode`, `CasterMobility`, `resolveShadowBehavior` (tableau ci-dessous), `cascadeSplits` (schéma pratique), `cameraShapeFrom` (forme de la caméra depuis `FrameData`, jitter ignoré), `fitCascade` (sphère de rayon constant + ancrage sur la grille de texels), `fitSpot`, faces d'ombre omnidirectionnelle (REN-09 : `pointFaceBasis`, `pointShadowFace`, `pointShadowTanHalf`, `fitPointFace`, `pointFaceNdc`, `pointShadowFacesForCone`), `atlasTileMatrix`, `ShadowAtlasAllocator` (tuiles carrées en puissances de deux, « buddy », déterministe), `ShadowHash` (FNV-1a) |
+| `shadow_feature.hpp` | `ShadowFeature` (plugin `RenderFeature` « shadows ») : `setLights`, `setLightParams` (priorité, résolution, plans et fondu d'un projecteur ou d'une ponctuelle), `ShadowSettings` (taille d'atlas, cascades, portée, amortissement, budget, PCF, biais, `pointResolution`, `maxPointShadows`), casters `addMeshCaster(mesh, boîte, mobilité)` et `addObjectCasters(ObjectSet, InstanceRenderer, mobilité)`, `receiverGroup` / `appendReceiverBindings`, `receiverProgram` / `instancedReceiverProgram`, `stats`, `lightStatus`, `gpuData`. **API-26** : programmes récepteurs partagés (une table par (définitions, instancié) : une forme ombrée de plus ne compile plus de programme ni de pipeline, `receiverVariantCount`) ; `prepareCasterPipelines(mesh)` (préchauffage des pipelines d'ombre, seul et instancié) |
+| `shaders/rhi/shadow_receiver.glsl` | `orosmoLightShadow(index, position, normale, vers la lumière, œil)` : rend 1 d'emblée si le dessin ne reçoit pas d'ombre (entrée `flat` `shadowFlags`, emplacement 9, déclarée par `shadow_flags.glsl`, inclus aussi par `mesh.frag`, `mesh_pbr.frag` et `debug_view.frag`, bit 0 : `Mesh::setReceivesShadows(false)` ou `setReceivesShadows(GpuInstance&, false)`, API-24) ; choix de la cascade (la plus fine qui contient le point, PCF compris), décalage normal, biais de pente en mètres, `shadowPcf` (REN-22), fondu ; projecteurs : profondeur recalculée depuis la distance ; ponctuelles et projecteurs larges (REN-09) : `orosmoPointShadow`, face du cube par l'axe dominant (`orosmoCubeFace`). Groupe 1, bindings 6 (atlas, échantillonneur de comparaison) et 7 (`ShadowGpuData`, std140, vérifié par `static_assert`) |
 | `shaders/rhi/shadow_caster*.vert`, `shadow_caster.frag`, `shadow_tile.*` | casters (maillage : clip × modèle en push constants ; instancié : `GpuInstance` aux emplacements 8 à 11) ; effacement et recopie d'une tuile (le RHI n'a pas de copie de texture à texture : `gl_FragDepth`) |
 
 **Ombres dédiées et deux résolutions (API, lot 14).** `ShadowFeature::setCasterDedicated(caster, groupe, centre, rayon)` : les
@@ -463,7 +463,7 @@ pixel près, vérifié sur la capture de la démo).
 
 Une lumière `Static` qui bouge ou change de couleur, ou `Stationary` qui bouge, est une **violation** : comptée
 (`ShadowStats::mobilityViolations`), avertie dans le journal, et ses vues sont redessinées (l'ombre reste juste). Une lumière ponctuelle
-est `kUnsupportedType` (cubemaps : REN-09), comme une directionnelle au-delà de la première ombrée.
+est ombrée par six vues depuis M10 (REN-09, ci-dessous) ; une directionnelle au-delà de la première ombrée reste `kUnsupportedType`.
 
 **Cascades (REN-07).** Une seule lumière directionnelle ombrée (la première), 1 à 4 cascades sur `[proche, maxDistance]`. Stabilité :
 le rayon de la sphère d'une tranche ne dépend que de la tranche et du champ (pas de l'orientation), le centre et la profondeur sont
@@ -497,8 +497,39 @@ Démo : `apps/demo/bin/debug/main --shadows on` (défaut `off` : captures inchan
 images, puis toutes les 600). Capture : `make demo-capture` (`build/demo-capture/shadows`), référence
 `docs/BASELINE/reference/scene-opengl-demo-shadows-1280x720.png`.
 
+**Ponctuelles et projecteurs larges (M10 L1 : REN-09, G174).** Une lumière ponctuelle ombrée, ou un projecteur de demi-angle au-delà
+de 85 degrés (`kMaxSpotShadowHalfAngle`, que `fitSpot` refuse toujours plutôt que de tronquer le cône), est dessinée en **six vues
+perspectives dans l'atlas existant** (faces d'un cube : +X, -X, +Y, -Y, +Z, -Z ; `pointFaceBasis`, `fitPointFace`), une tuile par face,
+comme un projecteur. Un projecteur large ne demande que les faces que son cône touche (`pointShadowFacesForCone` : 5 faces pour 86 à
+125 degrés vers le bas). Le récepteur (`orosmoPointShadow`) choisit la face par l'axe dominant de (point - lumière) (`pointShadowFace`),
+projette avec la même base (`pointFaceNdc` en est la copie CPU, testée contre les matrices) et compare la profondeur le long de l'axe de
+la face, recalculée comme pour un projecteur. Chaque face couvre un peu plus de 90 degrés (`pointShadowTanHalf` : une **bande de garde**
+de `pcfRadius + 2` texels autour de la région dominante) : le PCF et la marge du récepteur ne sortent jamais de la tuile près des
+arêtes du cube (ni fuite ni fausse ombre aux coutures, test des diagonales).
+
+*Pourquoi six vues dans l'atlas plutôt qu'un cubemap* : tout le reste du plugin s'applique sans changement (allocateur buddy,
+réduction des tailles pour tout faire tenir, budget de mises à jour, cache `Cached` par vue, recopie, culling par vue, casters instanciés,
+transparents REN-39, statistiques), le groupe récepteur garde ses deux liaisons (6 et 7) et ses pipelines, et le RHI n'a besoin
+d'**aucune capacité nouvelle** (pas de cubemap en cible de rendu, de vue par face ni de `samplerCubeShadow` à ajouter pour Vulkan ET
+OpenGL ; règle 4 et 11 respectées sans repli à écrire). Le coût : six tuiles par lumière et un choix de face dans le shader ;
+le filtrage ne traverse pas les arêtes (la bande de garde le rend inutile).
+
+Réglages : `ShadowSettings::pointResolution` (côté d'une face, 512 par défaut ; réduit avec la distance comme un projecteur),
+`maxPointShadows` (au plus `kMaxPointShadows` = 4, les plus prioritaires puis les plus proches ; les autres : `kAtlasFull`) ;
+`LightShadowParams::spotNear` / `spotRange` (plans), `fadeStart` / `fadeEnd`, `priority`, `maxResolution` (par face) valent pour les
+deux. Quand des faces de cubes sont demandées, les tailles sont réduites d'avance pour que toutes les vues tiennent dans l'atlas
+(`fitRequestsInAtlas`, comme pour les deux résolutions). Les faces d'une même lumière sont **mises à jour la même image** (une seule
+pose par lumière pour le récepteur) : la première prend sur le budget, les suivantes aussi tant qu'il en reste, puis le dépassent
+(jusqu'à cinq vues). Données du récepteur : `ShadowGpuData::points`, `pointPosition`, `pointParams`, `pointFaceRect`,
+`pointFaceParams` (avant `dedicated` ; 15 808 octets au total, sous les 16 Ko garantis). Statistique : `ShadowStats::pointFaces`.
+Tests : `tests/renderer/shadow_tests.cpp`, cas `Point shadow faces` (bases, face dominante, vue = `lookAtRH`, projection du shader =
+matrices, garde), `Point shadow faces for a wide spot`, `Point shadow atlas budget` (sans GPU) ; `Point light shadow: spheres all
+around the light` (cinq boules autour de la lumière, ombres exactes dans les six faces, éclairé aux coutures, cache), `Point light shadow
+in mesh.frag` (forward et forward+), `Wide spot shadow`, `Point light shadows: at most maxPointShadows` (OpenGL et Vulkan, validation à 0).
+
 Limites : pas d'ombres de contact (écran ; il faudrait une pré-passe de profondeur) ; pas de fondu entre cascades (bascule nette) ;
-une seule directionnelle ombrée ; pas de ponctuelles (REN-09) ; `Baked` sans cuisson (REN-16) ;
+une seule directionnelle ombrée ; ponctuelles : une seule image par face (pas de deux résolutions, `splitMoving` sans effet), au plus
+quatre, et les plans `spotNear` / `spotRange` ne suivent pas la portée de la lumière (G910) ; `Baked` sans cuisson (REN-16) ;
 le cache d'une cascade est redessiné dès que la caméra se déplace d'un texel (pas de défilement de la tuile) ; casters des deux faces
 (pas de biais matériel : le RHI n'a pas de `depthBias`), biais dans le récepteur ; les casters `Mesh` à données d'instance propres sont
 refusées ; LOD : les deux niveaux d'un fondu sont dessinés dans l'ombre (pas de tramage).

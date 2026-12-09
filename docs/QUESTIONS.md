@@ -942,3 +942,17 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
   - (e) **Le nom « Oro »** : le garder ?
   - (f) **Sources des rendus** : les ranger dans le dépôt (`tools/site-rendus/`) pour qu'un clone puisse refaire les images (G737) ?
   - (g) **Troisième état de la page Fonctionnalités** (2026-12-08, après la fusion du jalon API simple dans `main`) : « Pas encore publié » devient **« Nouveau en 0.8.0 »** (`nouveau`), pour les fonctions de l'API simple, publiées en 0.8.0 mais sans ligne à elles dans `docs/02` ; lots 30 à 42 ajoutés (arrière-plan, `setActive`, minuteries, lumières et lueur, animations, calcul GPU). Autre choix : les passer en « Fait » après avoir ajouté leurs lignes à `docs/02`.
+
+## Propositions de M10 (à confirmer par l'auteur)
+
+- **A129. Ombres des lumières ponctuelles (M10 L1, REN-09, 2026-12-09 ; choix prudents appliqués, à confirmer).**
+  1. **Six vues dans l'atlas plutôt qu'une cubemap** : décision d'architecture non prévue par `docs/03`. Les six faces d'un cube
+     sont des vues perspectives dessinées chacune dans une tuile de l'atlas d'ombres existant ; le récepteur choisit la face par
+     l'axe dominant. Aucune capacité nouvelle du RHI (ni cubemap en cible de rendu, ni `samplerCubeShadow`), tout le plugin
+     (allocation, cache, budget) s'applique tel quel. Réversible : une cubemap pourra remplacer les six tuiles derrière la même
+     API (`ShadowStatus`, `LightShadowParams`, `ShadowSettings::pointResolution`) si le coût des tuiles le demande.
+  2. **API simple : une ponctuelle ne projette pas d'ombre par défaut** (`pointLight(...).setShadow(Shadow::Cast)` la demande),
+     alors que le soleil et le projecteur projettent dès `enableShadows()`. Raison : six images par lumière, et les scènes existantes
+     (plusieurs lampes) garderaient sinon une autre image et un autre coût. Question : la faire projeter par défaut, comme les autres
+     (au plus quatre, les plus proches) ? (G913)
+  3. **Projecteur de plus de 85°** : ombré comme une ponctuelle (faces que le cône touche), plus de journal « pas d'ombre ».

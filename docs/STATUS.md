@@ -32,6 +32,19 @@ Mis à jour pour le site du jalon M15 (vitrine « Argile », 2026-12-04, `feat/M
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
 
+## M10 lot L1 : ombres des lumières ponctuelles et des projecteurs larges (REN-09, G174)
+
+Branche `feat/M10-L1-ombres-ponctuelles` (depuis `milestone/M10`), 2026-12-09. Linux, g++ 13.3, Intel Arc (Mesa, Xe KMD),
+OpenGL et Vulkan. Choix : **six vues perspectives dans l'atlas d'ombres** plutôt qu'une cubemap (aucune capacité nouvelle du RHI ;
+justification : `src/renderer/README.md`, « Ponctuelles et projecteurs larges » ; A129).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| REN-09 ombres des lumières ponctuelles | Partiel (PCSS et ombres d'horizon : M10 L4) | `src/renderer/shadows.cpp` `fitPointFace`, `pointShadowFace`, `pointFaceNdc`, `pointShadowTanHalf` ; `src/renderer/shadow_feature.cpp` `collectRequests` (six faces, `kCubeLayer`), `writeGpuData` (`ShadowGpuData::point*`), budget par lumière entière ; `shaders/rhi/shadow_receiver.glsl` `orosmoPointShadow` ; `tests/renderer/shadow_tests.cpp` : « Point shadow faces: right-handed bases… », « Point shadow atlas budget… » (sans GPU), « Point light shadow: spheres all around the light… » (ombres exactes dans les six faces, éclairé aux arêtes du cube, cache), « Point light shadow in mesh.frag… » (forward et forward+), « Point light shadows: at most maxPointShadows… » (OpenGL et Vulkan, validation à 0) ; `make demo-test` : **1286 / 1286** cas (440 074 assertions) et `test_game_static` OK ; `make check` vert ; démo `--headless` (Vulkan et OpenGL, ombres `on` et `off`) : « Vulkan validation: 0 error/warning message(s) », captures `--ui off --shadows on`, `--scene mixed --shadows on --transparent-shadow dithered` et sans ombres **identiques au pixel** à celles du binaire d'avant le lot, et dans la tolérance (8, 2 %) de `docs/BASELINE/reference/` |
+| G174 projecteur de plus de 85° | Fait | `ShadowFeature::collectRequests` (cône trop large : faces d'un cube, `pointShadowFacesForCone`) ; « Wide spot shadow (more than 85 degrees)… », « Point shadow faces for a wide spot… » |
+| API simple | Fait | `Scene::pointLight(...).setShadow(Shadow::Cast)` (pas par défaut, G913, A129), projecteur large ombré sans avertissement, `pointResolution` des qualités Low et Medium (`src/app/simple.cpp` `shadowSettings`) ; `tests/app/simple_light_tests.cpp` « M10-L1 a point light casts a shadow when asked… » (OpenGL et Vulkan) |
+| Documentation | Fait | `src/renderer/README.md`, `site/src/content/docs/guides/rendu-3d/ombres.md` (« Lumières ponctuelles et projecteurs larges »), `guides/application/api-simple.mdx`, `reference/api-simple.md`, `interne/renderer.md` ; `docs/GAPS.md` G156 mis à jour, G174 fermé, G910 à G913 |
+
 ## M15 : site vitrine et documentation (A78, A114)
 
 Branche `feat/M15-site` (depuis `feat/API-28-29-integration`), 2026-12-04. Linux, Node 24.20.0, npm 11.19.0, Docker,
