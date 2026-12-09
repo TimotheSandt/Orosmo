@@ -1555,7 +1555,8 @@ TEST_SUITE("renderer/shadows-gpu")
             {
                 INFO("point light ", point);
                 rd::Light light = point ? rd::pointLight({.position = {-1.0f, 8.0f, 0.0f}, .range = 30.0f})
-                                        : rd::spotLight({-1, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(55.0f)), 0.95f, 0.0f, 0.0f);
+                                        : rd::spotLight({-1, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(55.0f)), 0.95f,
+                                                        0.0f, 0.0f);
                 light.shadowMode = rd::ShadowMode::kDynamic;
                 if (scene.lights.lights().empty())
                 {
@@ -1635,8 +1636,9 @@ TEST_SUITE("renderer/shadows-gpu")
             CHECK((scene.shadows->setObjectDedicated(*meshCaster, hero, 3, {-4, 2, 0}, 1.5f).error().code ==
                    orosmo::core::ErrorCode::kInvalidArgument));
             scene.shadows->removeCaster(*meshCaster);
-            CHECK((scene.shadows->setObjectDedicated(casters, {99, 0}, 3, {-4, 2, 0}, 1.5f).error().code == orosmo::core::ErrorCode::kNotFound));
-            CHECK((scene.shadows->setObjectDedicated(casters, hero, 3, {-4, 2, 0}, 0.0f).error().code == orosmo::core::ErrorCode::kInvalidArgument));
+            using orosmo::core::ErrorCode;
+            CHECK((scene.shadows->setObjectDedicated(casters, {99, 0}, 3, {-4, 2, 0}, 1.5f).error().code == ErrorCode::kNotFound));
+            CHECK((scene.shadows->setObjectDedicated(casters, hero, 3, {-4, 2, 0}, 0.0f).error().code == ErrorCode::kInvalidArgument));
             REQUIRE(scene.shadows->setObjectDedicated(casters, hero, 3, {-4, 2, 0}, 1.5f).has_value());
             s = scene.frame();
             CHECK(s.dedicatedViews == 1);
@@ -1782,7 +1784,8 @@ TEST_SUITE("renderer/shadows-gpu")
             std::vector<rd::Mesh> balls;
             for (int i = 0; i < 8; ++i)
             {
-                balls.push_back(spheresMesh(*scene.gpu.device, {{-7.0f + 2.0f * static_cast<float>(i), 1.5f, -3.0f + static_cast<float>(i % 3) * 3.0f}}, 0.6f));
+                const glm::vec3 at(-7.0f + 2.0f * static_cast<float>(i), 1.5f, -3.0f + static_cast<float>(i % 3) * 3.0f);
+                balls.push_back(spheresMesh(*scene.gpu.device, {at}, 0.6f));
             }
             std::vector<rd::ShadowFeature::CasterId> ids;
             for (std::size_t i = 0; i < balls.size(); ++i)
@@ -1796,7 +1799,8 @@ TEST_SUITE("renderer/shadows-gpu")
             rd::ProfilerGpuTimerFactory timers(*scene.gpu.device);
             orosmo::core::Profiler::SetGpuTimerFactory(&timers);
             const std::string prefix = scene.renderer->renderGraph().profilePrefix();
-            const auto ms = [&](const char *pass) { return std::chrono::duration<double, std::milli>(orosmo::core::Profiler::GetLastTime(prefix + pass)).count(); };
+            const auto ms = [&](const char *pass)
+            { return std::chrono::duration<double, std::milli>(orosmo::core::Profiler::GetLastTime(prefix + pass)).count(); };
             // `bump` : une autre révision à chaque image, comme un modèle animé : ses vues sont redessinées à chaque image. Chaque
             // image est attendue (`waitIdle`) : sa mesure est lue tout de suite ; le GPU peut être partagé : 40 images par cas,
             // médiane des 10 dernières lectures.

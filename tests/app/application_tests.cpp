@@ -1025,9 +1025,9 @@ TEST_SUITE("app/application-gpu")
             std::vector<scn::Entity> agents;
             for (std::uint32_t i = 0; i < 3; ++i)
             {
-                agents.push_back(a.spawn(app::AnimatedModelComponent{.model = *arm, .mode = app::DrawMode::kCrowd, .clip = 0, .time = 0.25f * static_cast<float>(i),
-                                                                     .castShadows = true},
-                                         {.position = {-2.0 + 2.0 * i, 0.0, 0.0}}));
+                const app::AnimatedModelComponent agent{
+                    .model = *arm, .mode = app::DrawMode::kCrowd, .clip = 0, .time = 0.25f * static_cast<float>(i), .castShadows = true};
+                agents.push_back(a.spawn(agent, {.position = {-2.0 + 2.0 * i, 0.0, 0.0}}));
                 REQUIRE_FALSE(agents.back().isNull());
             }
             const auto component = [&a](scn::Entity e) { return a.world().get(e, a.components().animatedModel); };

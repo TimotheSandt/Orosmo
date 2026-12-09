@@ -174,7 +174,8 @@ TEST_SUITE("app/simple/gpu")
                     s.plane({.size = {20.0f, 1.0f, 20.0f}});
                     for (int i = 0; i < 2; ++i)
                     {
-                        boxes[i] = s.cube({.position = {i == 0 ? -3.0f : 3.0f, 1.2f, 0.0f}, .size = {0.5f, 2.0f, 0.5f}, .color = Color::grey});
+                        const float x = i == 0 ? -3.0f : 3.0f;
+                        boxes[i] = s.cube({.position = {x, 1.2f, 0.0f}, .size = {0.5f, 2.0f, 0.5f}, .color = Color::grey});
                         boxes[i].setInstanced(false); // drawn alone, same size and colour
                     }
                     if (hero >= 0)
@@ -260,7 +261,8 @@ TEST_SUITE("app/simple/gpu")
             CHECK(d.stats().dedicatedViews == 1);
             // The frame holds the elbow, 3 m aside : radius of the view = texel × (side - 10) / 2.
             const auto &shadows = *d.application->shadows();
-            const float radius = shadows.gpuData().dedicated[0].params.x * static_cast<float>(shadows.settings().dedicatedResolution - 10u) * 0.5f;
+            const float side = static_cast<float>(shadows.settings().dedicatedResolution - 10u);
+            const float radius = shadows.gpuData().dedicated[0].params.x * side * 0.5f;
             CHECK(radius > 1.5f);
             // The shadow of the moved part (x from 2.75 to 3.25 m), out of the rest frame : there with the cascades, there with the
             // dedicated shadow (columns from x = 2 m).
