@@ -5,6 +5,7 @@
 #include <orosmo/anim/crowd.hpp>
 #include <orosmo/assets/render_model.hpp>
 #include <orosmo/core/log.hpp>
+#include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/culling.hpp>
 #include <orosmo/renderer/instance_batch.hpp>
 #include <orosmo/renderer/instance_renderer.hpp>
@@ -77,6 +78,26 @@ renderer::Light toLight(const LightComponent &c, const scene::Transform &t)
                                      .range = c.range,
                                      .outerAngleDegrees = c.outerAngleDegrees,
                                      .innerAngleDegrees = c.innerAngleDegrees});
+        break;
+    case renderer::LightType::kRect:
+        light = renderer::rectLight({.position = position,
+                                     .direction = direction,
+                                     .widthAxis = rotated(t, c.widthAxis, {1.0f, 0.0f, 0.0f}),
+                                     .width = c.width,
+                                     .height = c.height,
+                                     .color = c.color,
+                                     .intensity = c.intensity,
+                                     .range = c.range,
+                                     .twoSided = c.twoSided});
+        break;
+    case renderer::LightType::kDisk:
+        light = renderer::diskLight({.position = position,
+                                     .direction = direction,
+                                     .radius = c.width * 0.5f,
+                                     .color = c.color,
+                                     .intensity = c.intensity,
+                                     .range = c.range,
+                                     .twoSided = c.twoSided});
         break;
     default:
         light = renderer::directionalLight({.direction = direction, .color = c.color, .intensity = c.intensity});
