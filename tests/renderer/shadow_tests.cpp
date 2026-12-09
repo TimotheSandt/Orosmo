@@ -1483,11 +1483,13 @@ void main()
     return probe;
 }
 
-// Messages du journal depuis `after` qui contiennent `text` (un doublon regroupé compte autant de fois qu'il a été écrit).
-std::size_t logged(std::uint64_t after, const std::string &text)
+// Nombre total d'écritures gardées au journal d'un message qui contient `text` (un doublon regroupé compte autant de fois qu'il a
+// été écrit). À comparer avant / après : un doublon écrit à moins de 3 s d'un message identique est regroupé sur l'ANCIEN
+// enregistrement (`repetition` augmente, pas de nouveau numéro d'ordre), invisible pour `RecordsSince(après)`.
+std::size_t logged(const std::string &text)
 {
     std::size_t count = 0;
-    for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(after))
+    for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(0))
     {
         if (record.message.find(text) != std::string::npos)
         {
@@ -1655,6 +1657,7 @@ TEST_SUITE("renderer/shadows-gpu")
             CHECK(s.drawCalls == 2);
             CHECK(s.casterInstances == 4);
             CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+
             scene.gpu.expectNoValidationErrors();
             scene.renderer.reset(); // le plugin référence les objets et les maillages : détruit avant eux
         }
@@ -1735,32 +1738,32 @@ TEST_SUITE("renderer/shadows-gpu")
             REQUIRE(scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic).has_value());
             scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
             const std::string warning = "is too small for the shadow sizes asked";
-            const std::uint64_t start = orosmo::core::Logger::LastSequence();
+            const std::size_t start = logged(warning);
             for (int i = 0; i < 3; ++i)
             {
                 CHECK(scene.frame().shrunkViews == 0);
             }
-            CHECK(logged(start, warning) == 0);
+            CHECK(logged(warning) - start == 0);
             // Deux images de 512 par cascade : quatre fois la place de l'atlas.
             scene.shadows->setLightParams(0, {.maxResolution = 512, .splitMoving = true, .movingResolution = 512});
             for (int i = 0; i < 4; ++i)
             {
                 CHECK(scene.frame().shrunkViews > 0);
             }
-            CHECK(logged(start, warning) == 1);
-            const std::uint64_t later = orosmo::core::Logger::LastSequence();
+            CHECK(logged(warning) - start == 1);
+            const std::size_t later = logged(warning);
             scene.shadows->setLightParams(0, {.maxResolution = 256, .splitMoving = true, .movingResolution = 256}); // tient juste
             for (int i = 0; i < 3; ++i)
             {
                 CHECK(scene.frame().shrunkViews == 0);
             }
-            CHECK(logged(later, warning) == 0);
+            CHECK(logged(warning) - later == 0);
             scene.shadows->setLightParams(0, {.maxResolution = 512, .splitMoving = true, .movingResolution = 256});
             for (int i = 0; i < 3; ++i)
             {
                 CHECK(scene.frame().shrunkViews > 0);
             }
-            CHECK(logged(later, warning) == 1); // de nouveau, une fois : les réductions ont changé
+            CHECK(logged(warning) - later == 1); // de nouveau, une fois : les réductions ont changé
             CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
             scene.gpu.expectNoValidationErrors();
         }
