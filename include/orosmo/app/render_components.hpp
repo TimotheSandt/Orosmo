@@ -18,6 +18,7 @@
 #include <orosmo/core/math.hpp>
 #include <orosmo/core/reflection.hpp>
 #include <orosmo/core/resources.hpp>
+#include <orosmo/renderer/glow_light.hpp>
 #include <orosmo/renderer/light.hpp>
 
 #include <array>
@@ -80,6 +81,12 @@ struct MeshRenderer
     // ; rugosité < 0 : non réglés (0,5 ; 0, comme avant). `kSingle` seulement ; sans effet sur un matériau PBR (qui a les siens).
     float roughness = -1.0f;
     float metallic = 0.0f;
+    // M10 L5 (REN-43) : sa lueur (`glow`, ou l'émission de son matériau PBR quand `glow.w` est nul) éclaire aussi les autres
+    // objets, par des lumières refaites à chaque image (`renderer::glowLights`, dans le budget de `SceneRenderSystem`), sans ombre.
+    // `glowShape` : la forme qu'elles imitent, dans le repère du maillage (taille propre comprise) ; `kAuto` : d'après sa boîte et
+    // son aire. `kSingle` et visible seulement, comme `glow`. Défaut : non (image inchangée).
+    bool glowLights = false;
+    renderer::GlowShape glowShape = renderer::GlowShape::kAuto;
 };
 
 // Lumière. Position : celle de l'entité (Transform monde) ; `direction` (sens de PROPAGATION, comme les fabriques d'A75.10) est
@@ -142,6 +149,9 @@ struct AnimatedModelComponent
     // API-40 : comme `MeshRenderer::glow`, posé sur chaque maillage du modèle à chaque dessin (w > 0 : remplace l'émission de ses
     // matériaux ; 0 : ils gardent la leur). `kSingle` seulement (une foule garde l'émission de ses matériaux : G861).
     core::Vec4 glow{0.0f};
+    // M10 L5 (REN-43) : comme `MeshRenderer::glowLights` : un seul maillage qui émet donne la forme de sa boîte (`kAuto`), plusieurs
+    // une ponctuelle au centre de leurs boîtes, de leur aire et de leur émission moyenne. `kSingle` seulement.
+    bool glowLights = false;
 };
 
 // Noms d'enregistrement dans le `scene::World` (registerRenderComponents).
@@ -168,6 +178,11 @@ template <> struct orosmo::core::EnumNames<orosmo::app::DrawMode>
     static constexpr std::array<const char *, 3> names{"single", "instanced", "crowd"};
 };
 
+template <> struct orosmo::core::EnumNames<orosmo::renderer::GlowShape>
+{
+    static constexpr std::array<const char *, 6> names{"auto", "plane", "disk", "box", "sphere", "point"};
+};
+
 template <> struct orosmo::core::EnumNames<orosmo::renderer::LightType>
 {
     static constexpr std::array<const char *, 7> names{"none", "ambient", "directional", "point", "spot", "rect", "disk"};
@@ -183,7 +198,9 @@ template <> struct orosmo::core::Reflect<orosmo::app::MeshRenderer>
                                field("castShadows", &T::castShadows), field("staticShadow", &T::staticShadow),
                                field("shadowModel", &T::shadowModel), field("dedicatedCenter", &T::dedicatedCenter),
                                field("dedicatedRadius", &T::dedicatedRadius), field("receiveShadows", &T::receiveShadows),
-                               field("size", &T::size), field("color", &T::color), field("glow", &T::glow));
+                               field("size", &T::size), field("color", &T::color), field("glow", &T::glow),
+                               field("glowLights", &T::glowLights, {}, "its glow lights the other objects"),
+                               field("glowShape", &T::glowShape));
     }
 };
 
@@ -228,6 +245,7 @@ template <> struct orosmo::core::Reflect<orosmo::app::AnimatedModelComponent>
         return std::make_tuple(field("model", &T::model), field("mode", &T::mode), field("clip", &T::clip), field("time", &T::time),
                                field("visible", &T::visible), field("castShadows", &T::castShadows), field("shadowModel", &T::shadowModel),
                                field("dedicatedCenter", &T::dedicatedCenter), field("dedicatedRadius", &T::dedicatedRadius),
-                               field("receiveShadows", &T::receiveShadows), field("glow", &T::glow));
+                               field("receiveShadows", &T::receiveShadows), field("glow", &T::glow),
+                               field("glowLights", &T::glowLights, {}, "its glow lights the other objects"));
     }
 };

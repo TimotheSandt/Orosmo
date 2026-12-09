@@ -85,13 +85,18 @@ struct SceneRenderStats
     std::uint32_t modelDraws = 0;       // API-26 : appels de dessin de ces modèles (un par nœud et primitive)
     std::uint32_t crowds = 0;           // foules dessinées (une par modèle `kCrowd`)
     std::uint32_t crowdAgents = 0;
-    std::uint32_t lights = 0;      // lumières envoyées par le dernier `update` (ambiante non comptée)
+    std::uint32_t lights = 0;      // lumières envoyées par le dernier `update` (ambiante non comptée ; objets lumineux compris)
     std::uint32_t skipped = 0;     // poignée vide ou périmée, clip hors limites, foule non prise en charge
     std::uint32_t shadowCasters = 0; // casters inscrits par le système (une entité `kInstanced` compte pour un)
     std::uint32_t instancedCasters = 0; // API-26 : entités `kInstanced` dont l'ombre est dessinée par instances
     // API-40 : entités visibles qui brillent, vues par le dernier `update` : lueur propre (`glow`, `kSingle`) ou modèle dont un
     // matériau émet (sans lueur qui le remplace). Lu par le bloom automatique de l'application (`Application::setBloom`).
     std::uint32_t glowing = 0;
+    // M10 L5 (REN-43) : lumières faites par le dernier `update` pour les objets lumineux (`glowLights`, comptées dans `lights`),
+    // objets ramenés à une ponctuelle et objets sans lumière, faute de budget (`setGlowLightBudget`).
+    std::uint32_t glowLights = 0;
+    std::uint32_t glowReduced = 0;
+    std::uint32_t glowDropped = 0;
 };
 
 class SceneRenderSystem
@@ -119,6 +124,12 @@ class SceneRenderSystem
     // `kInstanced` : entrée de l'InstanceRenderer, pipeline de la passe de la scène, pipelines des vues d'ombre. Leur première
     // entité ne compile alors plus rien. Un maillage qui ne s'instancie pas ou un échec est passé (journalisé).
     void prepare(std::span<const core::Handle<renderer::Mesh>> meshes);
+    // M10 L5 (REN-43) : objets lumineux qui éclairent les autres (`MeshRenderer::glowLights`, `AnimatedModelComponent::glowLights`).
+    // À chaque `update`, leurs lumières (renderer::glowLights : surfaces de REN-42, ponctuelles ; sans ombre) sont ajoutées APRÈS
+    // celles des composants `LightComponent`, dans la limite de ce budget (défaut renderer::kDefaultGlowLightBudget ; 0 : aucune) :
+    // une lumière par objet d'abord, par puissance décroissante, puis la forme complète si le budget le permet, sinon une ponctuelle.
+    void setGlowLightBudget(std::uint32_t lights) noexcept;
+    std::uint32_t glowLightBudget() const noexcept;
 
     renderer::LightManager &lights() noexcept;
     const RenderComponentTypes &types() const noexcept;
