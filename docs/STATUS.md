@@ -91,6 +91,32 @@ couche, 0 infraction d'isolation, 160 en-têtes autonomes) ; ASan + UBSan depuis
 aucun autre ici) appliqué aux quatre fichiers C++ neufs seulement (les fichiers existants ne sont pas au format de cette version :
 G135).
 
+## M10 lot L5 : objets lumineux qui éclairent (REN-43, A133)
+
+Branche `feat/M10-L5-objets-lumineux` (depuis `milestone/M10`, après L2 et L3), 2026-12-09. Linux x64, g++ 13.3, Mesa, Intel Arc,
+OpenGL 4.6 et Vulkan 1.3. **REN-43 : Absent → Partiel** (formes simples par les lumières de surface de L2, maillages quelconques
+approchés ; le reste par l'éclairage global, L6). Choix à confirmer : A133 ; limites : G930 à G934 ; G862 traité en partie.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Conversion forme → lumières | Fait | `include/orosmo/renderer/glow_light.hpp`, `src/renderer/glow_light.cpp` (`GlowSource`, `GlowShape`, `appendGlowLights`, `glowArea`, `glowPower`, `glowPointLight`) : plan et disque → lumières de surface à une face par face émettrice (deux dos à dos s'il est double face), cube → une par face, sphère → ponctuelle de même aire, maillage plat → rectangle à deux faces, autre → ponctuelle de même aire au centre de sa boîte ; suite `renderer/glow-light` (`tests/renderer/glow_light_tests.cpp`) : taille, orientation (tournée, étirée), aire (ellipsoïde à 1,1 %) |
+| Intensité | Fait | émission (couleur × force) = intensité des lumières de surface : un point blanc sous un plan reçoit émission × facteur de forme (à 3 % du rectangle de référence) ; sphère : émission × r² / d² (à 3 %, d = 1 à 3 m) ; ponctuelle de rayon équivalent pour un maillage (aire `Mesh::localArea`, déformée par \|det\|^(2/3)) |
+| Pas d'auto-éclairage | Fait | lumières à une face posées `kGlowLightOffset` × (1 + demi-taille) devant chaque face, tournées vers l'extérieur ; tests : apport nul (≤ 1e-6) en 54 points des six faces d'un cube tourné et étiré, et sur un plan (dedans, bord, coin, deux faces) ; GPU : le pixel du cube lumineux ne change pas (±2) quand son choix est activé. Les lumières ne projettent pas d'ombre (`ShadowMode::kNone`, G930) |
+| Budget et repli | Fait | `renderer::glowLights(sources, budget, out)` : une lumière par objet d'abord (puissance décroissante, ordre stable), puis la forme complète, sinon une ponctuelle de même aire, au-delà rien (`GlowLightStats`) ; cas « budget… » (15, 9, 4, 2, 0 lumières ; même entrée, mêmes lumières) ; `SceneRenderSystem::setEmissiveLightBudget` (32 par défaut), `SceneRenderStats::glowLights`, `emissiveReduced`, `emissiveDropped` |
+| Suivi à chaque image | Fait | `SceneRenderSystem::update` (`collectGlowSources`, `src/app/scene_render_system.cpp`) : `MeshRenderer::emissiveLighting` / `emissiveShape`, `AnimatedModelComponent::emissiveLighting` (réfléchis) ; lumières ajoutées après celles des `LightComponent` ; caché, inactif, sans lueur ou `kInstanced` : aucune |
+| Émission du matériau ou de sa carte | Fait (moyenne : G931) | `drawEmission` : lueur, ou facteur d'émission × `Texture::average()` de la carte (`include/orosmo/renderer/texture.hpp`, au plus 64 × 64 texels, RGBA8) ; `RenderModel::meshMaterial` ; cas GPU « a mesh knows its area and a texture its average colour » (Vulkan et OpenGL) |
+| API simple (un seul choix) | Fait | `Entity::setEmissiveLighting(bool)` / `emissiveLighting()`, `Scene::setEmissiveLighting` / `emissiveLightingOf`, `Glow::emissiveLighting` (`include/orosmo/app/simple.hpp`) ; refusé sur une lumière (message) |
+| Plan lumineux au-dessus d'un sol (OpenGL et Vulkan) | Fait | `tests/app/simple_glow_light_tests.cpp` (suite `app/simple/gpu`) : sol noir sans le choix (≤ 2/255 autour du panneau), éclairé avec (> 40/255), deux lumières ; déplacé, le sol s'assombrit, revenu, la même image ; `removeGlow`, `setVisible(false)`, `setActive(false)`, `setEmissiveLighting(false)` : noir ; `Glow::emissiveLighting` à la création ; cube qui rougit le sol ; panneau glTF qui émet (2 lumières) ; budget 2 puis 1 ; validation à 0 |
+| Désactivé par défaut (règle 2) | Fait | `emissiveLighting` faux par défaut : aucune source, aucune lumière ajoutée (`stats().emissiveLights == 0`) ; démo (n'active pas le choix) : Vulkan, « Vulkan validation: 0 error/warning message(s) » ; OpenGL : aucun message `GL_KHR_debug` |
+
+Commandes (2026-12-09, après fusion de `origin/milestone/M10` avec L1 et L3) :
+- `make demo-test TEST_ARGS='--test-case=*REN-43*'` : 9 cas (7 de `renderer/glow-light`, 2 de `app/simple/gpu`), OpenGL et Vulkan, verts.
+- `make demo-test` : **1314 cas, 1314 passés, 441 310 assertions** ; `test_game_static` OK.
+- ASan + UBSan : construit depuis un arbre propre, passage arrêté avant la fin (règle de l'auteur du 2026-12-09 : la suite complète et les sanitizers font foi en CI, 5 plateformes).
+- `make check` : vert (couches 0 violation, isolation des API 0 infraction, 162 en-têtes autonomes, maths déterministes, jeu statique).
+- `make all-debug` puis `apps/demo/bin/debug/main --headless --capture <dossier>` : « Vulkan validation: 0 error/warning message(s) » ;
+  `--api opengl` : aucun message.
+
 ## M10 lot L4 : pénombre variable (PCSS, REN-09)
 
 Branche `feat/M10-L4-pcss` (depuis `milestone/M10`), 2026-12-09. Linux x64, g++ 13.3, Mesa 26.1.6, Intel Arc (MTL), OpenGL 4.6 et
@@ -118,6 +144,10 @@ couche, 0 infraction d'isolation, 161 en-têtes autonomes) ; démo `--headless -
 locale, lancée pendant que trois autres lots testaient sur le même GPU, a donné 1315 / 1317 cas (2 échecs non identifiés, la
 sortie était filtrée) ; selon la règle du 2026-12-09, la suite complète et ASan + UBSan sont laissés à la CI (5 plateformes), qui
 fait foi.
+
+Corrections après la CI et la revue revuo de la PR #88 : seuil du test de pénombre de l'API simple ramené à 20 pixels (Mesa
+llvmpipe en change 30) ; `softSun.x` écrit aussi depuis la vue mobile des cascades ; `--soft-shadows` ignore la casse. Tests
+ciblés verts (`shadows-pcss` 4 cas, `M10-L4` API simple, options de la démo) et `make check` vert.
 
 ## M15 : site vitrine et documentation (A78, A114)
 

@@ -169,6 +169,25 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
             const float *p = data.vertices.data() + v * floats;
             mesh.localBounds_.merge(Aabb{{p[0], p[1], p[2]}, {p[0], p[1], p[2]}});
         }
+        // M10 L5 : aire des triangles (indexés, sinon sommets pris trois par trois) ; un index hors limites est ignoré.
+        const auto corner = [&](std::size_t v)
+        {
+            const float *q = data.vertices.data() + v * floats;
+            return glm::dvec3(q[0], q[1], q[2]);
+        };
+        const std::size_t corners = data.indices.empty() ? vertexCount : data.indices.size();
+        double area = 0.0;
+        for (std::size_t t = 0; t + 2 < corners; t += 3)
+        {
+            const std::size_t a = data.indices.empty() ? t : data.indices[t];
+            const std::size_t b = data.indices.empty() ? t + 1 : data.indices[t + 1];
+            const std::size_t c = data.indices.empty() ? t + 2 : data.indices[t + 2];
+            if (a < vertexCount && b < vertexCount && c < vertexCount)
+            {
+                area += 0.5 * glm::length(glm::cross(corner(b) - corner(a), corner(c) - corner(a)));
+            }
+        }
+        mesh.localArea_ = static_cast<float>(area);
     }
     mesh.device_ = &device;
     if (auto r = mesh.uploadTransform(); !r)
@@ -413,6 +432,7 @@ void Mesh::reset() noexcept
     program_.reset();
     instancedProgram_.reset();
     localBounds_ = Aabb::empty();
+    localArea_ = 0.0f;
     material_.reset();
     pushConstants_.clear();
     device_ = nullptr;
@@ -448,6 +468,7 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(program_, other.program_);
     std::swap(instancedProgram_, other.instancedProgram_);
     std::swap(localBounds_, other.localBounds_);
+    std::swap(localArea_, other.localArea_);
     std::swap(material_, other.material_);
     std::swap(pushConstants_, other.pushConstants_);
     std::swap(position_, other.position_);
