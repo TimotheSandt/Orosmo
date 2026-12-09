@@ -2,7 +2,9 @@
 #include <orosmo/app/scene_render_system.hpp>
 
 #include <orosmo/anim/animated_model.hpp>
+#include <orosmo/anim/clip.hpp>
 #include <orosmo/anim/crowd.hpp>
+#include <orosmo/anim/pose.hpp>
 #include <orosmo/assets/render_model.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/renderer/area_light.hpp>
@@ -55,6 +57,29 @@ std::pair<core::Vec3, float> posedSphere(anim::AnimatedModel &model, const core:
     if (!box.valid())
         return {center, radius};
     return {box.center(), std::max(box.radius(), 0.01f)};
+}
+
+// M10 L8 (G620) : éléments du RenderModel que CrowdRenderer dessine (crowd.cpp) : nœud skinné, primitive à influences, un par
+// maillage. Une pièce rigide n'est pas dans la foule : la copie posée d'un membre ne la projette pas non plus.
+std::vector<std::size_t> crowdDrawnItems(const anim::AnimatedModel &model)
+{
+    const assets::Model &source = model.model();
+    const assets::RenderModel &render = model.renderModel();
+    std::vector<std::size_t> out;
+    std::vector<char> seen(render.meshCount(), 0);
+    for (std::size_t i = 0; i < render.items().size(); ++i)
+    {
+        const assets::RenderModel::Item &item = render.items()[i];
+        if (item.node < 0 || static_cast<std::size_t>(item.node) >= source.nodes.size() ||
+            source.nodes[static_cast<std::size_t>(item.node)].skin < 0 || item.mesh >= seen.size() || seen[item.mesh] != 0)
+            continue;
+        const assets::RenderModel::MeshSource &src = render.meshSource(item.mesh);
+        if (source.meshes[src.mesh].primitives[src.primitive].joints.empty())
+            continue;
+        seen[item.mesh] = 1;
+        out.push_back(i);
+    }
+    return out;
 }
 
 glm::mat4 worldMatrix(const scene::Transform &transform) { return scene::relativeMatrix(transform, core::WorldPosition{}); }
@@ -288,7 +313,9 @@ struct SceneRenderSystem::Impl
         core::Handle<anim::AnimatedModel> source;
         std::unique_ptr<anim::AnimatedModel> model;
         std::vector<renderer::ShadowFeature::CasterId> ids;
+        std::vector<std::size_t> items; // élément du RenderModel de chaque caster (ceux que la foule dessine)
         bool used = true;
+        anim::Pose rest;                // pose de repos de la copie (base de l'échantillonnage du clip)
     };
     std::vector<CrowdShadow> crowdShadows;
     std::vector<std::unique_ptr<anim::AnimatedModel>> retiredCrowdShadows; // détruites au `update` suivant, GPU au repos
@@ -340,15 +367,24 @@ struct SceneRenderSystem::Impl
                                 failure = std::unexpected(copy.error());
                                 return;
                             }
-                            crowdShadows.push_back({key, c.model, std::move(*copy), {}, true});
+                            anim::Pose rest = anim::restPose((*copy)->model());
+                            crowdShadows.push_back({key, c.model, std::move(*copy), {}, {}, true, std::move(rest)});
                             it = std::prev(crowdShadows.end());
                         }
                         it->used = true;
-                        anim::Playback playback;
-                        playback.clip = source->clips()[c.clip].name();
-                        playback.time = c.time;
-                        playback.paused = true;
-                        if (auto posed = it->model->setPlayback(playback); !posed)
+                        // Le clip par son INDICE, échantillonné comme CrowdRenderer::setAgents (temps ramené dans le clip) : deux
+                        // animations du même nom restent distinctes, l'ombre suit le corps dessiné.
+                        const anim::Clip &clip = it->model->clips()[c.clip];
+                        float t = clip.duration() > 0.0f ? std::fmod(c.time, clip.duration()) : 0.0f;
+                        if (t < 0.0f)
+                            t += clip.duration();
+                        anim::Pose pose = it->rest;
+                        if (auto sampled = clip.sample(t, pose); !sampled)
+                        {
+                            failure = sampled;
+                            return;
+                        }
+                        if (auto posed = it->model->setPose(pose); !posed)
                             failure = posed;
                     });
         for (auto it = crowdShadows.begin(); it != crowdShadows.end();)
@@ -374,24 +410,29 @@ struct SceneRenderSystem::Impl
         anim::AnimatedModel &model = *it->model;
         model.setTransform(world);
         if (it->ids.empty())
-            for (const auto &item : model.renderModel().items())
+            for (const std::size_t i : crowdDrawnItems(model))
             {
+                const auto &item = model.renderModel().items()[i];
                 auto id =
                     shadows->addMeshCaster(model.renderModel().mesh(item.mesh), renderer::Aabb::empty(), renderer::CasterMobility::kMovable);
                 if (!id)
                     return std::unexpected(id.error());
                 it->ids.push_back(*id);
+                it->items.push_back(i);
             }
         const auto [center, radius] = posedSphere(model, c.dedicatedCenter, c.dedicatedRadius);
         const Dedicated d = dedicatedOf(entity, world, center, radius);
         const std::uint64_t revision = model.poseHash();
-        for (std::size_t i = 0; i < it->ids.size() && i < model.renderModel().drawCount(); ++i)
+        for (std::size_t k = 0; k < it->ids.size(); ++k)
         {
-            if (auto set = shadows->setCasterPlacement(it->ids[i], model.renderModel().itemMatrix(i)); !set)
+            const std::size_t i = it->items[k];
+            if (i >= model.renderModel().drawCount())
+                continue;
+            if (auto set = shadows->setCasterPlacement(it->ids[k], model.renderModel().itemMatrix(i)); !set)
                 return set;
-            if (auto set = shadows->setCasterRevision(it->ids[i], revision); !set)
+            if (auto set = shadows->setCasterRevision(it->ids[k], revision); !set)
                 return set;
-            if (auto set = shadows->setCasterDedicated(it->ids[i], d.group, d.center, d.radius); !set)
+            if (auto set = shadows->setCasterDedicated(it->ids[k], d.group, d.center, d.radius); !set)
                 return set;
         }
         return {};

@@ -1064,6 +1064,84 @@ TEST_SUITE("app/application-gpu")
         }
     }
 
+    // M10 L8 (G620) : la copie posée d'un membre de foule suit CE QUE la foule dessine : le clip par son indice (deux animations du
+    // même nom restent distinctes), et seulement les éléments skinnés (une pièce rigide n'est pas dans la foule, elle ne projette pas).
+    TEST_CASE("Shadow casters: a crowd entity's dedicated shadow plays its clip by index and casts only what the crowd draws (M10 L8)")
+    {
+        namespace as = orosmo::assets;
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            auto settings = headlessSettings(backend);
+            settings.shadows = true;
+            settings.frames = 0;
+            auto application = createApp(settings);
+            app::Application &a = *application;
+            if (!orosmo::anim::CrowdRenderer::supportedBy(a.device().capabilities()))
+            {
+                MESSAGE("crowds unsupported by this device: skipped");
+                continue;
+            }
+            REQUIRE_FALSE(a.spawn(app::LightComponent{.direction = {0.0f, -1.0f, 0.0f}, .castShadows = true}).isNull());
+            // Clips 0 « bend » (le coude plié : cadre plus grand) et 1 « twist » ; `duplicate` : le clip 1 s'appelle aussi « bend ».
+            const auto arm = [](bool duplicate, bool rigid)
+            {
+                as::Model m = makeArm();
+                if (duplicate)
+                    m.animations[1].name = m.animations[0].name;
+                if (rigid)
+                {
+                    as::MeshPrimitive tri;
+                    tri.positions = {{-0.1f, 0.0f, 0.0f}, {0.1f, 0.0f, 0.0f}, {0.0f, 0.2f, 0.0f}};
+                    tri.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+                    tri.uv0 = {{0, 0}, {1, 0}, {0, 1}};
+                    tri.indices = {0, 1, 2};
+                    tri.material = 0;
+                    m.meshes.push_back({"rigid", {tri}});
+                    m.nodes.emplace_back();
+                    m.nodes.back().name = "rigid";
+                    m.nodes.back().mesh = 1;
+                    m.scenes[0].roots.push_back(static_cast<int>(m.nodes.size() - 1));
+                }
+                return m;
+            };
+            auto unique = a.addAnimatedModel(arm(false, false));
+            auto duplicate = a.addAnimatedModel(arm(true, false));
+            auto withRigid = a.addAnimatedModel(arm(false, true));
+            REQUIRE(unique.has_value());
+            REQUIRE(duplicate.has_value());
+            REQUIRE(withRigid.has_value());
+            const scn::Entity agent = a.spawn(app::AnimatedModelComponent{.model = *unique,
+                                                                          .mode = app::DrawMode::kCrowd,
+                                                                          .clip = 1,
+                                                                          .time = 0.5f,
+                                                                          .castShadows = true,
+                                                                          .dedicatedCenter = {0.0f, 0.75f, 0.0f},
+                                                                          .dedicatedRadius = 1.2f});
+            REQUIRE_FALSE(agent.isNull());
+            const auto component = [&a, agent] { return a.world().get(agent, a.components().animatedModel); };
+            // Taille d'un texel de l'image dédiée (proportionnelle au rayon du cadre, qui suit la pose).
+            const auto texel = [&a]
+            {
+                REQUIRE(a.frame().has_value());
+                REQUIRE(a.shadows()->stats().dedicatedViews == 1);
+                return a.shadows()->gpuData().dedicated[0].params.x;
+            };
+            const float twist = texel();
+            CHECK(a.sceneSystem().stats().shadowCasters == 1);
+            component()->clip = 0;
+            const float bend = texel();
+            CHECK(bend > twist * 1.03f); // le coude plié élargit le cadre : les deux poses se distinguent
+            component()->model = *duplicate;
+            component()->clip = 1;
+            CHECK(texel() == doctest::Approx(twist)); // le second « bend » : la pose du clip 1, pas celle du premier du même nom
+            component()->model = *withRigid;
+            (void)texel();
+            CHECK(a.sceneSystem().stats().shadowCasters == 1); // le bras seul, comme la foule
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
+
     // API-26 : avant, le caster d'un maillage `kInstanced` était le maillage lui-même, placé à la transformation de la DERNIÈRE
     // instance (`Mesh::modelMatrix`, G353). Maintenant chaque instance projette à sa place, par un `ObjectSet` du système : le
     // maillage n'est plus déplacé. La place des ombres est vérifiée en pixels par `API-26 instanced shapes look like shapes drawn
