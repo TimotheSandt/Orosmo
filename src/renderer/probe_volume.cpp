@@ -18,8 +18,6 @@ using core::makeError;
 namespace
 {
 
-constexpr float kPi = std::numbers::pi_v<float>;
-
 bool finite(const glm::vec3 &v) noexcept { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
 float signNotZero(float v) noexcept { return v >= 0.0f ? 1.0f : -1.0f; }
