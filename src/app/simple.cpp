@@ -22,6 +22,7 @@
 #include <orosmo/platform/window.hpp>
 #include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/camera.hpp>
+#include <orosmo/renderer/glow_light.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
@@ -356,6 +357,11 @@ namespace
 {
 constexpr float kDeadZone = 0.2f;
 constexpr int kCube = 0, kSphere = 1, kPlane = 2;
+// M10 L5 (REN-43) : the shape the lights of a glowing shape copy (`MeshRenderer::glowShape`).
+constexpr rd::GlowShape glowShapeOf(int kind) noexcept
+{
+    return kind == kCube ? rd::GlowShape::kBox : kind == kSphere ? rd::GlowShape::kSphere : rd::GlowShape::kPlane;
+}
 // API-26 : what a shape is, for its mesh : kind, size, colour (`Scene::Owned::Key`).
 using ShapeKey = std::tuple<int, float, float, float, float, float, float, float>;
 const char *const kFixedSystem = "oro.fixedUpdate";
@@ -1603,6 +1609,7 @@ Entity Game::spawnWithTexture(Scene &owner, int kind, const Shape &shape, std::s
     app::MeshRenderer renderer;
     renderer.mesh = *mesh;
     renderer.castShadows = app_->shadows() != nullptr && kind != kPlane;
+    renderer.glowShape = glowShapeOf(kind); // M10 L5
     const Entity entity = track(owner, spawnHere(renderer, at(shape.position)));
     if (entity == scn::kNullEntity)
         (void)app_->resources().meshes.remove(*mesh);
@@ -1724,9 +1731,14 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
             return owner.waitFor(std::move(waiting), Position(shape.position), Vec3{1.0f});
         }
     }
-    // API-40 : `Shape::glow`, as `setGlow` (a plain shape that glows is drawn alone).
-    const auto glowing = [&owner, &shape](Entity made) {
-        if (made.isNull() || shape.glow.strength == 0.0f)
+    // API-40 : `Shape::glow`, as `setGlow` (a plain shape that glows is drawn alone). M10 L5 : `Glow::lights`, as `setGlowLights`.
+    const auto glowing = [this, &owner, &shape](Entity made) {
+        if (made.isNull())
+            return made;
+        if (shape.glow.lights)
+            if (app::MeshRenderer *renderer = app_->world().get(made, app_->components().mesh))
+                renderer->glowLights = true;
+        if (shape.glow.strength == 0.0f)
             return made;
         const Glow &g = shape.glow;
         if (!std::isfinite(g.strength) || g.strength < 0.0f || !std::isfinite(g.color.r) || !std::isfinite(g.color.g) || !std::isfinite(g.color.b))
@@ -1754,6 +1766,7 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
     app::MeshRenderer renderer;
     renderer.mesh = handle;
     renderer.castShadows = casts;
+    renderer.glowShape = glowShapeOf(kind); // M10 L5
     if (instanced)
         drawInstanced(renderer, handle, kind, key);
     const Entity entity = track(owner, spawnHere(renderer, at(shape.position)));
@@ -2804,6 +2817,31 @@ void Scene::setGlow(Entity object, Color color, float strength)
     const orosmo::core::Vec4 glow{std::max(color.r, 0.0f) * strength, std::max(color.g, 0.0f) * strength, std::max(color.b, 0.0f) * strength, 1.0f};
     if (!applyGlow(object, glow))
         LOG_WARNING("setGlow: this object does not exist or is not a shape or a model");
+}
+
+// M10 L5 (REN-43) : the glow of a shape or a model lights the other objects too (`SceneRenderSystem`, renderer::glowLights).
+void Scene::setGlowLights(Entity object, bool lights)
+{
+    if (!allowedHere("setGlowLights") || later(object, [object, lights](Scene &s) { s.setGlowLights(object, lights); }))
+        return;
+    scn::World &world = app().world();
+    if (app::AnimatedModelComponent *model = world.get(object, app().components().animatedModel))
+        model->glowLights = lights;
+    else if (app::MeshRenderer *mesh = world.get(object, app().components().mesh))
+        mesh->glowLights = lights;
+    else
+        LOG_WARNING("setGlowLights: this object does not exist or is not a shape or a model");
+}
+
+bool Scene::glowLightsOf(Entity object) const
+{
+    if (!allowedHere("glowLightsOf"))
+        return false;
+    const scn::World &world = std::as_const(game_->app_->world());
+    if (const app::AnimatedModelComponent *model = world.get(object, game_->app_->components().animatedModel))
+        return model->glowLights;
+    const app::MeshRenderer *mesh = world.get(object, game_->app_->components().mesh);
+    return mesh != nullptr && mesh->glowLights;
 }
 
 void Scene::setShine(Entity shape, float shine, float metal)
@@ -3994,6 +4032,17 @@ Entity Entity::setShine(float shine, float metal) const
     if (Scene *s = scene("setShine"))
         s->setShine(*this, shine, metal);
     return *this;
+}
+Entity Entity::setGlowLights(bool lights) const
+{
+    if (Scene *s = scene("setGlowLights"))
+        s->setGlowLights(*this, lights);
+    return *this;
+}
+bool Entity::glowLights() const
+{
+    Scene *s = scene("glowLights");
+    return s != nullptr && s->glowLightsOf(*this);
 }
 Entity Entity::removeGlow() const
 {

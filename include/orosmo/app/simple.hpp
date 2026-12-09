@@ -226,13 +226,14 @@ class Random
 };
 
 // A shape to create : `cube({.position = {0, 1, 0}, .color = Color::red})`.
-// API-40 : light an object gives off itself (emission), its colour times `strength` : `{Color::orange, 4.0f}`. It does not light
-// the other objects (that needs global illumination, not in the engine yet). Strength 0 : no glow. With the bloom of the game
-// (`Game::setBloom`, Auto by default), what glows brighter than white gets a halo.
+// API-40 : light an object gives off itself (emission), its colour times `strength` : `{Color::orange, 4.0f}`. Strength 0 : no
+// glow. With the bloom of the game (`Game::setBloom`, Auto by default), what glows brighter than white gets a halo.
+// M10 L5 : `lights` true (`{Color::orange, 4.0f, true}`) : the glow lights the other objects too, as `Entity::setGlowLights`.
 struct Glow
 {
     Color color = Color::white;
     float strength = 0.0f;
+    bool lights = false;
 };
 
 struct Shape
@@ -514,6 +515,14 @@ class Entity : public orosmo::scene::Entity
     Entity setGlow(Color color, float strength = 1.0f) const;
     // No glow of its own any more : a shape no longer glows, a model glows as its materials say (the default).
     Entity removeGlow() const;
+    // M10 L5 : true : what the object gives off (its glow, or a model's materials) lights the other objects too, as lights the
+    // engine makes for it at each picture : they follow it when it moves, changes its glow, hides or is inactive. False (the
+    // default) : it glows without lighting anything. The only setting : the lights copy its shape (a plane or a cube lights from
+    // its faces, a sphere from its centre, a model from where its glowing parts are, see `orosmo/renderer/glow_light.hpp`), their
+    // strength is the glow times the area. The object does not light itself ; the light casts no shadow and goes through the
+    // other objects. Shapes and models (else refused, logged). Many objects : at most 32 lights in all, the brightest first.
+    Entity setGlowLights(bool lights = true) const;
+    bool glowLights() const;
     // M10 L3 : how much a cube, sphere or plane (without a texture) reflects what is around it, with `Game::enableReflections` :
     // `shine` 0 matte (the default) to 1 a mirror ; `metal` 0 to 1 (a metal reflects in its own colour, a non-metal mostly at
     // grazing angles). Only what is seen in the picture is reflected (see `Game::enableReflections`). Out of [0, 1] : bounded.
@@ -1657,6 +1666,9 @@ class Scene
     // API-40 : light the object gives off (`Entity::setGlow`, `Entity::removeGlow`).
     void setGlow(Entity object, Color color, float strength = 1.0f);
     void removeGlow(Entity object);
+    // M10 L5 : see `Entity::setGlowLights`.
+    void setGlowLights(Entity object, bool lights = true);
+    bool glowLightsOf(Entity object) const;
     // M10 L3 : see `Entity::setShine`.
     void setShine(Entity shape, float shine, float metal = 0.0f);
 
