@@ -91,6 +91,34 @@ couche, 0 infraction d'isolation, 160 en-têtes autonomes) ; ASan + UBSan depuis
 aucun autre ici) appliqué aux quatre fichiers C++ neufs seulement (les fichiers existants ne sont pas au format de cette version :
 G135).
 
+## M10 lot L4 : pénombre variable (PCSS, REN-09)
+
+Branche `feat/M10-L4-pcss` (depuis `milestone/M10`), 2026-12-09. Linux x64, g++ 13.3, Mesa 26.1.6, Intel Arc (MTL), OpenGL 4.6 et
+Vulkan. **REN-09 reste Partiel** : pénombre variable faite pour les quatre sortes de lumières ; ombres d'horizon non faites, aucun
+terrain ne les utilise (G953, pas de stub). Limites : G950 à G954 ; G156, G910, G923 et G924 mis à jour.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| PCSS : recherche des bloqueurs puis filtre de taille (récepteur − bloqueur) / bloqueur × source | Fait (médiane des bloqueurs, G950) | `shaders/rhi/shadow_receiver.glsl` `orosmoPcss`, `OrosmoPcssView`, `orosmoPcssBlocker`, `orosmoPcssMaxPenumbra`, `orosmoVogel` ; copies CPU `pcssPerspectivePenumbra`, `pcssPerspectiveBlocker`, `pcssOrthoPenumbra`, `pcssOrthoHeight`, `pcssMedianPenumbra`, `pcssFilterRadius`, `vogelDiskSample` (`include/orosmo/renderer/shadows.hpp`) ; suite `shadows-pcss` (4 cas sans GPU : formules, dichotomie, disque de Vogel, taille des sources) |
+| Soleil (cascades, taille angulaire), projecteurs, ponctuelles, lumières de surface | Fait | `ShadowGpuData::soft`, `softSun`, `spotSource`, `pointFaceParams[].w` (taille 15 872, `static_assert`) ; `pcssSourceRadius` (soleil 0,5357° par défaut, locale 0,1 m, rectangle : disque de même aire, disque : son rayon ; G910 en partie corrigé) ; suite `renderer/pcss` (OpenGL et Vulkan) : projecteur (bloqueur à 1 m : 0,125 m de pénombre, à 4 m : 0,625 m ; source 0,25 / 0,5 / 0,75 m : 0,375 / 0,625 / 0,906 m), soleil (10° : 0,125 m puis 0,4375 m ; 4° : 0,125 m), rectangle (0,5 m : 0,375 m ; 1,5 m : 1,19 m ; éteint : 0,25 m) |
+| Faces des ponctuelles : noyau dans la bande de garde | Fait | `pointShadowGuardTexels`, `pointShadowGuardOf`, `pointShadowKernelBound` (`src/renderer/shadows.cpp`), `ShadowFeature::pointGuardTexels` ; cas « PCSS point light… » : ombres nettes sous les sphères des six directions, aucun texel éclairé assombri aux arêtes du cube (255 à (±4, ±4), (±8, ±8), (±2,5, ±2,5)) |
+| Réglages globaux et par lumière | Fait | `ShadowSettings::softShadows` (éteint par défaut), `softSamples` (4–64), `softSearchSamples` (4–32), `softMaxRadius` (1–32 texels), `softRotate` ; `LightShadowParams::sourceRadius`, `sourceAngle` ; `LightComponent::sourceRadius`, `sourceAngle` (réfléchis) ; démo `--soft-shadows off\|on` (cas « launch options parse --soft-shadows… ») |
+| Éteint : image d'avant (règle 2) | Fait | cas « PCSS off… » (OpenGL et Vulkan : tailles de source sans effet, allumer puis éteindre redonne la même image) ; démo `--headless --capture` (`--ui off`, `--shadows on` et `off`, `--scene mixed --transparent-shadow dithered`) en OpenGL et Vulkan : `scene.png` identique au binaire d'avant le lot (écart max 0) |
+| Capacités (règle 11) | Fait | aucune capacité optionnelle : comparaisons de profondeur du cœur (échantillonneur `sampler2DShadow` déjà lié) ; aucun appel d'API graphique hors de `src/rhi/` (`make check`) |
+| API simple | Fait | `Game::setSoftShadows`, `Game::softShadows`, `Scene::setSourceRadius`, `Scene::setSourceAngle`, `Entity::setSourceRadius`, `Entity::setSourceAngle` (`include/orosmo/app/simple.hpp`, noms d'Unreal « Source Radius » / « Source Angle » et d'Unity « Soft Shadows ») ; échantillons selon `ShadowQuality` (Low 8/4, Medium 12/6, High 16/8) ; cas « M10-L4 soft shadows… » (`tests/app/simple_light_tests.cpp`, OpenGL et Vulkan) |
+| Coût GPU mesuré | Fait | cas « PCSS GPU cost… » (minuteries GPU du profileur, passe `scene`, 1280 × 720, soleil + projecteur + ponctuelle ombrés, médiane de 20 images attendues une à une) : **OpenGL** : PCF 7,2–7,6 ms ; PCSS bas (8 + 5 × 5) 10,5 ms ; haut (16 + 9 × 5) 12,3–13,0 ms. **Vulkan** : PCF 7,5–7,9 ms ; bas 13,1 ms ; haut 13,0–17,0 ms. Soit +40 à +120 % sur la passe de scène (G954) ; l'attente de chaque image fait baisser la fréquence du GPU : valeurs absolues plus hautes qu'en jeu, rapport significatif |
+| Ombres d'horizon pour le terrain | Absent (non demandé) | G953 : aucun terrain du dépôt ne les utilise (`orosmo::world` archivé, A37 ; `Scene::heightPlane` sans ombre) |
+| Documentation | Fait | `src/renderer/README.md` (paragraphe « Pénombre variable », section Ombres) ; site : `guides/rendu-3d/ombres.md` (« Pénombre variable (ombres douces) »), `guides/application/api-simple.mdx`, `reference/api-simple.md`, `interne/renderer.md` ; `docs/02` REN-09 |
+
+Commandes (Linux) : `make all-debug` sans avertissement ; tests du lot (construits sous le verrou, exécutés à part) : suites
+`shadows-pcss` et `renderer/pcss` **10 / 10 cas** (3 029 assertions sans le cas de coût, OpenGL et Vulkan, validation à 0), cas
+« M10-L4 soft shadows… » et « launch options parse --soft-shadows… » **2 / 2** ; `make check` vert (359 fichiers, 0 violation de
+couche, 0 infraction d'isolation, 161 en-têtes autonomes) ; démo `--headless --capture --shadows on --soft-shadows on` : Vulkan
+« 0 error/warning message(s) », OpenGL sans message, les deux images à 2/255 l'une de l'autre (6 pixels). Une suite complète
+locale, lancée pendant que trois autres lots testaient sur le même GPU, a donné 1315 / 1317 cas (2 échecs non identifiés, la
+sortie était filtrée) ; selon la règle du 2026-12-09, la suite complète et ASan + UBSan sont laissés à la CI (5 plateformes), qui
+fait foi.
+
 ## M15 : site vitrine et documentation (A78, A114)
 
 Branche `feat/M15-site` (depuis `feat/API-28-29-integration`), 2026-12-04. Linux, Node 24.20.0, npm 11.19.0, Docker,
