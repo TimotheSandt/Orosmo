@@ -215,6 +215,12 @@ TEST_SUITE("renderer/probe-volume")
         CHECK(close(s.irradiance, {0.4f, 0.5f, 0.6f}, 1e-4f));
         CHECK(rd::sampleIrradianceVolume(data, {5, 5, 5}, up, up, 0.1f, 0.1f).weight == 0.0f);
         CHECK(rd::sampleIrradianceVolume(data, {2.25f, 1, 1}, up, up, 0.0f, 0.0f).weight == doctest::Approx(0.5f));
+        // Point exactement sur une sonde, sans décalage : pas de normalize(vec3(0)), donc pas de NaN (même garde dans gi.glsl).
+        s = rd::sampleIrradianceVolume(data, {1.0f, 1.0f, 1.0f}, up, up, 0.0f, 0.0f);
+        CHECK(std::isfinite(s.irradiance.x));
+        CHECK(std::isfinite(s.irradiance.y));
+        CHECK(std::isfinite(s.irradiance.z));
+        CHECK(close(s.irradiance, {0.4f, 0.5f, 0.6f}, 1e-4f));
 
         // Gradient en x : sondes x = 0 à 0, x = 1 à 1, x = 2 à 2 : au point x = 0,25 (pas de décalage), 0,25.
         for (std::uint32_t p = 0; p < layout.probeCount(); ++p)

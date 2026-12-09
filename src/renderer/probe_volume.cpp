@@ -433,7 +433,9 @@ VolumeSample sampleIrradianceVolume(const IrradianceVolumeData &data, const glm:
         const glm::vec3 trilinear = glm::mix(glm::vec3(1.0f) - alpha, alpha, glm::vec3(offset));
         float weight = 1.0f;
         // Sonde derrière la surface : poids réduit, jamais nul (une grille lâche n'a parfois que celles-là).
-        const glm::vec3 toProbe = glm::normalize(probePos - position);
+        // Point confondu avec la sonde : normalize du vecteur nul donnerait NaN ; repli sur la normale (sonde « devant »).
+        const glm::vec3 offsetToProbe = probePos - position;
+        const glm::vec3 toProbe = glm::dot(offsetToProbe, offsetToProbe) > 1e-12f ? glm::normalize(offsetToProbe) : normal;
         const float wrap = (glm::dot(toProbe, normal) + 1.0f) * 0.5f;
         weight *= wrap * wrap + 0.2f;
         // Visibilité : la sonde voit-elle le point (décalé) ?

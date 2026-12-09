@@ -71,7 +71,9 @@ vec3 giIrradiance(vec3 pos, vec3 n, vec3 toEye, out float weight)
         }
         vec3 probePos = gi.volumeOrigin.xyz + vec3(c) * gi.volumeCell.xyz;
         vec3 trilinear = mix(vec3(1.0) - alpha, alpha, vec3(offset));
-        vec3 toProbe = normalize(probePos - pos);
+        // Point confondu avec la sonde : normalize(vec3(0)) est indéfini (NaN) ; repli sur la normale (sonde « devant »).
+        vec3 toProbe = probePos - pos;
+        toProbe = dot(toProbe, toProbe) > 1e-12 ? normalize(toProbe) : n;
         float wrap = (dot(toProbe, n) + 1.0) * 0.5;
         float w = wrap * wrap + 0.2;
         vec3 probeToPoint = biased - probePos;
