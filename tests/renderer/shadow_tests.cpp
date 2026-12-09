@@ -946,7 +946,9 @@ TEST_SUITE("renderer/shadows-gpu")
             {
                 CHECK(scene.shadows->gpuData().dedicated[i].params.x > farTexel * 1.05f);
             }
-            CHECK(s.viewsUpdated == 4); // les deux dédiées et les deux cascades, malgré l'intervalle et le budget
+            // La nouvelle dédiée et les deux cascades, malgré l'intervalle et le budget ; celle du groupe 2, inchangée, est gardée
+            // (M10 L8, G622 : une ombre dédiée immobile n'est plus redessinée ; avant : 4).
+            CHECK(s.viewsUpdated == 3);
             CHECK(s.deferred == 0);
             CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
             scene.gpu.expectNoValidationErrors();

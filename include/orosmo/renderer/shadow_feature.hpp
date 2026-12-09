@@ -16,6 +16,7 @@
 #include "orosmo/renderer/gpu_buffer.hpp"
 #include "orosmo/renderer/instance_batch.hpp"
 #include "orosmo/renderer/light.hpp"
+#include "orosmo/renderer/object_set.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
 #include "orosmo/renderer/render_feature.hpp"
 #include "orosmo/renderer/shader_library.hpp"
@@ -49,7 +50,8 @@ inline constexpr std::uint32_t kMaxSpotShadows = 8;
 // REN-09 : lumières ponctuelles (et projecteurs larges) ombrées au plus, six faces chacune.
 inline constexpr std::uint32_t kMaxPointShadows = 4;
 inline constexpr std::uint32_t kMaxPointShadowFaces = kMaxPointShadows * kPointShadowFaces;
-// Ombres dédiées lues par le récepteur au plus : borne du bloc uniforme (16 Ko garantis) ; la place de l'atlas est atteinte avant.
+// Ombres dédiées lues par le récepteur au plus (toutes lumières) : borne du bloc uniforme (16 Ko garantis) ; la place de l'atlas
+// est atteinte avant.
 inline constexpr std::uint32_t kMaxDedicatedShadows = 128;
 // Liaisons du groupe 1 (matériau) lues par shadow_receiver.glsl.
 inline constexpr std::uint32_t kShadowAtlasBinding = 6;
@@ -60,7 +62,8 @@ struct alignas(16) ShadowTileData
 {
     glm::mat4 matrix{1.0f}; // repère des shaders -> atlas (projecteur : clip, à diviser par w)
     glm::vec4 rect{0.0f};   // u0, v0, u1, v1
-    glm::vec4 params{0.0f}; // orthographique : texel (m), 1 / profondeur (m), dessinée ; projecteur : texel à 1 m, proche, lointain, dessinée
+    glm::vec4 params{0.0f}; // orthographique : texel (m), 1 / profondeur (m), dessinée ; projecteur : texel à 1 m, proche, lointain, dessinée ;
+                            // ombre dédiée d'une lumière locale (M10 L8) : texel à 1 m, proche, lointain, index de la lumière
 };
 
 // Bloc std140 lu par shaders/rhi/shadow_receiver.glsl (même ordre, mêmes tailles).
@@ -80,12 +83,14 @@ struct alignas(16) ShadowGpuData
     ShadowTileData cascadeMoving[kMaxShadowCascades]; // casters mobiles d'une lumière à deux résolutions (params.z : 0 sans)
     ShadowTileData spotMoving[kMaxSpotShadows];       // idem pour les projecteurs, même rang (params.w : 0 sans)
     // REN-09 : ombres omnidirectionnelles (ponctuelles, projecteurs de plus de 85 degrés). Face f de la lumière p : rang p × 6 + f.
-    glm::vec4 points{0.0f};                            // x : lumières ombrées ; y, z, w : 0
+    glm::vec4 points{0.0f};                            // x : lumières ombrées ; y : ombres dédiées des lumières locales (M10 L8) ; z, w : 0
     glm::vec4 pointPosition[kMaxPointShadows];         // position (repère des shaders), début du fondu
     glm::vec4 pointParams[kMaxPointShadows];           // index de la lumière, proche, lointain, fin du fondu
     glm::vec4 pointFaceRect[kMaxPointShadowFaces];     // u0, v0, u1, v1
     glm::vec4 pointFaceParams[kMaxPointShadowFaces];   // tangente du demi-angle, texel à 1 m, dessinée (0/1), 0
-    ShadowTileData dedicated[kMaxDedicatedShadows];   // ombres dédiées (lumière directionnelle) ; seules les premières envoyées
+    // Ombres dédiées : d'abord celles de la directionnelle (atlas.w, orthographiques), puis celles des projecteurs et des ponctuelles
+    // (points.y, perspectives depuis la lumière, M10 L8) ; seules les premières sont envoyées.
+    ShadowTileData dedicated[kMaxDedicatedShadows];
 };
 static_assert(std::is_standard_layout_v<ShadowGpuData> && std::is_trivially_copyable_v<ShadowGpuData>);
 static_assert(offsetof(ShadowGpuData, cascadeRect) == 256 && offsetof(ShadowGpuData, cascadeParams) == 320);
@@ -123,7 +128,7 @@ struct ShadowSettings
     // prioritaires puis les plus proches.
     std::uint32_t pointResolution = 512;
     std::uint32_t maxPointShadows = kMaxPointShadows;
-    std::uint32_t dedicatedResolution = 1024; // côté d'une ombre dédiée (setCasterDedicated) ; jamais réduit : sans place, ombre ordinaire
+    std::uint32_t dedicatedResolution = 1024; // côté d'une ombre dédiée (setCasterDedicated), par lumière ; jamais réduit : sans place, ombre ordinaire
 };
 
 // Réglages d'une lumière (par index dans le LightManager).
@@ -159,8 +164,10 @@ struct ShadowStats
     std::uint32_t casterInstances = 0;
     std::uint32_t uploadedInstances = 0;  // instances envoyées au GPU cette image (seulement celles des dessins retenus)
     std::uint32_t mobilityViolations = 0; // lumières Static/Stationary déplacées (cumul depuis la création)
-    std::uint32_t dedicatedViews = 0;     // ombres dédiées servies
-    std::uint32_t dedicatedDropped = 0;   // ombres dédiées sans place : leurs casters restent dans les cascades
+    std::uint32_t dedicatedViews = 0;     // ombres dédiées servies (une par objet et par lumière)
+    std::uint32_t dedicatedDropped = 0;   // ombres dédiées sans place : leurs casters restent dans les vues ordinaires de la lumière
+    std::uint32_t dedicatedUpdated = 0;   // M10 L8 (G622) : ombres dédiées redessinées cette image (comprises dans `viewsUpdated`)
+    std::uint32_t shrunkViews = 0;        // M10 L8 (G623) : vues dont la tuile est plus petite que la taille demandée (atlas trop petit)
     std::uint32_t pointFaces = 0;         // REN-09 : faces d'ombres omnidirectionnelles demandées (comprises dans `views`)
 };
 
@@ -206,16 +213,25 @@ class ShadowFeature : public RenderFeature
     // API-26 (préchauffage) : construit d'avance les pipelines qui dessinent `mesh` dans les vues d'ombre (seul et instancié) : son
     // premier caster ne crée plus rien. Sans effet sur les casters inscrits.
     core::Result<> prepareCasterPipelines(const Mesh &mesh);
-    // Ombre dédiée : les casters maillage d'un même `group` (non nul ; 0 : ordinaire) sont dessinés, pour la lumière directionnelle
-    // ombrée, dans une vue à eux cadrée sur la sphère (monde ; plusieurs casters : sphères réunies) au lieu des cascades. Les
-    // projecteurs les gardent. Sans place dans l'atlas, une ombre dédiée prend la
-    // tuile d'une plus lointaine, sinon : ombre ordinaire (quand un groupe perd sa tuile, les cascades sont redessinées la même image,
-    // hors amortissement et budget). À redonner quand l'objet bouge. Casters d'un ObjectSet :
-    // kUnsupported.
     // Place de CE caster, à la place de celle du maillage : un maillage partagé par plusieurs nœuds projette depuis chacun
     // (un caster par place). Casters de maillage seulement. kNotFound.
     core::Result<> setCasterPlacement(CasterId id, const glm::mat4 &model);
+    // Ombre dédiée : les casters d'un même `group` (non nul ; 0 : ordinaire) sont dessinés, pour CHAQUE lumière ombrée qui les
+    // atteint, dans une vue à eux cadrée sur la sphère (monde ; plusieurs casters : sphères réunies) au lieu des vues ordinaires de
+    // cette lumière : orthographique pour la directionnelle, perspective depuis la lumière pour un projecteur ou une ponctuelle
+    // (M10 L8, G620 ; lumière dans la sphère : ombre ordinaire). Sans place dans l'atlas, une ombre dédiée prend la tuile d'une plus
+    // lointaine, sinon : ombre ordinaire (quand un objet perd sa tuile, les vues de la lumière sont redessinées la même image, hors
+    // amortissement et budget). À redonner quand l'objet bouge. Une vue dédiée est gardée tant que ses casters (matrice, révision,
+    // transparence), la lumière et le cadre ne changent pas ; ses mises à jour suivantes entrent dans le budget (G622). Casters d'un
+    // ObjectSet : kUnsupported (setObjectDedicated).
     core::Result<> setCasterDedicated(CasterId id, std::uint64_t group, const glm::vec3 &center, float radius);
+    // M10 L8 (G620) : ombre dédiée d'UN objet d'un ObjectSet inscrit par addObjectCasters (même sens que setCasterDedicated) : il
+    // est dessiné seul (niveau de détail 0) dans ses vues dédiées et retiré des vues ordinaires des lumières qui les ont. `group` 0 :
+    // ordinaire de nouveau. kNotFound (caster ou objet inconnu), kInvalidArgument (caster de maillage, sphère vide ou non finie).
+    core::Result<> setObjectDedicated(CasterId id, ObjectId object, std::uint64_t group, const glm::vec3 &center, float radius);
+    // M10 L8 (G622) : révision du contenu d'un caster maillage dont les sommets changent sans que sa matrice change (skinning) :
+    // une autre valeur redessine les vues qui le contiennent (cache compris). kNotFound.
+    core::Result<> setCasterRevision(CasterId id, std::uint64_t revision);
     // REN-39 : mode d'ombre d'un caster maillage transparent (défaut : kFull, ombre pleine). kNone : plus dessiné ; kMasked / kDithered :
     // `alpha` et `cutoff` sont lus à chaque image, et leur changement invalide la vue (cache compris) de ce caster. Casters d'un ObjectSet :
     // kUnsupported (ombre pleine).
@@ -257,12 +273,21 @@ class ShadowFeature : public RenderFeature
         std::uint64_t group = 0;        // ombre dédiée (0 : aucune) et sphère monde qui la cadre
         glm::vec3 center{0.0f};
         float radius = 0.0f;
+        std::uint64_t revision = 0;     // setCasterRevision
+    };
+    struct DedicatedObject // M10 L8 : un objet d'un ObjectSet à ombre dédiée
+    {
+        ObjectId object;
+        std::uint64_t group = 0;
+        glm::vec3 center{0.0f};
+        float radius = 0.0f;
     };
     struct ObjectCasters
     {
         ObjectSet *objects = nullptr;
         const InstanceRenderer *meshes = nullptr;
         CasterMobility mobility = CasterMobility::kStatic;
+        std::vector<DedicatedObject> dedicated;
     };
     struct Caster
     {
@@ -316,9 +341,10 @@ class ShadowFeature : public RenderFeature
         ViewKey key;
         std::uint32_t size = 0;
         int priority = 0;
-        bool spot = false; // vue perspective d'une lumière locale (projecteur, ou face d'un cube)
+        bool spot = false; // vue perspective d'une lumière locale (projecteur, face d'un cube, ombre dédiée d'une lumière locale)
         bool cube = false; // REN-09 : face `key.cascade` d'une ombre omnidirectionnelle
         float distance = 0.0f;
+        std::uint32_t asked = 0; // G623 : taille avant fitRequestsInAtlas (comparée à la tuile allouée)
         ShadowViewFit fit;
         ShadowBehavior behavior;
         std::uint32_t interval = 1;
@@ -352,11 +378,15 @@ class ShadowFeature : public RenderFeature
     LightShadowParams paramsFor(std::size_t light) const;
     void collectRequests(const FrameData &frame, std::vector<Request> &requests);
     void allocateTiles(std::vector<Request> &requests);
-    // `group` non nul : les casters de cette ombre dédiée seuls ; sinon, `skipServed` écarte ceux qui ont la leur.
+    // `group` non nul : les casters de cette ombre dédiée seuls ; sinon, ceux qui ont la leur pour la lumière `light` sont écartés.
     std::uint64_t gatherCasters(const ShadowViewFit &fit, const glm::vec3 &eye, CasterMobility mobility, std::vector<CasterDraw> &draws,
-                                std::uint64_t group, bool skipServed);
+                                std::uint64_t group, std::size_t light);
+    bool servedFor(std::size_t light, std::uint64_t group) const noexcept;
     void fitRequestsInAtlas(std::vector<Request> &requests) const;
-    void collectDedicated(const Request &directional, std::vector<Request> &requests) const;
+    // Ombres dédiées de la directionnelle (`sun`) et des lumières locales ombrées (`locals` : une demande par lumière).
+    void collectDedicated(const glm::vec3 &eye, const std::optional<Request> &sun, const std::vector<Request> &locals,
+                          std::vector<Request> &requests) const;
+    void warnShrunk(const std::vector<Request> &requests);
     ShadowViewFit fitFor(const Request &request, std::uint32_t resolution) const;
     void invalidatePending() noexcept;
     core::Result<> uploadFrame();
@@ -401,8 +431,9 @@ class ShadowFeature : public RenderFeature
     std::map<ViewKey, ViewState> views_;
     std::vector<ViewKey> pending_; // vues mises à jour cette image, pas encore validées (enregistrement de la passe de l'atlas réussi)
     std::vector<Caster> casters_;
-    std::vector<std::uint64_t> served_; // ombres dédiées qui ont une tuile cette image (triées)
+    std::vector<std::pair<std::size_t, std::uint64_t>> served_; // (lumière, groupe) des ombres dédiées qui ont une tuile cette image (triés)
     bool dedicatedWarned_ = false;
+    std::uint64_t shrinkSignature_ = 0; // G623 : réductions déjà signalées au journal
     CasterId nextCaster_ = 1;
     std::vector<PlannedView> planned_;
     std::vector<GpuInstance> frameInstances_;
