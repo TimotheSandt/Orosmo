@@ -76,6 +76,10 @@ struct MeshRenderer
     // API-40 : lueur du dessin (`renderer::Mesh::setGlow`) : rgb, émission linéaire (couleur × force) ajoutée à la couleur ; w > 0,
     // elle remplace l'émission d'un matériau PBR. `kSingle` seulement (un dessin instancié n'en a pas : G861). Défaut : aucune.
     core::Vec4 glow{0.0f};
+    // M10 L3 : rugosité et métal vus des réflexions écran (`renderer::Mesh::setSurface`, AOV matériau des programmes par défaut)
+    // ; rugosité < 0 : non réglés (0,5 ; 0, comme avant). `kSingle` seulement ; sans effet sur un matériau PBR (qui a les siens).
+    float roughness = -1.0f;
+    float metallic = 0.0f;
 };
 
 // Lumière. Position : celle de l'entité (Transform monde) ; `direction` (sens de PROPAGATION, comme les fabriques d'A75.10) est

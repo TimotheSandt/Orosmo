@@ -155,6 +155,16 @@ class Mesh
     // instanciés et les foules n'en ont pas (lueur nulle). Valeur non finie ou négative : 0 ; au-delà de 65504 : 65504.
     void setGlow(const glm::vec4 &glow) noexcept;
     const glm::vec4 &glow() const noexcept { return glow_; }
+    // M10 L3 : rugosité et métal écrits dans l'AOV `Aov::kMaterial` (lu par les réflexions écran, `SsrFeature`) par les
+    // programmes par défaut (mesh.frag), qui n'ont pas de matériau PBR : sans appel, (0,5 ; 0) comme avant. Bornés à [0, 1]
+    // (non fini : 0), quantifiés sur 8 bits ; voyagent dans le bloc du modèle (`info.y` : bit 1 « réglé », rugosité bits 8 à 15,
+    // métal bits 16 à 23) et peuvent changer entre deux `drawMesh` d'un maillage partagé. Sans effet sur l'éclairage de mesh.frag
+    // ni sur un matériau PBR (mesh_pbr.frag écrit les siens). `clearSurface` revient à (0,5 ; 0).
+    void setSurface(float roughness, float metallic) noexcept;
+    void clearSurface() noexcept;
+    bool hasSurface() const noexcept { return surfaceBits_ != 0; }
+    // Valeurs envoyées (quantifiées) ; (0,5 ; 0) sans `setSurface`.
+    glm::vec2 surface() const noexcept;
     // Matériau vu des AOV (REN-41) : mode de fusion (appliqué au pipeline : mélange sur la couleur, profondeur non écrite pour les
     // transparents) et AOV demandés explicitement ; un transparent n'écrit AUCUN AOV par défaut.
     void setAovMaterial(const AovMaterial &material) noexcept { aovMaterial_ = material; }
@@ -236,6 +246,7 @@ class Mesh
     bool receivesShadows_ = true;
     glm::vec4 glow_{0.0f};            // API-40
     std::array<std::uint32_t, 2> glowPacked_{}; // `info.z`, `info.w` du bloc du modèle
+    std::uint32_t surfaceBits_ = 0;   // M10 L3 : bits de `info.y` (0 : non réglé)
     AovMaterial aovMaterial_;
     std::array<std::byte, kModelBlockSize> modelBlock_{};
 };
