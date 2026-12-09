@@ -30,7 +30,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | A. Noyau (`core`) | 13 | 10 | 3 | 0 | |
 | B. Plateforme et entrées | 5 | 0 | 5 | 0 | |
 | C. Couche graphique (RHI) | 19 | 7 | 10 | 2 | |
-| D. Rendu 3D | 43 | 16 | 11 | 16 | |
+| D. Rendu 3D | 43 | 17 | 13 | 13 | |
 | E. Rendu 2D et mélange 2D/3D | 7 | 5 | 0 | 2 | |
 | F. Contenu et animation | 12 | 8 | 1 | 3 | |
 | G. Terrain et monde | 14 | 0 | 0 | 0 | 9 archivés, 5 hors moteur |
@@ -41,7 +41,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | L. Outils, qualité, construction | 11 | 1 | 8 | 0 | 2 archivés |
 | M. Modules et addons | 9 | 0 | 0 | 9 | |
 | N. Site et déploiement | 5 | 1 | 3 | 1 | |
-| Total | 169 | 68 | 45 | 37 | 11 archivés, 7 hors moteur, 1 incompatible |
+| Total | 169 | 69 | 47 | 34 | 11 archivés, 7 hors moteur, 1 incompatible |
 
 ## Jalons livrés
 
@@ -88,7 +88,9 @@ Chaque ligne cite l'identifiant de la checklist.
   `--headless` n'est vérifié que sous Linux ; pas de composition IME (G107).
 - RHI : Vulkan n'est vérifié que sous Linux avec un GPU (G142) ; Metal est reconnu mais refusé.
 - Rendu : anticrénelage FXAA, SMAA 1x et TAA livrés, MSAA absent (REN-19) ; lumières de surface (REN-05), ombres de contact (REN-08), variantes de matériaux sans constantes de
-  spécialisation (REN-11, A71), imposteurs (REN-31) ; réflexions limitées à l'écran (REN-15 : SSR du jalon M10, sans sondes ni GI).
+  spécialisation (REN-11, A71), imposteurs (REN-31) ; réflexions limitées à l'écran (REN-15 : SSR du jalon M10, sans sondes ni GI) ;
+  objets lumineux qui éclairent les autres par des lumières de surface ou des ponctuelles, sans ombre (REN-43, M10 L5 ; le reste par l'éclairage
+  global, M10 L6).
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
 - Interface : thèmes avec des tailles encore en dur dans certains widgets (UI-07), rendu économe sans cache par couche (UI-13).
 - Outils (TOOL-03, TEST, DOC-01, BLD-01, BLD-02) : le parcours est vérifié sous Linux seulement.
@@ -103,7 +105,6 @@ Chaque ligne cite l'identifiant de la checklist.
 - Backend Metal (RHI-13), transferts asynchrones (RHI-19).
 - Voxels et ray tracing (EXT-01 à EXT-05) : hors du plan du moteur, sauf l'accès au ray tracing matériel dans le RHI (EXT-03,
   jalon M10 bis) ; l'auteur écrira les voxels et un rendu en ray tracing comme addons.
-- Lumières de surface et objets lumineux qui éclairent les autres (REN-42, REN-43, jalon M10).
 - Modules, addons et registre (MOD-01 à MOD-09).
 
 Le réseau est hors périmètre pour l'instant. Un éditeur de scènes est prévu en fin de plan (jalon M16). Le son existe dans
