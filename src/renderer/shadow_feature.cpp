@@ -1156,8 +1156,11 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     }
     allocateTiles(requests);
     // Une ombre dédiée perdue : son objet revient dans les vues ordinaires de la lumière, redessinées dès cette image (ni
-    // amortissement, ni budget), sinon il n'aurait aucune ombre de cette lumière jusqu'à leur échéance.
+    // amortissement, ni budget), sinon il n'aurait aucune ombre de cette lumière jusqu'à leur échéance. Une ombre dédiée gagnée :
+    // l'objet quitte celles de ces vues déjà dessinées la même image que sa vue dédiée est dessinée (hors budget elle aussi),
+    // sinon une vue ordinaire différée garderait son ancienne silhouette en plus de la nouvelle (ombre double s'il a bougé).
     std::vector<std::size_t> lostLights;
+    std::vector<std::size_t> gainedLights;
     for (const auto &pair : servedBefore)
     {
         if (!std::binary_search(served_.begin(), served_.end(), pair))
@@ -1165,6 +1168,15 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
             lostLights.push_back(pair.first);
         }
     }
+    for (const auto &pair : served_)
+    {
+        if (!std::binary_search(servedBefore.begin(), servedBefore.end(), pair))
+        {
+            gainedLights.push_back(pair.first);
+        }
+    }
+    const auto listed = [](const std::vector<std::size_t> &lights, std::size_t light)
+    { return std::find(lights.begin(), lights.end(), light) != lights.end(); };
 
     // Vues à mettre à jour (et dues) : jamais dessinées d'abord, puis par priorité de la lumière, puis la plus ancienne (pas de
     // famine sous un budget serré) ; le budget coupe le reste, reporté à l'image suivante.
@@ -1236,7 +1248,7 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         }
         // Une ombre dédiée jamais dessinée est hors budget (différée, son objet n'aurait aucune ombre de cette lumière) ; ses mises à
         // jour suivantes entrent dans le budget (G622 : elle garde l'image précédente en attendant).
-        c.forced = group != 0 ? !state.rendered : std::find(lostLights.begin(), lostLights.end(), r.key.light) != lostLights.end();
+        c.forced = group != 0 ? !state.rendered : listed(lostLights, r.key.light) || (state.rendered && listed(gainedLights, r.key.light));
         if (state.rendered && !c.forced && frame_ - state.lastUpdate < r.interval)
         {
             ++stats_.deferred; // amortissement : la vue garde son contenu et sa matrice précédents

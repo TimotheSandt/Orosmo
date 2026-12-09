@@ -1814,6 +1814,40 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
+    TEST_CASE("Caster that becomes dedicated: the ordinary views drop it the same frame, beyond the budget (M10 L8, G620)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.dedicatedResolution = 128;
+            settings.maxViewUpdatesPerFrame = 1;
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            const auto a = scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kMovable);
+            REQUIRE(a.has_value());
+            scene.sun(rd::LightMobility::kStationary, rd::ShadowMode::kCached);
+            scene.frame();
+            scene.frame(); // budget d'une vue : les deux cascades sont dessinées
+            rd::ShadowStats s = scene.frame();
+            CHECK(s.viewsUpdated == 0);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+            // L'objet bouge de 5 m et devient dédié la même image : sa vue dédiée (première image) ET les deux cascades qui gardaient
+            // son ancienne silhouette sont dessinées, malgré le budget d'une vue : pas d'ombre à l'ancienne place.
+            REQUIRE(scene.shadows->setCasterPlacement(*a, glm::translate(glm::mat4(1.0f), {0.0f, 0.0f, 5.0f})).has_value());
+            REQUIRE(scene.shadows->setCasterDedicated(*a, 1, {-4, 2, 5}, 2.9f).has_value());
+            s = scene.frame();
+            CHECK(s.dedicatedViews == 1);
+            CHECK(s.dedicatedUpdated == 1);
+            CHECK(s.viewsUpdated == 3);
+            CHECK(s.deferred == 0);
+            CHECK(scene.red(-4.0f, 0.0f) > kLit);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 5.0f)), 26, 2));
+            s = scene.frame();
+            CHECK(s.viewsUpdated == 0);
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("Shadow sizes reduced to fit the atlas: one warning in the log per change, not one per frame (M10 L8, G623)")
     {
         FOR_EACH_BACKEND(backend)
