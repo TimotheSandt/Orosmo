@@ -475,7 +475,7 @@ traînée pendant le TAA.
 
 | En-tête | Rôle |
 | --- | --- |
-| `shadows.hpp` | sans GPU : `LightMobility`, `ShadowMode`, `CasterMobility`, `resolveShadowBehavior` (tableau ci-dessous), `cascadeSplits` (schéma pratique), `cameraShapeFrom` (forme de la caméra depuis `FrameData`, jitter ignoré), `fitCascade` (sphère de rayon constant + ancrage sur la grille de texels), `fitSpot`, faces d'ombre omnidirectionnelle (REN-09 : `pointFaceBasis`, `pointShadowFace`, `pointShadowTanHalf`, `fitPointFace`, `pointFaceNdc`, `pointShadowFacesForCone`), `atlasTileMatrix`, `ShadowAtlasAllocator` (tuiles carrées en puissances de deux, « buddy », déterministe), `ShadowHash` (FNV-1a) |
+| `shadows.hpp` | sans GPU : `LightMobility`, `ShadowMode`, `CasterMobility`, `resolveShadowBehavior` (tableau ci-dessous), `cascadeSplits` (schéma pratique), `cameraShapeFrom` (forme de la caméra depuis `FrameData`, jitter ignoré), `fitCascade` (sphère de rayon constant + ancrage sur la grille de texels), `fitSpot`, `fitSphere`, `fitSphereFromPoint` (M10 L8 : ombre dédiée sous une lumière locale), faces d'ombre omnidirectionnelle (REN-09 : `pointFaceBasis`, `pointShadowFace`, `pointShadowTanHalf`, `fitPointFace`, `pointFaceNdc`, `pointShadowFacesForCone`), `atlasTileMatrix`, `ShadowAtlasAllocator` (tuiles carrées en puissances de deux, « buddy », déterministe), `ShadowHash` (FNV-1a) |
 | `shadow_feature.hpp` | `ShadowFeature` (plugin `RenderFeature` « shadows ») : `setLights`, `setLightParams` (priorité, résolution, plans et fondu d'un projecteur ou d'une ponctuelle), `ShadowSettings` (taille d'atlas, cascades, portée, amortissement, budget, PCF, biais, `pointResolution`, `maxPointShadows`), casters `addMeshCaster(mesh, boîte, mobilité)` et `addObjectCasters(ObjectSet, InstanceRenderer, mobilité)`, `receiverGroup` / `appendReceiverBindings`, `receiverProgram` / `instancedReceiverProgram`, `stats`, `lightStatus`, `gpuData`. **API-26** : programmes récepteurs partagés (une table par (définitions, instancié) : une forme ombrée de plus ne compile plus de programme ni de pipeline, `receiverVariantCount`) ; `prepareCasterPipelines(mesh)` (préchauffage des pipelines d'ombre, seul et instancié) |
 | `shaders/rhi/shadow_receiver.glsl` | `orosmoLightShadow(index, position, normale, vers la lumière, œil)` : rend 1 d'emblée si le dessin ne reçoit pas d'ombre (entrée `flat` `shadowFlags`, emplacement 9, déclarée par `shadow_flags.glsl`, inclus aussi par `mesh.frag`, `mesh_pbr.frag` et `debug_view.frag`, bit 0 : `Mesh::setReceivesShadows(false)` ou `setReceivesShadows(GpuInstance&, false)`, API-24) ; choix de la cascade (la plus fine qui contient le point, PCF compris), décalage normal, biais de pente en mètres, `shadowPcf` (REN-22), fondu ; projecteurs : profondeur recalculée depuis la distance ; ponctuelles et projecteurs larges (REN-09) : `orosmoPointShadow`, face du cube par l'axe dominant (`orosmoCubeFace`). Groupe 1, bindings 6 (atlas, échantillonneur de comparaison) et 7 (`ShadowGpuData`, std140, vérifié par `static_assert`) |
 | `shaders/rhi/shadow_caster*.vert`, `shadow_caster.frag`, `shadow_tile.*` | casters (maillage : clip × modèle en push constants ; instancié : `GpuInstance` aux emplacements 8 à 11) ; effacement et recopie d'une tuile (le RHI n'a pas de copie de texture à texture : `gl_FragDepth`) |
@@ -484,7 +484,18 @@ traînée pendant le TAA.
 casters d'un groupe ont, pour la lumière directionnelle ombrée, une tuile cadrée sur leur sphère (`fitSphere`, côté
 `ShadowSettings::dedicatedResolution`, hors budget, redessinée à chaque image) et quittent les cascades ; sans place, une
 ombre plus proche prend la tuile d'une plus lointaine, qui reste dans les cascades (`ShadowStats::dedicatedDropped`) ;
-l'image où un groupe perd sa tuile, les cascades sont redessinées hors amortissement et budget. `LightShadowParams::splitMoving` : deux vues par cascade ou projecteur, casters fixes
+l'image où un groupe perd sa tuile, les cascades sont redessinées hors amortissement et budget. **M10 L8** : une ombre dédiée par
+objet ET par lumière ombrée qui l'atteint (G620) : sous un projecteur ou une ponctuelle, une perspective depuis la lumière cadrée
+sur la sphère (`fitSphereFromPoint` : proche à la surface de la sphère, lointain à la portée de la lumière ; lumière dans la sphère
+ou à moins d'environ 1,15 rayon : ombre ordinaire), lue par `orosmoLocalDedicated` dans la branche de la lumière (avec son fondu),
+l'objet quittant les vues ordinaires de CETTE lumière (`servedFor`) ; les données sont rangées après celles du soleil
+(`ShadowGpuData::atlas.w`, puis `points.y`, `params.w` = index de la lumière). Objets d'un `ObjectSet` :
+`setObjectDedicated(caster, objet, groupe, centre, rayon)` (dessiné seul au niveau 0, écarté des lots ordinaires par
+`VisibilityOptions::skipSlots`). Cache (G622) : une vue dédiée n'est redessinée que si son cadre, la lumière ou ses casters
+(matrice, transparence, `setCasterRevision` pour des sommets déformés) changent ; jamais dessinée, elle est hors budget, ensuite
+dans le budget (`ShadowStats::dedicatedUpdated`). Coût mesuré : `docs/STATUS.md`, « M10 lot L8 ». Une tuile plus petite que la
+taille demandée (deux résolutions réduites par `fitRequestsInAtlas`, ou faute de place) est signalée au journal une fois par
+changement (`warnShrunk`, `ShadowStats::shrunkViews`, G623). `LightShadowParams::splitMoving` : deux vues par cascade ou projecteur, casters fixes
 gardés (`maxResolution`) et mobiles (`movingResolution`) ; les tailles sont réduites jusqu'à tenir dans l'atlas. Le récepteur
 prend le minimum des visibilités ; données : `ShadowTileData` à la suite de `ShadowGpuData` (même atlas, mêmes liaisons).
 

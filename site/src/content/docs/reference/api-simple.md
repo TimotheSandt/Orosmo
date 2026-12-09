@@ -881,7 +881,7 @@ entier est refusé** (message), rien ne change. `Shadow::None` ne change rien. `
 | `NoReceive` | — | **Toujours refusé** (G660) : le moteur n'a pas de réception par objet. |
 | `Static` / `Dynamic` | **formes** seulement | Ne bouge pas : une lumière `Cached` dessine son ombre une fois et la garde ; avec deux résolutions, elle va dans l'image fine. Refusé sur un modèle ou une lumière. |
 | `Cached` / `Uncached` | **lumières** | Cache : seul ce qui bouge est redessiné à chaque image. Refusé sur une forme. |
-| `Dedicated` / `Ordinary` | formes, modèles | Ombre du **soleil** dans une image à soi, cadrée sur l'objet, bien plus nette (résolution fixée par la qualité, jamais réduite). Pas pour les projecteurs (G620). |
+| `Dedicated` / `Ordinary` | formes, modèles | Ombre dans une image à soi, cadrée sur l'objet, bien plus nette (résolution fixée par la qualité, jamais réduite), sous chaque lumière ombrée qui l'atteint : soleil, projecteurs, ponctuelles (M10 L8). Réglage par objet, même si le maillage est partagé. |
 | `Hero` | formes, modèles | = `Dedicated`, sans distance propre (celle de la scène reste). |
 | `Normal` | formes, modèles | = `Ordinary`, sans distance propre. |
 | `Minor` | formes, modèles | = `Ordinary`, pas d'ombre au-delà de 15 m. |
@@ -890,8 +890,11 @@ Dans un même appel, le réglage prêt (`Hero`/`Normal`/`Minor`) passe d'abord :
 de `Minor`. Deux réglages prêts ensemble : refus. `setShadow` ou `setShadowMaxDistance` appelés ensuite l'emportent.
 
 Ombres dédiées : pas de limite de nombre, avertissement au-delà de 8 ; quand l'atlas est plein (environ 12 en `High`, 13 en
-`Medium`, 14 en `Low`, moins avec des projecteurs ombrés), les plus loin de la caméra gardent l'ombre ordinaire. Cadre calculé sur
-l'objet au repos, agrandi de moitié pour un modèle animé (G621). Coût GPU non mesuré (G622).
+`Medium`, 14 en `Low`, moins avec des projecteurs ombrés ; une image par objet ET par lumière), les plus loin de la caméra gardent
+l'ombre ordinaire. Le cadre suit la pose d'un modèle animé ou de son modèle d'ombre (`setShadowLod`). Une image dédiée n'est
+redessinée que si l'objet, sa pose, la lumière ou le cadre change, et entre alors dans le budget de mises à jour ; coût mesuré
+dans `docs/STATUS.md` (« M10 lot L8 »). Une taille demandée (`setShadowResolution`, `.fixed`, `.moving`) réduite pour tenir dans
+l'atlas est signalée au journal, une fois par changement.
 
 ### Appels d'ombre
 
