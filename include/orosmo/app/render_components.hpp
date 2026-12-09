@@ -89,6 +89,12 @@ struct LightComponent
     float range = 10.0f;             // ponctuelle, projecteur (m) ; infinie : sans atténuation
     float outerAngleDegrees = 30.0f; // projecteur
     float innerAngleDegrees = 25.0f;
+    // REN-42 : lumières de surface (kRect, kDisk). Rectangle `width` × `height` (m), largeur selon `widthAxis` (tourné par
+    // l'entité, rendu perpendiculaire à `direction`) ; disque de diamètre `width`. `twoSided` : éclaire des deux côtés.
+    float width = 1.0f;
+    float height = 1.0f;
+    core::Vec3 widthAxis{1.0f, 0.0f, 0.0f};
+    bool twoSided = false;
     bool castShadows = false; // `ShadowMode::kDynamic` (ombres de l'application activées)
     bool shadowCached = false;           // `ShadowMode::kCached` : casters fixes gardés en cache
     std::uint32_t shadowResolution = 0;  // résolution maximale de ses ombres (0 : celle des réglages)
@@ -160,7 +166,7 @@ template <> struct orosmo::core::EnumNames<orosmo::app::DrawMode>
 
 template <> struct orosmo::core::EnumNames<orosmo::renderer::LightType>
 {
-    static constexpr std::array<const char *, 5> names{"none", "ambient", "directional", "point", "spot"};
+    static constexpr std::array<const char *, 7> names{"none", "ambient", "directional", "point", "spot", "rect", "disk"};
 };
 
 template <> struct orosmo::core::Reflect<orosmo::app::MeshRenderer>
@@ -187,7 +193,10 @@ template <> struct orosmo::core::Reflect<orosmo::app::LightComponent>
                                field("direction", &T::direction, {}, "propagation direction, rotated by the entity"),
                                field("range", &T::range), field("outerAngleDegrees", &T::outerAngleDegrees, range(0.0, 180.0)),
                                field("innerAngleDegrees", &T::innerAngleDegrees, range(0.0, 180.0)),
-                               field("castShadows", &T::castShadows), field("shadowCached", &T::shadowCached),
+                               field("width", &T::width, range(0.0, 1e6), "area light (m) ; a disk's diameter"),
+                               field("height", &T::height, range(0.0, 1e6), "rect light (m)"),
+                               field("widthAxis", &T::widthAxis, {}, "rect light, rotated by the entity"),
+                               field("twoSided", &T::twoSided), field("castShadows", &T::castShadows), field("shadowCached", &T::shadowCached),
                                field("shadowResolution", &T::shadowResolution), field("shadowPriority", &T::shadowPriority),
                                field("shadowSplit", &T::shadowSplit), field("shadowMovingResolution", &T::shadowMovingResolution),
                                field("enabled", &T::enabled));

@@ -1,5 +1,6 @@
 // Lumières et leur tampon de stockage (SSBO std430) lu par `shaders/rhi/mesh.frag`. Mêmes types et même disposition mémoire que
-// l'ancien `LightManager` (REN-05) ; la disposition est vérifiée par des `static_assert`.
+// l'ancien `LightManager` (REN-05) ; la disposition est vérifiée par des `static_assert`. Lumières de surface (REN-42) :
+// area_light.hpp.
 #pragma once
 
 #include "orosmo/core/error.hpp"
@@ -23,6 +24,10 @@ enum class LightType : std::int32_t
     kDirectional = 2,
     kPoint = 3, // atténuation 1 / (a d² + b d + 1), coupée à la portée `lightRange` (forward_plus.hpp, REN-05)
     kSpot = 4,  // comme la ponctuelle, dans le cône (outerCone, innerCone : cosinus) autour de `direction` (sens du faisceau)
+    // REN-42 : lumières de surface (area_light.hpp) ; `position` : centre, `direction` : normale de la face qui éclaire (sens de
+    // propagation), `axis` : sens de la largeur, `halfWidth` × `halfHeight` (disque : rayon dans les deux) ; `a` code la portée.
+    kRect = 5,
+    kDisk = 6,
 };
 
 struct Light
@@ -39,6 +44,11 @@ struct Light
     // REN-06 : mobilité et mode d'ombre (lus par ShadowFeature, sans effet sur le tampon GPU ni sur l'égalité ci-dessous).
     LightMobility mobility = LightMobility::kDynamic;
     ShadowMode shadowMode = ShadowMode::kNone;
+    // REN-42 : forme d'une lumière de surface (kRect, kDisk ; ignorée par les autres types). Voir area_light.hpp.
+    glm::vec3 axis{0.0f}; // sens de la largeur (unitaire, perpendiculaire à `direction`)
+    float halfWidth = 0.0f;
+    float halfHeight = 0.0f;
+    bool twoSided = false; // éclaire aussi derrière (sinon seulement du côté de `direction`)
 
     bool operator==(const Light &other) const;
 };
@@ -91,7 +101,7 @@ Light pointLight(const PointLightDesc &desc);
 Light spotLight(const SpotLightDesc &desc);
 
 // Sens de propagation de la lumière, quelle que soit la fabrique : -direction pour une directionnelle, direction pour un
-// projecteur, (0, 0, 0) pour une ambiante ou une ponctuelle.
+// projecteur ou une lumière de surface (sa normale), (0, 0, 0) pour une ambiante ou une ponctuelle.
 glm::vec3 lightDirection(const Light &light) noexcept;
 
 // Disposition GPU (std430) : écrite champ par champ, sans `glm::vec3` (qui n'a pas la même taille qu'un vec3 GLSL).
@@ -109,9 +119,16 @@ struct GpuLight
     float innerCone;
     float a;
     float b;
-    float pad3[4];
+    float axis[3]; // REN-42 : lumières de surface (vec3 aligné sur 16 octets)
+    float halfWidth;
+    float halfHeight;
+    float twoSided; // 1 : double face
+    float pad3[2];
 };
-static_assert(sizeof(GpuLight) == 96, "LightStruct std430 : 96 octets");
+static_assert(sizeof(GpuLight) == 112, "LightStruct std430 : 112 octets");
+static_assert(offsetof(GpuLight, axis) == 80 && offsetof(GpuLight, halfWidth) == 92 && offsetof(GpuLight, halfHeight) == 96 &&
+                  offsetof(GpuLight, twoSided) == 100,
+              "LightStruct std430 : axis (80), halfWidth (92), halfHeight (96), twoSided (100)");
 static_assert(offsetof(GpuLight, position) == 16 && offsetof(GpuLight, direction) == 32 && offsetof(GpuLight, color) == 48,
               "les vec3 de LightStruct sont alignés sur 16 octets");
 static_assert(offsetof(GpuLight, strength) == 60 && offsetof(GpuLight, outerCone) == 64 && offsetof(GpuLight, b) == 76,
@@ -125,13 +142,21 @@ struct GpuLightHeader
     float ambientStrength;
     float pad1[3];
 };
-static_assert(sizeof(GpuLightHeader) == 48, "le tableau de lumières commence à l'offset 48");
+static_assert(sizeof(GpuLightHeader) == 48, "la table LTC (REN-42), puis le tableau de lumières, commencent à l'offset 48");
 static_assert(offsetof(GpuLightHeader, ambientColor) == 16 && offsetof(GpuLightHeader, ambientStrength) == 32,
               "LightBlock std430 : int size (0), vec4 AmbientLightColor (16), float AmbientLightStrength (32)");
 static_assert(sizeof(GpuLightHeader) % 16 == 0 && sizeof(GpuLight) % 16 == 0,
               "std430 : le tableau de LightStruct (alignement 16, celui de ses vec3) commence et avance par multiples de 16");
 static_assert(offsetof(GpuLight, type) == 0 && offsetof(GpuLight, innerCone) == 68 && offsetof(GpuLight, a) == 72,
               "LightStruct std430 : type (0), cônes (64, 68), atténuation a (72), b (76)");
+
+// REN-42 : table LTC des lumières de surface (area_light.hpp), entre l'en-tête et le tableau des lumières : `ltcTable` de
+// light_block.glsl, kLtcTableSize² cases de deux vec4. Le tableau des lumières commence à kLightArrayOffset.
+inline constexpr std::uint32_t kLtcTableSize = 32;
+inline constexpr std::size_t kLtcTableFloats = std::size_t{kLtcTableSize} * kLtcTableSize * 8;
+inline constexpr std::size_t kLightTableOffset = sizeof(GpuLightHeader);
+inline constexpr std::size_t kLightArrayOffset = kLightTableOffset + kLtcTableFloats * sizeof(float);
+static_assert(kLightArrayOffset % 16 == 0, "std430 : le tableau de LightStruct commence sur un multiple de 16");
 
 class LightManager
 {
@@ -170,6 +195,7 @@ class LightManager
     GpuBuffer buffer_;
     std::uint32_t capacity_ = 0;
     bool dirty_ = true;
+    bool tableWritten_ = false; // REN-42 : table LTC écrite dans ce tampon (une fois par tampon)
 };
 
 } // namespace orosmo::renderer
