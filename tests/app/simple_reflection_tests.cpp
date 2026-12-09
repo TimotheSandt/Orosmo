@@ -1,5 +1,5 @@
 // M10 L3 : réflexions écran dans l'API simple (`Game::enableReflections`, `setReflections`, `setReflectionStrength`,
-// `Shape::shine`, `Entity::setShine`). Sans `enableReflections`, rien n'est ajouté (règle 2) ; éteintes ou de force 0, la même
+// `Shape::roughness`, `Entity::setRoughness`). Sans `enableReflections`, rien n'est ajouté (règle 2) ; éteintes ou de force 0, la même
 // image ; `detach` retire ce que le jeu a ajouté. GPU (headless) : OpenGL et Vulkan.
 #include <doctest/doctest.h>
 
@@ -136,7 +136,7 @@ std::size_t redderPixels(const orosmo::renderer::Image &with, const orosmo::rend
 void mirrorScene(Scene &scene, float shine)
 {
     ProbeL3 &s = static_cast<ProbeL3 &>(scene);
-    s.plane({.size = {12.0f, 1.0f, 12.0f}, .color = Color::grey, .shine = shine, .metal = 1.0f});
+    s.plane({.size = {12.0f, 1.0f, 12.0f}, .color = Color::grey, .roughness = 1.0f - shine, .metallic = 1.0f});
     s.cube({.position = {0.0f, 1.0f, 0.0f}, .color = Color::red});
     s.sunLight({-0.3f, -1.0f, -0.4f}, Color::white, 1.0f);
     s.ambientLight(0.3f);
