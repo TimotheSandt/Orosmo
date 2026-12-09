@@ -174,13 +174,19 @@ shadows->setCasterRevision(hero, poseHash);                                 // m
 - **Toutes les lumières ombrées** (M10 L8) : une image par lumière qui atteint la sphère. Le soleil prend une vue
   orthographique ; un projecteur ou une lumière ponctuelle prend une vue en perspective depuis la lumière, cadrée sur la
   sphère (`rd::fitSphereFromPoint`), si la sphère est dans sa portée (`spotRange`) et, pour un projecteur, dans son cône.
-  Une lumière placée dans la sphère, ou qui la voit sous plus de 120°, garde l'ombre ordinaire.
-- Les vues ordinaires de cette lumière ne dessinent plus l'objet : il n'est pas compté deux fois.
+  Une lumière placée dans la sphère, trop près d'elle (environ 1,16 rayon à la résolution de 1024, 1,84 à 16 : le cadre a
+  un bord de cinq texels) ou dont le plan proche (`spotNear`) la coupe, garde l'ombre ordinaire. La portée de l'ombre
+  (`spotNear` à `spotRange`) vaut pour l'image dédiée comme pour l'ordinaire ; hors de l'image ordinaire d'un projecteur
+  (bord du cône), l'image dédiée est lue quand même.
+- Les vues ordinaires de cette lumière ne dessinent plus l'objet : il n'est pas compté deux fois. L'image où il devient
+  dédié (ou cesse de l'être), ces vues sont redessinées aussitôt, hors budget : pas d'ombre double à son ancienne place.
 - **Cache** : l'image n'est redessinée que si la matrice de la vue (objet ou lumière qui bouge), un caster du groupe ou sa
   révision change. Un modèle animé donne le hachage de sa pose par `setCasterRevision`, sinon une pose nouvelle sur place
   n'est pas vue. La première image d'une ombre dédiée sort du budget ; ses mises à jour suivantes y entrent
-  (`maxViewUpdatesPerFrame`), et une image différée garde l'ancienne ombre une image de plus.
-- Résolution : `dedicatedResolution` (1024), jamais réduite ; sans place dans l'atlas, l'objet garde l'ombre ordinaire.
+  (`maxViewUpdatesPerFrame`), et une image différée garde l'ancienne ombre jusqu'à sa prochaine mise à jour permise par
+  le budget.
+- Résolution : `dedicatedResolution` (1024), jamais réduite ; sans place dans l'atlas, l'objet garde l'ombre ordinaire
+  (compté dans `dedicatedDropped`). Les plus proches de la caméra sont servies d'abord.
 - Coût mesuré (tests GPU `renderer/shadows-gpu`, 1280×720, huit images de 1024 redessinées à chaque image) : voir
   l'[état du projet](/projet/etat/).
 
@@ -222,9 +228,10 @@ Par lumière, `setLightParams(index, params)` règle `LightShadowParams` : `prio
 `dedicatedUpdated` (images dédiées redessinées), `shrunkViews` (vues plus petites que demandé)… Sur une image où rien ne
 bouge en mode `kCached`, `viewsUpdated`, `renderPasses` et `drawCalls` valent 0. La démo les journalise.
 
-Quand l'atlas est trop petit pour les tailles demandées, les vues sont réduites et le journal reçoit **un** avertissement à
-chaque changement de la liste des vues réduites (pas un par image) : il nomme la lumière, la taille demandée et celle
-obtenue.
+Quand l'atlas est trop petit pour les tailles demandées, les vues ordinaires sont réduites et le journal reçoit **un**
+avertissement à chaque changement de la liste des vues réduites (pas un par image, ni quand seul leur ordre change) : il
+nomme la lumière, la taille demandée et celle obtenue. Une ombre dédiée n'est jamais réduite : sans place, elle est
+comptée dans `dedicatedDropped` et l'objet garde l'ombre ordinaire.
 
 ## Ombres des objets transparents
 
@@ -254,8 +261,8 @@ seul. Un caster dont l'opacité s'anime doit être `kMovable`, sinon tout le cac
   ombre pleine.
 - Les foules (`CrowdRenderer`) ne projettent pas d'ombre ; dans l'API simple, un membre de foule à ombre dédiée en
   projette une, par une copie posée de son modèle (mémoire et création en plus, par membre).
-- Ombre dédiée : une lumière dans la sphère de l'objet garde l'ombre ordinaire ; une image différée par le budget a une
-  image de retard.
+- Ombre dédiée : une lumière dans la sphère de l'objet (ou trop près, ou dont le plan proche la coupe) garde l'ombre
+  ordinaire ; une image différée par le budget garde l'ancienne ombre jusqu'à sa prochaine mise à jour permise.
 
 Détail et suivi : [État du projet](/projet/etat/).
 
