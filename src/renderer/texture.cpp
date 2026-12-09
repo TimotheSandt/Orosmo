@@ -27,6 +27,11 @@ std::optional<glm::vec4> averageOf(const TextureInfo &info, std::span<const std:
     {
         return std::nullopt;
     }
+    if (info.width == 0 || info.height == 0 ||
+        pixels.size() < static_cast<std::size_t>(info.width) * info.height * 4) // revue #87 : ni NaN ni lecture hors du tampon
+    {
+        return std::nullopt;
+    }
     constexpr std::uint32_t kSamples = 64;
     const std::uint32_t nx = std::min(info.width, kSamples);
     const std::uint32_t ny = std::min(info.height, kSamples);
