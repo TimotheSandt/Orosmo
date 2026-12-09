@@ -78,6 +78,7 @@ namespace orosmo::renderer
 {
 class SceneRenderer;
 class ShadowFeature;
+class SsrFeature;
 } // namespace orosmo::renderer
 namespace orosmo::ui
 {
@@ -301,6 +302,13 @@ class Application
     void setBloom(BloomMode mode) noexcept;
     BloomMode bloom() const noexcept;
     bool bloomActive() const noexcept; // appliqué à la dernière image
+    // M10 L3 : réflexions écran (REN-15, `renderer::SsrFeature`). Créées et enregistrées au premier appel, hors d'une image, AVANT
+    // le bloom et le tonemapping (s'ils existent déjà, ils sont refaits après elles, mêmes réglages, même état) ; rendues
+    // DÉSACTIVÉES (`setEnabled(true)` les montre, `settings()` les règle). Tant qu'elles sont enregistrées, la passe de scène écrit
+    // les AOV qu'elles lisent (normales, matériau, profondeur linéaire, albédo), allumées ou non. `removeReflections` les retire.
+    core::Result<renderer::SsrFeature *> enableReflections();
+    void removeReflections();
+    renderer::SsrFeature *reflections() noexcept; // nul sans `enableReflections`
 
     // ── Scène ─────────────────────────────────────────────────────────────────
     scene::World &world() noexcept;
