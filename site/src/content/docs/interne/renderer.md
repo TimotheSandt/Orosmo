@@ -187,9 +187,19 @@ par frustum et BVH et choix du LOD avec fondu tramé. `GpuDrivenFeature` produit
 sur le GPU (vérifié par les tests sur OpenGL et Vulkan). En 2D : `Renderer2D` (lots de sprites, formes, lignes),
 `Camera2D`, `CanvasRenderer` (listes de dessin de l'interface).
 
+## Réflexions écran
+
+`SsrFeature` (`post.ssr`, M10 L3) est un effet de post-traitement comme le bloom : il demande les AOV normales, matériau,
+profondeur linéaire et albédo (`requiredAovs`, tant qu'il est enregistré), lie le groupe 0 de l'image (FrameData, et l'IBL si un
+plugin déclaré avant lui l'y a mis : `RenderGraphBuilder::hasFrameBinding`) et déclare trois passes : `post.ssr.hiz` (pyramide de
+la profondeur la plus proche, en compute, seulement en Hi-Z), `post.ssr.trace` (plein écran : rayon réfléchi, marche Hi-Z ou
+linéaire, composition dans `post.ssr.out`) et `post.ssr.copy` (retour dans la scène). Les marches ont une référence CPU
+(`ssrTraceLinear`, `ssrTraceHiZ`) testée sans GPU. Les maillages sans matériau PBR donnent leur rugosité et leur métal par
+`Mesh::setSurface` (bits libres du bloc du modèle, lus par `mesh.frag` pour l'AOV matériau).
+
 ## Limites
 
-Absents : ombres avancées, extensions de matériaux, réflexions et illumination globale, éclairage précalculé,
+Absents : ombres avancées, extensions de matériaux, illumination globale (les réflexions écran existent, sans sondes), éclairage précalculé,
 transparence indépendante de l'ordre ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.

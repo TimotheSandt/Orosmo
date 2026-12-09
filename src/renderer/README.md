@@ -259,6 +259,46 @@ claire que l'image LDR ; chaque effet qui relit la scène y recopie sa sortie (u
 l'exposition automatique mesure toute l'image (pas de pondération centrale) ; pas de LUT d'étalonnage HDR (log) ni de sortie HDR
 (écran PQ/scRGB) ; l'anticrénelage (REN-19) est décrit plus bas. Les AOV (REN-21) restent corrects avec la scène RGBA16F : seul l'attachement 0 change de format ; la pré-passe forward+ n'écrit aucun AOV.
 
+### Réflexions écran (M10 L3 : REN-15, première moitié)
+
+| En-tête | Rôle |
+| --- | --- |
+| `ssr.hpp` | `SsrFeature` (`post.ssr`, un `PostEffect`), `SsrSettings` (`steps`, `intensity`, `maxRoughness`, `roughnessFadeStart`, `maxDistance`, `thickness`, `edgeFade`, `preferHiZ`), `SsrQuality` / `ssrStepsFor` (16, 32, 64), `SsrTrace` / `ssrTraceFor` (règle 11). Références CPU des shaders (`shaders/rhi/post/ssr_common.glsl`) : `ssrRoughnessFade`, `ssrEdgeFade`, `ssrDistanceFade`, `ssrEnvBrdfApprox`, `ssrMakeRay` / `ssrRayDepth` / `ssrRayTAtDepth` (rayon en espace écran, interpolation correcte en perspective), `ssrBuildPyramid`, `ssrTraceLinear`, `ssrTraceHiZ` |
+| `mesh.hpp` | `Mesh::setSurface(rugosité, métal)` / `clearSurface` / `surface` : ce que les programmes par défaut (`mesh.frag`, sans matériau PBR) écrivent dans l'AOV matériau (défaut (0,5 ; 0), comme avant) ; bits 1 et 8 à 23 de `info.y` du bloc du modèle |
+| `render_feature.hpp` | `RenderGraphBuilder::hasFrameBinding(binding)` : un plugin sait si un plugin déclaré avant lui a ajouté une liaison au groupe 0 (l'IBL) |
+
+| Passe | Rôle | Entrées → sorties |
+| --- | --- | --- |
+| `post.ssr.hiz` (générique, seulement en Hi-Z) | pyramide de la profondeur la plus proche : niveau 0 = AOV profondeur linéaire (0 → `kSsrFar`), puis minimum 2×2 (bord impair : le dernier texel prend le reste), un dispatch par niveau (`ssr_hiz.comp`) | AOV `linear-depth` → transitoire `post.ssr.hiz` (R32F, chaîne complète) |
+| `post.ssr.trace` (plein écran) | rayon réfléchi de chaque pixel (rugosité sous `maxRoughness`), marche Hi-Z ou linéaire, composition `couleur + intensité × confiance × S × (touché − E)` (`ssr.frag`) | scène, AOV `normals`, `material`, `linear-depth`, `albedo`, pyramide ; groupe 0 (FrameData, IBL) → transitoire `post.ssr.out` (RGBA16F) |
+| `post.ssr.copy` | recopie dans la scène | `post.ssr.out` → scène |
+
+Les AOV `normals`, `material`, `linear-depth` et `albedo` sont demandés tant que l'effet est enregistré (`requiredAovs`), allumé ou
+non : allumer ou éteindre l'effet ne recompile aucun programme de maillage. Désactivé (`setEnabled(false)`) ou absent : aucune passe,
+image inchangée (test GPU). Enregistrer l'effet **après** l'IBL (`IblFeature`, liaisons 5 à 7 du groupe 0, vues par
+`hasFrameBinding`) et **avant** le bloom et le tonemapping (il lit la scène HDR linéaire). Avec l'IBL, `S` vient de la table BRDF
+et `E` (le reflet de l'environnement que le matériau PBR a déjà reçu, cube préfiltré × intensité spéculaire) est retiré là où le
+rayon trouve un objet : un rayon perdu (hors de l'écran, trop loin, rien touché) garde le reflet de l'IBL. Sans IBL, `S` est
+l'approximation analytique de Karis et `E` = 0 : la réflexion s'ajoute seulement là où elle est trouvée.
+
+```cpp
+auto post = PostContext::create(context);
+auto ssr = SsrFeature::create(*post);                       // linéaire et, avec le compute, Hi-Z
+(*ssr)->settings().steps = ssrStepsFor(SsrQuality::kHigh);
+renderer.addFeature(std::move(*ssr));                       // après IblFeature, avant BloomFeature et TonemapFeature
+floor.setSurface(0.05f, 1.0f);                              // maillage par défaut : sol miroir (un PbrMaterial a les siens)
+```
+
+Coût GPU mesuré (`tests/renderer/ssr_tests.cpp`, cas « SSR GPU cost », minuteries GPU du graphe par `ProfilerGpuTimerFactory`) :
+à 1280 × 720 et 64 pas sur Intel Arc, 2,1 ms en marche linéaire, 1,5 ms en Hi-Z (plus 0,45 ms de pyramide en Vulkan) ; détail dans
+`docs/STATUS.md` (section M10 L3). Application : `Application::enableReflections` (avant bloom et tonemapping) ; API simple :
+`Game::enableReflections`, `setReflections`, `setReflectionStrength`, `Shape::shine` / `metal`, `Entity::setShine`.
+
+Limites (G916 à G921) : seul ce qui est à l'écran est reflété ; pas de flou selon la rugosité (la réflexion s'éteint au lieu de
+s'étaler) ; objets instanciés et GPU sans AOV (G169) donc ni reflétés ni réfléchissants ; matériau `mesh.frag` sans IBL dans une
+scène avec IBL : son reflet d'environnement est retiré à tort là où un objet est trouvé ; pas d'historique temporel (scintillement
+possible en mouvement) ; Metal non fait.
+
 ### Anticrénelage (M5 : REN-19)
 
 Trois plugins du graphe (`antialiasing.hpp`, `src/renderer/post/antialiasing.cpp` et `taa.cpp`, shaders `shaders/rhi/post/fxaa.frag`,

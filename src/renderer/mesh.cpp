@@ -28,6 +28,7 @@ struct ModelBlock
     glm::uvec4 info; // x : identifiant d'objet ; y : réglages d'ombre (kNoReceiveBit) ; z, w : lueur (API-40, demi-flottants r g, b a)
 };
 constexpr std::uint32_t kNoReceiveBit = 1u; // shadow_receiver.glsl : le dessin ne reçoit pas d'ombre (API-24)
+constexpr std::uint32_t kSurfaceBit = 2u;   // M10 L3 : rugosité (bits 8 à 15) et métal (bits 16 à 23) réglés (mesh.frag, AOV)
 static_assert(sizeof(glm::mat4) == 64);
 static_assert(offsetof(ModelBlock, model) == 0);
 static_assert(offsetof(ModelBlock, normalMatrix) == 64);
@@ -246,7 +247,7 @@ core::Result<> Mesh::prepareTransform(const glm::vec3 &origin, const TransformHi
     }
     // Les normales se transforment par l'inverse transposée de la partie 3x3 (juste aussi avec une échelle non uniforme) ; calculée
     // une fois par objet ici plutôt qu'à chaque sommet. Matrice non inversible (échelle nulle) : identité, la normale est inutile.
-    ModelBlock block{world, glm::mat4(1.0f), world, glm::uvec4(objectId_, receivesShadows_ ? 0u : kNoReceiveBit, glowPacked_[0], glowPacked_[1])};
+    ModelBlock block{world, glm::mat4(1.0f), world, glm::uvec4(objectId_, (receivesShadows_ ? 0u : kNoReceiveBit) | surfaceBits_, glowPacked_[0], glowPacked_[1])};
     block.model[3] -= glm::vec4(origin, 0.0f); // translation relative à `origin` (0 : repère monde)
     block.prevModel = block.model;
     if (history.frame != 0)
@@ -358,6 +359,35 @@ void Mesh::setGlow(const glm::vec4 &glow) noexcept
     transformDirty_ = true; // la lueur voyage dans le bloc du modèle
 }
 
+void Mesh::setSurface(float roughness, float metallic) noexcept
+{
+    const auto quantize = [](float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(std::isfinite(v) ? v : 0.0f, 0.0f, 1.0f) * 255.0f)); };
+    const std::uint32_t bits = kSurfaceBit | (quantize(roughness) << 8) | (quantize(metallic) << 16);
+    if (bits != surfaceBits_)
+    {
+        surfaceBits_ = bits;
+        transformDirty_ = true; // voyage dans le bloc du modèle
+    }
+}
+
+void Mesh::clearSurface() noexcept
+{
+    if (surfaceBits_ != 0)
+    {
+        surfaceBits_ = 0;
+        transformDirty_ = true;
+    }
+}
+
+glm::vec2 Mesh::surface() const noexcept
+{
+    if (surfaceBits_ == 0)
+    {
+        return {0.5f, 0.0f};
+    }
+    return {static_cast<float>((surfaceBits_ >> 8) & 255u) / 255.0f, static_cast<float>((surfaceBits_ >> 16) & 255u) / 255.0f};
+}
+
 void Mesh::reset() noexcept
 {
     if (device_ != nullptr)
@@ -439,6 +469,7 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(receivesShadows_, other.receivesShadows_);
     std::swap(glow_, other.glow_);
     std::swap(glowPacked_, other.glowPacked_);
+    std::swap(surfaceBits_, other.surfaceBits_);
     std::swap(aovMaterial_, other.aovMaterial_);
     std::swap(modelBlock_, other.modelBlock_);
 }

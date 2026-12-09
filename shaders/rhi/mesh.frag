@@ -182,7 +182,8 @@ void writeAovs()
     aovNormals = octEncode(normalize(normal));
 #endif
 #ifdef OROSMO_AOV_MATERIAL
-    aovMaterial = vec2(0.5, 0.0); // rugosité, métal : constantes du matériau par défaut (pas de PBR avant REN-09)
+    // Rugosité, métal : ceux du dessin (Mesh::setSurface : bit 1 de shadowFlags, octets 1 et 2), sinon (0,5 ; 0) comme avant.
+    aovMaterial = (shadowFlags & 2u) != 0u ? vec2(float((shadowFlags >> 8) & 255u), float((shadowFlags >> 16) & 255u)) / 255.0 : vec2(0.5, 0.0);
 #endif
 #ifdef OROSMO_AOV_OBJECT_ID
     aovObjectId = objectId;
