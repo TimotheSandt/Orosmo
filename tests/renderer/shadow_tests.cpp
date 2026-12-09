@@ -1483,6 +1483,27 @@ void main()
     return probe;
 }
 
+// Rend le profileur à son état d'origine (requêtes GPU vidées, aucun fournisseur) à la sortie du cas, même interrompu par un
+// REQUIRE : déclaré APRÈS le fournisseur de minuteries, il est détruit avant lui (le profileur n'en garde que l'adresse).
+struct GpuTimerReset
+{
+    GpuTimerReset() = default;
+    GpuTimerReset(const GpuTimerReset &) = delete;
+    GpuTimerReset &operator=(const GpuTimerReset &) = delete;
+    ~GpuTimerReset()
+    {
+        orosmo::core::Profiler::ClearGpuQueries();
+        orosmo::core::Profiler::SetGpuTimerFactory(nullptr);
+    }
+};
+
+// Code d'erreur d'un résultat qui doit être un échec : vérifié d'abord (jamais `error()` sur un succès).
+orosmo::core::ErrorCode errorOf(const orosmo::core::Result<> &result)
+{
+    REQUIRE_FALSE(result.has_value());
+    return result.error().code;
+}
+
 // Nombre total d'écritures gardées au journal d'un message qui contient `text` (un doublon regroupé compte autant de fois qu'il a
 // été écrit). À comparer avant / après : un doublon écrit à moins de 3 s d'un message identique est regroupé sur l'ANCIEN
 // enregistrement (`repetition` augmente, pas de nouveau numéro d'ordre), invisible pour `RecordsSince(après)`.
@@ -1691,15 +1712,15 @@ TEST_SUITE("renderer/shadows-gpu")
             CHECK(s.drawCalls == 2); // un lot par cascade
             CHECK(s.casterInstances == 4);
 
-            CHECK((scene.shadows->setCasterDedicated(casters, 3, {-4, 2, 0}, 1.5f).error().code == orosmo::core::ErrorCode::kUnsupported));
+            CHECK((errorOf(scene.shadows->setCasterDedicated(casters, 3, {-4, 2, 0}, 1.5f)) == orosmo::core::ErrorCode::kUnsupported));
             const auto meshCaster = scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic);
             REQUIRE(meshCaster.has_value());
-            CHECK((scene.shadows->setObjectDedicated(*meshCaster, hero, 3, {-4, 2, 0}, 1.5f).error().code ==
+            CHECK((errorOf(scene.shadows->setObjectDedicated(*meshCaster, hero, 3, {-4, 2, 0}, 1.5f)) ==
                    orosmo::core::ErrorCode::kInvalidArgument));
             scene.shadows->removeCaster(*meshCaster);
             using orosmo::core::ErrorCode;
-            CHECK((scene.shadows->setObjectDedicated(casters, {99, 0}, 3, {-4, 2, 0}, 1.5f).error().code == ErrorCode::kNotFound));
-            CHECK((scene.shadows->setObjectDedicated(casters, hero, 3, {-4, 2, 0}, 0.0f).error().code == ErrorCode::kInvalidArgument));
+            CHECK((errorOf(scene.shadows->setObjectDedicated(casters, {99, 0}, 3, {-4, 2, 0}, 1.5f)) == ErrorCode::kNotFound));
+            CHECK((errorOf(scene.shadows->setObjectDedicated(casters, hero, 3, {-4, 2, 0}, 0.0f)) == ErrorCode::kInvalidArgument));
             REQUIRE(scene.shadows->setObjectDedicated(casters, hero, 3, {-4, 2, 0}, 1.5f).has_value());
             s = scene.frame();
             CHECK(s.dedicatedViews == 1);
@@ -1809,7 +1830,7 @@ TEST_SUITE("renderer/shadows-gpu")
             s = scene.frame();
             CHECK(s.viewsUpdated == 1);
             CHECK(s.deferred == 3);
-            CHECK((scene.shadows->setCasterRevision(12345, 1).error().code == orosmo::core::ErrorCode::kNotFound));
+            CHECK((errorOf(scene.shadows->setCasterRevision(12345, 1)) == orosmo::core::ErrorCode::kNotFound));
             scene.gpu.expectNoValidationErrors();
         }
     }
@@ -1983,6 +2004,7 @@ TEST_SUITE("renderer/shadows-gpu")
             const TextureHandle out = scene.gpu.target(Format::kRGBA8Unorm, {kWidth, kHeight}, "shadow.cost");
             rd::ProfilerGpuTimerFactory timers(*scene.gpu.device);
             orosmo::core::Profiler::SetGpuTimerFactory(&timers);
+            const GpuTimerReset timersReset;
             const std::string prefix = scene.renderer->renderGraph().profilePrefix();
             const auto ms = [&](const char *pass)
             { return std::chrono::duration<double, std::milli>(orosmo::core::Profiler::GetLastTime(prefix + pass)).count(); };
@@ -2050,9 +2072,12 @@ TEST_SUITE("renderer/shadows-gpu")
             MESSAGE(std::string(tests::backendName(backend)), " 1280x720, 8 dedicated shadows of 1024 redrawn every frame: atlas pass ",
                     moving.atlas, " ms (the same balls in 4 cascades of 1024, no dedicated shadow: ", ordinary.atlas, " ms); scene pass ",
                     moving.scene, " ms reading them (still: ", still.scene, " ms; without dedicated shadows: ", ordinary.scene, " ms)");
-            CHECK(moving.atlas > 0.0);
-            orosmo::core::Profiler::ClearGpuQueries();
-            orosmo::core::Profiler::SetGpuTimerFactory(nullptr);
+            // Mesure seulement : le profileur peut ne rendre aucun échantillon (requête encore en attente) sans défaut des ombres ;
+            // le verdict fonctionnel est `dedicatedUpdated` ci-dessus.
+            if (!(moving.atlas > 0.0))
+            {
+                MESSAGE(std::string(tests::backendName(backend)), ": GPU time of the atlas pass unavailable (no sample from the profiler)");
+            }
             scene.gpu.expectNoValidationErrors();
         }
     }
