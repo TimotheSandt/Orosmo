@@ -1752,8 +1752,8 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
     };
     if (!shape.texture.empty() || !encoded.empty())
     {
-        if (shape.shine != 0.0f || shape.metal != 0.0f) // M10 L3
-            LOG_WARNING("shape: a textured shape keeps the shine of its material (Shape::shine ignored)");
+        if (shape.roughness || shape.metallic) // M10 L3
+            LOG_WARNING("shape: a textured shape keeps the roughness and metallic of its material (Shape::roughness and metallic ignored)");
         return glowing(spawnTextured(owner, kind, shape, encoded));
     }
     const Scene::Owned::Key key = shapeKey(kind, shape);
@@ -1782,8 +1782,10 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
     owner.owned_->shapes.emplace(keyOf(entity), key);
     if (!instanced && shadowed)
         owner.owned_->own.emplace(keyOf(entity), std::pair{key, handle});
-    if (shape.shine != 0.0f || shape.metal != 0.0f) // M10 L3
-        owner.setShine(entity, shape.shine, shape.metal);
+    if (shape.roughness) // M10 L3
+        owner.setRoughness(entity, *shape.roughness);
+    if (shape.metallic)
+        owner.setMetallic(entity, *shape.metallic);
     return glowing(entity);
 }
 
@@ -2846,24 +2848,42 @@ bool Scene::emissiveLightingOf(Entity object) const
     return mesh != nullptr && mesh->emissiveLighting;
 }
 
-void Scene::setShine(Entity shape, float shine, float metal)
+void Scene::setRoughness(Entity shape, float roughness)
 {
-    if (!allowedHere("setShine") || later(shape, [shape, shine, metal](Scene &s) { s.setShine(shape, shine, metal); }))
+    if (!allowedHere("setRoughness") || later(shape, [shape, roughness](Scene &s) { s.setRoughness(shape, roughness); }))
         return;
-    if (!std::isfinite(shine) || !std::isfinite(metal))
+    if (!std::isfinite(roughness))
     {
-        LOG_WARNING("setShine: shine and metal are finite numbers (nothing changed)");
+        LOG_WARNING("setRoughness: the roughness is a finite number (nothing changed)");
         return;
     }
     app::MeshRenderer *mesh = app().world().get(shape, app().components().mesh);
     if (mesh == nullptr || !owned_->shapes.contains(keyOf(shape)))
     {
-        LOG_WARNING("setShine: only the cubes, spheres and planes of this scene without a texture (a model or a textured shape keeps "
-                    "its material's)");
+        LOG_WARNING("setRoughness: only the cubes, spheres and planes of this scene without a texture (a model or a textured shape "
+                    "keeps its material's)");
         return;
     }
-    mesh->roughness = 1.0f - std::clamp(shine, 0.0f, 1.0f);
-    mesh->metallic = std::clamp(metal, 0.0f, 1.0f);
+    mesh->roughness = std::clamp(roughness, 0.0f, 1.0f);
+}
+
+void Scene::setMetallic(Entity shape, float metallic)
+{
+    if (!allowedHere("setMetallic") || later(shape, [shape, metallic](Scene &s) { s.setMetallic(shape, metallic); }))
+        return;
+    if (!std::isfinite(metallic))
+    {
+        LOG_WARNING("setMetallic: the metallic is a finite number (nothing changed)");
+        return;
+    }
+    app::MeshRenderer *mesh = app().world().get(shape, app().components().mesh);
+    if (mesh == nullptr || !owned_->shapes.contains(keyOf(shape)))
+    {
+        LOG_WARNING("setMetallic: only the cubes, spheres and planes of this scene without a texture (a model or a textured shape "
+                    "keeps its material's)");
+        return;
+    }
+    mesh->metallic = std::clamp(metallic, 0.0f, 1.0f);
 }
 
 void Scene::removeGlow(Entity object)
@@ -3053,13 +3073,13 @@ app::LightComponent *areaOf(app::Application &application, Entity entity, const 
 }
 } // namespace
 
-Entity Scene::rectLight(Vec3 where, Vec3 direction, float width, float height, Color color, float intensity, float range)
+Entity Scene::areaLight(Vec3 where, Vec3 direction, float width, float height, Color color, float intensity, float range)
 {
-    if (!allowedHere("rectLight"))
+    if (!allowedHere("areaLight"))
         return Entity{};
     if (!lightSizeValid(width) || !lightSizeValid(height))
     {
-        LOG_WARNING("rectLight: the width and the height are more than 0 metres : 1 is used");
+        LOG_WARNING("areaLight: the width and the height are more than 0 metres : 1 is used");
         width = lightSizeValid(width) ? width : 1.0f;
         height = lightSizeValid(height) ? height : 1.0f;
     }
@@ -3073,7 +3093,7 @@ Entity Scene::rectLight(Vec3 where, Vec3 direction, float width, float height, C
     light.height = height;
     light.range = range;
     light.castShadows = app().shadows() != nullptr; // as a spot light
-    return note(game_->track(*this, app().spawn(light, at(where))), ObjectKind::RectLight);
+    return note(game_->track(*this, app().spawn(light, at(where))), ObjectKind::AreaLight);
 }
 
 Entity Scene::diskLight(Vec3 where, Vec3 direction, float radius, Color color, float intensity, float range)
@@ -4020,10 +4040,16 @@ Entity Entity::setGlow(Color color, float strength) const
         s->setGlow(*this, color, strength);
     return *this;
 }
-Entity Entity::setShine(float shine, float metal) const
+Entity Entity::setRoughness(float roughness) const
 {
-    if (Scene *s = scene("setShine"))
-        s->setShine(*this, shine, metal);
+    if (Scene *s = scene("setRoughness"))
+        s->setRoughness(*this, roughness);
+    return *this;
+}
+Entity Entity::setMetallic(float metallic) const
+{
+    if (Scene *s = scene("setMetallic"))
+        s->setMetallic(*this, metallic);
     return *this;
 }
 Entity Entity::setEmissiveLighting(bool lights) const
