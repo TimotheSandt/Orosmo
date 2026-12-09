@@ -45,6 +45,21 @@ fs::path shaderDir() { return tests::repoRoot(__FILE__) / "shaders" / "rhi"; }
 
 constexpr std::uint32_t kSize = 64;
 
+// Retire le fournisseur de minuteries GPU du Profiler global (et ses requêtes en vol) à la sortie du test, même sur un
+// REQUIRE qui échoue : le fournisseur local est détruit juste après (modèle : tests/core/profiler_gpu_timer_tests.cpp).
+struct GpuTimerFactoryGuard
+{
+    const core::IGpuTimerFactory *previous = core::Profiler::GetGpuTimerFactory();
+    GpuTimerFactoryGuard() = default;
+    GpuTimerFactoryGuard(const GpuTimerFactoryGuard &) = delete;
+    GpuTimerFactoryGuard &operator=(const GpuTimerFactoryGuard &) = delete;
+    ~GpuTimerFactoryGuard()
+    {
+        core::Profiler::ClearGpuQueries();
+        core::Profiler::SetGpuTimerFactory(previous);
+    }
+};
+
 // Pavé (faces vers l'extérieur, sens anti-horaire) : un mur, un sol ou un objet, couleur par sommet (mesh.vert).
 rd::MeshData box(const glm::vec3 &center, const glm::vec3 &half, const glm::vec3 &color, const std::string &name)
 {
@@ -509,9 +524,13 @@ TEST_SUITE("renderer/gi/gpu")
             REQUIRE(gi.addReflectionProbe({.position = {0.0f, 1.5f, 0.0f}, .boxMin = {-2.0f, 0.0f, -2.0f}, .boxMax = {2.0f, 3.0f, 2.0f}})
                         .has_value());
             rd::ProfilerGpuTimerFactory timers(*scene.gpu.device);
+            GpuTimerFactoryGuard guard; // détruit avant timers : le Profiler global ne garde pas de pointeur pendant
             core::Profiler::SetGpuTimerFactory(&timers);
             const std::string prefix = scene.renderer->renderGraph().profilePrefix();
             const TextureHandle out = scene.gpu.target(Format::kRGBA8Unorm, {kSize, kSize}, "gi.cost");
+            std::uint64_t probeUpdates = 0;
+            std::uint32_t reflectionsCaptured = 0;
+            std::uint32_t drawsReplayed = 0;
             for (int i = 0; i < 8; ++i)
             {
                 scene.gpu.run(
@@ -528,18 +547,25 @@ TEST_SUITE("renderer/gi/gpu")
                         timers.setEncoder(nullptr);
                     });
                 core::Profiler::Process();
+                probeUpdates = gi.stats().probeUpdates;
+                reflectionsCaptured += gi.stats().reflectionsCaptured;
+                drawsReplayed = std::max(drawsReplayed, gi.stats().drawsReplayed);
             }
+            // Le verdict ne dépend pas d'un temps GPU positif : un échantillon du Profiler peut manquer (requête pas prête
+            // avant le délai, logiciel lent sous ASan), le temps vaut alors 0 et il est rapporté comme indisponible.
             const auto ms = [&](const char *pass)
-            { return std::chrono::duration<double, std::milli>(core::Profiler::GetLastTime(prefix + pass)).count(); };
+            {
+                const double t = std::chrono::duration<double, std::milli>(core::Profiler::GetLastTime(prefix + pass)).count();
+                return t > 0.0 ? std::to_string(t) + " ms" : std::string("mesure indisponible");
+            };
             MESSAGE(std::string(tests::backendName(backend)), " GI budget ", settings.probesPerFrame, " probes x 6 x ",
-                    settings.captureResolution, "^2, ", gi.stats().drawsReplayed, " draws: capture ", ms("gi.capture"), " ms, projection ",
-                    ms("gi.project"), " ms; reflection capture ", ms("gi.reflection.capture"), " ms, prefilter ",
-                    ms("gi.reflection.filter"), " ms (scene ", ms("scene"), " ms)");
-            CHECK(ms("gi.capture") > 0.0);
-            CHECK(ms("gi.project") > 0.0);
-            CHECK(ms("gi.reflection.filter") > 0.0);
-            core::Profiler::ClearGpuQueries();
-            core::Profiler::SetGpuTimerFactory(nullptr);
+                    settings.captureResolution, "^2, ", drawsReplayed, " draws: capture ", ms("gi.capture"), ", projection ",
+                    ms("gi.project"), "; reflection capture ", ms("gi.reflection.capture"), ", prefilter ", ms("gi.reflection.filter"),
+                    " (scene ", ms("scene"), ")");
+            // Assertions fonctionnelles : les passes mesurées ont bien tourné pendant ces images.
+            CHECK(probeUpdates >= settings.probesPerFrame);
+            CHECK(reflectionsCaptured >= 1);
+            CHECK(drawsReplayed > 0);
             CHECK(scene.gpu.device->validationErrorCount() == 0);
         }
     }
