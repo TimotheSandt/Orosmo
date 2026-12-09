@@ -120,7 +120,7 @@ Le renderer ne connaît que l'interface `RenderFeature` : `name`, `supports(Capa
 | Plugin | Rôle |
 | --- | --- |
 | `ForwardPlusLighting` | éclairage forward+ en clusters (grille 16 × 9 × 24 par défaut, calcul), avec pré-passe de profondeur |
-| `ShadowFeature` | ombres en cascade (PCF), atlas, budget, cache, projecteurs, ombres des transparents |
+| `ShadowFeature` | ombres en cascade (PCF), atlas, budget, cache, projecteurs, lumières ponctuelles (six vues dans l'atlas), ombres des transparents |
 | `IblFeature` | éclairage par l'environnement et sondes |
 | `TonemapFeature`, `BloomFeature`, `AutoExposureFeature`, `ColorGradingFeature`, `VignetteFeature` | HDR et post-traitements |
 | `FxaaFeature`, `SmaaFeature`, `TaaFeature` | anticrénelage : FXAA, SMAA 1x, TAA (jitter de Halton) |
@@ -189,7 +189,7 @@ sur le GPU (vérifié par les tests sur OpenGL et Vulkan). En 2D : `Renderer2D` 
 
 ## Limites
 
-Absents : ombres avancées, extensions de matériaux, réflexions et illumination globale, éclairage précalculé,
+Absents : pénombre variable (PCSS) et ombres d'horizon, extensions de matériaux, réflexions et illumination globale, éclairage précalculé,
 transparence indépendante de l'ordre ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.

@@ -918,9 +918,9 @@ caillou.setShadow(Shadow::Minor);
 | Signature | Rôle |
 | --- | --- |
 | `Entity sunLight(Vec3 direction, Color color = Color::white, float intensity = 0.85f)` [S, FP] | Lumière directionnelle ; `direction` va du soleil vers le sol. Projette des ombres si `enableShadows`. |
-| `Entity pointLight(Vec3 position, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` [S, FP] | Lumière ponctuelle ; se déplace par `setPosition(lampe, …)`. |
+| `Entity pointLight(Vec3 position, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` [S, FP] | Lumière ponctuelle ; se déplace par `setPosition(lampe, …)`. Avec `enableShadows`, projette une ombre (six faces) si on le demande : `setShadow(Shadow::Cast)` ; au plus quatre. |
 | `Entity ambientLight(float intensity, Color color = Color::white)` [S, FP] | Lumière ambiante. |
-| `Entity spotLight(Vec3 position, Vec3 direction, float angleDegrees = 30.0f, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` [S, FP] | API-40. Projecteur : un cône depuis `position` vers `direction`, `angleDegrees` = demi-ouverture ; bord adouci (`setSpotSoftness`, 0,2). Projette une ombre si `enableShadows` (jusqu'à 85°), avec `setShadow`, `setShadowResolution`, `setShadowPriority`. |
+| `Entity spotLight(Vec3 position, Vec3 direction, float angleDegrees = 30.0f, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` [S, FP] | API-40. Projecteur : un cône depuis `position` vers `direction`, `angleDegrees` = demi-ouverture ; bord adouci (`setSpotSoftness`, 0,2). Projette une ombre si `enableShadows` (au-delà de 85° : comme une ponctuelle), avec `setShadow`, `setShadowResolution`, `setShadowPriority`. |
 | `void setSpotAngle(Entity spot, float degrees)` / `void setSpotSoftness(Entity spot, float softness)` | API-40 : `Entity::setSpotAngle`, `Entity::setSpotSoftness`. |
 | `void setGlow(Entity object, Color color, float strength = 1.0f)` / `void removeGlow(Entity object)` | API-40 : `Entity::setGlow`, `Entity::removeGlow`. |
 | `void placeCamera(Vec3 position, Vec3 lookingAt)` [S, FP] | Place la caméra (pas une `Entity`). Remise à (0, 2, 6) → origine à chaque changement de scène. |
