@@ -1,6 +1,7 @@
 // REN-06 à REN-08 : plugin d'ombres (RenderFeature). Ajoute au graphe de l'image, AVANT la passe « scene » (addSceneInput), les
 // passes qui tiennent à jour un atlas d'ombres persistant : cascades de la première lumière directionnelle ombrée (REN-07) et une
-// vue par projecteur ombré (REN-08), tuiles allouées par priorité dans l'atlas, budget de mises à jour par image, mises à jour des
+// vue par projecteur ombré (REN-08), six vues (faces d'un cube) par lumière ponctuelle ombrée ou projecteur de plus de 85 degrés
+// (REN-09), tuiles allouées par priorité dans l'atlas, budget de mises à jour par image, mises à jour des
 // cascades lointaines amorties, fondu à distance, et CACHE : en mode Cached, la géométrie fixe d'une vue est dessinée une fois dans
 // un atlas de cache, puis recopiée sous les casters mobiles seulement quand quelque chose a bougé dans la vue ; rien n'est redessiné
 // quand rien ne bouge. Les casters sont des maillages (Mesh) ou les objets instanciés d'un ObjectSet (culling par vue d'ombre,
@@ -45,6 +46,9 @@ class InstanceRenderer;
 
 inline constexpr std::uint32_t kMaxShadowCascades = 4;
 inline constexpr std::uint32_t kMaxSpotShadows = 8;
+// REN-09 : lumières ponctuelles (et projecteurs larges) ombrées au plus, six faces chacune.
+inline constexpr std::uint32_t kMaxPointShadows = 4;
+inline constexpr std::uint32_t kMaxPointShadowFaces = kMaxPointShadows * kPointShadowFaces;
 // Ombres dédiées lues par le récepteur au plus : borne du bloc uniforme (16 Ko garantis) ; la place de l'atlas est atteinte avant.
 inline constexpr std::uint32_t kMaxDedicatedShadows = 128;
 // Liaisons du groupe 1 (matériau) lues par shadow_receiver.glsl.
@@ -75,6 +79,12 @@ struct alignas(16) ShadowGpuData
     glm::vec4 spotDirection[kMaxSpotShadows];     // direction, fin du fondu
     ShadowTileData cascadeMoving[kMaxShadowCascades]; // casters mobiles d'une lumière à deux résolutions (params.z : 0 sans)
     ShadowTileData spotMoving[kMaxSpotShadows];       // idem pour les projecteurs, même rang (params.w : 0 sans)
+    // REN-09 : ombres omnidirectionnelles (ponctuelles, projecteurs de plus de 85 degrés). Face f de la lumière p : rang p × 6 + f.
+    glm::vec4 points{0.0f};                            // x : lumières ombrées ; y, z, w : 0
+    glm::vec4 pointPosition[kMaxPointShadows];         // position (repère des shaders), début du fondu
+    glm::vec4 pointParams[kMaxPointShadows];           // index de la lumière, proche, lointain, fin du fondu
+    glm::vec4 pointFaceRect[kMaxPointShadowFaces];     // u0, v0, u1, v1
+    glm::vec4 pointFaceParams[kMaxPointShadowFaces];   // tangente du demi-angle, texel à 1 m, dessinée (0/1), 0
     ShadowTileData dedicated[kMaxDedicatedShadows];   // ombres dédiées (lumière directionnelle) ; seules les premières envoyées
 };
 static_assert(std::is_standard_layout_v<ShadowGpuData> && std::is_trivially_copyable_v<ShadowGpuData>);
@@ -84,7 +94,10 @@ static_assert(offsetof(ShadowGpuData, spotMatrix) == 432 && offsetof(ShadowGpuDa
 static_assert(offsetof(ShadowGpuData, spotPosition) == 1200 && offsetof(ShadowGpuData, spotDirection) == 1328);
 static_assert(offsetof(ShadowTileData, rect) == 64 && offsetof(ShadowTileData, params) == 80);
 static_assert(sizeof(ShadowTileData) == 96 && offsetof(ShadowGpuData, cascadeMoving) == 1456 && offsetof(ShadowGpuData, spotMoving) == 1840);
-static_assert(offsetof(ShadowGpuData, dedicated) == 2608 && sizeof(ShadowGpuData) == 14896 && sizeof(ShadowGpuData) <= 16384);
+static_assert(offsetof(ShadowGpuData, points) == 2608 && offsetof(ShadowGpuData, pointPosition) == 2624);
+static_assert(offsetof(ShadowGpuData, pointParams) == 2688);
+static_assert(offsetof(ShadowGpuData, pointFaceRect) == 2752 && offsetof(ShadowGpuData, pointFaceParams) == 3136);
+static_assert(offsetof(ShadowGpuData, dedicated) == 3520 && sizeof(ShadowGpuData) == 15808 && sizeof(ShadowGpuData) <= 16384);
 
 struct ShadowSettings
 {
@@ -105,6 +118,11 @@ struct ShadowSettings
     float normalOffset = 1.0f;            // décalage du récepteur le long de la normale, en texels
     std::uint32_t spotResolution = 1024;  // résolution d'un projecteur proche (divisée par deux à chaque doublement de distance)
     std::uint32_t maxSpotShadows = kMaxSpotShadows;
+    // REN-09 : côté d'une face d'une ombre omnidirectionnelle proche (six par lumière ; divisé par deux à chaque doublement de
+    // distance, comme un projecteur) ; lumières ponctuelles (et projecteurs de plus de 85 degrés) ombrées au plus, les plus
+    // prioritaires puis les plus proches.
+    std::uint32_t pointResolution = 512;
+    std::uint32_t maxPointShadows = kMaxPointShadows;
     std::uint32_t dedicatedResolution = 1024; // côté d'une ombre dédiée (setCasterDedicated) ; jamais réduit : sans place, ombre ordinaire
 };
 
@@ -112,14 +130,14 @@ struct ShadowSettings
 struct LightShadowParams
 {
     int priority = 0;               // plus grand : servi d'abord (atlas et budget)
-    std::uint32_t maxResolution = 0; // 0 : résolution par défaut (cascadeResolution ou spotResolution)
-    float spotNear = 0.1f;          // projecteur : plans proche et lointain (m)
+    std::uint32_t maxResolution = 0; // 0 : résolution par défaut (cascadeResolution, spotResolution ou pointResolution, par face)
+    float spotNear = 0.1f;          // projecteur et ponctuelle : plans proche et lointain (m)
     float spotRange = 30.0f;
-    float fadeStart = 40.0f;        // projecteur : fondu de l'ombre selon la distance caméra-lumière (m)
+    float fadeStart = 40.0f;        // projecteur et ponctuelle : fondu de l'ombre selon la distance caméra-lumière (m)
     float fadeEnd = 50.0f;          // au-delà : aucune vue (statut kFaded)
     // Deux résolutions : la géométrie fixe dans une image gardée (maxResolution), les casters mobiles redessinés à chaque mise à jour
     // dans une seconde (movingResolution, 0 : défaut). Les tailles sont réduites (les plus grandes, les plus loin d'abord) pour que
-    // toutes les vues tiennent dans l'atlas.
+    // toutes les vues tiennent dans l'atlas. Sans effet sur une ombre omnidirectionnelle (une seule image par face, G910).
     bool splitMoving = false;
     std::uint32_t movingResolution = 0;
 };
@@ -143,6 +161,7 @@ struct ShadowStats
     std::uint32_t mobilityViolations = 0; // lumières Static/Stationary déplacées (cumul depuis la création)
     std::uint32_t dedicatedViews = 0;     // ombres dédiées servies
     std::uint32_t dedicatedDropped = 0;   // ombres dédiées sans place : leurs casters restent dans les cascades
+    std::uint32_t pointFaces = 0;         // REN-09 : faces d'ombres omnidirectionnelles demandées (comprises dans `views`)
 };
 
 class ShadowFeature : public RenderFeature
@@ -273,7 +292,7 @@ class ShadowFeature : public RenderFeature
     {
         std::size_t light = 0;
         std::uint32_t cascade = 0;
-        std::uint32_t layer = 0;     // 1 : casters mobiles d'une lumière à deux résolutions
+        std::uint32_t layer = 0;     // 1 : casters mobiles d'une lumière à deux résolutions ; kCubeLayer : face d'un cube (REN-09)
         std::uint64_t group = 0;     // ombre dédiée
         auto operator<=>(const ViewKey &) const = default;
     };
@@ -289,6 +308,7 @@ class ShadowFeature : public RenderFeature
         std::uint32_t requestedSize = 0;
         bool requested = false;
         bool spot = false;
+        bool cube = false;        // REN-09 : face d'une ombre omnidirectionnelle (ViewKey::cascade : la face)
         LightShadowParams params; // projecteur : plans et fondu de la vue dessinée
     };
     struct Request
@@ -296,7 +316,8 @@ class ShadowFeature : public RenderFeature
         ViewKey key;
         std::uint32_t size = 0;
         int priority = 0;
-        bool spot = false;
+        bool spot = false; // vue perspective d'une lumière locale (projecteur, ou face d'un cube)
+        bool cube = false; // REN-09 : face `key.cascade` d'une ombre omnidirectionnelle
         float distance = 0.0f;
         ShadowViewFit fit;
         ShadowBehavior behavior;
@@ -321,6 +342,9 @@ class ShadowFeature : public RenderFeature
         std::vector<CasterDraw> movableDraws;
     };
 
+    static constexpr std::uint32_t kCubeLayer = 2;
+    // REN-09 : bande de texels autour de la région dominante d'une face (PCF, marge du récepteur, arrondis).
+    std::uint32_t pointGuardTexels() const noexcept { return static_cast<std::uint32_t>(settings_.pcfRadius) + 2u; }
     ShadowFeature(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines) : device_(device), library_(library), pipelines_(pipelines) {}
     core::Result<> createAtlases(const ShadowSettings &settings);
     void appendReceiverBindings(rhi::BindGroupDesc &desc, rhi::TextureHandle atlas) const;
