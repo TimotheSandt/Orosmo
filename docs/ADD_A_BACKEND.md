@@ -238,7 +238,7 @@ les messages d'**erreur** et d'**avertissement**. La cible est **0 message**, su
 - [ ] `Capabilities` remplie honnêtement ; `spirvShaders` correct ; capacités optionnelles lues, pas supposées.
 - [ ] Table de formats (`<x>_translate.hpp`) couvrant tous les `Format` du RHI, ou refus explicite avec `kUnsupported`.
 - [ ] Repère A26 : lignes 0 en haut, viewport / ciseau depuis le haut, y = +1 en haut, profondeur [0, 1], sens des faces.
-- [ ] 3 groupes x 8 liaisons ; décalages dynamiques dans l'ordre des entrées ; push constants jusqu'à 128 octets.
+- [ ] 3 groupes x 16 liaisons (`kBindingsPerGroup`) ; décalages dynamiques dans l'ordre des entrées ; push constants jusqu'à 128 octets.
 - [ ] Handles périmés refusés ; libération différée correcte (aucune fuite : `DeviceStats` revient à 0 à l'arrêt).
 - [ ] Surface hors écran ET fenêtre ; `beginFrame` renvoie `kBusy` pour une taille nulle ; `resize` et `setVSync`.
 - [ ] Validation native à 0 message sur toute la suite ; `validationErrorCount()` fonctionne.
