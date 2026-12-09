@@ -1503,7 +1503,7 @@ std::size_t logged(const std::string &text)
 
 TEST_SUITE("shadows")
 {
-    TEST_CASE("fitSphereFromPoint: the sphere is inside the view from the light; refused when the light is inside it or too near (M10 L8)")
+    TEST_CASE("fitSphereFromPoint: the sphere is inside the view from the light; refused when the light is inside it or too near, or when the near plane cuts it (M10 L8)")
     {
         const glm::vec3 light(1.0f, 9.0f, -2.0f);
         const glm::vec3 center(-3.0f, 2.0f, 1.0f);
@@ -1529,6 +1529,12 @@ TEST_SUITE("shadows")
         CHECK_FALSE(rd::fitSphereFromPoint(center, center, radius, 0.1f, 30.0f, 256).valid);                        // dans la sphère
         CHECK_FALSE(rd::fitSphereFromPoint(center + glm::vec3(0, 1.6f, 0), center, radius, 0.1f, 30.0f, 256).valid); // trop près
         CHECK(rd::fitSphereFromPoint(center + glm::vec3(0, 2.0f * radius, 0), center, radius, 0.1f, 30.0f, 256).valid);
+        // Plan proche de la lumière (`spotNear`) au-delà de la surface de la sphère (à 3 m de la lumière) : il couperait l'objet
+        // dans sa vue dédiée (le point (3,7 ; 0 ; 1,1), dans la sphère, serait à 3,62 m le long de l'axe) : refusée.
+        CHECK_FALSE(rd::fitSphereFromPoint({0, 0, 0}, {4, 0, 3}, 2.0f, 3.65f, 30.0f, 256).valid);
+        const rd::ShadowViewFit touching = rd::fitSphereFromPoint({0, 0, 0}, {4, 0, 3}, 2.0f, 2.9f, 30.0f, 256);
+        REQUIRE(touching.valid);
+        CHECK(touching.nearPlane == doctest::Approx(2.9f));
     }
 }
 

@@ -219,6 +219,14 @@ ShadowViewFit fitSphereFromPoint(const glm::vec3 &position, const glm::vec3 &cen
         refused.valid = false;
         return refused;
     }
+    // Plan proche de la lumière (`spotNear`) au-delà de la surface de la sphère : il couperait l'objet dans sa vue dédiée (alors
+    // qu'il a quitté les vues ordinaires) ; refusée, l'objet garde l'ombre ordinaire.
+    if (nearPlane > distance - radius)
+    {
+        ShadowViewFit refused;
+        refused.valid = false;
+        return refused;
+    }
     const float closest = std::max(nearPlane, 0.95f * (distance - radius));
     return fitSpot(position, center - position, std::atan(tanHalf), closest, std::max(farPlane, distance + radius), resolution);
 }
