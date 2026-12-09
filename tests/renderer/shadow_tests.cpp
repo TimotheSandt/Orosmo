@@ -1599,6 +1599,55 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
+    TEST_CASE("Dedicated shadow under a local light: read outside the spot's ordinary tile, cut at the point light's shadow range (M10 L8, G620)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.spotResolution = 128;
+            settings.pointResolution = 64;
+            settings.dedicatedResolution = 256;
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            rd::Mesh probe = visibilityProbe(scene);
+            const auto dedicatedId = scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic);
+            REQUIRE(dedicatedId.has_value());
+            REQUIRE(scene.shadows->setCasterDedicated(*dedicatedId, 7, {-4.0f, 2.0f, 0.0f}, 2.9f).has_value());
+            scene.lights.setAmbientLight({1, 1, 1}, 0.0f);
+
+            // Projecteur étroit (15 degrés) en (-1, 8, 0) vers le bas : le cône touche le sol jusqu'à 2,1 m de son axe ; l'objet
+            // déborde du cône. Hors de la tuile ordinaire (x = -4, à 3 m de l'axe), l'ombre dédiée est lue quand même.
+            rd::Light spot = rd::spotLight({-1, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(15.0f)), 0.99f, 0.0f, 0.0f);
+            spot.shadowMode = rd::ShadowMode::kDynamic;
+            scene.lights.addLight(spot);
+            REQUIRE(scene.lights.upload().has_value());
+            scene.shadows->setLightParams(0, {.spotNear = 0.5f, .spotRange = 20.0f});
+            rd::ShadowStats s = scene.frame(&probe);
+            CHECK(s.dedicatedViews == 1);
+            CHECK(scene.red(-3.0f, 0.0f) == 0);  // dans le cône (pixel de 0,625 m centré en x = -2,8)
+            CHECK(scene.red(-4.0f, 0.0f) == 0);  // hors de la tuile ordinaire : ombre dédiée
+            CHECK(scene.red(-5.5f, 1.5f) == 0);
+            CHECK(scene.red(-4.0f, -3.6f) == 255);
+
+            // Ponctuelle au même endroit, portée d'ombre 7,5 m : le sol est à 8 m le long de l'axe de sa face (-Y). L'image dédiée
+            // va jusqu'à l'arrière de la sphère (9,6 m) mais la portée de l'ombre vaut pour elle aussi : pas d'ombre au sol.
+            rd::Light point = rd::pointLight({.position = {-1.0f, 8.0f, 0.0f}, .range = 30.0f});
+            point.shadowMode = rd::ShadowMode::kDynamic;
+            REQUIRE(scene.lights.setLight(0, point).has_value());
+            REQUIRE(scene.lights.upload().has_value());
+            scene.shadows->setLightParams(0, {.spotNear = 0.5f, .spotRange = 7.5f});
+            s = scene.frame(&probe);
+            CHECK(s.dedicatedViews == 1);
+            CHECK(scene.red(-4.0f, 0.0f) == 255);
+            CHECK(scene.red(-3.0f, 0.0f) == 255);
+            scene.shadows->setLightParams(0, {.spotNear = 0.5f, .spotRange = 20.0f}); // portée qui couvre le sol : l'ombre revient
+            s = scene.frame(&probe);
+            CHECK(s.dedicatedViews == 1);
+            CHECK(scene.red(-4.0f, 0.0f) == 0);
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("Dedicated shadow of one object of an ObjectSet: drawn alone in its view, left out of the cascades (M10 L8, G620)")
     {
         FOR_EACH_BACKEND(backend)

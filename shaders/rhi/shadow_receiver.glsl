@@ -246,18 +246,21 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
         {
             return 1.0;
         }
+        // M10 L8 (G620) : l'ombre dédiée a sa propre marge ; un point hors de la tuile ordinaire (ou de sa marge) n'a pas d'ombre
+        // ordinaire (1) mais garde l'ombre dédiée. La portée (`params.y` / `params.z`, plus haut) vaut pour les deux.
+        const float dedicated = orosmoLocalDedicated(lightIndex, position, n, origin, margin, radius, fade);
         const float texelWorld = params.w * depth;
         const float nDotL = saturate(dot(n, normalize(origin - position)));
         const vec3 p = position + n * (orosmoShadows.filtering.w * texelWorld);
         const vec4 clip = orosmoShadows.spotMatrix[s] * vec4(p, 1.0);
         if (clip.w <= 0.0)
         {
-            return 1.0;
+            return dedicated;
         }
         const vec2 uv = clip.xy / clip.w;
         if (!orosmoInsideTile(uv, orosmoShadows.spotRect[s], margin))
         {
-            return 1.0;
+            return dedicated;
         }
         // Profondeur du récepteur recalculée depuis la distance (linéaire), biais en mètres, puis remise en profondeur [0, 1].
         const float d = max(dot(p - origin, axis) - shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * texelWorld,
@@ -281,7 +284,7 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
                 visibility = min(visibility, shadowPcf(orosmoShadowAtlas, vec3(movingClip.xy / movingClip.w, movingRef), texel, radius));
             }
         }
-        return min(mix(1.0, visibility, fade), orosmoLocalDedicated(lightIndex, position, n, origin, margin, radius, fade));
+        return min(mix(1.0, visibility, fade), dedicated);
     }
     const int points = int(orosmoShadows.points.x);
     for (int p = 0; p < points; ++p)
@@ -289,7 +292,16 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
         if (int(orosmoShadows.pointParams[p].x) == lightIndex)
         {
             const vec3 origin = orosmoShadows.pointPosition[p].xyz;
-            const float fade = orosmoFade(length(origin - eye), orosmoShadows.pointPosition[p].w, orosmoShadows.pointParams[p].w);
+            const vec4 params = orosmoShadows.pointParams[p];
+            const float fade = orosmoFade(length(origin - eye), orosmoShadows.pointPosition[p].w, params.w);
+            // Portée de l'ombre (`spotNear` / `spotRange`, profondeur le long de l'axe de la face, comme orosmoPointShadow) : pour
+            // les deux contributions (l'image dédiée peut aller au-delà pour contenir toute la sphère de l'objet).
+            const vec3 fromLight = position - origin;
+            const float depth = dot(fromLight, kOrosmoCubeForward[orosmoCubeFace(fromLight)]);
+            if (fade <= 0.0 || depth <= params.y || depth >= params.z)
+            {
+                return 1.0;
+            }
             return min(orosmoPointShadow(p, position, n, eye, margin, radius),
                        orosmoLocalDedicated(lightIndex, position, n, origin, margin, radius, fade));
         }
