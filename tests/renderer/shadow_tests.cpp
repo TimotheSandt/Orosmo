@@ -1848,6 +1848,36 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
+    TEST_CASE("Dedicated shadows beyond the atlas room: the nearest are served, the others keep the ordinary shadow (M10 L8, G620)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings(); // deux cascades de 256 : deux places de 256 de reste
+            settings.dedicatedResolution = 256;
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            // 300 groupes : deux tuiles, puis plus aucune place (la recherche s'arrête à la première dédiée sans place).
+            constexpr std::uint64_t kGroups = 300;
+            for (std::uint64_t g = 1; g <= kGroups; ++g)
+            {
+                auto id = scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic);
+                REQUIRE(id.has_value());
+                const float x = -4.0f + 0.01f * static_cast<float>(g); // de plus en plus près de la caméra (0, 10, 0)
+                REQUIRE(scene.shadows->setCasterDedicated(*id, g, {x, 2.0f, 0.0f}, 2.9f).has_value());
+            }
+            scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
+            for (int i = 0; i < 2; ++i)
+            {
+                const rd::ShadowStats s = scene.frame();
+                CHECK(s.dedicatedViews == 2);
+                CHECK(s.dedicatedDropped == kGroups - 2);
+                CHECK(s.dropped == 0); // les cascades gardent leurs tuiles
+            }
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("Shadow sizes reduced to fit the atlas: one warning in the log per change, not one per frame (M10 L8, G623)")
     {
         FOR_EACH_BACKEND(backend)

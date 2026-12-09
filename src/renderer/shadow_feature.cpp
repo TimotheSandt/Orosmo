@@ -827,10 +827,20 @@ void ShadowFeature::allocateTiles(std::vector<Request> &requests)
             ++it;
         }
     }
+    // États des vues, une recherche par demande (jamais dans la boucle d'éviction : des milliers d'ombres dédiées possibles).
+    std::vector<ViewState *> states(requests.size());
     for (std::size_t i = 0; i < requests.size(); ++i)
     {
-        ViewState &state = views_[requests[i].key];
-        if (state.tile)
+        states[i] = &views_[requests[i].key];
+    }
+    // Ombres dédiées (toutes à la fin, même taille) : dès que l'une n'a ni place libre ni plus lointaine à qui prendre, aucune
+    // suivante n'en trouvera (plus rien n'est rendu à l'atlas) : elles gardent l'ombre ordinaire sans autre recherche. Le travail
+    // reste linéaire en nombre de demandes quand l'atlas est plein.
+    bool dedicatedFull = false;
+    for (std::size_t i = 0; i < requests.size(); ++i)
+    {
+        ViewState &state = *states[i];
+        if (state.tile || (dedicatedFull && requests[i].key.group != 0))
         {
             continue;
         }
@@ -849,7 +859,7 @@ void ShadowFeature::allocateTiles(std::vector<Request> &requests)
             bool evicted = false;
             for (std::size_t j = requests.size(); j-- > i + 1;)
             {
-                ViewState &other = views_[requests[j].key];
+                ViewState &other = *states[j];
                 if (other.tile && (requests[i].key.group == 0 || (requests[j].key.group != 0 && other.tile->size >= size)))
                 {
                     allocator_.release(*other.tile);
@@ -866,6 +876,7 @@ void ShadowFeature::allocateTiles(std::vector<Request> &requests)
             }
             if (requests[i].key.group != 0)
             {
+                dedicatedFull = true;
                 break; // aucune plus lointaine à qui prendre : l'objet garde l'ombre ordinaire
             }
             if (size > settings_.minTileSize)
