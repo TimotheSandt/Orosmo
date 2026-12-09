@@ -132,7 +132,7 @@ std::size_t redderPixels(const orosmo::renderer::Image &with, const orosmo::rend
 }
 
 // Un sol miroir gris (métal : le reflet prend sa couleur) sous un cube rouge, éclairés par le soleil. Blanc, le sol éclairé
-// saturerait déjà l'image et le reflet, ajouté à l'éclairage de mesh.frag, ne s'y verrait pas (G913).
+// saturerait déjà l'image et le reflet, ajouté à l'éclairage de mesh.frag, ne s'y verrait pas (G919).
 void mirrorScene(Scene &scene, float shine)
 {
     ProbeL3 &s = static_cast<ProbeL3 &>(scene);

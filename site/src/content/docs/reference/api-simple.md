@@ -931,7 +931,7 @@ caillou.setShadow(Shadow::Minor);
 | `void placeCamera(Vec3 position, Vec3 lookingAt)` [S, FP] | Place la caméra (pas une `Entity`). Remise à (0, 2, 6) → origine à chaque changement de scène. |
 
 Réflexions (M10 L3) : `game.enableReflections()` avant `run`, puis `shine` / `setShine` sur les formes. Seul ce qui est à l'image
-est reflété (rien de ce qui est hors du cadre, derrière la caméra ou caché), et la réflexion s'éteint près des bords (G910 à G915).
+est reflété (rien de ce qui est hors du cadre, derrière la caméra ou caché), et la réflexion s'éteint près des bords (G916 à G921).
 
 Pas de lumière de surface (G860), pas de changement de direction du soleil, pas de lecture de la caméra (position, angle de vue)
 dans l'API simple : `app().camera()` (§17). Les lumières sont détruites avec la scène.

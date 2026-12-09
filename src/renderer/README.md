@@ -293,7 +293,7 @@ Coût GPU mesuré (`tests/renderer/ssr_tests.cpp`, cas « SSR GPU cost », minut
 `docs/STATUS.md` (section M10 L3). Application : `Application::enableReflections` (avant bloom et tonemapping) ; API simple :
 `Game::enableReflections`, `setReflections`, `setReflectionStrength`, `Shape::shine` / `metal`, `Entity::setShine`.
 
-Limites (G910 à G915) : seul ce qui est à l'écran est reflété ; pas de flou selon la rugosité (la réflexion s'éteint au lieu de
+Limites (G916 à G921) : seul ce qui est à l'écran est reflété ; pas de flou selon la rugosité (la réflexion s'éteint au lieu de
 s'étaler) ; objets instanciés et GPU sans AOV (G169) donc ni reflétés ni réfléchissants ; matériau `mesh.frag` sans IBL dans une
 scène avec IBL : son reflet d'environnement est retiré à tort là où un objet est trouvé ; pas d'historique temporel (scintillement
 possible en mouvement) ; Metal non fait.

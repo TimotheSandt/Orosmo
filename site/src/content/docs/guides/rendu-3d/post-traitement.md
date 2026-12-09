@@ -171,7 +171,7 @@ Un rayon qui sort de l'image, va trop loin ou ne touche rien laisse le pixel tel
 l'environnement. Désactivé (`setEnabled(false)`), l'effet ne déclare aucune passe et l'image ne change pas ; tant qu'il est
 enregistré, la scène écrit les quatre sorties auxiliaires qu'il lit (normales, matériau, profondeur linéaire, albédo).
 Seul ce qui est à l'image est reflété, sans flou selon la rugosité ; les objets instanciés n'y participent pas
-([État du projet](/projet/etat/), G910 à G915).
+([État du projet](/projet/etat/), G916 à G921).
 
 ## Ordre des effets
 
