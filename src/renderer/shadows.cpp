@@ -203,6 +203,26 @@ ShadowViewFit fitSphere(const glm::vec3 &center, float radius, const glm::vec3 &
     return fit;
 }
 
+ShadowViewFit fitSphereFromPoint(const glm::vec3 &position, const glm::vec3 &center, float radius, float nearPlane, float farPlane,
+                                 std::uint32_t resolution) noexcept
+{
+    resolution = std::max(resolution, 16u);
+    radius = std::max(radius, 0.01f);
+    const float distance = glm::length(center - position);
+    const float sine = distance > 0.0f ? radius / distance : 2.0f;
+    // Demi-angle de la sphère vue de la lumière, élargi de 5 texels de chaque côté (PCF et marge du récepteur, comme fitSphere).
+    const float tanHalf = sine < 1.0f ? sine / std::sqrt(1.0f - sine * sine) * static_cast<float>(resolution) / static_cast<float>(resolution - 10u)
+                                      : 0.0f;
+    if (!(sine < 1.0f) || !(tanHalf <= std::tan(glm::radians(60.0f))))
+    {
+        ShadowViewFit refused;
+        refused.valid = false;
+        return refused;
+    }
+    const float closest = std::max(nearPlane, 0.95f * (distance - radius));
+    return fitSpot(position, center - position, std::atan(tanHalf), closest, std::max(farPlane, distance + radius), resolution);
+}
+
 ShadowViewFit fitSpot(const glm::vec3 &position, const glm::vec3 &direction, float halfAngle, float nearPlane, float farPlane,
                       std::uint32_t resolution) noexcept
 {
