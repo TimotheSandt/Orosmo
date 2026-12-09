@@ -243,10 +243,10 @@ struct Shape
     // An image (PNG, JPEG, KTX2) laid on the shape ; `color` tints it. Relative paths : from the program, then its resources.
     std::string texture{}; // a default initializer : `{.color = ...}` alone must not warn
     Glow glow{};           // API-40 : `cube({.glow = {Color::yellow, 3.0f}})` ; see `Entity::setGlow`
-    // M10 L3 : how much it reflects what is around it, with `Game::enableReflections` : 0 matte (the default), 1 a mirror ;
-    // `metal` 1 : a metal (the reflection takes its colour). See `Entity::setShine`.
-    float shine = 0.0f;
-    float metal = 0.0f;
+    // M10 L3 : surface of the material, with `Game::enableReflections` : `roughness` 0 a mirror to 1 matte, `metallic` 0 to 1 a
+    // metal (the reflection takes its colour). Not set : the default material's. See `Entity::setRoughness`.
+    std::optional<float> roughness{};
+    std::optional<float> metallic{};
     // API-42 : instead, an image of the GPU (`gpuImage`, written by a compute program) : what the program writes is shown, without
     // the CPU. Wins over `texture`. A swap of the image (`swap(a, b)`) is followed.
     GpuImage image{};
@@ -374,8 +374,8 @@ enum class Bloom : std::uint8_t
     Off, // never : what glows is still bright, without a halo
 };
 
-// M10 L3 : reflections on shiny things (`Game::enableReflections`) : what is seen in the picture is reflected by what shines
-// (`Shape::shine`, `Entity::setShine`). The more steps, the finer and the dearer.
+// M10 L3 : reflections on shiny things (`Game::enableReflections`) : what is seen in the picture is reflected by what is smooth
+// (`Shape::roughness`, `Entity::setRoughness`). The more steps, the finer and the dearer.
 enum class ReflectionQuality : std::uint8_t
 {
     Low,    // 16 steps per ray
@@ -515,10 +515,11 @@ class Entity : public orosmo::scene::Entity
     // No glow of its own any more : a shape no longer glows, a model glows as its materials say (the default).
     Entity removeGlow() const;
     // M10 L3 : how much a cube, sphere or plane (without a texture) reflects what is around it, with `Game::enableReflections` :
-    // `shine` 0 matte (the default) to 1 a mirror ; `metal` 0 to 1 (a metal reflects in its own colour, a non-metal mostly at
-    // grazing angles). Only what is seen in the picture is reflected (see `Game::enableReflections`). Out of [0, 1] : bounded.
-    // A model or a textured shape keeps its material's (logged).
-    Entity setShine(float shine, float metal = 0.0f) const;
+    // `roughness` 0 a mirror to 1 matte ; `metallic` 0 to 1 (a metal reflects in its own colour, a non-metal mostly at grazing
+    // angles). Only what is seen in the picture is reflected (see `Game::enableReflections`). Out of [0, 1] : bounded ; not a
+    // finite number : refused (logged). A model or a textured shape keeps its material's (logged).
+    Entity setRoughness(float roughness) const;
+    Entity setMetallic(float metallic) const;
 
     // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
     // Flags : see `Shadow`. Replaces `setCastShadows`, `setStatic`, `setShadowCached` and the older `setShadow`.
@@ -539,7 +540,7 @@ class Entity : public orosmo::scene::Entity
     // How the edge fades : 0, a sharp edge ; 1, the light fades from the axis to the edge ; 0.2 by default. Within [0, 1].
     Entity setSpotSoftness(float softness) const;
 
-    // ── Rect and disk lights (REN-42, `Scene::rectLight`, `Scene::diskLight`) ──
+    // ── Rect and disk lights (REN-42, `Scene::areaLight`, `Scene::diskLight`) ──
     // Its size in metres, more than 0 (else refused, logged) : a rectangle `width` × `height` ; a disk of diameter `width`
     // (`height` is not read).
     Entity setLightSize(float width, float height) const;
@@ -771,10 +772,10 @@ enum class ObjectKind : std::uint8_t
     PointLight,
     AmbientLight,
     SpotLight, // API-40 : `spotLight(...)`
-    RectLight, // REN-42 : `rectLight(...)`
+    AreaLight, // REN-42 : `areaLight(...)`
     DiskLight, // REN-42 : `diskLight(...)`
 };
-// "cube", "sphere", "plane", "model", "file", "sun light", "point light", "ambient light", "spot light", "rect light",
+// "cube", "sphere", "plane", "model", "file", "sun light", "point light", "ambient light", "spot light", "area light",
 // "disk light".
 std::string_view kindName(ObjectKind kind) noexcept;
 
@@ -1659,8 +1660,9 @@ class Scene
     // API-40 : light the object gives off (`Entity::setGlow`, `Entity::removeGlow`).
     void setGlow(Entity object, Color color, float strength = 1.0f);
     void removeGlow(Entity object);
-    // M10 L3 : see `Entity::setShine`.
-    void setShine(Entity shape, float shine, float metal = 0.0f);
+    // M10 L3 : see `Entity::setRoughness`.
+    void setRoughness(Entity shape, float roughness);
+    void setMetallic(Entity shape, float metallic);
 
     // ── Compute shaders (API-42, orosmo/app/simple_compute.hpp) ──
     // A compute program from the game's assets (`assets/shaders/erosion.comp` : `compute("shaders/erosion.comp")`), GLSL 450 as the
@@ -1710,7 +1712,7 @@ class Scene
     // factor). Shiny surfaces show its shape. With `game.enableShadows()` it casts the shadow of a spot light at its centre, 75
     // degrees from its axis (sharper than a real one, none beyond the cone nor behind it) : `setShadow(Shadow::NoCast)` and the
     // other light settings work the same.
-    Entity rectLight(Vec3 position, Vec3 direction, float width, float height, Color color = Color::white, float intensity = 1.0f,
+    Entity areaLight(Vec3 position, Vec3 direction, float width, float height, Color color = Color::white, float intensity = 1.0f,
                      float range = 10.0f);
     // The same with a disk of `radius` metres.
     Entity diskLight(Vec3 position, Vec3 direction, float radius, Color color = Color::white, float intensity = 1.0f, float range = 10.0f);
@@ -2174,7 +2176,7 @@ class Game
     // Dearer for the GPU (see the guide of the shadows). Any time, from the main thread.
     Game &setSoftShadows(bool on = true);
     bool softShadows() const noexcept { return softShadows_; }
-    // M10 L3 : reflections on what shines (`Shape::shine`, `Entity::setShine`), found in the picture itself (screen-space
+    // M10 L3 : reflections on what shines (`Shape::roughness`, `Entity::setRoughness`), found in the picture itself (screen-space
     // reflections) : what is not on the screen (behind the camera, hidden, out of the frame) is not reflected, and fades out
     // near the borders. Before `run` / `attach` (each shape is then drawn alone : one draw call per shape). Off by default.
     Game &enableReflections(ReflectionQuality quality = ReflectionQuality::Medium);
