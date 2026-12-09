@@ -547,6 +547,8 @@ class Entity : public orosmo::scene::Entity
     Entity setShadowResolution(std::uint32_t pixels) const;      // lights
     Entity setShadowResolution(ShadowResolution pixels) const;   // lights
     Entity setShadowPriority(int priority) const;                // lights
+    Entity setSourceRadius(float metres) const;                  // lights (M10 L4, `Scene::setSourceRadius`)
+    Entity setSourceAngle(float degrees) const;                  // the sun (M10 L4, `Scene::setSourceAngle`)
     Entity setShadowMaxDistance(float metres) const;             // shapes and models ; 0 : no limit
     Entity setLod(std::vector<DetailLevel> levels) const;        // models
     Entity setShadowLod(std::vector<DetailLevel> levels) const;  // shapes and models
@@ -1834,6 +1836,12 @@ class Scene
     // `setShadowResolution(sun, {.fixed = 4096, .moving = 1024})`. Reduced when the shadows would not all fit.
     void setShadowResolution(Entity light, ShadowResolution pixels);
     void setShadowPriority(Entity light, int priority);          // higher : served first when there is no room for all
+    // M10 L4 : with `game.setSoftShadows(true)`, the size of the light, which widens the soft edge of its shadows (the names of
+    // Unreal) : the radius in metres of a point, spot, rect or disk light (0.1 by default ; a rect or disk light : its own size) ;
+    // the apparent diameter in degrees of the sun (0.5357 by default, the real sun's). 0 : a sharp edge ; negative : back to the
+    // default ; not finite : refused (logged).
+    void setSourceRadius(Entity light, float metres);
+    void setSourceAngle(Entity sun, float degrees);
     // Beyond this distance from the camera the shape or model casts no shadow (0 : no limit). With an object, its own limit,
     // which wins over the one of the scene.
     void setShadowMaxDistance(Entity object, float metres);
@@ -2197,6 +2205,12 @@ class Game
     }
     // The sun (`sunLight`) casts shadows : cubes and spheres cast them, every shape receives them.
     Game &enableShadows(ShadowQuality quality = ShadowQuality::High);
+    // M10 L4 : soft shadows (with `enableShadows`) : the edge of a shadow widens with the distance from what casts it to where it
+    // falls and with the size of the light (`Scene::setSourceRadius`, `setSourceAngle`), sharp where an object touches the ground (percentage-closer
+    // soft shadows). Off by default : the shadows keep the edge of `enableShadows`. The number of samples follows the quality.
+    // Dearer for the GPU (see the guide of the shadows). Any time, from the main thread.
+    Game &setSoftShadows(bool on = true);
+    bool softShadows() const noexcept { return softShadows_; }
     // M10 L3 : reflections on what shines (`Shape::roughness`, `Entity::setRoughness`), found in the picture itself (screen-space
     // reflections) : what is not on the screen (behind the camera, hidden, out of the frame) is not reflected, and fades out
     // near the borders. Before `run` / `attach` (each shape is then drawn alone : one draw call per shape). Off by default.
@@ -2653,6 +2667,8 @@ class Game
     GameBuild build_ = GameBuild::Debug; // API-35 : given by the constructor, from the game's code
     ShadowQuality shadowQuality_ = ShadowQuality::High;
     bool shadowQualityAsked_ = false; // `enableShadows` was called
+    bool softShadows_ = false;        // M10 L4 : `setSoftShadows`
+    void applySoftShadows();
     float shadowMaxDistance_ = 0.0f;
     void applyShadowDistances(Scene &scene);
     // Where the handles of a scene look : one per scene while it lives, kept for reuse (the serial tells a reused one apart).

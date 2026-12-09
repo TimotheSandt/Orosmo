@@ -199,7 +199,7 @@ struct SceneRenderSystem::Impl
     };
     std::vector<MeshCaster> meshCasters;
     // Réglages d'ombre d'une lumière : résolution, priorité, deux résolutions, résolution des mobiles.
-    using LightShadow = std::tuple<std::uint32_t, std::int32_t, bool, std::uint32_t>;
+    using LightShadow = std::tuple<std::uint32_t, std::int32_t, bool, std::uint32_t, float, float>;
     std::vector<LightShadow> appliedShadows;
     struct ModelCasters
     {
@@ -699,7 +699,8 @@ struct SceneRenderSystem::Impl
                         return;
                     }
                     wanted.push_back(toLight(c, t));
-                    shadowed.emplace_back(c.shadowResolution, c.shadowPriority, c.shadowSplit, c.shadowMovingResolution);
+                    shadowed.emplace_back(c.shadowResolution, c.shadowPriority, c.shadowSplit, c.shadowMovingResolution, c.sourceRadius,
+                                          c.sourceAngle);
                 });
         // M10 L5 (REN-43) : lumières des objets lumineux, après celles de la scène (leurs réglages d'ombre restent aux index de
         // celles-ci ; les leurs n'ont pas d'ombre).
@@ -734,7 +735,8 @@ struct SceneRenderSystem::Impl
                 if (value == appliedShadows[i])
                     continue;
                 renderer::LightShadowParams params = shadows->lightParams(i); // plans et fondu d'un projecteur gardés
-                std::tie(params.maxResolution, params.priority, params.splitMoving, params.movingResolution) = value;
+                std::tie(params.maxResolution, params.priority, params.splitMoving, params.movingResolution, params.sourceRadius,
+                         params.sourceAngle) = value;
                 shadows->setLightParams(i, params);
                 appliedShadows[i] = value;
             }
