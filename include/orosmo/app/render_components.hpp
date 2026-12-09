@@ -83,10 +83,10 @@ struct MeshRenderer
     float metallic = 0.0f;
     // M10 L5 (REN-43) : sa lueur (`glow`, ou l'émission de son matériau PBR quand `glow.w` est nul) éclaire aussi les autres
     // objets, par des lumières refaites à chaque image (`renderer::glowLights`, dans le budget de `SceneRenderSystem`), sans ombre.
-    // `glowShape` : la forme qu'elles imitent, dans le repère du maillage (taille propre comprise) ; `kAuto` : d'après sa boîte et
+    // `emissiveShape` : la forme qu'elles imitent, dans le repère du maillage (taille propre comprise) ; `kAuto` : d'après sa boîte et
     // son aire. `kSingle` et visible seulement, comme `glow`. Défaut : non (image inchangée).
-    bool glowLights = false;
-    renderer::GlowShape glowShape = renderer::GlowShape::kAuto;
+    bool emissiveLighting = false;
+    renderer::GlowShape emissiveShape = renderer::GlowShape::kAuto;
 };
 
 // Lumière. Position : celle de l'entité (Transform monde) ; `direction` (sens de PROPAGATION, comme les fabriques d'A75.10) est
@@ -149,9 +149,9 @@ struct AnimatedModelComponent
     // API-40 : comme `MeshRenderer::glow`, posé sur chaque maillage du modèle à chaque dessin (w > 0 : remplace l'émission de ses
     // matériaux ; 0 : ils gardent la leur). `kSingle` seulement (une foule garde l'émission de ses matériaux : G861).
     core::Vec4 glow{0.0f};
-    // M10 L5 (REN-43) : comme `MeshRenderer::glowLights` : un seul maillage qui émet donne la forme de sa boîte (`kAuto`), plusieurs
+    // M10 L5 (REN-43) : comme `MeshRenderer::emissiveLighting` : un seul maillage qui émet donne la forme de sa boîte (`kAuto`), plusieurs
     // une ponctuelle au centre de leurs boîtes, de leur aire et de leur émission moyenne. `kSingle` seulement.
-    bool glowLights = false;
+    bool emissiveLighting = false;
 };
 
 // Noms d'enregistrement dans le `scene::World` (registerRenderComponents).
@@ -199,8 +199,8 @@ template <> struct orosmo::core::Reflect<orosmo::app::MeshRenderer>
                                field("shadowModel", &T::shadowModel), field("dedicatedCenter", &T::dedicatedCenter),
                                field("dedicatedRadius", &T::dedicatedRadius), field("receiveShadows", &T::receiveShadows),
                                field("size", &T::size), field("color", &T::color), field("glow", &T::glow),
-                               field("glowLights", &T::glowLights, {}, "its glow lights the other objects"),
-                               field("glowShape", &T::glowShape));
+                               field("emissiveLighting", &T::emissiveLighting, {}, "its glow lights the other objects"),
+                               field("emissiveShape", &T::emissiveShape));
     }
 };
 
@@ -246,6 +246,6 @@ template <> struct orosmo::core::Reflect<orosmo::app::AnimatedModelComponent>
                                field("visible", &T::visible), field("castShadows", &T::castShadows), field("shadowModel", &T::shadowModel),
                                field("dedicatedCenter", &T::dedicatedCenter), field("dedicatedRadius", &T::dedicatedRadius),
                                field("receiveShadows", &T::receiveShadows), field("glow", &T::glow),
-                               field("glowLights", &T::glowLights, {}, "its glow lights the other objects"));
+                               field("emissiveLighting", &T::emissiveLighting, {}, "its glow lights the other objects"));
     }
 };

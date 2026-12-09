@@ -92,11 +92,11 @@ struct SceneRenderStats
     // API-40 : entités visibles qui brillent, vues par le dernier `update` : lueur propre (`glow`, `kSingle`) ou modèle dont un
     // matériau émet (sans lueur qui le remplace). Lu par le bloom automatique de l'application (`Application::setBloom`).
     std::uint32_t glowing = 0;
-    // M10 L5 (REN-43) : lumières faites par le dernier `update` pour les objets lumineux (`glowLights`, comptées dans `lights`),
-    // objets ramenés à une ponctuelle et objets sans lumière, faute de budget (`setGlowLightBudget`).
-    std::uint32_t glowLights = 0;
-    std::uint32_t glowReduced = 0;
-    std::uint32_t glowDropped = 0;
+    // M10 L5 (REN-43) : lumières faites par le dernier `update` pour les objets lumineux (`emissiveLights`, comptées dans `lights`),
+    // objets ramenés à une ponctuelle et objets sans lumière, faute de budget (`setEmissiveLightBudget`).
+    std::uint32_t emissiveLights = 0;
+    std::uint32_t emissiveReduced = 0;
+    std::uint32_t emissiveDropped = 0;
 };
 
 class SceneRenderSystem
@@ -124,12 +124,13 @@ class SceneRenderSystem
     // `kInstanced` : entrée de l'InstanceRenderer, pipeline de la passe de la scène, pipelines des vues d'ombre. Leur première
     // entité ne compile alors plus rien. Un maillage qui ne s'instancie pas ou un échec est passé (journalisé).
     void prepare(std::span<const core::Handle<renderer::Mesh>> meshes);
-    // M10 L5 (REN-43) : objets lumineux qui éclairent les autres (`MeshRenderer::glowLights`, `AnimatedModelComponent::glowLights`).
+    // M10 L5 (REN-43) : objets lumineux qui éclairent les autres (`MeshRenderer::emissiveLighting`,
+    // `AnimatedModelComponent::emissiveLighting`).
     // À chaque `update`, leurs lumières (renderer::glowLights : surfaces de REN-42, ponctuelles ; sans ombre) sont ajoutées APRÈS
     // celles des composants `LightComponent`, dans la limite de ce budget (défaut renderer::kDefaultGlowLightBudget ; 0 : aucune) :
     // une lumière par objet d'abord, par puissance décroissante, puis la forme complète si le budget le permet, sinon une ponctuelle.
-    void setGlowLightBudget(std::uint32_t lights) noexcept;
-    std::uint32_t glowLightBudget() const noexcept;
+    void setEmissiveLightBudget(std::uint32_t lights) noexcept;
+    std::uint32_t emissiveLightBudget() const noexcept;
 
     renderer::LightManager &lights() noexcept;
     const RenderComponentTypes &types() const noexcept;

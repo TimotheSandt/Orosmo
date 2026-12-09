@@ -228,12 +228,13 @@ class Random
 // A shape to create : `cube({.position = {0, 1, 0}, .color = Color::red})`.
 // API-40 : light an object gives off itself (emission), its colour times `strength` : `{Color::orange, 4.0f}`. Strength 0 : no
 // glow. With the bloom of the game (`Game::setBloom`, Auto by default), what glows brighter than white gets a halo.
-// M10 L5 : `lights` true (`{Color::orange, 4.0f, true}`) : the glow lights the other objects too, as `Entity::setGlowLights`.
+// M10 L5 : `emissiveLighting` true (`{Color::orange, 4.0f, true}`) : the glow lights the other objects too, as
+// `Entity::setEmissiveLighting`.
 struct Glow
 {
     Color color = Color::white;
     float strength = 0.0f;
-    bool lights = false;
+    bool emissiveLighting = false;
 };
 
 struct Shape
@@ -521,8 +522,8 @@ class Entity : public orosmo::scene::Entity
     // its faces, a sphere from its centre, a model from where its glowing parts are, see `orosmo/renderer/glow_light.hpp`), their
     // strength is the glow times the area. The object does not light itself ; the light casts no shadow and goes through the
     // other objects. Shapes and models (else refused, logged). Many objects : at most 32 lights in all, the brightest first.
-    Entity setGlowLights(bool lights = true) const;
-    bool glowLights() const;
+    Entity setEmissiveLighting(bool lights = true) const;
+    bool emissiveLighting() const;
     // M10 L3 : how much a cube, sphere or plane (without a texture) reflects what is around it, with `Game::enableReflections` :
     // `shine` 0 matte (the default) to 1 a mirror ; `metal` 0 to 1 (a metal reflects in its own colour, a non-metal mostly at
     // grazing angles). Only what is seen in the picture is reflected (see `Game::enableReflections`). Out of [0, 1] : bounded.
@@ -1666,9 +1667,9 @@ class Scene
     // API-40 : light the object gives off (`Entity::setGlow`, `Entity::removeGlow`).
     void setGlow(Entity object, Color color, float strength = 1.0f);
     void removeGlow(Entity object);
-    // M10 L5 : see `Entity::setGlowLights`.
-    void setGlowLights(Entity object, bool lights = true);
-    bool glowLightsOf(Entity object) const;
+    // M10 L5 : see `Entity::setEmissiveLighting`.
+    void setEmissiveLighting(Entity object, bool lights = true);
+    bool emissiveLightingOf(Entity object) const;
     // M10 L3 : see `Entity::setShine`.
     void setShine(Entity shape, float shine, float metal = 0.0f);
 

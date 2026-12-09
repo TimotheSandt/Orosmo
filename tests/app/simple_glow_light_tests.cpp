@@ -1,5 +1,5 @@
-// REN-43 (M10 L5) : un objet lumineux éclaire les autres si on le demande (`Entity::setGlowLights`, `Glow::lights`), un seul choix
-// oui ou non (défaut : non, image inchangée). Plan lumineux au-dessus d'un sol, cube, panneau glTF qui émet ; suivi (déplacé,
+// REN-43 (M10 L5) : un objet lumineux éclaire les autres si on le demande (`Entity::setEmissiveLighting`,
+// `Glow::emissiveLighting`), un seul choix oui ou non (défaut : non, image inchangée). Plan lumineux au-dessus d'un sol, cube, panneau glTF qui émet ; suivi (déplacé,
 // lueur retirée, caché, inactif) ; pas d'auto-éclairage ; budget. GPU (headless) : OpenGL et Vulkan.
 #include <doctest/doctest.h>
 
@@ -182,24 +182,25 @@ TEST_SUITE("app/simple/gpu")
             d.steps().start = [&](Scene &scene) {
                 Probe43 &s = static_cast<Probe43 &>(scene);
                 s.plane({.size = {20.0f, 1.0f, 20.0f}});
-                panel = s.plane({.position = {0.0f, 1.5f, 0.0f}, .size = {2.0f, 1.0f, 2.0f}, .color = Color::grey, .glow = {Color::white, 3.0f}});
+                panel = s.plane(
+                    {.position = {0.0f, 1.5f, 0.0f}, .size = {2.0f, 1.0f, 2.0f}, .color = Color::grey, .glow = {Color::white, 3.0f}});
                 s.ambientLight(0.0f);
                 s.placeCamera({0.0f, 12.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
             };
             d.start();
             const auto dark = d.picture();
             dump(dark, "glow-lights-off");
-            CHECK_FALSE(panel.glowLights()); // off by default : the floor stays black
+            CHECK_FALSE(panel.emissiveLighting()); // off by default : the floor stays black
             CHECK(around(dark) <= 2);
-            CHECK(d.stats().glowLights == 0);
+            CHECK(d.stats().emissiveLights == 0);
             CHECK(channel(dark, 64, 64, 1) > 200); // the panel glows
 
-            panel.setGlowLights(true);
-            CHECK(panel.glowLights());
+            panel.setEmissiveLighting(true);
+            CHECK(panel.emissiveLighting());
             const auto lit = d.picture();
             dump(lit, "glow-lights-on");
             CHECK(around(lit) > 40);
-            CHECK(d.stats().glowLights == 2); // two faces : one light each, back to back
+            CHECK(d.stats().emissiveLights == 2); // two faces : one light each, back to back
             CHECK(std::abs(channel(lit, 64, 64, 1) - channel(dark, 64, 64, 1)) <= 2); // it does not light itself
 
             // It follows : moved away, the floor here darkens ; back, the same picture.
@@ -212,7 +213,7 @@ TEST_SUITE("app/simple/gpu")
             // No glow, hidden, inactive, or the choice taken back : no light.
             panel.removeGlow();
             CHECK(around(d.picture()) <= 2);
-            CHECK(d.stats().glowLights == 0);
+            CHECK(d.stats().emissiveLights == 0);
             panel.setGlow(Color::white, 3.0f);
             CHECK(std::abs(around(d.picture()) - around(lit)) <= 2);
             panel.setVisible(false);
@@ -221,17 +222,17 @@ TEST_SUITE("app/simple/gpu")
             CHECK(around(d.picture()) <= 2);
             panel.setActive(true);
             CHECK(std::abs(around(d.picture()) - around(lit)) <= 2);
-            panel.setGlowLights(false);
+            panel.setEmissiveLighting(false);
             CHECK(around(d.picture()) <= 2);
 
-            // Asked at its making (`Glow::lights`) ; refused on a light (logged, nothing changes).
+            // Asked at its making (`Glow::emissiveLighting`) ; refused on a light (logged, nothing changes).
             plain = d.scene().plane({.position = {0.0f, 1.5f, 0.0f}, .size = {2.0f, 1.0f, 2.0f}, .glow = {Color::white, 3.0f, true}});
-            CHECK(plain.glowLights());
+            CHECK(plain.emissiveLighting());
             const auto made = d.picture();
             CHECK(std::abs(around(made) - around(lit)) <= 3);
             Entity sun = d.scene().sunLight({0.0f, -1.0f, 0.0f}).setActive(false);
-            sun.setGlowLights(true);
-            CHECK_FALSE(sun.glowLights());
+            sun.setEmissiveLighting(true);
+            CHECK_FALSE(sun.emissiveLighting());
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
         }
@@ -257,31 +258,31 @@ TEST_SUITE("app/simple/gpu")
             };
             d.start();
             const auto before = d.picture();
-            box.setGlowLights(true);
+            box.setEmissiveLighting(true);
             const auto after = d.picture();
             dump(before, "glow-cube-before");
             dump(after, "glow-cube-after");
-            CHECK(d.stats().glowLights == 6); // one per face
+            CHECK(d.stats().emissiveLights == 6); // one per face
             CHECK(redder(after, before, 6) > 250); // the floor around it reddens
             CHECK(std::abs(channel(after, 64, 64, 0) - channel(before, 64, 64, 0)) <= 2); // the cube itself does not change
             CHECK(channel(after, 64, 64, 0) < 250); // (not saturated : a change would show)
 
-            lamp.setGlowLights(true);
+            lamp.setEmissiveLighting(true);
             d.frames(2);
-            CHECK(d.stats().glowLights == 8); // a flat glTF panel : two faces
+            CHECK(d.stats().emissiveLights == 8); // a flat glTF panel : two faces
             // Budget : one light each first (the panel, brighter, before the cube), then the whole shapes ; beyond, none.
-            d.application->sceneSystem().setGlowLightBudget(2);
+            d.application->sceneSystem().setEmissiveLightBudget(2);
             d.frames(2);
-            CHECK(d.stats().glowLights == 2);
-            CHECK(d.stats().glowReduced == 2);
-            d.application->sceneSystem().setGlowLightBudget(1);
+            CHECK(d.stats().emissiveLights == 2);
+            CHECK(d.stats().emissiveReduced == 2);
+            d.application->sceneSystem().setEmissiveLightBudget(1);
             d.frames(2);
-            CHECK(d.stats().glowLights == 1);
-            CHECK(d.stats().glowDropped == 1);
-            d.application->sceneSystem().setGlowLightBudget(orosmo::renderer::kDefaultGlowLightBudget);
+            CHECK(d.stats().emissiveLights == 1);
+            CHECK(d.stats().emissiveDropped == 1);
+            d.application->sceneSystem().setEmissiveLightBudget(orosmo::renderer::kDefaultGlowLightBudget);
             d.frames(2);
-            CHECK(d.stats().glowLights == 8);
-            CHECK(d.stats().glowDropped == 0);
+            CHECK(d.stats().emissiveLights == 8);
+            CHECK(d.stats().emissiveDropped == 0);
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
         }

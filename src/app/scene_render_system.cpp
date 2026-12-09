@@ -617,7 +617,7 @@ struct SceneRenderSystem::Impl
             .each(
                 [&](scene::Entity, scene::Transform &t, MeshRenderer &c)
                 {
-                    if (!c.glowLights || !c.visible || c.mode != DrawMode::kSingle)
+                    if (!c.emissiveLighting || !c.visible || c.mode != DrawMode::kSingle)
                         return;
                     const renderer::Mesh *mesh = resources->meshes.get(c.mesh);
                     if (mesh == nullptr)
@@ -625,7 +625,7 @@ struct SceneRenderSystem::Impl
                     const glm::vec3 emission = drawEmission(mesh->material().get(), c.glow);
                     if (!emitsLight(emission))
                         return;
-                    glowSources.push_back({.shape = c.glowShape,
+                    glowSources.push_back({.shape = c.emissiveShape,
                                            .transform = drawMatrix(worldMatrix(t), c.size),
                                            .bounds = mesh->localBounds(),
                                            .area = mesh->localArea(),
@@ -636,7 +636,7 @@ struct SceneRenderSystem::Impl
             .each(
                 [&](scene::Entity, scene::Transform &t, AnimatedModelComponent &c)
                 {
-                    if (!c.glowLights || !c.visible || c.mode != DrawMode::kSingle)
+                    if (!c.emissiveLighting || !c.visible || c.mode != DrawMode::kSingle)
                         return;
                     anim::AnimatedModel *model = resources->animatedModels.get(c.model);
                     if (model == nullptr)
@@ -705,9 +705,9 @@ struct SceneRenderSystem::Impl
         // celles-ci ; les leurs n'ont pas d'ombre).
         collectGlowSources();
         const renderer::GlowLightStats glow = renderer::glowLights(glowSources, glowBudget, wanted);
-        stats.glowLights = glow.lights;
-        stats.glowReduced = glow.reduced;
-        stats.glowDropped = glow.dropped;
+        stats.emissiveLights = glow.lights;
+        stats.emissiveReduced = glow.reduced;
+        stats.emissiveDropped = glow.dropped;
         if (!(lights.ambient() == ambient))
             lights.setAmbientLight(ambient.color, ambient.strength);
         const std::size_t common = std::min(wanted.size(), lights.lights().size());
@@ -887,9 +887,9 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
     s.stats = {};
     s.stats.lights = updated.lights;
     s.stats.glowing = updated.glowing;
-    s.stats.glowLights = updated.glowLights;
-    s.stats.glowReduced = updated.glowReduced;
-    s.stats.glowDropped = updated.glowDropped;
+    s.stats.emissiveLights = updated.emissiveLights;
+    s.stats.emissiveReduced = updated.emissiveReduced;
+    s.stats.emissiveDropped = updated.emissiveDropped;
     s.forgetStale();
     s.resetCasterUse();
     s.prepareQueued(scene);
@@ -1136,9 +1136,9 @@ renderer::LightManager &SceneRenderSystem::lights() noexcept { return impl_->lig
 const RenderComponentTypes &SceneRenderSystem::types() const noexcept { return impl_->types; }
 const SceneRenderStats &SceneRenderSystem::stats() const noexcept { return impl_->stats; }
 
-void SceneRenderSystem::setGlowLightBudget(std::uint32_t lights) noexcept { impl_->glowBudget = lights; }
+void SceneRenderSystem::setEmissiveLightBudget(std::uint32_t lights) noexcept { impl_->glowBudget = lights; }
 
-std::uint32_t SceneRenderSystem::glowLightBudget() const noexcept { return impl_->glowBudget; }
+std::uint32_t SceneRenderSystem::emissiveLightBudget() const noexcept { return impl_->glowBudget; }
 scene::World &SceneRenderSystem::world() const noexcept { return *impl_->world; }
 
 } // namespace orosmo::app
