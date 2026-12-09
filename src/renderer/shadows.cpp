@@ -211,8 +211,8 @@ ShadowViewFit fitSphereFromPoint(const glm::vec3 &position, const glm::vec3 &cen
     const float distance = glm::length(center - position);
     const float sine = distance > 0.0f ? radius / distance : 2.0f;
     // Demi-angle de la sphère vue de la lumière, élargi de 5 texels de chaque côté (PCF et marge du récepteur, comme fitSphere).
-    const float tanHalf = sine < 1.0f ? sine / std::sqrt(1.0f - sine * sine) * static_cast<float>(resolution) / static_cast<float>(resolution - 10u)
-                                      : 0.0f;
+    const float widen = static_cast<float>(resolution) / static_cast<float>(resolution - 10u);
+    const float tanHalf = sine < 1.0f ? sine / std::sqrt(1.0f - sine * sine) * widen : 0.0f;
     if (!(sine < 1.0f) || !(tanHalf <= std::tan(glm::radians(60.0f))))
     {
         ShadowViewFit refused;

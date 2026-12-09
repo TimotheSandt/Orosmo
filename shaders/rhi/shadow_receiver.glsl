@@ -158,7 +158,8 @@ float orosmoLocalDedicated(int lightIndex, vec3 position, vec3 n, vec3 origin, f
         {
             continue;
         }
-        const float dm = max(clip.w - shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * texelWorld, t.params.y);
+        const float slope = shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z);
+        const float dm = max(clip.w - slope * texelWorld, t.params.y);
         const float ref = min(t.params.z * (dm - t.params.y) / (dm * (t.params.z - t.params.y)), 0.99999);
         visibility = min(visibility, shadowPcf(orosmoShadowAtlas, vec3(clip.xy / clip.w, ref), vec2(orosmoShadows.atlas.x), radius));
     }

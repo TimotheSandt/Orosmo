@@ -352,7 +352,8 @@ core::Result<> ShadowFeature::setCasterDedicated(CasterId id, std::uint64_t grou
         }
         if (c.object)
         {
-            return makeError(ErrorCode::kUnsupported, "ShadowFeature::setCasterDedicated: the objects of an ObjectSet are set one by one (setObjectDedicated)");
+            return makeError(ErrorCode::kUnsupported,
+                             "ShadowFeature::setCasterDedicated: the objects of an ObjectSet are set one by one (setObjectDedicated)");
         }
         if (group != 0 && (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z) || !std::isfinite(radius) || !(radius > 0.0f)))
         {
@@ -376,13 +377,15 @@ core::Result<> ShadowFeature::setObjectDedicated(CasterId id, ObjectId object, s
         }
         if (!c.object)
         {
-            return makeError(ErrorCode::kInvalidArgument, "ShadowFeature::setObjectDedicated: not the casters of an ObjectSet (use setCasterDedicated)");
+            return makeError(ErrorCode::kInvalidArgument,
+                             "ShadowFeature::setObjectDedicated: not the casters of an ObjectSet (use setCasterDedicated)");
         }
         if (c.objects.objects == nullptr || !c.objects.objects->contains(object))
         {
             return makeError(ErrorCode::kNotFound, "ShadowFeature::setObjectDedicated: unknown object");
         }
-        if (group != 0 && (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z) || !std::isfinite(radius) || !(radius > 0.0f)))
+        if (group != 0 && (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z) || !std::isfinite(radius) ||
+                           !(radius > 0.0f)))
         {
             return makeError(ErrorCode::kInvalidArgument, "ShadowFeature::setObjectDedicated: the sphere must be finite and not empty");
         }
@@ -1431,7 +1434,8 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
 
 core::Result<> ShadowFeature::uploadFrame()
 {
-    const std::size_t used = offsetof(ShadowGpuData, dedicated) + static_cast<std::size_t>(gpu_.atlas.w + gpu_.points.y) * sizeof(ShadowTileData);
+    const std::size_t used =
+        offsetof(ShadowGpuData, dedicated) + static_cast<std::size_t>(gpu_.atlas.w + gpu_.points.y) * sizeof(ShadowTileData);
     if (auto r = dataBuffer_.update(0, std::as_bytes(std::span(&gpu_, 1)).first(used)); !r)
     {
         return r;

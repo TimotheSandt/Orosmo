@@ -62,8 +62,9 @@ struct alignas(16) ShadowTileData
 {
     glm::mat4 matrix{1.0f}; // repère des shaders -> atlas (projecteur : clip, à diviser par w)
     glm::vec4 rect{0.0f};   // u0, v0, u1, v1
-    glm::vec4 params{0.0f}; // orthographique : texel (m), 1 / profondeur (m), dessinée ; projecteur : texel à 1 m, proche, lointain, dessinée ;
-                            // ombre dédiée d'une lumière locale (M10 L8) : texel à 1 m, proche, lointain, index de la lumière
+    glm::vec4 params{0.0f}; // orthographique : texel (m), 1 / profondeur (m), dessinée ; projecteur : texel à 1 m, proche,
+                            // lointain, dessinée ; ombre dédiée d'une lumière locale (M10 L8) : texel à 1 m, proche, lointain,
+                            // index de la lumière
 };
 
 // Bloc std140 lu par shaders/rhi/shadow_receiver.glsl (même ordre, mêmes tailles).
@@ -128,7 +129,8 @@ struct ShadowSettings
     // prioritaires puis les plus proches.
     std::uint32_t pointResolution = 512;
     std::uint32_t maxPointShadows = kMaxPointShadows;
-    std::uint32_t dedicatedResolution = 1024; // côté d'une ombre dédiée (setCasterDedicated), par lumière ; jamais réduit : sans place, ombre ordinaire
+    // Côté d'une ombre dédiée (setCasterDedicated), par lumière ; jamais réduit : sans place, ombre ordinaire.
+    std::uint32_t dedicatedResolution = 1024;
 };
 
 // Réglages d'une lumière (par index dans le LightManager).
@@ -431,7 +433,8 @@ class ShadowFeature : public RenderFeature
     std::map<ViewKey, ViewState> views_;
     std::vector<ViewKey> pending_; // vues mises à jour cette image, pas encore validées (enregistrement de la passe de l'atlas réussi)
     std::vector<Caster> casters_;
-    std::vector<std::pair<std::size_t, std::uint64_t>> served_; // (lumière, groupe) des ombres dédiées qui ont une tuile cette image (triés)
+    // (lumière, groupe) des ombres dédiées qui ont une tuile cette image (triés).
+    std::vector<std::pair<std::size_t, std::uint64_t>> served_;
     bool dedicatedWarned_ = false;
     std::uint64_t shrinkSignature_ = 0; // G623 : réductions déjà signalées au journal
     CasterId nextCaster_ = 1;

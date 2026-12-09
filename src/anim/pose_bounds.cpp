@@ -25,7 +25,8 @@ std::vector<PoseBoundsPart> poseBoundsParts(const assets::Model &model)
         renderer::Aabb rigid = renderer::Aabb::empty();
         for (const assets::MeshPrimitive &primitive : model.meshes[static_cast<std::size_t>(node.mesh)].primitives)
         {
-            const bool weighted = skinned && primitive.joints.size() == primitive.positions.size() && primitive.weights.size() == primitive.positions.size();
+            const bool weighted =
+                skinned && primitive.joints.size() == primitive.positions.size() && primitive.weights.size() == primitive.positions.size();
             for (std::size_t v = 0; v < primitive.positions.size(); ++v)
             {
                 const core::Vec3 &p = primitive.positions[v];
@@ -43,7 +44,8 @@ std::vector<PoseBoundsPart> poseBoundsParts(const assets::Model &model)
                     {
                         continue;
                     }
-                    const core::Mat4 inverseBind = joint < skin.inverseBindMatrices.size() ? skin.inverseBindMatrices[joint] : core::Mat4(1.0f);
+                    const core::Mat4 inverseBind =
+                        joint < skin.inverseBindMatrices.size() ? skin.inverseBindMatrices[joint] : core::Mat4(1.0f);
                     const glm::vec3 q(inverseBind * glm::vec4(p, 1.0f));
                     auto [it, added] = joints.try_emplace({node.skin, static_cast<int>(joint)}, renderer::Aabb::empty());
                     (void)added;
