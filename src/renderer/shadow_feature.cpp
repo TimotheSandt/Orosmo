@@ -146,6 +146,8 @@ core::Result<> ShadowFeature::setSettings(const ShadowSettings &settings)
     s.cascadeResolution = std::clamp(nextPowerOfTwo(s.cascadeResolution), s.minTileSize, s.atlasSize);
     s.spotResolution = std::clamp(nextPowerOfTwo(s.spotResolution), s.minTileSize, s.atlasSize);
     s.maxSpotShadows = std::min(s.maxSpotShadows, kMaxSpotShadows);
+    s.pointResolution = std::clamp(nextPowerOfTwo(s.pointResolution), s.minTileSize, s.atlasSize);
+    s.maxPointShadows = std::min(s.maxPointShadows, kMaxPointShadows);
     s.dedicatedResolution = std::clamp(nextPowerOfTwo(s.dedicatedResolution), s.minTileSize, s.atlasSize);
     s.pcfRadius = std::clamp(s.pcfRadius, 0, 3);
     for (std::uint32_t &interval : s.cascadeUpdateInterval)
@@ -393,6 +395,11 @@ ShadowViewFit ShadowFeature::fitFor(const Request &request, std::uint32_t resolu
     {
         return fitSphere(request.center, request.radius, request.light.direction, resolution);
     }
+    if (request.cube)
+    {
+        return fitPointFace(request.light.position, request.key.cascade, request.lightParams.spotNear, request.lightParams.spotRange,
+                            resolution, pointGuardTexels());
+    }
     if (request.spot)
     {
         return fitSpot(request.light.position, request.light.direction, request.halfAngle, request.lightParams.spotNear, request.lightParams.spotRange,
@@ -425,6 +432,18 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
     bool split = false;
     std::optional<Request> sun; // la directionnelle ombrée : les ombres dédiées sont les siennes
     std::vector<Request> spots;
+    std::vector<Request> cubes; // REN-09 : une demande (face 0) par lumière, ses faces sont ajoutées après le tri
+    const auto localResolution = [this](const LightShadowParams &p, std::uint32_t fallback, float distance)
+    {
+        std::uint32_t resolution =
+            p.maxResolution > 0 ? std::clamp(nextPowerOfTwo(p.maxResolution), settings_.minTileSize, settings_.atlasSize) : fallback;
+        // Importance à l'écran : la résolution est divisée par deux à chaque doublement de la distance au-delà de la portée.
+        for (float d = std::max(p.spotRange, 1.0f); distance > d && resolution > settings_.minTileSize; d *= 2.0f)
+        {
+            resolution /= 2;
+        }
+        return resolution;
+    };
     const auto movingSize = [this](const LightShadowParams &p, std::uint32_t fallback)
     { return p.movingResolution > 0 ? std::clamp(nextPowerOfTwo(p.movingResolution), settings_.minTileSize, settings_.atlasSize) : fallback; };
     for (std::size_t i = 0; i < lights.size(); ++i)
@@ -480,7 +499,8 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
                 previous = splits[c];
             }
         }
-        else if (light.type == LightType::kSpot || isAreaLight(light.type)) // REN-42 : surface = projecteur au centre (approché)
+        else if (light.type == LightType::kSpot || light.type == LightType::kPoint ||
+                 isAreaLight(light.type)) // REN-42 : surface = projecteur au centre (approché)
         {
             const float distance = glm::length(light.position - camera.position);
             if (distance >= params.fadeEnd)
@@ -488,40 +508,31 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
                 statuses_[i] = ShadowStatus::kFaded;
                 continue;
             }
-            std::uint32_t resolution =
-                params.maxResolution > 0 ? std::clamp(nextPowerOfTwo(params.maxResolution), settings_.minTileSize, settings_.atlasSize) : settings_.spotResolution;
-            // Importance à l'écran : la résolution est divisée par deux à chaque doublement de la distance au-delà de la portée.
-            for (float d = std::max(params.spotRange, 1.0f); distance > d && resolution > settings_.minTileSize; d *= 2.0f)
-            {
-                resolution /= 2;
-            }
-            // `outerCone` : cosinus du demi-angle extérieur (convention de spotLight) ; -1 : 180° (refusé par fitSpot, REN-08) ;
-            // autres valeurs hors de (-1, 1) : 45°.
-            const float halfAngle = isAreaLight(light.type)                                    ? kAreaShadowHalfAngle
-                                    : light.outerCone == -1.0f                                 ? glm::pi<float>()
+            // `outerCone` : cosinus du demi-angle extérieur (convention de spotLight) ; -1 : 180° ; autres valeurs hors de (-1, 1) : 45°.
+            const float halfAngle = light.type == LightType::kPoint ? glm::pi<float>()
+                                    : isAreaLight(light.type)        ? kAreaShadowHalfAngle
+                                    : light.outerCone == -1.0f       ? glm::pi<float>()
                                     : light.outerCone > -1.0f && light.outerCone < 1.0f ? std::acos(light.outerCone)
                                                                                          : glm::radians(45.0f);
             Request r;
             r.key = {i, 0};
-            r.size = resolution;
             r.priority = params.priority;
             r.spot = true;
             r.distance = distance;
             r.light = light;
             r.halfAngle = halfAngle;
             r.lightParams = params;
-            r.fit = fitFor(r, resolution);
-            if (!r.fit.valid)
-            {
-                statuses_[i] = ShadowStatus::kUnsupportedType; // cône trop large pour une seule perspective : refusé, jamais tronqué
-                continue;
-            }
             r.behavior = behavior;
-            spots.push_back(r);
+            // REN-09 : une ponctuelle, ou un cône trop large pour une seule perspective (au-delà de 85 degrés, jamais tronqué), est
+            // ombrée par les faces d'un cube.
+            r.cube = light.type == LightType::kPoint || !(halfAngle <= kMaxSpotShadowHalfAngle);
+            r.size = localResolution(params, r.cube ? settings_.pointResolution : settings_.spotResolution, distance);
+            r.fit = fitFor(r, r.size);
+            (r.cube ? cubes : spots).push_back(r);
         }
         else
         {
-            statuses_[i] = ShadowStatus::kUnsupportedType; // ponctuelle (cubemaps, REN-09) ou ambiante
+            statuses_[i] = ShadowStatus::kUnsupportedType; // ambiante
         }
     }
     // Projecteurs : les plus prioritaires puis les plus proches, au plus maxSpotShadows.
@@ -550,6 +561,34 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
             statuses_[spots[s].key.light] = ShadowStatus::kAtlasFull;
         }
     }
+    // REN-09 : de même pour les ombres omnidirectionnelles, au plus maxPointShadows ; une demande par face utile (une seule image :
+    // les deux résolutions ne s'appliquent pas, G922).
+    std::stable_sort(cubes.begin(), cubes.end(), [](const Request &a, const Request &b)
+                     { return a.priority != b.priority ? a.priority > b.priority : a.distance < b.distance; });
+    for (std::size_t c = 0; c < cubes.size(); ++c)
+    {
+        if (c >= settings_.maxPointShadows)
+        {
+            statuses_[cubes[c].key.light] = ShadowStatus::kAtlasFull;
+            continue;
+        }
+        const Request &base = cubes[c];
+        const std::uint32_t faces =
+            base.light.type == LightType::kPoint ? kAllPointShadowFaces : pointShadowFacesForCone(base.light.direction, base.halfAngle);
+        for (std::uint32_t face = 0; face < kPointShadowFaces; ++face)
+        {
+            if ((faces & (1u << face)) == 0)
+            {
+                continue;
+            }
+            Request r = base;
+            r.key.cascade = face;
+            r.key.layer = kCubeLayer; // jamais la clé d'un projecteur : passer d'un cône à l'autre rend les tuiles de l'ancien
+            r.fit = fitFor(r, r.size);
+            requests.push_back(r);
+            ++stats_.pointFaces;
+        }
+    }
     // Ordre de service (atlas, budget) : priorité de la lumière, directionnelle avant projecteurs, cascades proches d'abord.
     std::stable_sort(requests.begin(), requests.end(),
                      [](const Request &a, const Request &b)
@@ -564,7 +603,8 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
                          }
                          return a.distance < b.distance;
                      });
-    if (split)
+    // Deux résolutions ou faces de cubes (REN-09 : six tuiles par lumière) : les tailles sont réduites d'avance pour que tout tienne.
+    if (split || stats_.pointFaces > 0)
     {
         fitRequestsInAtlas(requests);
     }
@@ -989,18 +1029,26 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     std::stable_sort(candidates.begin(), candidates.end(),
                      [&](const Candidate &a, const Candidate &b) { return shadowServiceBefore(serviceKey(a), serviceKey(b)); });
     std::uint32_t budget = settings_.maxViewUpdatesPerFrame;
+    // REN-09 : les faces d'une ombre omnidirectionnelle à mettre à jour le sont toutes la même image (une seule pose par lumière pour le
+    // récepteur) : la première prend sur le budget, les suivantes aussi tant qu'il en reste, puis le dépassent.
+    std::vector<std::size_t> cubesServed;
     for (Candidate &c : candidates)
     {
         const Request &r = *c.request;
         ViewState &state = views_[r.key];
+        const bool cubeServed = r.cube && std::find(cubesServed.begin(), cubesServed.end(), r.key.light) != cubesServed.end();
         if (!c.forced)
         {
-            if (budget == 0)
+            if (budget == 0 && !cubeServed)
             {
                 ++stats_.deferred; // budget épuisé (ses instances restent dans le tampon de l'image, inutilisées)
                 continue;
             }
-            --budget;
+            budget -= budget > 0 ? 1 : 0;
+            if (r.cube && !cubeServed)
+            {
+                cubesServed.push_back(r.key.light);
+            }
         }
         PlannedView planned;
         planned.key = r.key;
@@ -1037,6 +1085,7 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         state.movableHash = c.movableHash;
         state.lastUpdate = frame_;
         state.spot = r.spot;
+        state.cube = r.cube;
         state.params = paramsFor(r.key.light);
     }
     // Seules les instances des dessins retenus sont envoyées (budget, amortissement, instances fixes des vues recopiées exclus).
@@ -1073,6 +1122,7 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
     g.atlas = {1.0f / static_cast<float>(settings_.atlasSize), static_cast<float>(settings_.atlasSize), 0.0f, 0.0f};
     std::uint32_t spots = 0;
     std::uint32_t dedicated = 0;
+    std::map<std::size_t, std::uint32_t> pointOfLight; // REN-09 : rang des ombres omnidirectionnelles (faces consécutives dans views_)
     std::map<std::size_t, std::uint32_t> spotOfLight; // rang d'un projecteur (sa seconde image vient après dans views_)
     for (const auto &[key, state] : views_)
     {
@@ -1090,6 +1140,28 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
             {
                 g.dedicated[dedicated++] = {toAtlas * drawn.viewProjection * toWorld, rect, {drawn.texelWorld, inverseDepth, 1.0f, 0.0f}};
             }
+        }
+        else if (state.cube)
+        {
+            auto [slot, added] = pointOfLight.try_emplace(key.light, static_cast<std::uint32_t>(pointOfLight.size()));
+            if (slot->second >= kMaxPointShadows || key.cascade >= kPointShadowFaces)
+            {
+                if (added)
+                {
+                    pointOfLight.erase(slot);
+                }
+                continue;
+            }
+            const std::uint32_t rank = slot->second;
+            if (added)
+            {
+                g.pointPosition[rank] = glm::vec4(drawn.center - origin, state.params.fadeStart);
+                g.pointParams[rank] = {static_cast<float>(key.light), drawn.nearPlane, drawn.farPlane, state.params.fadeEnd};
+            }
+            const std::uint32_t face = rank * kPointShadowFaces + key.cascade;
+            g.pointFaceRect[face] = rect;
+            // Tangente du demi-angle relue dans la projection dessinée (1 / P[1][1]) : le récepteur projette exactement comme elle.
+            g.pointFaceParams[face] = {1.0f / drawn.projection[1][1], drawn.texelWorld, 1.0f, 0.0f};
         }
         else if (key.layer == 1)
         {
@@ -1130,6 +1202,7 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
     }
     g.atlas.z = static_cast<float>(spots);
     g.atlas.w = static_cast<float>(dedicated);
+    g.points.x = static_cast<float>(pointOfLight.size());
     gpu_ = g;
 }
 

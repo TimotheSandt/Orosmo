@@ -932,7 +932,12 @@ void update(float) override
 
 - `spotLight` : `angleDegrees` est la **demi-ouverture**, de l'axe au bord (30 par défaut) ; `setSpotAngle` la change,
   `setSpotSoftness` adoucit le bord (0 net, 1 fondu depuis l'axe, 0,2 par défaut). Avec `game.enableShadows()`, il projette
-  une ombre comme le soleil (`setShadow`, `setShadowResolution`, `setShadowPriority`), jusqu'à 85°.
+  une ombre comme le soleil (`setShadow`, `setShadowResolution`, `setShadowPriority`), à tout angle (au-delà de 85°, elle
+  est dessinée comme celle d'une lumière ponctuelle).
+- `pointLight` : avec `game.enableShadows()`, elle projette une ombre dans toutes les directions **quand on le demande** :
+  `pointLight({0, 2, 0}).setShadow(Shadow::Cast)` (pas par défaut : six images par lumière, au plus quatre lumières, les
+  plus proches d'abord). `Shadow::Cached`, `setShadowResolution` (chacune des six) et `setShadowPriority` marchent comme pour
+  le soleil.
 - `setGlow(couleur, force)` : l'objet luit. Une forme luit par-dessus sa couleur (dessinée seule tant qu'elle luit) ; un modèle
   : la lueur **remplace** celle de ses matériaux (`setGlow(Color::black, 0)` éteint une lanterne), `removeGlow()` la rend. Par
   défaut, ce qui luit n'éclaire pas les autres objets ; `setEmissiveLighting(true)` le demande (voir la section suivante).

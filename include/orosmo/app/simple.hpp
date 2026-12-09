@@ -1700,12 +1700,15 @@ class Scene
     // ── Lights and camera ──
     // `direction` : where the light goes (from the sun to the ground).
     Entity sunLight(Vec3 direction, Color color = Color::white, float intensity = 0.85f);
+    // REN-09 : with `game.enableShadows()` a point light casts a shadow in every direction when asked :
+    // `pointLight(...).setShadow(Shadow::Cast)` (not by default : six pictures each, up to 4 lights, the nearest first). Then
+    // `Cached`, `setShadowResolution` (each of the six), `setShadowPriority` work as for the sun.
     Entity pointLight(Vec3 position, Color color = Color::white, float intensity = 1.0f, float range = 10.0f);
     Entity ambientLight(float intensity, Color color = Color::white);
     // API-40 : a light from `position` along `direction` (where it goes), within a cone : `angleDegrees` from its axis to its edge
     // (half the opening, more than 0 and less than 180), the edge faded (`setSpotSoftness`, 0.2 by default), up to `range` metres.
     // With `game.enableShadows()` it casts a shadow, as the sun : `setShadow(Shadow::NoCast)`, `setShadowResolution`,
-    // `setShadowPriority`, `Cached` work the same (not beyond 85 degrees : its shadow is then not drawn, logged). Turning the
+    // `setShadowPriority`, `Cached` work the same (beyond 85 degrees : drawn as a point light's, REN-09). Turning the
     // object (`setRotation`, `rotate`) turns the beam.
     Entity spotLight(Vec3 position, Vec3 direction, float angleDegrees = 30.0f, Color color = Color::white, float intensity = 1.0f,
                      float range = 10.0f);

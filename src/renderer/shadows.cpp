@@ -1,8 +1,10 @@
 #include "orosmo/renderer/shadows.hpp"
 
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 
@@ -243,6 +245,109 @@ ShadowViewFit fitSpot(const glm::vec3 &position, const glm::vec3 &direction, flo
     fit.texelWorld = 2.0f * std::tan(halfAngle) / static_cast<float>(std::max(resolution, 1u));
     fit.depthRange = farPlane - nearPlane;
     return fit;
+}
+
+PointFaceBasis pointFaceBasis(std::uint32_t face) noexcept
+{
+    // +X, -X, +Y, -Y, +Z, -Z ; `up` : +Y pour les faces horizontales, +Z pour les faces verticales (même table que shadow_receiver.glsl).
+    static constexpr std::array<std::array<float, 6>, kPointShadowFaces> kTable{{
+        {1, 0, 0, 0, 1, 0},
+        {-1, 0, 0, 0, 1, 0},
+        {0, 1, 0, 0, 0, 1},
+        {0, -1, 0, 0, 0, 1},
+        {0, 0, 1, 0, 1, 0},
+        {0, 0, -1, 0, 1, 0},
+    }};
+    const auto &row = kTable[std::min(face, kPointShadowFaces - 1)];
+    PointFaceBasis basis;
+    basis.forward = {row[0], row[1], row[2]};
+    basis.up = {row[3], row[4], row[5]};
+    basis.right = glm::cross(basis.forward, basis.up);
+    return basis;
+}
+
+std::uint32_t pointShadowFace(const glm::vec3 &fromLight) noexcept
+{
+    const glm::vec3 a = glm::abs(fromLight);
+    if (a.x >= a.y && a.x >= a.z)
+    {
+        return fromLight.x >= 0.0f ? 0u : 1u;
+    }
+    if (a.y >= a.z)
+    {
+        return fromLight.y >= 0.0f ? 2u : 3u;
+    }
+    return fromLight.z >= 0.0f ? 4u : 5u;
+}
+
+float pointShadowTanHalf(std::uint32_t resolution, std::uint32_t guardTexels) noexcept
+{
+    const float n = static_cast<float>(std::max(resolution, 1u));
+    // La région dominante (90 degrés) occupe n - 2 × garde texels ; une garde trop grande pour la tuile est ramenée au quart.
+    const float guard = std::min(static_cast<float>(guardTexels), n * 0.25f);
+    return n / (n - 2.0f * guard);
+}
+
+ShadowViewFit fitPointFace(const glm::vec3 &position, std::uint32_t face, float nearPlane, float farPlane, std::uint32_t resolution,
+                           std::uint32_t guardTexels) noexcept
+{
+    ShadowViewFit fit;
+    const PointFaceBasis basis = pointFaceBasis(face);
+    nearPlane = std::max(nearPlane, 1e-3f);
+    farPlane = std::max(farPlane, nearPlane * 2.0f);
+    const float tanHalf = pointShadowTanHalf(resolution, guardTexels);
+    const glm::dvec3 p(position);
+    glm::mat4 view(1.0f);
+    for (int i = 0; i < 3; ++i)
+    {
+        view[i][0] = basis.right[i];
+        view[i][1] = basis.up[i];
+        view[i][2] = -basis.forward[i];
+    }
+    view[3][0] = static_cast<float>(-glm::dot(glm::dvec3(basis.right), p));
+    view[3][1] = static_cast<float>(-glm::dot(glm::dvec3(basis.up), p));
+    view[3][2] = static_cast<float>(glm::dot(glm::dvec3(basis.forward), p));
+    fit.view = view;
+    fit.projection = glm::perspectiveRH_ZO(2.0f * std::atan(tanHalf), 1.0f, nearPlane, farPlane);
+    fit.viewProjection = fit.projection * fit.view;
+    fit.nearPlane = nearPlane;
+    fit.farPlane = farPlane;
+    fit.center = position;
+    fit.radius = farPlane;
+    fit.texelWorld = 2.0f * tanHalf / static_cast<float>(std::max(resolution, 1u));
+    fit.depthRange = farPlane - nearPlane;
+    return fit;
+}
+
+glm::vec3 pointFaceNdc(const glm::vec3 &fromLight, std::uint32_t face, float tanHalf) noexcept
+{
+    const PointFaceBasis basis = pointFaceBasis(face);
+    const float depth = glm::dot(fromLight, basis.forward);
+    const float scale = 1.0f / (std::max(depth, 1e-6f) * tanHalf);
+    return {glm::dot(fromLight, basis.right) * scale, glm::dot(fromLight, basis.up) * scale, depth};
+}
+
+std::uint32_t pointShadowFacesForCone(const glm::vec3 &direction, float halfAngle) noexcept
+{
+    const float length = glm::length(direction);
+    if (!(halfAngle < glm::pi<float>()) || !(length > 0.0f) || !std::isfinite(length))
+    {
+        return kAllPointShadowFaces;
+    }
+    const glm::vec3 axis = direction / length;
+    // Une région dominante s'étend jusqu'à atan(sqrt(2)) de l'axe de sa face (ses coins) : le cône la touche si l'angle entre les axes
+    // est plus petit que la somme des deux demi-angles (marge d'un dixième de degré pour l'arrondi).
+    const float corner = std::atan(std::sqrt(2.0f)) + glm::radians(0.1f);
+    std::uint32_t mask = 0;
+    for (std::uint32_t face = 0; face < kPointShadowFaces; ++face)
+    {
+        const float angle = std::acos(std::clamp(glm::dot(axis, pointFaceBasis(face).forward), -1.0f, 1.0f));
+        if (angle < halfAngle + corner)
+        {
+            mask |= 1u << face;
+        }
+    }
+    return mask;
 }
 
 glm::mat4 atlasTileMatrix(const AtlasTile &tile, std::uint32_t atlasSize) noexcept
