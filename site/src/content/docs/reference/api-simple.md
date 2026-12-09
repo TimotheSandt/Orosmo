@@ -104,7 +104,7 @@ Options de ligne de commande lues par `run` (`src/app/application.cpp`) : `--api
 | `Game &setWindowSize(int width, int height)` | Taille de la fenêtre (défaut 1280 × 720). `--size` l'emporte s'il est donné. |
 | `Game &setPhysicsRate(int stepsPerSecond)` | Pas de `fixedUpdate` par seconde, borné à 1..1000, défaut 60. Au plus 100 ms de pas rattrapés par image (min 8 pas). |
 | `Game &enableShadows(ShadowQuality quality = ShadowQuality::High)` | Active le plugin d'ombres (voir §8). Sans lui, tous les réglages d'ombre ne font rien. |
-| `Game &enableReflections(ReflectionQuality quality = ReflectionQuality::Medium)` | M10 L3. Réflexions écran sur ce qui brille (`Shape::shine`, `setShine`, voir §9). Avant `run` (chaque forme est alors dessinée seule). `ReflectionQuality` : `Low` 16, `Medium` 32, `High` 64 pas par rayon. Désactivées sans cet appel. |
+| `Game &enableReflections(ReflectionQuality quality = ReflectionQuality::Medium)` | M10 L3. Réflexions écran sur ce qui brille (`Shape::roughness`, `setRoughness`, voir §9). Avant `run` (chaque forme est alors dessinée seule). `ReflectionQuality` : `Low` 16, `Medium` 32, `High` 64 pas par rayon. Désactivées sans cet appel. |
 | `Game &setReflections(bool on)` / `Game &setReflectionStrength(float strength)` / `bool reflections() const noexcept` | M10 L3. Montrées ou non, force (1 par défaut, 0 : aucune, négative refusée) ; à tout moment, après `enableReflections`. |
 | `Game &setShadowMaxDistance(float metres) noexcept` | Distance d'ombre par défaut de chaque scène qui n'en fixe pas ; 0 : aucune. |
 | `Game &setRandomSeed(std::uint64_t seed)` | Graine de `Color::random()` et de `random(min, max)` (un seul générateur ; un `oro::Random` a sa propre graine). |
@@ -553,7 +553,7 @@ static void actions(Actions &a)
 ### Créer [S, FP]
 
 ```cpp
-struct Shape     { Vec3 position{0}; Vec3 size{1}; Color color = Color::white; std::string texture{}; Glow glow{}; float shine = 0; float metal = 0; GpuImage image{}; };
+struct Shape     { Vec3 position{0}; Vec3 size{1}; Color color = Color::white; std::string texture{}; Glow glow{}; std::optional<float> roughness{}; std::optional<float> metallic{}; GpuImage image{}; };
 struct ModelDesc { Vec3 position{0}; Vec3 scale{1}; };
 ```
 
@@ -567,7 +567,7 @@ struct ModelDesc { Vec3 position{0}; Vec3 scale{1}; };
 | `Entity object(const std::string &name, const ModelDesc &desc = {})` | Objet décrit par un fichier (§11). |
 | `Group group(std::string name)` | Groupe (§6). |
 
-`Shape::shine` (0 mat, 1 miroir) et `Shape::metal` (M10 L3) : voir `Entity::setShine`.
+`Shape::roughness` (0 miroir, 1 mat) et `Shape::metallic` (M10 L3, non réglés : le matériau par défaut) : voir `Entity::setRoughness`.
 `Shape::texture` : PNG, JPEG ou KTX2, teinté par `color`. Chemins relatifs : depuis le programme, puis ses ressources.
 Aucune rotation à la création (ni `Shape` ni `ModelDesc`) : `cube({...}).setRotation({0, 45, 0})`.
 
@@ -668,7 +668,8 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Entity setActive(bool active) const` | `setActive(e, a)` | Lot 34. Inactif : gardé dans la scène sans effet (voir plus bas) ; `true` le reprend là où il était. Formes, modèles et (API-40) lumières : une lumière inactive n'éclaire plus et ne projette plus d'ombre, ses réglages restent. |
 | `Entity setGlow(Color color, float strength = 1.0f) const` | `setGlow(e, c, s)` | API-40. L'objet luit (couleur × force). Forme : par-dessus sa couleur, dessinée seule tant qu'elle luit ; modèle : **remplace** l'émission de ses matériaux (`setGlow(Color::black, 0)` l'éteint). Force négative : refusée. |
 | `Entity removeGlow() const` | `removeGlow(e)` | API-40. Plus de lueur à soi : un modèle luit de nouveau comme ses matériaux le disent. |
-| `Entity setShine(float shine, float metal = 0.0f) const` | `setShine(e, s, m)` | M10 L3. Avec `Game::enableReflections` : `shine` 0 mat (défaut) à 1 miroir, `metal` 0 à 1 (un métal reflète dans sa couleur). Cubes, sphères et plans sans texture ; un modèle ou une forme texturée garde son matériau (message). Valeurs bornées à [0, 1]. |
+| `Entity setRoughness(float roughness) const` | `setRoughness(e, r)` | M10 L3. Avec `Game::enableReflections` : `roughness` 0 miroir à 1 mat (non réglée : celle du matériau par défaut). Cubes, sphères et plans sans texture ; un modèle ou une forme texturée garde son matériau (message). Valeur bornée à [0, 1], non finie refusée. |
+| `Entity setMetallic(float metallic) const` | `setMetallic(e, m)` | M10 L3. `metallic` 0 à 1 : un métal reflète dans sa propre couleur. Mêmes limites que `setRoughness`. |
 | `Entity setSpotAngle(float degrees) const` | `setSpotAngle(e, d)` | API-40, projecteurs. Demi-ouverture (de l'axe au bord), entre 0 et 180 exclus ; le bord garde sa douceur. |
 | `Entity setSpotSoftness(float softness) const` | `setSpotSoftness(e, s)` | API-40, projecteurs. Bord : 0 net, 1 fondu depuis l'axe ; 0,2 par défaut. |
 | `Entity setLightSize(float width, float height) const` | `setLightSize(e, w, h)` | M10, lumières de surface. Taille en mètres, plus de 0 : rectangle `width` × `height`, disque de diamètre `width` (`height` non lu). Sinon refusé (avertissement). |
@@ -928,14 +929,15 @@ caillou.setShadow(Shadow::Minor);
 | `Entity ambientLight(float intensity, Color color = Color::white)` [S, FP] | Lumière ambiante. |
 | `Entity spotLight(Vec3 position, Vec3 direction, float angleDegrees = 30.0f, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` [S, FP] | API-40. Projecteur : un cône depuis `position` vers `direction`, `angleDegrees` = demi-ouverture ; bord adouci (`setSpotSoftness`, 0,2). Projette une ombre si `enableShadows` (au-delà de 85° : comme une ponctuelle), avec `setShadow`, `setShadowResolution`, `setShadowPriority`. |
 | `void setSpotAngle(Entity spot, float degrees)` / `void setSpotSoftness(Entity spot, float softness)` | API-40 : `Entity::setSpotAngle`, `Entity::setSpotSoftness`. |
-| `Entity rectLight(Vec3 position, Vec3 direction, float width, float height, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` | M10 (REN-42). Lumière de surface rectangulaire `width` × `height` (m), centrée sur `position`, qui éclaire là où va `direction` (une face). Force : celle d'un `sunLight` si elle remplissait tout le ciel ; plus petite ou plus loin, en proportion de la part du ciel qu'elle couvre. Largeur horizontale (selon x si elle regarde droit en haut ou en bas) ; tournée avec l'objet. Ombre d'un projecteur au centre (75°) si `enableShadows`. Taille ≤ 0 : 1 m (avertissement). |
+| `Entity areaLight(Vec3 position, Vec3 direction, float width, float height, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` | M10 (REN-42). Lumière de surface rectangulaire `width` × `height` (m), centrée sur `position`, qui éclaire là où va `direction` (une face). Force : celle d'un `sunLight` si elle remplissait tout le ciel ; plus petite ou plus loin, en proportion de la part du ciel qu'elle couvre. Largeur horizontale (selon x si elle regarde droit en haut ou en bas) ; tournée avec l'objet. Ombre d'un projecteur au centre (75°) si `enableShadows`. Taille ≤ 0 : 1 m (avertissement). |
 | `Entity diskLight(Vec3 position, Vec3 direction, float radius, Color color = Color::white, float intensity = 1.0f, float range = 10.0f)` | M10 (REN-42). La même, en disque de rayon `radius` (m). |
 | `void setLightSize(Entity light, float width, float height)` / `void setTwoSided(Entity light, bool twoSided)` | M10 : `Entity::setLightSize`, `Entity::setTwoSided`. |
 | `void setGlow(Entity object, Color color, float strength = 1.0f)` / `void removeGlow(Entity object)` | API-40 : `Entity::setGlow`, `Entity::removeGlow`. |
-| `void setShine(Entity shape, float shine, float metal = 0.0f)` | M10 L3 : `Entity::setShine`. |
+| `void setRoughness(Entity shape, float roughness)` | M10 L3 : `Entity::setRoughness`. |
+| `void setMetallic(Entity shape, float metallic)` | M10 L3 : `Entity::setMetallic`. |
 | `void placeCamera(Vec3 position, Vec3 lookingAt)` [S, FP] | Place la caméra (pas une `Entity`). Remise à (0, 2, 6) → origine à chaque changement de scène. |
 
-Réflexions (M10 L3) : `game.enableReflections()` avant `run`, puis `shine` / `setShine` sur les formes. Seul ce qui est à l'image
+Réflexions (M10 L3) : `game.enableReflections()` avant `run`, puis `roughness` / `setRoughness` sur les formes. Seul ce qui est à l'image
 est reflété (rien de ce qui est hors du cadre, derrière la caméra ou caché), et la réflexion s'éteint près des bords (G916 à G921).
 
 Pas de changement de direction du soleil, pas de lecture de la caméra (position, angle de vue)
