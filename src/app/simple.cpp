@@ -382,7 +382,8 @@ glm::vec4 sphereOfShape(int kind, const Vec3 &size)
     return {0.0f, 0.0f, 0.0f, glm::length(kind == 2 ? Vec3{half.x, 0.0f, half.z} : half)};
 }
 
-// Sphere around a model at rest ; an animated one is given half as much again.
+// Sphere around a model at rest. M10 L8 (G621) : the dedicated shadow of a model is framed on its pose of each picture
+// (`SceneRenderSystem`, `AnimatedModel::poseBounds`) ; this sphere only says that it has one.
 glm::vec4 sphereOfModel(const orosmo::assets::Model &model)
 {
     Vec3 low{std::numeric_limits<float>::max()};
@@ -404,8 +405,7 @@ glm::vec4 sphereOfModel(const orosmo::assets::Model &model)
     }
     if (!(low.x <= high.x))
         return {0.0f, 0.0f, 0.0f, 1.0f};
-    const float margin = model.animations.empty() ? 1.0f : 1.5f;
-    return glm::vec4((low + high) * 0.5f, std::max(glm::length(high - low) * 0.5f * margin, 0.01f));
+    return glm::vec4((low + high) * 0.5f, std::max(glm::length(high - low) * 0.5f, 0.01f));
 }
 
 // M10 L4 : the soft shadows (PCSS) of `Game::setSoftShadows`, their samples following the quality.

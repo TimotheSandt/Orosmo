@@ -564,6 +564,19 @@ TEST_SUITE("renderer/ssr/gpu")
             floor->setSurface(0.0f, 1.0f);
             rd::ProfilerGpuTimerFactory timers(*scene.gpu.device);
             core::Profiler::SetGpuTimerFactory(&timers);
+            // Profileur rendu à son état d'origine même si un REQUIRE interrompt le cas : détruit avant `timers` (déclaré après).
+            struct GpuTimerReset
+            {
+                GpuTimerReset() = default;
+                GpuTimerReset(const GpuTimerReset &) = delete;
+                GpuTimerReset &operator=(const GpuTimerReset &) = delete;
+                ~GpuTimerReset()
+                {
+                    core::Profiler::ClearGpuQueries();
+                    core::Profiler::SetGpuTimerFactory(nullptr);
+                }
+            };
+            const GpuTimerReset timersReset;
             for (const bool hiZ : {false, true})
             {
                 scene.renderer->removeFeature(rd::SsrFeature::kName);
@@ -583,6 +596,7 @@ TEST_SUITE("renderer/ssr/gpu")
                             REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {kWidth, kHeight}}).has_value());
                             timers.setEncoder(nullptr);
                         });
+                    scene.gpu.device->waitIdle(); // Vulkan : la soumission n'attend pas, la mesure viendrait des images plus tard
                     core::Profiler::Process();
                 }
                 const auto trace = core::Profiler::GetLastTime(prefix + "post.ssr.trace");
@@ -596,8 +610,6 @@ TEST_SUITE("renderer/ssr/gpu")
                         std::chrono::duration<double, std::milli>(sceneTime).count(), " ms)");
                 CHECK(trace.count() > 0);
             }
-            core::Profiler::ClearGpuQueries();
-            core::Profiler::SetGpuTimerFactory(nullptr);
             CHECK(scene.gpu.device->validationErrorCount() == 0);
         }
     }

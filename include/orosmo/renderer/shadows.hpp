@@ -201,6 +201,13 @@ float pointShadowKernelBound(float guardTexels) noexcept;
 // Ombre dédiée à un objet : projection orthographique cadrée sur sa sphère englobante (monde), vue depuis la lumière
 // directionnelle (`toLight`). Bord de 5 texels autour de la sphère (PCF et ancrage), centre ancré sur la grille de texels.
 ShadowViewFit fitSphere(const glm::vec3 &center, float radius, const glm::vec3 &toLight, std::uint32_t resolution) noexcept;
+// M10 L8 (G620) : ombre dédiée sous une lumière locale (projecteur, ponctuelle) : perspective depuis `position` (la lumière), axe vers
+// le centre de la sphère, demi-angle juste assez large pour elle (bord de 5 texels), proche à la surface de la sphère (borné par
+// `nearPlane`), lointain `farPlane` (portée de la lumière, au moins l'arrière de la sphère). Refusée (`valid == false`) si la lumière
+// est dans la sphère ou trop près d'elle (demi-angle au-delà de 60 degrés), ou si `nearPlane` coupe la sphère (plus loin que sa
+// surface) : l'objet garde alors l'ombre ordinaire de la lumière.
+ShadowViewFit fitSphereFromPoint(const glm::vec3 &position, const glm::vec3 &center, float radius, float nearPlane, float farPlane,
+                                 std::uint32_t resolution) noexcept;
 
 // ── Atlas (REN-08) ─────────────────────────────────────────────────────────────────────────────────────────────────
 struct AtlasTile
