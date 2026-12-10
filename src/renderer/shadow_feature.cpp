@@ -322,14 +322,17 @@ ShadowFeature::CasterId ShadowFeature::addObjectCasters(ObjectSet &objects, cons
     return c.id;
 }
 
+ShadowFeature::Caster *ShadowFeature::findCaster(CasterId id) noexcept
+{
+    const auto it = std::lower_bound(casters_.begin(), casters_.end(), id, [](const Caster &c, CasterId value) { return c.id < value; });
+    return it != casters_.end() && it->id == id ? &*it : nullptr;
+}
+
 core::Result<> ShadowFeature::setCasterTransparency(CasterId id, const TransparentShadow &shadow)
 {
-    for (Caster &c : casters_)
+    if (Caster *found = findCaster(id))
     {
-        if (c.id != id)
-        {
-            continue;
-        }
+        Caster &c = *found;
         if (c.object || c.sourced)
         {
             return makeError(ErrorCode::kUnsupported, "ShadowFeature::setCasterTransparency: ObjectSet and source casters only cast full shadows");
@@ -346,25 +349,19 @@ core::Result<> ShadowFeature::setCasterTransparency(CasterId id, const Transpare
 
 core::Result<> ShadowFeature::setCasterPlacement(CasterId id, const glm::mat4 &model)
 {
-    for (Caster &c : casters_)
+    if (Caster *c = findCaster(id); c != nullptr && !c->object && !c->sourced)
     {
-        if (c.id == id && !c.object && !c.sourced)
-        {
-            c.mesh.placement = model;
-            return {};
-        }
+        c->mesh.placement = model;
+        return {};
     }
     return makeError(ErrorCode::kNotFound, "ShadowFeature::setCasterPlacement: unknown mesh caster");
 }
 
 core::Result<> ShadowFeature::setCasterDedicated(CasterId id, std::uint64_t group, const glm::vec3 &center, float radius)
 {
-    for (Caster &c : casters_)
+    if (Caster *found = findCaster(id))
     {
-        if (c.id != id)
-        {
-            continue;
-        }
+        Caster &c = *found;
         if (c.object || c.sourced)
         {
             return makeError(ErrorCode::kUnsupported, "ShadowFeature::setCasterDedicated: the objects of an ObjectSet (setObjectDedicated) and the "
@@ -384,12 +381,9 @@ core::Result<> ShadowFeature::setCasterDedicated(CasterId id, std::uint64_t grou
 
 core::Result<> ShadowFeature::setObjectDedicated(CasterId id, ObjectId object, std::uint64_t group, const glm::vec3 &center, float radius)
 {
-    for (Caster &c : casters_)
+    if (Caster *found = findCaster(id))
     {
-        if (c.id != id)
-        {
-            continue;
-        }
+        Caster &c = *found;
         if (!c.object)
         {
             return makeError(ErrorCode::kInvalidArgument,
@@ -428,13 +422,10 @@ core::Result<> ShadowFeature::setObjectDedicated(CasterId id, ObjectId object, s
 
 core::Result<> ShadowFeature::setCasterRevision(CasterId id, std::uint64_t revision)
 {
-    for (Caster &c : casters_)
+    if (Caster *c = findCaster(id); c != nullptr && !c->object && !c->sourced)
     {
-        if (c.id == id && !c.object && !c.sourced)
-        {
-            c.mesh.revision = revision;
-            return {};
-        }
+        c->mesh.revision = revision;
+        return {};
     }
     return makeError(ErrorCode::kNotFound, "ShadowFeature::setCasterRevision: unknown mesh caster");
 }
@@ -452,12 +443,9 @@ ShadowFeature::CasterId ShadowFeature::addSourceCaster(ShadowCasterSource &sourc
 
 core::Result<> ShadowFeature::setSourceItems(CasterId id, std::span<const ShadowSourceItem> items)
 {
-    for (Caster &c : casters_)
+    if (Caster *found = findCaster(id); found != nullptr && found->sourced)
     {
-        if (c.id != id || !c.sourced)
-        {
-            continue;
-        }
+        Caster &c = *found;
         for (const ShadowSourceItem &item : items)
         {
             if (item.group != 0 && (!std::isfinite(item.center.x) || !std::isfinite(item.center.y) || !std::isfinite(item.center.z) ||
@@ -474,7 +462,10 @@ core::Result<> ShadowFeature::setSourceItems(CasterId id, std::span<const Shadow
 
 void ShadowFeature::removeCaster(CasterId id)
 {
-    std::erase_if(casters_, [&](const Caster &c) { return c.id == id; });
+    if (Caster *c = findCaster(id))
+    {
+        casters_.erase(casters_.begin() + (c - casters_.data())); // l'ordre des identifiants est gardé
+    }
 }
 
 core::Result<> ShadowFeature::prepareCasterPipelines(const Mesh &mesh)
@@ -559,8 +550,16 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
     for (std::size_t i = 0; i < lights.size(); ++i)
     {
         const Light &light = lights[i];
-        const ShadowBehavior behavior = resolveShadowBehavior(light.mobility, light.shadowMode);
+        const ShadowBehavior behavior = resolveShadowBehavior(light.mobility, light.shadowMode, lights_->bakedLighting());
         statuses_[i] = behavior.status;
+        if (behavior.status == ShadowStatus::kBakedFallback && lights_->bakedLighting() == BakedLightingState::kNone &&
+            !bakedFallbackWarned_)
+        {
+            // M10 L7 : une seule fois par plugin (le statut reste lisible à chaque image : `status`).
+            bakedFallbackWarned_ = true;
+            LOG_WARNING("ShadowFeature: light ", i, " is Baked but no baked lighting is loaded; it is lit and shadowed in real time "
+                        "(bake the scene, then load its baked lighting)");
+        }
         if (!behavior.realtime)
         {
             continue;
@@ -1224,7 +1223,7 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         {
             const Light &now = lights[i];
             const Light &before = previousLights_[i];
-            const ShadowBehavior behavior = resolveShadowBehavior(now.mobility, now.shadowMode);
+            const ShadowBehavior behavior = resolveShadowBehavior(now.mobility, now.shadowMode, lights_->bakedLighting());
             const bool moved = !sameShape(now, before);
             const bool recolored = !sameColor(now, before);
             if (now.type == before.type && ((moved && !behavior.mayMove) || (recolored && !behavior.mayRecolor)))

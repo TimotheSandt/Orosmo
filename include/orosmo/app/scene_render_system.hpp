@@ -13,11 +13,12 @@
 // Une poignée périmée est ignorée (comptée dans `SceneRenderStats::skipped`). Retirer une ressource de la réserve hors d'une
 // image (entre `endFrame` et le `update` suivant) : le système oublie ses casters d'ombres et sa foule au `draw` suivant.
 //
-// Ombres : avec un `renderer::ShadowFeature` (facultatif), un `castShadows` inscrit le maillage (ou ceux du modèle animé) comme
-// caster mobile ; le caster suit la DERNIÈRE transformation donnée au maillage dans l'image (un maillage partagé par plusieurs
-// entités `kSingle` projette à la place de la dernière, G353). API-26 : en `kInstanced`, chaque entité projette SA propre ombre :
-// ses casters sont réunis dans deux `renderer::ObjectSet` (fixes, mobiles) que le plugin dessine en un appel instancié par
-// maillage et par vue ; une entité à ombre dédiée a un caster à elle, posé à sa place. Un caster qu'aucune entité ne demande
+// Ombres : avec un `renderer::ShadowFeature` (facultatif), un `castShadows` inscrit des casters PAR ENTITÉ, posés à sa place
+// (M10 L8b, G941) : en `kSingle`, un caster maillage (avec la boîte du maillage, rejeté des vues qu'il ne touche pas) ; pour un
+// modèle animé (ou le modèle d'ombre de `setShadowLod`), un caster par dessin du modèle. Plusieurs entités qui partagent un
+// maillage ou un modèle projettent donc chacune leur ombre. API-26 : en `kInstanced`, les ombres sont réunies dans deux
+// `renderer::ObjectSet` (fixes, mobiles) que le plugin dessine en un appel instancié par maillage et par vue ; une entité à
+// ombre dédiée a un caster à elle, posé à sa place. Un caster qu'aucune entité ne demande
 // pendant un `draw` (détruite, `visible` ou `castShadows` faux, modèle passé en `kCrowd`) est retiré à la fin de ce `draw`. La
 // feature lit les lumières du système (`lights()`). M10 L8c : les membres d'une foule (`kCrowd`) dont `castShadows` est vrai
 // projettent par la foule elle-même (`anim::CrowdRenderer`, source de casters du plugin : un dessin instancié par vue, palettes de la

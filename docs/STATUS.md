@@ -73,6 +73,23 @@ d'atlas reste du même ordre. Les 500 membres ordinaires projettent maintenant (
 l'atlas (223 membres dans les vues), un appel par vue. Commande : `cd apps/demo && nice -n 10 ./bin/tests/tests -tc='M10-L8c crowd
 shadow cost*' -s`.
 
+## M10 lot L8b : une ombre par entité pour un maillage partagé (G941, reste de G353)
+
+Branche `feat/M10-L8b-casters-partages` (depuis `origin/milestone/M10`, `c5c6979c`), 2026-12-10. Linux x64, g++ 13.3, Mesa,
+Intel Arc, OpenGL 4.6 et Vulkan 1.3. Décision de l'auteur sur A134 (point 5 : corriger dans M10, un caster par entité) ; restes :
+G985, G986.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Un caster par entité `kSingle` (maillage partagé) | Fait | `src/app/scene_render_system.cpp` : `Impl::castEntity` (caster maillage par entité, clé `entityKey`, posé à sa place, avec la boîte du maillage, ombre dédiée ou non ; refait si le maillage ou la mobilité change) ; plus de caster par maillage (`MeshCaster`, `ensureMeshCaster`, `placeMeshCaster` retirés) ; cas « Shadow casters: entities sharing a mesh each cast their own shadow, where they are (M10 L8b, G941) » (OpenGL et Vulkan, vue de dessus 128 × 128 : trois cubes d'un même maillage, 722 / 760 / 722 pixels assombris dans chaque bande, contre 0 / 0 / 722 avant ; entité détruite : 0 dans sa bande, les autres gardées ; changement de maillage suivi ; ombre dédiée de l'une : les deux ombres restent) |
+| Modèles animés partagés | Fait | `Impl::ensureModelCasters`, `placeModelCasters`, `dedicateModel`, `castFromProxy` par (entité, modèle) (`ModelKey`) : un caster par dessin du modèle ET par entité, posé après le `setTransform` de cette entité (même pose, plusieurs places) ; le modèle d'ombre de `setShadowLod` aussi ; cas « Shadow casters: entities sharing an animated model each cast their own shadow (M10 L8b, G941) » (deux bras, 168 et 189 pixels assombris, 0 et 0 avant ; bras détruit : son ombre part) |
+| Cycle de vie, cache | Fait | casters retirés à la fin du `draw` où l'entité ne les demande plus (détruite, cachée, sans ombre, `kCrowd`), ou quand la ressource disparaît (`forgetStale`) ; le cache des vues fixes suit l'empreinte du contenu (`gatherCasters`), une entité fixe a son caster `kStatic` (plus de caster « mixte » partagé entre entités fixes et mobiles) ; `ShadowFeature::findCaster` (recherche dichotomique : `casters_` trié par identifiant) pour les réglages par caster, appelés une fois par entité et par image ; cas « Shadow casters: removed when… », « …keep their own dedicated shadow setting (M10 L8) » (trois casters, un par entité, à chaque étape) |
+| Chemins gardés | Fait | `kInstanced` (`ObjectSet` instancié, API-26), ombres dédiées, foules (copies posées), modèles d'ombre : 37 cas `*M10 L8*,*M10-L8*,*Shadow casters*,*API-14*,*API-26*,*edicated*,*Shadows and HDR*` verts ; suites `*shadow*` : 46 cas verts ; `app/simple/gpu` liés aux ombres (`*hadow*,*API-26*,*API-14*,*API-12*,*API-13*`) : 34 cas verts ; validation 0 (`validationErrorCount` des cas) |
+| Démo identique | Fait | la démo n'utilise pas la façade ; `--headless --capture` (Vulkan et OpenGL ; par défaut, `--ui off --shadows on`, `--ui off --shadows off`, `--scene mixed --shadows on --transparent-shadow dithered`) : `scene.png` **identique au pixel** à celle du binaire de la base (`c5c6979c`, construit à part) ; `ui.png` identique sauf 150 pixels du texte de mesure sous OpenGL (par défaut) |
+| Coût mesuré | Fait (G985) | cas « Shadow casters: cost of 1000 kSingle entities sharing a mesh, measured (M10 L8b, G941) » (1 000 cubes d'un maillage, 320 × 240, 20 images après 5, deux passages, binaire de base et binaire du lot ; machine chargée, charge 15 à 17 sur 22 fils) : avec ombres, OpenGL **29 → 35 à 37 ms** de CPU du processus par image (165 à 194 ms au mur, les deux), Vulkan 38 à 68 → 47 à 49 ms (dans le bruit) ; 2 → 31 appels de dessin d'ombre (deux cascades mises à jour par image, les cubes hors d'une vue en sont rejetés) ; sans ombre, le dessin seul des 1 000 entités prend déjà 15 à 19 ms (OpenGL) et 39 à 67 ms (Vulkan) de CPU ; en `kInstanced`, l'image entière prend 5 à 13 ms. Proposition (non faite) : A134 |
+| Tests et contrôles | Fait | cas ciblés ci-dessus ; `make check` vert (`check_layers` 0 violation, `check_api_isolation` 0 infraction) ; suite complète et ASan + UBSan laissées à la CI (règle de l'auteur du 2026-12-09) |
+| Documentation | Fait | `src/app/README.md`, `include/orosmo/app/scene_render_system.hpp` ; site : `guides/rendu-3d/ombres.md` (« Ombres des composants de la façade »), `guides/application/facade.md` ; API simple inchangée (chaque modèle a déjà son `AnimatedModel`, une forme seule qui projette son maillage : G986) ; `docs/QUESTIONS.md` A134 (réponses de l'auteur) ; `docs/GAPS.md` G941 corrigé, G353 mis à jour, G985, G986 |
+
 ## M10 lot L8 : ombres dédiées sous toutes les lumières, cadre de la pose, cache (A80, G620 à G623)
 
 Branche `feat/M10-L8-ombres-dediees` (depuis `milestone/M10`), 2026-12-09. Linux x64, g++ 13.3, Mesa 26.1.6, Intel Arc (MTL, Xe KMD),
@@ -209,6 +226,38 @@ fait foi.
 Corrections après la CI et la revue revuo de la PR #88 : seuil du test de pénombre de l'API simple ramené à 20 pixels (Mesa
 llvmpipe en change 30) ; `softSun.x` écrit aussi depuis la vue mobile des cascades ; `--soft-shadows` ignore la casse. Tests
 ciblés verts (`shadows-pcss` 4 cas, `M10-L4` API simple, options de la démo) et `make check` vert.
+
+## M10 lot L7 : éclairage précalculé par sondes cuites (REN-16, A137)
+
+Branche `feat/M10-L7-eclairage-precalcule` (depuis `milestone/M10`, L1 à L6 compris), 2026-12-10. Linux x64, g++ 13.3, Mesa
+26.1.6 (Xe KMD), Intel Arc partagé, OpenGL 4.6 et Vulkan 1.3. Consigne : sondes cuites qui réutilisent L6, pas de lightmaps.
+**REN-16 : Partiel, à valider** (proposition A137 ; lightmaps : G970). Limites : G970 à G977 (G965 fait).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Rôle de chaque lumière et comportement résolu | Fait | `include/orosmo/renderer/shadows.hpp` (`LightBakeRole`, `lightBakeRole`, `BakedLightingState`, `ShadowStatus::kBaked`, `ShadowBehavior::lights`, `resolveShadowBehavior(mobilité, mode, état)`) ; `tests/renderer/baked_lighting_tests.cpp`, suite `renderer/baked-lighting`, cas « Light bake roles » : Realtime / Mixed / Baked pour les 12 combinaisons ; sans données `kBakedFallback` comme avant ; pendant la cuisson les lumières Realtime n'éclairent pas ; chargées, les lumières Baked ni direct ni ombre (`kBaked`) |
+| Lumière Baked sans coût en temps réel | Fait | `LightManager::setBakedLighting` (lumière envoyée vide, type 0), `ShadowFeature` (aucune vue, statut `kBaked` ; avertissement unique pour `kBakedFallback`) ; suite `renderer/baked-lighting/gpu`, cas « Baked light » (Vulkan et OpenGL) : chargée, 0 vue d'ombre, type 0 dans le tampon ; sol 232 (cuit) contre 223 (temps réel), mur du fond 173 contre 170 ; grille éteinte : le sol est noir (aucun apport direct) ; données retirées : retour au temps réel |
+| Direct des lumières Baked cuit dans la grille (choix A137) | Fait | `addDirectLight` (`src/renderer/baked_lighting.cpp`) ; cas « Direct light of a Baked light » : soleil, ponctuelle (sonde derrière un mur : rien ; sonde vide ou dans un objet : rien), projecteur (cône), rectangle, ambiante sans effet |
+| Cuisson en plusieurs rebonds, déterministe | Fait | `GiBake` (`begin`, `update`, `done`, `plannedFrames`, `finish`) ; cas « Baked lighting: baked, saved and reloaded… » (boîte de Cornell, 125 sondes, 8 rebonds, 6 × 16², 6 dessins) : 16 images comme prévu ; **deux cuissons : mêmes octets** (écart 0) ; temps : Vulkan 610 à 665 ms, OpenGL 920 à 1020 ms (GPU partagé, indicatif) |
+| Cuit, sauvé, rechargé = grille dynamique convergée | Fait | même cas : rechargé sans capture (`probeUpdates` inchangé), écart **0/255** sur les points vérifiés avec l'image de la grille dynamique convergée ; rebond rouge présent (sol près du mur rouge ≥ rouge pur + 8) |
+| Fichier « OGBL » v1 | Fait | `encode` / `decode` / `save` / `loadBakedLighting`, `docs/FORMATS.md` ; cas « OGBL baked lighting » : aller-retour octets et fichiers ; étiquette fausse, version plus récente (`kVersionMismatch`), blocs tronqués ou en trop, données vides ou incohérentes, fichier absent (`kNotFound`) refusés |
+| Chargement sans compute (G965) | Fait | `GiFeature::create` avec `dynamicUpdates = false` sans `Capabilities::compute` ; `tests/renderer/counting_device.hpp` (`capabilitiesOverride`) ; cas « Baked lighting without compute » : même image que le chargement avec compute ; grille dynamique, `setSettings(dynamicUpdates)` et `GiBake::begin` refusés (`kUnsupported`) |
+| Outil hors ligne : `--bake-lighting` | Fait | `ApplicationSettings::bakeLighting`, `parseArguments`, `Application::bakeLighting` / `bakingLighting` / `loadBakedLighting` / `clearBakedLighting` (`src/app/application.cpp`) ; `tests/app/application_tests.cpp`, cas « parseArguments » ; `tests/app/simple_baked_lighting_tests.cpp` : le programme lancé avec l'option cuit, écrit le fichier et s'arrête (moins de 300 images) |
+| API simple | Fait | `LightMode`, `Entity::setLightMode`, `Scene::setLightMode`, `Scene::bakedLighting`, `Game::enableBakedLighting` / `bakedLighting` ; `LightComponent::lightMode` (champ réfléchi) ; `tests/app/simple_baked_lighting_tests.cpp` (suite `app/simple/gpu`, cas `*M10-L7*`, OpenGL et Vulkan) : relu sans aucune capture, le sol rosit près du mur rouge (soleil `Mixed` et `Baked`) ; soleil `Baked` envoyé vide, grille éteinte : seule l'ambiante ; validation 0 |
+| Rien ne change par défaut (règle 2) | Fait | même suite : sans `enableBakedLighting`, une scène qui déclare un fichier et un soleil `Baked` donne l'image d'avant (écart 0) ; fichier absent : image sans lui (±1) ; démo : `apps/demo/bin/debug/main --headless --capture` (Vulkan, « Vulkan validation: 0 error/warning message(s) ») et `--api opengl` : `scene.png` **identique au pixel** (écart max 0) à celle du binaire du dépôt principal construit le 2026-12-08 (avant L1) ; `ui.png` ne diffère que dans une zone de 15 × 11 pixels (un nombre affiché) |
+| Documentation | Fait | `src/renderer/README.md` (« Éclairage précalculé », tableau des ombres), `src/app/README.md`, `docs/FORMATS.md`, `docs/02` (REN-16 Partiel), A137, G970 à G977 ; site : `guides/rendu-3d/eclairage-precalcule.md` (nouveau), `eclairage-global.md`, `ombres.md`, `guides/application/api-simple.mdx`, `reference/api-simple.md`, `interne/renderer.md` ; `site/src/data/etat.json` régénéré (Fait 69, Partiel 49, Absent 32) |
+
+Trouvé en route (G975) : le programme instancié par défaut ne lit pas la grille (compilé sans les définitions des plugins) ; l'API
+simple dessine donc chaque forme seule dès que l'éclairage global est présent, cuit compris (comme L6).
+
+Commandes (Linux) : construit sous le verrou (`make demo-test TEST_ARGS='-tc=__none__'`, `make all-debug` sans avertissement) ;
+tests exécutés à part : `renderer/baked-lighting*`, `renderer/gi/gpu`, `renderer/probe-volume`, ombres (`shadows*`, `pcss`),
+`forward-plus`, `frame-ring`, `area-light`, `light` : **87 / 87 cas** (20 773 assertions) ; cas `*M10-L7*` et `*M10-L6*` de l'API simple **4 / 4** (404 assertions), `app/application` **3 / 3**, reste de `app/simple*` **218 / 219** (54 107 assertions : le cas de temps « API-27 a heavy scene » a échoué une fois, la machine compilant en même temps ; relancé seul : vert). `make check` vert
+(367 fichiers, 0 violation de couche, 0 infraction d'isolation, 165 en-têtes autonomes). Suite complète et ASan + UBSan : non lancés
+en local (règle de l'auteur : la CI les fait). `clang-format` absent ici : formatage à la main (style des fichiers voisins).
+
+Démo : `make all-debug`, puis, dans un jeu de l'API simple qui appelle `enableBakedLighting` et `bakedLighting(fichier)` :
+`bin/debug/main --bake-lighting --headless` (écrit le fichier), puis `bin/debug/main` (le relit).
 
 ## M10 lot L6 : éclairage global par sondes (REN-15, A136)
 

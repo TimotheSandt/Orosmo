@@ -156,14 +156,14 @@ La lumière porte `mobility` (`LightMobility`) et `shadowMode` (`ShadowMode`). L
 
 | Mobilité de la lumière \ mode | `kNone` | `kBaked` | `kDynamic` | `kCached` |
 |---|---|---|---|---|
-| `kStatic` (rien ne change) | pas d'ombre | repli `kCached` (pas de cuisson) | tout redessiné à chaque mise à jour | fixe en cache, mobiles par-dessus |
-| `kStationary` (couleur seule) | pas d'ombre | repli `kCached` | idem | idem |
+| `kStatic` (rien ne change) | pas d'ombre | données cuites chargées : ni direct ni ombre en temps réel (`kBaked`) ; sinon repli `kCached` | tout redessiné à chaque mise à jour | fixe en cache, mobiles par-dessus |
+| `kStationary` (couleur seule) | pas d'ombre | comme `kStatic` | idem | idem |
 | `kDynamic` (tout, défaut) | pas d'ombre | invalide : repli `kDynamic` | idem | cache invalidé à chaque changement |
 
 Une lumière `kStatic` qui bouge ou change de couleur, ou `kStationary` qui bouge, est comptée dans
 `ShadowStats::mobilityViolations` et avertie dans le journal ; l'ombre reste juste. `lightStatus(index)` donne le résultat
-pour une lumière (`ShadowStatus` : `kRealtime`, `kBakedFallback`, `kUnsupportedType` pour une seconde directionnelle,
-`kAtlasFull`…).
+pour une lumière (`ShadowStatus` : `kRealtime`, `kBaked` quand l'[éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/)
+est chargé, `kBakedFallback` sans lui (averti une fois), `kUnsupportedType` pour une seconde directionnelle, `kAtlasFull`…).
 
 ## Lumières ponctuelles et projecteurs larges
 
@@ -255,6 +255,16 @@ Coût (mesuré par les minuteries GPU du profileur, Intel Arc intégré, Mesa, 1
 ponctuelle ombrés) : la passe de scène passe d'environ 7,5 ms avec le PCF à 10,5–13 ms en qualité basse (8 échantillons de filtre,
 4 de recherche) et 12–17 ms en qualité haute (16 et 8), soit +40 à +120 %. La pénombre se règle donc par jeu, pas par défaut.
 
+## Ombres des composants de la façade
+
+Avec la façade (`ApplicationSettings::shadows`), les composants qui ont `castShadows` inscrivent leurs casters eux-mêmes, **un
+par entité** et posés à sa place : plusieurs entités qui partagent un maillage ou un modèle animé projettent chacune leur ombre
+(M10 L8b ; avant, un seul caster par maillage, posé à la dernière entité). Une entité détruite, cachée, sans ombre ou qui
+change de maillage retire ou refait le sien à l'image suivante. Un caster d'entité `kSingle` porte la boîte du maillage : il
+n'est dessiné que dans les vues qu'il touche. Coût : un appel de dessin par entité et par vue d'ombre ; pour beaucoup d'objets
+identiques, le mode `kInstanced` les réunit en un appel instancié par vue
+([Façade d'application](/guides/application/facade/)).
+
 ## Réglages
 
 | Option (`ShadowSettings`) | Type | Défaut | Effet |
@@ -327,7 +337,8 @@ seul. Un caster dont l'opacité s'anime doit être `kMovable`, sinon tout le cac
   bloqueurs sans lire leur profondeur (pénombre médiane, pas moyenne).
 - Lumières ponctuelles : au plus quatre ombrées, une seule image par face (les deux résolutions ne s'appliquent pas) ; leurs
   plans (`spotNear`, `spotRange`) ne suivent pas la portée de la lumière.
-- Le mode `kBaked` n'a pas de cuisson : il retombe sur une ombre temps réel.
+- Le mode `kBaked` sans données cuites chargées retombe sur une ombre temps réel ; avec elles, la lumière n'a pas d'ombre nette
+  (sa lumière est dans les sondes, pas de *lightmaps*).
 - Ombre des transparents : opacité par objet (pas par texel), pas d'ombre colorée ; les objets instanciés projettent une
   ombre pleine.
 - Foules (`CrowdRenderer`, M10 L8c) : ombre pleine seulement (pas de matériau masqué ni tramé), boîtes des membres calculées

@@ -6,13 +6,17 @@
 //   - mur épais entre une pièce éclairée par un objet lumineux (émission captée) et une pièce noire : rien ne fuit à travers ;
 //   - sonde de reflet : une sphère miroir (PBR, IBL bleue) reflète la pièce orange et non le ciel ;
 //   - coût GPU des passes (minuteries du Profiler) pour un budget donné.
+// Suite « renderer/baked-lighting/gpu » (M10 L7, REN-16) : cuisson (`GiBake`), lumières Baked, chargement sans compute, en fin de
+// fichier.
 #include <doctest/doctest.h>
 
+#include "renderer/counting_device.hpp"
 #include "renderer/repo_paths.hpp"
 #include "rhi/gpu_fixture.hpp"
 
 #include <orosmo/assets/render_model.hpp>
 #include <orosmo/core/profiler.hpp>
+#include <orosmo/renderer/baked_lighting.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/gi_feature.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
@@ -21,16 +25,19 @@
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/pipeline_cache.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
+#include <orosmo/renderer/shadow_feature.hpp>
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <numbers>
 #include <optional>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -89,6 +96,8 @@ rd::MeshData box(const glm::vec3 &center, const glm::vec3 &half, const glm::vec3
 struct GiScene
 {
     Gpu gpu;
+    // M10 L7 : périphérique qui annonce d'autres capacités (sans compute) ; tout le reste de la scène passe par lui.
+    std::unique_ptr<tests::CountingDevice> counting;
     std::unique_ptr<rd::ShaderLibrary> library;
     std::unique_ptr<rd::PipelineCache> pipelines;
     std::unique_ptr<rd::SceneRenderer> renderer;
@@ -101,19 +110,28 @@ struct GiScene
     rd::GiFeature *gi = nullptr;
     rd::Camera camera;
 
-    explicit GiScene(Backend backend) : gpu(backend, {kSize, kSize})
+    explicit GiScene(Backend backend, bool withoutCompute = false) : gpu(backend, {kSize, kSize})
     {
         if (!gpu.device)
         {
             return;
         }
-        library = std::make_unique<rd::ShaderLibrary>(*gpu.device);
-        pipelines = std::make_unique<rd::PipelineCache>(*gpu.device);
-        auto created = rd::SceneRenderer::create(*gpu.device, *library, *pipelines, {.shaderDirectory = shaderDir()});
+        if (withoutCompute)
+        {
+            counting = std::make_unique<tests::CountingDevice>(*gpu.device);
+            Capabilities caps = gpu.device->capabilities();
+            caps.compute = false;
+            counting->capabilitiesOverride = caps;
+        }
+        rd::ShaderLibraryConfig config;
+        config.includeRoots = {shaderDir()};
+        library = std::make_unique<rd::ShaderLibrary>(device(), config);
+        pipelines = std::make_unique<rd::PipelineCache>(device());
+        auto created = rd::SceneRenderer::create(device(), *library, *pipelines, {.shaderDirectory = shaderDir()});
         REQUIRE(created.has_value());
         renderer = std::move(*created);
         renderer->setOutputResolution(kSize, kSize);
-        auto l = rd::LightManager::create(*gpu.device);
+        auto l = rd::LightManager::create(device());
         REQUIRE(l.has_value());
         lights.emplace(std::move(*l));
         lights->setAmbientLight(glm::vec3(1.0f), 0.0f);
@@ -128,9 +146,11 @@ struct GiScene
         renderer.reset();
     }
 
+    Device &device() { return counting ? static_cast<Device &>(*counting) : *gpu.device; }
+
     rd::Mesh &add(const rd::MeshData &data)
     {
-        auto mesh = rd::Mesh::create(*gpu.device, data);
+        auto mesh = rd::Mesh::create(device(), data);
         INFO((mesh ? std::string() : mesh.error().message));
         REQUIRE(mesh.has_value());
         meshes.push_back(std::make_unique<rd::Mesh>(std::move(*mesh)));
@@ -139,7 +159,7 @@ struct GiScene
 
     rd::GiFeature &addGi(const rd::GiSettings &settings)
     {
-        auto feature = rd::GiFeature::create(*gpu.device, *library, *pipelines, shaderDir(), settings);
+        auto feature = rd::GiFeature::create(device(), *library, *pipelines, shaderDir(), settings);
         INFO((feature ? std::string() : feature.error().message));
         REQUIRE(feature.has_value());
         auto added = renderer->addFeature(std::move(*feature));
@@ -566,6 +586,308 @@ TEST_SUITE("renderer/gi/gpu")
             CHECK(probeUpdates >= settings.probesPerFrame);
             CHECK(reflectionsCaptured >= 1);
             CHECK(drawsReplayed > 0);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+}
+
+// ── M10 L7 (REN-16) : éclairage précalculé ─────────────────────────────────────────────────────────────────────────────
+namespace
+{
+
+// Rend la lumière de la boîte de Cornell Static (rôle Mixed : rebonds cuits, direct en temps réel) ou Baked (tout cuit).
+void setCornellLight(GiScene &scene, rd::LightMobility mobility, rd::ShadowMode mode)
+{
+    const rd::Light *current = scene.lights->light(0);
+    REQUIRE(current != nullptr);
+    rd::Light light = *current;
+    light.mobility = mobility;
+    light.shadowMode = mode;
+    REQUIRE(scene.lights->setLight(0, light).has_value());
+    REQUIRE(scene.lights->upload().has_value());
+}
+
+struct BakeRun
+{
+    rd::BakedLighting data;
+    int frames = 0;
+    std::uint32_t planned = 0;
+    double milliseconds = 0.0;
+};
+
+// Cuisson de la grille (et des sondes de reflet) posée dans `scene.gi`, image par image jusqu'à la fin.
+BakeRun bake(GiScene &scene, const rd::GiBakeSettings &settings)
+{
+    REQUIRE(scene.gi != nullptr);
+    BakeRun run;
+    const auto started = std::chrono::steady_clock::now();
+    auto baking = rd::GiBake::begin(*scene.gi, *scene.lights, settings);
+    INFO((baking ? std::string() : baking.error().message));
+    REQUIRE(baking.has_value());
+    CHECK((scene.lights->bakedLighting() == rd::BakedLightingState::kBaking));
+    run.planned = baking->plannedFrames();
+    while (!baking->update() && run.frames < 400)
+    {
+        scene.render();
+        ++run.frames;
+    }
+    REQUIRE(baking->done());
+    auto data = baking->finish();
+    INFO((data ? std::string() : data.error().message));
+    REQUIRE(data.has_value());
+    run.milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - started).count();
+    run.data = std::move(*data);
+    CHECK((scene.lights->bakedLighting() == rd::BakedLightingState::kNone)); // état d'avant rendu
+    CHECK(scene.gi->settings().dynamicUpdates);                            // réglages d'avant rendus
+    return run;
+}
+
+// Plus grand écart entre deux grilles (harmoniques et moments).
+float largestVolumeDifference(const rd::IrradianceVolumeData &a, const rd::IrradianceVolumeData &b)
+{
+    REQUIRE(a.irradiance.size() == b.irradiance.size());
+    REQUIRE(a.visibility.size() == b.visibility.size());
+    float largest = 0.0f;
+    for (std::size_t p = 0; p < a.irradiance.size(); ++p)
+    {
+        for (std::size_t k = 0; k < 9; ++k)
+        {
+            const glm::vec3 d = glm::abs(a.irradiance[p].coefficients[k] - b.irradiance[p].coefficients[k]);
+            largest = std::max({largest, d.x, d.y, d.z});
+        }
+        largest = std::max(largest, std::abs(a.state[p] - b.state[p]));
+    }
+    for (std::size_t t = 0; t < a.visibility.size(); ++t)
+    {
+        const glm::vec2 d = glm::abs(a.visibility[t] - b.visibility[t]);
+        largest = std::max({largest, d.x, d.y});
+    }
+    return largest;
+}
+
+rd::GiSettings frozenSettings()
+{
+    rd::GiSettings s = fastSettings();
+    s.dynamicUpdates = false;
+    return s;
+}
+
+} // namespace
+
+TEST_SUITE("renderer/baked-lighting/gpu")
+{
+    TEST_CASE("Baked lighting: baked, saved and reloaded without any capture, the volume gives the image of the converged dynamic "
+              "volume; two bakes of the same scene give the same data")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            setCornellLight(scene, rd::LightMobility::kStatic, rd::ShadowMode::kNone); // Mixed : rebonds cuits
+            const std::array<std::pair<int, int>, 4> points = {scene.pixelOf({-1.6f, 0.0f, 0.0f}), scene.pixelOf({1.6f, 0.0f, 0.0f}),
+                                                               scene.pixelOf({0.0f, 0.0f, 0.5f}), scene.pixelOf({0.0f, 1.5f, -2.0f})};
+
+            const auto plainRed = scene.at(scene.render(), points[0]); // sans éclairage global
+            // Référence : la grille dynamique convergée (même résolution de capture que la cuisson).
+            rd::GiSettings dynamic = fastSettings();
+            rd::GiFeature &live = scene.addGi(dynamic);
+            REQUIRE(live.setVolume(kCornellVolume).has_value());
+            const TextureHandle reference = scene.render(30);
+            std::array<std::array<int, 3>, 4> expected{};
+            for (std::size_t i = 0; i < points.size(); ++i)
+            {
+                expected[i] = scene.at(reference, points[i]);
+            }
+            scene.removeGi();
+
+            rd::GiFeature &gi = scene.addGi(fastSettings());
+            REQUIRE(gi.setVolume(kCornellVolume).has_value());
+            const BakeRun first = bake(scene, {.bounces = 8, .captureResolution = 16});
+            MESSAGE(std::string(tests::backendName(backend)), " bake of the Cornell box (125 probes, 8 bounces, 6 x 16^2 per probe, "
+                    "6 draws): ", first.frames, " frames, ", first.milliseconds, " ms (shared GPU: indicative)");
+            CHECK(first.frames == static_cast<int>(first.planned));
+            REQUIRE(first.data.volume.has_value());
+            CHECK(first.data.reflections.empty());
+            CHECK(std::ranges::count(first.data.volume->state, rd::kProbeValid) > 0);
+
+            // Fichier : écrit, relu, mêmes octets.
+            const fs::path file = fs::temp_directory_path() / ("orosmo_l7_cornell_" + std::string(tests::backendName(backend)) + ".oglight");
+            REQUIRE(rd::saveBakedLighting(file, first.data).has_value());
+            auto loaded = rd::loadBakedLighting(file);
+            INFO((loaded ? std::string() : loaded.error().message));
+            REQUIRE(loaded.has_value());
+            CHECK(rd::encodeBakedLighting(*loaded) == rd::encodeBakedLighting(first.data));
+            std::error_code ec;
+            fs::remove(file, ec);
+
+            // Rechargée sans capture : l'image de la grille dynamique convergée.
+            scene.removeGi();
+            rd::GiFeature &frozen = scene.addGi(frozenSettings());
+            auto applied = rd::applyBakedLighting(frozen, &*scene.lights, *loaded);
+            REQUIRE(applied.has_value());
+            CHECK((scene.lights->bakedLighting() == rd::BakedLightingState::kLoaded));
+            REQUIRE(scene.lights->upload().has_value());
+            const TextureHandle reloaded = scene.render();
+            CHECK(frozen.stats().probesCaptured == 0);
+            CHECK_FALSE(frozen.wantsSceneGeometry());
+            int largestPixel = 0;
+            for (std::size_t i = 0; i < points.size(); ++i)
+            {
+                const auto got = scene.at(reloaded, points[i]);
+                INFO("point ", i, ": dynamic ", expected[i][0], " ", expected[i][1], " ", expected[i][2], ", baked ", got[0], " ", got[1],
+                     " ", got[2]);
+                CHECK(diff(got, expected[i]) <= 6);
+                largestPixel = std::max(largestPixel, diff(got, expected[i]));
+            }
+            CHECK(scene.at(reloaded, points[0])[0] > plainRed[0] + 8); // le rebond du mur rouge est bien dans les données cuites
+            MESSAGE(std::string(tests::backendName(backend)), " baked and reloaded vs converged dynamic volume: largest difference ",
+                    largestPixel, " / 255 on the points checked");
+
+            // Déterminisme : une seconde cuisson (plugin neuf) donne les mêmes données.
+            scene.lights->setBakedLighting(rd::BakedLightingState::kNone);
+            scene.removeGi();
+            rd::GiFeature &again = scene.addGi(fastSettings());
+            REQUIRE(again.setVolume(kCornellVolume).has_value());
+            const BakeRun second = bake(scene, {.bounces = 8, .captureResolution = 16});
+            REQUIRE(second.data.volume.has_value());
+            const float largest = largestVolumeDifference(*first.data.volume, *second.data.volume);
+            const bool identical = rd::encodeBakedLighting(first.data) == rd::encodeBakedLighting(second.data);
+            MESSAGE(std::string(tests::backendName(backend)), " two bakes: largest difference ", largest,
+                    identical ? " (identical bytes)" : " (not bit for bit)", "; second bake ", second.milliseconds,
+                    " ms (pipelines already made)");
+            CHECK(largest <= 1e-4f);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("Baked light: once the baked lighting is loaded it neither lights nor casts a shadow in real time (an empty light in the "
+              "buffer, no shadow view); its direct light comes from the volume; without baked data it falls back to real time")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            rd::ShadowSettings shadowSettings;
+            shadowSettings.atlasSize = 512;
+            auto shadowFeature = rd::ShadowFeature::create(scene.device(), *scene.library, *scene.pipelines, shaderDir(), shadowSettings);
+            INFO((shadowFeature ? std::string() : shadowFeature.error().message));
+            REQUIRE(shadowFeature.has_value());
+            auto added = scene.renderer->addFeature(std::move(*shadowFeature));
+            REQUIRE(added.has_value());
+            auto *shadows = static_cast<rd::ShadowFeature *>(*added);
+            shadows->setLights(&*scene.lights);
+            setCornellLight(scene, rd::LightMobility::kStatic, rd::ShadowMode::kBaked);
+            const auto floor = scene.pixelOf({0.0f, 0.0f, 0.5f});
+            const auto wall = scene.pixelOf({0.0f, 1.5f, -2.0f});
+
+            // Sans données cuites : repli en temps réel (lumière et ombre), statut kBakedFallback.
+            const TextureHandle realtime = scene.render(2);
+            const auto realtimeFloor = scene.at(realtime, floor);
+            const auto realtimeWall = scene.at(realtime, wall);
+            CHECK((shadows->lightStatus(0) == rd::ShadowStatus::kBakedFallback));
+            CHECK(shadows->stats().views == 6); // ponctuelle : six faces
+            CHECK(realtimeFloor[0] > 40);
+
+            rd::GiFeature &gi = scene.addGi(fastSettings());
+            REQUIRE(gi.setVolume(kCornellVolume).has_value());
+            const BakeRun run = bake(scene, {.bounces = 4, .captureResolution = 16});
+            scene.removeGi();
+            rd::GiFeature &frozen = scene.addGi(frozenSettings());
+            REQUIRE(rd::applyBakedLighting(frozen, &*scene.lights, run.data).has_value());
+            REQUIRE(scene.lights->upload().has_value());
+            const TextureHandle baked = scene.render(2);
+            const auto bakedFloor = scene.at(baked, floor);
+            const auto bakedWall = scene.at(baked, wall);
+            MESSAGE(std::string(tests::backendName(backend)), " Baked light, floor: real time ", realtimeFloor[0], " ", realtimeFloor[1],
+                    " ", realtimeFloor[2], ", baked ", bakedFloor[0], " ", bakedFloor[1], " ", bakedFloor[2], "; back wall: real time ",
+                    realtimeWall[0], ", baked ", bakedWall[0]);
+            // Plus de temps réel : statut kBaked, aucune vue d'ombre, une lumière vide dans le tampon.
+            CHECK((shadows->lightStatus(0) == rd::ShadowStatus::kBaked));
+            CHECK(shadows->stats().views == 0);
+            auto gpuLight = scene.lights->buffer().read(rd::kLightArrayOffset, sizeof(rd::GpuLight));
+            REQUIRE(gpuLight.has_value());
+            std::int32_t type = -1;
+            std::memcpy(&type, gpuLight->data(), sizeof type);
+            CHECK(type == 0);
+            // Son direct vient de la grille (basse fréquence) : du même ordre que le temps réel.
+            CHECK(bakedFloor[0] > realtimeFloor[0] / 2);
+            CHECK(bakedFloor[0] < realtimeFloor[0] * 2 + 20);
+            CHECK(bakedWall[0] > realtimeWall[0] / 2);
+
+            // Grille éteinte : la lumière Baked n'apporte plus rien du tout (ambiante nulle) : aucun apport en temps réel.
+            frozen.setEnabled(false);
+            const auto dark = scene.at(scene.render(), floor);
+            CHECK(*std::ranges::max_element(dark) <= 2);
+            frozen.setEnabled(true);
+
+            // Données retirées (état kNone) : la lumière éclaire de nouveau en temps réel.
+            scene.removeGi();
+            scene.lights->setBakedLighting(rd::BakedLightingState::kNone);
+            REQUIRE(scene.lights->upload().has_value());
+            const auto back = scene.at(scene.render(2), floor);
+            CHECK(diff(back, realtimeFloor) <= 2);
+            CHECK((shadows->lightStatus(0) == rd::ShadowStatus::kBakedFallback));
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("Baked lighting without compute: on a device that reports no compute shaders, dynamic GI and baking are refused, but a "
+              "baked volume loads and gives the same image")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::BakedLighting data;
+            std::array<std::pair<int, int>, 3> points{};
+            std::array<std::array<int, 3>, 3> expected{};
+            {
+                GiScene scene(backend);
+                REQUIRE(scene.gpu.device);
+                buildCornell(scene);
+                setCornellLight(scene, rd::LightMobility::kStatic, rd::ShadowMode::kNone);
+                points = {scene.pixelOf({-1.6f, 0.0f, 0.0f}), scene.pixelOf({1.6f, 0.0f, 0.0f}), scene.pixelOf({0.0f, 1.5f, -2.0f})};
+                rd::GiFeature &gi = scene.addGi(fastSettings());
+                REQUIRE(gi.setVolume(kCornellVolume).has_value());
+                data = bake(scene, {.bounces = 4, .captureResolution = 16}).data;
+                scene.removeGi();
+                rd::GiFeature &frozen = scene.addGi(frozenSettings());
+                REQUIRE(rd::applyBakedLighting(frozen, &*scene.lights, data).has_value());
+                REQUIRE(scene.lights->upload().has_value());
+                const TextureHandle image = scene.render();
+                for (std::size_t i = 0; i < points.size(); ++i)
+                {
+                    expected[i] = scene.at(image, points[i]);
+                }
+                CHECK(scene.gpu.device->validationErrorCount() == 0);
+            }
+            GiScene scene(backend, true);
+            REQUIRE(scene.gpu.device);
+            REQUIRE_FALSE(scene.device().capabilities().compute);
+            buildCornell(scene);
+            setCornellLight(scene, rd::LightMobility::kStatic, rd::ShadowMode::kNone);
+            auto refused = rd::GiFeature::create(scene.device(), *scene.library, *scene.pipelines, shaderDir(), fastSettings());
+            REQUIRE_FALSE(refused.has_value());
+            CHECK((refused.error().code == ErrorCode::kUnsupported));
+            rd::GiFeature &gi = scene.addGi(frozenSettings());
+            CHECK_FALSE(gi.canCapture());
+            CHECK((gi.setSettings(fastSettings()).error().code == ErrorCode::kUnsupported));
+            REQUIRE(gi.setVolume(kCornellVolume).has_value());
+            auto baking = rd::GiBake::begin(gi, *scene.lights);
+            REQUIRE_FALSE(baking.has_value());
+            CHECK((baking.error().code == ErrorCode::kUnsupported));
+            gi.clearVolume();
+            REQUIRE(rd::applyBakedLighting(gi, &*scene.lights, data).has_value());
+            REQUIRE(scene.lights->upload().has_value());
+            const TextureHandle image = scene.render();
+            CHECK(gi.stats().probesCaptured == 0);
+            for (std::size_t i = 0; i < points.size(); ++i)
+            {
+                const auto got = scene.at(image, points[i]);
+                INFO("point ", i, ": with compute ", expected[i][0], " ", expected[i][1], " ", expected[i][2], ", without ", got[0], " ",
+                     got[1], " ", got[2]);
+                CHECK(diff(got, expected[i]) <= 2);
+            }
             CHECK(scene.gpu.device->validationErrorCount() == 0);
         }
     }

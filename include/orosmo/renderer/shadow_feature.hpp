@@ -437,6 +437,10 @@ class ShadowFeature : public RenderFeature
     std::uint64_t gatherCasters(const ShadowViewFit &fit, const glm::vec3 &eye, CasterMobility mobility, std::vector<CasterDraw> &draws,
                                 std::uint64_t group, std::size_t light);
     bool servedFor(std::size_t light, std::uint64_t group) const noexcept;
+    // M10 L8b : caster d'identifiant `id` (nul s'il n'y en a pas), par recherche dichotomique : `casters_` reste trié par identifiant
+    // (ajouts en fin avec un identifiant croissant, retraits qui gardent l'ordre). Un caster par entité : des milliers de réglages
+    // par image.
+    Caster *findCaster(CasterId id) noexcept;
     void fitRequestsInAtlas(std::vector<Request> &requests) const;
     // Ombres dédiées de la directionnelle (`sun`) et des lumières locales ombrées (`locals` : une demande par lumière).
     void collectDedicated(const glm::vec3 &eye, const std::optional<Request> &sun, const std::vector<Request> &locals,
@@ -498,6 +502,7 @@ class ShadowFeature : public RenderFeature
     ShadowGpuData gpu_{};
     ShadowStats stats_;
     std::uint32_t mobilityViolations_ = 0;
+    bool bakedFallbackWarned_ = false; // M10 L7 : avertissement « Baked sans données cuites » déjà écrit
     std::uint64_t frame_ = 0;
 };
 
