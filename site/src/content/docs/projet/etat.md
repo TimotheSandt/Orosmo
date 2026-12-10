@@ -30,7 +30,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | A. Noyau (`core`) | 13 | 10 | 3 | 0 | |
 | B. Plateforme et entrées | 5 | 0 | 5 | 0 | |
 | C. Couche graphique (RHI) | 19 | 7 | 10 | 2 | |
-| D. Rendu 3D | 43 | 17 | 14 | 12 | |
+| D. Rendu 3D | 43 | 18 | 13 | 12 | |
 | E. Rendu 2D et mélange 2D/3D | 7 | 5 | 0 | 2 | |
 | F. Contenu et animation | 12 | 8 | 1 | 3 | |
 | G. Terrain et monde | 14 | 0 | 0 | 0 | 9 archivés, 5 hors moteur |
@@ -41,7 +41,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | L. Outils, qualité, construction | 11 | 1 | 8 | 0 | 2 archivés |
 | M. Modules et addons | 9 | 0 | 0 | 9 | |
 | N. Site et déploiement | 5 | 1 | 3 | 1 | |
-| Total | 169 | 69 | 48 | 33 | 11 archivés, 7 hors moteur, 1 incompatible |
+| Total | 169 | 70 | 47 | 33 | 11 archivés, 7 hors moteur, 1 incompatible |
 
 ## Jalons livrés
 
@@ -87,7 +87,7 @@ Chaque ligne cite l'identifiant de la checklist.
 - Plateformes (PLAT-01 à 05) : manettes limitées à la navigation de l'interface (PLAT-03, G223) ; Windows et macOS sont compilés par la CI mais pas vérifiés pour le code récent ;
   `--headless` n'est vérifié que sous Linux ; pas de composition IME (G107).
 - RHI : Vulkan n'est vérifié que sous Linux avec un GPU (G142) ; Metal est reconnu mais refusé.
-- Rendu : anticrénelage FXAA, SMAA 1x et TAA livrés, MSAA absent (REN-19) ; lumières de surface (REN-05), ombres de contact (REN-08), variantes de matériaux sans constantes de
+- Rendu : anticrénelage FXAA, SMAA 1x complet (diagonales, coins, seuil prédiqué ; M10 bis L6) et TAA livrés, MSAA absent (REN-19) ; ombres de contact (REN-08), variantes de matériaux sans constantes de
   spécialisation (REN-11, A71), imposteurs (REN-31) ; réflexions et éclairage global (REN-15 : réflexions écran et éclairage global par sondes du jalon M10, à valider ; limites G960 à G968) ;
   objets lumineux qui éclairent les autres par des lumières de surface ou des ponctuelles, sans ombre (REN-43, M10 L5 ; leur émission est aussi
   captée par la grille de sondes, M10 L6).

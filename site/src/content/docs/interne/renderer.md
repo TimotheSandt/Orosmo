@@ -119,11 +119,11 @@ Le renderer ne connaît que l'interface `RenderFeature` : `name`, `supports(Capa
 
 | Plugin | Rôle |
 | --- | --- |
-| `ForwardPlusLighting` | éclairage forward+ en clusters (grille 16 × 9 × 24 par défaut, calcul), avec pré-passe de profondeur |
+| `ForwardPlusLighting` | éclairage forward+ en clusters (grille 16 × 9 × 24 par défaut, calcul), avec pré-passe de profondeur ; un projecteur n'entre que dans les clusters que son cône peut toucher (`spotLightTouchesBox`, test conservatif) |
 | `ShadowFeature` | ombres en cascade (PCF), atlas, budget, cache, projecteurs, lumières ponctuelles (six vues dans l'atlas), pénombre variable (PCSS, `softShadows`), ombres dédiées par objet sous chaque lumière ombrée (M10 L8), ombres des transparents |
 | `IblFeature` | éclairage par l'environnement et sondes |
 | `TonemapFeature`, `BloomFeature`, `AutoExposureFeature`, `ColorGradingFeature`, `VignetteFeature` | HDR et post-traitements |
-| `FxaaFeature`, `SmaaFeature`, `TaaFeature` | anticrénelage : FXAA, SMAA 1x, TAA (jitter de Halton) |
+| `FxaaFeature`, `SmaaFeature`, `TaaFeature` | anticrénelage : FXAA, SMAA 1x complet (diagonales, coins arrondis, seuil prédiqué par la profondeur ; aires calculées dans le shader, sans les tables de la référence), TAA (jitter de Halton) |
 | `GpuDrivenFeature` | rendu piloté par le GPU : scène GPU persistante, culling en calcul, occlusion Hi-Z, multi-draw indirect |
 | `TransparentFeature` | transparents triés, 8 modes de fusion (`BlendMode`) |
 | `Layer2DFeature`, `ViewsFeature` | 2D du monde (superposition ou texture), plusieurs vues |
