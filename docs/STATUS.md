@@ -253,6 +253,33 @@ Corrections après la CI et la revue revuo de la PR #88 : seuil du test de péno
 llvmpipe en change 30) ; `softSun.x` écrit aussi depuis la vue mobile des cascades ; `--soft-shadows` ignore la casse. Tests
 ciblés verts (`shadows-pcss` 4 cas, `M10-L4` API simple, options de la démo) et `make check` vert.
 
+## M10 lot L7c-5 : dilatation et débruitage à-trous des lightmaps (REN-16, A138)
+
+Branche `feat/M10-L7c5-debruitage` (base : L7c-2, PR #109, et L7c-4, PR #108, fusionnées dans la branche), 2026-12-10. Linux x64,
+g++ 13.3. Cinquième des 7 sous-lots des lightmaps : finition des texels après le traceur. Code CPU seul, pas encore branché à une
+cuisson complète ni au rendu (G1055). **REN-16 reste Partiel.** Limites : G1055 à G1059.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Chart de chaque texel | Fait | `LightmapGBuffer::charts` (`include/orosmo/renderer/lightmap_atlas.hpp`, `src/renderer/lightmap/lightmap_gbuffer.cpp`) : 0, 1… dans l'ordre du premier triangle, `kLightmapNoChart` hors des charts ; cas « texel G-buffer charts » : une chart pour le plan, six pour la boîte (une normale par chart) ; somme figée du G-buffer de L7c-2 inchangée (`1943683323413489875`) |
+| Sorties du traceur pour le filtre | Fait | `LightmapBakeTargets` (`radiance`, `validity`, `indirect`, `indirectVariance`), `LightmapTracer::bake(…, targets)` (les deux anciennes formes restent) ; `LightmapIndirect::variance` (variance de la luminance de la moyenne des chemins, en double, sans effet sur la radiance : sommes figées de L7c-3 et L7c-4 inchangées) |
+| Dilatation (« dilation ») | Fait | `dilateLightmap` → `LightmapDilation` (`include/orosmo/renderer/lightmap_denoise.hpp`, `src/renderer/lightmap/lightmap_denoise.cpp`) ; cas « dilation » (plan, boîte de six charts, plan ; padding 3 ; 30 % de texels invalides à 1000, une face entièrement invalide) : 772 invalides remplis, chaque texel de chart à la valeur exacte de SA chart (aucune fuite), la face morte gardée (289 texels, `invalidLeft`), 697 texels de bord remplis, chacun par une seule chart à au plus 3 texels, les texels plus loin restent à 0 ; 0 passe de bord : seuls les invalides ; mêmes octets sur le thread appelant et 8 threads |
+| Débruitage à-trous (SVGF) | Fait | `denoiseLightmap` : noyau B3-spline 5 × 5, pas 1, 2, 4…, poids de normale, de plan, de luminance (variance filtrée 3 × 3), couple (objet, chart) ; **indirect seul** (direct exact hors pénombre, ombres nettes gardées) ; cas « uniformly lit floor » (sol de 16 641 texels, indirect 0,5 ± 0,1) : écart type **divisé par 3,42 en Medium (2 passes)**, 4,48 en 3 passes, 5,04 en 4, 5,30 en 5 ; 7,55 sans variance ; moyenne gardée à 0,01 % (0,49943 → 0,49940) ; total = direct + indirect débruité ; variance filtrée plus petite partout |
+| Aucune couture traversée | Fait | cas « sharp edge » : deux sols coplanaires collés (padding 0), 5 passes (pas de 16 texels) : l'objet 0 donne **les mêmes octets** quel que soit l'objet 1 (0,8 ou 50) ; texels à moins de 3 texels de l'autre objet : moyenne 0,197 (0,2 attendu) ; boîte : changer une face ne change aucun octet des cinq autres |
+| Énergie | Fait | moyenne à 1 % : sol uniforme (écart 0,01 %), boîte de Cornell (0,21908 → 0,21927, +0,09 %) |
+| Boîte de Cornell de bout en bout | Fait | cas « Cornell box end to end » : 5 plans (une instance chacun), atlas → G-buffer → `CpuLightmapTracer` (Medium) → `finishLightmap` ; contre une référence à 1024 chemins : erreur quadratique de l'indirect **0,00567 → 0,00274** (÷ 2,07), écart moyen entre texels voisins du sol 0,00853 → 0,00295 (référence : 0,00383) ; 700 texels de bord remplis ; images avec `OROSMO_TEST_DUMP` |
+| Réglages | Fait | `denoise`, `denoiseIterations` (Preview 3, **Medium 2 par défaut**, High 1), `denoiseNormalPower` (128), `denoisePositionSigma` (0,2), `denoiseLuminanceSigma` (2), choisis par la plus petite erreur sur la boîte de Cornell (16, 64, 256 chemins ; 1 à 5 passes ; σl de 1 à 8 ; sans poids de luminance l'erreur triple) ; `validate` refuse 0 ou plus de 10 passes, une puissance hors de [1, 1024], un sigma nul, infini ou NaN |
+| Déterminisme (règle 9) | Fait | + - × ÷ et sqrt seulement (e^-x : polynôme et carrés successifs, `expNegative`), sommes en double dans un ordre fixe, passes de Jacobi ; `tools/check_deterministic_math.py` OK (nouvel en-tête ajouté à `DETERMINISTIC_PATHS` et `SIGNED_ZERO_PATHS`) ; cas « determinism » (sol, boîte enfoncée, soleil, ciel, 2 rebonds) : **mêmes octets** sur le thread appelant, 1 et 8 threads ; sommes FNV-1a figées : entrée `0x4838d337b822f3c4`, sortie `0x3be2424203fee4e7` (Linux, glm 0.9.9 ; à vérifier par la CI sur les autres plateformes) |
+| Coût | Fait | cas « indicative cost » (machine chargée, release ; sol de 263 169 texels, page de 1024) : débruitage **0,66 à 1,43 µs par texel et par passe** sur un thread, **0,13 µs** avec 17 à 21 threads ; dilatation (2 passes de bord) 0,11 à 0,48 µs par texel sur un thread, 0,09 à 0,37 µs avec 17 à 21 threads (plusieurs mesures, pendant d'autres compilations) ; boîte de Cornell : finition 7 à 15 ms pour 5780 texels, cuisson 27 à 34 ms |
+| Correction d'un test de L7c-2 | Fait | « M10-L7c2 atlas points baked by CpuLightmapTracer » attendait le direct seul (tout ou rien sous un soleil net) ; depuis la fusion avec L7c-4, les réglages par défaut ajoutent 2 rebonds : `bounces = 0` dans ce test |
+| Documentation | Fait | `src/renderer/README.md` (« Lightmaps : dilatation et débruitage »), site (`interne/renderer.md`, `reference/en-tetes.md`), G1055 à G1059 (G1028 et G1039 mis à jour) |
+
+Commandes (Linux) : construit sous le verrou (`make demo-test TEST_ARGS='-tc=__none__'`, sans avertissement) ; tests exécutés à part :
+`apps/demo/bin/tests/tests -ts='lightmap/*'` : **36 / 36 cas** (375 761 assertions ; dont 8 cas `*M10-L7c5*`) ; images :
+`OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -tc='*M10-L7c5 Cornell*'` ; `make check` vert (384 fichiers, 0 violation de
+couche, 0 infraction d'isolation, 172 en-têtes autonomes, `check_deterministic_math` OK) ; `python3 -m unittest discover -s
+tests/tools` : 49 tests OK. Suite complète, ASan + UBSan et TSan : non lancés en local (la CI les fait).
+
 ## M10 lot L7c-4 : lumière indirecte des lightmaps, path tracing multi-rebonds (REN-16, A138)
 
 Branche `feat/M10-L7c4-rebonds` (empilée sur `feat/M10-L7c3-traceur-cpu`, PR #95), 2026-12-10. Linux x64, g++ 13.3. Quatrième des
