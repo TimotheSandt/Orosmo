@@ -7,7 +7,9 @@
 
 #include <orosmo/core/hash.hpp>
 #include <orosmo/core/tasks.hpp>
+#include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/lightmap_atlas.hpp>
+#include <orosmo/renderer/lightmap_tracer.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
 
 #include "support/result_support.hpp"
@@ -106,6 +108,16 @@ bool expectedPosition(const Shape &shape, const glm::dmat4 &transform, const glm
     return false;
 }
 
+// Réglages de l'atlas seuls (les autres champs gardent leur défaut).
+rd::LightmapSettings atlasSettings(float texelsPerUnit, std::uint32_t maxAtlasSize, std::uint32_t padding)
+{
+    rd::LightmapSettings settings;
+    settings.texelsPerUnit = texelsPerUnit;
+    settings.maxAtlasSize = maxAtlasSize;
+    settings.padding = padding;
+    return settings;
+}
+
 // Générateur congruentiel du test (aucune dépendance à <random>).
 struct Lcg
 {
@@ -153,15 +165,16 @@ TEST_SUITE("lightmap/atlas")
 {
     TEST_CASE("M10-L7c2 settings and instances: LightmapSettings bounds, bad instances refused")
     {
-        rd::LightmapAtlasSettings settings;
+        // Réglages de l'atlas : ceux de LightmapSettings (Medium par défaut), refusés hors de leurs bornes par l'atlas aussi.
+        const rd::LightmapSettings settings;
         CHECK(settings.texelsPerUnit == 10.0f);
         CHECK(settings.maxAtlasSize == 1024u);
         CHECK(settings.padding == 2u);
-        CHECK(settings.validate().has_value());
-        for (const auto &bad : {rd::LightmapAtlasSettings{0.0f, 1024, 2}, rd::LightmapAtlasSettings{1001.0f, 1024, 2},
-                                rd::LightmapAtlasSettings{NAN, 1024, 2}, rd::LightmapAtlasSettings{10.0f, 15, 2},
-                                rd::LightmapAtlasSettings{10.0f, 16385, 2}, rd::LightmapAtlasSettings{10.0f, 1024, 65}})
-            CHECK((errorOf(bad.validate()) == ErrorCode::kInvalidArgument));
+        const std::uint32_t one[] = {8};
+        CHECK(valueOf(rd::packLightmapAtlas(one, settings)).pageCount == 1u);
+        for (const rd::LightmapSettings &bad : {atlasSettings(0.0f, 1024, 2), atlasSettings(1001.0f, 1024, 2), atlasSettings(NAN, 1024, 2),
+                                                atlasSettings(10.0f, 15, 2), atlasSettings(10.0f, 16385, 2), atlasSettings(10.0f, 1024, 65)})
+            CHECK((errorOf(rd::packLightmapAtlas(one, bad)) == ErrorCode::kInvalidArgument));
 
         const Shape quad = plane({2.0f, 2.0f});
         CHECK(valueOf(rd::measureLightmapInstance(quad.instance())).worldArea == doctest::Approx(4.0));
@@ -191,7 +204,7 @@ TEST_SUITE("lightmap/atlas")
 
     TEST_CASE("M10-L7c2 rectangle size: texelsPerUnit × lightmapScale × √(world area / UV2 area), fixed resolution, bounds")
     {
-        const rd::LightmapAtlasSettings settings;
+        const rd::LightmapSettings settings;
         const rd::LightmapInstanceArea area{4.0, 0.81};
         // 10 × √(4 / 0,81) = 22,2… → 23 ; densité obtenue : 23 × √(0,81 / 4) = 10,35 texels par mètre.
         CHECK(rd::lightmapRectSize(area, 1.0f, 0, settings) == 23u);
@@ -221,7 +234,7 @@ TEST_SUITE("lightmap/atlas")
     {
         SUBCASE("small set: bottom-left, padding between rectangles, page shrunk to a power of two")
         {
-            const rd::LightmapAtlasSettings settings{10.0f, 1024, 2};
+            const rd::LightmapSettings settings = atlasSettings(10.0f, 1024, 2);
             const std::uint32_t sizes[] = {10, 10, 20};
             const rd::LightmapAtlas atlas = valueOf(rd::packLightmapAtlas(sizes, settings));
             CHECK(atlas.pageCount == 1u);
@@ -238,7 +251,7 @@ TEST_SUITE("lightmap/atlas")
                 {
                     CAPTURE(padding);
                     CAPTURE(maxSize);
-                    const rd::LightmapAtlasSettings settings{10.0f, maxSize, padding};
+                    const rd::LightmapSettings settings = atlasSettings(10.0f, maxSize, padding);
                     Lcg random;
                     std::vector<std::uint32_t> sizes(400);
                     for (std::uint32_t &s : sizes)
@@ -280,7 +293,7 @@ TEST_SUITE("lightmap/atlas")
             std::vector<std::uint32_t> sizes(200);
             for (std::uint32_t &s : sizes)
                 s = 1 + random.next(120);
-            const rd::LightmapAtlas atlas = valueOf(rd::packLightmapAtlas(sizes, rd::LightmapAtlasSettings{10.0f, 512, 2}));
+            const rd::LightmapAtlas atlas = valueOf(rd::packLightmapAtlas(sizes, atlasSettings(10.0f, 512, 2)));
             core::Fnv1a h;
             for (const rd::LightmapAtlasRect &r : atlas.rects)
             {
@@ -300,7 +313,7 @@ TEST_SUITE("lightmap/atlas")
         const Shape ball = sphere(1.0f);
         const glm::mat4 turned = glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(4.0f, 1.0f, -2.0f)), 0.7f, glm::vec3(0.3f, 1.0f, 0.2f));
         const std::vector<rd::LightmapAtlasInstance> instances{quad.instance(), cube.instance(turned), ball.instance()};
-        const rd::LightmapAtlasSettings settings{20.0f, 1024, 2};
+        const rd::LightmapSettings settings = atlasSettings(20.0f, 1024, 2);
         const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, settings));
         const rd::LightmapGBuffer g = valueOf(rd::rasterizeLightmapGBuffer(instances, atlas, {.subsamples = 8}));
         REQUIRE(g.points.size() == g.texels.size());
@@ -333,7 +346,7 @@ TEST_SUITE("lightmap/atlas")
 
     TEST_CASE("M10-L7c2 texel G-buffer: triangles and charts smaller than a texel are still marked")
     {
-        const rd::LightmapAtlasSettings settings;
+        const rd::LightmapSettings settings;
         SUBCASE("tiny triangles, alone in their rectangle, some on a texel edge or corner")
         {
             // 300 instances d'un seul triangle, rectangle imposé de 32 texels : triangles de 1/100 ou 1/10000 de texel (moins que la
@@ -393,7 +406,7 @@ TEST_SUITE("lightmap/atlas")
                 const rd::LightmapGBuffer g = valueOf(rd::rasterizeLightmapGBuffer(instances, atlas));
                 CHECK(g.texels.size() == static_cast<std::size_t>(resolution) * resolution);
                 CHECK(g.sharedTexels[0] == static_cast<std::uint32_t>(resolution) * resolution); // six charts dans si peu de texels
-                for (const rd::LightmapTexelPoint &p : g.points)
+                for (const rd::LightmapSurfacePoint &p : g.points)
                 {
                     CHECK(std::max({std::abs(p.position.x), std::abs(p.position.y), std::abs(p.position.z)}) == doctest::Approx(0.5f));
                     CHECK(glm::length(p.normal) == doctest::Approx(1.0f));
@@ -407,7 +420,7 @@ TEST_SUITE("lightmap/atlas")
         const Shape quad = plane({2.0f, 2.0f});
         const glm::mat4 transform = glm::translate(glm::mat4(1.0f), glm::vec3(3.0f, 1.0f, -2.0f));
         const std::vector<rd::LightmapAtlasInstance> instances{quad.instance(transform)};
-        const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, rd::LightmapAtlasSettings{16.0f, 1024, 2}));
+        const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, atlasSettings(16.0f, 1024, 2)));
         const rd::LightmapGBuffer g = valueOf(rd::rasterizeLightmapGBuffer(instances, atlas));
         const rd::LightmapAtlasRect &r = atlas.rects[0];
         std::size_t full = 0;
@@ -437,7 +450,7 @@ TEST_SUITE("lightmap/atlas")
                                                            glm::normalize(glm::vec3(1.0f, 2.0f, -0.5f))),
                                                glm::vec3(1.0f, 0.5f, 2.0f));
         const std::vector<rd::LightmapAtlasInstance> instances{cube.instance(transform)};
-        const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, rd::LightmapAtlasSettings{12.0f, 1024, 2}));
+        const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, atlasSettings(12.0f, 1024, 2)));
         const rd::LightmapGBuffer g = valueOf(rd::rasterizeLightmapGBuffer(instances, atlas));
         const glm::dmat4 toLocal = glm::inverse(glm::dmat4(transform));
         const glm::dmat3 normalMatrix = glm::transpose(glm::inverse(glm::dmat3(transform)));
@@ -489,7 +502,7 @@ TEST_SUITE("lightmap/atlas")
                 instance.lightmapScale = 0.5f + 0.25f * static_cast<float>(copy);
                 instances.push_back(instance);
             }
-        const rd::LightmapAtlasSettings settings{10.0f, 128, 2}; // petites pages : plusieurs pages
+        const rd::LightmapSettings settings = atlasSettings(10.0f, 128, 2); // petites pages : plusieurs pages
         const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, settings));
         CHECK(atlas.pageCount > 1u);
         const rd::LightmapGBuffer serial = valueOf(rd::rasterizeLightmapGBuffer(instances, atlas));
@@ -514,7 +527,7 @@ TEST_SUITE("lightmap/atlas")
         std::vector<rd::LightmapAtlasInstance> instances{quad.instance(), cube.instance(), cube.instance(), quad.instance()};
         instances[1].lightmapScale = 4.0f; // plus dense que demandé : rouge
         instances[2].resolution = 8;      // moins dense : bleu
-        const rd::LightmapAtlasSettings settings{10.0f, 1024, 2};
+        const rd::LightmapSettings settings = atlasSettings(10.0f, 1024, 2);
         const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, settings));
         const rd::LightmapGBuffer g = valueOf(rd::rasterizeLightmapGBuffer(instances, atlas));
         const rd::Image image = rd::lightmapTexelDensityImage(atlas, g, settings.texelsPerUnit, 0);
@@ -559,6 +572,84 @@ TEST_SUITE("lightmap/atlas")
         if (first + 1 < g.flags.size() && g.objects[first + 1] == g.objects[first] && g.flags[first] == rd::kLightmapTexelValid &&
             g.flags[first + 1] == rd::kLightmapTexelValid)
             CHECK(pixel(first) != pixel(first + 1));
+    }
+
+    TEST_CASE("M10-L7c2 atlas points baked by CpuLightmapTracer: cube on a floor under a sharp sun, lit and shadowed texels, no NaN")
+    {
+        // Sol de 4 x 4 m et cube de 1 m posé dessus ; soleil net (sourceAngle 0). Les points du texel G-buffer vont tels quels au
+        // traceur de L7c-3 ; la scène du traceur est faite des mêmes triangles, objet = indice de l'instance.
+        const Shape floor = plane({4.0f, 4.0f});
+        const Shape cube = box(glm::vec3(0.5f));
+        const std::vector<rd::LightmapAtlasInstance> instances{floor.instance(), cube.instance(glm::translate(glm::mat4(1.0f), glm::vec3(0, 0.5f, 0)))};
+        rd::LightmapSettings settings = atlasSettings(8.0f, 1024, 2);
+        settings.directSamples = settings.environmentSamples = 4;
+        const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, settings));
+        const rd::LightmapGBuffer g = valueOf(rd::rasterizeLightmapGBuffer(instances, atlas));
+
+        rd::LightmapScene scene;
+        scene.materials.push_back({});
+        for (std::uint32_t i = 0; i < instances.size(); ++i)
+        {
+            const rd::LightmapAtlasInstance &instance = instances[i];
+            for (std::size_t t = 0; t < instance.indices.size(); t += 3)
+            {
+                rd::LightmapTriangle triangle;
+                for (int k = 0; k < 3; ++k)
+                    triangle.positions[static_cast<std::size_t>(k)] =
+                        glm::vec3(instance.transform * glm::vec4(instance.positions[instance.indices[t + static_cast<std::size_t>(k)]], 1.0f));
+                triangle.object = i;
+                scene.triangles.push_back(triangle);
+            }
+        }
+        const glm::vec3 propagation = glm::normalize(glm::vec3(0.3f, -1.0f, 0.2f));
+        scene.lights.push_back({.light = rd::directionalLight({.direction = propagation, .color = {1, 1, 1}, .intensity = 2}), .sourceAngle = 0.0f});
+
+        core::TaskSystem tasks(4);
+        rd::CpuLightmapTracer tracer(&tasks);
+        std::vector<glm::vec3> radiance(g.points.size());
+        REQUIRE(tracer.bake(scene, g.points, settings, radiance).has_value());
+
+        const float full = 2.0f * glm::dot(glm::vec3(0, 1, 0), glm::vec3(0) - propagation);
+        std::size_t floorLit = 0, floorShadowed = 0, cubeTop = 0, facingAway = 0;
+        for (std::size_t k = 0; k < g.points.size(); ++k)
+        {
+            const glm::vec3 v = radiance[k];
+            REQUIRE((std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z)));
+            REQUIRE((v.x >= 0.0f && v.y == v.x && v.z == v.x));
+            const std::uint32_t object = g.objects[g.texels[k]];
+            const glm::vec3 n = g.points[k].normal;
+            const float cosine = std::max(glm::dot(n, glm::vec3(0) - propagation), 0.0f);
+            if (cosine == 0.0f)
+            {
+                CHECK(v.x == 0.0f); // face tournée de l'autre côté
+                ++facingAway;
+            }
+            else if (object == 1 && n.y > 0.99f)
+            {
+                CHECK(v.x == doctest::Approx(full).epsilon(1e-5)); // dessus du cube : rien au-dessus
+                ++cubeTop;
+            }
+            else if (object == 0)
+            {
+                // Sol : soleil net, donc tout ou rien.
+                const bool lit = v.x == doctest::Approx(full).epsilon(1e-5);
+                CHECK((lit || v.x == 0.0f));
+                ++(lit ? floorLit : floorShadowed);
+            }
+        }
+        const std::size_t invalid = static_cast<std::size_t>(g.pageCount) * g.pageSize * g.pageSize - g.texels.size();
+        MESSAGE(g.texels.size() << " texels baked (" << floorLit << " lit and " << floorShadowed << " shadowed on the floor, " << cubeTop
+                                << " on the cube top, " << facingAway << " facing away), " << invalid << " invalid texels");
+        CHECK(floorLit > 0u);
+        CHECK(floorShadowed > 0u);
+        CHECK(cubeTop > 0u);
+        CHECK(facingAway > 0u);
+        CHECK(invalid > 0u);
+        // Ombre du cube sur le sol (pied compris) : ≈ 1 + 0,3 + 0,2 + 0,06 m² ; en texels du sol, à la densité de l'atlas.
+        const double density = atlas.rects[0].texelDensity;
+        const double shadowArea = static_cast<double>(floorShadowed) / (density * density);
+        CHECK(shadowArea > 1.2);
+        CHECK(shadowArea < 2.0);
     }
 
     TEST_CASE("M10-L7c2 texel G-buffer: bad arguments refused")

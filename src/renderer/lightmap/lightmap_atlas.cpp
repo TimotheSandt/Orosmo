@@ -1,5 +1,6 @@
 // M10 L7c-2 : atlas des lightmaps, taille des rectangles et packing skyline (voir lightmap_atlas.hpp).
 #include "orosmo/renderer/lightmap_atlas.hpp"
+#include "orosmo/renderer/shadows.hpp" // nextPowerOfTwo
 
 #include <algorithm>
 #include <cmath>
@@ -102,26 +103,7 @@ class Skyline
     std::vector<Segment> segments_;
 };
 
-std::uint32_t nextPowerOfTwo(std::uint32_t value) noexcept
-{
-    std::uint32_t p = 1;
-    while (p < value && p < 0x80000000u)
-        p <<= 1;
-    return p;
-}
-
 } // namespace
-
-core::Result<> LightmapAtlasSettings::validate() const
-{
-    if (!std::isfinite(texelsPerUnit) || texelsPerUnit <= 0.0f || texelsPerUnit > 1000.0f)
-        return makeError(ErrorCode::kInvalidArgument, "LightmapAtlasSettings: texelsPerUnit must be finite, in (0, 1000]");
-    if (maxAtlasSize < 16 || maxAtlasSize > 16384)
-        return makeError(ErrorCode::kInvalidArgument, "LightmapAtlasSettings: maxAtlasSize must be in [16, 16384]");
-    if (padding > 64)
-        return makeError(ErrorCode::kInvalidArgument, "LightmapAtlasSettings: padding must be at most 64");
-    return {};
-}
 
 core::Result<LightmapInstanceArea> measureLightmapInstance(const LightmapAtlasInstance &instance)
 {
@@ -171,7 +153,7 @@ core::Result<LightmapInstanceArea> measureLightmapInstance(const LightmapAtlasIn
 }
 
 std::uint32_t lightmapRectSize(const LightmapInstanceArea &area, float lightmapScale, std::uint32_t resolution,
-                               const LightmapAtlasSettings &settings) noexcept
+                               const LightmapSettings &settings) noexcept
 {
     if (resolution > 0)
         return std::min(resolution, settings.maxAtlasSize);
@@ -183,7 +165,7 @@ std::uint32_t lightmapRectSize(const LightmapInstanceArea &area, float lightmapS
     return std::max<std::uint32_t>(1u, static_cast<std::uint32_t>(std::ceil(side)));
 }
 
-core::Result<LightmapAtlas> packLightmapAtlas(std::span<const std::uint32_t> sizes, const LightmapAtlasSettings &settings)
+core::Result<LightmapAtlas> packLightmapAtlas(std::span<const std::uint32_t> sizes, const LightmapSettings &settings)
 {
     if (auto valid = settings.validate(); !valid)
         return std::unexpected(valid.error());
@@ -238,7 +220,7 @@ core::Result<LightmapAtlas> packLightmapAtlas(std::span<const std::uint32_t> siz
     return atlas;
 }
 
-core::Result<LightmapAtlas> buildLightmapAtlas(std::span<const LightmapAtlasInstance> instances, const LightmapAtlasSettings &settings)
+core::Result<LightmapAtlas> buildLightmapAtlas(std::span<const LightmapAtlasInstance> instances, const LightmapSettings &settings)
 {
     if (auto valid = settings.validate(); !valid)
         return std::unexpected(valid.error());

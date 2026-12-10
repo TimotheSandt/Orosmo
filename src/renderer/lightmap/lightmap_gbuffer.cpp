@@ -298,7 +298,7 @@ core::Result<LightmapGBuffer> rasterizeLightmapGBuffer(std::span<const LightmapA
         if ((out.flags[index] & kLightmapTexelValid) != 0)
         {
             out.texels.push_back(static_cast<std::uint32_t>(index));
-            out.points.push_back(LightmapTexelPoint{out.positions[index], out.normals[index]});
+            out.points.push_back(LightmapSurfacePoint{out.positions[index], out.normals[index]});
         }
     return out;
 }

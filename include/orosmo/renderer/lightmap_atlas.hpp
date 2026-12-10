@@ -30,14 +30,14 @@
 // Déterminisme (règle 9) : entiers et opérations IEEE (+ − × ÷ √) seulement, `-ffp-contract=off`, tri stable, aucune somme
 // partagée entre threads (chaque instance écrit son rectangle) : mêmes octets avec 1 ou N threads et sur toutes les plateformes.
 //
-// Écart de fusion : `LightmapAtlasSettings` reprend les trois champs de `LightmapSettings` (lightmap_settings.hpp, L7c-3, pas
-// encore dans cette branche : mêmes noms, mêmes défauts, mêmes bornes) ; `LightmapTexelPoint` a la disposition de
-// `LightmapSurfacePoint` (lightmap_tracer.hpp). À la fusion avec L7c-3 : `LightmapAtlasSettings::from(LightmapSettings)` et
-// `LightmapGBuffer::points` en `LightmapSurfacePoint` (G1035).
+// Réglages : les champs `texelsPerUnit`, `maxAtlasSize` et `padding` de `LightmapSettings` (lightmap_settings.hpp, noms d'Unity),
+// vérifiés par `LightmapSettings::validate`. Points du traceur : `LightmapSurfacePoint` (lightmap_tracer.hpp).
 #pragma once
 
 #include "orosmo/core/error.hpp"
 #include "orosmo/renderer/image.hpp"
+#include "orosmo/renderer/lightmap_settings.hpp"
+#include "orosmo/renderer/lightmap_tracer.hpp"
 
 #include <glm/glm.hpp>
 
@@ -59,18 +59,6 @@ inline constexpr std::uint32_t kLightmapMaxSubsamples = 8;      // sous-échanti
 // Bits de `LightmapGBuffer::flags`.
 inline constexpr std::uint8_t kLightmapTexelValid = 1;  // touché par au moins un triangle (point, normale, objet remplis)
 inline constexpr std::uint8_t kLightmapTexelShared = 2; // touché par deux charts d'une même instance (marge des UV2 trop faible)
-
-// Réglages de l'atlas : noms d'Unity (`lightmapResolution` = texels par unité, `lightmapMaxSize`, `lightmapPadding`).
-struct LightmapAtlasSettings
-{
-    float texelsPerUnit = 10.0f;       // texels par mètre de surface
-    std::uint32_t maxAtlasSize = 1024; // côté maximal d'une page, en texels
-    std::uint32_t padding = 2;         // texels libres entre deux rectangles
-
-    // kInvalidArgument hors des bornes de `LightmapSettings::validate` : `texelsPerUnit` fini dans (0, 1000], `maxAtlasSize` dans
-    // [16, 16384], `padding` au plus 64.
-    core::Result<> validate() const;
-};
 
 // Instance statique à placer. Les tableaux ne sont pas copiés : ils doivent vivre pendant les appels. Espace objet ; `transform`
 // mène au monde. Une UV2 par sommet, dans [0, 1]² (`MeshData::lightmapUvs`, `MeshPrimitive::uv1`).
@@ -99,7 +87,7 @@ core::Result<LightmapInstanceArea> measureLightmapInstance(const LightmapAtlasIn
 
 // Côté du carré d'une instance (formule de l'en-tête) ; une aire UV2 nulle compte comme 1. Réglages supposés valides.
 std::uint32_t lightmapRectSize(const LightmapInstanceArea &area, float lightmapScale, std::uint32_t resolution,
-                               const LightmapAtlasSettings &settings) noexcept;
+                               const LightmapSettings &settings) noexcept;
 
 struct LightmapAtlasRect
 {
@@ -119,21 +107,14 @@ struct LightmapAtlas
 };
 
 // Packing de carrés de côtés `sizes` (texels). kInvalidArgument : réglages invalides, côté nul ou > maxAtlasSize. Vide : aucune page.
-core::Result<LightmapAtlas> packLightmapAtlas(std::span<const std::uint32_t> sizes, const LightmapAtlasSettings &settings);
+core::Result<LightmapAtlas> packLightmapAtlas(std::span<const std::uint32_t> sizes, const LightmapSettings &settings);
 
 // Mesure chaque instance (erreurs de `measureLightmapInstance`, préfixées de son indice), choisit sa taille, puis `packLightmapAtlas`.
-core::Result<LightmapAtlas> buildLightmapAtlas(std::span<const LightmapAtlasInstance> instances, const LightmapAtlasSettings &settings);
+core::Result<LightmapAtlas> buildLightmapAtlas(std::span<const LightmapAtlasInstance> instances, const LightmapSettings &settings);
 
 struct LightmapGBufferOptions
 {
     std::uint32_t subsamples = 4; // par axe, 1 à kLightmapMaxSubsamples
-};
-
-// Point d'un texel valide : même disposition que `LightmapSurfacePoint` (lightmap_tracer.hpp, L7c-3).
-struct LightmapTexelPoint
-{
-    glm::vec3 position{0.0f};
-    glm::vec3 normal{0.0f, 1.0f, 0.0f};
 };
 
 // Texel G-buffer de toutes les pages. Texel (page, x, y) à l'indice (page × pageSize + y) × pageSize + x.
@@ -149,7 +130,7 @@ struct LightmapGBuffer
     std::vector<std::uint8_t> flags;    // kLightmapTexelValid, kLightmapTexelShared
     // Texels valides dans l'ordre (page, y, x) et leurs points : l'entrée de `LightmapTracer::bake`, radiance[i] pour texels[i].
     std::vector<std::uint32_t> texels;
-    std::vector<LightmapTexelPoint> points;
+    std::vector<LightmapSurfacePoint> points;
     std::vector<std::uint32_t> sharedTexels; // par instance : texels touchés par deux de ses charts
 
     std::size_t texelIndex(std::uint32_t page, std::uint32_t x, std::uint32_t y) const noexcept
