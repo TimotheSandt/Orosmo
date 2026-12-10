@@ -1090,6 +1090,9 @@ void start() override
   s'arrête. Lancé normalement, il le **relit** sans rien capturer (compute shaders non exigés).
 - Modes des lumières (noms d'Unity) : `Realtime` (défaut, rien de cuit), `Mixed` (direct en temps réel, rebonds cuits),
   `Baked` (tout cuit : plus aucun coût en jeu, lumière douce sans ombre nette).
+- Une lumière `Baked` ou `Mixed` qui suit toujours le même chemin (M10 L7d) : `lampe.setBakedPath({p0, p1, p2}, 5)` la cuit
+  à 5 endroits (un fichier par keyframe), puis `lampe.setPathPosition(t)` (t de 0 à 1, aller et retour) la pose et mélange
+  les deux cuissons voisines.
 - Fichier absent : un message, et la scène comme sans lui. Sans `enableBakedLighting`, rien ne change. Détail :
   [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/).
 
