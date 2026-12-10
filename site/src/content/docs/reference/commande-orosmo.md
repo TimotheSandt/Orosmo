@@ -173,13 +173,13 @@ standard (`ORS_PROGRESS=1`) : `@@ors scene <nom>`, `@@ors baked <ms> <fichier>` 
 `@@ors bake-none <scène>`.
 
 ```text
-$ orosmo bake --api opengl
-ok: 0 step(s) built, 0.3 s
+$ orosmo bake --api vulkan
+ok: 0 step(s) built, 0.9 s
 bake: 3 scene(s) to look at
-  baked   couloir  assets/lighting/couloir.oglight  (0.9 s bake, 2.1 s in all)
+  baked   couloir  assets/lighting/couloir.oglight  (1.8 s bake, 4.9 s in all)
   skip    menu     no baked lighting file
-  baked   salle    assets/lighting/salle.oglight  (0.7 s bake, 1.8 s in all)
-bake: 2 scene(s) baked, 1 without a file, 0 failed, 4.6 s
+  baked   salle    assets/lighting/salle.oglight  (1.4 s bake, 4.9 s in all)
+bake: 2 scene(s) baked, 1 without a file, 0 failed, 17.0 s
 ```
 
 | Cas | Sortie | Code |
