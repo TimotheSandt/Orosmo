@@ -1,0 +1,85 @@
+---
+title: "M10 · L1 : ombres des lumières ponctuelles"
+description: "Lot L1 du jalon M10 : une lumière ponctuelle ou un projecteur très ouvert projette des ombres dans toutes les directions, en six vues dans l'atlas d'ombres."
+jalon: M10
+lot: L1
+libelle: "L1 · Ombres des ponctuelles"
+ordre: 1
+etat: fusionné
+maj: 2026-12-10
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avant from '../../../assets/journal/m10/l1-ponctuelle-avant.webp';
+import apres from '../../../assets/journal/m10/l1-ponctuelle-apres.webp';
+
+Lot fusionné dans `milestone/M10` le 2026-12-09 (PR #83). Identifiants : REN-09 (en partie), G174.
+
+## Ce qui change
+
+Avant ce lot, seuls le soleil et les projecteurs de moins de 85° faisaient de l'ombre. Une lampe posée au milieu d'une pièce
+éclairait à travers les objets. Maintenant, dans l'API simple :
+
+```cpp
+game.enableShadows();
+Entity lampe = pointLight({0, 2.2f, 0}, Color::white, 1.2f, 14.0f);
+lampe.setShadow(Shadow::Cast);   // pas par défaut : six images d'ombre par lampe
+```
+
+- Une lumière ponctuelle projette des ombres tout autour d'elle quand on le demande (`Shadow::Cast`). Ce n'est pas le
+  défaut : les scènes existantes gardent leur image et leur coût (décision de l'auteur).
+- Un projecteur ouvert à plus de 85° (`spotLight(…, 120.0f, …)`) est ombré sans avertissement.
+- Les qualités `ShadowQuality::Low` et `Medium` réduisent la taille de ces images (`pointResolution`).
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Une lampe chaude au milieu d'un cube orange, d'une sphère bleue, d'un poteau et d'un muret vert : le sol est éclairé partout, aucun objet ne fait d'ombre."
+  altApres="La même scène : chaque objet projette une ombre qui part de la lampe, vers l'extérieur."
+  avantNom="Sans ombre"
+  apresNom="Shadow::Cast"
+>
+  Une lampe à 2,2 m au milieu de quatre objets. À gauche, la ponctuelle sans ombre (seul cas possible avant le lot) ; à droite,
+  `setShadow(Shadow::Cast)`. Vulkan, 960 × 540.
+</Comparaison>
+
+{/* Capture (images réelles du moteur, sans retouche ; site/README.md, « Journal de développement ») :
+    OROSMO_JOURNAL_DIR=<dossier> ENGINE_TEST_BACKENDS=vulkan apps/demo/bin/tests/tests --no-skip --test-suite=journal/gpu
+    --test-case='*M10-L1*' (scène : tests/journal/m10_captures_tests.cpp), puis, dans site/ :
+    node scripts/journal-images.mjs <dossier> src/assets/journal/m10 --prefixe m10- */}
+
+## Comment ça marche
+
+Une ombre est une image de profondeur vue depuis la lumière : un point est dans l'ombre si quelque chose est plus près de la
+lumière que lui. Un projecteur se contente d'une vue en perspective ; une lumière ponctuelle éclaire dans toutes les directions,
+il lui faut donc **six vues**, les faces d'un cube (+X, −X, +Y, −Y, +Z, −Z).
+
+Le moteur range ces six vues comme six tuiles de l'atlas d'ombres déjà utilisé par le soleil et les projecteurs, au lieu d'une
+cubemap : le cache, le budget de mises à jour et le tri des casters sont réutilisés tels quels, et le RHI n'a besoin d'aucune
+capacité nouvelle, sous Vulkan comme sous OpenGL. Chaque face couvre un peu plus de 90° (une bande de garde) : le filtre ne
+déborde jamais d'une face à l'autre, les arêtes du cube ne se voient pas. Un projecteur très ouvert ne prend que les faces que
+son cône touche (cinq pour un cône de 100° vers le bas).
+
+## Performances
+
+Le coût par passe n'a pas été mesuré dans ce lot : il le sera par le lot L9, sur un GPU au repos. Ordre de grandeur : six
+tuiles de 512 × 512 par lampe (qualité haute), redessinées à chaque image pour une lampe `Dynamic` ; une lampe fixe en mode
+`Cached` ne redessine que ce qui bouge. Au plus quatre lampes ponctuelles ombrées à la fois.
+
+## Limites
+
+- Au plus 4 lumières ponctuelles ombrées ; les six faces d'une lampe sont mises à jour la même image (G923).
+- Une image par face : pas de seconde image pour ce qui bouge ; les plans proche et lointain ne suivent pas la portée de la
+  lampe (G922).
+- La bande de garde réduit un peu la résolution utile de chaque face (G924).
+- La ponctuelle de l'API simple ne projette pas d'ombre par défaut : c'est voulu (G925).
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md). Guide :
+[Ombres](/guides/rendu-3d/ombres/).
+
+## Preuves
+
+Tests `tests/renderer/shadow_tests.cpp` (ombres exactes dans les six faces, arêtes du cube éclairées, cache, forward et forward+,
+au plus `maxPointShadows`) et `tests/app/simple_light_tests.cpp` (« M10-L1 a point light casts a shadow when asked… »), OpenGL
+et Vulkan, validation à 0. La démo, qui n'ombre aucune ponctuelle, donne la même image au pixel près qu'avant le lot. Détail :
+`docs/STATUS.md`, « M10 lot L1 ».

@@ -416,6 +416,30 @@ float pcssPerspectiveBlocker(float radius, float receiver, float texels, float t
     return receiver / (1.0f + std::max(texels, 0.0f) * texelAt1m * receiver / radius);
 }
 
+float pcssPerspectiveLinearDepth(float atlasDepth, float nearPlane, float farPlane) noexcept
+{
+    return nearPlane * farPlane / (farPlane - atlasDepth * (farPlane - nearPlane));
+}
+
+std::optional<float> pcssAverageBlockerDepth(std::span<const glm::vec2> samples) noexcept
+{
+    float sum = 0.0f;
+    float blockers = 0.0f;
+    for (const glm::vec2 &s : samples)
+    {
+        if (s.x < s.y)
+        {
+            sum += s.x;
+            blockers += 1.0f;
+        }
+    }
+    if (!(blockers > 0.0f))
+    {
+        return std::nullopt;
+    }
+    return sum / blockers;
+}
+
 float pcssOrthoPenumbra(float tanAngle, float height, float texelWorld) noexcept
 {
     if (!(tanAngle > 0.0f) || !(texelWorld > 0.0f) || !(height > 0.0f))

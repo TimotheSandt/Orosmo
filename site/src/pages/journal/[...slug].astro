@@ -1,0 +1,61 @@
+---
+// Une entrée du journal de développement : synthèse d'un jalon (/journal/<jalon>/) ou lot (/journal/<jalon>/l<n>-<sujet>/).
+// Le texte vient de src/content/journal/ (MDX) ; l'en-tête, « En bref » et la navigation, du frontmatter.
+import { render } from 'astro:content';
+import Journal from '../../layouts/Journal.astro';
+import { jalons, adresse, dateLongue, pastille, type EntreeJournal } from '../../data/journal';
+
+export async function getStaticPaths() {
+  const groupes = await jalons();
+  return groupes.flatMap((g) =>
+    g.entrees.map((entree, i) => ({
+      params: { slug: entree.id },
+      props: { entree, nom: g.synthese.data.nom ?? g.jalon, precedente: g.entrees[i - 1], suivante: g.entrees[i + 1] },
+    })),
+  );
+}
+
+interface Props {
+  entree: EntreeJournal;
+  nom: string;
+  precedente?: EntreeJournal;
+  suivante?: EntreeJournal;
+}
+
+const { entree, nom, precedente, suivante } = Astro.props;
+const { Content } = await render(entree);
+const d = entree.data;
+---
+
+<Journal title={`${d.title} · Journal · Orosmo`} description={d.description} courant={adresse(entree)}>
+  <header class="journal__entete">
+    <p class="eyebrow">
+      <a href="/journal/">Journal</a><span aria-hidden="true">·</span>{d.jalon} · {nom}{d.lot && <span aria-hidden="true">·</span>}{d.lot}
+    </p>
+    <h1>{d.title}</h1>
+    <p class="journal__meta">
+      <span class:list={['pill', pastille(d.etat)]}>{d.etat}</span>
+      <span>Mis à jour le <time datetime={d.maj.toISOString().slice(0, 10)}>{dateLongue(d.maj)}</time></span>
+    </p>
+    <p class="journal__lead">{d.description}</p>
+  </header>
+  {
+    d.enBref && (
+      <section class="journal__bref" aria-labelledby="en-bref">
+        <h2 id="en-bref">En bref</h2>
+        <ul>
+          {d.enBref.map((ligne) => (
+            <li>{ligne}</li>
+          ))}
+        </ul>
+      </section>
+    )
+  }
+  <article class="journal__texte">
+    <Content />
+  </article>
+  <nav class="journal__suite" aria-label="Entrées voisines">
+    {precedente && <a class="journal__prec" href={adresse(precedente)}><span>Précédent</span>{precedente.data.libelle}</a>}
+    {suivante && <a class="journal__suiv" href={adresse(suivante)}><span>Suivant</span>{suivante.data.libelle}</a>}
+  </nav>
+</Journal>
