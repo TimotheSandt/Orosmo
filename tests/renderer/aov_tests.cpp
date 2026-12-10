@@ -142,7 +142,7 @@ TEST_SUITE("renderer/aov")
     TEST_CASE("REN-35: debug view names, LOD colors, frustum freeze (CPU)")
     {
         for (const rd::DebugView v : {rd::DebugView::kNone, rd::DebugView::kNormals, rd::DebugView::kAlbedo, rd::DebugView::kOverdraw,
-                                      rd::DebugView::kLod, rd::DebugView::kWireframe, rd::DebugView::kMotion})
+                                      rd::DebugView::kLod, rd::DebugView::kWireframe, rd::DebugView::kMotion, rd::DebugView::kLightmapUv})
         {
             CHECK(rd::debugViewFromName(rd::debugViewName(v)) == v);
         }
@@ -370,6 +370,84 @@ TEST_SUITE("renderer/aov")
             CHECK(near(vc[2], 51, 2));
             REQUIRE(scene.renderer->setDebugView(rd::DebugView::kNone).has_value());
             scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("M10-L7c1 the uv2 debug view shows the UV2 of the second vertex stream, the same picture on Vulkan and OpenGL ; nothing changes otherwise")
+    {
+        // Pas de FOR_EACH_BACKEND (un SUBCASE relance le cas) : les images des deux backends sont gardées pour les comparer.
+        std::vector<std::vector<std::array<std::uint8_t, 4>>> pictures;
+        for (const Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            AovScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            auto program = scene.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag");
+            REQUIRE(program.has_value());
+            // UV2 linéaires dans la position, dans une seule case du damier (u dans [0,51 ; 0,62], v dans [0,26 ; 0,37]) : un
+            // dégradé sans bord de case.
+            rd::MeshData withUv2 = triangle();
+            for (std::size_t v = 0; v < 3; ++v)
+            {
+                const float x = withUv2.vertices[v * 9], y = withUv2.vertices[v * 9 + 1];
+                withUv2.lightmapUvs.insert(withUv2.lightmapUvs.end(), {0.51f + (x + 3.0f) / 6.0f * 0.11f, 0.26f + (y + 3.0f) / 6.0f * 0.11f});
+            }
+            auto mesh = rd::Mesh::create(*scene.gpu.device, withUv2);
+            REQUIRE(mesh.has_value());
+            CHECK(mesh->hasLightmapUvs());
+            CHECK(mesh->vertexBuffers().size() == 1); // le second flux n'est pas dans la disposition commune
+            mesh->setProgram(*program);
+            auto plain = rd::Mesh::create(*scene.gpu.device, triangle());
+            REQUIRE(plain.has_value());
+            CHECK_FALSE(plain->hasLightmapUvs());
+            plain->setProgram(*program);
+            rd::Camera camera;
+            camera.setAspect(8, 8);
+            const TextureHandle out = scene.gpu.target(Format::kRGBA8Unorm, {8, 8}, "out");
+            const auto picture = [&]()
+            {
+                std::vector<std::array<std::uint8_t, 4>> px;
+                for (int y = 0; y < 8; ++y)
+                    for (int x = 0; x < 8; ++x)
+                        px.push_back(rgba(scene.gpu.pixel(out, x, y)));
+                return px;
+            };
+            // Sans vue de debug : l'UV2 ne change rien à l'image.
+            scene.frame(*plain, camera, out);
+            const auto before = picture();
+            scene.frame(*mesh, camera, out);
+            CHECK(picture() == before);
+
+            REQUIRE(scene.renderer->setDebugView(rd::DebugView::kLightmapUv).has_value());
+            scene.frame(*mesh, camera, out);
+            const auto view = picture();
+            // Centre : rouge = u, vert = v, bleu 0,15, case paire (u dans la case 4, v dans la case 2 : facteur 1).
+            const auto &center = view[4 * 8 + 4];
+            CHECK(center[0] >= 128);
+            CHECK(center[0] <= 160);
+            CHECK(center[1] >= 64);
+            CHECK(center[1] <= 96);
+            CHECK(near(center[2], 38, 2));
+            CHECK(view[4 * 8 + 7][0] > view[4 * 8 + 0][0]); // u croît avec x
+            // Un maillage sans UV2 : le gris violet « pas d'UV2 ».
+            scene.frame(*plain, camera, out);
+            const auto none = rgba(scene.gpu.pixel(out, 4, 4));
+            CHECK(near(none[0], 64, 2));
+            CHECK(near(none[1], 26, 2));
+            CHECK(near(none[2], 64, 2));
+            REQUIRE(scene.renderer->setDebugView(rd::DebugView::kNone).has_value());
+            scene.frame(*mesh, camera, out);
+            CHECK(picture() == before);
+            scene.gpu.expectNoValidationErrors();
+            pictures.push_back(view);
+        }
+        if (pictures.size() == 2)
+        {
+            int differing = 0;
+            for (std::size_t i = 0; i < pictures[0].size(); ++i)
+                for (int c = 0; c < 4; ++c)
+                    differing += std::abs(int(pictures[0][i][c]) - int(pictures[1][i][c])) > 2 ? 1 : 0;
+            CHECK(differing == 0);
         }
     }
 

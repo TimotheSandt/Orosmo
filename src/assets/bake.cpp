@@ -19,7 +19,8 @@ using core::makeError;
 namespace
 {
 
-constexpr std::uint32_t kVersion = 1;
+constexpr std::uint32_t kVersion = 2;       // M10 L7c-1 : uv1 en unorm16 (bit kUv1Unorm16)
+constexpr std::uint32_t kOldestVersion = 1; // uv1 toujours en half
 constexpr std::array<char, 4> kMagic{'O', 'M', 'S', 'H'};
 
 enum Attr : std::uint32_t
@@ -32,7 +33,9 @@ enum Attr : std::uint32_t
     kColors = 1u << 5,
     kJoints = 1u << 6,
     kWeights = 1u << 7,
-    kAllMask = (1u << 8) - 1,
+    kUv1Unorm16 = 1u << 8, // version 2
+    kAllMaskV1 = (1u << 8) - 1,
+    kAllMask = (1u << 9) - 1,
 };
 
 std::uint32_t maskOf(const BakedPrimitive &b) noexcept
@@ -49,6 +52,7 @@ std::uint32_t maskOf(const BakedPrimitive &b) noexcept
     m |= b.colors.empty() ? 0u : kColors;
     m |= b.joints.empty() ? 0u : kJoints;
     m |= b.weights.empty() ? 0u : kWeights;
+    m |= b.quantized && hasU1 && b.uv1Encoding == UvEncoding::kUnorm16 ? kUv1Unorm16 : 0u;
     return m;
 }
 
@@ -156,11 +160,19 @@ std::uint16_t unorm16(float v) { return static_cast<std::uint16_t>(std::lround(s
 std::uint8_t unorm8(float v) { return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); }
 float unsnorm(std::int16_t v) { return std::max(static_cast<float>(v) / 32767.0f, -1.0f); }
 
+bool unitRange(const std::vector<core::Vec2> &uvs)
+{
+    return std::ranges::all_of(uvs, [](const core::Vec2 &v) { return v.x >= 0.0f && v.x <= 1.0f && v.y >= 0.0f && v.y <= 1.0f; });
+}
+
 BakedPrimitive pack(const std::vector<float> &buf, const Layout &l, const MeshPrimitive &src, bool quantize)
 {
     const std::size_t n = buf.size() / l.stride;
     BakedPrimitive b;
     b.quantized = quantize;
+    // uv1 : unorm16 si tout est dans [0, 1] (UV2 des lightmaps), sinon half comme uv0 (un TEXCOORD_1 quelconque reste lisible).
+    b.uv1Encoding = unitRange(src.uv1) ? UvEncoding::kUnorm16 : UvEncoding::kHalf;
+    const bool uv1Unorm = b.uv1Encoding == UvEncoding::kUnorm16;
     b.material = src.material;
     b.positions.resize(n);
     const bool hasN = !src.normals.empty(), hasT = !src.tangents.empty(), hasU0 = !src.uv0.empty(), hasU1 = !src.uv1.empty();
@@ -194,7 +206,12 @@ BakedPrimitive pack(const std::vector<float> &buf, const Layout &l, const MeshPr
         if (hasU1)
         {
             const float *a = v + l.uv1;
-            quantize ? void(b.uv1[i] = {meshopt_quantizeHalf(a[0]), meshopt_quantizeHalf(a[1])}) : void(b.uv1F[i] = {a[0], a[1]});
+            if (!quantize)
+                b.uv1F[i] = {a[0], a[1]};
+            else if (uv1Unorm)
+                b.uv1[i] = {unorm16(a[0]), unorm16(a[1])};
+            else
+                b.uv1[i] = {meshopt_quantizeHalf(a[0]), meshopt_quantizeHalf(a[1])};
         }
         if (!b.colors.empty())
         {
@@ -302,12 +319,23 @@ template <typename V, typename F> void writeStream(Writer &w, const std::vector<
 
 } // namespace
 
-core::Result<BakedPrimitive> bakePrimitive(const MeshPrimitive &primitive, const BakeOptions &options)
+core::Result<BakedPrimitive> bakePrimitive(const MeshPrimitive &source, const BakeOptions &options)
 {
-    if (auto ok = checkSource(primitive); !ok)
+    if (auto ok = checkSource(source); !ok)
     {
         return std::unexpected(ok.error());
     }
+    // M10 L7c-1 : UV2 générées une fois, ici, seulement si la primitive n'en a pas (un TEXCOORD_1 du glTF est gardé tel quel).
+    MeshPrimitive unwrapped;
+    if (options.generateLightmapUvs && source.uv1.empty())
+    {
+        unwrapped = source;
+        if (auto made = generateLightmapUvs(unwrapped, options.lightmapUv); !made)
+        {
+            return std::unexpected(made.error());
+        }
+    }
+    const MeshPrimitive &primitive = unwrapped.positions.empty() ? source : unwrapped;
     for (const float ratio : options.lodRatios)
     {
         if (!std::isfinite(ratio))
@@ -321,7 +349,7 @@ core::Result<BakedPrimitive> bakePrimitive(const MeshPrimitive &primitive, const
         constexpr float kHalfMax = 65504.0f;
         const auto outside = [](const std::vector<core::Vec2> &uvs)
         { return std::any_of(uvs.begin(), uvs.end(), [](const core::Vec2 &v) { return !(std::abs(v.x) <= kHalfMax && std::abs(v.y) <= kHalfMax); }); };
-        if (outside(primitive.uv0) || outside(primitive.uv1))
+        if (outside(primitive.uv0) || (!unitRange(primitive.uv1) && outside(primitive.uv1)))
         {
             return makeError(ErrorCode::kInvalidArgument,
                              "bakePrimitive: UV hors de [-65504, 65504] (binary16) ; utiliser quantize = false pour ces UV");
@@ -411,7 +439,12 @@ core::Result<MeshPrimitive> unbake(const BakedPrimitive &b, std::size_t lod)
         for (const auto &v : b.normals) p.normals.emplace_back(unsnorm(v.x), unsnorm(v.y), unsnorm(v.z));
         for (const auto &v : b.tangents) p.tangents.emplace_back(unsnorm(v.x), unsnorm(v.y), unsnorm(v.z), unsnorm(v.w));
         for (const auto &v : b.uv0) p.uv0.emplace_back(meshopt_dequantizeHalf(v.x), meshopt_dequantizeHalf(v.y));
-        for (const auto &v : b.uv1) p.uv1.emplace_back(meshopt_dequantizeHalf(v.x), meshopt_dequantizeHalf(v.y));
+        const bool uv1Unorm = b.uv1Encoding == UvEncoding::kUnorm16;
+        for (const auto &v : b.uv1)
+        {
+            uv1Unorm ? void(p.uv1.emplace_back(v.x / 65535.0f, v.y / 65535.0f))
+                     : void(p.uv1.emplace_back(meshopt_dequantizeHalf(v.x), meshopt_dequantizeHalf(v.y)));
+        }
     }
     else
     {
@@ -482,11 +515,13 @@ core::Result<std::vector<BakedPrimitive>> readBakedMesh(std::span<const std::byt
             return makeError(ErrorCode::kParse, "signature .omesh invalide");
         }
     }
-    if (const std::uint32_t version = r.u32(); version != kVersion)
+    const std::uint32_t version = r.u32();
+    if (version < kOldestVersion || version > kVersion)
     {
-        return makeError(ErrorCode::kVersionMismatch, "version .omesh " + std::to_string(version) + " inconnue (attendue " +
-                                                          std::to_string(kVersion) + ")");
+        return makeError(ErrorCode::kVersionMismatch, "version .omesh " + std::to_string(version) + " inconnue (lues : " +
+                                                          std::to_string(kOldestVersion) + " à " + std::to_string(kVersion) + ")");
     }
+    const std::uint32_t allMask = version >= 2 ? kAllMask : kAllMaskV1;
     const std::uint32_t count = r.u32();
     constexpr std::size_t kMinPrimitive = 4 + 24 + 12; // matériau, bornes, sommets/masque/LOD
     if (!r.has(count, kMinPrimitive))
@@ -508,11 +543,14 @@ core::Result<std::vector<BakedPrimitive>> readBakedMesh(std::span<const std::byt
         const std::uint32_t n = r.u32();
         const std::uint32_t mask = r.u32();
         const std::uint32_t lodCount = r.u32();
-        if ((mask & ~kAllMask) != 0 || n == 0 || lodCount == 0 || !r.has(lodCount, 4))
+        // Bit uv1 unorm16 : seulement avec des uv1 quantifiées.
+        const bool badUnorm = (mask & kUv1Unorm16) != 0 && ((mask & kUv1) == 0 || (mask & kQuantized) == 0);
+        if ((mask & ~allMask) != 0 || badUnorm || n == 0 || lodCount == 0 || !r.has(lodCount, 4))
         {
             return makeError(ErrorCode::kParse, "en-tête de primitive .omesh invalide");
         }
         b.quantized = (mask & kQuantized) != 0;
+        b.uv1Encoding = (mask & kUv1Unorm16) != 0 ? UvEncoding::kUnorm16 : UvEncoding::kHalf;
         std::vector<std::uint32_t> lodSizes(lodCount);
         std::size_t totalIndices = 0;
         for (auto &s : lodSizes)

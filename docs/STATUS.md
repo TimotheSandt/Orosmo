@@ -32,6 +32,31 @@ Mis à jour pour le site du jalon M15 (vitrine « Argile », 2026-12-04, `feat/M
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
 
+## M10 lot L7c-1 : UV2 des lightmaps (REN-16, A138)
+
+Branche `feat/M10-L7c1-uv2` (depuis `milestone/M10`), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6 (Xe KMD), Intel Arc partagé,
+OpenGL 4.6 et Vulkan 1.3. Premier des sept sous-lots des lightmaps (A138) : UV2 générées, stockées et envoyées au GPU ; aucune
+lightmap encore. **REN-16 : inchangé (Partiel)**. Limites : G1005 à G1009.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| xatlas par vcpkg, sans code copié | Fait | overlay port `tools/vcpkg-ports/xatlas` (commit `f700c779` épinglé, SHA512, `CMakeLists.txt` d'installation, licence MIT, `usage`), `vcpkg-configuration.json` (`overlay-ports`), `vcpkg.json`, `-lxatlas` (`tools/engine-sdk/engine.mk`), clés de cache de la CI sur le port ; `~/vcpkg/vcpkg install` n'ajoute que `xatlas:x64-linux@2022-07-25` (11 s, aucun paquet retiré) ; construit sans multithread et sans contraction FMA |
+| `generateLightmapUvs` | Fait | `include/orosmo/assets/lightmap_uv.hpp`, `src/assets/lightmap_uv.cpp` (`LightmapUvOptions` : `hardAngle`, `packMargin`, `angleError`, `areaError`, `resolution` ; `LightmapUvReport` ; `measureUvDistortion`) ; `tests/assets/lightmap_uv_tests.cpp`, suite `assets/lightmap_uv` : cube soudé, tore, sphère, grille rastérisés sur le CPU (`tests/assets/chart_raster.hpp`) : tout dans [0, 1]², aucun texel partagé entre deux charts, marge ≥ `packMargin` texels, attributs suivis ; `hardAngle` découpe le cube en charts plates ; distorsion mesurée ; entrées invalides refusées (`kInvalidArgument`) |
+| Déterminisme | Fait (une plateforme, G1006) | cas « generateLightmapUvs is deterministic » (tore, sphère, cube : mêmes octets) ; `bakePrimitive` deux fois : même `.omesh` |
+| Cuisson et formats | Fait | `BakeOptions::generateLightmapUvs` (UV2 générées seulement sans `TEXCOORD_1` ; un `TEXCOORD_1` donné est gardé), `UvEncoding`, `.omesh` v2 (bit 8 : uv1 en unorm16 si tout est dans [0, 1]) ; `.asset` v2 (`kAssetFormatVersion`, `compileObject` les génère pour `shadow.static`, `assetKind` lit la v2) ; `docs/FORMATS.md` ; cas « .omesh version 2 … version 1 still read » et « .asset version 2 … version 1 file is still read » (aller-retour unorm16 à 1/65535 près, fichiers v1 relus, bit 8 refusé en v1) |
+| UV2 jusqu'au GPU | Fait | `MeshData::lightmapUvs`, `Mesh::kLightmapUvBinding` (2) et `kLightmapUvLocation` (11), `Mesh::lightmapUvBuffer` (hors de `vertexBuffers()`), `SceneRenderer::readsLightmapUv` ; `mesh.vert`, `mesh_textured.vert`, `mesh_pbr.vert` sous `OROSMO_LIGHTMAP` ; `render_model.cpp` remplit le flux depuis `uv1` |
+| Vue de debug `uv2` | Fait | `DebugView::kLightmapUv`, `debug_view.frag` mode 4, `--debug-view uv2` (démo) ; `tests/renderer/aov_tests.cpp`, cas « M10-L7c1 the uv2 debug view … » : couleurs des UV2 lues dans l'image, maillage sans UV2 gris violet, **même image sous Vulkan et OpenGL** (écart ≤ 2 par canal), sans la vue l'image est celle d'un maillage sans UV2, validation 0 |
+| UV2 analytiques de `MeshBuilder` | Fait | `MeshBuilder::enableLightmapUvs`, `lightmapUvs()`, `addVertex(vertex, uv2)` (cube 3 × 2, plan entier, sphère en bandes, rangées sur des étagères) ; `tests/renderer/mesh_lightmap_uv_tests.cpp` : mêmes règles (dans [0, 1]², aucun recouvrement, marge), format `kColored` inchangé sans l'option, erreurs, déterminisme |
+| Rien ne change par défaut (règle 2) | Fait | le flux n'est lié que pour la vue `uv2` ; formats des sommets inchangés ; `.omesh` et `.asset` v1 relus ; suites `assets/*`, `renderer/mesh*`, `renderer/aov`, `renderer/debug` vertes |
+| Documentation | Fait | A138, G1005 à G1009, `docs/FORMATS.md`, `README.md`, `src/ThirdParty/README.md`, `src/assets/README.md`, `src/renderer/README.md`, `CLAUDE.md` ; site : `guides/contenus/cuisson.md` (« UV2 des lightmaps »), `guides/rendu-3d/debug-visuel.md`, `reference/formats.md`, `reference/options-demo.md`, `reference/en-tetes.md`, `interne/renderer.md` |
+
+Commandes (Linux) : `~/vcpkg/vcpkg install` (xatlas par l'overlay port) ; construit sous le verrou (`make demo-test
+TEST_ARGS='-tc=__none__'`, sans avertissement) ; tests exécutés à part : `-tc='*M10-L7c1*'` **12 / 12** (14 011 assertions) ;
+suites `assets/*`, `renderer/mesh*`, `renderer/aov`, `renderer/debug`, `apps/demo-debug-world`, `core/container*` **166 / 166** (19 497 assertions, OpenGL et Vulkan, validation 0) ; `*API-22*`, `*API-24*`, `*API-33*`, `*M10-L7*` **31 / 31** (15 068 assertions) ; `make check` vert (371 fichiers, 0 violation de couche, 0 infraction d'isolation, 167 en-têtes autonomes). Démo `--headless --capture` non relancée (binaire de démo non construit ici : la règle 2 est vérifiée par le cas de la vue `uv2`, sous les deux backends). Suite complète et ASan + UBSan laissées à la CI (règle de l'auteur).
+
+Démo : `make all-debug`, puis `apps/demo/bin/debug/main --debug-view uv2` (les maillages de la démo n'ont pas encore d'UV2 : gris
+violet ; un `.asset` d'objet statique en a).
+
 ## Journal de développement du site (demande de l'auteur du 2026-12-10)
 
 Branche `docs/M10-devlog` (depuis `milestone/M10`), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6, Intel Arc (Vulkan), Node 24.20.0.
@@ -270,6 +295,31 @@ sans avertissement ; exécuté à part : `cargo test -p orosmo` **40 / 40** ; ca
 complète, ASan et `make e2e-init` complet : non lancés en local (la CI les fait).
 
 Démo : dans un projet de l'API simple dont des scènes appellent `bakedLighting(fichier)` : `orosmo bake`, puis `orosmo run`.
+
+## M10 lot L7c-4 : lumière indirecte des lightmaps, path tracing multi-rebonds (REN-16, A138)
+
+Branche `feat/M10-L7c4-rebonds` (empilée sur `feat/M10-L7c3-traceur-cpu`, PR #95), 2026-12-10. Linux x64, g++ 13.3. Quatrième des
+7 sous-lots des lightmaps : rebonds, matériaux, émission et texels invalides dans `CpuLightmapTracer::bake`. Code CPU seul, pas
+encore branché à une cuisson (G1010). **REN-16 reste Partiel.** Limites : G1025 à G1029.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Path tracing à `bounces` rebonds, `indirectSamples` chemins | Fait | `lightmapIndirect` (`include/orosmo/renderer/lightmap_tracer.hpp`, `src/renderer/lightmap/lightmap_indirect.cpp`) : cosinus (premier segment stratifié), NEE de chaque lumière à chaque impact (`lightsAt`, `src/renderer/lightmap/lightmap_lights.hpp`, mêmes fonctions que le direct), roulette russe à partir du 2e rebond, ciel quand un rebond s'échappe ; `tests/renderer/lightmap_tracer_tests.cpp`, suite `lightmap/tracer` |
+| Four blanc (« white furnace ») | Fait | cas « white furnace » : boîte fermée, ρ = 0,5, 0,8 et (0,9 ; 0,5 ; 0,2), émission (1 ; 0,5 ; 2) : 0 rebond → 0 exact ; 1 rebond → Le (1 + ρ) à 1e-4 près sur chaque point (sans roulette, sans bruit) ; 2, 4, 8 rebonds → moyenne de 24 points à 2 % de Le (1 + ρ + … + ρᴺ) (écart mesuré : au plus 0,7 %), chaque point à 20 % ; sans biais : ρ = 0,8, 8 rebonds, 6 graines → moyenne 4,3287 (attendu 4,3289) |
+| Émission (objets `setGlow`) | Fait | `LightmapMaterial::emission` ; cas « emission (setGlow) » : panneau émissif de 1 m² vu par les rebonds = lumière rectangulaire de même radiance (direct de L7c-3) à 3 % près sur 4 points ; dos du panneau : 0 |
+| Boîte de Cornell | Fait | cas « Cornell box » (murs rouge et vert, rectangle au plafond) : sur le sol, indirect rouge près du mur rouge (0,053 ; 0,027 ; 0,021), vert près du mur vert (0,034 ; 0,042 ; 0,023), rapport rouge / vert décroissant du mur rouge au mur vert ; 2 rebonds > 1 rebond ; centre, 1 rebond : 0,0534 contre la référence par facteurs de forme 0,0490 (+9 %, tolérance 25 %) |
+| 0 rebond = L7c-3 | Fait | `bounces = 0` : aucun ajout, le direct seul ; cas « determinism » de L7c-3 rejoué avec `bounces = 0` : somme figée inchangée `0xa9b7cd21ae129d7f` ; cas « determinism with bounces » : 640 points, chaque octet égal à `lightmapDirect` |
+| Matériaux | Fait | `LightmapMaterial` (`baseColor`, `baseColorTexture`, `emission`, `doubleSided`), `LightmapTexture` (RGB linéaire, bilinéaire, répétée, orientation glTF), `LightmapTriangle::uvs`, `lightmapAlbedo` ; cas « albedo » : texels, milieu, répétition, sans texture, matériau hors du tableau ; four texturé = four d'albédo constant à 1e-5 près |
+| Texels invalides (« Backface Tolerance ») | Fait | `LightmapSettings::backfaceTolerance` (0,9), masque `validity` de `bake` (1 valide, 0 invalide) ; cas « invalid texels » : sol sous une boîte fermée et point dans la boîte → 0 ; dehors, au pied, dessus → 1 ; normale nulle → 0 ; même masque avec 0, 1 et 2 rebonds ; tolérance 0 ou boîte `doubleSided` : valides |
+| Réglages | Fait | `indirectSamples`, `environmentSamples`, `bounces`, `backfaceTolerance` lus ; préréglages Preview (16, 1 rebond), Medium (64, 2), High (256, 3) ; `validate` refuse `backfaceTolerance` hors de [0, 1] ou NaN et un masque de taille fausse |
+| Déterminisme (règle 9) | Fait | hachage sur (graine, point, rebond ≥ 1, chemin, dimension) ; `tools/check_deterministic_math.py` OK sur les nouveaux fichiers ; cas « determinism with bounces » (640 points, 3 rebonds, matériaux simple et double face, boîte émissive, 95 texels invalides) : **mêmes octets** sur le thread appelant, 1 et 8 threads, même masque ; somme FNV-1a figée `0xae4a9082193eebb8` (même valeur avec le code des lightmaps compilé en -O0 et en -O3, et avec glm 0.9.9 comme avec glm 1.0.3, celui de Windows et macOS : l'ancienne valeur `0x811e1ccbf66b03e6` dépendait du signe du zéro donné par `-v` selon la version de glm, G1013 ; normales à zéros +0 et -0 : mêmes octets) ; un point seul = le même point dans la cuisson ; autre graine : autre résultat |
+| Mesure indicative | Fait | cas « indicative speed » (machine chargée, release) : boîte de Cornell, Medium (64 directs, 64 chemins, 2 rebonds), 1280 texels : **70 à 211 µs par texel** sur un thread, **8 à 68 µs** avec 21 threads (trois mesures, les deux dernières pendant d'autres compilations) |
+| Documentation | Fait | `src/renderer/README.md` (« Lightmaps : traceur CPU », rebonds et texels invalides), G1025 à G1029 (G1010 mis à jour) |
+
+Commandes (Linux) : construit sous le verrou (`make demo-test TEST_ARGS='-tc=__none__'`, sans avertissement) ; tests exécutés à part :
+`apps/demo/bin/tests/tests -ts='lightmap/*'` : **17 / 17 cas** (19 078 assertions) ; `make check` vert (377 fichiers, 0 violation de
+couche, 0 infraction d'isolation, 169 en-têtes autonomes, `check_deterministic_math` OK). Suite complète, ASan + UBSan et TSan : non
+lancés en local (la CI les fait).
 
 ## M10 lot L7c-3 : BVH, traceur CPU et lumière directe des lightmaps (REN-16, A138)
 
