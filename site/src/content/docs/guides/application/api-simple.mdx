@@ -530,6 +530,18 @@ caillou.setShadowMaxDistance(25.0f);         // au-delà de 25 m de la caméra, 
 setShadowMaxDistance(80.0f);                 // tous les objets de la scène (game.setShadowMaxDistance : du jeu)
 ```
 
+**Ombres douces** (M10 L4). `game.setSoftShadows(true)` (après `enableShadows`, à tout moment) donne aux ombres un bord net
+là où l'objet touche le sol et flou en s'en éloignant, d'autant plus que la lumière est grande (comme « Soft Shadows » d'Unity).
+La taille de la lumière porte les noms d'Unreal : `setSourceAngle` pour le soleil (diamètre apparent en degrés, 0,5357 par
+défaut), `setSourceRadius` pour les autres (mètres, 0,1 par défaut ; une lumière de surface prend sa vraie taille). Éteintes
+par défaut : elles coûtent plus cher au GPU (voir le guide des ombres).
+
+```cpp
+game.enableShadows().setSoftShadows(true);
+soleil.setSourceAngle(3.0f);                 // soleil voilé : ombres plus floues
+lampe.setSourceRadius(0.3f);                 // grosse ampoule
+```
+
 ### Drapeaux d'ombre
 
 `setShadow` prend des drapeaux que l'on combine avec `|`. **Seul ce qui est nommé change** : une sphère projette déjà son
@@ -948,10 +960,36 @@ void update(float) override
   plus proches d'abord). `Shadow::Cached`, `setShadowResolution` (chacune des six) et `setShadowPriority` marchent comme pour
   le soleil.
 - `setGlow(couleur, force)` : l'objet luit. Une forme luit par-dessus sa couleur (dessinée seule tant qu'elle luit) ; un modèle
-  : la lueur **remplace** celle de ses matériaux (`setGlow(Color::black, 0)` éteint une lanterne), `removeGlow()` la rend. Ce
-  qui luit n'éclaire pas les autres objets (il faudrait l'éclairage global) : posez une `pointLight` à côté si besoin.
+  : la lueur **remplace** celle de ses matériaux (`setGlow(Color::black, 0)` éteint une lanterne), `removeGlow()` la rend. Par
+  défaut, ce qui luit n'éclaire pas les autres objets ; `setEmissiveLighting(true)` le demande (voir la section suivante).
 - Bloom (le halo autour de ce qui luit) : `game.setBloom(Bloom::Auto)` par défaut, seulement quand quelque chose de visible
   luit ; une scène où rien ne luit donne exactement la même image qu'avec `Bloom::Off`. `Bloom::On` : toujours.
+
+## Objets lumineux qui éclairent (M10)
+
+```cpp
+void start() override
+{
+    plane({.size = {20, 1, 20}});                                       // le sol
+    // Un panneau lumineux au plafond qui éclaire la pièce : un seul choix, `true` à la fin de la lueur.
+    plane({.position = {0, 2.8f, 0}, .size = {2, 1, 1}, .glow = {Color::white, 3.0f, true}});
+    Entity braise = sphere({.position = {2, 0.2f, 0}, .size = {0.4f, 0.4f, 0.4f}, .glow = {Color::orange, 6.0f}});
+    braise.setEmissiveLighting(true);                                  // la même chose après coup
+    Entity lanterne = model("lanterne.glb", {.position = {-2, 1, 0}});
+    lanterne.setEmissiveLighting(true);                                // l'émission de ses matériaux éclaire aussi
+}
+```
+
+- Un seul réglage, oui ou non : `setEmissiveLighting(true)` (ou `Glow::emissiveLighting`), `false` par défaut. La couleur et la force sont
+  celles de la lueur (`setGlow`, ou l'émission des matériaux d'un modèle) ; plus l'objet est grand, plus il éclaire.
+- Le moteur pose à chaque image des lumières qui imitent la forme : un plan éclaire de ses faces, un cube de chacune de ses
+  six faces, une sphère depuis son centre, un modèle depuis là où sont ses parties qui luisent. Elles suivent l'objet quand il
+  bouge, change de lueur, est caché ou inactif (`setVisible(false)`, `setActive(false)` : il n'éclaire plus).
+- L'objet ne s'éclaire pas lui-même. Ces lumières **ne projettent pas d'ombre** : elles traversent les murs. Pour une vraie
+  lampe qui fait des ombres, ajoutez une lumière ponctuelle ou de surface.
+- Au plus 32 de ces lumières en tout (un cube en prend 6, un plan 2) : au-delà, les objets les moins lumineux sont ramenés à
+  une lumière ponctuelle, puis n'éclairent plus. Limites : un modèle complexe n'est qu'approché (le vrai rendu viendra avec
+  l'éclairage global) ; une texture d'émission compte par sa couleur moyenne.
 
 ## Lumières de surface : rectangle et disque (M10)
 

@@ -202,7 +202,9 @@ int main(int argc, char **argv)
             game.setGpuDriven(launchOptions.gpuDriven);
             game.setDebugView(launchOptions.debugView, launchOptions.freezeFrustum);
             game.setShadowsEnabled(launchOptions.shadows);
-            game.setShadowSettings(demo::shadowSettingsForQuality(launchOptions.shadowQuality));
+            orosmo::renderer::ShadowSettings shadowSettings = demo::shadowSettingsForQuality(launchOptions.shadowQuality);
+            shadowSettings.softShadows = launchOptions.softShadows; // M10 L4
+            game.setShadowSettings(shadowSettings);
             game.setPostMode(launchOptions.post);
             game.setAntiAliasing(launchOptions.antiAliasing);
             game.setLighting(launchOptions.lighting, launchOptions.pointLights);

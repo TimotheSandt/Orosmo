@@ -111,6 +111,64 @@ couche, 0 infraction d'isolation, 160 en-têtes autonomes) ; ASan + UBSan depuis
 aucun autre ici) appliqué aux quatre fichiers C++ neufs seulement (les fichiers existants ne sont pas au format de cette version :
 G135).
 
+## M10 lot L5 : objets lumineux qui éclairent (REN-43, A133)
+
+Branche `feat/M10-L5-objets-lumineux` (depuis `milestone/M10`, après L2 et L3), 2026-12-09. Linux x64, g++ 13.3, Mesa, Intel Arc,
+OpenGL 4.6 et Vulkan 1.3. **REN-43 : Absent → Partiel** (formes simples par les lumières de surface de L2, maillages quelconques
+approchés ; le reste par l'éclairage global, L6). Choix à confirmer : A133 ; limites : G930 à G934 ; G862 traité en partie.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Conversion forme → lumières | Fait | `include/orosmo/renderer/glow_light.hpp`, `src/renderer/glow_light.cpp` (`GlowSource`, `GlowShape`, `appendGlowLights`, `glowArea`, `glowPower`, `glowPointLight`) : plan et disque → lumières de surface à une face par face émettrice (deux dos à dos s'il est double face), cube → une par face, sphère → ponctuelle de même aire, maillage plat → rectangle à deux faces, autre → ponctuelle de même aire au centre de sa boîte ; suite `renderer/glow-light` (`tests/renderer/glow_light_tests.cpp`) : taille, orientation (tournée, étirée), aire (ellipsoïde à 1,1 %) |
+| Intensité | Fait | émission (couleur × force) = intensité des lumières de surface : un point blanc sous un plan reçoit émission × facteur de forme (à 3 % du rectangle de référence) ; sphère : émission × r² / d² (à 3 %, d = 1 à 3 m) ; ponctuelle de rayon équivalent pour un maillage (aire `Mesh::localArea`, déformée par \|det\|^(2/3)) |
+| Pas d'auto-éclairage | Fait | lumières à une face posées `kGlowLightOffset` × (1 + demi-taille) devant chaque face, tournées vers l'extérieur ; tests : apport nul (≤ 1e-6) en 54 points des six faces d'un cube tourné et étiré, et sur un plan (dedans, bord, coin, deux faces) ; GPU : le pixel du cube lumineux ne change pas (±2) quand son choix est activé. Les lumières ne projettent pas d'ombre (`ShadowMode::kNone`, G930) |
+| Budget et repli | Fait | `renderer::glowLights(sources, budget, out)` : une lumière par objet d'abord (puissance décroissante, ordre stable), puis la forme complète, sinon une ponctuelle de même aire, au-delà rien (`GlowLightStats`) ; cas « budget… » (15, 9, 4, 2, 0 lumières ; même entrée, mêmes lumières) ; `SceneRenderSystem::setEmissiveLightBudget` (32 par défaut), `SceneRenderStats::glowLights`, `emissiveReduced`, `emissiveDropped` |
+| Suivi à chaque image | Fait | `SceneRenderSystem::update` (`collectGlowSources`, `src/app/scene_render_system.cpp`) : `MeshRenderer::emissiveLighting` / `emissiveShape`, `AnimatedModelComponent::emissiveLighting` (réfléchis) ; lumières ajoutées après celles des `LightComponent` ; caché, inactif, sans lueur ou `kInstanced` : aucune |
+| Émission du matériau ou de sa carte | Fait (moyenne : G931) | `drawEmission` : lueur, ou facteur d'émission × `Texture::average()` de la carte (`include/orosmo/renderer/texture.hpp`, au plus 64 × 64 texels, RGBA8) ; `RenderModel::meshMaterial` ; cas GPU « a mesh knows its area and a texture its average colour » (Vulkan et OpenGL) |
+| API simple (un seul choix) | Fait | `Entity::setEmissiveLighting(bool)` / `emissiveLighting()`, `Scene::setEmissiveLighting` / `emissiveLightingOf`, `Glow::emissiveLighting` (`include/orosmo/app/simple.hpp`) ; refusé sur une lumière (message) |
+| Plan lumineux au-dessus d'un sol (OpenGL et Vulkan) | Fait | `tests/app/simple_glow_light_tests.cpp` (suite `app/simple/gpu`) : sol noir sans le choix (≤ 2/255 autour du panneau), éclairé avec (> 40/255), deux lumières ; déplacé, le sol s'assombrit, revenu, la même image ; `removeGlow`, `setVisible(false)`, `setActive(false)`, `setEmissiveLighting(false)` : noir ; `Glow::emissiveLighting` à la création ; cube qui rougit le sol ; panneau glTF qui émet (2 lumières) ; budget 2 puis 1 ; validation à 0 |
+| Désactivé par défaut (règle 2) | Fait | `emissiveLighting` faux par défaut : aucune source, aucune lumière ajoutée (`stats().emissiveLights == 0`) ; démo (n'active pas le choix) : Vulkan, « Vulkan validation: 0 error/warning message(s) » ; OpenGL : aucun message `GL_KHR_debug` |
+
+Commandes (2026-12-09, après fusion de `origin/milestone/M10` avec L1 et L3) :
+- `make demo-test TEST_ARGS='--test-case=*REN-43*'` : 9 cas (7 de `renderer/glow-light`, 2 de `app/simple/gpu`), OpenGL et Vulkan, verts.
+- `make demo-test` : **1314 cas, 1314 passés, 441 310 assertions** ; `test_game_static` OK.
+- ASan + UBSan : construit depuis un arbre propre, passage arrêté avant la fin (règle de l'auteur du 2026-12-09 : la suite complète et les sanitizers font foi en CI, 5 plateformes).
+- `make check` : vert (couches 0 violation, isolation des API 0 infraction, 162 en-têtes autonomes, maths déterministes, jeu statique).
+- `make all-debug` puis `apps/demo/bin/debug/main --headless --capture <dossier>` : « Vulkan validation: 0 error/warning message(s) » ;
+  `--api opengl` : aucun message.
+
+## M10 lot L4 : pénombre variable (PCSS, REN-09)
+
+Branche `feat/M10-L4-pcss` (depuis `milestone/M10`), 2026-12-09. Linux x64, g++ 13.3, Mesa 26.1.6, Intel Arc (MTL), OpenGL 4.6 et
+Vulkan. **REN-09 reste Partiel** : pénombre variable faite pour les quatre sortes de lumières ; ombres d'horizon non faites, aucun
+terrain ne les utilise (G953, pas de stub). Limites : G950 à G954 ; G156, G910, G923 et G924 mis à jour.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| PCSS : recherche des bloqueurs puis filtre de taille (récepteur − bloqueur) / bloqueur × source | Fait (médiane des bloqueurs, G950) | `shaders/rhi/shadow_receiver.glsl` `orosmoPcss`, `OrosmoPcssView`, `orosmoPcssBlocker`, `orosmoPcssMaxPenumbra`, `orosmoVogel` ; copies CPU `pcssPerspectivePenumbra`, `pcssPerspectiveBlocker`, `pcssOrthoPenumbra`, `pcssOrthoHeight`, `pcssMedianPenumbra`, `pcssFilterRadius`, `vogelDiskSample` (`include/orosmo/renderer/shadows.hpp`) ; suite `shadows-pcss` (4 cas sans GPU : formules, dichotomie, disque de Vogel, taille des sources) |
+| Soleil (cascades, taille angulaire), projecteurs, ponctuelles, lumières de surface | Fait | `ShadowGpuData::soft`, `softSun`, `spotSource`, `pointFaceParams[].w` (taille 15 872, `static_assert`) ; `pcssSourceRadius` (soleil 0,5357° par défaut, locale 0,1 m, rectangle : disque de même aire, disque : son rayon ; G910 en partie corrigé) ; suite `renderer/pcss` (OpenGL et Vulkan) : projecteur (bloqueur à 1 m : 0,125 m de pénombre, à 4 m : 0,625 m ; source 0,25 / 0,5 / 0,75 m : 0,375 / 0,625 / 0,906 m), soleil (10° : 0,125 m puis 0,4375 m ; 4° : 0,125 m), rectangle (0,5 m : 0,375 m ; 1,5 m : 1,19 m ; éteint : 0,25 m) |
+| Faces des ponctuelles : noyau dans la bande de garde | Fait | `pointShadowGuardTexels`, `pointShadowGuardOf`, `pointShadowKernelBound` (`src/renderer/shadows.cpp`), `ShadowFeature::pointGuardTexels` ; cas « PCSS point light… » : ombres nettes sous les sphères des six directions, aucun texel éclairé assombri aux arêtes du cube (255 à (±4, ±4), (±8, ±8), (±2,5, ±2,5)) |
+| Réglages globaux et par lumière | Fait | `ShadowSettings::softShadows` (éteint par défaut), `softSamples` (4–64), `softSearchSamples` (4–32), `softMaxRadius` (1–32 texels), `softRotate` ; `LightShadowParams::sourceRadius`, `sourceAngle` ; `LightComponent::sourceRadius`, `sourceAngle` (réfléchis) ; démo `--soft-shadows off\|on` (cas « launch options parse --soft-shadows… ») |
+| Éteint : image d'avant (règle 2) | Fait | cas « PCSS off… » (OpenGL et Vulkan : tailles de source sans effet, allumer puis éteindre redonne la même image) ; démo `--headless --capture` (`--ui off`, `--shadows on` et `off`, `--scene mixed --transparent-shadow dithered`) en OpenGL et Vulkan : `scene.png` identique au binaire d'avant le lot (écart max 0) |
+| Capacités (règle 11) | Fait | aucune capacité optionnelle : comparaisons de profondeur du cœur (échantillonneur `sampler2DShadow` déjà lié) ; aucun appel d'API graphique hors de `src/rhi/` (`make check`) |
+| API simple | Fait | `Game::setSoftShadows`, `Game::softShadows`, `Scene::setSourceRadius`, `Scene::setSourceAngle`, `Entity::setSourceRadius`, `Entity::setSourceAngle` (`include/orosmo/app/simple.hpp`, noms d'Unreal « Source Radius » / « Source Angle » et d'Unity « Soft Shadows ») ; échantillons selon `ShadowQuality` (Low 8/4, Medium 12/6, High 16/8) ; cas « M10-L4 soft shadows… » (`tests/app/simple_light_tests.cpp`, OpenGL et Vulkan) |
+| Coût GPU mesuré | Fait | cas « PCSS GPU cost… » (minuteries GPU du profileur, passe `scene`, 1280 × 720, soleil + projecteur + ponctuelle ombrés, médiane de 20 images attendues une à une) : **OpenGL** : PCF 7,2–7,6 ms ; PCSS bas (8 + 5 × 5) 10,5 ms ; haut (16 + 9 × 5) 12,3–13,0 ms. **Vulkan** : PCF 7,5–7,9 ms ; bas 13,1 ms ; haut 13,0–17,0 ms. Soit +40 à +120 % sur la passe de scène (G954) ; l'attente de chaque image fait baisser la fréquence du GPU : valeurs absolues plus hautes qu'en jeu, rapport significatif |
+| Ombres d'horizon pour le terrain | Absent (non demandé) | G953 : aucun terrain du dépôt ne les utilise (`orosmo::world` archivé, A37 ; `Scene::heightPlane` sans ombre) |
+| Documentation | Fait | `src/renderer/README.md` (paragraphe « Pénombre variable », section Ombres) ; site : `guides/rendu-3d/ombres.md` (« Pénombre variable (ombres douces) »), `guides/application/api-simple.mdx`, `reference/api-simple.md`, `interne/renderer.md` ; `docs/02` REN-09 |
+
+Commandes (Linux) : `make all-debug` sans avertissement ; tests du lot (construits sous le verrou, exécutés à part) : suites
+`shadows-pcss` et `renderer/pcss` **10 / 10 cas** (3 029 assertions sans le cas de coût, OpenGL et Vulkan, validation à 0), cas
+« M10-L4 soft shadows… » et « launch options parse --soft-shadows… » **2 / 2** ; `make check` vert (359 fichiers, 0 violation de
+couche, 0 infraction d'isolation, 161 en-têtes autonomes) ; démo `--headless --capture --shadows on --soft-shadows on` : Vulkan
+« 0 error/warning message(s) », OpenGL sans message, les deux images à 2/255 l'une de l'autre (6 pixels). Une suite complète
+locale, lancée pendant que trois autres lots testaient sur le même GPU, a donné 1315 / 1317 cas (2 échecs non identifiés, la
+sortie était filtrée) ; selon la règle du 2026-12-09, la suite complète et ASan + UBSan sont laissés à la CI (5 plateformes), qui
+fait foi.
+
+Corrections après la CI et la revue revuo de la PR #88 : seuil du test de pénombre de l'API simple ramené à 20 pixels (Mesa
+llvmpipe en change 30) ; `softSun.x` écrit aussi depuis la vue mobile des cascades ; `--soft-shadows` ignore la casse. Tests
+ciblés verts (`shadows-pcss` 4 cas, `M10-L4` API simple, options de la démo) et `make check` vert.
+
 ## M15 : site vitrine et documentation (A78, A114)
 
 Branche `feat/M15-site` (depuis `feat/API-28-29-integration`), 2026-12-04. Linux, Node 24.20.0, npm 11.19.0, Docker,

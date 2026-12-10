@@ -151,6 +151,9 @@ core::Result<> ShadowFeature::setSettings(const ShadowSettings &settings)
     s.maxPointShadows = std::min(s.maxPointShadows, kMaxPointShadows);
     s.dedicatedResolution = std::clamp(nextPowerOfTwo(s.dedicatedResolution), s.minTileSize, s.atlasSize);
     s.pcfRadius = std::clamp(s.pcfRadius, 0, 3);
+    s.softSamples = std::clamp(s.softSamples, 4u, 64u);
+    s.softSearchSamples = std::clamp(s.softSearchSamples, 4u, 32u);
+    s.softMaxRadius = std::isfinite(s.softMaxRadius) ? std::clamp(s.softMaxRadius, 1.0f, 32.0f) : 8.0f;
     for (std::uint32_t &interval : s.cascadeUpdateInterval)
     {
         interval = std::max(interval, 1u);
@@ -1361,6 +1364,29 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     return uploadFrame();
 }
 
+float pcssSourceRadius(const Light &light, float sourceRadius, float sourceAngle) noexcept
+{
+    const auto automatic = [](float v) { return !(v >= 0.0f) || !std::isfinite(v); };
+    if (light.type == LightType::kDirectional)
+    {
+        const float degrees = automatic(sourceAngle) ? kDefaultSourceAngleDegrees : std::min(sourceAngle, 30.0f);
+        return std::tan(glm::radians(0.5f * degrees));
+    }
+    if (!automatic(sourceRadius))
+    {
+        return sourceRadius;
+    }
+    if (light.type == LightType::kRect)
+    {
+        return std::sqrt(4.0f * light.halfWidth * light.halfHeight / glm::pi<float>()); // disque de même aire
+    }
+    if (light.type == LightType::kDisk)
+    {
+        return light.halfWidth;
+    }
+    return kDefaultSourceRadius;
+}
+
 void ShadowFeature::writeGpuData(const glm::vec3 &origin)
 {
     ShadowGpuData g{};
@@ -1368,6 +1394,21 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
     g.directional = {-1.0f, 0.0f, 0.0f, 0.0f};
     g.filter = {static_cast<float>(settings_.pcfRadius), settings_.constantBias, settings_.slopeBias, settings_.normalOffset};
     g.atlas = {1.0f / static_cast<float>(settings_.atlasSize), static_cast<float>(settings_.atlasSize), 0.0f, 0.0f};
+    if (settings_.softShadows)
+    {
+        g.soft = {static_cast<float>(settings_.softSamples), static_cast<float>(settings_.softSearchSamples), settings_.softMaxRadius,
+                  settings_.softRotate ? 1.0f : 0.0f};
+    }
+    // M10 L4 : rayon de la source de la lumière `index` (PCSS), lu dans la lumière actuelle et ses réglages.
+    const auto sourceOf = [this](std::size_t index)
+    {
+        if (!settings_.softShadows || lights_ == nullptr || index >= lights_->lights().size())
+        {
+            return 0.0f;
+        }
+        const LightShadowParams params = paramsFor(index);
+        return pcssSourceRadius(lights_->lights()[index], params.sourceRadius, params.sourceAngle);
+    };
     std::uint32_t spots = 0;
     std::uint32_t dedicated = 0;
     std::vector<std::pair<std::size_t, ShadowTileData>> localDedicated; // M10 L8 : (lumière, tuile), écrites après celles du soleil
@@ -1420,13 +1461,14 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
             const std::uint32_t face = rank * kPointShadowFaces + key.cascade;
             g.pointFaceRect[face] = rect;
             // Tangente du demi-angle relue dans la projection dessinée (1 / P[1][1]) : le récepteur projette exactement comme elle.
-            g.pointFaceParams[face] = {1.0f / drawn.projection[1][1], drawn.texelWorld, 1.0f, 0.0f};
+            g.pointFaceParams[face] = {1.0f / drawn.projection[1][1], drawn.texelWorld, 1.0f, sourceOf(key.light)};
         }
         else if (key.layer == 1)
         {
             if (!state.spot && key.cascade < kMaxShadowCascades)
             {
                 g.cascadeMoving[key.cascade] = {toAtlas * drawn.viewProjection * toWorld, rect, {drawn.texelWorld, inverseDepth, 1.0f, 0.0f}};
+                g.softSun.x = sourceOf(key.light); // revue #88 : aussi sans vue de cascade ordinaire dans views_
             }
             else if (const auto spot = spotOfLight.find(key.light); state.spot && spot != spotOfLight.end())
             {
@@ -1443,6 +1485,7 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
             g.cascadeMatrix[key.cascade] = toAtlas * state.renderedFit.viewProjection * toWorld;
             g.cascadeRect[key.cascade] = rect;
             g.cascadeParams[key.cascade] = {state.renderedFit.texelWorld, 1.0f / std::max(state.renderedFit.depthRange, 1e-6f), 1.0f, 0.0f};
+            g.softSun.x = sourceOf(key.light);
         }
         else if (state.spot && spots < kMaxSpotShadows)
         {
@@ -1455,6 +1498,7 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
             g.spotParams[spots] = {static_cast<float>(key.light), fit.nearPlane, fit.farPlane, fit.texelWorld}; // plans de la vue réellement dessinée
             g.spotPosition[spots] = glm::vec4(position - origin, state.params.fadeStart);
             g.spotDirection[spots] = glm::vec4(direction, state.params.fadeEnd);
+            g.spotSource[spots / 4][spots % 4] = sourceOf(key.light);
             spotOfLight[key.light] = spots;
             ++spots;
         }

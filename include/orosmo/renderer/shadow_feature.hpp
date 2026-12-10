@@ -88,7 +88,12 @@ struct alignas(16) ShadowGpuData
     glm::vec4 pointPosition[kMaxPointShadows];         // position (repère des shaders), début du fondu
     glm::vec4 pointParams[kMaxPointShadows];           // index de la lumière, proche, lointain, fin du fondu
     glm::vec4 pointFaceRect[kMaxPointShadowFaces];     // u0, v0, u1, v1
-    glm::vec4 pointFaceParams[kMaxPointShadowFaces];   // tangente du demi-angle, texel à 1 m, dessinée (0/1), 0
+    glm::vec4 pointFaceParams[kMaxPointShadowFaces];   // tangente du demi-angle, texel à 1 m, dessinée (0/1), rayon de la source (m, PCSS)
+    // M10 L4 : pénombre variable (PCSS). x : échantillons du filtre (0 : éteinte, PCF ordinaire), y : échantillons de la recherche des
+    // bloqueurs, z : rayon maximal du noyau (texels de l'atlas), w : 1 si le disque d'échantillons tourne par pixel.
+    glm::vec4 soft{0.0f};
+    glm::vec4 softSun{0.0f};                           // x : tangente du rayon apparent du soleil ; y, z, w : 0
+    glm::vec4 spotSource[kMaxSpotShadows / 4];         // rayon de la source (m) du projecteur s : spotSource[s / 4][s % 4]
     // Ombres dédiées : d'abord celles de la directionnelle (atlas.w, orthographiques), puis celles des projecteurs et des ponctuelles
     // (points.y, perspectives depuis la lumière, M10 L8) ; seules les premières sont envoyées.
     ShadowTileData dedicated[kMaxDedicatedShadows];
@@ -103,7 +108,8 @@ static_assert(sizeof(ShadowTileData) == 96 && offsetof(ShadowGpuData, cascadeMov
 static_assert(offsetof(ShadowGpuData, points) == 2608 && offsetof(ShadowGpuData, pointPosition) == 2624);
 static_assert(offsetof(ShadowGpuData, pointParams) == 2688);
 static_assert(offsetof(ShadowGpuData, pointFaceRect) == 2752 && offsetof(ShadowGpuData, pointFaceParams) == 3136);
-static_assert(offsetof(ShadowGpuData, dedicated) == 3520 && sizeof(ShadowGpuData) == 15808 && sizeof(ShadowGpuData) <= 16384);
+static_assert(offsetof(ShadowGpuData, soft) == 3520 && offsetof(ShadowGpuData, softSun) == 3536 && offsetof(ShadowGpuData, spotSource) == 3552);
+static_assert(offsetof(ShadowGpuData, dedicated) == 3584 && sizeof(ShadowGpuData) == 15872 && sizeof(ShadowGpuData) <= 16384);
 
 struct ShadowSettings
 {
@@ -131,7 +137,26 @@ struct ShadowSettings
     std::uint32_t maxPointShadows = kMaxPointShadows;
     // Côté d'une ombre dédiée (setCasterDedicated), par lumière ; jamais réduit : sans place, ombre ordinaire.
     std::uint32_t dedicatedResolution = 1024;
+    // M10 L4 (REN-09) : pénombre variable (PCSS). Éteinte par défaut (le PCF de `pcfRadius` reste, image inchangée). Allumée : le bord
+    // d'une ombre s'élargit avec la distance entre le bloqueur et le récepteur et avec la taille de la source
+    // (`LightShadowParams::sourceRadius`, `sourceAngle`), pour toutes les vues (cascades, ombres dédiées, projecteurs, faces de cube, lumières de
+    // surface). Recherche des bloqueurs ((`softSearchSamples` + 1) échantillons × (1 + kPcssSearchSteps) comparaisons), puis filtre de
+    // `softSamples` échantillons d'un disque de Vogel de rayon la pénombre, au moins `pcfRadius`, au plus `softMaxRadius` texels.
+    bool softShadows = false;
+    std::uint32_t softSamples = 16;       // 4 à 64
+    std::uint32_t softSearchSamples = 8;  // 4 à 32
+    float softMaxRadius = 8.0f;           // texels de l'atlas, 1 à 32 ; élargit la bande de garde des faces de cube (pointShadowGuardTexels)
+    bool softRotate = true;               // disque tourné par pixel (bruit fin, lissé par le TAA) ; faux : même motif partout
 };
+
+// M10 L4 : tailles de source par défaut (réglage négatif) : diamètre apparent du soleil (degrés, celui d'Unreal), rayon d'une lampe
+// ponctuelle ou d'un projecteur (m). Une lumière de surface prend sa vraie taille.
+inline constexpr float kDefaultSourceAngleDegrees = 0.5357f;
+inline constexpr float kDefaultSourceRadius = 0.1f;
+// Rayon de la source vu par le PCSS : tangente du demi-angle apparent pour une directionnelle (`sourceAngle`, degrés), rayon (m)
+// sinon (`sourceRadius`) ; négatif : la taille par défaut (ci-dessus) ou celle de la lumière de surface (disque de même aire pour un
+// rectangle). 0 : ombre nette.
+float pcssSourceRadius(const Light &light, float sourceRadius, float sourceAngle) noexcept;
 
 // Réglages d'une lumière (par index dans le LightManager).
 struct LightShadowParams
@@ -147,6 +172,11 @@ struct LightShadowParams
     // toutes les vues tiennent dans l'atlas. Sans effet sur une ombre omnidirectionnelle (une seule image par face, G922).
     bool splitMoving = false;
     std::uint32_t movingResolution = 0;
+    // M10 L4 : taille de la source pour la pénombre (PCSS, `ShadowSettings::softShadows`), noms d'Unreal. `sourceRadius` : rayon (m)
+    // d'une ponctuelle, d'un projecteur ou d'une lumière de surface ; `sourceAngle` : diamètre apparent (degrés) d'une directionnelle.
+    // Négatif : par défaut (pcssSourceRadius) ; 0 : ombre nette.
+    float sourceRadius = -1.0f;
+    float sourceAngle = -1.0f;
 };
 
 // Compteurs de la dernière image (outils de debug, mesures du cache).
@@ -371,8 +401,11 @@ class ShadowFeature : public RenderFeature
     };
 
     static constexpr std::uint32_t kCubeLayer = 2;
-    // REN-09 : bande de texels autour de la région dominante d'une face (PCF, marge du récepteur, arrondis).
-    std::uint32_t pointGuardTexels() const noexcept { return static_cast<std::uint32_t>(settings_.pcfRadius) + 2u; }
+    // REN-09 : bande de texels autour de la région dominante d'une face (PCF ou noyau du PCSS, marge du récepteur, arrondis).
+    std::uint32_t pointGuardTexels() const noexcept
+    {
+        return pointShadowGuardTexels(settings_.pcfRadius, settings_.softShadows, settings_.softMaxRadius);
+    }
     ShadowFeature(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines) : device_(device), library_(library), pipelines_(pipelines) {}
     core::Result<> createAtlases(const ShadowSettings &settings);
     void appendReceiverBindings(rhi::BindGroupDesc &desc, rhi::TextureHandle atlas) const;

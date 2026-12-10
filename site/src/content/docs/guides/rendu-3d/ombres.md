@@ -190,6 +190,41 @@ shadows->setCasterRevision(hero, poseHash);                                 // m
 - Coût mesuré (tests GPU `renderer/shadows-gpu`, 1280×720, huit images de 1024 redessinées à chaque image) : voir
   l'[état du projet](/projet/etat/).
 
+## Pénombre variable (ombres douces)
+
+Une vraie lumière a une taille : l'ombre d'un objet est nette là où il touche le sol et devient floue en s'en éloignant, d'autant
+plus que la lumière est grande. `softShadows` l'imite (PCSS, *percentage-closer soft shadows*) pour toutes les ombres : soleil,
+projecteurs, lumières ponctuelles et lumières de surface. Éteint par défaut : sans lui, l'image est exactement celle du PCF.
+
+```cpp
+rd::ShadowSettings settings;
+settings.softShadows = true;      // pénombre variable
+settings.softSamples = 16;        // échantillons du filtre (4 à 64)
+settings.softSearchSamples = 8;   // échantillons de la recherche des bloqueurs (4 à 32), cinq comparaisons chacun
+settings.softMaxRadius = 8.0f;    // rayon maximal du flou, en texels de l'atlas (1 à 32)
+shadows->setSettings(settings);
+
+// Taille de la source, par lumière (noms d'Unreal) : rayon en mètres, angle apparent du soleil en degrés.
+shadows->setLightParams(lampe, {.sourceRadius = 0.3f});   // ampoule de 30 cm de rayon
+shadows->setLightParams(soleil, {.sourceAngle = 2.0f});   // soleil voilé, 2° de diamètre apparent
+```
+
+| Lumière | Taille par défaut | Réglage |
+|---|---|---|
+| Soleil (directionnelle) | 0,5357° de diamètre apparent (le vrai soleil) | `sourceAngle` (degrés) |
+| Ponctuelle, projecteur | 0,1 m de rayon | `sourceRadius` (m) |
+| Rectangle, disque | sa vraie taille (un rectangle compte comme le disque de même aire) | `sourceRadius` la remplace |
+
+`0` donne une ombre nette. Le shader cherche d'abord les objets qui font de l'ombre autour du point (s'il n'y en a aucun, le point
+est éclairé et le calcul s'arrête), estime la largeur de la pénombre qu'ils donnent, puis floute l'ombre de cette largeur, au moins
+celle du PCF (`pcfRadius`), au plus `softMaxRadius`. Le motif d'échantillons tourne d'un pixel à l'autre (`softRotate`) : un bruit
+fin que l'anticrénelage temporel (TAA) lisse. Sur les faces d'une lumière ponctuelle, le flou reste dans la face (sa bande de garde
+s'élargit à `softMaxRadius`) : les arêtes du cube ne se voient pas.
+
+Coût (mesuré par les minuteries GPU du profileur, Intel Arc intégré, Mesa, 1280 × 720, un soleil, un projecteur et une
+ponctuelle ombrés) : la passe de scène passe d'environ 7,5 ms avec le PCF à 10,5–13 ms en qualité basse (8 échantillons de filtre,
+4 de recherche) et 12–17 ms en qualité haute (16 et 8), soit +40 à +120 %. La pénombre se règle donc par jeu, pas par défaut.
+
 ## Réglages
 
 | Option (`ShadowSettings`) | Type | Défaut | Effet |
@@ -212,6 +247,10 @@ shadows->setCasterRevision(hero, poseHash);                                 // m
 | `pointResolution` | `uint32_t` | `512` | Côté d'une face d'une lumière ponctuelle proche (six faces). |
 | `maxPointShadows` | `uint32_t` | `4` | Lumières ponctuelles (et projecteurs de plus de 85°) ombrées au plus. |
 | `dedicatedResolution` | `uint32_t` | `1024` | Côté d'une ombre dédiée, par lumière ; jamais réduit. |
+| `softShadows` | `bool` | `false` | Pénombre variable (PCSS) pour toutes les ombres. |
+| `softSamples`, `softSearchSamples` | `uint32_t` | `16`, `8` | Échantillons du filtre et de la recherche des bloqueurs. |
+| `softMaxRadius` | `float` | `8` | Rayon maximal du flou (texels de l'atlas). |
+| `softRotate` | `bool` | `true` | Motif tourné par pixel (bruit) ; `false` : le même partout. |
 
 Les réglages se passent à `ShadowFeature::create(..., settings)` ou à `setSettings`. Un changement de `atlasSize` recrée
 l'atlas : `receiverGroup()` change, et chaque maillage ou matériau doit être remis à jour (`PbrMaterial::rebuild`,
@@ -219,7 +258,7 @@ l'atlas : `receiverGroup()` change, et chaque maillage ou matériau doit être r
 
 Par lumière, `setLightParams(index, params)` règle `LightShadowParams` : `priority` (`0`, plus grand servi d'abord),
 `maxResolution` (`0` : celle par défaut ; par face pour une ponctuelle), et pour un projecteur ou une ponctuelle `spotNear` (`0.1`), `spotRange` (`30`), `fadeStart`
-(`40`) et `fadeEnd` (`50`, au-delà plus d'ombre).
+(`40`) et `fadeEnd` (`50`, au-delà plus d'ombre) ; avec `softShadows`, `sourceRadius` (m) et `sourceAngle` (degrés, soleil) : taille de la source (négatif : par défaut).
 
 ## Statistiques
 
@@ -253,7 +292,9 @@ seul. Un caster dont l'opacité s'anime doit être `kMovable`, sinon tout le cac
 
 - Pas d'ombres de contact ni de fondu entre cascades ; le cache d'une cascade est redessiné dès que la caméra bouge d'un
   texel.
-- Une seule lumière directionnelle ombrée ; pas de pénombre variable.
+- Une seule lumière directionnelle ombrée ; pas d'ombres d'horizon (aucun terrain du moteur ne les utilise).
+- Pénombre variable : flou borné à `softMaxRadius` texels ; toute source est vue comme un disque ; la recherche compte les
+  bloqueurs sans lire leur profondeur (pénombre médiane, pas moyenne).
 - Lumières ponctuelles : au plus quatre ombrées, une seule image par face (les deux résolutions ne s'appliquent pas) ; leurs
   plans (`spotNear`, `spotRange`) ne suivent pas la portée de la lumière.
 - Le mode `kBaked` n'a pas de cuisson : il retombe sur une ombre temps réel.

@@ -143,6 +143,61 @@ glm::vec3 pointFaceNdc(const glm::vec3 &fromLight, std::uint32_t face, float tan
 // (pyramide de 90 degrés) touche le cône. Une ponctuelle (ou un demi-angle d'au moins 180 degrés) : les six (kAllPointShadowFaces).
 std::uint32_t pointShadowFacesForCone(const glm::vec3 &direction, float halfAngle) noexcept;
 
+// ── Pénombre variable (PCSS, REN-09, M10 L4) ──────────────────────────────────────────────────────────────────────
+// Copies CPU (testées) des calculs de shaders/rhi/shadow_receiver.glsl. La pénombre est mesurée en texels de l'atlas au récepteur
+// (demi-largeur : rayon du noyau du filtre). L'atlas n'est lu que par l'échantillonneur de comparaison (le groupe 1 n'a plus de
+// liaison libre) : la recherche des bloqueurs ne lit pas leur profondeur, elle compte les échantillons plus proches qu'un seuil.
+// Pénombre médiane des bloqueurs par dichotomie : `kPcssSearchSteps` seuils successifs entre 0 et la pénombre maximale.
+inline constexpr std::uint32_t kPcssSearchSteps = 4;
+// Projecteur ou face de cube, source de rayon `radius` (m), récepteur et bloqueur à `receiver` et `blocker` m de la lumière le long de
+// l'axe de la vue, `texelAt1m` : côté d'un texel à 1 m. 0 si le bloqueur n'est pas entre la lumière et le récepteur.
+float pcssPerspectivePenumbra(float radius, float receiver, float blocker, float texelAt1m) noexcept;
+// Inverse : distance du bloqueur qui donne une pénombre de `texels` au récepteur (receiver pour 0).
+float pcssPerspectiveBlocker(float radius, float receiver, float texels, float texelAt1m) noexcept;
+// Soleil (cascades, ombres dédiées) : `tanAngle`, tangente du rayon apparent de la source ; `height` : distance du récepteur au
+// bloqueur vers la lumière (m) ; `texelWorld` : côté d'un texel (m).
+float pcssOrthoPenumbra(float tanAngle, float height, float texelWorld) noexcept;
+// Inverse : hauteur du bloqueur au-dessus du récepteur qui donne `texels`.
+float pcssOrthoHeight(float tanAngle, float texels, float texelWorld) noexcept;
+// Pénombre médiane (texels) : `occludedBeyond(w)` rend la part des échantillons de la zone de recherche dont le bloqueur donnerait une
+// pénombre d'au moins w (décroissante en w) ; `blockers` = occludedBeyond(0). Dichotomie de `steps` pas sur [0, maxTexels] ; 0 sans
+// bloqueur. Même suite d'opérations que le shader.
+template <typename OccludedBeyond>
+float pcssMedianPenumbra(OccludedBeyond &&occludedBeyond, float blockers, float maxTexels, std::uint32_t steps = kPcssSearchSteps)
+{
+    if (!(blockers > 0.0f) || !(maxTexels > 0.0f))
+    {
+        return 0.0f;
+    }
+    float lo = 0.0f;
+    float hi = maxTexels;
+    for (std::uint32_t s = 0; s < steps; ++s)
+    {
+        const float mid = 0.5f * (lo + hi);
+        if (occludedBeyond(mid) > 0.5f * blockers)
+        {
+            lo = mid;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return 0.5f * (lo + hi);
+}
+// Rayon du noyau du filtre (texels) : la pénombre bornée à [minTexels, maxTexels] (minTexels : rayon du PCF ordinaire).
+float pcssFilterRadius(float penumbra, float minTexels, float maxTexels) noexcept;
+// Échantillon `index` de `count` d'un disque de Vogel (spirale d'angle d'or, répartition proche d'un disque de Poisson) de rayon 1,
+// tourné de `rotation` radians (le shader tourne le disque par pixel : bruit au lieu de motifs).
+glm::vec2 vogelDiskSample(std::uint32_t index, std::uint32_t count, float rotation) noexcept;
+// Faces de cube : bande de garde (texels) autour de la région dominante. PCF : rayon + 2 ; PCSS : le rayon maximal du noyau (arrondi
+// au-dessus) + 2, pour que le noyau reste dans la face.
+std::uint32_t pointShadowGuardTexels(int pcfRadius, bool soft, float softMaxRadius) noexcept;
+// Bande de garde réelle d'une face de `resolution` texels de demi-angle de tangente `tanHalf` (pointShadowTanHalf la réduit sur une
+// petite tuile) et rayon de noyau qui n'en sort pas (empreinte bilinéaire comprise : garde − 1,5 texel, au moins 0).
+float pointShadowGuardOf(float resolution, float tanHalf) noexcept;
+float pointShadowKernelBound(float guardTexels) noexcept;
+
 // Ombre dédiée à un objet : projection orthographique cadrée sur sa sphère englobante (monde), vue depuis la lumière
 // directionnelle (`toLight`). Bord de 5 texels autour de la sphère (PCF et ancrage), centre ancré sur la grille de texels.
 ShadowViewFit fitSphere(const glm::vec3 &center, float radius, const glm::vec3 &toLight, std::uint32_t resolution) noexcept;

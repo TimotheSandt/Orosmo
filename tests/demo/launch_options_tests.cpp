@@ -289,6 +289,20 @@ TEST_SUITE("Demo launch options")
         Assert(!demo::parseLaunchOptions(2, missing).has_value(), "--shadow-quality without a value is refused");
     }
 
+    TEST_CASE("launch options parse --soft-shadows off|on; off by default (M10 L4)")
+    {
+        const char *none[] = {"Orosmo"};
+        Assert(!demo::parseLaunchOptions(1, none)->softShadows, "No soft shadows by default");
+        const char *on[] = {"Orosmo", "--soft-shadows", "on"};
+        Assert(demo::parseLaunchOptions(3, on)->softShadows, "--soft-shadows on");
+        const char *off[] = {"Orosmo", "--soft-shadows=off"};
+        Assert(!demo::parseLaunchOptions(2, off)->softShadows, "--soft-shadows=off");
+        const char *upper[] = {"Orosmo", "--soft-shadows=ON"};
+        Assert(demo::parseLaunchOptions(2, upper)->softShadows, "--soft-shadows=ON (case ignored like --vsync)");
+        const char *bad[] = {"Orosmo", "--soft-shadows", "maybe"};
+        Assert(!demo::parseLaunchOptions(3, bad).has_value(), "An unknown --soft-shadows value is refused");
+    }
+
     TEST_CASE("shadow quality presets fill the shadow settings (M8)")
     {
         const orosmo::renderer::ShadowSettings low = demo::shadowSettingsForQuality(demo::ShadowQuality::kLow);

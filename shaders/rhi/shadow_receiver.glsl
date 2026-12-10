@@ -43,7 +43,10 @@ layout(set = 1, binding = 7, std140) uniform OrosmoShadowBlock
     vec4 pointPosition[OROSMO_SHADOW_POINTS];          // xyz : position (repère des shaders), w : début du fondu
     vec4 pointParams[OROSMO_SHADOW_POINTS];            // x : index de la lumière, y : proche, z : lointain, w : fin du fondu
     vec4 pointFaceRect[OROSMO_SHADOW_POINT_FACES];     // face f de l'ombre p : p * 6 + f
-    vec4 pointFaceParams[OROSMO_SHADOW_POINT_FACES];   // x : tangente du demi-angle, y : texel à 1 m, z : 1 si dessinée
+    vec4 pointFaceParams[OROSMO_SHADOW_POINT_FACES];   // x : tangente du demi-angle, y : texel à 1 m, z : 1 si dessinée, w : rayon de la source (m)
+    vec4 soft;          // M10 L4 (PCSS) : x : échantillons du filtre (0 : éteinte), y : de la recherche, z : rayon maximal (texels), w : 1 si tourné
+    vec4 softSun;       // x : tangente du rayon apparent du soleil
+    vec4 spotSource[2]; // rayon de la source (m) du projecteur s : [s / 4][s % 4]
     OrosmoShadowTile dedicated[OROSMO_SHADOW_DEDICATED]; // directionnelle (atlas.w), puis lumières locales (points.y)
 } orosmoShadows;
 
@@ -59,24 +62,6 @@ bool orosmoInsideTile(vec2 uv, vec4 rect, float margin)
 float orosmoFade(float distanceToEye, float fadeStart, float fadeEnd)
 {
     return saturate((fadeEnd - distanceToEye) / max(fadeEnd - fadeStart, 1e-4));
-}
-
-// Visibilité dans une tuile orthographique (cascade ou ombre dédiée) ; 1 hors de la tuile. `extend` : l'ombre se prolonge au-delà de
-// la profondeur couverte (ombre dédiée, cadrée sur l'objet seul).
-float orosmoOrthoTile(mat4 matrix, vec4 rect, vec4 params, vec3 position, vec3 n, float nDotL, float margin, bool extend)
-{
-    const vec3 p = position + n * (orosmoShadows.filtering.w * params.x);
-    vec3 coord = (matrix * vec4(p, 1.0)).xyz;
-    if (!orosmoInsideTile(coord.xy, rect, margin) || coord.z < 0.0 || (!extend && coord.z > 1.0))
-    {
-        return 1.0;
-    }
-    coord.z -= shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * params.x * params.y;
-    if (extend)
-    {
-        coord.z = min(coord.z, 0.99999); // au-delà de la vue : derrière tout ce qu'elle contient, devant le fond effacé (1)
-    }
-    return shadowPcf(orosmoShadowAtlas, coord, vec2(orosmoShadows.atlas.x), int(orosmoShadows.filtering.x));
 }
 
 // REN-09 : faces d'un cube (+X, -X, +Y, -Y, +Z, -Z), même table que orosmo::renderer::pointFaceBasis ; face d'une direction :
@@ -97,6 +82,217 @@ int orosmoCubeFace(vec3 v)
         return v.y >= 0.0 ? 2 : 3;
     }
     return v.z >= 0.0 ? 4 : 5;
+}
+
+// ── M10 L4 (REN-09) : pénombre variable (PCSS) ─────────────────────────────────────────────────────────────────────────
+// Allumée quand soft.x > 0 (ShadowSettings::softShadows) ; sinon chaque vue garde son PCF (shadowPcf), à l'identique. L'atlas n'est
+// lu que par l'échantillonneur de comparaison (le groupe 1 n'a pas d'autre liaison libre) : la recherche des bloqueurs ne lit pas
+// leur profondeur, elle compte les échantillons plus proches qu'un seuil, et trouve la pénombre médiane des bloqueurs par dichotomie
+// (OROSMO_PCSS_STEPS seuils). Copies CPU des formules : shadows.hpp (pcssPerspectivePenumbra, pcssOrthoHeight, pcssMedianPenumbra,
+// vogelDiskSample, pointShadowKernelBound).
+#define OROSMO_PCSS_STEPS 4
+#define OROSMO_PCSS_ORTHO 0
+#define OROSMO_PCSS_SPOT 1
+#define OROSMO_PCSS_FACE 2
+
+// Vue lue par le PCSS : projection d'un point du repère des shaders en (u, v, profondeur linéaire), retour à la profondeur de l'atlas.
+struct OrosmoPcssView
+{
+    int kind;
+    mat4 matrix;      // orthographique : repère des shaders -> (u, v, z) ; projecteur : -> clip (u, v après division par w, w : profondeur)
+    vec3 origin;      // face : position de la lumière
+    int face;         // face : rang dans les tables du cube
+    float tanHalf;    // face
+    vec4 rect;        // tuile
+    float nearPlane;  // projecteur, face
+    float farPlane;
+    float texel;      // orthographique : côté d'un texel (m) ; projecteur, face : à 1 m
+    float depthRange; // orthographique : mètres couverts par z dans [0, 1]
+    float source;     // orthographique : tangente du rayon apparent de la source ; projecteur, face : rayon (m)
+    bool extend;      // orthographique : ombre prolongée au-delà de la profondeur couverte (ombre dédiée)
+};
+
+bool orosmoSoftShadows()
+{
+    return orosmoShadows.soft.x > 0.0;
+}
+
+OrosmoPcssView orosmoOrthoPcssView(mat4 matrix, vec4 rect, vec4 params, bool extend)
+{
+    return OrosmoPcssView(OROSMO_PCSS_ORTHO, matrix, vec3(0.0), 0, 1.0, rect, 0.0, 1.0, params.x, 1.0 / params.y, orosmoShadows.softSun.x, extend);
+}
+
+vec3 orosmoPcssProject(OrosmoPcssView v, vec3 p)
+{
+    if (v.kind == OROSMO_PCSS_ORTHO)
+    {
+        return (v.matrix * vec4(p, 1.0)).xyz;
+    }
+    if (v.kind == OROSMO_PCSS_SPOT)
+    {
+        const vec4 clip = v.matrix * vec4(p, 1.0);
+        return vec3(clip.xy / clip.w, clip.w);
+    }
+    const vec3 q = p - v.origin;
+    const float depth = dot(q, kOrosmoCubeForward[v.face]);
+    const vec2 ndc = vec2(dot(q, kOrosmoCubeRight[v.face]), dot(q, kOrosmoCubeUp[v.face])) / (depth * v.tanHalf);
+    return vec3(mix(v.rect.x, v.rect.z, 0.5 + 0.5 * ndc.x), mix(v.rect.y, v.rect.w, 0.5 - 0.5 * ndc.y), depth);
+}
+
+// Profondeur linéaire -> profondeur comparée dans l'atlas (projecteur et face : même formule que le PCF).
+float orosmoPcssRef(OrosmoPcssView v, float depth)
+{
+    if (v.kind == OROSMO_PCSS_ORTHO)
+    {
+        return v.extend ? min(depth, 0.99999) : depth;
+    }
+    const float d = max(depth, v.nearPlane);
+    return v.farPlane * (d - v.nearPlane) / (d * (v.farPlane - v.nearPlane));
+}
+
+// Côté d'un texel au récepteur (m).
+float orosmoPcssWorldTexel(OrosmoPcssView v, float depth)
+{
+    return v.kind == OROSMO_PCSS_ORTHO ? v.texel : v.texel * depth;
+}
+
+// Profondeur d'un bloqueur qui donnerait une pénombre de `texels` au récepteur de profondeur `depth` (pcssOrthoHeight,
+// pcssPerspectiveBlocker).
+float orosmoPcssBlocker(OrosmoPcssView v, float depth, float texels)
+{
+    if (v.kind == OROSMO_PCSS_ORTHO)
+    {
+        return depth - texels * v.texel / (v.source * v.depthRange);
+    }
+    return depth / (1.0 + texels * v.texel * depth / v.source);
+}
+
+// Pénombre d'un bloqueur à la profondeur la plus proche de la lumière que la vue contient (début de la vue, plan proche).
+float orosmoPcssMaxPenumbra(OrosmoPcssView v, float depth)
+{
+    if (v.kind == OROSMO_PCSS_ORTHO)
+    {
+        return v.source * max(depth, 0.0) * v.depthRange / v.texel;
+    }
+    return v.source * max(depth - v.nearPlane, 0.0) / (v.nearPlane * v.texel * depth);
+}
+
+// Bruit par pixel (« interleaved gradient noise ») : angle du disque d'échantillons.
+float orosmoPcssNoise(vec2 pixel)
+{
+    return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
+}
+
+vec2 orosmoVogel(int index, int count, float rotation)
+{
+    const float r = sqrt((float(index) + 0.5) / float(count));
+    const float theta = float(index) * 2.39996323 + rotation;
+    return r * vec2(cos(theta), sin(theta));
+}
+
+// Visibilité PCSS au point `p` (repère des shaders, déjà décalé le long de la normale `n`) de profondeur linéaire `depth` (biais
+// compris). Noyau de rayon la pénombre médiane des bloqueurs, borné à [minRadius, maxRadius] texels ; sans pénombre possible (source
+// nulle, récepteur collé à la lumière) : le PCF ordinaire.
+float orosmoPcss(OrosmoPcssView v, vec3 p, vec3 n, float depth, float minRadius, float maxRadius)
+{
+    const float texel = orosmoShadows.atlas.x;
+    const vec3 base = orosmoPcssProject(v, p);
+    const vec2 uv = base.xy;
+    const float wMax = min(maxRadius, orosmoPcssMaxPenumbra(v, depth));
+    if (!(v.source > 0.0) || !(wMax > minRadius))
+    {
+        return shadowPcf(orosmoShadowAtlas, vec3(uv, orosmoPcssRef(v, depth)), vec2(texel), int(orosmoShadows.filtering.x));
+    }
+    const vec2 lo = v.rect.xy + vec2(0.5 * texel);
+    const vec2 hi = v.rect.zw - vec2(0.5 * texel);
+    // Plan du récepteur : variation de la profondeur linéaire par unité d'uv (différences finies le long de deux tangentes longues
+    // d'un texel) ; chaque échantillon est comparé à la profondeur du plan sous lui, pas à celle du centre (sinon : acné sur les pentes
+    // dès que le noyau dépasse le biais de pente). Bornée à une pente de 10, comme shadowSlopeBias.
+    const vec3 t1 = normalize(cross(n, abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    const vec3 t2 = cross(n, t1);
+    const float step = orosmoPcssWorldTexel(v, depth);
+    const vec3 a = orosmoPcssProject(v, p + t1 * step) - base;
+    const vec3 b = orosmoPcssProject(v, p + t2 * step) - base;
+    const float det = a.x * b.y - a.y * b.x;
+    vec2 gradient = vec2(0.0);
+    if (abs(det) > 1e-20)
+    {
+        gradient = vec2(a.z * b.y - a.y * b.z, a.x * b.z - a.z * b.x) / det;
+    }
+    const float maxSlope = 10.0 * (v.kind == OROSMO_PCSS_ORTHO ? v.texel / v.depthRange : step) / texel;
+    const float slope = length(gradient);
+    if (slope > maxSlope)
+    {
+        gradient *= maxSlope / slope;
+    }
+    const float angle = orosmoShadows.soft.w > 0.0 ? 6.28318531 * orosmoPcssNoise(gl_FragCoord.xy) : 0.0;
+    const int searchCount = int(orosmoShadows.soft.y);
+    // Bloqueurs : part des échantillons de la zone (rayon wMax) plus proches que le récepteur. Aucun : éclairé. L'échantillon 0 est
+    // le point lui-même (un petit bloqueur juste au-dessus n'échappe pas à une zone large et peu échantillonnée), puis le disque.
+    float blockers = 0.0;
+    for (int i = 0; i <= searchCount; ++i)
+    {
+        const vec2 o = i == 0 ? vec2(0.0) : orosmoVogel(i - 1, searchCount, angle) * (wMax * texel);
+        blockers += 1.0 - texture(orosmoShadowAtlas, vec3(clamp(uv + o, lo, hi), orosmoPcssRef(v, depth + dot(gradient, o))));
+    }
+    blockers /= float(searchCount + 1);
+    if (blockers <= 0.0)
+    {
+        return 1.0;
+    }
+    // Pénombre médiane : la moitié des bloqueurs donnent une pénombre d'au moins `mid` ?
+    float low = 0.0;
+    float high = wMax;
+    for (int s = 0; s < OROSMO_PCSS_STEPS; ++s)
+    {
+        const float mid = 0.5 * (low + high);
+        float beyond = 0.0;
+        for (int i = 0; i <= searchCount; ++i)
+        {
+            const vec2 o = i == 0 ? vec2(0.0) : orosmoVogel(i - 1, searchCount, angle) * (wMax * texel);
+            const float threshold = orosmoPcssBlocker(v, depth + dot(gradient, o), mid);
+            beyond += 1.0 - texture(orosmoShadowAtlas, vec3(clamp(uv + o, lo, hi), orosmoPcssRef(v, threshold)));
+        }
+        if (beyond / float(searchCount + 1) > 0.5 * blockers)
+        {
+            low = mid;
+        }
+        else
+        {
+            high = mid;
+        }
+    }
+    const float radius = clamp(0.5 * (low + high), minRadius, wMax);
+    const int count = int(orosmoShadows.soft.x);
+    float lit = 0.0;
+    for (int i = 0; i < count; ++i)
+    {
+        const vec2 o = orosmoVogel(i, count, angle) * (radius * texel);
+        lit += texture(orosmoShadowAtlas, vec3(clamp(uv + o, lo, hi), orosmoPcssRef(v, depth + dot(gradient, o))));
+    }
+    return lit / float(count);
+}
+
+// Visibilité dans une tuile orthographique (cascade ou ombre dédiée) ; 1 hors de la tuile. `extend` : l'ombre se prolonge au-delà de
+// la profondeur couverte (ombre dédiée, cadrée sur l'objet seul).
+float orosmoOrthoTile(mat4 matrix, vec4 rect, vec4 params, vec3 position, vec3 n, float nDotL, float margin, bool extend)
+{
+    const vec3 p = position + n * (orosmoShadows.filtering.w * params.x);
+    vec3 coord = (matrix * vec4(p, 1.0)).xyz;
+    if (!orosmoInsideTile(coord.xy, rect, margin) || coord.z < 0.0 || (!extend && coord.z > 1.0))
+    {
+        return 1.0;
+    }
+    coord.z -= shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * params.x * params.y;
+    if (orosmoSoftShadows())
+    {
+        return orosmoPcss(orosmoOrthoPcssView(matrix, rect, params, extend), p, n, coord.z, orosmoShadows.filtering.x, orosmoShadows.soft.z);
+    }
+    if (extend)
+    {
+        coord.z = min(coord.z, 0.99999); // au-delà de la vue : derrière tout ce qu'elle contient, devant le fond effacé (1)
+    }
+    return shadowPcf(orosmoShadowAtlas, coord, vec2(orosmoShadows.atlas.x), int(orosmoShadows.filtering.x));
 }
 
 // Visibilité d'une ombre omnidirectionnelle (rang `p`) : la face qui contient le point (décalé le long de la normale), projetée
@@ -131,6 +327,16 @@ float orosmoPointShadow(int p, vec3 position, vec3 n, vec3 eye, float margin, in
     }
     const float faceTexel = faceParams.y * faceDepth;
     const float d = max(faceDepth - shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * faceTexel, params.y);
+    if (orosmoSoftShadows())
+    {
+        // M10 L4 : le noyau reste dans la bande de garde de la face (pointShadowGuardOf, pointShadowKernelBound) : aucune lecture
+        // dans la tuile voisine de l'atlas, aucune fuite aux arêtes du cube.
+        const float guard = 0.5 * (rect.z - rect.x) * orosmoShadows.atlas.y * (1.0 - 1.0 / faceParams.x);
+        const float bound = min(orosmoShadows.soft.z, max(guard - 1.5, 0.0));
+        const OrosmoPcssView view = OrosmoPcssView(OROSMO_PCSS_FACE, mat4(1.0), origin, face, faceParams.x, rect, params.y, params.z,
+                                                   faceParams.y, 1.0, faceParams.w, false);
+        return mix(1.0, orosmoPcss(view, origin + q, n, d, min(orosmoShadows.filtering.x, bound), bound), fade);
+    }
     const float ref = params.z * (d - params.y) / (d * (params.z - params.y));
     return mix(1.0, shadowPcf(orosmoShadowAtlas, vec3(uv, ref), vec2(orosmoShadows.atlas.x), radius), fade);
 }
@@ -203,7 +409,10 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
                 continue;
             }
             coord.z -= shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * params.x * params.y;
-            visibility = shadowPcf(orosmoShadowAtlas, coord, texel, radius);
+            visibility = orosmoSoftShadows()
+                             ? orosmoPcss(orosmoOrthoPcssView(orosmoShadows.cascadeMatrix[c], orosmoShadows.cascadeRect[c], params, false), p, n,
+                                          coord.z, orosmoShadows.filtering.x, orosmoShadows.soft.z)
+                             : shadowPcf(orosmoShadowAtlas, coord, texel, radius);
             break;
         }
         // Deux résolutions : à l'ombre si l'une des deux images le dit. L'image des casters mobiles a son propre cadrage : la
@@ -266,7 +475,12 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
         const float d = max(dot(p - origin, axis) - shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * texelWorld,
                             params.y);
         const float ref = params.z * (d - params.y) / (d * (params.z - params.y));
-        float visibility = shadowPcf(orosmoShadowAtlas, vec3(uv, ref), texel, radius);
+        const float source = orosmoShadows.spotSource[s / 4][s % 4];
+        float visibility = orosmoSoftShadows() ? orosmoPcss(OrosmoPcssView(OROSMO_PCSS_SPOT, orosmoShadows.spotMatrix[s], origin, 0, 1.0,
+                                                                           orosmoShadows.spotRect[s], params.y, params.z, params.w, 1.0,
+                                                                           source, false),
+                                                            p, n, d, orosmoShadows.filtering.x, orosmoShadows.soft.z)
+                                               : shadowPcf(orosmoShadowAtlas, vec3(uv, ref), texel, radius);
         const OrosmoShadowTile moving = orosmoShadows.spotMoving[s];
         // Deux résolutions : image des casters mobiles, comparée dans SA pose (sous budget, les deux images peuvent dater
         // d'instants différents) : le w de son clip est la profondeur le long de son axe.
@@ -281,7 +495,11 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
                 const float dm = max(movingClip.w - shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * movingTexel,
                                      moving.params.y);
                 const float movingRef = moving.params.z * (dm - moving.params.y) / (dm * (moving.params.z - moving.params.y));
-                visibility = min(visibility, shadowPcf(orosmoShadowAtlas, vec3(movingClip.xy / movingClip.w, movingRef), texel, radius));
+                visibility = min(visibility, orosmoSoftShadows()
+                                                 ? orosmoPcss(OrosmoPcssView(OROSMO_PCSS_SPOT, moving.matrix, origin, 0, 1.0, moving.rect,
+                                                                             moving.params.y, moving.params.z, moving.params.x, 1.0, source, false),
+                                                              q, n, dm, orosmoShadows.filtering.x, orosmoShadows.soft.z)
+                                                 : shadowPcf(orosmoShadowAtlas, vec3(movingClip.xy / movingClip.w, movingRef), texel, radius));
             }
         }
         return min(mix(1.0, visibility, fade), dedicated);

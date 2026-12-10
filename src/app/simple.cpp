@@ -22,6 +22,7 @@
 #include <orosmo/platform/window.hpp>
 #include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/camera.hpp>
+#include <orosmo/renderer/glow_light.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
@@ -356,6 +357,11 @@ namespace
 {
 constexpr float kDeadZone = 0.2f;
 constexpr int kCube = 0, kSphere = 1, kPlane = 2;
+// M10 L5 (REN-43) : the shape the lights of a glowing shape copy (`MeshRenderer::emissiveShape`).
+constexpr rd::GlowShape emissiveShapeOf(int kind) noexcept
+{
+    return kind == kCube ? rd::GlowShape::kBox : kind == kSphere ? rd::GlowShape::kSphere : rd::GlowShape::kPlane;
+}
 // API-26 : what a shape is, for its mesh : kind, size, colour (`Scene::Owned::Key`).
 using ShapeKey = std::tuple<int, float, float, float, float, float, float, float>;
 const char *const kFixedSystem = "oro.fixedUpdate";
@@ -397,9 +403,18 @@ glm::vec4 sphereOfModel(const orosmo::assets::Model &model)
     return glm::vec4((low + high) * 0.5f, std::max(glm::length(high - low) * 0.5f, 0.01f));
 }
 
-rd::ShadowSettings shadowSettings(ShadowQuality quality)
+// M10 L4 : the soft shadows (PCSS) of `Game::setSoftShadows`, their samples following the quality.
+void softShadowSettings(rd::ShadowSettings &settings, ShadowQuality quality, bool soft)
+{
+    settings.softShadows = soft;
+    settings.softSamples = quality == ShadowQuality::Low ? 8u : quality == ShadowQuality::Medium ? 12u : 16u;
+    settings.softSearchSamples = quality == ShadowQuality::Low ? 4u : quality == ShadowQuality::Medium ? 6u : 8u;
+}
+
+rd::ShadowSettings shadowSettings(ShadowQuality quality, bool soft)
 {
     rd::ShadowSettings settings{};
+    softShadowSettings(settings, quality, soft);
     if (quality == ShadowQuality::High)
         return settings;
     const bool low = quality == ShadowQuality::Low;
@@ -687,6 +702,33 @@ Game &Game::enableShadows(ShadowQuality quality)
     shadowQuality_ = quality;
     shadowQualityAsked_ = true;
     return *this;
+}
+
+Game &Game::setSoftShadows(bool on)
+{
+    softShadows_ = on;
+    applySoftShadows();
+    return *this;
+}
+
+// M10 L4 : the shadows of the application (when this game asked for them) follow `setSoftShadows` ; before `attach`, kept for it.
+void Game::applySoftShadows()
+{
+    if (app_ == nullptr)
+        return;
+    rd::ShadowFeature *shadows = shadowQualityAsked_ ? app_->shadows() : nullptr;
+    if (shadows == nullptr)
+    {
+        if (softShadows_)
+            LOG_WARNING("setSoftShadows: call game.enableShadows() first (before run) : no shadow to soften");
+        return;
+    }
+    if (shadows->settings().softShadows == softShadows_)
+        return;
+    rd::ShadowSettings settings = shadows->settings();
+    softShadowSettings(settings, shadowQuality_, softShadows_);
+    if (auto set = shadows->setSettings(settings); !set)
+        LOG_WARNING("setSoftShadows: ", set.error().message);
 }
 
 Game &Game::enableReflections(ReflectionQuality quality)
@@ -989,7 +1031,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     // Only when this game asked for a quality (`enableShadows`) : an application given with its own settings keeps them.
     if (rd::ShadowFeature *shadows = shadowQualityAsked_ ? app_->shadows() : nullptr)
     {
-        if (auto set = shadows->setSettings(shadowSettings(shadowQuality_)); !set) // before any shape reads the receiver group
+        if (auto set = shadows->setSettings(shadowSettings(shadowQuality_, softShadows_)); !set) // before any shape reads the receiver group
             fail("shadows: " + set.error().message);
     }
     startServices();
@@ -1604,6 +1646,7 @@ Entity Game::spawnWithTexture(Scene &owner, int kind, const Shape &shape, std::s
     app::MeshRenderer renderer;
     renderer.mesh = *mesh;
     renderer.castShadows = app_->shadows() != nullptr && kind != kPlane;
+    renderer.emissiveShape = emissiveShapeOf(kind); // M10 L5
     const Entity entity = track(owner, spawnHere(renderer, at(shape.position)));
     if (entity == scn::kNullEntity)
         (void)app_->resources().meshes.remove(*mesh);
@@ -1726,8 +1769,14 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
         }
     }
     // API-40 : `Shape::glow`, as `setGlow` (a plain shape that glows is drawn alone).
-    const auto glowing = [&owner, &shape](Entity made) {
-        if (made.isNull() || shape.glow.strength == 0.0f)
+    // M10 L5 : `Glow::emissiveLighting`, as `setEmissiveLighting`.
+    const auto glowing = [this, &owner, &shape](Entity made) {
+        if (made.isNull())
+            return made;
+        if (shape.glow.emissiveLighting)
+            if (app::MeshRenderer *renderer = app_->world().get(made, app_->components().mesh))
+                renderer->emissiveLighting = true;
+        if (shape.glow.strength == 0.0f)
             return made;
         const Glow &g = shape.glow;
         if (!std::isfinite(g.strength) || g.strength < 0.0f || !std::isfinite(g.color.r) || !std::isfinite(g.color.g) || !std::isfinite(g.color.b))
@@ -1755,6 +1804,7 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
     app::MeshRenderer renderer;
     renderer.mesh = handle;
     renderer.castShadows = casts;
+    renderer.emissiveShape = emissiveShapeOf(kind); // M10 L5
     if (instanced)
         drawInstanced(renderer, handle, kind, key);
     const Entity entity = track(owner, spawnHere(renderer, at(shape.position)));
@@ -2809,6 +2859,31 @@ void Scene::setGlow(Entity object, Color color, float strength)
         LOG_WARNING("setGlow: this object does not exist or is not a shape or a model");
 }
 
+// M10 L5 (REN-43) : the glow of a shape or a model lights the other objects too (`SceneRenderSystem`, renderer::glowLights).
+void Scene::setEmissiveLighting(Entity object, bool lights)
+{
+    if (!allowedHere("setEmissiveLighting") || later(object, [object, lights](Scene &s) { s.setEmissiveLighting(object, lights); }))
+        return;
+    scn::World &world = app().world();
+    if (app::AnimatedModelComponent *model = world.get(object, app().components().animatedModel))
+        model->emissiveLighting = lights;
+    else if (app::MeshRenderer *mesh = world.get(object, app().components().mesh))
+        mesh->emissiveLighting = lights;
+    else
+        LOG_WARNING("setEmissiveLighting: this object does not exist or is not a shape or a model");
+}
+
+bool Scene::emissiveLightingOf(Entity object) const
+{
+    if (!allowedHere("emissiveLightingOf"))
+        return false;
+    const scn::World &world = std::as_const(game_->app_->world());
+    if (const app::AnimatedModelComponent *model = world.get(object, game_->app_->components().animatedModel))
+        return model->emissiveLighting;
+    const app::MeshRenderer *mesh = world.get(object, game_->app_->components().mesh);
+    return mesh != nullptr && mesh->emissiveLighting;
+}
+
 void Scene::setRoughness(Entity shape, float roughness)
 {
     if (!allowedHere("setRoughness") || later(shape, [shape, roughness](Scene &s) { s.setRoughness(shape, roughness); }))
@@ -3620,6 +3695,30 @@ void Scene::setShadowPriority(Entity light, int priority)
             component->shadowPriority = priority;
 }
 
+void Scene::setSourceRadius(Entity light, float metres)
+{
+    if (!std::isfinite(metres))
+    {
+        LOG_WARNING("setSourceRadius: the radius must be finite (nothing changed)");
+        return;
+    }
+    if (allowedHere("setSourceRadius"))
+        if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setSourceRadius"))
+            component->sourceRadius = metres < 0.0f ? -1.0f : metres;
+}
+
+void Scene::setSourceAngle(Entity sun, float degrees)
+{
+    if (!std::isfinite(degrees))
+    {
+        LOG_WARNING("setSourceAngle: the angle must be finite (nothing changed)");
+        return;
+    }
+    if (allowedHere("setSourceAngle"))
+        if (app::LightComponent *component = componentOf(app(), app().components().light, sun, "setSourceAngle"))
+            component->sourceAngle = degrees < 0.0f ? -1.0f : degrees;
+}
+
 void Scene::setShadowMaxDistance(Entity object, float metres)
 {
     if (allowedHere("setShadowMaxDistance") && !later(object, [object, metres](Scene &s) { s.setShadowMaxDistance(object, metres); }))
@@ -4013,6 +4112,17 @@ Entity Entity::setMetallic(float metallic) const
         s->setMetallic(*this, metallic);
     return *this;
 }
+Entity Entity::setEmissiveLighting(bool lights) const
+{
+    if (Scene *s = scene("setEmissiveLighting"))
+        s->setEmissiveLighting(*this, lights);
+    return *this;
+}
+bool Entity::emissiveLighting() const
+{
+    Scene *s = scene("emissiveLighting");
+    return s != nullptr && s->emissiveLightingOf(*this);
+}
 Entity Entity::removeGlow() const
 {
     if (Scene *s = scene("removeGlow"))
@@ -4047,6 +4157,18 @@ Entity Entity::setShadowPriority(int priority) const
 {
     if (Scene *s = scene("setShadowPriority"))
         s->setShadowPriority(*this, priority);
+    return *this;
+}
+Entity Entity::setSourceRadius(float metres) const
+{
+    if (Scene *s = scene("setSourceRadius"))
+        s->setSourceRadius(*this, metres);
+    return *this;
+}
+Entity Entity::setSourceAngle(float degrees) const
+{
+    if (Scene *s = scene("setSourceAngle"))
+        s->setSourceAngle(*this, degrees);
     return *this;
 }
 Entity Entity::setShadowMaxDistance(float metres) const

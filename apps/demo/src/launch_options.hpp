@@ -150,6 +150,8 @@ struct LaunchOptions
     bool shadows = false;
     // --shadow-quality low|medium|high (M8) : préréglage des ombres. high (défaut) : ShadowSettings{}, captures inchangées.
     ShadowQuality shadowQuality = ShadowQuality::kHigh;
+    // --soft-shadows off|on (M10 L4, REN-09) : pénombre variable (PCSS, ShadowSettings::softShadows). off (défaut) : captures inchangées.
+    bool softShadows = false;
     // --post none|hdr|bloom|full (défaut : none, captures de référence inchangées).
     PostMode post = PostMode::kNone;
     // --aa none|fxaa|smaa|taa (REN-19) : anticrénelage. none (défaut) : aucun plugin, captures de référence inchangées.
