@@ -46,6 +46,12 @@ inline constexpr float kLightMaxRange = 1.0e6f;
 float lightRange(const Light &light) noexcept;
 // Atténuation fenêtrée (1 - (d / portée)⁴)² / (a d² + b d + 1), nulle à partir de la portée. Référence de lights.glsl.
 float lightAttenuation(float distance, float a, float b, float range) noexcept;
+// REN-05 (M10 bis L6, G166) : borne de culling d'un projecteur contre une boîte [lo, hi] du même repère (light_clusters.comp, qui
+// fait le même calcul) : sphère de portée contre la boîte, puis cône (demi-angle acos(outerCone), sommet `position`, axe `direction`)
+// contre la sphère englobante de la boîte (distance signée au cône, « Cull that cone », B. Wronski 2017), et demi-espace derrière le
+// sommet pour un cône de moins de 90°. Conservatif : faux seulement si aucun point de la boîte ne reçoit de lumière (spotCone de
+// lights.glsl est nul hors du cône extérieur). Cône inversé (innerCone < outerCone) ou direction nulle : sphère seule.
+bool spotLightTouchesBox(const Light &light, const glm::vec3 &lo, const glm::vec3 &hi) noexcept;
 
 struct ForwardPlusSettings
 {
