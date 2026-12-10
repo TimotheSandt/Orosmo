@@ -27,6 +27,6 @@ de debug, `--debug-view uv2`, les affiche en couleur sur un damier.
 
 ## Vérifications
 
-Les tests rastérisent les charts sur le processeur : aucun recouvrement, marge respectée, et la même image sous Vulkan et sous
-OpenGL. Deux générations donnent les mêmes octets sur une même plateforme ; entre plateformes, ce n'est pas encore garanti
+Les tests rastérisent les charts sur le processeur : aucun recouvrement, marge respectée. Un autre test lit la vue `uv2` dans
+l'image rendue : mêmes couleurs sous Vulkan et sous OpenGL. Deux générations donnent les mêmes octets sur une même plateforme ; entre plateformes, ce n'est pas encore garanti
 (G1006).
