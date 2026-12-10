@@ -58,6 +58,7 @@ struct ShaderReflection
     std::vector<ReflectedMember> pushConstantMembers; // API-42 : membres du bloc, par décalage croissant
     std::array<std::uint32_t, 3> localSize{0, 0, 0}; // compute
     std::uint32_t colorOutputs = 0;         // fragment : nombre de sorties couleur
+    bool rayQuery = false;                  // EXT-03 : le SPIR-V déclare la capacité RayQueryKHR (GL_EXT_ray_query)
 };
 
 struct CompiledShader
@@ -89,6 +90,8 @@ struct CompileOptions
 
 // Compile du GLSL 450 en SPIR-V et le réfléchit. Erreurs : kParse (message du compilateur avec fichier:ligne), kInvalidArgument
 // (liaison hors des trois groupes, textures et échantillonneurs séparés non pris en charge).
+// Cible : Vulkan 1.1, SPIR-V 1.3. EXT-03 : un shader dont le source prétraité active `GL_EXT_ray_query` (`#extension`) vise
+// Vulkan 1.2, SPIR-V 1.4 (minimum des ray queries) ; les autres shaders ne changent pas (même SPIR-V, même traduction GLSL 430).
 core::Result<CompiledShader> compileGlsl(ShaderStage stage, std::string_view source, const CompileOptions &options = {});
 
 // SPIR-V -> GLSL 430 pour OpenGL : (set, binding) -> flatBinding(set, binding) (types.hpp) ; push constants -> UBO
@@ -118,6 +121,7 @@ class ShaderCache
 };
 
 // Crée le shader du périphérique à partir d'un source GLSL 450 : OpenGL reçoit le GLSL 430 traduit, Vulkan recevra le SPIR-V.
+// EXT-03 : un shader à ray queries (ShaderReflection::rayQuery) est refusé avec kUnsupported sans `Capabilities::rayQuery`.
 core::Result<ShaderHandle> createShaderFromGlsl(Device &device, ShaderStage stage, std::string_view source, const CompileOptions &options = {},
                                                 ShaderCache *cache = nullptr);
 
