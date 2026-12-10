@@ -5,7 +5,7 @@
 // cascades lointaines amorties, fondu à distance, et CACHE : en mode Cached, la géométrie fixe d'une vue est dessinée une fois dans
 // un atlas de cache, puis recopiée sous les casters mobiles seulement quand quelque chose a bougé dans la vue ; rien n'est redessiné
 // quand rien ne bouge. Les casters sont des maillages (Mesh) ou les objets instanciés d'un ObjectSet (culling par vue d'ombre,
-// un drawIndexed instancié par lot). Les matériaux récepteurs lisent l'atlas par le groupe 1 (bindings 6 et 7) avec
+// un drawIndexed instancié par lot). Les matériaux récepteurs lisent l'atlas par le groupe 1 (bindings 6 à 8) avec
 // `shaders/rhi/shadow_receiver.glsl` (mesh.frag compilé avec OROSMO_SHADOWS). Ni le graphe, ni SceneRenderer, ni les backends ne
 // changent pour ce plugin.
 #pragma once
@@ -53,9 +53,11 @@ inline constexpr std::uint32_t kMaxPointShadowFaces = kMaxPointShadows * kPointS
 // Ombres dédiées lues par le récepteur au plus (toutes lumières) : borne du bloc uniforme (16 Ko garantis) ; la place de l'atlas
 // est atteinte avant.
 inline constexpr std::uint32_t kMaxDedicatedShadows = 128;
-// Liaisons du groupe 1 (matériau) lues par shadow_receiver.glsl.
+// Liaisons du groupe 1 (matériau) lues par shadow_receiver.glsl : l'atlas avec l'échantillonneur de comparaison (6), le bloc des
+// ombres (7) et, M10 L4b, le même atlas sans comparaison, au plus proche (8 : profondeur des bloqueurs de la pénombre variable).
 inline constexpr std::uint32_t kShadowAtlasBinding = 6;
 inline constexpr std::uint32_t kShadowDataBinding = 7;
+inline constexpr std::uint32_t kShadowDepthBinding = 8;
 
 // Une tuile de plus lue par le récepteur : images des casters mobiles (deux résolutions) et ombres dédiées.
 struct alignas(16) ShadowTileData
@@ -139,9 +141,10 @@ struct ShadowSettings
     std::uint32_t dedicatedResolution = 1024;
     // M10 L4 (REN-09) : pénombre variable (PCSS). Éteinte par défaut (le PCF de `pcfRadius` reste, image inchangée). Allumée : le bord
     // d'une ombre s'élargit avec la distance entre le bloqueur et le récepteur et avec la taille de la source
-    // (`LightShadowParams::sourceRadius`, `sourceAngle`), pour toutes les vues (cascades, ombres dédiées, projecteurs, faces de cube, lumières de
-    // surface). Recherche des bloqueurs ((`softSearchSamples` + 1) échantillons × (1 + kPcssSearchSteps) comparaisons), puis filtre de
-    // `softSamples` échantillons d'un disque de Vogel de rayon la pénombre, au moins `pcfRadius`, au plus `softMaxRadius` texels.
+    // (`LightShadowParams::sourceRadius`, `sourceAngle`), pour toutes les vues (cascades, ombres dédiées, projecteurs, faces de cube,
+    // lumières de surface). Recherche des bloqueurs (`softSearchSamples` + 1 lectures de profondeur, M10 L4b : profondeur moyenne des
+    // bloqueurs), puis filtre de `softSamples` échantillons d'un disque de Vogel de rayon la pénombre, au moins `pcfRadius`, au plus
+    // `softMaxRadius` texels.
     bool softShadows = false;
     std::uint32_t softSamples = 16;       // 4 à 64
     std::uint32_t softSearchSamples = 8;  // 4 à 32
@@ -273,7 +276,7 @@ class ShadowFeature : public RenderFeature
 
     // Groupe 1 des matériaux récepteurs qui n'ont pas d'autre texture (atlas + bloc) ; changé par setSettings.
     rhi::BindGroupHandle receiverGroup() const noexcept { return receiverGroup_; }
-    // Ajoute les deux liaisons des ombres (6 et 7) au groupe 1 d'un matériau qui a ses propres textures.
+    // Ajoute les trois liaisons des ombres (6, 7 et 8) au groupe 1 d'un matériau qui a ses propres textures.
     void appendReceiverBindings(rhi::BindGroupDesc &desc) const;
     // Programmes récepteurs : mesh.vert + mesh.frag (ou mesh_instanced.vert + mesh.frag instancié) avec OROSMO_SHADOWS.
     const std::shared_ptr<ShaderProgram> &receiverProgram() const noexcept { return receiverProgram_; }
