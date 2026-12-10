@@ -130,6 +130,17 @@ tout est vérifié (CRC, tailles, genre, `copies` ≥ 1, nom non vide, aucun oct
 **Ancien fichier** `assets/preload.learned.json` (API-33, un fichier pour toutes les scènes) : converti une fois par le programme de
 debug (A121), refusé avec un avertissement par `orosmo-assets`.
 
+## Éclairage précalculé : `.oglight`, « OGBL » v1 (M10 L7, `baked_lighting.hpp`)
+
+Un fichier par scène, écrit par la cuisson (`--bake-lighting`, `Application::bakeLighting`, `saveBakedLighting`) et lu sans capture
+(`Scene::bakedLighting`, `Application::loadBakedLighting`, `loadBakedLighting`). Petit-boutiste. En-tête de 16 octets : étiquette
+`OGBL`, u32 version (1), u32 grille présente (0 ou 1), u32 nombre de sondes de reflet (au plus `kMaxReflectionProbes`). Puis la
+grille (si présente) et chaque sonde de reflet, chacune en bloc : u64 taille, puis les octets du format de L6 (« OGIV » v1 pour la
+grille : `encodeIrradianceVolume`, flottants 32 bits ; « OGIR » v1 pour une sonde de reflet : `encodeReflectionProbe`,
+demi-flottants ; `probe_volume.hpp`). Lecture : tout est vérifié (étiquette, version : `kVersionMismatch`, blocs tronqués, octets
+de trop, données de chaque bloc : `kParse`) ; écriture refusée pour des données vides ou incohérentes (`kInvalidArgument`). Pas de
+compression ni d'empreinte de la scène (G976). Tests : `tests/renderer/baked_lighting_tests.cpp`.
+
 ## Limites liées
 
 G195 (PBR : un jeu d'UV, un adressage par texture, chemins instanciés hors PBR), G196 (pas de constantes de spécialisation),

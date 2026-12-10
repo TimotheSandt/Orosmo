@@ -211,9 +211,21 @@ qu'elles écrivent dans le graphe (lecture sans écrivain = contenu final, ce qu
 est lue telle quelle. La référence CPU (`probe_volume.hpp` : placement, projection, hystérésis, interpolation, visibilité,
 sérialisation) est testée sans GPU.
 
+## Éclairage précalculé
+
+M10 L7 (REN-16) réutilise `GiFeature` sans nouveau plugin (`baked_lighting.hpp`). `GiBake` règle le plugin pour cuire
+(hystérésis 0, `dynamicUpdates`, sondes de reflet coupées pendant la grille), compte les sondes capturées (`GiStats::probeUpdates`,
+`reflectionUpdates`) jusqu'aux `bounces` passes, puis relit le GPU (`readVolumeData`, `readReflectionProbe`) et rend au plugin ses
+réglages. L'état des lumières est dans `LightManager` (`BakedLightingState`) : `resolveShadowBehavior(mobilité, mode, état)` dit si
+une lumière éclaire (`ShadowBehavior::lights`) ; une lumière qui n'éclaire pas est écrite vide (type 0) dans le tampon des
+lumières, et `ShadowFeature` ne lui donne aucune vue (statut `kBaked`). Le direct des lumières `Baked` est ajouté sur le CPU
+(`addDirectLight` : lobe en harmoniques sphériques, visibilité par les moments de chaque sonde). Le chargement
+(`applyBakedLighting`) passe par `setVolumeData` et `setReflectionProbeData` ; sans compute, `GiFeature` se crée en lecture seule
+(`dynamicUpdates = false` : pas de programme de capture, textures sans `kStorage`). Fichier « OGBL » : `docs/FORMATS.md`.
+
 ## Limites
 
-Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), éclairage précalculé,
+Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe),
 transparence indépendante de l'ordre ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.

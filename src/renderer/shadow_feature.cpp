@@ -518,8 +518,16 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
     for (std::size_t i = 0; i < lights.size(); ++i)
     {
         const Light &light = lights[i];
-        const ShadowBehavior behavior = resolveShadowBehavior(light.mobility, light.shadowMode);
+        const ShadowBehavior behavior = resolveShadowBehavior(light.mobility, light.shadowMode, lights_->bakedLighting());
         statuses_[i] = behavior.status;
+        if (behavior.status == ShadowStatus::kBakedFallback && lights_->bakedLighting() == BakedLightingState::kNone &&
+            !bakedFallbackWarned_)
+        {
+            // M10 L7 : une seule fois par plugin (le statut reste lisible à chaque image : `status`).
+            bakedFallbackWarned_ = true;
+            LOG_WARNING("ShadowFeature: light ", i, " is Baked but no baked lighting is loaded; it is lit and shadowed in real time "
+                        "(bake the scene, then load its baked lighting)");
+        }
         if (!behavior.realtime)
         {
             continue;
@@ -1135,7 +1143,7 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         {
             const Light &now = lights[i];
             const Light &before = previousLights_[i];
-            const ShadowBehavior behavior = resolveShadowBehavior(now.mobility, now.shadowMode);
+            const ShadowBehavior behavior = resolveShadowBehavior(now.mobility, now.shadowMode, lights_->bakedLighting());
             const bool moved = !sameShape(now, before);
             const bool recolored = !sameColor(now, before);
             if (now.type == before.type && ((moved && !behavior.mayMove) || (recolored && !behavior.mayRecolor)))

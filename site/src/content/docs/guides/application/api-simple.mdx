@@ -73,7 +73,7 @@ Le moteur n'a pas de moteur physique : la gravité et les collisions sont les v�
   Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace. Chaque objet créé se règle aussi
   en chaîne (`cube({...}).setShadow(...)`, voir [Objets chaînés](#objets-chaînés--entity)) et peut entrer dans un groupe
   (`group("decor")`).
-- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `areaLight`, `diskLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`) ; réflexions (`Game::enableReflections`, `shine`, `setShine`) ; éclairage global (`Game::enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe`).
+- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `areaLight`, `diskLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`) ; réflexions (`Game::enableReflections`, `shine`, `setShine`) ; éclairage global (`Game::enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe`) ; éclairage précalculé (`Game::enableBakedLighting`, `bakedLighting`, `Entity::setLightMode`, option `--bake-lighting`).
 - **Entrées** : `keyDown` / `keyPressed` / `keyReleased`, `mouseDown`, `mousePosition`, `padDown` / `padPressed`,
   `leftStick`, `rightStick`. Un appui lu dans `fixedUpdate` n'est vu que par un seul pas.
 
@@ -1068,6 +1068,31 @@ void start() override
 - `game.setGlobalIllumination(bool)` à tout moment. Comme pour les réflexions, chaque forme est ensuite dessinée seule. Sans
   `enableGlobalIllumination`, `irradianceVolume` et `reflectionProbe` ne changent rien. Détail :
   [Éclairage global](/guides/rendu-3d/eclairage-global/).
+
+## Éclairage précalculé (M10 L7)
+
+```cpp
+int main(int argc, char **argv)
+{
+    Game game("Pièce", argc, argv);
+    game.enableBakedLighting();   // avant run
+    // ...
+}
+
+void start() override
+{
+    sunLight({-0.6f, -1, -0.2f}).setLightMode(LightMode::Baked);   // ni lumière ni ombre en temps réel une fois cuit
+    irradianceVolume({-4, 0, -4}, {4, 3, 4}, 1.0f);
+    bakedLighting("lighting/piece.oglight");                     // dans le dossier des assets
+}
+```
+
+- Lancé avec `--bake-lighting`, le jeu **cuit** la première scène (plusieurs rebonds), écrit le fichier et s'arrête. Lancé
+  normalement, il le **relit** sans rien capturer (compute shaders non exigés).
+- Modes des lumières (noms d'Unity) : `Realtime` (défaut, rien de cuit), `Mixed` (direct en temps réel, rebonds cuits),
+  `Baked` (tout cuit : plus aucun coût en jeu, lumière douce sans ombre nette).
+- Fichier absent : un message, et la scène comme sans lui. Sans `enableBakedLighting`, rien ne change. Détail :
+  [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/).
 
 ## Textures et modèles 3D
 

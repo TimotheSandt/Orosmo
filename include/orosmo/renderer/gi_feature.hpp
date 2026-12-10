@@ -20,7 +20,8 @@
 // sondes. mesh_pbr.frag : ambiante et diffus de l'IBL remplacés de même ; avec l'IBL, le cube préfiltré est remplacé par les
 // sondes de reflet dans leurs boîtes. L'effet SSR enregistré après ce plugin tient compte des sondes de reflet (rayon perdu).
 //
-// Capacités (règle 11) : compute (projection et préfiltrage) ; sans lui, `supports` est faux et `addFeature` refuse. Désactivé
+// Capacités (règle 11) : compute (projection et préfiltrage) pour capturer ; sans lui (M10 L7, G965), seules des données chargées
+// ou cuites sont lues (`GiSettings::dynamicUpdates` faux, sinon `create` rend kUnsupported et `addFeature` refuse). Désactivé
 // (`setEnabled(false)`) ou sans grille ni sonde de reflet : aucun changement d'image, aucune capture.
 //
 // Ordre d'enregistrement : après `ShadowFeature` (les captures lisent l'atlas d'ombres de l'image) et `IblFeature` (le ciel des
@@ -96,6 +97,7 @@ struct GiStats
     std::uint32_t reflectionsCaptured = 0; // sondes de reflet capturées à la dernière image
     std::uint32_t drawsReplayed = 0;       // dessins rejoués par face à la dernière image
     std::uint64_t probeUpdates = 0;        // depuis la création
+    std::uint64_t reflectionUpdates = 0;   // M10 L7 : sondes de reflet capturées depuis la création
     std::uint32_t framesPerSweep = 0;      // images pour capturer toute la grille une fois
 };
 
@@ -105,7 +107,8 @@ class GiFeature final : public RenderFeature
     static constexpr const char *kName = "gi";
     using ReflectionProbeId = std::uint32_t;
 
-    // kUnsupported sans compute ; kInvalidArgument pour des réglages hors bornes.
+    // kUnsupported sans compute si `dynamicUpdates` est vrai (sans compute : données cuites seulement, M10 L7) ;
+    // kInvalidArgument pour des réglages hors bornes.
     static core::Result<std::unique_ptr<GiFeature>> create(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
                                                            std::filesystem::path shaderDirectory, const GiSettings &settings = {});
     static core::Result<std::unique_ptr<GiFeature>> create(const RenderContext &context, const GiSettings &settings = {})
@@ -117,7 +120,10 @@ class GiFeature final : public RenderFeature
     GiFeature &operator=(const GiFeature &) = delete;
 
     std::string name() const override { return kName; }
-    bool supports(const rhi::Capabilities &capabilities) const noexcept override { return capabilities.compute; }
+    bool supports(const rhi::Capabilities &capabilities) const noexcept override
+    {
+        return capabilities.compute || !settings_.dynamicUpdates;
+    }
     bool wantsSceneGeometry() const noexcept override;
     std::vector<Define> shaderDefines() const override;
     core::Result<> prepare(const FrameData &frame) override;
@@ -142,13 +148,18 @@ class GiFeature final : public RenderFeature
     core::Result<ReflectionProbeData> readReflectionProbe(ReflectionProbeId id);
     void removeReflectionProbe(ReflectionProbeId id);
     std::size_t reflectionProbeCount() const noexcept;
+    // M10 L7 : identifiants des sondes de reflet posées, dans l'ordre de leurs couches.
+    std::vector<ReflectionProbeId> reflectionProbeIds() const;
 
     // ── Réglages ───────────────────────────────────────────────────────────────────────────────────────────────────
     const GiSettings &settings() const noexcept { return settings_; }
-    // Réglages hors bornes refusés (kInvalidArgument) ; une autre taille de reflet recrée les reflets (à recapturer).
+    // Réglages hors bornes refusés (kInvalidArgument) ; une autre taille de reflet recrée les reflets (à recapturer). Sans compute,
+    // `dynamicUpdates` vrai est refusé (kUnsupported).
     core::Result<> setSettings(const GiSettings &settings);
     void setEnabled(bool enabled) noexcept;
     bool enabled() const noexcept { return enabled_; }
+    // Faux : périphérique sans compute, aucune capture possible (données cuites seulement, M10 L7).
+    bool canCapture() const noexcept { return compute_; }
     // Recapture tout (grille depuis la première sonde, reflets), sans effacer ce qui est déjà capturé.
     void invalidate() noexcept;
     const GiStats &stats() const noexcept { return stats_; }
@@ -186,6 +197,7 @@ class GiFeature final : public RenderFeature
     std::uint32_t batchSize() const noexcept;
     bool capturesVolume() const noexcept;
     bool capturesReflection() const noexcept;
+    rhi::TextureUsage storageUsage() const noexcept;
     glm::vec3 relative(const glm::vec3 &world) const noexcept;
     void release() noexcept;
 
@@ -194,6 +206,7 @@ class GiFeature final : public RenderFeature
     PipelineCache &pipelines_;
     std::filesystem::path shaderDirectory_;
     GiSettings settings_;
+    bool compute_ = true; // le périphérique a le compute (sinon : données cuites seulement)
     bool enabled_ = true;
 
     std::optional<IrradianceVolumeLayout> volume_;
