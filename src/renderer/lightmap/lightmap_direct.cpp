@@ -524,9 +524,18 @@ core::Result<> CpuLightmapTracer::bake(const LightmapScene &scene, std::span<con
         return std::unexpected(bvh.error());
     }
     // Chaque point écrit ses deux cases. `bounces` = 0 : le direct seul, octet pour octet celui de L7c-3 (pas d'ajout de 0).
+    // L'indirect (et ses premiers segments, qui donnent le masque de validité) n'est tracé que si quelqu'un le lit : avec
+    // `bounces` = 0 et aucune sortie de plus, le direct seul ne paie pas `indirectSamples` rayons par point (revue revuo de #93).
+    const bool needIndirect = settings.bounces > 0 || !validity.empty() || !targets.indirect.empty() ||
+                              !targets.indirectVariance.empty();
     const auto one = [&](std::size_t i) {
         const auto index = static_cast<std::uint32_t>(i);
         const glm::vec3 direct = lightmapDirect(scene, *bvh, points[i], index, settings);
+        if (!needIndirect)
+        {
+            radiance[i] = direct;
+            return;
+        }
         const LightmapIndirect indirect = lightmapIndirect(scene, *bvh, points[i], index, settings);
         radiance[i] = settings.bounces > 0 ? direct + indirect.radiance : direct;
         if (!validity.empty())
