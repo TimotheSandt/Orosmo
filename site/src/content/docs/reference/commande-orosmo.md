@@ -1,6 +1,6 @@
 ---
 title: Commande orosmo
-description: Toutes les commandes et options de l'outil orosmo (moteurs, projets, construction, doctor), et le format JSON de build --json.
+description: Toutes les commandes et options de l'outil orosmo (moteurs, projets, construction, cuisson de l'éclairage, doctor), et le format JSON de build --json.
 sidebar:
   order: 2
 ---
@@ -24,6 +24,8 @@ Projets
   orosmo build --game [--json] [-C dossier]      ne reconstruit que la bibliothèque de jeu (make game)
   orosmo build-assets [-C dossier]               compile assets/ en bin/release/assets/*.asset (toujours en release)
   orosmo run [--release] [-C dossier] [-- args]  compile, puis lance le programme
+  orosmo bake [scène…] [--quality q] [--api a] [-C dossier]
+                                                 compile (debug), puis cuit l'éclairage de chaque scène qui déclare un fichier
   orosmo clean [-C dossier]                      make clean
 Outil
   orosmo self-update [--force]                   remplace l'outil par celui de la dernière release
@@ -34,7 +36,8 @@ Outil
 ```
 
 Une commande ou une option inconnue écrit l'usage (ou un message) et sort avec le code 1. Toute erreur s'écrit `error: …`
-sur la sortie d'erreur et donne le code 1. `build`, `run` et `clean` sortent avec le code de `make` (ou du programme lancé).
+sur la sortie d'erreur et donne le code 1. `build`, `run` et `clean` sortent avec le code de `make` (ou du programme lancé) ;
+`bake` avec celui de `make` si le jeu ne se construit pas, 1 si une scène échoue, 0 sinon.
 
 ## Dossier des moteurs
 
@@ -142,6 +145,59 @@ du projet. `clean` lance `make clean`. Le programme `make` est `$MAKE` s'il est 
 ```bash
 orosmo run --release -- --headless --capture out
 ```
+
+## bake
+
+Cuit l'[éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/) (*bake*, le « Generate Lighting » d'Unity, le « Build
+Lighting » d'Unreal) de toutes les scènes d'un jeu de l'[API simple](/guides/application/api-simple/) qui déclarent un fichier
+(`bakedLighting("lighting/salle.oglight")`).
+
+| Argument | Type | Défaut | Effet |
+|---|---|---|---|
+| `scène…` | noms | toutes les scènes | seulement ces scènes ; un nom inconnu est refusé avant toute cuisson |
+| `--quality` | `low`, `medium`, `high` | `medium` | rebonds et taille des captures : 2 et 16², 4 et 32², 8 et 64² |
+| `--api` | `vulkan`, `opengl` | Vulkan, repli OpenGL | API graphique du jeu pendant la cuisson |
+| `-C` | dossier | `.` | dossier du projet (il doit contenir un `Makefile`) |
+
+Étapes :
+
+1. comme `build`, `make -jN debug` ; si le jeu ne se construit pas, rien n'est cuit et le code est celui de `make` ;
+2. le jeu nomme ses scènes : `bin/debug/main --list-scenes --headless` ;
+3. pour chaque scène, une exécution du jeu : `bin/debug/main --bake-scene <scène> --headless` (avec `--api` et
+   `--bake-quality`). La scène démarre à la place de la première, sa grille et ses sondes de reflet sont cuites, le fichier
+   est écrit dans le dossier `assets/` du projet, puis le jeu s'arrête. Une scène qui ne déclare aucun fichier s'arrête à sa
+   première image.
+
+L'outil ne contient pas le moteur de rendu : il lance le jeu, qui cuit lui-même, et lit ce qu'il annonce sur sa sortie
+standard (`ORS_PROGRESS=1`) : `@@ors scene <nom>`, `@@ors baked <ms> <fichier>` (une ligne par fichier écrit),
+`@@ors bake-none <scène>`.
+
+```text
+$ orosmo bake --api opengl
+ok: 0 step(s) built, 0.3 s
+bake: 3 scene(s) to look at
+  baked   couloir  assets/lighting/couloir.oglight  (0.9 s bake, 2.1 s in all)
+  skip    menu     no baked lighting file
+  baked   salle    assets/lighting/salle.oglight  (0.7 s bake, 1.8 s in all)
+bake: 2 scene(s) baked, 1 without a file, 0 failed, 4.6 s
+```
+
+| Cas | Sortie | Code |
+|---|---|---|
+| tout est cuit | une ligne `baked` par fichier (durée de la cuisson, durée de l'exécution) | 0 |
+| aucune scène ne déclare de fichier | `bake: nothing to bake: no scene declares a baked lighting file` | 0 |
+| scène nommée inconnue | `error: bake: no scene named cave (the scenes of the game: …)` | 1 |
+| scène nommée sans fichier | `FAILED  menu  declares no baked lighting file` (sans nom : `skip`) | 1 |
+| la cuisson d'une scène échoue | `FAILED`, son code et les dernières lignes de sa sortie ; les autres scènes sont cuites | 1 |
+| le jeu ne se construit pas | messages du compilateur, `bake: the game did not build` | celui de `make` |
+| jeu sans l'API simple | `the game did not list its scenes: orosmo bake needs a game of the simple API` | 1 |
+
+Les fichiers vont dans `assets/`, comme les autres sources du projet : à versionner. `make release` (et `orosmo build-assets`)
+les copie tels quels dans `bin/release/assets/`, où la version finale les lit. Recuire après chaque changement de la scène fixe
+ou des lumières `Baked` et `Mixed` : le fichier ne vérifie pas qu'il correspond encore à la scène.
+
+Limites : une exécution du jeu par scène ; vérifié sous Linux seulement (G1001 à G1004 dans
+[`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md)). Un bouton « Bake » viendra dans l'éditeur (M16).
 
 ### Format de build --json
 

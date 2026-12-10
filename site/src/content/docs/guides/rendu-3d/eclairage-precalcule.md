@@ -47,10 +47,21 @@ void start() override
 }
 ```
 
-1. **Cuire** : lancer le jeu avec l'option `--bake-lighting` (de préférence avec `--headless`). La première scène qui déclare un
-   fichier est cuite, le fichier est écrit, puis le programme s'arrête (code de sortie non nul si rien n'a été écrit).
-2. **Jouer** : sans l'option, le fichier est relu au démarrage de la scène ; rien n'est capturé. Fichier absent : un
-   avertissement, et la scène s'affiche comme sans lui (lumières en temps réel).
+1. **Cuire** : dans le projet, `orosmo bake` construit le jeu puis cuit **toutes les scènes** qui déclarent un fichier, une
+   exécution du jeu par scène ; chaque scène s'affiche avec sa durée et le fichier écrit (voir
+   [la commande `orosmo bake`](/reference/commande-orosmo/#bake)) :
+
+   ```bash
+   orosmo bake                    # toutes les scènes
+   orosmo bake piece --quality high --api opengl
+   ```
+
+   Sans l'outil, le jeu lui-même : `--bake-lighting --headless` cuit la première scène qui déclare un fichier,
+   `--bake-scene piece --headless` cuit la scène `piece` ; le fichier est écrit, puis le programme s'arrête (code de sortie
+   non nul si rien n'a été écrit). `--bake-quality low|medium|high` règle les rebonds et la taille des captures.
+2. **Jouer** : sans ces options, le fichier est relu au démarrage de la scène ; rien n'est capturé. Fichier absent : un
+   avertissement, et la scène s'affiche comme sans lui (lumières en temps réel). `make release` copie les fichiers `.oglight`
+   d'`assets/` à côté de la version finale.
 
 Sans `enableBakedLighting`, `bakedLighting` et `setLightMode` ne changent rien à l'image.
 
@@ -93,7 +104,8 @@ Avec la façade : `app.bakeLighting(fichier)` pendant que l'application tourne, 
 ## Limites
 
 - Pas de *lightmaps* : pas d'ombre nette cuite ; une lumière `Baked` donne une lumière douce, basse fréquence.
-- Une scène par exécution de `--bake-lighting` ; un fichier par scène.
+- Un fichier par scène ; `orosmo bake` lance le jeu une fois par scène.
+- Une lumière `Baked` ne doit pas bouger (elle est `Static`) : sans données chargées, la déplacer donne un avertissement.
 - Les lumières `Realtime` ne rebondissent plus quand les données sont chargées ; recuire après chaque changement de la scène fixe.
 - Le fichier ne vérifie pas qu'il correspond encore à la scène.
 - Avec l'éclairage global (cuit compris), l'API simple dessine chaque forme seule.

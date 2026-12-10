@@ -1085,8 +1085,9 @@ void start() override
 }
 ```
 
-- Lancé avec `--bake-lighting`, le jeu **cuit** la première scène (plusieurs rebonds), écrit le fichier et s'arrête. Lancé
-  normalement, il le **relit** sans rien capturer (compute shaders non exigés).
+- Dans le projet, `orosmo bake` **cuit** toutes les scènes qui déclarent un fichier (plusieurs rebonds ; une exécution du jeu
+  par scène, `--bake-scene <scène>`). Le jeu seul, lancé avec `--bake-lighting`, cuit la première scène, écrit le fichier et
+  s'arrête. Lancé normalement, il le **relit** sans rien capturer (compute shaders non exigés).
 - Modes des lumières (noms d'Unity) : `Realtime` (défaut, rien de cuit), `Mixed` (direct en temps réel, rebonds cuits),
   `Baked` (tout cuit : plus aucun coût en jeu, lumière douce sans ombre nette).
 - Fichier absent : un message, et la scène comme sans lui. Sans `enableBakedLighting`, rien ne change. Détail :
