@@ -78,11 +78,22 @@ rd::LightmapSettings samples(std::uint32_t direct, std::uint32_t environment)
     return s;
 }
 
+// Trois tirages dans l'ordre x, y, z. Jamais `glm::vec3(random.range(…), random.range(…), …)` : l'ordre d'évaluation des arguments
+// d'un appel n'est pas fixé par le C++ (GCC les évalue de droite à gauche, Clang de gauche à droite) : la scène changerait d'un
+// compilateur à l'autre (bug trouvé par la CI macOS arm64 sur la somme figée).
+glm::vec3 draw3(core::Random &random, glm::vec2 x, glm::vec2 y, glm::vec2 z)
+{
+    const float a = random.range(x.x, x.y);
+    const float b = random.range(y.x, y.y);
+    const float c = random.range(z.x, z.y);
+    return {a, b, c};
+}
+
 glm::vec3 randomUnit(core::Random &random)
 {
     for (;;)
     {
-        const glm::vec3 v(random.range(-1.0f, 1.0f), random.range(-1.0f, 1.0f), random.range(-1.0f, 1.0f));
+        const glm::vec3 v = draw3(random, {-1.0f, 1.0f}, {-1.0f, 1.0f}, {-1.0f, 1.0f});
         const float l2 = glm::dot(v, v);
         if (l2 > 1e-4f && l2 <= 1.0f)
         {
@@ -109,8 +120,10 @@ rd::LightmapScene checksumScene()
     core::Random random(7);
     for (std::uint32_t i = 0; i < 12; ++i)
     {
-        const glm::vec3 lo(random.range(-6.0f, 5.0f), 0.0f, random.range(-6.0f, 5.0f));
-        const glm::vec3 size(random.range(0.3f, 1.2f), random.range(0.3f, 2.0f), random.range(0.3f, 1.2f));
+        const float x = random.range(-6.0f, 5.0f);
+        const float z = random.range(-6.0f, 5.0f);
+        const glm::vec3 lo(x, 0.0f, z);
+        const glm::vec3 size = draw3(random, {0.3f, 1.2f}, {0.3f, 2.0f}, {0.3f, 1.2f});
         addBox(scene, lo, lo + size, i + 1);
     }
     scene.lights.push_back({.light = rd::pointLight({.position = {-2, 3, 1}, .color = {1, 0.9f, 0.8f}, .intensity = 4, .range = 12}),
@@ -159,7 +172,8 @@ std::vector<rd::LightmapSurfacePoint> checksumPoints()
     core::Random random(11);
     for (int i = 0; i < 64; ++i) // points libres, normales quelconques
     {
-        points.push_back({{random.range(-6.0f, 6.0f), random.range(0.2f, 3.0f), random.range(-6.0f, 6.0f)}, randomUnit(random)});
+        const glm::vec3 position = draw3(random, {-6.0f, 6.0f}, {0.2f, 3.0f}, {-6.0f, 6.0f});
+        points.push_back({position, randomUnit(random)});
     }
     return points;
 }
@@ -218,13 +232,13 @@ TEST_SUITE("lightmap/tracer")
             std::vector<rd::BvhTriangle> triangles;
             for (std::uint32_t i = 0; i < count; ++i)
             {
-                const glm::vec3 c(random.range(-10.0f, 10.0f), random.range(-10.0f, 10.0f), random.range(-10.0f, 10.0f));
+                const glm::vec3 c = draw3(random, {-10.0f, 10.0f}, {-10.0f, 10.0f}, {-10.0f, 10.0f});
                 rd::BvhTriangle t;
                 t.object = i * 3u;
                 t.mask = i % 3 == 0 ? 1u : 2u;
                 for (glm::vec3 &p : t.positions)
                 {
-                    p = c + glm::vec3(random.range(-1.5f, 1.5f), random.range(-1.5f, 1.5f), random.range(-1.5f, 1.5f));
+                    p = c + draw3(random, {-1.5f, 1.5f}, {-1.5f, 1.5f}, {-1.5f, 1.5f});
                 }
                 if (i % 50 == 3) // dégénéré : trois points alignés
                 {
@@ -265,7 +279,7 @@ TEST_SUITE("lightmap/tracer")
             {
                 rd::BvhRay ray;
                 ray.mask = r % 4 == 0 ? 1u : (r % 4 == 1 ? 2u : rd::kBvhAllMask);
-                ray.origin = glm::vec3(random.range(-14.0f, 14.0f), random.range(-14.0f, 14.0f), random.range(-14.0f, 14.0f));
+                ray.origin = draw3(random, {-14.0f, 14.0f}, {-14.0f, 14.0f}, {-14.0f, 14.0f});
                 ray.direction = randomUnit(random) * random.range(0.5f, 2.0f);
                 if (r % 7 == 0) // axe : composantes nulles de la direction
                 {
@@ -561,6 +575,37 @@ TEST_SUITE("lightmap/tracer")
         CHECK(std::memcmp(serial.data(), withOne.data(), serial.size() * sizeof(glm::vec3)) == 0);
         CHECK(std::memcmp(serial.data(), withMany.data(), serial.size() * sizeof(glm::vec3)) == 0);
 
+        // Entrées figées à part : si la somme des sorties diffère sur une plateforme, celle-ci dit si la scène elle-même diffère
+        // (tirages du test, fabriques de lumières) ou le calcul.
+        core::Fnv1a input;
+        for (const rd::LightmapTriangle &t : scene.triangles)
+        {
+            for (const glm::vec3 &p : t.positions)
+            {
+                input.f32(p.x);
+                input.f32(p.y);
+                input.f32(p.z);
+            }
+        }
+        for (const rd::LightmapSurfacePoint &p : points)
+        {
+            for (const float f : {p.position.x, p.position.y, p.position.z, p.normal.x, p.normal.y, p.normal.z})
+            {
+                input.f32(f);
+            }
+        }
+        for (const rd::LightmapLight &l : scene.lights)
+        {
+            for (const float f : {l.light.position.x, l.light.position.y, l.light.position.z, l.light.direction.x, l.light.direction.y,
+                                  l.light.direction.z, l.light.axis.x, l.light.axis.y, l.light.axis.z, l.light.strength, l.light.outerCone,
+                                  l.light.innerCone, l.light.a, l.light.b, l.light.halfWidth, l.light.halfHeight})
+            {
+                input.f32(f);
+            }
+        }
+        MESSAGE("lightmap direct input checksum: " << input.value());
+        CHECK(input.value() == 0xe13fd738c85a3bceull);
+
         core::Fnv1a hash;
         int lit = 0;
         for (const glm::vec3 &v : serial)
@@ -574,7 +619,7 @@ TEST_SUITE("lightmap/tracer")
         CHECK(lit > static_cast<int>(points.size()) / 2);
         // Somme figée : elle doit être la même sur Linux x64 et arm64, macOS et Windows (règle 9). Un écart sur une plateforme est
         // un bug à corriger (fonction de la libm, FMA, ordre des opérations), pas une valeur à changer.
-        CHECK(hash.value() == 0xa9b7cd21ae129d7full);
+        CHECK(hash.value() == 0x2b859f731707dca1ull);
 
         // Le point i seul, hors de la cuisson : même valeur (le hasard ne dépend que de (graine, point, échantillon, dimension)).
         const rd::TriangleBvh bvh = tracerFor(scene);
@@ -609,8 +654,10 @@ TEST_SUITE("lightmap/tracer")
         core::Random random(99);
         for (std::uint32_t i = 0; i < 400; ++i)
         {
-            const glm::vec3 lo(random.range(-28.0f, 27.0f), 0.0f, random.range(-28.0f, 27.0f));
-            addBox(scene, lo, lo + glm::vec3(random.range(0.2f, 1.5f), random.range(0.2f, 4.0f), random.range(0.2f, 1.5f)), i);
+            const float x = random.range(-28.0f, 27.0f);
+            const float z = random.range(-28.0f, 27.0f);
+            const glm::vec3 lo(x, 0.0f, z);
+            addBox(scene, lo, lo + draw3(random, {0.2f, 1.5f}, {0.2f, 4.0f}, {0.2f, 1.5f}), i);
         }
         const auto start = std::chrono::steady_clock::now();
         const rd::TriangleBvh tracer = tracerFor(scene);
@@ -620,7 +667,7 @@ TEST_SUITE("lightmap/tracer")
         std::vector<rd::BvhRay> rays(kRays);
         for (rd::BvhRay &ray : rays)
         {
-            ray.origin = glm::vec3(random.range(-25.0f, 25.0f), random.range(0.05f, 3.0f), random.range(-25.0f, 25.0f));
+            ray.origin = draw3(random, {-25.0f, 25.0f}, {0.05f, 3.0f}, {-25.0f, 25.0f});
             ray.direction = randomUnit(random);
         }
         int hits = 0;
