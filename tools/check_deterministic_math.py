@@ -12,17 +12,23 @@ import os, re, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 # Dossiers et fichiers du chemin rejoué : boucle de simulation, monde et sauvegarde, générateur, scénario de la démo, paysage de
-# `--scene valley` (géométrie générée par graine).
+# `--scene valley` (géométrie générée par graine) ; cuisson des lightmaps (M10 L7c, A138 : mêmes octets sur toutes les plateformes).
 DETERMINISTIC_PATHS = [
     "src/sim",
     "include/orosmo/sim",
     "src/scene",
     "include/orosmo/scene",
+    "include/orosmo/renderer/lightmap_atlas.hpp",
     "include/orosmo/core/random.hpp",
     "include/orosmo/core/hash.hpp",
     "apps/demo/src/Sim",
     "apps/demo/src/Scene/valley_layout.hpp",
     "apps/demo/src/Scene/valley_layout.cpp",
+    "src/renderer/lightmap",
+    "src/renderer/triangle_bvh.cpp",
+    "include/orosmo/renderer/triangle_bvh.hpp",
+    "include/orosmo/renderer/lightmap_tracer.hpp",
+    "include/orosmo/renderer/lightmap_settings.hpp",
 ]
 TRANSCENDENTAL = (r"sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|exp|exp2|expm1|log|log2|log10|log1p|"
                   r"pow|cbrt|hypot|erf|erfc|tgamma|lgamma")
