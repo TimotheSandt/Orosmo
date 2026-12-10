@@ -32,6 +32,32 @@ Mis à jour pour le site du jalon M15 (vitrine « Argile », 2026-12-04, `feat/M
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
 
+## M10 bis lot L2 : profondeur de champ et flou de mouvement, noyau (REN-20a, G1030 à G1034)
+
+Branche `feat/M10bis-L2-dof-motion-blur` (depuis `milestone/M10bis`), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6, Intel Arc (MTL,
+Xe KMD), OpenGL 4.6 et Vulkan 1.3. **REN-20 : Absent → Partiel** (profondeur de champ et flou de mouvement ; FSR : lot L4). Noyau
+seulement : A139 sans réponse, les recommandations Q7 (réglages physiques) et Q8 (flou par objet, `shutter` 0,5, éteint) sont
+suivies ; API simple et options de la démo après M10 L9 (G1033).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Profondeur de champ (`post.dof`) | Fait | `include/orosmo/renderer/camera_effects.hpp`, `src/renderer/post/depth_of_field.cpp` (`DepthOfFieldFeature`, `DepthOfFieldSettings` : `focusDistance`, `aperture`, `focalLength`, `sensorHeight`, `maxCocRadius`, `sampleCount`), `shaders/rhi/post/dof_setup.frag`, `dof_tiles.frag`, `dof_dilate.frag`, `dof_gather.frag`, `dof_composite.frag`, `camera_effects_common.glsl` : cercle de confusion d'une lentille mince, gather à demi-résolution, champ proche (scatter-as-gather) et champ du pixel séparés, composition à pleine résolution (agrandissement bilatéral) |
+| Cercle de confusion physique | Fait | `thinLensCocDiameter`, `focalLengthFromProjection`, `depthOfFieldCoc`, `dofCocRadius` ; suite `renderer/camera-effects` : « the circle of confusion follows the thin lens equation » (189 points comparés à l'équation des lentilles 1/f = 1/z + 1/v, à 1e-4) et « CoC in pixels… » (échelle du capteur, focale déduite du champ de vision, borne) |
+| Flou de mouvement par objet (`post.motion-blur`) | Fait | `src/renderer/post/motion_blur.cpp` (`MotionBlurFeature`, `MotionBlurSettings` : `shutter` 0,5, `maxBlurPixels` 32, `sampleCount` 16), `motion_blur_tiles.frag` (TileMax séparable), `motion_blur_neighbor.frag`, `motion_blur_reconstruct.frag` : structure de McGuire 2012, parts « tout ou rien » par échantillon (les cônes de l'article raccourcissaient la traînée d'environ 20 %, mesuré) ; références CPU `motionBlurVector`, `motionBlurTileMax`, `motionBlurNeighborMax` (cas « motion blur vector, tile size, TileMax and NeighborMax on synthetic data ») |
+| Place dans la chaîne | Fait | `addCameraEffects` (après `addTemporalAntiAliasing`, avant `addPostEffects`) ; cas GPU « graph order TAA -> depth of field -> motion blur -> bloom -> tonemapping » (OpenGL et Vulkan) |
+| Plan au point net, plan lointain flou | Fait | cas GPU « depth of field keeps the focus plane sharp and blurs a far plane » : dégradé à 2 m identique à 1/255 près ; damier à 20 m (CoC 6,5 px) : contraste 0,5 → 0,018 |
+| Le premier plan déborde | Fait | cas GPU « an out-of-focus foreground bleeds over the sharp background » : fond gris à +2 et +4 pixels du bord d'un premier plan blanc (CoC 7,2 px) : 0,25 → 0,46 et 0,35 ; à +36 pixels : identique |
+| Traînée de vitesse × shutter | Fait | cas GPU « a moving object leaves a trail of length speed x shutter » : vitesses de 12 et 23 pixels, `shutter` 0,5 et 1 : traînées de 6, 12, 12 et 22 pixels (attendu 6, 11,5, 12, 23), centrées, à un pixel près |
+| Règle 2 : éteints, image inchangée | Fait | cas « disabled camera effects leave the image identical to the pixel » (octets égaux à ceux d'un renderer sans les effets, puis de nouveau après allumage et extinction) ; « a still camera and scene look the same with or without motion blur » (octets égaux) |
+| Règles 4 et 11 | Fait | aucun appel graphique hors de `src/rhi` (`make check` : `check_api_isolation` 0 infraction) ; `DepthOfFieldFeature::supportedBy` lit `Capabilities::maxColorAttachments` (deux cibles) ; profondeur non lisible : erreur `kUnsupported` ; caméra orthographique : aucune passe (G1034) |
+| Coût GPU (indicatif) | Fait | cas « REN-20a GPU cost… » (960 × 540, minuteries GPU du graphe, **GPU partagé avec les autres lots en cours**) : profondeur de champ 1,3 à 1,5 ms en OpenGL, 1,1 à 2,7 ms en Vulkan (dont le gather 0,7 à 0,8 et 0,5 à 2,0 ms) ; flou de mouvement 0,42 à 0,54 ms en OpenGL, 0,57 à 0,59 ms en Vulkan (reconstruction 0,18 à 0,24 et 0,29 ms) ; passe de scène 0,5 à 1,0 ms. Les mesures varient du simple au double d'une exécution à l'autre |
+| Documentation | Fait | `src/renderer/README.md` (« Profondeur de champ et flou de mouvement ») ; site : `guides/rendu-3d/post-traitement.md`, `interne/renderer.md` ; `docs/02` (REN-20) et `site/src/data/etat.json` régénéré (`node scripts/etat.mjs` : Fait 69, Partiel 50, Absent 31) ; `docs/GAPS.md` G1030 à G1034 |
+
+Commandes (Linux) : construction sous le verrou (`make -j14 demo-test TEST_ARGS='-tc=__none__'`, sans avertissement) ; puis
+`apps/demo/bin/tests/tests -ts='renderer/camera-effects*,renderer/aa*,aa/*,renderer/post*,post/*'` (24 cas, 18 453 assertions, 0 échec ; après formatage, `-ts='renderer/camera-effects*'` : 10 cas, 1 608 assertions, 0 échec) et
+`make check` vert (372 fichiers, 0 violation de couche, 0 infraction d'isolation, 167 en-têtes autonomes). Suite complète et
+ASan à la CI. Images avant/après : `OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -tc='REN-20a GPU cost*'`.
+
 ## M10 bis lot L3 : extensions de matériau glTF en données, sans shader (REN-12a, G1020 à G1024)
 
 Branche `feat/M10bis-L3-materiaux-gltf` (depuis `milestone/M10bis`), 2026-12-10. Linux x64, g++ 13.3, Mesa, Intel Arc (OpenGL 4.6 et
