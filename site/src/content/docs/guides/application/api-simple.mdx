@@ -584,8 +584,9 @@ Deux drapeaux contraires dans un appel (`Cast | NoCast`), un drapeau qui ne conv
   il bouge. Aucun avertissement n'est écrit. C'est donc correct mais cher : un objet fixe qui bouge souvent annule le bénéfice
   du cache (et, avec deux résolutions, redessine l'image fine). Pour un objet qui bouge, gardez `Dynamic` (preuve :
   `tests/renderer/shadow_tests.cpp`, « ShadowFeature cache », où un objet fixe déplacé fait redessiner les deux vues).
-- `Dedicated` : l'ombre du soleil de cet objet a sa propre image (voir plus bas) : une vue d'ombre de plus à dessiner, chaque
-  fois que l'objet ou la lumière bouge.
+- `Dedicated` : l'ombre de cet objet a sa propre image sous chaque lumière ombrée qui l'atteint (voir plus bas) : une vue
+  d'ombre de plus par lumière, redessinée seulement quand l'objet, sa pose, la lumière ou le cadre change (un objet immobile ne
+  coûte plus que la lecture de son image).
 - `Hero` / `Normal` / `Minor` : des raccourcis (ombre dédiée, ordinaire, ordinaire jusqu'à 15 m) ; `Minor` fait économiser
   au loin.
 
@@ -649,14 +650,22 @@ caisse.setShadow(Shadow::Normal);          // ombre ordinaire, sans distance à 
 caillou.setShadow(Shadow::Minor);          // ombre ordinaire, plus d'ombre au-delà de 15 m
 ```
 
-- Pour les formes et les modèles, avec l'ombre du soleil (`sunLight`). Les projecteurs gardent l'ombre ordinaire.
+- Pour les formes et les modèles, sous le soleil (`sunLight`), les projecteurs (`spotLight`) et les lumières ponctuelles qui
+  projettent (`pointLight(...).setShadow(Shadow::Cast)`) : une image par lumière qui atteint l'objet (dans sa portée, et dans le
+  cône d'un projecteur). Une lumière placée dans l'objet lui-même lui garde l'ombre ordinaire.
+- Chaque objet garde son propre réglage, même s'il partage son maillage avec d'autres.
 - Pas de limite de nombre, mais chaque ombre dédiée est une image de plus à dessiner : un avertissement est noté au-delà
   de 8. Quand la place manque (environ 12 en qualité `High`, 13 en `Medium`, 14 en `Low`, moins avec des projecteurs ombrés), les objets les plus loin de la
   caméra gardent l'ombre ordinaire (un objet qui s'approche reprend l'image du plus loin).
 - `Hero`, `Normal` et `Minor` (ou `setShadowImportance(e, ShadowImportance::Hero)`) sont des raccourcis : `setShadow` ou `setShadowMaxDistance` appelés ensuite l'emportent (dans un même appel, `Minor | Dedicated` est dédiée, avec la distance de `Minor`). Il ne choisit
   pas de maillage simplifié (`setShadowLod`).
-- La sphère qui cadre l'image est calculée sur l'objet au repos (agrandie de moitié pour un modèle animé) : une animation
-  qui en sort voit son ombre coupée.
+- Le cadre de l'image suit la pose d'un modèle animé (ou du modèle d'ombre de `setShadowLod`) à chaque image : un bras qui
+  s'étend loin du corps garde son ombre.
+- Une image dédiée n'est redessinée que si l'objet, la lumière ou la pose changent ; ses mises à jour passent dans le budget
+  d'images par image de la qualité (la première exceptée). Coût mesuré (GPU intégré Intel Arc, 1280 × 720) : huit images de
+  1024 redessinées à chaque image ajoutent de 1,4 à 4,7 ms à la passe des
+  ombres et de 0,5 à 3 ms à la passe de scène (mesures sur un GPU partagé, à refaire au calme) ; immobiles, elles ne coûtent plus que leur lecture (voir
+  [l'état du projet](/projet/etat/)).
 
 ### Deux résolutions pour une lumière
 

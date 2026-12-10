@@ -29,6 +29,7 @@
 #include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/render_target.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
+#include <orosmo/renderer/shadow_feature.hpp>
 #include <orosmo/sim/simulation.hpp>
 #include <orosmo/ui/ui.hpp>
 
@@ -962,6 +963,192 @@ TEST_SUITE("app/application-gpu")
             CHECK(casters() == 1);
             REQUIRE(a.world().destroy(m));
             CHECK(casters() == 0);
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
+
+    // M10 L8 (G620) : deux entités `kSingle` qui partagent un maillage gardent chacune leur réglage d'ombre : celle à ombre dédiée a
+    // son caster à elle, les autres partagent celui du maillage (avant : un seul caster, le dernier réglage l'emportait).
+    TEST_CASE("Shadow casters: entities sharing a mesh keep their own dedicated shadow setting (M10 L8)")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            auto settings = headlessSettings(backend);
+            settings.shadows = true;
+            settings.frames = 0;
+            auto application = createApp(settings);
+            app::Application &a = *application;
+            auto cube = a.addMesh(coloredCube());
+            REQUIRE(cube.has_value());
+            REQUIRE_FALSE(a.spawn(app::LightComponent{.direction = {-0.4f, -1.0f, -0.2f}, .castShadows = true}).isNull());
+            std::vector<scn::Entity> boxes;
+            for (int i = 0; i < 3; ++i)
+            {
+                boxes.push_back(a.spawn(app::MeshRenderer{.mesh = *cube, .castShadows = true}, {.position = {-3.0 + 3.0 * i, 1.0, 0.0}}));
+                REQUIRE_FALSE(boxes.back().isNull());
+            }
+            const auto component = [&a](scn::Entity e) { return a.world().get(e, a.components().mesh); };
+            const auto frame = [&a]
+            {
+                REQUIRE(a.frame().has_value());
+                return a.shadows()->stats();
+            };
+            CHECK(frame().dedicatedViews == 0);
+            CHECK(a.sceneSystem().stats().shadowCasters == 1); // le maillage partagé
+            component(boxes[1])->dedicatedRadius = 1.0f;
+            CHECK(frame().dedicatedViews == 1);
+            CHECK(a.sceneSystem().stats().shadowCasters == 2); // le partagé (boîtes 0 et 2) et celui de la boîte 1
+            component(boxes[2])->dedicatedRadius = 1.0f;
+            CHECK(frame().dedicatedViews == 2); // une par entité, pas une seule pour le maillage
+            CHECK(a.sceneSystem().stats().shadowCasters == 3);
+            component(boxes[0])->dedicatedRadius = 1.0f;
+            CHECK(frame().dedicatedViews == 3);
+            CHECK(a.sceneSystem().stats().shadowCasters == 3); // plus d'entité ordinaire : le caster partagé est retiré
+            for (const scn::Entity e : boxes)
+                component(e)->dedicatedRadius = 0.0f;
+            CHECK(frame().dedicatedViews == 0);
+            CHECK(a.sceneSystem().stats().shadowCasters == 1);
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
+
+    // M10 L8 (G620) : une foule ne projette pas d'ombre (G199) ; une entité `kCrowd` qui demande une ombre dédiée la projette depuis
+    // une copie du modèle posée à son clip et à son temps, jamais dessinée. Une copie immobile n'est pas redessinée (G622).
+    TEST_CASE("Shadow casters: a crowd entity with a dedicated shadow casts it from a posed copy of its model (M10 L8)")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            auto settings = headlessSettings(backend);
+            settings.shadows = true;
+            settings.frames = 0;
+            auto application = createApp(settings);
+            app::Application &a = *application;
+            if (!orosmo::anim::CrowdRenderer::supportedBy(a.device().capabilities()))
+            {
+                MESSAGE("crowds unsupported by this device: skipped");
+                continue;
+            }
+            REQUIRE_FALSE(a.spawn(app::LightComponent{.direction = {-0.4f, -1.0f, -0.2f}, .castShadows = true}).isNull());
+            auto arm = a.addAnimatedModel(makeArm());
+            REQUIRE(arm.has_value());
+            std::vector<scn::Entity> agents;
+            for (std::uint32_t i = 0; i < 3; ++i)
+            {
+                const app::AnimatedModelComponent agent{
+                    .model = *arm, .mode = app::DrawMode::kCrowd, .clip = 0, .time = 0.25f * static_cast<float>(i), .castShadows = true};
+                agents.push_back(a.spawn(agent, {.position = {-2.0 + 2.0 * i, 0.0, 0.0}}));
+                REQUIRE_FALSE(agents.back().isNull());
+            }
+            const auto component = [&a](scn::Entity e) { return a.world().get(e, a.components().animatedModel); };
+            const auto frame = [&a]
+            {
+                REQUIRE(a.frame().has_value());
+                return a.shadows()->stats();
+            };
+            CHECK(frame().dedicatedViews == 0);
+            CHECK(a.sceneSystem().stats().shadowCasters == 0); // la foule ne projette pas
+            CHECK(a.sceneSystem().stats().crowdAgents == 3);
+            component(agents[1])->dedicatedRadius = 1.2f; // le centre : celui du modèle au repos
+            component(agents[1])->dedicatedCenter = {0.0f, 0.75f, 0.0f};
+            rd::ShadowStats s = frame();
+            CHECK(s.dedicatedViews == 1);
+            CHECK(s.dedicatedUpdated == 1);
+            CHECK(a.sceneSystem().stats().shadowCasters == 1); // un dessin dans le bras
+            CHECK(a.sceneSystem().stats().crowdAgents == 3);   // toujours dessinée dans la foule
+            s = frame();
+            CHECK(s.dedicatedUpdated == 0); // même temps, même pose : gardée
+            component(agents[1])->time = 0.6f;
+            s = frame();
+            CHECK(s.dedicatedUpdated == 1); // autre pose (révision des casters)
+            component(agents[1])->dedicatedRadius = 0.0f;
+            s = frame();
+            CHECK(s.dedicatedViews == 0);
+            CHECK(a.sceneSystem().stats().shadowCasters == 0);
+            component(agents[2])->dedicatedRadius = 1.2f;
+            CHECK(frame().dedicatedViews == 1);
+            REQUIRE(a.world().destroy(agents[2]));
+            CHECK(frame().dedicatedViews == 0);
+            CHECK(a.sceneSystem().stats().shadowCasters == 0);
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
+
+    // M10 L8 (G620) : la copie posée d'un membre de foule suit CE QUE la foule dessine : le clip par son indice (deux animations du
+    // même nom restent distinctes), et seulement les éléments skinnés (une pièce rigide n'est pas dans la foule, elle ne projette pas).
+    TEST_CASE("Shadow casters: a crowd entity's dedicated shadow plays its clip by index and casts only what the crowd draws (M10 L8)")
+    {
+        namespace as = orosmo::assets;
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            auto settings = headlessSettings(backend);
+            settings.shadows = true;
+            settings.frames = 0;
+            auto application = createApp(settings);
+            app::Application &a = *application;
+            if (!orosmo::anim::CrowdRenderer::supportedBy(a.device().capabilities()))
+            {
+                MESSAGE("crowds unsupported by this device: skipped");
+                continue;
+            }
+            REQUIRE_FALSE(a.spawn(app::LightComponent{.direction = {0.0f, -1.0f, 0.0f}, .castShadows = true}).isNull());
+            // Clips 0 « bend » (le coude plié : cadre plus grand) et 1 « twist » ; `duplicate` : le clip 1 s'appelle aussi « bend ».
+            const auto arm = [](bool duplicate, bool rigid)
+            {
+                as::Model m = makeArm();
+                if (duplicate)
+                    m.animations[1].name = m.animations[0].name;
+                if (rigid)
+                {
+                    as::MeshPrimitive tri;
+                    tri.positions = {{-0.1f, 0.0f, 0.0f}, {0.1f, 0.0f, 0.0f}, {0.0f, 0.2f, 0.0f}};
+                    tri.normals = {{0, 0, 1}, {0, 0, 1}, {0, 0, 1}};
+                    tri.uv0 = {{0, 0}, {1, 0}, {0, 1}};
+                    tri.indices = {0, 1, 2};
+                    tri.material = 0;
+                    m.meshes.push_back({"rigid", {tri}});
+                    m.nodes.emplace_back();
+                    m.nodes.back().name = "rigid";
+                    m.nodes.back().mesh = 1;
+                    m.scenes[0].roots.push_back(static_cast<int>(m.nodes.size() - 1));
+                }
+                return m;
+            };
+            auto unique = a.addAnimatedModel(arm(false, false));
+            auto duplicate = a.addAnimatedModel(arm(true, false));
+            auto withRigid = a.addAnimatedModel(arm(false, true));
+            REQUIRE(unique.has_value());
+            REQUIRE(duplicate.has_value());
+            REQUIRE(withRigid.has_value());
+            const scn::Entity agent = a.spawn(app::AnimatedModelComponent{.model = *unique,
+                                                                          .mode = app::DrawMode::kCrowd,
+                                                                          .clip = 1,
+                                                                          .time = 0.5f,
+                                                                          .castShadows = true,
+                                                                          .dedicatedCenter = {0.0f, 0.75f, 0.0f},
+                                                                          .dedicatedRadius = 1.2f});
+            REQUIRE_FALSE(agent.isNull());
+            const auto component = [&a, agent] { return a.world().get(agent, a.components().animatedModel); };
+            // Taille d'un texel de l'image dédiée (proportionnelle au rayon du cadre, qui suit la pose).
+            const auto texel = [&a]
+            {
+                REQUIRE(a.frame().has_value());
+                REQUIRE(a.shadows()->stats().dedicatedViews == 1);
+                return a.shadows()->gpuData().dedicated[0].params.x;
+            };
+            const float twist = texel();
+            CHECK(a.sceneSystem().stats().shadowCasters == 1);
+            component()->clip = 0;
+            const float bend = texel();
+            CHECK(bend > twist * 1.03f); // le coude plié élargit le cadre : les deux poses se distinguent
+            component()->model = *duplicate;
+            component()->clip = 1;
+            CHECK(texel() == doctest::Approx(twist)); // le second « bend » : la pose du clip 1, pas celle du premier du même nom
+            component()->model = *withRigid;
+            (void)texel();
+            CHECK(a.sceneSystem().stats().shadowCasters == 1); // le bras seul, comme la foule
             CHECK(a.device().validationErrorCount() == 0);
         }
     }

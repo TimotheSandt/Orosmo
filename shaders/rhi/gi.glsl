@@ -155,7 +155,7 @@ vec3 giReflection(vec3 pos, vec3 r, float roughness, out float weight)
     {
         return vec3(0.0);
     }
-    return sum / total * gi.reflection.z; // couverture partielle : mix(repli, ceci, weight) = repli × (1 - total) + somme
+    return sum / total * gi.reflection.z; // moyenne pondérée des sondes ; l'appelant fait mix(repli, ceci, weight)
 }
 
 // Part spéculaire de l'environnement, approximation analytique de Karis (même formule que ssrEnvBrdfApprox) : pour les maillages

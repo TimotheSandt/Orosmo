@@ -2,6 +2,7 @@
 
 #include "orosmo/renderer/debug_view.hpp"
 
+#include <algorithm>
 #include <string>
 
 namespace orosmo::renderer
@@ -199,6 +200,10 @@ VisibilityStats ObjectSet::prepare(const CullView &view, InstanceBatchBuilder &o
     for (const std::uint32_t index : visible_)
     {
         const Object &object = objects_[index];
+        if (!options.skipSlots.empty() && std::binary_search(options.skipSlots.begin(), options.skipSlots.end(), object.slot))
+        {
+            continue;
+        }
         const auto levels = static_cast<std::uint8_t>(object.lodMeshes.size());
         LodSelection selection;
         if (options.lod)
