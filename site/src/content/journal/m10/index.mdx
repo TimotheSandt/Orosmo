@@ -44,8 +44,8 @@ import l8bApres from '../../../assets/journal/m10/l8b-casters-apres.webp';
 
 ## Où en est le jalon
 
-Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur neuf sont fusionnés (L1 à L8) ; L8b, une
-suite de L8, arrive (PR à venir) ; L9 reste à faire : une démo comparée avec et sans chaque effet, et le coût GPU de chaque passe mesuré
+Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur neuf sont fusionnés (L1 à L8), ainsi que L8b, une
+suite de L8 (PR #92) ; L9 reste à faire : une démo comparée avec et sans chaque effet, et le coût GPU de chaque passe mesuré
 sur un GPU au repos. Cette page sera complétée par L9, puis conclue à la fin du jalon.
 
 ## Ce que le jalon apporte
@@ -64,7 +64,7 @@ projecteur, l'IBL, le bloom. Après M10 :
 | [L6](/journal/m10/l6-eclairage-global/) | Éclairage global par sondes, sondes de reflet | `enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe` | éteint |
 | [L7](/journal/m10/l7-eclairage-precalcule/) | Éclairage précalculé | `enableBakedLighting`, `bakedLighting`, `setLightMode`, `--bake-lighting` | éteint |
 | [L8](/journal/m10/l8-ombres-dediees/) | Ombres dédiées sous toutes les lumières | `setShadow(Shadow::Dedicated)` sous projecteurs et ponctuelles | ombre ordinaire |
-| [L8b](/journal/m10/l8b-une-ombre-par-entite/) | Une ombre par entité pour un maillage ou un modèle partagé (PR à venir) | rien à écrire : chaque entité projette la sienne | toujours |
+| [L8b](/journal/m10/l8b-une-ombre-par-entite/) | Une ombre par entité pour un maillage ou un modèle partagé (PR #92) | rien à écrire : chaque entité projette la sienne | toujours |
 
 Règle tenue par tous les lots : tant qu'on ne demande rien, l'image est celle d'avant, au pixel près. Chaque lot l'a vérifié
 sur la démo (Vulkan et OpenGL) et dans ses tests. C'est aussi ce qui rend les comparaisons ci-dessous honnêtes : l'image
@@ -181,6 +181,8 @@ matériel.
 
 ### L7 · Éclairage précalculé
 
+Fusionné le 2026-12-10 (PR #89).
+
 Les sondes de L6 sont cuites une fois, en plusieurs rebonds, écrites dans un fichier « OGBL » et relues sans aucune capture.
 Une lumière `Baked` ne coûte plus rien en jeu : son direct est rangé dans les sondes. Relue, la grille cuite donne la même image
 que la grille dynamique convergée (écart 0/255 dans le test) : l'image de L6 vaut pour L7. Pas de lightmaps (ombres nettes
@@ -203,7 +205,7 @@ seulement quand quelque chose bouge.
   Lot L8 : projecteur à 14 m ouvert à 55°, qualité d'ombre moyenne ; une image de 1024 par pièce.
 </Comparaison>
 
-### L8b · Une ombre par entité (PR à venir)
+### L8b · Une ombre par entité
 
 Des entités qui partageaient un maillage ou un modèle animé partageaient aussi un seul caster d'ombre, posé sur la dernière :
 une seule ombre, au mauvais endroit, pour N objets. Chaque entité a maintenant son caster, à sa place, dessiné seulement dans
@@ -274,8 +276,12 @@ Liste complète, par lot : G910 à G977 et, pour L8b, G941, G985 et G986 dans [`
 
 ## Ce qui reste
 
-- **L7** : la décision sur les lightmaps est chez l'auteur.
-- **L8b** : PR à venir (branche `feat/M10-L8b-casters-partages`).
+- **Lightmaps** (L7c, décision de l'auteur du 2026-12-10) : ombres nettes cuites (G970), en cours en sept sous-lots
+  (UV2, atlas, traceur CPU, rebonds, débruitage, rendu, API).
+- **Bake d'une lumière en mouvement** (L7d, décision de l'auteur) : cuisson à plusieurs positions le long d'un chemin connu,
+  mélangées pendant le jeu.
+- **`orosmo bake`** (L7b, PR #93), **ombres des foules** (L8c), **sondes mises à jour seulement au changement** (L6b) :
+  en cours.
 - **L9** : démo comparée avec et sans chaque effet, coût GPU par passe sur un GPU au repos, API simple et site relus. Les
   mesures et une capture de la démo seront ajoutées ici.
 - **Validation** par l'auteur sur `dev`, puis conclusion de cette page (ce qui est livré, ce qui ne l'est pas) avec la release.

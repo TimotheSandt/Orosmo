@@ -3,7 +3,7 @@
 //   node scripts/journal-images.mjs <dossier des PNG> <dossier de sortie> [--prefixe m10-] [--qualite 90] [--sans-perte]
 // --sans-perte : WebP sans perte, mêmes pixels exactement (pour les petites captures de test agrandies sans lissage).
 // Chaque <nom>.png devient <nom sans le préfixe>.webp. Échoue si une image dépasse 150 Ko (règle du journal, site/README.md).
-import { readdir, stat } from 'node:fs/promises';
+import { mkdir, readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import sharp from 'sharp';
 
@@ -27,6 +27,7 @@ if (pngs.length === 0) {
   console.error(`aucun PNG dans ${entree}`);
   process.exit(1);
 }
+await mkdir(sortie, { recursive: true });
 let total = 0;
 let trop = 0;
 for (const nom of pngs) {
