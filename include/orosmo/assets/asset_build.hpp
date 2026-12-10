@@ -4,7 +4,8 @@
 // `out/props/tree.asset`). Un fichier ne change pas sur disque si ses octets sont déjà ceux-là (date conservée). Le mode
 // développement ne l'appelle pas : le jeu lit directement les JSON (`loadObjectSource`). API-42 : les sources GLSL (`*.comp`, `*.glsl`,
 // `*.vert`, `*.frag`) sont copiées telles quelles au même chemin (`root/shaders/erosion.comp` -> `out/shaders/erosion.comp`) : le jeu
-// final les compile à leur premier chargement (`Scene::compute`, `addEffect`), puis les lit du cache SPIR-V. Pas avec `preloadOnly`.
+// final les compile à leur premier chargement (`Scene::compute`, `addEffect`), puis les lit du cache SPIR-V. M10 L7b : l'éclairage
+// précalculé (`*.oglight`, `orosmo bake`) est copié de même. Pas avec `preloadOnly`.
 #pragma once
 
 #include "orosmo/assets/object_asset.hpp"

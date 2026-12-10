@@ -94,6 +94,7 @@ Ensuite :
 ```bash
 orosmo init mygame && cd mygame         # config.mk nomme la version du moteur (OROSMO_VERSION)
 orosmo run                              # compile (make debug) puis lance bin/debug/main
+orosmo bake                             # cuit l'éclairage précalculé de chaque scène qui déclare un fichier (API simple)
 ```
 
 Ni vcpkg ni `make install` : les bibliothèques tierces du moteur sont dans le paquet (`deps/`). Linux : glibc 2.39 ou plus
