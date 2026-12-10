@@ -131,9 +131,11 @@ std::vector<Define> giDefines() { return {{"OROSMO_GI", "1"}}; }
 core::Result<std::unique_ptr<GiFeature>> GiFeature::create(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
                                                            std::filesystem::path shaderDirectory, const GiSettings &settings)
 {
-    if (!device.capabilities().compute)
+    // M10 L7 (G965) : sans compute, seules les données chargées ou cuites sont lues (aucune capture) : `dynamicUpdates` faux.
+    if (!device.capabilities().compute && settings.dynamicUpdates)
     {
-        return makeError(ErrorCode::kUnsupported, "GiFeature: compute shaders are not available (probe projection and prefiltering)");
+        return makeError(ErrorCode::kUnsupported, "GiFeature: compute shaders are not available (probe projection and prefiltering); "
+                                                  "without them only baked data can be used (GiSettings::dynamicUpdates = false)");
     }
     if (auto r = validate(settings); !r)
     {
@@ -149,7 +151,8 @@ core::Result<std::unique_ptr<GiFeature>> GiFeature::create(rhi::Device &device, 
 
 GiFeature::GiFeature(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines, std::filesystem::path shaderDirectory,
                      const GiSettings &settings)
-    : device_(device), library_(library), pipelines_(pipelines), shaderDirectory_(std::move(shaderDirectory)), settings_(settings)
+    : device_(device), library_(library), pipelines_(pipelines), shaderDirectory_(std::move(shaderDirectory)), settings_(settings),
+      compute_(device.capabilities().compute)
 {
 }
 
@@ -173,27 +176,31 @@ void GiFeature::release() noexcept
 
 core::Result<> GiFeature::createResources()
 {
-    auto project = library_.loadCompute(shaderDirectory_ / "gi_project.comp");
-    if (!project)
+    // Programmes des captures : seulement avec le compute (sans lui, données cuites seulement, M10 L7).
+    if (compute_)
     {
-        return std::unexpected(project.error());
-    }
-    projectProgram_ = *project;
-    auto filter = library_.loadCompute(shaderDirectory_ / "gi_reflection_filter.comp");
-    if (!filter)
-    {
-        return std::unexpected(filter.error());
-    }
-    filterProgram_ = *filter;
-    for (std::uint32_t ibl = 0; ibl < 2; ++ibl)
-    {
-        auto sky = library_.loadGraphics(shaderDirectory_ / "gi_sky.vert", shaderDirectory_ / "gi_sky.frag",
-                                         ibl != 0 ? iblDefines() : std::vector<Define>{});
-        if (!sky)
+        auto project = library_.loadCompute(shaderDirectory_ / "gi_project.comp");
+        if (!project)
         {
-            return std::unexpected(sky.error());
+            return std::unexpected(project.error());
         }
-        skyPrograms_[ibl] = *sky;
+        projectProgram_ = *project;
+        auto filter = library_.loadCompute(shaderDirectory_ / "gi_reflection_filter.comp");
+        if (!filter)
+        {
+            return std::unexpected(filter.error());
+        }
+        filterProgram_ = *filter;
+        for (std::uint32_t ibl = 0; ibl < 2; ++ibl)
+        {
+            auto sky = library_.loadGraphics(shaderDirectory_ / "gi_sky.vert", shaderDirectory_ / "gi_sky.frag",
+                                             ibl != 0 ? iblDefines() : std::vector<Define>{});
+            if (!sky)
+            {
+                return std::unexpected(sky.error());
+            }
+            skyPrograms_[ibl] = *sky;
+        }
     }
 
     rhi::SamplerDesc linear;
@@ -252,7 +259,7 @@ core::Result<> GiFeature::createReflectionTexture()
     desc.size = {settings_.reflectionSize, settings_.reflectionSize, 1};
     desc.mipLevels = reflectionLevels_;
     desc.layers = kMaxReflectionProbes;
-    desc.usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kStorage;
+    desc.usage = storageUsage();
     desc.debugName = "gi.reflections";
     auto texture = device_.createTexture(desc);
     if (!texture)
@@ -306,7 +313,7 @@ core::Result<> GiFeature::resizeVolumeResources(const IrradianceVolumeLayout &la
     rhi::TextureDesc desc;
     desc.format = kCaptureFormat;
     desc.size = {atlas.x, atlas.y, 1};
-    desc.usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kStorage;
+    desc.usage = storageUsage();
     desc.debugName = "gi.visibility";
     auto texture = device_.createTexture(desc);
     if (!texture)
@@ -532,6 +539,19 @@ core::Result<ReflectionProbeData> GiFeature::readReflectionProbe(ReflectionProbe
     return data;
 }
 
+std::vector<GiFeature::ReflectionProbeId> GiFeature::reflectionProbeIds() const
+{
+    std::vector<ReflectionProbeId> ids;
+    for (const ReflectionSlot &slot : reflectionSlots_)
+    {
+        if (slot.used)
+        {
+            ids.push_back(slot.id);
+        }
+    }
+    return ids;
+}
+
 // ── Réglages ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 core::Result<> GiFeature::setSettings(const GiSettings &settings)
@@ -539,6 +559,10 @@ core::Result<> GiFeature::setSettings(const GiSettings &settings)
     if (auto r = validate(settings); !r)
     {
         return r;
+    }
+    if (!compute_ && settings.dynamicUpdates)
+    {
+        return makeError(ErrorCode::kUnsupported, "GiFeature::setSettings: no compute shaders, dynamicUpdates must stay false");
     }
     const bool reflectionResize =
         settings.reflectionSize != settings_.reflectionSize || settings.reflectionMipLevels != settings_.reflectionMipLevels;
@@ -566,11 +590,17 @@ void GiFeature::invalidate() noexcept
 // Borné par le nombre de sondes : une sonde n'apparaît qu'une fois par lot (gi_project.comp écrit ses SH sans barrière entre sondes).
 std::uint32_t GiFeature::batchSize() const noexcept { return volume_ ? std::min(settings_.probesPerFrame, volume_->probeCount()) : 0; }
 
-bool GiFeature::capturesVolume() const noexcept { return enabled_ && settings_.dynamicUpdates && volume_.has_value(); }
+bool GiFeature::capturesVolume() const noexcept { return compute_ && enabled_ && settings_.dynamicUpdates && volume_.has_value(); }
 
 bool GiFeature::capturesReflection() const noexcept
 {
-    return enabled_ && settings_.dynamicUpdates && settings_.reflectionProbesPerFrame > 0 && reflectionProbeCount() > 0;
+    return compute_ && enabled_ && settings_.dynamicUpdates && settings_.reflectionProbesPerFrame > 0 && reflectionProbeCount() > 0;
+}
+
+rhi::TextureUsage GiFeature::storageUsage() const noexcept
+{
+    // Écrites par la projection et le préfiltrage (images de stockage) ; sans compute, seulement envoyées et lues.
+    return compute_ ? rhi::TextureUsage::kSampled | rhi::TextureUsage::kStorage : rhi::TextureUsage::kSampled;
 }
 
 bool GiFeature::wantsSceneGeometry() const noexcept { return capturesVolume() || capturesReflection(); }
@@ -712,6 +742,7 @@ core::Result<> GiFeature::prepare(const FrameData &frame)
                 headerDirty_ = true;
             }
             stats_.reflectionsCaptured = 1;
+            ++stats_.reflectionUpdates;
         }
     }
     return writeHeader();
@@ -1017,12 +1048,12 @@ core::Result<> GiFeature::declarePasses(RenderGraphBuilder &builder)
     const glm::uvec2 atlasSize = visibilitySize_;
     const RgTexture visibility = graph.importTexture(
         "gi.visibility", visibility_,
-        {.format = kCaptureFormat, .size = {atlasSize.x, atlasSize.y}, .usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kStorage});
+        {.format = kCaptureFormat, .size = {atlasSize.x, atlasSize.y}, .usage = storageUsage()});
     const RgTexture reflections = graph.importTexture("gi.reflections", reflections_,
                                                       {.format = kCaptureFormat,
                                                        .size = {settings_.reflectionSize, settings_.reflectionSize},
                                                        .mipLevels = reflectionLevels_,
-                                                       .usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kStorage});
+                                                       .usage = storageUsage()});
     const RgTexture shadowAtlas = graph.findTexture("shadow.atlas");
     shadowAtlas_ = shadowAtlas.valid();
 
