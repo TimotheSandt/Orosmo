@@ -5,7 +5,8 @@
 //
 // Lots qui lisent chaque champ : `texelsPerUnit`, `maxAtlasSize`, `padding` : atlas (L7c-2) ; `directSamples`,
 // `environmentSamples`, `seed` : lumière directe et ciel (L7c-3, lightmap_tracer.hpp) ; `indirectSamples`, `bounces`,
-// `backfaceTolerance` : rebonds et texels invalides (L7c-4) ; `denoise` : débruitage (L7c-5).
+// `backfaceTolerance` : rebonds et texels invalides (L7c-4) ; `denoise` et `denoise*` : débruitage à-trous, `padding` : passes de
+// la dilatation (L7c-5, lightmap_denoise.hpp).
 #pragma once
 
 #include "orosmo/core/error.hpp"
@@ -33,10 +34,16 @@ struct LightmapSettings
     std::uint32_t bounces = 2;              // rebonds de la lumière indirecte (L7c-4) ; 0 : lumière directe seule (L7c-3)
     float backfaceTolerance = 0.9f;         // part minimale des impacts des rayons indirects sur des faces avant (L7c-4) ;
                                             // en dessous, le texel est invalide (dans un objet), comblé par dilatation (L7c-5)
-    bool denoise = true;                    // débruitage à-trous après le calcul (L7c-5)
+    bool denoise = true;                    // débruitage à-trous de la lumière indirecte après le calcul (L7c-5)
+    std::uint32_t denoiseIterations = 2;    // passes du filtre à-trous (pas 1, 2, 4, 8… texels ; rayon 2 (2^n - 1) texels)
+    std::uint32_t denoiseNormalPower = 128; // poids de normale max(0, n·n')^p (SVGF : σn = 128) ; plus grand : arêtes plus nettes
+    float denoisePositionSigma = 0.2f;      // poids de position exp(-|n·(x' - x)| / (σ |x' - x|)) : écart au plan du texel
+    float denoiseLuminanceSigma = 2.0f;     // poids de luminance exp(-|l - l'| / (σ √variance)) (SVGF : σl = 4)
     std::uint64_t seed = 0;                 // graine du hasard haché (lightmapRandom) : même graine, mêmes octets
 
-    // Préréglage : mêmes échantillons pour le direct, l'indirect et le ciel ; les autres champs gardent leur défaut.
+    // Préréglage : mêmes échantillons pour le direct, l'indirect et le ciel ; passes du débruitage selon le bruit (moins de
+    // chemins, plus de passes : 3, 2, 1, les meilleures erreurs mesurées sur la boîte de Cornell, L7c-5) ; les autres champs
+    // gardent leur défaut.
     static constexpr LightmapSettings fromQuality(LightmapQuality quality) noexcept
     {
         LightmapSettings s;
@@ -46,19 +53,22 @@ struct LightmapSettings
                 s.texelsPerUnit = 5.0f;
                 s.directSamples = s.indirectSamples = s.environmentSamples = 16;
                 s.bounces = 1;
+                s.denoiseIterations = 3;
                 break;
             case LightmapQuality::kMedium: break;
             case LightmapQuality::kHigh:
                 s.texelsPerUnit = 20.0f;
                 s.directSamples = s.indirectSamples = s.environmentSamples = 256;
                 s.bounces = 3;
+                s.denoiseIterations = 1;
                 break;
         }
         return s;
     }
 
     // kInvalidArgument hors des bornes : `texelsPerUnit` fini dans (0, 1000] ; `maxAtlasSize` dans [16, 16384] ; `padding` au plus
-    // 64 ; échantillons de 1 à 65536 ; `bounces` au plus 16 ; `backfaceTolerance` dans [0, 1].
+    // 64 ; échantillons de 1 à 65536 ; `bounces` au plus 16 ; `backfaceTolerance` dans [0, 1] ; `denoiseIterations` de 1 à 10 ;
+    // `denoiseNormalPower` de 1 à 1024 ; `denoisePositionSigma` et `denoiseLuminanceSigma` finis et > 0.
     core::Result<> validate() const;
 };
 

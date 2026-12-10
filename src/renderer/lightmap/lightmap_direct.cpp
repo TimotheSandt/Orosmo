@@ -450,6 +450,15 @@ core::Result<> LightmapSettings::validate() const
     {
         return makeError(ErrorCode::kInvalidArgument, "LightmapSettings: backfaceTolerance in [0, 1]");
     }
+    if (denoiseIterations < 1 || denoiseIterations > 10 || denoiseNormalPower < 1 || denoiseNormalPower > 1024)
+    {
+        return makeError(ErrorCode::kInvalidArgument, "LightmapSettings: denoiseIterations in [1, 10], denoiseNormalPower in [1, 1024]");
+    }
+    const auto sigmaOk = [](float sigma) { return std::isfinite(sigma) && sigma > 0.0f; };
+    if (!sigmaOk(denoisePositionSigma) || !sigmaOk(denoiseLuminanceSigma))
+    {
+        return makeError(ErrorCode::kInvalidArgument, "LightmapSettings: denoise sigmas must be finite and > 0");
+    }
     return {};
 }
 
@@ -491,11 +500,15 @@ glm::vec3 lightmapDirect(const LightmapScene &scene, const TriangleBvh &bvh, con
 }
 
 core::Result<> CpuLightmapTracer::bake(const LightmapScene &scene, std::span<const LightmapSurfacePoint> points,
-                                       const LightmapSettings &settings, std::span<glm::vec3> radiance, std::span<std::uint8_t> validity)
+                                       const LightmapSettings &settings, const LightmapBakeTargets &targets)
 {
-    if (radiance.size() != points.size() || (!validity.empty() && validity.size() != points.size()))
+    const auto sized = [&](std::size_t size) { return size == 0 || size == points.size(); };
+    const std::span<glm::vec3> radiance = targets.radiance;
+    const std::span<std::uint8_t> validity = targets.validity;
+    if (radiance.size() != points.size() || !sized(validity.size()) || !sized(targets.indirect.size()) ||
+        !sized(targets.indirectVariance.size()))
     {
-        return makeError(ErrorCode::kInvalidArgument, "CpuLightmapTracer::bake: radiance or validity and points differ in size");
+        return makeError(ErrorCode::kInvalidArgument, "CpuLightmapTracer::bake: an output and the points differ in size");
     }
     if (points.size() > std::numeric_limits<std::uint32_t>::max())
     {
@@ -519,6 +532,14 @@ core::Result<> CpuLightmapTracer::bake(const LightmapScene &scene, std::span<con
         if (!validity.empty())
         {
             validity[i] = indirect.valid ? 1 : 0;
+        }
+        if (!targets.indirect.empty())
+        {
+            targets.indirect[i] = indirect.radiance;
+        }
+        if (!targets.indirectVariance.empty())
+        {
+            targets.indirectVariance[i] = indirect.variance;
         }
     };
     if (tasks_ != nullptr)

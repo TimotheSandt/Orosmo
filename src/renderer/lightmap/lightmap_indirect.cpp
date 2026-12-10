@@ -139,6 +139,8 @@ LightmapIndirect lightmapIndirect(const LightmapScene &scene, const TriangleBvh 
     };
 
     glm::vec3 sum(0.0f);
+    double luminanceSum = 0.0; // variance de la moyenne (L7c-5), en double : sans effet sur `sum`
+    double luminanceSquares = 0.0;
     std::uint32_t hits = 0;
     std::uint32_t usableHits = 0;
     for (std::uint32_t path = 0; path < count; ++path)
@@ -211,9 +213,20 @@ LightmapIndirect lightmapIndirect(const LightmapScene &scene, const TriangleBvh 
             rayOrigin = receiver.origin;
         }
         sum += radiance;
+        const double luminance = 0.2126 * static_cast<double>(radiance.x) + 0.7152 * static_cast<double>(radiance.y) +
+                                 0.0722 * static_cast<double>(radiance.z);
+        luminanceSum += luminance;
+        luminanceSquares += luminance * luminance;
     }
     LightmapIndirect out;
     out.radiance = settings.bounces > 0 ? sum / static_cast<float>(count) : glm::vec3(0.0f);
+    if (settings.bounces > 0)
+    {
+        const double n = static_cast<double>(count);
+        const double variance =
+            count > 1 ? (luminanceSquares - luminanceSum * luminanceSum / n) / (n * (n - 1.0)) : luminanceSquares;
+        out.variance = static_cast<float>(std::max(variance, 0.0));
+    }
     out.valid = hits == 0 || !(static_cast<float>(usableHits) < settings.backfaceTolerance * static_cast<float>(hits));
     return out;
 }
