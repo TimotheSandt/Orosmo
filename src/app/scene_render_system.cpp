@@ -108,6 +108,19 @@ renderer::Light toLight(const LightComponent &c, const scene::Transform &t)
     }
     const renderer::ShadowMode mode = c.shadowCached ? renderer::ShadowMode::kCached : renderer::ShadowMode::kDynamic;
     light.shadowMode = c.castShadows ? mode : renderer::ShadowMode::kNone;
+    // M10 L7 : mode de la lumière dans l'éclairage précalculé (rôle `renderer::lightBakeRole` rendu par mobilité et mode d'ombre).
+    switch (c.lightMode)
+    {
+    case renderer::LightBakeRole::kIndirect:
+        light.mobility = renderer::LightMobility::kStationary;
+        break;
+    case renderer::LightBakeRole::kFull:
+        light.mobility = renderer::LightMobility::kStatic;
+        light.shadowMode = renderer::ShadowMode::kBaked;
+        break;
+    case renderer::LightBakeRole::kNone:
+        break;
+    }
     return light;
 }
 
