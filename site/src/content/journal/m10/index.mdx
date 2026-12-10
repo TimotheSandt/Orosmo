@@ -38,11 +38,13 @@ import l6Avant from '../../../assets/journal/m10/l6-gi-avant.webp';
 import l6Apres from '../../../assets/journal/m10/l6-gi-apres.webp';
 import l8Avant from '../../../assets/journal/m10/l8-dediee-avant.webp';
 import l8Apres from '../../../assets/journal/m10/l8-dediee-apres.webp';
+import l8bAvant from '../../../assets/journal/m10/l8b-casters-avant.webp';
+import l8bApres from '../../../assets/journal/m10/l8b-casters-apres.webp';
 
 ## Où en est le jalon
 
-Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur neuf sont fusionnés (L1 à L8) ; L9 reste
-à faire : une démo comparée avec et sans chaque effet, et le coût GPU de chaque passe mesuré
+Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur neuf sont fusionnés (L1 à L8) ; L8b, une
+suite de L8, arrive (PR à venir) ; L9 reste à faire : une démo comparée avec et sans chaque effet, et le coût GPU de chaque passe mesuré
 sur un GPU au repos. Cette page sera complétée par L9, puis conclue à la fin du jalon.
 
 ## Ce que le jalon apporte
@@ -61,6 +63,7 @@ projecteur, l'IBL, le bloom. Après M10 :
 | [L6](/journal/m10/l6-eclairage-global/) | Éclairage global par sondes, sondes de reflet | `enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe` | éteint |
 | [L7](/journal/m10/l7-eclairage-precalcule/) | Éclairage précalculé | `enableBakedLighting`, `bakedLighting`, `setLightMode`, `--bake-lighting` | éteint |
 | [L8](/journal/m10/l8-ombres-dediees/) | Ombres dédiées sous toutes les lumières | `setShadow(Shadow::Dedicated)` sous projecteurs et ponctuelles | ombre ordinaire |
+| [L8b](/journal/m10/l8b-une-ombre-par-entite/) | Une ombre par entité pour un maillage ou un modèle partagé (PR à venir) | rien à écrire : chaque entité projette la sienne | toujours |
 
 Règle tenue par tous les lots : tant qu'on ne demande rien, l'image est celle d'avant, au pixel près. Chaque lot l'a vérifié
 sur la démo (Vulkan et OpenGL) et dans ses tests. C'est aussi ce qui rend les comparaisons ci-dessous honnêtes : l'image
@@ -69,7 +72,7 @@ sur la démo (Vulkan et OpenGL) et dans ses tests. C'est aussi ce qui rend les c
 ## Les lots en images
 
 Toutes les images sont des captures du moteur, sans retouche, rendues par l'API simple en 960 × 540 sous Vulkan (Intel Arc,
-Mesa 26.1.6), chacune sans puis avec l'effet, même caméra et mêmes objets. Glissez le séparateur : à sa gauche l'image
+Mesa 26.1.6 ; L8b : image de son test, 128 × 128), chacune sans puis avec l'effet, même caméra et mêmes objets. Glissez le séparateur : à sa gauche l'image
 « avant », à sa droite l'image « après ».
 
 ### L1 · Ombres des lumières ponctuelles
@@ -199,6 +202,25 @@ seulement quand quelque chose bouge.
   Lot L8 : projecteur à 14 m ouvert à 55°, qualité d'ombre moyenne ; une image de 1024 par pièce.
 </Comparaison>
 
+### L8b · Une ombre par entité (PR à venir)
+
+Des entités qui partageaient un maillage ou un modèle animé partageaient aussi un seul caster d'ombre, posé sur la dernière :
+une seule ombre, au mauvais endroit, pour N objets. Chaque entité a maintenant son caster, à sa place, dessiné seulement dans
+les vues d'ombre qu'il touche ; `kInstanced` et les ombres dédiées ne changent pas.
+
+<Comparaison
+  avant={l8bAvant}
+  apres={l8bApres}
+  altAvant="Vue de dessus : trois cubes orange alignés à gauche, sous un soleil penché ; une seule ombre noire, en bas à droite."
+  altApres="Les mêmes trois cubes : chacun projette son ombre noire à sa droite."
+  avantNom="Un caster par maillage"
+  apresNom="Un caster par entité"
+  pixels
+>
+  Lot L8b : trois cubes d'un même maillage, soleil penché, vue de dessus. Image du test du lot (Vulkan, 128 × 128), agrandie
+  sans lissage.
+</Comparaison>
+
 ## Performances
 
 Les lots ont été menés en parallèle le 2026-12-09, sur une même machine dont le GPU servait aussi à d'autres suites de tests :
@@ -230,11 +252,15 @@ complétera cette section. L1, L2 et L5 n'ont pas mesuré leur coût.
 son réglage éteint par défaut ; les captures de l'éclairage global sont très bon marché sous Vulkan et lentes sous OpenGL, un
 écart que L9 doit expliquer ; une ombre dédiée immobile ne coûte que sa lecture.
 
+L8b se mesure en temps CPU, pas en temps GPU : avec 1 000 cubes d'un même maillage ombrés (machine chargée), 5 à 8 ms de plus
+par image sous OpenGL, rien de visible hors du bruit sous Vulkan, et 31 appels de dessin d'ombre au lieu de 2. Pour beaucoup
+d'objets identiques, `kInstanced` reste le bon choix : 5 à 13 ms pour toute l'image.
+
 ## Limites principales
 
 - **Ombres** : au plus 4 ponctuelles ombrées, six faces mises à jour ensemble (G923) ; une source vue comme un disque par le
   PCSS (G952) ; pas d'ombres d'horizon, aucun terrain ne les utilise (G953) ; les ombres dédiées locales n'ont pas encore la
-  pénombre variable (G951).
+  pénombre variable (G951) ; une ombre par entité coûte un appel de dessin par entité et par vue (G985).
 - **Lumières** : ombre d'une lumière de surface approchée par un projecteur (G910) ; les lumières des objets lumineux traversent
   les murs (G930).
 - **Réflexions et éclairage global** : seul ce qui est à l'image est reflété (G916) ; les instances ne participent ni aux
@@ -243,11 +269,12 @@ son réglage éteint par défaut ; les captures de l'éclairage global sont trè
   seulement ; Metal non vérifié (G967).
 - **Démo** : aucune scène de la démo ne montre encore ces effets ; c'est le lot L9.
 
-Liste complète, par lot : G910 à G977 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
+Liste complète, par lot : G910 à G977 et, pour L8b, G941, G985 et G986 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
 
 ## Ce qui reste
 
 - **L7** : la décision sur les lightmaps est chez l'auteur.
+- **L8b** : PR à venir (branche `feat/M10-L8b-casters-partages`).
 - **L9** : démo comparée avec et sans chaque effet, coût GPU par passe sur un GPU au repos, API simple et site relus. Les
   mesures et une capture de la démo seront ajoutées ici.
 - **Validation** par l'auteur sur `dev`, puis conclusion de cette page (ce qui est livré, ce qui ne l'est pas) avec la release.
