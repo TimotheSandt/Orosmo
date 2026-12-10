@@ -25,3 +25,10 @@ const { gpu, resolution, methode, source, partage = false } = Astro.props;
     {partage && <span class="mesures__partage">GPU partagé avec d’autres travaux pendant la mesure : valeurs indicatives.</span>}
   </figcaption>
 </figure>
+
+<style>
+  .mesures { margin: var(--s-5, 1.5rem) 0; }
+  .mesures :global(table) { margin: 0; }
+  .mesures figcaption { font-size: var(--t-xs, 0.875rem); color: var(--muted); margin-top: 0.5rem; }
+  .mesures__partage { display: block; color: var(--text); }
+</style>

@@ -1,8 +1,10 @@
 ---
-// Comparaison avant / après du journal de développement (site/README.md, « Journal de développement »). Deux captures du
-// moteur de même taille. `mode="curseur"` (par défaut) : les deux images superposées et un curseur natif (`<input type=range>`,
-// clavier et lecteur d'écran) qui découvre l'image « après » ; rien ne bouge tout seul (CHARTE.md, « Mouvement »). Sans
-// JavaScript, et en `mode="cote"`, les deux images côte à côte (l'une sous l'autre sur un écran étroit).
+// Comparaison avant / après du journal de développement (site/README.md, « Journal de développement ») et de l'aperçu de
+// l'accueil. Deux captures du moteur de même taille, même caméra et mêmes objets (vérifié par tests/journal/).
+// `mode="curseur"` (par défaut) : les deux images superposées, « avant » à gauche du séparateur et « après » à droite. Le
+// séparateur suit la main : glisser sur l'image (souris, doigt, stylet) ou le curseur natif dessous (clavier : flèches,
+// Début, Fin ; lecteur d'écran). Rien ne bouge tout seul (CHARTE.md, « Mouvement »). Sans JavaScript, et en `mode="cote"`,
+// les deux images côte à côte (l'une sous l'autre sur un écran étroit).
 import { Image } from 'astro:assets';
 import type { ImageMetadata } from 'astro';
 
@@ -20,7 +22,7 @@ interface Props {
 
 const { avant, apres, altAvant, altApres, avantNom = 'Avant', apresNom = 'Après', mode = 'curseur' } = Astro.props;
 const largeurs = [480, 960];
-const tailles = '(max-width: 50rem) 100vw, 46rem';
+const tailles = '(max-width: 50rem) 100vw, 48rem';
 ---
 
 <figure class="comparaison" data-comparaison={mode}>
@@ -42,12 +44,20 @@ const tailles = '(max-width: 50rem) 100vw, 46rem';
           <div class="comparaison__apres">
             <Image src={apres} alt={altApres} widths={largeurs} sizes={tailles} />
           </div>
+          <span class="comparaison__separateur" aria-hidden="true" />
           <span class="comparaison__nom comparaison__nom--avant" aria-hidden="true">{avantNom}</span>
           <span class="comparaison__nom comparaison__nom--apres" aria-hidden="true">{apresNom}</span>
         </div>
         <label class="comparaison__reglage">
           <span>{avantNom}</span>
-          <input type="range" min="0" max="100" value="50" aria-label={`Part de l’image « ${apresNom} » montrée, depuis la droite`} />
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            value="50"
+            aria-label={`Séparateur : « ${avantNom} » à gauche, « ${apresNom} » à droite`}
+          />
           <span>{apresNom}</span>
         </label>
       </div>
@@ -57,16 +67,101 @@ const tailles = '(max-width: 50rem) 100vw, 46rem';
 </figure>
 
 <script>
-  // Curseur : le côté gauche montre « avant », le droit « après » ; la valeur est la part de « après » montrée.
+  // La valeur du curseur est la position du séparateur, en % de la largeur depuis la gauche : « avant » à sa gauche,
+  // « après » à sa droite. Tirer vers la droite pousse le séparateur vers la droite.
   for (const fig of document.querySelectorAll<HTMLElement>('[data-comparaison="curseur"]')) {
     const curseur = fig.querySelector<HTMLElement>('.comparaison__curseur');
     const cote = fig.querySelector<HTMLElement>('.comparaison__cote');
+    const images = fig.querySelector<HTMLElement>('.comparaison__images');
     const reglage = fig.querySelector<HTMLInputElement>('input[type="range"]');
-    if (!curseur || !cote || !reglage) continue;
-    const poser = () => curseur.style.setProperty('--pos', `${100 - Number(reglage.value)}%`);
-    reglage.addEventListener('input', poser);
-    poser();
+    if (!curseur || !cote || !images || !reglage) continue;
+    const poser = (pourcent: number) => curseur.style.setProperty('--pos', `${pourcent}%`);
+    // Glisser sur l'image : le séparateur va exactement sous le pointeur (souris, doigt, stylet) ; le curseur natif suit,
+    // arrondi au pour cent.
+    const suivre = (e: PointerEvent) => {
+      const boite = images.getBoundingClientRect();
+      const pourcent = 100 * Math.min(1, Math.max(0, (e.clientX - boite.left) / boite.width));
+      reglage.value = String(Math.round(pourcent));
+      poser(pourcent);
+    };
+    images.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      images.setPointerCapture(e.pointerId);
+      suivre(e);
+    });
+    images.addEventListener('pointermove', (e) => {
+      if (images.hasPointerCapture(e.pointerId)) suivre(e);
+    });
+    reglage.addEventListener('input', () => poser(Number(reglage.value)));
+    poser(Number(reglage.value));
     curseur.hidden = false;
     cote.hidden = true;
   }
 </script>
+
+<style>
+  .comparaison { margin: var(--s-5, 1.5rem) 0; }
+  .comparaison [hidden] { display: none !important; }
+  .comparaison figure { margin: 0; }
+  .comparaison :global(img) { display: block; width: 100%; height: auto; margin: 0; }
+  .comparaison__cote { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.75rem; }
+  .comparaison__cote :global(img) { border-radius: var(--r-s, 10px); }
+  .comparaison__cote figcaption,
+  .comparaison__legende { font-size: var(--t-xs, 0.875rem); color: var(--muted); margin-top: 0.4rem; }
+  .comparaison__images {
+    position: relative;
+    border-radius: var(--r-s, 10px);
+    overflow: hidden;
+    cursor: ew-resize;
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .comparaison__images :global(img) { pointer-events: none; }
+  .comparaison__apres { position: absolute; inset: 0; margin: 0; clip-path: inset(0 0 0 var(--pos)); }
+  .comparaison__separateur {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--pos);
+    width: 2px;
+    margin-left: -1px;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55);
+    pointer-events: none;
+  }
+  .comparaison__separateur::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 1.75rem;
+    height: 1.75rem;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.35);
+  }
+  .comparaison__nom {
+    position: absolute;
+    top: 0.5rem;
+    font: 700 0.75rem/1 var(--f-mono, monospace);
+    background: rgb(0 0 0 / 0.72);
+    color: #fff;
+    padding: 0.3rem 0.45rem;
+    border-radius: 4px;
+    pointer-events: none;
+  }
+  .comparaison__nom--avant { left: 0.5rem; }
+  .comparaison__nom--apres { right: 0.5rem; }
+  .comparaison__reglage {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+    font-size: var(--t-xs, 0.875rem);
+    color: var(--muted);
+  }
+  .comparaison__reglage input { flex: 1; min-height: 44px; accent-color: var(--accent); margin: 0; }
+  .comparaison__reglage input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+</style>
