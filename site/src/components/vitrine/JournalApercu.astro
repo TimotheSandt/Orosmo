@@ -1,7 +1,8 @@
 ---
 // Accueil : le dernier jalon du journal de développement, pour tous (pas de nom d'API). Tout vient du frontmatter de la page
-// de synthèse du jalon le plus récemment mis à jour (src/content/journal/<jalon>/index.mdx : `nom`, `etat`, `enBref`,
-// `apercu`) : changer de jalon ne demande aucune retouche ici (site/README.md, « Journal de développement »). Suit la tranche
+// de synthèse du premier jalon de `jalons()` : le jalon en cours, sinon le dernier terminé (src/content/journal/<jalon>/
+// index.mdx : `nom`, `etat`, `enBref`, `apercu`), jamais une page d'un ancien jalon relue plus tard : changer de jalon ne
+// demande aucune retouche ici (site/README.md, « Journal de développement »). Suit la tranche
 // teintée de « Fait, partiel, absent », dont il prolonge le propos : où en est le moteur.
 import Comparaison from '../journal/Comparaison.astro';
 import { jalons, adresse, pastille } from '../../data/journal';
