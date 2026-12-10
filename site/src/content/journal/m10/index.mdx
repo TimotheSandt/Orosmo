@@ -6,6 +6,7 @@ nom: Éclairage avancé
 libelle: Synthèse
 ordre: 0
 etat: en cours
+debut: "2026-12-09T00:46:24-05:00"
 maj: 2026-12-10
 enBref:
   - "Les ampoules et les lampes posées dans une pièce font maintenant de vraies ombres."
@@ -43,8 +44,8 @@ import l8bApres from '../../../assets/journal/m10/l8b-casters-apres.webp';
 
 ## Où en est le jalon
 
-Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur neuf sont fusionnés (L1 à L8), ainsi que L8b, une
-suite de L8 (PR #92) ; L9 reste à faire : une démo comparée avec et sans chaque effet, et le coût GPU de chaque passe mesuré
+Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur neuf sont fusionnés (L1 à L8), ainsi que deux suites :
+L4b, la pénombre par la profondeur moyenne (PR #91), et L8b, une ombre par entité (PR #92) ; L9 reste à faire : une démo comparée avec et sans chaque effet, et le coût GPU de chaque passe mesuré
 sur un GPU au repos. Cette page sera complétée par L9, puis conclue à la fin du jalon.
 
 ## Ce que le jalon apporte
@@ -59,9 +60,11 @@ projecteur, l'IBL, le bloom. Après M10 :
 | [L2](/journal/m10/l2-lumieres-surface/) | Lumières de surface : rectangle et disque | `areaLight`, `diskLight`, `setTwoSided`, `setLightSize` | — |
 | [L3](/journal/m10/l3-reflexions-ecran/) | Réflexions écran | `enableReflections`, `roughness`, `metallic` | éteint |
 | [L4](/journal/m10/l4-penombre-variable/) | Pénombre variable (ombres douces) | `setSoftShadows`, `setSourceRadius`, `setSourceAngle` | éteint |
+| [L4b](/journal/m10/l4b-penombre-moyenne/) | Pénombre par la profondeur moyenne des bloqueurs, taille de source par lumière (PR #91) | `setSourceRadius`, `setSourceAngle` par lumière | éteint |
 | [L5](/journal/m10/l5-objets-lumineux/) | Objets lumineux qui éclairent | `setEmissiveLighting`, `Glow::emissiveLighting` | éteint |
 | [L6](/journal/m10/l6-eclairage-global/) | Éclairage global par sondes, sondes de reflet | `enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe` | éteint |
 | [L7](/journal/m10/l7-eclairage-precalcule/) | Éclairage précalculé | `enableBakedLighting`, `bakedLighting`, `setLightMode`, `--bake-lighting` | éteint |
+| [L7c-3](/journal/m10/l7c3-traceur-cpu/) | Lightmaps, sous-lot 3 : BVH et traceur de rayons CPU, lumière directe, mêmes octets partout (PR #95) | rien encore : sert à la cuisson | — |
 | [L8](/journal/m10/l8-ombres-dediees/) | Ombres dédiées sous toutes les lumières | `setShadow(Shadow::Dedicated)` sous projecteurs et ponctuelles | ombre ordinaire |
 | [L8b](/journal/m10/l8b-une-ombre-par-entite/) | Une ombre par entité pour un maillage ou un modèle partagé (PR #92) | rien à écrire : chaque entité projette la sienne | toujours |
 
@@ -262,7 +265,7 @@ d'objets identiques, `kInstanced` reste le bon choix : 5 à 13 ms pour toute l'i
 
 - **Ombres** : au plus 4 ponctuelles ombrées, six faces mises à jour ensemble (G923) ; une source vue comme un disque par le
   PCSS (G952) ; pas d'ombres d'horizon, aucun terrain ne les utilise (G953) ; les ombres dédiées locales n'ont pas encore la
-  pénombre variable (G951) ; une ombre par entité coûte un appel de dessin par entité et par vue (G985).
+  pénombre variable (G951) ; la moyenne des bloqueurs éclaircit un peu le centre de l'ombre d'un bloqueur épais (G980) ; une ombre par entité coûte un appel de dessin par entité et par vue (G985).
 - **Lumières** : ombre d'une lumière de surface approchée par un projecteur (G910) ; les lumières des objets lumineux traversent
   les murs (G930).
 - **Réflexions et éclairage global** : seul ce qui est à l'image est reflété (G916) ; les instances ne participent ni aux
@@ -271,7 +274,7 @@ d'objets identiques, `kInstanced` reste le bon choix : 5 à 13 ms pour toute l'i
   seulement ; Metal non vérifié (G967).
 - **Démo** : aucune scène de la démo ne montre encore ces effets ; c'est le lot L9.
 
-Liste complète, par lot : G910 à G977 et, pour L8b, G941, G985 et G986 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
+Liste complète, par lot : G910 à G977, G980 pour L4b et, pour L8b, G941, G985 et G986 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
 
 ## Ce qui reste
 

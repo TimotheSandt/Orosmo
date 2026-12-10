@@ -1,0 +1,72 @@
+---
+title: "M8 · Interface avancée, scène, simulation et logique rechargeable"
+description: "Trois modules neufs (scene, sim, app) : entités et sauvegarde, simulation à pas fixe déterministe, logique de jeu rechargée sans redémarrer ; l'interface gagne le clavier, la manette et des outils de debug."
+jalon: M8
+nom: Interface avancée, scène, simulation et logique rechargeable
+libelle: Synthèse
+ordre: 0
+etat: terminé
+debut: "2026-11-26T02:33:17-05:00"
+fin: "2026-11-28T22:53:11-05:00"
+version: v0.7.0
+maj: 2026-12-10
+enBref:
+  - "On peut modifier le code d'un jeu pendant qu'il tourne : il se recharge sans perdre son état."
+  - "La simulation avance à pas fixe et donne exactement le même résultat à chaque lancement."
+  - "L'interface se pilote au clavier et à la manette, et une touche ouvre des outils de debug."
+  - "Le programme de départ d'un projet passe de 403 à 59 lignes."
+---
+
+import Figure from '../../../components/journal/Figure.astro';
+import focus from '../../../assets/journal/m8/interface-focus.webp';
+
+## Dates et version
+
+Du 26 au 28 novembre 2026, en 18 lots (une PR chacun, à partir de la #17), entré dans `main` par la PR #37. Version `v0.7.0`. Avant
+lui, la `v0.6.2` (PR #15) avait fait du moteur un SDK installé une fois par machine, avec ses installeurs et l'outil `orosmo`.
+
+## Ce que le jalon a apporté
+
+- **`scene`** : entités et composants maison (ECS), hiérarchie, positions en double précision, sauvegarde en JSON et en
+  MessagePack, empreinte d'une scène.
+- **`sim`** : simulation à pas fixe déterministe et rejouable, sur un fil à part si on le veut, lue sans verrou.
+- **`app`** : la façade `app::Application`, la logique de jeu en bibliothèque rechargeable (`GameModule`), les paramètres en
+  JSON, l'hôte des vues.
+- **Le rechargement à chaud** (*hot reload*) de la logique, sans perte d'état : les composants sont migrés ; la version finale
+  reste statique.
+- **Les vues `.cui` rechargées** à l'enregistrement du fichier.
+- **La navigation au clavier et à la manette**, avec un anneau de focus réglé par le thème.
+- **Les outils de debug** (F12) : console, inspecteurs des widgets et des entités, profileur.
+- **Une API plus simple** : le programme de départ d'`orosmo init` passe de 403 à 59 lignes, le tutoriel 3D de 459 à 170.
+
+<Figure
+  src={focus}
+  alt="L'interface de la démo, onglet Controls, thème sombre : le bouton radio « Medium » est entouré d'un anneau bleu, le focus du clavier."
+>
+  Image de référence ajoutée par M8 (26 novembre 2026) : `docs/BASELINE/reference/ui-opengl-controls-focus-1280x720.png`, démo,
+  onglet Controls, thème dark, OpenGL, Intel Arc, 1280 × 720, convertie en WebP pour le site. Le bouton « Medium » a le focus
+  du clavier, entouré de l'anneau du thème.
+</Figure>
+
+## En chiffres
+
+- 924 cas de test sur 924, autant sous ASan + UBSan, 562 sur 562 sous TSan (le détecteur d'accès concurrents).
+- Logique rechargée en 1,80 s sans perte d'état, vue `.cui` recréée en 2,65 s.
+- La même simulation de 500 agents donne la même empreinte à chaque lancement.
+- 15 identifiants passent à « Fait » ; totaux : Fait 68, Partiel 45, Absent 35.
+
+## Limites à la fin du jalon
+
+- Windows et macOS par la CI seulement ; un seul GPU essayé (Intel, Mesa).
+- Boucle de la façade en fenêtre pas essayée (G350, G374) ; tutoriel 3D compilé mais pas lancé par un test (G370).
+- La manette sert à la navigation seulement (G223).
+
+## Pour aller plus loin
+
+- Notes du jalon : [`docs/releases/M8.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M8.md) et
+  [`M8-MR.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M8-MR.md) ; pour la `v0.6.2` :
+  [`v0.6.2.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/v0.6.2.md).
+- Documentation : [entités et composants](/guides/scene/entites-composants/), [simulation](/guides/scene/simulation/),
+  [sauvegarde](/guides/scene/sauvegarde/), [logique rechargeable](/guides/scene/logique-rechargeable/),
+  [façade](/guides/application/facade/), [navigation](/guides/interface/navigation/),
+  [outils de debug](/guides/interface/outils-debug/), [vues rechargées](/guides/interface/rechargement-vues/).
