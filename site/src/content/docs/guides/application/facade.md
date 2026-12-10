@@ -93,6 +93,11 @@ moteur :
 | `CameraComponent` | `fovDegrees`, `nearPlane`, `farPlane`, `forward`, `up`, `active` ; la première caméra active remplace `camera()` |
 | `AnimatedModelComponent` | `model` (poignée), `mode` (`kSingle` : lecteur du modèle ; `kCrowd` : foule, `clip` et `time` par entité), `visible`, `castShadows` |
 
+Avec `shadows`, chaque entité qui a `castShadows` projette **sa** propre ombre, à sa place, même quand plusieurs entités
+partagent un maillage ou un modèle animé (M10 L8b) : un caster par entité en `kSingle` (rejeté des vues d'ombre qu'il ne
+touche pas, d'après la boîte du maillage), un lot instancié par maillage en `kInstanced`. Pour des centaines d'objets
+identiques, `kInstanced` reste bien moins cher (un appel par vue d'ombre au lieu d'un par entité).
+
 Les ressources sont tenues par la façade et désignées par des poignées `core::Handle<T>` : `addMesh(MeshBuilder)`,
 `addMesh(MeshData)`, `addMesh(constructeur, matériau PBR)`, `createMaterial`, `loadAnimatedModel(chemin)`,
 `addAnimatedModel(modèle)`. Une poignée retirée ne retombe jamais sur un autre objet.
