@@ -54,7 +54,7 @@ void start() override
 
 - **Placement** : les sondes sont aux coins de cellules régulières, de `boxMin` à `boxMax`, l'écart réel ne dépassant jamais
   `spacing` ; même grille sur toutes les machines. 32 768 sondes au plus.
-- **Captures** : à chaque image, `probesPerFrame` sondes (8 par défaut) voient la scène en six vues de `captureResolution`²
+- **Captures** : pendant une mise à jour (voir plus bas), `probesPerFrame` sondes par image (8 par défaut) voient la scène en six vues de `captureResolution`²
   pixels (16 par défaut) : le ciel (ambiante, environnement de l'IBL), puis les objets éclairés par les lumières (avec leurs
   ombres), par la grille de l'image précédente (rebonds multiples, qui s'ajoutent d'un passage à l'autre) et par leur émission.
   Une grille de N sondes est renouvelée en N / `probesPerFrame` images.
@@ -67,13 +67,41 @@ void start() override
   avec un fondu sur une demi-cellule au-delà. Les sondes de reflet remplacent le reflet de l'IBL dans leur boîte (avec une
   correction de parallaxe) ; les [réflexions écran](/guides/rendu-3d/post-traitement/) s'en servent pour les rayons perdus.
 
+## Quand les sondes se mettent à jour
+
+Par défaut (`updateMode = rd::GiUpdateMode::kOnChange`, mode **hybride**), les sondes ne travaillent que lorsque quelque chose
+change : une lumière ou l'ambiante, un objet capté qui bouge, change de matériau, de lueur ou d'émission, apparaît ou disparaît,
+l'environnement de l'IBL, les réglages des ombres. Le moteur compare à chaque image un petit résumé de la scène (un nombre par
+objet et par lumière, la caméra n'y entre pas). Après un changement, les sondes sont recapturées quelques-unes par image jusqu'à
+ce que la lumière soit stable (`convergencePasses` captures par sonde ; 0, le défaut, le déduit de l'hystérésis), puis chaque
+sonde de reflet une fois, et tout se rendort : **une scène immobile ne coûte plus aucune capture**. `kContinuous` recapture sans
+fin (comportement d'avant). Les deux modes donnent la même image une fois la lumière stable.
+
+Pendant une mise à jour, les sondes **proches de la caméra** passent d'abord (`prioritizeCamera`, vrai par défaut), celles devant
+elle avant celles derrière, sans que les autres attendent trop : aucune sonde ne reste plus de `maxProbeAge` images (120, soit
+2 s à 60 images/s) sans capture. L'ordre suit la caméra mais reste reproductible : même trajet, même résultat.
+
+Le moteur ne voit pas tout : une texture ou un maillage réécrits sur place, l'ombre d'une foule d'instances. Après un tel
+changement, appelez `gi->invalidate()`. Plusieurs grilles (des volumes placés à la main plus des cascades fines autour de la
+caméra) sont prévues pour plus tard.
+
+```cpp
+rd::GiSettings settings;                        // kOnChange, priorité caméra, maxProbeAge 120
+settings.updateMode = rd::GiUpdateMode::kContinuous;  // pour une scène qui bouge tout le temps
+settings.maxProbeAge = 60;                      // retard borné à 1 s à 60 images/s
+gi->setSettings(settings);
+if (!gi->stats().updating) { /* rien n'est capturé */ }
+```
+
 ## Réglages
 
 `rd::GiSettings` (par `create` ou `setSettings`) : `intensity`, `probesPerFrame` (1 à 64), `captureResolution` (4 à 64),
 `hysteresis`, `normalBias` et `viewBias` (décalages qui évitent les taches, en part de la plus petite cellule),
-`depthSharpness`, `dynamicUpdates` (faux : plus aucune capture, données chargées) ; pour les reflets : `reflectionSize`,
+`depthSharpness`, `dynamicUpdates` (faux : plus aucune capture, données chargées), `updateMode`, `convergencePasses`,
+`prioritizeCamera`, `maxProbeAge` ; pour les reflets : `reflectionSize`,
 `reflectionMipLevels`, `reflectionCaptureResolution`, `reflectionSamples`, `reflectionProbesPerFrame` (0 ou 1).
-`setEnabled(false)` éteint tout (image d'avant) ; `invalidate()` recapture tout ; `stats()` dit ce qui a été capturé.
+`setEnabled(false)` éteint tout (image d'avant) ; `invalidate()` recapture tout ; `stats()` dit ce qui a été capturé
+(`probesCaptured`, `updating`, `pendingProbes`, `largestProbeGap`, `wakeups`…).
 
 ## Sauvegarder et charger
 
@@ -94,15 +122,19 @@ gi->setVolumeData(*loaded);
 
 Mesuré sur Intel Arc (Mesa, release), 8 sondes × 6 vues × 16² et 6 objets : Vulkan, captures 0,21 ms, projection 0,65 ms, une
 sonde de reflet 0,12 ms plus 0,7 à 1,4 ms de préfiltrage ; OpenGL, captures 4 à 6 ms. Le coût grandit avec le nombre
-d'objets (chaque vue les redessine) et le budget de sondes par image, pas avec la taille de la grille.
+d'objets (chaque vue les redessine) et le budget de sondes par image, pas avec la taille de la grille. Il ne court que pendant
+une mise à jour : scène immobile, **0 ms** (aucune passe de capture) en mode hybride.
 
 ## Limites
 
 - Sondes fixes : un mur plus mince qu'environ un cinquième de l'écart laisse passer un peu de lumière.
 - Seuls les objets dessinés un par un sont vus par les sondes (pas les instances, le rendu piloté par le GPU ni `heightPlane`) ;
   l'API simple dessine donc chaque forme seule quand l'éclairage global est demandé.
-- Les sondes captent le diffus ; les rebonds arrivent en quelques images.
-- Une grille à la fois ; 8 sondes de reflet au plus, une capturée par image, coutures légères entre les faces.
+- Les sondes captent le diffus ; les rebonds arrivent en quelques images. Avec l'hystérésis par défaut, une mise à jour
+  complète dure longtemps (72 captures par sonde : environ 19 s pour 125 sondes à 8 par image et 60 images/s) avant de se
+  rendormir.
+- Les sondes gardent les ombres vues de la caméra de leur dernière mise à jour (cascades du soleil).
+- Une grille à la fois (plusieurs : plus tard) ; 8 sondes de reflet au plus, une capturée par image, coutures légères entre les faces.
 - Compute shaders exigés pour capturer (des données cuites se lisent sans eux) ; Metal non vérifié.
 
 Détail et suivi : [État du projet](/projet/etat/).

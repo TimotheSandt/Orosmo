@@ -211,6 +211,16 @@ qu'elles écrivent dans le graphe (lecture sans écrivain = contenu final, ce qu
 est lue telle quelle. La référence CPU (`probe_volume.hpp` : placement, projection, hystérésis, interpolation, visibilité,
 sérialisation) est testée sans GPU.
 
+M10 L6b : les sondes du lot sont choisies par `ProbeScheduler` (`probe_scheduler.hpp`, sans GPU). Quand un plugin demande la
+géométrie, le renderer résume chaque image dans une `SceneSignature` (un hachage par dessin capté, transformation en repère monde
+pour qu'une caméra qui bouge ne compte pas, un par lumière, et les compteurs `RenderFeature::lightingRevision` de l'IBL et des
+ombres) et la donne à `RenderFeature::observeScene` avant `prepare`. En `kOnChange`, un résumé différent ouvre une phase ; elle se
+ferme quand chaque sonde a eu ses `convergencePasses` captures, et les passes `gi.*` disparaissent du graphe (la signature de passes
+compte la taille du lot, toujours pleine pendant une phase pour ne pas reconstruire le graphe). Choix du lot : d'abord les échéances
+(EDF : le nombre minimal de sondes qui garde tenables toutes les échéances de `maxProbeAge`), puis le score (âge + 1) / (1 +
+distance en cellules)², distance doublée derrière la caméra ; égalités départagées par l'indice. `GiBake` impose `kContinuous` et
+l'ordre tour à tour.
+
 ## Éclairage précalculé
 
 M10 L7 (REN-16) réutilise `GiFeature` sans nouveau plugin (`baked_lighting.hpp`). `GiBake` règle le plugin pour cuire
