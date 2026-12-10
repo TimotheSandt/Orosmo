@@ -169,6 +169,32 @@ Corrections après la CI et la revue revuo de la PR #88 : seuil du test de péno
 llvmpipe en change 30) ; `softSun.x` écrit aussi depuis la vue mobile des cascades ; `--soft-shadows` ignore la casse. Tests
 ciblés verts (`shadows-pcss` 4 cas, `M10-L4` API simple, options de la démo) et `make check` vert.
 
+## M10 lot L6b : mise à jour hybride des sondes et priorité à la caméra (REN-15, A136)
+
+Branche `feat/M10-L6b-sondes-hybrides` (depuis `milestone/M10`, L1 à L8 compris), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6
+(Xe KMD), Intel Arc **partagé** (une autre compilation tournait : temps indicatifs), OpenGL 4.6 et Vulkan 1.3. Réponses de l'auteur
+à A136 (points 4 à 7) du 2026-12-10. **REN-15 : reste Partiel, à valider.** Limites : G995 à G999 (G960 à G966 mis à jour).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Ordonnanceur des captures : tour à tour (L6) ou priorité caméra avec âge maximum, phases du mode hybride | Fait | `include/orosmo/renderer/probe_scheduler.hpp`, `src/renderer/probe_scheduler.cpp` (`ProbeScheduler`, `GiUpdateMode`, `ProbeScheduleSettings`, `effectiveMaxAge`, `convergencePassesFor`) ; `tests/renderer/probe_scheduler_tests.cpp`, suite `renderer/gi/scheduler` (sans GPU) **6 / 6 cas** (28 290 assertions) : ordre de L6 ; premier lot = sondes les plus proches, devant avant derrière ; sur un trajet de caméra de 3000 images (800 sondes, 8 par image), écart maximal entre deux captures ≤ `maxProbeAge` (120, 100 et 20 relevé à 100), lots pleins et sans doublon ; mêmes lots pour le même trajet ; `kOnChange` : phase, sommeil (lots vides), réveil, changements à chaque image avec l'âge maximum tenu ; passages déduits 72 / 20 / 8 |
+| Détection des changements peu coûteuse | Fait | `SceneSignature`, `RenderFeature::observeScene`, `RenderFeature::lightingRevision` (`include/orosmo/renderer/render_feature.hpp`) ; `SceneRenderer` (`captureSignature`, `lightsSignature`, `src/renderer/scene_renderer.cpp`) ; `IblFeature::lightingRevision`, `ShadowFeature::lightingRevision` |
+| Mode hybride (`GiSettings::updateMode = kOnChange`, défaut) | Fait | `src/renderer/gi_feature.cpp` (`prepare`, `observeScene`, `wake`) ; `tests/renderer/gi_tests.cpp`, suite `renderer/gi/gpu`, cas « GI M10-L6b on change » (Vulkan et OpenGL, 27 sondes, 16 par image, une sonde de reflet) : endormi après 40 images ; 5 images immobiles : **0 sonde, 0 reflet capturés, 0 passe `gi.*`**, compteurs inchangés ; la lumière bouge : 16 sondes capturées dès l'image suivante, rendormi après 39 images ; **écart 1/255** sur toute l'image avec le mode continu tour à tour après 100 images (seuil 3) ; validation 0 |
+| Priorité caméra et âge maximum sur GPU | Fait | cas « GI M10-L6b camera priority » (Vulkan et OpenGL, 125 sondes, 8 par image, `maxProbeAge` 20) : première image, les 8 sondes prises sont les plus proches ; 80 images sur un trajet de caméra : `largestProbeGap` ≤ 20 à chaque image, âge de toutes les sondes < 20 à la fin |
+| API simple : la scène immobile se rendort | Fait | `tests/app/simple_gi_tests.cpp`, cas « M10-L6b enableGlobalIllumination » (OpenGL et Vulkan) : `kOnChange` par défaut ; endormi, plus aucune capture et deux images identiques (écart 0) : le résumé de l'API simple est stable d'une image à l'autre |
+| Éclairage précalculé de L7 non touché | Fait | `GiBake::begin` impose `kContinuous` et l'ordre tour à tour (`src/renderer/baked_lighting.cpp`, deux lignes) ; suite `renderer/baked-lighting*` verte : deux cuissons, mêmes octets ; rechargé = grille dynamique convergée, écart 0/255 ; cas `*M10-L7*` de l'API simple verts |
+| Rien ne change par défaut (règle 2) | Fait | même image convergée dans les deux modes (cas « on change » : 1/255) ; sans `enableGlobalIllumination` rien n'est enregistré (cas `*M10-L6*` : écart 0) ; la démo n'utilise pas l'éclairage global |
+| Coût GPU (minuteries du profileur, release, 125 sondes, 8 par image × 6 × 16², une sonde de reflet, 6 dessins, `convergencePasses` 8) | Fait | cas « GI M10-L6b GPU cost » : **scène immobile : 0 passe d'éclairage global sur 30 images (0 ms)** ; pendant une phase (126 images) : Vulkan 8,6 à 9,8 ms par image (captures, projection, reflet et préfiltrage), OpenGL 13 à 20 ms ; sous la même charge, le cas « GI GPU cost » de L6 donne Vulkan 5,3 ms et OpenGL 31 ms (L6 mesurait 2,4 ms et 6 ms machine libre) : temps indicatifs, GPU partagé et chargé |
+| Documentation | Fait | A136 (réponses 4 à 7, défauts), G960 à G966, G995 à G999, `docs/02` (REN-15), `src/renderer/README.md` ; site : `guides/rendu-3d/eclairage-global.md` (« Quand les sondes se mettent à jour »), `interne/renderer.md`, `reference/api-simple.md` ; `site/src/data/etat.json` régénéré (inchangé : Fait 69, Partiel 49, Absent 32) |
+
+Défauts choisis : `updateMode = kOnChange`, `prioritizeCamera = true`, `maxProbeAge = 120` (2 s à 60 images/s), `convergencePasses = 0`
+(déduit : 72 passages à l'hystérésis 0,85). Plusieurs grilles : design de l'auteur noté (G966), pour M10 bis.
+
+Commandes (Linux) : construit sous le verrou (`make demo-test TEST_ARGS='-tc=__none__'`, sans avertissement) ; exécutés à part :
+`renderer/gi*`, `renderer/probe-volume`, `renderer/baked-lighting*` **28 / 28 cas** ; `*M10-L6*`, `*M10-L7*` **8 / 8** ; `make check`
+vert (371 fichiers, 0 violation de couche, 0 infraction d'isolation, 167 en-têtes autonomes). Suite complète et ASan + UBSan : non
+lancés en local (la CI les fait).
+
 ## M10 lot L7 : éclairage précalculé par sondes cuites (REN-16, A137)
 
 Branche `feat/M10-L7-eclairage-precalcule` (depuis `milestone/M10`, L1 à L6 compris), 2026-12-10. Linux x64, g++ 13.3, Mesa
