@@ -213,6 +213,15 @@ void LightManager::removeLight(const Light &light)
     }
 }
 
+void LightManager::setBakedLighting(BakedLightingState state) noexcept
+{
+    if (state != baked_)
+    {
+        baked_ = state;
+        dirty_ = true;
+    }
+}
+
 core::Result<> LightManager::upload()
 {
     if (!buffer_.valid())
@@ -259,6 +268,13 @@ core::Result<> LightManager::upload()
     {
         const Light &l = lights_[i];
         GpuLight g{};
+        // M10 L7 : une lumière qui n'éclaire pas en temps réel (Baked chargée, ou non cuite pendant la cuisson) part comme une
+        // lumière vide (type 0) : mesh.frag et light_clusters.comp l'ignorent, son rang ne change pas (ombres, index).
+        if (!resolveShadowBehavior(l.mobility, l.shadowMode, baked_).lights)
+        {
+            std::memcpy(array.data() + i * sizeof g, &g, sizeof g);
+            continue;
+        }
         g.type = static_cast<std::int32_t>(l.type);
         g.position[0] = l.position.x;
         g.position[1] = l.position.y;

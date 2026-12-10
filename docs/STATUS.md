@@ -169,6 +169,38 @@ Corrections après la CI et la revue revuo de la PR #88 : seuil du test de péno
 llvmpipe en change 30) ; `softSun.x` écrit aussi depuis la vue mobile des cascades ; `--soft-shadows` ignore la casse. Tests
 ciblés verts (`shadows-pcss` 4 cas, `M10-L4` API simple, options de la démo) et `make check` vert.
 
+## M10 lot L7 : éclairage précalculé par sondes cuites (REN-16, A137)
+
+Branche `feat/M10-L7-eclairage-precalcule` (depuis `milestone/M10`, L1 à L6 compris), 2026-12-10. Linux x64, g++ 13.3, Mesa
+26.1.6 (Xe KMD), Intel Arc partagé, OpenGL 4.6 et Vulkan 1.3. Consigne : sondes cuites qui réutilisent L6, pas de lightmaps.
+**REN-16 : Partiel, à valider** (proposition A137 ; lightmaps : G970). Limites : G970 à G977 (G965 fait).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Rôle de chaque lumière et comportement résolu | Fait | `include/orosmo/renderer/shadows.hpp` (`LightBakeRole`, `lightBakeRole`, `BakedLightingState`, `ShadowStatus::kBaked`, `ShadowBehavior::lights`, `resolveShadowBehavior(mobilité, mode, état)`) ; `tests/renderer/baked_lighting_tests.cpp`, suite `renderer/baked-lighting`, cas « Light bake roles » : Realtime / Mixed / Baked pour les 12 combinaisons ; sans données `kBakedFallback` comme avant ; pendant la cuisson les lumières Realtime n'éclairent pas ; chargées, les lumières Baked ni direct ni ombre (`kBaked`) |
+| Lumière Baked sans coût en temps réel | Fait | `LightManager::setBakedLighting` (lumière envoyée vide, type 0), `ShadowFeature` (aucune vue, statut `kBaked` ; avertissement unique pour `kBakedFallback`) ; suite `renderer/baked-lighting/gpu`, cas « Baked light » (Vulkan et OpenGL) : chargée, 0 vue d'ombre, type 0 dans le tampon ; sol 232 (cuit) contre 223 (temps réel), mur du fond 173 contre 170 ; grille éteinte : le sol est noir (aucun apport direct) ; données retirées : retour au temps réel |
+| Direct des lumières Baked cuit dans la grille (choix A137) | Fait | `addDirectLight` (`src/renderer/baked_lighting.cpp`) ; cas « Direct light of a Baked light » : soleil, ponctuelle (sonde derrière un mur : rien ; sonde vide ou dans un objet : rien), projecteur (cône), rectangle, ambiante sans effet |
+| Cuisson en plusieurs rebonds, déterministe | Fait | `GiBake` (`begin`, `update`, `done`, `plannedFrames`, `finish`) ; cas « Baked lighting: baked, saved and reloaded… » (boîte de Cornell, 125 sondes, 8 rebonds, 6 × 16², 6 dessins) : 16 images comme prévu ; **deux cuissons : mêmes octets** (écart 0) ; temps : Vulkan 610 à 665 ms, OpenGL 920 à 1020 ms (GPU partagé, indicatif) |
+| Cuit, sauvé, rechargé = grille dynamique convergée | Fait | même cas : rechargé sans capture (`probeUpdates` inchangé), écart **0/255** sur les points vérifiés avec l'image de la grille dynamique convergée ; rebond rouge présent (sol près du mur rouge ≥ rouge pur + 8) |
+| Fichier « OGBL » v1 | Fait | `encode` / `decode` / `save` / `loadBakedLighting`, `docs/FORMATS.md` ; cas « OGBL baked lighting » : aller-retour octets et fichiers ; étiquette fausse, version plus récente (`kVersionMismatch`), blocs tronqués ou en trop, données vides ou incohérentes, fichier absent (`kNotFound`) refusés |
+| Chargement sans compute (G965) | Fait | `GiFeature::create` avec `dynamicUpdates = false` sans `Capabilities::compute` ; `tests/renderer/counting_device.hpp` (`capabilitiesOverride`) ; cas « Baked lighting without compute » : même image que le chargement avec compute ; grille dynamique, `setSettings(dynamicUpdates)` et `GiBake::begin` refusés (`kUnsupported`) |
+| Outil hors ligne : `--bake-lighting` | Fait | `ApplicationSettings::bakeLighting`, `parseArguments`, `Application::bakeLighting` / `bakingLighting` / `loadBakedLighting` / `clearBakedLighting` (`src/app/application.cpp`) ; `tests/app/application_tests.cpp`, cas « parseArguments » ; `tests/app/simple_baked_lighting_tests.cpp` : le programme lancé avec l'option cuit, écrit le fichier et s'arrête (moins de 300 images) |
+| API simple | Fait | `LightMode`, `Entity::setLightMode`, `Scene::setLightMode`, `Scene::bakedLighting`, `Game::enableBakedLighting` / `bakedLighting` ; `LightComponent::lightMode` (champ réfléchi) ; `tests/app/simple_baked_lighting_tests.cpp` (suite `app/simple/gpu`, cas `*M10-L7*`, OpenGL et Vulkan) : relu sans aucune capture, le sol rosit près du mur rouge (soleil `Mixed` et `Baked`) ; soleil `Baked` envoyé vide, grille éteinte : seule l'ambiante ; validation 0 |
+| Rien ne change par défaut (règle 2) | Fait | même suite : sans `enableBakedLighting`, une scène qui déclare un fichier et un soleil `Baked` donne l'image d'avant (écart 0) ; fichier absent : image sans lui (±1) ; démo : `apps/demo/bin/debug/main --headless --capture` (Vulkan, « Vulkan validation: 0 error/warning message(s) ») et `--api opengl` : `scene.png` **identique au pixel** (écart max 0) à celle du binaire du dépôt principal construit le 2026-12-08 (avant L1) ; `ui.png` ne diffère que dans une zone de 15 × 11 pixels (un nombre affiché) |
+| Documentation | Fait | `src/renderer/README.md` (« Éclairage précalculé », tableau des ombres), `src/app/README.md`, `docs/FORMATS.md`, `docs/02` (REN-16 Partiel), A137, G970 à G977 ; site : `guides/rendu-3d/eclairage-precalcule.md` (nouveau), `eclairage-global.md`, `ombres.md`, `guides/application/api-simple.mdx`, `reference/api-simple.md`, `interne/renderer.md` ; `site/src/data/etat.json` régénéré (Fait 69, Partiel 49, Absent 32) |
+
+Trouvé en route (G975) : le programme instancié par défaut ne lit pas la grille (compilé sans les définitions des plugins) ; l'API
+simple dessine donc chaque forme seule dès que l'éclairage global est présent, cuit compris (comme L6).
+
+Commandes (Linux) : construit sous le verrou (`make demo-test TEST_ARGS='-tc=__none__'`, `make all-debug` sans avertissement) ;
+tests exécutés à part : `renderer/baked-lighting*`, `renderer/gi/gpu`, `renderer/probe-volume`, ombres (`shadows*`, `pcss`),
+`forward-plus`, `frame-ring`, `area-light`, `light` : **87 / 87 cas** (20 773 assertions) ; cas `*M10-L7*` et `*M10-L6*` de l'API simple **4 / 4** (404 assertions), `app/application` **3 / 3**, reste de `app/simple*` **218 / 219** (54 107 assertions : le cas de temps « API-27 a heavy scene » a échoué une fois, la machine compilant en même temps ; relancé seul : vert). `make check` vert
+(367 fichiers, 0 violation de couche, 0 infraction d'isolation, 165 en-têtes autonomes). Suite complète et ASan + UBSan : non lancés
+en local (règle de l'auteur : la CI les fait). `clang-format` absent ici : formatage à la main (style des fichiers voisins).
+
+Démo : `make all-debug`, puis, dans un jeu de l'API simple qui appelle `enableBakedLighting` et `bakedLighting(fichier)` :
+`bin/debug/main --bake-lighting --headless` (écrit le fichier), puis `bin/debug/main` (le relit).
+
 ## M10 lot L6 : éclairage global par sondes (REN-15, A136)
 
 Branche `feat/M10-L6-gi-sondes` (depuis `milestone/M10`), 2026-12-09. Linux x64, g++ 13.3, Mesa (Xe KMD), Intel Arc, OpenGL 4.6 et

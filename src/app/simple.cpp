@@ -9,6 +9,7 @@
 #include <orosmo/assets/model.hpp>
 #include <orosmo/assets/model_loader.hpp>
 #include <orosmo/assets/object_open.hpp>
+#include <orosmo/assets/preload_asset.hpp>
 #include <orosmo/assets/texture_cache.hpp>
 #include <orosmo/renderer/material.hpp>
 #include <orosmo/app/scene_render_system.hpp>
@@ -175,6 +176,7 @@ struct Scene::Owned
     std::optional<rd::IrradianceVolumeDesc> giVolume;
     std::vector<rd::ReflectionProbeDesc> giReflections;
     std::uint64_t giRevision = 1;
+    std::string bakedFile; // M10 L7 : `bakedLighting`, as given (empty : none)
 
     std::vector<Scene::GroupState> groups; // by id
     std::map<std::uint64_t, std::uint32_t> groupOf; // by entity : id of its group
@@ -783,14 +785,33 @@ Game &Game::enableGlobalIllumination(GlobalIlluminationQuality quality)
 Game &Game::setGlobalIllumination(bool on)
 {
     giOn_ = on;
-    if (on && !giAsked_)
+    if (on && !giAsked_ && !bakedAsked_)
         LOG_WARNING("setGlobalIllumination: call game.enableGlobalIllumination() first (before run) : no light bounces");
     if (app_ != nullptr && app_->globalIllumination() != nullptr)
-        app_->globalIllumination()->setEnabled(giAsked_ && giOn_);
+        app_->globalIllumination()->setEnabled((giAsked_ || bakedAsked_) && giOn_);
     return *this;
 }
 
+Game &Game::enableBakedLighting()
+{
+    bakedAsked_ = true;
+    if (app_ != nullptr)
+        LOG_WARNING("enableBakedLighting: call it before run / attach (the shapes made so far do not read the baked lighting)");
+    return *this;
+}
+
+// M10 L7 : with the baked lighting too, the shapes are drawn alone : the default instanced program does not read the probes (G975).
 bool Game::shapesAlone() const { return !app_->scene().aovShaderDefines().empty() || app_->globalIllumination() != nullptr; }
+
+namespace
+{
+// M10 L7 : a baked lighting file of `Scene::bakedLighting` : relative, in the assets of the project.
+std::filesystem::path bakedLightingPath(const Game &game, const std::string &file)
+{
+    const std::filesystem::path given = orosmo::assets::utf8Path(file);
+    return given.is_absolute() ? given : game.assetDirectory() / given;
+}
+} // namespace
 
 // M10 L6 : the volume and the reflection probes of the scene shown, given to the renderer when they change (or the scene does).
 void Game::applyGlobalIllumination(Scene &scene)
@@ -800,6 +821,29 @@ void Game::applyGlobalIllumination(Scene &scene)
         return;
     giScene_ = scene.owned_.get();
     giRevision_ = scene.owned_->giRevision;
+    for (const std::uint32_t id : giReflections_)
+        gi->removeReflectionProbe(id);
+    giReflections_.clear();
+    // M10 L7 : the baked lighting of the scene, read without any capture (unless this run bakes it).
+    const std::string &file = scene.owned_->bakedFile;
+    const bool baking = app_->settings().bakeLighting;
+    if (!file.empty() && bakedAsked_ && !baking && !app_->bakingLighting())
+    {
+        if (auto ids = app_->loadBakedLighting(bakedLightingPath(*this, file)); ids)
+        {
+            giReflections_ = std::move(*ids);
+            giBakedFile_ = file;
+            return;
+        }
+        else
+            LOG_WARNING("bakedLighting: ", ids.error().message,
+                        " (run the program with --bake-lighting to make it) ; the lights and the probes work as without it");
+    }
+    if (!giBakedFile_.empty()) // the baked lighting of the scene before : back to real time
+    {
+        app_->clearBakedLighting();
+        giBakedFile_.clear();
+    }
     if (scene.owned_->giVolume)
     {
         if (auto r = gi->setVolume(*scene.owned_->giVolume); !r)
@@ -807,15 +851,20 @@ void Game::applyGlobalIllumination(Scene &scene)
     }
     else
         gi->clearVolume();
-    for (const std::uint32_t id : giReflections_)
-        gi->removeReflectionProbe(id);
-    giReflections_.clear();
     for (const rd::ReflectionProbeDesc &desc : scene.owned_->giReflections)
     {
         if (auto id = gi->addReflectionProbe(desc); id)
             giReflections_.push_back(*id);
         else
             LOG_WARNING("reflectionProbe: ", id.error().message);
+    }
+    // M10 L7 : --bake-lighting : the scene that declares a file is baked into it (the application stops once it is written).
+    if (baking && !file.empty() && !app_->bakingLighting())
+    {
+        if (auto started = app_->bakeLighting(bakedLightingPath(*this, file)); !started)
+            LOG_ERROR(1, "bakedLighting: ", started.error().message);
+        else
+            giBakedFile_ = file;
     }
 }
 
@@ -919,12 +968,24 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         else
             LOG_WARNING("enableReflections: ", added.error().message, " (no reflections)");
     }
-    if (giAsked_ && app_->globalIllumination() == nullptr) // M10 L6 : before the first scene makes its shapes (drawn alone)
+    // M10 L6 : before the first scene makes its shapes (drawn alone). M10 L7 : also for the baked lighting (without captures), and
+    // to bake it (--bake-lighting : with captures).
+    const bool baking = app_->settings().bakeLighting;
+    if ((giAsked_ || bakedAsked_ || baking) && app_->globalIllumination() == nullptr)
     {
         rd::GiSettings gi;
         gi.probesPerFrame = giQuality_ == GlobalIlluminationQuality::Low ? 4u : giQuality_ == GlobalIlluminationQuality::High ? 16u : 8u;
         gi.captureResolution = giQuality_ == GlobalIlluminationQuality::Low ? 8u : 16u;
-        if (auto added = app_->enableGlobalIllumination(gi); added)
+        const bool dynamic = giAsked_ || baking;
+        gi.dynamicUpdates = dynamic;
+        auto added = app_->enableGlobalIllumination(gi);
+        if (!added && dynamic && bakedAsked_ && !baking && added.error().code == ErrorCode::kUnsupported)
+        {
+            LOG_WARNING("enableGlobalIllumination: ", added.error().message, " (only the baked lighting is shown)");
+            gi.dynamicUpdates = false;
+            added = app_->enableGlobalIllumination(gi);
+        }
+        if (added)
         {
             giAdded_ = true;
             (*added)->setEnabled(giOn_);
@@ -1200,6 +1261,9 @@ void Game::detach()
         app_->setBloom(static_cast<app::BloomMode>(bloomBefore_)); // API-40 : the application's own again
         if (std::exchange(reflectionsAdded_, false)) // M10 L3 : the reflections this game added
             app_->removeReflections();
+        if (!giBakedFile_.empty()) // M10 L7 : the lights in real time again
+            app_->clearBakedLighting();
+        giBakedFile_.clear();
         if (std::exchange(giAdded_, false)) // M10 L6 : the global illumination this game added
             app_->removeGlobalIllumination();
         giScene_ = nullptr;
@@ -3280,7 +3344,7 @@ void Scene::irradianceVolume(Vec3 from, Vec3 to, float spacing)
         LOG_WARNING("irradianceVolume: ", layout.error().message, " (nothing changed)");
         return;
     }
-    if (!game_->giAsked_)
+    if (!game_->giAsked_ && !game_->bakedAsked_)
         LOG_WARNING("irradianceVolume: call game.enableGlobalIllumination() first (before run) : no light bounces");
     owned_->giVolume = desc;
     ++owned_->giRevision;
@@ -3305,9 +3369,19 @@ void Scene::reflectionProbe(Vec3 position, Vec3 size)
         LOG_WARNING("reflectionProbe: at most ", rd::kMaxReflectionProbes, " per scene (no probe)");
         return;
     }
-    if (!game_->giAsked_)
+    if (!game_->giAsked_ && !game_->bakedAsked_)
         LOG_WARNING("reflectionProbe: call game.enableGlobalIllumination() first (before run) : nothing is reflected");
     owned_->giReflections.push_back(desc);
+    ++owned_->giRevision;
+}
+
+void Scene::bakedLighting(std::string file)
+{
+    if (!allowedHere("bakedLighting"))
+        return;
+    if (!file.empty() && !game_->bakedAsked_ && !(app().settings().bakeLighting))
+        LOG_WARNING("bakedLighting: call game.enableBakedLighting() first (before run) : the file is not read");
+    owned_->bakedFile = std::move(file);
     ++owned_->giRevision;
 }
 
@@ -3844,6 +3918,21 @@ void Scene::setSourceAngle(Entity sun, float degrees)
             component->sourceAngle = degrees < 0.0f ? -1.0f : degrees;
 }
 
+void Scene::setLightMode(Entity light, LightMode mode)
+{
+    if (!allowedHere("setLightMode"))
+        return;
+    if (mode != LightMode::Realtime && mode != LightMode::Mixed && mode != LightMode::Baked)
+    {
+        LOG_WARNING("setLightMode: unknown mode (nothing changed)");
+        return;
+    }
+    if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setLightMode"))
+        component->lightMode = mode == LightMode::Baked   ? rd::LightBakeRole::kFull
+                               : mode == LightMode::Mixed ? rd::LightBakeRole::kIndirect
+                                                          : rd::LightBakeRole::kNone;
+}
+
 void Scene::setShadowMaxDistance(Entity object, float metres)
 {
     if (allowedHere("setShadowMaxDistance") && !later(object, [object, metres](Scene &s) { s.setShadowMaxDistance(object, metres); }))
@@ -4276,6 +4365,12 @@ Entity Entity::setTwoSided(bool twoSided) const
 {
     if (Scene *s = scene("setTwoSided"))
         s->setTwoSided(*this, twoSided);
+    return *this;
+}
+Entity Entity::setLightMode(LightMode mode) const
+{
+    if (Scene *s = scene("setLightMode"))
+        s->setLightMode(*this, mode);
     return *this;
 }
 Entity Entity::setShadowPriority(int priority) const

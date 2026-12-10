@@ -77,7 +77,8 @@ void start() override
 
 ## Sauvegarder et charger
 
-Pour un précalcul hors ligne (prévu en M10 L7) :
+Les données d'une grille ou d'une sonde de reflet, une à une (pour tout cuire en plusieurs rebonds et en un seul fichier, voir
+[Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/)) :
 
 ```cpp
 auto volume = gi->readVolumeData();                    // attend le GPU
@@ -102,12 +103,13 @@ d'objets (chaque vue les redessine) et le budget de sondes par image, pas avec l
   l'API simple dessine donc chaque forme seule quand l'éclairage global est demandé.
 - Les sondes captent le diffus ; les rebonds arrivent en quelques images.
 - Une grille à la fois ; 8 sondes de reflet au plus, une capturée par image, coutures légères entre les faces.
-- Compute shaders exigés ; Metal non vérifié.
+- Compute shaders exigés pour capturer (des données cuites se lisent sans eux) ; Metal non vérifié.
 
 Détail et suivi : [État du projet](/projet/etat/).
 
 ## Voir aussi
 
+- [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/)
 - [Environnement (IBL)](/guides/rendu-3d/environnement-ibl/)
 - [Lumières](/guides/rendu-3d/lumieres/)
 - [HDR et post-traitement](/guides/rendu-3d/post-traitement/)
