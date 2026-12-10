@@ -46,22 +46,26 @@ après chaque changement de `docs/02` ; la CI le vérifie.
 | `src/content/docs/reference/` | listes exhaustives : options de la démo, commande `orosmo`, construction, variables d'environnement, formats, `.cui`, thèmes, GLSL, en-têtes |
 | `src/content/docs/interne/` | pour les contributeurs : couches, RHI, renderer, interface, compilateur `.cui`, shaders, tests |
 | `src/content/docs/projet/` | état du moteur, à propos, contribuer (Histoire et Fonctionnalités sont des pages de la vitrine) |
+| `src/content/docs/journal/` | journal de développement : `index.md` (présentation et liste des entrées), un dossier par jalon (`m10/`) avec sa synthèse (`index.mdx`) et une page par lot (`l1-<sujet>.mdx`…) ; voir « Journal de développement » |
 | `src/content/docs/guide-style.md` | page de style des rédacteurs, en brouillon (absente du build) ; règles : `CHARTE.md` |
-| `src/components/` | surcharges de Starlight : `Footer.astro`, `SiteTitle.astro` (logo à visage, étiquette « Documentation »), `SocialIcons.astro` (liens vers la vitrine) ; `doc/Horloge.astro` (horloge à pas fixe du guide de l'API simple) |
+| `src/components/` | surcharges de Starlight : `Footer.astro`, `SiteTitle.astro` (logo à visage, étiquette « Documentation »), `SocialIcons.astro` (liens vers la vitrine) ; `doc/Horloge.astro` (horloge à pas fixe du guide de l'API simple) ; `doc/Comparaison.astro` et `doc/Mesures.astro` (journal : images avant / après, tableau de mesures) |
 | `src/assets/captures/` | captures de la démo (images de référence de `docs/BASELINE/reference/`, en WebP) |
 | `src/assets/rendus/` | rendus d'Orosmo pour la vitrine (voir « Images ») |
+| `src/assets/journal/<jalon>/` | captures avant / après du journal (WebP, voir « Journal de développement ») |
 | `public/` | fichiers servis tels quels : polices et licences (`fonts/`), animation d'Oro (`captures/`), favicons, image sociale, installeurs, `_redirects`, `robots.txt` |
 | `src/content/i18n/fr.json` | textes de l'interface de Starlight remplacés |
 | `scripts/check-links.mjs`, `scripts/check-anchors.mjs` | vérification des liens internes et de leurs ancres |
 | `scripts/etat.mjs` | totaux Fait / Partiel / Absent de `docs/02` vers `src/data/etat.json` |
 | `scripts/check-extraits.mjs` | chaque ligne des extraits de l'accueil existe dans l'exemple complet, dans l'ordre ; chaque nom de fonction existe dans `include/orosmo/app/simple*.hpp` ou dans l'exemple |
 | `scripts/reduire-webp-anime.py` | allège un WebP animé (Pillow) |
+| `scripts/journal-images.mjs` | captures PNG du journal → WebP (`sharp`, qualité 90), refuse une image de plus de 150 Ko |
 | `Dockerfile`, `nginx.conf`, `.dockerignore` | image de production |
 
 ## Adresses
 
 La vitrine est à la racine (`/`, `/fonctionnalites/`, `/histoire/`, `/installation/`) ; la documentation garde ses
-adresses (`/demarrer/…`, `/guides/…`, `/reference/…`) et son accueil est `/docs/`. Redirections (`astro.config.mjs`) :
+adresses (`/demarrer/…`, `/guides/…`, `/reference/…`) et son accueil est `/docs/` ; le journal de développement est
+sous `/journal/` (`/journal/m10/`, `/journal/m10/l1-ombres-ponctuelles/`…). Redirections (`astro.config.mjs`) :
 `/projet/histoire` → `/histoire/`, `/projet/fonctionnalites` → `/fonctionnalites/`, en plus de celles de M14.
 
 ## Règles de contenu
@@ -100,6 +104,87 @@ dans le site construit, sous une image qui n'est pas une capture.
 | `public/favicon.svg`, `favicon-32.png` | logo à visage de la maquette Argile v3 (`logos/favicon-visage-32.*`) | copiés |
 | `public/apple-touch-icon.png` | `logos/caillou-visage-sur-clair.svg`, sans coins arrondis | rendu en 180 × 180 par Chrome sans tête |
 | `public/og-orosmo.png` | logo à visage et titre en Fraunces, sur le papier `#FBF6EF` | page HTML rendue en 1200 × 630 par Chrome sans tête (45 Ko) |
+
+## Journal de développement
+
+Le journal (`/journal/`, groupe « Journal de développement » de la barre latérale, lien « Journal » dans l'en-tête de la
+vitrine et de la documentation) montre l'avancement : **une entrée par lot**, qui dit ce qui a été modifié et l'explique, et
+**une entrée par jalon**, qui réécrit en synthèse ce qu'ont dit ses lots (elle ne se contente pas d'y renvoyer). Méthode :
+`docs/06-WORKFLOW_GIT_ET_NETTOYAGE.md` (chaque PR de lot ajoute ou complète son entrée, la fin de jalon conclut la synthèse).
+
+**Où.** `src/content/docs/journal/<jalon>/index.mdx` (synthèse, `sidebar.order: 0`, `label: Synthèse du jalon`, badge
+« En cours » tant que le jalon n'est pas conclu) et `src/content/docs/journal/<jalon>/l<n>-<sujet>.mdx` (lot,
+`sidebar.order: <n>`, `label: "L<n> · <sujet court>"` ; badge « En relecture » pour un lot dont la PR n'est pas fusionnée).
+Un nouveau jalon ajoute son groupe dans `astro.config.mjs` (au-dessus du précédent) et sa ligne dans `journal/index.md`.
+
+**Modèle d'une entrée de lot** (titres dans cet ordre ; une section sans objet est omise) :
+
+```mdx
+---
+title: "M10 · L4 : pénombre variable"
+description: "Une phrase : ce que le lot apporte."
+sidebar:
+  order: 4
+  label: "L4 · Pénombre variable"
+---
+
+import Comparaison from '../../../../components/doc/Comparaison.astro';
+import Mesures from '../../../../components/doc/Mesures.astro';
+import avant from '../../../../assets/journal/m10/l4-pcss-avant.webp';
+import apres from '../../../../assets/journal/m10/l4-pcss-apres.webp';
+
+Lot fusionné dans `milestone/M10` le AAAA-MM-JJ (PR #N). Identifiants : REN-….
+
+## Ce qui change
+{/* pour l'utilisateur : avant / maintenant, extrait de l'API simple, noms exacts */}
+<Comparaison avant={avant} apres={apres} altAvant="…" altApres="…" avantNom="…" apresNom="…">Légende : la scène, ce qui
+diffère, backend, taille.</Comparaison>
+{/* Capture : la commande exacte qui refait les deux images. */}
+## Comment ça marche
+{/* la technique en quelques phrases, sans jargon non expliqué */}
+## Performances
+{/* <Mesures> + tableau, ou « non mesuré » et pourquoi */}
+## Limites
+{/* une puce par limite, avec son numéro G */}
+## Preuves
+{/* tests et commandes, renvoi à docs/STATUS.md */}
+```
+
+**Entrée de jalon.** Un tableau des lots (effet, API simple, défaut), puis une section par lot qui résume sa technique avec sa
+comparaison, un tableau de mesures commun, les limites principales et ce qui reste. Elle réutilise les images des lots (mêmes
+fichiers, jamais de copie).
+
+**Images avant / après.**
+- Toujours dans l'entrée de jalon ; dans une entrée de lot, seulement si le lot change le rendu (pas pour un lot de noms d'API,
+  de documentation ou d'outillage).
+- Ce sont des **captures du moteur**, sans retouche ni recadrage, de même taille (960 × 540 conseillé) et du même backend
+  (Vulkan). « Avant » est l'effet éteint, qui donne l'image d'avant le lot (règle 2 ; le lot le prouve dans ses tests) ; si la
+  comparaison est avec autre chose (une ponctuelle à la place d'un néon), la légende le dit.
+- Produites par une scène de capture reproductible : pour M10, `tests/journal/m10_captures_tests.cpp` (suite `journal/gpu`,
+  ignorée par défaut, rien n'est écrit sans `OROSMO_JOURNAL_DIR`). Un jalon suivant ajoute son fichier
+  `tests/journal/<jalon>_captures_tests.cpp` sur ce modèle, ou utilise `apps/demo --headless --capture` quand la démo montre
+  l'effet. Commandes (après `make demo-test`, qui construit `apps/demo/bin/tests/tests`) :
+
+  ```bash
+  OROSMO_JOURNAL_DIR=/tmp/journal ENGINE_TEST_BACKENDS=vulkan apps/demo/bin/tests/tests --no-skip --test-suite=journal/gpu
+  cd site && node scripts/journal-images.mjs /tmp/journal src/assets/journal/m10 --prefixe m10-
+  ```
+
+- WebP (`scripts/journal-images.mjs`, `sharp`, qualité 90) sous `src/assets/journal/<jalon>/`, nommées
+  `l<n>-<sujet>-avant.webp` et `-apres.webp` : **moins de 150 Ko par image** (le script refuse au-delà) et **moins de 3 Mo
+  par jalon**. La commande exacte est en commentaire MDX sous chaque `<Comparaison>`.
+- Composant `Comparaison` : curseur natif (clavier, lecteur d'écran) qui découvre l'image « après » depuis la droite ; sans
+  JavaScript ou avec `mode="cote"`, les deux images côte à côte. Texte alternatif de chaque image : ce qu'on y voit.
+
+**Mesures.**
+- Reprises de `docs/STATUS.md` (le lot les y note avec leur preuve) ; jamais inventées ni arrondies au point de changer le
+  sens. Temps GPU par les minuteries du profileur (`core::Profiler`, passes du graphe), en build release, médiane de plusieurs
+  images ; une passe absente se dit « non mesurée », avec la raison.
+- Toujours avec le GPU et le pilote, la résolution, la méthode et la source (props de `Mesures`) ; `partage` quand d'autres
+  travaux utilisaient le GPU : les valeurs sont alors dites indicatives, et la fin du jalon (ou son lot de mesures) les refait
+  sur un GPU au repos.
+- Tableau : une ligne par passe ou par cas, une colonne par backend (`Vulkan`, `OpenGL`), temps en ms avec la virgule
+  française, plages « 1,0 à 2,8 ms » quand les passages diffèrent.
 
 ## Polices
 
