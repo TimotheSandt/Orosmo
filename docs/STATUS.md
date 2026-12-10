@@ -169,6 +169,30 @@ Corrections après la CI et la revue revuo de la PR #88 : seuil du test de péno
 llvmpipe en change 30) ; `softSun.x` écrit aussi depuis la vue mobile des cascades ; `--soft-shadows` ignore la casse. Tests
 ciblés verts (`shadows-pcss` 4 cas, `M10-L4` API simple, options de la démo) et `make check` vert.
 
+## M10 lot L4b : pénombre variable par la moyenne des bloqueurs (PCSS classique, REN-09, A135)
+
+Branche `feat/M10-L4b-pcss-moyenne` (depuis `milestone/M10`, qui contient L1 à L6 et L8), 2026-12-10. Linux x64, g++ 13.3, Mesa,
+Intel Arc, OpenGL 4.6 et Vulkan 1.3. Décisions de l'auteur sur les questions de L4 (A135) : tailles de source par défaut gardées
+mais réglables par source ; pénombre éteinte par défaut ; moyenne des bloqueurs tout de suite. **REN-09 reste Partiel** (ombres
+d'horizon, G953). G950 résolu ; reste G980.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Atlas lu sans comparaison (liaison libre du groupe 1) | Fait | `kShadowDepthBinding` = 8 (`include/orosmo/renderer/shadow_feature.hpp`), `ShadowFeature::appendReceiverBindings` (même atlas, échantillonneur `shadow.point` au plus proche) ; `orosmoShadowDepth` (`shaders/rhi/shadow_receiver.glsl`). Liaisons 8 à 15 du groupe 1 libres avant le lot (L6 n'occupe que 8 à 10 du **groupe 0**) ; OpenGL : emplacement plat 33 (`rhi::flatBinding(1, 8)`), unités de texture vérifiées à la création (`kScratchTextureUnit`) ; Vulkan : layout tiré de la réflexion, jeu de descripteurs depuis les entrées du groupe ; tous les groupes récepteurs (`receiverGroup`, `PbrMaterial`, captures de l'éclairage global) passent par `appendReceiverBindings`. Validation Vulkan à 0 sur les suites ci-dessous |
+| Profondeur moyenne des bloqueurs, sortie anticipée sans bloqueur | Fait | `orosmoPcss` (recherche : `softSearchSamples` + 1 lectures, bloqueurs = profondeur lue plus proche que le plan du récepteur, moyenne en distance ; aucun : 1, sans filtre), `orosmoPcssLinear`, `orosmoPcssPenumbra` ; copies CPU `pcssPerspectiveLinearDepth`, `pcssAverageBlockerDepth` (`include/orosmo/renderer/shadows.hpp`) ; cas « PCSS blocker search (M10 L4b)… » (suite `shadows-pcss`, sans GPU : aller-retour de la profondeur, bloqueur plan exact, 70 % à 2 m et 30 % à 6 m : 3,2 m, échantillons éclairés exclus, récepteur incliné, aucun bloqueur, chaîne complète d'un projecteur : 6,25 texels). `pcssMedianPenumbra` et `kPcssSearchSteps` retirés (seule la médiane les utilisait) ; `pcssPerspectiveBlocker` et `pcssOrthoHeight` gardés |
+| Largeurs de pénombre attendues | Fait | suite `renderer/pcss` (OpenGL et Vulkan, mêmes valeurs) : largeur mesurée (pixels entre 10 et 90 %) comparée à 2 × 0,687 × la demi-pénombre de la formule, à 25 % + 2 pixels près (`closeToExpected`). Avant → après (m) : projecteur, source 0,25 / 0,5 / 0,75 m, bloqueur à 4 m : 0,375 / 0,625 / 0,906 → **0,3125 / 0,625 / 0,969** (attendu 0,34 / 0,69 / 1,03) ; bloqueur à 1 m : 0,125 → 0,125 (PCF) ; soleil 10° : 0,4375 → 0,4375 (attendu 0,48), 4° : 0,125 → **0,1875** (attendu 0,19) ; rectangle 0,5 / 1,5 m : 0,375 / 1,1875 → **0,375 / 1,094** (attendu 0,39 / 1,16) |
+| Taille de source par lumière | Fait (existait, désormais testé) | bas niveau : `ShadowFeature::setLightParams(index, {.sourceRadius / .sourceAngle})`, cas « PCSS per light (M10 L4b)… » : deux projecteurs au même endroit, 0,25 et 0,75 m, dans la même image : 0,3125 m et 0,969 m de pénombre ; API simple : `Entity::setSourceRadius` par entité, cas « M10-L4b source size per light… » (`tests/app/simple_light_tests.cpp`, OpenGL et Vulkan) : deux ponctuelles (0,05 et 0,6 m) et deux projecteurs (défaut 0,1 m et 0,4 m) jusqu'aux `LightShadowParams` et au bloc des ombres (`pointFaceParams[].w`, `spotSource`) |
+| Éteinte : image inchangée (règle 2) | Fait | cas « PCSS off… » vert ; démo release `--headless --ui off --shadows on --soft-shadows off` : `scene.png` identique au binaire d'avant le lot (écart max 0, Vulkan et OpenGL) ; `--soft-shadows on` : 138 pixels changés (0,015 %, écart max 78/255), les mêmes sur les deux backends |
+| Ponctuelle : bloqueur épais près d'une grosse source | Limite (G980) | cas « PCSS point light… » : sous la lumière, la boule de 0,5 m à 0,5 m d'une source de 0,5 m laisse passer 53/255 au centre de l'ombre (< 40 avec la médiane) ; seuil du test à 64 pour ce point, 40 ailleurs ; aucune fuite aux arêtes (inchangé) |
+| Coût GPU | Mesuré (indicatif) | cas « PCSS GPU cost… », trois passages avant et trois après (GPU partagé : la fréquence change d'un passage à l'autre, de 3 à 20 ms pour le même PCF ; seuls les rapports au PCF du même passage comptent). **Avant** (médiane, 5 comparaisons par échantillon de recherche) : PCSS bas +4 à +39 %, haut +14 à +82 % ; **après** (1 lecture) : bas −1 à +38 %, haut +20 à +68 %. Aucune différence mesurable au-delà du bruit ; la recherche fait 9 lectures au lieu de 45 comparaisons bilinéaires (qualité haute) |
+| Documentation | Fait | `src/renderer/README.md` (« Pénombre variable »), `docs/GAPS.md` (G950 résolu, G980, G156), `docs/QUESTIONS.md` (A135), `docs/02` (REN-09) ; site : `guides/rendu-3d/ombres.md`, `guides/application/api-simple.mdx`, `reference/api-simple.md`, `interne/renderer.md` ; `site/src/data/etat.json` régénéré (inchangé : Fait 69, Partiel 48, Absent 33) |
+
+Commandes (Linux) : tests construits sous le verrou (`make -j14 demo-test TEST_ARGS='-tc=__none__'`, sans avertissement), exécutés à
+part : `--test-suite='shadows-pcss*,shadows,renderer/shadows*,renderer/pcss*,renderer/gi*'` sans le cas de coût **54 / 54 cas**
+(20 071 assertions), `--test-case='*M10-L4*'` **2 / 2** ; `make check` vert (367 fichiers, 0 violation de couche, 0 infraction
+d'isolation, 165 en-têtes autonomes). Suite complète et ASan + UBSan : laissées à la CI (règle du 2026-12-09). Formatage :
+`clang-format` 23.1.1 sur les lignes du lot.
+
 ## M10 lot L6 : éclairage global par sondes (REN-15, A136)
 
 Branche `feat/M10-L6-gi-sondes` (depuis `milestone/M10`), 2026-12-09. Linux x64, g++ 13.3, Mesa (Xe KMD), Intel Arc, OpenGL 4.6 et
