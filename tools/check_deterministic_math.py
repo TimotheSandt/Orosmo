@@ -32,6 +32,7 @@ DETERMINISTIC_PATHS = [
     "include/orosmo/renderer/triangle_bvh.hpp",
     "include/orosmo/renderer/lightmap_tracer.hpp",
     "include/orosmo/renderer/lightmap_settings.hpp",
+    "include/orosmo/renderer/lightmap_denoise.hpp",
 ]
 # Fichiers où le signe d'un zéro compte aussi (octets de la cuisson hachés et comparés entre plateformes) : préfixes de chemins.
 SIGNED_ZERO_PATHS = [
@@ -40,6 +41,7 @@ SIGNED_ZERO_PATHS = [
     "include/orosmo/renderer/triangle_bvh.hpp",
     "include/orosmo/renderer/lightmap_tracer.hpp",
     "include/orosmo/renderer/lightmap_settings.hpp",
+    "include/orosmo/renderer/lightmap_denoise.hpp",
 ]
 TRANSCENDENTAL = (r"sin|cos|tan|asin|acos|atan|atan2|sinh|cosh|tanh|asinh|acosh|atanh|exp|exp2|expm1|log|log2|log10|log1p|"
                   r"pow|cbrt|hypot|erf|erfc|tgamma|lgamma")
