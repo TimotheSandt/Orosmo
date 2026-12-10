@@ -225,6 +225,16 @@ Coût (mesuré par les minuteries GPU du profileur, Intel Arc intégré, Mesa, 1
 ponctuelle ombrés) : la passe de scène passe d'environ 7,5 ms avec le PCF à 10,5–13 ms en qualité basse (8 échantillons de filtre,
 4 de recherche) et 12–17 ms en qualité haute (16 et 8), soit +40 à +120 %. La pénombre se règle donc par jeu, pas par défaut.
 
+## Ombres des composants de la façade
+
+Avec la façade (`ApplicationSettings::shadows`), les composants qui ont `castShadows` inscrivent leurs casters eux-mêmes, **un
+par entité** et posés à sa place : plusieurs entités qui partagent un maillage ou un modèle animé projettent chacune leur ombre
+(M10 L8b ; avant, un seul caster par maillage, posé à la dernière entité). Une entité détruite, cachée, sans ombre ou qui
+change de maillage retire ou refait le sien à l'image suivante. Un caster d'entité `kSingle` porte la boîte du maillage : il
+n'est dessiné que dans les vues qu'il touche. Coût : un appel de dessin par entité et par vue d'ombre ; pour beaucoup d'objets
+identiques, le mode `kInstanced` les réunit en un appel instancié par vue
+([Façade d'application](/guides/application/facade/)).
+
 ## Réglages
 
 | Option (`ShadowSettings`) | Type | Défaut | Effet |
