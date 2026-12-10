@@ -239,6 +239,9 @@ void ShadowFeature::appendReceiverBindings(rhi::BindGroupDesc &desc, rhi::Textur
 {
     desc.entries.push_back({.binding = kShadowAtlasBinding, .type = rhi::BindingType::kSampledTexture, .texture = atlas, .sampler = compareSampler_});
     desc.entries.push_back({.binding = kShadowDataBinding, .type = rhi::BindingType::kUniformBuffer, .buffer = dataBuffer_.handle(), .size = sizeof(ShadowGpuData)});
+    // M10 L4b : même atlas, lu sans comparaison (échantillonneur au plus proche, celui de la recopie du cache).
+    desc.entries.push_back(
+        {.binding = kShadowDepthBinding, .type = rhi::BindingType::kSampledTexture, .texture = atlas, .sampler = pointSampler_});
 }
 
 core::Result<std::shared_ptr<ShaderProgram>> ShadowFeature::receiverProgramWith(const std::vector<Define> &extraDefines, bool instanced) const

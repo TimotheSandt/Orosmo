@@ -117,3 +117,9 @@ l'en-tête est le seul dessin de la doc ; pas d'illustration ni d'image décorat
   sont dans l'en-tête à partir de 72 rem, et dans le pied de page.
 - **Mascotte** : le nom est injecté au build depuis `src/config.ts` (plus de remplacement par JavaScript).
 - **Pages de travail** (`animations.html`, `charte.html`, `logos.html`) : non portées.
+- **Journal de développement** (absent de la maquette) : pages de la vitrine (`/journal/`), avec une barre latérale à elles
+  (le journal seul, par jalon puis par lot ; sommaire repliable sur écran étroit) et un texte sobre comme la documentation.
+  Comparaisons avant / après par un séparateur que le lecteur déplace (souris, doigt, clavier) : rien n'y bouge tout seul.
+- **Accueil** : un bloc « Journal de développement » (le dernier jalon : nom, état, 3 ou 4 lignes pour tous, une comparaison
+  avant / après, un lien) suit « Fait, partiel, absent », dans la même tranche teintée. Il est rempli par le frontmatter de la
+  synthèse du jalon, pas par du texte dans la page.

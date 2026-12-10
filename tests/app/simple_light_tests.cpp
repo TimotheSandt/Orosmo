@@ -17,6 +17,7 @@
 #include <orosmo/ui/debug_tools.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -476,6 +477,61 @@ TEST_SUITE("app/simple/gpu")
             d.game.setSoftShadows(false);
             CHECK_FALSE(shadows->settings().softShadows);
             CHECK(largestDifference(d.picture(), hard) == 0);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("M10-L4b source size per light : two point lights and two spots keep their own setSourceRadius, down to the shadow data")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity small{}, large{}, narrow{}, wide{};
+            d.steps().start = [&](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {20.0f, 1.0f, 20.0f}});
+                s.cube({.position = {0.0f, 1.0f, 0.0f}, .color = Color::grey});
+                small = s.pointLight({-4.0f, 3.0f, 0.0f}, Color::white, 0.5f, 10.0f);
+                large = s.pointLight({4.0f, 3.0f, 0.0f}, Color::white, 0.5f, 10.0f);
+                narrow = s.spotLight({-2.0f, 5.0f, 2.0f}, {0.0f, -1.0f, 0.0f}, 40.0f);
+                wide = s.spotLight({2.0f, 5.0f, 2.0f}, {0.0f, -1.0f, 0.0f}, 40.0f);
+                s.ambientLight(0.2f);
+                s.placeCamera({0.0f, 12.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            orosmo::renderer::ShadowFeature *shadows = d.application->shadows();
+            REQUIRE(shadows != nullptr);
+            d.game.setSoftShadows(true);
+            small.setShadow(Shadow::Cast); // a point light casts no shadow unless asked (a spot light does)
+            large.setShadow(Shadow::Cast);
+            // Une taille par entité : deux lumières du même type, deux tailles ; une lumière sans réglage garde la taille par défaut.
+            small.setSourceRadius(0.05f);
+            large.setSourceRadius(0.6f);
+            wide.setSourceRadius(0.4f);
+            CHECK(d.light(small).sourceRadius == 0.05f);
+            CHECK(d.light(large).sourceRadius == 0.6f);
+            CHECK(d.light(narrow).sourceRadius == -1.0f); // défaut : 0,1 m (kDefaultSourceRadius)
+            CHECK(d.light(wide).sourceRadius == 0.4f);
+            (void)d.picture();
+            // Jusqu'au renderer : chaque lumière a son propre LightShadowParams, puis sa propre taille dans le bloc des ombres.
+            std::vector<float> radii;
+            for (std::size_t i = 0; i < 5; ++i)
+                radii.push_back(shadows->lightParams(i).sourceRadius);
+            for (const float wanted : {0.05f, 0.6f, 0.4f})
+                CHECK(std::ranges::count(radii, wanted) == 1);
+            const orosmo::renderer::ShadowGpuData &data = shadows->gpuData();
+            REQUIRE(data.points.x == 2.0f);
+            const std::array<float, 2> points{data.pointFaceParams[0].w, data.pointFaceParams[6].w};
+            CHECK(std::ranges::count(points, 0.05f) == 1);
+            CHECK(std::ranges::count(points, 0.6f) == 1);
+            REQUIRE(data.atlas.z == 2.0f);
+            const std::array<float, 2> spots{data.spotSource[0].x, data.spotSource[0].y};
+            CHECK(std::ranges::count(spots, 0.4f) == 1);
+            CHECK(std::ranges::count(spots, orosmo::renderer::kDefaultSourceRadius) == 1);
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
         }

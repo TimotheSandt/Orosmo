@@ -4,7 +4,7 @@
 // comprises si le dessin est récepteur + irradiance de la grille de l'image précédente : rebonds multiples progressifs) + émission
 // (lueur du dessin, émission du matériau PBR). Diffus seulement : ce que voit la sonde ne dépend pas du point de vue.
 // Variantes : OROSMO_GI_CAPTURE_ALBEDO_MAP (texture de couleur en groupe 1, 0), OROSMO_GI_CAPTURE_PBR (bloc du matériau en 5),
-// OROSMO_SHADOWS (atlas en 6 et 7), OROSMO_IBL (repli hors de la grille sur l'irradiance de l'environnement).
+// OROSMO_SHADOWS (atlas en 6 et 8, bloc en 7), OROSMO_IBL (repli hors de la grille sur l'irradiance de l'environnement).
 
 #include "../include/orosmo/math.glsl"
 #include "../include/orosmo/lights.glsl"
