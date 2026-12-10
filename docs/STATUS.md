@@ -32,6 +32,21 @@ Mis à jour pour le site du jalon M15 (vitrine « Argile », 2026-12-04, `feat/M
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
 
+## Journal de développement du site (demande de l'auteur du 2026-12-10)
+
+Branche `docs/M10-devlog` (depuis `milestone/M10`), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6, Intel Arc (Vulkan), Node 24.20.0.
+Le site montre l'avancement : une entrée par lot (ce qui a changé, expliqué) et une par jalon (synthèse réécrite des lots, avec
+comparaisons d'images et mesures). Méthode : `docs/06` (contenu d'une PR de lot, fin de jalon), `site/README.md`, « Journal de
+développement ».
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Rubrique `/journal/` (Starlight) | Fait | `site/src/content/docs/journal/index.md`, groupe « Journal de développement » de `site/astro.config.mjs` (un sous-groupe par jalon) ; liens « Journal » dans l'en-tête de la vitrine (`SiteHeader.astro`) et de la documentation (`SocialIcons.astro`), et dans les deux pieds de page |
+| Composants | Fait | `site/src/components/doc/Comparaison.astro` (curseur avant / après, `<input type="range">` natif ; sans JavaScript ou `mode="cote"` : côte à côte), `Mesures.astro` (tableau et légende : GPU, résolution, méthode, source, « valeurs indicatives » si le GPU était partagé) ; styles dans `custom.css` ; vus dans Chrome sans tête (1440 px ; en-têtes à 965 et 1160 px) |
+| Entrées M10 | Fait (jalon en cours) | `journal/m10/index.mdx` (synthèse) et une page par lot : L1 à L6, L8, L7 marqué « en relecture » (PR #89, écrit d'après les docs de sa branche, sans image : l'image relue est celle de L6, test « écart 0/255 ») ; mesures reprises des sections « M10 lot L… » ci-dessous |
+| Images avant / après | Fait | 14 captures du moteur (7 paires, 960 × 540, Vulkan), sans retouche : `tests/journal/m10_captures_tests.cpp` (suite `journal/gpu`, ignorée par défaut, rien d'écrit sans `OROSMO_JOURNAL_DIR`) ; `OROSMO_JOURNAL_DIR=<dossier> ENGINE_TEST_BACKENDS=vulkan apps/demo/bin/tests/tests --no-skip --test-suite=journal/gpu` : 7 / 7 cas, 360 assertions (validation Vulkan à 0) ; deux passages : mêmes pixels (écart 0) ; `site/scripts/journal-images.mjs` (WebP qualité 90) : 2,8 à 10,0 Ko par image, **94,8 Ko** en tout (`site/src/assets/journal/m10/`) |
+| Contrôles | Fait | `npm run build` (93 pages, sans avertissement), `check-links` (11 493 liens, 0 cassé), `check-anchors` (2 903, 0 cassé), `check-etat`, `check-extraits` verts ; `make check` vert (367 fichiers, 0 violation de couche, 0 infraction d'isolation, 165 en-têtes autonomes) ; `make demo-test TEST_ARGS='-tc=__none__'` sans avertissement |
+
 ## M10 lot L8 : ombres dédiées sous toutes les lumières, cadre de la pose, cache (A80, G620 à G623)
 
 Branche `feat/M10-L8-ombres-dediees` (depuis `milestone/M10`), 2026-12-09. Linux x64, g++ 13.3, Mesa 26.1.6, Intel Arc (MTL, Xe KMD),
