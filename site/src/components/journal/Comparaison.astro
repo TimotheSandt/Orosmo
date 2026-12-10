@@ -18,21 +18,25 @@ interface Props {
   avantNom?: string;
   apresNom?: string;
   mode?: 'curseur' | 'cote';
+  /** Petite capture (moins de 480 px de large, comme un test GPU en 128 × 128) : fichier servi tel quel (WebP sans perte,
+   *  aucune recompression), agrandi à l'affichage sans lissage (pixels nets) et limité à 32 rem de large. */
+  pixels?: boolean;
 }
 
-const { avant, apres, altAvant, altApres, avantNom = 'Avant', apresNom = 'Après', mode = 'curseur' } = Astro.props;
+const { avant, apres, altAvant, altApres, avantNom = 'Avant', apresNom = 'Après', mode = 'curseur', pixels = false } =
+  Astro.props;
 const largeurs = [480, 960];
 const tailles = '(max-width: 50rem) 100vw, 48rem';
 ---
 
-<figure class="comparaison" data-comparaison={mode}>
+<figure class:list={['comparaison', { 'comparaison--pixels': pixels }]} data-comparaison={mode}>
   <div class="comparaison__cote">
     <figure>
-      <Image src={avant} alt={altAvant} widths={largeurs} sizes={tailles} />
+      {pixels ? <img src={avant.src} width={avant.width} height={avant.height} alt={altAvant} decoding="async" /> : <Image src={avant} alt={altAvant} widths={largeurs} sizes={tailles} />}
       <figcaption>{avantNom}</figcaption>
     </figure>
     <figure>
-      <Image src={apres} alt={altApres} widths={largeurs} sizes={tailles} />
+      {pixels ? <img src={apres.src} width={apres.width} height={apres.height} alt={altApres} decoding="async" /> : <Image src={apres} alt={altApres} widths={largeurs} sizes={tailles} />}
       <figcaption>{apresNom}</figcaption>
     </figure>
   </div>
@@ -40,9 +44,9 @@ const tailles = '(max-width: 50rem) 100vw, 48rem';
     mode === 'curseur' && (
       <div class="comparaison__curseur" hidden style="--pos: 50%">
         <div class="comparaison__images">
-          <Image src={avant} alt={altAvant} widths={largeurs} sizes={tailles} />
+          {pixels ? <img src={avant.src} width={avant.width} height={avant.height} alt={altAvant} decoding="async" /> : <Image src={avant} alt={altAvant} widths={largeurs} sizes={tailles} />}
           <div class="comparaison__apres">
-            <Image src={apres} alt={altApres} widths={largeurs} sizes={tailles} />
+            {pixels ? <img src={apres.src} width={apres.width} height={apres.height} alt={altApres} decoding="async" /> : <Image src={apres} alt={altApres} widths={largeurs} sizes={tailles} />}
           </div>
           <span class="comparaison__separateur" aria-hidden="true" />
           <span class="comparaison__nom comparaison__nom--avant" aria-hidden="true">{avantNom}</span>
@@ -104,6 +108,8 @@ const tailles = '(max-width: 50rem) 100vw, 48rem';
   .comparaison [hidden] { display: none !important; }
   .comparaison figure { margin: 0; }
   .comparaison :global(img) { display: block; width: 100%; height: auto; margin: 0; }
+  .comparaison--pixels :is(.comparaison__cote, .comparaison__curseur) { max-width: 32rem; }
+  .comparaison--pixels :global(img) { image-rendering: pixelated; }
   .comparaison__cote { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.75rem; }
   .comparaison__cote :global(img) { border-radius: var(--r-s, 10px); }
   .comparaison__cote figcaption,
