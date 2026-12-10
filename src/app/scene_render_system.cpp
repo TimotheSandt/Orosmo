@@ -162,12 +162,13 @@ renderer::Light toLight(const LightComponent &c, const scene::Transform &t)
     case renderer::LightBakeRole::kNone:
         break;
     }
+    light.bakedPath = c.bakedPath && c.lightMode != renderer::LightBakeRole::kNone; // M10 L7d
     return light;
 }
 
 bool sameLight(const renderer::Light &a, const renderer::Light &b)
 {
-    return a == b && a.shadowMode == b.shadowMode && a.mobility == b.mobility;
+    return a == b && a.shadowMode == b.shadowMode && a.mobility == b.mobility && a.bakedPath == b.bakedPath;
 }
 
 // M10 L5 (REN-43) : émission d'un dessin, comme ses shaders la montrent : la lueur seule pour un maillage sans matériau PBR
@@ -846,7 +847,7 @@ struct SceneRenderSystem::Impl
     // et rien ne l'empêche de bouger : averti une fois (elle doit rester fixe, et ses données cuites ne la suivront pas).
     void warnBakedMove(const renderer::Light &before, const renderer::Light &now, renderer::BakedLightingState state)
     {
-        if (bakedMoveWarned || state != renderer::BakedLightingState::kNone || now.type != before.type ||
+        if (bakedMoveWarned || state != renderer::BakedLightingState::kNone || now.type != before.type || now.bakedPath ||
             renderer::lightBakeRole(now.mobility, now.shadowMode) != renderer::LightBakeRole::kFull ||
             renderer::lightBakeRole(before.mobility, before.shadowMode) != renderer::LightBakeRole::kFull ||
             (now.position == before.position && now.direction == before.direction))

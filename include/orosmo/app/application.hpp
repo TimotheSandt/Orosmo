@@ -66,8 +66,10 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace orosmo::platform
 {
@@ -251,6 +253,23 @@ std::string usage(std::string_view program);
 // M10 L7b : réglages de cuisson d'une qualité (`GiBakeSettings` : rebonds, résolution des captures).
 renderer::GiBakeSettings bakeSettings(BakeQuality quality);
 
+// M10 L7d : chemin connu d'une lumière, pour le keyframed bake (`Application::bakeLighting(file, settings, path)`) : une ligne
+// brisée parcourue à vitesse constante (abscisse curviligne) : t = 0 au premier point, 1 au dernier ; un aller-retour est le même
+// chemin parcouru de 0 à 1 puis de 1 à 0. Noms : « Follow Path » de Blender (Offset Factor), `SplineAnimate.NormalizedTime`
+// d'Unity.
+struct BakedLightPath
+{
+    scene::Entity light = scene::kNullEntity; // entité avec `LightComponent`, en mode Baked ou Mixed
+    std::vector<core::DVec3> points;          // repère de `World::setPositionNow` (celui du parent de l'entité), 2 au moins
+    std::uint32_t keyframes = 5;              // positions cuites (t = k / (keyframes - 1)), 2 à renderer::kMaxBakedKeyframes
+    // kInvalidArgument : moins de 2 points, point non fini, chemin de longueur nulle, keyframes hors bornes.
+    core::Result<> validate() const;
+    // Point du chemin à t (borné à [0, 1]) : `pathPosition(points, t)`.
+    core::DVec3 positionAt(double t) const noexcept;
+};
+// M10 L7d : point d'une ligne brisée à t ∈ [0, 1] (borné), à vitesse constante ; le premier point (ou 0) sans longueur ou pour NaN.
+core::DVec3 pathPosition(std::span<const core::DVec3> points, double t) noexcept;
+
 // Temps fourni aux rappels (A75.9).
 struct FrameTime
 {
@@ -345,6 +364,15 @@ class Application
     // identifiants des sondes de reflet ajoutées (à retirer par l'appelant). kNotFound sans fichier ; erreurs de lecture ; rien
     // n'est changé en cas d'erreur de lecture.
     core::Result<std::vector<std::uint32_t>> loadBakedLighting(const std::filesystem::path &file);
+    // M10 L7d : keyframed bake chargé : les `keyframes` fichiers de `file` (`renderer::bakedKeyframePath` : salle.k0.oglight…),
+    // mélangés selon `setBakedLightingBlend` (les deux keyframes voisines, sur le processeur, renvoyées au plugin à l'image
+    // suivante quand t change). Mêmes erreurs que `loadBakedLighting`, kNotFound si une keyframe manque.
+    core::Result<std::vector<std::uint32_t>> loadBakedLighting(const std::filesystem::path &file, std::uint32_t keyframes);
+    // M10 L7d : position t ∈ [0, 1] de la lumière sur son chemin (borné ; NaN ignoré). Gardée sans keyframes chargées (appliquée au
+    // chargement). Le blend est refait à l'image suivante, seulement si t a changé.
+    void setBakedLightingBlend(float t) noexcept;
+    float bakedLightingBlend() const noexcept;
+    std::uint32_t bakedKeyframes() const noexcept; // keyframes chargées (0 : aucune)
     // Retour au temps réel : lumières Baked de nouveau allumées, captures rendues si l'éclairage global a été demandé dynamique
     // (`enableGlobalIllumination` avec `dynamicUpdates`), grille retirée. Les sondes de reflet restent (à retirer par l'appelant).
     void clearBakedLighting();
@@ -359,6 +387,13 @@ class Application
     // sortie standard : `@@ors baked <ms> <chemin absolu>`.
     core::Result<> bakeLighting(const std::filesystem::path &file);
     core::Result<> bakeLighting(const std::filesystem::path &file, const renderer::GiBakeSettings &settings);
+    // M10 L7d : keyframed bake : la lumière `path.light` est posée à chaque keyframe (`World::setPositionNow`, t = k / (N − 1)),
+    // deux images passent (ombres refaites), puis la scène est cuite à partir d'une grille vide (`GiBakeSettings::startEmpty`) dans
+    // `renderer::bakedKeyframePath(file, k)` ; les autres lumières restent fixes. Chaque fichier est annoncé (`@@ors baked`,
+    // avec `ORS_PROGRESS=1`) ; avec `ApplicationSettings::bakeLighting`, l'application s'arrête après la dernière keyframe.
+    // kInvalidArgument : chemin invalide, entité sans lumière ou lumière Realtime (rien d'elle n'est cuit) ; autres erreurs comme
+    // `bakeLighting(file, settings)`.
+    core::Result<> bakeLighting(const std::filesystem::path &file, const renderer::GiBakeSettings &settings, const BakedLightPath &path);
     bool bakingLighting() const noexcept;
 
     // ── Scène ─────────────────────────────────────────────────────────────────
