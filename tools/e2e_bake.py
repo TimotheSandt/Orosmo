@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """M10 L7b : `orosmo bake` de bout en bout, sur le projet de tools/e2e/bake (make e2e-bake, make e2e-init).
 
-    python3 tools/e2e_bake.py --project DIR --tool ORSOMO [--api opengl] [--record FICHIER]
+    python3 tools/e2e_bake.py --project DIR --tool OROSMO [--api opengl] [--quality low] [--record FICHIER]
 
 Le projet (créé par `orosmo init --simple`, sources de tools/e2e/bake/src) a trois scènes : `menu` (sans fichier), `salle` et
 `couloir` (un fichier chacune sous assets/lighting/). Vérifie :
@@ -21,8 +21,11 @@ import time
 FILES = {"salle": "assets/lighting/salle.oglight", "couloir": "assets/lighting/couloir.oglight"}
 
 
+QUALITY = []
+
+
 def bake(tool, project, api, *args):
-    command = [tool, "bake", *args, "--api", api, "-C", project]
+    command = [tool, "bake", *args, "--api", api, *QUALITY, "-C", project]
     started = time.monotonic()
     done = subprocess.run(command, capture_output=True, text=True)
     out = done.stdout + done.stderr
@@ -36,8 +39,11 @@ def main():
     parser.add_argument("--project", required=True)
     parser.add_argument("--tool", required=True)
     parser.add_argument("--api", default="opengl")
+    parser.add_argument("--quality", choices=["low", "medium", "high"], help="--quality of orosmo bake (CI : low, rendu logiciel)")
     parser.add_argument("--record")
     a = parser.parse_args()
+    if a.quality:
+        QUALITY.extend(["--quality", a.quality])
     project = os.path.abspath(a.project)
     errors = []
     log = []

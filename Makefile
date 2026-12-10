@@ -389,7 +389,7 @@ e2e-init:
 	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
 	    cd $(E2E_RUN) && $(E2E_SH) orosmo init bakegame --simple && cd "$(CURDIR)" \
 	      && python3 tools/sync_tree.py $(E2E_RUN)/bakegame/src tools/e2e/bake/src \
-	      && $(E2E_SH) python3 tools/e2e_bake.py --project $(E2E_RUN)/bakegame --tool "$(E2E_TOOL)" --api opengl \
+	      && $(E2E_SH) python3 tools/e2e_bake.py --project $(E2E_RUN)/bakegame --tool "$(E2E_TOOL)" --api opengl --quality low \
 	          --record $(E2E_RUN)/bake.txt; \
 	  fi
 	@# API-29 : scènes dans la bibliothèque de jeu (src/game/scenes.cpp) ; la version finale n'a ni constructeur ni chargeur.
