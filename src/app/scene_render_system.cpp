@@ -52,11 +52,12 @@ std::uint64_t entityKey(scene::Entity entity) noexcept { return (static_cast<std
 // M10 L8 (G621) : sphère (repère du modèle) qui cadre l'ombre dédiée d'un modèle animé : celle de sa pose actuelle (boîtes par os,
 // pose_bounds.hpp), au lieu de la sphère au repos : une animation (ou un niveau de `setShadowLod` plus grand) n'est plus coupée.
 // `radius` nul : pas d'ombre dédiée, rendu tel quel.
-std::pair<core::Vec3, float> posedSphere(anim::AnimatedModel &model, const core::Vec3 &center, float radius)
+// Sans modèle (poignée périmée, revue de la PR #85) : la sphère donnée, telle quelle.
+std::pair<core::Vec3, float> posedSphere(anim::AnimatedModel *model, const core::Vec3 &center, float radius)
 {
-    if (!(radius > 0.0f))
+    if (model == nullptr || !(radius > 0.0f))
         return {center, radius};
-    const renderer::Aabb box = model.poseBounds();
+    const renderer::Aabb box = model->poseBounds();
     if (!box.valid())
         return {center, radius};
     return {box.center(), std::max(box.radius(), 0.01f)};
@@ -440,7 +441,7 @@ struct SceneRenderSystem::Impl
                 it->ids.push_back(*id);
                 it->items.push_back(i);
             }
-        const auto [center, radius] = posedSphere(model, c.dedicatedCenter, c.dedicatedRadius);
+        const auto [center, radius] = posedSphere(&model, c.dedicatedCenter, c.dedicatedRadius);
         const Dedicated d = dedicatedOf(entity, world, center, radius);
         const std::uint64_t revision = model.poseHash();
         for (std::size_t k = 0; k < it->ids.size(); ++k)
@@ -1136,7 +1137,7 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                     {
                         // M10 L8 (G621) : cadre du modèle d'ombre posé (niveau de `setShadowLod`), pas de la forme.
                         const auto [center, radius] =
-                            posedSphere(*s.resources->animatedModels.get(c.shadowModel), c.dedicatedCenter, c.dedicatedRadius);
+                            posedSphere(s.resources->animatedModels.get(c.shadowModel), c.dedicatedCenter, c.dedicatedRadius);
                         const auto d = Impl::dedicatedOf(entity, world, center, radius);
                         if (auto set = s.dedicateModel(c.shadowModel, d); !set)
                         {
@@ -1261,7 +1262,7 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                         // M10 L8 (G621) : cadre de la pose actuelle (du modèle, ou de son modèle d'ombre posé par castFromProxy).
                         const auto caster = *proxied ? c.shadowModel : c.model;
                         const auto [center, radius] =
-                            posedSphere(*s.resources->animatedModels.get(caster), c.dedicatedCenter, c.dedicatedRadius);
+                            posedSphere(s.resources->animatedModels.get(caster), c.dedicatedCenter, c.dedicatedRadius);
                         if (auto set = s.dedicateModel(caster, Impl::dedicatedOf(entity, world, center, radius)); !set)
                         {
                             failure = set;
