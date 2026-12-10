@@ -339,6 +339,8 @@ class Application
     // à la fin, écrit `file` (« OGBL », dossiers créés) et, avec `ApplicationSettings::bakeLighting`, arrête l'application.
     // kUnsupported sans éclairage global capable de capturer ; kInvalidArgument sans grille ni sonde de reflet ; kBusy pendant
     // une autre cuisson. Les erreurs de fin (écriture) font échouer `run`.
+    // Pendant la cuisson (quelques images), les lumières Realtime ne sont pas envoyées : appelée dans une partie fenêtrée,
+    // l'écran les perd le temps de la cuisson (G974 ; prévu pour `--bake-lighting --headless`).
     core::Result<> bakeLighting(const std::filesystem::path &file); // réglages par défaut de `renderer::GiBakeSettings`
     core::Result<> bakeLighting(const std::filesystem::path &file, const renderer::GiBakeSettings &settings);
     bool bakingLighting() const noexcept;
