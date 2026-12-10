@@ -1147,6 +1147,20 @@ REN-16 (`feat/M10-L7-eclairage-precalcule`) : sondes de L6 cuites hors ligne et 
 | G976 | Données sans empreinte de la scène | Le fichier « OGBL » ne garde ni la scène ni les lumières qui l'ont produit : une scène modifiée après la cuisson lit des données périmées sans avertissement ; la grille chargée est celle du fichier (sa boîte), pas celle que déclare la scène (`Scene::irradianceVolume`). Recuire après chaque changement de la scène fixe ou des lumières `Baked` / `Mixed`. | Plus tard |
 | G977 | Éclairage précalculé : Metal et macOS non vérifiés | Vulkan et OpenGL testés (`renderer/baked-lighting/gpu`, `app/simple/gpu` cas `*M10-L7*`) ; Metal (M9) non vérifié sur une vraie machine. | M9 |
 
+## Ajouts de M10 lot L7c-1, UV2 des lightmaps (G1005 à G1009)
+
+REN-16 (`feat/M10-L7c1-uv2`) : UV2 générées par xatlas (overlay port vcpkg), second flux de sommets, uv1 en unorm16 dans `.omesh`
+v2 et `.asset` v2, UV2 analytiques de `MeshBuilder`, vue de debug `uv2` (proposition et réponses : A138). Numéros réservés : G1005 à
+G1009.
+
+| ID | Sujet | Détail | Jalon |
+| --- | --- | --- | --- |
+| G1005 | UV2 seulement à la compilation des assets | `orosmo-assets` (`compileObject`) génère les UV2 des objets statiques (`shadow.static`) ; en développement (`loadObjectSource`, JSON lus sans compiler) elles ne sont pas générées (le dépliage coûte, et rien ne les lit encore). Les formes de l'API simple (`MeshBuilder` dans `src/app/simple.cpp`) ne demandent pas encore leurs UV2 analytiques (`enableLightmapUvs`). Les deux viendront avec l'API simple des lightmaps (L7c-7 : `setContributeGI`, `ModelDesc::generateLightmapUvs`). | M10 L7c-7 |
+| G1006 | UV2 : mêmes octets sur une plateforme, pas entre plateformes | Deux générations donnent les mêmes octets (xatlas sur un seul thread, sans contraction FMA ; `hardAngle` sans libm). Mais xatlas appelle `acosf`, `sinf`, `cosf` et `atan2f` : d'une libm à l'autre (Linux, macOS, MinGW, MSVC), un arrondi peut changer les charts. Un `.asset` compilé ailleurs peut donc différer (déjà le cas, G651). Correction possible : fournir à xatlas des fonctions déterministes (patch du port) ou comparer en CI les UV2 de deux plateformes. | Plus tard |
+| G1007 | UV2 transportées, pas encore utilisées | Le second flux (liaison 2, emplacement 11) n'est lu que par la vue de debug `uv2` ; les programmes des matériaux sont compilés sans `OROSMO_LIGHTMAP` (L7c-6 les lira). Pas d'UV2 pour les dessins instanciés, les foules, le chemin GPU-driven ni le `heightPlane` (limites de la proposition A138). `SceneRenderer::readsLightmapUv` reconnaît les programmes de la vue de debug seulement (pas de réflexion des entrées de sommets) ; L7c-6 l'étendra au programme de la lightmap. | M10 L7c-6 |
+| G1008 | Marge des charts relative à l'atlas de chaque maillage | `packMargin` vaut en texels d'un atlas de `LightmapUvReport::atlasSize` texels (environ `resolution`, 1024 par défaut) ; `MeshBuilder` : à `resolution` (64 par défaut). Si l'atlas des lightmaps (L7c-2) donne au maillage moins de texels, la marge réelle diminue d'autant : L7c-2 doit choisir la place d'un objet en conséquence, ou redéplier. Un `TEXCOORD_1` donné par le glTF est gardé tel quel, sans vérifier recouvrements ni marge ; hors de [0, 1], il reste en half et ne peut pas servir de lightmap (à refuser ou à redéplier en L7c-2). | M10 L7c-2 |
+| G1009 | Port xatlas : MSVC et Metal non vérifiés | Le port est construit par la CI pour Linux (x64, arm64), MinGW et macOS (arm64, x64). Les triplets MSVC (`x64-windows`, statique forcé par `vcpkg_check_linkage`) ne sont pas dans la CI ; la vue `uv2` n'est pas vérifiée sous Metal (M9). | M9 |
+
 ## Ajouts de M10 lot L7c-3, traceur CPU des lightmaps (G1010 à G1014)
 
 REN-16 (`feat/M10-L7c3-traceur-cpu`) : BVH, traceur CPU et lumière directe des lightmaps (`triangle_bvh.hpp`, `lightmap_tracer.hpp`,

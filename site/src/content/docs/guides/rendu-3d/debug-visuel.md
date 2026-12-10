@@ -52,6 +52,7 @@ de la scène.
 | `kLod` | `lod` | Une couleur par niveau de détail (objets instanciés, avec `VisibilityOptions::lodColors`). |
 | `kWireframe` | `wireframe` | Arêtes blanches sur fond sombre. |
 | `kMotion` | `motion` | Vecteurs de mouvement (AOV `kMotion`) : gris = immobile, teinte = direction. |
+| `kLightmapUv` | `uv2` | UV2 des lightmaps (second flux de sommets, `MeshData::lightmapUvs`) : rouge = u, vert = v, damier de 8 × 8 cases. Un maillage sans UV2 est gris violet. Programme de remplacement (M10 L7c-1). |
 
 `debugViewName` et `debugViewFromName` convertissent depuis et vers ces noms ; `lodDebugColor(level)` donne la couleur d'un niveau
 (rouge, orange, jaune, vert, cyan, bleu, violet, puis cycle).
@@ -65,7 +66,7 @@ auto program = shaders.loadGraphics(shaderDir / "mesh.vert", shaderDir / "mesh.f
 ```
 
 Pour la vue `lod`, mettez `VisibilityOptions::lodColors = true` dans `ObjectSet::prepare` (seul le culling CPU les produit).
-Dans la démo : `--debug-view none|normals|albedo|overdraw|lod|wireframe|motion` (voir
+Dans la démo : `--debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2` (voir
 [Options de la démo](/reference/options-demo/)).
 
 ## Sorties auxiliaires (AOV)
