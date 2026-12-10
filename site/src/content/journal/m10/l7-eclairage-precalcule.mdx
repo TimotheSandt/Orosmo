@@ -65,27 +65,40 @@ Sans `enableBakedLighting`, `bakedLighting` et `setLightMode` ne changent rien �
 - **Déterminisme** : deux cuissons de la même scène sur la même machine donnent les mêmes octets (vérifié sous Vulkan et
   OpenGL).
 
-## Comparaison et performances
+## Comparaison
 
 Pas d'image avant / après pour ce lot : relue, la grille cuite donne la même image que la grille dynamique convergée du
 lot L6 (écart 0/255 aux points vérifiés par le test), donc la comparaison du lot L6 vaut ici. Ce qui change est le coût en
 jeu (aucune capture, lumières `Baked` gratuites), pas l'image. Une capture de la scène cuite sera ajoutée après la fusion, si
 l'auteur la veut.
 
+## Mesures
+
+À mesurer après la fusion de #89. La question est : combien coûte l'éclairage global par image quand il est calculé en
+direct, et combien quand il est cuit ? Le tableau compare les deux, avec le prix à payer une fois : la cuisson, puis le
+chargement du fichier. Les valeurs actuelles sont provisoires, lues sur la branche du lot avec un GPU partagé ; elles
+seront remplacées après la fusion, sur un GPU au repos (lot L9).
+
 <Mesures
-  gpu="Intel Arc (Mesa 26.1.6)"
+  gpu="Intel Arc intégré (Mesa 26.1.6, Xe KMD), release"
   resolution="boîte de Cornell, 125 sondes, six vues de 16 × 16, 6 objets"
-  methode="durée de la cuisson complète, 8 rebonds en 16 images"
-  source="docs/STATUS.md de la branche, M10 lot L7 (cas « Baked lighting: baked, saved and reloaded… »)"
+  methode="minuteries GPU du profileur (temps réel) ; horloge autour de la cuisson complète, 8 rebonds en 16 images"
+  source="branche de la PR #89 : cas « GI GPU cost » et suite renderer/baked-lighting/gpu, docs/STATUS.md du lot"
   partage
 >
 
-| Mesure | Vulkan | OpenGL |
-| --- | --- | --- |
-| Cuisson complète | 610 à 665 ms | 920 à 1020 ms |
-| Captures de sondes en jeu après chargement | aucune | aucune |
+| Mesure | Vulkan | OpenGL | État |
+| --- | --- | --- | --- |
+| Temps réel : captures et projection, 8 sondes par image | 0,9 à 2,2 ms par image | 4,1 à 44 ms par image | provisoire, très variable |
+| Cuit : coût des sondes par image | ≈ 0 (aucune capture) | ≈ 0 (aucune capture) | vérifié par le test, pas chronométré |
+| Cuisson complète, une fois | 0,6 à 0,8 s | 0,9 à 2,3 s | provisoire |
+| Chargement du fichier, une fois | à mesurer | à mesurer | aucun test ne le chronomètre |
 
 </Mesures>
+
+Le coût du temps réel varie beaucoup d'une exécution à l'autre sur ce GPU partagé, surtout sous OpenGL (captures lentes,
+G962) : seuls les ordres de grandeur comptent ici. La lecture en jeu d'une grille cuite ne capture rien ; il reste
+l'échantillonnage de la grille dans la passe de scène, présent aussi en temps réel.
 
 ## Limites
 

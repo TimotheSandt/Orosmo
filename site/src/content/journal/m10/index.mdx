@@ -209,7 +209,7 @@ complétera cette section. L1, L2 et L5 n'ont pas mesuré leur coût.
   gpu="Intel Arc intégré (Mesa 26.1.6, Xe KMD), release"
   resolution="1280 × 720 sauf mention"
   methode="minuteries GPU du profileur par passe"
-  source="docs/STATUS.md, sections « M10 lot L3, L4, L6, L7, L8 »"
+  source="docs/STATUS.md, sections « M10 lot L3, L4, L6, L7, L8 » ; L7 : branche de la PR #89, à remesurer après sa fusion"
   partage
 >
 
@@ -220,7 +220,8 @@ complétera cette section. L1, L2 et L5 n'ont pas mesuré leur coût.
 | L4 | Passe de scène, PCF → PCSS haut (3 lumières ombrées) | 7,5–7,9 → 13,0–17,0 ms | 7,2–7,6 → 12,3–13,0 ms |
 | L6 | Captures, 8 sondes × 6 vues de 16², 6 objets | 0,21 ms | 4,1 à 5,6 ms |
 | L6 | Projection des sondes (calcul) | 0,65 ms | non isolée |
-| L7 | Cuisson complète, 125 sondes, 8 rebonds (en relecture) | 610 à 665 ms | 920 à 1020 ms |
+| L7 | Cuisson complète, 125 sondes, 8 rebonds (en relecture, provisoire) | 0,6 à 0,8 s | 0,9 à 2,3 s |
+| L7 | Sondes une fois cuites, par image (aucune capture) | ≈ 0 | ≈ 0 |
 | L8 | Surcoût de 8 ombres dédiées de 1024 redessinées | + 2,6 à 4,8 ms | + 1,4 à 4,7 ms |
 
 </Mesures>
