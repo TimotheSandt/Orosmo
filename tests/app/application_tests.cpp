@@ -21,6 +21,7 @@
 #include <orosmo/app/resource_pool.hpp>
 #include <orosmo/app/scene_render_system.hpp>
 #include <orosmo/assets/model.hpp>
+#include <orosmo/renderer/baked_lighting.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/light.hpp>
@@ -353,6 +354,24 @@ TEST_SUITE("app/application")
         CHECK(b.headless);
         CHECK_FALSE(s.bakeLighting);
         CHECK(app::usage("game").find("--bake-lighting") != std::string::npos);
+
+        // M10 L7b : --bake-quality low|medium|high (défaut medium : les réglages par défaut de GiBakeSettings).
+        CHECK((s.bakeQuality == app::BakeQuality::kMedium));
+        const char *quality[] = {"game", "--bake-quality", "high", "--bake-lighting"};
+        app::ApplicationSettings q;
+        REQUIRE(app::parseArguments(q, 4, quality).has_value());
+        CHECK((q.bakeQuality == app::BakeQuality::kHigh));
+        CHECK(q.bakeLighting);
+        refused({"g", "--bake-quality"}, "--bake-quality");
+        refused({"g", "--bake-quality", "ultra"}, "ultra");
+        const orosmo::renderer::GiBakeSettings low = app::bakeSettings(app::BakeQuality::kLow);
+        const orosmo::renderer::GiBakeSettings medium = app::bakeSettings(app::BakeQuality::kMedium);
+        const orosmo::renderer::GiBakeSettings high = app::bakeSettings(app::BakeQuality::kHigh);
+        const orosmo::renderer::GiBakeSettings defaults{};
+        CHECK((medium.bounces == defaults.bounces && medium.captureResolution == defaults.captureResolution));
+        CHECK((low.bounces == 2u && low.captureResolution == 16u));
+        CHECK((high.bounces == 8u && high.captureResolution == 64u));
+        CHECK(app::usage("game").find("--bake-quality") != std::string::npos);
     }
 
     TEST_CASE("Render components: engine-defined data, registered by name, saved and restored with the simulation state")
