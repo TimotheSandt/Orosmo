@@ -19,7 +19,9 @@
 // ses casters sont réunis dans deux `renderer::ObjectSet` (fixes, mobiles) que le plugin dessine en un appel instancié par
 // maillage et par vue ; une entité à ombre dédiée a un caster à elle, posé à sa place. Un caster qu'aucune entité ne demande
 // pendant un `draw` (détruite, `visible` ou `castShadows` faux, modèle passé en `kCrowd`) est retiré à la fin de ce `draw`. La
-// feature lit les lumières du système (`lights()`).
+// feature lit les lumières du système (`lights()`). M10 L8c : les membres d'une foule (`kCrowd`) dont `castShadows` est vrai
+// projettent par la foule elle-même (`anim::CrowdRenderer`, source de casters du plugin : un dessin instancié par vue, palettes de la
+// foule) ; un membre à ombre dédiée (`dedicatedRadius` > 0) a son image à lui, cadrée sur sa pose, sans copie du modèle.
 #pragma once
 
 #include <orosmo/app/render_components.hpp>
@@ -89,6 +91,7 @@ struct SceneRenderStats
     std::uint32_t skipped = 0;     // poignée vide ou périmée, clip hors limites, foule non prise en charge
     std::uint32_t shadowCasters = 0; // casters inscrits par le système (une entité `kInstanced` compte pour un)
     std::uint32_t instancedCasters = 0; // API-26 : entités `kInstanced` dont l'ombre est dessinée par instances
+    std::uint32_t crowdCasters = 0;     // M10 L8c : membres de foules qui projettent (compris dans `shadowCasters`)
     // API-40 : entités visibles qui brillent, vues par le dernier `update` : lueur propre (`glow`, `kSingle`) ou modèle dont un
     // matériau émet (sans lueur qui le remplace). Lu par le bloom automatique de l'application (`Application::setBloom`).
     std::uint32_t glowing = 0;
