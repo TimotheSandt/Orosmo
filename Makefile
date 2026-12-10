@@ -384,6 +384,14 @@ e2e-init:
 	        --capture "$(abspath $(E2E_RUN))/capture-simple" --capture-frames 5 \
 	      && test -s "$(abspath $(E2E_RUN))/capture-simple/ui.png"; \
 	  fi
+	@# M10 L7b : `orosmo bake` sur un projet --simple à trois scènes (tools/e2e/bake/src) : deux fichiers d'éclairage cuits, mêmes
+	@# octets au second bake, scène inconnue et scène sans fichier refusées (tools/e2e_bake.py ; aussi `make e2e-bake`).
+	@if [ "$(E2E_RUN_GRAPHICS)" = 1 ]; then \
+	    cd $(E2E_RUN) && $(E2E_SH) orosmo init bakegame --simple && cd "$(CURDIR)" \
+	      && python3 tools/sync_tree.py $(E2E_RUN)/bakegame/src tools/e2e/bake/src \
+	      && $(E2E_SH) python3 tools/e2e_bake.py --project $(E2E_RUN)/bakegame --tool "$(E2E_TOOL)" --api opengl --quality low \
+	          --record $(E2E_RUN)/bake.txt; \
+	  fi
 	@# API-29 : scènes dans la bibliothèque de jeu (src/game/scenes.cpp) ; la version finale n'a ni constructeur ni chargeur.
 	@syms=$$(nm -C $(E2E_RUN)/simplegame/bin/release/simplegame$(E2E_EXE)) || { echo "e2e-init : nm a échoué, contrôle GAME-07 impossible"; exit 1; }; \
 	    ! printf '%s\n' "$$syms" | grep -E 'orosmo::platform::DynamicLibrary|GameModule::load\(|BuildScheduler|makeProjectBuilder|ViewHost::mountFromLibrary' \
@@ -522,6 +530,40 @@ exemple:
 
 exemple-run: exemple
 	cd "$(EXEMPLE_PROJECT)" && ./$(EXEMPLE_BIN) $(ARGS)
+
+# ── M10 L7b : `orosmo bake` de bout en bout, vite refait ─────────────────────
+#   make e2e-bake        comme `make exemple` (moteur debug recopié dans un OROSMO_HOME stable, build/e2e-bake/home ; projet créé
+#                        une fois par `orosmo init --simple`, src/ synchronisé depuis tools/e2e/bake/src) ; puis
+#                        tools/e2e_bake.py : `orosmo bake` cuit les deux scènes qui déclarent un fichier (et saute la troisième),
+#                        un second bake donne les mêmes octets, une scène inconnue et une scène sans fichier sont refusées.
+#   make e2e-bake-build  seulement la préparation (moteur, outil, projet construit) ; make e2e-bake-run : seulement le test.
+#   E2E_BAKE_API=vulkan|opengl (défaut opengl). `make e2e-init` fait la même vérification dans son propre OROSMO_HOME.
+E2E_BAKE_DIR      := build/e2e-bake
+E2E_BAKE_HOME      = $(abspath $(E2E_BAKE_DIR))/home
+E2E_BAKE_PROJECT   = $(abspath $(E2E_BAKE_DIR))/projet
+E2E_BAKE_API      ?= opengl
+E2E_BAKE_SH        = env -u ENGINE_DIR -u MAKEFLAGS -u MFLAGS -u MAKELEVEL OROSMO_HOME="$(E2E_BAKE_HOME)" \
+                     OROSMO_DOWNLOAD_BASE="$(abspath $(E2E_BAKE_DIR))/release"
+.PHONY: e2e-bake e2e-bake-build e2e-bake-run
+e2e-bake: e2e-bake-build
+	$(MAKE) e2e-bake-run
+
+e2e-bake-build:
+	$(MAKE) -f $(ENGINE_MK) dist DIST_TYPES=debug
+	$(MAKE) -f $(ENGINE_MK) "dist/orosmo-$(E2E_PLATFORM)$(E2E_EXE)"
+	@v=$$(cat "$(EXEMPLE_STAGING)/VERSION") && python3 tools/sync_tree.py --keep lib "$(E2E_BAKE_HOME)/engines/$$v" "$(EXEMPLE_STAGING)"
+	@mkdir -p "$(E2E_BAKE_DIR)/release"
+	@if [ ! -f "$(E2E_BAKE_PROJECT)/Makefile" ]; then \
+	    test ! -e "$(E2E_BAKE_PROJECT)" || { echo "e2e-bake : $(E2E_BAKE_PROJECT) existe sans Makefile : l'effacer"; exit 1; }; \
+	    cd "$(E2E_BAKE_DIR)" && $(E2E_BAKE_SH) "$(EXEMPLE_TOOL)" init projet --simple || exit 1; fi
+	@python3 tools/sync_tree.py "$(E2E_BAKE_PROJECT)/src" tools/e2e/bake/src
+	@v=$$(cat "$(EXEMPLE_STAGING)/VERSION") && printf 'ENGINE_DIR := %s\n' "$(E2E_BAKE_HOME)/engines/$$v" > "$(E2E_BAKE_DIR)/config.local.mk" \
+	    && { cmp -s "$(E2E_BAKE_DIR)/config.local.mk" "$(E2E_BAKE_PROJECT)/config.local.mk" || cp "$(E2E_BAKE_DIR)/config.local.mk" "$(E2E_BAKE_PROJECT)/config.local.mk"; }
+	cd "$(E2E_BAKE_PROJECT)" && $(E2E_BAKE_SH) $(MAKE) debug
+
+e2e-bake-run:
+	$(E2E_BAKE_SH) python3 tools/e2e_bake.py --project "$(E2E_BAKE_PROJECT)" --tool "$(EXEMPLE_TOOL)" --api $(E2E_BAKE_API) \
+	    --record "$(abspath $(E2E_BAKE_DIR))/bake.txt"
 
 # ── UI-11 : tests du compilateur du langage d'interface ──
 #   make cui-test   tests unitaires (cargo test) + entrées invalides de bout en bout (binaire cui : messages fichier:ligne:colonne ;

@@ -280,6 +280,42 @@ Commandes (Linux) : construit sous le verrou (`make demo-test TEST_ARGS='-tc=__n
 couche, 0 infraction d'isolation, 172 en-têtes autonomes, `check_deterministic_math` OK) ; `python3 -m unittest discover -s
 tests/tools` : 49 tests OK. Suite complète, ASan + UBSan et TSan : non lancés en local (la CI les fait).
 
+## M10 lot L7b : commande `orosmo bake` (REN-16, A137, G973)
+
+Branche `feat/M10-L7b-orosmo-bake` (depuis `milestone/M10`, L1 à L8 compris), 2026-12-10. Linux x64, g++ 13.3, Rust 2024, Mesa
+26.1.6 (Xe KMD), Intel Arc partagé, OpenGL 4.6 et Vulkan 1.3. Décision de l'auteur (A137, question 15) : garder `--bake-lighting`
+**et** ajouter `orosmo bake`. **G973 fait** ; limites G1000 à G1004 ; G974 coupé en deux (G1000).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| `orosmo bake [scène…] [--quality low\|medium\|high] [--api vulkan\|opengl] [-C dossier]` | Fait | `tools/engine-init-rs/src/bake.rs` (`cmd_bake`, `parse_options`, `parse_marker`, `classify`) : construit le jeu (debug), `--list-scenes`, puis une exécution par scène (`--bake-scene <scène> --headless`) ; tests `cargo test -p orosmo` (dans `make cui-test`), **40 / 40** dont 5 de `bake` : options (valeurs refusées, doublons), marqueurs, jeu qui ne compile pas (code de `make`, rien lancé), faux jeu (script) : toutes les scènes cuites et arguments transmis, scène inconnue refusée avant toute cuisson, scène nommée sans fichier (code 1), scène qui échoue (code 1, les autres cuites), rien à cuire (code 0) |
+| Options du jeu `--list-scenes`, `--bake-scene`, `--bake-quality` | Fait | `Game::readBakeOptions`, `listScenes`, `checkBakeScene` (`src/app/simple.cpp`), `Keeper::takeOptions` (`--bake-scene` devient `--bake-lighting` pour l'application) ; `BakeQuality`, `bakeSettings`, `parseArguments` (`src/app/application.cpp`) ; `tests/app/simple_baked_lighting_tests.cpp`, cas « M10-L7b --bake-scene NAME… » (OpenGL et Vulkan) : la scène nommée démarre à la place de la première et son fichier est écrit ; une scène sans fichier échoue **à la première image** (au lieu des 60 images de `--bake-lighting`) ; scène inconnue : `kNotFound` ; `tests/app/application_tests.cpp`, cas « parseArguments » : `--bake-quality`, valeurs refusées, réglages low / medium / high |
+| Annonce des fichiers écrits (`@@ors baked <ms> <fichier>`, une ligne par fichier) | Fait | `Application::Impl::finishBake`, avec `ORS_PROGRESS=1` ; plusieurs fichiers par scène lus et montrés par l'outil (prévu pour le *keyframed bake*, L7d, G1002) |
+| De bout en bout | Fait | `make e2e-bake` (`tools/e2e/bake/`, `tools/e2e_bake.py`) : projet `orosmo init --simple` à trois scènes ; **OpenGL et Vulkan** : deux fichiers écrits, `menu` sautée, résumé `2 scene(s) baked, 1 without a file, 0 failed` ; second bake : **mêmes octets** ; `bake salle cave` : code 1, `no scene named cave` ; `bake menu` : code 1 ; validation Vulkan 0 message pendant une cuisson ; même vérification dans `make e2e-init` (OpenGL, `--quality low`, CI Linux) |
+| Version finale | Fait | `orosmo-assets` copie les `*.oglight` tels quels (`isCopiedAsIs`, `src/assets/asset_build.cpp`) ; `tests/assets/asset_build_tests.cpp`, cas « API-42 shader sources (M10 L7b : and baked lighting files)… » : fichier binaire copié à l'octet près, pas avec `--preload-only` |
+| Lumière Baked qui bouge sans données (G1000) | Fait (journal) | `SceneRenderSystem::Impl::warnBakedMove` : un avertissement, une fois ; pas de test automatique (journal seulement) |
+| Documentation | Fait | A137 (réponses 13 à 16 et 20), G973, G974, G1000 à G1004 ; `tools/engine-init-rs/README.md` (nouveau), `src/app/README.md`, `README.md` ; site : `reference/commande-orosmo.md` (section `bake`), `guides/rendu-3d/eclairage-precalcule.md`, `guides/application/api-simple.mdx`, `reference/api-simple.md`, `interne/scene-sim-app.md`, `interne/tests-controles.md` ; `npm run build`, `check-links` (9 384 liens), `check-anchors` (2 728), `check-etat`, `check-extraits` verts |
+
+Exemple (Vulkan, projet de `make e2e-bake`, debug) :
+
+```text
+$ orosmo bake --api vulkan
+ok: 0 step(s) built, 0.9 s
+bake: 3 scene(s) to look at
+  baked   couloir  assets/lighting/couloir.oglight  (1.8 s bake, 4.9 s in all)
+  skip    menu     no baked lighting file
+  baked   salle    assets/lighting/salle.oglight  (1.4 s bake, 4.9 s in all)
+bake: 2 scene(s) baked, 1 without a file, 0 failed, 17.0 s
+```
+
+Commandes (Linux) : construit sous le verrou (`make -f mk/engine.mk release`, tests, `cargo test --no-run`, `make e2e-bake-build`),
+sans avertissement ; exécuté à part : `cargo test -p orosmo` **40 / 40** ; cas `*M10-L7*`, `parseArguments`, `shader sources`
+**5 / 5** (303 assertions) ; suites `app/application*` et `renderer/baked-lighting*` **30 / 30** (3 478 assertions) ;
+`make e2e-bake-run` en OpenGL et en Vulkan : OK ; `make check` vert (369 fichiers, 0 violation, 166 en-têtes autonomes). Suite
+complète, ASan et `make e2e-init` complet : non lancés en local (la CI les fait).
+
+Démo : dans un projet de l'API simple dont des scènes appellent `bakedLighting(fichier)` : `orosmo bake`, puis `orosmo run`.
+
 ## M10 lot L7c-4 : lumière indirecte des lightmaps, path tracing multi-rebonds (REN-16, A138)
 
 Branche `feat/M10-L7c4-rebonds` (empilée sur `feat/M10-L7c3-traceur-cpu`, PR #95), 2026-12-10. Linux x64, g++ 13.3. Quatrième des
