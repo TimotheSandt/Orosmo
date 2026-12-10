@@ -465,7 +465,7 @@ sans GPU, déterministe (règle 9 : `tools/check_deterministic_math.py` couvre `
 
 | En-tête / fichier | Rôle |
 | --- | --- |
-| `lightmap_atlas.hpp` | `LightmapAtlasSettings` (`texelsPerUnit`, `maxAtlasSize`, `padding` : les champs de `LightmapSettings` lus par l'atlas, G1035), `LightmapAtlasInstance` (positions, normales, UV2, indices, `transform`, `lightmapScale`, `resolution`), `measureLightmapInstance` (aire monde, aire UV2), `lightmapRectSize`, `packLightmapAtlas`, `buildLightmapAtlas` → `LightmapAtlas` (`pageSize`, `pageCount`, `LightmapAtlasRect` : page, x, y, size, `scaleOffset`, `texelDensity`) ; `rasterizeLightmapGBuffer` → `LightmapGBuffer` ; `lightmapTexelDensityImage` |
+| `lightmap_atlas.hpp` | réglages : `texelsPerUnit`, `maxAtlasSize`, `padding` de `LightmapSettings` ; `LightmapAtlasInstance` (positions, normales, UV2, indices, `transform`, `lightmapScale`, `resolution`), `measureLightmapInstance` (aire monde, aire UV2), `lightmapRectSize`, `packLightmapAtlas`, `buildLightmapAtlas` → `LightmapAtlas` (`pageSize`, `pageCount`, `LightmapAtlasRect` : page, x, y, size, `scaleOffset`, `texelDensity`) ; `rasterizeLightmapGBuffer` → `LightmapGBuffer` ; `lightmapTexelDensityImage` |
 | `src/renderer/lightmap/lightmap_atlas.cpp` | taille des carrés, packing **skyline** bottom-left maison |
 | `src/renderer/lightmap/lightmap_gbuffer.cpp` | rastérisation conservative et sur-échantillonnée en espace UV2, vue « texel density » |
 
@@ -481,7 +481,7 @@ sans GPU, déterministe (règle 9 : `tools/check_deterministic_math.py` couvre `
   proche des triangles gagne, égalité : le premier) ; position et normale interpolées en double (normale par l'inverse transposée,
   ou celle de la face sans normales) ; couverture par `subsamples`² sous-échantillons (4 × 4 par défaut, 8 × 8 au plus) ; objet =
   indice de l'instance ; `kLightmapTexelShared` et `sharedTexels` : texels touchés par deux charts d'une instance (marge des UV2
-  trop faible à cette taille, G1008, G1036). `points` (texels valides dans l'ordre page, ligne, colonne) est l'entrée de
+  trop faible à cette taille, G1008, G1036). `points` (`LightmapSurfacePoint` des texels valides, dans l'ordre page, ligne, colonne) est l'entrée de
   `LightmapTracer::bake` (L7c-3) ; une instance par tâche de `TaskSystem::parallelFor` : mêmes octets avec 1 ou N threads.
 - **Vue de debug « texel density »** : image CPU d'une page (`lightmapTexelDensityImage`) : damier d'un texel teinté par le rapport
   densité / `texelsPerUnit` (bleu ≤ 0,5, vert = 1, rouge ≥ 2), magenta pour un texel partagé entre deux charts, gris sombre pour un
