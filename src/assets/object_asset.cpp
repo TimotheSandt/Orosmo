@@ -28,6 +28,9 @@ constexpr std::uint32_t kTagMeta = core::fourcc("META");
 constexpr std::uint32_t kTagMesh = core::fourcc("MESH");
 constexpr std::uint32_t kTagText = core::fourcc("TEXT");
 constexpr std::uint32_t kTagGltf = core::fourcc("GLTF");
+// Version du JSON de META d'un objet. 2 (M10 bis L3) : extensions de matériau glTF dans `materials` (structure), réglages
+// `material` et `heightMap` (formes, objets animés), `emissiveLighting`. Une META de version 1 reste lue (champs absents : défauts).
+constexpr int kObjectMetaVersion = 2;
 
 using Bytes = std::vector<std::byte>;
 
@@ -240,6 +243,44 @@ core::Result<Json> encodeStructure(const Model &m, TextStore &store, const Compi
         slot(mj, "normal", mat.normal, TextureRole::kNormal);
         slot(mj, "occlusion", mat.occlusion, TextureRole::kData);
         slot(mj, "emissive", mat.emissive, TextureRole::kColor);
+        // M10 bis L3 : extensions (clés seulement si présentes : un modèle sans extension garde la même structure).
+        if (mat.clearcoat)
+        {
+            Json e{{"factor", mat.clearcoat->factor}, {"roughnessFactor", mat.clearcoat->roughnessFactor}};
+            slot(e, "texture", mat.clearcoat->texture, TextureRole::kData);
+            slot(e, "roughnessTexture", mat.clearcoat->roughnessTexture, TextureRole::kData);
+            slot(e, "normalTexture", mat.clearcoat->normalTexture, TextureRole::kNormal);
+            mj["clearcoat"] = std::move(e);
+        }
+        if (mat.sheen)
+        {
+            Json e{{"colorFactor", jv(mat.sheen->colorFactor)}, {"roughnessFactor", mat.sheen->roughnessFactor}};
+            slot(e, "colorTexture", mat.sheen->colorTexture, TextureRole::kColor);
+            slot(e, "roughnessTexture", mat.sheen->roughnessTexture, TextureRole::kData);
+            mj["sheen"] = std::move(e);
+        }
+        if (mat.transmission)
+        {
+            Json e{{"factor", mat.transmission->factor}};
+            slot(e, "texture", mat.transmission->texture, TextureRole::kData);
+            mj["transmission"] = std::move(e);
+        }
+        if (mat.volume)
+        {
+            Json e{{"thicknessFactor", mat.volume->thicknessFactor},
+                   {"attenuationDistance", mat.volume->attenuationDistance},
+                   {"attenuationColor", jv(mat.volume->attenuationColor)}};
+            slot(e, "thicknessTexture", mat.volume->thicknessTexture, TextureRole::kData);
+            mj["volume"] = std::move(e);
+        }
+        if (mat.ior != kDefaultIor)
+            mj["ior"] = mat.ior;
+        if (mat.parallax)
+        {
+            Json e{{"heightScale", mat.parallax->heightScale}, {"minSteps", mat.parallax->minSteps}, {"maxSteps", mat.parallax->maxSteps}};
+            slot(e, "heightMap", mat.parallax->heightMap, TextureRole::kData);
+            mj["parallax"] = std::move(e);
+        }
         mats.push_back(std::move(mj));
     }
     if (!failure)
@@ -274,6 +315,111 @@ TextureRef refOf(const Json &mj, const char *key)
     r.texCoord = integer(at(*it, "texCoord"));
     r.scale = num(at(*it, "scale"));
     return r;
+}
+
+// M10 bis L3 : extensions d'un matériau de la structure (clés facultatives).
+void readExtensions(const Json &mj, MaterialData &d)
+{
+    if (const auto it = mj.find("clearcoat"); it != mj.end())
+    {
+        ClearcoatData c;
+        c.factor = num(at(*it, "factor"));
+        c.roughnessFactor = num(at(*it, "roughnessFactor"));
+        c.texture = refOf(*it, "texture");
+        c.roughnessTexture = refOf(*it, "roughnessTexture");
+        c.normalTexture = refOf(*it, "normalTexture");
+        d.clearcoat = c;
+    }
+    if (const auto it = mj.find("sheen"); it != mj.end())
+    {
+        SheenData sd;
+        sd.colorFactor = vec3(at(*it, "colorFactor"));
+        sd.roughnessFactor = num(at(*it, "roughnessFactor"));
+        sd.colorTexture = refOf(*it, "colorTexture");
+        sd.roughnessTexture = refOf(*it, "roughnessTexture");
+        d.sheen = sd;
+    }
+    if (const auto it = mj.find("transmission"); it != mj.end())
+        d.transmission = TransmissionData{num(at(*it, "factor")), refOf(*it, "texture")};
+    if (const auto it = mj.find("volume"); it != mj.end())
+    {
+        VolumeData v;
+        v.thicknessFactor = num(at(*it, "thicknessFactor"));
+        v.attenuationDistance = num(at(*it, "attenuationDistance"));
+        v.attenuationColor = vec3(at(*it, "attenuationColor"));
+        v.thicknessTexture = refOf(*it, "thicknessTexture");
+        d.volume = v;
+    }
+    if (const auto it = mj.find("ior"); it != mj.end())
+        d.ior = num(*it);
+    if (const auto it = mj.find("parallax"); it != mj.end())
+    {
+        ParallaxData px;
+        px.heightScale = num(at(*it, "heightScale"));
+        px.minSteps = integer(at(*it, "minSteps"));
+        px.maxSteps = integer(at(*it, "maxSteps"));
+        px.heightMap = refOf(*it, "heightMap");
+        d.parallax = px;
+    }
+}
+
+// M10 bis L3 : réglages de matériau d'un objet (`material` de META, formes et objets animés).
+Json extrasJson(const MaterialExtras &e)
+{
+    Json j = Json::object();
+    const auto put = [&](Json &o, const char *k, const auto &v) {
+        if (v)
+            o[k] = *v;
+    };
+    const auto putVec = [&](Json &o, const char *k, const std::optional<core::Vec3> &v) {
+        if (v)
+            o[k] = jv(*v);
+    };
+    Json cc = Json::object();
+    put(cc, "factor", e.clearcoat.factor);
+    put(cc, "roughnessFactor", e.clearcoat.roughnessFactor);
+    Json sh = Json::object();
+    putVec(sh, "colorFactor", e.sheen.colorFactor);
+    put(sh, "roughnessFactor", e.sheen.roughnessFactor);
+    Json tr = Json::object();
+    put(tr, "factor", e.transmission.factor);
+    Json vo = Json::object();
+    put(vo, "thicknessFactor", e.volume.thicknessFactor);
+    put(vo, "attenuationDistance", e.volume.attenuationDistance);
+    putVec(vo, "attenuationColor", e.volume.attenuationColor);
+    for (auto &[k, v] : {std::pair<const char *, Json *>{"clearcoat", &cc}, {"sheen", &sh}, {"transmission", &tr}, {"volume", &vo}})
+        if (!v->empty())
+            j[k] = std::move(*v);
+    put(j, "ior", e.ior);
+    if (e.parallax)
+        j["parallax"] = Json{{"heightScale", e.parallax->heightScale}, {"minSteps", e.parallax->minSteps}, {"maxSteps", e.parallax->maxSteps}};
+    return j;
+}
+
+MaterialExtras extrasOf(const Json &j)
+{
+    MaterialExtras e;
+    const auto optNum = [](const Json &o, const char *k) -> std::optional<float> {
+        const auto it = o.find(k);
+        return it == o.end() ? std::nullopt : std::optional<float>(num(*it));
+    };
+    const auto optVec = [](const Json &o, const char *k) -> std::optional<core::Vec3> {
+        const auto it = o.find(k);
+        return it == o.end() ? std::nullopt : std::optional<core::Vec3>(vec3(*it));
+    };
+    const Json empty = Json::object();
+    const auto part = [&](const char *k) -> const Json & {
+        const auto it = j.find(k);
+        return it == j.end() ? empty : *it;
+    };
+    e.clearcoat = ClearcoatDesc{optNum(part("clearcoat"), "factor"), optNum(part("clearcoat"), "roughnessFactor")};
+    e.sheen = SheenDesc{optVec(part("sheen"), "colorFactor"), optNum(part("sheen"), "roughnessFactor")};
+    e.transmission = TransmissionDesc{optNum(part("transmission"), "factor")};
+    e.volume = VolumeDesc{optNum(part("volume"), "thicknessFactor"), optNum(part("volume"), "attenuationDistance"), optVec(part("volume"), "attenuationColor")};
+    e.ior = optNum(j, "ior");
+    if (const auto it = j.find("parallax"); it != j.end())
+        e.parallax = ParallaxSettings{num(at(*it, "heightScale")), integer(at(*it, "minSteps")), integer(at(*it, "maxSteps"))};
+    return e;
 }
 
 core::Result<Model> decodeStructure(const Json &s, std::span<const BakedPrimitive> prims, std::size_t lod, const std::vector<std::span<const std::byte>> &text)
@@ -344,6 +490,7 @@ core::Result<Model> decodeStructure(const Json &s, std::span<const BakedPrimitiv
         d.normal = refOf(mj, "normal");
         d.occlusion = refOf(mj, "occlusion");
         d.emissive = refOf(mj, "emissive");
+        readExtensions(mj, d); // M10 bis L3 : absentes d'une META de version 1
         m.materials.push_back(std::move(d));
     }
     for (const Json &nj : at(s, "nodes"))
@@ -433,13 +580,58 @@ void applyMaterialOverride(Model &model, const ImageData *image, TextureMode mod
     }
 }
 
+void applyMaterialExtras(Model &model, const MaterialExtras &e, const ImageData *heightMap)
+{
+    int texture = -1;
+    if (heightMap && e.parallax && !model.materials.empty())
+    {
+        model.images.push_back(*heightMap);
+        model.textures.push_back(TextureData{static_cast<int>(model.images.size() - 1), -1});
+        texture = static_cast<int>(model.textures.size() - 1);
+    }
+    const auto set = [](auto &field, const auto &value) {
+        if (value)
+            field = *value;
+    };
+    for (MaterialData &mat : model.materials)
+    {
+        if (e.clearcoat.factor || e.clearcoat.roughnessFactor)
+        {
+            ClearcoatData &c = mat.clearcoat ? *mat.clearcoat : mat.clearcoat.emplace();
+            set(c.factor, e.clearcoat.factor);
+            set(c.roughnessFactor, e.clearcoat.roughnessFactor);
+        }
+        if (e.sheen.colorFactor || e.sheen.roughnessFactor)
+        {
+            SheenData &sh = mat.sheen ? *mat.sheen : mat.sheen.emplace();
+            set(sh.colorFactor, e.sheen.colorFactor);
+            set(sh.roughnessFactor, e.sheen.roughnessFactor);
+        }
+        if (e.transmission.factor)
+        {
+            TransmissionData &t = mat.transmission ? *mat.transmission : mat.transmission.emplace();
+            set(t.factor, e.transmission.factor);
+        }
+        if (e.volume.thicknessFactor || e.volume.attenuationDistance || e.volume.attenuationColor)
+        {
+            VolumeData &v = mat.volume ? *mat.volume : mat.volume.emplace();
+            set(v.thicknessFactor, e.volume.thicknessFactor);
+            set(v.attenuationDistance, e.volume.attenuationDistance);
+            set(v.attenuationColor, e.volume.attenuationColor);
+        }
+        set(mat.ior, e.ior);
+        if (texture >= 0)
+            mat.parallax = ParallaxData{TextureRef{texture, 0, 1.0f}, e.parallax->heightScale, e.parallax->minSteps, e.parallax->maxSteps};
+    }
+}
+
 // ── Compilation ───────────────────────────────────────────────────────────────
 
 core::Result<Bytes> compileObject(const ResolvedObject &r, const fs::path &root, const CompileOptions &opt)
 {
     TextStore store;
     Json meta = Json::object();
-    meta["version"] = 1;
+    meta["version"] = kObjectMetaVersion;
     meta["name"] = r.name;
     meta["scale"] = jv(r.scale);
     if (r.cast)
@@ -463,6 +655,25 @@ core::Result<Bytes> compileObject(const ResolvedObject &r, const fs::path &root,
         meta["animationEndPose"] = static_cast<int>(*r.endPose);
     if (r.glow) // API-40 : facultatif, comme `receive` (les anciens moteurs l'ignorent)
         meta["glow"] = jv(*r.glow);
+    if (r.emissiveLighting) // A133 (M10 bis L3)
+        meta["emissiveLighting"] = true;
+    // M10 bis L3 : réglages de matériau et carte de hauteur d'une forme ou d'un objet animé (un maillage cuit les porte dans ses
+    // matériaux, comme `tint`).
+    const auto putExtras = [&]() -> core::Result<> {
+        if (!r.materialExtras.empty())
+            meta["material"] = extrasJson(r.materialExtras);
+        if (!r.heightMap.empty())
+        {
+            ImageData img;
+            img.name = r.heightMap;
+            img.path = under(root, r.heightMap);
+            auto idx = addImage(store, img, TextureRole::kData, opt);
+            if (!idx)
+                return std::unexpected(idx.error());
+            meta["heightMap"] = *idx;
+        }
+        return {};
+    };
 
     std::vector<Bytes> meshes, gltfs;
     const auto texImage = [&]() -> core::Result<ImageData> {
@@ -484,6 +695,8 @@ core::Result<Bytes> compileObject(const ResolvedObject &r, const fs::path &root,
                 return std::unexpected(idx.error());
             meta["texture"] = *idx;
         }
+        if (auto ok = putExtras(); !ok)
+            return std::unexpected(ok.error());
     }
     else
     {
@@ -537,6 +750,10 @@ core::Result<Bytes> compileObject(const ResolvedObject &r, const fs::path &root,
                 override_.path = under(root, r.texture);
             }
             applyMaterialOverride(model, hasTexture ? &override_ : nullptr, r.textureMode, r.tint);
+            ImageData height;
+            height.name = r.heightMap;
+            height.path = under(root, r.heightMap);
+            applyMaterialExtras(model, r.materialExtras, r.heightMap.empty() ? nullptr : &height); // M10 bis L3
 
             const bool baseAuto = i == 0 && r.autoLod;
             const bool shadowAuto = r.shadowAutoLod && i == shadowAutoModel;
@@ -593,6 +810,8 @@ core::Result<Bytes> compileObject(const ResolvedObject &r, const fs::path &root,
                 meta["override"] = Json{{"image", *idx}, {"mode", static_cast<int>(r.textureMode)}};
             }
             meta["tint"] = jv(r.tint);
+            if (auto ok = putExtras(); !ok)
+                return std::unexpected(ok.error());
         }
         // Niveaux explicites : modèle = leur indice de source (1.. pour lod, puis shadow.lod).
         for (std::size_t k = 0; k < r.lod.size(); ++k)
@@ -646,7 +865,7 @@ core::Result<Json> readMeta(const core::ContainerReader &r, const std::string &n
     const auto v = j.find("version");
     if (v == j.end() || !v->is_number_integer())
         return makeError(ErrorCode::kParse, name + ": META has no version");
-    if (v->get<int>() > 1)
+    if (v->get<int>() > kObjectMetaVersion)
         return makeError(ErrorCode::kVersionMismatch, name + ": META version " + std::to_string(v->get<int>()) + " is newer than this engine reads: recompile the assets with orosmo build-assets");
     return j;
 }
@@ -674,6 +893,27 @@ void readOptional(LoadedObject &o, const Json &meta)
         o.endPose = static_cast<EndPose>(std::clamp(integer(*j), 0, 1));
     if (const Json *j = get("glow")) // API-40 : absent des fichiers plus anciens
         o.glow = vec4(*j);
+    if (const Json *j = get("emissiveLighting")) // A133 (M10 bis L3) : absent des fichiers plus anciens
+        o.emissiveLighting = boolean(*j);
+}
+
+// M10 bis L3 : réglages de matériau de META (absents : aucun).
+MaterialExtras metaExtras(const Json &meta)
+{
+    const auto it = meta.find("material");
+    return it == meta.end() ? MaterialExtras{} : extrasOf(*it);
+}
+
+// M10 bis L3 : carte de hauteur (index TEXT de META) ; vide si absente.
+core::Result<std::vector<std::byte>> heightMapOf(const Json &meta, const std::vector<std::span<const std::byte>> &text, const std::string &name)
+{
+    const auto it = meta.find("heightMap");
+    if (it == meta.end())
+        return std::vector<std::byte>{};
+    const int idx = integer(*it);
+    if (idx < 0 || static_cast<std::size_t>(idx) >= text.size())
+        return makeError(ErrorCode::kParse, name + ": heightMap refers to a missing TEXT section");
+    return std::vector<std::byte>(text[static_cast<std::size_t>(idx)].begin(), text[static_cast<std::size_t>(idx)].end());
 }
 
 } // namespace
@@ -712,6 +952,11 @@ core::Result<LoadedObject> loadObject(std::span<const std::byte> bytes, std::str
                     return makeError(ErrorCode::kParse, name + ": texture refers to a missing TEXT section");
                 o.shapeTexture.assign(text[static_cast<std::size_t>(idx)].begin(), text[static_cast<std::size_t>(idx)].end());
             }
+            o.materialExtras = metaExtras(*meta); // M10 bis L3
+            auto height = heightMapOf(*meta, text, name);
+            if (!height)
+                return std::unexpected(height.error());
+            o.heightMap = std::move(*height);
             return o;
         }
 
@@ -756,6 +1001,14 @@ core::Result<LoadedObject> loadObject(std::span<const std::byte> bytes, std::str
                     mode = static_cast<TextureMode>(std::clamp(integer(at(*ov, "mode")), 0, 1));
                 }
                 applyMaterialOverride(m, imgPtr, mode, vec4(at(*meta, "tint")));
+                auto height = heightMapOf(*meta, text, name); // M10 bis L3
+                if (!height)
+                    return std::unexpected(height.error());
+                ImageData heightImg;
+                heightImg.name = "heightMap";
+                heightImg.mimeType = "image/ktx2";
+                heightImg.encoded = std::move(*height);
+                applyMaterialExtras(m, metaExtras(*meta), heightImg.encoded.empty() ? nullptr : &heightImg);
             }
             else
             {
@@ -824,6 +1077,13 @@ core::Result<std::shared_ptr<const Model>> loadSourceModel(const fs::path &root,
         img.path = under(root, r.texture);
     }
     applyMaterialOverride(*m, r.texture.empty() ? nullptr : &img, r.textureMode, r.tint);
+    ImageData height; // M10 bis L3
+    if (!r.heightMap.empty())
+    {
+        height.name = r.heightMap;
+        height.path = under(root, r.heightMap);
+    }
+    applyMaterialExtras(*m, r.materialExtras, r.heightMap.empty() ? nullptr : &height);
     return std::make_shared<const Model>(std::move(*m));
 }
 
@@ -890,8 +1150,17 @@ core::Result<LoadedObject> loadObjectSource(const ResolvedObject &r, const fs::p
     o.defaultAnimationFade = r.defaultAnimationFade;
     o.endPose = r.endPose;
     o.glow = r.glow;
+    o.emissiveLighting = r.emissiveLighting; // A133 (M10 bis L3)
     if (r.shape)
     {
+        o.materialExtras = r.materialExtras; // M10 bis L3 : une forme les garde à part (comme `tint`)
+        if (!r.heightMap.empty())
+        {
+            auto bytes = readFile(under(root, r.heightMap));
+            if (!bytes)
+                return makeError(bytes.error().code, r.heightMap + ": " + bytes.error().message);
+            o.heightMap = std::move(*bytes);
+        }
         o.shape = r.shape;
         o.tint = r.tint;
         if (!r.texture.empty())
