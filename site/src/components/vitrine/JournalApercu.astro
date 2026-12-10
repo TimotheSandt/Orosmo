@@ -1,0 +1,56 @@
+---
+// Accueil : le dernier jalon du journal de développement, pour tous (pas de nom d'API). Tout vient du frontmatter de la page
+// de synthèse du jalon le plus récemment mis à jour (src/content/journal/<jalon>/index.mdx : `nom`, `etat`, `enBref`,
+// `apercu`) : changer de jalon ne demande aucune retouche ici (site/README.md, « Journal de développement »). Suit la tranche
+// teintée de « Fait, partiel, absent », dont il prolonge le propos : où en est le moteur.
+import Comparaison from '../journal/Comparaison.astro';
+import { jalons, adresse, pastille } from '../../data/journal';
+
+const [dernier] = await jalons();
+const s = dernier?.synthese.data;
+---
+
+{
+  dernier && s && (
+    <section class="section section--tint section--num" id="journal" aria-labelledby="h-journal">
+      <div class="wrap apercu-journal">
+        <div class="reveal">
+          <p class="eyebrow">
+            <span class="num num--auto" />
+            Journal de développement
+          </p>
+          <h2 id="h-journal">
+            {s.jalon} · {s.nom}
+          </h2>
+          <p>
+            <span class:list={['pill', pastille(s.etat)]}>{s.etat}</span>
+          </p>
+          {s.enBref && (
+            <ul class="apercu-journal__liste">
+              {s.enBref.map((ligne) => (
+                <li>{ligne}</li>
+              ))}
+            </ul>
+          )}
+          <a class="link-arrow" href={adresse(dernier.synthese)}>
+            Lire le journal du jalon
+          </a>
+        </div>
+        {s.apercu && (
+          <div class="apercu-journal__image reveal" style="--delay:90ms">
+            <Comparaison
+              avant={s.apercu.avant}
+              apres={s.apercu.apres}
+              altAvant={s.apercu.altAvant}
+              altApres={s.apercu.altApres}
+              avantNom={s.apercu.avantNom}
+              apresNom={s.apercu.apresNom}
+            >
+              {s.apercu.legende}
+            </Comparaison>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}

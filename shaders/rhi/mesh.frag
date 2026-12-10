@@ -71,7 +71,7 @@ layout(set = 0, binding = 0, std140) uniform CamBlock
     mat4 matrix;
 } camera;
 
-// REN-06 à REN-08 : ombres (variante OROSMO_SHADOWS : groupe 1, bindings 6 et 7, voir shadow_receiver.glsl). Sans elle : 1.
+// REN-06 à REN-08 : ombres (variante OROSMO_SHADOWS : groupe 1, bindings 6 à 8, voir shadow_receiver.glsl). Sans elle : 1.
 #ifdef OROSMO_SHADOWS
 #include "shadow_receiver.glsl"
 #else

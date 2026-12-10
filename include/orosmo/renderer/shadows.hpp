@@ -167,46 +167,26 @@ std::uint32_t pointShadowFacesForCone(const glm::vec3 &direction, float halfAngl
 
 // ── Pénombre variable (PCSS, REN-09, M10 L4) ──────────────────────────────────────────────────────────────────────
 // Copies CPU (testées) des calculs de shaders/rhi/shadow_receiver.glsl. La pénombre est mesurée en texels de l'atlas au récepteur
-// (demi-largeur : rayon du noyau du filtre). L'atlas n'est lu que par l'échantillonneur de comparaison (le groupe 1 n'a plus de
-// liaison libre) : la recherche des bloqueurs ne lit pas leur profondeur, elle compte les échantillons plus proches qu'un seuil.
-// Pénombre médiane des bloqueurs par dichotomie : `kPcssSearchSteps` seuils successifs entre 0 et la pénombre maximale.
-inline constexpr std::uint32_t kPcssSearchSteps = 4;
+// (demi-largeur : rayon du noyau du filtre). PCSS classique (M10 L4b) : la recherche lit la profondeur des bloqueurs (l'atlas est
+// aussi lié sans comparaison, liaison 8 du groupe 1) et la pénombre vient de leur profondeur moyenne.
 // Projecteur ou face de cube, source de rayon `radius` (m), récepteur et bloqueur à `receiver` et `blocker` m de la lumière le long de
 // l'axe de la vue, `texelAt1m` : côté d'un texel à 1 m. 0 si le bloqueur n'est pas entre la lumière et le récepteur.
 float pcssPerspectivePenumbra(float radius, float receiver, float blocker, float texelAt1m) noexcept;
-// Inverse : distance du bloqueur qui donne une pénombre de `texels` au récepteur (receiver pour 0).
+// Inverse : distance du bloqueur qui donne une pénombre de `texels` au récepteur (receiver pour 0). Pour les outils et les tests : le
+// shader n'en a plus besoin depuis M10 L4b.
 float pcssPerspectiveBlocker(float radius, float receiver, float texels, float texelAt1m) noexcept;
 // Soleil (cascades, ombres dédiées) : `tanAngle`, tangente du rayon apparent de la source ; `height` : distance du récepteur au
 // bloqueur vers la lumière (m) ; `texelWorld` : côté d'un texel (m).
 float pcssOrthoPenumbra(float tanAngle, float height, float texelWorld) noexcept;
 // Inverse : hauteur du bloqueur au-dessus du récepteur qui donne `texels`.
 float pcssOrthoHeight(float tanAngle, float texels, float texelWorld) noexcept;
-// Pénombre médiane (texels) : `occludedBeyond(w)` rend la part des échantillons de la zone de recherche dont le bloqueur donnerait une
-// pénombre d'au moins w (décroissante en w) ; `blockers` = occludedBeyond(0). Dichotomie de `steps` pas sur [0, maxTexels] ; 0 sans
-// bloqueur. Même suite d'opérations que le shader.
-template <typename OccludedBeyond>
-float pcssMedianPenumbra(OccludedBeyond &&occludedBeyond, float blockers, float maxTexels, std::uint32_t steps = kPcssSearchSteps)
-{
-    if (!(blockers > 0.0f) || !(maxTexels > 0.0f))
-    {
-        return 0.0f;
-    }
-    float lo = 0.0f;
-    float hi = maxTexels;
-    for (std::uint32_t s = 0; s < steps; ++s)
-    {
-        const float mid = 0.5f * (lo + hi);
-        if (occludedBeyond(mid) > 0.5f * blockers)
-        {
-            lo = mid;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    return 0.5f * (lo + hi);
-}
+// Projecteur ou face de cube : profondeur lue dans l'atlas (far (d − near) / (d (far − near)), celle que compare le récepteur) ->
+// distance `d` le long de l'axe de la vue (m). Orthographique (soleil) : la profondeur de l'atlas est déjà linéaire.
+float pcssPerspectiveLinearDepth(float atlasDepth, float nearPlane, float farPlane) noexcept;
+// Recherche des bloqueurs : `samples` = (profondeur lue dans l'atlas, profondeur du récepteur sous l'échantillon), toutes deux
+// linéaires. Profondeur moyenne des échantillons plus proches de la lumière que le récepteur ; aucun : nullopt (point éclairé, le
+// shader sort sans filtrer). Même suite d'opérations que le shader.
+std::optional<float> pcssAverageBlockerDepth(std::span<const glm::vec2> samples) noexcept;
 // Rayon du noyau du filtre (texels) : la pénombre bornée à [minTexels, maxTexels] (minTexels : rayon du PCF ordinaire).
 float pcssFilterRadius(float penumbra, float minTexels, float maxTexels) noexcept;
 // Échantillon `index` de `count` d'un disque de Vogel (spirale d'angle d'or, répartition proche d'un disque de Poisson) de rayon 1,

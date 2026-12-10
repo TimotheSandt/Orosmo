@@ -591,7 +591,7 @@ traînée pendant le TAA.
 
 | En-tête | Rôle |
 | --- | --- |
-| `shadows.hpp` | sans GPU : `LightMobility`, `ShadowMode`, `CasterMobility`, `resolveShadowBehavior` (tableau ci-dessous), `cascadeSplits` (schéma pratique), `cameraShapeFrom` (forme de la caméra depuis `FrameData`, jitter ignoré), `fitCascade` (sphère de rayon constant + ancrage sur la grille de texels), `fitSpot`, `fitSphere`, `fitSphereFromPoint` (M10 L8 : ombre dédiée sous une lumière locale), faces d'ombre omnidirectionnelle (REN-09 : `pointFaceBasis`, `pointShadowFace`, `pointShadowTanHalf`, `fitPointFace`, `pointFaceNdc`, `pointShadowFacesForCone`), pénombre variable (M10 L4 : `pcssPerspectivePenumbra`, `pcssPerspectiveBlocker`, `pcssOrthoPenumbra`, `pcssOrthoHeight`, `pcssMedianPenumbra`, `pcssFilterRadius`, `vogelDiskSample`, `pointShadowGuardTexels`, `pointShadowGuardOf`, `pointShadowKernelBound`), `atlasTileMatrix`, `ShadowAtlasAllocator` (tuiles carrées en puissances de deux, « buddy », déterministe), `ShadowHash` (FNV-1a) |
+| `shadows.hpp` | sans GPU : `LightMobility`, `ShadowMode`, `CasterMobility`, `resolveShadowBehavior` (tableau ci-dessous), `cascadeSplits` (schéma pratique), `cameraShapeFrom` (forme de la caméra depuis `FrameData`, jitter ignoré), `fitCascade` (sphère de rayon constant + ancrage sur la grille de texels), `fitSpot`, `fitSphere`, `fitSphereFromPoint` (M10 L8 : ombre dédiée sous une lumière locale), faces d'ombre omnidirectionnelle (REN-09 : `pointFaceBasis`, `pointShadowFace`, `pointShadowTanHalf`, `fitPointFace`, `pointFaceNdc`, `pointShadowFacesForCone`), pénombre variable (M10 L4 : `pcssPerspectivePenumbra`, `pcssPerspectiveBlocker`, `pcssOrthoPenumbra`, `pcssOrthoHeight`, M10 L4b : `pcssPerspectiveLinearDepth`, `pcssAverageBlockerDepth` ; `pcssFilterRadius`, `vogelDiskSample`, `pointShadowGuardTexels`, `pointShadowGuardOf`, `pointShadowKernelBound`), `atlasTileMatrix`, `ShadowAtlasAllocator` (tuiles carrées en puissances de deux, « buddy », déterministe), `ShadowHash` (FNV-1a) |
 | `shadow_feature.hpp` | `ShadowFeature` (plugin `RenderFeature` « shadows ») : `setLights`, `setLightParams` (priorité, résolution, plans et fondu d'un projecteur ou d'une ponctuelle), `ShadowSettings` (taille d'atlas, cascades, portée, amortissement, budget, PCF, biais, `pointResolution`, `maxPointShadows`, PCSS : `softShadows`, `softSamples`, `softSearchSamples`, `softMaxRadius`, `softRotate`), `LightShadowParams::sourceRadius` / `sourceAngle` et `pcssSourceRadius` (taille de la source, noms d'Unreal), casters `addMeshCaster(mesh, boîte, mobilité)` et `addObjectCasters(ObjectSet, InstanceRenderer, mobilité)`, `receiverGroup` / `appendReceiverBindings`, `receiverProgram` / `instancedReceiverProgram`, `stats`, `lightStatus`, `gpuData`. **API-26** : programmes récepteurs partagés (une table par (définitions, instancié) : une forme ombrée de plus ne compile plus de programme ni de pipeline, `receiverVariantCount`) ; `prepareCasterPipelines(mesh)` (préchauffage des pipelines d'ombre, seul et instancié) |
 | `shaders/rhi/shadow_receiver.glsl` | `orosmoLightShadow(index, position, normale, vers la lumière, œil)` : rend 1 d'emblée si le dessin ne reçoit pas d'ombre (entrée `flat` `shadowFlags`, emplacement 9, déclarée par `shadow_flags.glsl`, inclus aussi par `mesh.frag`, `mesh_pbr.frag` et `debug_view.frag`, bit 0 : `Mesh::setReceivesShadows(false)` ou `setReceivesShadows(GpuInstance&, false)`, API-24) ; choix de la cascade (la plus fine qui contient le point, PCF compris), décalage normal, biais de pente en mètres, `shadowPcf` (REN-22), fondu ; projecteurs : profondeur recalculée depuis la distance ; ponctuelles et projecteurs larges (REN-09) : `orosmoPointShadow`, face du cube par l'axe dominant (`orosmoCubeFace`). Groupe 1, bindings 6 (atlas, échantillonneur de comparaison) et 7 (`ShadowGpuData`, std140, vérifié par `static_assert`) |
 | `shaders/rhi/shadow_caster*.vert`, `shadow_caster.frag`, `shadow_tile.*` | casters (maillage : clip × modèle en push constants ; instancié : `GpuInstance` aux emplacements 8 à 11) ; effacement et recopie d'une tuile (le RHI n'a pas de copie de texture à texture : `gl_FragDepth`) |
@@ -720,15 +720,20 @@ directionnelle (défaut `kDefaultSourceAngleDegrees` = 0,5357°, le soleil) ; `s
 `kDefaultSourceRadius` = 0,1 m ; une lumière de surface prend sa vraie taille : disque de même aire pour un rectangle) ; 0 : net
 (`pcssSourceRadius`).
 
-Algorithme (`orosmoPcss`, `shadow_receiver.glsl`) : (1) recherche des bloqueurs sur un disque de rayon `wMax` = la pénombre que
-donnerait un bloqueur au début de la vue, bornée par `softMaxRadius` ; (2) pénombre médiane des bloqueurs ; (3) filtre de
-`softSamples` échantillons d'un disque de Vogel (spirale d'angle d'or, proche d'un disque de Poisson) de rayon cette pénombre, au moins
-`pcfRadius`, tourné par pixel (bruit à gradient entrelacé, `softRotate`). **L'atlas n'est lu que par l'échantillonneur de comparaison** :
-le groupe 1 des matériaux n'a plus de liaison libre (`mesh_pbr.frag` prend 0 à 5, les ombres 6 et 7, `kBindingsPerGroup` = 8), donc la
-profondeur des bloqueurs n'est jamais lue. La recherche compte les échantillons plus proches qu'un seuil : d'abord la profondeur du
-récepteur (part des bloqueurs ; aucune : éclairé, fin), puis par dichotomie (`kPcssSearchSteps` = 4 pas sur [0, wMax]) le seuil de
-profondeur qui donnerait une pénombre `w` (`pcssPerspectiveBlocker`, `pcssOrthoHeight`) : la moitié des bloqueurs le dépassent-ils ?
-Résolution `wMax / 32`, coût `(softSearchSamples + 1) × 5` comparaisons bilinéaires (le premier échantillon est le point lui-même : un petit bloqueur juste au-dessus n’échappe pas à un disque large et peu échantillonné). Chaque échantillon est comparé à la profondeur du **plan
+Algorithme (`orosmoPcss`, `shadow_receiver.glsl`), PCSS classique depuis M10 L4b : (1) recherche des bloqueurs sur un disque de
+rayon `wMax` = la pénombre que donnerait un bloqueur au début de la vue, bornée par `softMaxRadius` ; (2) **profondeur moyenne des
+bloqueurs** ; (3) filtre de `softSamples` échantillons d'un disque de Vogel (spirale d'angle d'or, proche d'un disque de Poisson) de
+rayon la pénombre de cette profondeur, au moins `pcfRadius`, tourné par pixel (bruit à gradient entrelacé, `softRotate`).
+**L'atlas est lié deux fois** au groupe 1 : liaison 6 avec l'échantillonneur de comparaison (PCF et filtre), liaison 8
+(`kShadowDepthBinding`, `orosmoShadowDepth`, M10 L4b) avec l'échantillonneur au plus proche sans comparaison de la recopie du cache
+(`shadow.point`). Le groupe avait 8 liaisons jusqu'à L6 (`mesh_pbr.frag` prend 0 à 5, les ombres 6 et 7) ; depuis, 16 (`rhi::flatBinding` :
+emplacement OpenGL 33 pour (1, 8) ; Vulkan : layout tiré de la réflexion). La recherche lit `softSearchSamples` + 1 profondeurs (le
+premier échantillon est le point lui-même : un petit bloqueur juste au-dessus n'échappe pas à un disque large et peu échantillonné),
+garde celles plus proches de la lumière que le récepteur, les relit en distance (`pcssPerspectiveLinearDepth` : projecteurs et faces ;
+déjà linéaire pour le soleil) et en fait la moyenne (`pcssAverageBlockerDepth`) ; aucune : le point est éclairé, le shader sort sans
+filtrer. Avant L4b, faute de liaison libre, la recherche ne faisait que des comparaisons et prenait la pénombre **médiane** par
+dichotomie (4 pas, `(softSearchSamples + 1) × 5` comparaisons bilinéaires) : `pcssMedianPenumbra` et `kPcssSearchSteps` sont retirés,
+`pcssPerspectiveBlocker` et `pcssOrthoHeight` restent (inverses, pour les tests). Chaque échantillon est comparé à la profondeur du **plan
 du récepteur** sous lui (gradient de la profondeur par différences finies le long de deux tangentes, pente bornée à 10) : un grand noyau
 sur une pente ne s'ombre pas lui-même. Les échantillons sont bornés à la tuile ; sur une face de cube, le rayon est borné par la bande
 de garde réelle de la face (`pointShadowGuardOf`, `pointShadowKernelBound` : garde − 1,5 texel), et la garde est élargie au rayon
@@ -737,10 +742,16 @@ jamais la tuile voisine de l'atlas (pas de fuite aux arêtes). Aucune capacité 
 GLSL 4.3 et Vulkan 1.3 (règle 11 sans repli nécessaire). Données : `ShadowGpuData::soft`, `softSun`, `spotSource`,
 `pointFaceParams[].w` (15 872 octets).
 
+**Taille de la source par lumière** : `ShadowFeature::setLightParams(index, {.sourceRadius = …})` ou `{.sourceAngle = …}` règle
+**une** lumière ; deux lumières du même type gardent chacune la leur (cas « PCSS per light… » : deux projecteurs, 0,25 et 0,75 m,
+deux pénombres dans la même image). API simple : `Entity::setSourceRadius` / `setSourceAngle` (ou `Scene::…`), par entité, jusqu'au
+bloc des ombres (cas « M10-L4b source size per light… »). Défauts gardés (A135) : soleil 0,5357°, ponctuelles et projecteurs 0,1 m,
+surfaces à leur vraie taille ; PCSS éteint par défaut.
+
 Coût mesuré (cas « PCSS GPU cost », 1280 × 720, sol avec le vrai `mesh.frag`, soleil + projecteur + ponctuelle ombrés, Intel Arc,
-binaire de tests en release) : voir `docs/STATUS.md`, « M10 lot L4 ». API simple : `Game::setSoftShadows`,
+binaire de tests en release) : voir `docs/STATUS.md`, « M10 lot L4 » et « M10 lot L4b ». API simple : `Game::setSoftShadows`,
 `Scene::setSourceRadius` / `setSourceAngle`, `Entity::setSourceRadius` / `setSourceAngle` (`LightComponent::sourceRadius`, `sourceAngle`). Tests : `tests/renderer/pcss_tests.cpp`
-(suites `shadows-pcss` sans GPU et `renderer/pcss` sur OpenGL et Vulkan). Limites : G950 à G953.
+(suites `shadows-pcss` sans GPU et `renderer/pcss` sur OpenGL et Vulkan). Limites : G950 (résolu par L4b) à G954, G980.
 
 #### Ombres des transparents (M5 : REN-39)
 

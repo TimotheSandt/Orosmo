@@ -1,0 +1,80 @@
+---
+// Accueil du journal de développement : ce qu'on y trouve, puis chaque jalon (le plus récent en haut) avec ses lots.
+import Journal from '../../layouts/Journal.astro';
+import { jalons, adresse, dateLongue, pastille } from '../../data/journal';
+import { REPO } from '../../config';
+
+const groupes = await jalons();
+---
+
+<Journal
+  title="Journal de développement · Orosmo"
+  description="Avancement d’Orosmo jalon par jalon et lot par lot : ce qui change, comment ça marche, images avant / après produites par le moteur, mesures et limites."
+  courant="/journal/"
+>
+  <header class="journal__entete">
+    <p class="eyebrow">Journal</p>
+    <h1>Journal de développement</h1>
+    <p class="journal__lead">
+      Le moteur avance par jalons (un thème, par exemple l’éclairage), découpés en lots (une branche et une revue chacun).
+      Chaque lot a son entrée, qui dit ce qui a changé et l’explique ; chaque jalon a une page de synthèse, qui reprend tous
+      ses lots, avec les comparaisons d’images et les chiffres de performance.
+    </p>
+  </header>
+  <article class="journal__texte">
+    <h2 id="contenu-entree">Dans chaque entrée</h2>
+    <ul>
+      <li>ce qui change pour qui écrit un jeu, avec les noms de l’<a href="/guides/application/api-simple/">API simple</a> ;</li>
+      <li>une explication courte de la technique ;</li>
+      <li>
+        des images avant / après, toujours des captures du moteur, sans retouche : même caméra et mêmes objets, seul l’effet
+        change ; « avant » est l’effet éteint, qui donne l’image d’avant le lot ;
+      </li>
+      <li>
+        des mesures, avec la machine, la résolution et la façon de mesurer ; quand le GPU servait à autre chose en même temps,
+        elles sont dites indicatives ;
+      </li>
+      <li>les limites connues, avec leur numéro dans <a href={`${REPO}/blob/dev/docs/GAPS.md`}><code>docs/GAPS.md</code></a>.</li>
+    </ul>
+    <p>
+      L’état officiel de chaque fonction, avec ses preuves, reste l’<a href="/projet/etat/">état du moteur</a> ; le journal
+      raconte comment on y est arrivé. Les jalons d’avant M10 ne sont pas racontés ici : leur histoire est dans
+      <a href="/histoire/">Histoire et méthode</a> et leurs notes de version dans les
+      <a href={`${REPO}/releases`}>releases</a>.
+    </p>
+
+    <h2 id="jalons">Les jalons</h2>
+    {
+      groupes.map((g) => (
+        <section class="journal__carte card" aria-labelledby={`jalon-${g.jalon}`}>
+          <h3 id={`jalon-${g.jalon}`}>
+            <a href={adresse(g.synthese)}>
+              {g.jalon} · {g.synthese.data.nom}
+            </a>
+          </h3>
+          <p class="journal__meta">
+            <span class:list={['pill', pastille(g.synthese.data.etat)]}>{g.synthese.data.etat}</span>
+            <span>Mis à jour le {dateLongue(g.maj)}</span>
+          </p>
+          {g.synthese.data.enBref && (
+            <ul>
+              {g.synthese.data.enBref.map((l) => (
+                <li>{l}</li>
+              ))}
+            </ul>
+          )}
+          <ol class="journal__lots" role="list">
+            {g.entrees
+              .filter((e) => e.data.lot)
+              .map((e) => (
+                <li>
+                  <a href={adresse(e)}>{e.data.libelle}</a>
+                  {e.data.etat !== 'fusionné' && <span class:list={['pill', pastille(e.data.etat)]}>{e.data.etat}</span>}
+                </li>
+              ))}
+          </ol>
+        </section>
+      ))
+    }
+  </article>
+</Journal>
