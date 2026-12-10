@@ -1,6 +1,7 @@
 // REN-06 à REN-08 : lecture des ombres par un matériau (récepteur). À inclure par un fragment shader qui définit
-// OROSMO_SHADOWS (mesh.frag le fait). Le groupe 1 du matériau porte l'atlas (binding 6, échantillonneur de comparaison) et le bloc
-// des ombres (binding 7) : ShadowFeature::receiverGroup(), ou ShadowFeature::appendReceiverBindings dans le groupe du matériau.
+// OROSMO_SHADOWS (mesh.frag le fait). Le groupe 1 du matériau porte l'atlas (binding 6, échantillonneur de comparaison), le bloc
+// des ombres (binding 7) et le même atlas lu sans comparaison (binding 8, M10 L4b : profondeur des bloqueurs du PCSS) :
+// ShadowFeature::receiverGroup(), ou ShadowFeature::appendReceiverBindings dans le groupe du matériau.
 // Disposition std140 identique à orosmo::renderer::ShadowGpuData (shadow_feature.hpp, vérifiée par static_assert).
 // Positions dans le repère des shaders (monde, ou relatif à la caméra en rendu relatif : les matrices en tiennent compte).
 #ifndef OROSMO_SHADOW_RECEIVER_GLSL
@@ -23,6 +24,8 @@ struct OrosmoShadowTile
 };
 
 layout(set = 1, binding = 6) uniform sampler2DShadow orosmoShadowAtlas;
+// M10 L4b : le même atlas, échantillonneur au plus proche sans comparaison (liaison haute, rhi::flatBinding) : profondeur lue.
+layout(set = 1, binding = 8) uniform sampler2D orosmoShadowDepth;
 
 layout(set = 1, binding = 7, std140) uniform OrosmoShadowBlock
 {
@@ -85,12 +88,10 @@ int orosmoCubeFace(vec3 v)
 }
 
 // ── M10 L4 (REN-09) : pénombre variable (PCSS) ─────────────────────────────────────────────────────────────────────────
-// Allumée quand soft.x > 0 (ShadowSettings::softShadows) ; sinon chaque vue garde son PCF (shadowPcf), à l'identique. L'atlas n'est
-// lu que par l'échantillonneur de comparaison (le groupe 1 n'a pas d'autre liaison libre) : la recherche des bloqueurs ne lit pas
-// leur profondeur, elle compte les échantillons plus proches qu'un seuil, et trouve la pénombre médiane des bloqueurs par dichotomie
-// (OROSMO_PCSS_STEPS seuils). Copies CPU des formules : shadows.hpp (pcssPerspectivePenumbra, pcssOrthoHeight, pcssMedianPenumbra,
-// vogelDiskSample, pointShadowKernelBound).
-#define OROSMO_PCSS_STEPS 4
+// Allumée quand soft.x > 0 (ShadowSettings::softShadows) ; sinon chaque vue garde son PCF (shadowPcf), à l'identique. PCSS classique
+// (M10 L4b) : la recherche lit la profondeur des bloqueurs (orosmoShadowDepth, sans comparaison) et en fait la moyenne ; la pénombre
+// vient de cette profondeur moyenne. Copies CPU des formules : shadows.hpp (pcssPerspectivePenumbra, pcssOrthoPenumbra,
+// pcssPerspectiveLinearDepth, pcssAverageBlockerDepth, vogelDiskSample, pointShadowKernelBound).
 #define OROSMO_PCSS_ORTHO 0
 #define OROSMO_PCSS_SPOT 1
 #define OROSMO_PCSS_FACE 2
@@ -150,31 +151,38 @@ float orosmoPcssRef(OrosmoPcssView v, float depth)
     return v.farPlane * (d - v.nearPlane) / (d * (v.farPlane - v.nearPlane));
 }
 
+// Profondeur lue dans l'atlas -> profondeur linéaire (inverse de orosmoPcssRef ; pcssPerspectiveLinearDepth). Orthographique :
+// déjà linéaire, dans l'unité de la vue (depthRange mètres).
+float orosmoPcssLinear(OrosmoPcssView v, float stored)
+{
+    if (v.kind == OROSMO_PCSS_ORTHO)
+    {
+        return stored;
+    }
+    return v.nearPlane * v.farPlane / (v.farPlane - stored * (v.farPlane - v.nearPlane));
+}
+
 // Côté d'un texel au récepteur (m).
 float orosmoPcssWorldTexel(OrosmoPcssView v, float depth)
 {
     return v.kind == OROSMO_PCSS_ORTHO ? v.texel : v.texel * depth;
 }
 
-// Profondeur d'un bloqueur qui donnerait une pénombre de `texels` au récepteur de profondeur `depth` (pcssOrthoHeight,
-// pcssPerspectiveBlocker).
-float orosmoPcssBlocker(OrosmoPcssView v, float depth, float texels)
+// Pénombre (texels) d'un bloqueur à la profondeur linéaire `blocker` pour un récepteur à `depth` (pcssOrthoPenumbra,
+// pcssPerspectivePenumbra) ; 0 si le bloqueur n'est pas devant le récepteur.
+float orosmoPcssPenumbra(OrosmoPcssView v, float depth, float blocker)
 {
     if (v.kind == OROSMO_PCSS_ORTHO)
     {
-        return depth - texels * v.texel / (v.source * v.depthRange);
+        return v.source * max(depth - blocker, 0.0) * v.depthRange / v.texel;
     }
-    return depth / (1.0 + texels * v.texel * depth / v.source);
+    return v.source * max(depth - blocker, 0.0) / (max(blocker, 1e-6) * v.texel * depth);
 }
 
 // Pénombre d'un bloqueur à la profondeur la plus proche de la lumière que la vue contient (début de la vue, plan proche).
 float orosmoPcssMaxPenumbra(OrosmoPcssView v, float depth)
 {
-    if (v.kind == OROSMO_PCSS_ORTHO)
-    {
-        return v.source * max(depth, 0.0) * v.depthRange / v.texel;
-    }
-    return v.source * max(depth - v.nearPlane, 0.0) / (v.nearPlane * v.texel * depth);
+    return orosmoPcssPenumbra(v, depth, v.kind == OROSMO_PCSS_ORTHO ? 0.0 : v.nearPlane);
 }
 
 // Bruit par pixel (« interleaved gradient noise ») : angle du disque d'échantillons.
@@ -191,7 +199,7 @@ vec2 orosmoVogel(int index, int count, float rotation)
 }
 
 // Visibilité PCSS au point `p` (repère des shaders, déjà décalé le long de la normale `n`) de profondeur linéaire `depth` (biais
-// compris). Noyau de rayon la pénombre médiane des bloqueurs, borné à [minRadius, maxRadius] texels ; sans pénombre possible (source
+// compris). Noyau de rayon la pénombre de la profondeur moyenne des bloqueurs, borné à [minRadius, maxRadius] texels ; sans pénombre possible (source
 // nulle, récepteur collé à la lumière) : le PCF ordinaire.
 float orosmoPcss(OrosmoPcssView v, vec3 p, vec3 n, float depth, float minRadius, float maxRadius)
 {
@@ -227,42 +235,26 @@ float orosmoPcss(OrosmoPcssView v, vec3 p, vec3 n, float depth, float minRadius,
     }
     const float angle = orosmoShadows.soft.w > 0.0 ? 6.28318531 * orosmoPcssNoise(gl_FragCoord.xy) : 0.0;
     const int searchCount = int(orosmoShadows.soft.y);
-    // Bloqueurs : part des échantillons de la zone (rayon wMax) plus proches que le récepteur. Aucun : éclairé. L'échantillon 0 est
-    // le point lui-même (un petit bloqueur juste au-dessus n'échappe pas à une zone large et peu échantillonnée), puis le disque.
+    // Bloqueurs (M10 L4b) : échantillons de la zone (rayon wMax) dont la profondeur lue est plus proche de la lumière que le plan du
+    // récepteur sous eux ; leur profondeur linéaire moyenne donne la pénombre. Aucun : éclairé, sans filtre. L'échantillon 0 est le
+    // point lui-même (un petit bloqueur juste au-dessus n'échappe pas à une zone large et peu échantillonnée), puis le disque.
+    float blockerSum = 0.0;
     float blockers = 0.0;
     for (int i = 0; i <= searchCount; ++i)
     {
         const vec2 o = i == 0 ? vec2(0.0) : orosmoVogel(i - 1, searchCount, angle) * (wMax * texel);
-        blockers += 1.0 - texture(orosmoShadowAtlas, vec3(clamp(uv + o, lo, hi), orosmoPcssRef(v, depth + dot(gradient, o))));
+        const float stored = textureLod(orosmoShadowDepth, clamp(uv + o, lo, hi), 0.0).r;
+        if (stored < orosmoPcssRef(v, depth + dot(gradient, o)))
+        {
+            blockerSum += orosmoPcssLinear(v, stored);
+            blockers += 1.0;
+        }
     }
-    blockers /= float(searchCount + 1);
     if (blockers <= 0.0)
     {
         return 1.0;
     }
-    // Pénombre médiane : la moitié des bloqueurs donnent une pénombre d'au moins `mid` ?
-    float low = 0.0;
-    float high = wMax;
-    for (int s = 0; s < OROSMO_PCSS_STEPS; ++s)
-    {
-        const float mid = 0.5 * (low + high);
-        float beyond = 0.0;
-        for (int i = 0; i <= searchCount; ++i)
-        {
-            const vec2 o = i == 0 ? vec2(0.0) : orosmoVogel(i - 1, searchCount, angle) * (wMax * texel);
-            const float threshold = orosmoPcssBlocker(v, depth + dot(gradient, o), mid);
-            beyond += 1.0 - texture(orosmoShadowAtlas, vec3(clamp(uv + o, lo, hi), orosmoPcssRef(v, threshold)));
-        }
-        if (beyond / float(searchCount + 1) > 0.5 * blockers)
-        {
-            low = mid;
-        }
-        else
-        {
-            high = mid;
-        }
-    }
-    const float radius = clamp(0.5 * (low + high), minRadius, wMax);
+    const float radius = clamp(orosmoPcssPenumbra(v, depth, blockerSum / blockers), minRadius, wMax);
     const int count = int(orosmoShadows.soft.x);
     float lit = 0.0;
     for (int i = 0; i < count; ++i)
