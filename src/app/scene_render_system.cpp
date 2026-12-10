@@ -405,6 +405,8 @@ struct SceneRenderSystem::Impl
                         if (auto posed = it->model->setPose(pose); !posed)
                             failure = posed;
                     });
+        if (!failure)
+            return failure; // revue #85 : les entités non parcourues après l'erreur gardent leur copie (pas de destruction ni de recréation)
         for (auto it = crowdShadows.begin(); it != crowdShadows.end();)
         {
             if (it->used)
