@@ -45,7 +45,7 @@ Moins de code pour l'usage courant ; les anciennes signatures restent jusqu'à M
 | En-tête | Rôle |
 | --- | --- |
 | `render_context.hpp` | `RenderContext` (A75.4) : périphérique, `ShaderLibrary`, `PipelineCache` et dossier des shaders. `RenderContext::create(device, dir)` possède la bibliothèque et le cache ; le constructeur référence des objets existants. Surcharges `create(const RenderContext &, ...)` sur `SceneRenderer`, `CanvasRenderer`, `FullscreenBlit`, `Renderer2D`, `InstanceRenderer`, `TransparentFeature`, `ShadowFeature`, `ForwardPlusLighting` (et `enableForwardPlus`), `IblFeature`, `GpuDrivenFeature` (et `enableGpuDriven`), `PostContext`, `SceneView`, `ViewsFeature`, `Layer2DFeature`, `PbrShaderCache`, `anim::SkinnedModel`, `anim::CrowdRenderer` |
-| `mesh_builder.hpp` | `MeshBuilder` (A75.5) : sommets (`MeshVertex` : position, normale, uv, couleur), triangles, quadrilatères, `addBox`, `addPlane` ; disposition `MeshLayout::kPbr` (tangentes calculées, `computeTangents` : Gram-Schmidt, signe glTF) ou `kColored` (programme par défaut de la scène) ; `build` → `MeshData`, `create` → `Mesh` |
+| `mesh_builder.hpp` | `MeshBuilder` (A75.5) : sommets (`MeshVertex` : position, normale, uv, couleur), triangles, quadrilatères, `addBox`, `addPlane`, `addSphere` ; UV2 analytiques sur demande (`enableLightmapUvs`, M10 L7c-1, plus bas) ; disposition `MeshLayout::kPbr` (tangentes calculées, `computeTangents` : Gram-Schmidt, signe glTF) ou `kColored` (programme par défaut de la scène) ; `build` → `MeshData`, `create` → `Mesh` |
 | `scene_renderer.hpp` | `shaderDefines()` (définitions des plugins, `RenderFeature::shaderDefines`, puis des AOV actifs) et `revision()` (A75.3) ; `drawMesh(Mesh &)` sans caméra et `setWireframe` (A75.6) ; `drawMesh(Mesh &)` résout le programme au dessin quand le maillage n'en impose pas (l'ancienne `drawMesh(mesh, camera)` exige toujours `setProgram`) : celui du matériau (`PbrShaderCache` interne) ou `mesh.vert`/`mesh.frag` pour la disposition kColored, compilés avec `shaderDefines()` et recompilés à la révision suivante (lue à `beginFrame`) ; `endFrame(rhi::TextureHandle)` lit format et taille de la sortie (A75.7) |
 | `mesh.hpp` | `Mesh::setMaterial(std::shared_ptr<PbrMaterial>)` (A75.5) : le maillage garde le matériau vivant, suit son groupe 1 (même après `PbrMaterial::rebuild`), règle les faces éliminées (`kBack`, `kNone` en double face : A75.15) et le mode de fusion des AOV. Défaut `setCullMode` inchangé (`kNone`) pour l'existant ; `assets::RenderModel` met `kBack` depuis M6 |
 | `forward_plus.hpp` | `ForwardPlusLighting::shaderDefines()` renvoie `forwardPlusDefines()` : la variante forward+ n'est plus propagée à la main |
@@ -186,7 +186,7 @@ en Vulkan et sans fenêtre, hors capture.
 | En-tête | Rôle |
 | --- | --- |
 | `aov.hpp` | `Aov` (mouvement RG16F, normales octaédriques RG16F, rugosité/métal RG8, identifiant R32Uint, profondeur linéaire R32F, émission RGBA16F, albédo RGBA8), `AovSet`, `AovLayout` (couleur 0 puis un attachement par AOV actif, dans l'ordre de l'énumération), `aovShaderDefines`, `AovMaterial` / `aovWrites` (REN-41), `aovColorTargets` |
-| `debug_view.hpp` | `DebugView` (none, normals, albedo, overdraw, lod, wireframe, motion), `lodDebugColor`, `FrustumFreeze` |
+| `debug_view.hpp` | `DebugView` (none, normals, albedo, overdraw, lod, wireframe, motion, uv2 : M10 L7c-1), `lodDebugColor`, `FrustumFreeze` |
 | `shaders/rhi/aov.glsl`, `debug_view*.frag` | sorties GLSL (macros `OROSMO_AOV_*`) ; visualisations |
 
 **À la demande.** `SceneRenderer::declareAov(aov)`, `RenderFeature::requiredAovs()`, `setMotionVectorsEnabled` ou un mode de debug ajoutent des
@@ -398,6 +398,22 @@ Application : `ApplicationSettings::bakeLighting` / option `--bake-lighting`, `A
 
 Limites (G970 à G976) : pas de lightmaps (UV2) ; direct cuit basse fréquence, sans ombre nette ; déterminisme vérifié sur une machine ;
 une scène par exécution de cuisson ; lumières Realtime absentes des données ; Metal non vérifié.
+
+### UV2 des lightmaps (M10 L7c-1 : REN-16, A138)
+
+Premier des sept sous-lots des lightmaps : l'UV2 (TEXCOORD_1) va jusqu'au GPU ; rien ne la lit encore, sauf une vue de debug.
+
+| En-tête / fichier | Rôle |
+| --- | --- |
+| `mesh.hpp` | `MeshData::lightmapUvs` (2 flottants par sommet) : **second flux de sommets**, tampon à part (`Mesh::lightmapUvBuffer`, `hasLightmapUvs`), liaison 2 (`Mesh::kLightmapUvBinding`), emplacement 11 (`kLightmapUvLocation`), `lightmapUvLayout()`, `lightmapUvAttribute()`. Il n'est PAS dans `vertexBuffers()` / `vertexAttributes()` : les dessins qui ne lisent pas l'UV2 (ombres, captures, instances, transparents) ne changent pas. L'instanciation garde la liaison 1 ; un attribut à l'emplacement 11 est refusé avec des UV2 |
+| `scene_renderer.hpp` | `record` ajoute le flux (disposition et attribut) à l'état du pipeline et lie le tampon à la liaison 2 seulement si le programme le lit (`readsLightmapUv` : aujourd'hui les programmes de la vue `uv2` ; L7c-6 y ajoutera celui des lightmaps) |
+| `mesh_builder.hpp` | `MeshBuilder::enableLightmapUvs(packMargin = 2, resolution = 64)` : UV2 **analytiques** des formes ajoutées ensuite (boîte : une chart par face, 3 × 2 pour un cube ; plan : le carré entier ; sphère : une demi-bande de latitude par chart, trapèze à la taille de la bande), rangées sur des étagères dans [0, 1]² à une même échelle (même densité de texels), `packMargin` texels entre deux charts à `resolution`, la moitié au bord ; `addVertex(vertex, lightmapUv)` (UV2 donnée) ; `lightmapUvs()` ; `build` remplit `MeshData::lightmapUvs`. Sans `enableLightmapUvs`, `build` donne exactement les données d'avant ; avec, la boîte et le plan gardent leurs sommets, la sphère dédouble ceux des bords de bandes |
+| `shaders/rhi/mesh.vert`, `mesh_textured.vert`, `mesh_pbr.vert` | sous `OROSMO_LIGHTMAP` : `in vec2 aLightmapUv` (emplacement 11), recopiée en `out vec2 lightmapUv` (emplacement 11) |
+| `shaders/rhi/debug_view.frag` | `OROSMO_DEBUG_VIEW 4` : rouge = u, vert = v, bleu 0,15, damier de 8 × 8 cases (facteur 1 ou 0,75) ; sans `OROSMO_LIGHTMAP` (maillage sans UV2) : gris violet (0,25 ; 0,1 ; 0,25) |
+
+Vue de debug : `SceneRenderer::setDebugView(DebugView::kLightmapUv)` (nom `uv2`, démo : `--debug-view uv2`). Quatre programmes : avec ou
+sans UV2, texturé ou non. Les UV2 des modèles viennent de `assets` (`generateLightmapUvs`, `.omesh` v2 ; `src/assets/README.md`).
+Preuves et limites : `docs/STATUS.md` (M10 lot L7c-1), G1005 à G1009.
 
 ### Lightmaps : traceur CPU (M10 L7c-3 : REN-16, A138)
 

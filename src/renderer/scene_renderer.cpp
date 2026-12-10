@@ -613,9 +613,20 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     const bool textured = !mesh.textureGroup().isNull() &&
                           std::ranges::any_of(mesh.vertexAttributes(), [](const rhi::VertexAttribute &a)
                                               { return a.location == 2 && a.binding == 0 && a.format == rhi::VertexFormat::kFloat2; });
+    // M10 L7c-1 : vue des UV2, variante qui lit le second flux pour un maillage qui en a un.
+    const bool lightmapView = debugView_ == DebugView::kLightmapUv && mesh.hasLightmapUvs() && debugViewLightmapProgram_;
     const ShaderProgram &program = !replacesMeshProgram() || !debugViewProgram_ ? drawProgram
+                                   : lightmapView && textured                  ? *debugViewLightmapTexturedProgram_
+                                   : lightmapView                              ? *debugViewLightmapProgram_
                                    : textured && debugViewTexturedProgram_     ? *debugViewTexturedProgram_
                                                                                : *debugViewProgram_;
+    // Second flux des UV2 (liaison 2, emplacement 11) : seulement pour un programme qui le lit ; les autres dessins ne changent pas.
+    const bool lightmapStream = mesh.hasLightmapUvs() && readsLightmapUv(program);
+    if (lightmapStream)
+    {
+        state.vertexBuffers.push_back(Mesh::lightmapUvLayout());
+        state.vertexAttributes.push_back(Mesh::lightmapUvAttribute());
+    }
     // REN-21 / REN-41 : un AOV n'est écrit que s'il est actif, si le matériau le veut (un transparent n'en écrit aucun par défaut) et
     // si le programme a la sortie ; le passage filaire n'en écrit jamais. Sans AOV, c'est la couleur seule, comme avant.
     aovColorTargets(state.colorTargets, aovLayout_, frameColorFormat(), lines ? AovSet{} : aovWrites(mesh.aovMaterial(), aovActive_),
@@ -667,6 +678,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     draw.modelOffset = modelOffset;
     draw.vertexBuffer = mesh.vertexBuffer();
     draw.instanceBuffer = mesh.instanced() ? mesh.instanceBuffer() : rhi::BufferHandle{};
+    draw.lightmapUvBuffer = lightmapStream ? mesh.lightmapUvBuffer() : rhi::BufferHandle{};
     draw.indexBuffer = mesh.indexBuffer();
     draw.count = mesh.indexCount();
     draw.instanceCount = mesh.instanceCount();
@@ -944,6 +956,10 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass)
         if (!draw.instanceBuffer.isNull())
         {
             e.setVertexBuffer(1, draw.instanceBuffer);
+        }
+        if (!draw.lightmapUvBuffer.isNull())
+        {
+            e.setVertexBuffer(Mesh::kLightmapUvBinding, draw.lightmapUvBuffer);
         }
         e.setIndexBuffer(draw.indexBuffer, rhi::IndexType::kUint32);
         e.drawIndexed(draw.count, draw.instanceCount);

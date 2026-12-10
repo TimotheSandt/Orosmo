@@ -226,10 +226,11 @@ ENGINE_LIBS := \
 ENGINE_LINK_LIBS := $(_ENG_LD_START) $(ENGINE_LIBS) $(_ENG_LD_END)
 
 comma := ,
-# Assets (M6 lot G) : KTX2 (libktx, qui dépend d'astcenc et de zstd) et meshoptimizer. Le nom de l'archive astcenc dépend du jeu
+# Assets (M6 lot G) : KTX2 (libktx, qui dépend d'astcenc et de zstd) et meshoptimizer ; xatlas (UV2 des lightmaps, M10 L7c-1 :
+# overlay port tools/vcpkg-ports/xatlas, A138). Le nom de l'archive astcenc dépend du jeu
 # d'instructions choisi par vcpkg (avx2, sse4.1, neon…) : on prend celle qui est installée.
 _ENG_ASTCENC_LIB := $(patsubst lib%.a,-l%,$(notdir $(firstword $(wildcard $(ENGINE_DEPS_DIR)/lib/libastcenc-*-static.a))))
-_ENG_ASSET_LIBS  := -lktx $(_ENG_ASTCENC_LIB) -lzstd -lmeshoptimizer
+_ENG_ASSET_LIBS  := -lktx $(_ENG_ASTCENC_LIB) -lzstd -lmeshoptimizer -lxatlas
 
 # macOS rpath to vcpkg's vulkan-loader dylib: only without deps/ (the Vulkan loader is never shipped in deps/: system install).
 ENGINE_LDFLAGS := -L$(ENGINE_DEPS_DIR)/lib $(_ENG_ASSET_LIBS) $(_ENG_VCPKG_LIBS) \

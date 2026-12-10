@@ -103,7 +103,8 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `model_loader.hpp` | `ModelLoader` | [Importer un glTF](/guides/contenus/gltf/#plus-court--modelloader-depuis-m8) |
 | `render_model.hpp` | `RenderModel`, `RenderModelOptions` | [Importer un glTF](/guides/contenus/gltf/) |
 | `texture_cache.hpp`, `image_loader.hpp`, `ktx2.hpp` | `TextureCache`, `TextureRequest`, `DecodedImage` | [Textures](/guides/contenus/textures/) |
-| `bake.hpp` | `BakeOptions`, `BakedPrimitive` | [Cuire les maillages](/guides/contenus/cuisson/) |
+| `bake.hpp` | `BakeOptions`, `BakedPrimitive`, `UvEncoding` | [Cuire les maillages](/guides/contenus/cuisson/) |
+| `lightmap_uv.hpp` | `generateLightmapUvs`, `LightmapUvOptions`, `LightmapUvReport`, `measureUvDistortion` | [Cuire les maillages](/guides/contenus/cuisson/#uv2-des-lightmaps) |
 | `object_desc.hpp`, `object_asset.hpp`, `asset_build.hpp`, `object_open.hpp` | `ObjectDesc`, `GroupDesc`, `parseObject`, `resolveGroup`, `compileObject`, `loadObject`, `loadGroup`, `buildAssets`, `openObject`, `openGroup` (par nom, JSON ou `.asset`) | [Objets et groupes en fichiers](/guides/contenus/objets-et-groupes/) |
 
 ## anim

@@ -648,7 +648,7 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
             if (!view)
             {
                 return makeError(ErrorCode::kInvalidArgument,
-                                 "Invalid value for --debug-view (none|normals|albedo|overdraw|lod|wireframe|motion): " + (value ? *value : std::string("<missing>")));
+                                 "Invalid value for --debug-view (none|normals|albedo|overdraw|lod|wireframe|motion|uv2): " + (value ? *value : std::string("<missing>")));
             }
             options.debugView = *view;
         }
@@ -813,7 +813,7 @@ void printUsage(std::ostream &out)
     out << "Usage: Orosmo [--api|--backend <name>] [--strict-backend] [--choose-api] [--list-apis] [--ui off|hud|full] [--hud off|fps|full|graph]\n"
         << "              [--theme dark|light|framed|argile]"
         << " [--tab scene|widgets|controls|color|windows|layout|themes] [--size WxH]\n"
-        << "              [--instances N] [--gpu-driven off|on] [--debug-view none|normals|albedo|overdraw|lod|wireframe|motion] [--freeze-frustum]\n"
+        << "              [--instances N] [--gpu-driven off|on] [--debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2] [--freeze-frustum]\n"
         << "              [--shadows off|on] [--shadow-quality low|medium|high] [--soft-shadows off|on] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
         << "              [--aa none|fxaa|smaa|taa]\n"
         << "              [--headless] [--vsync [on|off]] [--fps-limit N] [--direct-present on|off] [--gpu-timings auto|on|off]\n"
@@ -844,7 +844,7 @@ void printUsage(std::ostream &out)
     out << "Tools   : F12 (or --debug-tools) opens the engine debug tools: console (log, commands: help, hud, camera),\n";
     out << "          widget inspector (tree, computed sizes, hover highlight), entity inspector, profiler. --debug-tab picks the tab.\n";
     out << "          Debug builds: F11 toggles borderless, F10 fullscreen.\n";
-    out << "Debug   : --debug-view shows normals, albedo, overdraw, LOD colors (needs --instances), wireframe or motion vectors;\n";
+    out << "Debug   : --debug-view shows normals, albedo, overdraw, LOD colors (needs --instances), wireframe, motion vectors or lightmap UVs (uv2);\n";
     out << "          --freeze-frustum freezes the culling frustum of the instanced objects (needs --instances) and draws it.\n";
     out << "Instances: --instances N adds N instanced objects around the courtyard (frustum culling, distance LOD); the draw\n";
     out << "          calls and culling statistics are logged.\n";
