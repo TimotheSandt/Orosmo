@@ -46,7 +46,8 @@ float topEdgeF(ivec2 p) { return topEdge(p) ? 1.0 : 0.0; }
 // ── Diagonales ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 // Droites de reconstruction des 16 formes (AreaTex.py, `areadiag`) : (p1.x, p1.y, p2.x, p2.y), p2 décalé ensuite de (d, d). Une
-// forme à une seule droite la répète dans les deux tables (la moyenne vaut alors cette droite).
+// forme à une seule droite la répète dans les deux tables (la moyenne vaut alors cette droite). Source des coordonnées : dépôt
+// iryoku/smaa (Jimenez, Echevarria, Masia, Navarro, Gutierrez, 2013, licence de type MIT) ; aucun code n'en est copié.
 const vec4 kDiagLineA[16] = vec4[16](vec4(1, 1, 1, 1), vec4(1, 0, 0, 0), vec4(0, 0, 1, 0), vec4(1, 0, 1, 0), vec4(1, 1, 0, 0), vec4(1, 1, 0, 0),
                                      vec4(1, 1, 1, 0), vec4(1, 1, 1, 0), vec4(0, 0, 1, 1), vec4(1, 0, 1, 1), vec4(0, 0, 1, 1), vec4(1, 0, 1, 1),
                                      vec4(1, 1, 1, 1), vec4(1, 1, 1, 1), vec4(1, 1, 1, 1), vec4(1, 1, 1, 1));
