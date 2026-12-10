@@ -415,17 +415,18 @@ Vue de debug : `SceneRenderer::setDebugView(DebugView::kLightmapUv)` (nom `uv2`,
 sans UV2, texturé ou non. Les UV2 des modèles viennent de `assets` (`generateLightmapUvs`, `.omesh` v2 ; `src/assets/README.md`).
 Preuves et limites : `docs/STATUS.md` (M10 lot L7c-1), G1005 à G1009.
 
-### Lightmaps : traceur CPU (M10 L7c-3 : REN-16, A138)
+### Lightmaps : traceur CPU (M10 L7c-3 et L7c-4 : REN-16, A138)
 
-Premier morceau des lightmaps (proposition A138, path tracing sur CPU) : la BVH, le traceur et la lumière directe en un point de
-surface. Code CPU seul, sans GPU ; pas encore branché à une cuisson (atlas L7c-2, rebonds L7c-4, débruitage L7c-5, shaders L7c-6).
-Noms d'Unity (Progressive Lightmapper) pour les réglages.
+Premiers morceaux des lightmaps (proposition A138, path tracing sur CPU) : la BVH, le traceur, la lumière directe (L7c-3) et la
+lumière indirecte à plusieurs rebonds (L7c-4) en des points de surface. Code CPU seul, sans GPU ; pas encore branché à une cuisson
+(atlas L7c-2, débruitage L7c-5, shaders L7c-6). Noms d'Unity (Progressive Lightmapper) pour les réglages, de glTF pour les
+matériaux.
 
 | En-tête | Rôle |
 | --- | --- |
-| `lightmap_settings.hpp` | `LightmapSettings` (`texelsPerUnit`, `maxAtlasSize`, `padding`, `directSamples`, `indirectSamples`, `environmentSamples`, `bounces`, `denoise`, `seed`), `LightmapQuality::kPreview` / `kMedium` (défaut) / `kHigh`, `fromQuality`, `validate`. Ce lot lit `directSamples`, `environmentSamples` et `seed` ; les autres champs servent à L7c-2, L7c-4 et L7c-5 |
+| `lightmap_settings.hpp` | `LightmapSettings` (`texelsPerUnit`, `maxAtlasSize`, `padding`, `directSamples`, `indirectSamples`, `environmentSamples`, `bounces`, `backfaceTolerance`, `denoise`, `seed`), `LightmapQuality::kPreview` (16 échantillons, 1 rebond) / `kMedium` (défaut : 64, 2 rebonds) / `kHigh` (256, 3 rebonds), `fromQuality`, `validate`. Le traceur lit `directSamples`, `environmentSamples`, `indirectSamples`, `bounces`, `backfaceTolerance` et `seed` ; les autres champs servent à L7c-2 et L7c-5 |
 | `triangle_bvh.hpp` | `TriangleBvh::build(span<BvhTriangle>)` : BVH2 SAH binnée (16 cases × 3 axes, feuilles de 4), même arbre octet pour octet partout ; `closestHit` / `anyHit` (`BvhRay` : origine, direction, `tMax`, masque ; `BvhHit` : t, primitive, objet, barycentriques) ; disposition plate `nodes()` (32 octets) et `triangles()` (48 octets), lisible en GLSL telle quelle ; `bvhClosestHitBruteForce` (référence) |
-| `lightmap_tracer.hpp` | `LightmapScene` (triangles monde avec objet et matériau, `LightmapMaterial`, `LightmapLight` = `Light` + `sourceRadius` / `sourceAngle` de L4, `LightmapSky` = ambiante + SH de l'IBL) ; `LightmapTracer::bake(scene, points, settings, radiance)` (interface en données simples, règle 14) ; `CpuLightmapTracer(TaskSystem *)` ; briques : `lightmapDirect`, `lightmapRandom` (hachage sans état), `lightmapOffsetOrigin`, `lightmapBvhTriangles` |
+| `lightmap_tracer.hpp` | `LightmapScene` (triangles monde avec objet, matériau et `uvs`, face avant dans le sens trigonométrique ; `LightmapMaterial` = `baseColor`, `baseColorTexture`, `emission`, `doubleSided` ; `LightmapTexture` RGB linéaire ; `LightmapLight` = `Light` + `sourceRadius` / `sourceAngle` de L4 ; `LightmapSky` = ambiante + SH de l'IBL) ; `LightmapTracer::bake(scene, points, settings, radiance[, validity])` (interface en données simples, règle 14) ; `CpuLightmapTracer(TaskSystem *)` ; briques : `lightmapDirect`, `lightmapIndirect` (→ `LightmapIndirect{radiance, valid}`), `lightmapAlbedo`, `lightmapRandom` (hachage sans état), `lightmapOffsetOrigin`, `lightmapBvhTriangles` |
 
 **Valeur rendue** : irradiance / π dans la convention des lumières du moteur (celle des SH de L6 : une surface face à une lumière
 d'intensité I reçoit I ; diffus = albédo × valeur). Next event estimation par lumière :
@@ -441,11 +442,31 @@ L'ombre est un rapport (« ratio estimator ») : valeur sans ombre exacte × par
 et sans bruit ; une ombre totale donne exactement 0. Origine des rayons décalée de quelques ulps le long de la normale (Wächter et
 Binder) contre l'acné.
 
+**Rebonds** (L7c-4, `src/renderer/lightmap/lightmap_indirect.cpp`) : path tracing de `indirectSamples` chemins par point, au plus
+`bounces` rebonds. Valeur d'un texel = direct (L7c-3) + indirect, toujours en irradiance / π.
+
+- Chaque segment part selon le cosinus (le premier est stratifié). À chaque impact sur une face avant (ou d'un matériau
+  `doubleSided`) : l'émission du matériau s'ajoute (radiance, comme `setGlow`) ; l'albédo (`baseColor` × texture bilinéaire répétée)
+  multiplie le poids du chemin ; next event estimation de chaque lumière (un échantillon, mêmes fonctions que le direct) ; roulette
+  russe à partir du 2e rebond (survie = max(poids), tirée par le hachage).
+- Le dernier segment ne ramasse que l'émission et le ciel. Un segment qui s'échappe ramasse le ciel, sauf le premier (déjà dans
+  le direct). Une face arrière d'un matériau simple face arrête le chemin.
+- Chaque source n'est vue que par une stratégie (lumières : NEE ; émission et ciel des rebonds : segments) : ni double compte ni
+  MIS. Dans une boîte fermée d'albédo ρ qui émet Le, N rebonds donnent Le (1 + ρ + … + ρᴺ) (test du four blanc).
+- `bounces = 0` : aucun rayon indirect, exactement le direct de L7c-3 (l'émission des matériaux demande au moins un rebond, comme
+  la lumière indirecte d'Unity).
+
+**Texels invalides** (« Backface Tolerance » d'Unity, `backfaceTolerance` = 0,9) : si moins de 90 % des premiers segments qui
+touchent une surface voient une face avant (ou `doubleSided`), le point est dans un objet. `bake` écrit alors 0 dans le masque
+`validity` (1 sinon ; 0 aussi pour une normale nulle) et garde la radiance calculée, que la dilatation (L7c-5) remplacera. Le masque
+ne dépend pas de `bounces` (mêmes premiers rayons, tirés aussi avec 0 rebond).
+
 **Déterminisme** (règle 9) : nombres tirés par un hachage sans état (PCG hash sur graine, point, rebond, échantillon, dimension :
 la même formule en GLSL refera les mêmes échantillons), échantillons stratifiés (grille m × m) ; chaque point écrit sa case ;
 aucune fonction transcendante de la libm (sinus, cosinus, arc tangente en polynômes, `src/renderer/lightmap/lightmap_sampling.hpp`),
-contrôlé par `tools/check_deterministic_math.py`. Mêmes octets avec 1 ou 8 threads ; somme de contrôle figée dans le test, vérifiée
-par la CI sur toutes les plateformes.
+contrôlé par `tools/check_deterministic_math.py`. Les rebonds tirent leurs nombres sur (point, rebond ≥ 1, chemin, dimension) :
+direction 0-1, roulette 2, NEE 3 + 2k. Mêmes octets avec 1 ou 8 threads ; deux sommes de contrôle figées dans le test (direct seul,
+et rebonds avec matériaux, émission et texels invalides), vérifiées par la CI sur toutes les plateformes.
 
 ```cpp
 LightmapScene scene;                                   // triangles monde, lumières, ciel
@@ -453,10 +474,11 @@ scene.lights.push_back({.light = rectLight({.position = {0, 4, 0}, .width = 1, .
 core::TaskSystem tasks;
 CpuLightmapTracer tracer(&tasks);
 std::vector<glm::vec3> radiance(points.size());        // points : LightmapSurfacePoint (position, normale)
-auto ok = tracer.bake(scene, points, LightmapSettings::fromQuality(LightmapQuality::kMedium), radiance);
+std::vector<std::uint8_t> validity(points.size());     // 1 valide, 0 dans un objet (dilatation, L7c-5)
+auto ok = tracer.bake(scene, points, LightmapSettings::fromQuality(LightmapQuality::kMedium), radiance, validity);
 ```
 
-Tests : `tests/renderer/lightmap_tracer_tests.cpp`, suite `lightmap/tracer` (sans GPU). Limites : G1010 à G1014.
+Tests : `tests/renderer/lightmap_tracer_tests.cpp`, suite `lightmap/tracer` (sans GPU). Limites : G1010 à G1014, G1025 à G1029.
 
 ### Lightmaps : atlas et texel G-buffer (M10 L7c-2 : REN-16, A138)
 
