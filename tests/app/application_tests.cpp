@@ -341,6 +341,17 @@ TEST_SUITE("app/application")
         refused({"g", "--frames", "0"}, "--frames");
         refused({"g", "--capture-frames", "x"}, "--capture-frames");
         CHECK(app::usage("game").find("--headless") != std::string::npos);
+
+        // M10 L7 : --bake-lighting (cuit la première scène, écrit son fichier, s'arrête) ; absent : faux.
+        app::ApplicationSettings b;
+        const char *bake[] = {"game", "--bake-lighting", "--headless"};
+        auto baked = app::parseArguments(b, 3, bake);
+        REQUIRE(baked.has_value());
+        CHECK(*baked);
+        CHECK(b.bakeLighting);
+        CHECK(b.headless);
+        CHECK_FALSE(s.bakeLighting);
+        CHECK(app::usage("game").find("--bake-lighting") != std::string::npos);
     }
 
     TEST_CASE("Render components: engine-defined data, registered by name, saved and restored with the simulation state")

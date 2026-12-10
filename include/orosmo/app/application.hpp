@@ -81,6 +81,7 @@ class ShadowFeature;
 class SsrFeature;
 class GiFeature;
 struct GiSettings;
+struct GiBakeSettings;
 } // namespace orosmo::renderer
 namespace orosmo::ui
 {
@@ -221,12 +222,17 @@ struct ApplicationSettings
     // Un `frames` non nul plus petit que `captureFrames` arrête sans capture : `run` rend faux.
     std::filesystem::path captureDirectory;
     std::uint32_t captureFrames = 3;
+    // M10 L7 (REN-16) : --bake-lighting. Vrai : l'application cuit l'éclairage précalculé dès que `bakeLighting` est appelé (l'API
+    // simple l'appelle pour `Scene::bakedLighting`), écrit le fichier puis s'arrête ; sans fenêtre, aucune limite d'images
+    // implicite. Si rien n'est cuit après `kBakeStartFrames` images, échec (`run` rend faux).
+    bool bakeLighting = false;
+    static constexpr std::uint32_t kBakeStartFrames = 60;
 
     static constexpr std::uint32_t kDefaultHeadlessFrames = 3;
 };
 
 // Options de la ligne de commande comprises par `parseArguments` : --api vulkan|opengl, --strict-backend, --headless,
-// --size WxH, --frames N, --capture DIR, --capture-frames N, --help. Rend faux pour --help (rien d'autre n'est lu après) ;
+// --size WxH, --frames N, --capture DIR, --capture-frames N, --bake-lighting (M10 L7), --help. Rend faux pour --help (rien d'autre n'est lu après) ;
 // kInvalidArgument (message qui nomme l'option) pour une option inconnue ou une valeur invalide. Un dossier de capture relatif
 // est rendu absolu par rapport au dossier courant (avant le changement de dossier de `main`).
 core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const char *const *argv);
@@ -320,6 +326,22 @@ class Application
     core::Result<renderer::GiFeature *> enableGlobalIllumination(const renderer::GiSettings &settings);
     void removeGlobalIllumination();
     renderer::GiFeature *globalIllumination() noexcept; // nul sans `enableGlobalIllumination`
+    // M10 L7 (REN-16) : éclairage précalculé (renderer/baked_lighting.hpp), en sondes cuites.
+    // Chargement d'un fichier « OGBL » : sa grille et ses sondes de reflet vont dans l'éclairage global (ajouté s'il manque, sans
+    // capture : pas besoin du compute), qui ne capture plus ; les lumières Baked n'éclairent plus en temps réel. Rend les
+    // identifiants des sondes de reflet ajoutées (à retirer par l'appelant). kNotFound sans fichier ; erreurs de lecture ; rien
+    // n'est changé en cas d'erreur de lecture.
+    core::Result<std::vector<std::uint32_t>> loadBakedLighting(const std::filesystem::path &file);
+    // Retour au temps réel : lumières Baked de nouveau allumées, captures rendues si l'éclairage global a été demandé dynamique
+    // (`enableGlobalIllumination` avec `dynamicUpdates`), grille retirée. Les sondes de reflet restent (à retirer par l'appelant).
+    void clearBakedLighting();
+    // Cuisson de la grille et des sondes de reflet posées dans l'éclairage global (`renderer::GiBake`), une image après l'autre ;
+    // à la fin, écrit `file` (« OGBL », dossiers créés) et, avec `ApplicationSettings::bakeLighting`, arrête l'application.
+    // kUnsupported sans éclairage global capable de capturer ; kInvalidArgument sans grille ni sonde de reflet ; kBusy pendant
+    // une autre cuisson. Les erreurs de fin (écriture) font échouer `run`.
+    core::Result<> bakeLighting(const std::filesystem::path &file); // réglages par défaut de `renderer::GiBakeSettings`
+    core::Result<> bakeLighting(const std::filesystem::path &file, const renderer::GiBakeSettings &settings);
+    bool bakingLighting() const noexcept;
 
     // ── Scène ─────────────────────────────────────────────────────────────────
     scene::World &world() noexcept;
