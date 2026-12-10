@@ -44,20 +44,24 @@ Un piège ou un risque de perte de données.
 
 ## Journal de développement
 
-Une entrée par lot (ce qui a été modifié, expliqué) et une par jalon (la synthèse de ses lots, réécrite). Pages `.mdx` sous
-`journal/<jalon>/` ; modèle complet, règles des images et des mesures : `site/README.md`, « Journal de développement ». Ordre
-des sections d'un lot : Ce qui change, Comment ça marche, Performances, Limites, Preuves.
+Une entrée par lot (ce qui a été modifié, expliqué) et une par jalon (la synthèse de ses lots, réécrite). Le journal est une
+partie de la vitrine, hors de cette documentation : pages `.mdx` sous `src/content/journal/<jalon>/` (collection `journal`),
+avec leur frontmatter (`jalon`, `lot`, `libelle`, `ordre`, `etat`, `maj` ; pour la synthèse, `nom`, `enBref` et `apercu`,
+repris par l'accueil de la vitrine). Modèle complet, règles des images et des mesures : `site/README.md`, « Journal de
+développement ». Ordre des sections d'un lot : Ce qui change, Comment ça marche, Performances, Limites, Preuves. Les encadrés
+`:::note` n'y marchent pas : `<aside class="encadre">`.
 
 ### Comparaison avant / après
 
-Deux captures du moteur de même taille (`src/assets/journal/<jalon>/`, WebP, moins de 150 Ko). Curseur par défaut ;
-`mode="cote"` pour deux images côte à côte. La légende dit la scène, ce qui diffère, le backend et la taille ; la commande qui
+Deux captures du moteur de même taille, même caméra et mêmes objets, seul l'effet change (`src/assets/journal/<jalon>/`,
+WebP, moins de 150 Ko). Curseur par défaut : « avant » à gauche du séparateur, « après » à droite, le séparateur suit la
+souris, le doigt et les flèches du clavier ; `mode="cote"` pour deux images côte à côte. La légende dit la scène, ce qui diffère, le backend et la taille ; la commande qui
 refait les images suit, en commentaire.
 
 ```mdx
-import Comparaison from '../../../../components/doc/Comparaison.astro';
-import avant from '../../../../assets/journal/m10/l4-pcss-avant.webp';
-import apres from '../../../../assets/journal/m10/l4-pcss-apres.webp';
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avant from '../../../assets/journal/m10/l4-pcss-avant.webp';
+import apres from '../../../assets/journal/m10/l4-pcss-apres.webp';
 
 <Comparaison
   avant={avant}
@@ -83,7 +87,7 @@ Le tableau Markdown va dans le composant, qui ajoute la légende : machine, rés
 indicatives » avec `partage`. Une ligne en blanc avant et après le tableau.
 
 ```mdx
-import Mesures from '../../../../components/doc/Mesures.astro';
+import Mesures from '../../../components/journal/Mesures.astro';
 
 <Mesures
   gpu="Intel Arc (Mesa 26.1.6), release"
