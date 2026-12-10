@@ -88,6 +88,36 @@ programme du [tutoriel](/demarrer/tutoriel-jeu-3d/) (en `kCached`, l'ombre ne bo
 pose) ; aucun test automatique ni la démo ne couvrent encore ce cas.
 :::
 
+## Une foule (depuis M10 L8c)
+
+Une foule `anim::CrowdRenderer` projette ses ombres elle-même : c'est une **source de casters** du plugin
+(`rd::ShadowCasterSource`). On l'inscrit une fois, puis on donne à chaque image un élément par agent qui projette : sa boîte
+posée (rejet par vue), sa révision (une autre valeur redessine les vues qui le contiennent, même en `kCached`) et, s'il en a
+une, son ombre dédiée. La foule dessine ensuite ces agents dans chaque vue d'ombre avec leurs palettes (les mêmes que la passe
+de scène), en un appel instancié par lot : aucune copie du modèle.
+
+```cpp
+const auto id = shadows->addSourceCaster(crowd, rd::CasterMobility::kMovable);   // une fois
+// chaque image, après crowd.setAgents(...) :
+std::vector<rd::ShadowSourceItem> items;
+for (std::uint32_t a = 0; a < crowd.agentCount(); ++a) {
+    rd::ShadowSourceItem item{.index = a, .worldBounds = crowd.agentBounds(a), .revision = crowd.agentRevision(a)};
+    if (a == hero) {                                                      // ombre dédiée de cet agent, cadrée sur sa pose
+        item.group = 1;
+        item.center = item.worldBounds.center();
+        item.radius = item.worldBounds.radius();
+    }
+    items.push_back(item);
+}
+(void)shadows->setSourceItems(id, items);
+// ... shadows->removeCaster(id) avant de détruire la foule
+```
+
+Avec `app::Application` (composants), il suffit de `castShadows = true` sur les entités `kCrowd` (faux par défaut) ; un
+`dedicatedRadius` positif donne au membre son ombre dédiée. Une autre source (autre genre d'objet dessiné par son propriétaire)
+implémente `prepareShadowDraws` (envoi de ses instances, une fois par image) et `recordShadowDraws` (dessin dans une vue, pipeline
+de base `rd::shadowCasterState()`).
+
 ## Un maillage écrit à la main
 
 Un `rd::Mesh` au format de `mesh.vert` (position, normale, couleur) reçoit par la variante `OROSMO_SHADOWS` de `mesh.frag`,
@@ -300,8 +330,9 @@ seul. Un caster dont l'opacité s'anime doit être `kMovable`, sinon tout le cac
 - Le mode `kBaked` n'a pas de cuisson : il retombe sur une ombre temps réel.
 - Ombre des transparents : opacité par objet (pas par texel), pas d'ombre colorée ; les objets instanciés projettent une
   ombre pleine.
-- Les foules (`CrowdRenderer`) ne projettent pas d'ombre ; dans l'API simple, un membre de foule à ombre dédiée en
-  projette une, par une copie posée de son modèle (mémoire et création en plus, par membre).
+- Foules (`CrowdRenderer`, M10 L8c) : ombre pleine seulement (pas de matériau masqué ni tramé), boîtes des membres calculées
+  sur le CPU et testées par vue, instances d'ombre réécrites pour chaque vue ; les pièces rigides du modèle ne sont pas dans
+  la foule et ne projettent pas.
 - Ombre dédiée : une lumière dans la sphère de l'objet (ou trop près, ou dont le plan proche la coupe) garde l'ombre
   ordinaire ; une image différée par le budget garde l'ancienne ombre jusqu'à sa prochaine mise à jour permise.
 
