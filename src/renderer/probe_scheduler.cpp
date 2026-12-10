@@ -69,7 +69,7 @@ std::uint32_t ProbeScheduler::effectiveMaxAge(const ProbeScheduleSettings &setti
 {
     const std::uint32_t n = std::max(1u, std::min(settings.budget, probeCount));
     const std::uint32_t sweep = (probeCount + n - 1) / n;
-    return std::max({settings.maxProbeAge, sweep, 1u});
+    return std::max({std::min(settings.maxProbeAge, kMaxProbeAgeLimit), sweep, 1u});
 }
 
 std::uint32_t ProbeScheduler::convergencePassesFor(std::uint32_t convergencePasses, float hysteresis) noexcept
@@ -182,12 +182,16 @@ void ProbeScheduler::selectByCamera(const ProbeScheduleSettings &settings, std::
         scores_[i] = static_cast<float>(ages_[i] + 1) / (falloff * falloff);
     }
     const auto better = [&](std::uint32_t a, std::uint32_t b) { return scores_[a] != scores_[b] ? scores_[a] > scores_[b] : a < b; };
-    // Échéance d'une sonde en attente : images (celle-ci comprise) avant qu'elle ne dépasse l'âge maximum (1 : maintenant).
-    const auto deadline = [&](std::uint32_t i) { return ages_[i] < maxAge ? maxAge - ages_[i] : 1u; };
+    // Échéance d'une sonde en attente : images (celle-ci comprise) avant qu'elle ne dépasse l'âge maximum (1 : maintenant). Au-delà
+    // de `horizon`, (k - 1) × n >= sondes : une échéance aussi lointaine n'oblige jamais à rien ; elles partagent la dernière case
+    // (tampon et boucle bornés par le nombre de sondes, pas par maxProbeAge).
+    const std::uint32_t horizon = std::min(maxAge, (count + n - 1) / n + 1);
+    const auto deadline = [&](std::uint32_t i) { return std::min(ages_[i] < maxAge ? maxAge - ages_[i] : 1u, horizon); };
 
     // 1. Échéances (EDF) : m = max_k (C(k) - (k - 1) × n), C(k) = sondes en attente d'échéance <= k. Prendre maintenant les m plus
     //    pressées garde, pour l'image suivante, C(k) <= k × n pour tout k : aucune échéance ne sera manquée.
-    buckets_.assign(std::size_t{maxAge} + 1, 0u);
+    buckets_.resize(std::size_t{horizon} + 1); // capacité gardée d'une image à l'autre
+    std::ranges::fill(buckets_, 0u);
     for (std::uint32_t i = 0; i < count; ++i)
     {
         if (pending(i))
@@ -199,7 +203,7 @@ void ProbeScheduler::selectByCamera(const ProbeScheduleSettings &settings, std::
     std::uint32_t threshold = 0; // plus petite échéance k telle que C(k) >= mandatory
     {
         std::uint64_t cumulative = 0;
-        for (std::uint32_t k = 1; k <= maxAge; ++k)
+        for (std::uint32_t k = 1; k <= horizon; ++k)
         {
             cumulative += buckets_[k];
             const std::uint64_t allowed = std::uint64_t{k - 1} * n;
@@ -209,7 +213,7 @@ void ProbeScheduler::selectByCamera(const ProbeScheduleSettings &settings, std::
             }
         }
         cumulative = 0;
-        for (std::uint32_t k = 1; k <= maxAge && mandatory > 0; ++k)
+        for (std::uint32_t k = 1; k <= horizon && mandatory > 0; ++k)
         {
             cumulative += buckets_[k];
             if (cumulative >= mandatory)

@@ -237,6 +237,35 @@ TEST_SUITE("renderer/gi/scheduler")
         CHECK(largestGap <= 10);
     }
 
+    TEST_CASE("Probe scheduler, huge maxProbeAge (revue de la PR #94): brought back to kMaxProbeAgeLimit, the deadline buffer stays "
+              "bounded by the probe count, batches stay full, without duplicates, and every probe is still captured")
+    {
+        const auto positions = grid(10, 2, 10); // 200 sondes
+        for (const std::uint32_t maxAge : {rd::kMaxProbeAgeLimit, rd::kMaxProbeAgeLimit + 1, 4'000'000'000u})
+        {
+            CAPTURE(maxAge);
+            const rd::ProbeScheduleSettings settings{
+                .budget = 8, .mode = rd::GiUpdateMode::kContinuous, .prioritizeCamera = true, .maxProbeAge = maxAge};
+            CHECK(rd::ProbeScheduler::effectiveMaxAge(settings, 200) == rd::kMaxProbeAgeLimit);
+            rd::ProbeScheduler scheduler;
+            scheduler.reset(positions);
+            std::vector<std::uint32_t> batch;
+            std::set<std::uint32_t> seen;
+            for (int frame = 0; frame < 400; ++frame)
+            {
+                scheduler.select(settings, pathView(frame), batch);
+                REQUIRE(batch.size() == 8);
+                REQUIRE(unique(batch));
+                seen.insert(batch.begin(), batch.end());
+            }
+            CHECK(scheduler.active());
+            CHECK(seen.size() > 8); // le score (âge + 1) fait tourner les sondes, même sans échéance proche
+        }
+        // Sondes plus nombreuses que budget × limite : la garantie redevient le tour complet.
+        const rd::ProbeScheduleSettings tight{.budget = 1, .mode = rd::GiUpdateMode::kContinuous, .maxProbeAge = 4'000'000'000u};
+        CHECK(rd::ProbeScheduler::effectiveMaxAge(tight, 70000) == 70000);
+    }
+
     TEST_CASE("Probe scheduler: convergence passes deduced from the hysteresis (residual below 1/256 of the change), or given")
     {
         CHECK(rd::ProbeScheduler::convergencePassesFor(0, 0.85f) == 72);

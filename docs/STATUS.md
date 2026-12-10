@@ -204,6 +204,13 @@ Branche `feat/M10-L6b-sondes-hybrides` (depuis `milestone/M10`, L1 à L8 compris
 | Coût GPU (minuteries du profileur, release, 125 sondes, 8 par image × 6 × 16², une sonde de reflet, 6 dessins, `convergencePasses` 8) | Fait | cas « GI M10-L6b GPU cost » : **scène immobile : 0 passe d'éclairage global sur 30 images (0 ms)** ; pendant une phase (126 images) : Vulkan 8,6 à 9,8 ms par image (captures, projection, reflet et préfiltrage), OpenGL 13 à 20 ms ; sous la même charge, le cas « GI GPU cost » de L6 donne Vulkan 5,3 ms et OpenGL 31 ms (L6 mesurait 2,4 ms et 6 ms machine libre) : temps indicatifs, GPU partagé et chargé |
 | Documentation | Fait | A136 (réponses 4 à 7, défauts), G960 à G966, G995 à G999, `docs/02` (REN-15), `src/renderer/README.md` ; site : `guides/rendu-3d/eclairage-global.md` (« Quand les sondes se mettent à jour »), `interne/renderer.md`, `reference/api-simple.md` ; `site/src/data/etat.json` régénéré (inchangé : Fait 69, Partiel 49, Absent 32) |
 
+Revue de la PR #94 (revuo) : `maxProbeAge` n'avait pas de borne haute alors qu'il dimensionnait le tampon des échéances et une
+boucle par image. Corrigé : `GiSettings::maxProbeAge` dans [1, `kMaxProbeAgeLimit` = 65 535] (sinon `kInvalidArgument`), et
+`ProbeScheduler` ramène l'âge à cette borne puis ne compte les échéances que jusqu'à ceil(sondes / budget) + 1 (au-delà, aucune
+n'oblige à rien) : tampon et boucle bornés par le nombre de sondes, tampon réutilisé d'une image à l'autre. Tests : cas « Probe
+scheduler, huge maxProbeAge » (65 535, 65 536 et 4 × 10⁹ : lots pleins, sans doublon) et refus par `setSettings` dans le cas « GI
+M10-L6b camera priority ».
+
 Défauts choisis : `updateMode = kOnChange`, `prioritizeCamera = true`, `maxProbeAge = 120` (2 s à 60 images/s), `convergencePasses = 0`
 (déduit : 72 passages à l'hystérésis 0,85). Plusieurs grilles : design de l'auteur noté (G966), pour M10 bis.
 

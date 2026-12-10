@@ -737,6 +737,15 @@ TEST_SUITE("renderer/gi/gpu")
             settings.probesPerFrame = 8;
             settings.maxProbeAge = 20; // 125 sondes / 8 = 16 images par tour : 20 tient
             rd::GiFeature &gi = scene.addGi(settings);
+            // Revue de la PR #94 : un âge maximum au-delà de kMaxProbeAgeLimit est refusé, les réglages d'avant restent.
+            rd::GiSettings huge = settings;
+            huge.maxProbeAge = rd::kMaxProbeAgeLimit + 1;
+            auto refused = gi.setSettings(huge);
+            REQUIRE_FALSE(refused.has_value());
+            CHECK((refused.error().code == core::ErrorCode::kInvalidArgument));
+            CHECK(gi.settings().maxProbeAge == 20);
+            huge.maxProbeAge = 0;
+            CHECK_FALSE(gi.setSettings(huge).has_value());
             REQUIRE(gi.setVolume(kCornellVolume).has_value());
             const rd::IrradianceVolumeLayout &layout = *gi.volume();
             const std::uint32_t count = layout.probeCount();

@@ -120,9 +120,9 @@ core::Result<> validate(const GiSettings &s)
     {
         return bad("reflectionProbesPerFrame must be 0 or 1");
     }
-    if (s.maxProbeAge < 1 || s.convergencePasses > 1000)
+    if (s.maxProbeAge < 1 || s.maxProbeAge > kMaxProbeAgeLimit || s.convergencePasses > 1000)
     {
-        return bad("maxProbeAge must be >= 1 and convergencePasses in [0, 1000]");
+        return bad("maxProbeAge must be in [1, kMaxProbeAgeLimit (65535)] and convergencePasses in [0, 1000]");
     }
     return {};
 }

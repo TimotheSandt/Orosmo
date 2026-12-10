@@ -97,7 +97,7 @@ struct GiSettings
     // D'abord les sondes proches de la caméra (et devant elle), avec la garantie `maxProbeAge` ; faux : tour à tour (L6, cuisson).
     bool prioritizeCamera = true;
     // Images au plus entre deux captures d'une sonde pendant une phase (120 : 2 s à 60 images/s) ; relevé à
-    // ceil(sondes / probesPerFrame) s'il est plus petit (intenable sinon). >= 1.
+    // ceil(sondes / probesPerFrame) s'il est plus petit (intenable sinon). Dans [1, kMaxProbeAgeLimit = 65535], sinon refusé.
     std::uint32_t maxProbeAge = 120;
     // Sondes de reflet.
     float reflectionIntensity = 1.0f;

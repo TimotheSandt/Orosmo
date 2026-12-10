@@ -32,6 +32,10 @@
 namespace orosmo::renderer
 {
 
+// Plus grand âge maximum accepté (images ; environ 18 min à 60 images/s). `GiSettings::maxProbeAge` au-delà est refusé
+// (kInvalidArgument) ; `ProbeScheduler` le ramène à cette borne.
+inline constexpr std::uint32_t kMaxProbeAgeLimit = 65535;
+
 enum class GiUpdateMode : std::uint8_t
 {
     kContinuous, // recapture sans fin (L6)
@@ -44,7 +48,7 @@ struct ProbeScheduleSettings
     GiUpdateMode mode = GiUpdateMode::kOnChange;
     std::uint32_t convergencePasses = 1; // kOnChange : captures de chaque sonde après un changement avant de se rendormir (>= 1)
     bool prioritizeCamera = true;
-    std::uint32_t maxProbeAge = 120;     // images ; relevé à ceil(sondes / budget) si plus petit (sinon intenable)
+    std::uint32_t maxProbeAge = 120;     // images ; ramené à kMaxProbeAgeLimit, relevé à ceil(sondes / budget) si plus petit
 };
 
 // Caméra de l'image : position, direction de visée (unitaire), unité de distance (la plus petite cellule de la grille).
@@ -81,7 +85,7 @@ class ProbeScheduler
     // Plus grand écart (images) entre deux captures d'une même sonde observé à la dernière image (âge + 1 des sondes prises) ; 0 sans
     // capture.
     std::uint32_t lastLargestGap() const noexcept { return lastLargestGap_; }
-    // Âge maximum réellement garanti : max(maxProbeAge, ceil(sondes / budget)).
+    // Âge maximum réellement garanti : max(min(maxProbeAge, kMaxProbeAgeLimit), ceil(sondes / budget)).
     static std::uint32_t effectiveMaxAge(const ProbeScheduleSettings &settings, std::uint32_t probeCount) noexcept;
     // Nombre de captures par sonde après un changement : `convergencePasses` s'il est donné, sinon (0) déduit de l'hystérésis
     // (voir GiSettings::convergencePasses).
@@ -101,7 +105,8 @@ class ProbeScheduler
     bool active_ = false;
     bool restartPasses_ = false; // `wake` pendant une phase : remise à zéro des passages à la prochaine sélection
     bool fresh_ = false;         // `wake` endormi ou `reset` : âges remis à zéro à la prochaine sélection
-    // Tampons réutilisés (aucune allocation par image une fois la taille atteinte).
+    // Tampons réutilisés (aucune allocation par image une fois la taille atteinte). `buckets_` : une case par échéance utile,
+    // au plus ceil(sondes / budget) + 2, quel que soit maxProbeAge.
     std::vector<std::uint32_t> buckets_;
     std::vector<std::uint32_t> candidates_;
     std::vector<float> scores_;

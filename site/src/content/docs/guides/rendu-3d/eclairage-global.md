@@ -98,7 +98,7 @@ if (!gi->stats().updating) { /* rien n'est capturé */ }
 `rd::GiSettings` (par `create` ou `setSettings`) : `intensity`, `probesPerFrame` (1 à 64), `captureResolution` (4 à 64),
 `hysteresis`, `normalBias` et `viewBias` (décalages qui évitent les taches, en part de la plus petite cellule),
 `depthSharpness`, `dynamicUpdates` (faux : plus aucune capture, données chargées), `updateMode`, `convergencePasses`,
-`prioritizeCamera`, `maxProbeAge` ; pour les reflets : `reflectionSize`,
+`prioritizeCamera`, `maxProbeAge` (1 à 65 535 images) ; pour les reflets : `reflectionSize`,
 `reflectionMipLevels`, `reflectionCaptureResolution`, `reflectionSamples`, `reflectionProbesPerFrame` (0 ou 1).
 `setEnabled(false)` éteint tout (image d'avant) ; `invalidate()` recapture tout ; `stats()` dit ce qui a été capturé
 (`probesCaptured`, `updating`, `pendingProbes`, `largestProbeGap`, `wakeups`…).
