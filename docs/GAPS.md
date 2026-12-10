@@ -1159,6 +1159,19 @@ Numéros réservés G1020 à G1024. REN-12a : `include/orosmo/assets/model.hpp` 
 | G1023 | Autres extensions de matériau ignorées | `KHR_materials_specular`, `iridescence`, `anisotropy`, `dispersion`, `diffuse_transmission`, `variants`, `pbrSpecularGlossiness` : ignorées, refus `kUnsupported` si elles sont requises. | Plus tard (proposé) |
 | G1024 | META 2 : un moteur plus ancien refuse | Un objet compilé par ce moteur porte une META de version 2 (même sans extension) : un moteur d'avant M10 bis L3 le refuse avec « recompilez les assets », au lieu de perdre en silence les réglages. Le conteneur (`formatVersion`) n'est pas changé ici, pour ne pas croiser M10 L7c-1. | Aucune (choix) |
 
+## Ajouts de M10 bis lot L2, profondeur de champ et flou de mouvement (G1030 à G1034)
+
+REN-20a (`feat/M10bis-L2-dof-motion-blur`) : `DepthOfFieldFeature` et `MotionBlurFeature` (`include/orosmo/renderer/camera_effects.hpp`,
+`src/renderer/README.md`, « Profondeur de champ et flou de mouvement »), noyau seulement. Numéros réservés : G1030 à G1034.
+
+| ID | Sujet | Détail | Jalon |
+| --- | --- | --- | --- |
+| G1030 | Profondeur de champ simplifiée | Bokeh circulaire seulement (pas de forme de diaphragme ni d'aberration), points lumineux non étalés (gather, pas de scatter de sprites), flou à demi-résolution (agrandi par un filtre bilatéral : un objet fin, de moins de deux pixels, peut garder un léger liseré), premier plan flou opaque sur sa propre surface (on ne voit pas le fond à travers le bord intérieur d'un objet proche, seulement autour), couleurs de plusieurs plans proches superposés pondérées sans tri, transparents lus à la profondeur des opaques derrière eux (docs/03 §11 bis). Pas de mise au point automatique. Un modèle simplifié (`focusDistance`, `focusRange`) s'ajouterait dans `depthOfFieldCoc` (A139 Q7, sans réponse). | Plus tard |
+| G1031 | Ciel sans flou de caméra | Le flou de mouvement lit l'AOV `motion`, que seuls les maillages écrivent : là où il n'y a pas de géométrie (ciel, fond effacé), le mouvement de la caméra ne floute rien, d'où un bord net entre un objet flouté par une rotation de la caméra et le ciel. Correction proposée : reconstruire le mouvement de caméra depuis la profondeur et `FrameData::prevViewProj` quand l'AOV vaut 0 sans géométrie (jitter du TAA à retirer). | Plus tard |
+| G1032 | Instances sans vecteur de mouvement | Les objets instanciés et pilotés par le GPU n'écrivent aucun AOV (G169) : ils ne sont pas floutés par leur mouvement ni par celui de la caméra. Leur profondeur est juste (profondeur de la scène, pas l'AOV) : la profondeur de champ les traite bien. | M10 bis L10 (avec G169) |
+| G1033 | Pas d'API simple ni d'option de la démo | Seul le noyau du renderer existe (`addCameraEffects`). `Game` / `Application` et les options `--dof` / `--motion-blur` de la démo viendront après la fusion de M10 L9 (fichiers `apps/demo` et `app/simple.hpp` modifiés ailleurs). Réglages exposés prévus : `focusDistance` et `aperture` (A139 Q7). | M10 bis (après L9) |
+| G1034 | Caméra orthographique sans profondeur de champ | Sans lentille, `DepthOfFieldFeature` ne déclare aucune passe quand la projection est orthographique (`lastCoc().scale` = 0). Metal (M9) non vérifié. | Plus tard |
+
 ## Ajouts de M10 bis lot L6, petits restes du rendu (G1040 à G1044)
 
 REN-19 et REN-05 (`feat/M10bis-L6-smaa-cone`) : SMAA complet (diagonales, coins, seuil prédiqué) et culling en cône des projecteurs

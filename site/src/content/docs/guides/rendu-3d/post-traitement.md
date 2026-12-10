@@ -1,6 +1,6 @@
 ---
 title: "HDR et post-traitement"
-description: "Passer la scène en HDR et ajouter tonemapping, bloom, exposition automatique, étalonnage par LUT et vignettage."
+description: "Passer la scène en HDR et ajouter tonemapping, bloom, exposition automatique, étalonnage par LUT, vignettage, profondeur de champ et flou de mouvement."
 sidebar:
   order: 7
   label: HDR et post-traitement
@@ -173,16 +173,66 @@ enregistré, la scène écrit les quatre sorties auxiliaires qu'il lit (normales
 Seul ce qui est à l'image est reflété, sans flou selon la rugosité ; les objets instanciés n'y participent pas
 ([État du projet](/projet/etat/), G916 à G921).
 
+## Profondeur de champ et flou de mouvement
+
+`rd::DepthOfFieldFeature` et `rd::MotionBlurFeature` (M10 bis L2, `orosmo/renderer/camera_effects.hpp`) imitent un appareil
+photo. Ils sont éteints par défaut et ne font pas partie de `addPostEffects` : `rd::addCameraEffects` les crée tous les deux,
+**après** le TAA et **avant** `addPostEffects`. Il n'y a pas encore de réglage dans l'API simple ni d'option de la démo.
+
+```cpp
+auto post = rd::PostContext::create(context);                   // RenderContext du programme
+auto taa = rd::addTemporalAntiAliasing(renderer, *post);        // facultatif
+auto camera = rd::addCameraEffects(renderer, *post);            // rend aussi la profondeur de la scène lisible
+auto fx = rd::addPostEffects(renderer, device, shaders, pipelines, shaderDir);
+
+rd::DepthOfFieldSettings &dof = camera->depthOfField->settings();
+dof.focusDistance = 5.0f;   // mise au point à 5 m
+dof.aperture = 1.4f;        // f/1.4 : beaucoup de flou
+camera->depthOfField->setEnabled(true);
+camera->motionBlur->setEnabled(true);  // obturateur ouvert la moitié de l'image (shutter 0,5)
+```
+
+**Profondeur de champ (depth of field).** Le flou suit une lentille mince (thin lens) : un point à la distance z fait sur le
+capteur un disque, le cercle de confusion (circle of confusion), dont le diamètre vaut `A · f · |z − S| / (z · (S − f))`, avec
+la mise au point S, la focale f et la pupille A = f / N. Devant la mise au point, le premier plan flou déborde sur ce qui est
+derrière lui ; derrière, le fond se fond sans baver sur un objet net. Le flou est calculé à demi-résolution.
+
+| Option (`DepthOfFieldSettings`) | Type | Défaut | Effet |
+| --- | --- | --- | --- |
+| `focusDistance` | `float` | `10` | Distance de mise au point (m), le long de l'axe de la vue. |
+| `aperture` | `float` | `2.8` | Ouverture en f-stop (N) : plus petite, plus de flou. |
+| `focalLength` | `float` | `0` | Focale (mm). 0 : déduite du champ de vision de la caméra et de `sensorHeight`. |
+| `sensorHeight` | `float` | `24` | Hauteur du capteur (mm) ; 24 : plein format. |
+| `maxCocRadius` | `float` | `16` | Rayon de flou maximal (pixels), 1 à 64. |
+| `sampleCount` | `uint32_t` | `48` | Échantillons par pixel de demi-résolution, 8 à 128. |
+
+Comme en photo, un grand angle a beaucoup de netteté : avec un champ de vision de 70° (focale de 17 mm), même f/1.4 floute peu.
+Un champ de vision étroit (16°, soit 85 mm) ou une `focalLength` explicite donnent un flou marqué.
+
+**Flou de mouvement (motion blur).** Par objet : chaque pixel est flouté le long de son déplacement depuis l'image précédente
+(vecteurs de mouvement de la scène), multiplié par `shutter`. Un objet qui avance de 20 pixels par image laisse une traînée de
+10 pixels avec `shutter` = 0,5, centrée sur sa position. Caméra et scène immobiles : image inchangée.
+
+| Option (`MotionBlurSettings`) | Type | Défaut | Effet |
+| --- | --- | --- | --- |
+| `shutter` | `float` | `0.5` | Part de l'intervalle entre deux images où l'obturateur est ouvert (0,5 : 180°), 0 à 1. |
+| `maxBlurPixels` | `float` | `32` | Longueur maximale de la traînée (pixels), 2 à 128. |
+| `sampleCount` | `uint32_t` | `16` | Échantillons le long du mouvement, 4 à 64. |
+
+Les objets instanciés n'ont pas encore de vecteur de mouvement : ils ne sont pas floutés (G1032). Le ciel n'est pas flouté par
+une rotation de la caméra (G1031).
+
 ## Ordre des effets
 
 L'ordre des passes est l'ordre d'enregistrement. `addPostEffects` enregistre : exposition automatique, bloom, tonemapping,
 étalonnage, vignettage. Enregistrez-le après les plugins qui complètent la scène (transparents, 2D dans le monde), après le
-TAA, et avant FXAA ou SMAA et l'interface (voir [Anticrénelage](/guides/rendu-3d/anticrenelage/)). La démo retire puis
+TAA et des effets de caméra (`addCameraEffects`), et avant FXAA ou SMAA et l'interface (voir
+[Anticrénelage](/guides/rendu-3d/anticrenelage/)). La démo retire puis
 réenregistre son plugin d'interface (`removeFeature`) pour qu'il reste le dernier.
 
 ## Limites
 
-- Pas de profondeur de champ, de flou de mouvement ni de mise à l'échelle du type FSR.
+- Pas de mise à l'échelle du type FSR. Profondeur de champ : bokeh circulaire seulement, sans points lumineux étalés (G1030).
 - Chaque effet qui relit la scène recopie son résultat (une copie plein écran par effet).
 - L'exposition automatique mesure toute l'image, sans pondération au centre.
 - Pas de sortie HDR vers l'écran (PQ, scRGB).

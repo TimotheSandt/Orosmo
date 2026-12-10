@@ -197,6 +197,28 @@ linéaire, composition dans `post.ssr.out`) et `post.ssr.copy` (retour dans la s
 (`ssrTraceLinear`, `ssrTraceHiZ`) testée sans GPU. Les maillages sans matériau PBR donnent leur rugosité et leur métal par
 `Mesh::setSurface` (bits libres du bloc du modèle, lus par `mesh.frag` pour l'AOV matériau).
 
+## Profondeur de champ et flou de mouvement
+
+`DepthOfFieldFeature` (`post.dof`) et `MotionBlurFeature` (`post.motion-blur`), M10 bis L2 (REN-20a), sont deux `PostEffect`
+enregistrés par `addCameraEffects` entre le TAA et `addPostEffects`, éteints par défaut. Ils lisent la **profondeur de la scène**
+(D32F reverse-Z, linéarisée avec `FrameData::proj` dans `camera_effects_common.glsl`) plutôt que l'AOV de profondeur linéaire :
+elle couvre aussi les objets instanciés et pilotés par le GPU (G169). `addCameraEffects` rend donc la profondeur échantillonnable
+(`SceneRenderer::setDepthAsTextureEnabled(true)`).
+
+- **Profondeur de champ** : `post.dof.setup` (demi-résolution : couleur et cercle de confusion signé du plus proche des 2×2),
+  `post.dof.tiles` et `post.dof.dilate` (cercle proche maximal par tuile de 16 pixels, étendu aux voisines), `post.dof.gather`
+  (deux sorties : champ proche des échantillons nettement devant le pixel, en scatter-as-gather avec couverture ; champ du
+  pixel, un fond plus loin borné), `post.dof.composite` (agrandissement bilatéral selon le cercle de confusion) et `post.dof.copy`. Le cercle de confusion vient d'une lentille mince ; `depthOfFieldCoc` est le seul endroit qui transforme les
+  réglages physiques en paramètres de shader, ce qui laisse la place à un modèle simplifié.
+- **Flou de mouvement** : `post.motion-blur.tiles-x` et `post.motion-blur.tiles` (TileMax séparable sur l'AOV `motion`),
+  `post.motion-blur.neighbor` (NeighborMax 3×3), `post.motion-blur.reconstruct` (échantillons le long du vecteur du voisinage,
+  parts tout ou rien selon la profondeur douce et les vitesses) et `post.motion-blur.copy`. Un voisinage immobile garde la couleur
+  exacte du pixel.
+
+Les références CPU (`thinLensCocDiameter`, `dofCocRadius`, `motionBlurVector`, `motionBlurTileMax`, `motionBlurNeighborMax`) sont
+testées sans GPU ; `tests/renderer/camera_effects_tests.cpp` vérifie aussi sur OpenGL et Vulkan la netteté du plan au point, le
+débordement du premier plan, l'image inchangée effets éteints ou scène immobile et la longueur de la traînée.
+
 ## Éclairage global par sondes
 
 `GiFeature` (`gi`, M10 L6) est un plugin du graphe. Il demande au renderer de garder les dessins opaques de l'image
