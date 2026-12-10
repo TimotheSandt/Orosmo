@@ -2299,6 +2299,8 @@ Entity Scene::spawnFile(const FileObject &file, GroupState *group, std::uint32_t
         (void)setDefaultAnimation(handle(made), o.defaultAnimation, o.defaultAnimationFade);
     if (o.glow) // API-40 : `material.glow` of the file (x, y, z : colour ; w : strength)
         (void)applyGlow(made, orosmo::core::Vec4{o.glow->x * o.glow->w, o.glow->y * o.glow->w, o.glow->z * o.glow->w, 1.0f});
+    if (o.emissiveLighting) // A133 (M10 bis L3) : `material.glow.emissiveLighting` of the file
+        setEmissiveLighting(made, true);
     return handle(made);
 }
 

@@ -58,6 +58,25 @@ Commandes (Linux) : construction sous le verrou (`make -j14 demo-test TEST_ARGS=
 `make check` vert (372 fichiers, 0 violation de couche, 0 infraction d'isolation, 167 en-têtes autonomes). Suite complète et
 ASan à la CI. Images avant/après : `OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -tc='REN-20a GPU cost*'`.
 
+## M10 bis lot L3 : extensions de matériau glTF en données, sans shader (REN-12a, G1020 à G1024)
+
+Branche `feat/M10bis-L3-materiaux-gltf` (depuis `milestone/M10bis`), 2026-12-10. Linux x64, g++ 13.3, Mesa, Intel Arc (OpenGL 4.6 et
+Vulkan 1.3 pour le seul cas GPU). Lancé avant la réponse de l'auteur à A139 : sûr et réversible, noms de la spec Khronos, **rien
+n'est rendu** (M10 bis L8 et L9).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Champs de `MaterialData` (défauts de Khronos) | Fait | `include/orosmo/assets/model.hpp` : `ClearcoatData`, `SheenData`, `TransmissionData`, `VolumeData` (`std::optional` : absente du fichier = `nullopt`), `MaterialData::ior` (`kDefaultIor` 1,5), `ParallaxData` ; `Model::validate` vérifie chaque carte ; cas « M10bis-L3 empty extension objects give the Khronos defaults… », « …validate checks every extension texture » |
+| Import `.gltf` / `.glb` | Fait | `src/assets/gltf_import.cpp` (`kSupportedExtensions` : 9 extensions, dont `KHR_materials_clearcoat`, `sheen`, `transmission`, `volume`, `ior`) ; cas « …a hand-written material modelled on the Khronos samples (car paint, attenuated glass, velvet) » (valeurs écrites à la main, extensions déclarées requises et acceptées) |
+| Export `.gltf` / `.glb`, aller-retour champ par champ | Fait | `src/assets/gltf_export.cpp` (`has_clearcoat`… ; `extensionsUsed` par cgltf ; ior écrit s'il diffère de 1,5 ; distance infinie omise ; parallaxe jamais écrite) ; cas « …round-trip field by field through .glb and .gltf » (deux matériaux, cartes sur `TEXCOORD_0` et `TEXCOORD_1`, échelle de `clearcoatNormalTexture`, ré-export stable), « …parallax is never written to glTF… » |
+| Extension requise inconnue refusée | Fait | cas « …an unknown required extension is still refused… » (`KHR_materials_iridescence` requise : `kUnsupported` qui la nomme ; requise à côté d'une comprise : seule l'inconnue est nommée ; non requise : lue) ; cas existant « errors: … unsupported required extension » vert |
+| Clés `*.object.json` | Fait | `include/orosmo/assets/object_desc.hpp` : `material.clearcoat`, `sheen`, `transmission`, `volume`, `ior` (facteurs de Khronos sans le préfixe), `material.parallax` (`heightMap`, `heightScale`, `parallaxMinSteps`, `parallaxMaxSteps`), `material.glow.emissiveLighting` (A133) ; fusion feuille par feuille, `ResolvedObject::materialExtras` / `heightMap` / `emissiveLighting`, `sameGeometry` ; cas « …every field is read… », « …clear errors with the field path… » (19 erreurs avec leur chemin, 3 avertissements), « …merge leaf by leaf… » |
+| `.asset` : META version 2, lecture de la version 1 | Fait | `src/assets/object_asset.cpp` (`kObjectMetaVersion`, extensions dans la structure d'un modèle cuit, `material` et `heightMap` des formes et des objets animés, `emissiveLighting`, `applyMaterialExtras`) ; cas « …survive compilation, development loading agrees » (`compileObject` / `loadObject` et `loadObjectSource` : mêmes matériaux ; mêmes octets à la recompilation), « …a shape keeps its material settings… », « …a META of version 1 (before this lot) is still read, a newer one is refused » (forme écrite à la main en version 1 ; maillage compilé puis META ramenée à 1) |
+| A133 appliquée par l'API simple | Fait | `Scene::spawnFile` (`src/app/simple.cpp`) appelle `setEmissiveLighting` ; cas GPU « M10bis-L3 material.glow.emissiveLighting of an object file (A133) : JSON and .asset ; absent : no » (OpenGL et Vulkan, JSON et `.asset`, validation à 0) |
+| Image inchangée (règle 2) | Fait (par le code) | aucun fichier de `src/renderer/`, `shaders/`, ni `src/assets/render_model.cpp` touché (`git diff --stat origin/milestone/M10bis`) : le rendu ne lit pas les nouveaux champs (G1020) |
+| Tests et contrôles | Fait | `apps/demo/bin/tests/tests -ts=assets/material_ext` : 11 cas, 509 assertions ; `-ts=assets/gltf,assets/object_desc,assets/object_asset,assets/object_open,assets/asset_build,assets/preload_asset,assets/bake` : 74 cas, 2093 assertions ; `-tc='API-22*,API-40*,API-41*,*REN-43*'` : 36 cas ; `-ts='assets/pbr*,assets/render_model*'` : 13 cas ; `make check` OK ; build release sans avertissement. Suite complète et ASan : en CI |
+| Documentation | Fait | `docs/FORMATS.md` (glTF, META 2), `src/assets/README.md`, `docs/GAPS.md` G1020 à G1024 (G932 mis à jour), `docs/02` REN-12 et REN-43 ; site : `guides/contenus/objets-et-groupes.md`, `guides/contenus/gltf.md`, `reference/formats.md` |
+
 ## M10 lot L8 : ombres dédiées sous toutes les lumières, cadre de la pose, cache (A80, G620 à G623)
 
 Branche `feat/M10-L8-ombres-dediees` (depuis `milestone/M10`), 2026-12-09. Linux x64, g++ 13.3, Mesa 26.1.6, Intel Arc (MTL, Xe KMD),
