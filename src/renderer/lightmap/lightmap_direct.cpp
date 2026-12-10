@@ -4,7 +4,7 @@
 // ces opérations. Tests : tests/renderer/lightmap_tracer_tests.cpp (suite « lightmap/tracer »).
 #include "orosmo/renderer/lightmap_tracer.hpp"
 
-#include "lightmap_sampling.hpp"
+#include "lightmap_lights.hpp"
 
 #include "orosmo/renderer/area_light.hpp"
 #include "orosmo/renderer/forward_plus.hpp"
@@ -54,25 +54,6 @@ constexpr std::array<glm::vec2, kDiskLightSides> kUnitPolygon = {{
 // Convolution par le cosinus / π des bandes SH (1, 2/3, 1/4) : radiance = coefficient d'irradiance / bande.
 constexpr std::array<float, 9> kInverseBands = {1.0f, 1.5f, 1.5f, 1.5f, 4.0f, 4.0f, 4.0f, 4.0f, 4.0f};
 
-struct Receiver
-{
-    glm::vec3 position;
-    glm::vec3 normal;
-    glm::vec3 origin; // position décalée (rayons d'ombre)
-};
-
-// Nombres aléatoires d'un point pour le direct (rebond 0) : paire (dimension, dimension + 1) de l'échantillon.
-struct Sampler
-{
-    std::uint64_t seed;
-    std::uint32_t point;
-
-    glm::vec2 jitter(std::uint32_t sample, std::uint32_t dimension) const noexcept
-    {
-        return {hashedRandom(seed, point, 0u, sample, dimension), hashedRandom(seed, point, 0u, sample, dimension + 1u)};
-    }
-};
-
 bool visible(const TriangleBvh &bvh, const glm::vec3 &origin, const glm::vec3 &direction, float tMax) noexcept
 {
     return !bvh.anyHit(BvhRay{.origin = origin, .tMax = tMax, .direction = direction});
@@ -95,7 +76,7 @@ float spotCone(const Light &light, const glm::vec3 &toLight) noexcept
     return angle >= light.outerCone ? 1.0f : 0.0f;
 }
 
-glm::vec3 pointOrSpot(const LightmapLight &source, const TriangleBvh &bvh, const Receiver &r, const LightmapSettings &settings,
+glm::vec3 pointOrSpot(const LightmapLight &source, const TriangleBvh &bvh, const Receiver &r, std::uint32_t samples,
                       const Sampler &sampler, std::uint32_t dimension) noexcept
 {
     const Light &light = source.light;
@@ -132,9 +113,9 @@ glm::vec3 pointOrSpot(const LightmapLight &source, const TriangleBvh &bvh, const
     orthonormalBasis(-toLight, t, b);
     float total = 0.0f;
     float seen = 0.0f;
-    for (std::uint32_t i = 0; i < settings.directSamples; ++i)
+    for (std::uint32_t i = 0; i < samples; ++i)
     {
-        const glm::vec2 uv = stratifiedSample(i, settings.directSamples, sampler.jitter(i, dimension));
+        const glm::vec2 uv = stratifiedSample(i, samples, sampler.jitter(i, dimension));
         const glm::vec2 d = concentricDisk(uv.x, uv.y) * radius;
         const glm::vec3 target = light.position + t * d.x + b * d.y;
         const glm::vec3 toTarget = target - r.origin;
@@ -152,7 +133,7 @@ glm::vec3 pointOrSpot(const LightmapLight &source, const TriangleBvh &bvh, const
     return total > 0.0f ? unshadowed * (seen / total) : glm::vec3(0.0f);
 }
 
-glm::vec3 directional(const LightmapLight &source, const TriangleBvh &bvh, const Receiver &r, const LightmapSettings &settings,
+glm::vec3 directional(const LightmapLight &source, const TriangleBvh &bvh, const Receiver &r, std::uint32_t samples,
                       const Sampler &sampler, std::uint32_t dimension) noexcept
 {
     const Light &light = source.light;
@@ -182,9 +163,9 @@ glm::vec3 directional(const LightmapLight &source, const TriangleBvh &bvh, const
     orthonormalBasis(toSun, t, b);
     float total = 0.0f;
     float seen = 0.0f;
-    for (std::uint32_t i = 0; i < settings.directSamples; ++i)
+    for (std::uint32_t i = 0; i < samples; ++i)
     {
-        const glm::vec2 uv = stratifiedSample(i, settings.directSamples, sampler.jitter(i, dimension));
+        const glm::vec2 uv = stratifiedSample(i, samples, sampler.jitter(i, dimension));
         const glm::vec2 d = concentricDisk(uv.x, uv.y);
         const float rho2 = glm::dot(d, d);
         const float cosTheta = 1.0f - rho2 * oneMinusCosMax;
@@ -250,7 +231,7 @@ float polygonFormFactor(std::span<const glm::vec3> polygon, const glm::vec3 &nor
     return std::abs(sum) * (0.5f * kInvPi);
 }
 
-glm::vec3 areaLight(const LightmapLight &source, const TriangleBvh &bvh, const Receiver &r, const LightmapSettings &settings,
+glm::vec3 areaLight(const LightmapLight &source, const TriangleBvh &bvh, const Receiver &r, std::uint32_t samples,
                     const Sampler &sampler, std::uint32_t dimension) noexcept
 {
     const Light &light = source.light;
@@ -297,9 +278,9 @@ glm::vec3 areaLight(const LightmapLight &source, const TriangleBvh &bvh, const R
     // Part visible : points de la surface (disque réel ou rectangle), poids cos θ_récepteur cos θ_lumière / r².
     float total = 0.0f;
     float seen = 0.0f;
-    for (std::uint32_t i = 0; i < settings.directSamples; ++i)
+    for (std::uint32_t i = 0; i < samples; ++i)
     {
-        const glm::vec2 uv = stratifiedSample(i, settings.directSamples, sampler.jitter(i, dimension));
+        const glm::vec2 uv = stratifiedSample(i, samples, sampler.jitter(i, dimension));
         glm::vec2 local;
         if (disk)
         {
@@ -336,39 +317,12 @@ glm::vec3 areaLight(const LightmapLight &source, const TriangleBvh &bvh, const R
     return total > 0.0f ? unshadowed * (seen / total) : glm::vec3(0.0f);
 }
 
-// Radiance du ciel dans la direction `d` : ambiante + environnement (irradiance / π ÷ bande), bornée à 0.
-glm::vec3 skyRadiance(const glm::vec3 &ambient, const LightmapSky &sky, bool environment, const glm::vec3 &d) noexcept
-{
-    glm::vec3 value = ambient;
-    if (environment)
-    {
-        const std::array<float, 9> y = shBasis(d);
-        glm::vec3 e(0.0f);
-        for (std::size_t k = 0; k < 9; ++k)
-        {
-            e += sky.environment[k] * (y[k] * kInverseBands[k]);
-        }
-        value += glm::max(e, glm::vec3(0.0f));
-    }
-    return value;
-}
-
 glm::vec3 skyLight(const LightmapScene &scene, const TriangleBvh &bvh, const Receiver &r, const LightmapSettings &settings,
                    const Sampler &sampler, std::uint32_t dimension) noexcept
 {
-    glm::vec3 ambient = scene.sky.ambient;
-    for (const LightmapLight &l : scene.lights)
-    {
-        if (l.light.type == LightType::kAmbient)
-        {
-            ambient += l.light.color * l.light.strength;
-        }
-    }
-    bool environment = false;
-    for (const glm::vec3 &c : scene.sky.environment)
-    {
-        environment = environment || c != glm::vec3(0.0f);
-    }
+    const SkyModel model = skyModel(scene);
+    const glm::vec3 &ambient = model.ambient;
+    const bool environment = model.environment;
     // Sans ombre : ambiante + irradiance / π de l'environnement à la normale (comme `ShIrradiance::evaluate`).
     glm::vec3 unshadowed = ambient;
     if (environment)
@@ -395,7 +349,7 @@ glm::vec3 skyLight(const LightmapScene &scene, const TriangleBvh &bvh, const Rec
     {
         const glm::vec2 uv = stratifiedSample(i, settings.environmentSamples, sampler.jitter(i, dimension));
         const glm::vec3 direction = cosineHemisphere(r.normal, t, b, uv.x, uv.y);
-        const glm::vec3 radiance = skyRadiance(ambient, scene.sky, environment, direction);
+        const glm::vec3 radiance = skyRadiance(model, scene.sky, direction);
         if (!(radiance.x > 0.0f || radiance.y > 0.0f || radiance.z > 0.0f))
         {
             continue;
@@ -416,6 +370,67 @@ glm::vec3 skyLight(const LightmapScene &scene, const TriangleBvh &bvh, const Rec
 
 } // namespace
 
+namespace lightmap_detail
+{
+
+SkyModel skyModel(const LightmapScene &scene) noexcept
+{
+    SkyModel model;
+    model.ambient = scene.sky.ambient;
+    for (const LightmapLight &l : scene.lights)
+    {
+        if (l.light.type == LightType::kAmbient)
+        {
+            model.ambient += l.light.color * l.light.strength;
+        }
+    }
+    for (const glm::vec3 &c : scene.sky.environment)
+    {
+        model.environment = model.environment || c != glm::vec3(0.0f);
+    }
+    return model;
+}
+
+glm::vec3 skyRadiance(const SkyModel &model, const LightmapSky &sky, const glm::vec3 &d) noexcept
+{
+    glm::vec3 value = model.ambient;
+    if (model.environment)
+    {
+        const std::array<float, 9> y = shBasis(d);
+        glm::vec3 e(0.0f);
+        for (std::size_t k = 0; k < 9; ++k)
+        {
+            e += sky.environment[k] * (y[k] * kInverseBands[k]);
+        }
+        value += glm::max(e, glm::vec3(0.0f));
+    }
+    return value;
+}
+
+glm::vec3 lightsAt(const LightmapScene &scene, const TriangleBvh &bvh, const Receiver &r, std::uint32_t samples, const Sampler &sampler,
+                   std::uint32_t firstDimension) noexcept
+{
+    glm::vec3 sum(0.0f);
+    std::uint32_t dimension = firstDimension;
+    for (const LightmapLight &source : scene.lights)
+    {
+        switch (source.light.type)
+        {
+            case LightType::kPoint:
+            case LightType::kSpot: sum += pointOrSpot(source, bvh, r, samples, sampler, dimension); break;
+            case LightType::kDirectional: sum += directional(source, bvh, r, samples, sampler, dimension); break;
+            case LightType::kRect:
+            case LightType::kDisk: sum += areaLight(source, bvh, r, samples, sampler, dimension); break;
+            case LightType::kAmbient: // ajoutée au ciel
+            case LightType::kNone: break;
+        }
+        dimension += 2;
+    }
+    return sum;
+}
+
+} // namespace lightmap_detail
+
 core::Result<> LightmapSettings::validate() const
 {
     const auto samplesOk = [](std::uint32_t n) { return n >= 1 && n <= 65536; };
@@ -430,6 +445,10 @@ core::Result<> LightmapSettings::validate() const
     if (!samplesOk(directSamples) || !samplesOk(indirectSamples) || !samplesOk(environmentSamples) || bounces > 16)
     {
         return makeError(ErrorCode::kInvalidArgument, "LightmapSettings: samples in [1, 65536], bounces at most 16");
+    }
+    if (!(backfaceTolerance >= 0.0f && backfaceTolerance <= 1.0f))
+    {
+        return makeError(ErrorCode::kInvalidArgument, "LightmapSettings: backfaceTolerance in [0, 1]");
     }
     return {};
 }
@@ -465,32 +484,18 @@ glm::vec3 lightmapDirect(const LightmapScene &scene, const TriangleBvh &bvh, con
     r.position = point.position;
     r.normal = point.normal / length;
     r.origin = offsetOrigin(r.position, r.normal);
-    const Sampler sampler{settings.seed, pointIndex};
-    glm::vec3 sum(0.0f);
-    std::uint32_t dimension = 0;
-    for (const LightmapLight &source : scene.lights)
-    {
-        switch (source.light.type)
-        {
-            case LightType::kPoint:
-            case LightType::kSpot: sum += pointOrSpot(source, bvh, r, settings, sampler, dimension); break;
-            case LightType::kDirectional: sum += directional(source, bvh, r, settings, sampler, dimension); break;
-            case LightType::kRect:
-            case LightType::kDisk: sum += areaLight(source, bvh, r, settings, sampler, dimension); break;
-            case LightType::kAmbient: // ajoutée au ciel
-            case LightType::kNone: break;
-        }
-        dimension += 2;
-    }
+    const Sampler sampler{.seed = settings.seed, .point = pointIndex, .bounce = 0, .sample = 0};
+    const glm::vec3 sum = lightsAt(scene, bvh, r, settings.directSamples, sampler, 0);
+    const auto dimension = static_cast<std::uint32_t>(2 * scene.lights.size());
     return sum + skyLight(scene, bvh, r, settings, sampler, dimension);
 }
 
-core::Result<> CpuLightmapTracer::bake(const LightmapScene &scene, std::span<const LightmapSurfacePoint> points, const LightmapSettings &settings,
-                                       std::span<glm::vec3> radiance)
+core::Result<> CpuLightmapTracer::bake(const LightmapScene &scene, std::span<const LightmapSurfacePoint> points,
+                                       const LightmapSettings &settings, std::span<glm::vec3> radiance, std::span<std::uint8_t> validity)
 {
-    if (radiance.size() != points.size())
+    if (radiance.size() != points.size() || (!validity.empty() && validity.size() != points.size()))
     {
-        return makeError(ErrorCode::kInvalidArgument, "CpuLightmapTracer::bake: radiance and points differ in size");
+        return makeError(ErrorCode::kInvalidArgument, "CpuLightmapTracer::bake: radiance or validity and points differ in size");
     }
     if (points.size() > std::numeric_limits<std::uint32_t>::max())
     {
@@ -505,7 +510,17 @@ core::Result<> CpuLightmapTracer::bake(const LightmapScene &scene, std::span<con
     {
         return std::unexpected(bvh.error());
     }
-    const auto one = [&](std::size_t i) { radiance[i] = lightmapDirect(scene, *bvh, points[i], static_cast<std::uint32_t>(i), settings); };
+    // Chaque point écrit ses deux cases. `bounces` = 0 : le direct seul, octet pour octet celui de L7c-3 (pas d'ajout de 0).
+    const auto one = [&](std::size_t i) {
+        const auto index = static_cast<std::uint32_t>(i);
+        const glm::vec3 direct = lightmapDirect(scene, *bvh, points[i], index, settings);
+        const LightmapIndirect indirect = lightmapIndirect(scene, *bvh, points[i], index, settings);
+        radiance[i] = settings.bounces > 0 ? direct + indirect.radiance : direct;
+        if (!validity.empty())
+        {
+            validity[i] = indirect.valid ? 1 : 0;
+        }
+    };
     if (tasks_ != nullptr)
     {
         tasks_->parallelFor(points.size(), 64, one);

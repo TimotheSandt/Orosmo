@@ -198,6 +198,12 @@ TEST_SUITE("lightmap/tracer")
         bad = {};
         bad.bounces = 17;
         CHECK_FALSE(bad.validate().has_value());
+        CHECK(byDefault.backfaceTolerance == 0.9f); // Lightmap Parameters d'Unity
+        bad = {};
+        bad.backfaceTolerance = 1.5f;
+        CHECK_FALSE(bad.validate().has_value());
+        bad.backfaceTolerance = std::numeric_limits<float>::quiet_NaN();
+        CHECK_FALSE(bad.validate().has_value());
         // Refusés aussi par la cuisson.
         const rd::LightmapScene scene;
         rd::CpuLightmapTracer tracer;
@@ -206,6 +212,8 @@ TEST_SUITE("lightmap/tracer")
         CHECK((tracer.bake(scene, points, bad, radiance).error().code == core::ErrorCode::kInvalidArgument));
         std::vector<glm::vec3> wrongSize(2);
         CHECK((tracer.bake(scene, points, {}, wrongSize).error().code == core::ErrorCode::kInvalidArgument));
+        std::vector<std::uint8_t> wrongMask(2);
+        CHECK((tracer.bake(scene, points, {}, radiance, wrongMask).error().code == core::ErrorCode::kInvalidArgument));
         CHECK(tracer.bake(scene, points, {}, radiance).has_value());
     }
 
@@ -546,6 +554,7 @@ TEST_SUITE("lightmap/tracer")
         const std::vector<rd::LightmapSurfacePoint> points = checksumPoints();
         rd::LightmapSettings settings = samples(16, 16);
         settings.seed = 0x5eed;
+        settings.bounces = 0; // L7c-4 : sans rebond, la cuisson rend exactement le direct de L7c-3 (même somme figée)
         const auto bake = [&](core::TaskSystem *tasks) {
             std::vector<glm::vec3> radiance(points.size(), glm::vec3(-1.0f));
             rd::CpuLightmapTracer tracer(tasks);
