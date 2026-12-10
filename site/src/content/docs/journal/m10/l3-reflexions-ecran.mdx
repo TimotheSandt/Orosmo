@@ -1,0 +1,110 @@
+---
+title: "M10 · L3 : réflexions écran"
+description: "Lot L3 du jalon M10 : les surfaces lisses reflètent ce qui est à l'image (SSR), par une marche Hi-Z ou linéaire, avec repli sur l'environnement."
+sidebar:
+  order: 3
+  label: "L3 · Réflexions écran"
+---
+
+import Comparaison from '../../../../components/doc/Comparaison.astro';
+import Mesures from '../../../../components/doc/Mesures.astro';
+import avant from '../../../../assets/journal/m10/l3-ssr-avant.webp';
+import apres from '../../../../assets/journal/m10/l3-ssr-apres.webp';
+
+Lot fusionné dans `milestone/M10` le 2026-12-09 (PR #82). Identifiant : REN-15 (première moitié).
+
+## Ce qui change
+
+Avant ce lot, une surface brillante ne reflétait que l'environnement (le ciel de l'IBL), jamais les objets de la scène. Les
+**réflexions écran** (*screen-space reflections*, SSR) ajoutent le reflet de ce qui est à l'image :
+
+```cpp
+game.enableReflections(ReflectionQuality::High);   // avant run : Low (16 pas), Medium (32, défaut), High (64)
+
+void start() override
+{
+    plane({.size = {14, 1, 14}, .color = Color::grey, .roughness = 0.08f, .metallic = 1.0f});   // sol presque miroir
+    cube({.position = {0, 0.7f, 0}, .color = Color::red}).setRoughness(0.4f);
+}
+```
+
+- `game.setReflections(bool)` et `game.setReflectionStrength(force)` marchent à tout moment.
+- Les formes ont une rugosité (`roughness`, 0 miroir à 1 mat) et un caractère métallique (`metallic`) : `Shape::roughness`,
+  `Entity::setRoughness`, `setMetallic`.
+- Côté renderer : l'effet `SsrFeature` (`orosmo/renderer/ssr.hpp`), après l'IBL et avant le bloom ; côté façade :
+  `Application::enableReflections`.
+- Rien n'est ajouté sans `enableReflections` : l'image d'avant, au pixel près.
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Un cube rouge, une sphère bleue et un poteau jaune sur un sol métallique gris presque miroir : le sol ne reflète pas les objets."
+  altApres="La même scène : le sol reflète le cube rouge, la sphère bleue et le poteau jaune sous chacun d'eux."
+  avantNom="Sans réflexions"
+  apresNom="enableReflections(High)"
+>
+  Un sol métallique de rugosité 0,08 sous trois formes, éclairées par le soleil. À gauche, sans `enableReflections` ; à
+  droite, qualité haute (64 pas). Vulkan, 960 × 540.
+</Comparaison>
+
+{/* Capture (images réelles du moteur, sans retouche ; site/README.md, « Journal de développement ») :
+    OROSMO_JOURNAL_DIR=<dossier> ENGINE_TEST_BACKENDS=vulkan apps/demo/bin/tests/tests --no-skip --test-suite=journal/gpu
+    --test-case='*M10-L3*' (scène : tests/journal/m10_captures_tests.cpp), puis, dans site/ :
+    node scripts/journal-images.mjs <dossier> src/assets/journal/m10 --prefixe m10- */}
+
+## Comment ça marche
+
+Pour chaque pixel assez lisse, le shader calcule la direction réfléchie et **suit le rayon dans l'image** : à chaque pas, il
+compare la profondeur du rayon à celle de la scène (sorties auxiliaires de profondeur linéaire et de normales). Quand le rayon
+passe derrière une surface, il l'a touchée : la couleur de l'image à cet endroit est le reflet.
+
+- **Marche Hi-Z** : une pyramide de profondeurs minimales (passe de calcul `post.ssr.hiz`) permet de sauter de grands espaces
+  vides ; c'est la marche par défaut si le GPU a des shaders de calcul (`Capabilities`). Sinon, **marche linéaire** à pas
+  fixes. Les deux touchent le même pixel, à 2 près (test).
+- **Fondus** : le reflet s'éteint près des bords de l'image, avec la rugosité et avec la distance, pour cacher les rayons qui
+  sortent de l'image.
+- **Repli** : un rayon qui ne touche rien laisse le reflet de l'environnement (IBL), et depuis le lot L6 celui des sondes de
+  reflet.
+
+## Performances
+
+<Mesures
+  gpu="Intel Arc (Mesa 26.1.6), release"
+  resolution="1280 × 720"
+  methode="minuteries GPU du profileur par passe, 64 pas par rayon"
+  source="docs/STATUS.md, M10 lot L3 (cas « SSR GPU cost… »)"
+  partage
+>
+
+| Passe | Vulkan | OpenGL |
+| --- | --- | --- |
+| Marche linéaire | 2,13 ms | 2,03 ms |
+| Marche Hi-Z | 1,46 ms | 1,50 ms |
+| Pyramide Hi-Z (calcul) | 0,45 ms | non mesurée (G921) |
+| Recopie dans la scène | 0,15 ms | 0,09 à 0,11 ms |
+| Passe de scène, pour comparer | 0,33 ms | 0,41 ms |
+
+</Mesures>
+
+Les lots L1 à L3 ont été menés en même temps sur la même machine, dont le GPU servait aussi à d'autres tests : valeurs
+indicatives, à refaire au repos (lot L9). Tant que l'effet
+est enregistré, même éteint, la passe de scène écrit quatre sorties auxiliaires de plus.
+
+## Limites
+
+- Seul ce qui est à l'image est reflété : rien de ce qui est hors du cadre, derrière la caméra ou caché (G916 ; les sondes de
+  reflet du lot L6 comblent en partie).
+- Reflet net, sans flou selon la rugosité ni accumulation temporelle (G917).
+- Les objets instanciés ne sont ni réfléchissants ni reflétés : l'API simple dessine chaque forme seule quand les réflexions
+  sont demandées (G918).
+- Composition approchée sur les matériaux simples (G919) ; réglé avant `run`, formes simples seulement (G920) ; coût et
+  plateformes (G921).
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md). Guide :
+[Post-traitement, réflexions écran](/guides/rendu-3d/post-traitement/).
+
+## Preuves
+
+Suite `renderer/ssr` (réglages, pyramide, deux marches de référence sur CPU, fondus) ; cas GPU « SSR on a mirror floor… » (le
+rouge du cube apparaît dans le sol, pas sans l'effet) et « SSR with IBL… » (repli à 2/255), OpenGL et Vulkan ;
+`tests/app/simple_reflection_tests.cpp`. Détail : `docs/STATUS.md`, « M10 lot L3 ».

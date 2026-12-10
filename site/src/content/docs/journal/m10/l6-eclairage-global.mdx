@@ -1,0 +1,115 @@
+---
+title: "M10 · L6 : éclairage global par sondes"
+description: "Lot L6 du jalon M10 : la lumière rebondit grâce à une grille de sondes d'irradiance et des sondes de reflet, sans matériel de ray tracing."
+sidebar:
+  order: 6
+  label: "L6 · Éclairage global"
+---
+
+import Comparaison from '../../../../components/doc/Comparaison.astro';
+import Mesures from '../../../../components/doc/Mesures.astro';
+import avant from '../../../../assets/journal/m10/l6-gi-avant.webp';
+import apres from '../../../../assets/journal/m10/l6-gi-apres.webp';
+
+Lot fusionné dans `milestone/M10` le 2026-12-09 (PR #86). Identifiant : REN-15 (seconde moitié ; Partiel, à valider par
+l'auteur). Méthode choisie par l'auteur avant le code : grille de sondes dynamique, sans ray tracing matériel.
+
+## Ce qui change
+
+Avant ce lot, la lumière ne rebondissait pas : ce qu'une lampe n'atteignait pas directement ne recevait que l'ambiante, une
+couleur uniforme. Un mur rouge ne teintait pas le sol à son pied. L'**éclairage global** (*global illumination*) le fait :
+
+```cpp
+game.enableGlobalIllumination(GlobalIlluminationQuality::Medium);   // avant run : Low, Medium (défaut), High
+
+void start() override
+{
+    irradianceVolume({-3, 0, -3}, {3, 3, 3}, 0.6f);   // une grille de sondes dans la pièce, tous les 60 cm au plus
+    reflectionProbe({0, 1.5f, 0}, {6, 3, 6});          // ce qui brille reflète la pièce
+}
+```
+
+- Dans la boîte de `irradianceVolume` (l'« Irradiance Volume » de Blender, le « Light Probe Group » d'Unity), ce qu'un objet
+  reçoit (soleil, lampes, ciel, objets lumineux du lot L5) éclaire ses voisins dans sa couleur. Dehors, l'ambiante comme avant.
+- `reflectionProbe` : les formes brillantes de sa boîte reflètent la pièce, même ce qui est hors de l'écran ; les réflexions
+  écran du lot L3 s'en servent pour les rayons perdus.
+- `game.setGlobalIllumination(bool)` à tout moment. Sans `enableGlobalIllumination`, rien ne change.
+- Côté renderer : `GiFeature` (`orosmo/renderer/gi_feature.hpp`, `probe_volume.hpp`) ; sauvegarde et chargement des données
+  (formats « OGIV » et « OGIR »), qui servent au précalcul du lot L7.
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Une boîte ouverte en haut et devant, mur gauche rouge, mur droit vert, fond et sol blancs, deux blocs blancs, éclairée par une lampe : le fond et le sol restent blancs ou gris."
+  altApres="La même boîte : le sol rosit près du mur rouge, le fond verdit près du mur vert, l'ombre des blocs est moins noire."
+  avantNom="Ambiante seule"
+  apresNom="Éclairage global"
+>
+  Une boîte de Cornell ouverte en haut et devant, éclairée par une lampe ombrée près du haut, grille de sondes tous les 60 cm
+  au plus. À gauche, sans
+  éclairage global ; à droite, `enableGlobalIllumination(High)` après 90 images (la grille a convergé). Vulkan, 960 × 540.
+</Comparaison>
+
+{/* Capture (images réelles du moteur, sans retouche ; site/README.md, « Journal de développement ») :
+    OROSMO_JOURNAL_DIR=<dossier> ENGINE_TEST_BACKENDS=vulkan apps/demo/bin/tests/tests --no-skip --test-suite=journal/gpu
+    --test-case='*M10-L6*' (scène : tests/journal/m10_captures_tests.cpp), puis, dans site/ :
+    node scripts/journal-images.mjs <dossier> src/assets/journal/m10 --prefixe m10- */}
+
+## Comment ça marche
+
+- **Sondes** : une grille régulière de points, la même sur toutes les machines. À chaque image, quelques sondes (4, 8 ou 16
+  selon la qualité) regardent la scène en six petites vues (16 × 16 pixels) : le ciel, les objets éclairés par les lumières et
+  leurs ombres, leur émission, et la grille de l'image précédente, ce qui ajoute un rebond à chaque passage.
+- **Stockage** : chaque sonde garde la lumière reçue en harmoniques sphériques d'ordre 2 (comme l'IBL), et une petite carte
+  octaédrique des distances aux objets.
+- **Pas de fuite** : avec ces distances (test de Chebyshev, comme DDGI), une sonde n'éclaire un point que si elle le « voit » ;
+  la lumière ne traverse pas un mur épais.
+- **Hystérésis** : chaque capture se mélange à l'ancienne valeur (85 % gardés) : la lumière suit ce qui bouge en quelques
+  passages, sans scintiller.
+- **Lecture** : les matériaux remplacent leur ambiante par la grille, interpolée entre les huit sondes voisines.
+
+Les captures sont des rendus ordinaires (rastérisation), la projection et le préfiltrage des reflets des shaders de calcul :
+sans `Capabilities::compute`, l'effet refuse proprement.
+
+## Performances
+
+<Mesures
+  gpu="Intel Arc (Mesa, Xe KMD), release"
+  resolution="8 sondes par image, six vues de 16 × 16, 6 objets"
+  methode="minuteries GPU du profileur par passe"
+  source="docs/STATUS.md, M10 lot L6 (cas « GI GPU cost »)"
+  partage
+>
+
+| Passe | Vulkan | OpenGL |
+| --- | --- | --- |
+| Captures des sondes | 0,21 ms | 4,1 à 5,6 ms (G962) |
+| Projection (calcul) | 0,65 ms | non isolée par les requêtes de temps |
+| Capture d'une sonde de reflet | 0,12 ms | 0,61 ms |
+| Préfiltrage du reflet (calcul) | 0,70 à 1,38 ms | 0,90 à 1,16 ms |
+| Passe de scène, pour comparer | 0,09 ms | 0,28 ms |
+
+</Mesures>
+
+Le coût grandit avec le nombre d'objets (chaque vue les redessine) et le budget de sondes par image, pas avec la taille de la
+grille. L'écart entre OpenGL et Vulkan sur les captures n'est pas encore expliqué (19 ms avant une première correction). Le lot
+a été mené en même temps que d'autres sur le même GPU : valeurs indicatives, à refaire au repos (lot L9).
+
+## Limites
+
+- Sondes fixes ; un mur plus mince que le décalage de lecture peut laisser passer un peu de lumière (G960).
+- Seuls les objets dessinés seuls sont vus par les sondes : pas les instances, foules ni transparents ; l'API simple dessine
+  donc chaque forme seule (G961).
+- Coût des captures, sans culling par face (G962) ; diffus seulement, avec un léger retard (G963).
+- Coutures possibles sur un miroir parfait, une sonde de reflet recapturée par image (G964) ; une grille par scène (G966).
+- Shaders de calcul exigés (G965) ; Metal non vérifié (G967) ; format de données simple (G968).
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md). Guide :
+[Éclairage global](/guides/rendu-3d/eclairage-global/).
+
+## Preuves
+
+Suites `renderer/probe-volume` (placement, visibilité, interpolation, projection, hystérésis, sauvegarde ; sans GPU) et
+`renderer/gi/gpu` (OpenGL et Vulkan : boîte de Cornell, le sol rosit près du mur rouge et verdit près du vert ; mur épais sans
+fuite ; sphère miroir qui reflète la pièce ; données relues, même image) ; `tests/app/simple_gi_tests.cpp`. Démo inchangée au
+pixel près. Détail : `docs/STATUS.md`, « M10 lot L6 ».

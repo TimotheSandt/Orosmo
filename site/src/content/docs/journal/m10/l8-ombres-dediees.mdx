@@ -1,0 +1,108 @@
+---
+title: "M10 · L8 : ombres dédiées sous toutes les lumières"
+description: "Lot L8 du jalon M10 : un objet important a sa propre image d'ombre sous le soleil, les projecteurs et les ponctuelles ; cadre qui suit la pose, cache et budget."
+sidebar:
+  order: 8
+  label: "L8 · Ombres dédiées"
+---
+
+import Comparaison from '../../../../components/doc/Comparaison.astro';
+import Mesures from '../../../../components/doc/Mesures.astro';
+import avant from '../../../../assets/journal/m10/l8-dediee-avant.webp';
+import apres from '../../../../assets/journal/m10/l8-dediee-apres.webp';
+
+Lot fusionné dans `milestone/M10` le 2026-12-09 (PR #85). Suite des ombres dédiées de l'API simple (A80, G620 à G623).
+
+## Ce qui change
+
+Depuis l'API simple, `setShadow(Shadow::Dedicated)` donnait à un objet important sa propre image d'ombre, bien plus nette que
+celle qu'il partage avec toute la scène, mais **sous le soleil seulement**. Ce lot l'étend :
+
+```cpp
+game.enableShadows();
+Entity heros = model("heros.glb");
+heros.setShadow(Shadow::Dedicated);   // ou setShadowImportance(ShadowImportance::Hero)
+spotLight({-9, 10, 3}, {0.9f, -1, -0.3f}, 55.0f);   // l'ombre dédiée vaut aussi sous un projecteur ou une ponctuelle
+```
+
+- **Toutes les lumières ombrées** : sous un projecteur ou une ponctuelle, l'objet a une vue en perspective depuis la lumière,
+  cadrée sur lui.
+- **Foules, `ObjectSet`, maillages partagés** : le réglage est propre à chaque entité, même quand plusieurs partagent un
+  maillage ; un membre de foule à ombre dédiée projette par une copie posée de son modèle. Côté renderer :
+  `ShadowFeature::setObjectDedicated` pour un objet d'un `ObjectSet`.
+- **Cadre qui suit la pose** : pour un modèle animé, l'image est cadrée sur la pose de chaque image (`anim::poseBounds`), plus
+  sur la pose de repos agrandie de 50 % : un bras tendu n'est plus coupé.
+- **Cache et budget** : une image dédiée n'est redessinée que si l'objet, sa pose ou la lumière bougent.
+- **Avertissement** : une seule ligne dans le journal quand des tailles d'ombre sont réduites pour tenir dans l'atlas (et non
+  une par image).
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Un tabouret en bois sous un projecteur lointain : son ombre au sol est une tache floue, les pieds n'y apparaissent presque pas."
+  altApres="Le même tabouret : l'ombre de l'assise est nette et les trois pieds fins y dessinent des traits précis."
+  avantNom="Ombre ordinaire"
+  apresNom="Shadow::Dedicated"
+>
+  Un tabouret (assise et pieds de 5 cm) sous un projecteur placé à 14 m, ouvert à 55°, qualité d'ombre moyenne. À gauche,
+  l'ombre ordinaire : l'image du projecteur couvre tout son cône. À droite, chaque pièce a son image dédiée de 1024 × 1024,
+  cadrée sur elle. Vulkan, 960 × 540.
+</Comparaison>
+
+{/* Capture (images réelles du moteur, sans retouche ; site/README.md, « Journal de développement ») :
+    OROSMO_JOURNAL_DIR=<dossier> ENGINE_TEST_BACKENDS=vulkan apps/demo/bin/tests/tests --no-skip --test-suite=journal/gpu
+    --test-case='*M10-L8*' (scène : tests/journal/m10_captures_tests.cpp), puis, dans site/ :
+    node scripts/journal-images.mjs <dossier> src/assets/journal/m10 --prefixe m10- */}
+
+## Comment ça marche
+
+- Pour chaque objet dédié et chaque lumière ombrée qui l'atteint (portée, cône), le moteur demande une vue de l'atlas
+  d'ombres. Le soleil prend une vue orthographique ; une lumière locale, une perspective depuis sa position qui enserre la
+  sphère de l'objet (`fitSphereFromPoint`). Une lumière trop proche de l'objet, ou dedans, garde l'ombre ordinaire.
+- Les vues ordinaires de cette lumière ne dessinent plus l'objet : il n'est pas compté deux fois. Pour chaque lumière locale
+  ombrée, le shader des matériaux (`shadow_receiver.glsl`) consulte aussi les ombres dédiées locales.
+- **Cache** : la vue n'est redessinée que si sa matrice ou l'empreinte d'un de ses objets change (déplacement, pose d'un
+  modèle animé). Une première image sort du budget de mises à jour par image ; les suivantes y entrent.
+- Les images dédiées font 1024 × 1024 et ne sont jamais réduites ; sans place dans l'atlas, l'objet garde l'ombre ordinaire.
+
+## Performances
+
+<Mesures
+  gpu="Intel Arc (Mesa 26.1.6), release"
+  resolution="1280 × 720, réglages par défaut, huit boules de 1024 redessinées à chaque image"
+  methode="minuteries GPU du profileur, attente après chaque image, 40 images par cas, médiane des 10 dernières"
+  source="docs/STATUS.md, M10 lot L8 (cas « Dedicated shadows GPU cost… »)"
+  partage
+>
+
+| Passe | Vulkan (3 passages) | OpenGL (4 passages) |
+| --- | --- | --- |
+| Atlas, huit boules dans les quatre cascades seules | 1,3 à 3,1 ms | 1,0 à 2,8 ms |
+| Atlas, avec les huit images dédiées | 3,9 à 7,8 ms | 2,3 à 7,5 ms |
+| Surcoût des images dédiées | + 2,6 à 4,8 ms | + 1,4 à 4,7 ms |
+| Surcoût de la passe de scène qui les lit | + 1,0 à 2,7 ms | + 0,5 à 3,1 ms |
+
+</Mesures>
+
+Soit 0,2 à 0,6 ms par image dédiée de 1024 redessinée. Immobiles, les objets ne redessinent rien : seule la lecture reste. Les
+temps ont varié du simple au triple d'un passage à l'autre, d'autres suites de tests tournant sur le même GPU (G944) : à
+refaire au repos (lot L9).
+
+## Limites
+
+- Foules : une copie du modèle par membre à ombre dédiée (mémoire, skinning) (G940).
+- Maillage partagé : les entités à ombre ordinaire projettent encore depuis la dernière d'entre elles (G941).
+- Lumière dans l'objet ou trop proche : ombre ordinaire ; une mise à jour différée par le budget garde l'ancienne ombre (G942).
+- Cadre d'un modèle animé un peu plus large que nécessaire (G943).
+- Vérifié sous Linux seulement ; coût mesuré sur un GPU chargé (G944).
+- Les ombres dédiées des lumières locales n'ont pas encore la pénombre variable du lot L4 (G951).
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md). Guide :
+[Ombres, ombres dédiées](/guides/rendu-3d/ombres/).
+
+## Preuves
+
+`tests/renderer/shadow_tests.cpp` (cadrage `fitSphereFromPoint` sans GPU ; ombre dédiée sous un projecteur et une ponctuelle,
+OpenGL et Vulkan ; `ObjectSet` ; cache ; avertissement unique), `tests/app/simple_shadow_dedicated_tests.cpp` (deux formes
+pareilles, réglage par entité ; bras animé dont l'ombre n'est plus coupée), suite `anim/pose-bounds`. La démo garde la même
+image au pixel près. Détail : `docs/STATUS.md`, « M10 lot L8 ».

@@ -1,0 +1,104 @@
+---
+title: "M10 · L7 : éclairage précalculé (en relecture)"
+description: "Lot L7 du jalon M10, en relecture (PR #89) : les sondes d'éclairage global sont cuites une fois, écrites dans un fichier et relues sans calcul ; lumières Baked sans coût en jeu."
+sidebar:
+  order: 7
+  label: "L7 · Éclairage précalculé"
+  badge:
+    text: En relecture
+    variant: caution
+---
+
+import Mesures from '../../../../components/doc/Mesures.astro';
+
+:::caution
+Ce lot est en relecture (PR #89, branche `feat/M10-L7-eclairage-precalcule`) : il n'est pas encore dans `milestone/M10`
+et peut changer avant sa fusion. Cette entrée est écrite d'après la documentation de la branche (2026-12-10).
+:::
+
+Identifiant : REN-16 (Partiel, à valider par l'auteur ; lightmaps non faites).
+
+## Ce qui change
+
+L'éclairage global du [lot L6](/journal/m10/l6-eclairage-global/) recalcule la lumière en continu. Quand la scène et ses
+lumières ne bougent pas, on peut la **cuire** (*bake*) une fois, hors du jeu, en plusieurs rebonds, puis **relire** le
+résultat : aucune capture en jeu, et des lumières qui ne coûtent plus rien. C'est le « Baked Global Illumination » d'Unity et
+le « Build Lighting » d'Unreal, ici avec les sondes seulement.
+
+```cpp
+game.enableBakedLighting();                            // avant run
+
+void start() override
+{
+    sunLight({-0.6f, -1, -0.2f}).setLightMode(LightMode::Baked);
+    irradianceVolume({-3, 0, -3}, {3, 3, 3}, 1.5f);   // les sondes à cuire
+    bakedLighting("lighting/piece.oglight");           // le fichier, relatif au dossier des assets
+}
+```
+
+1. **Cuire** : lancer le jeu avec `--bake-lighting` (de préférence `--headless`). La première scène qui déclare un fichier est
+   cuite, le fichier est écrit, et le programme s'arrête.
+2. **Jouer** : sans l'option, le fichier est relu au démarrage de la scène ; rien n'est capturé.
+
+Chaque lumière a un mode, avec les noms d'Unity (et, entre parenthèses, d'Unreal) :
+
+| Mode | En temps réel | Dans les données cuites |
+| --- | --- | --- |
+| `Realtime` (*Movable*), défaut | direct et ombre | rien |
+| `Mixed` (*Stationary*) | direct et ombre | ses rebonds |
+| `Baked` (*Static*) | rien, aucun coût | son direct et ses rebonds |
+
+Sans `enableBakedLighting`, `bakedLighting` et `setLightMode` ne changent rien à l'image. Côté renderer : `GiBake`,
+`applyBakedLighting`, fichier « OGBL » (`orosmo/renderer/baked_lighting.hpp`).
+
+## Comment ça marche
+
+- **Rebonds** : la grille de sondes est capturée plusieurs fois en entier (4 rebonds par défaut), sans hystérésis ; chaque
+  passe voit la grille de la passe d'avant et ajoute un rebond. Les sondes de reflet sont capturées ensuite, sous la grille
+  finale.
+- **Lumières `Baked`** : leur direct est ajouté aux sondes qui les voient (même test de visibilité qu'à la lecture). En jeu,
+  elles sont envoyées vides au GPU et n'ont plus d'ombre.
+- **Relecture** : la grille et les sondes de reflet sont envoyées telles quelles. Le chargement marche même sans shaders de
+  calcul (G965 levé) ; cuire les demande toujours.
+- **Déterminisme** : deux cuissons de la même scène sur la même machine donnent les mêmes octets (vérifié sous Vulkan et
+  OpenGL).
+
+## Comparaison et performances
+
+Pas d'image avant / après pour ce lot : relue, la grille cuite donne la même image que la grille dynamique convergée du
+lot L6 (écart 0/255 aux points vérifiés par le test), donc la comparaison du lot L6 vaut ici. Ce qui change est le coût en
+jeu (aucune capture, lumières `Baked` gratuites), pas l'image. Une capture de la scène cuite sera ajoutée après la fusion, si
+l'auteur la veut.
+
+<Mesures
+  gpu="Intel Arc (Mesa 26.1.6)"
+  resolution="boîte de Cornell, 125 sondes, six vues de 16 × 16, 6 objets"
+  methode="durée de la cuisson complète, 8 rebonds en 16 images"
+  source="docs/STATUS.md de la branche, M10 lot L7 (cas « Baked lighting: baked, saved and reloaded… »)"
+  partage
+>
+
+| Mesure | Vulkan | OpenGL |
+| --- | --- | --- |
+| Cuisson complète | 610 à 665 ms | 920 à 1020 ms |
+| Captures de sondes en jeu après chargement | aucune | aucune |
+
+</Mesures>
+
+## Limites
+
+- Pas de *lightmaps* : pas d'ombre nette cuite (G970) ; le direct d'une lumière `Baked` est doux, à la résolution de la grille
+  (G971).
+- Déterminisme vérifié sur une machine seulement (G972) ; une scène par exécution de `--bake-lighting` (G973).
+- Les lumières `Realtime` ne rebondissent plus quand les données sont chargées (G974) ; les instances ne lisent pas la grille
+  (G975) ; le fichier ne vérifie pas qu'il correspond encore à la scène (G976) ; Metal non vérifié (G977).
+
+Numéros G de la branche : `docs/GAPS.md`, G970 à G977 (après la fusion :
+[`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md)). Le guide « Éclairage précalculé » arrive
+avec la fusion ; en attendant : [Éclairage global](/guides/rendu-3d/eclairage-global/).
+
+## Preuves (sur la branche)
+
+Suite `renderer/baked-lighting` (rôle de chaque lumière, direct cuit, fichier « OGBL » et fichiers abîmés refusés) et
+`renderer/baked-lighting/gpu` (cuit, sauvé, rechargé : écart 0/255 avec la grille dynamique convergée ; deux cuissons, mêmes
+octets ; chargement sans compute) ; `tests/app/simple_baked_lighting_tests.cpp`. La démo garde la même image au pixel près.
