@@ -25,7 +25,10 @@
 //   - `subsamples` × `subsamples` sous-échantillons par texel donnent la couverture (part du texel dans les triangles de
 //     l'instance) ; un texel touché par un triangle minuscule est valide même avec une couverture nulle ;
 //   - un texel touché par deux charts d'une même instance est marqué `kLightmapTexelShared` (les UV2 n'ont pas assez de marge à
-//     cette taille, G1008) et compté dans `sharedTexels`.
+//     cette taille, G1008) et compté dans `sharedTexels` ;
+//   - chart du texel (M10 L7c-5) : triangles reliés par des sommets partagés (une couture d'UV2 dédouble les sommets), numérotées
+//     0, 1, 2… dans l'ordre de leur premier triangle ; un texel partagé garde la première chart qui l'a touché. Le couple (objet,
+//     chart) est la frontière que la dilatation et le débruitage ne traversent jamais (lightmap_denoise.hpp).
 //
 // Déterminisme (règle 9) : entiers et opérations IEEE (+ − × ÷ √) seulement, `-ffp-contract=off`, tri stable, aucune somme
 // partagée entre threads (chaque instance écrit son rectangle) : mêmes octets avec 1 ou N threads et sur toutes les plateformes.
@@ -54,6 +57,7 @@ namespace orosmo::renderer
 {
 
 inline constexpr std::uint32_t kLightmapNoObject = 0xFFFFFFFFu; // texel vide de `LightmapGBuffer::objects`
+inline constexpr std::uint32_t kLightmapNoChart = 0xFFFFFFFFu;  // texel vide de `LightmapGBuffer::charts`
 inline constexpr std::uint32_t kLightmapMaxSubsamples = 8;      // sous-échantillons par axe et par texel, au plus
 
 // Bits de `LightmapGBuffer::flags`.
@@ -126,6 +130,7 @@ struct LightmapGBuffer
     std::vector<glm::vec3> positions;   // monde ; 0 hors des texels valides
     std::vector<glm::vec3> normals;     // monde, unitaires ; 0 hors des texels valides
     std::vector<std::uint32_t> objects; // indice de l'instance, ou kLightmapNoObject
+    std::vector<std::uint32_t> charts;  // chart dans l'instance (0, 1… : ordre du premier triangle), ou kLightmapNoChart (L7c-5)
     std::vector<float> coverage;        // part couverte, multiple de 1 / subsamples², dans [0, 1]
     std::vector<std::uint8_t> flags;    // kLightmapTexelValid, kLightmapTexelShared
     // Texels valides dans l'ordre (page, y, x) et leurs points : l'entrée de `LightmapTracer::bake`, radiance[i] pour texels[i].

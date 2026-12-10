@@ -120,7 +120,8 @@ void rasterizeInstance(const LightmapAtlasInstance &instance, std::uint32_t obje
     const std::uint32_t size = rect.size;
     std::vector<Candidate> texels(static_cast<std::size_t>(size) * size);
 
-    // Charts : triangles reliés par des sommets partagés (une couture dédouble les sommets).
+    // Charts : triangles reliés par des sommets partagés (une couture dédouble les sommets), numérotées dans l'ordre de leur premier
+    // triangle (L7c-5 : `LightmapGBuffer::charts`).
     std::vector<std::uint32_t> parent(instance.positions.size());
     for (std::uint32_t i = 0; i < parent.size(); ++i)
         parent[i] = i;
@@ -129,6 +130,14 @@ void rasterizeInstance(const LightmapAtlasInstance &instance, std::uint32_t obje
         const std::uint32_t a = root(parent, instance.indices[t]);
         parent[root(parent, instance.indices[t + 1])] = a;
         parent[root(parent, instance.indices[t + 2])] = a;
+    }
+    std::vector<std::uint32_t> chartOfRoot(parent.size(), kNoTriangle);
+    std::uint32_t charts = 0;
+    for (std::size_t t = 0; t < instance.indices.size(); t += 3)
+    {
+        std::uint32_t &chart = chartOfRoot[root(parent, instance.indices[t])];
+        if (chart == kNoTriangle)
+            chart = charts++;
     }
 
     const double scale = static_cast<double>(size);
@@ -167,7 +176,7 @@ void rasterizeInstance(const LightmapAtlasInstance &instance, std::uint32_t obje
             std::swap(p[1], p[2]); // sens anti-horaire pour les tests
             swapped = true;
         }
-        const std::uint32_t chart = root(parent, instance.indices[t]);
+        const std::uint32_t chart = chartOfRoot[root(parent, instance.indices[t])];
         const glm::dvec2 lo = glm::min(p[0], glm::min(p[1], p[2]));
         const glm::dvec2 hi = glm::max(p[0], glm::max(p[1], p[2]));
         const auto first = [&](double v) { return static_cast<std::uint32_t>(std::max(0.0, std::floor(v))); };
@@ -229,6 +238,7 @@ void rasterizeInstance(const LightmapAtlasInstance &instance, std::uint32_t obje
                 normal = unit(glm::cross(world[1] - world[0], world[2] - world[0]));
             out.normals[index] = normal;
             out.objects[index] = object;
+            out.charts[index] = texel.chart;
             int covered = 0;
             for (std::uint64_t m = texel.mask; m != 0; m &= m - 1)
                 ++covered;
@@ -279,6 +289,7 @@ core::Result<LightmapGBuffer> rasterizeLightmapGBuffer(std::span<const LightmapA
     out.positions.assign(count, glm::vec3(0.0f));
     out.normals.assign(count, glm::vec3(0.0f));
     out.objects.assign(count, kLightmapNoObject);
+    out.charts.assign(count, kLightmapNoChart);
     out.coverage.assign(count, 0.0f);
     out.flags.assign(count, 0);
     out.sharedTexels.assign(instances.size(), 0);
