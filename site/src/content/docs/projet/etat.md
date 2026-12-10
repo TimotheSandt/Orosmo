@@ -37,11 +37,11 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | H. Scène et simulation | 6 | 4 | 0 | 0 | 2 hors moteur |
 | I. Interface et langage `.cui` | 13 | 9 | 4 | 0 | |
 | J. Logique de jeu rechargeable | 7 | 7 | 0 | 0 | |
-| K. Voxels et ray tracing | 5 | 0 | 0 | 4 | 1 incompatible |
+| K. Voxels et ray tracing | 5 | 0 | 1 | 4 | |
 | L. Outils, qualité, construction | 11 | 1 | 8 | 0 | 2 archivés |
 | M. Modules et addons | 9 | 0 | 0 | 9 | |
 | N. Site et déploiement | 5 | 1 | 3 | 1 | |
-| Total | 169 | 69 | 48 | 33 | 11 archivés, 7 hors moteur, 1 incompatible |
+| Total | 169 | 69 | 49 | 33 | 11 archivés, 7 hors moteur |
 
 ## Jalons livrés
 
@@ -94,6 +94,8 @@ Chaque ligne cite l'identifiant de la checklist.
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
 - Interface : thèmes avec des tailles encore en dur dans certains widgets (UI-07), rendu économe sans cache par couche (UI-13).
 - Outils (TOOL-03, TEST, DOC-01, BLD-01, BLD-02) : le parcours est vérifié sous Linux seulement.
+- Ray tracing (EXT-03, M10 bis lot L1) : structures d'accélération et ray queries matérielles dans le RHI, Vulkan seulement et
+  à la demande ([RHI](/interne/rhi/#ray-queries-et-structures-daccélération)) ; le repli logiciel et le guide d'addon viendront au lot L7.
 
 ## Absent
 
