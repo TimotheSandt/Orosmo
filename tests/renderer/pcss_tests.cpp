@@ -1,7 +1,8 @@
-// M10 L4 (REN-09) : pénombre variable (PCSS). Partie CPU (formules de la pénombre, dichotomie de la recherche des bloqueurs, disque de
-// Vogel, bande de garde des faces de cube, taille de la source) sans GPU ; partie GPU (ShadowFeature et shadow_receiver.glsl) sur
-// chaque backend : la pénombre s'élargit avec la distance au bloqueur et avec la taille de la source (projecteur, soleil, lumière de
-// surface), une ponctuelle ne fuit pas aux arêtes du cube, éteinte rien ne change, coût GPU mesuré par les minuteries du profileur.
+// M10 L4 (REN-09) : pénombre variable (PCSS). Partie CPU (formules de la pénombre, moyenne des bloqueurs de la recherche (M10 L4b),
+// disque de Vogel, bande de garde des faces de cube, taille de la source) sans GPU ; partie GPU (ShadowFeature et shadow_receiver.glsl)
+// sur chaque backend : la pénombre a la largeur que donne la profondeur moyenne des bloqueurs, s'élargit avec la distance au bloqueur
+// et avec la taille de la source (projecteur, soleil, lumière de surface), chaque lumière garde sa taille, une ponctuelle ne fuit pas
+// aux arêtes du cube, éteinte rien ne change, coût GPU mesuré par les minuteries du profileur.
 #include <doctest/doctest.h>
 
 #include "renderer/repo_paths.hpp"
@@ -26,6 +27,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -69,32 +71,54 @@ TEST_SUITE("shadows-pcss")
         CHECK(std::isinf(rd::pcssOrthoHeight(0.0f, 3.0f, 0.05f)));
     }
 
-    TEST_CASE("PCSS blocker search: the binary search finds the median penumbra of the blockers; none : 0 ; same steps as the shader")
+    TEST_CASE("PCSS blocker search (M10 L4b): average depth of the blockers read in the atlas; none : lit ; perspective depth read back")
     {
-        // Un seul bloqueur plan qui donne w* texels : la dichotomie de 4 pas sur [0, 16] le trouve à 16 / 2^5 près.
-        for (const float wanted : {0.3f, 2.0f, 5.5f, 9.0f, 15.0f})
+        // Profondeur de l'atlas d'un projecteur (celle que compare le récepteur) et retour à la distance : aller-retour exact.
+        const float nearPlane = 0.5f;
+        const float farPlane = 20.0f;
+        const auto atlasDepth = [&](float d) { return farPlane * (d - nearPlane) / (d * (farPlane - nearPlane)); };
+        for (const float d : {0.5f, 1.0f, 4.0f, 7.9f, 19.0f})
         {
-            const auto plane = [wanted](float w) { return w < wanted ? 1.0f : 0.0f; };
-            CHECK(std::abs(rd::pcssMedianPenumbra(plane, 1.0f, 16.0f) - wanted) <= 16.0f / 32.0f + 1e-5f);
+            CHECK(rd::pcssPerspectiveLinearDepth(atlasDepth(d), nearPlane, farPlane) == doctest::Approx(d).epsilon(1e-5));
         }
-        // Deux bloqueurs, 70 % à 2 texels et 30 % à 12 : la médiane est celle de la majorité.
-        const auto two = [](float w) { return (w < 2.0f ? 0.7f : 0.0f) + (w < 12.0f ? 0.3f : 0.0f); };
-        CHECK(std::abs(rd::pcssMedianPenumbra(two, 1.0f, 16.0f) - 2.0f) <= 0.5f);
-        // Bloqueurs partiels (la moitié de la zone) : la médiane se mesure parmi eux seulement.
-        const auto half = [](float w) { return w < 6.0f ? 0.5f : 0.0f; };
-        CHECK(std::abs(rd::pcssMedianPenumbra(half, 0.5f, 16.0f) - 6.0f) <= 0.5f);
-        CHECK(rd::pcssMedianPenumbra(half, 0.0f, 16.0f) == 0.0f); // aucun bloqueur
-        CHECK(rd::pcssMedianPenumbra(half, 0.5f, 0.0f) == 0.0f);  // aucune pénombre possible
+        CHECK(rd::pcssPerspectiveLinearDepth(0.0f, nearPlane, farPlane) == doctest::Approx(nearPlane));
+        CHECK(rd::pcssPerspectiveLinearDepth(1.0f, nearPlane, farPlane) == doctest::Approx(farPlane));
 
-        // Chaîne complète d'un projecteur, comme le shader : seuil de profondeur de chaque pas = pcssPerspectiveBlocker, échantillons
-        // comparés à ce seuil. Bloqueur à 4 m, récepteur à 8 m : la pénombre médiane retrouvée est celle de la formule.
+        // Un bloqueur plan à 4 m au-dessus d'un récepteur à 8 m : sa profondeur exacte (plus de pas de dichotomie).
+        const std::vector<glm::vec2> plane = {{4.0f, 8.0f}, {4.0f, 8.0f}, {8.0f, 8.0f}, {4.0f, 8.0f}};
+        REQUIRE(rd::pcssAverageBlockerDepth(plane).has_value());
+        CHECK(*rd::pcssAverageBlockerDepth(plane) == doctest::Approx(4.0f));
+        // Deux bloqueurs, 70 % à 2 m et 30 % à 6 m : la moyenne (3,2 m), pas la médiane (2 m).
+        std::vector<glm::vec2> two(7, glm::vec2(2.0f, 8.0f));
+        two.insert(two.end(), 3, glm::vec2(6.0f, 8.0f));
+        CHECK(*rd::pcssAverageBlockerDepth(two) == doctest::Approx(3.2f));
+        // Les échantillons éclairés (lus derrière le récepteur ou à sa profondeur) ne comptent pas dans la moyenne.
+        const std::vector<glm::vec2> half = {{5.0f, 8.0f}, {9.0f, 8.0f}, {8.0f, 8.0f}, {3.0f, 8.0f}};
+        CHECK(*rd::pcssAverageBlockerDepth(half) == doctest::Approx(4.0f));
+        // Récepteur incliné : chaque échantillon a sa propre profondeur de récepteur (plan sous lui).
+        const std::vector<glm::vec2> slope = {{6.0f, 7.0f}, {6.0f, 5.0f}, {2.0f, 9.0f}};
+        CHECK(*rd::pcssAverageBlockerDepth(slope) == doctest::Approx(4.0f));
+        // Aucun bloqueur : éclairé (le shader sort sans filtrer) ; aucune lecture non plus.
+        CHECK_FALSE(rd::pcssAverageBlockerDepth(std::vector<glm::vec2>{{9.0f, 8.0f}, {8.0f, 8.0f}}).has_value());
+        CHECK_FALSE(rd::pcssAverageBlockerDepth(std::span<const glm::vec2>{}).has_value());
+
+        // Chaîne complète d'un projecteur, comme le shader : profondeurs de l'atlas comparées à celle du récepteur, moyenne des
+        // bloqueurs relus en distance, pénombre de la formule. Source de 0,5 m, récepteur à 8 m, bloqueurs à 3 et 5 m (moitié chacun).
         const float radius = 0.5f;
         const float texelAt1m = 0.01f;
         const float receiver = 8.0f;
-        const float blockerDepth = 4.0f;
-        const auto beyond = [&](float w) { return blockerDepth < rd::pcssPerspectiveBlocker(radius, receiver, w, texelAt1m) ? 1.0f : 0.0f; };
-        const float expected = rd::pcssPerspectivePenumbra(radius, receiver, blockerDepth, texelAt1m);
-        CHECK(std::abs(rd::pcssMedianPenumbra(beyond, 1.0f, 16.0f) - expected) <= 0.5f);
+        std::vector<glm::vec2> chain;
+        for (const float stored : {atlasDepth(3.0f), atlasDepth(5.0f), atlasDepth(9.0f), atlasDepth(3.0f), atlasDepth(5.0f)})
+        {
+            if (stored < atlasDepth(receiver)) // la comparaison du shader, dans l'atlas
+            {
+                chain.emplace_back(rd::pcssPerspectiveLinearDepth(stored, nearPlane, farPlane), receiver);
+            }
+        }
+        REQUIRE(chain.size() == 4u);
+        const float average = *rd::pcssAverageBlockerDepth(chain);
+        CHECK(average == doctest::Approx(4.0f).epsilon(1e-4));
+        CHECK(rd::pcssPerspectivePenumbra(radius, receiver, average, texelAt1m) == doctest::Approx(6.25f).epsilon(1e-3));
         // Rayon du filtre : au moins celui du PCF, au plus le maximum.
         CHECK(rd::pcssFilterRadius(0.2f, 1.0f, 8.0f) == 1.0f);
         CHECK(rd::pcssFilterRadius(5.0f, 1.0f, 8.0f) == 5.0f);
@@ -193,7 +217,8 @@ rd::MeshData quadData(float x0, float z0, float x1, float z1, float y, const cha
     return d;
 }
 
-// Matériau de test : rouge = visibilité de la lumière 0 telle que la calcule shadow_receiver.glsl.
+// Matériau de test : rouge = visibilité de la lumière 0 telle que la calcule shadow_receiver.glsl, vert = celle de la lumière 1 (1 si
+// elle n'existe pas).
 constexpr const char *kProbeFs = R"(#version 450
 #define OROSMO_SHADOWS 1
 layout(location = 0) in vec3 normal;
@@ -205,7 +230,8 @@ layout(set = 0, binding = 0, std140) uniform CamBlock { vec3 position; mat4 matr
 void main()
 {
     float s = orosmoLightShadow(0, crntPos, normalize(normal), vec3(0.0, 1.0, 0.0), camera.position);
-    FragColor = vec4(s, 0.0, 0.0, 1.0);
+    float t = orosmoLightShadow(1, crntPos, normalize(normal), vec3(0.0, 1.0, 0.0), camera.position);
+    FragColor = vec4(s, t, 0.0, 1.0);
 }
 )";
 
@@ -328,7 +354,8 @@ struct PcssScene
             });
     }
 
-    std::vector<int> row(int y)
+    // Canal `channel` (0 : rouge, lumière 0 ; 1 : vert, lumière 1) de la rangée y.
+    std::vector<int> row(int y, std::uint32_t channel = 0)
     {
         TextureCopy c;
         c.offset = {0, y, 0};
@@ -340,7 +367,7 @@ struct PcssScene
         std::vector<int> red(kSize);
         for (std::uint32_t x = 0; x < kSize; ++x)
         {
-            red[x] = static_cast<int>(static_cast<std::uint8_t>((*r)[x * 4]));
+            red[x] = static_cast<int>(static_cast<std::uint8_t>((*r)[x * 4 + channel]));
         }
         return red;
     }
@@ -364,12 +391,12 @@ struct PcssScene
     }
 
     // Largeur de la pénombre en travers du bord x = 0 (m) : pixels ni à l'ombre ni éclairés, moyenne de cinq rangées au milieu.
-    double penumbra()
+    double penumbra(std::uint32_t channel = 0)
     {
         double sum = 0.0;
         for (const int dy : {-8, -4, 0, 4, 8})
         {
-            const std::vector<int> r = row(static_cast<int>(kSize / 2) + dy);
+            const std::vector<int> r = row(static_cast<int>(kSize / 2) + dy, channel);
             sum += static_cast<double>(std::count_if(r.begin(), r.end(), [](int v) { return v > 25 && v < 230; }));
         }
         return sum / 5.0 * kView / kSize;
@@ -379,6 +406,18 @@ struct PcssScene
 rd::Light spotDown()
 {
     return rd::spotLight({0, 8, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, std::cos(glm::radians(40.0f)), 0.95f, 0.0f, 0.0f);
+}
+
+// M10 L4b : largeur mesurée attendue (m) d'un bord droit flouté par un noyau en disque de demi-largeur `half` (m) : `penumbra()` compte
+// les pixels entre 10 % et 90 % d'éclairage ; sous un disque, la part éclairée vaut 1/2 + (t √(1 − t²) + asin t) / π à t demi-largeurs
+// du bord, 90 % à t = 0,687 : largeur 2 × 0,687 × half.
+double expectedWidth(double half) { return 2.0 * 0.687 * half; }
+
+// Écart admis : un pixel de chaque côté (3,1 cm) et 25 % (disque de 16 échantillons, PCF bilinéaire de chaque échantillon).
+bool closeToExpected(double measured, double half)
+{
+    const double expected = expectedWidth(half);
+    return std::abs(measured - expected) <= 0.25 * expected + 2.0 * kView / kSize;
 }
 
 } // namespace
@@ -410,6 +449,10 @@ TEST_SUITE("renderer/pcss")
             const double large = widths(4.0f, 0.75f);
             CHECK(large > small * 1.8); // 0,25 m contre 0,75 m de demi-pénombre
             CHECK(large > high);
+            // M10 L4b : la largeur que donne la profondeur du bloqueur (moyenne d'un seul bloqueur plan : la sienne), source × (8 − 4) / 4.
+            CHECK(closeToExpected(high, 0.5));
+            CHECK(closeToExpected(small, 0.25));
+            CHECK(closeToExpected(large, 0.75));
             CHECK(scene.shadows->gpuData().soft.x == 16.0f);
             CHECK(scene.shadows->gpuData().spotSource[0].x == doctest::Approx(0.75f));
             scene.gpu.expectNoValidationErrors();
@@ -438,6 +481,9 @@ TEST_SUITE("renderer/pcss")
             CHECK(high > low * 2.0); // tan 5° × 1 m contre × 4 m
             const double narrow = widths(4.0f, 4.0f);
             CHECK(high > narrow * 1.5);
+            // M10 L4b : demi-pénombre tan(demi-angle) × hauteur du bloqueur.
+            CHECK(closeToExpected(high, std::tan(glm::radians(5.0)) * 4.0));
+            CHECK(closeToExpected(narrow, std::tan(glm::radians(2.0)) * 4.0));
             CHECK(scene.shadows->gpuData().softSun.x == doctest::Approx(std::tan(glm::radians(2.0f))));
             scene.gpu.expectNoValidationErrors();
         }
@@ -463,10 +509,44 @@ TEST_SUITE("renderer/pcss")
             const double small = widths(0.5f);
             const double large = widths(1.5f);
             CHECK(large > small * 1.8);
+            // M10 L4b : disque de même aire (rayon côté / √π), bloqueur à mi-hauteur : demi-pénombre égale à ce rayon.
+            CHECK(closeToExpected(small, 0.5 / std::sqrt(glm::pi<double>())));
+            CHECK(closeToExpected(large, 1.5 / std::sqrt(glm::pi<double>())));
             // Sans PCSS : le bord net d'avant, quelle que soit la taille.
             REQUIRE(scene.shadows->setSettings(pcssSettings(false)).has_value());
             const double hard = widths(1.5f);
             CHECK(hard < small);
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("PCSS per light (M10 L4b): two spots of the same kind with two source sizes give two penumbras in the same frame")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            PcssScene scene(backend, pcssSettings(true));
+            REQUIRE(scene.gpu.device);
+            scene.edgeCaster(4.0f);
+            // Deux projecteurs au même endroit (lumières 0 et 1, rouge et vert de l'image), chacun sa taille de source.
+            scene.light(spotDown(), {.maxResolution = 128, .spotNear = 0.5f, .spotRange = 20.0f, .sourceRadius = 0.25f});
+            rd::Light second = spotDown();
+            second.shadowMode = rd::ShadowMode::kDynamic;
+            scene.lights.addLight(second);
+            REQUIRE(scene.lights.upload().has_value());
+            scene.shadows->setLightParams(1, {.maxResolution = 128, .spotNear = 0.5f, .spotRange = 20.0f, .sourceRadius = 0.75f});
+            scene.frame();
+            CHECK(scene.shadows->lightParams(0).sourceRadius == 0.25f);
+            CHECK(scene.shadows->lightParams(1).sourceRadius == 0.75f);
+            const rd::ShadowGpuData &data = scene.shadows->gpuData();
+            REQUIRE(data.atlas.z == 2.0f);
+            const glm::vec2 sources(data.spotSource[0].x, data.spotSource[0].y);
+            CHECK(((sources == glm::vec2(0.25f, 0.75f)) || (sources == glm::vec2(0.75f, 0.25f))));
+            const double first = scene.penumbra(0);
+            const double other = scene.penumbra(1);
+            MESSAGE(std::string(tests::backendName(backend)), " two spots, same frame : penumbra ", first, " m (0.25 m) and ", other, " m (0.75 m)");
+            CHECK(other > first * 1.8);
+            CHECK(closeToExpected(first, 0.25));
+            CHECK(closeToExpected(other, 0.75));
             scene.gpu.expectNoValidationErrors();
         }
     }
@@ -518,11 +598,17 @@ TEST_SUITE("renderer/pcss")
                     }
                 }
             }
-            for (const auto &[x, z] : {std::pair{0.0f, 0.0f}, std::pair{6.0f, 0.0f}, std::pair{-6.0f, 0.0f}, std::pair{0.0f, 6.0f}, std::pair{0.0f, -6.0f}})
+            for (const auto &[x, z] : {std::pair{6.0f, 0.0f}, std::pair{-6.0f, 0.0f}, std::pair{0.0f, 6.0f}, std::pair{0.0f, -6.0f}})
             {
                 INFO("shadow at ", x, ", ", z);
                 CHECK(at(x, z) < 40);
             }
+            // Sous la lumière : la boule (rayon 0,5 m) est à 0,5 m de la source (rayon 0,5 m), le sol à 2 m. Vraie ombre : noire (la boule
+            // cache tout le disque de la source). Moyenne des bloqueurs (M10 L4b) : la face avant de la boule, 0,5 à 1 m de la lumière,
+            // donne un noyau aussi large que l'ombre, qui laisse passer ~20 % (53/255 sur OpenGL et Vulkan ; < 40 avec la médiane de
+            // L4). Limite du PCSS classique avec un bloqueur épais et proche de la source : G951, G980.
+            INFO("shadow under the light");
+            CHECK(at(0.0f, 0.0f) < 64);
             // Arêtes du cube (diagonales), loin des boules : éclairé, aucune lecture dans la tuile voisine de l'atlas. (À 1,5 m de l'axe,
             // la pénombre estimée de la boule du dessous déborde : le haut de la boule, plus près de la lumière, entre dans la
             // recherche ; limite du PCSS, G951.)
