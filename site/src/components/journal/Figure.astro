@@ -1,0 +1,24 @@
+---
+// Journal de développement : une image seule avec sa légende, pour les pages des anciens jalons (site/README.md, « Journal
+// de développement »). L'image est une image déjà dans le dépôt ; la légende dit d'où elle vient et de quelle date elle est.
+import { Image } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+
+interface Props {
+  src: ImageMetadata;
+  alt: string;
+}
+
+const { src, alt } = Astro.props;
+---
+
+<figure class="figure-journal">
+  <Image src={src} alt={alt} widths={[640, 960, src.width]} sizes="(max-width: 60rem) 100vw, 48rem" />
+  <figcaption><slot /></figcaption>
+</figure>
+
+<style>
+  .figure-journal { margin: var(--s-5, 1.5rem) 0; }
+  .figure-journal :global(img) { display: block; width: 100%; height: auto; border-radius: var(--r-s, 10px); }
+  .figure-journal figcaption { font-size: var(--t-xs, 0.875rem); color: var(--muted); margin-top: 0.4rem; }
+</style>

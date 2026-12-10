@@ -687,8 +687,8 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Entity setShadowResolution(std::uint32_t pixels) const` | idem | Lumières. |
 | `Entity setShadowResolution(ShadowResolution pixels) const` | idem | Lumières, deux images (§8). |
 | `Entity setShadowPriority(int priority) const` | idem | Lumières. |
-| `Entity setSourceRadius(float metres) const` | `setSourceRadius(e, m)` | M10 L4, ponctuelles, projecteurs, lumières de surface (« Source Radius » d'Unreal). Rayon de la lumière pour les ombres douces : 0,1 m par défaut, sa vraie taille pour une surface ; 0 : ombre nette ; négatif : par défaut ; non fini : refusé. |
-| `Entity setSourceAngle(float degrees) const` | `setSourceAngle(e, d)` | M10 L4, soleil (« Source Angle » d'Unreal). Diamètre apparent en degrés : 0,5357 par défaut (le vrai soleil) ; plus grand, ombres plus floues ; 0 : nette. |
+| `Entity setSourceRadius(float metres) const` | `setSourceRadius(e, m)` | M10 L4, ponctuelles, projecteurs, lumières de surface (« Source Radius » d'Unreal). Rayon de **cette** lumière pour les ombres douces : 0,1 m par défaut, sa vraie taille pour une surface ; 0 : ombre nette ; négatif : par défaut ; non fini : refusé. Réglage par entité : deux lampes du même type peuvent avoir deux tailles (test « M10-L4b source size per light… »). |
+| `Entity setSourceAngle(float degrees) const` | `setSourceAngle(e, d)` | M10 L4, soleil (« Source Angle » d'Unreal). Diamètre apparent en degrés de **ce** soleil : 0,5357 par défaut (le vrai soleil) ; plus grand, ombres plus floues ; 0 : nette. |
 | `Entity setShadowMaxDistance(float metres) const` | `setShadowMaxDistance(e, m)` | Formes et modèles ; 0 : sans limite. |
 | `Entity setLod(std::vector<DetailLevel> levels) const` | `bool setLod(e, l)` | Modèles (§7). |
 | `Entity setShadowLod(std::vector<DetailLevel> levels) const` | `bool setShadowLod(e, l)` | Formes et modèles (§7). |
@@ -914,7 +914,7 @@ l'atlas est signalée au journal, une fois par changement.
 | `void setShadowResolution(Entity light, std::uint32_t pixels)` [S, FP] | Au plus tant de pixels de côté (puissance de deux, ≥ 64) ; 0 : celle de la qualité. |
 | `void setShadowResolution(Entity light, ShadowResolution pixels)` [S, FP] | `{.fixed = 4096, .moving = 1024}` : le décor `Static` dans une image fine gardée, le reste redessiné dans une plus grossière. 0 : celle de la qualité ; les deux à 0 : une seule image. **Réduit en silence** pour tenir dans l'atlas (`High` : 4096 → 2048 près, 1024 loin ; G623). |
 | `void setShadowPriority(Entity light, int priority)` [S, FP] | Plus haut : servie d'abord quand la place ou le budget manque. |
-| `void setSourceRadius(Entity light, float metres)` / `void setSourceAngle(Entity sun, float degrees)` [S, FP] | M10 L4 : taille de la lumière pour `game.setSoftShadows(true)` (voir `Entity`). |
+| `void setSourceRadius(Entity light, float metres)` / `void setSourceAngle(Entity sun, float degrees)` [S, FP] | M10 L4 : taille de la lumière `light` (ou du soleil `sun`) seule pour `game.setSoftShadows(true)` ; les autres lumières gardent la leur (voir `Entity`). |
 | `void setShadowMaxDistance(Entity object, float metres)` [S, FP] | Distance propre de l'objet (0 : sans limite), l'emporte sur celle de la scène. |
 | `void setShadowMaxDistance(float metres)` [S, FP] | Tous les objets de la scène sans distance propre. |
 | `bool setShadowLod(Entity object, std::vector<DetailLevel> levels)` [S, FP] | §7. |
