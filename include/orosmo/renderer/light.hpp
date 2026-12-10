@@ -189,6 +189,12 @@ class LightManager
     const GpuBuffer &buffer() const noexcept { return buffer_; }
     bool dirty() const noexcept { return dirty_; }
 
+    // M10 L7 (REN-16) : état de l'éclairage précalculé (défaut kNone : comme avant). kLoaded : les lumières Baked (Static ou
+    // Stationary en `ShadowMode::kBaked`) partent comme des lumières vides (aucun apport ni coût en temps réel) ; kBaking : les
+    // lumières Dynamic aussi (elles ne sont pas cuites). Lu aussi par `ShadowFeature`. Marque le tampon à renvoyer.
+    void setBakedLighting(BakedLightingState state) noexcept;
+    BakedLightingState bakedLighting() const noexcept { return baked_; }
+
   private:
     std::vector<Light> lights_;
     Light ambient_ = ambientLight(glm::vec3(1.0f), 0.0f);
@@ -196,6 +202,7 @@ class LightManager
     std::uint32_t capacity_ = 0;
     bool dirty_ = true;
     bool tableWritten_ = false; // REN-42 : table LTC écrite dans ce tampon (une fois par tampon)
+    BakedLightingState baked_ = BakedLightingState::kNone;
 };
 
 } // namespace orosmo::renderer

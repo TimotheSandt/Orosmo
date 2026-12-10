@@ -126,14 +126,14 @@ La lumière porte `mobility` (`LightMobility`) et `shadowMode` (`ShadowMode`). L
 
 | Mobilité de la lumière \ mode | `kNone` | `kBaked` | `kDynamic` | `kCached` |
 |---|---|---|---|---|
-| `kStatic` (rien ne change) | pas d'ombre | repli `kCached` (pas de cuisson) | tout redessiné à chaque mise à jour | fixe en cache, mobiles par-dessus |
-| `kStationary` (couleur seule) | pas d'ombre | repli `kCached` | idem | idem |
+| `kStatic` (rien ne change) | pas d'ombre | données cuites chargées : ni direct ni ombre en temps réel (`kBaked`) ; sinon repli `kCached` | tout redessiné à chaque mise à jour | fixe en cache, mobiles par-dessus |
+| `kStationary` (couleur seule) | pas d'ombre | comme `kStatic` | idem | idem |
 | `kDynamic` (tout, défaut) | pas d'ombre | invalide : repli `kDynamic` | idem | cache invalidé à chaque changement |
 
 Une lumière `kStatic` qui bouge ou change de couleur, ou `kStationary` qui bouge, est comptée dans
 `ShadowStats::mobilityViolations` et avertie dans le journal ; l'ombre reste juste. `lightStatus(index)` donne le résultat
-pour une lumière (`ShadowStatus` : `kRealtime`, `kBakedFallback`, `kUnsupportedType` pour une seconde directionnelle,
-`kAtlasFull`…).
+pour une lumière (`ShadowStatus` : `kRealtime`, `kBaked` quand l'[éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/)
+est chargé, `kBakedFallback` sans lui (averti une fois), `kUnsupportedType` pour une seconde directionnelle, `kAtlasFull`…).
 
 ## Lumières ponctuelles et projecteurs larges
 
@@ -307,7 +307,8 @@ seul. Un caster dont l'opacité s'anime doit être `kMovable`, sinon tout le cac
   bloqueurs sans lire leur profondeur (pénombre médiane, pas moyenne).
 - Lumières ponctuelles : au plus quatre ombrées, une seule image par face (les deux résolutions ne s'appliquent pas) ; leurs
   plans (`spotNear`, `spotRange`) ne suivent pas la portée de la lumière.
-- Le mode `kBaked` n'a pas de cuisson : il retombe sur une ombre temps réel.
+- Le mode `kBaked` sans données cuites chargées retombe sur une ombre temps réel ; avec elles, la lumière n'a pas d'ombre nette
+  (sa lumière est dans les sondes, pas de *lightmaps*).
 - Ombre des transparents : opacité par objet (pas par texel), pas d'ombre colorée ; les objets instanciés projettent une
   ombre pleine.
 - Les foules (`CrowdRenderer`) ne projettent pas d'ombre ; dans l'API simple, un membre de foule à ombre dédiée en

@@ -394,6 +394,16 @@ enum class GlobalIlluminationQuality : std::uint8_t
     High,   // 16 probes, 16 × 16
 };
 
+// M10 L7 : what a light gives to the baked lighting (`Entity::setLightMode`, `Scene::bakedLighting`, `Game::enableBakedLighting`).
+// The names and the meaning of Unity's light modes (`Light.lightmapBakeType`) ; Unreal says Movable, Stationary and Static.
+enum class LightMode : std::uint8_t
+{
+    Realtime, // the default : lit and shadowed each picture, nothing baked (it does not light the bake)
+    Mixed,    // lit and shadowed each picture ; the light it bounces off the walls is baked
+    Baked,    // everything baked (its light and what bounces) : once the baked lighting is loaded it costs nothing each picture,
+              // casts no shadow of its own (the probes see where it does not reach) and must not move
+};
+
 enum class ShadowQuality : std::uint8_t
 {
     Low,    // short range, small pictures of the shadows : weak machines
@@ -565,6 +575,11 @@ class Entity : public orosmo::scene::Entity
     Entity setLightSize(float width, float height) const;
     // True : it lights on both sides ; false (by default) : only where `direction` goes.
     Entity setTwoSided(bool twoSided) const;
+
+    // ── Baked lighting (M10 L7, `Scene::bakedLighting`) ──
+    // Lights : what it gives to the baked lighting (see `LightMode`). Realtime by default. A Baked light keeps lighting in real
+    // time while no baked lighting is loaded. Else refused (logged).
+    Entity setLightMode(LightMode mode) const;
 
     // ── Group (see `Group`) ──
     // The group of the object (an empty `Group` when it is in none).
@@ -1740,6 +1755,7 @@ class Scene
     Entity diskLight(Vec3 position, Vec3 direction, float radius, Color color = Color::white, float intensity = 1.0f, float range = 10.0f);
     void setLightSize(Entity light, float width, float height); // `Entity::setLightSize`
     void setTwoSided(Entity light, bool twoSided);              // `Entity::setTwoSided`
+    void setLightMode(Entity light, LightMode mode);            // `Entity::setLightMode` (M10 L7)
     void placeCamera(Vec3 position, Vec3 lookingAt);
     // M10 L6 : where light bounces, with `game.enableGlobalIllumination()` (Blender's Irradiance Volume, Unity's Light Probe Group
     // and Adaptive Probe Volumes, Godot's VoxelGI / LightmapGI, Unreal's Volumetric Lightmap). The box from `from` to `to` is filled
@@ -1754,6 +1770,14 @@ class Scene
     // centred on it reflect that instead of nothing (or the sky) : what is not on the screen too. Up to 8 per scene ; refreshed
     // one per picture, with `game.enableGlobalIllumination()`.
     void reflectionProbe(Vec3 position, Vec3 size);
+    // M10 L7 : the baked lighting of this scene, in `file` (relative : in `game.assetDirectory()`, the assets of the project ; Unity's
+    // Lighting Data Asset). With `game.enableBakedLighting()`, it is read when the scene starts : the light of its
+    // `irradianceVolume` and `reflectionProbe` comes from it, without any capture (no compute shaders needed ; the shapes are
+    // drawn one by one, G975) ; the `LightMode::Baked` lights no longer light nor cast shadows each picture. The file is made by
+    // the program itself, run with `--bake-lighting` (Unity's Generate Lighting, Unreal's Build Lighting) : the first scene is
+    // baked, the file written, then the program stops. Missing file : a warning, and the lights and the probes behave as
+    // without it (with `enableGlobalIllumination`, the light bounces in real time). Empty : none.
+    void bakedLighting(std::string file);
 
     // ── Keyboard, mouse, gamepad ──
     // Down : held. Pressed / released : true once, on the change ; in `fixedUpdate`, each is seen by exactly one step.
@@ -2226,6 +2250,11 @@ class Game
     // Shown or not (after `enableGlobalIllumination` ; any time, from the main thread).
     Game &setGlobalIllumination(bool on);
     bool globalIllumination() const noexcept { return giAsked_ && giOn_; }
+    // M10 L7 : the scenes read their baked lighting (`Scene::bakedLighting`), made beforehand by running the program with
+    // `--bake-lighting` (Unity's Baked Global Illumination). Before `run` / `attach`. Without `enableGlobalIllumination` the
+    // light bounces only where it was baked ; with it, the scenes without a baked file keep the real-time bounces. Off by default.
+    Game &enableBakedLighting();
+    bool bakedLighting() const noexcept { return bakedAsked_; }
     bool reflections() const noexcept { return reflectionsAsked_ && reflectionsOn_; }
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
     // Smooth display of what `fixedUpdate` moves (default : on). At most one step of delay on the picture.
@@ -2752,6 +2781,8 @@ class Game
     float reflectionStrength_ = 1.0f;
     void applyReflections();
     bool giAsked_ = false; // M10 L6 : `enableGlobalIllumination`
+    bool bakedAsked_ = false; // M10 L7 : `enableBakedLighting`
+    std::string giBakedFile_; // M10 L7 : the baked lighting loaded (or baked) for the scene shown, empty : none
     bool giOn_ = true;
     bool giAdded_ = false; // added to the application by `attach` (removed at `detach`)
     GlobalIlluminationQuality giQuality_ = GlobalIlluminationQuality::Medium;

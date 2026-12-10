@@ -12,19 +12,38 @@
 namespace orosmo::renderer
 {
 
-ShadowBehavior resolveShadowBehavior(LightMobility mobility, ShadowMode mode) noexcept
+LightBakeRole lightBakeRole(LightMobility mobility, ShadowMode mode) noexcept
+{
+    if (mobility == LightMobility::kDynamic)
+    {
+        return LightBakeRole::kNone;
+    }
+    return mode == ShadowMode::kBaked ? LightBakeRole::kFull : LightBakeRole::kIndirect;
+}
+
+ShadowBehavior resolveShadowBehavior(LightMobility mobility, ShadowMode mode, BakedLightingState baked) noexcept
 {
     ShadowBehavior b;
     b.mayMove = mobility == LightMobility::kDynamic;
     b.mayRecolor = mobility != LightMobility::kStatic;
+    const LightBakeRole role = lightBakeRole(mobility, mode);
+    if ((baked == BakedLightingState::kLoaded && role == LightBakeRole::kFull) ||
+        (baked == BakedLightingState::kBaking && role == LightBakeRole::kNone))
+    {
+        // Chargée : tout son apport (direct, ombre, rebonds) est dans les données cuites. En cuisson : une lumière mobile n'est pas
+        // cuite, elle n'éclaire pas les captures.
+        b.lights = false;
+        b.status = baked == BakedLightingState::kLoaded ? ShadowStatus::kBaked : ShadowStatus::kNone;
+        return b;
+    }
     switch (mode)
     {
     case ShadowMode::kNone:
         b.status = ShadowStatus::kNone;
         break;
     case ShadowMode::kBaked:
-        // Pas de lightmaps ni de sondes cuites (REN-16) : une lumière fixe retombe sur le cache temps réel (la géométrie fixe y est
-        // dessinée une fois, ce qui tient lieu de cuisson) ; une lumière mobile ne se cuit pas : temps réel sans cache.
+        // Sans données cuites chargées (REN-16, ou pendant la cuisson, où elle éclaire les captures) : une lumière fixe retombe sur le
+        // cache temps réel (la géométrie fixe y est dessinée une fois) ; une lumière mobile ne se cuit pas : temps réel sans cache.
         b.realtime = true;
         b.cacheStatic = mobility != LightMobility::kDynamic;
         b.status = mobility == LightMobility::kDynamic ? ShadowStatus::kInvalidCombination : ShadowStatus::kBakedFallback;

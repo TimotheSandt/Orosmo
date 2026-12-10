@@ -8,6 +8,7 @@
 #include <orosmo/core/paths.hpp>
 #include <orosmo/core/system.hpp>
 #include <orosmo/platform/window.hpp>
+#include <orosmo/renderer/baked_lighting.hpp>
 #include <orosmo/renderer/canvas_renderer.hpp>
 #include <orosmo/renderer/draw_list.hpp>
 #include <orosmo/renderer/gi_feature.hpp>
@@ -25,6 +26,7 @@
 #include <orosmo/ui/window_input.hpp>
 
 #include <charconv>
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
 #include <optional>
@@ -159,6 +161,8 @@ core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const
                 return std::unexpected(n.error());
             settings.captureFrames = *n;
         }
+        else if (arg == "--bake-lighting")
+            settings.bakeLighting = true;
         else if (arg == "--capture")
         {
             auto text = value();
@@ -179,12 +183,13 @@ std::string usage(std::string_view program)
     std::ostringstream out;
     out << "Usage: " << program
         << " [--api vulkan|opengl] [--strict-backend] [--headless] [--size WxH] [--frames N] [--capture DIR] [--capture-frames N]"
-           " [--help]\n"
+           " [--bake-lighting] [--help]\n"
            "  --api             graphics API (default: Vulkan, falling back to OpenGL if it cannot start)\n"
            "  --strict-backend  no fallback: fail if the requested API cannot start\n"
            "  --headless        no window (off-screen rendering; a GPU is still needed)\n"
            "  --frames N        stop after N frames\n"
-           "  --capture DIR     after --capture-frames frames (default 3), write DIR/scene.png and DIR/ui.png, then stop\n";
+           "  --capture DIR     after --capture-frames frames (default 3), write DIR/scene.png and DIR/ui.png, then stop\n"
+           "  --bake-lighting   bake the global illumination of the scene into its baked lighting file, then stop\n";
     return out.str();
 }
 
@@ -217,6 +222,14 @@ struct Application::Impl
     SceneResources resources;
     std::unique_ptr<sim::Simulation> simulation;
     std::unique_ptr<SceneRenderSystem> system;
+    // M10 L7 : cuisson en cours (`bakeLighting`) ; après `system` (ses lumières) et `scene` (l'éclairage global) : détruite avant.
+    std::optional<renderer::GiBake> bake;
+    std::filesystem::path bakeFile;
+    std::chrono::steady_clock::time_point bakeStarted{};
+    std::uint32_t bakeFrames = 0;
+    bool bakeOk = true;
+    bool bakeAttempted = false;
+    bool giDynamic = true; // l'éclairage global a été demandé avec des captures (sinon : données cuites seulement)
 
     std::unique_ptr<ui::TextRenderer> text;
     std::unique_ptr<ui::TextRendererFont> font;
@@ -275,6 +288,7 @@ struct Application::Impl
         ui.reset();
         font.reset();
         text.reset();
+        bake.reset();   // M10 L7 : rend ses réglages à l'éclairage global et leur état aux lumières
         system.reset(); // retire ses casters du plugin d'ombres
         resources.animatedModels.clear();
         resources.meshes.clear();
@@ -494,6 +508,23 @@ struct Application::Impl
         return ssr;
     }
 
+    // M10 L7 : fin de la cuisson : lecture du GPU, fichier écrit (dossiers créés).
+    core::Result<> finishBake()
+    {
+        auto data = bake->finish();
+        bake.reset();
+        if (!data)
+            return makeError(data.error().code, "bakeLighting: " + data.error().message);
+        std::error_code ec;
+        if (bakeFile.has_parent_path())
+            std::filesystem::create_directories(bakeFile.parent_path(), ec);
+        if (auto saved = renderer::saveBakedLighting(bakeFile, *data); !saved)
+            return makeError(saved.error().code, "bakeLighting: " + saved.error().message);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bakeStarted).count();
+        LOG_INFO("Baked lighting written to ", bakeFile.string(), " (", bakeFrames, " frames, ", static_cast<long long>(ms), " ms)");
+        return {};
+    }
+
     // M10 L6 : l'éclairage global est enregistré après les ombres (ses captures lisent l'atlas de l'image) et avant les réflexions
     // écran (qui lisent ses sondes de reflet) : si elles existent déjà, elles sont refaites après lui, mêmes réglages, même état.
     core::Result<renderer::GiFeature *> addGlobalIllumination(const renderer::GiSettings &settings)
@@ -502,8 +533,10 @@ struct Application::Impl
         {
             if (auto r = gi->setSettings(settings); !r)
                 return std::unexpected(r.error());
+            giDynamic = settings.dynamicUpdates;
             return gi;
         }
+        giDynamic = settings.dynamicUpdates;
         auto made = renderer::GiFeature::create(*context, settings);
         if (!made)
             return makeError(made.error().code, "global illumination: " + made.error().message);
@@ -763,7 +796,16 @@ bool Application::run()
         std::cerr << message << '\n';
         impl_->captureOk = false;
     }
-    return ok && impl_->captureOk;
+    // M10 L7 : boucle arrêtée pendant une cuisson demandée par --bake-lighting : fichier non écrit, échec.
+    if (ok && impl_->bakeOk && impl_->settings.bakeLighting && (impl_->bake || !impl_->bakeAttempted))
+    {
+        const std::string message = "--bake-lighting: the loop stopped before the baked lighting was written";
+        LOG_ERROR(1, message);
+        std::cerr << message << '\n';
+        impl_->bakeOk = false;
+    }
+    impl_->bake.reset();
+    return ok && impl_->captureOk && impl_->bakeOk;
 }
 
 core::Result<bool> Application::frame()
@@ -949,6 +991,33 @@ core::Result<bool> Application::frame()
     s.outputSize = size;
     ++s.frame;
 
+    // M10 L7 : cuisson de l'éclairage (`bakeLighting`) : une image de plus ; à la fin, le fichier est écrit.
+    if (s.bake)
+    {
+        ++s.bakeFrames;
+        if (s.bake->update())
+        {
+            if (auto written = s.finishBake(); !written)
+            {
+                LOG_ERROR(1, written.error().message);
+                std::cerr << written.error().message << '\n';
+                s.bakeOk = false;
+            }
+            if (cfg.bakeLighting)
+                s.quit = true;
+        }
+    }
+    else if (cfg.bakeLighting && !s.bakeAttempted && s.frame >= ApplicationSettings::kBakeStartFrames)
+    {
+        const std::string message = "--bake-lighting: nothing was baked after " + std::to_string(s.frame) +
+                                    " frames (no global illumination with a volume or a reflection probe, or no baked lighting file "
+                                    "declared: Application::bakeLighting, Scene::bakedLighting)";
+        LOG_ERROR(1, message);
+        std::cerr << message << '\n';
+        s.bakeOk = false;
+        s.quit = true;
+    }
+
     if (capturing && s.frame >= cfg.captureFrames)
     {
         s.captureAttempted = true;
@@ -961,7 +1030,8 @@ core::Result<bool> Application::frame()
         s.quit = true;
     }
     // La limite implicite sans fenêtre ne coupe pas une capture ; une limite demandée avant elle est un échec de la capture.
-    const std::uint32_t limit = cfg.frames != 0 ? cfg.frames : (s.window || capturing ? 0u : ApplicationSettings::kDefaultHeadlessFrames);
+    const std::uint32_t limit =
+        cfg.frames != 0 ? cfg.frames : (s.window || capturing || cfg.bakeLighting ? 0u : ApplicationSettings::kDefaultHeadlessFrames);
     if (limit != 0 && s.frame >= limit)
     {
         if (capturing && s.frame < cfg.captureFrames)
@@ -1104,10 +1174,78 @@ void Application::removeGlobalIllumination()
 {
     if (impl_->gi == nullptr || !impl_->scene)
         return;
+    impl_->bake.reset(); // M10 L7 : la cuisson en cours s'arrête (rien n'est écrit)
     impl_->scene->removeFeature(renderer::GiFeature::kName);
     impl_->gi = nullptr;
 }
 renderer::GiFeature *Application::globalIllumination() noexcept { return impl_->gi; }
+
+core::Result<std::vector<std::uint32_t>> Application::loadBakedLighting(const std::filesystem::path &file)
+{
+    Impl &s = *impl_;
+    if (!s.scene || !s.system)
+        return makeError(ErrorCode::kInvalidArgument, "loadBakedLighting: the application is not running");
+    if (s.bake)
+        return makeError(ErrorCode::kBusy, "loadBakedLighting: a bake is running");
+    auto data = renderer::loadBakedLighting(file);
+    if (!data)
+        return std::unexpected(data.error());
+    if (s.gi == nullptr)
+    {
+        renderer::GiSettings frozen;
+        frozen.dynamicUpdates = false; // données cuites seulement : aucune capture, pas besoin du compute
+        if (auto added = s.addGlobalIllumination(frozen); !added)
+            return std::unexpected(added.error());
+    }
+    auto ids = renderer::applyBakedLighting(*s.gi, &s.system->lights(), *data);
+    if (!ids)
+        return makeError(ids.error().code, file.string() + ": " + ids.error().message);
+    return std::vector<std::uint32_t>(ids->begin(), ids->end());
+}
+
+void Application::clearBakedLighting()
+{
+    Impl &s = *impl_;
+    if (s.system)
+        s.system->lights().setBakedLighting(renderer::BakedLightingState::kNone);
+    if (s.gi == nullptr || s.bake)
+        return;
+    s.gi->clearVolume();
+    renderer::GiSettings settings = s.gi->settings();
+    settings.dynamicUpdates = s.giDynamic && s.gi->canCapture();
+    if (auto r = s.gi->setSettings(settings); !r)
+        LOG_WARNING("clearBakedLighting: ", r.error().message);
+}
+
+core::Result<> Application::bakeLighting(const std::filesystem::path &file) { return bakeLighting(file, renderer::GiBakeSettings{}); }
+
+core::Result<> Application::bakeLighting(const std::filesystem::path &file, const renderer::GiBakeSettings &settings)
+{
+    Impl &s = *impl_;
+    if (s.bake)
+        return makeError(ErrorCode::kBusy, "bakeLighting: a bake is already running");
+    if (s.gi == nullptr || !s.system)
+        return makeError(ErrorCode::kUnsupported, "bakeLighting: no global illumination (enableGlobalIllumination first)");
+    renderer::LightManager &lights = s.system->lights();
+    auto bake = renderer::GiBake::begin(*s.gi, lights, settings);
+    if (!bake)
+        return makeError(bake.error().code, "bakeLighting: " + bake.error().message);
+    std::size_t realtime = 0;
+    for (const renderer::Light &light : lights.lights())
+        realtime += renderer::lightBakeRole(light.mobility, light.shadowMode) == renderer::LightBakeRole::kNone ? 1u : 0u;
+    if (realtime > 0)
+        LOG_WARNING("bakeLighting: ", realtime, " real-time (Dynamic) light(s) are not baked: make them Mixed or Baked to bake their light");
+    const std::uint32_t planned = bake->plannedFrames();
+    s.bake.emplace(std::move(*bake));
+    s.bakeFile = file;
+    s.bakeStarted = std::chrono::steady_clock::now();
+    s.bakeFrames = 0;
+    s.bakeAttempted = true;
+    LOG_INFO("Baking the lighting into ", file.string(), " (about ", planned, " frames)");
+    return {};
+}
+
+bool Application::bakingLighting() const noexcept { return impl_->bake.has_value(); }
 bool Application::bloomActive() const noexcept { return impl_->bloomOn; }
 bool Application::animationsPaused() const noexcept { return impl_->animationsPaused; }
 

@@ -1,0 +1,539 @@
+// M10 L7 (REN-16) : éclairage précalculé par sondes cuites (baked_lighting.hpp). Cuisson pilotée image par image (`GiBake`),
+// direct des lumières Baked ajouté sur CPU (`addDirectLight`), fichier « OGBL » qui regroupe les formats « OGIV » et « OGIR » de L6,
+// chargement sans capture (`applyBakedLighting`). Tests : tests/renderer/baked_lighting_tests.cpp (CPU) et
+// tests/renderer/gi_bake_tests.cpp (GPU, Vulkan et OpenGL).
+#include "orosmo/renderer/baked_lighting.hpp"
+
+#include "orosmo/renderer/area_light.hpp"
+#include "orosmo/renderer/forward_plus.hpp"
+
+#include <orosmo/core/log.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <numbers>
+#include <string>
+#include <utility>
+
+namespace orosmo::renderer
+{
+
+using core::ErrorCode;
+using core::makeError;
+
+namespace
+{
+
+constexpr std::uint32_t kBakedFormatVersion = 1;
+constexpr char kBakedTag[4] = {'O', 'G', 'B', 'L'};
+// Taille du préambule : étiquette, version, grille présente, nombre de sondes de reflet.
+constexpr std::size_t kBakedHeaderBytes = 16;
+
+void putU32(std::vector<std::byte> &out, std::uint32_t v)
+{
+    for (int i = 0; i < 4; ++i)
+    {
+        out.push_back(static_cast<std::byte>((v >> (8 * i)) & 0xFFu));
+    }
+}
+
+void putU64(std::vector<std::byte> &out, std::uint64_t v)
+{
+    for (int i = 0; i < 8; ++i)
+    {
+        out.push_back(static_cast<std::byte>((v >> (8 * i)) & 0xFFu));
+    }
+}
+
+void putBlock(std::vector<std::byte> &out, const std::vector<std::byte> &block)
+{
+    putU64(out, block.size());
+    out.insert(out.end(), block.begin(), block.end());
+}
+
+std::uint64_t getLittle(std::span<const std::byte> bytes, std::size_t at, int count)
+{
+    std::uint64_t v = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        v |= static_cast<std::uint64_t>(bytes[at + static_cast<std::size_t>(i)]) << (8 * i);
+    }
+    return v;
+}
+
+// Bloc (taille sur 64 bits, puis octets) lu à `at`, qui avance ; vide si le fichier est tronqué.
+std::optional<std::span<const std::byte>> takeBlock(std::span<const std::byte> bytes, std::size_t &at)
+{
+    if (bytes.size() - at < 8)
+    {
+        return std::nullopt;
+    }
+    const std::uint64_t size = getLittle(bytes, at, 8);
+    at += 8;
+    if (size > bytes.size() - at)
+    {
+        return std::nullopt;
+    }
+    const std::span<const std::byte> block = bytes.subspan(at, static_cast<std::size_t>(size));
+    at += static_cast<std::size_t>(size);
+    return block;
+}
+
+// Convolution par le cosinus divisée par π, par bande (comme projectEquirect) : 1, 2/3, 1/4.
+constexpr std::array<float, 9> kCosineBands = {1.0f, 2.0f / 3.0f, 2.0f / 3.0f, 2.0f / 3.0f, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f};
+
+// Cône d'un projecteur (référence de spotCone, lights.glsl) : `toLight` du point vers la lumière, normalisé.
+float spotFactor(const Light &light, const glm::vec3 &toLight) noexcept
+{
+    const float length = glm::length(light.direction);
+    if (!(length > 0.0f))
+    {
+        return 0.0f;
+    }
+    const float angle = glm::dot(light.direction / length, -toLight);
+    const float width = light.innerCone - light.outerCone;
+    if (std::abs(width) > 1e-6f)
+    {
+        return std::clamp((angle - light.outerCone) / width, 0.0f, 1.0f);
+    }
+    return angle >= light.outerCone ? 1.0f : 0.0f;
+}
+
+} // namespace
+
+// ── Données ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+bool BakedLighting::consistent() const noexcept
+{
+    if (volume && !volume->consistent())
+    {
+        return false;
+    }
+    if (reflections.size() > kMaxReflectionProbes)
+    {
+        return false;
+    }
+    for (const ReflectionProbeData &r : reflections)
+    {
+        if (!r.consistent() || r.size != reflections.front().size || r.mipLevels != reflections.front().mipLevels)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::vector<std::byte> encodeBakedLighting(const BakedLighting &data)
+{
+    std::vector<std::byte> out;
+    for (const char c : kBakedTag)
+    {
+        out.push_back(static_cast<std::byte>(c));
+    }
+    putU32(out, kBakedFormatVersion);
+    putU32(out, data.volume ? 1u : 0u);
+    putU32(out, static_cast<std::uint32_t>(data.reflections.size()));
+    if (data.volume)
+    {
+        putBlock(out, encodeIrradianceVolume(*data.volume));
+    }
+    for (const ReflectionProbeData &r : data.reflections)
+    {
+        putBlock(out, encodeReflectionProbe(r));
+    }
+    return out;
+}
+
+core::Result<BakedLighting> decodeBakedLighting(std::span<const std::byte> bytes)
+{
+    if (bytes.size() < kBakedHeaderBytes || !std::equal(std::begin(kBakedTag), std::end(kBakedTag), bytes.begin(),
+                                                         [](char c, std::byte b) { return static_cast<std::byte>(c) == b; }))
+    {
+        return makeError(ErrorCode::kParse, "baked lighting: not an OGBL file");
+    }
+    const auto version = static_cast<std::uint32_t>(getLittle(bytes, 4, 4));
+    if (version != kBakedFormatVersion)
+    {
+        return makeError(ErrorCode::kVersionMismatch,
+                         "baked lighting: version " + std::to_string(version) + ", expected " + std::to_string(kBakedFormatVersion));
+    }
+    const auto hasVolume = static_cast<std::uint32_t>(getLittle(bytes, 8, 4));
+    const auto reflections = static_cast<std::uint32_t>(getLittle(bytes, 12, 4));
+    if (hasVolume > 1 || reflections > kMaxReflectionProbes)
+    {
+        return makeError(ErrorCode::kParse, "baked lighting: bad header (volume flag or reflection probe count)");
+    }
+    std::size_t at = kBakedHeaderBytes;
+    BakedLighting data;
+    if (hasVolume != 0)
+    {
+        const auto block = takeBlock(bytes, at);
+        if (!block)
+        {
+            return makeError(ErrorCode::kParse, "baked lighting: truncated irradiance volume");
+        }
+        auto volume = decodeIrradianceVolume(*block);
+        if (!volume)
+        {
+            return std::unexpected(volume.error());
+        }
+        data.volume = std::move(*volume);
+    }
+    for (std::uint32_t i = 0; i < reflections; ++i)
+    {
+        const auto block = takeBlock(bytes, at);
+        if (!block)
+        {
+            return makeError(ErrorCode::kParse, "baked lighting: truncated reflection probe " + std::to_string(i));
+        }
+        auto probe = decodeReflectionProbe(*block);
+        if (!probe)
+        {
+            return std::unexpected(probe.error());
+        }
+        data.reflections.push_back(std::move(*probe));
+    }
+    if (at != bytes.size())
+    {
+        return makeError(ErrorCode::kParse, "baked lighting: " + std::to_string(bytes.size() - at) + " unexpected bytes at the end");
+    }
+    if (!data.consistent())
+    {
+        return makeError(ErrorCode::kParse, "baked lighting: reflection probes of different sizes");
+    }
+    return data;
+}
+
+core::Result<> saveBakedLighting(const std::filesystem::path &path, const BakedLighting &data)
+{
+    if (data.empty() || !data.consistent())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "saveBakedLighting: empty or inconsistent baked lighting");
+    }
+    const std::vector<std::byte> bytes = encodeBakedLighting(data);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (out)
+    {
+        out.write(reinterpret_cast<const char *>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    }
+    if (!out)
+    {
+        return makeError(ErrorCode::kIo, "saveBakedLighting: cannot write " + path.string());
+    }
+    return {};
+}
+
+core::Result<BakedLighting> loadBakedLighting(const std::filesystem::path &path)
+{
+    std::ifstream in(path, std::ios::binary);
+    if (!in)
+    {
+        return makeError(ErrorCode::kNotFound, "loadBakedLighting: cannot read " + path.string());
+    }
+    std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::vector<std::byte> bytes(raw.size());
+    if (!raw.empty())
+    {
+        std::memcpy(bytes.data(), raw.data(), raw.size());
+    }
+    auto data = decodeBakedLighting(bytes);
+    if (!data)
+    {
+        return makeError(data.error().code, path.string() + ": " + data.error().message);
+    }
+    return data;
+}
+
+// ── Direct des lumières Baked ───────────────────────────────────────────────────────────────────────────────────────
+
+void addDirectLight(IrradianceVolumeData &data, const Light &light)
+{
+    if (!data.consistent() || light.type == LightType::kNone || light.type == LightType::kAmbient)
+    {
+        return;
+    }
+    const IrradianceVolumeLayout &layout = data.layout;
+    const float maxDistance = layout.maxVisibilityDistance();
+    // Distance testée bornée sous la distance maximale gardée : une direction où rien n'est touché garde des moments
+    // (max, max²) arrondis en demi-flottant, et doit rester « vue ».
+    const float farTest = 0.98f * maxDistance;
+    const glm::vec3 radiance = light.color * light.strength;
+    for (std::uint32_t p = 0; p < layout.probeCount(); ++p)
+    {
+        if (data.state[p] != kProbeValid)
+        {
+            continue;
+        }
+        const glm::vec3 position = layout.probePosition(p);
+        glm::vec3 toLight(0.0f);
+        float distance = maxDistance;
+        float factor = 1.0f;
+        if (light.type == LightType::kDirectional)
+        {
+            toLight = -lightDirection(light);
+            if (!(glm::length(toLight) > 0.0f))
+            {
+                return;
+            }
+        }
+        else
+        {
+            const glm::vec3 offset = light.position - position;
+            distance = glm::length(offset);
+            toLight = distance > 1e-6f ? offset / distance : glm::vec3(0.0f, 1.0f, 0.0f);
+            if (isAreaLight(light.type))
+            {
+                factor = areaLightWindow(light, position) * areaLightFormFactor(light, position, toLight);
+            }
+            else
+            {
+                factor = lightAttenuation(distance, light.a, light.b, lightRange(light));
+                if (light.type == LightType::kSpot)
+                {
+                    factor *= spotFactor(light, toLight);
+                }
+            }
+        }
+        if (!(factor > 0.0f))
+        {
+            continue;
+        }
+        const float visibility = chebyshevVisibility(sampleVisibility(data, p, toLight), std::min(distance, farTest));
+        if (!(visibility > 0.0f))
+        {
+            continue;
+        }
+        // Lobe d'une source ponctuelle d'irradiance E (normale face à elle) : irradiance / π en harmoniques = E × π × bande × Y(l) / π
+        // multiplié par π pour suivre mesh.frag (diffus = couleur × intensité × n·l, sans 1/π) : évalué face à la lumière, ≈ E.
+        const glm::vec3 e = radiance * factor * visibility;
+        const std::array<float, 9> y = shBasis(toLight);
+        for (std::size_t k = 0; k < 9; ++k)
+        {
+            data.irradiance[p].coefficients[k] += e * (std::numbers::pi_v<float> * kCosineBands[k] * y[k]);
+        }
+    }
+}
+
+// ── Cuisson ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+core::Result<GiBake> GiBake::begin(GiFeature &gi, LightManager &lights, const GiBakeSettings &settings)
+{
+    if (!gi.canCapture())
+    {
+        return makeError(ErrorCode::kUnsupported, "GiBake: this device cannot capture probes (no compute shaders)");
+    }
+    const IrradianceVolumeLayout *volume = gi.volume();
+    const auto reflections = static_cast<std::uint32_t>(gi.reflectionProbeCount());
+    if (volume == nullptr && reflections == 0)
+    {
+        return makeError(ErrorCode::kInvalidArgument, "GiBake: nothing to bake (no irradiance volume, no reflection probe)");
+    }
+    if (settings.bounces < 1 || settings.bounces > 64 || settings.captureResolution < 4 || settings.captureResolution > 64 ||
+        settings.probesPerFrame < 1 || settings.probesPerFrame > kMaxGiProbesPerFrame)
+    {
+        return makeError(ErrorCode::kInvalidArgument,
+                         "GiBake: bounces in [1, 64], captureResolution in [4, 64], probesPerFrame in [1, kMaxGiProbesPerFrame]");
+    }
+    GiBake bake(gi, lights);
+    bake.saved_ = gi.settings();
+    bake.savedEnabled_ = gi.enabled();
+    bake.savedState_ = lights.bakedLighting();
+    GiSettings s = bake.saved_;
+    s.dynamicUpdates = true;
+    s.hysteresis = 0.0f; // chaque passe remplace la précédente : un rebond de plus, sans mémoire (déterministe)
+    s.captureResolution = settings.captureResolution;
+    s.probesPerFrame = settings.probesPerFrame;
+    s.reflectionProbesPerFrame = volume != nullptr ? 0u : 1u; // reflets capturés après la grille (phase 2)
+    if (auto r = gi.setSettings(s); !r)
+    {
+        return std::unexpected(r.error());
+    }
+    gi.setEnabled(true);
+    gi.invalidate();
+    lights.setBakedLighting(BakedLightingState::kBaking);
+    if (auto r = lights.upload(); !r)
+    {
+        bake.restore();
+        bake.phase_ = Phase::kFinished;
+        return std::unexpected(r.error());
+    }
+    if (volume != nullptr)
+    {
+        const std::uint32_t count = volume->probeCount();
+        const std::uint32_t perFrame = std::min(settings.probesPerFrame, count);
+        bake.probeTarget_ = gi.stats().probeUpdates + std::uint64_t{settings.bounces} * count;
+        bake.plannedFrames_ = settings.bounces * ((count + perFrame - 1) / perFrame) + reflections;
+        bake.phase_ = Phase::kVolume;
+    }
+    else
+    {
+        bake.plannedFrames_ = reflections;
+        bake.reflectionTarget_ = gi.stats().reflectionUpdates + reflections;
+        bake.phase_ = Phase::kReflections;
+    }
+    return bake;
+}
+
+GiBake::GiBake(GiBake &&other) noexcept
+    : gi_(std::exchange(other.gi_, nullptr)), lights_(std::exchange(other.lights_, nullptr)), saved_(other.saved_),
+      savedEnabled_(other.savedEnabled_), savedState_(other.savedState_), phase_(other.phase_), probeTarget_(other.probeTarget_),
+      reflectionTarget_(other.reflectionTarget_), plannedFrames_(other.plannedFrames_)
+{
+    other.phase_ = Phase::kFinished;
+}
+
+GiBake::~GiBake()
+{
+    if (gi_ != nullptr && phase_ != Phase::kFinished)
+    {
+        restore();
+    }
+}
+
+void GiBake::restore() noexcept
+{
+    if (gi_ == nullptr)
+    {
+        return;
+    }
+    if (auto r = gi_->setSettings(saved_); !r)
+    {
+        LOG_WARNING("GiBake: settings not restored: ", r.error().message);
+    }
+    gi_->setEnabled(savedEnabled_);
+    lights_->setBakedLighting(savedState_);
+}
+
+core::Result<> GiBake::startReflections()
+{
+    const auto reflections = static_cast<std::uint32_t>(gi_->reflectionProbeCount());
+    if (reflections == 0)
+    {
+        phase_ = Phase::kDone;
+        return {};
+    }
+    GiSettings s = gi_->settings();
+    s.reflectionProbesPerFrame = 1;
+    if (auto r = gi_->setSettings(s); !r)
+    {
+        return r;
+    }
+    reflectionTarget_ = gi_->stats().reflectionUpdates + reflections;
+    phase_ = Phase::kReflections;
+    return {};
+}
+
+bool GiBake::update()
+{
+    if (gi_ == nullptr)
+    {
+        return false;
+    }
+    if (phase_ == Phase::kVolume && gi_->stats().probeUpdates >= probeTarget_)
+    {
+        if (auto r = startReflections(); !r)
+        {
+            LOG_WARNING("GiBake: reflection probes not baked: ", r.error().message);
+            phase_ = Phase::kDone;
+        }
+    }
+    if (phase_ == Phase::kReflections && gi_->stats().reflectionUpdates >= reflectionTarget_)
+    {
+        phase_ = Phase::kDone;
+    }
+    return phase_ == Phase::kDone;
+}
+
+core::Result<BakedLighting> GiBake::finish()
+{
+    if (gi_ == nullptr || phase_ != Phase::kDone)
+    {
+        return makeError(ErrorCode::kBusy, "GiBake::finish: the bake is not done (call update after each frame)");
+    }
+    BakedLighting data;
+    if (gi_->volume() != nullptr)
+    {
+        auto volume = gi_->readVolumeData();
+        if (!volume)
+        {
+            return std::unexpected(volume.error());
+        }
+        for (const Light &light : lights_->lights())
+        {
+            if (lightBakeRole(light.mobility, light.shadowMode) == LightBakeRole::kFull)
+            {
+                addDirectLight(*volume, light);
+            }
+        }
+        data.volume = std::move(*volume);
+    }
+    for (const GiFeature::ReflectionProbeId id : gi_->reflectionProbeIds())
+    {
+        auto probe = gi_->readReflectionProbe(id);
+        if (!probe)
+        {
+            return std::unexpected(probe.error());
+        }
+        data.reflections.push_back(std::move(*probe));
+    }
+    restore();
+    phase_ = Phase::kFinished;
+    return data;
+}
+
+// ── Chargement ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+core::Result<std::vector<GiFeature::ReflectionProbeId>> applyBakedLighting(GiFeature &gi, LightManager *lights, const BakedLighting &data)
+{
+    if (!data.consistent())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "applyBakedLighting: inconsistent baked lighting");
+    }
+    GiSettings s = gi.settings();
+    s.dynamicUpdates = false; // aucune capture : les données cuites restent telles quelles
+    if (!data.reflections.empty())
+    {
+        s.reflectionSize = data.reflections.front().size;
+        s.reflectionMipLevels = data.reflections.front().mipLevels;
+    }
+    if (auto r = gi.setSettings(s); !r)
+    {
+        return std::unexpected(r.error());
+    }
+    if (!data.reflections.empty() && gi.reflectionMipLevels() != data.reflections.front().mipLevels)
+    {
+        return makeError(ErrorCode::kInvalidArgument, "applyBakedLighting: " + std::to_string(data.reflections.front().mipLevels) +
+                                                          " reflection levels, more than the size allows");
+    }
+    if (data.volume)
+    {
+        if (auto r = gi.setVolumeData(*data.volume); !r)
+        {
+            return std::unexpected(r.error());
+        }
+    }
+    std::vector<GiFeature::ReflectionProbeId> ids;
+    for (const ReflectionProbeData &probe : data.reflections)
+    {
+        auto id = gi.addReflectionProbe(probe.desc);
+        if (!id)
+        {
+            return std::unexpected(id.error());
+        }
+        ids.push_back(*id);
+        if (auto r = gi.setReflectionProbeData(*id, probe); !r)
+        {
+            return std::unexpected(r.error());
+        }
+    }
+    if (lights != nullptr)
+    {
+        lights->setBakedLighting(BakedLightingState::kLoaded);
+    }
+    return ids;
+}
+
+} // namespace orosmo::renderer

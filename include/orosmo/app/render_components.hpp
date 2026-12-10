@@ -120,6 +120,10 @@ struct LightComponent
     // API-40 : interrupteur. Faux : la lumière n'éclaire plus et ne projette plus d'ombre (elle n'est pas envoyée au
     // `LightManager` : ni vue d'ombre, ni place dans l'atlas, ni rang dans les priorités) ; ses autres champs restent tels quels.
     bool enabled = true;
+    // M10 L7 (REN-16) : part dans l'éclairage précalculé (noms d'Unity) : kNone « realtime » (mobilité Dynamic, rien de cuit,
+    // défaut) ; kIndirect « mixed » (Stationary : rebonds cuits, direct et ombre en temps réel) ; kFull « baked » (Static en
+    // `ShadowMode::kBaked` : tout cuit, ni lumière ni ombre en temps réel une fois les données chargées ; `castShadows` ignoré).
+    renderer::LightBakeRole lightMode = renderer::LightBakeRole::kNone;
 };
 
 // Caméra : position de l'entité ; `forward` et `up` tournés par sa rotation monde. La première caméra `active` (ordre dense du
@@ -187,6 +191,11 @@ template <> struct orosmo::core::EnumNames<orosmo::renderer::GlowShape>
     static constexpr std::array<const char *, 6> names{"auto", "plane", "disk", "box", "sphere", "point"};
 };
 
+template <> struct orosmo::core::EnumNames<orosmo::renderer::LightBakeRole>
+{
+    static constexpr std::array<const char *, 3> names{"realtime", "mixed", "baked"};
+};
+
 template <> struct orosmo::core::EnumNames<orosmo::renderer::LightType>
 {
     static constexpr std::array<const char *, 7> names{"none", "ambient", "directional", "point", "spot", "rect", "disk"};
@@ -226,7 +235,8 @@ template <> struct orosmo::core::Reflect<orosmo::app::LightComponent>
                                field("shadowSplit", &T::shadowSplit), field("shadowMovingResolution", &T::shadowMovingResolution),
                                field("sourceRadius", &T::sourceRadius, {}, "soft shadows : radius of the light (m) ; < 0 : default"),
                                field("sourceAngle", &T::sourceAngle, {}, "soft shadows : apparent diameter of the sun (degrees) ; < 0 : default"),
-                               field("enabled", &T::enabled));
+                               field("enabled", &T::enabled),
+                               field("lightMode", &T::lightMode, {}, "baked lighting : realtime, mixed (bounces baked) or baked"));
     }
 };
 
