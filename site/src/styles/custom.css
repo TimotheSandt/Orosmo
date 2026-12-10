@@ -153,3 +153,52 @@ starlight-theme-select label { --sl-select-width: 7.25em !important; }
 .horloge__ctl label:has(input:checked) { box-shadow: inset 0 0 0 2px var(--sl-color-text-accent); }
 .horloge__ctl input { accent-color: var(--sl-color-text-accent); margin: 0; }
 .sl-markdown-content .horloge output { display: block; font: 500 0.8rem/1.5 var(--sl-font-mono); color: var(--sl-color-gray-3); margin-top: 0.5rem; }
+
+/* Journal de développement (components/doc/Comparaison.astro, Mesures.astro) : captures avant / après, tableaux de mesures.
+   Le curseur ne bouge que sous la main du lecteur ; sans JavaScript, les deux images côte à côte. */
+.sl-markdown-content .comparaison { margin: 1.5rem 0; }
+.comparaison [hidden] { display: none !important; }
+.comparaison figure { margin: 0; }
+.comparaison img { display: block; width: 100%; height: auto; border-radius: 0.5rem; }
+.comparaison__cote { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.75rem; }
+.sl-markdown-content .comparaison__cote figcaption,
+.sl-markdown-content .comparaison__legende,
+.sl-markdown-content .mesures figcaption { font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); margin-top: 0.35rem; }
+.comparaison__images { position: relative; border-radius: 0.5rem; overflow: hidden; }
+.comparaison__images img { border-radius: 0; }
+.comparaison__apres { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--pos)); }
+.comparaison__apres::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--pos);
+  width: 2px;
+  margin-left: -1px;
+  background: var(--sl-color-black);
+  box-shadow: 0 0 0 1px var(--sl-color-white);
+  z-index: 1;
+}
+.comparaison__nom {
+  position: absolute;
+  top: 0.5rem;
+  font: 700 0.75rem/1 var(--sl-font-mono);
+  background: var(--sl-color-black);
+  color: var(--sl-color-white);
+  padding: 0.3rem 0.45rem;
+  border-radius: 4px;
+}
+.comparaison__nom--avant { left: 0.5rem; }
+.comparaison__nom--apres { right: 0.5rem; }
+.sl-markdown-content .comparaison__reglage {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+  font-size: var(--sl-text-sm);
+  color: var(--sl-color-gray-3);
+}
+.comparaison__reglage input { flex: 1; min-height: 44px; accent-color: var(--sl-color-text-accent); margin: 0; }
+.sl-markdown-content .mesures { margin: 1.5rem 0; }
+.sl-markdown-content .mesures table { margin-top: 0; }
+.mesures__partage { display: block; color: var(--sl-color-white); }

@@ -1,0 +1,72 @@
+---
+// Comparaison avant / après du journal de développement (site/README.md, « Journal de développement »). Deux captures du
+// moteur de même taille. `mode="curseur"` (par défaut) : les deux images superposées et un curseur natif (`<input type=range>`,
+// clavier et lecteur d'écran) qui découvre l'image « après » ; rien ne bouge tout seul (CHARTE.md, « Mouvement »). Sans
+// JavaScript, et en `mode="cote"`, les deux images côte à côte (l'une sous l'autre sur un écran étroit).
+import { Image } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+
+interface Props {
+  avant: ImageMetadata;
+  apres: ImageMetadata;
+  /** Texte alternatif de chaque image : ce qu'on y voit. */
+  altAvant: string;
+  altApres: string;
+  /** Étiquettes courtes, « Avant » et « Après » par défaut (par exemple « Ombre ordinaire », « Ombre dédiée »). */
+  avantNom?: string;
+  apresNom?: string;
+  mode?: 'curseur' | 'cote';
+}
+
+const { avant, apres, altAvant, altApres, avantNom = 'Avant', apresNom = 'Après', mode = 'curseur' } = Astro.props;
+const largeurs = [480, 960];
+const tailles = '(max-width: 50rem) 100vw, 46rem';
+---
+
+<figure class="comparaison" data-comparaison={mode}>
+  <div class="comparaison__cote">
+    <figure>
+      <Image src={avant} alt={altAvant} widths={largeurs} sizes={tailles} />
+      <figcaption>{avantNom}</figcaption>
+    </figure>
+    <figure>
+      <Image src={apres} alt={altApres} widths={largeurs} sizes={tailles} />
+      <figcaption>{apresNom}</figcaption>
+    </figure>
+  </div>
+  {
+    mode === 'curseur' && (
+      <div class="comparaison__curseur" hidden style="--pos: 50%">
+        <div class="comparaison__images">
+          <Image src={avant} alt={altAvant} widths={largeurs} sizes={tailles} />
+          <div class="comparaison__apres">
+            <Image src={apres} alt={altApres} widths={largeurs} sizes={tailles} />
+          </div>
+          <span class="comparaison__nom comparaison__nom--avant" aria-hidden="true">{avantNom}</span>
+          <span class="comparaison__nom comparaison__nom--apres" aria-hidden="true">{apresNom}</span>
+        </div>
+        <label class="comparaison__reglage">
+          <span>{avantNom}</span>
+          <input type="range" min="0" max="100" value="50" aria-label={`Part de l’image « ${apresNom} » montrée, depuis la droite`} />
+          <span>{apresNom}</span>
+        </label>
+      </div>
+    )
+  }
+  <figcaption class="comparaison__legende"><slot /></figcaption>
+</figure>
+
+<script>
+  // Curseur : le côté gauche montre « avant », le droit « après » ; la valeur est la part de « après » montrée.
+  for (const fig of document.querySelectorAll<HTMLElement>('[data-comparaison="curseur"]')) {
+    const curseur = fig.querySelector<HTMLElement>('.comparaison__curseur');
+    const cote = fig.querySelector<HTMLElement>('.comparaison__cote');
+    const reglage = fig.querySelector<HTMLInputElement>('input[type="range"]');
+    if (!curseur || !cote || !reglage) continue;
+    const poser = () => curseur.style.setProperty('--pos', `${100 - Number(reglage.value)}%`);
+    reglage.addEventListener('input', poser);
+    poser();
+    curseur.hidden = false;
+    cote.hidden = true;
+  }
+</script>
