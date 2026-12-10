@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -77,6 +78,7 @@ struct TextureRef
     int texCoord = 0;
     float scale = 1.0f; // échelle de la normale ou force de l'occlusion
     bool valid() const noexcept { return texture >= 0; }
+    bool operator==(const TextureRef &) const = default;
 };
 
 enum class AlphaMode : std::uint8_t
@@ -85,6 +87,57 @@ enum class AlphaMode : std::uint8_t
     kMask,
     kBlend,
 };
+
+// M10 bis L3 (REN-12a) : extensions de matériau glTF, noms et défauts de la spec Khronos. Données seulement : le rendu les ignore
+// encore (M10 bis L8 : clearcoat, sheen, parallaxe ; L9 : transmission, volume ; G1020). Extension absente du fichier : `std::nullopt`.
+// Les texture transforms (`KHR_texture_transform`) ne sont lus pour aucune carte (G1021).
+struct ClearcoatData // KHR_materials_clearcoat
+{
+    float factor = 0.0f;          // clearcoatFactor
+    TextureRef texture;           // clearcoatTexture (R)
+    float roughnessFactor = 0.0f; // clearcoatRoughnessFactor
+    TextureRef roughnessTexture;  // clearcoatRoughnessTexture (G)
+    TextureRef normalTexture;     // clearcoatNormalTexture (`scale` : échelle de la normale)
+    bool operator==(const ClearcoatData &) const = default;
+};
+
+struct SheenData // KHR_materials_sheen
+{
+    core::Vec3 colorFactor{0.0f}; // sheenColorFactor (linéaire)
+    TextureRef colorTexture;      // sheenColorTexture (RGB, sRGB)
+    float roughnessFactor = 0.0f; // sheenRoughnessFactor
+    TextureRef roughnessTexture;  // sheenRoughnessTexture (A)
+    bool operator==(const SheenData &) const = default;
+};
+
+struct TransmissionData // KHR_materials_transmission
+{
+    float factor = 0.0f; // transmissionFactor
+    TextureRef texture;  // transmissionTexture (R)
+    bool operator==(const TransmissionData &) const = default;
+};
+
+struct VolumeData // KHR_materials_volume
+{
+    float thicknessFactor = 0.0f;      // thicknessFactor (espace du maillage)
+    TextureRef thicknessTexture;       // thicknessTexture (G)
+    float attenuationDistance = 0.0f;  // attenuationDistance ; 0 = infinie (défaut Khronos : +inf ; la spec exige > 0)
+    core::Vec3 attenuationColor{1.0f}; // attenuationColor (linéaire)
+    bool operator==(const VolumeData &) const = default;
+};
+
+// Parallax occlusion mapping (M10 bis, Q3) : aucune extension glTF ne porte de carte de hauteur ; ces champs viennent seulement de
+// `material.parallax` des fichiers d'objet, jamais lus ni écrits dans un glTF. Valeurs par défaut proposées (A139, Q3).
+struct ParallaxData
+{
+    TextureRef heightMap;      // hauteur dans R (1 = haut)
+    float heightScale = 0.02f; // profondeur en unités d'UV (Unity : 0,02)
+    int minSteps = 8;          // parallaxMinSteps (vue de face)
+    int maxSteps = 32;         // parallaxMaxSteps (vue rasante)
+    bool operator==(const ParallaxData &) const = default;
+};
+
+inline constexpr float kDefaultIor = 1.5f; // KHR_materials_ior
 
 struct MaterialData
 {
@@ -103,6 +156,13 @@ struct MaterialData
     float alphaCutoff = 0.5f;
     bool doubleSided = false;
     bool unlit = false; // KHR_materials_unlit
+    // M10 bis L3 : extensions de matériau (données seulement, voir plus haut).
+    std::optional<ClearcoatData> clearcoat;
+    std::optional<SheenData> sheen;
+    std::optional<TransmissionData> transmission;
+    std::optional<VolumeData> volume;
+    float ior = kDefaultIor;              // KHR_materials_ior (écrit dans un glTF seulement s'il diffère de 1,5)
+    std::optional<ParallaxData> parallax; // fichiers d'objet seulement (jamais dans un glTF)
 };
 
 struct CameraData
