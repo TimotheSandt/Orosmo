@@ -399,6 +399,60 @@ Application : `ApplicationSettings::bakeLighting` / option `--bake-lighting`, `A
 Limites (G970 à G976) : pas de lightmaps (UV2) ; direct cuit basse fréquence, sans ombre nette ; déterminisme vérifié sur une machine ;
 une scène par exécution de cuisson ; lumières Realtime absentes des données ; Metal non vérifié.
 
+### Profondeur de champ et flou de mouvement (M10 bis L2 : REN-20a)
+
+Deux `PostEffect` (`camera_effects.hpp`, `src/renderer/post/depth_of_field.cpp` et `motion_blur.cpp`, shaders
+`shaders/rhi/post/camera_effects_common.glsl`, `dof_*.frag`, `motion_blur_*.frag`), **éteints par défaut** : éteints, aucune
+passe, image identique au pixel près (test « disabled camera effects… »). Pas encore d'API simple ni d'option de la démo (G1033).
+
+| En-tête | Rôle |
+| --- | --- |
+| `camera_effects.hpp` | `DepthOfFieldFeature` (`post.dof`), `DepthOfFieldSettings` (`focusDistance` en m, `aperture` en f-stop, `focalLength` en mm, 0 = déduite du champ de vision, `sensorHeight` = 24 mm, `maxCocRadius`, `sampleCount`), `DofCoc` ; `MotionBlurFeature` (`post.motion-blur`), `MotionBlurSettings` (`shutter` = 0,5, `maxBlurPixels` = 32, `sampleCount` = 16) ; `CameraEffects`, `addCameraEffects`. Références CPU : `thinLensCocDiameter`, `focalLengthFromProjection`, `depthOfFieldCoc`, `dofCocRadius`, `motionBlurVector`, `motionBlurTileSize`, `motionBlurTileMax`, `motionBlurNeighborMax` |
+
+| Passe | Rôle | Entrées → sorties |
+| --- | --- | --- |
+| `post.dof.setup` | demi-résolution : couleur moyenne 2×2, CoC signé du plus proche des quatre (alpha) | scène, profondeur → `post.dof.setup` (RGBA16F) |
+| `post.dof.tiles`, `post.dof.dilate` | CoC proche maximal par tuile de 16 pixels, puis maximum des tuiles voisines (rayon ⌈maxCocRadius / 16⌉) | → `post.dof.tiles`, `post.dof.dilated` (R16F) |
+| `post.dof.gather` (deux sorties) | disque d'échantillons ; champ proche = échantillons nettement devant le pixel et devant la mise au point, en « scatter-as-gather » (couleur prémultipliée et couverture) ; champ du pixel = autres échantillons qui le couvrent, un fond plus loin borné pour ne pas baver sur un objet plus net | → `post.dof.near`, `post.dof.own` (RGBA16F, demi-résolution ; alpha de `own` : CoC) |
+| `post.dof.composite`, `post.dof.copy` | net → champ du pixel selon \|CoC\| (agrandissement bilatéral), puis champ proche par-dessus | scène, profondeur, champs → `post.dof.out` → scène |
+| `post.motion-blur.tiles-x`, `post.motion-blur.tiles` | TileMax séparable : demi-vecteur le plus long par tuile de K = ⌈maxBlurPixels / 2⌉ | AOV `motion` → `post.motion-blur.tiles` (RG16F) |
+| `post.motion-blur.neighbor` | NeighborMax : le plus long des 3×3 tuiles voisines | → `post.motion-blur.neighbor` |
+| `post.motion-blur.reconstruct`, `post.motion-blur.copy` | `sampleCount` échantillons le long du vecteur du voisinage, premier plan / fond par profondeur douce | scène, AOV `motion`, profondeur → `post.motion-blur.out` → scène |
+
+**Cercle de confusion** (lentille mince) : rayon(z) = K · (1 − S / z), K = ½ · hauteur image / `sensorHeight` · f² / (N (S − f)),
+négatif devant la mise au point, borné à ± `maxCocRadius` ; égal à la moitié du diamètre donné par l'équation des lentilles
+(test CPU). La focale vient du champ de vision (`proj[1][1]`) quand `focalLength` vaut 0 : l'image et le flou décrivent le même
+objectif. Caméra orthographique : pas de profondeur de champ (G1034).
+
+**Flou de mouvement** : structure de McGuire et al. 2012 (TileMax, NeighborMax, échantillons le long du vecteur du voisinage,
+premier plan et fond séparés par la profondeur). Chaque échantillon prend la couleur de l'échantillon s'il passe sur le pixel
+(premier plan dont le vecteur atteint le pixel) ou si le pixel, en mouvement, le laisse voir derrière lui, et la couleur du pixel
+sinon : la traînée est une rampe linéaire de largeur vitesse × `shutter`, centrée sur la position courante (test GPU, à un pixel
+près). Les cônes et le poids 1 / |v| du pixel de l'article raccourcissaient la traînée d'environ 20 %. Voisinage immobile : couleur
+exacte (caméra et scène fixes : image identique avec ou sans l'effet).
+
+**Profondeur** : les deux effets lisent la profondeur de la scène (D32F, reverse-Z, linéarisée avec `FrameData::proj`), qui couvre
+aussi les objets instanciés et pilotés par le GPU ; `addCameraEffects` appelle `setDepthAsTextureEnabled(true)`. Le flou de
+mouvement demande l'AOV `motion` tant qu'il est enregistré (comme le TAA). **Ordre** : `addTemporalAntiAliasing` →
+`addCameraEffects` → `addPostEffects` (test « graph order » : `aa.taa.*` → `post.dof.*` → `post.motion-blur.*` → `post.bloom.*` →
+`post.tonemap`).
+
+```cpp
+auto post = PostContext::create(context);
+auto taa = addTemporalAntiAliasing(renderer, *post);
+auto camera = addCameraEffects(renderer, *post);           // après le TAA, avant addPostEffects
+auto fx = addPostEffects(renderer, device, library, pipelines, shaderDir);
+camera->depthOfField->settings().focusDistance = 5.0f;     // m
+camera->depthOfField->settings().aperture = 1.4f;          // f/1.4
+camera->depthOfField->setEnabled(true);
+camera->motionBlur->setEnabled(true);                      // shutter 0,5 : obturateur à 180°
+```
+
+Coût GPU (cas « REN-20a GPU cost », 960 × 540, minuteries GPU du graphe, Intel Arc **partagé avec d'autres lots**, indicatif) :
+voir `docs/STATUS.md` (section M10 bis L2). Limites (G1030 à G1034) : objets instanciés et GPU sans vecteur de mouvement (G169,
+jusqu'au lot L10), ciel sans flou de caméra, transparents hors de la profondeur, bokeh circulaire sans forme ni points lumineux
+étalés, pas d'API simple ni d'option de la démo.
+
 ### Anticrénelage (M5 : REN-19)
 
 Trois plugins du graphe (`antialiasing.hpp`, `src/renderer/post/antialiasing.cpp` et `taa.cpp`, shaders `shaders/rhi/post/fxaa.frag`,
