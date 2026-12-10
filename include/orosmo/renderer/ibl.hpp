@@ -152,6 +152,8 @@ class IblFeature final : public RenderFeature
     core::Result<> declarePasses(RenderGraphBuilder &builder) override;
     // A61 C : textures, échantillonneurs et bloc liés au groupe 0 (le graphe est reconstruit quand l'un d'eux change).
     std::optional<std::uint64_t> passSignature() const override;
+    // M10 L6b : change à chaque `setEnvironment`, `setIntensity` ou `setProbes` (les captures de l'éclairage global voient le ciel).
+    std::uint64_t lightingRevision() const noexcept override { return revision_; }
 
     // Remplace l'environnement : envoi de l'image, préfiltrage en compute (soumis tout de suite), irradiance SH. kInvalidArgument
     // (propagé de `projectEquirect`) pour une image vide ou trop petite pour les neuf coefficients SH (ex. 1 × 1) ; un
@@ -192,6 +194,7 @@ class IblFeature final : public RenderFeature
     ProbeSet probes_;
     glm::dvec3 shaderOrigin_{0.0};
     bool paramsDirty_ = true;
+    std::uint64_t revision_ = 0; // M10 L6b : lightingRevision
 };
 
 // Définitions des matériaux PBR qui lisent l'IBL (à passer en `extraDefines`, comme forwardPlusDefines).

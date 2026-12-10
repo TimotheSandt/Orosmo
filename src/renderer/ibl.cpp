@@ -394,6 +394,7 @@ core::Result<> IblFeature::createStaticResources(ShaderLibrary &library, const s
 
 core::Result<> IblFeature::setEnvironment(const EquirectImage &image)
 {
+    ++revision_; // M10 L6b : même en cas d'échec (une partie a pu changer)
     auto sh = projectEquirect(image);
     if (!sh)
     {
@@ -511,12 +512,14 @@ void IblFeature::setIntensity(float diffuse, float specular) noexcept
     settings_.diffuseIntensity = diffuse;
     settings_.specularIntensity = specular;
     paramsDirty_ = true;
+    ++revision_;
 }
 
 void IblFeature::setProbes(const ProbeSet &probes)
 {
     probes_ = probes;
     paramsDirty_ = true;
+    ++revision_;
 }
 
 GpuIblBlock IblFeature::gpuBlock() const noexcept

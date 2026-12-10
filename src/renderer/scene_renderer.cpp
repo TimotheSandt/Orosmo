@@ -4,6 +4,9 @@
 #include "orosmo/renderer/image.hpp"
 
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <span>
 #include <string>
 #include <utility>
 #include <cstring>
@@ -36,6 +39,75 @@ glm::vec2 haltonJitter(std::uint32_t index, std::uint32_t sequenceLength, int re
     const std::uint32_t sampleIndex = (index % sequenceLength) + 1;
     return {(halton(sampleIndex, 2) - 0.5f) * 2.0f / static_cast<float>(renderWidth),
             (halton(sampleIndex, 3) - 0.5f) * 2.0f / static_cast<float>(renderHeight)};
+}
+
+// M10 L6b : résumé de ce que les captures voient d'un dessin (SceneSignature::geometry). Repère monde (pas la tranche relative à la
+// caméra) : une caméra qui bouge ne change rien.
+std::uint64_t mixFloats(std::uint64_t seed, std::span<const float> values) noexcept
+{
+    for (const float v : values)
+    {
+        seed = mixPassSignature(seed, std::uint64_t{std::bit_cast<std::uint32_t>(v)});
+    }
+    return seed;
+}
+
+std::uint64_t captureSignature(const Mesh &mesh, std::span<const std::byte> pushConstants, rhi::BindGroupHandle group) noexcept
+{
+    std::uint64_t s = mixPassSignature(0, mesh.vertexBuffer());
+    s = mixPassSignature(s, mesh.indexBuffer());
+    s = mixPassSignature(s, std::uint64_t{mesh.indexCount()});
+    s = mixPassSignature(s, group);
+    s = mixPassSignature(s, static_cast<std::uint64_t>(mesh.frontFace()));
+    const glm::mat4 world = mesh.modelMatrix();
+    s = mixFloats(s, std::span<const float>(&world[0][0], 16));
+    // Mot d'information du bloc du modèle (objet, réception des ombres, surface, lueur) : derniers 16 octets.
+    const std::span<const std::byte> block = mesh.modelBlock();
+    for (std::size_t offset = Mesh::kModelBlockSize - 16; offset + 4 <= block.size() && offset < Mesh::kModelBlockSize; offset += 4)
+    {
+        std::uint32_t word = 0;
+        std::memcpy(&word, block.data() + offset, sizeof word);
+        s = mixPassSignature(s, std::uint64_t{word});
+    }
+    for (std::size_t offset = 0; offset + 4 <= pushConstants.size(); offset += 4)
+    {
+        std::uint32_t word = 0;
+        std::memcpy(&word, pushConstants.data() + offset, sizeof word);
+        s = mixPassSignature(s, std::uint64_t{word});
+    }
+    if (const auto &material = mesh.material(); material != nullptr)
+    {
+        const PbrParams &p = material->params();
+        const std::array<float, 12> values{p.baseColorFactor.r, p.baseColorFactor.g, p.baseColorFactor.b, p.baseColorFactor.a,
+                                           p.emissive.r,        p.emissive.g,        p.emissive.b,        p.metallic,
+                                           p.roughness,         p.normalScale,       p.occlusionStrength, p.alphaCutoff};
+        s = mixFloats(s, values);
+        s = mixPassSignature(s, material->group());
+        s = mixPassSignature(s, std::uint64_t{material->features()});
+    }
+    return s;
+}
+
+// M10 L6b : lumières, ambiante et état de l'éclairage précalculé (SceneSignature::lights).
+std::uint64_t lightsSignature(const LightManager &lights) noexcept
+{
+    const auto mixLight = [](std::uint64_t s, const Light &l)
+    {
+        s = mixPassSignature(s, static_cast<std::uint64_t>(l.type));
+        const std::array<float, 20> values{l.position.x, l.position.y, l.position.z, l.direction.x, l.direction.y,
+                                           l.direction.z, l.color.r,    l.color.g,    l.color.b,     l.strength,
+                                           l.outerCone,  l.innerCone,  l.a,          l.b,           l.axis.x,
+                                           l.axis.y,     l.axis.z,     l.halfWidth,  l.halfHeight,  l.twoSided ? 1.0f : 0.0f};
+        s = mixFloats(s, values);
+        s = mixPassSignature(s, static_cast<std::uint64_t>(l.mobility));
+        return mixPassSignature(s, static_cast<std::uint64_t>(l.shadowMode));
+    };
+    std::uint64_t s = mixLight(mixPassSignature(0, static_cast<std::uint64_t>(lights.bakedLighting())), lights.ambient());
+    for (const Light &light : lights.lights())
+    {
+        s = mixLight(s, light);
+    }
+    return mixPassSignature(s, std::uint64_t{lights.lights().size()});
 }
 } // namespace
 
@@ -554,6 +626,7 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     prepassThisFrame_ = depthPrepass_;
     draws_.clear();
     geometry_.clear();
+    geometrySignature_ = 0;
     geometryWanted_ = std::any_of(features_.begin(), features_.end(), [](const auto &feature) { return feature->wantsSceneGeometry(); });
     frameResources_.geometry = geometryWanted_ ? &geometry_ : nullptr;
     debugVertices_.clear();
@@ -692,6 +765,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
             }
         }
         geometry_.push_back(geometry);
+        geometrySignature_ = mixPassSignature(geometrySignature_, captureSignature(mesh, draw.pushConstants, draw.textureGroup));
     }
     draws_.push_back(std::move(draw));
     return {};
@@ -1081,6 +1155,22 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     passResetHistory_ = resetHistoryNextFrame_ || !previousValid;
     passPreviousHistory_ = previousValid ? history_[lastHistory_].color(0) : rhi::TextureHandle{};
     passNextHistory_ = next;
+
+    // ── M10 L6b : résumé de la scène captée, pour les plugins qui rejouent la géométrie (détection des changements) ─────────
+    if (geometryWanted_)
+    {
+        SceneSignature signature;
+        signature.geometry = mixPassSignature(geometrySignature_, std::uint64_t{geometry_.size()});
+        signature.lights = lightsSignature(activeLights());
+        for (std::size_t i = 0; i < features_.size(); ++i)
+        {
+            signature.lighting = mixPassSignature(mixPassSignature(signature.lighting, std::uint64_t{i}), features_[i]->lightingRevision());
+        }
+        for (const auto &feature : features_)
+        {
+            feature->observeScene(signature);
+        }
+    }
 
     // ── Plugins : préparation de l'image (toujours), avant de décider si le graphe resert ─────────────────────────────
     for (const auto &feature : features_)

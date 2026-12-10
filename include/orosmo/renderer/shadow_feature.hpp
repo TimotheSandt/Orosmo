@@ -226,6 +226,8 @@ class ShadowFeature : public RenderFeature
     // A61 C : atlas, cache et passes que le plan de l'image demande (cache statique, copies, atlas) ; un cache d'ombres stable
     // garde le graphe, une vue à redessiner ou à recopier le reconstruit.
     std::optional<std::uint64_t> passSignature() const override;
+    // M10 L6b : change à chaque `setSettings` ou `setLightParams` (les captures de l'éclairage global lisent les ombres).
+    std::uint64_t lightingRevision() const noexcept override { return revision_; }
 
     // Lumières lues à chaque image (mobilité, mode, position, direction) ; non possédé.
     void setLights(const LightManager *lights) noexcept { lights_ = lights; }
@@ -438,6 +440,7 @@ class ShadowFeature : public RenderFeature
     ShadowSettings settings_;
     const LightManager *lights_ = nullptr;
     std::map<std::size_t, LightShadowParams> params_;
+    std::uint64_t revision_ = 0; // M10 L6b : lightingRevision
     std::vector<Light> previousLights_;
     std::vector<ShadowStatus> statuses_;
 
