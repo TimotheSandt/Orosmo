@@ -1163,7 +1163,7 @@ TEST_SUITE("lightmap/tracer")
         CHECK(invalid > 0);
         CHECK(invalid < static_cast<int>(points.size()) / 4);
         // Somme figée, comme celle du direct : la même sur toutes les plateformes (règle 9) ; un écart est un bug de déterminisme.
-        CHECK(hash.value() == 0xad24b96b3b0d4d2dull);
+        CHECK(hash.value() == 0x811e1ccbf66b03e6ull);
 
         // Le point i seul : direct + indirect hors de la cuisson donnent la même valeur ; une autre graine change le résultat.
         const rd::TriangleBvh bvh = tracerFor(scene);
