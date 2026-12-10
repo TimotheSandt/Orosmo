@@ -57,6 +57,29 @@ suites `assets/*`, `renderer/mesh*`, `renderer/aov`, `renderer/debug`, `apps/dem
 Démo : `make all-debug`, puis `apps/demo/bin/debug/main --debug-view uv2` (les maillages de la démo n'ont pas encore d'UV2 : gris
 violet ; un `.asset` d'objet statique en a).
 
+## M10 lot L7c-2 : atlas et texel G-buffer des lightmaps (REN-16, A138)
+
+Branche `feat/M10-L7c2-atlas` (avec `milestone/M10` fusionné : L7c-1 #98, L7c-3 #95), 2026-12-10. Linux x64, g++ 13.3. Deuxième des sept sous-lots
+des lightmaps (A138) : chaque instance statique reçoit sa place dans des pages d'atlas, et chaque texel son point de surface ;
+code CPU, sans GPU. **REN-16 : inchangé (Partiel)**. Limites : G1035 à G1039.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Taille des rectangles | Fait | `include/orosmo/renderer/lightmap_atlas.hpp`, `src/renderer/lightmap/lightmap_atlas.cpp` : `measureLightmapInstance` (aire monde, aire UV2), `lightmapRectSize` (⌈`texelsPerUnit` × `lightmapScale` × √(aire monde / aire UV2)⌉, `resolution` imposée, bornes) ; cas « M10-L7c2 rectangle size … » : valeurs exactes, densité obtenue entre `texelsPerUnit` et un texel de plus |
+| Packing skyline | Fait | `packLightmapAtlas`, `buildLightmapAtlas` (`LightmapAtlas` : `pageSize`, `pageCount`, `LightmapAtlasRect` : page, x, y, size, `scaleOffset` comme `unity_LightmapST`, `texelDensity`) ; cas « M10-L7c2 skyline packing … » : 400 carrés au hasard (graine fixe) × padding 0, 2, 5 × pages de 256, 1024, 1000 : pages ≤ `maxAtlasSize`, plusieurs pages, chaque carré dans sa page, **aucun recouvrement, `padding` respecté** entre toutes les paires, même résultat deux fois ; petit jeu : placement bottom-left, égalité départagée par l'indice, page réduite à 64 ; disposition figée (entiers : somme de contrôle identique partout) ; remplissage 65 à 70 % sur ce jeu difficile (carrés jusqu'à une page) |
+| Texel G-buffer | Fait | `src/renderer/lightmap/lightmap_gbuffer.cpp` : `rasterizeLightmapGBuffer` → `LightmapGBuffer` (positions, normales, objets, couverture, `flags`, `texels`, `points` pour `LightmapTracer::bake`, `sharedTexels`) ; cas « covered area equals the expected area » (plan, cube tourné, sphère, 8 × 8 sous-échantillons : couverture = aire UV2 × côté² et = aire monde × densité² à 2 % près ; rien hors des rectangles) ; « triangles and charts smaller than a texel are still marked » (300 triangles de 1/100 et 1/10000 de texel, certains sur une arête ou un coin de texel : chacun marque 1 à 4 texels, point sur le triangle ; un cube entier dans 1 texel et dans 2 × 2 texels : tous valides, point sur la surface, texels partagés comptés) |
+| Positions et normales exactes | Fait | cas « exact positions and normals on a plane » (texels pleins : centre du texel à 1e-5 près ; normale exactement (0, 1, 0) ; tous les points dans le plan) et « … on a rotated, non-uniformly scaled cube » (chaque point sur la surface du cube à 1e-5, normale = inverse transposée de la face qui porte le point ; texels pleins exacts ; sans normales : normale de la face, mêmes valeurs) |
+| Déterminisme | Fait | aucun appel de la libm (`check_deterministic_math.py` couvre `src/renderer/lightmap/` et `lightmap_atlas.hpp`) ; cas « determinism: same bytes … » : 24 instances, 7 pages de 128, 47 299 texels : **mêmes octets** sans `TaskSystem`, avec 1 thread et avec 8 threads (deux fois), somme de contrôle figée |
+| Vue de debug « texel density » | Fait (image CPU, G1037) | `lightmapTexelDensityImage` : damier d'un texel teinté par densité / `texelsPerUnit` (bleu, vert, rouge), magenta pour un texel partagé entre deux charts, gris sombre si vide ; cas « texel density debug view … » (couleurs vérifiées par objet ; image écrite avec `OROSMO_TEST_DUMP`) |
+| Branché sur le traceur (L7c-3, G1035 traité) | Fait | réglages pris dans `LightmapSettings` (`LightmapAtlasSettings` retiré), `LightmapGBuffer::points` en `LightmapSurfacePoint` ; cas « M10-L7c2 atlas points baked by CpuLightmapTracer … » : sol de 4 × 4 m et cube de 1 m sous un soleil net, points de l'atlas passés à `CpuLightmapTracer::bake` (4 threads) : 1642 texels cuits, 2454 texels invalides comptés ; aucune valeur NaN ni négative ; dessus du cube = N·L exact ; sol tout ou rien (1050 éclairés, 106 à l'ombre : ombre de 1,2 à 2 m², attendu ≈ 1,56) ; faces tournées de l'autre côté à 0 (243) |
+| Documentation | Fait | `src/renderer/README.md` (« Lightmaps : atlas et texel G-buffer »), G1035 à G1039 |
+
+Commandes (Linux) : construit sous le verrou (`make demo-test TEST_ARGS='-tc=__none__'`, sans avertissement) ; tests exécutés à
+part : `-tc='*M10-L7c2*'` **11 / 11** (226 326 assertions) ; `lightmap/*` (atlas et traceur) **21 / 21** (244 068 assertions,
+`ENGINE_TEST_NO_GPU=1`) ; `make check` vert (380 fichiers, 0 violation de couche, 0 infraction d'isolation, 171 en-têtes
+autonomes, `check_deterministic_math` OK). Avant la fusion : `renderer/mesh` et `assets/lightmap_uv` 14 / 14. Suite complète et ASan + UBSan laissées à la CI (règle de l'auteur). Image de la vue :
+`OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -tc='*M10-L7c2 texel density*'` → `m10-l7c2-texel-density.png`.
+
 ## Journal de développement du site (demande de l'auteur du 2026-12-10)
 
 Branche `docs/M10-devlog` (depuis `milestone/M10`), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6, Intel Arc (Vulkan), Node 24.20.0.

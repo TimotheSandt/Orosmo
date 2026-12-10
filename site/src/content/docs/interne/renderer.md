@@ -233,9 +233,21 @@ de debug `uv2` ; L7c-6 y ajoutera le programme des lightmaps. Les shaders `mesh.
 passent l'UV2 au fragment shader sous `OROSMO_LIGHTMAP`. Les UV2 viennent de `assets::generateLightmapUvs` (xatlas, overlay port
 vcpkg `tools/vcpkg-ports/xatlas`), du glTF, ou de `MeshBuilder::enableLightmapUvs` (charts analytiques rangées sur des étagères).
 
+## Atlas et texel G-buffer des lightmaps
+
+M10 L7c-2 (deuxième sous-lot, A138), code CPU sans GPU (`lightmap_atlas.hpp`, `src/renderer/lightmap/`). `buildLightmapAtlas` donne
+à chaque instance statique un carré de ⌈`texelsPerUnit` × `lightmapScale` × √(aire monde / aire UV2)⌉ texels (ou sa `resolution`),
+rangé par un packing **skyline** bottom-left (taille décroissante, tri stable, `padding` texels entre deux carrés, plusieurs pages de
+même taille, au plus `maxAtlasSize`) ; sortie : page et `scaleOffset` (comme `unity_LightmapST`). `rasterizeLightmapGBuffer`
+rastérise les triangles en espace UV2, de façon **conservative** (tout texel touché, même par un triangle plus petit qu'un texel) et
+**sur-échantillonnée** (couverture) : chaque texel reçoit la position et la normale du point du triangle le plus proche de son
+centre, l'objet, la couverture ; `points` est l'entrée du traceur (`LightmapTracer::bake`). Mêmes octets avec 1 ou N threads.
+`lightmapTexelDensityImage` dessine la vue « texel density » d'une page (damier teinté par la densité, magenta pour un texel partagé
+entre deux charts).
+
 ## Limites
 
-Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1),
+Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; atlas et texel G-buffer sur le CPU, L7c-2),
 transparence indépendante de l'ordre ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.
