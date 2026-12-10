@@ -78,6 +78,7 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `material.hpp` | `PbrMaterial`, `PbrDefaults`, `PbrShaderCache`, `PbrParams` | [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/) |
 | `light.hpp`, `forward_plus.hpp` | `Light`, `LightManager`, `ForwardPlusLighting`, `enableForwardPlus` | [Lumières](/guides/rendu-3d/lumieres/) |
 | `ibl.hpp` | `IblFeature`, `ProbeSet`, `EquirectImage` | [Environnement et sondes](/guides/rendu-3d/environnement-ibl/) |
+| `lightmap_atlas.hpp` | `buildLightmapAtlas`, `packLightmapAtlas`, `LightmapAtlas`, `rasterizeLightmapGBuffer`, `LightmapGBuffer`, `lightmapTexelDensityImage` | [Renderer](/interne/renderer/#atlas-et-texel-g-buffer-des-lightmaps) |
 | `shadow_feature.hpp`, `shadows.hpp`, `transparent_shadow.hpp` | `ShadowFeature`, `ShadowSettings`, `TransparentShadow` | [Ombres](/guides/rendu-3d/ombres/) |
 | `transparent_feature.hpp`, `blend_mode.hpp` | `TransparentFeature`, `BlendMode` | [Transparence](/guides/rendu-3d/transparence/) |
 | `post_effects.hpp`, `tonemap.hpp` | `TonemapFeature`, `BloomFeature`, `AutoExposureFeature`, `ColorGradingFeature`, `VignetteFeature` | [Post-traitement](/guides/rendu-3d/post-traitement/) |
