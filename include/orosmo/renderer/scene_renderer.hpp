@@ -211,6 +211,7 @@ class SceneRenderer
     // Mode d'affichage de debug (REN-35) ; kNone (défaut) : aucun effet, aucune allocation. kNormals et kMotion demandent leur AOV
     // (le programme de maillage doit être compilé avec `aovShaderDefines()` APRÈS cet appel) ; kAlbedo, kOverdraw et kWireframe
     // remplacent le programme des maillages par un programme de debug ; kLod n'a d'effet que via `VisibilityOptions::lodColors`.
+    // kLightmapUv (M10 L7c-1) aussi : il lit le second flux des UV2 (`Mesh::hasLightmapUvs`) ; un maillage sans UV2 est gris violet.
     // kBusy pendant une image (entre beginFrame et la fin d'endFrame) : rien n'est changé.
     core::Result<> setDebugView(DebugView view);
     DebugView debugView() const noexcept { return debugView_; }
@@ -292,6 +293,7 @@ class SceneRenderer
         std::uint32_t modelOffset = 0; // tranche du modèle de CE dessin (recordModelSlice), décalage dynamique du groupe 2
         rhi::BufferHandle vertexBuffer;
         rhi::BufferHandle instanceBuffer;
+        rhi::BufferHandle lightmapUvBuffer; // M10 L7c-1 : liaison 2, seulement si le programme lit l'UV2
         rhi::BufferHandle indexBuffer;
         std::uint32_t count = 0; // index (maillage) ou sommets (lignes de debug)
         std::uint32_t instanceCount = 1;
@@ -329,7 +331,14 @@ class SceneRenderer
     void configureMaterialState(GraphicsState &state, BlendMode blend, bool lines) const;
     bool replacesMeshProgram() const noexcept
     {
-        return debugView_ == DebugView::kAlbedo || debugView_ == DebugView::kOverdraw || debugView_ == DebugView::kWireframe;
+        return debugView_ == DebugView::kAlbedo || debugView_ == DebugView::kOverdraw || debugView_ == DebugView::kWireframe ||
+               debugView_ == DebugView::kLightmapUv;
+    }
+    // M10 L7c-1 : le programme lit-il l'UV2 (emplacement 11, `OROSMO_LIGHTMAP`) ? Aujourd'hui : les programmes de la vue kLightmapUv.
+    bool readsLightmapUv(const ShaderProgram &program) const noexcept
+    {
+        return (debugViewLightmapProgram_ && &program == debugViewLightmapProgram_.get()) ||
+               (debugViewLightmapTexturedProgram_ && &program == debugViewLightmapTexturedProgram_.get());
     }
 
     rhi::Device &device_;
@@ -482,6 +491,9 @@ class SceneRenderer
     DebugView debugView_ = DebugView::kNone;
     std::shared_ptr<ShaderProgram> debugViewProgram_;
     std::shared_ptr<ShaderProgram> debugViewTexturedProgram_; // même mode pour les maillages texturés (mesh_textured.vert, uv)
+    // M10 L7c-1 : vue kLightmapUv des maillages AVEC UV2 (OROSMO_LIGHTMAP) ; les deux programmes ci-dessus servent aux autres.
+    std::shared_ptr<ShaderProgram> debugViewLightmapProgram_;
+    std::shared_ptr<ShaderProgram> debugViewLightmapTexturedProgram_;
     glm::vec3 previousCameraOrigin_{0.0f};
 
     bool motionVectorsEnabled_ = false;

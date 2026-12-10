@@ -82,7 +82,7 @@ Les valeurs de `--api`, `--ui`, `--hud`, `--theme`, `--tab`, `--post`, `--aa`, `
 |---|---|---|---|
 | `--debug-tools` | (aucune) | non | Ouvre les [outils de debug](/guides/interface/outils-debug/) au démarrage (F12 les ouvre et ferme). |
 | `--debug-tab` | `console`, `widgets`, `entities`, `profiler` | `widgets` | Onglet des outils de debug ; ouvre les outils. |
-| `--debug-view` | `none`, `normals`, `albedo`, `overdraw`, `lod`, `wireframe`, `motion` | `none` | Mode d'affichage de debug. `lod` n'a d'effet qu'avec `--instances`. |
+| `--debug-view` | `none`, `normals`, `albedo`, `overdraw`, `lod`, `wireframe`, `motion`, `uv2` | `none` | Mode d'affichage de debug. `lod` n'a d'effet qu'avec `--instances` ; `uv2` montre les UV2 des lightmaps (gris violet sans UV2). |
 | `--freeze-frustum` | (aucune) | non | Fige le frustum de culling des objets instanciés à la première image et le dessine (demande `--instances`). |
 
 ## Simulation

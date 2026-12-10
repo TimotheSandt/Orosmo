@@ -545,6 +545,8 @@ core::Result<Bytes> compileObject(const ResolvedObject &r, const fs::path &root,
             bo.quantize = opt.quantizeMesh;
             bo.lodRatios = baseAuto ? r.autoLod->ratios : shadowAuto ? r.shadowAutoLod->ratios : std::vector<float>{};
             bo.lodError = baseAuto ? r.autoLod->error : shadowAuto ? r.shadowAutoLod->error : 0.01f;
+            // M10 L7c-1 : un objet statique peut recevoir une lightmap ; ses UV2 sont générées ici une fois (sans TEXCOORD_1).
+            bo.generateLightmapUvs = r.isStatic.value_or(false);
             std::vector<BakedPrimitive> baked;
             for (const MeshData &mesh : model.meshes)
                 for (const MeshPrimitive &p : mesh.primitives)
@@ -625,7 +627,10 @@ core::Result<Bytes> compileObject(const ResolvedObject &r, const fs::path &root,
 
 core::Result<std::uint8_t> assetKind(std::span<const std::byte> bytes)
 {
-    auto r = core::ContainerReader::open(bytes, {}, "asset");
+    // M10 L7c-1 : lit l'en-tête des .asset de version 2 (le préchargement, version 1, reste en dessous).
+    core::ContainerReadOptions ro;
+    ro.readerVersion = kAssetFormatVersion;
+    auto r = core::ContainerReader::open(bytes, ro, "asset");
     if (!r)
         return std::unexpected(r.error());
     return r->kind();
