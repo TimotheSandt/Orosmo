@@ -141,10 +141,10 @@ struct ShadowSettings
     std::uint32_t dedicatedResolution = 1024;
     // M10 L4 (REN-09) : pénombre variable (PCSS). Éteinte par défaut (le PCF de `pcfRadius` reste, image inchangée). Allumée : le bord
     // d'une ombre s'élargit avec la distance entre le bloqueur et le récepteur et avec la taille de la source
-    // (`LightShadowParams::sourceRadius`, `sourceAngle`), pour toutes les vues (cascades, ombres dédiées, projecteurs, faces de cube, lumières de
-    // surface). Recherche des bloqueurs (`softSearchSamples` + 1 lectures de profondeur, M10 L4b : profondeur moyenne des bloqueurs),
-    // puis filtre de `softSamples` échantillons d'un disque de Vogel de rayon la pénombre, au moins `pcfRadius`, au plus `softMaxRadius`
-    // texels.
+    // (`LightShadowParams::sourceRadius`, `sourceAngle`), pour toutes les vues (cascades, ombres dédiées, projecteurs, faces de cube,
+    // lumières de surface). Recherche des bloqueurs (`softSearchSamples` + 1 lectures de profondeur, M10 L4b : profondeur moyenne des
+    // bloqueurs), puis filtre de `softSamples` échantillons d'un disque de Vogel de rayon la pénombre, au moins `pcfRadius`, au plus
+    // `softMaxRadius` texels.
     bool softShadows = false;
     std::uint32_t softSamples = 16;       // 4 à 64
     std::uint32_t softSearchSamples = 8;  // 4 à 32

@@ -543,7 +543,8 @@ TEST_SUITE("renderer/pcss")
             CHECK(((sources == glm::vec2(0.25f, 0.75f)) || (sources == glm::vec2(0.75f, 0.25f))));
             const double first = scene.penumbra(0);
             const double other = scene.penumbra(1);
-            MESSAGE(std::string(tests::backendName(backend)), " two spots, same frame : penumbra ", first, " m (0.25 m) and ", other, " m (0.75 m)");
+            MESSAGE(std::string(tests::backendName(backend)), " two spots, same frame : penumbra ", first, " m (0.25 m) and ", other,
+                    " m (0.75 m)");
             CHECK(other > first * 1.8);
             CHECK(closeToExpected(first, 0.25));
             CHECK(closeToExpected(other, 0.75));
