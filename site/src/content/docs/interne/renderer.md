@@ -223,9 +223,19 @@ lumières, et `ShadowFeature` ne lui donne aucune vue (statut `kBaked`). Le dire
 (`applyBakedLighting`) passe par `setVolumeData` et `setReflectionProbeData` ; sans compute, `GiFeature` se crée en lecture seule
 (`dynamicUpdates = false` : pas de programme de capture, textures sans `kStorage`). Fichier « OGBL » : `docs/FORMATS.md`.
 
+## UV2 des lightmaps
+
+M10 L7c-1 (premier sous-lot des lightmaps, A138) fait aller l'UV2 (`TEXCOORD_1`) jusqu'au GPU dans un **second flux de sommets** :
+`MeshData::lightmapUvs`, un tampon à part (`Mesh::lightmapUvBuffer`), liaison 2, emplacement 11. Il n'est pas dans
+`Mesh::vertexBuffers()` : ombres, captures, instances et transparents rejouent le maillage comme avant. `SceneRenderer::record`
+ajoute la disposition et lie le tampon seulement pour un programme qui lit l'UV2 (`readsLightmapUv`), aujourd'hui ceux de la vue
+de debug `uv2` ; L7c-6 y ajoutera le programme des lightmaps. Les shaders `mesh.vert`, `mesh_textured.vert` et `mesh_pbr.vert`
+passent l'UV2 au fragment shader sous `OROSMO_LIGHTMAP`. Les UV2 viennent de `assets::generateLightmapUvs` (xatlas, overlay port
+vcpkg `tools/vcpkg-ports/xatlas`), du glTF, ou de `MeshBuilder::enableLightmapUvs` (charts analytiques rangées sur des étagères).
+
 ## Limites
 
-Absents : pénombre variable (PCSS) et ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe),
+Absents : pénombre variable (PCSS) et ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1),
 transparence indépendante de l'ordre ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.
