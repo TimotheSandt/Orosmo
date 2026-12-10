@@ -583,6 +583,7 @@ TEST_SUITE("lightmap/atlas")
         const std::vector<rd::LightmapAtlasInstance> instances{floor.instance(), cube.instance(glm::translate(glm::mat4(1.0f), glm::vec3(0, 0.5f, 0)))};
         rd::LightmapSettings settings = atlasSettings(8.0f, 1024, 2);
         settings.directSamples = settings.environmentSamples = 4;
+        settings.bounces = 0; // le direct seul (L7c-3) : tout ou rien sous un soleil net ; avec les rebonds de L7c-4, l'ombre s'éclaire
         const rd::LightmapAtlas atlas = valueOf(rd::buildLightmapAtlas(instances, settings));
         const rd::LightmapGBuffer g = valueOf(rd::rasterizeLightmapGBuffer(instances, atlas));
 
