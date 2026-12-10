@@ -563,6 +563,7 @@ void GiFeature::invalidate() noexcept
     reflectionCursor_ = 0;
 }
 
+// Borné par le nombre de sondes : une sonde n'apparaît qu'une fois par lot (gi_project.comp écrit ses SH sans barrière entre sondes).
 std::uint32_t GiFeature::batchSize() const noexcept { return volume_ ? std::min(settings_.probesPerFrame, volume_->probeCount()) : 0; }
 
 bool GiFeature::capturesVolume() const noexcept { return enabled_ && settings_.dynamicUpdates && volume_.has_value(); }
