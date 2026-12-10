@@ -62,7 +62,11 @@ rappels et leurs captures sont libérés avant le module de jeu et le périphér
 
 Modes de dessin : `MeshRenderer` `kSingle` (un `drawMesh` par entité) ou `kInstanced` (un dessin instancié par maillage) ;
 `AnimatedModelComponent` `kSingle` (lecteur du modèle, avancé une fois par image) ou `kCrowd` (une foule par modèle, clip et
-temps par entité, avancés par le jeu). Limites : G350 à G356.
+temps par entité, avancés par le jeu). Limites : G350 à G356. Ombres d'une foule (M10 L8c, G199, G940) : chaque membre dont
+`castShadows` est vrai (faux par défaut : rien ne change sans le demander) projette par la foule elle-même, source de casters du
+plugin d'ombres (`castCrowd` : un élément par membre, sa boîte posée, sa révision) : un dessin instancié par vue, cascades et
+lumières locales comprises, redessiné quand la foule s'anime ; un membre à ombre dédiée (`dedicatedRadius` > 0) a son image à lui,
+cadrée sur sa pose, sans copie du modèle (`SceneRenderStats::crowdCasters`). Un membre caché (`visible` faux) ne projette rien.
 
 ## Écrire un jeu
 
