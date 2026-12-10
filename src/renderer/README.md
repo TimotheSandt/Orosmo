@@ -361,7 +361,7 @@ d'Unreal (« Static » / « Stationary » / « Movable », « Build Lighting »)
 | --- | --- |
 | `shadows.hpp` | `LightBakeRole lightBakeRole(mobility, shadowMode)` : `kNone` (Realtime, mobilité `Dynamic` : jamais cuite), `kIndirect` (Mixed : direct en temps réel, rebonds cuits), `kFull` (Baked : `Static` ou `Stationary` en `ShadowMode::kBaked`, tout cuit) ; `BakedLightingState` (`kNone`, `kBaking`, `kLoaded`) ; `resolveShadowBehavior(mobility, mode, state)` : `ShadowBehavior::lights` faux pour une lumière Baked quand les données sont chargées (statut `kBaked`) et pour une lumière Realtime pendant la cuisson |
 | `light.hpp` | `LightManager::setBakedLighting(state)` / `bakedLighting()` : une lumière qui n'éclaire pas est envoyée vide (type 0), sans coût dans les shaders |
-| `baked_lighting.hpp` | `BakedLighting` (grille `IrradianceVolumeData` + sondes de reflet `ReflectionProbeData`), fichier « OGBL » v1 (`encode` / `decode` / `save` / `loadBakedLighting`, `std::expected`, docs/FORMATS.md), `addDirectLight` (direct d'une lumière Baked ajouté aux SH de chaque sonde visible), `GiBakeSettings`, `GiBake` (cuisson), `applyBakedLighting` (chargement) |
+| `baked_lighting.hpp` | `BakedLighting` (grille `IrradianceVolumeData` + sondes de reflet `ReflectionProbeData`), fichier « OGBL » v1 (`encode` / `decode` / `save` / `loadBakedLighting`, `std::expected`, docs/FORMATS.md), `addDirectLight` (direct d'une lumière Baked ajouté aux SH de chaque sonde visible), `GiBakeSettings`, `GiBake` (cuisson), `applyBakedLighting` (chargement) ; **L7d** keyframed bake : `kMaxBakedKeyframes`, `KeyframeBlend`, `keyframeBlend`, `bakedKeyframePath`, `compatibleBakedLighting`, `blendBakedLighting`, `loadBakedLightingKeyframes`, `updateBakedLighting` |
 | `gi_feature.hpp` | `GiFeature::create` accepte `dynamicUpdates = false` sans compute (G965) : rien n'est capturé, seules les données chargées sont lues ; `canCapture`, `reflectionProbeIds`, `GiStats::reflectionUpdates` |
 
 **Cuisson** (`GiBake::begin(gi, lights, settings)`, puis `update()` à chaque image jusqu'à `done()`, puis `finish()`) : hystérésis 0
@@ -398,6 +398,21 @@ Application : `ApplicationSettings::bakeLighting` / option `--bake-lighting`, `A
 
 Limites (G970 à G976) : pas de lightmaps (UV2) ; direct cuit basse fréquence, sans ombre nette ; déterminisme vérifié sur une machine ;
 une scène par exécution de cuisson ; lumières Realtime absentes des données ; Metal non vérifié.
+
+**Keyframed bake d'une lumière sur un chemin connu (M10 L7d, A137 question 20)** : une lumière Baked ou Mixed qui suit toujours le
+même chemin (aller-retour compris) est cuite à N positions (`t = k / (N − 1)`), **un fichier « OGBL » v1 complet par keyframe**
+(`bakedKeyframePath("salle.oglight", k)` → `salle.k0.oglight`…, format inchangé), chaque keyframe partant d'une grille vide
+(`GiBakeSettings::startEmpty`) ; les autres lumières restent fixes. Au jeu : `keyframeBlend(t, N)` (keyframes voisines et poids),
+`blendBakedLighting(a, b, poids, out)` (lerp des SH des sondes et des texels des sondes de reflet ; état et visibilité de la plus
+proche ; à 0 et 1 la keyframe exacte, octet pour octet), `updateBakedLighting(gi, ids, data)` (renvoi au plugin sans ajouter de sonde) ;
+`loadBakedLightingKeyframes(file, N)` lit et vérifie les N fichiers (`compatibleBakedLighting`). Le blend est fait sur le processeur :
+**ni `gi_feature` ni `gi.glsl` ne changent**, aucune passe GPU de plus ; seul l'envoi (SH, atlas de visibilité, sondes de reflet) coûte,
+et seulement quand t change. Grilles complètes plutôt que « partie fixe + lumière seule » : la cuisson est linéaire en la lumière, donc
+`lerp(fixe + kᵢ, fixe + kᵢ₊₁, f) = fixe + lerp(kᵢ, kᵢ₊₁, f)`, même résultat sans retirer le ciel et les émissifs des captures ;
+contrepartie : N grilles sur le disque et une seule lumière sur un chemin par scène (G1045). `Light::bakedPath` : la lumière bouge sans
+violation de mobilité dans `ShadowFeature` (ses ombres sont redessinées quand elle bouge). Application : `BakedLightPath`,
+`Application::bakeLighting(file, settings, path)`, `loadBakedLighting(file, keyframes)`, `setBakedLightingBlend(t)` ; API simple :
+`Entity::setBakedPath(points, keyframes)`, `Entity::setPathPosition(t)`. Limites : G1045 à G1049.
 
 ### Anticrénelage (M5 : REN-19)
 
