@@ -253,6 +253,31 @@ Corrections après la CI et la revue revuo de la PR #88 : seuil du test de péno
 llvmpipe en change 30) ; `softSun.x` écrit aussi depuis la vue mobile des cascades ; `--soft-shadows` ignore la casse. Tests
 ciblés verts (`shadows-pcss` 4 cas, `M10-L4` API simple, options de la démo) et `make check` vert.
 
+## M10 lot L7c-4 : lumière indirecte des lightmaps, path tracing multi-rebonds (REN-16, A138)
+
+Branche `feat/M10-L7c4-rebonds` (empilée sur `feat/M10-L7c3-traceur-cpu`, PR #95), 2026-12-10. Linux x64, g++ 13.3. Quatrième des
+7 sous-lots des lightmaps : rebonds, matériaux, émission et texels invalides dans `CpuLightmapTracer::bake`. Code CPU seul, pas
+encore branché à une cuisson (G1010). **REN-16 reste Partiel.** Limites : G1025 à G1029.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Path tracing à `bounces` rebonds, `indirectSamples` chemins | Fait | `lightmapIndirect` (`include/orosmo/renderer/lightmap_tracer.hpp`, `src/renderer/lightmap/lightmap_indirect.cpp`) : cosinus (premier segment stratifié), NEE de chaque lumière à chaque impact (`lightsAt`, `src/renderer/lightmap/lightmap_lights.hpp`, mêmes fonctions que le direct), roulette russe à partir du 2e rebond, ciel quand un rebond s'échappe ; `tests/renderer/lightmap_tracer_tests.cpp`, suite `lightmap/tracer` |
+| Four blanc (« white furnace ») | Fait | cas « white furnace » : boîte fermée, ρ = 0,5, 0,8 et (0,9 ; 0,5 ; 0,2), émission (1 ; 0,5 ; 2) : 0 rebond → 0 exact ; 1 rebond → Le (1 + ρ) à 1e-4 près sur chaque point (sans roulette, sans bruit) ; 2, 4, 8 rebonds → moyenne de 24 points à 2 % de Le (1 + ρ + … + ρᴺ) (écart mesuré : au plus 0,7 %), chaque point à 20 % ; sans biais : ρ = 0,8, 8 rebonds, 6 graines → moyenne 4,3287 (attendu 4,3289) |
+| Émission (objets `setGlow`) | Fait | `LightmapMaterial::emission` ; cas « emission (setGlow) » : panneau émissif de 1 m² vu par les rebonds = lumière rectangulaire de même radiance (direct de L7c-3) à 3 % près sur 4 points ; dos du panneau : 0 |
+| Boîte de Cornell | Fait | cas « Cornell box » (murs rouge et vert, rectangle au plafond) : sur le sol, indirect rouge près du mur rouge (0,053 ; 0,027 ; 0,021), vert près du mur vert (0,034 ; 0,042 ; 0,023), rapport rouge / vert décroissant du mur rouge au mur vert ; 2 rebonds > 1 rebond ; centre, 1 rebond : 0,0534 contre la référence par facteurs de forme 0,0490 (+9 %, tolérance 25 %) |
+| 0 rebond = L7c-3 | Fait | `bounces = 0` : aucun ajout, le direct seul ; cas « determinism » de L7c-3 rejoué avec `bounces = 0` : somme figée inchangée `0xa9b7cd21ae129d7f` ; cas « determinism with bounces » : 640 points, chaque octet égal à `lightmapDirect` |
+| Matériaux | Fait | `LightmapMaterial` (`baseColor`, `baseColorTexture`, `emission`, `doubleSided`), `LightmapTexture` (RGB linéaire, bilinéaire, répétée, orientation glTF), `LightmapTriangle::uvs`, `lightmapAlbedo` ; cas « albedo » : texels, milieu, répétition, sans texture, matériau hors du tableau ; four texturé = four d'albédo constant à 1e-5 près |
+| Texels invalides (« Backface Tolerance ») | Fait | `LightmapSettings::backfaceTolerance` (0,9), masque `validity` de `bake` (1 valide, 0 invalide) ; cas « invalid texels » : sol sous une boîte fermée et point dans la boîte → 0 ; dehors, au pied, dessus → 1 ; normale nulle → 0 ; même masque avec 0, 1 et 2 rebonds ; tolérance 0 ou boîte `doubleSided` : valides |
+| Réglages | Fait | `indirectSamples`, `environmentSamples`, `bounces`, `backfaceTolerance` lus ; préréglages Preview (16, 1 rebond), Medium (64, 2), High (256, 3) ; `validate` refuse `backfaceTolerance` hors de [0, 1] ou NaN et un masque de taille fausse |
+| Déterminisme (règle 9) | Fait | hachage sur (graine, point, rebond ≥ 1, chemin, dimension) ; `tools/check_deterministic_math.py` OK sur les nouveaux fichiers ; cas « determinism with bounces » (640 points, 3 rebonds, matériaux simple et double face, boîte émissive, 95 texels invalides) : **mêmes octets** sur le thread appelant, 1 et 8 threads, même masque ; somme FNV-1a figée `0xae4a9082193eebb8` (même valeur avec le code des lightmaps compilé en -O0 et en -O3, et avec glm 0.9.9 comme avec glm 1.0.3, celui de Windows et macOS : l'ancienne valeur `0x811e1ccbf66b03e6` dépendait du signe du zéro donné par `-v` selon la version de glm, G1013 ; normales à zéros +0 et -0 : mêmes octets) ; un point seul = le même point dans la cuisson ; autre graine : autre résultat |
+| Mesure indicative | Fait | cas « indicative speed » (machine chargée, release) : boîte de Cornell, Medium (64 directs, 64 chemins, 2 rebonds), 1280 texels : **70 à 211 µs par texel** sur un thread, **8 à 68 µs** avec 21 threads (trois mesures, les deux dernières pendant d'autres compilations) |
+| Documentation | Fait | `src/renderer/README.md` (« Lightmaps : traceur CPU », rebonds et texels invalides), G1025 à G1029 (G1010 mis à jour) |
+
+Commandes (Linux) : construit sous le verrou (`make demo-test TEST_ARGS='-tc=__none__'`, sans avertissement) ; tests exécutés à part :
+`apps/demo/bin/tests/tests -ts='lightmap/*'` : **17 / 17 cas** (19 078 assertions) ; `make check` vert (377 fichiers, 0 violation de
+couche, 0 infraction d'isolation, 169 en-têtes autonomes, `check_deterministic_math` OK). Suite complète, ASan + UBSan et TSan : non
+lancés en local (la CI les fait).
+
 ## M10 lot L7c-3 : BVH, traceur CPU et lumière directe des lightmaps (REN-16, A138)
 
 Branche `feat/M10-L7c3-traceur-cpu` (depuis `milestone/M10`), 2026-12-10. Linux x64, g++ 13.3. Troisième des 7 sous-lots des

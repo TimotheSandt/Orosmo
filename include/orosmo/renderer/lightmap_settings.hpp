@@ -1,11 +1,11 @@
 // M10 L7c (REN-16, A138) : réglages de la cuisson des lightmaps, avec les noms de la « Progressive Lightmapper » d'Unity
 // (`LightingSettings.lightmapResolution` = texels par unité, `lightmapMaxSize`, `lightmapPadding`, `directSampleCount`,
-// `indirectSampleCount`, `environmentSampleCount`, `maxBounces`, `denoiser`). Décision de l'auteur (A138) : qualité Medium par
-// défaut, préréglages Preview, Medium et High, et chaque champ reste réglable.
+// `indirectSampleCount`, `environmentSampleCount`, `maxBounces`, `denoiser`, et `backfaceTolerance` des Lightmap Parameters).
+// Décision de l'auteur (A138) : qualité Medium par défaut, préréglages Preview, Medium et High, et chaque champ reste réglable.
 //
 // Lots qui lisent chaque champ : `texelsPerUnit`, `maxAtlasSize`, `padding` : atlas (L7c-2) ; `directSamples`,
-// `environmentSamples`, `seed` : lumière directe et ciel (L7c-3, lightmap_tracer.hpp) ; `indirectSamples`, `bounces` : rebonds
-// (L7c-4) ; `denoise` : débruitage (L7c-5).
+// `environmentSamples`, `seed` : lumière directe et ciel (L7c-3, lightmap_tracer.hpp) ; `indirectSamples`, `bounces`,
+// `backfaceTolerance` : rebonds et texels invalides (L7c-4) ; `denoise` : débruitage (L7c-5).
 #pragma once
 
 #include "orosmo/core/error.hpp"
@@ -30,7 +30,9 @@ struct LightmapSettings
     std::uint32_t directSamples = 64;       // échantillons par texel et par lumière étendue (surface, soleil, source de rayon > 0)
     std::uint32_t indirectSamples = 64;     // chemins par texel pour les rebonds (L7c-4)
     std::uint32_t environmentSamples = 64;  // rayons par texel vers le ciel (ambiante et environnement)
-    std::uint32_t bounces = 2;              // rebonds de la lumière indirecte (L7c-4)
+    std::uint32_t bounces = 2;              // rebonds de la lumière indirecte (L7c-4) ; 0 : lumière directe seule (L7c-3)
+    float backfaceTolerance = 0.9f;         // part minimale des impacts des rayons indirects sur des faces avant (L7c-4) ;
+                                            // en dessous, le texel est invalide (dans un objet), comblé par dilatation (L7c-5)
     bool denoise = true;                    // débruitage à-trous après le calcul (L7c-5)
     std::uint64_t seed = 0;                 // graine du hasard haché (lightmapRandom) : même graine, mêmes octets
 
@@ -56,7 +58,7 @@ struct LightmapSettings
     }
 
     // kInvalidArgument hors des bornes : `texelsPerUnit` fini dans (0, 1000] ; `maxAtlasSize` dans [16, 16384] ; `padding` au plus
-    // 64 ; échantillons de 1 à 65536 ; `bounces` au plus 16.
+    // 64 ; échantillons de 1 à 65536 ; `bounces` au plus 16 ; `backfaceTolerance` dans [0, 1].
     core::Result<> validate() const;
 };
 

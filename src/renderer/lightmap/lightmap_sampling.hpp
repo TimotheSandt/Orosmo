@@ -76,11 +76,17 @@ inline float angleBetween(const glm::vec3 &a, const glm::vec3 &b) noexcept
     return 2.0f * atanPositive(along / across);
 }
 
+// Opposé d'un vecteur, composante par composante. Ne pas écrire `-v` sur un vecteur glm : glm 0.9.9 (apt, Linux) calcule -v
+// (-0 pour une composante nulle), glm 1.0 (vcpkg, Windows et macOS) 0 - v (+0) ; le signe du zéro changeait le repère ci-dessous et
+// donc les octets de la cuisson (G1013). Contrôlé par tools/check_deterministic_math.py.
+inline glm::vec3 negated(const glm::vec3 &v) noexcept { return {-v.x, -v.y, -v.z}; }
+
 // Repère orthonormé autour d'une normale unitaire (Duff et al., « Building an Orthonormal Basis, Revisited », 2017) : sans
-// branche sur un seuil arbitraire, seulement des opérations exactes.
+// branche sur un seuil arbitraire, seulement des opérations exactes. Le signe vient d'une comparaison, pas de copysign : -0 et +0
+// donnent le même repère (G1013).
 inline void orthonormalBasis(const glm::vec3 &n, glm::vec3 &t, glm::vec3 &b) noexcept
 {
-    const float sign = std::copysign(1.0f, n.z);
+    const float sign = n.z < 0.0f ? -1.0f : 1.0f;
     const float a = -1.0f / (sign + n.z);
     const float c = n.x * n.y * a;
     t = glm::vec3(1.0f + sign * n.x * n.x * a, sign * c, -sign * n.x);
