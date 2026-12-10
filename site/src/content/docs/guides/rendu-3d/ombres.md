@@ -235,6 +235,16 @@ qualité basse (8 échantillons de filtre, 4 de recherche) et +20 à +70 % en qu
 profondeur par échantillon (cinq comparaisons avant M10 L4b), sans écart mesurable au-delà du bruit de la mesure. La pénombre se
 règle donc par jeu ; elle est éteinte par défaut. Détail : `docs/STATUS.md` (« M10 lot L4b »).
 
+## Ombres des composants de la façade
+
+Avec la façade (`ApplicationSettings::shadows`), les composants qui ont `castShadows` inscrivent leurs casters eux-mêmes, **un
+par entité** et posés à sa place : plusieurs entités qui partagent un maillage ou un modèle animé projettent chacune leur ombre
+(M10 L8b ; avant, un seul caster par maillage, posé à la dernière entité). Une entité détruite, cachée, sans ombre ou qui
+change de maillage retire ou refait le sien à l'image suivante. Un caster d'entité `kSingle` porte la boîte du maillage : il
+n'est dessiné que dans les vues qu'il touche. Coût : un appel de dessin par entité et par vue d'ombre ; pour beaucoup d'objets
+identiques, le mode `kInstanced` les réunit en un appel instancié par vue
+([Façade d'application](/guides/application/facade/)).
+
 ## Réglages
 
 | Option (`ShadowSettings`) | Type | Défaut | Effet |

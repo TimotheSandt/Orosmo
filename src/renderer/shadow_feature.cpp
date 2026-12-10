@@ -314,14 +314,17 @@ ShadowFeature::CasterId ShadowFeature::addObjectCasters(ObjectSet &objects, cons
     return c.id;
 }
 
+ShadowFeature::Caster *ShadowFeature::findCaster(CasterId id) noexcept
+{
+    const auto it = std::lower_bound(casters_.begin(), casters_.end(), id, [](const Caster &c, CasterId value) { return c.id < value; });
+    return it != casters_.end() && it->id == id ? &*it : nullptr;
+}
+
 core::Result<> ShadowFeature::setCasterTransparency(CasterId id, const TransparentShadow &shadow)
 {
-    for (Caster &c : casters_)
+    if (Caster *found = findCaster(id))
     {
-        if (c.id != id)
-        {
-            continue;
-        }
+        Caster &c = *found;
         if (c.object)
         {
             return makeError(ErrorCode::kUnsupported, "ShadowFeature::setCasterTransparency: ObjectSet casters only cast full shadows");
@@ -338,25 +341,19 @@ core::Result<> ShadowFeature::setCasterTransparency(CasterId id, const Transpare
 
 core::Result<> ShadowFeature::setCasterPlacement(CasterId id, const glm::mat4 &model)
 {
-    for (Caster &c : casters_)
+    if (Caster *c = findCaster(id); c != nullptr && !c->object)
     {
-        if (c.id == id && !c.object)
-        {
-            c.mesh.placement = model;
-            return {};
-        }
+        c->mesh.placement = model;
+        return {};
     }
     return makeError(ErrorCode::kNotFound, "ShadowFeature::setCasterPlacement: unknown mesh caster");
 }
 
 core::Result<> ShadowFeature::setCasterDedicated(CasterId id, std::uint64_t group, const glm::vec3 &center, float radius)
 {
-    for (Caster &c : casters_)
+    if (Caster *found = findCaster(id))
     {
-        if (c.id != id)
-        {
-            continue;
-        }
+        Caster &c = *found;
         if (c.object)
         {
             return makeError(ErrorCode::kUnsupported,
@@ -376,12 +373,9 @@ core::Result<> ShadowFeature::setCasterDedicated(CasterId id, std::uint64_t grou
 
 core::Result<> ShadowFeature::setObjectDedicated(CasterId id, ObjectId object, std::uint64_t group, const glm::vec3 &center, float radius)
 {
-    for (Caster &c : casters_)
+    if (Caster *found = findCaster(id))
     {
-        if (c.id != id)
-        {
-            continue;
-        }
+        Caster &c = *found;
         if (!c.object)
         {
             return makeError(ErrorCode::kInvalidArgument,
@@ -420,20 +414,20 @@ core::Result<> ShadowFeature::setObjectDedicated(CasterId id, ObjectId object, s
 
 core::Result<> ShadowFeature::setCasterRevision(CasterId id, std::uint64_t revision)
 {
-    for (Caster &c : casters_)
+    if (Caster *c = findCaster(id); c != nullptr && !c->object)
     {
-        if (c.id == id && !c.object)
-        {
-            c.mesh.revision = revision;
-            return {};
-        }
+        c->mesh.revision = revision;
+        return {};
     }
     return makeError(ErrorCode::kNotFound, "ShadowFeature::setCasterRevision: unknown mesh caster");
 }
 
 void ShadowFeature::removeCaster(CasterId id)
 {
-    std::erase_if(casters_, [&](const Caster &c) { return c.id == id; });
+    if (Caster *c = findCaster(id))
+    {
+        casters_.erase(casters_.begin() + (c - casters_.data())); // l'ordre des identifiants est gardé
+    }
 }
 
 core::Result<> ShadowFeature::prepareCasterPipelines(const Mesh &mesh)
