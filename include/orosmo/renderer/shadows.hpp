@@ -29,7 +29,7 @@ enum class LightMobility : std::uint8_t
 enum class ShadowMode : std::uint8_t
 {
     kNone,    // pas d'ombre
-    kBaked,   // lightmaps ou sondes cuites (REN-16, absent) : voir resolveShadowBehavior
+    kBaked,   // éclairage précalculé (REN-16, M10 L7) : direct et indirect cuits dans la grille de sondes ; voir resolveShadowBehavior
     kDynamic, // toutes les casters redessinées à chaque mise à jour de la vue
     kCached,  // géométrie fixe gardée en cache ; seules les casters mobiles sont redessinées par-dessus
 };
@@ -44,12 +44,31 @@ enum class ShadowStatus : std::uint8_t
 {
     kNone,               // pas d'ombre demandée (mode None, lumière ambiante)
     kRealtime,           // ombre temps réel (Dynamic ou Cached)
-    kBakedFallback,      // Baked sur une lumière Static ou Stationary : pas de cuisson (REN-16), repli temps réel en Cached
+    kBakedFallback,      // Baked sur une lumière Static ou Stationary sans données cuites chargées : repli temps réel en Cached
     kInvalidCombination, // Baked sur une lumière Dynamic (une lumière mobile ne se cuit pas) : repli Dynamic, avertissement
     kUnsupportedType,    // directionnelle au-delà de la première ombrée (ambiante : sans ombre)
     kFaded,              // projecteur au-delà de sa distance de fondu : aucune vue allouée
     kAtlasFull,          // aucune place dans l'atlas, même à la résolution minimale
+    kBaked,              // M10 L7 : Baked avec données cuites chargées : ni éclairage ni ombre en temps réel (tout est dans la grille)
 };
+
+// M10 L7 (REN-16) : état de l'éclairage précalculé de la scène, lu par `LightManager` (ce qu'il envoie au GPU) et `ShadowFeature`.
+enum class BakedLightingState : std::uint8_t
+{
+    kNone,    // pas de données cuites : une lumière Baked éclaire en temps réel (repli kBakedFallback, avertissement)
+    kBaking,  // cuisson en cours (`GiBake`) : seules les lumières cuites (Static, Stationary) éclairent les captures
+    kLoaded,  // données cuites chargées : les lumières Baked n'éclairent plus en temps réel, leur apport est dans la grille
+};
+
+// Part d'une lumière dans la cuisson, d'après sa mobilité et son mode d'ombre. Noms des logiciels 3D : « Realtime », « Mixed »,
+// « Baked » d'Unity (`Light.lightmapBakeType`) ; « Movable », « Stationary », « Static » d'Unreal (mobilité de la lumière).
+enum class LightBakeRole : std::uint8_t
+{
+    kNone,     // Dynamic : pas cuite (Realtime d'Unity, Movable d'Unreal) ; absente des captures de la cuisson
+    kIndirect, // Static ou Stationary, mode d'ombre autre que Baked : rebonds cuits, direct et ombre en temps réel (Mixed)
+    kFull,     // Static ou Stationary en mode Baked : direct et rebonds cuits, rien en temps réel une fois chargée (Baked)
+};
+LightBakeRole lightBakeRole(LightMobility mobility, ShadowMode mode) noexcept;
 
 // Comportement résolu d'une combinaison (mobilité, mode). Tableau complet dans src/renderer/README.md (« Ombres »).
 struct ShadowBehavior
@@ -58,9 +77,12 @@ struct ShadowBehavior
     bool cacheStatic = false; // la géométrie fixe est gardée en cache (ne se redessine que si elle ou la vue change)
     bool mayMove = true;      // position, direction, cône peuvent changer (sinon : violation comptée, cache invalidé)
     bool mayRecolor = true;   // couleur, intensité peuvent changer (Static : non ; sans effet sur l'ombre, seulement compté)
+    bool lights = true;       // M10 L7 : éclaire en temps réel (faux : envoyée au GPU comme une lumière vide, aucun coût par pixel)
     ShadowStatus status = ShadowStatus::kNone;
 };
-ShadowBehavior resolveShadowBehavior(LightMobility mobility, ShadowMode mode) noexcept;
+// `baked` (M10 L7) : sans données cuites (kNone), comportement d'avant ; données chargées (kLoaded), une lumière Baked (kFull)
+// n'éclaire plus et n'a plus d'ombre (statut kBaked) ; pendant la cuisson (kBaking), une lumière Dynamic (kNone) n'éclaire pas.
+ShadowBehavior resolveShadowBehavior(LightMobility mobility, ShadowMode mode, BakedLightingState baked = BakedLightingState::kNone) noexcept;
 
 // ── Cascades (REN-07) ──────────────────────────────────────────────────────────────────────────────────────────────
 // Distances de fin des `count` cascades entre `nearPlane` et `farPlane` : schéma « pratique » (mélange `lambda` du découpage

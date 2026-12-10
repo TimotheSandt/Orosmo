@@ -443,6 +443,7 @@ class ShadowFeature : public RenderFeature
     ShadowGpuData gpu_{};
     ShadowStats stats_;
     std::uint32_t mobilityViolations_ = 0;
+    bool bakedFallbackWarned_ = false; // M10 L7 : avertissement « Baked sans données cuites » déjà écrit
     std::uint64_t frame_ = 0;
 };
 
