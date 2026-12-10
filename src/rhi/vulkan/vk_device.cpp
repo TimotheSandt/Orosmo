@@ -164,6 +164,7 @@ Result<> VulkanDevice::fromVk(VkResult result, const char *what) const
 Result<> VulkanDevice::init(const DeviceDesc &desc)
 {
     windowed_ = desc.surface.nativeWindow != nullptr;
+    rayQueryRequested_ = desc.enableRayQuery;
     vsync_ = desc.vsync;
     framesInFlight_ = std::clamp(desc.framesInFlight, 1u, kMaxFramesInFlight); // createDevice a refusé les autres valeurs
     backbufferSize_ = {std::max(1u, desc.surface.size.width), std::max(1u, desc.surface.size.height)};
@@ -475,6 +476,57 @@ Result<> VulkanDevice::createLogicalDevice()
     if (hasExtension(exts, "VK_KHR_portability_subset"))
         extensions.push_back("VK_KHR_portability_subset"); // exigé par MoltenVK quand il est présent
 
+    // EXT-03 : structures d'accélération et ray queries, SEULEMENT si DeviceDesc::enableRayQuery les demande : sans demande, mêmes
+    // extensions, mêmes fonctions et même allocateur qu'avant. Les trois extensions et les trois fonctions doivent être là ;
+    // sinon rien n'est activé et les capacités restent fausses (pas d'erreur : le moteur lit Capabilities).
+    auto asFeatures = makeStruct<VkPhysicalDeviceAccelerationStructureFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR);
+    auto rqFeatures = makeStruct<VkPhysicalDeviceRayQueryFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR);
+    rayQueryEnabled_ = false;
+    if (rayQueryRequested_)
+    {
+        const char *needed[] = {VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME, VK_KHR_RAY_QUERY_EXTENSION_NAME,
+                                VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME};
+        std::string missing;
+        for (const char *name : needed)
+        {
+            if (!hasExtension(exts, name))
+                missing += std::string(missing.empty() ? "" : ", ") + name;
+        }
+        if (missing.empty())
+        {
+            auto q12 = makeStruct<VkPhysicalDeviceVulkan12Features>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES);
+            auto qRq = makeStruct<VkPhysicalDeviceRayQueryFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_QUERY_FEATURES_KHR);
+            qRq.pNext = &q12;
+            auto qAs = makeStruct<VkPhysicalDeviceAccelerationStructureFeaturesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_FEATURES_KHR);
+            qAs.pNext = &qRq;
+            auto q2 = makeStruct<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
+            q2.pNext = &qAs;
+            vkGetPhysicalDeviceFeatures2(physicalDevice_, &q2);
+            if (qAs.accelerationStructure == VK_FALSE)
+                missing = "accelerationStructure";
+            else if (qRq.rayQuery == VK_FALSE)
+                missing = "rayQuery";
+            else if (q12.bufferDeviceAddress == VK_FALSE)
+                missing = "bufferDeviceAddress";
+        }
+        if (missing.empty())
+        {
+            for (const char *name : needed)
+                extensions.push_back(name);
+            asFeatures.accelerationStructure = VK_TRUE;
+            rqFeatures.rayQuery = VK_TRUE;
+            rqFeatures.pNext = &asFeatures;
+            f13.pNext = &rqFeatures;
+            f12.bufferDeviceAddress = VK_TRUE;
+            rayQueryEnabled_ = true;
+        }
+        else
+        {
+            LOG_INFO("Vulkan: ray queries requested but unavailable on ", properties_.deviceName, " (missing ", missing,
+                     "): Capabilities::rayQuery stays false");
+        }
+    }
+
     const float priority = 1.0f;
     auto queueInfo = makeStruct<VkDeviceQueueCreateInfo>(VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO);
     queueInfo.queueFamilyIndex = queueFamily_;
@@ -508,6 +560,9 @@ Result<> VulkanDevice::createAllocator()
     info.instance = instance_;
     info.vulkanApiVersion = VK_API_VERSION_1_3;
     info.pVulkanFunctions = &functions;
+    // EXT-03 : adresses de tampons (entrées et mémoire des structures d'accélération), seulement quand les ray queries sont actives.
+    if (rayQueryEnabled_)
+        info.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
     return fromVk(vmaCreateAllocator(&info, &allocator_), "vmaCreateAllocator");
 }
 
@@ -548,6 +603,20 @@ void VulkanDevice::fillCapabilities()
     caps_.wireframe = features_.fillModeNonSolid != VK_FALSE;
     caps_.spirvShaders = true;
     caps_.shaderFloat64 = features_.shaderFloat64 != VK_FALSE;
+    // EXT-03 : structures d'accélération et ray queries (activées à la création si demandées et présentes).
+    if (rayQueryEnabled_)
+    {
+        auto asProps = makeStruct<VkPhysicalDeviceAccelerationStructurePropertiesKHR>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ACCELERATION_STRUCTURE_PROPERTIES_KHR);
+        auto props2 = makeStruct<VkPhysicalDeviceProperties2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2);
+        props2.pNext = &asProps;
+        vkGetPhysicalDeviceProperties2(physicalDevice_, &props2);
+        caps_.rayQuery = true;
+        caps_.accelerationStructure = true;
+        caps_.maxAccelerationStructureInstances = static_cast<std::uint32_t>(std::min<std::uint64_t>(asProps.maxInstanceCount, 0xFFFFFFFFu));
+        caps_.maxAccelerationStructurePrimitives = asProps.maxPrimitiveCount;
+        caps_.maxAccelerationStructureGeometries = asProps.maxGeometryCount;
+        asScratchAlignment_ = std::max(1u, asProps.minAccelerationStructureScratchOffsetAlignment);
+    }
     // Capacités réservées (RHI-18) : faux tant que non implémentées.
 
     // D24S8 n'existe pas partout (AMD) : D32S8 le remplace.
@@ -1230,6 +1299,7 @@ DeviceStats VulkanDevice::stats() const noexcept
     s.pipelines = static_cast<std::uint32_t>(pipelines_.size());
     s.bindGroups = static_cast<std::uint32_t>(bindGroups_.size());
     s.queryPools = static_cast<std::uint32_t>(queryPools_.size());
+    s.accelerationStructures = static_cast<std::uint32_t>(accelerationStructures_.size());
     // Ressources de l'utilisateur seulement (pas les tampons de transfert internes).
     s.pendingDestruction = static_cast<std::uint32_t>(std::count_if(pending_.begin(), pending_.end(), [](const Pending &p) { return p.waitFrames; }));
     return s;
@@ -1297,6 +1367,7 @@ void VulkanDevice::shutdown() noexcept
         shaders_.forEach([this](ShaderHandle, ShaderRes &s) { vkDestroyShaderModule(device_, s.module, nullptr); });
         pipelines_.forEach([this](PipelineHandle, PipelineRes &p) { vkDestroyPipeline(device_, p.pipeline, nullptr); });
         queryPools_.forEach([this](QueryPoolHandle, QueryPoolRes &q) { vkDestroyQueryPool(device_, q.pool, nullptr); });
+        accelerationStructures_.forEach([this](AccelerationStructureHandle, AccelerationStructureRes &a) { destroyAccelerationStructureNow(a); });
         // Les groupes de liaison disparaissent avec leurs réserves de descripteurs.
         shutdownPipelines(); // dispositions, cache de pipelines (enregistré sur disque)
         for (VkDescriptorPool pool : descriptorPools_)

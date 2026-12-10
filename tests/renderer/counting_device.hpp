@@ -94,6 +94,16 @@ class CountingDevice final : public orosmo::rhi::Device
     void destroy(orosmo::rhi::PipelineHandle h) override { inner_.destroy(h); }
     void destroy(orosmo::rhi::BindGroupHandle h) override { inner_.destroy(h); }
     void destroy(orosmo::rhi::QueryPoolHandle h) override { inner_.destroy(h); }
+    // EXT-03 : structures d'accélération déléguées (le vrai périphérique décide, comme ses capacités).
+    orosmo::rhi::Result<orosmo::rhi::AccelerationStructureHandle> createAccelerationStructure(const orosmo::rhi::AccelerationStructureDesc &d) override
+    {
+        return inner_.createAccelerationStructure(d);
+    }
+    void destroy(orosmo::rhi::AccelerationStructureHandle h) override { inner_.destroy(h); }
+    Result0 setTopLevelInstances(orosmo::rhi::AccelerationStructureHandle h, std::span<const orosmo::rhi::AccelerationStructureInstance> instances) override
+    {
+        return inner_.setTopLevelInstances(h, instances);
+    }
     orosmo::rhi::Result<orosmo::rhi::TextureDesc> textureDesc(orosmo::rhi::TextureHandle t) const override { return inner_.textureDesc(t); }
     Result0 updateBuffer(orosmo::rhi::BufferHandle b, std::uint64_t offset, std::span<const std::byte> data) override
     {

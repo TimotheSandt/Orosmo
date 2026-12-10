@@ -57,6 +57,11 @@ class GlEncoder final : public CommandEncoder
     void copyBufferToTexture(BufferHandle src, TextureHandle dst, const TextureCopy &region) override;
     void copyTextureToBuffer(TextureHandle src, BufferHandle dst, const TextureCopy &region) override;
     void generateMips(TextureHandle texture) override;
+    // EXT-03 : OpenGL n'a pas de structures d'accélération (refus propre, rendu par submit).
+    void buildAccelerationStructure(AccelerationStructureHandle, AccelerationStructureBuildMode) override
+    {
+        check(false, ErrorCode::kUnsupported, "buildAccelerationStructure: acceleration structures are not supported on OpenGL");
+    }
     void beginDebugGroup(const char *name) override;
     void endDebugGroup() override;
     void writeTimestamp(QueryPoolHandle pool, std::uint32_t index) override;
@@ -563,6 +568,9 @@ void GlEncoder::setBindGroup(std::uint32_t slot, BindGroupHandle handle, std::sp
                 storageTouched_ = true;
                 break;
             }
+            case BindingType::kAccelerationStructure:
+                check(false, ErrorCode::kUnsupported, "setBindGroup: acceleration structures are not supported on OpenGL");
+                return;
         }
     }
 }

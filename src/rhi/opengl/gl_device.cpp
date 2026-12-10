@@ -557,6 +557,11 @@ Result<BufferHandle> GlDevice::createBuffer(const BufferDesc &desc, std::span<co
     {
         return makeError(ErrorCode::kInvalidArgument, "createBuffer: initial data larger than the buffer (" + desc.debugName + ")");
     }
+    if (hasFlag(desc.usage, BufferUsage::kAccelerationStructureInput))
+    {
+        // EXT-03 : OpenGL n'a pas de structures d'accélération (Capabilities::accelerationStructure toujours faux).
+        return makeError(ErrorCode::kUnsupported, "createBuffer: kAccelerationStructureInput needs Capabilities::accelerationStructure (" + desc.debugName + ")");
+    }
     // Toute erreur de génération, de liaison ou de stockage est un échec : sinon glBufferData agirait sur un AUTRE tampon lié.
     GLuint id = 0;
     clearGlErrors();
@@ -1343,6 +1348,8 @@ Result<BindGroupHandle> GlDevice::createBindGroup(const BindGroupDesc &desc)
                 }
                 break;
             }
+            case BindingType::kAccelerationStructure:
+                return makeError(ErrorCode::kUnsupported, "createBindGroup: acceleration structures need Capabilities::rayQuery (not on OpenGL)" + where);
         }
     }
     return bindGroups_.add({desc.entries});

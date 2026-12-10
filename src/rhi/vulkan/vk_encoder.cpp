@@ -434,6 +434,20 @@ void VkEncoder::setBindGroup(std::uint32_t slot, BindGroupHandle handle, std::sp
                     return;
                 break;
             }
+            case BindingType::kAccelerationStructure:
+            {
+                // EXT-03 : une TLAS lue par un shader doit être construite, et chacune de ses BLAS vivante.
+                const AccelerationStructureRes *a = device_.get(e.accelerationStructure);
+                if (!check(a != nullptr, ErrorCode::kNotFound, "setBindGroup: an acceleration structure of the group was destroyed") ||
+                    !check(a->built, ErrorCode::kInvalidArgument, "setBindGroup: the TLAS was never built (buildAccelerationStructure)"))
+                    return;
+                for (const AccelerationStructureHandle blas : a->instanceBlas)
+                {
+                    if (!check(device_.get(blas) != nullptr, ErrorCode::kNotFound, "setBindGroup: a BLAS of the TLAS was destroyed: rebuild the TLAS"))
+                        return;
+                }
+                break;
+            }
         }
     }
     groups_[slot] = bound;

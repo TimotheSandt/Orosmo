@@ -62,6 +62,14 @@ class CommandEncoder
     virtual void copyTextureToBuffer(TextureHandle src, BufferHandle dst, const TextureCopy &region) = 0;
     virtual void generateMips(TextureHandle texture) = 0;
 
+    // EXT-03 : construit (kBuild) ou met à jour en place (kUpdate) une structure d'accélération, hors passe. Une BLAS lit ses
+    // tampons de géométrie ; une TLAS lit les instances posées par `Device::setTopLevelInstances` (chacune vers une BLAS vivante
+    // et déjà construite dans un encodeur enregistré avant). Le RHI pose les barrières : construction -> lecture par un shader,
+    // construction d'une BLAS -> construction d'une TLAS. Le backend gère le scratch buffer. Sans `Capabilities::
+    // accelerationStructure` : erreur kUnsupported (rendue par `Device::submit`).
+    virtual void buildAccelerationStructure(AccelerationStructureHandle handle,
+                                            AccelerationStructureBuildMode mode = AccelerationStructureBuildMode::kBuild) = 0;
+
     // RHI-11
     virtual void beginDebugGroup(const char *name) = 0;
     virtual void endDebugGroup() = 0;
@@ -102,6 +110,11 @@ struct DeviceDesc
     // A61 G : de 1 à kMaxFramesInFlight ; une autre valeur est refusée par `createDevice` (kInvalidArgument).
     std::uint32_t framesInFlight = kDefaultFramesInFlight;
     std::string appName = "engine";
+    // EXT-03 (M10 bis L1) : demande les ray queries matérielles. Vulkan active alors VK_KHR_acceleration_structure,
+    // VK_KHR_ray_query, VK_KHR_deferred_host_operations et bufferDeviceAddress s'ils sont TOUS présents (sinon les capacités
+    // restent fausses, sans erreur). Faux (défaut) : mêmes extensions et même allocateur qu'avant, `Capabilities::rayQuery` faux.
+    // Sans effet sur OpenGL (jamais de ray queries).
+    bool enableRayQuery = false;
 };
 
 // Compteurs de ressources vivantes (diagnostic et tests de fuite). `pendingDestruction` : détruites mais pas encore libérées.
@@ -114,6 +127,7 @@ struct DeviceStats
     std::uint32_t pipelines = 0;
     std::uint32_t bindGroups = 0;
     std::uint32_t queryPools = 0;
+    std::uint32_t accelerationStructures = 0; // EXT-03
     std::uint32_t pendingDestruction = 0;
 };
 
@@ -145,6 +159,16 @@ class Device
     virtual void destroy(PipelineHandle handle) = 0;
     virtual void destroy(BindGroupHandle handle) = 0;
     virtual void destroy(QueryPoolHandle handle) = 0;
+
+    // EXT-03 (M10 bis L1) : structures d'accélération de rayons (types.hpp). Un backend sans ray tracing n'a rien à écrire : ces
+    // fonctions refusent par défaut avec kUnsupported (OpenGL, Metal, Vulkan sans `Capabilities::accelerationStructure`).
+    // La création réserve la mémoire (structure, scratch buffer, tampon d'instances d'une TLAS) ; rien n'est construit avant
+    // `CommandEncoder::buildAccelerationStructure`. Destruction différée comme les autres ressources.
+    virtual Result<AccelerationStructureHandle> createAccelerationStructure(const AccelerationStructureDesc &desc);
+    virtual void destroy(AccelerationStructureHandle handle);
+    // Instances d'une TLAS (au plus `maxInstances`), lues par sa prochaine construction. Appliqué comme `updateBuffer` : avant la
+    // prochaine soumission, dans l'ordre. Chaque instance désigne une BLAS vivante (kNotFound sinon).
+    virtual Result<> setTopLevelInstances(AccelerationStructureHandle tlas, std::span<const AccelerationStructureInstance> instances);
 
     // Description réelle d'une texture vivante (niveaux de mips résolus, couches, taille courante du backbuffer).
     virtual Result<TextureDesc> textureDesc(TextureHandle texture) const = 0;
@@ -187,6 +211,14 @@ class Device
     virtual std::uint64_t validationErrorCount() const noexcept = 0;
     virtual DeviceStats stats() const noexcept = 0;
 };
+
+// EXT-03 : validation sans périphérique (formes, tailles, champs refusés) d'une description de structure d'accélération et d'une
+// instance de TLAS ; le backend vérifie en plus les tampons (vivants, usage, plages) et les limites de `Capabilities`.
+// kInvalidArgument, ou kOutOfRange pour une taille hors limite, avec la raison.
+Result<> validateAccelerationStructureDesc(const AccelerationStructureDesc &desc);
+Result<> validateAccelerationStructureInstance(const AccelerationStructureInstance &instance);
+// Triangles d'une géométrie (indexCount / 3, ou vertexCount / 3 sans indices).
+std::uint32_t triangleCount(const AccelerationStructureGeometry &geometry) noexcept;
 
 // Crée le périphérique du backend demandé. Un backend non compilé ou indisponible sur la machine renvoie kUnsupported
 // avec la raison (RHI-04).
