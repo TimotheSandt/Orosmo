@@ -58,7 +58,7 @@ après chaque changement de `docs/02` ; la CI le vérifie.
 | `scripts/etat.mjs` | totaux Fait / Partiel / Absent de `docs/02` vers `src/data/etat.json` |
 | `scripts/check-extraits.mjs` | chaque ligne des extraits de l'accueil existe dans l'exemple complet, dans l'ordre ; chaque nom de fonction existe dans `include/orosmo/app/simple*.hpp` ou dans l'exemple |
 | `scripts/reduire-webp-anime.py` | allège un WebP animé (Pillow) |
-| `scripts/journal-images.mjs` | captures PNG du journal → WebP (`sharp`, qualité 90), refuse une image de plus de 150 Ko |
+| `scripts/journal-images.mjs` | captures PNG du journal → WebP (`sharp`, qualité 90, ou `--sans-perte`), refuse une image de plus de 150 Ko |
 | `Dockerfile`, `nginx.conf`, `.dockerignore` | image de production |
 
 ## Adresses
@@ -200,7 +200,8 @@ principales et ce qui reste. Elle réutilise les images des lots (mêmes fichier
 - Composant `Comparaison` : « avant » à gauche du séparateur, « après » à droite, avec leurs étiquettes de ce côté ; le
   séparateur suit la main (glisser sur l'image à la souris, au doigt ou au stylet) et le curseur natif dessous (clavier :
   flèches, Début, Fin ; lecteur d'écran). Sans JavaScript ou avec `mode="cote"`, les deux images côte à côte. Texte
-  alternatif de chaque image : ce qu'on y voit.
+  alternatif de chaque image : ce qu'on y voit. Petite capture de test (128 × 128) : `--sans-perte` à la conversion et
+  `pixels` sur `Comparaison` (fichier servi tel quel, agrandi sans lissage, 32 rem de large au plus).
 
 **Mesures.**
 - Reprises de `docs/STATUS.md` (le lot les y note avec leur preuve) ; jamais inventées ni arrondies au point de changer le
