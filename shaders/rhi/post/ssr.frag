@@ -14,6 +14,9 @@
 #ifdef OROSMO_SSR_IBL
 #include "../ibl.glsl"
 #endif
+#ifdef OROSMO_GI
+#include "../gi.glsl" // M10 L6 : sondes de reflet de GiFeature (E les comprend là où elles couvrent le point)
+#endif
 #include "ssr_common.glsl"
 
 layout(location = 0) in vec2 uv;
@@ -199,6 +202,13 @@ void main()
 #else
     vec3 specular = ssrEnvBrdfApprox(f0, roughMetal.x, nDotV);
     vec3 environment = vec3(0.0);
+#endif
+#ifdef OROSMO_GI
+    {
+        float cover;
+        vec3 probe = giReflection((frame.invView * vec4(position, 1.0)).xyz, mat3(frame.invView) * r, roughMetal.x, cover);
+        environment = mix(environment, probe, cover);
+    }
 #endif
 
     // Départ décalé le long de la normale (évite de se toucher soi-même), proportionnellement à la distance.

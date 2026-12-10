@@ -553,6 +553,9 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     frameOptions_ = options;
     prepassThisFrame_ = depthPrepass_;
     draws_.clear();
+    geometry_.clear();
+    geometryWanted_ = std::any_of(features_.begin(), features_.end(), [](const auto &feature) { return feature->wantsSceneGeometry(); });
+    frameResources_.geometry = geometryWanted_ ? &geometry_ : nullptr;
     debugVertices_.clear();
     ringBytes_.assign(modelBase_, std::byte{0}); // en-tête (FrameData, caméra), rempli à endFrame
     encoder_ = &encoder;
@@ -667,6 +670,29 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     draw.indexBuffer = mesh.indexBuffer();
     draw.count = mesh.indexCount();
     draw.instanceCount = mesh.instanceCount();
+    // M10 L6 : géométrie opaque gardée pour les plugins qui la rejouent (captures des sondes), avec ce que son groupe 1 contient.
+    if (geometryWanted_ && !lines && draw.instanceBuffer.isNull() && blendModeState(mesh.aovMaterial().blend).depthWrite)
+    {
+        SceneGeometryDraw geometry;
+        geometry.mesh = &mesh;
+        geometry.modelOffset = modelOffset;
+        geometry.materialGroup = draw.textureGroup;
+        geometry.frontFace = mesh.frontFace();
+        if (!geometry.materialGroup.isNull())
+        {
+            for (const rhi::ReflectedBinding &b : drawProgram.reflection().bindings)
+            {
+                if (b.set != 1)
+                {
+                    continue;
+                }
+                geometry.albedoMap = geometry.albedoMap || (b.binding == 0 && b.type == rhi::BindingType::kSampledTexture);
+                geometry.pbrMaterial = geometry.pbrMaterial || (b.binding == 5 && b.type == rhi::BindingType::kUniformBuffer);
+                geometry.shadows = geometry.shadows || (b.binding == 6 && b.type == rhi::BindingType::kSampledTexture);
+            }
+        }
+        geometry_.push_back(geometry);
+    }
     draws_.push_back(std::move(draw));
     return {};
 }
@@ -1439,6 +1465,7 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
         ~EndOfFrame()
         {
             self.draws_.clear();
+            self.geometry_.clear();
             self.debugVertices_.clear();
             self.ringBytes_.clear();
             for (const auto &feature : self.features_)

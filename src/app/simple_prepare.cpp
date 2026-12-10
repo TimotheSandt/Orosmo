@@ -996,7 +996,7 @@ void Game::pumpPreparations()
             q.making = "warm-up";
             q.steps.emplace_back([this, &q] {
                 // The meshes of the shapes and their pipelines (`setWarmUp`, API-26) : made now, the scene takes them.
-                if (warmUp_ && app_->scene().aovShaderDefines().empty())
+                if (warmUp_ && !shapesAlone())
                 {
                     for (const int kind : {0, 1, 2})
                         if (!(q.made->units[static_cast<std::size_t>(kind)] = buildShapeMesh(kind, Vec3{1.0f}, glm::vec4(1.0f), true)).valid())

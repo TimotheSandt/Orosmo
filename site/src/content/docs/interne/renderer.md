@@ -197,9 +197,23 @@ linéaire, composition dans `post.ssr.out`) et `post.ssr.copy` (retour dans la s
 (`ssrTraceLinear`, `ssrTraceHiZ`) testée sans GPU. Les maillages sans matériau PBR donnent leur rugosité et leur métal par
 `Mesh::setSurface` (bits libres du bloc du modèle, lus par `mesh.frag` pour l'AOV matériau).
 
+## Éclairage global par sondes
+
+`GiFeature` (`gi`, M10 L6) est un plugin du graphe. Il demande au renderer de garder les dessins opaques de l'image
+(`RenderFeature::wantsSceneGeometry`, `FrameResources::geometry` : maillage, programme, matériau, décalage du modèle) et les rejoue
+dans ses propres vues : `gi.capture` (six faces basse résolution par sonde du budget, ciel puis géométrie avec
+`gi_capture.vert/frag`, éclairage direct, ombres, grille précédente, émission), `gi.project` (compute : un groupe de travail par
+sonde et par tâche, harmoniques sphériques d'ordre 2 et moments de distance octaédriques mélangés avec l'hystérésis),
+`gi.reflection.capture` et `gi.reflection.filter` (carte octaédrique par sonde de reflet, un niveau par rugosité). Les données
+sont des entrées de scène (`addSceneInput`) liées au groupe 0 (liaisons 8 à 10, d'où les 16 liaisons par groupe du RHI depuis
+L6) ; les programmes de maillage les lisent avec `giDefines()` (`shaders/rhi/gi.glsl`). Les captures ne lisent pas la grille
+qu'elles écrivent dans le graphe (lecture sans écrivain = contenu final, ce qui ferait un cycle) : la grille de l'image d'avant
+est lue telle quelle. La référence CPU (`probe_volume.hpp` : placement, projection, hystérésis, interpolation, visibilité,
+sérialisation) est testée sans GPU.
+
 ## Limites
 
-Absents : pénombre variable (PCSS) et ombres d'horizon, extensions de matériaux, illumination globale (les réflexions écran existent, sans sondes), éclairage précalculé,
+Absents : pénombre variable (PCSS) et ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), éclairage précalculé,
 transparence indépendante de l'ordre ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.

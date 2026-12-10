@@ -107,6 +107,8 @@ Options de ligne de commande lues par `run` (`src/app/application.cpp`) : `--api
 | `Game &setSoftShadows(bool on = true)` / `bool softShadows() const noexcept` | M10 L4. Ombres douces (PCSS, comme « Soft Shadows » d'Unity) : le bord s'élargit avec la distance entre l'objet et l'ombre et avec la taille de la lumière (`setSourceRadius`, `setSourceAngle`). Éteintes par défaut ; échantillons selon la qualité (`Low` 8 + 4, `Medium` 12 + 6, `High` 16 + 8) ; à tout moment, après `enableShadows` (sinon avertissement). |
 | `Game &enableReflections(ReflectionQuality quality = ReflectionQuality::Medium)` | M10 L3. Réflexions écran sur ce qui brille (`Shape::roughness`, `setRoughness`, voir §9). Avant `run` (chaque forme est alors dessinée seule). `ReflectionQuality` : `Low` 16, `Medium` 32, `High` 64 pas par rayon. Désactivées sans cet appel. |
 | `Game &setReflections(bool on)` / `Game &setReflectionStrength(float strength)` / `bool reflections() const noexcept` | M10 L3. Montrées ou non, force (1 par défaut, 0 : aucune, négative refusée) ; à tout moment, après `enableReflections`. |
+| `Game &enableGlobalIllumination(GlobalIlluminationQuality quality = GlobalIlluminationQuality::Medium)` | M10 L6. Éclairage global par sondes dans les boîtes de `Scene::irradianceVolume` et sondes de reflet de `Scene::reflectionProbe` (voir §9). Avant `run` (chaque forme est alors dessinée seule). `GlobalIlluminationQuality` : `Low` 4 sondes par image, vues de 8 × 8 ; `Medium` 8, 16 × 16 ; `High` 16, 16 × 16. Désactivé sans cet appel ; compute shaders exigés (avertissement sans eux). |
+| `Game &setGlobalIllumination(bool on)` / `bool globalIllumination() const noexcept` | M10 L6. Montré ou non, à tout moment après `enableGlobalIllumination`. |
 | `Game &setShadowMaxDistance(float metres) noexcept` | Distance d'ombre par défaut de chaque scène qui n'en fixe pas ; 0 : aucune. |
 | `Game &setRandomSeed(std::uint64_t seed)` | Graine de `Color::random()` et de `random(min, max)` (un seul générateur ; un `oro::Random` a sa propre graine). |
 | `Game &setSmoothing(bool smooth) noexcept` | Lissage de l'affichage entre deux pas (défaut : oui). |
@@ -945,10 +947,17 @@ caillou.setShadow(Shadow::Minor);
 | `void setEmissiveLighting(Entity object, bool lights = true)` / `bool emissiveLightingOf(Entity object) const` | M10 L5 : `Entity::setEmissiveLighting`, `Entity::emissiveLighting`. |
 | `void setRoughness(Entity shape, float roughness)` | M10 L3 : `Entity::setRoughness`. |
 | `void setMetallic(Entity shape, float metallic)` | M10 L3 : `Entity::setMetallic`. |
+| `void irradianceVolume(Vec3 from, Vec3 to, float spacing = 1.0f)` | M10 L6. Grille d'irradiance (*Irradiance Volume*, *Light Probe Group*) : la boîte de `from` à `to` remplie de sondes à `spacing` m au plus l'une de l'autre (même grille sur toutes les machines) ; dedans, la lumière rebondit (un sol blanc près d'un mur rouge rosit), dehors l'ambiante comme avant. Une par scène (un autre appel la remplace ; `spacing` 0 la retire), 32 768 sondes au plus (sinon avertissement). Avec `game.enableGlobalIllumination()`. |
+| `void reflectionProbe(Vec3 position, Vec3 size)` | M10 L6. Sonde de reflet (*Reflection Probe*) en `position`, boîte de `size` m centrée sur elle : ce qui brille dedans (`roughness` bas) reflète la scène vue de là, même hors de l'écran. 8 par scène au plus ; une rafraîchie par image. Avec `game.enableGlobalIllumination()`. |
 | `void placeCamera(Vec3 position, Vec3 lookingAt)` [S, FP] | Place la caméra (pas une `Entity`). Remise à (0, 2, 6) → origine à chaque changement de scène. |
 
 Réflexions (M10 L3) : `game.enableReflections()` avant `run`, puis `roughness` / `setRoughness` sur les formes. Seul ce qui est à l'image
-est reflété (rien de ce qui est hors du cadre, derrière la caméra ou caché), et la réflexion s'éteint près des bords (G916 à G921).
+est reflété (rien de ce qui est hors du cadre, derrière la caméra ou caché), et la réflexion s'éteint près des bords (G916 à G921) ;
+avec une `reflectionProbe` et `game.enableGlobalIllumination()`, un rayon perdu prend le reflet de la sonde.
+
+Éclairage global (M10 L6) : `game.enableGlobalIllumination()` avant `run`, puis `irradianceVolume` et `reflectionProbe` dans la
+scène ; les objets lumineux (`setGlow`) éclairent leurs voisins par la grille. Voir [Éclairage global](/guides/rendu-3d/eclairage-global/)
+(limites : G960 à G968).
 
 Pas de changement de direction du soleil, pas de lecture de la caméra (position, angle de vue)
 dans l'API simple : `app().camera()` (§17). Les lumières sont détruites avec la scène.

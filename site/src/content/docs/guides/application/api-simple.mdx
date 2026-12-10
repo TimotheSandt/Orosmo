@@ -73,7 +73,7 @@ Le moteur n'a pas de moteur physique : la gravité et les collisions sont les v�
   Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace. Chaque objet créé se règle aussi
   en chaîne (`cube({...}).setShadow(...)`, voir [Objets chaînés](#objets-chaînés--entity)) et peut entrer dans un groupe
   (`group("decor")`).
-- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `areaLight`, `diskLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`) ; réflexions (`Game::enableReflections`, `shine`, `setShine`).
+- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `areaLight`, `diskLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`) ; réflexions (`Game::enableReflections`, `shine`, `setShine`) ; éclairage global (`Game::enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe`).
 - **Entrées** : `keyDown` / `keyPressed` / `keyReleased`, `mouseDown`, `mousePosition`, `padDown` / `padPressed`,
   `leftStick`, `rightStick`. Un appui lu dans `fixedUpdate` n'est vu que par un seul pas.
 
@@ -1037,6 +1037,35 @@ void start() override
   reflète selon son matériau.
 - Ce sont des réflexions **écran** : seul ce qui est à l'image est reflété. Ce qui est hors du cadre, derrière la caméra ou caché
   derrière un autre objet n'apparaît pas, et le reflet s'efface près des bords de l'image.
+
+## Éclairage global (M10 L6)
+
+```cpp
+int main(int argc, char **argv)
+{
+    Game game("Pièce", argc, argv);
+    game.enableGlobalIllumination(GlobalIlluminationQuality::Medium);   // avant run : Low, Medium (défaut) ou High
+    // ...
+}
+
+void start() override
+{
+    plane({.size = {8, 1, 8}, .color = Color::white});
+    cube({.position = {-1.5f, 1.5f, 0}, .size = {0.6f, 3, 6}, .color = Color::red});   // le sol rosit à son pied
+    irradianceVolume({-4, 0, -4}, {4, 3, 4}, 1.0f);   // une sonde par mètre dans la pièce
+    reflectionProbe({0, 1.5f, 0}, {8, 3, 8});          // ce qui brille reflète la pièce
+}
+```
+
+- La lumière **rebondit** dans la boîte de `irradianceVolume` : ce qu'un objet reçoit (soleil, lampes, ciel, objets lumineux)
+  éclaire ses voisins dans sa couleur. Dehors, l'ambiante comme avant. Les sondes regardent la scène quelques-unes par image
+  (`Low` 4, `Medium` 8, `High` 16) : un changement se voit en quelques images.
+- Les murs épais (au moins un cinquième de l'écart des sondes) gardent la lumière de leur côté.
+- `reflectionProbe` : les formes brillantes (`roughness` bas) de sa boîte reflètent la pièce vue depuis la sonde, même ce qui est hors
+  de l'écran.
+- `game.setGlobalIllumination(bool)` à tout moment. Comme pour les réflexions, chaque forme est ensuite dessinée seule. Sans
+  `enableGlobalIllumination`, `irradianceVolume` et `reflectionProbe` ne changent rien. Détail :
+  [Éclairage global](/guides/rendu-3d/eclairage-global/).
 
 ## Textures et modèles 3D
 

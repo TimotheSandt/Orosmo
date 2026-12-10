@@ -428,6 +428,8 @@ class SceneRenderer
     std::vector<std::string> pendingRemovals_; // removeFeature pendant une image : appliqués à sa fin
     std::vector<std::string> pendingPostRemovals_; // removePostProcessPass pendant endFrame : appliqués à sa fin
     std::vector<SceneDraw> draws_;
+    std::vector<SceneGeometryDraw> geometry_; // M10 L6 : dessins opaques rejouables (si un plugin les demande)
+    bool geometryWanted_ = false;             // un plugin demande la géométrie (lu au beginFrame)
     FrameOptions frameOptions_;
 
     RenderTarget sceneTarget_;

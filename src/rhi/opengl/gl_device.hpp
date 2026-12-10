@@ -21,18 +21,13 @@ struct GLFWwindow;
 namespace orosmo::rhi::gl
 {
 
-// Emplacement plat des liaisons : (groupe, binding) -> groupe * kBindingsPerGroup + binding (docs/03 §4, RHI-07).
-// Les shaders OpenGL écrits à la main utilisent ces numéros dans `layout(binding = N)` ; le pipeline de shaders (lot B)
-// convertit `set`/`binding` du GLSL 450 commun vers cet emplacement.
+// Emplacement plat des liaisons : (groupe, binding) -> `rhi::flatBinding` (types.hpp, docs/03 §4, RHI-07) : groupe × 8 + binding
+// pour les liaisons 0 à 7. Les shaders OpenGL écrits à la main utilisent ces numéros dans `layout(binding = N)` ; le pipeline de
+// shaders convertit `set`/`binding` du GLSL 450 commun vers cet emplacement.
 // Unité de texture réservée aux opérations du périphérique (création, envoi, mips) : juste après les emplacements du modèle
-// de liaison, elle n'écrase jamais une texture liée par `setBindGroup` (unités 0 à 23).
-inline constexpr GLuint kScratchTextureUnit = kGroupCount * kBindingsPerGroup;
+// de liaison, elle n'écrase jamais une texture liée par `setBindGroup` (unités 0 à kFlatBindingCount - 1).
+inline constexpr GLuint kScratchTextureUnit = kFlatBindingCount;
 inline constexpr std::uint32_t kMaxAttachments = 8;
-
-constexpr std::uint32_t flatBinding(std::uint32_t group, std::uint32_t binding) noexcept
-{
-    return group * kBindingsPerGroup + binding;
-}
 
 struct BufferRes
 {
