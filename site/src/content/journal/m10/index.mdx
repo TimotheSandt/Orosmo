@@ -180,6 +180,8 @@ matériel.
 
 ### L7 · Éclairage précalculé
 
+Fusionné le 2026-12-10 (PR #89).
+
 Les sondes de L6 sont cuites une fois, en plusieurs rebonds, écrites dans un fichier « OGBL » et relues sans aucune capture.
 Une lumière `Baked` ne coûte plus rien en jeu : son direct est rangé dans les sondes. Relue, la grille cuite donne la même image
 que la grille dynamique convergée (écart 0/255 dans le test) : l'image de L6 vaut pour L7. Pas de lightmaps (ombres nettes
@@ -273,7 +275,8 @@ Liste complète, par lot : G910 à G977 et, pour L8b, G941, G985 et G986 dans [`
 
 ## Ce qui reste
 
-- **L7** : la décision sur les lightmaps est chez l'auteur.
+- **Lightmaps** : L7 est fusionné (PR #89) avec les sondes cuites seulement ; des lightmaps (ombres nettes cuites, G970)
+  ne se feront que si l'auteur les demande.
 - **L8b** : PR à venir (branche `feat/M10-L8b-casters-partages`).
 - **L9** : démo comparée avec et sans chaque effet, coût GPU par passe sur un GPU au repos, API simple et site relus. Les
   mesures et une capture de la démo seront ajoutées ici.

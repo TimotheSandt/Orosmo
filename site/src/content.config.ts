@@ -23,7 +23,8 @@ const journal = defineCollection({
       lot: z.string().optional(),
       /** Nom court dans la barre latérale du journal (« Synthèse », « L1 · Ombres des ponctuelles »). */
       libelle: z.string(),
-      /** Place dans le groupe du jalon (0 : la synthèse). */
+      /** Place dans le groupe du jalon : 0 pour la synthèse, <n> pour le lot Ln ; décimal pour un lot glissé entre deux
+       *  autres (L8b : 8.5), sans renuméroter les suivants. */
       ordre: z.number(),
       etat: z.enum(['en cours', 'en relecture', 'fusionné', 'terminé']),
       /** Dernière mise à jour ; le jalon le plus récent est en haut du journal et sur l'accueil. */

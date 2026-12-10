@@ -122,7 +122,8 @@ entrée), à partir du frontmatter : rien à ajouter ailleurs pour un nouveau ja
 l'accueil du journal et le bloc de l'accueil de la vitrine suivent.
 
 **Frontmatter.** Commun : `title`, `description`, `jalon` (`M10`), `libelle` (nom dans la barre latérale :
-`Synthèse`, `"L4 · Pénombre variable"`), `ordre` (0 pour la synthèse, `<n>` pour le lot), `etat` (`en cours`,
+`Synthèse`, `"L4 · Pénombre variable"`), `ordre` (0 pour la synthèse, `<n>` pour le lot ; décimal pour un lot glissé entre deux autres, `8.5` pour L8b, sans
+renuméroter les suivants), `etat` (`en cours`,
 `en relecture` pour un lot dont la PR n'est pas fusionnée, `fusionné`, `terminé` pour un jalon conclu), `maj` (date de la
 dernière mise à jour). Lot : `lot` (`L4`). Synthèse seulement : `nom` (`Éclairage avancé`), `enBref` (3 ou 4 lignes très
 simples, pour tous, sans nom d'API : en tête de la synthèse et sur l'accueil de la vitrine) et `apercu` (la paire avant /
@@ -198,8 +199,9 @@ principales et ce qui reste. Elle réutilise les images des lots (mêmes fichier
   `l<n>-<sujet>-avant.webp` et `-apres.webp` : **moins de 150 Ko par image** (le script refuse au-delà) et **moins de 3 Mo
   par jalon**. La commande exacte est en commentaire MDX sous chaque `<Comparaison>`.
 - Composant `Comparaison` : « avant » à gauche du séparateur, « après » à droite, avec leurs étiquettes de ce côté ; le
-  séparateur suit la main (glisser sur l'image à la souris, au doigt ou au stylet) et le curseur natif dessous (clavier :
-  flèches, Début, Fin ; lecteur d'écran). Sans JavaScript ou avec `mode="cote"`, les deux images côte à côte. Texte
+  séparateur suit la main (glisser sur l'image à la souris ou au stylet ; au doigt, glissement horizontal seulement, le
+  vertical fait défiler la page) et le curseur natif dessous (clavier : flèches, Début, Fin ; lecteur d'écran), au pour cent
+  près. Chaque image n'est qu'une fois dans la page : le script superpose les deux. Sans JavaScript ou avec `mode="cote"`, les deux images côte à côte. Texte
   alternatif de chaque image : ce qu'on y voit. Petite capture de test (128 × 128) : `--sans-perte` à la conversion et
   `pixels` sur `Comparaison` (fichier servi tel quel, agrandi sans lissage, 32 rem de large au plus).
 
