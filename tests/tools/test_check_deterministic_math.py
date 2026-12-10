@@ -51,6 +51,29 @@ class ScanTextTest(unittest.TestCase):
         self.assertEqual(self.labels('auto s = R"(text " rand())";\nauto t = u8R"x( )" sin(1) )x";'), [])
         self.assertEqual(cdm.scan_text('R"(a\nb)";\nrand();')[0][0], 3)
 
+    def test_signed_zero_rules_only_in_lightmap_files(self):
+        # Cause de l'écart de la cuisson sous Windows (G1013) : `-unit` vaut -unit avec glm 0.9.9, 0 - unit avec glm 1.0.
+        text = "glm::vec3 unit = n / l;\nimpact.normal = front ? unit : -unit;\nfloat s = std::copysign(1.0f, z);"
+        self.assertEqual(self.labels(text), [])
+        found = cdm.scan_text(text, signed_zero=True)
+        self.assertEqual([(line, excerpt) for line, _, excerpt in found], [(2, "-unit"), (3, "std::copysign(")])
+        self.assertTrue(cdm.signed_zero_path("src/renderer/lightmap/lightmap_indirect.cpp"))
+        self.assertTrue(cdm.signed_zero_path("src/renderer/triangle_bvh.cpp"))
+        self.assertFalse(cdm.signed_zero_path("src/sim/world.cpp"))
+        self.assertFalse(cdm.signed_zero_path("src/renderer/lightmap_other.cpp"))
+
+    def test_detects_glm_negations_of_parameters_and_members(self):
+        def negations(text):
+            return [excerpt for _, label, excerpt in cdm.scan_text(text, signed_zero=True) if label.startswith("glm vector")]
+        self.assertEqual(negations("void f(const glm::vec3 &toLight) { basis(-toLight, t, b); }"), ["-toLight"])
+        self.assertEqual(negations("struct I { glm::vec3 normal{0.0f}; };\nreturn -impact.normal;"), ["-impact.normal"])
+        self.assertEqual(negations("const glm::vec3 d = -propagation / len; glm::vec3 propagation;"), ["-propagation"])
+        self.assertEqual(negations("vec2 uv; x = a * -uv;"), ["-uv"])
+        for ok in ["glm::vec3 v; float a = -v.x;", "glm::vec3 n; t = glm::vec3(1.0f, -sign * n.x, -n.y);", "glm::vec3 v; f(--top);",
+                   "glm::vec3 v; w = a - v;", "glm::vec3 v; w = negated(v);", "glm::vec3 v; float c = -glm::dot(v, v);",
+                   "float s; glm::vec3 v; x = -s * v;", "glm::vec3 v; x = a -v;"]:
+            self.assertEqual(negations(ok), [], ok)
+
     def test_repository_is_clean(self):
         self.assertEqual(cdm.main(["check", cdm.ROOT]), 0)
 

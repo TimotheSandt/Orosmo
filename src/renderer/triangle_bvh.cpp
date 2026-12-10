@@ -98,13 +98,14 @@ bool closer(float t, std::uint32_t primitive, const std::optional<BvhHit> &best)
     return !best || t < best->t || (t == best->t && primitive < best->primitive);
 }
 
-// Inverse de la direction, composantes nulles remplacées par ±1e-20 : aucun 0 × ∞ (NaN) dans le test des plans.
+// Inverse de la direction, composantes nulles remplacées par ±1e-20 : aucun 0 × ∞ (NaN) dans le test des plans. Signe tiré d'une
+// comparaison (pas de copysign) : -0 et +0 donnent le même parcours, quel que soit le glm qui a produit le zéro (G1013).
 glm::vec3 safeInverse(const glm::vec3 &d) noexcept
 {
     glm::vec3 out;
     for (int axis = 0; axis < 3; ++axis)
     {
-        const float c = std::abs(d[axis]) < 1e-20f ? std::copysign(1e-20f, d[axis]) : d[axis];
+        const float c = std::abs(d[axis]) < 1e-20f ? (d[axis] < 0.0f ? -1e-20f : 1e-20f) : d[axis];
         out[axis] = 1.0f / c;
     }
     return out;
