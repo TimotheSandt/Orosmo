@@ -37,7 +37,13 @@ class CountingDevice final : public orosmo::rhi::Device
     static std::uint64_t key(orosmo::rhi::BufferHandle h) { return (std::uint64_t{h.index} << 32) | h.generation; }
 
     using Result0 = orosmo::rhi::Result<>;
-    const orosmo::rhi::Capabilities &capabilities() const noexcept override { return inner_.capabilities(); }
+    // M10 L7 : capacités annoncées à la place de celles du vrai périphérique (simule un périphérique sans compute, par exemple) ;
+    // le vrai périphérique fait toujours le travail.
+    std::optional<orosmo::rhi::Capabilities> capabilitiesOverride;
+    const orosmo::rhi::Capabilities &capabilities() const noexcept override
+    {
+        return capabilitiesOverride ? *capabilitiesOverride : inner_.capabilities();
+    }
     std::uint32_t framesInFlight() const noexcept override { return inner_.framesInFlight(); }
     orosmo::rhi::Result<orosmo::rhi::BufferHandle> createBuffer(const orosmo::rhi::BufferDesc &desc, std::span<const std::byte> initial) override
     {
