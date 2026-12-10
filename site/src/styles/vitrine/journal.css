@@ -1,0 +1,68 @@
+/* Journal de développement (layouts/Journal.astro, pages/journal/) : une partie de la vitrine, charte « Argile »
+   (CHARTE.md). Barre latérale du journal seul à gauche, texte à droite ; sur écran étroit, sommaire repliable au-dessus.
+   Rien n'y bouge tout seul : le texte se lit comme la documentation, sobre. */
+.journal { display: grid; grid-template-columns: 16rem minmax(0, 1fr); gap: var(--s-7); align-items: start; padding-block: var(--s-6) var(--s-8); }
+@media (max-width: 60rem) { .journal { grid-template-columns: minmax(0, 1fr); gap: var(--s-5); padding-top: var(--s-5); } }
+
+/* Barre latérale */
+.journal__menu { position: sticky; top: 5.5rem; max-height: calc(100vh - 6.5rem); overflow-y: auto; }
+.journal__menu summary { display: none; }
+@media (max-width: 60rem) {
+  .journal__menu { position: static; max-height: none; background: var(--card); border: 1px solid var(--line); border-radius: var(--r-m); padding: var(--s-3) var(--s-4); }
+  .journal__menu summary { display: list-item; cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }
+}
+.journal__nav { font-size: var(--t-sm); }
+.journal__nav a { color: var(--text); text-decoration: none; display: inline-flex; align-items: center; min-height: 36px; }
+.journal__nav a:hover { color: var(--accent); text-decoration: underline; }
+.journal__nav a[aria-current="page"] { color: var(--accent); font-weight: 700; }
+.journal__accueil { font: 600 var(--t-base)/1.2 var(--f-display); margin-bottom: var(--s-3); }
+.journal__groupe { margin-top: var(--s-4); }
+.journal__groupe h2 { font: 600 var(--t-xs)/1.3 var(--f-text); letter-spacing: .08em; text-transform: uppercase; color: var(--second); margin: 0 0 var(--s-2); }
+.journal__groupe ol { list-style: none; margin: 0; padding: 0 0 0 var(--s-3); border-left: 2px solid var(--line); }
+.journal__groupe li { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .5rem; padding-left: var(--s-2); }
+.journal__groupe li:has(a[aria-current="page"]) { margin-left: calc(-1 * var(--s-3) - 2px); padding-left: calc(var(--s-3) + var(--s-2)); border-left: 2px solid var(--accent); }
+.journal__nav .pill, .journal__lots .pill { font-size: .75rem; padding: .1rem .5rem; }
+
+/* En-tête d'une entrée */
+.journal__page { min-width: 0; max-width: 48rem; }
+.journal__entete h1 { font-size: clamp(2rem, 1.5rem + 2vw, 2.9rem); }
+.journal__entete .eyebrow a { color: inherit; }
+.journal__meta { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; color: var(--muted); font-size: var(--t-sm); }
+.journal__lead { font-size: var(--t-lg); color: var(--muted); }
+
+/* En bref : le résumé pour tous, en tête de la synthèse d'un jalon */
+.journal__bref { background: color-mix(in srgb, var(--second) 9%, var(--card)); border: 1px solid color-mix(in srgb, var(--second) 45%, transparent); border-radius: var(--r-pebble); padding: var(--s-4) var(--s-5); margin: var(--s-5) 0 var(--s-6); }
+.journal__bref h2 { font-size: var(--t-xl); margin-bottom: var(--s-3); }
+.journal__bref ul { margin: 0; padding-left: 1.2rem; }
+.journal__bref li + li { margin-top: .35rem; }
+
+/* Texte (MDX) : titres, listes, tableaux, code, encadrés */
+.journal__texte h2 { font-size: var(--t-2xl); margin-top: var(--s-7); }
+.journal__texte h3 { font-size: var(--t-xl); margin-top: var(--s-6); }
+.journal__texte :is(ul, ol) { padding-left: 1.3rem; margin: 0 0 var(--s-4); }
+.journal__texte li + li { margin-top: .3rem; }
+.journal__texte table { width: 100%; border-collapse: collapse; margin: var(--s-4) 0 var(--s-5); font-size: var(--t-sm); display: block; overflow-x: auto; }
+.journal__texte :is(th, td) { text-align: left; vertical-align: top; padding: .5rem .75rem; border-bottom: 1px solid var(--line); }
+.journal__texte th { font-weight: 700; border-bottom: 2px solid var(--border); }
+.journal__texte pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: var(--r-m); padding: var(--s-4) var(--s-5); overflow-x: auto; font-size: .875rem; line-height: 1.6; margin: 0 0 var(--s-5); }
+.journal__texte .expressive-code { margin: 0 0 var(--s-5); }
+.encadre { border-radius: var(--r-m); padding: var(--s-4) var(--s-5); margin: var(--s-5) 0; background: color-mix(in srgb, var(--cote) 8%, var(--card)); border: 1px solid color-mix(in srgb, var(--cote) 40%, transparent); border-left: 6px solid var(--cote); }
+.encadre--attention { background: color-mix(in srgb, var(--partiel) 9%, var(--card)); border-color: color-mix(in srgb, var(--partiel) 45%, transparent); border-left-color: var(--partiel); }
+.encadre p:last-child { margin-bottom: 0; }
+
+/* Accueil du journal : une carte par jalon */
+.journal__carte { margin: var(--s-4) 0 var(--s-5); }
+.journal__carte h3 { font-size: var(--t-xl); margin-top: 0; }
+.journal__carte h3 a { text-decoration: none; }
+.journal__carte h3 a:hover { text-decoration: underline; }
+.journal__lots { list-style: none; padding: 0; margin: var(--s-4) 0 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: .25rem var(--s-4); font-size: var(--t-sm); }
+.journal__lots li { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .5rem; margin: 0; }
+.journal__lots a { display: inline-flex; align-items: center; min-height: 36px; }
+
+/* Entrées voisines */
+.journal__suite { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); margin-top: var(--s-7); padding-top: var(--s-5); border-top: 1px solid var(--line); }
+.journal__suite a { display: flex; flex-direction: column; gap: .15rem; padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-m); background: var(--card); text-decoration: none; color: var(--text); font-weight: 700; min-height: 44px; }
+.journal__suite a:hover { border-color: var(--accent); color: var(--text); }
+.journal__suite span { font-size: var(--t-xs); font-weight: 400; color: var(--muted); }
+.journal__suiv { grid-column: 2; text-align: right; }
+@media (max-width: 560px) { .journal__suite { grid-template-columns: 1fr; } .journal__suiv { grid-column: 1; } }

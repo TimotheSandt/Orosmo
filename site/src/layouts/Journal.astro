@@ -1,0 +1,60 @@
+---
+// Gabarit du journal de développement (site/README.md, « Journal de développement ») : une partie de la vitrine (charte
+// « Argile », CHARTE.md), hors de la documentation. Barre latérale à lui : le journal seul, par jalon puis par lot. Sur écran
+// étroit, elle devient un sommaire repliable au-dessus du texte.
+import Vitrine from './Vitrine.astro';
+import { jalons, adresse, pastille } from '../data/journal';
+import '../styles/vitrine/journal.css';
+
+interface Props {
+  title: string;
+  description: string;
+  /** Adresse de la page affichée, pour marquer le lien courant. */
+  courant: string;
+}
+
+const { title, description, courant } = Astro.props;
+const groupes = await jalons();
+---
+
+<Vitrine title={title} description={description} bodyClass="page-journal">
+  <div class="wrap journal">
+    <details class="journal__menu" open>
+      <summary>Sommaire du journal</summary>
+      <nav class="journal__nav" aria-label="Journal de développement">
+        <a class="journal__accueil" href="/journal/" aria-current={courant === '/journal/' ? 'page' : undefined}>
+          Journal de développement
+        </a>
+        {
+          groupes.map((g) => (
+            <section class="journal__groupe" aria-labelledby={`nav-${g.jalon}`}>
+              <h2 id={`nav-${g.jalon}`}>
+                {g.jalon} · {g.synthese.data.nom}
+              </h2>
+              <ol role="list">
+                {g.entrees.map((e) => (
+                  <li>
+                    <a href={adresse(e)} aria-current={courant === adresse(e) ? 'page' : undefined}>
+                      {e.data.libelle}
+                    </a>
+                    {e.data.etat !== 'fusionné' && (
+                      <span class:list={['pill', pastille(e.data.etat)]}>{e.data.etat}</span>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          ))
+        }
+      </nav>
+    </details>
+    <div class="journal__page">
+      <slot />
+    </div>
+  </div>
+  <script>
+    // Sommaire replié d'emblée sur écran étroit (ouvert sans JavaScript).
+    const menu = document.querySelector<HTMLDetailsElement>('.journal__menu');
+    if (menu && matchMedia('(max-width: 60rem)').matches) menu.open = false;
+  </script>
+</Vitrine>
