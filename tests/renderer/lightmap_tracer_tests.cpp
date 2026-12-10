@@ -1,8 +1,11 @@
-// M10 L7c-3 (REN-16, A138) : traceur CPU des lightmaps et lumière directe (suite « lightmap/tracer », sans GPU : hors de
+// M10 L7c-3 et L7c-4 (REN-16, A138) : traceur CPU des lightmaps, lumière directe et rebonds (suite « lightmap/tracer », sans GPU : hors de
 // `renderer/*`, elle tourne aussi dans `make demo-test-unit` et sous TSan). BVH identique à une recherche brute ; valeurs
 // analytiques (ponctuelle en cos / r², soleil en N·L, lumières de surface = diffus LTC du temps réel, pénombre d'une boîte sous un
 // rectangle, occlusion complète et partielle, ciel sous un toit) ; mêmes octets avec 1 ou N threads et somme de contrôle figée
 // (la CI la vérifie sur 5 plateformes : un écart est un bug de déterminisme, pas une tolérance à ajouter) ; rayons par seconde.
+// L7c-4 : four blanc (série géométrique), panneau émissif = lumière rectangulaire, boîte de Cornell (saignement des couleurs,
+// référence par facteurs de forme), texels invalides, albédo texturé, déterminisme des rebonds (seconde somme figée), temps par
+// texel.
 #include <doctest/doctest.h>
 
 #include <orosmo/core/hash.hpp>
@@ -162,6 +165,174 @@ std::vector<rd::LightmapSurfacePoint> checksumPoints()
         points.push_back({{random.range(-6.0f, 6.0f), random.range(0.2f, 3.0f), random.range(-6.0f, 6.0f)}, randomUnit(random)});
     }
     return points;
+}
+
+// ── L7c-4 : rebonds ──
+
+// Quadrilatère orienté : face avant du côté de u × v (sens trigonométrique, comme `LightmapTriangle`).
+void addFacingQuad(rd::LightmapScene &scene, const glm::vec3 &corner, const glm::vec3 &u, const glm::vec3 &v, std::uint32_t material,
+                   std::uint32_t object = 0)
+{
+    scene.triangles.push_back(
+        rd::LightmapTriangle{.positions = {corner, corner + u, corner + u + v}, .object = object, .material = material});
+    scene.triangles.push_back(
+        rd::LightmapTriangle{.positions = {corner, corner + u + v, corner + v}, .object = object, .material = material});
+}
+
+// Faces d'une boîte alignée : bas, haut, gauche (x min), droite (x max), fond (z min), devant (z max).
+enum Face : std::uint32_t
+{
+    kBottom,
+    kTop,
+    kLeft,
+    kRight,
+    kBack,
+    kFront,
+};
+
+// Boîte fermée (ou sans les faces de `skip`), faces avant vers l'intérieur (`inward`) ou l'extérieur ; matériau par face.
+void addOrientedBox(rd::LightmapScene &scene, const glm::vec3 &lo, const glm::vec3 &hi, bool inward,
+                    const std::array<std::uint32_t, 6> &materials, std::uint32_t skip = 0)
+{
+    const glm::vec3 d = hi - lo;
+    const glm::vec3 x(d.x, 0, 0);
+    const glm::vec3 y(0, d.y, 0);
+    const glm::vec3 z(0, 0, d.z);
+    // (coin, u, v) avec u × v vers l'intérieur.
+    const std::array<std::array<glm::vec3, 3>, 6> faces = {{
+        {lo, z, x},
+        {lo + y, x, z},
+        {lo, y, z},
+        {lo + x, z, y},
+        {lo, x, y},
+        {lo + z, y, x},
+    }};
+    for (std::uint32_t f = 0; f < 6; ++f)
+    {
+        if ((skip & (1u << f)) != 0)
+        {
+            continue;
+        }
+        const auto &[corner, u, v] = faces[f];
+        if (inward)
+        {
+            addFacingQuad(scene, corner, u, v, materials[f]);
+        }
+        else
+        {
+            addFacingQuad(scene, corner, v, u, materials[f]);
+        }
+    }
+}
+
+// Four blanc : boîte fermée [-1, 1]³, faces vers l'intérieur, albédo `rho`, émission `emission` partout ; ni lumière ni ciel.
+rd::LightmapScene whiteFurnace(const glm::vec3 &rho, const glm::vec3 &emission)
+{
+    rd::LightmapScene scene;
+    scene.materials.push_back({.baseColor = rho, .emission = emission});
+    addOrientedBox(scene, glm::vec3(-1.0f), glm::vec3(1.0f), true, {0, 0, 0, 0, 0, 0});
+    return scene;
+}
+
+// Points du four : sur les six faces, au centre et près des arêtes et des coins, normale vers l'intérieur.
+std::vector<rd::LightmapSurfacePoint> furnacePoints()
+{
+    std::vector<rd::LightmapSurfacePoint> points;
+    for (const glm::vec2 &p : {glm::vec2(0.0f), glm::vec2(0.9f, 0.0f), glm::vec2(-0.95f, 0.95f), glm::vec2(0.3f, -0.6f)})
+    {
+        points.push_back({{p.x, -1.0f, p.y}, {0, 1, 0}});
+        points.push_back({{p.x, 1.0f, p.y}, {0, -1, 0}});
+        points.push_back({{-1.0f, p.x, p.y}, {1, 0, 0}});
+        points.push_back({{1.0f, p.x, p.y}, {-1, 0, 0}});
+        points.push_back({{p.x, p.y, -1.0f}, {0, 0, 1}});
+        points.push_back({{p.x, p.y, 1.0f}, {0, 0, -1}});
+    }
+    return points;
+}
+
+struct Baked
+{
+    std::vector<glm::vec3> radiance;
+    std::vector<std::uint8_t> validity;
+};
+
+Baked bakePoints(const rd::LightmapScene &scene, const std::vector<rd::LightmapSurfacePoint> &points, const rd::LightmapSettings &settings,
+                 core::TaskSystem *tasks = nullptr)
+{
+    Baked out{std::vector<glm::vec3>(points.size(), glm::vec3(-1.0f)), std::vector<std::uint8_t>(points.size(), 7)};
+    rd::CpuLightmapTracer tracer(tasks);
+    REQUIRE(tracer.bake(scene, points, settings, out.radiance, out.validity).has_value());
+    return out;
+}
+
+rd::LightmapSettings indirect(std::uint32_t paths, std::uint32_t bounces)
+{
+    rd::LightmapSettings s;
+    s.directSamples = 16;
+    s.environmentSamples = 16;
+    s.indirectSamples = paths;
+    s.bounces = bounces;
+    return s;
+}
+
+// Boîte de Cornell : pièce [0, 1]³ ouverte devant (z = 1), mur gauche rouge, mur droit vert, le reste blanc ; rectangle de
+// 0,3 m × 0,3 m sous le plafond, vers le bas, de portée infinie (fenêtre 1). Albédos de la boîte de Cornell d'origine.
+const glm::vec3 kCornellWhite{0.73f, 0.73f, 0.73f};
+const glm::vec3 kCornellRed{0.63f, 0.065f, 0.05f};
+const glm::vec3 kCornellGreen{0.14f, 0.45f, 0.091f};
+constexpr float kCornellLightSize = 0.3f;
+
+rd::LightmapLight cornellLight()
+{
+    return {.light = rd::rectLight({.position = {0.5f, 0.99f, 0.5f},
+                                    .direction = {0, -1, 0},
+                                    .width = kCornellLightSize,
+                                    .height = kCornellLightSize,
+                                    .intensity = 10.0f,
+                                    .range = std::numeric_limits<float>::infinity()})};
+}
+
+rd::LightmapScene cornellBox()
+{
+    rd::LightmapScene scene;
+    scene.materials = {{.baseColor = kCornellWhite}, {.baseColor = kCornellRed}, {.baseColor = kCornellGreen}};
+    addOrientedBox(scene, glm::vec3(0.0f), glm::vec3(1.0f), true, {0, 0, 1, 2, 0, 0}, 1u << kFront);
+    scene.lights.push_back(cornellLight());
+    return scene;
+}
+
+// Grille n × n de points sur une face de la boîte de Cornell (bords exclus), normale vers l'intérieur.
+std::vector<rd::LightmapSurfacePoint> cornellFace(Face face, int n)
+{
+    std::vector<rd::LightmapSurfacePoint> points;
+    for (int j = 0; j < n; ++j)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            const float a = (static_cast<float>(i) + 0.5f) / static_cast<float>(n);
+            const float b = (static_cast<float>(j) + 0.5f) / static_cast<float>(n);
+            switch (face)
+            {
+                case kBottom: points.push_back({{a, 0.0f, b}, {0, 1, 0}}); break;
+                case kTop: points.push_back({{a, 1.0f, b}, {0, -1, 0}}); break;
+                case kLeft: points.push_back({{0.0f, a, b}, {1, 0, 0}}); break;
+                case kRight: points.push_back({{1.0f, a, b}, {-1, 0, 0}}); break;
+                case kBack: points.push_back({{a, b, 0.0f}, {0, 0, 1}}); break;
+                case kFront: points.push_back({{a, b, 1.0f}, {0, 0, -1}}); break;
+            }
+        }
+    }
+    return points;
+}
+
+glm::vec3 mean(const std::vector<glm::vec3> &values)
+{
+    glm::dvec3 sum(0.0);
+    for (const glm::vec3 &v : values)
+    {
+        sum += glm::dvec3(v);
+    }
+    return glm::vec3(sum / static_cast<double>(values.size()));
 }
 
 } // namespace
@@ -652,5 +823,346 @@ TEST_SUITE("lightmap/tracer")
                                        << " M occlusion rays/s");
         CHECK(hits == blocked);
         CHECK(hits > kRays / 2);
+    }
+
+    TEST_CASE("M10-L7c4 white furnace: a closed box of albedo ρ emitting Le gives Le (1 + ρ + … + ρᴺ) after N bounces")
+    {
+        const std::vector<rd::LightmapSurfacePoint> points = furnacePoints();
+        const glm::vec3 emission(1.0f, 0.5f, 2.0f);
+        for (const glm::vec3 &rho : {glm::vec3(0.5f), glm::vec3(0.8f), glm::vec3(0.9f, 0.5f, 0.2f)})
+        {
+            CAPTURE(rho.x);
+            CAPTURE(rho.z);
+            const rd::LightmapScene scene = whiteFurnace(rho, emission);
+            const auto series = [&](std::uint32_t bounces) {
+                glm::vec3 sum(0.0f);
+                glm::vec3 power(1.0f);
+                for (std::uint32_t k = 0; k <= bounces; ++k)
+                {
+                    sum += emission * power;
+                    power *= rho;
+                }
+                return sum;
+            };
+            // Sans rebond : exactement le direct de L7c-3, nul ici (l'émission ne passe que par les rebonds) ; tout est valide.
+            const Baked none = bakePoints(scene, points, indirect(16, 0));
+            for (std::size_t i = 0; i < points.size(); ++i)
+            {
+                CHECK(none.radiance[i] == glm::vec3(0.0f));
+                CHECK(none.validity[i] == 1);
+            }
+            // Un rebond, sans roulette : chaque chemin vaut exactement Le (1 + ρ), aucun bruit (au flottant près).
+            const Baked one = bakePoints(scene, points, indirect(64, 1));
+            const glm::vec3 expectedOne = series(1);
+            for (std::size_t i = 0; i < points.size(); ++i)
+            {
+                CAPTURE(i);
+                for (int c = 0; c < 3; ++c)
+                {
+                    CHECK(one.radiance[i][c] == doctest::Approx(expectedOne[c]).epsilon(1e-4));
+                }
+                CHECK(one.validity[i] == 1);
+            }
+            // 2, 4 et 8 rebonds, roulette russe à partir du 2e : sans biais, la moyenne suit la série à 2 % près.
+            for (const std::uint32_t bounces : {2u, 4u, 8u})
+            {
+                CAPTURE(bounces);
+                const Baked many = bakePoints(scene, points, indirect(256, bounces));
+                const glm::vec3 expected = series(bounces);
+                const glm::vec3 measured = mean(many.radiance);
+                MESSAGE("white furnace rho " << rho.x << " " << rho.y << " " << rho.z << ", " << bounces << " bounces: measured "
+                                             << measured.x << " " << measured.y << " " << measured.z << ", expected " << expected.x
+                                             << " " << expected.y << " " << expected.z);
+                for (int c = 0; c < 3; ++c)
+                {
+                    CHECK(measured[c] == doctest::Approx(expected[c]).epsilon(0.02));
+                    for (const glm::vec3 &v : many.radiance)
+                    {
+                        CHECK(v[c] == doctest::Approx(expected[c]).epsilon(0.2));
+                    }
+                }
+            }
+        }
+    }
+
+    TEST_CASE("M10-L7c4 emission (setGlow): an emissive panel lights like the rectangle light of the same radiance")
+    {
+        // Panneau émissif de 1 m × 1 m à 1 m au-dessus du sol, face vers le bas, albédo 0 : vu par les rebonds (un rebond suffit),
+        // il éclaire comme une lumière rectangulaire d'intensité Le (glow_light.hpp), calculée par le direct de L7c-3.
+        const glm::vec3 emission(2.0f, 1.0f, 0.5f);
+        rd::LightmapScene glowing;
+        glowing.materials = {{.baseColor = glm::vec3(0.0f)}, {.baseColor = glm::vec3(0.0f), .emission = emission}};
+        addFacingQuad(glowing, {-0.5f, 1.0f, -0.5f}, {1, 0, 0}, {0, 0, 1}, 1); // x × z = -y : face vers le bas
+        rd::LightmapScene lit;
+        lit.lights.push_back({.light = rd::rectLight({.position = {0.0f, 1.0f, 0.0f},
+                                                      .direction = {0, -1, 0},
+                                                      .color = emission / 2.0f,
+                                                      .intensity = 2.0f,
+                                                      .range = std::numeric_limits<float>::infinity()})});
+        const std::vector<rd::LightmapSurfacePoint> points = {{{0.0f, 0.0f, 0.0f}, {0, 1, 0}},
+                                                              {{0.7f, 0.0f, 0.2f}, {0, 1, 0}},
+                                                              {{-1.5f, 0.0f, 0.0f}, {0, 1, 0}},
+                                                              {{0.0f, 0.5f, 0.0f}, {1, 0, 0}}};
+        const Baked fromPaths = bakePoints(glowing, points, indirect(4096, 1));
+        const Baked fromLight = bakePoints(lit, points, indirect(16, 0));
+        for (std::size_t i = 0; i < points.size(); ++i)
+        {
+            CAPTURE(i);
+            for (int c = 0; c < 3; ++c)
+            {
+                CHECK(fromLight.radiance[i][c] > 0.0f);
+                CHECK(fromPaths.radiance[i][c] == doctest::Approx(fromLight.radiance[i][c]).epsilon(0.03));
+            }
+        }
+        // Dessus du panneau (face arrière, simple face) : n'émet pas.
+        const Baked above = bakePoints(glowing, {{{0.0f, 2.0f, 0.0f}, {0, -1, 0}}}, indirect(256, 1));
+        CHECK(above.radiance[0] == glm::vec3(0.0f));
+    }
+
+    TEST_CASE("M10-L7c4 Cornell box: red and green bleed on the floor near the walls; one bounce close to a form-factor reference")
+    {
+        const rd::LightmapScene scene = cornellBox();
+        const std::vector<rd::LightmapSurfacePoint> floor = {
+            {{0.04f, 0.0f, 0.5f}, {0, 1, 0}}, // près du mur rouge
+            {{0.5f, 0.0f, 0.5f}, {0, 1, 0}},  // centre
+            {{0.96f, 0.0f, 0.5f}, {0, 1, 0}}, // près du mur vert
+        };
+        const Baked direct = bakePoints(scene, floor, indirect(1024, 0));
+        const Baked one = bakePoints(scene, floor, indirect(1024, 1));
+        const Baked two = bakePoints(scene, floor, indirect(1024, 2));
+        std::array<glm::vec3, 3> ind1{};
+        std::array<glm::vec3, 3> ind2{};
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            ind1[i] = one.radiance[i] - direct.radiance[i];
+            ind2[i] = two.radiance[i] - direct.radiance[i];
+            MESSAGE("Cornell floor point " << i << ": direct " << direct.radiance[i].x << ", indirect 1 bounce " << ind1[i].x << " "
+                                           << ind1[i].y << " " << ind1[i].z << ", 2 bounces " << ind2[i].x << " " << ind2[i].y << " "
+                                           << ind2[i].z);
+            // Lumière blanche : le direct est gris ; l'indirect s'ajoute et grandit avec les rebonds, sans exploser.
+            CHECK(direct.radiance[i].x == direct.radiance[i].y);
+            for (int c = 0; c < 3; ++c)
+            {
+                CHECK(ind1[i][c] > 0.0f);
+                CHECK(ind2[i][c] > ind1[i][c]);
+                CHECK(ind2[i][c] < ind1[i][c] / (1.0f - kCornellWhite.x));
+            }
+        }
+        // Saignement de couleur : rouge près du mur rouge, vert près du mur vert, entre les deux au centre.
+        const auto redness = [](const glm::vec3 &v) { return v.x / v.y; };
+        for (const auto &ind : {ind1, ind2})
+        {
+            CHECK(ind[0].x > ind[0].y);
+            CHECK(ind[2].y > ind[2].x);
+            CHECK(redness(ind[0]) > redness(ind[1]));
+            CHECK(redness(ind[1]) > redness(ind[2]));
+        }
+
+        // Référence simple d'un rebond au centre du sol : Σ murs (facteur de forme × albédo × direct moyen du mur). Le facteur de
+        // forme d'un mur est le direct d'une lumière rectangulaire de même forme et d'intensité 1, sans géométrie (formule exacte
+        // de L7c-3) ; le direct moyen vient d'une grille de 12 × 12 points. Le plafond n'a pas de direct (lumière vers le bas).
+        struct Wall
+        {
+            Face face;
+            glm::vec3 albedo;
+            glm::vec3 centre;
+            glm::vec3 facing;
+            glm::vec3 widthAxis;
+        };
+        const std::array<Wall, 3> walls = {{
+            {kLeft, kCornellRed, {0.0f, 0.5f, 0.5f}, {1, 0, 0}, {0, 0, 1}},
+            {kRight, kCornellGreen, {1.0f, 0.5f, 0.5f}, {-1, 0, 0}, {0, 0, 1}},
+            {kBack, kCornellWhite, {0.5f, 0.5f, 0.0f}, {0, 0, 1}, {1, 0, 0}},
+        }};
+        glm::vec3 reference(0.0f);
+        for (const Wall &wall : walls)
+        {
+            const glm::vec3 wallDirect = mean(bakePoints(scene, cornellFace(wall.face, 12), indirect(16, 0)).radiance);
+            rd::LightmapScene shape;
+            shape.lights.push_back({.light = rd::rectLight({.position = wall.centre,
+                                                            .direction = wall.facing,
+                                                            .widthAxis = wall.widthAxis,
+                                                            .range = std::numeric_limits<float>::infinity()})});
+            const float formFactor = bakePoints(shape, {floor[1]}, indirect(16, 0)).radiance[0].x;
+            reference += formFactor * wall.albedo * wallDirect;
+        }
+        MESSAGE("Cornell floor centre, one bounce: measured " << ind1[1].x << " " << ind1[1].y << " " << ind1[1].z << ", reference "
+                                                              << reference.x << " " << reference.y << " " << reference.z);
+        for (int c = 0; c < 3; ++c)
+        {
+            CHECK(ind1[1][c] == doctest::Approx(reference[c]).epsilon(0.25));
+        }
+    }
+
+    TEST_CASE("M10-L7c4 invalid texels (Backface Tolerance): a point inside a closed object is invalid, outside valid")
+    {
+        rd::LightmapScene scene;
+        scene.materials = {{.baseColor = glm::vec3(0.7f), .doubleSided = true}, {.baseColor = glm::vec3(0.5f)}};
+        addFloor(scene, 10.0f); // matériau 0 : double face, sens des triangles quelconque
+        addOrientedBox(scene, {-0.5f, 0.0f, -0.5f}, {0.5f, 1.0f, 0.5f}, false, {1, 1, 1, 1, 1, 1});
+        scene.lights.push_back({.light = rd::directionalLight({.direction = {0.3f, -1, 0.2f}, .intensity = 2.0f})});
+        scene.sky.ambient = glm::vec3(0.2f);
+        const std::vector<rd::LightmapSurfacePoint> points = {
+            {{0.0f, 0.0f, 0.0f}, {0, 1, 0}},  // sol sous la boîte : dans l'objet
+            {{0.1f, 0.5f, 0.0f}, {1, 0, 0}},  // dans la boîte, normale quelconque
+            {{2.0f, 0.0f, 0.0f}, {0, 1, 0}},  // sol dehors
+            {{0.6f, 0.0f, 0.0f}, {0, 1, 0}},  // sol dehors, au pied de la boîte (faces avant)
+            {{0.0f, 1.0f, 0.0f}, {0, 1, 0}},  // dessus de la boîte
+            {{3.0f, 0.0f, 0.0f}, {0, 0, 0}},  // normale nulle
+        };
+        const std::array<std::uint8_t, 6> expected = {0, 0, 1, 1, 1, 0};
+        for (const std::uint32_t bounces : {0u, 1u, 2u})
+        {
+            CAPTURE(bounces);
+            const Baked baked = bakePoints(scene, points, indirect(64, bounces));
+            for (std::size_t i = 0; i < points.size(); ++i)
+            {
+                CAPTURE(i);
+                CHECK(baked.validity[i] == expected[i]);
+            }
+        }
+        // Tolérance 0 : seul le point sans normale reste invalide ; boîte double face : l'intérieur est valide.
+        rd::LightmapSettings lenient = indirect(64, 1);
+        lenient.backfaceTolerance = 0.0f;
+        const Baked all = bakePoints(scene, points, lenient);
+        CHECK(std::count(all.validity.begin(), all.validity.end(), std::uint8_t{1}) == 5);
+        rd::LightmapScene twoSided = scene;
+        twoSided.materials[1].doubleSided = true;
+        const Baked inside = bakePoints(twoSided, points, indirect(64, 1));
+        CHECK(inside.validity[0] == 1);
+        CHECK(inside.validity[1] == 1);
+        // Sans masque : même radiance.
+        std::vector<glm::vec3> radiance(points.size());
+        rd::CpuLightmapTracer tracer;
+        REQUIRE(tracer.bake(scene, points, indirect(64, 1), radiance).has_value());
+        const Baked withMask = bakePoints(scene, points, indirect(64, 1));
+        CHECK(std::memcmp(radiance.data(), withMask.radiance.data(), radiance.size() * sizeof(glm::vec3)) == 0);
+    }
+
+    TEST_CASE("M10-L7c4 albedo: constant base color times a bilinear, repeating texture (glTF orientation); default material")
+    {
+        rd::LightmapScene scene;
+        scene.textures.push_back({.width = 2, .height = 2, .texels = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {1, 1, 1}}});
+        scene.materials = {{.baseColor = glm::vec3(0.5f), .baseColorTexture = 0}, {.baseColor = glm::vec3(0.25f, 0.5f, 1.0f)}};
+        // Triangle dont les barycentriques (u, v) sont les coordonnées de texture.
+        scene.triangles.push_back({.positions = {glm::vec3(0, 0, 0), glm::vec3(1, 0, 0), glm::vec3(0, 0, 1)},
+                                   .material = 0,
+                                   .uvs = {glm::vec2(0, 0), glm::vec2(1, 0), glm::vec2(0, 1)}});
+        scene.triangles.push_back({.positions = {glm::vec3(0, 1, 0), glm::vec3(1, 1, 0), glm::vec3(0, 1, 1)}, .material = 1});
+        scene.triangles.push_back({.positions = {glm::vec3(0, 2, 0), glm::vec3(1, 2, 0), glm::vec3(0, 2, 1)}, .material = 9});
+        CHECK(rd::lightmapAlbedo(scene, 0, 0.25f, 0.25f) == glm::vec3(0.5f, 0.0f, 0.0f));   // centre du texel haut gauche
+        CHECK(rd::lightmapAlbedo(scene, 0, 0.75f, 0.25f) == glm::vec3(0.0f, 0.5f, 0.0f));   // haut droite
+        CHECK(rd::lightmapAlbedo(scene, 0, 0.25f, 0.75f) == glm::vec3(0.0f, 0.0f, 0.5f));   // bas gauche
+        CHECK(rd::lightmapAlbedo(scene, 0, 0.5f, 0.25f) == glm::vec3(0.25f, 0.25f, 0.0f));  // entre rouge et vert
+        CHECK(rd::lightmapAlbedo(scene, 0, 0.0f, 0.25f) == glm::vec3(0.25f, 0.25f, 0.0f));  // bord : répétition
+        CHECK(rd::lightmapAlbedo(scene, 1, 0.3f, 0.3f) == glm::vec3(0.25f, 0.5f, 1.0f));    // sans texture
+        CHECK(rd::lightmapAlbedo(scene, 2, 0.3f, 0.3f) == rd::LightmapMaterial{}.baseColor); // matériau hors du tableau
+        CHECK(rd::lightmapAlbedo(scene, 99, 0.3f, 0.3f) == rd::LightmapMaterial{}.baseColor);
+
+        // Four blanc texturé (texture uniforme ρ, couleur 1) : même résultat que l'albédo constant ρ.
+        rd::LightmapScene textured = whiteFurnace(glm::vec3(1.0f), glm::vec3(1.0f));
+        textured.textures.push_back({.width = 1, .height = 1, .texels = {glm::vec3(0.6f, 0.4f, 0.2f)}});
+        textured.materials[0].baseColorTexture = 0;
+        const std::vector<rd::LightmapSurfacePoint> points = furnacePoints();
+        const Baked a = bakePoints(textured, points, indirect(32, 1));
+        const Baked b = bakePoints(whiteFurnace(glm::vec3(0.6f, 0.4f, 0.2f), glm::vec3(1.0f)), points, indirect(32, 1));
+        for (std::size_t i = 0; i < points.size(); ++i)
+        {
+            for (int c = 0; c < 3; ++c)
+            {
+                CHECK(a.radiance[i][c] == doctest::Approx(b.radiance[i][c]).epsilon(1e-5));
+            }
+        }
+    }
+
+    TEST_CASE("M10-L7c4 determinism with bounces: same bytes with 1 or N threads, frozen checksum, 0 bounce = L7c-3 direct")
+    {
+        // Scène de la somme du direct, avec matériaux : sol et boîtes paires blancs double face, boîtes impaires rouges simple face
+        // (faces arrière : chemins arrêtés, texels invalides), une boîte émissive.
+        rd::LightmapScene scene = checksumScene();
+        scene.materials = {{.baseColor = glm::vec3(0.75f), .doubleSided = true},
+                           {.baseColor = glm::vec3(0.7f, 0.2f, 0.1f)},
+                           {.baseColor = glm::vec3(0.5f), .emission = glm::vec3(3.0f, 2.0f, 1.0f), .doubleSided = true}};
+        for (rd::LightmapTriangle &t : scene.triangles)
+        {
+            t.material = t.object == 0 ? 0u : (t.object == 5 ? 2u : t.object % 2u);
+        }
+        const std::vector<rd::LightmapSurfacePoint> points = checksumPoints();
+        rd::LightmapSettings settings = indirect(16, 3);
+        settings.seed = 0x5eed;
+        const auto bake = [&](core::TaskSystem *tasks) { return bakePoints(scene, points, settings, tasks); };
+
+        const Baked serial = bake(nullptr);
+        core::TaskSystem one(1);
+        core::TaskSystem many(8);
+        const Baked withOne = bake(&one);
+        const Baked withMany = bake(&many);
+        CHECK(std::memcmp(serial.radiance.data(), withOne.radiance.data(), serial.radiance.size() * sizeof(glm::vec3)) == 0);
+        CHECK(std::memcmp(serial.radiance.data(), withMany.radiance.data(), serial.radiance.size() * sizeof(glm::vec3)) == 0);
+        CHECK(serial.validity == withOne.validity);
+        CHECK(serial.validity == withMany.validity);
+
+        core::Fnv1a hash;
+        int invalid = 0;
+        for (std::size_t i = 0; i < points.size(); ++i)
+        {
+            hash.f32(serial.radiance[i].x);
+            hash.f32(serial.radiance[i].y);
+            hash.f32(serial.radiance[i].z);
+            hash.byte(serial.validity[i]);
+            invalid += serial.validity[i] == 0 ? 1 : 0;
+        }
+        MESSAGE("lightmap bounces checksum: " << hash.value() << ", " << invalid << " invalid points of " << points.size());
+        CHECK(invalid > 0);
+        CHECK(invalid < static_cast<int>(points.size()) / 4);
+        // Somme figée, comme celle du direct : la même sur toutes les plateformes (règle 9) ; un écart est un bug de déterminisme.
+        CHECK(hash.value() == 0xad24b96b3b0d4d2dull);
+
+        // Le point i seul : direct + indirect hors de la cuisson donnent la même valeur ; une autre graine change le résultat.
+        const rd::TriangleBvh bvh = tracerFor(scene);
+        const rd::LightmapIndirect alone = rd::lightmapIndirect(scene, bvh, points[300], 300, settings);
+        CHECK(directAt(scene, bvh, points[300].position, points[300].normal, settings, 300) + alone.radiance == serial.radiance[300]);
+        CHECK((alone.valid ? 1 : 0) == serial.validity[300]);
+        settings.seed = 1;
+        CHECK(std::memcmp(serial.radiance.data(), bake(nullptr).radiance.data(), serial.radiance.size() * sizeof(glm::vec3)) != 0);
+
+        // 0 rebond : exactement le direct de L7c-3, octet pour octet, point par point.
+        settings.seed = 0x5eed;
+        settings.bounces = 0;
+        const Baked direct = bake(&many);
+        bool same = true;
+        for (std::size_t i = 0; i < points.size(); ++i)
+        {
+            const glm::vec3 expected = directAt(scene, bvh, points[i].position, points[i].normal, settings, static_cast<std::uint32_t>(i));
+            same = same && std::memcmp(&expected, &direct.radiance[i], sizeof(glm::vec3)) == 0;
+        }
+        CHECK(same);
+        CHECK(direct.validity == serial.validity); // mêmes premiers rayons, même masque
+    }
+
+    TEST_CASE("M10-L7c4 indicative speed: time per texel in Medium on the Cornell box (loaded machine, informative only)")
+    {
+        const rd::LightmapScene scene = cornellBox();
+        std::vector<rd::LightmapSurfacePoint> points;
+        for (const Face face : {kBottom, kTop, kLeft, kRight, kBack})
+        {
+            const std::vector<rd::LightmapSurfacePoint> grid = cornellFace(face, 16);
+            points.insert(points.end(), grid.begin(), grid.end());
+        }
+        const rd::LightmapSettings medium = rd::LightmapSettings::fromQuality(rd::LightmapQuality::kMedium);
+        const auto timed = [&](core::TaskSystem *tasks) {
+            const auto start = std::chrono::steady_clock::now();
+            const Baked baked = bakePoints(scene, points, medium, tasks);
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            CHECK(std::all_of(baked.radiance.begin(), baked.radiance.end(), [](const glm::vec3 &v) { return v.x > 0.0f; }));
+            return seconds;
+        };
+        const double serial = timed(nullptr);
+        core::TaskSystem tasks;
+        const double parallel = timed(&tasks);
+        const double texels = static_cast<double>(points.size());
+        MESSAGE("Cornell box, Medium (" << medium.directSamples << " direct, " << medium.indirectSamples << " paths, " << medium.bounces
+                                        << " bounces), " << points.size() << " texels: one thread " << serial * 1e6 / texels
+                                        << " us/texel; " << tasks.threadCount() << " workers " << parallel * 1e6 / texels << " us/texel");
     }
 }
