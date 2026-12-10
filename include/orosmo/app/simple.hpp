@@ -580,6 +580,18 @@ class Entity : public orosmo::scene::Entity
     // Lights : what it gives to the baked lighting (see `LightMode`). Realtime by default. A Baked light keeps lighting in real
     // time while no baked lighting is loaded. Else refused (logged).
     Entity setLightMode(LightMode mode) const;
+    // M10 L7d : a Baked or Mixed light that follows a known path (the same each time ; back and forth too), like Blender's Follow
+    // Path constraint or Unity's SplineAnimate. `points` : a polyline, gone along at a constant speed (in the frame of
+    // `setPosition`). The bake (`--bake-lighting`, `orosmo bake`) puts the light at `keyframes` places along it (2 to 64 :
+    // t = 0, 1 / (keyframes - 1)… 1) and writes one file each, named from `Scene::bakedLighting` (`room.oglight` : `room.k0.oglight`,
+    // `room.k1.oglight`…) ; the other lights stay where they are. In the game, `setPathPosition(t)` puts the light at t and the
+    // baked lighting is the blend of the two nearest keyframes. One per scene (another light : the path moves to it). The light
+    // is put at the start of the path. Refused (logged) : fewer than 2 points, a path of no length, keyframes out of range.
+    Entity setBakedPath(std::vector<Position> points, int keyframes = 5) const;
+    // M10 L7d : where the light is on its baked path : t from 0 (its first point) to 1 (its last), clamped. The light is put there
+    // and the baked lighting blended between the two nearest keyframes (the next picture). The same t always gives the same
+    // light, going or coming back. Ignored during the bake (the bake places the light).
+    Entity setPathPosition(float t) const;
 
     // ── Group (see `Group`) ──
     // The group of the object (an empty `Group` when it is in none).
@@ -1756,6 +1768,8 @@ class Scene
     void setLightSize(Entity light, float width, float height); // `Entity::setLightSize`
     void setTwoSided(Entity light, bool twoSided);              // `Entity::setTwoSided`
     void setLightMode(Entity light, LightMode mode);            // `Entity::setLightMode` (M10 L7)
+    void setBakedPath(Entity light, std::vector<Position> points, int keyframes = 5); // `Entity::setBakedPath` (M10 L7d)
+    void setPathPosition(Entity light, float t);                                      // `Entity::setPathPosition` (M10 L7d)
     void placeCamera(Vec3 position, Vec3 lookingAt);
     // M10 L6 : where light bounces, with `game.enableGlobalIllumination()` (Blender's Irradiance Volume, Unity's Light Probe Group
     // and Adaptive Probe Volumes, Godot's VoxelGI / LightmapGI, Unreal's Volumetric Lightmap). The box from `from` to `to` is filled

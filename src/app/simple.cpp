@@ -23,6 +23,7 @@
 #include <orosmo/platform/window.hpp>
 #include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/camera.hpp>
+#include <orosmo/renderer/baked_lighting.hpp>
 #include <orosmo/renderer/gi_feature.hpp>
 #include <orosmo/renderer/glow_light.hpp>
 #include <orosmo/renderer/mesh.hpp>
@@ -177,6 +178,16 @@ struct Scene::Owned
     std::vector<rd::ReflectionProbeDesc> giReflections;
     std::uint64_t giRevision = 1;
     std::string bakedFile; // M10 L7 : `bakedLighting`, as given (empty : none)
+    // M10 L7d : the light on a baked path (`setBakedPath`), its keyframes and where it is (`setPathPosition`).
+    struct BakedPath
+    {
+        Entity light{};
+        std::vector<Position> points;
+        std::uint32_t keyframes = 5;
+        float t = 0.0f;
+    };
+    std::optional<BakedPath> bakedPath;
+    bool pathWarned = false; // `setPathPosition` on a light without a path : said once
 
     std::vector<Scene::GroupState> groups; // by id
     std::map<std::uint64_t, std::uint32_t> groupOf; // by entity : id of its group
@@ -826,10 +837,15 @@ void Game::applyGlobalIllumination(Scene &scene)
     giReflections_.clear();
     // M10 L7 : the baked lighting of the scene, read without any capture (unless this run bakes it).
     const std::string &file = scene.owned_->bakedFile;
+    const auto &path = scene.owned_->bakedPath; // M10 L7d : keyframes of a light on a path
     const bool baking = app_->settings().bakeLighting;
     if (!file.empty() && bakedAsked_ && !baking && !app_->bakingLighting())
     {
-        if (auto ids = app_->loadBakedLighting(bakedLightingPath(*this, file)); ids)
+        if (path)
+            app_->setBakedLightingBlend(path->t);
+        auto ids = path ? app_->loadBakedLighting(bakedLightingPath(*this, file), path->keyframes)
+                        : app_->loadBakedLighting(bakedLightingPath(*this, file));
+        if (ids)
         {
             giReflections_ = std::move(*ids);
             giBakedFile_ = file;
@@ -861,7 +877,10 @@ void Game::applyGlobalIllumination(Scene &scene)
     // M10 L7 : --bake-lighting : the scene that declares a file is baked into it (the application stops once it is written).
     if (baking && !file.empty() && !app_->bakingLighting())
     {
-        if (auto started = app_->bakeLighting(bakedLightingPath(*this, file)); !started)
+        auto started = path ? app_->bakeLighting(bakedLightingPath(*this, file), app::bakeSettings(app_->settings().bakeQuality),
+                                                 app::BakedLightPath{.light = path->light, .points = path->points, .keyframes = path->keyframes})
+                            : app_->bakeLighting(bakedLightingPath(*this, file));
+        if (!started)
             LOG_ERROR(1, "bakedLighting: ", started.error().message);
         else
             giBakedFile_ = file;
@@ -3992,6 +4011,52 @@ void Scene::setLightMode(Entity light, LightMode mode)
                                                           : rd::LightBakeRole::kNone;
 }
 
+void Scene::setBakedPath(Entity light, std::vector<Position> points, int keyframes)
+{
+    if (!allowedHere("setBakedPath"))
+        return;
+    const app::BakedLightPath path{.light = light,
+                                   .points = std::move(points),
+                                   .keyframes = keyframes < 0 ? 0u : static_cast<std::uint32_t>(keyframes)};
+    if (auto valid = path.validate(); !valid)
+    {
+        LOG_WARNING("setBakedPath: ", valid.error().message, " (nothing changed)");
+        return;
+    }
+    app::LightComponent *component = componentOf(app(), app().components().light, light, "setBakedPath");
+    if (component == nullptr)
+        return;
+    if (owned_->bakedPath && keyOf(owned_->bakedPath->light) != keyOf(light))
+    {
+        LOG_WARNING("setBakedPath: one light on a baked path per scene : the path moves to this light");
+        if (app::LightComponent *before = app().world().get(owned_->bakedPath->light, app().components().light))
+            before->bakedPath = false;
+    }
+    component->bakedPath = true;
+    setPosition(light, path.positionAt(0.0));
+    owned_->bakedPath = Owned::BakedPath{.light = light, .points = path.points, .keyframes = path.keyframes, .t = 0.0f};
+    ++owned_->giRevision;
+}
+
+void Scene::setPathPosition(Entity light, float t)
+{
+    if (!allowedHere("setPathPosition") || std::isnan(t))
+        return;
+    if (!owned_->bakedPath || keyOf(owned_->bakedPath->light) != keyOf(light))
+    {
+        if (!owned_->pathWarned)
+            LOG_WARNING("setPathPosition: this light has no baked path (setBakedPath first) : nothing changed (said once)");
+        owned_->pathWarned = true;
+        return;
+    }
+    if (app().bakingLighting())
+        return; // the bake places the light at its keyframes
+    Owned::BakedPath &path = *owned_->bakedPath;
+    path.t = std::clamp(t, 0.0f, 1.0f);
+    setPosition(light, app::pathPosition(path.points, path.t));
+    app().setBakedLightingBlend(path.t);
+}
+
 void Scene::setShadowMaxDistance(Entity object, float metres)
 {
     if (allowedHere("setShadowMaxDistance") && !later(object, [object, metres](Scene &s) { s.setShadowMaxDistance(object, metres); }))
@@ -4430,6 +4495,18 @@ Entity Entity::setLightMode(LightMode mode) const
 {
     if (Scene *s = scene("setLightMode"))
         s->setLightMode(*this, mode);
+    return *this;
+}
+Entity Entity::setBakedPath(std::vector<Position> points, int keyframes) const
+{
+    if (Scene *s = scene("setBakedPath"))
+        s->setBakedPath(*this, std::move(points), keyframes);
+    return *this;
+}
+Entity Entity::setPathPosition(float t) const
+{
+    if (Scene *s = scene("setPathPosition"))
+        s->setPathPosition(*this, t);
     return *this;
 }
 Entity Entity::setShadowPriority(int priority) const
