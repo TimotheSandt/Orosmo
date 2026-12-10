@@ -399,6 +399,49 @@ Application : `ApplicationSettings::bakeLighting` / option `--bake-lighting`, `A
 Limites (G970 à G976) : pas de lightmaps (UV2) ; direct cuit basse fréquence, sans ombre nette ; déterminisme vérifié sur une machine ;
 une scène par exécution de cuisson ; lumières Realtime absentes des données ; Metal non vérifié.
 
+### Lightmaps : traceur CPU (M10 L7c-3 : REN-16, A138)
+
+Premier morceau des lightmaps (proposition A138, path tracing sur CPU) : la BVH, le traceur et la lumière directe en un point de
+surface. Code CPU seul, sans GPU ; pas encore branché à une cuisson (atlas L7c-2, rebonds L7c-4, débruitage L7c-5, shaders L7c-6).
+Noms d'Unity (Progressive Lightmapper) pour les réglages.
+
+| En-tête | Rôle |
+| --- | --- |
+| `lightmap_settings.hpp` | `LightmapSettings` (`texelsPerUnit`, `maxAtlasSize`, `padding`, `directSamples`, `indirectSamples`, `environmentSamples`, `bounces`, `denoise`, `seed`), `LightmapQuality::kPreview` / `kMedium` (défaut) / `kHigh`, `fromQuality`, `validate`. Ce lot lit `directSamples`, `environmentSamples` et `seed` ; les autres champs servent à L7c-2, L7c-4 et L7c-5 |
+| `triangle_bvh.hpp` | `TriangleBvh::build(span<BvhTriangle>)` : BVH2 SAH binnée (16 cases × 3 axes, feuilles de 4), même arbre octet pour octet partout ; `closestHit` / `anyHit` (`BvhRay` : origine, direction, `tMax`, masque ; `BvhHit` : t, primitive, objet, barycentriques) ; disposition plate `nodes()` (32 octets) et `triangles()` (48 octets), lisible en GLSL telle quelle ; `bvhClosestHitBruteForce` (référence) |
+| `lightmap_tracer.hpp` | `LightmapScene` (triangles monde avec objet et matériau, `LightmapMaterial`, `LightmapLight` = `Light` + `sourceRadius` / `sourceAngle` de L4, `LightmapSky` = ambiante + SH de l'IBL) ; `LightmapTracer::bake(scene, points, settings, radiance)` (interface en données simples, règle 14) ; `CpuLightmapTracer(TaskSystem *)` ; briques : `lightmapDirect`, `lightmapRandom` (hachage sans état), `lightmapOffsetOrigin`, `lightmapBvhTriangles` |
+
+**Valeur rendue** : irradiance / π dans la convention des lumières du moteur (celle des SH de L6 : une surface face à une lumière
+d'intensité I reçoit I ; diffus = albédo × valeur). Next event estimation par lumière :
+
+- ponctuelle, projecteur : atténuation fenêtrée et cône du temps réel, n·l ; ombre nette (`sourceRadius = 0`) ou douce (disque de
+  `sourceRadius` face au point ; négatif : 0,1 m comme L4) ;
+- directionnelle : n·l ; pénombre par le diamètre apparent `sourceAngle` (degrés ; négatif : 0,5357°, comme L4) ;
+- rectangle, disque : facteur de forme exact du polygone coupé à l'horizon (le diffus LTC du temps réel, sans table) × fenêtre ;
+  pénombre par des points tirés sur la vraie surface ;
+- ciel : ambiante (et lumières `kAmbient`) + environnement en SH, occulté par `environmentSamples` rayons tirés selon le cosinus.
+
+L'ombre est un rapport (« ratio estimator ») : valeur sans ombre exacte × part visible pondérée. Hors pénombre, le résultat est exact
+et sans bruit ; une ombre totale donne exactement 0. Origine des rayons décalée de quelques ulps le long de la normale (Wächter et
+Binder) contre l'acné.
+
+**Déterminisme** (règle 9) : nombres tirés par un hachage sans état (PCG hash sur graine, point, rebond, échantillon, dimension :
+la même formule en GLSL refera les mêmes échantillons), échantillons stratifiés (grille m × m) ; chaque point écrit sa case ;
+aucune fonction transcendante de la libm (sinus, cosinus, arc tangente en polynômes, `src/renderer/lightmap/lightmap_sampling.hpp`),
+contrôlé par `tools/check_deterministic_math.py`. Mêmes octets avec 1 ou 8 threads ; somme de contrôle figée dans le test, vérifiée
+par la CI sur toutes les plateformes.
+
+```cpp
+LightmapScene scene;                                   // triangles monde, lumières, ciel
+scene.lights.push_back({.light = rectLight({.position = {0, 4, 0}, .width = 1, .height = 1, .intensity = 5})});
+core::TaskSystem tasks;
+CpuLightmapTracer tracer(&tasks);
+std::vector<glm::vec3> radiance(points.size());        // points : LightmapSurfacePoint (position, normale)
+auto ok = tracer.bake(scene, points, LightmapSettings::fromQuality(LightmapQuality::kMedium), radiance);
+```
+
+Tests : `tests/renderer/lightmap_tracer_tests.cpp`, suite `lightmap/tracer` (sans GPU). Limites : G1010 à G1014.
+
 ### Anticrénelage (M5 : REN-19)
 
 Trois plugins du graphe (`antialiasing.hpp`, `src/renderer/post/antialiasing.cpp` et `taa.cpp`, shaders `shaders/rhi/post/fxaa.frag`,

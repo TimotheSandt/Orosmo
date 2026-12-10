@@ -169,6 +169,33 @@ Corrections après la CI et la revue revuo de la PR #88 : seuil du test de péno
 llvmpipe en change 30) ; `softSun.x` écrit aussi depuis la vue mobile des cascades ; `--soft-shadows` ignore la casse. Tests
 ciblés verts (`shadows-pcss` 4 cas, `M10-L4` API simple, options de la démo) et `make check` vert.
 
+## M10 lot L7c-3 : BVH, traceur CPU et lumière directe des lightmaps (REN-16, A138)
+
+Branche `feat/M10-L7c3-traceur-cpu` (depuis `milestone/M10`), 2026-12-10. Linux x64, g++ 13.3. Troisième des 7 sous-lots des
+lightmaps (A138 : path tracing sur CPU, qualité Medium par défaut). Code CPU seul, pas encore branché à une cuisson (G1010).
+Consignes de coordination appliquées : BVH dans un en-tête à part en disposition plate (traceur GPU EXT-03), hasard haché sans état,
+interface du traceur en données simples. **REN-16 reste Partiel.** Limites : G1010 à G1014.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Réglages aux noms d'Unity, préréglages | Fait | `include/orosmo/renderer/lightmap_settings.hpp` (`LightmapSettings`, `LightmapQuality::kPreview/kMedium/kHigh`, `fromQuality`, `validate`) ; `tests/renderer/lightmap_tracer_tests.cpp`, suite `lightmap/tracer`, cas « settings » : Medium par défaut (10 texels/m, 64 échantillons, 2 rebonds), Preview et High, bornes refusées (`kInvalidArgument`), aussi par `bake` |
+| BVH SAH binnée, disposition plate | Fait | `include/orosmo/renderer/triangle_bvh.hpp`, `src/renderer/triangle_bvh.cpp` (`TriangleBvh::build`, `closestHit`, `anyHit`, `BvhNode` 32 octets, `BvhPackedTriangle` 48 octets, masques, objet, primitive, barycentriques) ; cas « BVH » : 4 scènes aléatoires (1 à 3000 triangles, dégénérés et centres confondus compris, graine fixe), 16 000 rayons (axes, bords, `tMax`, masques) : **0 écart** avec la recherche brute (`bvhClosestHitBruteForce`) en closest hit et any hit ; deux constructions : mêmes octets ; sommet NaN refusé |
+| Interface du traceur (règle 14) | Fait | `LightmapTracer::bake(scene, points, settings, radiance)`, `CpuLightmapTracer(TaskSystem *)` (`include/orosmo/renderer/lightmap_tracer.hpp`, `src/renderer/lightmap/lightmap_direct.cpp`) ; tampon de taille fausse refusé |
+| Ponctuelle et projecteur | Fait | `lightmapDirect` ; cas « point light over a plane » : atténuation du moteur × cos à 1e-5 près, cos / r² à 1 % près (a = 100), ombre nette, rayon par défaut et rayon 0,3 ; rien sous la surface ; projecteur : dans le cône la formule, dehors 0 |
+| Soleil | Fait | cas « sun over a plane » : N·L à 1e-6 près, angle 0, par défaut (0,5357°) et 5°, normales quelconques |
+| Rectangle et disque | Fait | cas « rectangle and disk lights » : facteur de forme exact (sans table) = diffus LTC du temps réel (`areaLightFormFactor` × fenêtre) à 0,2 % près, double face compris ; rien derrière une lumière à une face |
+| Pénombre | Fait | cas « penumbra of a box under a rectangle light » : pénombre mesurée de x = -0,28 à 0,5 (géométrie : -0,3 à 0,5), part visible à 0,06 près de la droite attendue sur 101 points, croissante, 0 exact dans l'ombre totale, valeur sans ombre exacte en pleine lumière |
+| Occlusion complète et partielle | Fait | cas « complete and partial occlusion » : pièce fermée : 0 exact pour les cinq lumières et le ciel ; demi-plan sous un disque, un rectangle, une ponctuelle de rayon 0,5 : la moitié à 6 % près |
+| Ciel occulté | Fait | cas « sky occluded under a roof » : ciel vu sous un toit carré 0,4455 (analytique 1 − facteur de forme : 0,4459) ; toit immense : 0 ; ciel ouvert : l'ambiante exacte ; environnement en SH : `ShIrradiance::evaluate` à 1e-6 près |
+| Déterminisme (règle 9) | Fait | `lightmapRandom` (PCG hash sur graine, point, rebond, échantillon, dimension), `src/renderer/lightmap/lightmap_sampling.hpp` (sinus, cosinus, arc tangente en polynômes), `tools/check_deterministic_math.py` étendu aux fichiers des lightmaps ; cas « determinism » : 640 points, cinq lumières et ciel : **mêmes octets** sur le thread appelant, 1 thread et 8 threads ; somme FNV-1a figée `0xa9b7cd21ae129d7f` (même valeur avec le code des lightmaps compilé en -O0 et en -O3) ; un point seul = le même point dans la cuisson |
+| Mesure indicative | Fait | cas « indicative speed » (machine chargée, release, un thread) : 4802 triangles, BVH de 4757 nœuds, profondeur 18, construite en 2,3 à 3,4 ms ; **1,5 à 2,2 M rayons/s** en closest hit, **2,6 à 3,5 M rayons/s** en any hit (deux mesures) |
+| Documentation | Fait | `src/renderer/README.md` (« Lightmaps : traceur CPU »), G1010 à G1014 |
+
+Commandes (Linux) : construit sous le verrou (`make demo-test TEST_ARGS='-tc=__none__'`, sans avertissement) ; tests exécutés à part :
+`apps/demo/bin/tests/tests -ts='lightmap/tracer'` : **10 / 10 cas** (17 741 assertions) ; `make check` vert (375 fichiers, 0 violation
+de couche, 0 infraction d'isolation, 169 en-têtes autonomes, `check_deterministic_math` OK). Suite complète, ASan + UBSan et TSan : non
+lancés en local (la CI les fait ; la suite `lightmap/tracer` est hors de `renderer/*`, donc aussi dans `demo-test-unit` et sous TSan).
+
 ## M10 lot L7 : éclairage précalculé par sondes cuites (REN-16, A137)
 
 Branche `feat/M10-L7-eclairage-precalcule` (depuis `milestone/M10`, L1 à L6 compris), 2026-12-10. Linux x64, g++ 13.3, Mesa
