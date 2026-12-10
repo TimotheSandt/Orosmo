@@ -41,8 +41,8 @@ import l8Apres from '../../../assets/journal/m10/l8-dediee-apres.webp';
 
 ## Où en est le jalon
 
-Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Sept lots sur neuf sont fusionnés (L1 à L6, L8) ; L7 est
-en relecture (PR #89) ; L9 reste à faire : une démo comparée avec et sans chaque effet, et le coût GPU de chaque passe mesuré
+Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur neuf sont fusionnés (L1 à L8) ; L9 reste
+à faire : une démo comparée avec et sans chaque effet, et le coût GPU de chaque passe mesuré
 sur un GPU au repos. Cette page sera complétée par L9, puis conclue à la fin du jalon.
 
 ## Ce que le jalon apporte
@@ -59,7 +59,7 @@ projecteur, l'IBL, le bloom. Après M10 :
 | [L4](/journal/m10/l4-penombre-variable/) | Pénombre variable (ombres douces) | `setSoftShadows`, `setSourceRadius`, `setSourceAngle` | éteint |
 | [L5](/journal/m10/l5-objets-lumineux/) | Objets lumineux qui éclairent | `setEmissiveLighting`, `Glow::emissiveLighting` | éteint |
 | [L6](/journal/m10/l6-eclairage-global/) | Éclairage global par sondes, sondes de reflet | `enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe` | éteint |
-| [L7](/journal/m10/l7-eclairage-precalcule/) | Éclairage précalculé (en relecture) | `enableBakedLighting`, `bakedLighting`, `setLightMode`, `--bake-lighting` | éteint |
+| [L7](/journal/m10/l7-eclairage-precalcule/) | Éclairage précalculé | `enableBakedLighting`, `bakedLighting`, `setLightMode`, `--bake-lighting` | éteint |
 | [L8](/journal/m10/l8-ombres-dediees/) | Ombres dédiées sous toutes les lumières | `setShadow(Shadow::Dedicated)` sous projecteurs et ponctuelles | ombre ordinaire |
 
 Règle tenue par tous les lots : tant qu'on ne demande rien, l'image est celle d'avant, au pixel près. Chaque lot l'a vérifié
@@ -175,7 +175,7 @@ matériel.
   Lot L6 : qualité haute, 90 images (la grille a convergé).
 </Comparaison>
 
-### L7 · Éclairage précalculé (en relecture)
+### L7 · Éclairage précalculé
 
 Les sondes de L6 sont cuites une fois, en plusieurs rebonds, écrites dans un fichier « OGBL » et relues sans aucune capture.
 Une lumière `Baked` ne coûte plus rien en jeu : son direct est rangé dans les sondes. Relue, la grille cuite donne la même image
@@ -209,7 +209,7 @@ complétera cette section. L1, L2 et L5 n'ont pas mesuré leur coût.
   gpu="Intel Arc intégré (Mesa 26.1.6, Xe KMD), release"
   resolution="1280 × 720 sauf mention"
   methode="minuteries GPU du profileur par passe"
-  source="docs/STATUS.md, sections « M10 lot L3, L4, L6, L7, L8 » ; L7 : branche de la PR #89, à remesurer après sa fusion"
+  source="docs/STATUS.md, sections « M10 lot L3, L4, L6, L7, L8 » ; L7 : branche de la PR #89 juste avant sa fusion"
   partage
 >
 
@@ -220,7 +220,7 @@ complétera cette section. L1, L2 et L5 n'ont pas mesuré leur coût.
 | L4 | Passe de scène, PCF → PCSS haut (3 lumières ombrées) | 7,5–7,9 → 13,0–17,0 ms | 7,2–7,6 → 12,3–13,0 ms |
 | L6 | Captures, 8 sondes × 6 vues de 16², 6 objets | 0,21 ms | 4,1 à 5,6 ms |
 | L6 | Projection des sondes (calcul) | 0,65 ms | non isolée |
-| L7 | Cuisson complète, 125 sondes, 8 rebonds (en relecture, provisoire) | 0,6 à 0,8 s | 0,9 à 2,3 s |
+| L7 | Cuisson complète, 125 sondes, 8 rebonds (provisoire) | 0,6 à 0,8 s | 0,9 à 2,3 s |
 | L7 | Sondes une fois cuites, par image (aucune capture) | ≈ 0 | ≈ 0 |
 | L8 | Surcoût de 8 ombres dédiées de 1024 redessinées | + 2,6 à 4,8 ms | + 1,4 à 4,7 ms |
 
@@ -247,7 +247,7 @@ Liste complète, par lot : G910 à G977 dans [`docs/GAPS.md`](https://github.com
 
 ## Ce qui reste
 
-- **L7** : relecture et fusion de la PR #89 ; la décision sur les lightmaps est chez l'auteur.
+- **L7** : la décision sur les lightmaps est chez l'auteur.
 - **L9** : démo comparée avec et sans chaque effet, coût GPU par passe sur un GPU au repos, API simple et site relus. Les
   mesures et une capture de la démo seront ajoutées ici.
 - **Validation** par l'auteur sur `dev`, puis conclusion de cette page (ce qui est livré, ce qui ne l'est pas) avec la release.
