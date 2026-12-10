@@ -137,6 +137,31 @@ core::Result<std::optional<float>> getNumber(const Ctx &c, const Json &obj, cons
     return std::optional<float>(*v);
 }
 
+// Nombre dans [min, max] (M10 bis L3).
+core::Result<std::optional<float>> getInRange(const Ctx &c, const Json &obj, const char *key, const std::string &path, float min, float max)
+{
+    auto v = getNumber(c, obj, key, path, min, false);
+    if (v && *v && **v > max)
+        FAIL_AT(c, ErrorCode::kParse, sub(path, key), "must be at most " + std::to_string(max));
+    return v;
+}
+
+// Entier dans [min, max] (M10 bis L3).
+core::Result<std::optional<int>> getInt(const Ctx &c, const Json &obj, const char *key, const std::string &path, int min, int max)
+{
+    auto f = field(c, obj, key, path);
+    if (!f)
+        return std::unexpected(f.error());
+    if (!*f)
+        return std::optional<int>();
+    if (!(*f)->is_number_integer())
+        FAIL_AT(c, ErrorCode::kParse, sub(path, key), "expected an integer");
+    const auto v = (*f)->template get<std::int64_t>();
+    if (v < min || v > max)
+        FAIL_AT(c, ErrorCode::kParse, sub(path, key), "must be between " + std::to_string(min) + " and " + std::to_string(max));
+    return std::optional<int>(static_cast<int>(v));
+}
+
 template <int N>
 core::Result<std::optional<glm::vec<N, float>>> getVec(const Ctx &c, const Json &obj, const char *key, const std::string &path, float min, bool minExclusive,
                                                          bool checkMin)
@@ -289,6 +314,103 @@ core::Result<AutoLodDesc> getAutoLod(const Ctx &c, const Json &obj, const std::s
     return out;
 }
 
+// M10 bis L3 (REN-12a) : `clearcoat`, `sheen`, `transmission`, `volume`, `ior`, `parallax` de `material`.
+core::Result<> getMaterialExtensions(const Ctx &c, const Json &m, const std::string &p, MaterialDesc &out)
+{
+    // Vecteur de trois composantes dans [0, 1].
+    const auto color01 = [&](const Json &obj, const char *key, const std::string &path) -> core::Result<std::optional<core::Vec3>> {
+        auto v = getVec<3>(c, obj, key, path, 0.0f, false, true);
+        if (v && *v)
+            for (int i = 0; i < 3; ++i)
+                if ((**v)[i] > 1.0f)
+                    FAIL_AT(c, ErrorCode::kParse, idx(sub(path, key), static_cast<std::size_t>(i)), "value out of range (0 to 1)");
+        return v;
+    };
+    if (auto f = object(c, m, "clearcoat", p); !f)
+        return std::unexpected(f.error());
+    else if (*f)
+    {
+        const std::string q = sub(p, "clearcoat");
+        checkKeys(c, **f, q, {"factor", "roughnessFactor"});
+        auto factor = getInRange(c, **f, "factor", q, 0.0f, 1.0f);
+        if (!factor)
+            return std::unexpected(factor.error());
+        auto rough = getInRange(c, **f, "roughnessFactor", q, 0.0f, 1.0f);
+        if (!rough)
+            return std::unexpected(rough.error());
+        out.clearcoat = ClearcoatDesc{*factor, *rough};
+    }
+    if (auto f = object(c, m, "sheen", p); !f)
+        return std::unexpected(f.error());
+    else if (*f)
+    {
+        const std::string q = sub(p, "sheen");
+        checkKeys(c, **f, q, {"colorFactor", "roughnessFactor"});
+        auto color = color01(**f, "colorFactor", q);
+        if (!color)
+            return std::unexpected(color.error());
+        auto rough = getInRange(c, **f, "roughnessFactor", q, 0.0f, 1.0f);
+        if (!rough)
+            return std::unexpected(rough.error());
+        out.sheen = SheenDesc{*color, *rough};
+    }
+    if (auto f = object(c, m, "transmission", p); !f)
+        return std::unexpected(f.error());
+    else if (*f)
+    {
+        const std::string q = sub(p, "transmission");
+        checkKeys(c, **f, q, {"factor"});
+        auto factor = getInRange(c, **f, "factor", q, 0.0f, 1.0f);
+        if (!factor)
+            return std::unexpected(factor.error());
+        out.transmission = TransmissionDesc{*factor};
+    }
+    if (auto f = object(c, m, "volume", p); !f)
+        return std::unexpected(f.error());
+    else if (*f)
+    {
+        const std::string q = sub(p, "volume");
+        checkKeys(c, **f, q, {"thicknessFactor", "attenuationDistance", "attenuationColor"});
+        auto thickness = getNumber(c, **f, "thicknessFactor", q, 0.0f, false);
+        if (!thickness)
+            return std::unexpected(thickness.error());
+        auto distance = getNumber(c, **f, "attenuationDistance", q, 0.0f, true);
+        if (!distance)
+            return std::unexpected(distance.error());
+        auto color = color01(**f, "attenuationColor", q);
+        if (!color)
+            return std::unexpected(color.error());
+        out.volume = VolumeDesc{*thickness, *distance, *color};
+    }
+    auto ior = getNumber(c, m, "ior", p, 1.0f, false);
+    if (!ior)
+        return std::unexpected(ior.error());
+    out.ior = *ior;
+    if (auto f = object(c, m, "parallax", p); !f)
+        return std::unexpected(f.error());
+    else if (*f)
+    {
+        const std::string q = sub(p, "parallax");
+        checkKeys(c, **f, q, {"heightMap", "heightScale", "parallaxMinSteps", "parallaxMaxSteps"});
+        auto map = getPath(c, **f, "heightMap", q);
+        if (!map)
+            return std::unexpected(map.error());
+        auto scale = getNumber(c, **f, "heightScale", q, 0.0f, false);
+        if (!scale)
+            return std::unexpected(scale.error());
+        auto minSteps = getInt(c, **f, "parallaxMinSteps", q, 1, kMaxParallaxSteps);
+        if (!minSteps)
+            return std::unexpected(minSteps.error());
+        auto maxSteps = getInt(c, **f, "parallaxMaxSteps", q, 1, kMaxParallaxSteps);
+        if (!maxSteps)
+            return std::unexpected(maxSteps.error());
+        if (*minSteps && *maxSteps && **minSteps > **maxSteps)
+            FAIL_AT(c, ErrorCode::kParse, sub(q, "parallaxMinSteps"), "must not exceed parallaxMaxSteps");
+        out.parallax = ParallaxDesc{std::move(*map), *scale, *minSteps, *maxSteps};
+    }
+    return {};
+}
+
 core::Result<MaterialDesc> getMaterial(const Ctx &c, const Json &obj, const std::string &path)
 {
     MaterialDesc out;
@@ -298,7 +420,7 @@ core::Result<MaterialDesc> getMaterial(const Ctx &c, const Json &obj, const std:
     if (!*f)
         return out;
     const std::string p = sub(path, "material");
-    checkKeys(c, **f, p, {"texture", "textureMode", "tint", "glow"});
+    checkKeys(c, **f, p, {"texture", "textureMode", "tint", "glow", "clearcoat", "sheen", "transmission", "volume", "ior", "parallax"});
     auto tex = getPath(c, **f, "texture", p);
     if (!tex)
         return std::unexpected(tex.error());
@@ -318,16 +440,22 @@ core::Result<MaterialDesc> getMaterial(const Ctx &c, const Json &obj, const std:
     if (*g)
     {
         const std::string gp = sub(p, "glow");
-        checkKeys(c, **g, gp, {"color", "strength"});
+        checkKeys(c, **g, gp, {"color", "strength", "emissiveLighting"});
         auto color = getVec<3>(c, **g, "color", gp, 0.0f, false, true);
         if (!color)
             return std::unexpected(color.error());
         auto strength = getNumber(c, **g, "strength", gp, 0.0f, false);
         if (!strength)
             return std::unexpected(strength.error());
+        auto lighting = getBool(c, **g, "emissiveLighting", gp); // A133
+        if (!lighting)
+            return std::unexpected(lighting.error());
         out.glow.color = *color;
         out.glow.strength = *strength;
+        out.glow.emissiveLighting = *lighting;
     }
+    if (auto ok = getMaterialExtensions(c, **f, p, out); !ok)
+        return std::unexpected(ok.error());
     return out;
 }
 
@@ -660,6 +788,21 @@ ObjectDesc mergeObjectDesc(const ObjectDesc &h, const ObjectDesc &l)
     o.material.tint = pick(h.material.tint, l.material.tint);
     o.material.glow.color = pick(h.material.glow.color, l.material.glow.color);
     o.material.glow.strength = pick(h.material.glow.strength, l.material.glow.strength);
+    o.material.glow.emissiveLighting = pick(h.material.glow.emissiveLighting, l.material.glow.emissiveLighting);
+    // M10 bis L3 : chaque champ est une feuille.
+    o.material.clearcoat = ClearcoatDesc{pick(h.material.clearcoat.factor, l.material.clearcoat.factor),
+                                         pick(h.material.clearcoat.roughnessFactor, l.material.clearcoat.roughnessFactor)};
+    o.material.sheen = SheenDesc{pick(h.material.sheen.colorFactor, l.material.sheen.colorFactor),
+                                 pick(h.material.sheen.roughnessFactor, l.material.sheen.roughnessFactor)};
+    o.material.transmission = TransmissionDesc{pick(h.material.transmission.factor, l.material.transmission.factor)};
+    o.material.volume = VolumeDesc{pick(h.material.volume.thicknessFactor, l.material.volume.thicknessFactor),
+                                   pick(h.material.volume.attenuationDistance, l.material.volume.attenuationDistance),
+                                   pick(h.material.volume.attenuationColor, l.material.volume.attenuationColor)};
+    o.material.ior = pick(h.material.ior, l.material.ior);
+    o.material.parallax = ParallaxDesc{pick(h.material.parallax.heightMap, l.material.parallax.heightMap),
+                                       pick(h.material.parallax.heightScale, l.material.parallax.heightScale),
+                                       pick(h.material.parallax.minSteps, l.material.parallax.minSteps),
+                                       pick(h.material.parallax.maxSteps, l.material.parallax.maxSteps)};
     o.scale = pick(h.scale, l.scale);
     o.lod = pick(h.lod, l.lod);
     o.autoLod = mergeAuto(h.autoLod, l.autoLod);
@@ -696,6 +839,29 @@ core::Result<ResolvedObject> resolveObject(const ObjectDesc &object, std::span<c
     r.tint = m.material.tint.value_or(core::Vec4{1.0f});
     if (m.material.glow.color || m.material.glow.strength)
         r.glow = core::Vec4(m.material.glow.color.value_or(core::Vec3{1.0f}), m.material.glow.strength.value_or(1.0f));
+    r.emissiveLighting = m.material.glow.emissiveLighting.value_or(false); // A133
+    // M10 bis L3 : extensions de matériau ; la parallaxe demande une carte de hauteur.
+    r.materialExtras.clearcoat = m.material.clearcoat;
+    r.materialExtras.sheen = m.material.sheen;
+    r.materialExtras.transmission = m.material.transmission;
+    r.materialExtras.volume = m.material.volume;
+    r.materialExtras.ior = m.material.ior;
+    const ParallaxDesc &px = m.material.parallax;
+    if (px.heightMap || px.heightScale || px.minSteps || px.maxSteps)
+    {
+        if (!px.heightMap)
+            return makeError(ErrorCode::kInvalidArgument, w + ": material.parallax needs a heightMap");
+        ParallaxSettings ps;
+        ps.heightScale = px.heightScale.value_or(ps.heightScale);
+        // Un seul des deux donné : l'autre défaut s'y range (min 40 seul -> max 40 ; max 4 seul -> min 4).
+        ps.minSteps = px.minSteps.value_or(px.maxSteps ? std::min(ps.minSteps, *px.maxSteps) : ps.minSteps);
+        ps.maxSteps = px.maxSteps.value_or(std::max(ps.maxSteps, ps.minSteps));
+        if (ps.minSteps > ps.maxSteps)
+            return makeError(ErrorCode::kInvalidArgument, w + ": material.parallax: parallaxMinSteps (" + std::to_string(ps.minSteps) +
+                                                              ") exceeds parallaxMaxSteps (" + std::to_string(ps.maxSteps) + ")");
+        r.materialExtras.parallax = ps;
+        r.heightMap = *px.heightMap;
+    }
     r.scale = m.scale.value_or(core::Vec3{1.0f});
     r.lod = m.lod.value_or(std::vector<LodEntry>{});
     r.cast = m.shadow.cast;
@@ -723,7 +889,8 @@ core::Result<ResolvedObject> resolveObject(const ObjectDesc &object, std::span<c
 
 bool sameGeometry(const ResolvedObject &a, const ResolvedObject &b)
 {
-    return a.mesh == b.mesh && a.shape == b.shape && a.texture == b.texture && a.textureMode == b.textureMode && a.tint == b.tint && a.glow == b.glow && a.lod == b.lod &&
+    return a.mesh == b.mesh && a.shape == b.shape && a.texture == b.texture && a.textureMode == b.textureMode && a.tint == b.tint && a.glow == b.glow &&
+           a.emissiveLighting == b.emissiveLighting && a.materialExtras == b.materialExtras && a.heightMap == b.heightMap && a.lod == b.lod &&
            a.autoLod == b.autoLod && a.shadowLod == b.shadowLod && a.shadowAutoLod == b.shadowAutoLod;
 }
 

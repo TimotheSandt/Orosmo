@@ -13,6 +13,7 @@ images externes restent des URI relatives).
 | --- | --- |
 | Géométrie | primitives triangles (bandes et éventails convertis en listes), indexées ou non ; `POSITION`, `NORMAL`, `TANGENT`, `TEXCOORD_0/1`, `COLOR_0`, `JOINTS_0`, `WEIGHTS_0` ; accesseurs normalisés et quantifiés (`KHR_mesh_quantization`) |
 | Matériaux | métal/rugosité (facteurs et cartes : couleur de base, métal/rugosité, normale, occlusion, émission) ; modes alpha `OPAQUE`, `MASK`, `BLEND` ; double face ; `KHR_materials_unlit` ; `KHR_materials_emissive_strength` |
+| Extensions de matériau, en données (M10 bis L3) | `KHR_materials_clearcoat` (`clearcoatFactor`, `clearcoatTexture`, `clearcoatRoughnessFactor`, `clearcoatRoughnessTexture`, `clearcoatNormalTexture` et son `scale`), `KHR_materials_sheen` (`sheenColorFactor`, `sheenColorTexture`, `sheenRoughnessFactor`, `sheenRoughnessTexture`), `KHR_materials_transmission` (`transmissionFactor`, `transmissionTexture`), `KHR_materials_volume` (`thicknessFactor`, `thicknessTexture`, `attenuationDistance`, `attenuationColor`), `KHR_materials_ior` (`ior`) : lus et écrits champ par champ (`MaterialData::clearcoat`, `sheen`, `transmission`, `volume`, `ior`), défauts de Khronos, acceptés aussi dans `extensionsRequired`. Une distance d'atténuation absente (infinie) vaut 0 dans `VolumeData`. À l'écriture : extension présente si le matériau l'a (`std::optional`), `KHR_materials_ior` seulement si `ior` ≠ 1,5. **Pas encore rendues** : image inchangée (M10 bis L8 et L9, G1020). La parallaxe (`MaterialData::parallax`) n'a pas d'extension glTF : ni lue ni écrite |
 | Textures | images PNG ou JPG incluses, images externes (chemin rendu absolu, lues par le `TextureCache`) ; une image KTX2 référencée par `KHR_texture_basisu` est lue si l'extension n'est pas « requise » ; échantillonneurs (adressage, filtre plus proche) |
 | Scène | nœuds TRS (les matrices sont décomposées), hiérarchie, scènes et scène par défaut ; caméras perspective et orthographique ; `KHR_lights_punctual` (directionnelle, ponctuelle, spot) |
 | Animation | peaux (articulations, matrices de liaison inverses) ; animations de translation, rotation et échelle, interpolations `STEP`, `LINEAR` (slerp) et `CUBICSPLINE` ; skinning GPU (`anim::SkinnedModel`, compute) et foules (`anim::CrowdRenderer`, vertex shader) |
@@ -21,7 +22,7 @@ images externes restent des URI relatives).
 | --- | --- |
 | Extension inconnue listée dans `extensionsRequired` (dont Draco, `EXT_meshopt_compression`, `KHR_texture_basisu` requis) | refus `kUnsupported` |
 | Cibles de forme (morph targets, pistes `weights`) | ignorées (ANIM-05, G198) |
-| `KHR_texture_transform`, autres extensions de matériau (clearcoat, transmission, volume, sheen…) | ignorées |
+| `KHR_texture_transform` (pour toutes les cartes, G1021) ; autres extensions de matériau (`specular`, `iridescence`, `anisotropy`, `dispersion`, `diffuse_transmission`, `variants`, `pbrSpecularGlossiness`, G1023) | ignorées ; refus `kUnsupported` si elles sont requises |
 | Plus de 4 influences par sommet (`JOINTS_1` / `WEIGHTS_1`) | ignorées, avec un avertissement |
 | Primitives de points et de lignes | ignorées, avec un avertissement |
 | Rendu : `TEXCOORD_1` pour une carte | lue avec `TEXCOORD_0`, avec un avertissement (un seul jeu d'UV, G195) |
@@ -88,7 +89,20 @@ chemin du `.asset`, empreinte FNV-1a 64 bits et taille du fichier, repère local
 le lot 22, `own` : les réglages d'ombre que le fichier de l'objet définit lui-même ; à la racine, `defaults` : ceux du groupe, qui deviennent
 les réglages du `oro::Group` chargé ; deux champs facultatifs, `formatVersion` inchangé, G667). Depuis le lot 24, la clé facultative
 `receive` (booléen : l'objet reçoit les ombres, `shadow.receive` de la source) peut figurer parmi les réglages d'ombre de `META`, de
-`params`, de `own` et de `defaults` ; absente (fichier plus ancien) : l'objet reçoit, `formatVersion` inchangé. Lecture : tout est
+`params`, de `own` et de `defaults` ; absente (fichier plus ancien) : l'objet reçoit, `formatVersion` inchangé.
+
+**META d'un objet, version 2 (M10 bis L3).** La clé `version` du JSON de `META` (distincte de `formatVersion` du conteneur) passe de 1
+à 2 (`kObjectMetaVersion` dans `object_asset.cpp`). Ajouts, tous facultatifs : dans la structure d'un modèle cuit, chaque matériau peut
+porter `clearcoat` (`factor`, `roughnessFactor`, cartes `texture`, `roughnessTexture`, `normalTexture`), `sheen` (`colorFactor`,
+`roughnessFactor`, `colorTexture`, `roughnessTexture`), `transmission` (`factor`, `texture`), `volume` (`thicknessFactor`,
+`attenuationDistance` (0 = infinie), `attenuationColor`, `thicknessTexture`), `ior` (seulement s'il diffère de 1,5) et `parallax`
+(`heightScale`, `minSteps`, `maxSteps`, carte `heightMap`) ; les cartes sont des sections `TEXT` (sRGB pour `sheen.colorTexture`, normale
+pour `clearcoat.normalTexture`, données pour les autres). À la racine : `emissiveLighting` (booléen, A133) ; pour une forme ou un objet
+animé, `material` (réglages de `material.clearcoat` … `material.parallax` du fichier source, clés présentes seulement si données) et
+`heightMap` (index de la section `TEXT` de la carte de hauteur) — un maillage cuit les porte déjà dans ses matériaux, comme `tint`.
+Lecture : une `META` de version 1 reste lue (clés absentes : aucune extension, `ior` 1,5, `emissiveLighting` faux) ; une version plus
+récente que 2 : `kVersionMismatch` (« recompilez les assets »). Un moteur d'avant ce lot refuse donc un objet compilé ici (META 2) au
+lieu de perdre ses réglages en silence. `formatVersion` du conteneur n'est pas touché (M10 L7c-1 le change pour `.omesh`). Lecture : tout est
 vérifié avant usage (magie, CRC, tailles, indices) ; aucune lecture hors tampon (tests de troncature à chaque octet).
 Même plateforme, mêmes sources : mêmes octets (`tests/assets/object_asset_tests.cpp`) ; entre plateformes, non vérifié (G651).
 
