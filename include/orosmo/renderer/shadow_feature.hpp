@@ -4,8 +4,8 @@
 // (REN-09), tuiles allouées par priorité dans l'atlas, budget de mises à jour par image, mises à jour des
 // cascades lointaines amorties, fondu à distance, et CACHE : en mode Cached, la géométrie fixe d'une vue est dessinée une fois dans
 // un atlas de cache, puis recopiée sous les casters mobiles seulement quand quelque chose a bougé dans la vue ; rien n'est redessiné
-// quand rien ne bouge. Les casters sont des maillages (Mesh) ou les objets instanciés d'un ObjectSet (culling par vue d'ombre,
-// un drawIndexed instancié par lot). Les matériaux récepteurs lisent l'atlas par le groupe 1 (bindings 6 et 7) avec
+// quand rien ne bouge. Les casters sont des maillages (Mesh), les objets instanciés d'un ObjectSet (culling par vue d'ombre,
+// un drawIndexed instancié par lot) ou les éléments d'une source dessinés par elle (M10 L8c, shadow_caster_source.hpp : foules). Les matériaux récepteurs lisent l'atlas par le groupe 1 (bindings 6 et 7) avec
 // `shaders/rhi/shadow_receiver.glsl` (mesh.frag compilé avec OROSMO_SHADOWS). Ni le graphe, ni SceneRenderer, ni les backends ne
 // changent pour ce plugin.
 #pragma once
@@ -19,6 +19,7 @@
 #include "orosmo/renderer/object_set.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
 #include "orosmo/renderer/render_feature.hpp"
+#include "orosmo/renderer/shadow_caster_source.hpp"
 #include "orosmo/renderer/shader_library.hpp"
 #include "orosmo/renderer/shadows.hpp"
 #include "orosmo/renderer/transparent_shadow.hpp"
@@ -33,6 +34,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -241,6 +243,14 @@ class ShadowFeature : public RenderFeature
     core::Result<CasterId> addMeshCaster(const Mesh &mesh, const Aabb &localBounds, CasterMobility mobility);
     // Tous les objets de `objects` (culling et LOD par vue d'ombre ; LOD choisi depuis la caméra), maillages de `meshes`.
     CasterId addObjectCasters(ObjectSet &objects, const InstanceRenderer &meshes, CasterMobility mobility);
+    // M10 L8c (G199, G940) : casters dessinés par `source` (non possédée : elle doit vivre jusqu'au retrait du caster ou au dernier
+    // endFrame), ex. une foule skinnée qui lit ses palettes (`anim::CrowdRenderer`). Ses éléments (`setSourceItems`) sont rejetés par vue
+    // d'ombre comme des maillages, entrent dans les empreintes du cache par leur révision, et ont leur ombre dédiée par leur groupe ;
+    // la source dessine ceux d'une vue en un appel (instancié). Sans élément : rien n'est dessiné.
+    CasterId addSourceCaster(ShadowCasterSource &source, CasterMobility mobility);
+    // Éléments de l'image (copiés ; à redonner quand ils changent). kNotFound (caster inconnu ou pas une source), kInvalidArgument (groupe
+    // non nul et sphère vide ou non finie).
+    core::Result<> setSourceItems(CasterId id, std::span<const ShadowSourceItem> items);
     void removeCaster(CasterId id);
     // API-26 (préchauffage) : construit d'avance les pipelines qui dessinent `mesh` dans les vues d'ombre (seul et instancié) : son
     // premier caster ne crée plus rien. Sans effet sur les casters inscrits.
@@ -321,12 +331,20 @@ class ShadowFeature : public RenderFeature
         CasterMobility mobility = CasterMobility::kStatic;
         std::vector<DedicatedObject> dedicated;
     };
+    struct SourceCasters // M10 L8c : casters dessinés par une source (addSourceCaster)
+    {
+        ShadowCasterSource *source = nullptr;
+        CasterMobility mobility = CasterMobility::kMovable;
+        std::vector<ShadowSourceItem> items;
+    };
     struct Caster
     {
         CasterId id = 0;
         bool object = false;
+        bool sourced = false; // M10 L8c : `source` (ni maillage, ni ObjectSet)
         MeshCaster mesh;
         ObjectCasters objects;
+        SourceCasters source;
     };
     // Dessin d'une vue : un maillage (matrice complète en push constants) ou un lot instancié (tampon de l'image).
     struct CasterDraw
@@ -337,6 +355,8 @@ class ShadowFeature : public RenderFeature
         std::uint32_t firstInstance = 0;
         std::uint32_t instanceCount = 0;
         TransparentShadow transparency; // maillage : mode (kMasked / kDithered : programme à rejet) ; instancié : toujours kFull
+        // M10 L8c : dessin d'une source (`mesh` nul) : éléments [firstInstance, + instanceCount) de sa liste de l'image, `matrix` : clip
+        ShadowCasterSource *source = nullptr;
     };
     enum class Action : std::uint8_t
     {
@@ -473,6 +493,7 @@ class ShadowFeature : public RenderFeature
     CasterId nextCaster_ = 1;
     std::vector<PlannedView> planned_;
     std::vector<GpuInstance> frameInstances_;
+    std::vector<std::uint32_t> frameSourceItems_; // M10 L8c : éléments des sources choisis par vue (gatherCasters)
     InstanceBatchBuilder scratchBatches_;
     ShadowGpuData gpu_{};
     ShadowStats stats_;
