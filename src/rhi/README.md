@@ -8,9 +8,10 @@ API publique : `include/orosmo/rhi/` (aucun type d'API graphique). Backends priv
 | --- | --- |
 | `include/orosmo/rhi/handle.hpp` | `Handle<Tag>` (indice + génération) et `HandlePool<Tag, T>` : un handle périmé est refusé, jamais déréférencé |
 | `include/orosmo/rhi/types.hpp` | formats, usages, descriptions (buffer, texture, échantillonneur, shader, pipeline, groupe de liaison, passe) |
-| `include/orosmo/rhi/capabilities.hpp` | `Capabilities` : limites, fonctions, capacités optionnelles réservées (toutes `false`, RHI-18) |
+| `include/orosmo/rhi/capabilities.hpp` | `Capabilities` : limites, fonctions, capacités optionnelles (`rayQuery` et `accelerationStructure` réelles sur Vulkan depuis M10 bis L1 ; les autres réservées, `false`, RHI-18) |
 | `include/orosmo/rhi/device.hpp` | `Device`, `CommandEncoder` (`id()` : identifiant unique dans le processus, jamais réutilisé, pour reconnaître un nouvel encodeur), `DeviceStats`, `createDevice` |
 | `src/rhi/format.cpp`, `src/rhi/device.cpp` | `formatInfo`, choix du backend |
+| `src/rhi/acceleration_structure.cpp` | EXT-03 : `validateAccelerationStructureDesc`, `validateAccelerationStructureInstance`, refus par défaut (`kUnsupported`) des backends sans ray tracing |
 | `include/orosmo/rhi/shader_compiler.hpp`, `src/rhi/shader_compiler.cpp` | pipeline de shaders (RHI-12) : `compileGlsl`, `translateToGlsl430`, `ShaderCache`, `createShaderFromGlsl`, `ShaderHotReloader` |
 | `src/rhi/opengl/` | backend OpenGL 4.3 (`gl_device.cpp` ressources, `gl_encoder.cpp` commandes, `gl_translate.hpp` tables) |
 
@@ -129,6 +130,49 @@ corrompu ou rejeté par la réflexion : recompilé). Cache de **pipelines** nati
     rendre dans une cible puis copier/dessiner dans le backbuffer) ; il ne s'échantillonne pas, ne reçoit pas d'envoi de texels, n'a pas de mips.
   - `beginFrame` relit la taille du framebuffer (HiDPI compris) ; une fenêtre réduite renvoie `kBusy` (sauter l'image). `resize`
     relit aussi cette taille. `present` = `glfwSwapBuffers` ; `setVSync` = `glfwSwapInterval`.
+
+## Structures d'accélération et ray queries (EXT-03, M10 bis L1)
+
+Ray queries matérielles seulement (GLSL `GL_EXT_ray_query`, en compute et en fragment) : ni pipeline de ray tracing, ni shader
+binding table. Noms de Vulkan, DX12 et Unity.
+
+```cpp
+DeviceDesc desc{.backend = Backend::kVulkan, .enableRayQuery = true};  // à demander à la création (voir plus bas)
+auto device = createDevice(desc);
+if (!(*device)->capabilities().rayQuery) { /* repli : tracé logiciel (L7), effet retiré ou code du jeu */ }
+BufferHandle vb = device->createBuffer({.size = ..., .usage = BufferUsage::kAccelerationStructureInput}, positions);
+auto blas = device->createAccelerationStructure({.type = AccelerationStructureType::kBottomLevel,
+    .geometries = {{.vertexBuffer = vb, .vertexCount = n, .indexBuffer = ib, .indexType = IndexType::kUint16, .indexCount = m}}});
+auto tlas = device->createAccelerationStructure({.type = AccelerationStructureType::kTopLevel,
+    .flags = AccelerationStructureFlags::kPreferFastTrace | AccelerationStructureFlags::kAllowUpdate, .maxInstances = 64});
+device->setTopLevelInstances(*tlas, instances);      // transform 3 × 4 (lignes), instanceId 24 bits, mask 8 bits, BLAS
+encoder->buildAccelerationStructure(*blas);           // hors passe ; le RHI pose les barrières
+encoder->buildAccelerationStructure(*tlas);           // puis kUpdate après un déplacement (kAllowUpdate)
+// liaison : {.binding = 0, .type = BindingType::kAccelerationStructure, .accelerationStructure = *tlas}
+// GLSL   : layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;  rayQueryInitializeEXT(...)
+```
+
+- **Capacités** : `rayQuery` et `accelerationStructure` ne sont vraies que sur Vulkan, quand `DeviceDesc::enableRayQuery` est demandé
+  ET que `VK_KHR_acceleration_structure`, `VK_KHR_ray_query`, `VK_KHR_deferred_host_operations` et `bufferDeviceAddress` sont tous
+  présents. Limites : `maxAccelerationStructureInstances`, `maxAccelerationStructurePrimitives`, `maxAccelerationStructureGeometries`.
+  `bufferDeviceAddress` reste faux : activé en interne, pas exposé.
+- **Pourquoi une demande à la création** : Vulkan active extensions et fonctions à `vkCreateDevice`, pas après. Sans la demande
+  (défaut), le périphérique est identique à avant le lot (mêmes extensions, même allocateur VMA, mêmes images) : rien ne change pour
+  qui ne s'en sert pas.
+- **Refus propres** (`std::expected`) : OpenGL et Metal (`kUnsupported` par défaut dans `Device`, rien à écrire pour un backend sans
+  ray tracing), Vulkan sans la capacité ; un tampon `kAccelerationStructureInput`, un shader à ray queries
+  (`ShaderReflection::rayQuery`) et une liaison `kAccelerationStructure` sont refusés de même.
+- **Construction** : une BLAS lit ses tampons à chaque construction (pas à la création) ; une TLAS lit les instances posées par
+  `setTopLevelInstances` (appliqué comme `updateBuffer`, avant la prochaine soumission). Chaque BLAS d'une TLAS doit être construite
+  dans un encodeur enregistré avant. `kUpdate` exige `kAllowUpdate`, une construction précédente et, pour une TLAS, le même nombre
+  d'instances. Barrières : build -> lecture par un shader et BLAS -> TLAS, posées par le RHI (règle 1 de docs/03 §3).
+- **Liaison** : une TLAS seulement (une BLAS est refusée) ; la TLAS doit être construite et ses BLAS vivantes au `setBindGroup`
+  (sinon erreur d'usage, rendue par `submit`). Détruire une BLAS rend la TLAS inutilisable jusqu'à sa prochaine construction.
+- **Shaders** : un shader dont le source active `GL_EXT_ray_query` (`#version 460`) est compilé en SPIR-V 1.4 (Vulkan 1.2) ; tous
+  les autres gardent SPIR-V 1.3 et la même traduction GLSL 430.
+- Tests : `tests/rhi/acceleration_structure_tests.cpp` (sans GPU), `tests/rhi/raytracing_gpu_tests.cpp` (Vulkan : compute et
+  fragment contre une référence CPU, kUpdate, refus ; OpenGL : refus). Sans le support (CI au Mesa trop ancien) les cas Vulkan sont
+  sautés avec « Skipped (no hardware ray query …) », d'après `Capabilities`. Manques : `docs/GAPS.md`, G1015 à G1019.
 
 ## Limites connues (lot A et B2)
 
