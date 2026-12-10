@@ -254,6 +254,7 @@ struct SceneRenderSystem::Impl
     // Réglages d'ombre d'une lumière : résolution, priorité, deux résolutions, résolution des mobiles.
     using LightShadow = std::tuple<std::uint32_t, std::int32_t, bool, std::uint32_t, float, float>;
     std::vector<LightShadow> appliedShadows;
+    bool bakedMoveWarned = false; // M10 L7b : une lumière Baked qui bouge sans données chargées, averti une fois
     struct ModelCasters
     {
         core::Handle<anim::AnimatedModel> handle;
@@ -883,6 +884,20 @@ struct SceneRenderSystem::Impl
                 });
     }
 
+    // M10 L7b (G1000) : une lumière Baked est forcée Static (ombre `Baked`) ; sans données chargées elle éclaire en temps réel,
+    // et rien ne l'empêche de bouger : averti une fois (elle doit rester fixe, et ses données cuites ne la suivront pas).
+    void warnBakedMove(const renderer::Light &before, const renderer::Light &now, renderer::BakedLightingState state)
+    {
+        if (bakedMoveWarned || state != renderer::BakedLightingState::kNone || now.type != before.type ||
+            renderer::lightBakeRole(now.mobility, now.shadowMode) != renderer::LightBakeRole::kFull ||
+            renderer::lightBakeRole(before.mobility, before.shadowMode) != renderer::LightBakeRole::kFull ||
+            (now.position == before.position && now.direction == before.direction))
+            return;
+        bakedMoveWarned = true;
+        LOG_WARNING("light mode Baked: a Baked light moved, with no baked lighting loaded: it must stay still (it is Static); "
+                    "make it Realtime or Mixed to move it (shown once)");
+    }
+
     core::Result<> syncLights()
     {
         std::vector<renderer::Light> wanted;
@@ -917,6 +932,7 @@ struct SceneRenderSystem::Impl
         {
             if (!sameLight(lights.lights()[i], wanted[i]))
             {
+                warnBakedMove(lights.lights()[i], wanted[i], lights.bakedLighting());
                 if (auto set = lights.setLight(i, wanted[i]); !set)
                     return set;
             }
