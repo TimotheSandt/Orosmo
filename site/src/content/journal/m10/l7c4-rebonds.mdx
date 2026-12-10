@@ -1,0 +1,38 @@
+---
+title: "M10 · L7c-4 : la lumière rebondit"
+description: "Sous-lot 4 des lightmaps du jalon M10 : le traceur CPU suit la lumière qui rebondit (path tracing multi-rebonds), vérifié par le four blanc et la boîte de Cornell."
+jalon: M10
+lot: L7c-4
+libelle: "L7c-4 · Rebonds de la lumière"
+ordre: 7.34
+etat: fusionné
+maj: 2026-12-10
+---
+
+Lot fusionné dans `milestone/M10` le 2026-12-10 (PR #108). Suite du [traceur de L7c-3](/journal/m10/l7c3-traceur-cpu/).
+
+## Ce qui change
+
+Jusqu'ici, le traceur ne calculait que la lumière directe. Dans une vraie pièce, la lumière rebondit : un mur rouge teinte le
+sol à ses pieds, et un coin d'ombre n'est jamais tout à fait noir.
+
+Ce lot ajoute ces rebonds par *path tracing*. Depuis chaque texel, le traceur lance des chemins au hasard, plus nombreux vers le
+haut, selon le cosinus. À chaque surface touchée, il compte la couleur du matériau, la lumière qu'elle émet et ce que chaque
+lampe lui envoie (*NEE*, *next event estimation*). Après deux rebonds, une *roulette russe* décide si le chemin continue.
+
+Les texels cachés dans un objet sont marqués invalides (*backface tolerance*) ; le sous-lot suivant les comble.
+
+## Vérifications
+
+- **Four blanc** (*white furnace*) : dans une boîte fermée qui émet partout la même lumière, N rebonds doivent donner
+  exactement 1 + ρ + … + ρᴺ fois l'émission. Le résultat tombe à moins de 0,7 % de cette valeur.
+- **Boîte de Cornell** : le sol rosit près du mur rouge et verdit près du mur vert.
+- **Coût** : en qualité Medium, environ 70 µs par texel sur un thread, 8 µs sur 21 threads.
+
+## Un zéro qui avait un signe
+
+La CI Windows a donné une autre somme de contrôle que Linux. La cause : Linux compile avec glm 0.9.9 et Windows avec
+glm 1.0.3, et les deux versions ne calculent pas `-v` de la même façon. L'une donne −0 pour une composante nulle, l'autre +0.
+Le traceur lisait ensuite le signe de ce zéro pour orienter ses directions de rebond. Le code nie maintenant composante par
+composante et ne lit plus jamais le signe d'un zéro ; un contrôle automatique (`check_deterministic_math.py`) refuse ce motif
+dans les fichiers des lightmaps.
