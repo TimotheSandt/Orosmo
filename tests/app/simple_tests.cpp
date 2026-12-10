@@ -3512,3 +3512,45 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 }
+
+TEST_SUITE("app/simple/gpu")
+{
+    TEST_CASE("M10bis-L3 material.glow.emissiveLighting of an object file (A133) : JSON and .asset ; absent : no")
+    {
+        REQUIRE_GPU_ALLOWED();
+        tests::TempDir dir{"m10bis_l3_gpu"};
+        const std::filesystem::path root = dir.path / "assets";
+        const std::filesystem::path out = dir.path / "bin" / "assets";
+        std::filesystem::create_directories(root / "props");
+        const auto write = [&](const char *file, const char *text) { std::ofstream(root / file, std::ios::binary) << text; };
+        write("props/lamp.object.json", R"({"version":1,"shape":"cube","material":{"glow":{"color":[1,0.5,0],"strength":3,"emissiveLighting":true}}})");
+        write("props/coat.object.json", R"({"version":1,"shape":"cube","material":{"clearcoat":{"factor":1},"ior":1.4}})");
+        orosmo::assets::BuildOptions options;
+        options.root = root;
+        options.out = out;
+        options.compile.texture.uastcLevel = 0;
+        options.compile.texture.zstd = false;
+        REQUIRE(tests::valueOf(orosmo::assets::buildAssets(options)).ok());
+        for (const rhi::Backend backend : tests::backendsToRun())
+            for (const AssetFiles files : {AssetFiles::Sources, AssetFiles::Compiled})
+            {
+                CAPTURE(rhi::toString(backend));
+                CAPTURE(static_cast<int>(files));
+                Harness h(backend);
+                h.game.setAssetFiles(files).setAssetDirectory(files == AssetFiles::Sources ? root : out);
+                Entity lamp{}, coat{};
+                h.game.data<Hooks>().start = [&](Probe &s) {
+                    lamp = s.object("props/lamp");
+                    coat = s.object("props/coat"); // material settings : data only, nothing drawn differently yet (G1020)
+                };
+                h.game.addScene<Probe>("probe");
+                h.start("probe");
+                REQUIRE(h.game.error().empty());
+                REQUIRE(lamp.exists());
+                REQUIRE(coat.exists());
+                CHECK(lamp.emissiveLighting());
+                CHECK_FALSE(coat.emissiveLighting());
+                CHECK(h.application->device().validationErrorCount() == 0);
+            }
+    }
+}
