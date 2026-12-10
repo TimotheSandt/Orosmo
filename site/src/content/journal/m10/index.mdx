@@ -275,9 +275,13 @@ Liste complète, par lot : G910 à G977 et, pour L8b, G941, G985 et G986 dans [`
 
 ## Ce qui reste
 
-- **Lightmaps** : L7 est fusionné (PR #89) avec les sondes cuites seulement ; des lightmaps (ombres nettes cuites, G970)
-  ne se feront que si l'auteur les demande.
-- **L8b** : PR à venir (branche `feat/M10-L8b-casters-partages`).
+- **Lightmaps** (L7c, décision de l'auteur du 2026-12-10) : ombres nettes cuites (G970), en cours en sept sous-lots
+  (UV2, atlas, traceur CPU, rebonds, débruitage, rendu, API).
+- **Bake d'une lumière en mouvement** (L7d, décision de l'auteur) : cuisson à plusieurs positions le long d'un chemin connu,
+  mélangées pendant le jeu.
+- **`orosmo bake`** (L7b, PR #93), **ombres des foules** (L8c), **sondes mises à jour seulement au changement** (L6b) :
+  en cours.
+- **L8b** : PR #92.
 - **L9** : démo comparée avec et sans chaque effet, coût GPU par passe sur un GPU au repos, API simple et site relus. Les
   mesures et une capture de la démo seront ajoutées ici.
 - **Validation** par l'auteur sur `dev`, puis conclusion de cette page (ce qui est livré, ce qui ne l'est pas) avec la release.
