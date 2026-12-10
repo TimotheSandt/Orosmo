@@ -186,6 +186,36 @@ Corrections après la CI et la revue revuo de la PR #88 : seuil du test de péno
 llvmpipe en change 30) ; `softSun.x` écrit aussi depuis la vue mobile des cascades ; `--soft-shadows` ignore la casse. Tests
 ciblés verts (`shadows-pcss` 4 cas, `M10-L4` API simple, options de la démo) et `make check` vert.
 
+## M10 lot L7d : keyframed bake d'une lumière qui suit un chemin connu (REN-16, A137 question 20)
+
+Branche `feat/M10-L7d-bake-trajectoire` (empilée sur `feat/M10-L7b-orosmo-bake`, PR #93), 2026-12-10. Linux x64, g++ 13.3,
+Mesa 26.1.6 (Xe KMD), Intel Arc partagé, OpenGL 4.6 et Vulkan 1.3. Réponse de l'auteur (A137, question 20 : **B, dans M10**) ;
+choix proposés sous A137 (détail de la réponse 20). **G1002 fait** ; limites G1045 à G1049.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Blend de deux keyframes de l'éclairage cuit (SH des sondes, texels des sondes de reflet ; état et visibilité de la plus proche) | Fait | `renderer::keyframeBlend`, `blendBakedLighting`, `compatibleBakedLighting`, `bakedKeyframePath`, `loadBakedLightingKeyframes`, `updateBakedLighting` (`src/renderer/baked_lighting.cpp`) ; `tests/renderer/baked_lighting_tests.cpp`, cas « M10-L7d keyframe blend… » et « M10-L7d blend of two keyframes… » : keyframes voisines et poids (bornes, NaN, aller-retour), noms `salle.k0.oglight`, octets exacts à 0 et 1, moyenne à 0,5, visibilité de la plus proche, scènes différentes refusées, keyframe manquante nommée |
+| Keyframed bake (un fichier « OGBL » v1 par keyframe, grille vide au départ de chacune, lumière posée puis deux images) | Fait | `GiBakeSettings::startEmpty`, `app::BakedLightPath` (`validate`, `positionAt`), `app::pathPosition`, `Application::bakeLighting(file, settings, path)` (`Impl::placeKeyframe`, `stepKeyframes`) ; `tests/app/simple_baked_lighting_tests.cpp`, cas « M10-L7d keyframed bake of a lamp on a path… » (**OpenGL et Vulkan**) : 3 keyframes écrites, pas de fichier seul, **une ligne `@@ors baked` par keyframe, dans l'ordre** (`ORS_PROGRESS=1`), **mêmes octets** d'une cuisson à l'autre, validation à 0 |
+| Blend au jeu selon t | Fait | `Application::loadBakedLighting(file, keyframes)`, `setBakedLightingBlend`, `Impl::applyBlend` (avant l'image, seulement si t change) ; même cas : **t = 0, 0,5 et 1 : image identique (0/255) à celle de la keyframe chargée seule** ; t = 0,25 : chaque pixel entre ceux des keyframes 0 et 1 (±1), écart à leur moyenne 3/255 au plus, 0,15 en moyenne ; **aller-retour** (0,25 → 0,75 → 0,25) : même image ; aucune capture ; lampe posée sur le chemin |
+| API simple | Fait | `Entity::setBakedPath(points, keyframes = 5)`, `Entity::setPathPosition(t)`, `Scene::setBakedPath`, `Scene::setPathPosition` (`src/app/simple.cpp`, `Owned::BakedPath`, `Game::applyGlobalIllumination`) ; même cas |
+| Lumière Baked ou Mixed qui bouge sur son chemin | Fait | `renderer::Light::bakedPath`, `app::LightComponent::bakedPath` (champ réfléchi), `ShadowFeature` (pas de violation de mobilité), `SceneRenderSystem` (pas d'avertissement G1000, `sameLight`) ; pas de test d'image Mixed à part (G1049) |
+| Sans chemin déclaré : rien ne change (règle 2) | Fait | `startEmpty` faux par défaut, `bakeLighting(file)` et `loadBakedLighting(file)` inchangés ; cas `*M10-L7*` de L7 et L7b et suites `app/application*`, `renderer/baked-lighting*` verts sans changement d'attente |
+| `orosmo bake` et plusieurs fichiers par scène (G1002) | Fait | `tools/engine-init-rs/src/bake.rs`, test « a_scene_with_keyframes_writes_one_file_each » (faux jeu qui écrit et annonce trois keyframes : trois fichiers, montrés chacun) ; `cargo test bake` **6 / 6** ; pas ajouté à `make e2e-bake` (G1049) |
+| Documentation | Fait | A137 (détail de la réponse 20), G1002, G1045 à G1049, `docs/02` (REN-16) ; `src/renderer/README.md`, `src/app/README.md` ; site : `guides/rendu-3d/eclairage-precalcule.md`, `guides/application/api-simple.mdx`, `reference/api-simple.md`, `reference/commande-orosmo.md`, `interne/scene-sim-app.md` |
+
+Mesures (indicatives, Intel Arc partagé, scène du test : 75 sondes, pas de sonde de reflet) : **47 Ko par keyframe** (46 868 octets) ;
+**blend seul 1,1 µs (OpenGL) à 2,3 µs (Vulkan)** sur le processeur ; une image où t change coûte de 0,1 à 0,4 ms de plus qu'une
+image où il ne change pas (OpenGL 0,56 contre 0,39 ms, Vulkan 1,20 contre 0,76 ms, mesures bruitées d'un GPU partagé), surtout
+l'envoi (SH, état et atlas de visibilité, G1047) ; aucune passe GPU de plus, rien quand t ne change pas.
+
+Commandes (Linux) : construit sous le verrou (`make -j14 demo-test TEST_ARGS='-tc=__none__'`), sans avertissement ; exécuté à
+part : cas `*M10-L7*` **6 / 6** (1 136 assertions, OpenGL et Vulkan) ; suites `app/application*` et `renderer/baked-lighting*`
+**35 / 35** (5 928 assertions) ; `cargo test bake` 6 / 6 ; `make check` vert (369 fichiers, 0 violation, 166 en-têtes
+autonomes). Suite complète et ASan : non lancés en local (la CI les fait).
+
+Démo : `OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -tc='*M10-L7d keyframed*'` écrit les images à t = 0, 0,25, 0,5 et 1.
+Dans un jeu : `lampe.setLightMode(LightMode::Baked).setBakedPath({p0, p1}, 5)`, `orosmo bake`, puis `lampe.setPathPosition(t)`.
+
 ## M10 lot L7b : commande `orosmo bake` (REN-16, A137, G973)
 
 Branche `feat/M10-L7b-orosmo-bake` (depuis `milestone/M10`, L1 à L8 compris), 2026-12-10. Linux x64, g++ 13.3, Rust 2024, Mesa
