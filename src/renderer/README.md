@@ -329,8 +329,8 @@ boîte, repli sur l'IBL). `mesh.frag` et `mesh_pbr.frag` remplacent l'ambiante (
 le spéculaire vient des sondes de reflet dans leurs boîtes (`iblShadeWeighted`) ; `post/ssr.frag` les prend pour les rayons perdus.
 Les objets lumineux (émission PBR, `setGlow`, lot L5) éclairent ainsi leurs voisins par la grille, sans rien de plus.
 
-Capacités (règle 11) : compute exigé (projection, préfiltrage) ; sans lui, `GiFeature::create` rend `kUnsupported` et
-`Application::enableGlobalIllumination` le dit. Le RHI passe à **16 liaisons par groupe** (8 avant) pour les trois liaisons du
+Capacités (règle 11) : compute exigé pour capturer (projection, préfiltrage) ; sans lui, `GiFeature::create` rend `kUnsupported` et
+`Application::enableGlobalIllumination` le dit, sauf avec `dynamicUpdates = false` (données cuites seulement, M10 L7). Le RHI passe à **16 liaisons par groupe** (8 avant) pour les trois liaisons du
 groupe 0 ; OpenGL garde ses anciens emplacements pour les liaisons 0 à 7 (`rhi::flatBinding`).
 
 ```cpp
@@ -338,7 +338,7 @@ auto gi = GiFeature::create(context, {.probesPerFrame = 8});
 (*gi)->setVolume({.boxMin = {-4, 0, -4}, .boxMax = {4, 3, 4}, .spacing = 1.0f}); // 9 × 4 × 9 sondes
 auto probe = (*gi)->addReflectionProbe({.position = {0, 1.5f, 0}, .boxMin = {-4, 0, -4}, .boxMax = {4, 3, 4}});
 renderer.addFeature(std::move(*gi));        // après ShadowFeature et IblFeature, avant SsrFeature
-// L7 (précalcul) : readVolumeData / saveIrradianceVolume, puis loadIrradianceVolume / setVolumeData et dynamicUpdates = false.
+// L7 (précalcul) : GiBake et applyBakedLighting (« Éclairage précalculé » ci-dessous).
 ```
 
 Coût GPU mesuré (`tests/renderer/gi_tests.cpp`, cas « GI GPU cost », Intel Arc, release, 8 sondes × 6 faces × 16², 6 dessins) :
@@ -350,6 +350,54 @@ Vulkan : capture 0,21 ms, projection 0,65 ms, capture d'une sonde de reflet 0,12
 Limites (G960 à G968) : sondes fixes (murs minces : fuites possibles, pas de déplacement automatique des sondes) ; seuls les
 dessins seuls sont captés (pas les instances, le GPU-driven, les terrains) ; captures diffuses seulement, rebonds progressifs ;
 une grille par scène ; sondes de reflet sans bordure (coutures légères) et une par image ; Metal et macOS non vérifiés.
+
+### Éclairage précalculé (M10 L7 : REN-16, sondes cuites)
+
+Les sondes de L6 cuites hors ligne puis relues sans capture (proposition A137 ; **pas de lightmaps**, G970). Noms de Unity
+(« Baked » / « Mixed » / « Realtime » de `Light.lightmapBakeType`, « Baked Global Illumination », « Lighting Data Asset ») et
+d'Unreal (« Static » / « Stationary » / « Movable », « Build Lighting »).
+
+| En-tête | Rôle |
+| --- | --- |
+| `shadows.hpp` | `LightBakeRole lightBakeRole(mobility, shadowMode)` : `kNone` (Realtime, mobilité `Dynamic` : jamais cuite), `kIndirect` (Mixed : direct en temps réel, rebonds cuits), `kFull` (Baked : `Static` ou `Stationary` en `ShadowMode::kBaked`, tout cuit) ; `BakedLightingState` (`kNone`, `kBaking`, `kLoaded`) ; `resolveShadowBehavior(mobility, mode, state)` : `ShadowBehavior::lights` faux pour une lumière Baked quand les données sont chargées (statut `kBaked`) et pour une lumière Realtime pendant la cuisson |
+| `light.hpp` | `LightManager::setBakedLighting(state)` / `bakedLighting()` : une lumière qui n'éclaire pas est envoyée vide (type 0), sans coût dans les shaders |
+| `baked_lighting.hpp` | `BakedLighting` (grille `IrradianceVolumeData` + sondes de reflet `ReflectionProbeData`), fichier « OGBL » v1 (`encode` / `decode` / `save` / `loadBakedLighting`, `std::expected`, docs/FORMATS.md), `addDirectLight` (direct d'une lumière Baked ajouté aux SH de chaque sonde visible), `GiBakeSettings`, `GiBake` (cuisson), `applyBakedLighting` (chargement) |
+| `gi_feature.hpp` | `GiFeature::create` accepte `dynamicUpdates = false` sans compute (G965) : rien n'est capturé, seules les données chargées sont lues ; `canCapture`, `reflectionProbeIds`, `GiStats::reflectionUpdates` |
+
+**Cuisson** (`GiBake::begin(gi, lights, settings)`, puis `update()` à chaque image jusqu'à `done()`, puis `finish()`) : hystérésis 0
+(chaque passe remplace la précédente), `bounces` passes de toute la grille (une passe = un rebond de plus, la grille de la passe d'avant
+éclaire les captures), puis chaque sonde de reflet capturée une fois, éclairée par la grille finale. Les lumières Realtime n'éclairent
+pas les captures (état `kBaking`). `finish` relit le GPU, ajoute le direct des lumières Baked (`addDirectLight`) et rétablit les
+réglages ; `kBusy` avant la fin, `kUnsupported` sans compute. Nombre d'images prévu : `plannedFrames()` (boîte de Cornell, 125 sondes,
+8 rebonds : 16 images ; 0,6 s en Vulkan, 1 s en OpenGL sur l'Intel Arc partagé, indicatif). **Déterministe** : même scène, même
+machine, même pilote → mêmes octets (vérifié) ; entre GPU ou pilotes, les arrondis des flottants peuvent différer (tolérance proposée :
+2/255 sur l'image, G972).
+
+**Direct des lumières Baked dans la grille** (choix d'A137, plutôt qu'un direct sans ombre) : pour chaque sonde, le lobe de la
+lumière (direction, `E × π × bande_k × Y_k`, convention de `mesh.frag`) est ajouté si la sonde voit la lumière d'après ses moments de
+Chebyshev (distance testée min(d, 0,98 × portée de la carte)) : pas de fuite derrière un mur, aucun coût en temps réel, mais un direct
+basse fréquence sans ombre nette (G971). Directionnelle, ponctuelle, projecteur (cône), rectangle et disque (fenêtre × facteur de
+forme) ; rien pour l'ambiante (déjà dans le ciel des captures).
+
+**Chargement** (`applyBakedLighting(gi, lights, data)`) : `dynamicUpdates = false`, `setVolumeData`, sondes de reflet ajoutées avec
+leurs données (taille et niveaux réglés sur le fichier), lumières en `kLoaded`. Aucune capture, compute non exigé.
+
+```cpp
+auto bake = GiBake::begin(*gi, lights, {.bounces = 4});       // gi : GiFeature avec setVolume / addReflectionProbe
+while (!bake->done()) { bake->update(); /* une image */ }
+auto data = bake->finish();                                    // BakedLighting
+(void)saveBakedLighting("scene.oglight", *data);
+// Plus tard, même sans compute :
+auto loaded = loadBakedLighting("scene.oglight");
+auto ids = applyBakedLighting(*gi, &lights, *loaded);         // gi créé avec dynamicUpdates = false
+```
+
+Application : `ApplicationSettings::bakeLighting` / option `--bake-lighting`, `Application::bakeLighting(file)`,
+`loadBakedLighting(file)`, `clearBakedLighting`, `bakingLighting` ; API simple : `Game::enableBakedLighting`,
+`Scene::bakedLighting(file)`, `Entity::setLightMode(LightMode::Baked | Mixed | Realtime)` (`src/app/README.md`).
+
+Limites (G970 à G976) : pas de lightmaps (UV2) ; direct cuit basse fréquence, sans ombre nette ; déterminisme vérifié sur une machine ;
+une scène par exécution de cuisson ; lumières Realtime absentes des données ; Metal non vérifié.
 
 ### Anticrénelage (M5 : REN-19)
 
@@ -550,8 +598,8 @@ pixel près, vérifié sur la capture de la démo).
 
 | Mobilité \ mode | `None` | `Baked` | `Dynamic` | `Cached` |
 | --- | --- | --- | --- | --- |
-| `Static` (rien ne change) | pas d'ombre | pas de cuisson (REN-16 absent) : **repli `Cached`**, statut `kBakedFallback` | toutes les casters redessinées à chaque mise à jour | fixe en cache, mobiles par-dessus |
-| `Stationary` (couleur seule) | pas d'ombre | repli `Cached`, `kBakedFallback` | idem | idem |
+| `Static` (rien ne change) | pas d'ombre | données cuites chargées (M10 L7) : **ni direct ni ombre en temps réel**, statut `kBaked` ; sans données : **repli `Cached`**, statut `kBakedFallback` (averti une fois) | toutes les casters redessinées à chaque mise à jour | fixe en cache, mobiles par-dessus |
+| `Stationary` (couleur seule) | pas d'ombre | comme `Static` : `kBaked` avec données, sinon repli `Cached`, `kBakedFallback` | idem | idem |
 | `Dynamic` (tout) | pas d'ombre | combinaison invalide : **repli `Dynamic`**, `kInvalidCombination` | idem | cache invalidé à chaque changement de la lumière |
 
 Une lumière `Static` qui bouge ou change de couleur, ou `Stationary` qui bouge, est une **violation** : comptée
