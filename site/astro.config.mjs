@@ -1,6 +1,6 @@
 // Site vitrine et wiki d'Orosmo (M14, WEB-01 et WEB-02 ; vitrine « Argile » au M15). Site statique : `npm run build`
 // écrit dist/, servi par nginx dans l'image Docker (Dockerfile). La vitrine (accueil, fonctionnalités, histoire,
-// installation, 404) est faite de pages Astro (src/pages/) ; la documentation reste Starlight, son accueil est /docs/. Hébergement : docs/QUESTIONS.md A74, docs/DEPLOIEMENT_SITE.md.
+// installation, 404, journal de développement) est faite de pages Astro (src/pages/) ; la documentation reste Starlight, son accueil est /docs/. Hébergement : docs/QUESTIONS.md A74, docs/DEPLOIEMENT_SITE.md.
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 
@@ -74,16 +74,6 @@ export default defineConfig({
         },
         { label: 'Référence', items: [{ autogenerate: { directory: 'reference' } }] },
         { label: 'Interne', collapsed: true, items: [{ autogenerate: { directory: 'interne' } }] },
-        // Journal de développement : une page par jalon (synthèse) et une par lot, un groupe par jalon, le plus récent en haut
-        // (site/README.md, « Journal de développement »).
-        {
-          label: 'Journal de développement',
-          collapsed: true,
-          items: [
-            { label: 'Présentation', link: '/journal/' },
-            { label: 'M10 · Éclairage avancé', items: [{ autogenerate: { directory: 'journal/m10' } }] },
-          ],
-        },
         {
           label: 'Projet',
           collapsed: true,

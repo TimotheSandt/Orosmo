@@ -1,30 +1,45 @@
 ---
 title: "M10 · Éclairage avancé"
 description: "Journal du jalon M10 (en cours) : ombres des ponctuelles, lumières de surface, réflexions écran, pénombre variable, objets lumineux, éclairage global, ombres dédiées et éclairage précalculé, avec images avant / après et mesures."
-sidebar:
-  order: 0
-  label: Synthèse du jalon
-  badge:
-    text: En cours
-    variant: note
+jalon: M10
+nom: Éclairage avancé
+libelle: Synthèse
+ordre: 0
+etat: en cours
+maj: 2026-12-10
+enBref:
+  - "Les ampoules et les lampes posées dans une pièce font maintenant de vraies ombres."
+  - "La lumière rebondit sur les murs : un mur rouge teinte le sol à côté de lui."
+  - "Le sol brillant reflète les objets, et les ombres deviennent floues en s'éloignant de l'objet."
+  - "Un objet qui brille éclaire ce qui l'entoure."
+apercu:
+  avant: ../../../assets/journal/m10/l6-gi-avant.webp
+  apres: ../../../assets/journal/m10/l6-gi-apres.webp
+  altAvant: "Une pièce ouverte, un mur rouge à gauche et un mur vert à droite, éclairée par une lampe : le sol et le fond restent blancs ou gris."
+  altApres: "La même pièce : le sol rosit près du mur rouge et le fond verdit près du mur vert, la lumière a rebondi."
+  avantNom: Sans rebonds
+  apresNom: Avec rebonds
+  legende: "Image du moteur, sans retouche : à droite, la lumière rebondit sur les murs colorés (lot L6)."
 ---
 
-import Comparaison from '../../../../components/doc/Comparaison.astro';
-import Mesures from '../../../../components/doc/Mesures.astro';
-import l1Avant from '../../../../assets/journal/m10/l1-ponctuelle-avant.webp';
-import l1Apres from '../../../../assets/journal/m10/l1-ponctuelle-apres.webp';
-import l2Avant from '../../../../assets/journal/m10/l2-surface-avant.webp';
-import l2Apres from '../../../../assets/journal/m10/l2-surface-apres.webp';
-import l3Avant from '../../../../assets/journal/m10/l3-ssr-avant.webp';
-import l3Apres from '../../../../assets/journal/m10/l3-ssr-apres.webp';
-import l4Avant from '../../../../assets/journal/m10/l4-pcss-avant.webp';
-import l4Apres from '../../../../assets/journal/m10/l4-pcss-apres.webp';
-import l5Avant from '../../../../assets/journal/m10/l5-lueur-avant.webp';
-import l5Apres from '../../../../assets/journal/m10/l5-lueur-apres.webp';
-import l6Avant from '../../../../assets/journal/m10/l6-gi-avant.webp';
-import l6Apres from '../../../../assets/journal/m10/l6-gi-apres.webp';
-import l8Avant from '../../../../assets/journal/m10/l8-dediee-avant.webp';
-import l8Apres from '../../../../assets/journal/m10/l8-dediee-apres.webp';
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import Mesures from '../../../components/journal/Mesures.astro';
+import l1Avant from '../../../assets/journal/m10/l1-ponctuelle-avant.webp';
+import l1Apres from '../../../assets/journal/m10/l1-ponctuelle-apres.webp';
+import l2Avant from '../../../assets/journal/m10/l2-surface-avant.webp';
+import l2Apres from '../../../assets/journal/m10/l2-surface-apres.webp';
+import l3Avant from '../../../assets/journal/m10/l3-ssr-avant.webp';
+import l3Apres from '../../../assets/journal/m10/l3-ssr-apres.webp';
+import l4Avant from '../../../assets/journal/m10/l4-pcss-avant.webp';
+import l4Apres from '../../../assets/journal/m10/l4-pcss-apres.webp';
+import l5Avant from '../../../assets/journal/m10/l5-lueur-avant.webp';
+import l5Apres from '../../../assets/journal/m10/l5-lueur-apres.webp';
+import l6Avant from '../../../assets/journal/m10/l6-gi-avant.webp';
+import l6Apres from '../../../assets/journal/m10/l6-gi-apres.webp';
+import l8Avant from '../../../assets/journal/m10/l8-dediee-avant.webp';
+import l8Apres from '../../../assets/journal/m10/l8-dediee-apres.webp';
+
+## Où en est le jalon
 
 Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Sept lots sur neuf sont fusionnés (L1 à L6, L8) ; L7 est
 en relecture (PR #89) ; L9 reste à faire : une démo comparée avec et sans chaque effet, et le coût GPU de chaque passe mesuré
@@ -54,7 +69,8 @@ sur la démo (Vulkan et OpenGL) et dans ses tests. C'est aussi ce qui rend les c
 ## Les lots en images
 
 Toutes les images sont des captures du moteur, sans retouche, rendues par l'API simple en 960 × 540 sous Vulkan (Intel Arc,
-Mesa 26.1.6), chacune avec et sans l'effet ; le curseur découvre l'image « après » depuis la droite.
+Mesa 26.1.6), chacune sans puis avec l'effet, même caméra et mêmes objets. Glissez le séparateur : à sa gauche l'image
+« avant », à sa droite l'image « après ».
 
 ### L1 · Ombres des lumières ponctuelles
 
