@@ -54,7 +54,7 @@ Le backend doit donner le même comportement observable qu'OpenGL : mêmes résu
 - Surface : `nativeWindow` nul = hors écran (image RGBA8 de `surface.size`) ; sinon la fenêtre est adoptée, pas détruite.
 - Repère commun : ligne 0 d'une texture en haut, viewport et ciseau depuis le haut, NDC y = +1 en haut, profondeur dans
   [0, 1], triangle anti-horaire = face avant.
-- Liaisons : 3 groupes de 8 liaisons, décalages dynamiques dans l'ordre des entrées, push constants jusqu'à 128 octets.
+- Liaisons : 3 groupes de 16 liaisons (OpenGL : emplacements de `rhi::flatBinding`), décalages dynamiques dans l'ordre des entrées, push constants jusqu'à 128 octets.
 - Shaders : la source est du GLSL 450 compilé en SPIR-V. Un backend qui consomme du SPIR-V met
   `Capabilities::spirvShaders = true`. Un autre langage (MSL, WGSL) demande une nouvelle valeur de `ShaderLanguage` et une
   traduction dans `src/rhi/shader_compiler.cpp`, à proposer d'abord dans `docs/QUESTIONS.md`.

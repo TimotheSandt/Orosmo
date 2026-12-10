@@ -71,6 +71,9 @@ struct ShIrradiance
     glm::vec3 evaluate(const glm::vec3 &normal) const noexcept;
     static ShIrradiance uniform(const glm::vec3 &radiance) noexcept;
 };
+// Base réelle des harmoniques sphériques d'ordre 2 dans la direction `n` (unitaire), même ordre que les coefficients (M10 L6 :
+// publique pour la projection des captures des sondes, probe_volume.hpp).
+std::array<float, 9> shBasis(const glm::vec3 &n) noexcept;
 // Projection d'un environnement, pondérée par l'angle solide de chaque texel. kInvalidArgument pour une image vide, ET pour une
 // image non vide trop petite pour résoudre les neuf coefficients (ex. 1 × 1). Pour un environnement uniforme,
 // `uniformEquirect(radiance)` (8 × 4 par défaut) convient.

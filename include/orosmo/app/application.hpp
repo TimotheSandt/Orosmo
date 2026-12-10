@@ -79,6 +79,8 @@ namespace orosmo::renderer
 class SceneRenderer;
 class ShadowFeature;
 class SsrFeature;
+class GiFeature;
+struct GiSettings;
 } // namespace orosmo::renderer
 namespace orosmo::ui
 {
@@ -309,6 +311,15 @@ class Application
     core::Result<renderer::SsrFeature *> enableReflections();
     void removeReflections();
     renderer::SsrFeature *reflections() noexcept; // nul sans `enableReflections`
+    // M10 L6 : éclairage global par sondes (REN-15, `renderer::GiFeature`). Créé et enregistré au premier appel, hors d'une image,
+    // ALLUMÉ : sans grille d'irradiance (`GiFeature::setVolume`) ni sonde de reflet (`addReflectionProbe`), l'image ne change pas.
+    // Placé avant les réflexions écran (refaites après lui, mêmes réglages, même état) pour qu'elles lisent ses sondes de reflet.
+    // Refusé (kUnsupported) sans compute. Ensuite, les dessins de la scène y sont rejoués à chaque image : l'API simple dessine
+    // alors chaque forme seule (pas d'instances, que les captures ne voient pas). `removeGlobalIllumination` le retire.
+    core::Result<renderer::GiFeature *> enableGlobalIllumination();
+    core::Result<renderer::GiFeature *> enableGlobalIllumination(const renderer::GiSettings &settings);
+    void removeGlobalIllumination();
+    renderer::GiFeature *globalIllumination() noexcept; // nul sans `enableGlobalIllumination`
 
     // ── Scène ─────────────────────────────────────────────────────────────────
     scene::World &world() noexcept;

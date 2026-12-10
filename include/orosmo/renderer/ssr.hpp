@@ -149,18 +149,22 @@ class SsrFeature final : public PostEffect
     SsrTrace lastTrace() const noexcept { return lastTrace_; }
     // Vrai si la dernière image a lu l'IBL du groupe 0 (repli des rayons perdus et part déjà reçue retirée).
     bool usedEnvironment() const noexcept { return usedEnvironment_; }
+    // M10 L6 : vrai si la dernière image a lu les sondes de reflet de l'éclairage global (GiFeature enregistré avant l'effet) :
+    // la part de l'environnement déjà reçue par le matériau les comprend là où elles couvrent le point.
+    bool usedProbes() const noexcept { return usedProbes_; }
 
   private:
     explicit SsrFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
-    core::Result<std::shared_ptr<ShaderProgram>> traceProgram(SsrTrace trace, bool environment);
+    core::Result<std::shared_ptr<ShaderProgram>> traceProgram(SsrTrace trace, bool environment, bool probes);
 
     SsrSettings settings_;
-    std::shared_ptr<ShaderProgram> programs_[2][2]; // [marche][avec IBL]
+    std::shared_ptr<ShaderProgram> programs_[2][2][2]; // [marche][avec IBL][avec les sondes de reflet (M10 L6)]
     std::shared_ptr<ShaderProgram> pyramidFromDepth_;
     std::shared_ptr<ShaderProgram> pyramidReduce_;
     SsrTrace lastTrace_ = SsrTrace::kLinear;
     bool usedEnvironment_ = false;
+    bool usedProbes_ = false;
 };
 
 } // namespace orosmo::renderer

@@ -16,6 +16,10 @@
 #endif
 // REN-21 : sorties auxiliaires (macros OROSMO_AOV_* : aovShaderDefines) ; sans elles, rien de plus que la couleur.
 #include "aov.glsl"
+#ifdef OROSMO_GI
+// M10 L6 (REN-15) : éclairage global par sondes (GiFeature) : l'ambiante devient l'irradiance de la grille, reflet des sondes.
+#include "gi.glsl"
+#endif
 #ifdef OROSMO_AOV_NORMALS
 #include "../include/orosmo/coords.glsl"
 #endif
@@ -146,9 +150,36 @@ vec4 lightContribution(int i)
     return vec4(0.0f);
 }
 
+#ifdef OROSMO_GI
+// Reflet des sondes de reflet pour un dessin réglé par Mesh::setSurface (rugosité, métal : bit 1 de shadowFlags, octets 1 et 2),
+// pondéré par la part spéculaire (approximation de Karis, comme le SSR sans IBL) ; rien pour les autres dessins.
+vec3 giSurfaceReflection(vec3 base, vec3 n, vec3 toEye)
+{
+    if ((shadowFlags & 2u) == 0u)
+    {
+        return vec3(0.0f);
+    }
+    float roughness = float((shadowFlags >> 8) & 255u) / 255.0f;
+    float metal = float((shadowFlags >> 16) & 255u) / 255.0f;
+    float cover;
+    vec3 probe = giReflection(crntPos, reflect(-toEye, n), roughness, cover);
+    vec3 f0 = mix(vec3(0.04f), base, metal);
+    return probe * cover * giEnvBrdfApprox(f0, roughness, max(dot(n, toEye), 1e-4f));
+}
+#endif
+
 vec4 fillRender()
 {
+#ifdef OROSMO_GI
+    // Dans la grille, l'ambiante est remplacée par la lumière indirecte captée par les sondes (fondu vers l'ambiante au bord).
+    vec3 giN = normalize(normal);
+    vec3 giToEye = normalize(camera.position - crntPos);
+    float giWeight;
+    vec3 giLight = giIrradiance(crntPos, giN, giToEye, giWeight);
+    vec4 l = vec4(mix(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, giLight, giWeight), 1.0f);
+#else
     vec4 l = vec4(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, 1.0f);
+#endif
 #ifdef OROSMO_FORWARD_PLUS
     const uint cluster = clusterIndexAt(crntPos);
 #ifdef OROSMO_CLUSTER_DEBUG
@@ -167,9 +198,16 @@ vec4 fillRender()
 #endif
 
 #ifdef OROSMO_TEXTURED
-    return vec4(texture(albedo, uv).rgb, 1.0f) * l;
+    vec3 base = texture(albedo, uv).rgb;
 #else
-    return vec4(color, 1.0f) * l;
+    vec3 base = color;
+#endif
+#ifdef OROSMO_GI
+    vec4 lit = vec4(base, 1.0f) * l;
+    lit.rgb += giSurfaceReflection(base, giN, giToEye);
+    return lit;
+#else
+    return vec4(base, 1.0f) * l;
 #endif
 }
 

@@ -149,6 +149,45 @@ Corrections après la CI et la revue revuo de la PR #88 : seuil du test de péno
 llvmpipe en change 30) ; `softSun.x` écrit aussi depuis la vue mobile des cascades ; `--soft-shadows` ignore la casse. Tests
 ciblés verts (`shadows-pcss` 4 cas, `M10-L4` API simple, options de la démo) et `make check` vert.
 
+## M10 lot L6 : éclairage global par sondes (REN-15, A136)
+
+Branche `feat/M10-L6-gi-sondes` (depuis `milestone/M10`), 2026-12-09. Linux x64, g++ 13.3, Mesa (Xe KMD), Intel Arc, OpenGL 4.6 et
+Vulkan 1.3. **Décision de l'auteur : option A (2026-12-09)** : éclairage global dynamique par grille de sondes, sans matériel de ray
+tracing. **REN-15 : reste Partiel, à valider** (réflexions écran en L3, grille d'irradiance et sondes de reflet ici ; « Fait »
+après l'accord de l'auteur : A136, point 8 à trancher). Choix à confirmer : A136 ; limites : G960 à G968 (G862 et G916 mis à jour).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Grille d'irradiance : placement, indices, interpolation, poids de visibilité | Fait | `include/orosmo/renderer/probe_volume.hpp`, `src/renderer/probe_volume.cpp` (`IrradianceVolumeLayout`, `sampleIrradianceVolume`, `chebyshevVisibility`, `blendWeight`) ; suite `renderer/probe-volume` (`tests/renderer/probe_volume_tests.cpp`, 9 cas sans GPU) : « Irradiance volume layout » (placement déterministe, indices, refus), « Chebyshev visibility », « Volume sampling » (trilinéaire, fondu hors de la boîte, sondes vides ignorées, un mur cache la sonde derrière lui) |
+| Irradiance en SH d'ordre 2, moments de distance octaédriques 8 × 8, hystérésis | Fait | `projectProbeCapture`, `blendProbe`, `giOctEncode` / `giOctDecode` ; cas « Probe captures » (aller-retour octaédrique, directions des faces, angles solides = 4π), « Probe projection » (ciel uniforme, environnement à moitié rouge identique à la projection de l'IBL, moments), « Hysteresis », « Visibility atlas » (bordures) ; GPU : `shaders/rhi/gi_project.comp` (même calcul, groupes de travail par sonde et par tâche) |
+| Captures raster à budget par image (six vues, éclairage direct, ombres, grille précédente, émission) | Fait | `src/renderer/gi_feature.cpp` (`GiFeature`, passes `gi.capture`, `gi.project`), `shaders/rhi/gi_capture.vert/frag`, `gi_sky.vert/frag` ; `RenderFeature::wantsSceneGeometry`, `FrameResources::geometry` (`scene_renderer.cpp`) |
+| Lecture par les matériaux, repli hors de la grille | Fait | `shaders/rhi/gi.glsl` (`giIrradiance`, `giReflection`), `mesh.frag`, `mesh_pbr.frag`, `ibl.glsl` (`iblShadeWeighted`) ; sans grille : expressions d'avant |
+| Boîte de Cornell rouge et verte (Vulkan et OpenGL) | Fait | `tests/renderer/gi_tests.cpp`, suite `renderer/gi/gpu` : le sol près du mur rouge devient plus rouge que vert, près du mur vert l'inverse ; grille vide ou plugin éteint : image identique à celle sans plugin ; aller-retour `readVolumeData` → `encodeIrradianceVolume` → `setVolumeData` : même image ; validation 0 |
+| Mur épais sans fuite | Fait | même suite, cas « GI thick wall » : seule source, un objet lumineux (`setGlow`) d'un côté d'un mur de 0,4 m ; pièce éclairée au pied du mur ≥ 10/255, pièce sombre ≤ 3/255 ; sondes de la pièce sombre à 0 |
+| Sondes de reflet (cartes octaédriques préfiltrées par rugosité, projection dans la boîte, repli IBL) | Fait | `ReflectionProbeDesc`, `boxProjectedDirection`, `reflectionProbeWeight`, `shaders/rhi/gi_reflection_filter.comp`, passes `gi.reflection.capture` et `gi.reflection.filter` ; cas « GI reflection probe » : la sphère miroir (PBR, ciel bleu de l'IBL) reflète la pièce orange et non le ciel ; relue, encodée et rechargée : même image |
+| SSR : rayons perdus vers les sondes de reflet | Fait | `shaders/rhi/post/ssr.frag` (`OROSMO_GI`), `SsrFeature::traceProgram(…, probes)` (`src/renderer/post/ssr.cpp`) ; suites `renderer/ssr*` vertes |
+| Objets lumineux qui éclairent (L5, REN-43) | Fait (par la grille) | émission PBR et `setGlow` captées par `gi_capture.frag` ; cas « GI thick wall » (objet lumineux) |
+| Sauvegarde et chargement (pour L7) | Fait | `saveIrradianceVolume` / `loadIrradianceVolume` (« OGIV » v1), `saveReflectionProbe` / `loadReflectionProbe` (« OGIR » v1), `std::expected` ; cas « Serialization » (octets et fichiers, fichiers abîmés refusés) ; aucun outil de précalcul (L7) |
+| Capacités (règle 11) | Fait | `GiFeature::supports` (compute) ; `create` rend `kUnsupported` sans compute ; RHI : 16 liaisons par groupe (`rhi::flatBinding`, `include/orosmo/rhi/types.hpp`), suite `rhi/shader` (`tests/rhi/shader_compiler_tests.cpp` : liaisons hautes, tableau à cheval refusé) |
+| Façade et API simple | Fait | `Application::enableGlobalIllumination` / `removeGlobalIllumination` / `globalIllumination` ; `Scene::irradianceVolume`, `Scene::reflectionProbe`, `Game::enableGlobalIllumination(GlobalIlluminationQuality)`, `setGlobalIllumination`, `globalIllumination` ; `tests/app/simple_gi_tests.cpp` (suite `app/simple/gpu`, 2 cas, OpenGL et Vulkan) : sans demande rien n'est ajouté (image identique, écart 0) ; demandé sans grille, même image (±1) ; avec grille, le sol rosit près d'un mur rouge (rouge − vert : +186 000 sur l'image) ; éteint, l'image d'avant (±1) ; `detach` retire le plugin |
+| Désactivé par défaut (règle 2) | Fait | rien d'enregistré sans demande ; démo inchangée : `apps/demo/bin/debug/main --headless --capture` (Vulkan : « Vulkan validation: 0 error/warning message(s) ») et `--api opengl` (aucun message) : `scene.png` identique au pixel (écart max 0) à celle du binaire de L1 ; `ui.png` ne diffère que par la mémoire RSS affichée (un chiffre) |
+| Coût GPU mesuré | Fait | cas « GI GPU cost » (minuteries GPU du profileur, release, 8 sondes × 6 × 16², 6 dessins ; le verdict porte sur les passes exécutées, un temps nul est rapporté « mesure indisponible », comme sous ASan en CI ; garde RAII du fournisseur de minuteries) : **Vulkan** : captures 0,21 ms, projection 0,65 ms, capture d'une sonde de reflet 0,12 ms, préfiltrage 0,70 à 1,38 ms (scène 0,09 ms) ; **OpenGL** : captures 4,1 à 5,6 ms (19 ms avant l'envoi des push constants une fois par face, G962), projection non isolée par les requêtes de temps (0,0005 ms lu, comme G921), reflet 0,61 ms, préfiltrage 0,90 à 1,16 ms (scène 0,28 ms) |
+| Documentation | Fait | `src/renderer/README.md` (« Éclairage global par sondes »), `src/rhi/README.md`, `docs/RHI.md`, `docs/ADD_A_BACKEND.md` ; site : `guides/rendu-3d/eclairage-global.md` (nouveau), `guides/rendu-3d/environnement-ibl.md`, `guides/application/api-simple.mdx`, `reference/api-simple.md`, `interne/renderer.md`, `interne/rhi.md`, `interne/ajouter-un-backend.md` ; `site/src/data/etat.json` régénéré (`node scripts/etat.mjs` : Fait 69, Partiel 47, Absent 34) |
+
+Commandes (Linux) : `make all-debug` sans avertissement ; tests du lot (construits sous le verrou, exécutés à part) :
+`--test-suite='renderer/gi/gpu,renderer/probe-volume'` **13 / 13 cas** (2807 assertions), cas `*M10-L6*` (API simple) **2 / 2**,
+`rhi/shader`, `renderer/ssr*`, IBL et `*M10-L3*` **30 / 30** ; suite complète avant la fusion de `origin/milestone/M10`
+(`5c457f35`, noms de l'API) : **1320 / 1320 cas** (443 931 assertions, 1 ignoré) ; après la fusion, cas `*M10*` et `GI *` : 9 / 9 ;
+`make check` vert (363 fichiers, 0 violation de couche, 0 infraction d'isolation, 163 en-têtes autonomes). ASan + UBSan et suite
+complète après la fusion : **non lancés en local** (règle de l'auteur du 2026-12-09 : la CI à cinq plateformes les fait et fait foi).
+Formatage : `clang-format` 23.1.5 (paquet pip, dans le dossier temporaire) appliqué aux seules lignes modifiées (`git clang-format`) ;
+shaders à la main (lignes ≤ 140).
+Corrections de la revue de la PR #86 (2026-12-09) : constante `kPi` inutilisée retirée (clang `-Wunused-const-variable`, macOS ;
+clang absent ici, vérification manuelle des constantes des fichiers du lot) ; garde contre `normalize(vec3(0))` dans `giIrradiance`
+et `sampleIrradianceVolume` (cas « Volume sampling » : échantillon sur une sonde, fini) ; cas « GI GPU cost » indépendant d'un temps
+positif. Tests relancés : `renderer/probe-volume` 9 / 9, `renderer/gi/gpu` 4 / 4, `*M10-L6*` 2 / 2, `renderer/ssr*` 9 / 9 (Vulkan et
+OpenGL) ; `make check` vert.
+
 ## M15 : site vitrine et documentation (A78, A114)
 
 Branche `feat/M15-site` (depuis `feat/API-28-29-integration`), 2026-12-04. Linux, Node 24.20.0, npm 11.19.0, Docker,

@@ -71,14 +71,19 @@ résultats, mêmes codes d'erreur, mêmes validations. Ce qui s'en déduit des e
 
 ### 1.4 Groupes de liaison
 
-`include/orosmo/rhi/types.hpp` : `kGroupCount = 3` (0 image, 1 matériau / passe, 2 objet), `kBindingsPerGroup = 8`,
-`kPushConstantBinding = kGroupCount * kBindingsPerGroup` (= 24). `BindGroupDesc` = liste de `BindGroupEntry` (`binding`, `type`
+`include/orosmo/rhi/types.hpp` : `kGroupCount = 3` (0 image, 1 matériau / passe, 2 objet), `kBindingsPerGroup = 16` (8 avant
+M10 L6), dont `kLowBindingsPerGroup = 8` liaisons « basses » (0 à 7) ; `kPushConstantBinding = kGroupCount * kLowBindingsPerGroup`
+(= 24) ; `kFlatBindingCount = 49` emplacements plats OpenGL (0 à 48). `BindGroupDesc` = liste de `BindGroupEntry` (`binding`, `type`
 parmi `BindingType`, tampon + `offset` + `size`, `dynamicOffset`, texture + `sampler`, `mipLevel` pour les images de stockage).
 
 - groupe = `set`, liaison = `binding` du GLSL 450 ; `setBindGroup(slot, group, dynamicOffsets)` consomme une valeur de
   `dynamicOffsets` par entrée `dynamicOffset`, **dans l'ordre des entrées**.
-- Push constants : jusqu'à `Capabilities::maxPushConstantSize` (128 octets) ; émulés par un UBO sur OpenGL (binding 24).
-- Traduction OpenGL : emplacement plat = `groupe * 8 + binding` (UBO, SSBO, unités de texture, unités d'image). Vulkan : un
+- Push constants : jusqu'à `Capabilities::maxPushConstantSize` (128 octets) ; émulés par un UBO sur OpenGL, à l'emplacement plat
+  `kPushConstantBinding` (24).
+- Traduction OpenGL : emplacement plat = `rhi::flatBinding(groupe, binding)` (UBO, SSBO, unités de texture, unités d'image) :
+  `groupe * 8 + binding` pour les liaisons 0 à 7 (0 à 23, comme avant M10 L6), puis l'UBO des push constants (24), puis
+  `25 + groupe * 8 + (binding - 8)` pour les liaisons 8 à 15 (25 à 48). Ne pas recalculer la formule : appeler `flatBinding`, et
+  réserver `kFlatBindingCount` emplacements (voir `docs/RHI.md`). Vulkan : un
   `VkDescriptorSet` par groupe, disposition **tirée de la réflexion SPIR-V du shader** (`ShaderInterface`), tampons dynamiques.
   Metal : tables d'arguments ou liaisons directes générées par SPIRV-Cross (docs/03 §4) ; **à vérifier**.
 - Les liaisons se prennent en compte au dessin ou au dispatch : l'ordre `setPipeline` / `setBindGroup` est libre (Vulkan l'impose par
@@ -238,7 +243,7 @@ les messages d'**erreur** et d'**avertissement**. La cible est **0 message**, su
 - [ ] `Capabilities` remplie honnêtement ; `spirvShaders` correct ; capacités optionnelles lues, pas supposées.
 - [ ] Table de formats (`<x>_translate.hpp`) couvrant tous les `Format` du RHI, ou refus explicite avec `kUnsupported`.
 - [ ] Repère A26 : lignes 0 en haut, viewport / ciseau depuis le haut, y = +1 en haut, profondeur [0, 1], sens des faces.
-- [ ] 3 groupes x 8 liaisons ; décalages dynamiques dans l'ordre des entrées ; push constants jusqu'à 128 octets.
+- [ ] 3 groupes x 16 liaisons (`kBindingsPerGroup`) ; décalages dynamiques dans l'ordre des entrées ; push constants jusqu'à 128 octets.
 - [ ] Handles périmés refusés ; libération différée correcte (aucune fuite : `DeviceStats` revient à 0 à l'arrêt).
 - [ ] Surface hors écran ET fenêtre ; `beginFrame` renvoie `kBusy` pour une taille nulle ; `resize` et `setVSync`.
 - [ ] Validation native à 0 message sur toute la suite ; `validationErrorCount()` fonctionne.

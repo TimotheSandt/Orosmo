@@ -70,9 +70,9 @@ class RenderGraphBuilder
     }
 
     // Ajoute une liaison au groupe 0 de l'image (caméra 0, lumières 1, FrameData 2 sont au renderer ; liaisons
-    // kFirstFeatureFrameBinding à 7 : plugins). Liée à la passe de scène et à toute passe qui utilise `ctx.frame()->group`, pour
-    // cette image. Refusée (kInvalidArgument) hors de [kFirstFeatureFrameBinding, rhi::kBindingsPerGroup), déjà prise, ou sans
-    // renderer qui l'accepte. Exemple : les tampons de clusters du forward+ (liaisons 3 et 4).
+    // kFirstFeatureFrameBinding à rhi::kBindingsPerGroup - 1, soit 15 depuis M10 L6 : plugins). Liée à la passe de scène et à toute passe
+    // qui utilise `ctx.frame()->group`, pour cette image. Refusée (kInvalidArgument) hors de [kFirstFeatureFrameBinding,
+    // rhi::kBindingsPerGroup), déjà prise, ou sans renderer qui l'accepte. Exemple : les tampons de clusters du forward+ (liaisons 3 et 4).
     static constexpr std::uint32_t kFirstFeatureFrameBinding = 3;
     core::Result<> addFrameBinding(const rhi::BindGroupEntry &entry)
     {
@@ -156,6 +156,9 @@ class RenderFeature
     // REN-19 : vrai si ce plugin veut une caméra décalée d'un sous-pixel à chaque image (suite de Halton du renderer, en mode
     // `JitterMode::kAuto`), comme un mode de mise à l'échelle temporel. Lu à `beginFrame` ; faux par défaut (aucun décalage).
     virtual bool wantsJitter() const noexcept { return false; }
+    // M10 L6 : vrai si ce plugin rejoue la géométrie de l'image dans ses propres vues (`FrameResources::geometry`, ex. les captures
+    // des sondes d'éclairage global). Lu à `beginFrame` ; faux par défaut : le renderer ne garde rien de plus.
+    virtual bool wantsSceneGeometry() const noexcept { return false; }
     // A75.3 : définitions de préprocesseur que ce plugin demande aux programmes de maillage (ex. OROSMO_FORWARD_PLUS). Réunies par
     // `SceneRenderer::shaderDefines()`, dans l'ordre d'enregistrement des plugins ; aucune par défaut.
     virtual std::vector<Define> shaderDefines() const { return {}; }

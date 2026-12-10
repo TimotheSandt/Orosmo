@@ -385,6 +385,15 @@ enum class ReflectionQuality : std::uint8_t
     High,   // 64
 };
 
+// M10 L6 : light that bounces (`Game::enableGlobalIllumination`). The probes of the volume see the scene a few at a time, each
+// picture : the more probes per picture and the finer their views, the faster the light follows what moves, and the dearer.
+enum class GlobalIlluminationQuality : std::uint8_t
+{
+    Low,    // 4 probes per picture, views of 8 × 8 pixels
+    Medium, // 8 probes, 16 × 16
+    High,   // 16 probes, 16 × 16
+};
+
 enum class ShadowQuality : std::uint8_t
 {
     Low,    // short range, small pictures of the shadows : weak machines
@@ -1732,6 +1741,19 @@ class Scene
     void setLightSize(Entity light, float width, float height); // `Entity::setLightSize`
     void setTwoSided(Entity light, bool twoSided);              // `Entity::setTwoSided`
     void placeCamera(Vec3 position, Vec3 lookingAt);
+    // M10 L6 : where light bounces, with `game.enableGlobalIllumination()` (Blender's Irradiance Volume, Unity's Light Probe Group
+    // and Adaptive Probe Volumes, Godot's VoxelGI / LightmapGI, Unreal's Volumetric Lightmap). The box from `from` to `to` is filled
+    // with light probes `spacing` metres apart (the same grid on every machine) ; inside it, what the lights, the glowing objects
+    // and the sky give to the walls around is given back to the objects near them : a white floor beside a red wall turns pink,
+    // the light of a lamp reaches the corners it does not see. Thick walls (as thick as a fifth of the spacing at least) keep the
+    // light on their side. Outside the box, the ambient light, as before. One per scene : another call replaces it ; spacing 0
+    // removes it. Up to 32768 probes.
+    void irradianceVolume(Vec3 from, Vec3 to, float spacing = 1.0f);
+    // M10 L6 : a reflection probe (Unity's Reflection Probe, Blender's Reflection Cubemap, Godot's ReflectionProbe) : at
+    // `position`, it sees the whole scene around it, and the shiny objects (`Shape::roughness`) inside the box of `size` metres
+    // centred on it reflect that instead of nothing (or the sky) : what is not on the screen too. Up to 8 per scene ; refreshed
+    // one per picture, with `game.enableGlobalIllumination()`.
+    void reflectionProbe(Vec3 position, Vec3 size);
 
     // ── Keyboard, mouse, gamepad ──
     // Down : held. Pressed / released : true once, on the change ; in `fixedUpdate`, each is seen by exactly one step.
@@ -2196,6 +2218,14 @@ class Game
     // Shown or not (after `enableReflections` ; any time, from the main thread). Strength : 1 by default, 0 none, more : stronger.
     Game &setReflections(bool on);
     Game &setReflectionStrength(float strength);
+    // M10 L6 : light that bounces off what it lights (global illumination), in the boxes of `Scene::irradianceVolume`, and the
+    // reflection probes of `Scene::reflectionProbe`. Before `run` / `attach` (each shape is then drawn alone : one draw call per
+    // shape ; what the scene draws itself, such as `heightPlane`, is not seen by the probes). Off by default ; nothing changes
+    // in a scene without a volume nor a probe. Needs compute shaders (the warning says so without them).
+    Game &enableGlobalIllumination(GlobalIlluminationQuality quality = GlobalIlluminationQuality::Medium);
+    // Shown or not (after `enableGlobalIllumination` ; any time, from the main thread).
+    Game &setGlobalIllumination(bool on);
+    bool globalIllumination() const noexcept { return giAsked_ && giOn_; }
     bool reflections() const noexcept { return reflectionsAsked_ && reflectionsOn_; }
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
     // Smooth display of what `fixedUpdate` moves (default : on). At most one step of delay on the picture.
@@ -2721,6 +2751,15 @@ class Game
     ReflectionQuality reflectionQuality_ = ReflectionQuality::Medium;
     float reflectionStrength_ = 1.0f;
     void applyReflections();
+    bool giAsked_ = false; // M10 L6 : `enableGlobalIllumination`
+    bool giOn_ = true;
+    bool giAdded_ = false; // added to the application by `attach` (removed at `detach`)
+    GlobalIlluminationQuality giQuality_ = GlobalIlluminationQuality::Medium;
+    const void *giScene_ = nullptr;            // the scene whose volume and probes were given last
+    std::uint64_t giRevision_ = 0;             // and their revision
+    std::vector<std::uint32_t> giReflections_; // the probes given (ids of the renderer)
+    void applyGlobalIllumination(Scene &scene);
+    bool shapesAlone() const;         // drawn one by one : auxiliary outputs (G692) or global illumination (its captures)
     void prepareShapes(Scene &owner); // API-26 : warm-up of the shapes, before `start`
 
     // API-27 (simple_prepare.cpp) : preparations of scenes, by name ; the thread of each reads the files, `pumpPreparations`

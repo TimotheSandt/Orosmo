@@ -17,6 +17,11 @@
 #ifdef OROSMO_IBL
 #include "ibl.glsl"
 #endif
+#ifdef OROSMO_GI
+// M10 L6 (REN-15) : éclairage global par sondes (GiFeature) : ambiante et diffus de l'IBL remplacés par la grille, spéculaire de
+// l'environnement remplacé par les sondes de reflet (dans ibl.glsl avec l'IBL, approximation de Karis sans elle).
+#include "gi.glsl"
+#endif
 #include "aov.glsl"
 #ifdef OROSMO_AOV_NORMALS
 #include "../include/orosmo/coords.glsl"
@@ -232,9 +237,24 @@ void main()
     s.roughness = roughness;
     // Ambiante : diffuse seulement, sans réflexion (l'IBL l'ajoute) ; un métal pur n'y renvoie rien.
     s.ambientResponse = base.rgb * (1.0 - metallic) * occlusion;
+#ifdef OROSMO_GI
+    float giWeight;
+    vec3 giLight = giIrradiance(crntPos, s.n, s.v, giWeight);
+    vec3 color = mix(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, giLight, giWeight) * s.ambientResponse;
+#ifdef OROSMO_IBL
+    color += iblShadeWeighted(crntPos, s.n, s.v, s.albedo, s.metallic, s.roughness, occlusion, 1.0 - giWeight);
+#else
+    {
+        float cover;
+        vec3 probe = giReflection(crntPos, reflect(-s.v, s.n), s.roughness, cover);
+        color += probe * cover * giEnvBrdfApprox(baseReflectance(s.albedo, s.metallic), s.roughness, max(dot(s.n, s.v), 1e-4)) * occlusion;
+    }
+#endif
+#else
     vec3 color = lights.AmbientLightColor.rgb * lights.AmbientLightStrength * s.ambientResponse;
 #ifdef OROSMO_IBL
     color += iblShade(crntPos, s.n, s.v, s.albedo, s.metallic, s.roughness, occlusion); // sondes relatives, comme crntPos
+#endif
 #endif
 #ifdef OROSMO_FORWARD_PLUS
     const uint cluster = clusterIndexAt(crntPos);
