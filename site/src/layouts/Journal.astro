@@ -1,9 +1,10 @@
 ---
 // Gabarit du journal de développement (site/README.md, « Journal de développement ») : une partie de la vitrine (charte
-// « Argile », CHARTE.md), hors de la documentation. Barre latérale à lui : le journal seul, par jalon puis par lot. Sur écran
-// étroit, elle devient un sommaire repliable au-dessus du texte.
+// « Argile », CHARTE.md), hors de la documentation. Barre latérale à lui : le journal seul, du jalon le plus récent au plus
+// ancien ; un jalon à lots (M10…) a son groupe, avec sa synthèse et ses lots ; les jalons sans lots (d'avant M10) sont une
+// seule liste, « Jalons précédents », un lien par jalon. Sur écran étroit, elle devient un sommaire repliable au-dessus du texte.
 import Vitrine from './Vitrine.astro';
-import { jalons, adresse, pastille } from '../data/journal';
+import { jalons, adresse, ancre, pastille } from '../data/journal';
 import '../styles/vitrine/journal.css';
 
 interface Props {
@@ -15,6 +16,8 @@ interface Props {
 
 const { title, description, courant } = Astro.props;
 const groupes = await jalons();
+const avecLots = groupes.filter((g) => g.aDesLots);
+const sansLots = groupes.filter((g) => !g.aDesLots);
 ---
 
 <Vitrine title={title} description={description} bodyClass="page-journal">
@@ -26,9 +29,9 @@ const groupes = await jalons();
           Journal de développement
         </a>
         {
-          groupes.map((g) => (
-            <section class="journal__groupe" aria-labelledby={`nav-${g.jalon}`}>
-              <h2 id={`nav-${g.jalon}`}>
+          avecLots.map((g) => (
+            <section class="journal__groupe" aria-labelledby={`nav-${ancre(g.jalon)}`}>
+              <h2 id={`nav-${ancre(g.jalon)}`}>
                 {g.jalon} · {g.synthese.data.nom}
               </h2>
               <ol role="list">
@@ -45,6 +48,25 @@ const groupes = await jalons();
               </ol>
             </section>
           ))
+        }
+        {
+          sansLots.length > 0 && (
+            <section class="journal__groupe" aria-labelledby="nav-precedents">
+              <h2 id="nav-precedents">Jalons précédents</h2>
+              <ol role="list">
+                {sansLots.map((g) => (
+                  <li>
+                    <a href={adresse(g.synthese)} aria-current={courant === adresse(g.synthese) ? 'page' : undefined}>
+                      {g.jalon} · {g.synthese.data.nom}
+                    </a>
+                    {g.synthese.data.etat !== 'terminé' && (
+                      <span class:list={['pill', pastille(g.synthese.data.etat)]}>{g.synthese.data.etat}</span>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )
         }
       </nav>
     </details>
