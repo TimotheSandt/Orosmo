@@ -95,7 +95,7 @@ Impact impactOf(const LightmapScene &scene, const BvhHit &hit, const glm::vec3 &
     const glm::vec3 unit = n / length;
     impact.front = glm::dot(unit, direction) < 0.0f;
     impact.usable = impact.front || impact.material->doubleSided;
-    impact.normal = impact.front ? unit : -unit;
+    impact.normal = impact.front ? unit : negated(unit);
     return impact;
 }
 

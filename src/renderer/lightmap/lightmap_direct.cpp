@@ -67,7 +67,7 @@ float spotCone(const Light &light, const glm::vec3 &toLight) noexcept
     {
         return 0.0f;
     }
-    const float angle = glm::dot(light.direction / length, -toLight);
+    const float angle = glm::dot(light.direction / length, negated(toLight));
     const float width = light.innerCone - light.outerCone;
     if (std::abs(width) > 1e-6f)
     {
@@ -110,7 +110,7 @@ glm::vec3 pointOrSpot(const LightmapLight &source, const TriangleBvh &bvh, const
     // Source sphérique vue comme un disque face au point : part visible pondérée par le cosinus du récepteur.
     glm::vec3 t;
     glm::vec3 b;
-    orthonormalBasis(-toLight, t, b);
+    orthonormalBasis(negated(toLight), t, b);
     float total = 0.0f;
     float seen = 0.0f;
     for (std::uint32_t i = 0; i < samples; ++i)
@@ -143,7 +143,7 @@ glm::vec3 directional(const LightmapLight &source, const TriangleBvh &bvh, const
     {
         return glm::vec3(0.0f);
     }
-    const glm::vec3 toSun = -propagation / length;
+    const glm::vec3 toSun = negated(propagation) / length;
     const float cosine = glm::dot(r.normal, toSun);
     if (!(cosine > 0.0f))
     {

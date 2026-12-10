@@ -1163,7 +1163,8 @@ TEST_SUITE("lightmap/tracer")
         CHECK(invalid > 0);
         CHECK(invalid < static_cast<int>(points.size()) / 4);
         // Somme figée, comme celle du direct : la même sur toutes les plateformes (règle 9) ; un écart est un bug de déterminisme.
-        CHECK(hash.value() == 0x811e1ccbf66b03e6ull);
+        // Vérifiée avec glm 0.9.9 (apt, Linux) et glm 1.0.3 (vcpkg, Windows et macOS), après la correction du signe du zéro (G1013).
+        CHECK(hash.value() == 0xae4a9082193eebb8ull);
 
         // Le point i seul : direct + indirect hors de la cuisson donnent la même valeur ; une autre graine change le résultat.
         const rd::TriangleBvh bvh = tracerFor(scene);
@@ -1172,6 +1173,23 @@ TEST_SUITE("lightmap/tracer")
         CHECK((alone.valid ? 1 : 0) == serial.validity[300]);
         settings.seed = 1;
         CHECK(std::memcmp(serial.radiance.data(), bake(nullptr).radiance.data(), serial.radiance.size() * sizeof(glm::vec3)) != 0);
+        settings.seed = 0x5eed;
+
+        // Signe du zéro sans effet (G1013) : `-v` sur un vecteur glm donne -0 avec glm 0.9.9 (Linux) et +0 avec glm 1.0 (Windows,
+        // macOS). Un repère tiré de copysign(1, n.z) tournait alors d'un demi-tour pour une normale (±1, ±0, ±0) : autres directions.
+        // Points libres (en l'air), normales horizontales le long de x avec des zéros +0 puis -0 : mêmes octets.
+        std::vector<rd::LightmapSurfacePoint> positiveZeros(points.end() - 32, points.end());
+        std::vector<rd::LightmapSurfacePoint> negativeZeros = positiveZeros;
+        for (std::size_t i = 0; i < positiveZeros.size(); ++i)
+        {
+            const float x = i % 2 == 0 ? 1.0f : -1.0f;
+            positiveZeros[i].normal = glm::vec3(x, 0.0f, 0.0f);
+            negativeZeros[i].normal = glm::vec3(x, -0.0f, -0.0f);
+        }
+        const Baked positive = bakePoints(scene, positiveZeros, settings);
+        const Baked negative = bakePoints(scene, negativeZeros, settings);
+        CHECK(std::memcmp(positive.radiance.data(), negative.radiance.data(), positive.radiance.size() * sizeof(glm::vec3)) == 0);
+        CHECK(positive.validity == negative.validity);
 
         // 0 rebond : exactement le direct de L7c-3, octet pour octet, point par point.
         settings.seed = 0x5eed;
