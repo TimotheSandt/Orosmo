@@ -74,6 +74,16 @@ export default defineConfig({
         },
         { label: 'Référence', items: [{ autogenerate: { directory: 'reference' } }] },
         { label: 'Interne', collapsed: true, items: [{ autogenerate: { directory: 'interne' } }] },
+        // Journal de développement : une page par jalon (synthèse) et une par lot, un groupe par jalon, le plus récent en haut
+        // (site/README.md, « Journal de développement »).
+        {
+          label: 'Journal de développement',
+          collapsed: true,
+          items: [
+            { label: 'Présentation', link: '/journal/' },
+            { label: 'M10 · Éclairage avancé', items: [{ autogenerate: { directory: 'journal/m10' } }] },
+          ],
+        },
         {
           label: 'Projet',
           collapsed: true,
