@@ -11,7 +11,13 @@
 // Schéma 1 d'un objet (docs : site/ « Objets et groupes en fichiers ») :
 //   { "version": 1, "name": "hero", "mesh": "hero.glb" | "shape": "cube|sphere|plane",
 //     "material": { "texture": "albedo.png", "textureMode": "override|fallback", "tint": [r,g,b,a],
-//                   "glow": { "color": [r,g,b], "strength": 4 } }, "scale": [x,y,z],          (`glow` : API-40, facultatif)
+//                   "glow": { "color": [r,g,b], "strength": 4, "emissiveLighting": true },   (`glow` : API-40 ; `emissiveLighting` : A133)
+//                   "clearcoat": { "factor": 1, "roughnessFactor": 0.1 }, "sheen": { "colorFactor": [r,g,b], "roughnessFactor": 0.5 },
+//                   "transmission": { "factor": 1 }, "volume": { "thicknessFactor": 0.2, "attenuationDistance": 1, "attenuationColor": [r,g,b] },
+//                   "ior": 1.5, "parallax": { "heightMap": "h.png", "heightScale": 0.02, "parallaxMinSteps": 8, "parallaxMaxSteps": 32 } },
+//     "scale": [x,y,z],
+//     (M10 bis L3 : clearcoat à ior = facteurs des extensions glTF de Khronos, sans le préfixe de l'extension ; ils remplacent ceux
+//     de chaque matériau du modèle ; `parallax` n'existe que dans ces fichiers. Données seulement : le rendu vient en M10 bis L8 et L9)
 //     "lod": [ { "mesh": "hero_lod1.glb", "distance": 20 } ], "autoLod": { "ratios": [0.5, 0.25], "distances": [20, 60], "error": 0.01 },
 //     "shadow": { "cast": true, "mode": "ordinary|dedicated", "importance": "hero|normal|minor", "maxDistance": 80, "static": false,
 //                 "receive": true, "lod": [ ... ], "autoLod": { ... } },   (`receive` : API-24, facultatif, défaut true)
@@ -40,6 +46,7 @@ namespace orosmo::assets
 
 inline constexpr int kObjectSchemaVersion = 1;
 inline constexpr int kMaxGroupDepth = 8; // groupes imbriqués
+inline constexpr int kMaxParallaxSteps = 256; // M10 bis L3 : borne de `parallaxMinSteps` / `parallaxMaxSteps`
 
 enum class ShapeKind : std::uint8_t
 {
@@ -95,7 +102,67 @@ struct GlowDesc
 {
     std::optional<core::Vec3> color;  // composantes >= 0 ; absente : blanc
     std::optional<float> strength;    // >= 0 ; absente : 1
+    std::optional<bool> emissiveLighting; // A133 (M10 bis L3) : la lueur éclaire les autres objets (`Entity::setEmissiveLighting`)
     bool operator==(const GlowDesc &) const = default;
+};
+
+// M10 bis L3 (REN-12a) : réglages d'extensions de matériau glTF, noms de Khronos sans le préfixe de l'extension
+// (`clearcoatRoughnessFactor` -> `clearcoat.roughnessFactor`). Chaque champ est une feuille ; un champ donné remplace celui de
+// chaque matériau du modèle (l'extension est ajoutée avec les défauts de Khronos au matériau qui ne l'a pas).
+struct ClearcoatDesc
+{
+    std::optional<float> factor;          // [0, 1]
+    std::optional<float> roughnessFactor; // [0, 1]
+    bool operator==(const ClearcoatDesc &) const = default;
+};
+struct SheenDesc
+{
+    std::optional<core::Vec3> colorFactor; // composantes dans [0, 1]
+    std::optional<float> roughnessFactor;  // [0, 1]
+    bool operator==(const SheenDesc &) const = default;
+};
+struct TransmissionDesc
+{
+    std::optional<float> factor; // [0, 1]
+    bool operator==(const TransmissionDesc &) const = default;
+};
+struct VolumeDesc
+{
+    std::optional<float> thicknessFactor;      // >= 0
+    std::optional<float> attenuationDistance;  // > 0 (absente : infinie)
+    std::optional<core::Vec3> attenuationColor; // composantes dans [0, 1]
+    bool operator==(const VolumeDesc &) const = default;
+};
+// Parallax occlusion mapping : fichiers d'objet seulement (aucune extension glTF ne porte de carte de hauteur, Q3).
+struct ParallaxDesc
+{
+    std::optional<std::string> heightMap; // chemin ramené à la racine des assets ; requis après fusion si un autre champ est donné
+    std::optional<float> heightScale;     // >= 0
+    std::optional<int> minSteps;          // `parallaxMinSteps`, 1 à 256
+    std::optional<int> maxSteps;          // `parallaxMaxSteps`, 1 à 256, >= minSteps après fusion
+    bool operator==(const ParallaxDesc &) const = default;
+};
+
+// Réglages de parallaxe une fois les défauts posés (`ParallaxData` de model.hpp, sans la carte).
+struct ParallaxSettings
+{
+    float heightScale = 0.02f;
+    int minSteps = 8;
+    int maxSteps = 32;
+    bool operator==(const ParallaxSettings &) const = default;
+};
+
+// Ce qu'un objet change aux matériaux de son modèle (M10 bis L3) ; vide : rien.
+struct MaterialExtras
+{
+    ClearcoatDesc clearcoat;
+    SheenDesc sheen;
+    TransmissionDesc transmission;
+    VolumeDesc volume;
+    std::optional<float> ior;                  // >= 1
+    std::optional<ParallaxSettings> parallax;  // posé seulement avec une carte de hauteur
+    bool empty() const { return *this == MaterialExtras{}; }
+    bool operator==(const MaterialExtras &) const = default;
 };
 
 struct MaterialDesc
@@ -104,6 +171,12 @@ struct MaterialDesc
     std::optional<TextureMode> textureMode;
     std::optional<core::Vec4> tint;     // multiplie la couleur de base
     GlowDesc glow;                      // API-40
+    ClearcoatDesc clearcoat;            // M10 bis L3
+    SheenDesc sheen;
+    TransmissionDesc transmission;
+    VolumeDesc volume;
+    std::optional<float> ior;
+    ParallaxDesc parallax;
     bool operator==(const MaterialDesc &) const = default;
 };
 
@@ -196,6 +269,9 @@ struct ResolvedObject
     TextureMode textureMode = TextureMode::kOverride;
     core::Vec4 tint{1.0f};
     std::optional<core::Vec4> glow; // API-40 : couleur (x, y, z) et force (w) ; absente : aucune lueur à soi
+    bool emissiveLighting = false;  // A133 : `material.glow.emissiveLighting`
+    MaterialExtras materialExtras;  // M10 bis L3
+    std::string heightMap;          // M10 bis L3 : carte de `material.parallax` (non vide si et seulement si `materialExtras.parallax`)
     core::Vec3 scale{1.0f};
     std::vector<LodEntry> lod;
     std::optional<ResolvedAutoLod> autoLod;
@@ -215,11 +291,13 @@ struct ResolvedObject
     bool operator==(const ResolvedObject &) const = default;
 };
 
-// Vrai si les deux objets ont la même géométrie et les mêmes textures (le reste : échelle, ombres, ne compte pas).
+// Vrai si les deux objets ont la même géométrie, les mêmes textures et les mêmes réglages de matériau (lueur, extensions de
+// M10 bis L3) ; le reste (échelle, ombres) ne compte pas.
 bool sameGeometry(const ResolvedObject &a, const ResolvedObject &b);
 
 // Fusionne l'objet avec `defaults` (du plus proche au plus lointain) puis pose les défauts du moteur. kParse si ni `mesh` ni
-// `shape` après fusion, ou les deux ; kInvalidArgument si `autoLod` est incomplet (ratios et distances de même longueur, ratios
+// `shape` après fusion, ou les deux ; kInvalidArgument si `material.parallax` n'a pas de `heightMap` ou si
+// `parallaxMinSteps` > `parallaxMaxSteps`, si `autoLod` est incomplet (ratios et distances de même longueur, ratios
 // décroissants dans ]0,1[, distances croissantes > 0, le tout partagé avec `lod`) ou si deux niveaux ont la même distance.
 // Ordre des niveaux : `lod` explicites et `autoLod` sont réunis puis triés par distance (voir site/ « Objets et groupes en fichiers »).
 core::Result<ResolvedObject> resolveObject(const ObjectDesc &object, std::span<const ObjectDesc *const> defaults = {},
