@@ -69,6 +69,10 @@ struct GiBakeSettings
     std::uint32_t bounces = 4;            // passes complètes de la grille (1 à 64) : chacune ajoute un rebond de lumière
     std::uint32_t captureResolution = 32; // côté d'une face capturée (4 à 64) : plus fin que le temps réel, fait une seule fois
     std::uint32_t probesPerFrame = kMaxGiProbesPerFrame; // sondes capturées par image (1 à kMaxGiProbesPerFrame)
+    // M10 L7d : grille remise à vide au début (`IrradianceVolumeData::empty`) : la cuisson ne dépend pas de la grille d'avant (le
+    // keyframed bake cuit ses keyframes l'une après l'autre). Faux par défaut : la cuisson d'une scène part de la grille du moment,
+    // comme en L7.
+    bool startEmpty = false;
 };
 
 // Cuisson hors ligne, pilotée image par image par l'appelant (l'application, un test) :
@@ -130,5 +134,51 @@ class GiBake
 // en temps réel. Rend les identifiants des sondes de reflet ajoutées. kInvalidArgument : données incohérentes ; kOutOfRange : plus
 // de place pour les sondes de reflet.
 core::Result<std::vector<GiFeature::ReflectionProbeId>> applyBakedLighting(GiFeature &gi, LightManager *lights, const BakedLighting &data);
+
+// ── M10 L7d : keyframed bake d'une lumière sur un chemin connu ──────────────────────────────────────────────────────────
+//
+// Une lumière Baked ou Mixed dont le mouvement est connu (même chemin à chaque fois, aller-retour possible) est cuite à N positions
+// du chemin (keyframes, t = k / (N - 1)), un fichier « OGBL » v1 complet par keyframe (`bakedKeyframePath` : salle.k0.oglight…),
+// les autres lumières restant fixes. Au jeu, les deux keyframes voisines de la position t ∈ [0, 1] de la lumière sur son chemin
+// sont mélangées (blend linéaire des harmoniques sphériques des sondes et des texels des sondes de reflet) sur le processeur, puis
+// renvoyées au plugin (`updateBakedLighting`) : ni `GiFeature` ni gi.glsl ne changent, aucune passe GPU de plus.
+//
+// Pourquoi des grilles complètes et non « partie fixe + apport de la lumière seule » : la cuisson est linéaire en la lumière, donc
+// lerp(fixe + kᵢ, fixe + kᵢ₊₁, f) = fixe + lerp(kᵢ, kᵢ₊₁, f) : même résultat pour une lumière sur un chemin, sans cuisson à part
+// de la partie fixe (ciel, émissifs, ambiante, qu'il faudrait retirer des captures). Contrepartie : N grilles complètes sur le
+// disque, et une seule lumière sur un chemin par scène (G1045).
+//
+// La position et la visibilité des sondes (état, moments de distance) ne dépendent que de la géométrie : celles de la keyframe la
+// plus proche sont gardées. À t = k / (N - 1) exactement, les données sont celles de la keyframe k, octet pour octet.
+inline constexpr std::uint32_t kMaxBakedKeyframes = 64;
+
+// Keyframes voisines de t (borné à [0, 1], NaN : 0) : `first` et `second` = `first + 1`, `weight` celui de la seconde (0 à 1).
+struct KeyframeBlend
+{
+    std::uint32_t first = 0;
+    std::uint32_t second = 0;
+    float weight = 0.0f;
+};
+// `keyframes` : 2 à kMaxBakedKeyframes (sinon : {0, 0, 0}).
+KeyframeBlend keyframeBlend(float t, std::uint32_t keyframes) noexcept;
+
+// Fichier de la keyframe k : « salle.oglight » → « salle.k0.oglight » (sans extension : « salle.k0 »).
+std::filesystem::path bakedKeyframePath(const std::filesystem::path &file, std::uint32_t keyframe);
+
+// Deux données cuites de la même scène : même grille (boîte, pas) ou aucune, mêmes sondes de reflet (description, taille, niveaux).
+bool compatibleBakedLighting(const BakedLighting &a, const BakedLighting &b) noexcept;
+
+// `out` = a × (1 − weight) + b × weight : harmoniques sphériques des sondes et texels des sondes de reflet (demi-flottants) ;
+// état et visibilité de la plus proche (weight < 0,5 : a). `weight` borné à [0, 1] ; à 0 ou 1, la keyframe exacte. `out` est
+// réutilisé (pas d'allocation d'une image à l'autre). kInvalidArgument : données incompatibles ou incohérentes.
+core::Result<> blendBakedLighting(const BakedLighting &a, const BakedLighting &b, float weight, BakedLighting &out);
+
+// Les `keyframes` fichiers de `file` (`bakedKeyframePath`), compatibles entre eux. kInvalidArgument : moins de 2 ou plus de
+// kMaxBakedKeyframes ; kNotFound : un fichier manque (son nom est dans le message) ; kInvalidArgument : keyframes incompatibles.
+core::Result<std::vector<BakedLighting>> loadBakedLightingKeyframes(const std::filesystem::path &file, std::uint32_t keyframes);
+
+// Données déjà appliquées (`applyBakedLighting`) renvoyées au plugin : grille et sondes de reflet `reflections` (dans l'ordre de
+// `data.reflections`), sans en ajouter. kInvalidArgument : nombre de sondes différent ; erreurs de `GiFeature` (sonde retirée).
+core::Result<> updateBakedLighting(GiFeature &gi, std::span<const GiFeature::ReflectionProbeId> reflections, const BakedLighting &data);
 
 } // namespace orosmo::renderer
