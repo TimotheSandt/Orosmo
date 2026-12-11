@@ -25,7 +25,7 @@ Trois extensions du matériau PBR passent des données à l'écran, avec les nom
 - le **reflet de tissu** (*sheen*, `KHR_materials_sheen`) : l'éclat doux du velours, surtout visible sur les bords de l'objet. Le modèle est celui de la spécification (distribution « Charlie » d'Estevez et Kulla) ; la part de lumière que le tissu prend à la base est donnée par une formule ajustée sur l'intégrale exacte (écart au plus 0,04, 0,032 mesuré), sans table précalculée ;
 - le **relief simulé** (*parallax occlusion mapping*) : à partir d'une carte de hauteur, le shader cherche où le regard touche le relief et lit les textures à cet endroit. La surface reste plate, mais les briques du fond cachent leurs joints.
 
-Les deux couches reçoivent toutes les lumières, l'environnement (IBL), l'éclairage global et les *lightmaps*, comme la base. Un matériau qui n'utilise aucune de ces extensions garde exactement le même shader : les captures de la démo sont identiques à l'octet près.
+Les deux couches reçoivent les lumières directes. Le vernis reflète en plus l'environnement (IBL) et les sondes de réflexion de l'éclairage global ; le tissu reçoit l'éclairage diffus : lumière ambiante, grille d'éclairage global, *lightmaps* et irradiance de l'IBL. Un matériau qui n'utilise aucune de ces extensions garde exactement le même shader : les captures de la démo sont identiques à l'octet près.
 
 ## Comment s'en servir
 

@@ -1375,9 +1375,10 @@ ses defines, son programme et ses octets). Noms de glTF (`KHR_materials_clearcoa
 Liaisons du groupe 1 : 0 à 4 cartes de base, 5 bloc `MaterialBlock` (128 octets depuis L8 : trois `vec4` de plus), 6 à 8 ombres,
 **9 à 14** cartes des extensions (`pbrMapBinding`), 15 libre. Bits de variante 10 à 19 (`kPbrClearcoat` … `kPbrSheenRoughnessPacked`) ;
 une carte de rugosité qui est la même texture que la carte de vernis (ou de couleur du tissu), comme dans les exemples de Khronos,
-n'est pas liée deux fois (variante « packed »). Les couches reçoivent toutes les lumières (directionnelle, ponctuelle, spot, surface
-via les LTC), l'ambiante, l'IBL (vernis : environnement préfiltré + table BRDF ; tissu : irradiance), l'éclairage global, les sondes
-cuites et les lightmaps (tissu : comme le diffus).
+n'est pas liée deux fois (variante « packed »). Les deux couches reçoivent les lumières directes (directionnelle,
+ponctuelle, spot, surface via les LTC : `layerLight`). Le vernis reçoit en plus les réflexions de l'environnement (`coatEnvironment` :
+IBL préfiltrée + table BRDF, mêlée aux sondes de réflexion de la GI, ou la GI seule), pas l'éclairage diffus ; le tissu reçoit
+l'irradiance diffuse (`layerDiffuse` : ambiante, grille GI et sondes cuites, lightmap, irradiance IBL).
 
 **Budget de textures** : `pbrSampledTextureCount(features, extraDefines)` compte les textures lues par le fragment (12 au plus avant
 L8, 18 avec tout) ; `fitPbrTextureLimit(features, extraDefines, limit)` retire d'abord la normale du vernis, puis la parallaxe ;

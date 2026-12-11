@@ -148,11 +148,17 @@ desc.params.roughness = 0.6f;                  // peinture mate...
 desc.clearcoat = true;
 desc.params.clearcoat = 1.0f;                  // ...sous un vernis
 desc.params.clearcoatRoughness = 0.08f;        // presque lisse : reflets nets
-auto material = rd::PbrMaterial::create(device, desc, *defaults);
+auto coated = rd::PbrMaterial::create(device, desc, *defaults);   // la variante est fixée ici : régler `desc` avant
+if (!coated) { /* erreur */ }
+auto coatedProgram = pbr.program((*coated)->features());         // variante « vernis »
 ```
 
+Un matériau copie sa description à la création : changer `desc` ensuite ne le modifie pas. Chaque exemple ci-dessous
+crée donc un nouveau matériau et prend le programme de sa variante, à lier au maillage comme dans l'[exemple
+minimal](#exemple-minimal).
+
 La couche a sa propre rugosité et, si `kClearcoatNormal` est donnée, sa propre normale (un vernis lisse sur un bois
-veiné). Elle reçoit toutes les lumières, l'environnement (IBL) et les sondes, comme la base.
+veiné). Elle reçoit les lumières directes et reflète l'environnement (IBL) et les sondes de réflexion de l'éclairage global ; l'éclairage diffus (ambiante, lightmaps) ne la touche pas.
 
 ### Tissu (sheen)
 
@@ -162,10 +168,12 @@ L'éclat doux des étoffes en vue rasante (velours, satin, feutre) : une couleur
 desc.sheen = true;
 desc.params.sheenColor = {1.0f, 0.75f, 0.7f};  // bord rosé
 desc.params.sheenRoughness = 0.4f;             // 0 : éclat serré au bord ; 1 : diffus
+auto velvet = rd::PbrMaterial::create(device, desc, *defaults);   // vernis et tissu (desc a encore le vernis)
+auto velvetProgram = pbr.program((*velvet)->features());
 ```
 
 La base est atténuée de la part que le tissu renvoie, de sorte qu'un objet ne renvoie jamais plus de lumière qu'il n'en reçoit.
-Le tissu reçoit les lumières directes, l'ambiante, l'IBL, l'éclairage global et les lightmaps.
+Le tissu reçoit les lumières directes et l'irradiance diffuse : ambiante, irradiance de l'IBL, grille d'éclairage global et lightmaps.
 
 ### Parallaxe (parallax occlusion mapping)
 
@@ -173,11 +181,15 @@ Un relief simulé dans le shader à partir d'une carte de hauteur : briques, pav
 les cartes du matériau sont lues plus loin le long du regard, là où le rayon touche le relief.
 
 ```cpp
+desc.clearcoat = false;                                       // relief seul, sans les couches précédentes
+desc.sheen = false;
 desc.maps[std::size_t(rd::PbrMap::kBaseColor)] = bricks;
 desc.maps[std::size_t(rd::PbrMap::kHeight)] = bricksHeight;   // blanc = surface, noir = fond ; TextureRole::kData
 desc.params.heightScale = 0.03f;                              // 3 % de la largeur de l'image
 desc.params.parallaxMinSteps = 8;                             // de face
 desc.params.parallaxMaxSteps = 32;                            // en vue rasante
+auto relief = rd::PbrMaterial::create(device, desc, *defaults);
+auto reliefProgram = pbr.program((*relief)->features());      // variante « parallaxe »
 ```
 
 ![Un sol de briques vu en biais : à gauche plat, à droite avec parallaxe, les joints du fond sont cachés par les briques.](../../../../assets/captures/materiaux-parallaxe.webp)
