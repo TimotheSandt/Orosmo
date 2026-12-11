@@ -79,8 +79,10 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `light.hpp`, `forward_plus.hpp` | `Light`, `LightManager`, `ForwardPlusLighting`, `enableForwardPlus` | [Lumières](/guides/rendu-3d/lumieres/) |
 | `ibl.hpp` | `IblFeature`, `ProbeSet`, `EquirectImage` | [Environnement et sondes](/guides/rendu-3d/environnement-ibl/) |
 | `lightmap_atlas.hpp` | `buildLightmapAtlas`, `packLightmapAtlas`, `LightmapAtlas`, `rasterizeLightmapGBuffer`, `LightmapGBuffer`, `lightmapTexelDensityImage` | [Renderer](/interne/renderer/#atlas-et-texel-g-buffer-des-lightmaps) |
+| `lightmap.hpp` | `bakeLightmaps`, `LightmapBakeInput`, `LightmapData`, `LightmapObject`, `sampleLightmap`, `lightmapSceneFingerprint`, `lightmapFingerprintMismatch` | [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/#lightmaps-avec-le-renderer) |
+| `lightmap_feature.hpp` | `LightmapFeature`, `applyLightmaps`, `kLightmapBinding` | [Renderer](/interne/renderer/#lightmaps--cuisson-fichier-et-rendu) |
 | `lightmap_denoise.hpp` | `LightmapTexels`, `lightmapTexels`, `denoiseLightmap`, `dilateLightmap`, `LightmapDilation`, `finishLightmap` | [Renderer](/interne/renderer/#dilatation-et-débruitage-des-lightmaps) |
-| `shadow_feature.hpp`, `shadows.hpp`, `transparent_shadow.hpp` | `ShadowFeature`, `ShadowSettings`, `TransparentShadow` | [Ombres](/guides/rendu-3d/ombres/) |
+| `shadow_feature.hpp`, `shadows.hpp`, `transparent_shadow.hpp`, `shadow_caster_source.hpp` | `ShadowFeature`, `ShadowSettings`, `TransparentShadow`, `ShadowCasterSource`, `ShadowSourceItem` | [Ombres](/guides/rendu-3d/ombres/) |
 | `transparent_feature.hpp`, `blend_mode.hpp` | `TransparentFeature`, `BlendMode` | [Transparence](/guides/rendu-3d/transparence/) |
 | `post_effects.hpp`, `tonemap.hpp` | `TonemapFeature`, `BloomFeature`, `AutoExposureFeature`, `ColorGradingFeature`, `VignetteFeature` | [Post-traitement](/guides/rendu-3d/post-traitement/) |
 | `antialiasing.hpp`, `upscaling.hpp` | `FxaaFeature`, `SmaaFeature`, `TaaFeature`, `IUpscaleMode`, `IPostProcessPass` | [Anticrénelage](/guides/rendu-3d/anticrenelage/) |
@@ -108,7 +110,7 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `render_model.hpp` | `RenderModel`, `RenderModelOptions` | [Importer un glTF](/guides/contenus/gltf/) |
 | `texture_cache.hpp`, `image_loader.hpp`, `ktx2.hpp` | `TextureCache`, `TextureRequest`, `DecodedImage` | [Textures](/guides/contenus/textures/) |
 | `bake.hpp` | `BakeOptions`, `BakedPrimitive`, `UvEncoding` | [Cuire les maillages](/guides/contenus/cuisson/) |
-| `lightmap_uv.hpp` | `generateLightmapUvs`, `LightmapUvOptions`, `LightmapUvReport`, `measureUvDistortion` | [Cuire les maillages](/guides/contenus/cuisson/#uv2-des-lightmaps) |
+| `lightmap_uv.hpp` | `generateLightmapUvs`, `LightmapUvOptions`, `LightmapUvReport`, `generateModelLightmapUvs`, `ModelLightmapUvReport`, `measureUvDistortion` | [Cuire les maillages](/guides/contenus/cuisson/#uv2-des-lightmaps) |
 | `object_desc.hpp`, `object_asset.hpp`, `asset_build.hpp`, `object_open.hpp` | `ObjectDesc`, `GroupDesc`, `parseObject`, `resolveGroup`, `compileObject`, `loadObject`, `loadGroup`, `buildAssets`, `openObject`, `openGroup` (par nom, JSON ou `.asset`) | [Objets et groupes en fichiers](/guides/contenus/objets-et-groupes/) |
 
 ## anim

@@ -45,6 +45,11 @@ struct Capabilities
     bool wireframe = false;
     bool spirvShaders = false; // ShaderLanguage::kSpirv accepté
     bool shaderFloat64 = false; // `double` dans les shaders (OpenGL 4.0+, Vulkan shaderFloat64)
+    // REN-40 (M10 bis L5) : mélange et masque d'écriture différents par cible de couleur d'un même pipeline
+    // (`ColorTargetState::blend`, `writeMask`). Vulkan : `independentBlend` de VkPhysicalDeviceFeatures ; OpenGL : toujours vrai
+    // (glBlendFuncSeparatei, glColorMaski : cœur depuis 4.0) ; Metal (MoltenVK) : celui que rapporte MoltenVK, vrai sur tout GPU
+    // Apple. Sans elle, un pipeline dont les cibles n'ont pas toutes le même mélange est refusé (kUnsupported).
+    bool independentBlend = false;
 
     // EXT-03 (M10 bis L1) : ray queries matérielles (GLSL GL_EXT_ray_query, compute et fragment) et structures d'accélération
     // (BLAS, TLAS). Vrais seulement sur Vulkan, avec `DeviceDesc::enableRayQuery` et les extensions présentes ; toujours faux sur

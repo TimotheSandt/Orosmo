@@ -19,13 +19,17 @@ namespace orosmo::renderer
 
 namespace
 {
-// Bloc ModelBlock de shaders/rhi/mesh.vert (std140) : trois mat4 de 64 octets (modèle, normales, modèle précédent) puis un uvec4.
+// Bloc ModelBlock de shaders/rhi/mesh.vert (std140) : trois mat4 de 64 octets (modèle, normales, modèle précédent), un uvec4 puis
+// un vec4 (M10 L7c-6).
 struct ModelBlock
 {
     glm::mat4 model;
     glm::mat4 normalMatrix;
     glm::mat4 prevModel;
-    glm::uvec4 info; // x : identifiant d'objet ; y : réglages d'ombre (kNoReceiveBit) ; z, w : lueur (API-40, demi-flottants r g, b a)
+    // x : identifiant d'objet ; y : réglages d'ombre (kNoReceiveBit), surface (M10 L3), page de lightmap + 1 dans les bits 24 à 31
+    // (M10 L7c-6) ; z, w : lueur (API-40, demi-flottants r g, b a)
+    glm::uvec4 info;
+    glm::vec4 lightmapScaleOffset; // M10 L7c-6 : UV de la page = UV2 × xy + zw
 };
 constexpr std::uint32_t kNoReceiveBit = 1u; // shadow_receiver.glsl : le dessin ne reçoit pas d'ombre (API-24)
 constexpr std::uint32_t kSurfaceBit = 2u;   // M10 L3 : rugosité (bits 8 à 15) et métal (bits 16 à 23) réglés (mesh.frag, AOV)
@@ -33,7 +37,10 @@ static_assert(sizeof(glm::mat4) == 64);
 static_assert(offsetof(ModelBlock, model) == 0);
 static_assert(offsetof(ModelBlock, normalMatrix) == 64);
 static_assert(offsetof(ModelBlock, prevModel) == 128 && offsetof(ModelBlock, info) == 192);
-static_assert(sizeof(ModelBlock) == 208 && sizeof(ModelBlock) == Mesh::kModelBlockSize);
+constexpr std::uint32_t kLightmapPageShift = 24; // M10 L7c-6 : page + 1 sur 8 bits (lightmap.glsl)
+static_assert(offsetof(ModelBlock, lightmapScaleOffset) == 208);
+static_assert(sizeof(ModelBlock) == 224 && sizeof(ModelBlock) == Mesh::kModelBlockSize);
+static_assert(Mesh::kMaxLightmapPages == 255, "page + 1 tient sur 8 bits");
 } // namespace
 
 
@@ -296,7 +303,9 @@ core::Result<> Mesh::prepareTransform(const glm::vec3 &origin, const TransformHi
     }
     // Les normales se transforment par l'inverse transposée de la partie 3x3 (juste aussi avec une échelle non uniforme) ; calculée
     // une fois par objet ici plutôt qu'à chaque sommet. Matrice non inversible (échelle nulle) : identité, la normale est inutile.
-    ModelBlock block{world, glm::mat4(1.0f), world, glm::uvec4(objectId_, (receivesShadows_ ? 0u : kNoReceiveBit) | surfaceBits_, glowPacked_[0], glowPacked_[1])};
+    ModelBlock block{world, glm::mat4(1.0f), world, glm::uvec4(objectId_, (receivesShadows_ ? 0u : kNoReceiveBit) | surfaceBits_ | (lightmapPage_ << kLightmapPageShift),
+                                glowPacked_[0], glowPacked_[1]),
+                     lightmapScaleOffset_};
     block.model[3] -= glm::vec4(origin, 0.0f); // translation relative à `origin` (0 : repère monde)
     block.prevModel = block.model;
     if (history.frame != 0)
@@ -317,6 +326,32 @@ core::Result<> Mesh::prepareTransform(const glm::vec3 &origin, const TransformHi
     uploadedPreviousWorld_ = history.frame != 0 ? slot.previousWorld : world;
     uploadedPreviousOrigin_ = history.previousOrigin;
     return {};
+}
+
+void Mesh::setLightmap(std::uint32_t page, const glm::vec4 &scaleOffset) noexcept
+{
+    const bool finite = std::isfinite(scaleOffset.x) && std::isfinite(scaleOffset.y) && std::isfinite(scaleOffset.z) && std::isfinite(scaleOffset.w);
+    if (page >= kMaxLightmapPages || !finite)
+    {
+        clearLightmap();
+        return;
+    }
+    if (lightmapPage_ != page + 1 || lightmapScaleOffset_ != scaleOffset)
+    {
+        lightmapPage_ = page + 1;
+        lightmapScaleOffset_ = scaleOffset;
+        transformDirty_ = true; // la lightmap voyage dans le bloc du modèle
+    }
+}
+
+void Mesh::clearLightmap() noexcept
+{
+    if (lightmapPage_ != 0)
+    {
+        lightmapPage_ = 0;
+        lightmapScaleOffset_ = glm::vec4(1.0f, 1.0f, 0.0f, 0.0f);
+        transformDirty_ = true;
+    }
 }
 
 void Mesh::setHistorySlot(std::uint32_t slot)
@@ -462,6 +497,7 @@ void Mesh::reset() noexcept
     instanceCount_ = 1;
     program_.reset();
     instancedProgram_.reset();
+    lightmapProgram_.reset();
     localBounds_ = Aabb::empty();
     localArea_ = 0.0f;
     material_.reset();
@@ -499,6 +535,7 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(instanceCount_, other.instanceCount_);
     std::swap(program_, other.program_);
     std::swap(instancedProgram_, other.instancedProgram_);
+    std::swap(lightmapProgram_, other.lightmapProgram_);
     std::swap(localBounds_, other.localBounds_);
     std::swap(localArea_, other.localArea_);
     std::swap(material_, other.material_);
@@ -523,6 +560,8 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(glow_, other.glow_);
     std::swap(glowPacked_, other.glowPacked_);
     std::swap(surfaceBits_, other.surfaceBits_);
+    std::swap(lightmapPage_, other.lightmapPage_);
+    std::swap(lightmapScaleOffset_, other.lightmapScaleOffset_);
     std::swap(aovMaterial_, other.aovMaterial_);
     std::swap(modelBlock_, other.modelBlock_);
 }

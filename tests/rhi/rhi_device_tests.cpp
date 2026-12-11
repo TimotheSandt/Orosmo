@@ -54,6 +54,7 @@ TEST_SUITE("rhi/backend/device")
                 CHECK_FALSE(c.sparseResources);
                 CHECK_FALSE(c.spirvShaders);
                 CHECK(c.shaderFloat64);
+                CHECK(c.independentBlend); // REN-40 : glBlendFuncSeparatei, cœur de GL 4.0
             }
             gpu.expectNoValidationErrors();
         }

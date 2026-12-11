@@ -727,7 +727,8 @@ TEST_SUITE("renderer/pcss")
                 s.softSearchSamples = v.search;
                 REQUIRE(scene.shadows->setSettings(s).has_value());
                 std::vector<double> times;
-                for (int i = 0; i < 24; ++i)
+                const int frames = tests::measuredFrames(24, 8); // 4 images de mise en route, puis les mesures
+                for (int i = 0; i < frames; ++i)
                 {
                     scene.gpu.run(
                         [&](CommandEncoder &e)

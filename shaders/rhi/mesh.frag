@@ -45,8 +45,20 @@ layout(location = 5) in vec4 previousClip;
 layout(location = 6) flat in uint objectId;
 #endif
 #include "shadow_flags.glsl" // API-24 : entrée lue même sans ombres (validation Vulkan)
+#ifdef OROSMO_LIGHTMAP
+// M10 L7c-6 (REN-16) : lightmap cuite du dessin (LightmapFeature) : elle remplace l'ambiante et la grille de l'éclairage global.
+#include "lightmap.glsl"
+#endif
 
 layout(location = 0) out vec4 FragColor;
+#ifdef OROSMO_OIT
+// REN-40 (M10 bis L5) : accumulation de l'OIT pondéré (avec OROSMO_TRANSPARENT, TransparentFeature). OROSMO_OIT vaut 1 :
+// accumulation en 0 et révélation en 1 (une passe, independentBlend) ; 2 : accumulation seule ; 3 : révélation seule (en 0).
+#include "oit.glsl"
+#if OROSMO_OIT == 1
+layout(location = 1) out vec4 OitRevealage;
+#endif
+#endif
 
 #ifdef OROSMO_TRANSPARENT
 // REN-32 / REN-37 : matériau à mode de fusion. `mode` suit BlendMode (blend_mode.hpp) : 0 opaque, 1 mask, 2 mask_a2c, 3 dithered,
@@ -175,10 +187,34 @@ vec4 fillRender()
     vec3 giN = normalize(normal);
     vec3 giToEye = normalize(camera.position - crntPos);
     float giWeight;
+#ifdef OROSMO_LIGHTMAP
+    // Un dessin avec lightmap ne lit pas la grille (jamais les deux sur un même pixel).
+    vec3 giLight;
+    vec4 l;
+    if (orosmoLightmap(giLight))
+    {
+        giWeight = 1.0f; // comme mesh_pbr.frag : jamais lu indéfini
+        l = vec4(giLight, 1.0f);
+    }
+    else
+    {
+        giLight = giIrradiance(crntPos, giN, giToEye, giWeight);
+        l = vec4(mix(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, giLight, giWeight), 1.0f);
+    }
+#else
     vec3 giLight = giIrradiance(crntPos, giN, giToEye, giWeight);
     vec4 l = vec4(mix(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, giLight, giWeight), 1.0f);
+#endif
 #else
     vec4 l = vec4(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, 1.0f);
+#ifdef OROSMO_LIGHTMAP
+    // La lightmap contient le ciel (ambiante comprise) : elle remplace l'ambiante.
+    vec3 lightmapLight;
+    if (orosmoLightmap(lightmapLight))
+    {
+        l = vec4(lightmapLight, 1.0f);
+    }
+#endif
 #endif
 #ifdef OROSMO_FORWARD_PLUS
     const uint cluster = clusterIndexAt(crntPos);
@@ -301,6 +337,19 @@ void main()
         FragColor.rgb *= alpha; // prémultiplié
     }
     FragColor.a = alpha;
+#ifdef OROSMO_OIT
+    // Couleur prémultipliée (kPremultiplied l'est déjà) × poids ; la révélation reçoit l'opacité (mélange ZERO, 1 − src).
+    const vec3 premultiplied = pc.mode == 6 ? FragColor.rgb : FragColor.rgb * alpha;
+    const float weight = oitWeight((frame.view * vec4(crntPos, 1.0f)).z, alpha);
+#if OROSMO_OIT == 3
+    FragColor = vec4(alpha);
+#else
+    FragColor = vec4(premultiplied, alpha) * weight;
+#endif
+#if OROSMO_OIT == 1
+    OitRevealage = vec4(alpha);
+#endif
+#endif
 #endif
     writeAovs();
 }

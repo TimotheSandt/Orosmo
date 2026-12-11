@@ -125,7 +125,7 @@ Le renderer ne connaît que l'interface `RenderFeature` : `name`, `supports(Capa
 | `TonemapFeature`, `BloomFeature`, `AutoExposureFeature`, `ColorGradingFeature`, `VignetteFeature` | HDR et post-traitements |
 | `FxaaFeature`, `SmaaFeature`, `TaaFeature` | anticrénelage : FXAA, SMAA 1x complet (diagonales, coins arrondis, seuil prédiqué par la profondeur ; aires calculées dans le shader, sans les tables de la référence), TAA (jitter de Halton) |
 | `GpuDrivenFeature` | rendu piloté par le GPU : scène GPU persistante, culling en calcul, occlusion Hi-Z, multi-draw indirect |
-| `TransparentFeature` | transparents triés, 8 modes de fusion (`BlendMode`) |
+| `TransparentFeature` | transparents triés, 8 modes de fusion (`BlendMode`) ; OIT pondéré en option (`SceneRenderer::setTransparencyMode`, `oit.hpp`, M10 bis L5) : accumulation RGBA16F + révélation R16F, composition plein écran (`oit_resolve.frag`), repli en deux passes sans `Capabilities::independentBlend` |
 | `Layer2DFeature`, `ViewsFeature` | 2D du monde (superposition ou texture), plusieurs vues |
 
 ### Enregistrement et ordre
@@ -196,6 +196,21 @@ la profondeur la plus proche, en compute, seulement en Hi-Z), `post.ssr.trace` (
 linéaire, composition dans `post.ssr.out`) et `post.ssr.copy` (retour dans la scène). Les marches ont une référence CPU
 (`ssrTraceLinear`, `ssrTraceHiZ`) testée sans GPU. Les maillages sans matériau PBR donnent leur rugosité et leur métal par
 `Mesh::setSurface` (bits libres du bloc du modèle, lus par `mesh.frag` pour l'AOV matériau).
+
+## Transparence indépendante de l'ordre
+
+`TransparentFeature` lit `SceneRenderer::transparencyMode()` au premier `submit` de l'image (M10 bis L5, REN-40). En
+`TransparencyMode::kSorted` (défaut), rien ne change : une passe `transparents`, mêmes pipelines, même signature de passes. En
+`kWeightedBlended`, les objets `kBlend`, `kPremultiplied` et `kTransmission` prennent un pipeline d'accumulation (`mesh.frag` compilé
+avec `OROSMO_TRANSPARENT` et `OROSMO_OIT` : 1 deux sorties, 2 accumulation seule, 3 révélation seule) et l'image déclare
+`transparents` (objets qui écrivent la profondeur, s'il y en a), `transparents.oit.accumulate` (transitoires
+`transparents.oit.accumulation` en RGBA16F, mélange ONE/ONE, et `transparents.oit.revealage` en R16F, mélange
+ZERO/ONE_MINUS_SRC_COLOR ; profondeur testée, pas écrite), `transparents.oit.revealage` (repli), `transparents.oit.resolve`
+(`blit.vert` + `oit_resolve.frag` : moyenne pondérée posée avec l'opacité 1 − révélation, pixels sans transparent rejetés) et
+`transparents.additive`. Le poids est l'équation (7) de McGuire et Bavoil (2013), écrit deux fois : `oitWeight` (`oit.cpp`) et
+`shaders/rhi/oit.glsl`, comparés par `tests/renderer/oit_tests.cpp`. Une organisation en une passe demande
+`Capabilities::independentBlend` (deux cibles au mélange différent) ; sinon `oitPassesFor` choisit deux passes d'une cible
+chacune (même image, géométrie dessinée deux fois). `TransparentFeature::setOitPasses(OitPasses::kTwoPasses)` force ce repli.
 
 ## Profondeur de champ et flou de mouvement
 
@@ -293,7 +308,7 @@ M10 L7c-1 (premier sous-lot des lightmaps, A138) fait aller l'UV2 (`TEXCOORD_1`)
 `MeshData::lightmapUvs`, un tampon à part (`Mesh::lightmapUvBuffer`), liaison 2, emplacement 11. Il n'est pas dans
 `Mesh::vertexBuffers()` : ombres, captures, instances et transparents rejouent le maillage comme avant. `SceneRenderer::record`
 ajoute la disposition et lie le tampon seulement pour un programme qui lit l'UV2 (`readsLightmapUv`), aujourd'hui ceux de la vue
-de debug `uv2` ; L7c-6 y ajoutera le programme des lightmaps. Les shaders `mesh.vert`, `mesh_textured.vert` et `mesh_pbr.vert`
+de debug `uv2` et, depuis L7c-6, les variantes `OROSMO_LIGHTMAP`. Les shaders `mesh.vert`, `mesh_textured.vert` et `mesh_pbr.vert`
 passent l'UV2 au fragment shader sous `OROSMO_LIGHTMAP`. Les UV2 viennent de `assets::generateLightmapUvs` (xatlas, overlay port
 vcpkg `tools/vcpkg-ports/xatlas`), du glTF, ou de `MeshBuilder::enableLightmapUvs` (charts analytiques rangées sur des étagères).
 
@@ -327,10 +342,40 @@ Après le traceur, `lightmapTexels` range les sorties par point (`LightmapBakeTa
 Le débruitage passe avant la dilatation (les bords reçoivent des valeurs déjà débruitées). Mêmes octets avec 1 ou N threads ; ni
 `exp` ni autre fonction de la libm (e^-x écrit en polynôme et carrés successifs), somme de contrôle figée.
 
+## Lightmaps : cuisson, fichier et rendu
+
+M10 L7c-6 (sixième sous-lot, A138) relie les morceaux, dans le renderer seulement (`lightmap.hpp`, `lightmap_feature.hpp`,
+`baked_lighting.hpp`, `shaders/rhi/lightmap.glsl`) ; l'API simple et `orosmo bake` suivent en L7c-7.
+
+- **Cuisson** : `bakeLightmaps` chaîne `buildLightmapAtlas` → `rasterizeLightmapGBuffer` → `LightmapTracer::bake` →
+  `finishLightmap`, puis convertit en demi-flottants (`lightmapHalf`, arrondi au plus proche pair, écrit à la main). Résultat :
+  `LightmapData` (pages RGBA16F de même côté, au plus 255 ; par objet, page et `scaleOffset` ; empreinte). Un texel vaut
+  irradiance / π. Lumière `Baked` : direct et rebonds ; `Mixed` : rebonds seuls, par deux passes du traceur (toutes les lumières
+  cuites pour les rebonds, les `Baked` sans rebond pour le direct) ; `Realtime` : rien.
+- **Fichier** : « OGBL » v2, sur le conteneur à sections de `core/container.hpp` (CRC par section, `minReader`). Sections `OGIV`,
+  `OGIR`, `LMPG` (une par page), `LMOB`, `SCNH` ; `LMDR` réservée. La version 1 reste lue ; `encodeBakedLightingV1` l'écrit pour les
+  tests. Détail : `docs/FORMATS.md`.
+- **Rendu** : `LightmapFeature` est un plugin (`RenderFeature`). Avec des données, il ajoute au groupe 0 la liaison 11
+  (`sampler2DArray`, une couche par page, filtre bilinéaire, sans mip) et donne `OROSMO_LIGHTMAP` par
+  `RenderFeature::lightmapShaderDefines`. `SceneRenderer` compile cette variante **par dessin** : seulement pour un `Mesh` qui a
+  une lightmap (`Mesh::setLightmap`) et un flux UV2, parce qu'un programme qui lit l'emplacement 11 l'exige de chaque maillage.
+  Les autres dessins gardent leur programme, octet pour octet.
+- **Bloc du modèle** : `ModelBlock` passe de 208 à 224 octets (`vec4 lightmapScaleOffset`) ; la page + 1 est dans les bits 24 à
+  31 de `info.y`, que le fragment shader reçoit déjà (`shadowFlags`). 0 : pas de lightmap.
+- **Shaders** : `orosmoLightmap()` remplace l'ambiante, la grille de sondes et le diffus de l'IBL (le reflet de l'IBL reste,
+  `iblShadeSpecular`). Un fragment lit la lightmap ou la grille, jamais les deux.
+- **Empreinte et repli** : `SCNH` garde par objet un hachage FNV-1a de la géométrie en espace objet, la transformation, l'échelle
+  et la résolution. La transformation est comparée à 1e-4 près et non hachée : une rotation passe par `sin` et `cos` de la libm,
+  qui diffèrent d'un ulp entre plateformes. `applyLightmaps` refuse une scène différente : un avertissement, une fois par plugin,
+  et les objets lisent les sondes.
+
+Tests : `lightmap/bake` (CPU, somme figée), `renderer/lightmap/gpu` (OpenGL et Vulkan, contre la référence CPU `sampleLightmap`,
+écart de 0 à 1/255). Limites : G1060 à G1069.
+
 ## Limites
 
-Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; atlas et texel G-buffer sur le CPU, L7c-2 ; dilatation et débruitage sur le CPU, L7c-5),
-transparence indépendante de l'ordre ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
+Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; les lightmaps sont cuites et rendues par le renderer depuis M10 L7c-6, sans branchement à l'API simple, ni instancing, ni compression),
+transparence indépendante de l'ordre exacte (listes chaînées par pixel, moments : seul l'OIT pondéré existe, M10 bis L5) ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.
 
