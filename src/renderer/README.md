@@ -34,6 +34,7 @@ en B6. Aucune ne se « lie » : tout passe par des handles RHI, des groupes de l
 | `ibl.hpp` | REN-13 (M6) : `EquirectImage`, `equirectUv`/`equirectDirection` (−Z au centre, +Y en haut), `ShIrradiance` et `projectEquirect` (harmoniques sphériques d'ordre 2, irradiance / π), `computeBrdfLut` (A, B du split-sum, même BRDF que `pbr.glsl`), `ProbeSet` (16 sondes au plus, poids (1 − d/r)², l'environnement complète), `IblFeature` (plugin : `setEnvironment`, `setIntensity`, `setProbes` ; liaisons de l'image 5 cube préfiltré, 6 table BRDF, 7 bloc `IblBlock`), `iblDefines()` pour un `PbrMaterial` éclairé par l'environnement |
 | `fullscreen_blit.hpp` | `FullscreenBlit` : copie plein écran par triangle (le RHI n'a pas de commande de blit) ; `draw` respecte le viewport et le ciseau actifs ; `compose` pose une source prémultipliée sur la cible |
 | `upscaling.hpp` | extensions de fin d'image : `IUpscaleMode` (avec `initialize`/`shutdown`), `IAdvancedUpscaleMode`, `IPostProcessPass`, `IFrameGenerationMode`, `BilinearBlitUpscaleMode` |
+| `dynamic_resolution.hpp` | **REN-20b (M10 bis L4, noyau)** : `DynamicResolution` (contrôleur de résolution dynamique : `create`, `validate`, `setSettings`, `update`, `scale`, `level`, `levelCount`, `scaleOfLevel`, `reset`, `stats`, `setEnabled`, `attachGpuTimer`, `beginFrame` / `endFrame`), `DynamicResolutionSettings` (`targetFrameTimeMs`, `minScale`, `maxScale`, `scaleStep`, `historyFrames`, `headroom`, `cooldownFrames`, `maxStepsDown`, `maxStepsUp`), `DynamicResolutionStats`. Voir « Résolution dynamique » plus bas |
 | `scene_renderer.hpp` | `SceneRenderer` : cible de scène, groupe 0 (caméra, lumières, `FrameData`, liaisons 3 à 7 des plugins), pré-passe de profondeur optionnelle (`setDepthPrepass`, REN-04), `beginFrame` / `setCamera` / `drawMesh` (enregistre) / `endFrame` (construit et exécute le graphe de l'image, voir plus bas), plugins (`addFeature`), échelle de rendu, jitter de Halton (seulement pour un mode exécuté ou un plugin qui le demande : `RenderFeature::wantsJitter`, REN-19), historique (les consommateurs lisent l'image PRÉCÉDENTE, `resetHistory` à la première image et après un redimensionnement), vecteurs de mouvement, profondeur lisible. Un mode de mise à l'échelle n'est exécuté que si `upscalingEnabled()` (sinon copie 1:1), il est initialisé avant d'être activé et arrêté quand il est remplacé ; un mode de génération refusé laisse l'actif en place ; `generatedFrame()` expose son image. `abortFrame` ferme une image ouverte sans l'exécuter ; pendant une image, `addFeature` et `setDebugView` sont refusés (kBusy) et `removeFeature` / `removePostProcessPass` différés à sa fin (revue PR #37). Remplace `Renderer` + `Renderer3D` |
 | `debug_draw.hpp` | `DebugDraw` (REN-34) : lignes, boîtes, sphères, repères en coordonnées monde ; désactivé par défaut hors debug (chaque appel revient au premier test) ; dessiné par `SceneRenderer::drawDebug` dans la passe de scène, test de profondeur au choix (shaders `debug_line.*` chargés au premier appel) |
 | `shaders/rhi/` | `mesh.vert` / `mesh.frag` (éclairage identique à l'ancien), `blit.vert` / `blit.frag` : GLSL 450 (`set`/`binding`, push constants) |
@@ -453,6 +454,52 @@ voir `docs/STATUS.md` (section M10 bis L2). Limites (G1030 à G1034) : objets in
 jusqu'au lot L10), ciel sans flou de caméra, transparents hors de la profondeur, bokeh circulaire sans forme ni points lumineux
 étalés, pas d'API simple ni d'option de la démo.
 
+### Résolution dynamique (M10 bis L4 : REN-20b, noyau)
+
+`DynamicResolution` (`dynamic_resolution.hpp`, `src/renderer/dynamic_resolution.cpp`) choisit l'échelle de rendu de
+`SceneRenderer` d'après le temps GPU de l'image et un budget. **Désactivé par défaut** (`setEnabled`) : `beginFrame` ne touche alors
+ni au renderer ni à l'encodeur. Noms d'Unreal (`r.DynamicRes.*`) et d'Unity (`DynamicResolutionHandler`) : `targetFrameTimeMs`,
+`minScale`, `maxScale`, `scaleStep`, plus `historyFrames` (HistorySize), `headroom` (TargetedGPUHeadRoomPercentage / 100),
+`cooldownFrames`, `maxStepsDown`, `maxStepsUp`. Réglages hors bornes : `kInvalidArgument` (`create`, `setSettings`, `validate`).
+
+**Filtre** (CPU, déterministe, testé sans GPU) : échelles en grille (niveau 0 = `maxScale`, niveau k = `maxScale` − k · `scaleStep`,
+le dernier = `minScale` ; le niveau est un entier, l'échelle 1 est exacte) ; moyenne glissante de `historyFrames` temps ; descente si
+la moyenne dépasse le budget, remontée seulement sous budget × (1 − `headroom`), rien entre les deux ; niveau visé d'après un coût
+proportionnel au nombre de pixels (échelle²), au milieu de la bande ; au plus `maxStepsDown` niveaux en descente et `maxStepsUp` en
+remontée ; après un changement, moyenne vidée et `cooldownFrames` temps ignorés (les mesures arrivent en retard).
+
+**Branchement.** `attachGpuTimer(device)` lit `Capabilities::timestampQueries` (sans elles : `kUnsupported`, et l'application peut
+donner un autre temps à `update`) et crée un anneau de `GpuTimer` (framesInFlight + 1). `beginFrame(renderer, encoder)`, avant
+`SceneRenderer::beginFrame`, lit sans bloquer les mesures terminées (dans l'ordre ; une mesure prise à un autre niveau est écartée),
+pose l'échelle par `setRenderScale` et commence la mesure ; `endFrame(encoder)`, après `SceneRenderer::endFrame`, la termine. La
+scène, ses AOV et les post-traitements sont rendus à échelle × sortie ; la passe `upscale` existante (mode actif,
+`BilinearBlitUpscaleMode` par défaut) remet l'image à la taille de sortie : c'est la place de FSR1 (EASU + RCAS), qui attend
+A139 Q5 (G1050). À l'échelle 1, `setRenderScale(1)` coupe la mise à l'échelle (copie 1:1) : image identique à l'octet (règle 2).
+Désactivé après avoir piloté, le renderer retrouve l'échelle et la mise à l'échelle qu'il avait avant.
+
+**Cibles.** Elles sont refaites seulement quand l'échelle change (cible de scène `reconfigure`, graphe reconstruit, transitoires à
+la nouvelle taille, historique temporel repris) : la grille, l'hystérésis et le refroidissement espacent les changements d'au moins
+`cooldownFrames` + `historyFrames` images (11 par défaut), et à échelle stable ni la cible ni le graphe ne bougent (test). Une
+allocation unique à `maxScale` avec un viewport réduit n'est pas retenue : chaque passe qui lit la scène (TAA, SSR, SSAO,
+profondeur de champ, flou de mouvement, bloom, tonemapping, FXAA/SMAA, transitoires des plugins déclarés à `renderSize`) devrait
+borner ses coordonnées au sous-rectangle (G1051).
+
+```cpp
+auto dynamic = DynamicResolution::create({.targetFrameTimeMs = 16.6f, .minScale = 0.5f, .maxScale = 1.0f, .scaleStep = 0.05f});
+if (auto timer = dynamic->attachGpuTimer(device); !timer) { /* kUnsupported : donner un temps à dynamic->update(ms) */ }
+dynamic->setEnabled(true);
+// chaque image :
+dynamic->beginFrame(renderer, encoder);
+renderer.beginFrame(encoder); /* dessins */ renderer.endFrame(output);
+dynamic->endFrame(encoder);
+```
+
+Tests : `tests/renderer/dynamic_resolution_tests.cpp` (suite CPU `renderer/dynamic-resolution` : réglages refusés, grille,
+convergence vers le budget, aucune oscillation avec un bruit fixé par graine, pas bornés, hystérésis, refroidissement ; suite
+`renderer/dynamic-resolution/gpu`, OpenGL et Vulkan, validation à 0 : demi-taille puis agrandissement bilinéaire, échelle 1
+identique à l'octet, minuteries GPU qui pilotent l'échelle, cible et graphe gardés à échelle stable, coût). Limites : G1050 à
+G1054 (FSR1, viewport réduit, historique du TAA repris, pas d'API simple ni d'option de la démo, Metal non vérifié).
+
 ### Anticrénelage (M5 : REN-19)
 
 Trois plugins du graphe (`antialiasing.hpp`, `src/renderer/post/antialiasing.cpp` et `taa.cpp`, shaders `shaders/rhi/post/fxaa.frag`,
@@ -531,8 +578,8 @@ Limites : **MSAA absent** (le RHI n'a ni nombre d'échantillons dans `TextureDes
 la règle de résolution des AOV, `aovResolveRule`, est prête). Le TAA ne reçoit pas de mouvement des objets qui n'écrivent pas
 d'AOV (`InstanceRenderer`, transparents : ils prennent le mouvement de ce qui est derrière eux, l'écrêtage limite la traînée),
 l'historique est échantillonné en bilinéaire (léger flou en mouvement, pas de Catmull-Rom ni d'accentuation), et l'image courante
-n'est pas « dé-jitterée ». La résolution dynamique n'est pas pilotée : `setRenderScale` + la mise à l'échelle bilinéaire existent,
-le TAA s'exécute à la résolution de rendu, mais aucun contrôleur ne règle l'échelle d'après le temps GPU.
+n'est pas « dé-jitterée ». La résolution dynamique est pilotée par `DynamicResolution` (M10 bis L4, section « Résolution
+dynamique ») ; le TAA s'exécute à la résolution de rendu et son historique repart à chaque changement d'échelle (TAAU : lot L13).
 
 ### Dessin 2D (B5)
 

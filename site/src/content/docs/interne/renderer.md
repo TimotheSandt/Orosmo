@@ -219,6 +219,22 @@ Les références CPU (`thinLensCocDiameter`, `dofCocRadius`, `motionBlurVector`,
 testées sans GPU ; `tests/renderer/camera_effects_tests.cpp` vérifie aussi sur OpenGL et Vulkan la netteté du plan au point, le
 débordement du premier plan, l'image inchangée effets éteints ou scène immobile et la longueur de la traînée.
 
+## Résolution dynamique
+
+`DynamicResolution` (M10 bis L4, REN-20b) n'est pas un plugin : il reste hors du graphe et passe par `setRenderScale`, que
+`beginFrame` lit pour dimensionner la cible de scène (sortie × échelle). Le reste existait : la passe `upscale` lit la scène à la
+taille de rendu et écrit la sortie par le mode actif (`BilinearBlitUpscaleMode` par défaut, futur FSR1) ; à l'échelle 1, la
+mise à l'échelle est coupée et la passe fait une copie 1:1, d'où une image identique à l'octet.
+
+- **Filtre** : un niveau entier sur une grille (0 = `maxScale`, pas `scaleStep`, dernier = `minScale`), une moyenne glissante,
+  une bande d'hystérésis [budget × (1 − `headroom`), budget], un niveau visé d'après un coût en échelle², des pas bornés
+  (`maxStepsDown`, `maxStepsUp`) et un refroidissement. Aucune horloge ni hasard : testé sans GPU avec des temps simulés.
+- **Mesure** : un anneau de `GpuTimer` (framesInFlight + 1) écrit deux horodatages autour de l'image, lus sans bloquer quelques
+  images plus tard ; chaque mesure garde le niveau de son image et est écartée si le niveau a changé depuis.
+- **Cibles** : refaites seulement au changement d'échelle (`RenderTarget::reconfigure`, graphe reconstruit car `renderSize` est
+  dans sa clé, transitoires de la nouvelle taille ; la réserve garde les anciennes quelques images). Un viewport réduit dans une
+  cible à `maxScale` éviterait ces allocations, mais chaque passe qui lit la scène devrait borner ses coordonnées (A140, G1051).
+
 ## Éclairage global par sondes
 
 `GiFeature` (`gi`, M10 L6) est un plugin du graphe. Il demande au renderer de garder les dessins opaques de l'image

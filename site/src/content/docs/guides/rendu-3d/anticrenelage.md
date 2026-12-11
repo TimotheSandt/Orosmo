@@ -126,6 +126,44 @@ bilinéaire. Les effets et l'anticrénelage s'exécutent à la résolution de re
 `IUpscaleMode` et `IAdvancedUpscaleMode` permettent d'écrire son propre mode (`registerUpscaleMode`,
 `setActiveUpscaleMode(nom)`) ; aucun mode du type FSR n'est livré.
 
+### Résolution dynamique
+
+`rd::DynamicResolution` (M10 bis L4, `orosmo/renderer/dynamic_resolution.hpp`) règle l'échelle de rendu toute seule pour tenir
+un budget de temps GPU par image : quand une image coûte trop cher, la scène est rendue plus petite, puis agrandie à la taille
+de l'écran ; quand il reste de la marge, l'échelle remonte. Il est désactivé par défaut. Les noms viennent d'Unreal et d'Unity.
+
+```cpp
+auto dynamic = rd::DynamicResolution::create({.targetFrameTimeMs = 16.6f, .minScale = 0.5f, .maxScale = 1.0f});
+if (!dynamic) { /* réglage hors bornes : dynamic.error() (kInvalidArgument) */ }
+if (auto timer = dynamic->attachGpuTimer(device); !timer)
+{
+    // kUnsupported : pas de minuteries GPU sur ce périphérique ; donner soi-même un temps par image à dynamic->update(ms)
+}
+dynamic->setEnabled(true);
+
+// Chaque image, autour du renderer :
+dynamic->beginFrame(renderer, *encoder);   // lit les mesures terminées et pose l'échelle
+(void)renderer.beginFrame(*encoder);
+// ... dessins ...
+(void)renderer.endFrame(output);
+dynamic->endFrame(*encoder);               // fin de la mesure de cette image
+```
+
+| Option (`DynamicResolutionSettings`) | Type | Défaut | Effet |
+|---|---|---|---|
+| `targetFrameTimeMs` | `float` | `16.67` | Budget de temps GPU d'une image (ms). |
+| `minScale` / `maxScale` | `float` | `0.5` / `1` | Bornes de l'échelle de rendu par axe, dans `(0, 1]`. |
+| `scaleStep` | `float` | `0.05` | Écart entre deux échelles permises, 0,01 à 1. |
+| `historyFrames` | `uint32_t` | `8` | Nombre d'images moyennées avant de décider. |
+| `headroom` | `float` | `0.1` | Marge : l'échelle ne remonte que sous budget × (1 − marge), 0 à 0,5. |
+| `cooldownFrames` | `uint32_t` | `3` | Mesures ignorées après un changement (elles décrivent encore l'ancienne échelle). |
+| `maxStepsDown` / `maxStepsUp` | `uint32_t` | `4` / `1` | Pas franchis au plus par décision : descente rapide, remontée prudente. |
+
+Pourquoi l'image ne « pompe » pas : la décision porte sur une moyenne de plusieurs images, il faut sortir d'une bande autour du
+budget pour changer, et chaque changement est suivi d'une pause. Le calcul ne dépend que des temps donnés : mêmes temps, mêmes
+échelles. À l'échelle 1, l'image est exactement celle d'un rendu sans contrôleur. L'agrandissement est pour l'instant une copie
+bilinéaire (FSR1 viendra à cette place) ; l'historique du TAA repart à chaque changement d'échelle.
+
 ## Limites
 
 - Le SMAA est le SMAA 1x complet de Jimenez et al. (diagonales, coins, seuil guidé par la profondeur), calculé sans les tables
@@ -134,7 +172,8 @@ bilinéaire. Les effets et l'anticrénelage s'exécutent à la résolution de re
 - Pas de MSAA : le RHI n'a pas encore de cibles multi-échantillons.
 - Le TAA n'utilise pas de filtre Catmull-Rom et ne retire pas le jitter de l'image courante ; les objets sans vecteurs de
   mouvement peuvent laisser une traînée.
-- Pas de résolution dynamique automatique (seulement `setRenderScale`) ni de mise à l'échelle temporelle du type FSR.
+- Pas de mise à l'échelle du type FSR : la résolution dynamique agrandit par une copie bilinéaire (FSR1 attend une décision,
+  G1050) ; les cibles sont refaites à chaque changement d'échelle (G1051).
 
 Détail et suivi : [État du projet](/projet/etat/).
 
