@@ -1,5 +1,6 @@
 // M10 L7 (REN-16) : éclairage précalculé par sondes cuites (baked_lighting.hpp). Cuisson pilotée image par image (`GiBake`),
-// direct des lumières Baked ajouté sur CPU (`addDirectLight`), fichier « OGBL » qui regroupe les formats « OGIV » et « OGIR » de L6,
+// direct des lumières Baked ajouté sur CPU (`addDirectLight`), fichier « OGBL » qui regroupe les formats « OGIV » et « OGIR » de L6
+// (version 2, M10 L7c-6 : conteneur à sections de core/container.hpp, avec les lightmaps ; la version 1 reste lue),
 // chargement sans capture (`applyBakedLighting`). Tests : tests/renderer/baked_lighting_tests.cpp (CPU) et
 // tests/renderer/gi_bake_tests.cpp (GPU, Vulkan et OpenGL).
 #include "orosmo/renderer/baked_lighting.hpp"
@@ -7,9 +8,11 @@
 #include "orosmo/renderer/area_light.hpp"
 #include "orosmo/renderer/forward_plus.hpp"
 
+#include <orosmo/core/container.hpp>
 #include <orosmo/core/log.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <fstream>
@@ -27,8 +30,20 @@ using core::makeError;
 namespace
 {
 
-constexpr std::uint32_t kBakedFormatVersion = 1;
+constexpr std::uint32_t kBakedFormatV1 = 1;
+constexpr std::uint32_t kBakedFormatVersion = 2; // M10 L7c-6 : conteneur à sections
 constexpr char kBakedTag[4] = {'O', 'G', 'B', 'L'};
+// Version 2 : magic du conteneur = « OGBL » puis l'entier 2 (petit-boutiste), à la place de la version du format 1.
+constexpr core::ContainerInfo kBakedContainer{.magic = {'O', 'G', 'B', 'L', 2, 0, 0, 0}, .formatVersion = kBakedFormatVersion,
+                                              .minReader = kBakedFormatVersion, .kind = 0};
+constexpr std::uint32_t kTagVolume = core::fourcc("OGIV");
+constexpr std::uint32_t kTagReflection = core::fourcc("OGIR");
+constexpr std::uint32_t kTagLightmapPage = core::fourcc("LMPG");
+constexpr std::uint32_t kTagLightmapObjects = core::fourcc("LMOB");
+constexpr std::uint32_t kTagSceneFingerprint = core::fourcc("SCNH");
+constexpr std::uint32_t kLightmapFormatRgba16f = 1;
+constexpr std::size_t kLightmapObjectBytes = 20;  // page, scaleOffset
+constexpr std::size_t kFingerprintBytes = 88;     // géométrie, sommets, index, transformation, échelle, résolution
 // Taille du préambule : étiquette, version, grille présente, nombre de sondes de reflet.
 constexpr std::size_t kBakedHeaderBytes = 16;
 
@@ -48,6 +63,8 @@ void putU64(std::vector<std::byte> &out, std::uint64_t v)
     }
 }
 
+void putF32(std::vector<std::byte> &out, float v) { putU32(out, std::bit_cast<std::uint32_t>(v)); }
+
 void putBlock(std::vector<std::byte> &out, const std::vector<std::byte> &block)
 {
     putU64(out, block.size());
@@ -63,6 +80,9 @@ std::uint64_t getLittle(std::span<const std::byte> bytes, std::size_t at, int co
     }
     return v;
 }
+
+std::uint32_t getU32(std::span<const std::byte> bytes, std::size_t at) { return static_cast<std::uint32_t>(getLittle(bytes, at, 4)); }
+float getF32(std::span<const std::byte> bytes, std::size_t at) { return std::bit_cast<float>(getU32(bytes, at)); }
 
 // Bloc (taille sur 64 bits, puis octets) lu à `at`, qui avance ; vide si le fichier est tronqué.
 std::optional<std::span<const std::byte>> takeBlock(std::span<const std::byte> bytes, std::size_t &at)
@@ -123,17 +143,80 @@ bool BakedLighting::consistent() const noexcept
             return false;
         }
     }
-    return true;
+    return !lightmaps || lightmaps->consistent();
 }
 
 std::vector<std::byte> encodeBakedLighting(const BakedLighting &data)
+{
+    core::ContainerWriter writer(kBakedContainer);
+    if (data.volume)
+    {
+        writer.add(kTagVolume, encodeIrradianceVolume(*data.volume));
+    }
+    for (const ReflectionProbeData &r : data.reflections)
+    {
+        writer.add(kTagReflection, encodeReflectionProbe(r));
+    }
+    if (data.lightmaps)
+    {
+        const LightmapData &lightmaps = *data.lightmaps;
+        std::vector<std::byte> section;
+        for (std::uint32_t page = 0; page < lightmaps.pageCount; ++page)
+        {
+            const std::span<const std::uint16_t> texels = lightmaps.page(page);
+            section.clear();
+            section.reserve(8 + texels.size() * 2);
+            putU32(section, lightmaps.pageSize);
+            putU32(section, kLightmapFormatRgba16f);
+            for (const std::uint16_t half : texels)
+            {
+                section.push_back(static_cast<std::byte>(half & 0xFFu));
+                section.push_back(static_cast<std::byte>(half >> 8));
+            }
+            writer.add(kTagLightmapPage, section);
+        }
+        section.clear();
+        putU32(section, static_cast<std::uint32_t>(lightmaps.objects.size()));
+        for (const LightmapObject &object : lightmaps.objects)
+        {
+            putU32(section, object.page);
+            for (int c = 0; c < 4; ++c)
+            {
+                putF32(section, object.scaleOffset[c]);
+            }
+        }
+        writer.add(kTagLightmapObjects, section);
+        section.clear();
+        putU32(section, static_cast<std::uint32_t>(lightmaps.fingerprint.objects.size()));
+        for (const LightmapObjectFingerprint &object : lightmaps.fingerprint.objects)
+        {
+            putU64(section, object.geometry);
+            putU32(section, object.vertexCount);
+            putU32(section, object.indexCount);
+            for (int column = 0; column < 4; ++column)
+            {
+                for (int row = 0; row < 4; ++row)
+                {
+                    putF32(section, object.transform[column][row]);
+                }
+            }
+            putF32(section, object.lightmapScale);
+            putU32(section, object.resolution);
+        }
+        writer.add(kTagSceneFingerprint, section);
+    }
+    auto bytes = writer.finish();
+    return bytes ? std::move(*bytes) : std::vector<std::byte>{}; // échec impossible ici (moins de 2^32 sections)
+}
+
+std::vector<std::byte> encodeBakedLightingV1(const BakedLighting &data)
 {
     std::vector<std::byte> out;
     for (const char c : kBakedTag)
     {
         out.push_back(static_cast<std::byte>(c));
     }
-    putU32(out, kBakedFormatVersion);
+    putU32(out, kBakedFormatV1);
     putU32(out, data.volume ? 1u : 0u);
     putU32(out, static_cast<std::uint32_t>(data.reflections.size()));
     if (data.volume)
@@ -147,6 +230,174 @@ std::vector<std::byte> encodeBakedLighting(const BakedLighting &data)
     return out;
 }
 
+namespace
+{
+
+// Lightmaps d'un fichier version 2 : pages « LMPG », objets « LMOB », empreinte « SCNH » (toutes présentes, ou aucune).
+core::Result<std::optional<LightmapData>> decodeLightmaps(const core::ContainerReader &reader)
+{
+    const std::vector<const core::SectionView *> pages = reader.findAll(kTagLightmapPage);
+    const core::SectionView *objects = reader.find(kTagLightmapObjects);
+    const core::SectionView *fingerprint = reader.find(kTagSceneFingerprint);
+    if (pages.empty() && objects == nullptr && fingerprint == nullptr)
+    {
+        return std::optional<LightmapData>{};
+    }
+    if (pages.empty() || objects == nullptr || fingerprint == nullptr || reader.findAll(kTagLightmapObjects).size() != 1 ||
+        reader.findAll(kTagSceneFingerprint).size() != 1)
+    {
+        return makeError(ErrorCode::kParse, "baked lighting: lightmap pages, objects and scene fingerprint do not come together");
+    }
+    if (pages.size() > kMaxLightmapPages)
+    {
+        return makeError(ErrorCode::kParse, "baked lighting: " + std::to_string(pages.size()) + " lightmap pages");
+    }
+    LightmapData data;
+    data.pageCount = static_cast<std::uint32_t>(pages.size());
+    for (std::size_t p = 0; p < pages.size(); ++p)
+    {
+        const std::span<const std::byte> bytes = pages[p]->data;
+        if (bytes.size() < 8)
+        {
+            return makeError(ErrorCode::kParse, "baked lighting: truncated lightmap page " + std::to_string(p));
+        }
+        const std::uint32_t size = getU32(bytes, 0);
+        if (const std::uint32_t format = getU32(bytes, 4); format != kLightmapFormatRgba16f)
+        {
+            return makeError(ErrorCode::kUnsupported, "baked lighting: lightmap page format " + std::to_string(format) + " is not known");
+        }
+        if (p == 0)
+        {
+            data.pageSize = size;
+        }
+        const std::uint64_t halves = std::uint64_t{size} * size * 4;
+        if (size == 0 || size > 16384 || size != data.pageSize || bytes.size() - 8 != halves * 2)
+        {
+            return makeError(ErrorCode::kParse, "baked lighting: bad size of lightmap page " + std::to_string(p));
+        }
+        data.texels.reserve(static_cast<std::size_t>(halves) * pages.size());
+        for (std::size_t at = 8; at < bytes.size(); at += 2)
+        {
+            data.texels.push_back(static_cast<std::uint16_t>(getLittle(bytes, at, 2)));
+        }
+    }
+    {
+        const std::span<const std::byte> bytes = objects->data;
+        const std::uint64_t count = bytes.size() >= 4 ? getU32(bytes, 0) : 0;
+        if (bytes.size() < 4 || bytes.size() - 4 != count * kLightmapObjectBytes)
+        {
+            return makeError(ErrorCode::kParse, "baked lighting: bad lightmap object table");
+        }
+        data.objects.resize(static_cast<std::size_t>(count));
+        for (std::size_t i = 0; i < data.objects.size(); ++i)
+        {
+            const std::size_t at = 4 + i * kLightmapObjectBytes;
+            data.objects[i].page = getU32(bytes, at);
+            for (int c = 0; c < 4; ++c)
+            {
+                data.objects[i].scaleOffset[c] = getF32(bytes, at + 4 + static_cast<std::size_t>(c) * 4);
+            }
+        }
+    }
+    {
+        const std::span<const std::byte> bytes = fingerprint->data;
+        const std::uint64_t count = bytes.size() >= 4 ? getU32(bytes, 0) : 0;
+        if (bytes.size() < 4 || bytes.size() - 4 != count * kFingerprintBytes)
+        {
+            return makeError(ErrorCode::kParse, "baked lighting: bad scene fingerprint");
+        }
+        data.fingerprint.objects.resize(static_cast<std::size_t>(count));
+        for (std::size_t i = 0; i < data.fingerprint.objects.size(); ++i)
+        {
+            const std::size_t at = 4 + i * kFingerprintBytes;
+            LightmapObjectFingerprint &object = data.fingerprint.objects[i];
+            object.geometry = getLittle(bytes, at, 8);
+            object.vertexCount = getU32(bytes, at + 8);
+            object.indexCount = getU32(bytes, at + 12);
+            for (int column = 0; column < 4; ++column)
+            {
+                for (int row = 0; row < 4; ++row)
+                {
+                    object.transform[column][row] = getF32(bytes, at + 16 + static_cast<std::size_t>(column * 4 + row) * 4);
+                }
+            }
+            object.lightmapScale = getF32(bytes, at + 80);
+            object.resolution = getU32(bytes, at + 84);
+        }
+    }
+    if (!data.consistent())
+    {
+        return makeError(ErrorCode::kParse, "baked lighting: inconsistent lightmaps (object page, placement or fingerprint count)");
+    }
+    return std::optional<LightmapData>(std::move(data));
+}
+
+// Fichier version 2 (conteneur à sections).
+core::Result<BakedLighting> decodeBakedContainer(std::span<const std::byte> bytes)
+{
+    core::ContainerReadOptions options;
+    std::copy(std::begin(kBakedContainer.magic), std::end(kBakedContainer.magic), std::begin(options.magic));
+    options.readerVersion = kBakedFormatVersion;
+    auto reader = core::ContainerReader::open(bytes, options, "baked lighting");
+    if (!reader)
+    {
+        if (reader.error().code == ErrorCode::kVersionMismatch)
+        {
+            return makeError(ErrorCode::kVersionMismatch, "baked lighting: written by a newer engine (this one reads up to version " +
+                                                              std::to_string(kBakedFormatVersion) + "): bake the lighting again");
+        }
+        return std::unexpected(reader.error());
+    }
+    BakedLighting data;
+    for (const core::SectionView &section : reader->sections())
+    {
+        if (section.tag == kTagVolume)
+        {
+            if (data.volume)
+            {
+                return makeError(ErrorCode::kParse, "baked lighting: two irradiance volumes");
+            }
+            auto volume = decodeIrradianceVolume(section.data);
+            if (!volume)
+            {
+                return std::unexpected(volume.error());
+            }
+            data.volume = std::move(*volume);
+        }
+        else if (section.tag == kTagReflection)
+        {
+            if (data.reflections.size() >= kMaxReflectionProbes)
+            {
+                return makeError(ErrorCode::kParse, "baked lighting: too many reflection probes");
+            }
+            auto probe = decodeReflectionProbe(section.data);
+            if (!probe)
+            {
+                return std::unexpected(probe.error());
+            }
+            data.reflections.push_back(std::move(*probe));
+        }
+        else if (section.tag != kTagLightmapPage && section.tag != kTagLightmapObjects && section.tag != kTagSceneFingerprint &&
+                 (section.flags & core::kSectionOptional) == 0)
+        {
+            return makeError(ErrorCode::kUnsupported, "baked lighting: unknown section this engine cannot skip: bake the lighting again");
+        }
+    }
+    auto lightmaps = decodeLightmaps(*reader);
+    if (!lightmaps)
+    {
+        return std::unexpected(lightmaps.error());
+    }
+    data.lightmaps = std::move(*lightmaps);
+    if (!data.consistent())
+    {
+        return makeError(ErrorCode::kParse, "baked lighting: reflection probes of different sizes");
+    }
+    return data;
+}
+
+} // namespace
+
 core::Result<BakedLighting> decodeBakedLighting(std::span<const std::byte> bytes)
 {
     if (bytes.size() < kBakedHeaderBytes || !std::equal(std::begin(kBakedTag), std::end(kBakedTag), bytes.begin(),
@@ -155,10 +406,14 @@ core::Result<BakedLighting> decodeBakedLighting(std::span<const std::byte> bytes
         return makeError(ErrorCode::kParse, "baked lighting: not an OGBL file");
     }
     const auto version = static_cast<std::uint32_t>(getLittle(bytes, 4, 4));
-    if (version != kBakedFormatVersion)
+    if (version == kBakedFormatVersion)
     {
-        return makeError(ErrorCode::kVersionMismatch,
-                         "baked lighting: version " + std::to_string(version) + ", expected " + std::to_string(kBakedFormatVersion));
+        return decodeBakedContainer(bytes);
+    }
+    if (version != kBakedFormatV1)
+    {
+        return makeError(ErrorCode::kVersionMismatch, "baked lighting: version " + std::to_string(version) + ", this engine reads versions " +
+                                                          std::to_string(kBakedFormatV1) + " and " + std::to_string(kBakedFormatVersion));
     }
     const auto hasVolume = static_cast<std::uint32_t>(getLittle(bytes, 8, 4));
     const auto reflections = static_cast<std::uint32_t>(getLittle(bytes, 12, 4));
