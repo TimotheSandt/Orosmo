@@ -1,6 +1,6 @@
 ---
 title: "Matériaux PBR"
-description: "Créer un PbrMaterial (couleur, métal, rugosité, normale, occlusion, émission), ses variantes de shader et ses instances."
+description: "Créer un PbrMaterial (couleur, métal, rugosité, normale, occlusion, émission), vernis, tissu et parallaxe, ses variantes de shader et ses instances."
 sidebar:
   order: 2
   label: Matériaux PBR
@@ -63,15 +63,24 @@ position, normale, uv, tangente (w = signe de la bitangente), couleur. Si vous p
 | `kNormal` | 2 | normale en espace tangent | `TextureRole::kNormal` |
 | `kOcclusion` | 3 | R = occlusion | `TextureRole::kData` |
 | `kEmissive` | 4 | émission | `TextureRole::kColor` (sRGB) |
+| `kClearcoat` | 9 | R = force du vernis | `TextureRole::kData` |
+| `kClearcoatRoughness` | 10 | G = rugosité du vernis | `TextureRole::kData` |
+| `kClearcoatNormal` | 11 | normale du vernis | `TextureRole::kNormal` |
+| `kSheenColor` | 12 | couleur du tissu | `TextureRole::kColor` (sRGB) |
+| `kSheenRoughness` | 13 | A = rugosité du tissu | `TextureRole::kData` |
+| `kHeight` | 14 | R = hauteur (1 surface, 0 fond) | `TextureRole::kData` |
 
-La liaison 5 porte le bloc de paramètres ; 6 et 7 sont réservées aux ombres. Une texture de couleur chargée en linéaire
+La liaison 5 porte le bloc de paramètres ; 6 à 8 sont réservées aux ombres. Les six dernières cartes ne sont liées que si
+l'extension est active (voir [Vernis, tissu et parallaxe](#vernis-tissu-et-parallaxe)). Une texture de couleur chargée en linéaire
 (ou une carte de données en sRGB) ne provoque aucune erreur : l'image est seulement fausse.
 
 | Option (`PbrMaterialDesc`) | Type | Défaut | Effet |
 |---|---|---|---|
 | `name` | `std::string` | `"material"` | Nom (journal, debug). |
 | `params` | `PbrParams` | voir ci-dessous | Facteurs du matériau. |
-| `maps` | `array<shared_ptr<const Texture>, 5>` | vides | Cartes ; vide = texture neutre. |
+| `maps` | `array<shared_ptr<const Texture>, 11>` | vides | Cartes ; vide = texture neutre (cartes de base) ou pas de carte (extensions). |
+| `clearcoat` | `bool` | `false` | Active le vernis (variante `OROSMO_PBR_CLEARCOAT`). |
+| `sheen` | `bool` | `false` | Active le tissu (variante `OROSMO_PBR_SHEEN`). |
 | `blend` | `BlendMode` | `kOpaque` | `kOpaque`, `kMask` ou `kBlend` (modes alpha de glTF). |
 | `doubleSided` | `bool` | `false` | Normale retournée sur les faces arrière. Pensez à `mesh.setCullMode(rhi::CullMode::kNone)`. |
 | `unlit` | `bool` | `false` | Couleur de base seule, sans éclairage. |
@@ -85,6 +94,13 @@ La liaison 5 porte le bloc de paramètres ; 6 et 7 sont réservées aux ombres. 
 | `occlusionStrength` | `float` | `1` | Force de l'occlusion. |
 | `emissive` | `glm::vec3` | `(0, 0, 0)` | Émission linéaire (facteur × force). |
 | `alphaCutoff` | `float` | `0.5` | Seuil de `kMask`. |
+| `clearcoat` | `float` | `0` | Force du vernis (`clearcoatFactor`). |
+| `clearcoatRoughness` | `float` | `0` | Rugosité du vernis. |
+| `clearcoatNormalScale` | `float` | `1` | Force de la normale du vernis. |
+| `sheenColor` | `glm::vec3` | `(0, 0, 0)` | Couleur du tissu (linéaire). |
+| `sheenRoughness` | `float` | `0` | Rugosité du tissu (0,05 au moins dans le shader). |
+| `heightScale` | `float` | `0.02` | Profondeur de la parallaxe, en unités de texture. |
+| `parallaxMinSteps`, `parallaxMaxSteps` | `uint32_t` | `8`, `32` | Pas de la recherche, de face et en vue rasante (1 à 256). |
 
 Les valeurs par défaut sont celles de glTF (métal 1, rugosité 1) : un matériau créé sans réglage ressemble à du métal brut.
 
@@ -108,6 +124,87 @@ auto program = pbr.program((*material)->features(), extra);
 
 Pour qu'un matériau reçoive les ombres, passez le plugin à la création : `rd::PbrMaterial::create(device, desc,
 *defaults, shadows)` ajoute le bit `kPbrShadows` et les liaisons 6 et 7 (voir [Ombres](/guides/rendu-3d/ombres/)).
+
+## Vernis, tissu et parallaxe
+
+Trois extensions du matériau, aux noms de glTF (Blender les exporte) : le **vernis** (*clearcoat*), le **reflet de tissu**
+(*sheen*) et le **relief simulé** (*parallax occlusion mapping*). Chacune est une variante de shader : un matériau qui ne les
+a pas garde exactement le programme et l'image d'avant. Un modèle glTF qui porte `KHR_materials_clearcoat` ou
+`KHR_materials_sheen` les reçoit tout seul ; un fichier d'objet les règle par `material.clearcoat`, `material.sheen` et
+`material.parallax` ([Objets et groupes](/guides/contenus/objets-et-groupes/)).
+
+![Quatre sphères rouges : sans extension, avec vernis (deux petits reflets nets en plus), avec tissu (bord rosé), avec les deux.](../../../../assets/captures/materiaux-vernis-tissu.webp)
+
+### Vernis (clearcoat)
+
+Une couche transparente et brillante par-dessus la surface : carrosserie, bois laqué, plastique verni. Elle reflète comme
+un diélectrique (réflexion de 4 % de face, plus en vue rasante) et assombrit d'autant ce qu'il y a dessous.
+
+```cpp
+rd::PbrMaterialDesc desc;
+desc.params.baseColorFactor = {0.6f, 0.05f, 0.05f, 1.0f};
+desc.params.metallic = 0.0f;
+desc.params.roughness = 0.6f;                  // peinture mate...
+desc.clearcoat = true;
+desc.params.clearcoat = 1.0f;                  // ...sous un vernis
+desc.params.clearcoatRoughness = 0.08f;        // presque lisse : reflets nets
+auto material = rd::PbrMaterial::create(device, desc, *defaults);
+```
+
+La couche a sa propre rugosité et, si `kClearcoatNormal` est donnée, sa propre normale (un vernis lisse sur un bois
+veiné). Elle reçoit toutes les lumières, l'environnement (IBL) et les sondes, comme la base.
+
+### Tissu (sheen)
+
+L'éclat doux des étoffes en vue rasante (velours, satin, feutre) : une couleur qui apparaît surtout sur les bords de l'objet.
+
+```cpp
+desc.sheen = true;
+desc.params.sheenColor = {1.0f, 0.75f, 0.7f};  // bord rosé
+desc.params.sheenRoughness = 0.4f;             // 0 : éclat serré au bord ; 1 : diffus
+```
+
+La base est atténuée de la part que le tissu renvoie, de sorte qu'un objet ne renvoie jamais plus de lumière qu'il n'en reçoit.
+Le tissu reçoit les lumières directes, l'ambiante, l'IBL, l'éclairage global et les lightmaps.
+
+### Parallaxe (parallax occlusion mapping)
+
+Un relief simulé dans le shader à partir d'une carte de hauteur : briques, pavés, planches. La géométrie reste plate ;
+les cartes du matériau sont lues plus loin le long du regard, là où le rayon touche le relief.
+
+```cpp
+desc.maps[std::size_t(rd::PbrMap::kBaseColor)] = bricks;
+desc.maps[std::size_t(rd::PbrMap::kHeight)] = bricksHeight;   // blanc = surface, noir = fond ; TextureRole::kData
+desc.params.heightScale = 0.03f;                              // 3 % de la largeur de l'image
+desc.params.parallaxMinSteps = 8;                             // de face
+desc.params.parallaxMaxSteps = 32;                            // en vue rasante
+```
+
+![Un sol de briques vu en biais : à gauche plat, à droite avec parallaxe, les joints du fond sont cachés par les briques.](../../../../assets/captures/materiaux-parallaxe.webp)
+
+Il n'y a pas d'activation à part : la carte `kHeight` suffit. Une profondeur de 0 donne la même image qu'un matériau sans
+carte de hauteur. Le relief ne projette pas d'ombre sur lui-même et la silhouette de l'objet reste celle de la géométrie.
+
+### Coût et nombre de textures
+
+Mesures indicatives : Intel Arc intégré (Mesa), GPU partagé avec d'autres travaux, image de 1024 × 1024 entièrement
+couverte par un sol, deux lumières directionnelles ; temps de l'image entière, le plus court de 6 images et de 4 passages
+(d'un passage à l'autre, le même cas varie jusqu'à 5 fois : ces chiffres ne sont pas des budgets).
+
+| Variante | OpenGL | Vulkan |
+|---|---|---|
+| sans extension | 0,53 ms | 0,66 ms |
+| vernis | 0,60 ms | 0,77 ms |
+| tissu | 0,77 ms | 0,93 ms |
+| vernis et tissu | 0,79 ms | 1,04 ms |
+| parallaxe (8 à 32 pas) | 0,70 ms | 0,78 ms |
+| les trois | 1,00 ms | 2,81 ms |
+
+Un matériau avec toutes les cartes lit jusqu'à 18 textures dans le fragment (12 au plus avant ces extensions). Quand
+`rhi::Capabilities::maxSampledTexturesPerStage` ne suffit pas, `PbrShaderCache` retire d'abord la normale du vernis, puis
+la parallaxe, et l'écrit une fois dans le journal ; `rd::fitPbrTextureLimit` donne le même calcul à l'avance. Une carte de
+rugosité qui est la même texture que la carte de vernis (ou de couleur du tissu), comme dans les exemples de Khronos,
+n'est comptée et liée qu'une fois.
 
 ## Métal sans environnement
 
@@ -156,7 +253,8 @@ avant son prochain dessin. `RenderModel::rebuildMaterials` le fait pour un modè
 ## Limites
 
 - Les variantes sont des macros de préprocesseur compilées une par une : le RHI n'a pas de constantes de spécialisation.
-- Pas d'extensions de matériaux (vernis, tissu, transmission, parallaxe).
+- Pas encore de transmission ni de volume (verre : M10 bis L9). Le reflet de tissu utilise une approximation de son albédo (écart ≤ 0,033 avec l'intégrale) ; la parallaxe n'a ni ombre propre ni silhouette.
+- Pas de réglage de vernis, de tissu ni de parallaxe dans l'API simple (`Entity`) : seulement par fichier d'objet ou glTF.
 - Les objets instanciés (`InstanceRenderer`, `ObjectSet`) et le rendu piloté par le GPU n'utilisent pas `PbrMaterial`.
 - Un seul jeu d'UV ; tangentes calculées par triangle ; les primitives glTF transparentes ne sont pas triées.
 - Le `Mesh` ne garde pas son matériau : détruire le matériau rend le dessin invalide sans erreur à l'appel.

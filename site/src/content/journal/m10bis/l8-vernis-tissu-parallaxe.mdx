@@ -1,0 +1,100 @@
+---
+title: "M10 bis · L8 : vernis, tissu et parallaxe"
+description: "Lot L8 du jalon M10 bis : rendu du vernis (clearcoat), du reflet de tissu (sheen) et du relief simulé par carte de hauteur (parallax occlusion mapping), avec images avant / après et coûts."
+jalon: M10 bis
+lot: L8
+libelle: "L8 · Vernis, tissu et parallaxe"
+ordre: 8
+etat: en relecture
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import vernisAvant from '../../../assets/journal/m10bis/l8-vernis-tissu-avant.webp';
+import vernisApres from '../../../assets/journal/m10bis/l8-vernis-tissu-apres.webp';
+import parallaxeAvant from '../../../assets/journal/m10bis/l8-parallaxe-avant.webp';
+import parallaxeApres from '../../../assets/journal/m10bis/l8-parallaxe-apres.webp';
+
+Lot en relecture vers `milestone/M10bis`. Il dessine enfin trois des matériaux que le [lot L3](/journal/m10bis/l3-materiaux-gltf/) savait déjà lire.
+
+## Ce qui change
+
+Trois extensions du matériau PBR passent des données à l'écran, avec les noms de glTF (ceux qu'exporte Blender) :
+
+- le **vernis** (*clearcoat*, `KHR_materials_clearcoat`) : une couche transparente et brillante par-dessus la surface, comme une carrosserie ou un bois laqué. Elle reflète 4 % de la lumière de face, davantage en vue rasante, et assombrit d'autant ce qui est dessous ;
+- le **reflet de tissu** (*sheen*, `KHR_materials_sheen`) : l'éclat doux du velours, surtout visible sur les bords de l'objet. Le modèle est celui de la spécification (distribution « Charlie » d'Estevez et Kulla) ; la part de lumière que le tissu prend à la base est donnée par une formule ajustée sur l'intégrale exacte (écart au plus 0,033), sans table précalculée ;
+- le **relief simulé** (*parallax occlusion mapping*) : à partir d'une carte de hauteur, le shader cherche où le regard touche le relief et lit les textures à cet endroit. La surface reste plate, mais les briques du fond cachent leurs joints.
+
+Les deux couches reçoivent toutes les lumières, l'environnement (IBL), l'éclairage global et les *lightmaps*, comme la base. Un matériau qui n'utilise aucune de ces extensions garde exactement le même shader : les captures de la démo sont identiques à l'octet près.
+
+## Comment s'en servir
+
+Un modèle glTF qui porte ces extensions les affiche sans rien faire. Dans un fichier d'objet (`*.object.json`) :
+
+```json
+{
+  "version": 1,
+  "shape": "plane",
+  "material": {
+    "texture": "briques.png",
+    "clearcoat": { "factor": 1.0, "roughnessFactor": 0.1 },
+    "parallax": { "heightMap": "briques_hauteur.png", "heightScale": 0.03 }
+  }
+}
+```
+
+Et dans le code, par `rd::PbrMaterialDesc` (`clearcoat`, `sheen`, carte `PbrMap::kHeight`). Guide : [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/#vernis-tissu-et-parallaxe).
+
+## Avant et après
+
+Même caméra, mêmes lumières, image brute du moteur (Vulkan, 384 × 384).
+
+<Comparaison
+  avant={vernisAvant}
+  apres={vernisApres}
+  altAvant="Une sphère rouge mate éclairée par deux lumières : deux taches de lumière diffuses."
+  altApres="La même sphère vernie et en velours : deux petits reflets blancs et nets sur le vernis, un bord rosé sur tout le contour."
+  avantNom="Sans extension"
+  apresNom="Vernis et tissu"
+>
+  Sphère rouge mate (rugosité 0,6), puis la même avec un vernis presque lisse (rugosité 0,08) et un reflet de tissu rosé (rugosité 0,4).
+</Comparaison>
+
+<Comparaison
+  avant={parallaxeAvant}
+  apres={parallaxeApres}
+  altAvant="Un sol de briques vu en biais : briques et joints dessinés à plat, tous les joints sont visibles."
+  altApres="Le même sol avec la parallaxe : les briques semblent en relief, les joints horizontaux du fond sont cachés par les briques devant eux."
+  avantNom="Texture plate"
+  apresNom="Parallaxe"
+>
+  Sol de briques vu en biais, sans puis avec parallaxe (profondeur 3 % de la texture, 8 à 32 pas selon l'angle).
+</Comparaison>
+
+## Comment c'est vérifié
+
+- Chaque formule a une référence sur le CPU : la couche de vernis ne renvoie jamais plus que ce qu'elle reçoit, le tissu suit l'intégrale exacte, et les mêmes fonctions GLSL, exécutées sur le GPU, donnent les mêmes valeurs.
+- Des sphères rendues sur OpenGL et Vulkan sont comparées pixel par pixel au calcul du CPU : écart moyen 0,25 / 255.
+- Le décalage de la parallaxe sur un plan incliné tombe au texel près sur celui que prévoit le CPU.
+- Une petite carte graphique qui n'a pas assez d'emplacements de texture perd d'abord la normale du vernis, puis la parallaxe, avec un seul avertissement (simulé dans les tests : les GPU d'essai en ont assez).
+
+## Coûts
+
+Mesures indicatives sur le GPU intégré (Intel Arc, Mesa), partagé avec d'autres travaux : image 1024 × 1024 entièrement couverte, deux lumières, meilleur temps de plusieurs passages.
+
+| Variante | OpenGL | Vulkan |
+| --- | --- | --- |
+| Sans extension | 0,53 ms | 0,66 ms |
+| Vernis | 0,60 ms | 0,77 ms |
+| Tissu | 0,77 ms | 0,93 ms |
+| Vernis et tissu | 0,79 ms | 1,04 ms |
+| Parallaxe (8 à 32 pas) | 0,70 ms | 0,78 ms |
+| Les trois | 1,00 ms | 2,81 ms |
+
+D'un passage à l'autre, le même cas varie jusqu'à cinq fois : ce sont des ordres de grandeur, remesurés au repos lors de la passe de performance (lot L15).
+
+## Limites
+
+- Pas encore de réglage dans l'API simple (`Entity::setClearcoat`…) : proposé à l'auteur (A150).
+- La parallaxe n'ombre pas son propre relief et ne change pas la silhouette.
+- La transmission et le volume (le verre) arrivent au lot L9.
