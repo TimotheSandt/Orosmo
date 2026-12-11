@@ -11,6 +11,7 @@
 
 #include <orosmo/assets/asset_build.hpp>
 #include <orosmo/assets/model.hpp>
+#include <orosmo/core/log.hpp>
 #include <orosmo/core/time.hpp>
 #include <orosmo/orosmo.hpp>
 #include <orosmo/renderer/image.hpp>
@@ -21,6 +22,7 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <utility>
 #include <string>
 
 using namespace oro;
@@ -106,7 +108,12 @@ struct DrivenL8
 void dump(const orosmo::renderer::Image &image, const std::string &name)
 {
     if (const char *folder = std::getenv("OROSMO_TEST_DUMP"))
-        (void)orosmo::renderer::savePng(image, std::filesystem::path(folder) / (name + ".png"));
+    {
+        // Images demandées : une écriture qui échoue fait échouer le test (chemin et message).
+        const std::filesystem::path path = std::filesystem::path(folder) / (name + ".png");
+        const auto saved = orosmo::renderer::savePng(image, path);
+        CHECK_MESSAGE(saved.has_value(), (path.string() + ": " + (saved ? std::string() : saved.error().message)));
+    }
 }
 
 // Une sphère glTF (maillage), matériau diélectrique bleu sombre.
@@ -176,11 +183,12 @@ TEST_SUITE("app/simple/gpu")
                 bands.rgba.insert(bands.rgba.end(), {h, h, h, 255});
             }
         REQUIRE(orosmo::renderer::savePng(bands, root / "props" / "bands.png").has_value());
-        // Mêmes formes, l'une avec la couche, l'autre avec la couche neutre (même chemin de dessin, seul le réglage diffère).
+        // Mêmes formes, l'une avec la couche, l'autre avec une couche presque sans effet (même chemin de dessin, seul le réglage
+        // diffère ; une couche tout à fait nulle garde le chemin des formes ordinaires, cas suivant).
         write("props/coat.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1],"clearcoat":{"factor":1,"roughnessFactor":0.1}}})");
-        write("props/nocoat.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1],"clearcoat":{"factor":0}}})");
+        write("props/nocoat.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1],"sheen":{"colorFactor":[0.001,0.001,0.001]}}})");
         write("props/velvet.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.05,0.05,0.3,1],"sheen":{"colorFactor":[1,0.4,0.4],"roughnessFactor":0.4}}})");
-        write("props/novelvet.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.05,0.05,0.3,1],"sheen":{"colorFactor":[0,0,0]}}})");
+        write("props/novelvet.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.05,0.05,0.3,1],"clearcoat":{"factor":0.001}}})");
         write("props/relief.object.json",
               R"({"version":1,"shape":"plane","material":{"texture":"bands.png","parallax":{"heightMap":"bands.png","heightScale":0.08}}})");
         write("props/flat.object.json",
@@ -238,5 +246,101 @@ TEST_SUITE("app/simple/gpu")
                     MESSAGE(std::string(rhi::toString(backend)), " ", std::string(pair.with), std::string(files == AssetFiles::Sources ? " (JSON)" : " (.asset)"), ": max difference ", diff, "/255");
                     CHECK(diff > 20);
                 }
+    }
+    // Revue CodeRabbit de #132 : une couche sans effet ne change pas le chemin d'une forme (elle garde setRoughness et setMetallic, et
+    // l'image d'une forme sans couche) ; deux cartes de hauteur du même nom, dans deux dossiers, gardent chacune leur contenu.
+    TEST_CASE("M10bis-L8 object files: a layer without effect keeps the ordinary shape; a height map is keyed by its content")
+    {
+        REQUIRE_GPU_ALLOWED();
+        tests::TempDir dir{"m10bis_l8_keys"};
+        const auto write = [&](const std::filesystem::path &file, const std::string &text)
+        {
+            std::filesystem::create_directories(file.parent_path());
+            std::ofstream(file, std::ios::binary) << text;
+        };
+        const auto bands = [](std::uint32_t period)
+        {
+            orosmo::renderer::Image image;
+            image.width = image.height = 64;
+            for (std::uint32_t y = 0; y < 64; ++y)
+                for (std::uint32_t x = 0; x < 64; ++x)
+                {
+                    const std::uint8_t h = (x / period) % 2 == 0 ? 255 : 0;
+                    image.rgba.insert(image.rgba.end(), {h, h, h, 255});
+                }
+            return image;
+        };
+        const std::filesystem::path a = dir.path / "a", b = dir.path / "b";
+        for (const auto &[root, period] : {std::pair{a, 8u}, std::pair{b, 3u}})
+        {
+            std::filesystem::create_directories(root / "props");
+            REQUIRE(orosmo::renderer::savePng(bands(8), root / "props" / "bands.png").has_value());
+            REQUIRE(orosmo::renderer::savePng(bands(period), root / "props" / "height.png").has_value());
+            write(root / "props" / "relief.object.json",
+                  R"({"version":1,"shape":"plane","material":{"texture":"bands.png","parallax":{"heightMap":"height.png","heightScale":0.08}}})");
+        }
+        write(a / "props" / "plain.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1]}})");
+        write(a / "props" / "zero.object.json",
+              R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1],"clearcoat":{"factor":0,"roughnessFactor":0.3},"sheen":{"colorFactor":[0,0,0],"roughnessFactor":0.5}}})");
+        const auto setRoughnessWarnings = []
+        {
+            std::size_t count = 0;
+            for (const auto &r : orosmo::core::Logger::RecordsSince(0))
+                if (r.level == orosmo::core::LogLevel::L_WARNING &&
+                    (r.message.find("setRoughness: only") != std::string::npos || r.message.find("setMetallic: only") != std::string::npos))
+                    count += r.repetition;
+            return count;
+        };
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            // Une image : `first` (s'il y en a un) chargé depuis le dossier a puis écarté hors de vue, `object` chargé depuis `root`.
+            const auto shoot = [&](const char *first, const std::filesystem::path &root, const char *object, Vec3 camera, bool surface)
+            {
+                DrivenL8 h(backend);
+                h.game.setAssetFiles(AssetFiles::Sources).setAssetDirectory(a);
+                Entity made{};
+                h.game.data<StepsL8>().start = [&](Scene &scene) {
+                    ProbeL8 &s = static_cast<ProbeL8 &>(scene);
+                    s.placeCamera(camera, {0.0f, 0.0f, 0.0f});
+                    s.sunLight({-0.5f, -0.4f, -1.0f});
+                    s.ambientLight(0.15f);
+                    if (first != nullptr)
+                    {
+                        Entity away = s.object(first);
+                        REQUIRE(away.exists());
+                        away.setPosition({1000.0, 0.0, 0.0});
+                    }
+                    h.game.setAssetDirectory(root);
+                    made = s.object(object);
+                    if (surface)
+                    {
+                        made.setRoughness(0.3f);
+                        made.setMetallic(0.5f);
+                    }
+                };
+                h.start();
+                REQUIRE(h.game.error().empty());
+                REQUIRE(made.exists());
+                auto image = h.picture();
+                dump(image, std::string(rhi::toString(backend)) + "-keys-" + (first ? "after-a-" : "") + object);
+                CHECK(h.application->device().validationErrorCount() == 0);
+                return image;
+            };
+            const Vec3 front{0.0f, 0.0f, 2.2f}, above{0.0f, 0.9f, 0.7f};
+            // Couche nulle : même image qu'une forme sans couche, et les réglages de surface sont acceptés (aucun avertissement).
+            CHECK(difference(shoot(nullptr, a, "props/plain", front, false), shoot(nullptr, a, "props/zero", front, false)) == 0);
+            const std::size_t before = setRoughnessWarnings();
+            (void)shoot(nullptr, a, "props/zero", front, true);
+            CHECK(setRoughnessWarnings() == before);
+            // Carte de hauteur : b seul, puis b après a (même nom de fichier, autre contenu) : même image ; a et b diffèrent.
+            const auto onlyA = shoot(nullptr, a, "props/relief", above, false);
+            const auto onlyB = shoot(nullptr, b, "props/relief", above, false);
+            const auto bAfterA = shoot("props/relief", b, "props/relief", above, false);
+            const int ab = difference(onlyA, onlyB);
+            MESSAGE(std::string(rhi::toString(backend)), ": relief of a vs b, max difference ", ab, "/255");
+            CHECK(ab > 20);
+            CHECK(difference(bAfterA, onlyB) <= 1);
+        }
     }
 }

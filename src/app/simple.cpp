@@ -14,6 +14,7 @@
 #include <orosmo/assets/texture_cache.hpp>
 #include <orosmo/renderer/material.hpp>
 #include <orosmo/app/scene_render_system.hpp>
+#include <orosmo/core/hash.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/math.hpp>
 #include <orosmo/core/random.hpp>
@@ -1903,12 +1904,35 @@ rd::PbrMaterialDesc shapeMaterial(const Shape &shape, std::shared_ptr<rd::Textur
     return material;
 }
 
-// M10 bis L8 : the settings of an object file that change the picture of a shape (transmission, volume and ior : lot L9).
-bool drawsLayers(const orosmo::assets::LoadedObject &o)
+// M10 bis L8 : the layers of an object file that change the picture of a shape (transmission, volume and ior : lot L9). A layer
+// without effect (clearcoat factor 0, black sheen, depth 0) keeps the shape on the path of the ordinary shapes, with its surface
+// settings (`setRoughness`, `setMetallic`).
+bool drawsClearcoat(const orosmo::assets::MaterialExtras &e) { return e.clearcoat.factor.value_or(0.0f) > 0.0f; }
+bool drawsSheen(const orosmo::assets::MaterialExtras &e)
 {
-    const orosmo::assets::MaterialExtras &e = o.materialExtras;
-    return e.clearcoat.factor || e.clearcoat.roughnessFactor || e.sheen.colorFactor || e.sheen.roughnessFactor ||
-           (e.parallax && !o.heightMap.empty());
+    const orosmo::core::Vec3 color = e.sheen.colorFactor.value_or(orosmo::core::Vec3(0.0f));
+    return color.x > 0.0f || color.y > 0.0f || color.z > 0.0f;
+}
+bool drawsParallax(const orosmo::assets::LoadedObject &o)
+{
+    return o.materialExtras.parallax && !o.heightMap.empty() && o.materialExtras.parallax->heightScale > 0.0f;
+}
+bool drawsLayers(const orosmo::assets::LoadedObject &o) { return drawsClearcoat(o.materialExtras) || drawsSheen(o.materialExtras) || drawsParallax(o); }
+
+// Key of a height map read with its object file : the content is part of it (two files of the same name, from two asset folders,
+// keep their own map ; the same bytes share the texture), as `RenderModel` does for the images inside a glTF.
+std::string heightMapKey(const std::string &name, std::span<const std::byte> bytes)
+{
+    orosmo::core::Fnv1a hash;
+    for (const std::byte b : bytes)
+        hash.byte(std::to_integer<std::uint8_t>(b));
+    char digest[17];
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::uint64_t value = hash.value();
+    for (int i = 15; i >= 0; --i, value >>= 4)
+        digest[i] = kHex[value & 0xF];
+    digest[16] = '\0';
+    return "asset:" + name + "#heightMap#" + std::to_string(bytes.size()) + "-" + digest;
 }
 } // namespace
 
@@ -1939,24 +1963,24 @@ Entity Game::spawnLayeredShape(Scene &owner, int kind, const Shape &shape, const
     rd::PbrMaterialDesc material = shapeMaterial(shape, std::move(texture), "object:" + name);
     // The fields given ; the others keep Khronos' defaults (as `applyMaterialExtras` does for a mesh).
     const orosmo::assets::MaterialExtras &e = object.materialExtras;
-    if (e.clearcoat.factor || e.clearcoat.roughnessFactor)
+    if (drawsClearcoat(e))
     {
         material.clearcoat = true;
         material.params.clearcoat = e.clearcoat.factor.value_or(0.0f);
         material.params.clearcoatRoughness = e.clearcoat.roughnessFactor.value_or(0.0f);
     }
-    if (e.sheen.colorFactor || e.sheen.roughnessFactor)
+    if (drawsSheen(e))
     {
         material.sheen = true;
         const orosmo::core::Vec3 color = e.sheen.colorFactor.value_or(orosmo::core::Vec3(0.0f));
         material.params.sheenColor = {color.x, color.y, color.z};
         material.params.sheenRoughness = e.sheen.roughnessFactor.value_or(0.0f);
     }
-    if (e.parallax && !object.heightMap.empty())
+    if (drawsParallax(object))
     {
         orosmo::assets::TextureRequest request;
         request.role = orosmo::assets::TextureRole::kData;
-        auto height = (*loader)->textures().loadFromMemory("asset:" + name + "#heightMap", object.heightMap, request);
+        auto height = (*loader)->textures().loadFromMemory(heightMapKey(name, object.heightMap), object.heightMap, request);
         if (!height)
         {
             fail("object " + name + ": heightMap: " + height.error().message);
