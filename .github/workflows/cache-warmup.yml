@@ -213,8 +213,11 @@ jobs:
         if: always() && steps.ccache-restore.outcome == 'success' && runner.os == 'Windows'
         shell: msys2 {0}
         run: ccache --show-stats
+      # Only after a complete compilation: ccache-save deletes the branch's entry before saving, so a cancelled run (a newer
+      # push cancels this one) or a failed compilation must not replace the milestone's entry (revuo review of PR #94).
+      # The restore step succeeds on a miss too: the first fill of a branch is saved.
       - name: Save ccache
-        if: always() && steps.ccache-restore.outcome == 'success'
+        if: success() && steps.ccache-restore.outcome == 'success'
         uses: ./.github/actions/ccache-save
         with:
           key: ${{ matrix.ccache }}

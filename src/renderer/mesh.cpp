@@ -36,7 +36,7 @@ constexpr std::uint32_t kSurfaceBit = 2u;   // M10 L3 : rugosité (bits 8 à 15)
 static_assert(sizeof(glm::mat4) == 64);
 static_assert(offsetof(ModelBlock, model) == 0);
 static_assert(offsetof(ModelBlock, normalMatrix) == 64);
-static_assert(offsetof(ModelBlock, prevModel) == 128 && offsetof(ModelBlock, info) == 192);
+static_assert(offsetof(ModelBlock, prevModel) == 128 && offsetof(ModelBlock, info) == Mesh::kModelBlockInfoOffset);
 constexpr std::uint32_t kLightmapPageShift = 24; // M10 L7c-6 : page + 1 sur 8 bits (lightmap.glsl)
 static_assert(offsetof(ModelBlock, lightmapScaleOffset) == 208);
 static_assert(sizeof(ModelBlock) == 224 && sizeof(ModelBlock) == Mesh::kModelBlockSize);

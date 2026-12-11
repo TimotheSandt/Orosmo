@@ -139,6 +139,18 @@ template <typename Handle> constexpr std::uint64_t mixPassSignature(std::uint64_
     return mixPassSignature(mixPassSignature(seed, std::uint64_t{handle.index}), std::uint64_t{handle.generation});
 }
 
+// M10 L6b : résumé de ce que voient les captures d'un plugin (sondes de l'éclairage global) à cette image, calculé par le renderer
+// quand un plugin demande la géométrie (`RenderFeature::wantsSceneGeometry`) et donné à `RenderFeature::observeScene`. Même valeur
+// d'une image à l'autre tant que rien de capté ne change ; la caméra n'y entre pas (transformations en repère monde). Hachages
+// mélangés par `mixPassSignature` : peu coûteux (une valeur par dessin et par lumière), sans invalidation fine.
+struct SceneSignature
+{
+    std::uint64_t geometry = 0; // dessins opaques rejouables : tampons, transformation monde, matériau (groupe, paramètres PBR), lueur
+    std::uint64_t lights = 0;   // lumières, ambiante, état de l'éclairage précalculé (LightManager de l'image)
+    std::uint64_t lighting = 0; // révisions des plugins qui changent l'éclairage capté (`RenderFeature::lightingRevision` : IBL, ombres)
+    friend bool operator==(const SceneSignature &, const SceneSignature &) noexcept = default;
+};
+
 class RenderFeature
 {
   public:
@@ -159,6 +171,12 @@ class RenderFeature
     // M10 L6 : vrai si ce plugin rejoue la géométrie de l'image dans ses propres vues (`FrameResources::geometry`, ex. les captures
     // des sondes d'éclairage global). Lu à `beginFrame` ; faux par défaut : le renderer ne garde rien de plus.
     virtual bool wantsSceneGeometry() const noexcept { return false; }
+    // M10 L6b : compteur qui change quand ce plugin change l'éclairage que les captures d'un autre plugin voient (environnement et
+    // intensités de l'IBL, réglages des ombres). 0 par défaut (aucun effet sur les captures).
+    virtual std::uint64_t lightingRevision() const noexcept { return 0; }
+    // M10 L6b : résumé de la scène captée à cette image (voir SceneSignature), donné avant `prepare` quand un plugin demande la
+    // géométrie. Rien par défaut.
+    virtual void observeScene(const SceneSignature &signature) noexcept { (void)signature; }
     // A75.3 : définitions de préprocesseur que ce plugin demande aux programmes de maillage (ex. OROSMO_FORWARD_PLUS). Réunies par
     // `SceneRenderer::shaderDefines()`, dans l'ordre d'enregistrement des plugins ; aucune par défaut.
     virtual std::vector<Define> shaderDefines() const { return {}; }

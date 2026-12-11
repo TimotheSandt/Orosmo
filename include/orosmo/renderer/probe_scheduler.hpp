@@ -1,0 +1,116 @@
+// M10 L6b (REN-15) : ordonnanceur des captures des sondes de l'éclairage global (décision A136 de l'auteur, 2026-12-10, points 5 et 7).
+// Code CPU seul, sans GPU (tests/renderer/probe_scheduler_tests.cpp) ; `GiFeature` en tire chaque image les sondes à capturer.
+//
+// Deux modes (`GiUpdateMode`, comme le « Refresh Mode » d'une Reflection Probe d'Unity, « Every Frame » / « On Demand », ou
+// `UPDATE_ALWAYS` / `UPDATE_ONCE` de Godot) :
+//   - kContinuous : une phase de mise à jour sans fin, `budget` sondes par image (ancien comportement de L6) ;
+//   - kOnChange (hybride) : rien n'est capturé tant que rien ne change ; `wake()` (un changement détecté) ouvre une phase qui dure
+//     jusqu'à ce que chaque sonde ait été capturée `convergencePasses` fois depuis le dernier changement, puis l'ordonnanceur se
+//     rendort.
+//
+// Ordre (`prioritizeCamera`) :
+//   - faux : tour à tour dans l'ordre des indices (L6, déterministe ; la cuisson de L7 l'impose) ;
+//   - vrai : d'abord les sondes proches de la caméra et devant elle (score (âge + 1) / (1 + distance en cellules)², une sonde
+//     derrière la caméra compte double distance), avec une GARANTIE D'ÂGE : pendant une phase, aucune sonde en attente ne reste plus
+//     de `effectiveMaxAge()` images sans capture. Chaque image, les sondes dont l'échéance l'exige sont prises d'abord (au plus
+//     juste : le nombre minimal qui garde toutes les échéances tenables, ordonnancement « au plus tôt l'échéance », EDF), le reste
+//     du budget va au score. L'ordre dépend de la caméra mais reste reproductible : mêmes positions de caméra, mêmes sondes (aucune
+//     horloge ni hasard ; égalités départagées par l'indice).
+//
+// Invariant de `gi_project.comp` : une sonde n'apparaît jamais deux fois dans un lot (vérifié par les tests).
+//
+// Plusieurs grilles (M10 bis, G966) : les positions de toutes les grilles mises bout à bout partagent un budget, la priorité caméra et
+// l'âge maximum ; un âge maximum par grille demanderait une échéance par sonde (prévu, non codé).
+#pragma once
+
+#include <glm/glm.hpp>
+
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace orosmo::renderer
+{
+
+// Plus grand âge maximum accepté (images ; environ 18 min à 60 images/s). `GiSettings::maxProbeAge` au-delà est refusé
+// (kInvalidArgument) ; `ProbeScheduler` le ramène à cette borne.
+inline constexpr std::uint32_t kMaxProbeAgeLimit = 65535;
+
+enum class GiUpdateMode : std::uint8_t
+{
+    kContinuous, // recapture sans fin (L6)
+    kOnChange,   // hybride : capture après un changement, jusqu'à convergence, puis plus rien
+};
+
+struct ProbeScheduleSettings
+{
+    std::uint32_t budget = 8;           // sondes par image (au plus le nombre de sondes)
+    GiUpdateMode mode = GiUpdateMode::kOnChange;
+    std::uint32_t convergencePasses = 1; // kOnChange : captures de chaque sonde après un changement avant de se rendormir (>= 1)
+    bool prioritizeCamera = true;
+    std::uint32_t maxProbeAge = 120;     // images ; ramené à kMaxProbeAgeLimit, relevé à ceil(sondes / budget) si plus petit
+};
+
+// Caméra de l'image : position, direction de visée (unitaire), unité de distance (la plus petite cellule de la grille).
+struct ProbeScheduleView
+{
+    glm::vec3 position{0.0f};
+    glm::vec3 forward{0.0f, 0.0f, -1.0f};
+    float unit = 1.0f;
+};
+
+class ProbeScheduler
+{
+  public:
+    // Nouvelle grille (positions copiées) : phase ouverte, tout est à capturer.
+    void reset(std::span<const glm::vec3> positions);
+    void clear() noexcept;
+    // Un changement : ouvre une phase (endormi) ou la relance (chaque sonde redemande `convergencePasses` captures ; l'âge des
+    // sondes encore en attente est gardé, pour que la garantie d'âge tienne sous des changements continus).
+    void wake() noexcept;
+    // Recommence au début (ordre tour à tour depuis la sonde 0) et ouvre une phase : `GiFeature::invalidate`, cuisson.
+    void restart() noexcept;
+
+    // Sondes de cette image (`out` vidé puis rempli, au plus `budget`, chacune une fois) ; vide si endormi. Après l'appel, `active()`
+    // dit si la phase continue à l'image suivante.
+    void select(const ProbeScheduleSettings &settings, const ProbeScheduleView &view, std::vector<std::uint32_t> &out);
+
+    bool active() const noexcept { return active_; }
+    std::uint32_t probeCount() const noexcept { return static_cast<std::uint32_t>(positions_.size()); }
+    // Sondes qui attendent encore des captures dans la phase (kOnChange) ; toutes en kContinuous.
+    std::uint32_t pendingCount() const noexcept { return pending_; }
+    // Images sans capture de la sonde depuis sa dernière capture (ou depuis l'ouverture de la phase).
+    std::uint32_t age(std::uint32_t probe) const noexcept { return ages_[probe]; }
+    std::uint32_t passes(std::uint32_t probe) const noexcept { return passes_[probe]; }
+    // Plus grand écart (images) entre deux captures d'une même sonde observé à la dernière image (âge + 1 des sondes prises) ; 0 sans
+    // capture.
+    std::uint32_t lastLargestGap() const noexcept { return lastLargestGap_; }
+    // Âge maximum réellement garanti : max(min(maxProbeAge, kMaxProbeAgeLimit), ceil(sondes / budget)).
+    static std::uint32_t effectiveMaxAge(const ProbeScheduleSettings &settings, std::uint32_t probeCount) noexcept;
+    // Nombre de captures par sonde après un changement : `convergencePasses` s'il est donné, sinon (0) déduit de l'hystérésis
+    // (voir GiSettings::convergencePasses).
+    static std::uint32_t convergencePassesFor(std::uint32_t convergencePasses, float hysteresis) noexcept;
+
+  private:
+    void selectSequential(std::uint32_t n, bool converging, std::vector<std::uint32_t> &out);
+    void selectByCamera(const ProbeScheduleSettings &settings, std::uint32_t n, bool converging, const ProbeScheduleView &view,
+                        std::vector<std::uint32_t> &out);
+
+    std::vector<glm::vec3> positions_;
+    std::vector<std::uint32_t> ages_;
+    std::vector<std::uint32_t> passes_; // captures depuis le dernier changement (kOnChange)
+    std::uint32_t cursor_ = 0;          // ordre tour à tour
+    std::uint32_t pending_ = 0;
+    std::uint32_t lastLargestGap_ = 0;
+    bool active_ = false;
+    bool restartPasses_ = false; // `wake` pendant une phase : remise à zéro des passages à la prochaine sélection
+    bool fresh_ = false;         // `wake` endormi ou `reset` : âges remis à zéro à la prochaine sélection
+    // Tampons réutilisés (aucune allocation par image une fois la taille atteinte). `buckets_` : une case par échéance utile,
+    // au plus ceil(sondes / budget) + 2, quel que soit maxProbeAge.
+    std::vector<std::uint32_t> buckets_;
+    std::vector<std::uint32_t> candidates_;
+    std::vector<float> scores_;
+    std::vector<std::uint8_t> chosen_;
+};
+
+} // namespace orosmo::renderer

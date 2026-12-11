@@ -227,6 +227,8 @@ class Mesh
     // Bloc ModelBlock (std140, `kModelBlockSize` octets) du dernier `prepareTransform` / `uploadTransform` : copié par chaque dessin dans sa
     // propre tranche (`SceneRenderer::recordModelSlice`), pour qu'un maillage dessiné deux fois dans l'image garde les deux poses.
     static constexpr std::size_t kModelBlockSize = 224; // 208 avant M10 L7c-6 (`lightmapScaleOffset`)
+    // Mot d'information du bloc (`uvec4 info` : objet, réception des ombres, surface, lueur), après les trois mat4 (M10 L6b).
+    static constexpr std::size_t kModelBlockInfoOffset = 192;
     std::span<const std::byte> modelBlock() const noexcept { return modelBlock_; }
     // Groupe 1 du dessin : celui du matériau (`setMaterial`) s'il y en a un, sinon les textures ou le groupe donné.
     rhi::BindGroupHandle textureGroup() const noexcept;

@@ -178,6 +178,11 @@ core::Result<> ShadowFeature::setSettings(const ShadowSettings &settings)
             return r;
         }
     }
+    // M10 L6b : révision avancée seulement si les réglages retenus (bornés) changent ; un échec plus haut n'a rien changé.
+    if (recreate || s != settings_)
+    {
+        ++revision_;
+    }
     settings_ = s;
     invalidate();
     return {};
@@ -276,7 +281,14 @@ core::Result<std::shared_ptr<ShaderProgram>> ShadowFeature::receiverProgramWith(
     return program;
 }
 
-void ShadowFeature::setLightParams(std::size_t lightIndex, const LightShadowParams &params) { params_[lightIndex] = params; }
+void ShadowFeature::setLightParams(std::size_t lightIndex, const LightShadowParams &params)
+{
+    if (paramsFor(lightIndex) != params) // M10 L6b : les mêmes réglages ne changent pas la révision
+    {
+        ++revision_;
+    }
+    params_[lightIndex] = params;
+}
 
 LightShadowParams ShadowFeature::paramsFor(std::size_t light) const
 {
