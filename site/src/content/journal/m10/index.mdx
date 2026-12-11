@@ -44,13 +44,12 @@ import l8bApres from '../../../assets/journal/m10/l8b-casters-apres.webp';
 
 ## Où en est le jalon
 
-Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur neuf sont fusionnés (L1 à L8), ainsi que cinq suites :
-L4b, la pénombre par la profondeur moyenne (PR #91), L8b, une ombre par entité (PR #92), L8c, les ombres des foules (PR #99), L7b, la commande `orosmo bake`
+Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur neuf sont fusionnés (L1 à L8), ainsi que six suites :
+L4b, la pénombre par la profondeur moyenne (PR #91), L6b, les sondes mises à jour seulement au changement (PR #94), L8b, une ombre par entité (PR #92), L8c, les ombres des foules (PR #99), L7b, la commande `orosmo bake`
 (PR #93), et L7d, une lumière cuite sur un chemin (PR #104). Les lightmaps (L7c) avancent en huit sous-lots : L7c-1 (UV2), L7c-2 (atlas), L7c-3 (traceur), L7c-4 (rebonds),
 L7c-5 (débruitage), L7c-6 (rendu) et L7c-7 (API simple, PR #116) sont fusionnés ; L7c-8, les lightmaps des modèles glTF, aussi (PR #120).
-L6b, les sondes mises à jour seulement au changement, est aussi en relecture (PR #94). L9, le dernier lot, est en relecture :
-une scène de la démo montre chaque effet, allumé puis éteint à même caméra, et le coût GPU de chaque passe est mesuré
-([L9](/journal/m10/l9-demo-couts/)). Cette page sera conclue à la fin du jalon.
+L9, le dernier lot, est en relecture : une scène de la démo montre chaque effet, allumé puis éteint à même caméra, et le coût
+GPU de chaque passe est mesuré ([L9](/journal/m10/l9-demo-couts/)). Cette page sera conclue à la fin du jalon.
 
 ## Ce que le jalon apporte
 
@@ -67,6 +66,7 @@ projecteur, l'IBL, le bloom. Après M10 :
 | [L4b](/journal/m10/l4b-penombre-moyenne/) | Pénombre par la profondeur moyenne des bloqueurs, taille de source par lumière (PR #91) | `setSourceRadius`, `setSourceAngle` par lumière | éteint |
 | [L5](/journal/m10/l5-objets-lumineux/) | Objets lumineux qui éclairent | `setEmissiveLighting`, `Glow::emissiveLighting` | éteint |
 | [L6](/journal/m10/l6-eclairage-global/) | Éclairage global par sondes, sondes de reflet | `enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe` | éteint |
+| [L6b](/journal/m10/l6b-sondes-au-changement/) | Les sondes ne travaillent qu'au changement, les plus proches de la caméra d'abord (PR #94) | rien à écrire : `kOnChange` par défaut ; `GiSettings::updateMode` côté renderer | toujours (même image convergée) |
 | [L7](/journal/m10/l7-eclairage-precalcule/) | Éclairage précalculé | `enableBakedLighting`, `bakedLighting`, `setLightMode`, `--bake-lighting` | éteint |
 | [L7b](/journal/m10/l7b-orosmo-bake/) | `orosmo bake` : toutes les scènes cuites en une commande, mêmes octets à chaque fois (PR #93) | `orosmo bake [scène…] --quality --api` | — |
 | [L7d](/journal/m10/l7d-lumiere-sur-chemin/) | Lumière `Baked` sur un chemin connu : cuite à N positions, mélangée en jeu (PR #104) | `setBakedPath`, `setPathPosition` | — |
@@ -196,6 +196,9 @@ matériel.
   Lot L6 : qualité haute, 90 images (la grille a convergé).
 </Comparaison>
 
+Depuis [L6b](/journal/m10/l6b-sondes-au-changement/) (PR #94), les sondes se rendorment une fois la lumière stable : une scène
+immobile ne coûte plus aucune capture, pour la même image convergée.
+
 ### L7 · Éclairage précalculé
 
 Fusionné le 2026-12-10 (PR #89).
@@ -251,7 +254,7 @@ une même scène (tableau plus bas).
   gpu="Intel Arc intégré (Mesa 26.1.6, Xe KMD), release"
   resolution="1280 × 720 sauf mention"
   methode="minuteries GPU du profileur par passe"
-  source="docs/STATUS.md, sections « M10 lot L3, L4, L6, L7, L8 » ; L7 : branche de la PR #89 juste avant sa fusion"
+  source="docs/STATUS.md, sections « M10 lot L3, L4, L6, L6b, L7, L8 » ; L7 : branche de la PR #89 juste avant sa fusion"
   partage
 >
 
@@ -262,6 +265,7 @@ une même scène (tableau plus bas).
 | L4 | Passe de scène, PCF → PCSS haut (3 lumières ombrées) | 7,5–7,9 → 13,0–17,0 ms | 7,2–7,6 → 12,3–13,0 ms |
 | L6 | Captures, 8 sondes × 6 vues de 16², 6 objets | 0,21 ms | 4,1 à 5,6 ms |
 | L6 | Projection des sondes (calcul) | 0,65 ms | non isolée |
+| L6b | Sondes, 125 par grille, par image : pendant la phase → scène immobile au changement | 1,95 → 0 ms | 7,8 à 10,6 → 0 ms |
 | L7 | Cuisson complète, 125 sondes, 8 rebonds (provisoire) | 0,6 à 0,8 s | 0,9 à 2,3 s |
 | L7 | Sondes une fois cuites, par image (aucune capture) | ≈ 0 | ≈ 0 |
 | L8 | Surcoût de 8 ombres dédiées de 1024 redessinées | + 2,6 à 4,8 ms | + 1,4 à 4,7 ms |
@@ -315,7 +319,7 @@ d'objets identiques, `kInstanced` reste le bon choix : 5 à 13 ms pour toute l'i
   les murs (G930).
 - **Réflexions et éclairage global** : seul ce qui est à l'image est reflété (G916) ; les instances ne participent ni aux
   réflexions ni à l'éclairage global, l'API simple dessine alors chaque forme seule (G918, G961) ; captures OpenGL lentes (G962).
-- **Lightmaps** (rendu et API simple fusionnés ; formes seulement, les modèles glTF sont en relecture) :
+- **Lightmaps** (rendu et API simple fusionnés ; formes et modèles glTF fixes) :
   packing en carrés sans rotation (G1038) ; matériaux diffus seulement dans les rebonds (G1026) ; coutures entre charts
   et lucioles non traitées par le débruitage (G1056, G1057).
 - **Lumière cuite sur un chemin** (L7d) : une seule par scène (G1045) ; entre deux keyframes, un fondu plutôt qu'une ombre qui
@@ -332,7 +336,5 @@ G1025 à G1029, G1035 à G1039 et G1055 à G1059, pour L7d G1045 à G1049, et po
 
 - **Lightmaps** (L7c, décision de l'auteur du 2026-12-10) : les huit sous-lots sont fusionnés ; restent les limites
   notées (ombres nettes cuites G970, G1090 à G1094 pour les modèles).
-- **Sondes mises à jour seulement au changement** (L6b, PR #94, en relecture) : ajout d'architecture (`observeScene`)
-  accepté par l'auteur.
 - **L9** (en relecture) : à relire par l'auteur ; les coûts sont à refaire sur un GPU au repos (G1127).
 - **Validation** par l'auteur sur `dev`, puis conclusion de cette page (ce qui est livré, ce qui ne l'est pas) avec la release.
