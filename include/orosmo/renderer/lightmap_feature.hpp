@@ -51,6 +51,7 @@ class LightmapFeature final : public RenderFeature
 
     static core::Result<std::unique_ptr<LightmapFeature>> create(rhi::Device &device);
     static core::Result<std::unique_ptr<LightmapFeature>> create(const RenderContext &context) { return create(context.device()); }
+    const rhi::Capabilities &capabilities() const noexcept { return device_.capabilities(); } // règle 11 (`lightmapPagesFit`)
     ~LightmapFeature() override;
     LightmapFeature(const LightmapFeature &) = delete;
     LightmapFeature &operator=(const LightmapFeature &) = delete;
@@ -61,7 +62,8 @@ class LightmapFeature final : public RenderFeature
     std::optional<std::uint64_t> passSignature() const override;
 
     // Envoie les pages au GPU (remplace les précédentes) et garde la place de chaque objet. kInvalidArgument : données
-    // incohérentes (`LightmapData::consistent`) ; erreurs du périphérique. En cas d'erreur, les données d'avant sont gardées.
+    // incohérentes (`LightmapData::consistent`) ; kUnsupported : pages trop grandes pour ce GPU (`lightmapPagesFit`) ; erreurs du
+    // périphérique. En cas d'erreur, les données d'avant sont gardées.
     core::Result<> setData(const LightmapData &data);
     // Retire les lightmaps : plus aucun dessin ne les lit (les `Mesh::setLightmap` restent, sans effet).
     void clear() noexcept;
@@ -99,13 +101,17 @@ class LightmapFeature final : public RenderFeature
 };
 
 // Définitions des programmes qui lisent une lightmap (OROSMO_LIGHTMAP) ; données par `LightmapFeature::lightmapShaderDefines`.
+// Règle 11 : vrai si les pages tiennent dans les limites du périphérique (`pageSize` ≤ `Capabilities::maxTextureSize`). Le nombre de
+// couches (au plus `kMaxLightmapPages`, 255) est sous le minimum garanti par tous les backends (Vulkan 256, OpenGL 4.3 et Metal 2048).
+bool lightmapPagesFit(const LightmapData &data, const rhi::Capabilities &caps) noexcept;
 std::vector<Define> lightmapDefines();
 
 // Chargement des lightmaps d'une scène : si l'empreinte de `data` est celle de `scene` (`lightmapFingerprintMismatch`), les pages
 // sont envoyées (`LightmapFeature::setData`), `lights` (facultatif) passe en `BakedLightingState::kLoaded` (les lumières Baked
 // n'éclairent plus en temps réel : leur direct est dans les lightmaps) et le résultat est vrai. Sinon : repli, les lightmaps du
 // plugin sont retirées, un avertissement est journalisé (une fois par plugin), `lights` n'est pas touché et le résultat est faux :
-// l'appelant garde les sondes de L7 (`applyBakedLighting`, qui règle lui-même `lights`) ou l'éclairage en temps réel.
+// l'appelant garde les sondes de L7 (`applyBakedLighting`, qui règle lui-même `lights`) ou l'éclairage en temps réel. Même repli
+// (avertissement compris) si les pages dépassent les limites du GPU (`lightmapPagesFit`, règle 11).
 // kInvalidArgument : données incohérentes ; erreurs du périphérique.
 core::Result<bool> applyLightmaps(LightmapFeature &feature, LightManager *lights, const LightmapData &data,
                                   const LightmapSceneFingerprint &scene, float tolerance = 1e-4f);

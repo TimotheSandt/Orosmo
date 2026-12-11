@@ -4,6 +4,7 @@
 
 #include <orosmo/core/log.hpp>
 
+#include <string>
 #include <utility>
 
 namespace orosmo::renderer
@@ -57,11 +58,22 @@ std::optional<std::uint64_t> LightmapFeature::passSignature() const
     return mixPassSignature(mixPassSignature(0x4c4d4150u, std::uint64_t{active() ? 1u : 0u}), texture_);
 }
 
+bool lightmapPagesFit(const LightmapData &data, const rhi::Capabilities &caps) noexcept
+{
+    return data.pageSize <= caps.maxTextureSize && data.pageCount <= kMaxLightmapPages;
+}
+
 core::Result<> LightmapFeature::setData(const LightmapData &data)
 {
     if (!data.consistent())
     {
         return makeError(ErrorCode::kInvalidArgument, "LightmapFeature::setData: inconsistent lightmaps");
+    }
+    if (!lightmapPagesFit(data, device_.capabilities()))
+    {
+        return makeError(ErrorCode::kUnsupported, "LightmapFeature::setData: lightmap pages of " + std::to_string(data.pageSize) +
+                                                      " texels exceed this GPU's maxTextureSize (" +
+                                                      std::to_string(device_.capabilities().maxTextureSize) + ")");
     }
     rhi::TextureDesc desc;
     desc.dimension = rhi::TextureDimension::k2DArray;
@@ -136,6 +148,14 @@ core::Result<bool> applyLightmaps(LightmapFeature &feature, LightManager *lights
     {
         feature.clear();
         feature.warnMismatch(why);
+        return false;
+    }
+    if (!lightmapPagesFit(data, feature.capabilities()))
+    {
+        feature.clear();
+        LOG_WARNING("Lightmaps: pages of ", data.pageSize, " texels exceed this GPU's maxTextureSize (",
+                    feature.capabilities().maxTextureSize,
+                    "); they are not used and the static objects read the light probes instead. Bake with a smaller maxAtlasSize.");
         return false;
     }
     if (auto set = feature.setData(data); !set)
