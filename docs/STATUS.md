@@ -56,8 +56,10 @@ Commandes (Linux) : construction sous le verrou (`make -j14 demo-test TEST_ARGS=
 `apps/demo/bin/tests/tests -ts='renderer/taau*'` (6 cas, 11 347 assertions, 0 échec), suites voisines
 `-ts='renderer/fsr1*,renderer/dynamic-resolution*,Demo launch options' -tce='*GPU cost*'` (65 cas, 4 024 assertions, 0 échec) ;
 `make check` vert. Suite complète et ASan à la CI. Images : `OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -ts='renderer/taau*'`
-(`devlog_taau_*`, `taau_chart_*`) ; démo : `apps/demo/bin/release/main --api vulkan --headless --ui off --upscale taau --render-scale 0.5
---capture <dossier> --capture-frames 64` (`ui.png` : image mise à l'échelle).
+(`devlog_taau_*`, `taau_chart_*`) ; démo (`make all-release`) : `apps/demo/bin/release/Orosmo --api vulkan --headless --ui off --size 1280x720 --upscale taau
+--render-scale 0.5 --capture <dossier> --capture-frames 64` (`ui.png` : image mise à l'échelle ; captures du journal, avec
+`bilinear`, `fsr1` et la référence sans `--render-scale`). Autres cas voisins (`-tc='*pscal*,*frame generation*,*REN-19*,*advanced*'`) :
+22 cas, 3 775 assertions, 0 échec.
 
 ## M10 bis lot L4b : FSR1, EASU + RCAS (REN-20b, G1050, G1080 à G1084)
 
