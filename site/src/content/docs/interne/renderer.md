@@ -184,7 +184,11 @@ Sur Vulkan, `updateBuffer` est un transfert soumis avant les commandes de l'enco
 
 `InstanceRenderer` et `ObjectSet` dessinent par instances (10 000 instances en 2 draw calls dans la démo), avec culling CPU
 par frustum et BVH et choix du LOD avec fondu tramé. `GpuDrivenFeature` produit le même ensemble visible et la même image
-sur le GPU (vérifié par les tests sur OpenGL et Vulkan). En 2D : `Renderer2D` (lots de sprites, formes, lignes),
+sur le GPU (vérifié par les tests sur OpenGL et Vulkan). Depuis M10 bis L10, une instance écrit aussi les AOV (mouvement par sa
+matrice de l'image précédente, `TransformTrack`), reçoit les définitions de la scène (GI, forward+) par `SceneDrawInfo::defines`
+et suit les vues de debug : `InstanceRenderer::resolveProgram` choisit le programme de chaque lot, le vertex shader lit
+l'historique dans un tampon de stockage du groupe 2 (indice dans `normal[2].w` de `GpuInstance`) et le culling GPU tient cet
+historique par emplacement (`gpu_cull.comp`, liaison 7). En 2D : `Renderer2D` (lots de sprites, formes, lignes),
 `Camera2D`, `CanvasRenderer` (listes de dessin de l'interface).
 
 ## Réflexions écran
@@ -217,7 +221,7 @@ chacune (même image, géométrie dessinée deux fois). `TransparentFeature::set
 `DepthOfFieldFeature` (`post.dof`) et `MotionBlurFeature` (`post.motion-blur`), M10 bis L2 (REN-20a), sont deux `PostEffect`
 enregistrés par `addCameraEffects` entre le TAA et `addPostEffects`, éteints par défaut. Ils lisent la **profondeur de la scène**
 (D32F reverse-Z, linéarisée avec `FrameData::proj` dans `camera_effects_common.glsl`) plutôt que l'AOV de profondeur linéaire :
-elle couvre aussi les objets instanciés et pilotés par le GPU (G169). `addCameraEffects` rend donc la profondeur échantillonnable
+elle couvre tout ce qui écrit la profondeur de la scène. `addCameraEffects` rend donc la profondeur échantillonnable
 (`SceneRenderer::setDepthAsTextureEnabled(true)`).
 
 - **Profondeur de champ** : `post.dof.setup` (demi-résolution : couleur et cercle de confusion signé du plus proche des 2×2),
