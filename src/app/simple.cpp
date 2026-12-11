@@ -770,6 +770,22 @@ Game &Game::setReflectionStrength(float strength)
     return *this;
 }
 
+Game &Game::setTransparencyMode(TransparencyMode mode)
+{
+    transparencyMode_ = mode;
+    applyTransparencyMode();
+    return *this;
+}
+
+// M10 bis L5 : the renderer of the application follows `setTransparencyMode` ; before `attach`, kept for it.
+void Game::applyTransparencyMode()
+{
+    if (app_ == nullptr)
+        return;
+    app_->scene().setTransparencyMode(transparencyMode_ == TransparencyMode::WeightedBlended ? rd::TransparencyMode::kWeightedBlended
+                                                                                            : rd::TransparencyMode::kSorted);
+}
+
 Game &Game::enableGlobalIllumination(GlobalIlluminationQuality quality)
 {
     giAsked_ = true;
@@ -1054,6 +1070,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     giScene_ = nullptr;
     giReflections_.clear();
     applyReflections();
+    applyTransparencyMode(); // M10 bis L5
     readDesyncOptions(); // API-32 : the debug delay of `desyncStart`, launch options only
     desyncClock_ = 0.0;
     desyncDraw_ = desyncDelay_.seed;
@@ -1327,6 +1344,8 @@ void Game::detach()
             app_->removeGlobalIllumination();
         giScene_ = nullptr;
         giReflections_.clear();
+        if (transparencyMode_ != TransparencyMode::Sorted) // M10 bis L5 : the renderer's default again
+            app_->scene().setTransparencyMode(rd::TransparencyMode::kSorted);
     }
     app_ = nullptr;
 }
