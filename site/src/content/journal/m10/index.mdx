@@ -281,12 +281,14 @@ d'objets identiques, `kInstanced` reste le bon choix : 5 à 13 ms pour toute l'i
 - **Lightmaps** (sous-lots fusionnés, rien de branché au jeu avant L7c-6 et L7c-7) : UV2 transportées mais pas encore lues
   (G1007) ; packing en carrés sans rotation (G1038) ; matériaux diffus seulement dans les rebonds (G1026) ; coutures entre charts
   et lucioles non traitées par le débruitage (G1056, G1057).
+- **Lumière cuite sur un chemin** (L7d) : une seule par scène (G1045) ; entre deux keyframes, un fondu plutôt qu'une ombre qui
+  glisse (G1046) ; la position vient du jeu (G1048).
 - **Plateformes** : tout est vérifié sous Linux (Intel Arc, Mesa, Vulkan et OpenGL) ; Windows et macOS par la CI de compilation
   seulement ; Metal non vérifié (G967).
 - **Démo** : aucune scène de la démo ne montre encore ces effets ; c'est le lot L9.
 
 Liste complète, par lot : G910 à G977, G980 pour L4b, pour L8b G941, G985 et G986, et pour les lightmaps G1005 à G1014,
-G1025 à G1029, G1035 à G1039 et G1055 à G1059 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
+G1025 à G1029, G1035 à G1039 et G1055 à G1059, et pour L7d G1045 à G1049 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
 
 ## Ce qui reste
 
