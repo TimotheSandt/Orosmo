@@ -99,7 +99,8 @@ La caméra et les objets ne changent pas : deux captures, avec et sans un effet,
 
 La scène lit aussi `--api`, `--strict-backend`, `--headless`, `--size`, `--vsync`, `--capture`, `--capture-frames` (capture :
 `scene.png` seule) et `--shadow-quality`. Avec `--gpu-timings on`, elle écrit à la fin le **temps GPU de chaque passe** du
-graphe sur la seconde moitié des images, médiane et 10e centile (`Perf: pass <nom> gpuMedianMs=… gpuLowMs=…`) ; `tools/lighting_costs.py` les rassemble en
+graphe sur la seconde moitié des images, médiane et 10e centile (`Perf: pass <nom> gpuMedianMs=… gpuLowMs=…`), et l'état de l'éclairage global
+(`Perf: gi updating=…` : les sondes travaillent-elles encore) ; `tools/lighting_costs.py` les rassemble en
 tableaux (tout allumé, puis un effet éteint à la fois). En fenêtre, les touches **1 à 7** allument ou éteignent les effets dans
 l'ordre du tableau (sans l'éclairage précalculé), **Échap** quitte. Les sondes convergent en une centaine d'images : capturer
 avec `--capture-frames 120`.

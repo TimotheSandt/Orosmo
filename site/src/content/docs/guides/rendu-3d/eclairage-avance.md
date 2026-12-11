@@ -106,7 +106,7 @@ en ms). Le GPU servait aussi à d'autres travaux : un écart de moins de 2 ms es
 | Réflexions écran (L3) | 2,7 | 1,5 | dans le bruit | dans le bruit | `post.ssr.*` : 1,42 / 1,19 |
 | Pénombre variable (L4) | dans le bruit | dans le bruit | 1,9 | 0,9 | aucune |
 | Objets lumineux (L5) | 7,3 | 7,0 | 10,4 | 6,6 | aucune (six lumières de surface, une par face du cube) |
-| Éclairage global par sondes (L6) | 5,1 | 2,4 | 31,0 | 2,3 | `gi.*` : 2,33 / 28,24 (dont `gi.capture` 0,49 / 21,73, `gi.reflection.capture` 0,72 / 5,03) |
+| Éclairage global par sondes (L6), pendant la convergence | 5,1 | 2,4 | 31,0 | 2,3 | `gi.*` : 2,33 / 28,24 (dont `gi.capture` 0,49 / 21,73, `gi.reflection.capture` 0,72 / 5,03) ; convergé (après ≈ 3 900 images ici) : aucune passe `gi.*` |
 | Précalculé au lieu des sondes (L7) | − 4,6 | − 2,0 | − 30,0 | − 1,4 | aucune passe `gi.*` |
 | Ombres dédiées (L8) | 3,6 | 3,0 | 2,6 | 0,3 | dans `shadow.atlas` |
 | **Tout allumé** (total des passes) | **22,2** | 17,2 | **49,6** | 18,7 | |
@@ -118,7 +118,9 @@ Ce qu'il faut en retenir :
   objets qui comptent.
 - **Les réflexions écran** ont un coût fixe pour une taille d'image : 1,2 à 1,4 ms.
 - **L'éclairage global en temps réel** coûte 2,3 ms de passes sous Vulkan, mais 28 ms sous OpenGL, où ses captures sont lentes
-  (G962). Pour un décor fixe, l'éclairage précalculé supprime ces passes : il est presque gratuit par image.
+  (G962), **tant que les sondes convergent** : ici environ 3 900 images après le démarrage (ou après un changement de
+  lumière). Ensuite les sondes dorment et ces passes disparaissent. Pour un décor fixe, l'éclairage précalculé les supprime dès
+  le départ.
 - **Les ombres** se paient surtout à la lecture (2 à 3 ms pour une lampe ombrée ou des ombres dédiées) ; l'atlas, mis en cache,
   ne coûte que 0,35 à 0,8 ms pour toute la scène tant que rien ne bouge.
 

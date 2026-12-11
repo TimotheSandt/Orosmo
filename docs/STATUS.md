@@ -97,7 +97,7 @@ reste de G1053 pour les options de l'éclairage ; choix faits ici : A148 ; reste
 | L'API simple règle chaque effet | Fait | la scène n'utilise que l'API simple : `pointLight(...).setShadow(Shadow::Cast)`, `areaLight`, `diskLight`, `Game::enableReflections`, `setSoftShadows`, `setSourceAngle`, `setSourceRadius`, `Glow::emissiveLighting` / `setEmissiveLighting`, `enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe`, `enableBakedLighting`, `bakedLighting`, `setLightMode`, `setContributeGI`, `setShadow(Shadow::Dedicated)`. Manque : minuteries GPU dans `oro::Game` (G1126) |
 | Règle 2 (rien ne change par défaut) | Fait | démo sans `--scene lighting` : options et chemins inchangés (`main.cpp` ne bifurque que pour `lightingScene`) ; la démo hors de cette scène n'utilise pas `app::Application` (seul code du moteur modifié) ; captures du binaire du lot : par défaut (`--api opengl --headless --ui off`), 332 pixels d'écart avec `docs/BASELINE/reference/scene-opengl-demo-1280x720.png`, le même écart que celui noté avant ce lot (`docs/BASELINE/README.md`, arêtes) ; Vulkan identique à OpenGL (0 pixel) ; `--shadows on` dans la tolérance de `make demo-capture` (921 pixels au-delà de 8/255, 0,1 %) ; `ApplicationSettings::gpuTimings` faux par défaut : `Application::frame` inchangé sans lui (cas gpuTimings : rien d'installé) |
 | Règles 4, 5, 10, 11 | Fait | aucun appel graphique hors de `src/rhi/<backend>/` ; `app` dépendait déjà de `renderer` (`check_layers` : 0) ; erreurs par `core::Result` ; sans `Capabilities::timestampQueries`, avertissement et mesure CPU |
-| Tests et contrôles | Fait | `-tc='*M10 L9*,*M10-L9*'` (OpenGL et Vulkan) : 3 / 3 cas, 1 122 assertions (effets, cuisson) puis, après l'ajout du cas des minuteries, 1 / 1 cas, 102 assertions ; `-tc='launch options*'` : 33 / 33 cas, 310 assertions ; `python3 -m unittest discover -s tests/tools` : 58 tests OK ; `make check` OK (dépôt, couches 0, isolation 0, 176 en-têtes autonomes, maths déterministes, jeu sans état) ; site : `npm run build` (125 pages), `check-links`, `check-anchors`, `check-etat`, `check-extraits` OK. Suite complète et ASan : à la CI (règle des lots) |
+| Tests et contrôles | Fait | `-tc='*M10 L9*,*M10-L9*,launch options*'` (OpenGL et Vulkan, binaire final des tests) : 36 / 36 cas, 1 440 assertions (les trois cas de L9 et les 33 cas des options) ; `python3 -m unittest discover -s tests/tools` : 58 tests OK ; `make check` OK (dépôt, couches 0, isolation 0, 176 en-têtes autonomes, maths déterministes, jeu sans état) ; site : `npm run build` (126 pages, après la fusion de `milestone/M10`), `check-links`, `check-anchors`, `check-etat`, `check-extraits` OK. Suite complète et ASan : à la CI (règle des lots) |
 | Documentation | Fait | `src/app/README.md` ; site : `guides/rendu-3d/eclairage-avance.md` (nouvelle page : lequel choisir, exemple, coûts), `reference/options-demo.md` (« Éclairage avancé »), `guides/noyau/profilage.md`, `guides/application/facade.md`, `interne/tests-controles.md`, `interne/scene-sim-app.md`, journal `journal/m10/l9-demo-couts.mdx` et `index.mdx` ; `docs/02` REN-09, REN-15, REN-16, REN-42 (démo) et REN-43 (Fait, à valider) ; `docs/GAPS.md` G1125 à G1129 ; `docs/QUESTIONS.md` A148 ; `docs/BASELINE/README.md` |
 
 États REN de M10 après L9 (`docs/02`) : REN-09 Partiel (ombres d'horizon non faites, G953) ; REN-15 Partiel (à valider : L6b,
@@ -118,7 +118,7 @@ aussi, et chaque exécution).
 | Réflexions écran (L3) | 2,7 | 1,5 | dans le bruit | dans le bruit | `post.ssr.*` : 1,42 / 1,19 |
 | Pénombre variable (L4) | dans le bruit | dans le bruit | 1,9 | 0,9 | aucune |
 | Objets lumineux (L5) | 7,3 | 7,0 | 10,4 | 6,6 | aucune (six lumières de surface, une par face du cube) |
-| Éclairage global par sondes (L6) | 5,1 | 2,4 | 31,0 | 2,3 | `gi.*` : 2,33 / 28,24 (dont `gi.capture` 0,49 / 21,73, `gi.reflection.capture` 0,72 / 5,03) |
+| Éclairage global par sondes (L6), pendant la convergence | 5,1 | 2,4 | 31,0 | 2,3 | `gi.*` : 2,33 / 28,24 (dont `gi.capture` 0,49 / 21,73, `gi.reflection.capture` 0,72 / 5,03) ; convergé (après ≈ 3 900 images ici) : aucune passe `gi.*` |
 | Précalculé au lieu des sondes (L7) | − 4,6 | − 2,0 | − 30,0 | − 1,4 | aucune passe `gi.*` |
 | Ombres dédiées (L8) | 3,6 | 3,0 | 2,6 | 0,3 | dans `shadow.atlas` |
 | **Tout allumé** (total des passes) | **22,2** | 17,2 | **49,6** | 18,7 | |
@@ -132,6 +132,11 @@ Lecture :
   Vulkan pour le même travail (onze formes captées, qualité moyenne). L'écart est plus grand qu'au lot L6 (4 à 6 ms pour six formes,
   G962) ; la scène diffère aussi (sondes, sonde de reflet), la cause n'est pas profilée ici (G962). Avec
   l'éclairage précalculé, ces passes disparaissent : 30 ms de gagnés sous OpenGL, 4,6 ms sous Vulkan.
+- Les images mesurées (120 à 240) tombent pendant la convergence de l'éclairage global : la grille de 336 sondes demande 72
+  passages par sonde à 8 sondes par image (M10 L6b), soit environ 3 900 images. Une fois convergée, les sondes dorment et les
+  passes `gi.*` disparaissent du graphe : `--capture-frames 8000` sous Vulkan (images 4 000 à 8 000, une exécution) donne
+  `Perf: gi updating=0 … probesCaptured=0`, aucune passe `gi.*` et 18,0 ms au total au 10e centile (22,2 pendant la phase).
+  La démo écrit cet état (`Perf: gi updating=…`, `GiStats`).
 - Les ombres (ponctuelles, dédiées, pénombre) coûtent surtout dans la passe de scène (lecture de l'atlas) ; l'atlas lui-même,
   mis en cache, ne coûte que 0,35 à 0,78 ms pour toute la scène.
 
