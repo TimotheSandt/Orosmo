@@ -196,7 +196,94 @@ ShadowViewFit fitCascade(const CameraShape &camera, float nearDistance, float fa
     fit.radius = radius;
     fit.texelWorld = texel;
     fit.depthRange = farPlane - nearPlane;
+    fit.nearPlane = nearPlane;
+    fit.farPlane = farPlane;
+    fit.lightCenter = c;
+    fit.lightHalf = half;
     return fit;
+}
+
+std::optional<glm::ivec3> cascadeCacheOffset(const ShadowViewFit &cached, const ShadowViewFit &fine) noexcept
+{
+    // La profondeur couverte (far - near) dépend de la position par l'arrondi des plans : égale à quelques ulp près seulement.
+    if (cached.view != fine.view || cached.texelWorld != fine.texelWorld || cached.lightHalf != fine.lightHalf || !(cached.texelWorld > 0.0f) ||
+        !(std::abs(cached.depthRange - fine.depthRange) <= 1e-5f * cached.depthRange))
+    {
+        return std::nullopt;
+    }
+    const glm::dvec3 delta = (glm::dvec3(fine.lightCenter) - glm::dvec3(cached.lightCenter)) / static_cast<double>(cached.texelWorld);
+    constexpr double kLimit = 1 << 24; // au-delà, plus rien de commun (et l'arrondi en int reste défini)
+    if (!(std::abs(delta.x) < kLimit && std::abs(delta.y) < kLimit && std::abs(delta.z) < kLimit))
+    {
+        return std::nullopt;
+    }
+    // Colonne : x vers la droite dans les deux vues ; rangée : y du repère de la lumière vers le haut, rangées vers le bas.
+    return glm::ivec3(static_cast<int>(std::llround(delta.x)), -static_cast<int>(std::llround(delta.y)), static_cast<int>(std::llround(delta.z)));
+}
+
+ShadowViewFit lightRegionView(const ShadowViewFit &fit, float x0, float x1, float y0, float y1, float nearPlane, float farPlane) noexcept
+{
+    ShadowViewFit region = fit;
+    region.projection = glm::orthoRH_ZO(x0, x1, y0, y1, nearPlane, farPlane);
+    region.viewProjection = region.projection * region.view;
+    region.nearPlane = nearPlane;
+    region.farPlane = farPlane;
+    region.depthRange = farPlane - nearPlane;
+    region.lightCenter = glm::vec3(0.5f * (x0 + x1), 0.5f * (y0 + y1), fit.lightCenter.z);
+    region.lightHalf = 0.5f * std::max(x1 - x0, y1 - y0);
+    return region;
+}
+
+ShadowViewFit cascadeCacheCell(const ShadowViewFit &cached, std::uint32_t margin) noexcept
+{
+    const float m = static_cast<float>(margin) * cached.texelWorld;
+    const glm::vec3 c = cached.lightCenter;
+    const float h = cached.lightHalf + m;
+    return lightRegionView(cached, c.x - h, c.x + h, c.y - h, c.y + h, cached.nearPlane - m, cached.farPlane + m);
+}
+
+std::uint32_t cascadeCacheStrips(const glm::ivec3 &offset, std::uint32_t size, std::array<TileRect, 2> &strips) noexcept
+{
+    std::uint32_t count = 0;
+    const auto clampWidth = [size](int k) { return std::min(static_cast<std::uint32_t>(std::abs(k)), size); };
+    const std::uint32_t columns = clampWidth(offset.x);
+    const std::uint32_t rows = clampWidth(offset.y);
+    // Colonnes sans source : à droite si la vue est allée vers +x (le cache n'a rien au-delà de son bord droit), à gauche sinon.
+    std::uint32_t freeX = 0;
+    std::uint32_t freeWidth = size;
+    if (columns > 0)
+    {
+        strips[count++] = {offset.x > 0 ? size - columns : 0u, 0u, columns, size};
+        freeX = offset.x > 0 ? 0u : columns;
+        freeWidth = size - columns;
+    }
+    if (rows > 0 && freeWidth > 0)
+    {
+        strips[count++] = {freeX, offset.y > 0 ? size - rows : 0u, freeWidth, rows};
+    }
+    return count;
+}
+
+ShadowViewFit cascadeStripView(const ShadowViewFit &fine, const TileRect &rect) noexcept
+{
+    const float t = fine.texelWorld;
+    const float left = fine.lightCenter.x - fine.lightHalf;
+    const float top = fine.lightCenter.y + fine.lightHalf;
+    const float x0 = left + static_cast<float>(rect.x) * t - t;
+    const float x1 = left + static_cast<float>(rect.x + rect.width) * t + t;
+    const float y1 = top - static_cast<float>(rect.y) * t + t;
+    const float y0 = top - static_cast<float>(rect.y + rect.height) * t - t;
+    return lightRegionView(fine, x0, x1, y0, y1, fine.nearPlane, fine.farPlane);
+}
+
+float cascadeCacheDepthBias(const ShadowViewFit &cached, int offsetZ) noexcept
+{
+    return cached.depthRange > 0.0f ? static_cast<float>(offsetZ) * cached.texelWorld / cached.depthRange : 0.0f;
+}
+
+float cascadeCacheCopyDepth(float stored, float bias) noexcept
+{
+    return stored >= 1.0f ? 1.0f : std::clamp(stored + bias, 0.0f, 1.0f);
 }
 
 ShadowViewFit fitSphere(const glm::vec3 &center, float radius, const glm::vec3 &toLight, std::uint32_t resolution) noexcept
