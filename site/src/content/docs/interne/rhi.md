@@ -225,6 +225,8 @@ Côté shader (`#version 460`) : `#extension GL_EXT_ray_query : require`, puis
   Une instance porte une matrice 3 × 4 rangée par lignes, un `instanceId` sur 24 bits et un `mask` sur 8 bits.
 - **Mémoire** : le backend garde un scratch buffer par structure ; une BLAS détruite rend sa TLAS inutilisable jusqu'à sa
   reconstruction. Limites : `docs/GAPS.md`, G1015 à G1019.
+- **Dans le renderer** (M10 bis L7) : `RayTracingScene` construit BLAS et TLAS à partir des maillages, ou, sans matériel, une BVH
+  logicielle parcourue par la même fonction GLSL (`ray_query.glsl`) : voir [Tracé de rayons dans un plugin](/guides/avance/trace-de-rayons/).
 
 ## Modèle de liaison
 
