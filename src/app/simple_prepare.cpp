@@ -1591,7 +1591,7 @@ orosmo::core::Result<ModelHandle> Game::modelWithLightmapUvs(as::Model data, con
 {
     if (!data.skins.empty() || !data.animations.empty())
         LOG_WARNING("model ", name, ": generateLightmapUvs is ignored for an animated model (a skin or an animation) : lightmaps are for static objects");
-    else if (auto made = as::generateModelLightmapUvs(data); !made)
+    else if (auto made = as::generateModelLightmapUvs(data, {}, "model " + name); !made) // primitive refusée : un avertissement
         LOG_WARNING("model ", name, ": generateLightmapUvs: ", made.error().message, " (the model keeps the lightmap UVs it has)");
     return app_->addAnimatedModel(std::move(data));
 }

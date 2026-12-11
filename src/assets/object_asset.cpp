@@ -549,7 +549,12 @@ core::Result<Bytes> compileObject(const ResolvedObject &r, const fs::path &root,
             bo.lodError = baseAuto ? r.autoLod->error : shadowAuto ? r.shadowAutoLod->error : 0.01f;
             // M10 L7c-1 : un objet statique peut recevoir une lightmap ; ses UV2 sont générées ici une fois (sans TEXCOORD_1).
             // M10 L7c-8 : de même pour un objet qui les demande (`generateLightmapUvs`, lu par `Entity::setContributeGI`).
-            bo.generateLightmapUvs = r.isStatic.value_or(false) || r.generateLightmapUvs;
+            // Dépliées ici pour tout le modèle (`generateModelLightmapUvs`, mêmes réglages que `bakePrimitive`, mêmes octets) : une
+            // primitive refusée (dégénérée) reste sans UV2, avec un avertissement, sans faire échouer la compilation ni priver les
+            // suivantes de leurs UV2 (`bakePrimitive` n'a alors plus rien à déplier).
+            if (r.isStatic.value_or(false) || r.generateLightmapUvs)
+                if (auto made = generateModelLightmapUvs(model, bo.lightmapUv, source); !made)
+                    return makeError(made.error().code, source + ": " + made.error().message);
             std::vector<BakedPrimitive> baked;
             for (const MeshData &mesh : model.meshes)
                 for (const MeshPrimitive &p : mesh.primitives)
@@ -838,7 +843,7 @@ core::Result<std::shared_ptr<const Model>> loadSourceModel(const fs::path &root,
     {
         if (isAnimated(*m))
             LOG_WARNING(mesh, ": generateLightmapUvs is ignored for an animated model (skins or animations) : lightmaps are for static objects");
-        else if (auto made = generateModelLightmapUvs(*m); !made)
+        else if (auto made = generateModelLightmapUvs(*m, {}, mesh); !made) // primitive refusée : sans UV2, un avertissement
             return makeError(made.error().code, mesh + ": " + made.error().message);
     }
     return std::make_shared<const Model>(std::move(*m));

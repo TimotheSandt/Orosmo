@@ -1,5 +1,7 @@
 #include "orosmo/assets/lightmap_uv.hpp"
 
+#include "orosmo/core/log.hpp"
+
 #include <xatlas.h>
 
 #include <algorithm>
@@ -414,27 +416,63 @@ core::Result<LightmapUvReport> generateLightmapUvs(MeshPrimitive &primitive, con
     return report;
 }
 
-core::Result<std::size_t> generateModelLightmapUvs(Model &model, const LightmapUvOptions &options)
+core::Result<ModelLightmapUvReport> generateModelLightmapUvs(Model &model, const LightmapUvOptions &options, std::string_view who)
 {
-    std::size_t made = 0;
+    const auto where = [](std::size_t m, std::size_t p) { return "mesh " + std::to_string(m) + ", primitive " + std::to_string(p); };
+    const auto wanted = [](const MeshPrimitive &primitive) { return !primitive.indices.empty() && primitive.uv1.empty(); };
+    // Entrée invalide en soi : refusée avant tout dépliage (le modèle reste tel quel).
+    if (auto ok = checkOptions(options); !ok)
+    {
+        return std::unexpected(ok.error());
+    }
+    for (std::size_t m = 0; m < model.meshes.size(); ++m)
+    {
+        for (std::size_t p = 0; p < model.meshes[m].primitives.size(); ++p)
+        {
+            if (const MeshPrimitive &primitive = model.meshes[m].primitives[p]; wanted(primitive))
+            {
+                if (auto ok = checkPrimitive(primitive); !ok)
+                {
+                    return makeError(ok.error().code, where(m, p) + ": " + ok.error().message);
+                }
+            }
+        }
+    }
+    // Une primitive refusée par le dépliage (dégénérée, refus de xatlas) reste sans UV2 ; les suivantes sont dépliées.
+    ModelLightmapUvReport report;
     for (std::size_t m = 0; m < model.meshes.size(); ++m)
     {
         for (std::size_t p = 0; p < model.meshes[m].primitives.size(); ++p)
         {
             MeshPrimitive &primitive = model.meshes[m].primitives[p];
-            if (primitive.indices.empty() || !primitive.uv1.empty())
+            if (!wanted(primitive))
             {
                 continue;
             }
             if (auto unwrapped = generateLightmapUvs(primitive, options); !unwrapped)
             {
-                return makeError(unwrapped.error().code,
-                                 "mesh " + std::to_string(m) + ", primitive " + std::to_string(p) + ": " + unwrapped.error().message);
+                report.refused.push_back({m, p, unwrapped.error().message});
+                continue;
             }
-            ++made;
+            ++report.generated;
         }
     }
-    return made;
+    if (!report.refused.empty())
+    {
+        std::string list;
+        for (const RefusedLightmapUvPrimitive &r : report.refused)
+        {
+            list += (list.empty() ? "" : "; ") + where(r.mesh, r.primitive);
+            if (const std::string &name = model.meshes[r.mesh].name; !name.empty())
+            {
+                list += " (\"" + name + "\")";
+            }
+            list += ": " + r.reason;
+        }
+        LOG_WARNING(who.empty() ? std::string("model") : std::string(who), ": generateLightmapUvs: ", report.refused.size(), " primitive(s) left without lightmap UVs ",
+                    "(they hide and bounce the light of the bake but get no place, G1094), ", report.generated, " unwrapped: ", list);
+    }
+    return report;
 }
 
 } // namespace orosmo::assets

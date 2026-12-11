@@ -83,8 +83,9 @@ forme son propre maillage avec UV2 (`Game::setShapeLightmapped`), dessiné seul.
 Modèles (M10 L7c-8) : une entité `AnimatedModelComponent` qui contribue donne **un objet cuit par dessin** de son `RenderModel`
 (nœud × primitive) : géométrie de la primitive gardée par `AnimatedModel::model()`, transformation entité × nœud, couleur moyenne
 du matériau du dessin. Ces objets sont triés avec ceux des formes, par empreinte. Les UV2 viennent du fichier (`TEXCOORD_1`) ou de
-`assets::generateModelLightmapUvs` (`ModelDesc::generateLightmapUvs`, clé `generateLightmapUvs` d'un fichier d'objet) ; un dessin
-sans UV2 est cuit comme occulteur, sans place. Au chargement, `applySceneLightmaps` réunit les places par entité
+`assets::generateModelLightmapUvs` (`ModelDesc::generateLightmapUvs`, clé `generateLightmapUvs` d'un fichier d'objet ; rend
+`ModelLightmapUvReport` : une primitive que le dépliage refuse, triangles tous dégénérés par exemple, reste sans UV2, les suivantes
+sont dépliées, un avertissement la nomme) ; un dessin sans UV2 est cuit comme occulteur, sans place. Au chargement, `applySceneLightmaps` réunit les places par entité
 (`SceneRenderSystem::setModelLightmaps`) et donne au modèle la variante avec lightmap de ses programmes
 (`RenderModel::setLightmapDefines`). Au dessin, le système passe les places de l'entité au modèle (`RenderModel::setItemLightmaps`),
 qui règle `Mesh::setLightmap` avant chaque `drawMesh` : la place voyage dans le bloc du modèle, donc un `RenderModel` partagé par

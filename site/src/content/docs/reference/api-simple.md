@@ -567,7 +567,9 @@ struct ModelDesc { Vec3 position{0}; Vec3 scale{1}; bool generateLightmapUvs = f
 
 `ModelDesc::generateLightmapUvs` (M10 L7c-8, *Generate Lightmap UVs* d'Unity) : à la lecture du fichier, chaque maillage du modèle
 sans second jeu d'UV (`TEXCOORD_1`) en reçoit un, déplié pour les lightmaps ; un maillage qui a le sien le garde. À demander pour
-que `setContributeGI()` donne ses lightmaps à un modèle dont le fichier n'a pas ces UV. Le dépliage est refait à chaque lecture ;
+que `setContributeGI()` donne ses lightmaps à un modèle dont le fichier n'a pas ces UV. Un maillage que le dépliage refuse (tous
+ses triangles dégénérés, fréquent dans les exports glTF) reste sans ces UV, sans lightmap, avec un avertissement qui le nomme ; les
+autres maillages du modèle ont les leurs. Le dépliage est refait à chaque lecture ;
 vaut pour `model` (un fichier d'objet le demande lui-même : `"generateLightmapUvs": true`) ; sans effet sur un modèle animé.
 
 | Signature | Rôle |

@@ -11,6 +11,7 @@
 
 #include <orosmo/assets/lightmap_uv.hpp>
 #include <orosmo/assets/model.hpp>
+#include <orosmo/core/log.hpp>
 #include <orosmo/core/time.hpp>
 #include <orosmo/orosmo.hpp>
 #include <orosmo/renderer/baked_lighting.hpp>
@@ -219,6 +220,27 @@ as::Model slabModel(float size, const std::vector<Vec3> &offsets = {Vec3{0.0f}})
     m.scenes.push_back(scene);
     m.defaultScene = 0;
     return m;
+}
+
+// La dalle précédée d'une primitive dont tous les triangles sont dégénérés (sommets alignés, comme dans certains exports glTF) :
+// le dépliage la refuse (sans UV2, un avertissement), la dalle qui suit a les siennes.
+as::Model slabAfterDegenerate(float size)
+{
+    as::Model m = slabModel(size);
+    as::MeshPrimitive flat = slab(size);
+    for (Vec3 &p : flat.positions)
+        p.z = 0.0f;
+    m.meshes[0].primitives.insert(m.meshes[0].primitives.begin(), flat);
+    return m;
+}
+
+std::size_t refusedWarnings8()
+{
+    std::size_t count = 0;
+    for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(0))
+        if (record.message.find("left without lightmap UVs") != std::string::npos && record.message.find("mesh 0, primitive 0") != std::string::npos)
+            count += record.repetition;
+    return count;
 }
 
 // Une caisse glTF : un pavé fermé de 24 sommets (normales par face), sans TEXCOORD_1, d'une couleur.
@@ -561,7 +583,8 @@ TEST_SUITE("app/simple/gpu")
                     steps.made.push_back(cover);
                     steps.made.push_back(s.model(movingSlab(), {.position = {40.0f, 0.0f, 0.0f}, .generateLightmapUvs = true}).setContributeGI());
                     const Group decor = s.group("decor");
-                    steps.made.push_back(decor.model(slabModel(2.0f), {.position = {-4.5f, 0.5f, 0.0f}, .generateLightmapUvs = true}));
+                    // Its first primitive is degenerate (refused by the unwrap) : the slab after it still gets its UV2 and a place.
+                    steps.made.push_back(decor.model(slabAfterDegenerate(2.0f), {.position = {-4.5f, 0.5f, 0.0f}, .generateLightmapUvs = true}));
                     steps.made.push_back(decor.model(movingSlab(), {.position = {44.0f, 0.0f, 0.0f}}));
                     decor.setContributeGI();
                     s.sunLight({0.0f, -1.0f, 0.0f}, Color::white, 0.8f).setLightMode(LightMode::Baked);
@@ -595,11 +618,13 @@ TEST_SUITE("app/simple/gpu")
                     CHECK(lit == doctest::Approx(0.8f).epsilon(0.02));
                     CHECK(under < 0.1f); // the model without UV2 hides the sun : it is seen by the bake
                 }
+                const std::size_t warned = refusedWarnings8();
                 DrivenLm8 d(backend, false);
                 d.game.enableBakedLighting();
                 d.steps().start = scene(roof);
                 d.start();
                 d.picture();
+                CHECK(refusedWarnings8() - warned == 1); // the degenerate primitive of the group's model, named once
                 REQUIRE(d.application->lightmaps() != nullptr);
                 CHECK(d.application->lightmaps()->active());
                 const std::vector<Entity> &made = d.steps().made;
@@ -608,7 +633,11 @@ TEST_SUITE("app/simple/gpu")
                 CHECK_FALSE(made.at(2).contributeGI()); // animated : refused
                 CHECK(d.places(made.at(2)).empty());
                 CHECK(made.at(3).contributeGI()); // by its group
-                CHECK(d.places(made.at(3)).size() == 1);
+                // Two draws : the degenerate primitive, without UV2 and without place ; the slab after it, with its place.
+                const std::vector<std::uint32_t> decorPlaces = d.places(made.at(3));
+                REQUIRE(decorPlaces.size() == 2);
+                CHECK(decorPlaces[0] == app::kNoLightmap);
+                CHECK(decorPlaces[1] != app::kNoLightmap);
                 CHECK_FALSE(made.at(4).contributeGI()); // animated : passed by the group
                 CHECK(d.application->device().validationErrorCount() == 0);
                 CHECK(d.game.error().empty());
