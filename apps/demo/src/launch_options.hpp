@@ -239,9 +239,8 @@ struct BackendDecision
 // indisponibles sont refusés.
 BackendDecision resolveBackend(orosmo::rhi::Backend requested, bool strict, BackendAvailability availability, std::string_view failureReason = {});
 
-// --aa taa avec --instances N : les objets instanciés (InstanceRenderer, culling GPU) n'écrivent pas l'AOV de mouvement que le TAA
-// lit ; leur historique serait reprojeté avec un mouvement nul (traînées). Combinaison refusée : le TAA est désactivé (aucun
-// anticrénelage) et `message` dit pourquoi. Pure, testable sans GPU.
+// --aa taa avec --instances N : refusée jusqu'à M10 bis L10 (les objets instanciés n'écrivaient pas l'AOV de mouvement). Depuis
+// L10 (G169), ils l'écrivent : toute demande est gardée telle quelle (`message` vide). Pure, testable sans GPU.
 struct AntiAliasingDecision
 {
     orosmo::renderer::AntiAliasingMode mode = orosmo::renderer::AntiAliasingMode::kNone;
