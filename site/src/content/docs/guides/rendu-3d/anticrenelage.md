@@ -225,7 +225,9 @@ renderer->resetTemporalHistory();                  // à une coupure de caméra 
 (*taau)->setSettings({.sharpen = true});           // facultatif : renfort de netteté (RCAS de FSR1)
 ```
 
-Les programmes de maillage chargés à la main doivent l'être **après** `enableTaau` (ils écrivent alors le mouvement) ; ceux que le
+Les programmes de maillage chargés à la main doivent l'être **après** `enableTaau`, **avec** les définitions du renderer
+(`library.loadGraphics(vert, frag, renderer->shaderDefines())` : sans `OROSMO_AOV_MOTION`, le chargement réussit mais le
+mouvement n'est pas écrit et le TAAU le lit nul) ; ceux que le
 renderer résout lui-même suivent tout seuls.
 
 | Option (`TaauSettings`) | Type | Défaut | Effet |

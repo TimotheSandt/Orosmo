@@ -239,7 +239,8 @@ débordement du premier plan, l'image inchangée effets éteints ou scène immob
 `DynamicResolution` (M10 bis L4, REN-20b) n'est pas un plugin : il reste hors du graphe et passe par `setRenderScale`, que
 `beginFrame` lit pour dimensionner la cible de scène (sortie × échelle). Le reste existait : la passe `upscale` lit la scène à la
 taille de rendu et écrit la sortie par le mode actif (`BilinearBlitUpscaleMode` par défaut, FSR1 ou TAAU) ; à l'échelle 1, la
-mise à l'échelle est coupée et la passe fait une copie 1:1, d'où une image identique à l'octet.
+mise à l'échelle est coupée et la passe fait une copie 1:1, d'où une image identique à l'octet, sauf pour un mode qui
+tourne aussi à l'échelle native (`runsAtNativeScale()`, le TAAU : il continue d'accumuler son historique).
 
 - **Filtre** : un niveau entier sur une grille (0 = `maxScale`, pas `scaleStep`, dernier = `minScale`), une moyenne glissante,
   une bande d'hystérésis [budget × (1 − `headroom`), budget], un niveau visé d'après un coût en échelle², des pas bornés
@@ -273,7 +274,7 @@ réutilisé) ou une copie vers la destination. La résolution prend les 3 × 3 p
 (`taauSampleWeight`) ; l'historique est reprojeté par le mouvement du pixel le plus proche de la caméra, lu en Catmull-Rom,
 écarté si le mouvement diffère du sien, puis écrêté dans la boîte de variance YCoCg du voisinage ; le résultat est la moyenne
 pondérée (poids d'historique borné). Trois ajouts à l'interface des modes (A147) : `IUpscaleMode::runsAtNativeScale` (le mode
-tourne aussi à l'échelle 1), `IUpscaleMode::jitterSequenceLength(scale)` (ceil(8 / s²) phases, lue par `beginFrame`) et, pour un
+tourne aussi à l'échelle 1), `IUpscaleMode::jitterSequenceLength(scale)` (ceil(`baseJitterPhases` / s²) phases, bornées par `maxJitterPhases` ; défauts 8 et 64, donc 64 à l'échelle 0,25 ; lue par `beginFrame`) et, pour un
 mode qui garde son historique, `UpscaleInput::resetHistory` réduit à la demande `resetTemporalHistory`.
 
 ## Éclairage global par sondes
