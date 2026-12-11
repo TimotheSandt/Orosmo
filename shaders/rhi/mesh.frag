@@ -47,6 +47,14 @@ layout(location = 6) flat in uint objectId;
 #include "shadow_flags.glsl" // API-24 : entrée lue même sans ombres (validation Vulkan)
 
 layout(location = 0) out vec4 FragColor;
+#ifdef OROSMO_OIT
+// REN-40 (M10 bis L5) : accumulation de l'OIT pondéré (avec OROSMO_TRANSPARENT, TransparentFeature). OROSMO_OIT vaut 1 :
+// accumulation en 0 et révélation en 1 (une passe, independentBlend) ; 2 : accumulation seule ; 3 : révélation seule (en 0).
+#include "oit.glsl"
+#if OROSMO_OIT == 1
+layout(location = 1) out vec4 OitRevealage;
+#endif
+#endif
 
 #ifdef OROSMO_TRANSPARENT
 // REN-32 / REN-37 : matériau à mode de fusion. `mode` suit BlendMode (blend_mode.hpp) : 0 opaque, 1 mask, 2 mask_a2c, 3 dithered,
@@ -301,6 +309,19 @@ void main()
         FragColor.rgb *= alpha; // prémultiplié
     }
     FragColor.a = alpha;
+#ifdef OROSMO_OIT
+    // Couleur prémultipliée (kPremultiplied l'est déjà) × poids ; la révélation reçoit l'opacité (mélange ZERO, 1 − src).
+    const vec3 premultiplied = pc.mode == 6 ? FragColor.rgb : FragColor.rgb * alpha;
+    const float weight = oitWeight((frame.view * vec4(crntPos, 1.0f)).z, alpha);
+#if OROSMO_OIT == 3
+    FragColor = vec4(alpha);
+#else
+    FragColor = vec4(premultiplied, alpha) * weight;
+#endif
+#if OROSMO_OIT == 1
+    OitRevealage = vec4(alpha);
+#endif
+#endif
 #endif
     writeAovs();
 }

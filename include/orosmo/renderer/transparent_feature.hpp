@@ -8,6 +8,11 @@
 // Le plugin s'enregistre avec `SceneRenderer::addFeature` AVANT les post-traitements et les superpositions : sa passe écrit
 // `scene.color` (chargée, pas effacée) et lit/teste `scene.depth`, donc les passes suivantes (post-traitement, mise à l'échelle,
 // historique) voient les transparents.
+// REN-40 (M10 bis L5) : avec `SceneRenderer::transparencyMode() == TransparencyMode::kWeightedBlended` (lu au premier dépôt de
+// l'image), le groupe 2 n'est plus trié mais accumulé par l'OIT pondéré (oit.hpp) : passes « transparents » (groupe 1 seul, s'il
+// y en a), « transparents.oit.accumulate » (+ « transparents.oit.revealage » sans independentBlend), « transparents.oit.resolve »
+// (composition sur la couleur de la scène), puis « transparents.additive » (groupe 3, s'il y en a). Sans ce réglage, rien ne
+// change (mêmes passes, mêmes pipelines, mêmes octets).
 // Limites : kTransmission se compose comme kBlend (pas de copie de la scène ni de réfraction, REN-38) ; kMaskA2C se comporte comme
 // kMask (le RHI n'a ni MSAA ni alpha-to-coverage) ; le seuil et l'opacité sont par objet, pas par texel.
 #pragma once
@@ -16,6 +21,7 @@
 #include "orosmo/renderer/render_context.hpp"
 #include "orosmo/renderer/blend_mode.hpp"
 #include "orosmo/renderer/mesh.hpp"
+#include "orosmo/renderer/oit.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
 #include "orosmo/renderer/render_feature.hpp"
 #include "orosmo/renderer/scene_renderer.hpp"
@@ -23,6 +29,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -48,6 +55,8 @@ struct TransparentStats
     std::uint32_t blended = 0;   // groupe 2
     std::uint32_t additive = 0;  // groupe 3
     std::uint32_t drawCalls = 0;
+    std::uint32_t weightedBlended = 0; // REN-40 : objets du groupe 2 accumulés par l'OIT (0 en mode trié)
+    OitPasses oitPasses = OitPasses::kAuto; // REN-40 : organisation de l'accumulation de cette image (kAuto : pas d'OIT)
 };
 
 class TransparentFeature final : public RenderFeature
@@ -55,6 +64,14 @@ class TransparentFeature final : public RenderFeature
   public:
     static constexpr const char *kName = "transparents";
     static constexpr const char *kPassName = "transparents";
+    // REN-40 : passes de l'OIT pondéré (mode kWeightedBlended seulement).
+    static constexpr const char *kOitAccumulatePass = "transparents.oit.accumulate";
+    static constexpr const char *kOitRevealagePass = "transparents.oit.revealage"; // repli sans independentBlend
+    static constexpr const char *kOitResolvePass = "transparents.oit.resolve";
+    static constexpr const char *kAdditivePass = "transparents.additive";
+    ~TransparentFeature() override;
+    TransparentFeature(const TransparentFeature &) = delete;
+    TransparentFeature &operator=(const TransparentFeature &) = delete;
 
     // `shaderDirectory` : shaders/rhi (mesh.vert, mesh.frag).
     static core::Result<std::unique_ptr<TransparentFeature>> create(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
@@ -69,8 +86,14 @@ class TransparentFeature final : public RenderFeature
     core::Result<> prepare(const FrameData &frame) override;
     core::Result<> declarePasses(RenderGraphBuilder &builder) override;
     // A61 C : la passe n'existe que si des objets sont déposés ; elle lit les dépôts de l'image à l'exécution.
-    std::optional<std::uint64_t> passSignature() const override { return entries_.empty() ? 1u : 2u; }
+    std::optional<std::uint64_t> passSignature() const override;
     void frameEnded() noexcept override;
+
+    // REN-40 : organisation de l'accumulation de l'OIT. kAuto (défaut) : une passe avec `Capabilities::independentBlend`, deux
+    // sinon ; kTwoPasses : toujours deux (test du repli, mesure) ; kSinglePass sans independentBlend : deux (oitPassesFor). Lu au
+    // premier dépôt de l'image.
+    void setOitPasses(OitPasses passes) noexcept { oitPassesRequested_ = passes; }
+    OitPasses oitPasses() const noexcept { return oitPassesRequested_; }
 
     // Dépose un objet pour l'image (entre `SceneRenderer::setCamera` et `endFrame`). La géométrie de `mesh` est utilisée ; son
     // programme est remplacé par celui du plugin (éclairage de mesh.frag, sortie avec alpha). La transformation est copiée au dépôt
@@ -94,14 +117,43 @@ class TransparentFeature final : public RenderFeature
         TransparentMaterial material;
         glm::vec3 center{0.0f}; // monde
         std::uint32_t sequence = 0;
+        bool weightedBlended = false;            // REN-40 : accumulé par l'OIT (`pipeline` : accumulation)
+        rhi::PipelineHandle revealagePipeline;   // REN-40, repli en deux passes : révélation seule
     };
 
   private:
-    TransparentFeature() = default;
-    core::Result<> play(RenderPassContext &ctx);
+    // Dessins d'une passe (REN-40 : le mode trié n'a qu'une passe, kAll).
+    enum class Draws : std::uint8_t
+    {
+        kAll,
+        kDepthWriters,  // groupe 1
+        kOitAccumulate, // groupe 2 accumulé (pipeline d'accumulation)
+        kOitRevealage,  // groupe 2 accumulé (pipeline de révélation, repli en deux passes)
+        kAdditive,      // groupe 3
+    };
 
+    TransparentFeature() = default;
+    core::Result<> play(RenderPassContext &ctx, Draws draws);
+    core::Result<> resolve(RenderPassContext &ctx, RgTexture accumulation, RgTexture revealage, RgTexture scene);
+    void takeFrame();
+    void declareScenePass(RenderGraphBuilder &builder, const char *name, Draws draws);
+    core::Result<std::shared_ptr<ShaderProgram>> oitProgram(int variant);
+
+    rhi::Device *device_ = nullptr;
+    ShaderLibrary *library_ = nullptr;
+    std::filesystem::path shaderDirectory_;
     PipelineCache *pipelines_ = nullptr;
     std::shared_ptr<ShaderProgram> program_;
+    std::array<std::shared_ptr<ShaderProgram>, 3> oitPrograms_{}; // OROSMO_OIT = 1, 2, 3
+    std::shared_ptr<ShaderProgram> resolveProgram_;
+    rhi::SamplerHandle sampler_;
+    std::vector<rhi::BindGroupHandle> resolveGroups_; // groupes de la composition précédente (destruction différée par le RHI)
+    OitPasses oitPassesRequested_ = OitPasses::kAuto;
+    bool frameStarted_ = false;      // premier dépôt de l'image fait : mode et organisation lus
+    bool frameWeighted_ = false;     // mode de l'image : OIT pondéré
+    OitPasses frameOitPasses_ = OitPasses::kSinglePass;
+    bool frameTaken_ = false;        // dépôts triés et pris par la première passe exécutée
+    std::vector<Entry> frame_;       // dépôts de l'image en cours d'exécution
     std::vector<Entry> entries_;
     std::vector<std::uint32_t> lastOrder_;
     glm::vec3 cameraPosition_{0.0f};
