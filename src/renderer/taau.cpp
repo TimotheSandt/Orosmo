@@ -291,6 +291,12 @@ core::Result<> TaauUpscaleMode::execute(FrameContext &context, const UpscaleInpu
     const std::uint32_t previous = last_;
     const std::uint32_t next = last_ ^ 1u;
     historyValid_ = false; // seule une exécution réussie le revalide
+    // Encodeur déjà en erreur : ses commandes seront abandonnées à la soumission, le tampon `next` ne serait jamais écrit. Publier
+    // l'historique ferait lire à l'image suivante un tampon vide (revue CodeRabbit de #126).
+    if (const auto &failed = context.encoder.error())
+    {
+        return std::unexpected(*failed);
+    }
 
     const glm::vec2 offset = taauSampleOffset(input.jitter, input.renderResolution);
     const ResolvePush push{{offset.x, offset.y, 0.0f, 0.0f},
@@ -298,7 +304,6 @@ core::Result<> TaauUpscaleMode::execute(FrameContext &context, const UpscaleInpu
                            {reset ? 1.0f : 0.0f, depthUsable ? 1.0f : 0.0f, settings_.clampHistory ? 1.0f : 0.0f, 0.0f}};
 
     rhi::CommandEncoder &encoder = context.encoder;
-    const bool encoderFailedBefore = encoder.error().has_value();
     {
         GraphicsState state;
         state.raster.cull = rhi::CullMode::kNone;
@@ -335,7 +340,7 @@ core::Result<> TaauUpscaleMode::execute(FrameContext &context, const UpscaleInpu
         encoder.draw(3);
         encoder.endRenderPass();
     }
-    if (!encoderFailedBefore && encoder.error())
+    if (encoder.error())
     {
         return std::unexpected(*encoder.error());
     }
@@ -376,7 +381,7 @@ core::Result<> TaauUpscaleMode::execute(FrameContext &context, const UpscaleInpu
         encoder.setPushConstants(asBytes(rcas));
         encoder.draw(3);
         encoder.endRenderPass();
-        if (!encoderFailedBefore && encoder.error())
+        if (encoder.error())
         {
             return std::unexpected(*encoder.error());
         }

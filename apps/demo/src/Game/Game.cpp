@@ -337,7 +337,7 @@ orosmo::core::Result<> Game::init()
     // M10 bis L13 : --upscale. Le TAAU remplace l'anticrénelage et lit le mouvement (refusé avec --instances) ; activé ici, avant
     // le chargement des programmes de maillage, pour qu'ils écrivent l'AOV de mouvement.
     // Le paysage ignore --instances (voir plus bas) : seul le nombre d'instances réellement rendues compte.
-    const int renderedInstances = this->landscape != demo::SceneLandscape::kNone ? 0 : this->instanceCount;
+    const std::uint32_t renderedInstances = this->landscape != demo::SceneLandscape::kNone ? 0u : this->instanceCount;
     if (const demo::UpscaleDecision up = demo::resolveUpscale(this->upscaleChoice, this->antiAliasingMode, renderedInstances); !up.message.empty())
     {
         LOG_WARNING(up.message);

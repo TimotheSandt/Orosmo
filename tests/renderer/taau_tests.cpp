@@ -17,6 +17,7 @@
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/dynamic_resolution.hpp>
 #include <orosmo/renderer/fsr1.hpp>
+#include <orosmo/renderer/fullscreen_blit.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/light.hpp>
@@ -641,6 +642,42 @@ TEST_SUITE("renderer/taau/gpu")
                 CHECK(between < 1.5);
             }
             s.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("REN-20c TAAU refuses an encoder already in error and does not publish its history")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            TaauScene s(backend, {32, 32}, {.taau = true});
+            REQUIRE(s.gpu.device);
+            rd::Mesh chart = s.mesh(checker(-4, -3, 4, 3, -12.0f, 0.5f, {0.9f, 0.9f, 0.9f}, {0.1f, 0.1f, 0.1f}));
+            for (int i = 0; i < 4; ++i)
+            {
+                s.frame({&chart});
+            }
+            REQUIRE_FALSE(s.taau->lastFrameReset());
+            const std::uint64_t frames = s.taau->stats().frames;
+            auto blit = rd::FullscreenBlit::create(*s.gpu.device, *s.library, *s.pipelines, shaderDir());
+            REQUIRE(blit.has_value());
+            auto e = s.gpu->createCommandEncoder();
+            e->setPipeline(PipelineHandle{}); // erreur d'usage enregistrée par l'encodeur (commande ignorée)
+            REQUIRE(e->error().has_value());
+            rd::FrameContext context{*s.gpu.device, *e, **blit};
+            rd::UpscaleInput input;
+            input.color = s.out;
+            input.motionVectors = s.out;
+            input.renderResolution = {32.0f, 32.0f};
+            input.outputResolution = {32.0f, 32.0f};
+            rd::UpscaleOutput output;
+            output.output = s.out;
+            CHECK_FALSE(s.taau->execute(context, input, output).has_value());
+            CHECK(output.newHistoryColor.isNull());
+            CHECK(s.taau->stats().frames == frames);
+            CHECK_FALSE(s.gpu->submit(std::move(e)).has_value());
+            // Image suivante : l'historique n'a pas été publié, il est ignoré.
+            s.frame({&chart});
+            CHECK(s.taau->lastFrameReset());
         }
     }
 

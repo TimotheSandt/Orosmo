@@ -275,7 +275,7 @@ réutilisé) ou une copie vers la destination. La résolution prend les 3 × 3 p
 écarté si le mouvement diffère du sien, puis écrêté dans la boîte de variance YCoCg du voisinage ; le résultat est la moyenne
 pondérée (poids d'historique borné). Trois ajouts à l'interface des modes (A147) : `IUpscaleMode::runsAtNativeScale` (le mode
 tourne aussi à l'échelle 1), `IUpscaleMode::jitterSequenceLength(scale)` (ceil(`baseJitterPhases` / s²) phases, bornées par `maxJitterPhases` ; défauts 8 et 64, donc 64 à l'échelle 0,25 ; lue par `beginFrame`) et, pour un
-mode qui garde son historique, `UpscaleInput::resetHistory` réduit à la demande `resetTemporalHistory`.
+mode qui garde son historique, `UpscaleInput::resetHistory` réduit à la demande `resetTemporalHistory` ou à une image précédente où le mode n'a pas tourné.
 
 ## Éclairage global par sondes
 

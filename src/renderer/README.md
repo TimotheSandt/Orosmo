@@ -580,7 +580,7 @@ lissée (même gaussienne en pixels de rendu, poids 0,1) comble les pixels de so
 **Jitter selon l'échelle** : `jitterSequenceLength(scale)` = ceil(8 / s²) dans [8, 64] (32 phases à 50 %), lue par
 `SceneRenderer::beginFrame` (`jitterSequenceLengthInUse`). **Historique et échelle (G1052)** : à la taille de sortie, il traverse
 les changements d'échelle (`TaauStats::renderSizeChanges`) ; il est refait si la sortie change de taille, ignoré à la demande de
-`resetTemporalHistory`. **Échelle 1** : le mode tourne encore (`runsAtNativeScale`), c'est alors un TAA à la taille de sortie.
+`resetTemporalHistory` ou après une image où le TAAU n'a pas tourné (mise à l'échelle coupée, image ratée). **Échelle 1** : le mode tourne encore (`runsAtNativeScale`), c'est alors un TAA à la taille de sortie.
 Ces deux crochets et la réinitialisation d'un historique propre au mode sont les ajouts d'interface d'A147.
 
 **Choisi par l'application** : `enableTaau(renderer, context)` crée, enregistre et active le mode, et demande les vecteurs de
