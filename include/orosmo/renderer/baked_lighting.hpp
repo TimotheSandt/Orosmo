@@ -25,6 +25,7 @@
 #include "orosmo/core/error.hpp"
 #include "orosmo/renderer/gi_feature.hpp"
 #include "orosmo/renderer/light.hpp"
+#include "orosmo/renderer/lightmap.hpp"
 #include "orosmo/renderer/probe_volume.hpp"
 
 #include <cstddef>
@@ -37,21 +38,40 @@
 namespace orosmo::renderer
 {
 
-// Données cuites d'une scène : la grille (si la scène en a une) et ses sondes de reflet (kMaxReflectionProbes au plus, même taille).
+// Données cuites d'une scène : la grille (si la scène en a une), ses sondes de reflet (kMaxReflectionProbes au plus, même taille)
+// et, depuis M10 L7c-6, ses lightmaps (lightmap.hpp : pages RGBA16F, place de chaque objet, empreinte de la scène).
 struct BakedLighting
 {
     std::optional<IrradianceVolumeData> volume;
     std::vector<ReflectionProbeData> reflections;
+    std::optional<LightmapData> lightmaps;
 
-    bool empty() const noexcept { return !volume && reflections.empty(); }
-    // Grille cohérente, au plus kMaxReflectionProbes sondes de reflet, cohérentes et de même taille et mêmes niveaux.
+    bool empty() const noexcept { return !volume && reflections.empty() && !lightmaps; }
+    // Grille cohérente, au plus kMaxReflectionProbes sondes de reflet, cohérentes et de même taille et mêmes niveaux, lightmaps
+    // cohérentes (`LightmapData::consistent`).
     bool consistent() const noexcept;
 };
 
-// Format « OGBL » version 1 (petit-boutiste) : « OGBL », version, présence de la grille, nombre de sondes de reflet, puis chaque
-// bloc précédé de sa taille (64 bits) : la grille au format « OGIV » v1, chaque sonde de reflet au format « OGIR » v1
-// (probe_volume.hpp, inchangés). Décodage : kParse pour un fichier tronqué ou incohérent, kVersionMismatch pour une autre version.
+// Format « OGBL » version 2 (M10 L7c-6, petit-boutiste) : conteneur à sections de core/container.hpp (CRC-32 de l'en-tête, de la
+// table et de chaque section, taille du fichier, `minReader` = 2), magic « OGBL » suivi de l'entier 2 (là où la version 1 écrit
+// sa version : un lecteur de la version 1 répond kVersionMismatch). Sections, dans cet ordre :
+//   - « OGIV » (0 ou 1) : la grille, au format « OGIV » v1 de probe_volume.hpp (inchangé) ;
+//   - « OGIR » (0 à kMaxReflectionProbes) : une sonde de reflet chacune, au format « OGIR » v1 (inchangé) ;
+//   - « LMPG » (une par page de lightmap) : u32 côté, u32 format (1 = RGBA16F), puis côté² × 4 demi-flottants, ligne 0 = v nul ;
+//   - « LMOB » (avec les pages) : u32 nombre d'objets, puis par objet u32 page et 4 f32 `scaleOffset` ;
+//   - « SCNH » (avec les pages) : u32 nombre d'objets, puis par objet l'empreinte `LightmapObjectFingerprint` : u64 géométrie,
+//     u32 sommets, u32 index, 16 f32 transformation (par colonnes), f32 échelle, u32 résolution.
+// « LMDR » (lightmaps directionnelles) est réservée et pas écrite (A138). Une section inconnue est ignorée si elle est marquée
+// optionnelle (`core::kSectionOptional`), refusée sinon (kUnsupported). Écriture déterministe : mêmes données, mêmes octets.
+//
+// Version 1 (M10 L7, toujours lue) : « OGBL », version, présence de la grille, nombre de sondes de reflet, puis chaque bloc précédé
+// de sa taille (64 bits) : la grille puis chaque sonde de reflet. Pas de lightmaps, pas de CRC.
+//
+// Décodage : kParse pour un fichier tronqué, abîmé (CRC) ou incohérent, kVersionMismatch pour une version plus récente,
+// kUnsupported pour une section obligatoire inconnue ou un format de page inconnu.
 std::vector<std::byte> encodeBakedLighting(const BakedLighting &data);
+// Ancien format (version 1), sans les lightmaps : pour relire avec un moteur d'avant L7c-6 et pour les tests de compatibilité.
+std::vector<std::byte> encodeBakedLightingV1(const BakedLighting &data);
 core::Result<BakedLighting> decodeBakedLighting(std::span<const std::byte> bytes);
 // kInvalidArgument pour des données incohérentes ou vides ; kIo si le fichier ne s'écrit pas. Lecture : kNotFound sans fichier.
 core::Result<> saveBakedLighting(const std::filesystem::path &path, const BakedLighting &data);

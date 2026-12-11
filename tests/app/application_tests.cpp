@@ -1033,8 +1033,14 @@ TEST_SUITE("app/application-gpu")
             REQUIRE_FALSE(m.isNull());
             const auto model = [&a, m] { return a.world().get(m, a.components().animatedModel); };
             CHECK(casters() == 1);
-            model()->mode = app::DrawMode::kCrowd; // les foules ne projettent pas (G353)
+            // M10 L8c : en foule, le membre projette par le caster de la foule (avant : rien, G199) ; ses casters de modèle partent.
+            const bool crowds = orosmo::anim::CrowdRenderer::supportedBy(a.device().capabilities());
+            model()->mode = app::DrawMode::kCrowd;
+            CHECK(casters() == (crowds ? 1u : 0u));
+            CHECK(a.sceneSystem().stats().crowdCasters == (crowds ? 1u : 0u));
+            model()->castShadows = false;
             CHECK(casters() == 0);
+            model()->castShadows = true;
             model()->mode = app::DrawMode::kSingle;
             CHECK(casters() == 1);
             REQUIRE(a.world().destroy(m));
@@ -1274,9 +1280,10 @@ TEST_SUITE("app/application-gpu")
         }
     }
 
-    // M10 L8 (G620) : une foule ne projette pas d'ombre (G199) ; une entité `kCrowd` qui demande une ombre dédiée la projette depuis
-    // une copie du modèle posée à son clip et à son temps, jamais dessinée. Une copie immobile n'est pas redessinée (G622).
-    TEST_CASE("Shadow casters: a crowd entity with a dedicated shadow casts it from a posed copy of its model (M10 L8)")
+    // M10 L8c (G199, G940) : les membres d'une foule qui demandent une ombre la projettent par le caster de la foule (ses palettes) ;
+    // une entité `kCrowd` à ombre dédiée a son image à elle, par le même caster : aucune copie du modèle (les tampons du périphérique
+    // ne changent pas d'un membre dédié à deux). Un membre immobile n'est pas redessiné (G622).
+    TEST_CASE("Shadow casters: a crowd member with a dedicated shadow casts it through the crowd's caster, without a copy (M10 L8c)")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
         {
@@ -1309,35 +1316,46 @@ TEST_SUITE("app/application-gpu")
                 return a.shadows()->stats();
             };
             CHECK(frame().dedicatedViews == 0);
-            CHECK(a.sceneSystem().stats().shadowCasters == 0); // la foule ne projette pas
+            CHECK(a.sceneSystem().stats().shadowCasters == 3); // les trois membres, par la foule
+            CHECK(a.sceneSystem().stats().crowdCasters == 3);
             CHECK(a.sceneSystem().stats().crowdAgents == 3);
-            component(agents[1])->dedicatedRadius = 1.2f; // le centre : celui du modèle au repos
-            component(agents[1])->dedicatedCenter = {0.0f, 0.75f, 0.0f};
+            component(agents[1])->dedicatedRadius = 1.2f; // le cadre : la boîte posée du membre (le centre donné ne sert plus)
             rd::ShadowStats s = frame();
             CHECK(s.dedicatedViews == 1);
             CHECK(s.dedicatedUpdated == 1);
-            CHECK(a.sceneSystem().stats().shadowCasters == 1); // un dessin dans le bras
-            CHECK(a.sceneSystem().stats().crowdAgents == 3);   // toujours dessinée dans la foule
+            const auto buffers = a.device().stats().buffers;
+            CHECK(a.sceneSystem().stats().shadowCasters == 3);
+            CHECK(a.sceneSystem().stats().crowdAgents == 3); // toujours dessiné dans la foule
             s = frame();
             CHECK(s.dedicatedUpdated == 0); // même temps, même pose : gardée
             component(agents[1])->time = 0.6f;
             s = frame();
-            CHECK(s.dedicatedUpdated == 1); // autre pose (révision des casters)
+            CHECK(s.dedicatedUpdated == 1); // autre pose (révision du membre)
+            component(agents[2])->dedicatedRadius = 1.2f;
+            s = frame();
+            CHECK(s.dedicatedViews == 2);
+            CHECK(a.device().stats().buffers == buffers); // aucun modèle copié pour le second membre dédié
             component(agents[1])->dedicatedRadius = 0.0f;
+            component(agents[2])->dedicatedRadius = 0.0f;
             s = frame();
             CHECK(s.dedicatedViews == 0);
-            CHECK(a.sceneSystem().stats().shadowCasters == 0);
+            CHECK(a.sceneSystem().stats().shadowCasters == 3);
             component(agents[2])->dedicatedRadius = 1.2f;
             CHECK(frame().dedicatedViews == 1);
             REQUIRE(a.world().destroy(agents[2]));
+            CHECK(frame().dedicatedViews == 0);
+            CHECK(a.sceneSystem().stats().shadowCasters == 2);
+            for (const scn::Entity e : {agents[0], agents[1]})
+                component(e)->castShadows = false;
             CHECK(frame().dedicatedViews == 0);
             CHECK(a.sceneSystem().stats().shadowCasters == 0);
             CHECK(a.device().validationErrorCount() == 0);
         }
     }
 
-    // M10 L8 (G620) : la copie posée d'un membre de foule suit CE QUE la foule dessine : le clip par son indice (deux animations du
-    // même nom restent distinctes), et seulement les éléments skinnés (une pièce rigide n'est pas dans la foule, elle ne projette pas).
+    // M10 L8 (G620), L8c : l'ombre dédiée d'un membre de foule suit CE QUE la foule dessine : le clip par son indice (deux animations
+    // du même nom restent distinctes), et seulement les éléments skinnés (une pièce rigide n'est pas dans la foule, elle ne projette
+    // pas et n'élargit pas le cadre).
     TEST_CASE("Shadow casters: a crowd entity's dedicated shadow plays its clip by index and casts only what the crowd draws (M10 L8)")
     {
         namespace as = orosmo::assets;
@@ -1408,7 +1426,7 @@ TEST_SUITE("app/application-gpu")
             component()->clip = 1;
             CHECK(texel() == doctest::Approx(twist)); // le second « bend » : la pose du clip 1, pas celle du premier du même nom
             component()->model = *withRigid;
-            (void)texel();
+            CHECK(texel() == doctest::Approx(twist)); // M10 L8c : la pièce rigide (pas dans la foule) n'élargit plus le cadre
             CHECK(a.sceneSystem().stats().shadowCasters == 1); // le bras seul, comme la foule
             CHECK(a.device().validationErrorCount() == 0);
         }

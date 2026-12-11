@@ -1,0 +1,80 @@
+---
+title: "M10 · L8c : les ombres des foules"
+description: "Suite du lot L8 du jalon M10 : une foule de personnages animés projette son ombre en un appel par vue, sans copier chaque modèle ; à 100 membres, le CPU passe de 18-44 ms à 1-3 ms par image."
+jalon: M10
+lot: L8c
+libelle: "L8c · Ombres des foules"
+ordre: 8.7
+etat: fusionné
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import Mesures from '../../../components/journal/Mesures.astro';
+import avant from '../../../assets/journal/m10/l8c-foule-avant.webp';
+import apres from '../../../assets/journal/m10/l8c-foule-apres.webp';
+
+Lot fusionné dans `milestone/M10` (PR #99). Suite des [ombres dédiées de L8](/journal/m10/l8-ombres-dediees/) et de
+[L8b](/journal/m10/l8b-une-ombre-par-entite/).
+
+## Ce qui change
+
+Une **foule** (*crowd*) est faite de centaines de personnages animés, dessinés en une seule fois. Elle n'avait pas d'ombre
+ordinaire. Et quand on demandait une ombre dédiée pour un seul membre, le moteur copiait tout son modèle animé.
+
+Désormais, la foule dessine elle-même ses ombres, à partir des mêmes poses que l'image : elle devient une **source de
+casters** (`ShadowCasterSource`, l'objet qui fournit ses silhouettes au système d'ombres), avec un appel de dessin instancié par
+lot et par vue. Les cascades, les projecteurs, les ponctuelles et les ombres dédiées lisent cette même source. Une foule animée
+change la révision de ses membres : les vues qui la voient sont redessinées ; immobile, elles sont gardées.
+
+C'est une décision d'architecture que l'auteur a acceptée (A134, point 6) : l'interface `ShadowCasterSource` n'était pas prévue
+par `docs/03`.
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Une foule de personnages en forme de tubes plantés sur un sol gris : aucun ne projette d'ombre."
+  altApres="La même foule : chaque tube projette son ombre sur le sol."
+  avantNom="Sans ombre de foule"
+  apresNom="Ombres de la foule"
+>
+  Lot L8c : une foule animée de personnages simplifiés, avant et après le lot, même caméra.
+</Comparaison>
+
+Par défaut, rien ne change : l'ombre d'un membre se demande avec `castShadows`, faux par défaut.
+
+## Performances
+
+<Mesures
+  gpu="Intel Arc (Mesa 26.1.6, Xe KMD)"
+  resolution="1280 × 720 ; membre de 656 sommets, animé"
+  methode="minuterie GPU de la passe d'atlas ; temps CPU de l'image entière ; médiane des 10 dernières de 40 images"
+  source="docs/STATUS.md, section « M10 lot L8c »"
+  partage
+>
+
+| Cas (Vulkan) | CPU par image, avant → après | Première image, avant → après | Tampons créés | Appels d'ombre |
+| --- | --- | --- | --- | --- |
+| 1 membre dédié | 0,9–3,3 → 1,1–3,1 ms | 0,4–1,3 → 0,5–1,2 s | + 18 → + 11 | 1 → 1 |
+| 10 membres dédiés | 1,4–4,3 → 1,4–3,0 ms | 0,9–2,3 → 0,4–1,3 s | + 90 → + 11 | 6 → 6 |
+| 100 membres dédiés | 18–44 → 1,3–3,3 ms | 8,3–20,3 → 0,4–0,7 s | + 810 → + 11 | 182 → 8 |
+| 500 membres ordinaires | 1,3–3,1 → 1,0–3,6 ms | 0,3–0,9 → 0,5–1,1 s | + 10 → + 11 | 0 → 1 |
+
+</Mesures>
+
+La copie coûtait surtout à la création (un modèle animé par membre) et au CPU (la pose de chaque copie). Le caster de la foule
+ne crée rien par membre, et dessine 8 appels au lieu de 182 pour 100 membres. OpenGL donne le même ordre de grandeur. Les 500
+membres ordinaires projettent maintenant leur ombre (avant : rien) : 2 à 6 ms de GPU de plus pour l'atlas. Valeurs
+indicatives : machine chargée, deux ou trois passages.
+
+## Limites
+
+- Ombres pleines seulement : le mode transparent d'un matériau n'est pas lu ; une pièce rigide du modèle, sans peau, n'est pas
+  dans la foule et ne projette pas (G990).
+- Les boîtes de chaque membre sont calculées sur le CPU à chaque image, et chaque vue teste chaque membre : coût linéaire en
+  membres × vues (G991). Les instances d'ombre sont réécrites par vue, sans niveau de détail d'ombre (G992).
+- Un programme qui mettait déjà `castShadows` à vrai sur ses membres voit maintenant leurs ombres (G993). La démo et l'API
+  simple ne changent pas.
+- Vérifié sous Linux (Intel Arc, Mesa, OpenGL et Vulkan) ; coût mesuré sur un GPU partagé (G994).
+
+Liste complète : G990 à G994 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
