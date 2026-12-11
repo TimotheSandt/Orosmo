@@ -212,6 +212,27 @@ ZERO/ONE_MINUS_SRC_COLOR ; profondeur testée, pas écrite), `transparents.oit.r
 `Capabilities::independentBlend` (deux cibles au mélange différent) ; sinon `oitPassesFor` choisit deux passes d'une cible
 chacune (même image, géométrie dessinée deux fois). `TransparentFeature::setOitPasses(OitPasses::kTwoPasses)` force ce repli.
 
+## Vernis, tissu et parallaxe du matériau PBR
+
+M10 bis L8 (REN-12b) étend `PbrMaterial` sans nouveau plugin ni passe : trois variantes de `mesh_pbr.frag` par defines
+(`OROSMO_PBR_CLEARCOAT`, `OROSMO_PBR_SHEEN`, `OROSMO_PBR_PARALLAX` et leurs cartes), bits `kPbrClearcoat` à
+`kPbrSheenRoughnessPacked` (10 à 19). Sans ces bits, le texte du shader après préprocesseur est celui d'avant : le programme et les
+octets de l'image ne changent pas (cas « no regression », démo comparée à l'octet). Groupe 1 : cartes de base 0 à 4, bloc 5
+(128 octets : `clearcoat`, `sheen`, `parallax` en trois `vec4`), ombres 6 à 8, extensions 9 à 14 (`pbrMapBinding`), 15 libre.
+
+Dans le fragment, `parallaxUv` décale d'abord les UV (toutes les cartes sont lues aux UV décalées ; dérivées prises avant toute
+branche, `textureGrad` dans la boucle). Chaque lumière passe par `layerLight` (lobes de vernis et de tissu en plus du lobe de base),
+les lumières diffuses (ambiante, GI, lightmap, irradiance IBL) par `layerDiffuse` (tissu × albédo). Composition finale :
+`(base × (1 − max(sheenColor) × E) + tissu + émission) × (1 − vernis × F) + vernis direct + vernis d'environnement` ;
+`coatEnvironment` lit l'IBL (cube préfiltré + table BRDF, mêlé aux sondes de GI) ou la GI seule. Fonctions dans la boîte à outils :
+`pbr.glsl` (`brdfClearcoat`, `brdfSheen`, `sheenAlbedo`) et `parallax.glsl` (`parallaxOcclusionUv`), comparées à des références CPU
+par `tests/renderer/materials_advanced_tests.cpp`.
+
+Budget : `pbrSampledTextureCount` compte les textures du fragment ; `PbrShaderCache::program` applique `fitPbrTextureLimit` avec
+`rhi::Capabilities::maxSampledTexturesPerStage` (OpenGL : `GL_MAX_TEXTURE_IMAGE_UNITS` ; Vulkan : le plus petit de
+`maxPerStageDescriptorSampledImages` et `maxPerStageDescriptorSamplers`) : la normale du vernis, puis la parallaxe sont retirées,
+un avertissement par cache. La clé du cache reste la variante demandée.
+
 ## Profondeur de champ et flou de mouvement
 
 `DepthOfFieldFeature` (`post.dof`) et `MotionBlurFeature` (`post.motion-blur`), M10 bis L2 (REN-20a), sont deux `PostEffect`
@@ -398,7 +419,7 @@ Tests : `lightmap/bake` (CPU, somme figée), `renderer/lightmap/gpu` (OpenGL et 
 
 ## Limites
 
-Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe ; le tracé de rayons est accessible aux plugins, M10 bis L7), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; les lightmaps sont cuites et rendues par le renderer depuis M10 L7c-6, sans branchement à l'API simple, ni instancing, ni compression),
+Absents : ombres d'horizon, transmission et volume des matériaux (vernis, tissu et parallaxe existent depuis M10 bis L8), GI par voxels ou par rayons (l'éclairage global par sondes existe ; le tracé de rayons est accessible aux plugins, M10 bis L7), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; les lightmaps sont cuites et rendues par le renderer depuis M10 L7c-6, sans branchement à l'API simple, ni instancing, ni compression),
 transparence indépendante de l'ordre exacte (listes chaînées par pixel, moments : seul l'OIT pondéré existe, M10 bis L5) ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.

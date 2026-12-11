@@ -7,6 +7,12 @@
 // Disposition du groupe 1 (shaders/rhi/mesh_pbr.frag) : 0 couleur de base (sRGB), 1 métal/rugosité (B = métal, G = rugosité),
 // 2 normale (espace tangent), 3 occlusion (R), 4 émission (sRGB), 5 bloc `MaterialBlock` (std140), 6 à 8 ombres (ShadowFeature).
 // La couleur de base est à la liaison 0 comme dans la variante texturée de mesh.frag : les modes de debug (REN-35) la lisent.
+//
+// M10 bis L8 (REN-12b) : vernis (`clearcoat`, KHR_materials_clearcoat), tissu (`sheen`, KHR_materials_sheen) et parallax occlusion
+// mapping (carte de hauteur). Leurs cartes sont aux liaisons 9 à 14 (`pbrMapBinding`), liées seulement si elles sont données, et
+// déclarées seulement par les variantes qui les lisent : un matériau sans ces extensions a la même variante, les mêmes liaisons et
+// la même image qu'avant. Canaux partagés comme glTF : rugosité du vernis dans G de sa carte, rugosité du tissu dans A de sa
+// couleur (une seule liaison quand c'est la même texture). Budget de textures (A139 Q4) : `fitPbrTextureLimit`.
 #pragma once
 
 #include "orosmo/core/error.hpp"
@@ -40,9 +46,23 @@ enum class PbrMap : std::uint8_t
     kNormal,
     kOcclusion,
     kEmissive,
+    // M10 bis L8 : cartes des extensions (absentes : non liées).
+    kClearcoat,          // clearcoatTexture : R = facteur (G = rugosité si c'est aussi kClearcoatRoughness)
+    kClearcoatRoughness, // clearcoatRoughnessTexture : G
+    kClearcoatNormal,    // clearcoatNormalTexture (espace tangent)
+    kSheenColor,         // sheenColorTexture : RGB, sRGB (A = rugosité si c'est aussi kSheenRoughness)
+    kSheenRoughness,     // sheenRoughnessTexture : A
+    kHeight,             // carte de hauteur de la parallaxe : R (1 = surface) ; fichiers d'objet et API seulement (A139 Q3)
 };
-inline constexpr std::size_t kPbrMapCount = 5;
+inline constexpr std::size_t kPbrMapCount = 11;
+inline constexpr std::size_t kPbrCoreMapCount = 5; // cartes 0 à 4 : toujours liées (texture neutre si absente)
 inline constexpr std::uint32_t kPbrParamsBinding = 5;
+// Liaison d'une carte dans le groupe 1 : 0 à 4 pour les cartes de base, 9 à 14 pour celles des extensions (6 à 8 : ombres).
+constexpr std::uint32_t pbrMapBinding(PbrMap map) noexcept
+{
+    const auto i = static_cast<std::uint32_t>(map);
+    return i < kPbrCoreMapCount ? i : i + 4u;
+}
 
 // Combinaison de variante : un bit par carte présente, puis les modes.
 enum PbrFeature : std::uint32_t
@@ -57,10 +77,38 @@ enum PbrFeature : std::uint32_t
     kPbrDoubleSided = 1u << 7, // normale retournée sur les faces arrière
     kPbrUnlit = 1u << 8,       // KHR_materials_unlit : couleur de base seule
     kPbrShadows = 1u << 9,     // récepteur d'ombres (liaisons 6 à 8)
+    // M10 bis L8 (REN-12b). Une carte ne compte qu'avec son extension ; aucune avec kPbrUnlit sauf la parallaxe.
+    kPbrClearcoat = 1u << 10,                // vernis (bloc : facteur, rugosité, échelle de sa normale)
+    kPbrClearcoatMap = 1u << 11,             // liaison 9
+    kPbrClearcoatRoughnessMap = 1u << 12,    // liaison 10 (texture différente de celle du facteur)
+    kPbrClearcoatNormalMap = 1u << 13,       // liaison 11
+    kPbrSheen = 1u << 14,                    // tissu (bloc : couleur, rugosité)
+    kPbrSheenColorMap = 1u << 15,            // liaison 12
+    kPbrSheenRoughnessMap = 1u << 16,        // liaison 13 (texture différente de la couleur)
+    kPbrParallax = 1u << 17,                 // carte de hauteur (liaison 14) : parallax occlusion mapping
+    kPbrClearcoatRoughnessPacked = 1u << 18, // rugosité du vernis lue dans G de la carte du facteur (même texture)
+    kPbrSheenRoughnessPacked = 1u << 19,     // rugosité du tissu lue dans A de la carte de couleur (même texture)
 };
 
 // Définitions de préprocesseur d'une combinaison (OROSMO_PBR_*), dans un ordre stable.
 std::vector<Define> pbrDefines(std::uint32_t features);
+
+// M10 bis L8 (A139 Q4) : textures échantillonnées par l'étage fragment de mesh_pbr.frag pour une variante et les définitions en
+// plus du renderer : les 5 cartes de base (toujours déclarées), les ombres (2, kPbrShadows ou OROSMO_SHADOWS), l'IBL (2,
+// OROSMO_IBL), la grille d'éclairage global (2, OROSMO_GI), la lightmap (1, OROSMO_LIGHTMAP), puis chaque carte d'extension
+// déclarée. Le matériau le plus complet d'avant le lot en lit 12 ; avec toutes les extensions, 16 en canaux partagés, 18 sinon.
+std::uint32_t pbrSampledTextureCount(std::uint32_t features, const std::vector<Define> &extraDefines = {});
+
+struct PbrTextureFit
+{
+    std::uint32_t features = 0; // variante gardée
+    std::uint32_t removed = 0;  // bits retirés (kPbrClearcoatNormalMap, puis kPbrParallax)
+    std::uint32_t textures = 0; // textures de la variante gardée
+    bool fits = true;           // faux : encore au-dessus de la limite après les deux retraits (le backend refusera le programme)
+};
+// Ramène une variante sous `limit` textures (Capabilities::maxSampledTexturesPerStage ; 0 = inconnue, rien n'est retiré) en
+// retirant d'abord la normale du vernis, puis la parallaxe (A139 Q4). Une variante sans extension n'est jamais changée.
+PbrTextureFit fitPbrTextureLimit(std::uint32_t features, const std::vector<Define> &extraDefines, std::uint32_t limit);
 
 struct PbrParams
 {
@@ -71,6 +119,16 @@ struct PbrParams
     float normalScale = 1.0f;
     float occlusionStrength = 1.0f;
     float alphaCutoff = 0.5f;
+    // M10 bis L8 : lus seulement si l'extension est active (`PbrMaterialDesc::clearcoat`, `sheen`, carte kHeight). Noms et défauts
+    // de Khronos (KHR_materials_clearcoat, KHR_materials_sheen) ; parallaxe : défauts d'A139 Q3.
+    float clearcoat = 0.0f;            // clearcoatFactor, [0, 1]
+    float clearcoatRoughness = 0.0f;   // clearcoatRoughnessFactor (bornée à 0,03 comme la base)
+    float clearcoatNormalScale = 1.0f; // échelle de clearcoatNormalTexture
+    glm::vec3 sheenColor{0.0f};        // sheenColorFactor, linéaire
+    float sheenRoughness = 0.0f;       // sheenRoughnessFactor (bornée à 0,05 : domaine de l'albédo analytique)
+    float heightScale = 0.02f;         // profondeur du relief en unités d'UV (>= 0)
+    std::uint32_t parallaxMinSteps = 8;  // couches de la recherche vue de face, 1 à 256
+    std::uint32_t parallaxMaxSteps = 32; // couches en vue rasante, minSteps à 256
 };
 
 struct PbrMaterialDesc
@@ -81,6 +139,9 @@ struct PbrMaterialDesc
     BlendMode blend = BlendMode::kOpaque; // kOpaque, kMask ou kBlend depuis glTF (`blendModeForAlpha`)
     bool doubleSided = false;
     bool unlit = false;
+    bool clearcoat = false; // M10 bis L8 : KHR_materials_clearcoat présent (variante kPbrClearcoat ; sans effet avec `unlit`)
+    bool sheen = false;     // KHR_materials_sheen présent (variante kPbrSheen ; sans effet avec `unlit`)
+    // La parallaxe est active quand `maps[kHeight]` est donnée.
 
     std::uint32_t features() const noexcept; // sans kPbrShadows (décidé par `PbrMaterial::create`)
 };
@@ -136,8 +197,9 @@ class PbrMaterial
     bool doubleSided() const noexcept { return desc_.doubleSided; }
     const std::string &name() const noexcept { return desc_.name; }
 
-    // Bloc std140 de mesh_pbr.frag (80 octets), vérifié par static_assert dans material.cpp.
-    static constexpr std::size_t kParamsBlockSize = 80;
+    // Bloc std140 de mesh_pbr.frag (128 octets : les 80 d'avant M10 bis L8, puis vernis, tissu et parallaxe), vérifié par
+    // static_assert dans material.cpp.
+    static constexpr std::size_t kParamsBlockSize = 128;
 
   private:
     PbrMaterial() = default;
@@ -153,7 +215,10 @@ class PbrMaterial
 };
 
 // Programmes PBR par combinaison de variante (shaders/rhi/mesh_pbr.vert + mesh_pbr.frag) et définitions en plus (AOV, forward+).
-// Une combinaison déjà demandée rend le même programme ; le rechargement à chaud reste celui de la ShaderLibrary.
+// Une combinaison déjà demandée rend le même programme ; le rechargement à chaud reste celui de la ShaderLibrary. M10 bis L8 : une
+// variante qui lirait plus de textures que l'étage fragment n'en permet (`Capabilities::maxSampledTexturesPerStage` du
+// périphérique de la bibliothèque) est compilée sans la normale du vernis, puis sans la parallaxe (`fitPbrTextureLimit`), avec un
+// seul avertissement par cache ; le matériau garde ses cartes et son groupe.
 class PbrShaderCache
 {
   public:
@@ -165,10 +230,16 @@ class PbrShaderCache
     explicit PbrShaderCache(const RenderContext &context) : PbrShaderCache(context.library(), context.shaderDirectory()) {}
     core::Result<std::shared_ptr<ShaderProgram>> program(std::uint32_t features, const std::vector<Define> &extraDefines = {});
     std::size_t size() const noexcept { return programs_.size(); }
+    // Limite de textures appliquée aux variantes : celle du périphérique par défaut (0), ou plus basse (tests, ou pour garder des
+    // unités à un shader à soi). À poser avant de demander des programmes.
+    void setSampledTextureLimit(std::uint32_t limit) noexcept { limitOverride_ = limit; }
+    std::uint32_t sampledTextureLimit() const noexcept;
 
   private:
     ShaderLibrary *library_;
     std::filesystem::path shaderDirectory_;
+    std::uint32_t limitOverride_ = 0;
+    bool warnedTextureLimit_ = false;
     std::map<std::pair<std::uint32_t, std::vector<Define>>, std::shared_ptr<ShaderProgram>> programs_;
 };
 

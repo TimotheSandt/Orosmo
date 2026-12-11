@@ -30,6 +30,11 @@ struct Capabilities
     // Emplacements de tampons de stockage (OpenGL 4.3 : au moins 8). Un groupe/binding dont l'emplacement plat
     // (groupe * 8 + binding) dépasse cette limite est refusé par `setBindGroup`.
     std::uint32_t maxStorageBufferBindings = 0;
+    // M10 bis L8 (A139 Q4) : textures échantillonnées qu'un étage de shader peut lire (l'étage fragment pour les matériaux).
+    // OpenGL : GL_MAX_TEXTURE_IMAGE_UNITS (au moins 16 en 4.3) ; Vulkan (et Metal par MoltenVK) : le plus petit de
+    // maxPerStageDescriptorSampledImages et maxPerStageDescriptorSamplers (une texture liée est une paire image et échantillonneur).
+    // Lue par `PbrShaderCache` pour retirer d'une variante les cartes en trop ; 0 : inconnue.
+    std::uint32_t maxSampledTexturesPerStage = 0;
 
     // Fonctions courantes
     bool compute = false;

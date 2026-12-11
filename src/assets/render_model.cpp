@@ -125,11 +125,11 @@ core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, cons
     desc.blend = blendModeForAlpha(material.alphaMode);
     desc.doubleSided = material.doubleSided;
     desc.unlit = material.unlit;
-    const std::pair<const TextureRef *, TextureRole> maps[renderer::kPbrMapCount] = {
+    const std::pair<const TextureRef *, TextureRole> maps[renderer::kPbrCoreMapCount] = {
         {&material.baseColor, TextureRole::kColor}, {&material.metallicRoughness, TextureRole::kData}, {&material.normal, TextureRole::kNormal},
         {&material.occlusion, TextureRole::kData},  {&material.emissive, TextureRole::kColor},
     };
-    for (std::size_t i = 0; i < renderer::kPbrMapCount; ++i)
+    for (std::size_t i = 0; i < renderer::kPbrCoreMapCount; ++i)
     {
         auto texture = textureFor(model, *maps[i].first, maps[i].second, textures, sourceKey);
         if (!texture)
@@ -137,6 +137,59 @@ core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, cons
             return std::unexpected(texture.error());
         }
         desc.maps[i] = std::move(*texture);
+    }
+    // M10 bis L8 (REN-12b) : vernis, tissu et parallaxe (G1020 résolu pour eux ; transmission et volume : L9).
+    const auto map = [&](renderer::PbrMap slot, const TextureRef &ref, TextureRole role) -> core::Result<> {
+        auto texture = textureFor(model, ref, role, textures, sourceKey);
+        if (!texture)
+        {
+            return std::unexpected(texture.error());
+        }
+        desc.maps[static_cast<std::size_t>(slot)] = std::move(*texture);
+        return {};
+    };
+    // Même texture glTF pour deux réglages (canaux partagés : facteur R et rugosité G du vernis, couleur RGB et rugosité A du
+    // tissu) : la même texture du moteur, donc une seule liaison.
+    const auto sameTexture = [](const TextureRef &a, const TextureRef &b) { return a.valid() && a.texture == b.texture && a.texCoord == b.texCoord; };
+    if (material.clearcoat && !material.unlit)
+    {
+        const ClearcoatData &c = *material.clearcoat;
+        desc.clearcoat = true;
+        desc.params.clearcoat = c.factor;
+        desc.params.clearcoatRoughness = c.roughnessFactor;
+        desc.params.clearcoatNormalScale = c.normalTexture.scale;
+        if (auto r = map(renderer::PbrMap::kClearcoat, c.texture, TextureRole::kData); !r)
+            return std::unexpected(r.error());
+        if (auto r = map(renderer::PbrMap::kClearcoatRoughness, c.roughnessTexture, TextureRole::kData); !r) // même rôle : même entrée du cache
+            return std::unexpected(r.error());
+        if (auto r = map(renderer::PbrMap::kClearcoatNormal, c.normalTexture, TextureRole::kNormal); !r)
+            return std::unexpected(r.error());
+    }
+    if (material.sheen && !material.unlit)
+    {
+        const SheenData &sh = *material.sheen;
+        desc.sheen = true;
+        desc.params.sheenColor = sh.colorFactor;
+        desc.params.sheenRoughness = sh.roughnessFactor;
+        if (auto r = map(renderer::PbrMap::kSheenColor, sh.colorTexture, TextureRole::kColor); !r)
+            return std::unexpected(r.error());
+        if (sameTexture(sh.roughnessTexture, sh.colorTexture))
+        {
+            // L'alpha d'une texture sRGB est linéaire : la rugosité se lit dans la texture de couleur.
+            desc.maps[static_cast<std::size_t>(renderer::PbrMap::kSheenRoughness)] = desc.maps[static_cast<std::size_t>(renderer::PbrMap::kSheenColor)];
+        }
+        else if (auto r = map(renderer::PbrMap::kSheenRoughness, sh.roughnessTexture, TextureRole::kData); !r)
+            return std::unexpected(r.error());
+    }
+    if (material.parallax && material.parallax->heightMap.valid())
+    {
+        const ParallaxData &px = *material.parallax;
+        desc.params.heightScale = px.heightScale;
+        const int minSteps = std::clamp(px.minSteps, 1, 256);
+        desc.params.parallaxMinSteps = static_cast<std::uint32_t>(minSteps);
+        desc.params.parallaxMaxSteps = static_cast<std::uint32_t>(std::clamp(px.maxSteps, minSteps, 256));
+        if (auto r = map(renderer::PbrMap::kHeight, px.heightMap, TextureRole::kData); !r)
+            return std::unexpected(r.error());
     }
     return desc;
 }

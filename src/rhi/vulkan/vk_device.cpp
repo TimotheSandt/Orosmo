@@ -586,6 +586,7 @@ void VulkanDevice::fillCapabilities()
     caps_.maxUniformBufferSize = l.maxUniformBufferRange;
     caps_.maxPushConstantSize = l.maxPushConstantsSize;
     caps_.maxStorageBufferBindings = l.maxPerStageDescriptorStorageBuffers;
+    caps_.maxSampledTexturesPerStage = std::min(l.maxPerStageDescriptorSampledImages, l.maxPerStageDescriptorSamplers); // M10 bis L8
     caps_.compute = true;
     caps_.indirectDraw = true;
     caps_.multiDrawIndirect = features_.multiDrawIndirect != VK_FALSE;

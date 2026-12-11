@@ -524,6 +524,33 @@ TEST_SUITE("assets/material_ext")
         CHECK(tests::valueOf(as::compileObject(r, dir.path, fast())) == bytes);
     }
 
+    TEST_CASE("M10bis-L8 .asset: a sheen color and roughness in the same texture stay one texture (one binding when drawn)")
+    {
+        tests::TempDir dir("engine_material_ext");
+        as::Model model = extendedModel(dir.path);
+        model.materials[0].sheen->colorTexture = {0, 0, 1.0f};
+        model.materials[0].sheen->roughnessTexture = {0, 0, 1.0f};  // même texture, même jeu d'UV : partagée
+        model.materials[1].sheen = as::SheenData{Vec3(0.5f), {0, 0, 1.0f}, 0.3f, {0, 1, 1.0f}}; // autre jeu d'UV : distincte
+        REQUIRE(as::saveGltf(model, dir.path / "velvet.glb").has_value());
+        const auto r = resolved(R"({"version":1,"mesh":"velvet.glb"})");
+        const auto compiled = tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(r, dir.path, fast())), "velvet.asset"));
+        const auto source = tests::valueOf(as::loadObjectSource(r, dir.path));
+        for (const as::LoadedObject *o : {&compiled, &source})
+        {
+            INFO((o == &compiled ? "compiled" : "source"));
+            REQUIRE(o->model);
+            const auto &mats = o->model->materials;
+            REQUIRE(mats.size() == 2);
+            REQUIRE(mats[0].sheen.has_value());
+            CHECK(mats[0].sheen->roughnessTexture.texture == mats[0].sheen->colorTexture.texture);
+            CHECK(mats[0].sheen->roughnessTexture.texCoord == mats[0].sheen->colorTexture.texCoord);
+            REQUIRE(mats[1].sheen.has_value());
+            CHECK(mats[1].sheen->roughnessTexture.texCoord == 1);
+        }
+        // Le compilé distingue toujours une rugosité à part (autre jeu d'UV) : une texture du résultat par rôle.
+        CHECK(compiled.model->materials[1].sheen->roughnessTexture.texture != compiled.model->materials[1].sheen->colorTexture.texture);
+    }
+
     TEST_CASE("M10bis-L3 .asset: a shape keeps its material settings and height map apart, like its tint")
     {
         tests::TempDir dir("engine_material_ext");

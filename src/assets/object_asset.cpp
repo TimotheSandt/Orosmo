@@ -256,7 +256,12 @@ core::Result<Json> encodeStructure(const Model &m, TextStore &store, const Compi
         {
             Json e{{"colorFactor", jv(mat.sheen->colorFactor)}, {"roughnessFactor", mat.sheen->roughnessFactor}};
             slot(e, "colorTexture", mat.sheen->colorTexture, TextureRole::kColor);
-            slot(e, "roughnessTexture", mat.sheen->roughnessTexture, TextureRole::kData);
+            // M10 bis L8 : couleur (RGB) et rugosité (A) dans la même texture glTF, au même jeu d'UV (exemples de Khronos) : une seule
+            // texture du résultat (l'alpha d'une texture sRGB est linéaire), comme `pbrMaterialDesc` le fait des sources ; sinon une
+            // liaison de plus serait réservée au rendu.
+            const TextureRef &color = mat.sheen->colorTexture, &rough = mat.sheen->roughnessTexture;
+            const bool shared = color.valid() && rough.texture == color.texture && rough.texCoord == color.texCoord;
+            slot(e, "roughnessTexture", rough, shared ? TextureRole::kColor : TextureRole::kData);
             mj["sheen"] = std::move(e);
         }
         if (mat.transmission)
