@@ -16,8 +16,12 @@
 #include "orosmo/core/error.hpp"
 #include "orosmo/core/math.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace orosmo::assets
 {
@@ -54,6 +58,32 @@ struct LightmapUvReport
 // inchangées). kInvalidArgument : primitive vide, indices non multiples de 3 ou hors bornes, attribut de mauvaise longueur,
 // position non finie, réglage hors plage, aucun triangle dépliable (tous dégénérés) ; kUnknown : refus de xatlas.
 core::Result<LightmapUvReport> generateLightmapUvs(MeshPrimitive &primitive, const LightmapUvOptions &options = {});
+
+// M10 L7c-8 : tout un modèle (Unity « Generate Lightmap UVs » de l'import d'un modèle). Chaque primitive qui a des triangles et
+// PAS de `uv1` reçoit des UV2 (`generateLightmapUvs`) ; un `uv1` présent (TEXCOORD_1 du fichier) est gardé tel quel.
+//
+// Une primitive que le dépliage refuse (tous ses triangles dégénérés, fréquent dans les exports glTF, ou refus de xatlas) reste
+// sans `uv1` et la boucle continue : les suivantes sont dépliées. Elle est listée dans `refused` (maillage, primitive, raison) et un
+// seul avertissement (LOG_WARNING) les nomme toutes, préfixé de `who` (fichier ou nom du modèle). Comme une primitive sans
+// TEXCOORD_1, elle contribue à la cuisson sans y recevoir de place (G1094).
+//
+// Erreur (kInvalidArgument) seulement si l'entrée est invalide en soi : réglage hors plage, ou primitive mal formée (indices non
+// multiples de 3 ou hors bornes, attribut de mauvaise longueur, position non finie) ; tout est vérifié avant de déplier : le
+// modèle est alors inchangé. Mêmes entrées, mêmes octets.
+struct RefusedLightmapUvPrimitive
+{
+    std::size_t mesh = 0;      // index dans `Model::meshes`
+    std::size_t primitive = 0; // index dans `MeshData::primitives`
+    std::string reason;        // message de `generateLightmapUvs`
+};
+
+struct ModelLightmapUvReport
+{
+    std::size_t generated = 0;                      // primitives dépliées (0 : rien à faire, ou toutes refusées)
+    std::vector<RefusedLightmapUvPrimitive> refused; // dans l'ordre des maillages puis des primitives
+};
+
+core::Result<ModelLightmapUvReport> generateModelLightmapUvs(Model &model, const LightmapUvOptions &options = {}, std::string_view who = {});
 
 UvDistortion measureUvDistortion(std::span<const core::Vec3> positions, std::span<const core::Vec2> uvs, std::span<const std::uint32_t> indices);
 

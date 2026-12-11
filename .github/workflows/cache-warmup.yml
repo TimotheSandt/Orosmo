@@ -1,0 +1,220 @@
+name: Cache warm-up
+
+# Fills the caches of a base branch, so that the FIRST run of every pull request towards it finds them (a pull request
+# reads the caches of its own ref, of its base branch and of main, never those of another branch; ci.yml does not run on
+# pushes to milestone/**, so without this workflow a milestone had no cache at all: vcpkg rebuilt from source in every
+# PR, 18 to 23 minutes on Windows and macOS, and every compilation missed ccache, 2026-12-11).
+#   - milestone/** (and manual runs): dependencies (apt, vcpkg) of every platform, then the COMPILATION of each CI job
+#     (no test is run: TEST_ARGS=--no-run=true), so that the ccache entries of the milestone exist. The commands are those
+#     of ci.yml, flags included: ccache only hits when the compiler command line is the same.
+#   - dev: dependencies only (one job per platform, macOS x64 included); the push run of ci.yml on dev compiles and saves
+#     the ccache entries of dev itself.
+# Same cache keys as ci.yml and build-engine.yml (.github/actions/linux-deps, .github/actions/ccache-save).
+on:
+  push:
+    branches: [dev, "milestone/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: warmup-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Same values as ci.yml (the compile commands must produce the same ccache entries).
+  VCPKG_ROOT: /tmp/vcpkg
+  VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-archives
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_BASEDIR: ${{ github.workspace }}
+  CCACHE_MAXSIZE: 400M
+  CCACHE_COMPRESS: "true"
+
+jobs:
+  warm:
+    name: Warm ${{ matrix.variant }}
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+      actions: write   # replace the branch's ccache entries (.github/actions/ccache-save)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # deps: this entry also warms the dependencies on dev ; dev_only: not on milestones (macOS x64 is not run there).
+          - variant: linux-x64 (debug)
+            os: ubuntu-24.04
+            ccache: ccache-linux-x64
+            deps: true
+            build: make -j"$(nproc)" all-debug
+          - variant: linux-x64 (tests)
+            os: ubuntu-24.04
+            ccache: ccache-linux-x64-tests
+            build: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test TEST_ARGS=--no-run=true
+          - variant: linux-x64 (ASan + UBSan)
+            os: ubuntu-24.04
+            ccache: ccache-linux-asan
+            build: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test SANITIZE=address,undefined TEST_ARGS=--no-run=true
+          # ci.yml runs `make demo-test-unit SANITIZE=thread`: same objects as demo-test (ENGINE_TEST_NO_GPU only matters at run time).
+          - variant: linux-x64 (TSan)
+            os: ubuntu-24.04
+            ccache: ccache-linux-tsan
+            build: sudo sysctl -w vm.mmap_rnd_bits=28 && make -j"$(nproc)" demo-test SANITIZE=thread TEST_ARGS=--no-run=true
+          - variant: linux-arm64
+            os: ubuntu-24.04-arm
+            triplet: arm64-linux
+            cache_id: linux-arm64
+            ccache: ccache-linux-arm64
+            deps: true
+            build: make -j"$(nproc)" all-debug && LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test TEST_ARGS=--no-run=true
+          - variant: Windows x64 (MinGW)
+            os: windows-latest
+            triplet: x64-mingw-static
+            ccache: ccache-x64-mingw-static
+            deps: true
+          - variant: macOS arm64
+            os: macos-latest
+            triplet: arm64-osx
+            ccache: ccache-arm64-osx
+            deps: true
+          - variant: macOS x64
+            os: macos-15-intel
+            triplet: x64-osx
+            ccache: ccache-x64-osx
+            deps: true
+            dev_only: true
+    steps:
+      - name: What to warm on this branch
+        id: mode
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          DEPS: ${{ matrix.deps && 'true' || 'false' }}
+          DEV_ONLY: ${{ matrix.dev_only && 'true' || 'false' }}
+        run: |
+          compile=false
+          case "$GITHUB_REF" in refs/heads/milestone/*) compile=true ;; esac
+          if [ "$EVENT" = workflow_dispatch ]; then compile=true; fi
+          run=false
+          if [ "$compile" = true ]; then
+            run=true
+            if [ "$DEV_ONLY" = true ] && [ "$EVENT" != workflow_dispatch ]; then run=false; compile=false; fi
+          elif [ "$DEPS" = true ]; then
+            run=true
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "compile=$compile" >> "$GITHUB_OUTPUT"
+          echo "$GITHUB_REF: run=$run compile=$compile"
+
+      - uses: actions/checkout@v4
+        if: steps.mode.outputs.run == 'true'
+
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # branch stable, pinned: the branch moves
+        if: steps.mode.outputs.compile == 'true'
+        with:
+          toolchain: stable
+
+      # ── Linux: apt + vcpkg (same action as ci.yml) ──
+      - uses: ./.github/actions/linux-deps
+        if: steps.mode.outputs.run == 'true' && runner.os == 'Linux'
+        with:
+          triplet: ${{ matrix.triplet || 'x64-linux' }}
+          cache-id: ${{ matrix.cache_id || 'linux' }}
+
+      # ── Windows and macOS: same steps as the job other-platforms of ci.yml ──
+      - name: Setup MSYS2
+        if: steps.mode.outputs.run == 'true' && runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          path-type: inherit
+          install: >-
+            mingw-w64-x86_64-gcc mingw-w64-x86_64-make mingw-w64-x86_64-cmake mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-python mingw-w64-x86_64-ccache git zip unzip tar
+      - name: Setup macOS tools
+        if: steps.mode.outputs.run == 'true' && runner.os == 'macOS'
+        run: brew install ninja cmake zip ccache
+      - name: Bootstrap vcpkg (macOS)
+        if: steps.mode.outputs.run == 'true' && runner.os == 'macOS'
+        run: sh tools/vcpkg-bootstrap.sh "$VCPKG_ROOT"
+      - name: Bootstrap vcpkg (Windows)
+        if: steps.mode.outputs.run == 'true' && runner.os == 'Windows'
+        shell: msys2 {0}
+        run: sh tools/vcpkg-bootstrap.sh /tmp/vcpkg
+      - name: Restore vcpkg archives
+        id: vcpkg-cache
+        if: steps.mode.outputs.run == 'true' && runner.os != 'Linux'
+        uses: actions/cache/restore@v4
+        with:
+          path: .vcpkg-archives
+          key: vcpkg-archives-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}
+          restore-keys: vcpkg-archives-${{ matrix.triplet }}-
+      - name: Install vcpkg dependencies (macOS)
+        if: steps.mode.outputs.run == 'true' && runner.os == 'macOS'
+        run: |
+          mkdir -p .vcpkg-archives
+          "$VCPKG_ROOT/vcpkg" install --triplet=${{ matrix.triplet }} --x-manifest-root=. \
+            --x-install-root=./vcpkg_installed --no-print-usage
+      - name: Install vcpkg dependencies (Windows)
+        if: steps.mode.outputs.run == 'true' && runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          mkdir -p .vcpkg-archives
+          /tmp/vcpkg/vcpkg install --triplet=${{ matrix.triplet }} --x-manifest-root=. \
+            --x-install-root=./vcpkg_installed --no-print-usage
+      - name: Save vcpkg archives
+        if: steps.mode.outputs.run == 'true' && runner.os != 'Linux' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .vcpkg-archives
+          key: vcpkg-archives-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}
+
+      # ── Compilation only (milestones and manual runs): fills the ccache entry of the matching ci.yml job ──
+      - name: Restore ccache
+        id: ccache-restore
+        if: steps.mode.outputs.compile == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ${{ matrix.ccache }}
+      - name: Compile (Linux)
+        if: steps.mode.outputs.compile == 'true' && runner.os == 'Linux'
+        env:
+          BUILD: ${{ matrix.build }}
+          # The static game test (run by `make test` after the no-run executable) under the sanitizers, as in ci.yml.
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          export PATH="/usr/lib/ccache:$PATH"
+          ccache --zero-stats
+          eval "$BUILD"
+      - name: Compile (macOS)
+        if: steps.mode.outputs.compile == 'true' && runner.os == 'macOS'
+        run: |
+          PATH="$(brew --prefix)/opt/ccache/libexec:$PATH"; export PATH
+          ccache --zero-stats
+          make -j3 all-debug VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed
+          make -j3 demo-test VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed TEST_ARGS=--no-run=true
+      - name: Compile (Windows)
+        if: steps.mode.outputs.compile == 'true' && runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          if [ -d /mingw64/lib/ccache/bin ]; then export PATH="/mingw64/lib/ccache/bin:$PATH"; fi
+          ccache --zero-stats
+          mingw32-make -j3 all-debug VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed
+          mingw32-make -j3 demo-test VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed TEST_ARGS=--no-run=true
+      - name: ccache statistics
+        if: always() && steps.ccache-restore.outcome == 'success' && runner.os != 'Windows'
+        run: ccache --show-stats
+      - name: ccache statistics (Windows)
+        if: always() && steps.ccache-restore.outcome == 'success' && runner.os == 'Windows'
+        shell: msys2 {0}
+        run: ccache --show-stats
+      - name: Save ccache
+        if: always() && steps.ccache-restore.outcome == 'success'
+        uses: ./.github/actions/ccache-save
+        with:
+          key: ${{ matrix.ccache }}

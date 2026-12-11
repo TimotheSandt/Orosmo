@@ -49,6 +49,9 @@ struct Light
     float halfWidth = 0.0f;
     float halfHeight = 0.0f;
     bool twoSided = false; // éclaire aussi derrière (sinon seulement du côté de `direction`)
+    // M10 L7d : la lumière suit un chemin cuit (keyframed bake, baked_lighting.hpp) : Static ou Stationary, elle peut bouger sans
+    // violation de mobilité (`ShadowFeature`) ; ses vues d'ombre sont redessinées quand elle bouge. Hors tampon GPU et égalité.
+    bool bakedPath = false;
 
     bool operator==(const Light &other) const;
 };

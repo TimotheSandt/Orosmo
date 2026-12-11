@@ -130,37 +130,59 @@ std::vector<Define> SceneRenderer::shaderDefines() const
     return defines;
 }
 
+std::vector<Define> SceneRenderer::lightmapShaderDefines() const
+{
+    std::vector<Define> extra;
+    for (const std::unique_ptr<RenderFeature> &feature : features_)
+    {
+        const std::vector<Define> wanted = feature->lightmapShaderDefines();
+        extra.insert(extra.end(), wanted.begin(), wanted.end());
+    }
+    if (extra.empty())
+    {
+        return {}; // aucun plugin de lightmaps chargé : pas de variante
+    }
+    std::vector<Define> defines = shaderDefines();
+    defines.insert(defines.end(), extra.begin(), extra.end());
+    return defines;
+}
+
 std::uint64_t SceneRenderer::revision() const
 {
     std::vector<Define> defines = shaderDefines();
-    if (revision_ == 0 || defines != lastDefines_)
+    std::vector<Define> lightmapDefines = lightmapShaderDefines();
+    if (revision_ == 0 || defines != lastDefines_ || lightmapDefines != lastLightmapDefines_)
     {
         lastDefines_ = std::move(defines);
+        lastLightmapDefines_ = std::move(lightmapDefines);
         ++revision_;
     }
     return revision_;
 }
 
-core::Result<std::shared_ptr<ShaderProgram>> SceneRenderer::resolveProgram(const Mesh &mesh)
+core::Result<std::shared_ptr<ShaderProgram>> SceneRenderer::resolveProgram(const Mesh &mesh, bool &lightmapped)
 {
     if (mesh.program() != nullptr)
     {
-        return mesh.program(); // programme imposé (ancien chemin)
+        // Programme imposé (ancien chemin) ; sa variante avec lightmap, si le maillage en donne une (M10 L7c-6).
+        lightmapped = lightmapped && mesh.lightmapProgram() != nullptr;
+        return lightmapped ? mesh.lightmapProgram() : mesh.program();
     }
     // Révision lue une fois par image (beginFrame) : tous les dessins de l'image ont les mêmes définitions.
     if (mesh.material() != nullptr)
     {
         const std::uint32_t features = mesh.material()->features();
-        if (auto found = pbrPrograms_.find(features); found != pbrPrograms_.end())
+        auto &programs = lightmapped ? pbrLightmapPrograms_ : pbrPrograms_;
+        if (auto found = programs.find(features); found != programs.end())
         {
             return found->second;
         }
-        auto program = pbrShaders_->program(features, resolvedDefines_);
+        auto program = pbrShaders_->program(features, lightmapped ? resolvedLightmapDefines_ : resolvedDefines_);
         if (!program)
         {
             return std::unexpected(program.error());
         }
-        pbrPrograms_.emplace(features, *program);
+        programs.emplace(features, *program);
         return *program;
     }
     // Disposition kColored (MeshBuilder) : position, normale, couleur (trois vec3), sans instance : mesh.vert / mesh.frag.
@@ -173,28 +195,30 @@ core::Result<std::shared_ptr<ShaderProgram>> SceneRenderer::resolveProgram(const
         return makeError(ErrorCode::kInvalidArgument,
                          "SceneRenderer::drawMesh: the mesh has no program, no material and not the default (colored) vertex layout");
     }
-    if (defaultProgram_ == nullptr)
+    std::shared_ptr<ShaderProgram> &resolved = lightmapped ? defaultLightmapProgram_ : defaultProgram_;
+    const std::vector<Define> &defines = lightmapped ? resolvedLightmapDefines_ : resolvedDefines_;
+    if (resolved == nullptr)
     {
-        if (resolvedDefines_.empty())
+        if (defines.empty())
         {
-            defaultProgram_ = meshProgram_;
+            resolved = meshProgram_;
         }
-        else if (auto found = defaultPrograms_.find(resolvedDefines_); found != defaultPrograms_.end())
+        else if (auto found = defaultPrograms_.find(defines); found != defaultPrograms_.end())
         {
-            defaultProgram_ = found->second;
+            resolved = found->second;
         }
         else
         {
-            auto program = library_.loadGraphics(shaderDirectory_ / "mesh.vert", shaderDirectory_ / "mesh.frag", resolvedDefines_);
+            auto program = library_.loadGraphics(shaderDirectory_ / "mesh.vert", shaderDirectory_ / "mesh.frag", defines);
             if (!program)
             {
                 return std::unexpected(program.error());
             }
-            defaultPrograms_.emplace(resolvedDefines_, *program); // gardé : les pipelines des images en vol le référencent
-            defaultProgram_ = *program;
+            defaultPrograms_.emplace(defines, *program); // gardé : les pipelines des images en vol le référencent
+            resolved = *program;
         }
     }
-    return defaultProgram_;
+    return resolved;
 }
 
 core::Result<RenderFeature *> SceneRenderer::addFeature(std::unique_ptr<RenderFeature> feature)
@@ -566,8 +590,11 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     {
         resolvedRevision_ = current;
         resolvedDefines_ = lastDefines_;
+        resolvedLightmapDefines_ = lastLightmapDefines_;
         pbrPrograms_.clear(); // les programmes restent dans pbrShaders_ (images en vol)
+        pbrLightmapPrograms_.clear();
         defaultProgram_.reset();
+        defaultLightmapProgram_.reset();
     }
     return {};
 }
@@ -589,7 +616,7 @@ core::Result<> SceneRenderer::setCamera(Camera &camera)
     return {};
 }
 
-core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgram, bool lines, std::uint32_t modelOffset)
+core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgram, bool lines, std::uint32_t modelOffset, bool lightmapped)
 {
     GraphicsState state;
     state.vertexBuffers = mesh.vertexBuffers();
@@ -621,7 +648,8 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
                                    : textured && debugViewTexturedProgram_     ? *debugViewTexturedProgram_
                                                                                : *debugViewProgram_;
     // Second flux des UV2 (liaison 2, emplacement 11) : seulement pour un programme qui le lit ; les autres dessins ne changent pas.
-    const bool lightmapStream = mesh.hasLightmapUvs() && readsLightmapUv(program);
+    // M10 L7c-6 : la variante avec lightmap du dessin (`lightmapped`) le lit aussi.
+    const bool lightmapStream = mesh.hasLightmapUvs() && (readsLightmapUv(program) || (lightmapped && &program == &drawProgram));
     if (lightmapStream)
     {
         state.vertexBuffers.push_back(Mesh::lightmapUvLayout());
@@ -724,7 +752,11 @@ core::Result<> SceneRenderer::drawMeshWith(Mesh &mesh, bool wireframe, bool reso
     {
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::drawMesh: the mesh is empty or has no graphics program");
     }
-    auto program = resolveProgram(mesh);
+    // M10 L7c-6 : variante avec lightmap, pour un dessin qui en porte une (page, UV2) quand un plugin de lightmaps est chargé. Un
+    // mode de debug qui remplace le programme des maillages garde la variante ordinaire (pré-passe comprise).
+    bool lightmapped = !resolvedLightmapDefines_.empty() && mesh.hasLightmap() && mesh.hasLightmapUvs() && !mesh.instanced() &&
+                       !(replacesMeshProgram() && debugViewProgram_);
+    auto program = resolveProgram(mesh, lightmapped);
     if (!program)
     {
         return std::unexpected(program.error());
@@ -749,11 +781,11 @@ core::Result<> SceneRenderer::drawMeshWith(Mesh &mesh, bool wireframe, bool reso
     {
         return std::unexpected(slice.error());
     }
-    if (auto r = record(mesh, **program, false, *slice); !r)
+    if (auto r = record(mesh, **program, false, *slice, lightmapped); !r)
     {
         return r;
     }
-    return wireframe || debugView_ == DebugView::kWireframe ? record(mesh, **program, true, *slice) : core::Result<>{};
+    return wireframe || debugView_ == DebugView::kWireframe ? record(mesh, **program, true, *slice, lightmapped) : core::Result<>{};
 }
 
 core::Result<std::uint32_t> SceneRenderer::recordModelSlice(const Mesh &mesh)

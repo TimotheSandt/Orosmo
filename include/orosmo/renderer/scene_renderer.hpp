@@ -210,6 +210,11 @@ class SceneRenderer
     // Les maillages sans programme imposé (`Mesh::setProgram`) sont compilés avec elles au dessin ; un programme chargé à la main
     // les passe à `ShaderLibrary::loadGraphics` (ou à `ShadowFeature::receiverProgramWith`).
     std::vector<Define> shaderDefines() const;
+    // M10 L7c-6 : définitions d'un programme de maillage dessiné AVEC une lightmap (`Mesh::setLightmap`, UV2, plugin de lightmaps
+    // chargé) : `shaderDefines()` puis celles que les plugins demandent pour ces dessins (`RenderFeature::lightmapShaderDefines`,
+    // ex. OROSMO_LIGHTMAP). Vide : aucun plugin n'en demande, aucun dessin ne lit de lightmap. Les maillages sans programme imposé
+    // sont compilés avec elles au dessin ; un programme chargé à la main les reçoit et se donne par `Mesh::setLightmapProgram`.
+    std::vector<Define> lightmapShaderDefines() const;
     // Compteur qui change chaque fois que `shaderDefines()` change (plugin ajouté ou retiré, AOV déclaré ou relâché, mode de
     // debug...) : un programme compilé avec une révision plus ancienne est à recharger. Les programmes résolus au dessin le sont
     // automatiquement.
@@ -321,10 +326,12 @@ class SceneRenderer
     LightManager &activeLights() noexcept { return lights_ != nullptr ? *lights_ : defaultLights_; }
     core::Result<> rebuildFrameGroup(LightManager &lights, bool featuresDeclared);
     bool outputSampled(rhi::TextureHandle texture) const;
-    core::Result<> record(Mesh &mesh, const ShaderProgram &meshProgram, bool lines, std::uint32_t modelOffset);
+    // `lightmapped` (M10 L7c-6) : `meshProgram` lit l'UV2 (variante OROSMO_LIGHTMAP) : le second flux de sommets est ajouté.
+    core::Result<> record(Mesh &mesh, const ShaderProgram &meshProgram, bool lines, std::uint32_t modelOffset, bool lightmapped);
     core::Result<> drawMeshWith(Mesh &mesh, bool wireframe, bool resolve);
     // A75.3 : programme du dessin (imposé, du matériau, ou par défaut), compilé avec `shaderDefines()` de la révision courante.
-    core::Result<std::shared_ptr<ShaderProgram>> resolveProgram(const Mesh &mesh);
+    // `lightmapped` (M10 L7c-6) : en entrée, le dessin veut la variante avec lightmap ; en sortie, le programme rendu la lit.
+    core::Result<std::shared_ptr<ShaderProgram>> resolveProgram(const Mesh &mesh, bool &lightmapped);
     // Écrit les données de l'image dans sa zone de l'anneau (FrameData, caméra, tranches, lignes de debug) : un seul updateBuffer.
     core::Result<> uploadFrameRing();
     // Format de la couleur de la cible de l'image en cours (celui de beginFrame, même si setSceneColorFormat a changé depuis).
@@ -361,6 +368,11 @@ class SceneRenderer
     std::map<std::vector<Define>, std::shared_ptr<ShaderProgram>> defaultPrograms_; // gardés : les images en vol les référencent
     std::uint64_t resolvedRevision_ = 0;
     std::vector<Define> resolvedDefines_; // définitions de la révision résolue (beginFrame)
+    // M10 L7c-6 : variantes des dessins avec lightmap (mêmes règles ; vides tant qu'aucun plugin n'en demande).
+    std::vector<Define> resolvedLightmapDefines_; // `lightmapShaderDefines()` de la révision résolue ; vide : pas de variante
+    std::map<std::uint32_t, std::shared_ptr<ShaderProgram>> pbrLightmapPrograms_;
+    std::shared_ptr<ShaderProgram> defaultLightmapProgram_;
+    mutable std::vector<Define> lastLightmapDefines_;
     mutable std::vector<Define> lastDefines_;
     mutable std::uint64_t revision_ = 0;
     bool wireframe_ = false;

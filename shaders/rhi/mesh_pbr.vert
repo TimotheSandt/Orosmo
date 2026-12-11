@@ -1,6 +1,6 @@
 #version 450
 // Maillage PBR (REN-10) : position (0), normale (1), uv (2), tangente (3, w = signe de la bitangente), couleur (4).
-// Groupe 0 : image ; groupe 2 : objet (ModelBlock de mesh.cpp, 208 octets). À associer à mesh_pbr.frag.
+// Groupe 0 : image ; groupe 2 : objet (ModelBlock de mesh.cpp, 224 octets). À associer à mesh_pbr.frag.
 
 #ifdef OROSMO_AOV_MOTION
 #include "frame_data.glsl"
@@ -24,6 +24,7 @@ layout(set = 2, binding = 0, std140) uniform ModelBlock
     mat4 normalMatrix;
     mat4 prevModel;
     uvec4 info; // x : identifiant d'objet ; y : réglages d'ombre (bit 0 : ne reçoit pas, Mesh::setReceivesShadows)
+    vec4 lightmapScaleOffset; // M10 L7c-6 : UV de la page de lightmap = UV2 × xy + zw (Mesh::setLightmap)
 } model;
 
 layout(location = 0) out vec3 normal;
@@ -47,7 +48,8 @@ layout(location = 10) flat out vec4 drawGlow;
 
 #ifdef OROSMO_LIGHTMAP
 // M10 L7c-1 : UV2 des lightmaps (TEXCOORD_1), second flux de sommets (liaison 2, Mesh::kLightmapUvLocation), passée au fragment
-// shader ; sans OROSMO_LIGHTMAP, rien ne change.
+// shader ; sans OROSMO_LIGHTMAP, rien ne change. M10 L7c-6 : placée dans la page de l'objet (`lightmapScaleOffset`), sauf pour la
+// vue de debug des UV2 (OROSMO_DEBUG_VIEW), qui montre l'UV2 du maillage.
 layout(location = 11) in vec2 aLightmapUv;
 layout(location = 11) out vec2 lightmapUv;
 #endif
@@ -66,7 +68,11 @@ void main()
     drawGlow = vec4(unpackHalf2x16(model.info.z), unpackHalf2x16(model.info.w));
     gl_Position = camera.matrix * vec4(crntPos, 1.0f);
 #ifdef OROSMO_LIGHTMAP
+#ifdef OROSMO_DEBUG_VIEW
     lightmapUv = aLightmapUv;
+#else
+    lightmapUv = aLightmapUv * model.lightmapScaleOffset.xy + model.lightmapScaleOffset.zw;
+#endif
 #endif
 #ifdef OROSMO_AOV_MOTION
     currentClip = gl_Position;

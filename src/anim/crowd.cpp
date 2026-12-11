@@ -1,5 +1,6 @@
 #include "orosmo/anim/crowd.hpp"
 
+#include "orosmo/core/hash.hpp"
 #include "orosmo/renderer/instance_renderer.hpp"
 #include "orosmo/renderer/material.hpp"
 
@@ -7,6 +8,7 @@
 #include <bit>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <string>
 
@@ -28,6 +30,17 @@ static_assert(sizeof(GpuInfluence) == 32);
 // Groupe des palettes : 2 (le 0 est l'image, le 1 le matériau PBR). Emplacement plat OpenGL : 2 × 8 + 0.
 constexpr std::uint32_t kPaletteGroup = 2;
 constexpr std::uint32_t kPaletteFlatBinding = kPaletteGroup * 8;
+
+void hashMatrix(core::Fnv1a &hash, const core::Mat4 &m) noexcept
+{
+    for (int c = 0; c < 4; ++c)
+    {
+        for (int r = 0; r < 4; ++r)
+        {
+            hash.f32(m[c][r]);
+        }
+    }
+}
 } // namespace
 
 bool CrowdRenderer::supportedBy(const rhi::Capabilities &capabilities) noexcept
@@ -50,6 +63,8 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
         return makeError(ErrorCode::kUnsupported, "CrowdRenderer: storage buffers read by the vertex shader at group 2 are required");
     }
     std::unique_ptr<CrowdRenderer> out(new CrowdRenderer(device, pipelines));
+    out->library_ = &library;
+    out->shaderDirectory_ = shaderDirectory;
     out->parents_ = nodeParents(model);
     out->skins_ = model.skins;
     for (const assets::SkinData &skin : model.skins)
@@ -57,6 +72,9 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
         out->skinOffsets_.push_back(out->jointCount_);
         out->jointCount_ += static_cast<std::uint32_t>(skin.joints.size());
     }
+    out->jointBoxes_.assign(out->jointCount_, renderer::Aabb::empty());
+    float minSum = std::numeric_limits<float>::infinity();
+    float maxSum = -std::numeric_limits<float>::infinity();
 
     std::vector<char> seen(render.meshCount(), 0);
     for (const assets::RenderModel::Item &item : render.items())
@@ -89,6 +107,18 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
                 influences[v].joints[k] = out->skinOffsets_[static_cast<std::size_t>(skin)] + prim.joints[v][k];
                 influences[v].weights[k] = prim.weights[v][k];
             }
+            // M10 L8c : boîte au repos des sommets que chaque os influence (agentBounds), somme des poids (non divisée au skinning).
+            float sum = 0.0f;
+            for (int k = 0; k < 4; ++k)
+            {
+                sum += prim.weights[v][k];
+                if (prim.weights[v][k] != 0.0f && v < prim.positions.size())
+                {
+                    out->jointBoxes_[influences[v].joints[k]].merge({prim.positions[v], prim.positions[v]});
+                }
+            }
+            minSum = std::min(minSum, sum);
+            maxSum = std::max(maxSum, sum);
         }
         const auto &materials = render.materials();
         const auto &material = prim.material >= 0 ? materials[static_cast<std::size_t>(prim.material)] : materials.back();
@@ -120,6 +150,8 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
     {
         return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer: the model draws no skinned primitive");
     }
+    out->minWeightSum_ = std::isfinite(minSum) ? minSum : 1.0f;
+    out->maxWeightSum_ = std::isfinite(maxSum) ? maxSum : 1.0f;
     return out;
 }
 
@@ -180,6 +212,7 @@ core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std:
         return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::setAgents: one clip and one time per agent");
     }
     poses_.resize(worlds.size(), rest_);
+    revisions_.resize(worlds.size());
     for (std::size_t a = 0; a < worlds.size(); ++a)
     {
         if (clips[a] >= clips_.size())
@@ -202,8 +235,13 @@ core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std:
         {
             return r;
         }
+        core::Fnv1a hash; // M10 L8c : la pose est fixée par le clip et le temps (ramené dans le clip)
+        hashMatrix(hash, worlds[a]);
+        hash.u64(clips[a]);
+        hash.f32(t);
+        revisions_[a] = hash.value();
     }
-    return setAgents(worlds, std::span<const Pose>(poses_));
+    return setPoses(worlds, poses_);
 }
 
 core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std::span<const Pose> poses)
@@ -212,6 +250,30 @@ core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std:
     {
         return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::setAgents: one pose per agent");
     }
+    revisions_.resize(worlds.size());
+    for (std::size_t a = 0; a < worlds.size(); ++a)
+    {
+        core::Fnv1a hash;
+        hashMatrix(hash, worlds[a]);
+        for (const Transform &t : poses[a].nodes)
+        {
+            for (int i = 0; i < 3; ++i)
+            {
+                hash.f32(t.translation[i]);
+                hash.f32(t.scale[i]);
+            }
+            for (int i = 0; i < 4; ++i)
+            {
+                hash.f32(t.rotation[i]);
+            }
+        }
+        revisions_[a] = hash.value();
+    }
+    return setPoses(worlds, poses);
+}
+
+core::Result<> CrowdRenderer::setPoses(std::span<const core::Mat4> worlds, std::span<const Pose> poses)
+{
     palettes_.resize(worlds.size() * jointCount_);
     for (std::size_t a = 0; a < worlds.size(); ++a)
     {
@@ -220,7 +282,7 @@ core::Result<> CrowdRenderer::setAgents(std::span<const core::Mat4> worlds, std:
             return r;
         }
     }
-    return setAgentPalettes(worlds, palettes_);
+    return upload(worlds);
 }
 
 core::Result<> CrowdRenderer::ensureBuffer(renderer::GpuBuffer &buffer, std::uint64_t bytes, rhi::BufferUsage usage, const char *name, bool &recreated)
@@ -252,6 +314,27 @@ core::Result<> CrowdRenderer::setAgentPalettes(std::span<const core::Mat4> world
         return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::setAgentPalettes: expected " + std::to_string(worlds.size() * jointCount_) +
                                                           " palette matrices");
     }
+    revisions_.resize(worlds.size());
+    for (std::size_t a = 0; a < worlds.size(); ++a)
+    {
+        core::Fnv1a hash;
+        hashMatrix(hash, worlds[a]);
+        for (std::size_t j = 0; j < jointCount_; ++j)
+        {
+            hashMatrix(hash, palettes[a * jointCount_ + j]);
+        }
+        revisions_[a] = hash.value();
+    }
+    if (palettes.data() != palettes_.data())
+    {
+        palettes_.assign(palettes.begin(), palettes.end()); // gardées sur le CPU : agentBounds
+    }
+    return upload(worlds);
+}
+
+core::Result<> CrowdRenderer::upload(std::span<const core::Mat4> worlds)
+{
+    const std::span<const core::Mat4> palettes = palettes_;
     agents_ = worlds.size();
     worlds_.assign(worlds.begin(), worlds.end());
     if (agents_ == 0)
@@ -391,6 +474,146 @@ core::Result<CrowdDrawStats> CrowdRenderer::draw(renderer::SceneRenderer &scene,
         return std::unexpected(record.error());
     }
     return stats;
+}
+
+// ── M10 L8c : source de casters d'ombre ───────────────────────────────────────────────────────────────────────────────
+
+renderer::Aabb CrowdRenderer::agentBounds(std::size_t agent) const
+{
+    if (agent >= agents_ || palettes_.size() < (agent + 1) * jointCount_)
+    {
+        return renderer::Aabb::empty();
+    }
+    // Un sommet dessiné vaut s × Σ (wₖ / s) Pₖ v (s : somme de ses poids, non divisée par le skinning) : dans s fois l'enveloppe des
+    // boîtes posées de ses os, donc dans la réunion des boîtes posées agrandie de [min s, max s] depuis l'origine du modèle.
+    renderer::Aabb posed = renderer::Aabb::empty();
+    for (std::size_t j = 0; j < jointCount_; ++j)
+    {
+        if (jointBoxes_[j].valid())
+        {
+            posed.merge(jointBoxes_[j].transformed(palettes_[agent * jointCount_ + j]));
+        }
+    }
+    if (!posed.valid())
+    {
+        return posed;
+    }
+    if (minWeightSum_ != 1.0f || maxWeightSum_ != 1.0f)
+    {
+        renderer::Aabb scaled = renderer::Aabb::empty();
+        for (const float sum : {minWeightSum_, maxWeightSum_})
+        {
+            const glm::vec3 a = posed.min * sum;
+            const glm::vec3 b = posed.max * sum;
+            scaled.merge({glm::min(a, b), glm::max(a, b)});
+        }
+        posed = scaled;
+    }
+    return posed.transformed(worlds_[agent]);
+}
+
+core::Result<> CrowdRenderer::prepareShadowDraws(std::span<const std::uint32_t> items)
+{
+    if (!shadowProgram_)
+    {
+        if (library_ == nullptr)
+        {
+            return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer: no shader library for the shadow variant");
+        }
+        auto program = library_->loadGraphics(shaderDirectory_ / "mesh_pbr_crowd.vert", shaderDirectory_ / "shadow_caster.frag",
+                                               {{"OROSMO_CROWD_SHADOW", "1"}});
+        if (!program)
+        {
+            return std::unexpected(program.error());
+        }
+        shadowProgram_ = *program;
+    }
+    // Instances des vues d'ombre : matrice MONDE de l'agent (les vues d'ombre sont en monde) et début de sa palette.
+    shadowScratch_.resize(items.size());
+    for (std::size_t i = 0; i < items.size(); ++i)
+    {
+        const std::uint32_t agent = items[i];
+        if (agent >= agents_)
+        {
+            return makeError(ErrorCode::kOutOfRange, "CrowdRenderer::prepareShadowDraws: agent " + std::to_string(agent) + " of " +
+                                                         std::to_string(agents_));
+        }
+        for (int c = 0; c < 4; ++c)
+        {
+            shadowScratch_[i].model[c] = worlds_[agent][c];
+        }
+        shadowScratch_[i].info = glm::uvec4(agent * jointCount_, 0, 0, 0);
+    }
+    if (shadowScratch_.empty())
+    {
+        return {};
+    }
+    bool recreated = false;
+    if (auto r = ensureBuffer(shadowInstanceBuffer_, shadowScratch_.size() * sizeof(CrowdGpuInstance), rhi::BufferUsage::kVertex,
+                              "crowd.shadow.instances", recreated);
+        !r)
+    {
+        return r;
+    }
+    return shadowInstanceBuffer_.update(0, std::as_bytes(std::span(shadowScratch_)));
+}
+
+core::Result<std::uint32_t> CrowdRenderer::recordShadowDraws(rhi::CommandEncoder &encoder, const glm::mat4 &viewProjection, std::uint32_t first,
+                                                             std::uint32_t count)
+{
+    if (!shadowProgram_ || paletteGroup_.isNull() || !shadowInstanceBuffer_.valid())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "CrowdRenderer::recordShadowDraws: prepareShadowDraws was not called");
+    }
+    if (count == 0)
+    {
+        return 0u;
+    }
+    std::uint32_t draws = 0;
+    for (const Batch &batch : batches_)
+    {
+        // Même skinning que la passe de scène, position seule : sommets au repos (emplacement 0), influences, instances.
+        renderer::GraphicsState state = renderer::shadowCasterState();
+        for (const rhi::VertexBufferLayout &layout : batch.mesh->vertexBuffers())
+        {
+            if (layout.stepRate == rhi::VertexStepRate::kVertex)
+            {
+                state.vertexBuffers.push_back(layout);
+            }
+        }
+        for (const rhi::VertexAttribute &attribute : batch.mesh->vertexAttributes())
+        {
+            if (attribute.location == 0)
+            {
+                state.vertexAttributes.push_back(attribute);
+            }
+        }
+        state.vertexBuffers.push_back({.binding = 1, .stride = sizeof(GpuInfluence), .stepRate = rhi::VertexStepRate::kVertex});
+        state.vertexBuffers.push_back({.binding = 2, .stride = sizeof(CrowdGpuInstance), .stepRate = rhi::VertexStepRate::kInstance});
+        state.vertexAttributes.push_back({.location = 5, .binding = 1, .format = rhi::VertexFormat::kUint4, .offset = 0});
+        state.vertexAttributes.push_back({.location = 6, .binding = 1, .format = rhi::VertexFormat::kFloat4, .offset = 16});
+        for (std::uint32_t c = 0; c < 4; ++c)
+        {
+            state.vertexAttributes.push_back({.location = 8 + c, .binding = 2, .format = rhi::VertexFormat::kFloat4, .offset = c * 16});
+        }
+        state.vertexAttributes.push_back({.location = 12, .binding = 2, .format = rhi::VertexFormat::kUint4, .offset = 64});
+        state.debugName = "shadow.caster.crowd";
+        auto pipeline = pipelines_.graphics(*shadowProgram_, state);
+        if (!pipeline)
+        {
+            return std::unexpected(pipeline.error());
+        }
+        encoder.setPipeline(*pipeline);
+        encoder.setBindGroup(kPaletteGroup, paletteGroup_);
+        encoder.setPushConstants(std::as_bytes(std::span(&viewProjection, 1)));
+        encoder.setVertexBuffer(0, batch.mesh->vertexBuffer());
+        encoder.setVertexBuffer(1, batch.influences.handle());
+        encoder.setVertexBuffer(2, shadowInstanceBuffer_.handle());
+        encoder.setIndexBuffer(batch.mesh->indexBuffer(), rhi::IndexType::kUint32);
+        encoder.drawIndexed(batch.mesh->indexCount(), count, 0, 0, first);
+        ++draws;
+    }
+    return draws;
 }
 
 } // namespace orosmo::anim

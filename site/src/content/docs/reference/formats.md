@@ -73,6 +73,26 @@ La lecture vérifie les bornes partout : `kParse` (tronqué, mauvaise signature,
 
 `renderer::parseCubeLut(text)` lit le format Adobe/Resolve `.cube` : `LUT_3D_SIZE N` (entre 2 et 256), puis N³ lignes `r g b`. `TITLE`, `DOMAIN_MIN`/`DOMAIN_MAX` (0 et 1 seulement) et les commentaires `#` sont acceptés. Une LUT 1D (`LUT_1D_SIZE`) est refusée (`kUnsupported`) ; une taille manquante ou hors bornes, une ligne illisible ou un mauvais nombre de couleurs donnent `kInvalidArgument`. Voir [HDR et post-traitement](/guides/rendu-3d/post-traitement/).
 
+## .oglight
+
+Éclairage précalculé d'une scène (« OGBL »), écrit par la cuisson et relu sans calcul : voir
+[Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/). Le moteur écrit la **version 2** et lit les versions 1 et 2.
+
+La version 2 est un conteneur à sections, avec un CRC-32 par section :
+
+| Section | Contenu |
+|---|---|
+| `OGIV` | la grille de sondes (0 ou 1) |
+| `OGIR` | une sonde de reflet par section |
+| `LMPG` | une page de lightmap par section : côté, format (1 = RGBA16F), texels en demi-flottants |
+| `LMOB` | par objet cuit : sa page et son `scaleOffset` (UV de la page = UV2 × xy + zw) |
+| `SCNH` | empreinte de la scène : par objet, hachage de la géométrie, transformation, échelle et résolution |
+
+`LMPG`, `LMOB` et `SCNH` vont ensemble. Un fichier abîmé (CRC), tronqué ou incohérent est refusé (`kParse`), une version plus
+récente aussi (`kVersionMismatch`). Deux écritures des mêmes données donnent les mêmes octets. Un fichier dont l'empreinte ne
+correspond pas à la scène reste lisible : ses lightmaps ne sont pas utilisées (`renderer::applyLightmaps`), un avertissement le dit.
+Pas de compression.
+
 ## Autres formats
 
 | Format | Où |

@@ -487,6 +487,29 @@ core::Result<> RenderModel::rebuildMaterials(const renderer::ShadowFeature *shad
             }
         }
     }
+    // M10 L7c-8 : les variantes avec lightmap suivent celles des matériaux (réception d'ombres ajoutée ou retirée).
+    return lightmapDefines_.empty() ? core::Result<>{} : setLightmapDefines(shaders, lightmapDefines_);
+}
+
+core::Result<> RenderModel::setLightmapDefines(renderer::PbrShaderCache &shaders, std::vector<renderer::Define> defines)
+{
+    lightmapDefines_ = std::move(defines);
+    std::vector<renderer::Define> all = extraDefines_;
+    all.insert(all.end(), lightmapDefines_.begin(), lightmapDefines_.end());
+    for (std::size_t m = 0; m < meshes_.size(); ++m)
+    {
+        if (lightmapDefines_.empty() || !meshes_[m]->hasLightmapUvs())
+        {
+            meshes_[m]->setLightmapProgram(nullptr);
+            continue;
+        }
+        auto program = shaders.program(materials_[meshMaterials_[m]]->features(), all);
+        if (!program)
+        {
+            return std::unexpected(program.error());
+        }
+        meshes_[m]->setLightmapProgram(*program);
+    }
     return {};
 }
 
@@ -506,6 +529,17 @@ core::Result<> RenderModel::draw(renderer::SceneRenderer &scene, const renderer:
         renderer::Mesh &mesh = *meshes_[item.mesh];
         mesh.setModelMatrix(root_ * world_[static_cast<std::size_t>(item.node)]);
         mesh.setHistorySlot(historySlots_[i]);
+        if (!itemLightmaps_.empty()) // M10 L7c-8 : par dessin (le maillage peut servir à plusieurs nœuds et à plusieurs entités)
+        {
+            if (i < itemLightmaps_.size() && itemLightmaps_[i].lit)
+            {
+                mesh.setLightmap(itemLightmaps_[i].page, itemLightmaps_[i].scaleOffset);
+            }
+            else
+            {
+                mesh.clearLightmap();
+            }
+        }
         if (auto r = scene.drawMesh(mesh, camera); !r)
         {
             return r;

@@ -46,6 +46,15 @@ enum class DrawMode : std::uint8_t
     kCrowd,     // modèles animés : une foule par modèle
 };
 
+// M10 L7c-7 : ce que lit un objet qui contribue à l'éclairage précalculé (`MeshRenderer::receiveGI`, Unity : « Receive Global
+// Illumination »).
+enum class ReceiveGI : std::uint8_t
+{
+    kLightmaps,   // sa lightmap cuite (défaut)
+    kLightProbes, // la grille de sondes (il cache et renvoie quand même la lumière à la cuisson)
+};
+inline constexpr std::uint32_t kNoLightmap = 0xFFFFFFFFu; // `MeshRenderer::lightmapIndex` : pas de lightmap
+
 // Maillage dessiné à la transformation de l'entité. `kInstanced` : maillage à la disposition colorée (`MeshLayout::kColored`,
 // programme `mesh_instanced.vert` + `mesh.frag`, ou `Mesh::instancedProgram`) ; un maillage qui porte un matériau PBR est dessiné en
 // `kSingle` (G352). API-26 : les formes de l'API simple (`oro::Scene::cube`...) sont des maillages unité en `kInstanced`.
@@ -87,6 +96,20 @@ struct MeshRenderer
     // son aire. `kSingle` et visible seulement, comme `glow`. Défaut : non (image inchangée).
     bool emissiveLighting = false;
     renderer::GlowShape emissiveShape = renderer::GlowShape::kAuto;
+    // M10 L7c-7 (REN-16) : lightmaps, noms d'Unity (« Contribute Global Illumination », « Receive Global Illumination », « Scale In
+    // Lightmap ») et d'Unreal (« Overridden Light Map Res »). `contributeGI` : l'objet est vu par la cuisson de
+    // `Application::bakeLighting` (il cache et renvoie la lumière) ; il doit être `kSingle`, visible, et son maillage avoir une
+    // géométrie gardée (`Application::addMesh` d'un `MeshBuilder` avec UV2), sinon il est ignoré (journal). Avec `receiveGI` =
+    // kLightmaps, il reçoit sa lightmap (UV2 requises) ; kLightProbes : il lit la grille de sondes comme un objet dynamique.
+    // `lightmapScale` multiplie la densité de texels, `lightmapResolution` > 0 impose le côté de son carré (texels). Défauts : rien
+    // de cuit, image d'avant.
+    bool contributeGI = false;
+    ReceiveGI receiveGI = ReceiveGI::kLightmaps;
+    float lightmapScale = 1.0f;
+    std::uint32_t lightmapResolution = 0;
+    // Écrit par l'application (`Application::loadBakedLighting`) : place de l'objet dans les lightmaps chargées, lue à chaque dessin
+    // (`LightmapFeature::assign`) ; kNoLightmap : aucune. État d'exécution, pas une donnée du jeu (ni réfléchi ni sauvegardé).
+    std::uint32_t lightmapIndex = kNoLightmap;
 };
 
 // Lumière. Position : celle de l'entité (Transform monde) ; `direction` (sens de PROPAGATION, comme les fabriques d'A75.10) est
@@ -124,6 +147,9 @@ struct LightComponent
     // défaut) ; kIndirect « mixed » (Stationary : rebonds cuits, direct et ombre en temps réel) ; kFull « baked » (Static en
     // `ShadowMode::kBaked` : tout cuit, ni lumière ni ombre en temps réel une fois les données chargées ; `castShadows` ignoré).
     renderer::LightBakeRole lightMode = renderer::LightBakeRole::kNone;
+    // M10 L7d : la lumière suit un chemin cuit (keyframed bake, `Application::bakeLighting` avec un `BakedLightPath`) : Baked ou
+    // Mixed, elle bouge sans avertissement de mobilité (`renderer::Light::bakedPath`). Défaut : non.
+    bool bakedPath = false;
 };
 
 // Caméra : position de l'entité ; `forward` et `up` tournés par sa rotation monde. La première caméra `active` (ordre dense du
@@ -160,6 +186,17 @@ struct AnimatedModelComponent
     // M10 L5 (REN-43) : comme `MeshRenderer::emissiveLighting` : un seul maillage qui émet donne la forme de sa boîte (`kAuto`), plusieurs
     // une ponctuelle au centre de leurs boîtes, de leur aire et de leur émission moyenne. `kSingle` seulement.
     bool emissiveLighting = false;
+    // M10 L7c-8 (REN-16) : lightmaps d'un modèle, comme `MeshRenderer` (mêmes noms, mêmes défauts : rien de cuit, image d'avant).
+    // `contributeGI` : chaque dessin du modèle (nœud × primitive) est vu par la cuisson, à sa place (entité × nœud), avec la
+    // couleur moyenne de son matériau ; le modèle doit être `kSingle`, visible et statique (ni skin ni animation), sinon il est
+    // ignoré (journal). Avec `receiveGI` = kLightmaps, chaque dessin dont la primitive a des UV2 dans [0, 1]² (TEXCOORD_1 du
+    // fichier, ou `assets::generateModelLightmapUvs`) reçoit sa lightmap : une place par (entité, dessin) ; les autres dessins
+    // cachent et renvoient la lumière sans rien recevoir. `lightmapScale` et `lightmapResolution` valent pour chaque dessin.
+    // Les places sont gardées par le système (`SceneRenderSystem::setModelLightmaps`), pas par le composant.
+    bool contributeGI = false;
+    ReceiveGI receiveGI = ReceiveGI::kLightmaps;
+    float lightmapScale = 1.0f;
+    std::uint32_t lightmapResolution = 0;
 };
 
 // Noms d'enregistrement dans le `scene::World` (registerRenderComponents).
@@ -191,6 +228,11 @@ template <> struct orosmo::core::EnumNames<orosmo::renderer::GlowShape>
     static constexpr std::array<const char *, 6> names{"auto", "plane", "disk", "box", "sphere", "point"};
 };
 
+template <> struct orosmo::core::EnumNames<orosmo::app::ReceiveGI>
+{
+    static constexpr std::array<const char *, 2> names{"lightmaps", "lightProbes"};
+};
+
 template <> struct orosmo::core::EnumNames<orosmo::renderer::LightBakeRole>
 {
     static constexpr std::array<const char *, 3> names{"realtime", "mixed", "baked"};
@@ -213,7 +255,11 @@ template <> struct orosmo::core::Reflect<orosmo::app::MeshRenderer>
                                field("dedicatedRadius", &T::dedicatedRadius), field("receiveShadows", &T::receiveShadows),
                                field("size", &T::size), field("color", &T::color), field("glow", &T::glow),
                                field("emissiveLighting", &T::emissiveLighting, {}, "its glow lights the other objects"),
-                               field("emissiveShape", &T::emissiveShape));
+                               field("emissiveShape", &T::emissiveShape),
+                               field("contributeGI", &T::contributeGI, {}, "seen by the bake of the lightmaps"),
+                               field("receiveGI", &T::receiveGI, {}, "lightmaps or lightProbes"),
+                               field("lightmapScale", &T::lightmapScale, range(0.0, 1e6), "density of its lightmap (times)"),
+                               field("lightmapResolution", &T::lightmapResolution, {}, "side of its lightmap (texels) ; 0 : from its area"));
     }
 };
 
@@ -236,7 +282,8 @@ template <> struct orosmo::core::Reflect<orosmo::app::LightComponent>
                                field("sourceRadius", &T::sourceRadius, {}, "soft shadows : radius of the light (m) ; < 0 : default"),
                                field("sourceAngle", &T::sourceAngle, {}, "soft shadows : apparent diameter of the sun (degrees) ; < 0 : default"),
                                field("enabled", &T::enabled),
-                               field("lightMode", &T::lightMode, {}, "baked lighting : realtime, mixed (bounces baked) or baked"));
+                               field("lightMode", &T::lightMode, {}, "baked lighting : realtime, mixed (bounces baked) or baked"),
+                               field("bakedPath", &T::bakedPath, {}, "follows a baked path (keyframed bake) : moves without warnings"));
     }
 };
 
@@ -262,6 +309,10 @@ template <> struct orosmo::core::Reflect<orosmo::app::AnimatedModelComponent>
                                field("visible", &T::visible), field("castShadows", &T::castShadows), field("shadowModel", &T::shadowModel),
                                field("dedicatedCenter", &T::dedicatedCenter), field("dedicatedRadius", &T::dedicatedRadius),
                                field("receiveShadows", &T::receiveShadows), field("glow", &T::glow),
-                               field("emissiveLighting", &T::emissiveLighting, {}, "its glow lights the other objects"));
+                               field("emissiveLighting", &T::emissiveLighting, {}, "its glow lights the other objects"),
+                               field("contributeGI", &T::contributeGI, {}, "seen by the bake of the lightmaps (static models)"),
+                               field("receiveGI", &T::receiveGI, {}, "lightmaps or lightProbes"),
+                               field("lightmapScale", &T::lightmapScale, range(0.0, 1e6), "density of its lightmaps (times)"),
+                               field("lightmapResolution", &T::lightmapResolution, {}, "side of the lightmap of each of its draws (texels) ; 0 : from its area"));
     }
 };
