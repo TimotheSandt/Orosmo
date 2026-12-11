@@ -315,7 +315,7 @@ TEST_SUITE("Demo launch options")
         const char *off[] = {"Orosmo", "--contact-shadows=OFF", "--cascade-blend=0.5"};
         Assert(!demo::parseLaunchOptions(3, off)->contactShadows, "--contact-shadows=OFF (case ignored)");
         AssertEqual(demo::parseLaunchOptions(3, off)->cascadeBlend, 0.5f, "--cascade-blend=0.5 (upper bound)");
-        for (const char *value : {"maybe", "0.6", "-0.1", "0.1x", "nan"})
+        for (const char *value : {"maybe", "0.6", "-0.1", "0.1x", "nan", " 0.1", "0x1p-3", "+0.1"})
         {
             const char *bad[] = {"Orosmo", "--cascade-blend", value};
             Assert(!demo::parseLaunchOptions(3, bad).has_value(), std::string("--cascade-blend ") + value + " is refused");

@@ -1,5 +1,6 @@
 #include "launch_options.hpp"
 
+#include <orosmo/core/parse.hpp>
 #include <orosmo/rhi/device.hpp>
 
 #include <algorithm>
@@ -56,19 +57,6 @@ std::optional<std::uint64_t> parseUnsigned64(std::string_view text, std::uint64_
     std::uint64_t value = 0;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (text.empty() || error != std::errc{} || end != text.data() + text.size() || value > maximum)
-    {
-        return std::nullopt;
-    }
-    return value;
-}
-
-// M10 bis L11 : nombre décimal occupant toute la chaîne (strtof : from_chars flottant manque à certaines libc++) ; rien sinon.
-std::optional<float> parseFloat(std::string_view text)
-{
-    const std::string copy(text);
-    char *end = nullptr;
-    const float value = std::strtof(copy.c_str(), &end);
-    if (copy.empty() || end != copy.c_str() + copy.size() || !std::isfinite(value))
     {
         return std::nullopt;
     }
@@ -707,7 +695,7 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
         }
         else if (matchOption("--cascade-blend", value))
         {
-            const std::optional<float> blend = value ? parseFloat(*value) : std::nullopt;
+            const std::optional<float> blend = value ? orosmo::core::parseFloat(*value) : std::nullopt;
             if (!blend || !(*blend >= 0.0f && *blend <= 0.5f))
             {
                 return makeError(ErrorCode::kInvalidArgument, "Invalid value for --cascade-blend (expected a number from 0 to 0.5)");
