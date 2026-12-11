@@ -18,7 +18,7 @@
 //
 // Historique : couleur RGBA16F (alpha de la scène) et information RGBA16F (poids accumulé, mouvement) en double tampon, à la taille
 // de sortie : un changement d'échelle (résolution dynamique) ne le remet PAS à zéro (G1052) ; seul un changement de la taille de
-// sortie le refait. À l'échelle 1, le mode s'exécute encore (`runsAtNativeScale`, A142) : c'est alors un TAA à la taille de sortie.
+// sortie le refait. À l'échelle 1, le mode s'exécute encore (`runsAtNativeScale`, A147) : c'est alors un TAA à la taille de sortie.
 //
 // Choisi par l'application, jamais par défaut. Il REMPLACE le TAA (`TaaFeature`) : ne pas activer les deux (double accumulation ;
 // le renderer l'écrit une fois au journal). FXAA et SMAA sont inutiles avec lui.

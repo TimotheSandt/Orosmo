@@ -35,6 +35,7 @@ en B6. Aucune ne se « lie » : tout passe par des handles RHI, des groupes de l
 | `fullscreen_blit.hpp` | `FullscreenBlit` : copie plein écran par triangle (le RHI n'a pas de commande de blit) ; `draw` respecte le viewport et le ciseau actifs ; `compose` pose une source prémultipliée sur la cible |
 | `upscaling.hpp` | extensions de fin d'image : `IUpscaleMode` (avec `initialize`/`shutdown`), `IAdvancedUpscaleMode`, `IPostProcessPass`, `IFrameGenerationMode`, `BilinearBlitUpscaleMode` |
 | `dynamic_resolution.hpp` | **REN-20b (M10 bis L4, noyau)** : `DynamicResolution` (contrôleur de résolution dynamique : `create`, `validate`, `setSettings`, `update`, `scale`, `level`, `levelCount`, `scaleOfLevel`, `reset`, `stats`, `setEnabled`, `attachGpuTimer`, `beginFrame` / `endFrame`), `DynamicResolutionSettings` (`targetFrameTimeMs`, `minScale`, `maxScale`, `scaleStep`, `historyFrames`, `headroom`, `cooldownFrames`, `maxStepsDown`, `maxStepsUp`), `DynamicResolutionStats`. Voir « Résolution dynamique » plus bas |
+| `taau.hpp` | **REN-20c (M10 bis L13)** : `TaauUpscaleMode` (mode de mise à l'échelle temporel « taau », `IAdvancedUpscaleMode` : historique à la taille de sortie, jitter de Halton selon l'échelle, reprojection, rejet par le mouvement, écrêtage de variance YCoCg, poids selon la distance au centre du pixel de sortie, RCAS facultatif ; `create`, `validate`, `setSettings`, `settings`, `stats`, `lastFrameReset`, `historySize`, `readHistoryInfo`), `TaauSettings`, `TaauStats`, `taauJitterSequenceLength`, `taauSampleOffset`, `taauSampleWeight`, `enableTaau`. Voir « TAAU » plus bas |
 | `fsr1.hpp` | **REN-20b (M10 bis L4b)** : `Fsr1UpscaleMode` (mode de mise à l'échelle « fsr1 » : EASU puis RCAS, shaders portés d'AMD FidelityFX FSR1, licence MIT ; `create`, `validate`, `setSettings`, `settings`, `easuConstants`, `constantUpdates`, `intermediate`, `intermediateAllocations`), `Fsr1Settings` (`sharpness` en stops, `sharpen`), `fsr1EasuConstants`, `fsr1RcasSharpness`, `enableFsr1`. Voir « FSR1 » plus bas |
 | `scene_renderer.hpp` | `SceneRenderer` : cible de scène, groupe 0 (caméra, lumières, `FrameData`, liaisons 3 à 7 des plugins), pré-passe de profondeur optionnelle (`setDepthPrepass`, REN-04), `beginFrame` / `setCamera` / `drawMesh` (enregistre) / `endFrame` (construit et exécute le graphe de l'image, voir plus bas), plugins (`addFeature`), échelle de rendu, jitter de Halton (seulement pour un mode exécuté ou un plugin qui le demande : `RenderFeature::wantsJitter`, REN-19), historique (les consommateurs lisent l'image PRÉCÉDENTE, `resetHistory` à la première image et après un redimensionnement), vecteurs de mouvement, profondeur lisible. Un mode de mise à l'échelle n'est exécuté que si `upscalingEnabled()` (sinon copie 1:1), il est initialisé avant d'être activé et arrêté quand il est remplacé ; un mode de génération refusé laisse l'actif en place ; `generatedFrame()` expose son image. `abortFrame` ferme une image ouverte sans l'exécuter ; pendant une image, `addFeature` et `setDebugView` sont refusés (kBusy) et `removeFeature` / `removePostProcessPass` différés à sa fin (revue PR #37). Remplace `Renderer` + `Renderer3D` |
 | `debug_draw.hpp` | `DebugDraw` (REN-34) : lignes, boîtes, sphères, repères en coordonnées monde ; désactivé par défaut hors debug (chaque appel revient au premier test) ; dessiné par `SceneRenderer::drawDebug` dans la passe de scène, test de profondeur au choix (shaders `debug_line.*` chargés au premier appel) |
@@ -542,6 +543,44 @@ Tests : `tests/renderer/fsr1_tests.cpp` (suite CPU `renderer/fsr1` : constantes,
 `renderer/fsr1/gpu`, OpenGL et Vulkan, validation à 0 : contours d'une mire plus nets qu'en bilinéaire aux échelles 0,5 et 0,77,
 image plate qui reste plate, échelle 1 et mode bilinéaire identiques à l'octet, constantes recalculées avec la résolution
 dynamique, coût en 1080p). Limites : G1080 à G1084.
+
+### TAAU (M10 bis L13 : REN-20c)
+
+`TaauUpscaleMode` (`taau.hpp`, `src/renderer/taau.cpp`, `shaders/rhi/post/taau_resolve.frag`) est un `IAdvancedUpscaleMode`
+nommé « taau », écrit ici (approche d'Unreal : B. Karis, « High Quality Temporal Supersampling », 2014 ; écrêtage de variance de
+M. Salvi, 2016). La scène est rendue à échelle réduite avec le jitter de Halton(2,3) du renderer ; le mode accumule ses échantillons
+dans un **historique à la taille de sortie** (couleur RGBA16F, information RGBA16F : poids accumulé, mouvement ; double tampon).
+
+**Résolution** (une invocation par pixel de sortie) : les 3 × 3 pixels de rendu autour du pixel ; l'échantillon du pixel i est en
+i + 0,5 + décalage (`taauSampleOffset` : (−jx · W / 2, +jy · H / 2), repère A26) et pèse exp(−2,29 d²), d mesuré en pixels de
+**sortie** (`taauSampleWeight`, Blackman-Harris approchée) ; mouvement pris au pixel le plus proche de la caméra (profondeur
+reverse-Z, si elle est échantillonnable) ; historique reprojeté (uv − mouvement), lu en Catmull-Rom (5 lectures bilinéaires),
+écarté hors de l'image, à la demande, ou progressivement si son mouvement diffère de plus de `motionTolerancePixels` (désocclusion),
+puis écrêté dans la boîte moyenne ± `clipGamma` × écart type (∩ min/max) du voisinage en YCoCg ; résultat = moyenne pondérée
+(poids d'historique borné à `maxAccumulatedWeight`). Tant que l'historique est faible (première image, rejet), une reconstruction
+lissée (même gaussienne en pixels de rendu, poids 0,1) comble les pixels de sortie loin de tout échantillon. Puis RCAS de FSR1
+(`sharpen`) ou copie vers la destination.
+
+**Jitter selon l'échelle** : `jitterSequenceLength(scale)` = ceil(8 / s²) dans [8, 64] (32 phases à 50 %), lue par
+`SceneRenderer::beginFrame` (`jitterSequenceLengthInUse`). **Historique et échelle (G1052)** : à la taille de sortie, il traverse
+les changements d'échelle (`TaauStats::renderSizeChanges`) ; il est refait si la sortie change de taille, ignoré à la demande de
+`resetTemporalHistory`. **Échelle 1** : le mode tourne encore (`runsAtNativeScale`), c'est alors un TAA à la taille de sortie.
+Ces deux crochets et la réinitialisation d'un historique propre au mode sont les ajouts d'interface d'A147.
+
+**Choisi par l'application** : `enableTaau(renderer, context)` crée, enregistre et active le mode, et demande les vecteurs de
+mouvement et la profondeur échantillonnable. Il **remplace le TAA** (`TaaFeature`) : `beginFrame` écrit un avertissement (une fois)
+si un plugin qui veut le jitter est actif en même temps. Place : la passe `upscale`, comme FSR1, sur l'image tonemappée (G1116).
+
+```cpp
+auto taau = rd::enableTaau(*renderer, *context);   // mode « taau » actif, mouvement et profondeur demandés
+renderer->setRenderScale(0.5f);                     // ou DynamicResolution
+renderer->resetTemporalHistory();                   // coupure de caméra
+```
+
+Tests : `tests/renderer/taau_tests.cpp` (suite CPU `renderer/taau` : longueur du jitter, décalage, poids, réglages refusés ;
+suite `renderer/taau/gpu`, OpenGL et Vulkan, validation à 0 : jitter selon l'échelle et exécution à l'échelle 1, règle 2,
+historique gardé aux changements d'échelle, convergence vers une référence suréchantillonnée, accord des backends, rejet par
+écrêtage et par le mouvement, coût en 1080p). Démo : `--upscale bilinear|fsr1|taau`, `--render-scale S`. Limites : G1115 à G1119.
 
 ### UV2 des lightmaps (M10 L7c-1 : REN-16, A138)
 
