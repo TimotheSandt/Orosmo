@@ -120,11 +120,12 @@ Chaque plugin expose `settings()` en référence : `aa.smaa->settings().threshol
 ## Échelle de rendu
 
 `renderer.setRenderScale(0.5f)` rend la scène à la moitié de la taille de sortie, puis l'agrandit par le mode de mise à
-l'échelle actif. Le seul mode fourni est `rd::BilinearBlitUpscaleMode` (`"bilinear-blit"`, actif par défaut), une copie
-bilinéaire. Les effets et l'anticrénelage s'exécutent à la résolution de rendu, avant l'agrandissement.
+l'échelle actif. Deux modes sont fournis : `rd::BilinearBlitUpscaleMode` (`"bilinear-blit"`, actif par défaut), une copie
+bilinéaire, et `rd::Fsr1UpscaleMode` (`"fsr1"`, [plus bas](#fsr1--agrandissement-plus-net)). Les effets et l'anticrénelage
+s'exécutent à la résolution de rendu, avant l'agrandissement.
 
 `IUpscaleMode` et `IAdvancedUpscaleMode` permettent d'écrire son propre mode (`registerUpscaleMode`,
-`setActiveUpscaleMode(nom)`) ; aucun mode du type FSR n'est livré.
+`setActiveUpscaleMode(nom)`).
 
 ### Résolution dynamique
 
@@ -161,8 +162,40 @@ dynamic->endFrame(*encoder);               // fin de la mesure de cette image
 
 Pourquoi l'image ne « pompe » pas : la décision porte sur une moyenne de plusieurs images, il faut sortir d'une bande autour du
 budget pour changer, et chaque changement est suivi d'une pause. Le calcul ne dépend que des temps donnés : mêmes temps, mêmes
-échelles. À l'échelle 1, l'image est exactement celle d'un rendu sans contrôleur. L'agrandissement est pour l'instant une copie
-bilinéaire (FSR1 viendra à cette place) ; l'historique du TAA repart à chaque changement d'échelle.
+échelles. À l'échelle 1, l'image est exactement celle d'un rendu sans contrôleur. L'agrandissement est par défaut une copie
+bilinéaire ; FSR1 (ci-dessous) la remplace si l'application le demande. L'historique du TAA repart à chaque changement d'échelle.
+
+### FSR1 : agrandissement plus net
+
+AMD FidelityFX Super Resolution 1 (FSR1, M10 bis L4b) agrandit l'image en deux passes, à la place de la copie bilinéaire :
+
+- **EASU** (Edge Adaptive Spatial Upsampling) : un filtre de Lanczos approché qui s'oriente et s'étire le long des contours, puis
+  se borne aux couleurs des 4 pixels voisins (pas de halo) ;
+- **RCAS** (Robust Contrast Adaptive Sharpening) : une accentuation qui prend le plus fort renfort possible sans sortir de la plage
+  des couleurs, à la taille de sortie.
+
+Les shaders sont portés du code d'AMD (licence MIT, mention dans `THIRD_PARTY_NOTICES.md`). FSR1 s'applique après le tonemapping
+et l'anticrénelage, avant l'interface, comme le recommande AMD : rien à régler dans l'ordre des effets. Il n'est jamais actif par
+défaut.
+
+```cpp
+#include <orosmo/renderer/fsr1.hpp>
+
+auto fsr = rd::enableFsr1(*renderer, *context);   // crée, enregistre et active le mode « fsr1 »
+if (!fsr) { /* fsr.error() : shader introuvable, réglage refusé... */ }
+(*fsr)->setSettings({.sharpness = 0.5f});          // facultatif : un peu moins net que le défaut
+renderer->setRenderScale(0.77f);                   // ou la résolution dynamique ci-dessus
+
+renderer->setActiveUpscaleMode("bilinear-blit");   // retour à la copie bilinéaire
+```
+
+| Option (`Fsr1Settings`) | Type | Défaut | Effet |
+|---|---|---|---|
+| `sharpness` | `float` | `0.2` | Atténuation de RCAS en *stops*, comme chez AMD : 0 = le plus net, chaque unité divise le renfort par deux (0 à 20). |
+| `sharpen` | `bool` | `true` | Faux : EASU seul, sans RCAS. |
+
+Avec la résolution dynamique, les constantes d'EASU sont recalculées à chaque changement d'échelle ; à l'échelle 1, la mise à
+l'échelle est coupée et l'image est identique à celle d'un rendu sans FSR1.
 
 ## Limites
 
@@ -172,8 +205,9 @@ bilinéaire (FSR1 viendra à cette place) ; l'historique du TAA repart à chaque
 - Pas de MSAA : le RHI n'a pas encore de cibles multi-échantillons.
 - Le TAA n'utilise pas de filtre Catmull-Rom et ne retire pas le jitter de l'image courante ; les objets sans vecteurs de
   mouvement peuvent laisser une traînée.
-- Pas de mise à l'échelle du type FSR : la résolution dynamique agrandit par une copie bilinéaire (FSR1 attend une décision,
-  G1050) ; les cibles sont refaites à chaque changement d'échelle (G1051).
+- FSR1 est porté en version 32 bits, en shaders de fragments (pas de variante 16 bits ni compute, G1080) ; il attend une image
+  tonemappée (G1082) ; pas encore d'option dans la démo ni dans l'API simple (G1083). Les cibles sont refaites à chaque
+  changement d'échelle (G1051).
 
 Détail et suivi : [État du projet](/projet/etat/).
 
