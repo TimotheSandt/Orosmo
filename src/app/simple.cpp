@@ -868,6 +868,43 @@ void Game::applyGlobalIllumination(Scene &scene)
     }
 }
 
+// M10 L7b : the launch options of `orosmo bake` : `--list-scenes`, `--bake-scene NAME` (Keeper::takeOptions has checked them and
+// gives --bake-lighting to the application in place of --bake-scene).
+void Game::readBakeOptions()
+{
+    listScenes_ = false;
+    bakeScene_.clear();
+    for (int i = 1; i < argc_ && argv_ != nullptr; ++i)
+    {
+        const std::string_view arg = argv_[i] != nullptr ? argv_[i] : "";
+        if (arg == "--list-scenes")
+            listScenes_ = true;
+        else if (arg == "--bake-scene" && i + 1 < argc_ && argv_[i + 1] != nullptr)
+            bakeScene_ = argv_[++i];
+    }
+}
+
+// One line per scene, in the order of their names ; with ORS_PROGRESS=1 (`orosmo bake`), `@@ors scene NAME` (the logger writes
+// to the same output).
+void Game::listScenes() const
+{
+    const char *progress = std::getenv("ORS_PROGRESS");
+    const bool marked = progress != nullptr && std::string_view(progress) == "1";
+    for (const auto &[name, type] : factories_)
+        std::cout << (marked ? "@@ors scene " : "") << name << '\n';
+    std::cout.flush();
+}
+
+void Game::checkBakeScene()
+{
+    if (bakeScene_.empty() || app_ == nullptr || !app_->settings().bakeLighting || !scene_ || !scene_->started_ ||
+        sceneName_ != bakeScene_ || !scene_->owned_->bakedFile.empty() || app_->bakingLighting())
+        return;
+    if (const char *progress = std::getenv("ORS_PROGRESS"); progress != nullptr && std::string_view(progress) == "1")
+        std::cout << "@@ors bake-none " << bakeScene_ << std::endl;
+    fail("--bake-scene " + bakeScene_ + ": the scene declares no baked lighting file (Scene::bakedLighting) : nothing to bake");
+}
+
 // M10 L3 : the reflections of the application (added by `attach`) follow the game's settings.
 void Game::applyReflections()
 {
@@ -924,6 +961,17 @@ int Game::run(const std::string &firstScene)
         std::cerr << arguments.error << '\n';
         return EXIT_FAILURE;
     }
+    readBakeOptions(); // M10 L7b : --list-scenes, --bake-scene
+    if (listScenes_ && !detail::Keeper::fromLibrary(*this)) // the scenes are in the program : no window
+    {
+        listScenes();
+        return EXIT_SUCCESS;
+    }
+    if (!bakeScene_.empty() && !detail::Keeper::fromLibrary(*this) && !factories_.contains(bakeScene_))
+    {
+        std::cerr << "--bake-scene: no scene named '" << bakeScene_ << "' (see addScene)\n";
+        return EXIT_FAILURE;
+    }
     if (!detail::Keeper::fromLibrary(*this) && !factories_.contains(firstScene))
     {
         std::cerr << "run: no scene named '" << firstScene << "' (see addScene)\n";
@@ -946,11 +994,21 @@ int Game::run(const std::string &firstScene)
     return error_.empty() ? code : EXIT_FAILURE;
 }
 
-orosmo::core::Result<> Game::attach(app::Application &application, const std::string &firstScene)
+orosmo::core::Result<> Game::attach(app::Application &application, const std::string &requestedScene)
 {
     using orosmo::core::ErrorCode;
     if (auto listed = detail::Keeper::attaching(*this, application); !listed) // API-29 : the scenes of the game library
         return std::unexpected(listed.error());
+    readBakeOptions(); // M10 L7b
+    if (listScenes_) // the scenes of the game library, known now : named, then the application stops before any scene
+    {
+        listScenes();
+        application.quit();
+        return {};
+    }
+    if (!bakeScene_.empty() && !factories_.contains(bakeScene_))
+        return orosmo::core::makeError(ErrorCode::kNotFound, "--bake-scene: no scene named '" + bakeScene_ + "' (see addScene)");
+    const std::string firstScene = bakeScene_.empty() ? requestedScene : bakeScene_; // M10 L7b : the scene to bake comes first
     if (!factories_.contains(firstScene))
         return orosmo::core::makeError(ErrorCode::kNotFound, "no scene named '" + firstScene + "' (see addScene)");
     if (auto names = checkSceneNames(); !names) // API-38 : their preload files are named after them
@@ -1148,6 +1206,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             applyDetails(*scene_);
             applyShadowDistances(*scene_);
             applyGlobalIllumination(*scene_);
+            checkBakeScene(); // M10 L7b : may stop the application
         }
         for (const auto &monitor : monitors_)
         {
@@ -2299,6 +2358,8 @@ Entity Scene::spawnFile(const FileObject &file, GroupState *group, std::uint32_t
         (void)setDefaultAnimation(handle(made), o.defaultAnimation, o.defaultAnimationFade);
     if (o.glow) // API-40 : `material.glow` of the file (x, y, z : colour ; w : strength)
         (void)applyGlow(made, orosmo::core::Vec4{o.glow->x * o.glow->w, o.glow->y * o.glow->w, o.glow->z * o.glow->w, 1.0f});
+    if (o.emissiveLighting) // A133 (M10 bis L3) : `material.glow.emissiveLighting` of the file
+        setEmissiveLighting(made, true);
     return handle(made);
 }
 

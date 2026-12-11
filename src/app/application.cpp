@@ -163,6 +163,21 @@ core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const
         }
         else if (arg == "--bake-lighting")
             settings.bakeLighting = true;
+        else if (arg == "--bake-quality")
+        {
+            auto text = value();
+            if (!text)
+                return std::unexpected(text.error());
+            if (*text == "low")
+                settings.bakeQuality = BakeQuality::kLow;
+            else if (*text == "medium")
+                settings.bakeQuality = BakeQuality::kMedium;
+            else if (*text == "high")
+                settings.bakeQuality = BakeQuality::kHigh;
+            else
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "invalid value for --bake-quality (low, medium or high): " + std::string(*text));
+        }
         else if (arg == "--capture")
         {
             auto text = value();
@@ -183,14 +198,31 @@ std::string usage(std::string_view program)
     std::ostringstream out;
     out << "Usage: " << program
         << " [--api vulkan|opengl] [--strict-backend] [--headless] [--size WxH] [--frames N] [--capture DIR] [--capture-frames N]"
-           " [--bake-lighting] [--help]\n"
+           " [--bake-lighting] [--bake-quality low|medium|high] [--help]\n"
            "  --api             graphics API (default: Vulkan, falling back to OpenGL if it cannot start)\n"
            "  --strict-backend  no fallback: fail if the requested API cannot start\n"
            "  --headless        no window (off-screen rendering; a GPU is still needed)\n"
            "  --frames N        stop after N frames\n"
            "  --capture DIR     after --capture-frames frames (default 3), write DIR/scene.png and DIR/ui.png, then stop\n"
-           "  --bake-lighting   bake the global illumination of the scene into its baked lighting file, then stop\n";
+           "  --bake-lighting   bake the global illumination of the scene into its baked lighting file, then stop\n"
+           "  --bake-quality Q  bounces and capture size of the bake: low (2, 16), medium (4, 32, default), high (8, 64)\n";
     return out.str();
+}
+
+renderer::GiBakeSettings bakeSettings(BakeQuality quality)
+{
+    renderer::GiBakeSettings settings;
+    if (quality == BakeQuality::kLow)
+    {
+        settings.bounces = 2;
+        settings.captureResolution = 16;
+    }
+    else if (quality == BakeQuality::kHigh)
+    {
+        settings.bounces = 8;
+        settings.captureResolution = 64;
+    }
+    return settings;
 }
 
 // ── Application ────────────────────────────────────────────────────────────────
@@ -522,6 +554,13 @@ struct Application::Impl
             return makeError(saved.error().code, "bakeLighting: " + saved.error().message);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bakeStarted).count();
         LOG_INFO("Baked lighting written to ", bakeFile.string(), " (", bakeFrames, " frames, ", static_cast<long long>(ms), " ms)");
+        // M10 L7b : `orosmo bake` (ORS_PROGRESS=1) lit le fichier écrit sur la sortie standard ; une ligne par fichier.
+        if (const char *progress = std::getenv("ORS_PROGRESS"); progress != nullptr && std::string_view(progress) == "1")
+        {
+            std::error_code absoluteError;
+            const std::filesystem::path shown = std::filesystem::absolute(bakeFile, absoluteError);
+            std::cout << "@@ors baked " << static_cast<long long>(ms) << ' ' << (absoluteError ? bakeFile : shown).string() << std::endl;
+        }
         return {};
     }
 
@@ -1217,7 +1256,10 @@ void Application::clearBakedLighting()
         LOG_WARNING("clearBakedLighting: ", r.error().message);
 }
 
-core::Result<> Application::bakeLighting(const std::filesystem::path &file) { return bakeLighting(file, renderer::GiBakeSettings{}); }
+core::Result<> Application::bakeLighting(const std::filesystem::path &file)
+{
+    return bakeLighting(file, bakeSettings(impl_->settings.bakeQuality));
+}
 
 core::Result<> Application::bakeLighting(const std::filesystem::path &file, const renderer::GiBakeSettings &settings)
 {

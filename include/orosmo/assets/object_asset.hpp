@@ -34,7 +34,9 @@
 namespace orosmo::assets
 {
 
-inline constexpr std::uint32_t kAssetFormatVersion = 1; // disposition des sections ; à incrémenter à tout changement
+// Disposition des sections ; à incrémenter à tout changement. 2 (M10 L7c-1) : les sections MESH sont des `.omesh` version 2 (uv1 en
+// unorm16) et un objet statique (`static`) a des UV2 générées ; un fichier de version 1 reste lisible.
+inline constexpr std::uint32_t kAssetFormatVersion = 2;
 inline constexpr std::uint8_t kAssetKindObject = 1;
 inline constexpr std::uint8_t kAssetKindGroup = 2;
 
@@ -67,6 +69,11 @@ struct LoadedObject
     float defaultAnimationFade = 0.0f;
     std::optional<EndPose> endPose;
     std::optional<core::Vec4> glow; // API-40 : lueur, couleur (x, y, z) et force (w) ; absente : aucune à soi (anciens fichiers)
+    bool emissiveLighting = false;  // A133 (M10 bis L3) : `material.glow.emissiveLighting` ; absent des anciens fichiers : non
+    // M10 bis L3 : réglages d'extensions de matériau et parallaxe. Formes seulement (pour un maillage, déjà dans les matériaux du
+    // modèle, comme `tint`) ; `heightMap` : image encodée (KTX2 compilé, ou fichier source en développement), vide : aucune.
+    MaterialExtras materialExtras;
+    std::vector<std::byte> heightMap;
 };
 
 // Chemin du `.asset` d'un fichier source : `props/tree.object.json` -> `props/tree.asset` (même dossier, sortie en miroir).
@@ -75,6 +82,10 @@ std::string assetPathFor(const std::string &sourcePath);
 // Matériaux d'un modèle : applique `tint` et la texture de couleur de base (`image` : une image ajoutée au modèle). `mode` :
 // override remplace la couleur de base de tous les matériaux, fallback seulement de ceux qui n'en ont pas.
 void applyMaterialOverride(Model &model, const ImageData *image, TextureMode mode, const core::Vec4 &tint);
+
+// M10 bis L3 : applique à chaque matériau les champs donnés de `extras` (une extension absente du matériau est ajoutée avec les
+// défauts de Khronos) et, si `heightMap` est donnée avec `extras.parallax`, la parallaxe (image ajoutée au modèle). Données seulement.
+void applyMaterialExtras(Model &model, const MaterialExtras &extras, const ImageData *heightMap);
 
 struct CompileOptions
 {

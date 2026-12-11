@@ -533,13 +533,15 @@ setShadowMaxDistance(80.0f);                 // tous les objets de la scène (ga
 **Ombres douces** (M10 L4). `game.setSoftShadows(true)` (après `enableShadows`, à tout moment) donne aux ombres un bord net
 là où l'objet touche le sol et flou en s'en éloignant, d'autant plus que la lumière est grande (comme « Soft Shadows » d'Unity).
 La taille de la lumière porte les noms d'Unreal : `setSourceAngle` pour le soleil (diamètre apparent en degrés, 0,5357 par
-défaut), `setSourceRadius` pour les autres (mètres, 0,1 par défaut ; une lumière de surface prend sa vraie taille). Éteintes
-par défaut : elles coûtent plus cher au GPU (voir le guide des ombres).
+défaut), `setSourceRadius` pour les autres (mètres, 0,1 par défaut ; une lumière de surface prend sa vraie taille). La taille
+se règle **par lumière** : chaque entité garde la sienne, même entre deux lumières du même type. Éteintes par défaut : elles
+coûtent plus cher au GPU (voir le guide des ombres).
 
 ```cpp
 game.enableShadows().setSoftShadows(true);
 soleil.setSourceAngle(3.0f);                 // soleil voilé : ombres plus floues
-lampe.setSourceRadius(0.3f);                 // grosse ampoule
+lampe.setSourceRadius(0.3f);                 // grosse ampoule...
+veilleuse.setSourceRadius(0.02f);            // ...et petite ampoule à côté : chacune sa pénombre
 ```
 
 ### Drapeaux d'ombre
@@ -1085,8 +1087,9 @@ void start() override
 }
 ```
 
-- Lancé avec `--bake-lighting`, le jeu **cuit** la première scène (plusieurs rebonds), écrit le fichier et s'arrête. Lancé
-  normalement, il le **relit** sans rien capturer (compute shaders non exigés).
+- Dans le projet, `orosmo bake` **cuit** toutes les scènes qui déclarent un fichier (plusieurs rebonds ; une exécution du jeu
+  par scène, `--bake-scene <scène>`). Le jeu seul, lancé avec `--bake-lighting`, cuit la première scène, écrit le fichier et
+  s'arrête. Lancé normalement, il le **relit** sans rien capturer (compute shaders non exigés).
 - Modes des lumières (noms d'Unity) : `Realtime` (défaut, rien de cuit), `Mixed` (direct en temps réel, rebonds cuits),
   `Baked` (tout cuit : plus aucun coût en jeu, lumière douce sans ombre nette).
 - Fichier absent : un message, et la scène comme sans lui. Sans `enableBakedLighting`, rien ne change. Détail :

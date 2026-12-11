@@ -183,12 +183,14 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .vcpkg-archives
-          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-${{ github.run_id }}
           restore-keys: |
-            vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-archives-linux-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-
             vcpkg-archives-linux-
 
       # Manifest mode: vcpkg.json lists glad and msdfgen (core only, no skia); the other packages come from apt on Linux.
+      # vcpkg-configuration.json adds the overlay ports of tools/vcpkg-ports (xatlas, M10 L7c-1): every `vcpkg install` at the
+      # root reads it, and the archive cache keys above hash those files too.
       - name: Install glad and msdfgen (vcpkg, vcpkg.json)
         run: |
           mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
@@ -199,7 +201,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .vcpkg-archives
-          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-${{ github.run_id }}
 
       - name: Link dependencies (apt + vcpkg)
         run: sh tools/setup-linux-deps.sh
@@ -346,9 +348,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .vcpkg-archives
-          key: vcpkg-archives-linux-arm64-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-archives-linux-arm64-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-${{ github.run_id }}
           restore-keys: |
-            vcpkg-archives-linux-arm64-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-archives-linux-arm64-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-
             vcpkg-archives-linux-arm64-
 
       - name: Install glad, msdfgen and nlohmann-json (vcpkg, vcpkg.json)
@@ -361,7 +363,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .vcpkg-archives
-          key: vcpkg-archives-linux-arm64-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-archives-linux-arm64-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-${{ github.run_id }}
 
       - name: Link dependencies (apt + vcpkg)
         run: TRIPLET=arm64-linux sh tools/setup-linux-deps.sh
@@ -460,9 +462,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .vcpkg-archives
-          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-${{ github.run_id }}
           restore-keys: |
-            vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-archives-linux-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-
             vcpkg-archives-linux-
       - name: Install glad and msdfgen (vcpkg, vcpkg.json)
         run: |
@@ -473,7 +475,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .vcpkg-archives
-          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-${{ github.run_id }}
       - name: Link dependencies
         run: sh tools/setup-linux-deps.sh
 
@@ -566,9 +568,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .vcpkg-archives
-          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-${{ github.run_id }}
           restore-keys: |
-            vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-archives-linux-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-
             vcpkg-archives-linux-
       - name: Install glad and msdfgen (vcpkg, vcpkg.json)
         run: |
@@ -672,9 +674,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .vcpkg-archives
-          key: vcpkg-archives-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-archives-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-${{ github.run_id }}
           restore-keys: |
-            vcpkg-archives-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-archives-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-
             vcpkg-archives-${{ matrix.triplet }}-
 
       - name: Install vcpkg dependencies (Unix)
@@ -697,7 +699,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .vcpkg-archives
-          key: vcpkg-archives-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-archives-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-${{ github.run_id }}
 
       - name: Restore ccache
         uses: actions/cache/restore@v4

@@ -1,0 +1,295 @@
+---
+title: "M10 · Éclairage avancé"
+description: "Journal du jalon M10 (en cours) : ombres des ponctuelles, lumières de surface, réflexions écran, pénombre variable, objets lumineux, éclairage global, ombres dédiées et éclairage précalculé, avec images avant / après et mesures."
+jalon: M10
+nom: Éclairage avancé
+libelle: Synthèse
+ordre: 0
+etat: en cours
+debut: "2026-12-09T00:46:24-05:00"
+maj: 2026-12-10
+enBref:
+  - "Les ampoules et les lampes posées dans une pièce font maintenant de vraies ombres."
+  - "La lumière rebondit sur les murs : un mur rouge teinte le sol à côté de lui."
+  - "Le sol brillant reflète les objets, et les ombres deviennent floues en s'éloignant de l'objet."
+  - "Un objet qui brille éclaire ce qui l'entoure."
+apercu:
+  avant: ../../../assets/journal/m10/l6-gi-avant.webp
+  apres: ../../../assets/journal/m10/l6-gi-apres.webp
+  altAvant: "Une pièce ouverte, un mur rouge à gauche et un mur vert à droite, éclairée par une lampe : le sol et le fond restent blancs ou gris."
+  altApres: "La même pièce : le sol rosit près du mur rouge et le fond verdit près du mur vert, la lumière a rebondi."
+  avantNom: Sans rebonds
+  apresNom: Avec rebonds
+  legende: "Image du moteur, sans retouche : à droite, la lumière rebondit sur les murs colorés (lot L6)."
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import Mesures from '../../../components/journal/Mesures.astro';
+import l1Avant from '../../../assets/journal/m10/l1-ponctuelle-avant.webp';
+import l1Apres from '../../../assets/journal/m10/l1-ponctuelle-apres.webp';
+import l2Avant from '../../../assets/journal/m10/l2-surface-avant.webp';
+import l2Apres from '../../../assets/journal/m10/l2-surface-apres.webp';
+import l3Avant from '../../../assets/journal/m10/l3-ssr-avant.webp';
+import l3Apres from '../../../assets/journal/m10/l3-ssr-apres.webp';
+import l4Avant from '../../../assets/journal/m10/l4-pcss-avant.webp';
+import l4Apres from '../../../assets/journal/m10/l4-pcss-apres.webp';
+import l5Avant from '../../../assets/journal/m10/l5-lueur-avant.webp';
+import l5Apres from '../../../assets/journal/m10/l5-lueur-apres.webp';
+import l6Avant from '../../../assets/journal/m10/l6-gi-avant.webp';
+import l6Apres from '../../../assets/journal/m10/l6-gi-apres.webp';
+import l8Avant from '../../../assets/journal/m10/l8-dediee-avant.webp';
+import l8Apres from '../../../assets/journal/m10/l8-dediee-apres.webp';
+import l8bAvant from '../../../assets/journal/m10/l8b-casters-avant.webp';
+import l8bApres from '../../../assets/journal/m10/l8b-casters-apres.webp';
+
+## Où en est le jalon
+
+Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur neuf sont fusionnés (L1 à L8), ainsi que trois suites :
+L4b, la pénombre par la profondeur moyenne (PR #91), L8b, une ombre par entité (PR #92), et L7b, la commande `orosmo bake`
+(PR #93). Les lightmaps (L7c) avancent en sept sous-lots : L7c-1 (UV2), L7c-2 (atlas), L7c-3 (traceur) et L7c-4 (rebonds)
+sont fusionnés. L9 reste à faire : une démo comparée avec et sans chaque effet, et le coût GPU de chaque passe mesuré sur un
+GPU au repos. Cette page sera complétée par L9, puis conclue à la fin du jalon.
+
+## Ce que le jalon apporte
+
+Le jalon ne contient que l'éclairage et la qualité des ombres (décision de l'auteur, 2026-12-06 ; voxels et ray tracing sont
+laissés aux extensions). Avant M10, Orosmo avait le soleil, des projecteurs et des ponctuelles, des ombres en cascades et en
+projecteur, l'IBL, le bloom. Après M10 :
+
+| Lot | Effet | API simple | Par défaut |
+| --- | --- | --- | --- |
+| [L1](/journal/m10/l1-ombres-ponctuelles/) | Ombres des lumières ponctuelles et des projecteurs très ouverts | `pointLight(…).setShadow(Shadow::Cast)` | sans ombre (ponctuelle) |
+| [L2](/journal/m10/l2-lumieres-surface/) | Lumières de surface : rectangle et disque | `areaLight`, `diskLight`, `setTwoSided`, `setLightSize` | — |
+| [L3](/journal/m10/l3-reflexions-ecran/) | Réflexions écran | `enableReflections`, `roughness`, `metallic` | éteint |
+| [L4](/journal/m10/l4-penombre-variable/) | Pénombre variable (ombres douces) | `setSoftShadows`, `setSourceRadius`, `setSourceAngle` | éteint |
+| [L4b](/journal/m10/l4b-penombre-moyenne/) | Pénombre par la profondeur moyenne des bloqueurs, taille de source par lumière (PR #91) | `setSourceRadius`, `setSourceAngle` par lumière | éteint |
+| [L5](/journal/m10/l5-objets-lumineux/) | Objets lumineux qui éclairent | `setEmissiveLighting`, `Glow::emissiveLighting` | éteint |
+| [L6](/journal/m10/l6-eclairage-global/) | Éclairage global par sondes, sondes de reflet | `enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe` | éteint |
+| [L7](/journal/m10/l7-eclairage-precalcule/) | Éclairage précalculé | `enableBakedLighting`, `bakedLighting`, `setLightMode`, `--bake-lighting` | éteint |
+| [L7b](/journal/m10/l7b-orosmo-bake/) | `orosmo bake` : toutes les scènes cuites en une commande, mêmes octets à chaque fois (PR #93) | `orosmo bake [scène…] --quality --api` | — |
+| [L7c-1](/journal/m10/l7c1-uv2/) | Lightmaps, sous-lot 1 : UV2 par xatlas, stockées et envoyées au GPU, vue `uv2` (PR #98) | rien encore : sert à la cuisson | — |
+| [L7c-2](/journal/m10/l7c2-atlas/) | Lightmaps, sous-lot 2 : atlas (skyline), texel G-buffer, vue « texel density » (PR #109) | rien encore : sert à la cuisson | — |
+| [L7c-3](/journal/m10/l7c3-traceur-cpu/) | Lightmaps, sous-lot 3 : BVH et traceur de rayons CPU, lumière directe, mêmes octets partout (PR #95) | rien encore : sert à la cuisson | — |
+| [L7c-4](/journal/m10/l7c4-rebonds/) | Lightmaps, sous-lot 4 : rebonds de la lumière (path tracing), four blanc et Cornell (PR #108) | rien encore : sert à la cuisson | — |
+| [L8](/journal/m10/l8-ombres-dediees/) | Ombres dédiées sous toutes les lumières | `setShadow(Shadow::Dedicated)` sous projecteurs et ponctuelles | ombre ordinaire |
+| [L8b](/journal/m10/l8b-une-ombre-par-entite/) | Une ombre par entité pour un maillage ou un modèle partagé (PR #92) | rien à écrire : chaque entité projette la sienne | toujours |
+
+Règle tenue par tous les lots : tant qu'on ne demande rien, l'image est celle d'avant, au pixel près. Chaque lot l'a vérifié
+sur la démo (Vulkan et OpenGL) et dans ses tests. C'est aussi ce qui rend les comparaisons ci-dessous honnêtes : l'image
+« avant » est l'effet éteint, donc l'image qu'aurait donnée le moteur d'avant le lot.
+
+## Les lots en images
+
+Toutes les images sont des captures du moteur, sans retouche, rendues par l'API simple en 960 × 540 sous Vulkan (Intel Arc,
+Mesa 26.1.6 ; L8b : image de son test, 128 × 128), chacune sans puis avec l'effet, même caméra et mêmes objets. Glissez le séparateur : à sa gauche l'image
+« avant », à sa droite l'image « après ».
+
+### L1 · Ombres des lumières ponctuelles
+
+Une lampe éclaire dans toutes les directions : son ombre demande six vues, les faces d'un cube, rangées dans l'atlas d'ombres
+comme celles d'un projecteur. Le cache, le budget et le RHI sont réutilisés sans rien de nouveau. Pas par défaut (six images
+par lampe) : on le demande par `setShadow(Shadow::Cast)`. Au plus quatre lampes ombrées.
+
+<Comparaison
+  avant={l1Avant}
+  apres={l1Apres}
+  altAvant="Une lampe au milieu de quatre objets : aucun ne fait d'ombre."
+  altApres="La même lampe ombrée : chaque objet projette une ombre qui part d'elle."
+  avantNom="Sans ombre"
+  apresNom="Shadow::Cast"
+>
+  Lot L1 : une ponctuelle à 2,2 m, sans ombre puis avec.
+</Comparaison>
+
+### L2 · Lumières de surface
+
+Un néon, une fenêtre, un écran éclairent depuis toute leur surface. Le diffus d'un polygone a une formule exacte ; pour le
+reflet d'un matériau brillant, la technique des LTC (*linearly transformed cosines*) déforme le polygone pour se ramener à un
+cosinus, intégrable exactement, grâce à une table de 32 × 32 matrices. Rectangle et disque, dans le forward et le forward+.
+
+<Comparaison
+  avant={l2Avant}
+  apres={l2Apres}
+  altAvant="Trois cubes autour d'une ponctuelle : tache de lumière ronde."
+  altApres="Les mêmes cubes sous un néon de 4 × 0,3 m : la lumière s'étire en bande."
+  avantNom="Ponctuelle"
+  apresNom="Rectangle 4 × 0,3 m"
+>
+  Lot L2 : même position, éclairement voisin sous le centre, sans ombres.
+</Comparaison>
+
+### L3 · Réflexions écran
+
+Pour chaque pixel lisse, le rayon réfléchi est suivi dans l'image, par une pyramide de profondeurs (Hi-Z) si le GPU a des
+shaders de calcul, sinon à pas fixes. Ce qui est trouvé remplace le reflet de l'environnement ; un rayon perdu garde celui de
+l'IBL, puis, depuis L6, celui des sondes de reflet. Seul ce qui est à l'image est reflété.
+
+<Comparaison
+  avant={l3Avant}
+  apres={l3Apres}
+  altAvant="Trois formes colorées sur un sol métallique presque miroir qui ne les reflète pas."
+  altApres="Le même sol reflète les trois formes."
+  avantNom="Sans réflexions"
+  apresNom="enableReflections(High)"
+>
+  Lot L3 : sol de rugosité 0,08, 64 pas par rayon.
+</Comparaison>
+
+### L4 · Pénombre variable
+
+Une vraie lumière a une taille : l'ombre est nette au contact et floue en s'éloignant. Le PCSS cherche d'abord les objets qui
+cachent le point, en déduit la largeur de la pénombre par triangles semblables, puis floute l'ombre de cette largeur. Pour les
+quatre sortes de lumières, éteint par défaut, au prix de 40 à 120 % de la passe de scène.
+
+<Comparaison
+  avant={l4Avant}
+  apres={l4Apres}
+  altAvant="Un poteau, un cube suspendu et un muret : ombres au bord fixe."
+  altApres="La même scène : l'ombre du poteau est nette à son pied et floue à son sommet, celle du cube suspendu est floue."
+  avantNom="Bord fixe (PCF)"
+  apresNom="setSoftShadows(true)"
+>
+  Lot L4 : soleil de 6° de diamètre apparent.
+</Comparaison>
+
+### L5 · Objets lumineux qui éclairent
+
+Un objet qui luit peut éclairer les autres, sur un seul choix oui ou non. À chaque image, il est remplacé par des lumières qui
+imitent sa forme (lumières de surface de L2 pour un plan ou un cube, ponctuelle pour une sphère ou un maillage), posées juste
+devant ses faces pour qu'il ne s'éclaire pas lui-même. Ces lumières ne font pas d'ombre ; 32 au plus par image.
+
+<Comparaison
+  avant={l5Avant}
+  apres={l5Apres}
+  altAvant="Un cube rouge et un panneau bleuté qui luisent dans le noir sans rien éclairer."
+  altApres="Le cube rougit le sol, le panneau éclaire la sphère et le sol."
+  avantNom="Lueur seule"
+  apresNom="setEmissiveLighting(true)"
+>
+  Lot L5 : bloom éteint pour ne pas confondre halo et lumière.
+</Comparaison>
+
+### L6 · Éclairage global par sondes
+
+La lumière rebondit : une grille de sondes regarde la scène quelques sondes par image, garde la lumière reçue en harmoniques
+sphériques et les distances aux objets (pour ne pas éclairer à travers un mur), et les matériaux remplacent leur ambiante par
+la grille. Des sondes de reflet captent la pièce pour les surfaces brillantes. Méthode choisie par l'auteur : sans ray tracing
+matériel.
+
+<Comparaison
+  avant={l6Avant}
+  apres={l6Apres}
+  altAvant="Une boîte de Cornell (mur rouge, mur vert) éclairée par une lampe : sol et fond restent blancs ou gris."
+  altApres="La même boîte : le sol rosit près du mur rouge, le fond verdit près du mur vert."
+  avantNom="Ambiante seule"
+  apresNom="Éclairage global"
+>
+  Lot L6 : qualité haute, 90 images (la grille a convergé).
+</Comparaison>
+
+### L7 · Éclairage précalculé
+
+Fusionné le 2026-12-10 (PR #89).
+
+Les sondes de L6 sont cuites une fois, en plusieurs rebonds, écrites dans un fichier « OGBL » et relues sans aucune capture.
+Une lumière `Baked` ne coûte plus rien en jeu : son direct est rangé dans les sondes. Relue, la grille cuite donne la même image
+que la grille dynamique convergée (écart 0/255 dans le test) : l'image de L6 vaut pour L7. Pas de lightmaps (ombres nettes
+cuites) pour l'instant.
+
+### L8 · Ombres dédiées sous toutes les lumières
+
+Un objet important avait déjà sa propre image d'ombre sous le soleil ; il l'a maintenant sous les projecteurs et les
+ponctuelles, réglée par entité, pour les foules et les `ObjectSet`, cadrée sur la pose d'un modèle animé, et redessinée
+seulement quand quelque chose bouge.
+
+<Comparaison
+  avant={l8Avant}
+  apres={l8Apres}
+  altAvant="Un tabouret sous un projecteur lointain : ombre floue, pieds presque invisibles."
+  altApres="Le même tabouret : ombre nette, les pieds fins y dessinent des traits précis."
+  avantNom="Ombre ordinaire"
+  apresNom="Shadow::Dedicated"
+>
+  Lot L8 : projecteur à 14 m ouvert à 55°, qualité d'ombre moyenne ; une image de 1024 par pièce.
+</Comparaison>
+
+### L8b · Une ombre par entité
+
+Des entités qui partageaient un maillage ou un modèle animé partageaient aussi un seul caster d'ombre, posé sur la dernière :
+une seule ombre, au mauvais endroit, pour N objets. Chaque entité a maintenant son caster, à sa place, dessiné seulement dans
+les vues d'ombre qu'il touche ; `kInstanced` et les ombres dédiées ne changent pas.
+
+<Comparaison
+  avant={l8bAvant}
+  apres={l8bApres}
+  altAvant="Vue de dessus : trois cubes orange alignés à gauche, sous un soleil penché ; une seule ombre noire, en bas à droite."
+  altApres="Les mêmes trois cubes : chacun projette son ombre noire à sa droite."
+  avantNom="Un caster par maillage"
+  apresNom="Un caster par entité"
+  pixels
+>
+  Lot L8b : trois cubes d'un même maillage, soleil penché, vue de dessus. Image du test du lot (Vulkan, 128 × 128), agrandie
+  sans lissage.
+</Comparaison>
+
+## Performances
+
+Les lots ont été menés en parallèle le 2026-12-09, sur une même machine dont le GPU servait aussi à d'autres suites de tests :
+toutes les valeurs ci-dessous sont indicatives. Le lot L9 les remesurera, passe par passe, sur un GPU au repos et
+complétera cette section. L1, L2 et L5 n'ont pas mesuré leur coût.
+
+<Mesures
+  gpu="Intel Arc intégré (Mesa 26.1.6, Xe KMD), release"
+  resolution="1280 × 720 sauf mention"
+  methode="minuteries GPU du profileur par passe"
+  source="docs/STATUS.md, sections « M10 lot L3, L4, L6, L7, L8 » ; L7 : branche de la PR #89 juste avant sa fusion"
+  partage
+>
+
+| Lot | Passe ou cas | Vulkan | OpenGL |
+| --- | --- | --- | --- |
+| L3 | Réflexions, marche Hi-Z (64 pas) + pyramide | 1,46 + 0,45 ms | 1,50 ms + non mesurée |
+| L3 | Réflexions, marche linéaire (64 pas) | 2,13 ms | 2,03 ms |
+| L4 | Passe de scène, PCF → PCSS haut (3 lumières ombrées) | 7,5–7,9 → 13,0–17,0 ms | 7,2–7,6 → 12,3–13,0 ms |
+| L6 | Captures, 8 sondes × 6 vues de 16², 6 objets | 0,21 ms | 4,1 à 5,6 ms |
+| L6 | Projection des sondes (calcul) | 0,65 ms | non isolée |
+| L7 | Cuisson complète, 125 sondes, 8 rebonds (provisoire) | 0,6 à 0,8 s | 0,9 à 2,3 s |
+| L7 | Sondes une fois cuites, par image (aucune capture) | ≈ 0 | ≈ 0 |
+| L8 | Surcoût de 8 ombres dédiées de 1024 redessinées | + 2,6 à 4,8 ms | + 1,4 à 4,7 ms |
+
+</Mesures>
+
+À retenir : les réflexions coûtent environ 2 ms à 1280 × 720 ; la pénombre variable est le plus cher des effets par image, d'où
+son réglage éteint par défaut ; les captures de l'éclairage global sont très bon marché sous Vulkan et lentes sous OpenGL, un
+écart que L9 doit expliquer ; une ombre dédiée immobile ne coûte que sa lecture.
+
+L8b se mesure en temps CPU, pas en temps GPU : avec 1 000 cubes d'un même maillage ombrés (machine chargée), 5 à 8 ms de plus
+par image sous OpenGL, rien de visible hors du bruit sous Vulkan, et 31 appels de dessin d'ombre au lieu de 2. Pour beaucoup
+d'objets identiques, `kInstanced` reste le bon choix : 5 à 13 ms pour toute l'image.
+
+## Limites principales
+
+- **Ombres** : au plus 4 ponctuelles ombrées, six faces mises à jour ensemble (G923) ; une source vue comme un disque par le
+  PCSS (G952) ; pas d'ombres d'horizon, aucun terrain ne les utilise (G953) ; les ombres dédiées locales n'ont pas encore la
+  pénombre variable (G951) ; la moyenne des bloqueurs éclaircit un peu le centre de l'ombre d'un bloqueur épais (G980) ; une ombre par entité coûte un appel de dessin par entité et par vue (G985).
+- **Lumières** : ombre d'une lumière de surface approchée par un projecteur (G910) ; les lumières des objets lumineux traversent
+  les murs (G930).
+- **Réflexions et éclairage global** : seul ce qui est à l'image est reflété (G916) ; les instances ne participent ni aux
+  réflexions ni à l'éclairage global, l'API simple dessine alors chaque forme seule (G918, G961) ; captures OpenGL lentes (G962).
+- **Plateformes** : tout est vérifié sous Linux (Intel Arc, Mesa, Vulkan et OpenGL) ; Windows et macOS par la CI de compilation
+  seulement ; Metal non vérifié (G967).
+- **Démo** : aucune scène de la démo ne montre encore ces effets ; c'est le lot L9.
+
+Liste complète, par lot : G910 à G977, G980 pour L4b et, pour L8b, G941, G985 et G986 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
+
+## Ce qui reste
+
+- **Lightmaps** (L7c, décision de l'auteur du 2026-12-10) : ombres nettes cuites (G970), en cours en sept sous-lots
+  (UV2, atlas, traceur CPU, rebonds, débruitage, rendu, API).
+- **Bake d'une lumière en mouvement** (L7d, décision de l'auteur) : cuisson à plusieurs positions le long d'un chemin connu,
+  mélangées pendant le jeu.
+- **Ombres des foules** (L8c), **sondes mises à jour seulement au changement** (L6b) : prêts, en attente d'une décision de
+  l'auteur sur leurs ajouts d'architecture.
+- **L9** : démo comparée avec et sans chaque effet, coût GPU par passe sur un GPU au repos, API simple et site relus. Les
+  mesures et une capture de la démo seront ajoutées ici.
+- **Validation** par l'auteur sur `dev`, puis conclusion de cette page (ce qui est livré, ce qui ne l'est pas) avec la release.

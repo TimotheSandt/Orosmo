@@ -1,0 +1,82 @@
+---
+// Gabarit du journal de développement (site/README.md, « Journal de développement ») : une partie de la vitrine (charte
+// « Argile », CHARTE.md), hors de la documentation. Barre latérale à lui : le journal seul, du jalon le plus récent au plus
+// ancien ; un jalon à lots (M10…) a son groupe, avec sa synthèse et ses lots ; les jalons sans lots (d'avant M10) sont une
+// seule liste, « Jalons précédents », un lien par jalon. Sur écran étroit, elle devient un sommaire repliable au-dessus du texte.
+import Vitrine from './Vitrine.astro';
+import { jalons, adresse, ancre, pastille } from '../data/journal';
+import '../styles/vitrine/journal.css';
+
+interface Props {
+  title: string;
+  description: string;
+  /** Adresse de la page affichée, pour marquer le lien courant. */
+  courant: string;
+}
+
+const { title, description, courant } = Astro.props;
+const groupes = await jalons();
+const avecLots = groupes.filter((g) => g.aDesLots);
+const sansLots = groupes.filter((g) => !g.aDesLots);
+---
+
+<Vitrine title={title} description={description} bodyClass="page-journal">
+  <div class="wrap journal">
+    <details class="journal__menu" open>
+      <summary>Sommaire du journal</summary>
+      <nav class="journal__nav" aria-label="Journal de développement">
+        <a class="journal__accueil" href="/journal/" aria-current={courant === '/journal/' ? 'page' : undefined}>
+          Journal de développement
+        </a>
+        {
+          avecLots.map((g) => (
+            <section class="journal__groupe" aria-labelledby={`nav-${ancre(g.jalon)}`}>
+              <h2 id={`nav-${ancre(g.jalon)}`}>
+                {g.jalon} · {g.synthese.data.nom}
+              </h2>
+              <ol role="list">
+                {g.entrees.map((e) => (
+                  <li>
+                    <a href={adresse(e)} aria-current={courant === adresse(e) ? 'page' : undefined}>
+                      {e.data.libelle}
+                    </a>
+                    {e.data.etat !== 'fusionné' && (
+                      <span class:list={['pill', pastille(e.data.etat)]}>{e.data.etat}</span>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          ))
+        }
+        {
+          sansLots.length > 0 && (
+            <section class="journal__groupe" aria-labelledby="nav-precedents">
+              <h2 id="nav-precedents">Jalons précédents</h2>
+              <ol role="list">
+                {sansLots.map((g) => (
+                  <li>
+                    <a href={adresse(g.synthese)} aria-current={courant === adresse(g.synthese) ? 'page' : undefined}>
+                      {g.jalon} · {g.synthese.data.nom}
+                    </a>
+                    {g.synthese.data.etat !== 'terminé' && (
+                      <span class:list={['pill', pastille(g.synthese.data.etat)]}>{g.synthese.data.etat}</span>
+                    )}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )
+        }
+      </nav>
+    </details>
+    <div class="journal__page">
+      <slot />
+    </div>
+  </div>
+  <script>
+    // Sommaire replié d'emblée sur écran étroit (ouvert sans JavaScript).
+    const menu = document.querySelector<HTMLDetailsElement>('.journal__menu');
+    if (menu && matchMedia('(max-width: 60rem)').matches) menu.open = false;
+  </script>
+</Vitrine>

@@ -1,0 +1,75 @@
+---
+title: "M10 · L8b : une ombre par entité"
+description: "Lot L8b du jalon M10 : plusieurs entités qui partagent un maillage ou un modèle animé projettent chacune leur ombre, à leur place, au lieu d'une seule ombre posée sur la dernière."
+jalon: M10
+lot: L8b
+libelle: "L8b · Une ombre par entité"
+ordre: 8.5
+etat: fusionné
+maj: 2026-12-10
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avant from '../../../assets/journal/m10/l8b-casters-avant.webp';
+import apres from '../../../assets/journal/m10/l8b-casters-apres.webp';
+
+Lot fusionné dans `milestone/M10` le 2026-12-10 (PR #92).
+
+Suite du [lot L8](/journal/m10/l8-ombres-dediees/) : G941 et le reste de G353, décision de l'auteur sur A134 (2026-12-10).
+
+## Ce qui change
+
+Avec la façade, plusieurs entités `kSingle` qui partageaient un maillage (ou un modèle animé) partageaient aussi un seul
+*caster* d'ombre, l'objet que les vues d'ombre dessinent. Il était posé là où se trouvait la dernière entité : une seule
+ombre, au mauvais endroit, pour N objets. Maintenant, chaque entité projette la sienne, à sa place. Rien ne change dans
+l'API simple ni dans le code d'un jeu.
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Vue de dessus : trois cubes orange alignés à gauche, sous un soleil penché ; une seule ombre noire, en bas à droite."
+  altApres="Les mêmes trois cubes : chacun projette son ombre noire à sa droite."
+  avantNom="Un caster par maillage"
+  apresNom="Un caster par entité"
+  pixels
+>
+  Trois cubes partagent un maillage, soleil penché, vue de dessus. Image du test du lot (Vulkan, 128 × 128), agrandie sans
+  lissage : à gauche, la seule ombre est celle du dernier cube ; à droite, chaque cube a la sienne.
+</Comparaison>
+
+{/* Capture : images du cas « Shadow casters: entities sharing a mesh each cast their own shadow, where they are (M10 L8b,
+    G941) » (tests/app/application_tests.cpp), sous Vulkan, avant le lot (binaire de base) et après, mêmes scène et caméra ;
+    puis node scripts/journal-images.mjs <dossier> src/assets/journal/m10 --prefixe m10- --sans-perte (fichiers m10-l8b-casters-avant.png
+    et -apres.png). Alignement vérifié : les cubes sont aux mêmes pixels, seules les ombres diffèrent. */}
+
+## Comment ça marche
+
+- Chaque entité a son caster (maillage) ou ses casters (un par dessin d'un modèle), posés à sa place. Le caster porte la
+  boîte du maillage et n'est dessiné que dans les vues d'ombre qu'il touche.
+- Une entité détruite, cachée, sans ombre ou qui change de maillage retire ou refait son caster à l'image suivante.
+- `kInstanced` et les ombres dédiées ne changent pas.
+
+## Performances
+
+Mesure du lot : 1 000 cubes d'un même maillage, avec ombres, sur une machine chargée (valeurs indicatives). Le CPU prend 5 à
+8 ms de plus par image sous OpenGL ; sous Vulkan, la différence reste dans le bruit. Les vues d'ombre font 31 appels de dessin
+au lieu de 2, puisque chaque cube a maintenant le sien. Pour beaucoup d'objets identiques, `kInstanced` reste le bon choix :
+5 à 13 ms pour toute l'image.
+
+## Limites
+
+- Le coût par entité est mesuré, pas réduit : au-delà d'un seuil d'entités d'un même maillage, réunir leurs casters en un
+  dessin par instances reste une proposition (G985, A134).
+- Dans l'API simple, une forme seule qui projette garde son propre maillage ; elle pourrait maintenant partager celui des
+  formes identiques et économiser de la mémoire (G986, à la demande).
+
+Détail : G941, G353, G985 et G986 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md) après
+la fusion. Guide : [Ombres](/guides/rendu-3d/ombres/).
+
+## Preuves (sur la branche)
+
+Cas « Shadow casters: entities sharing a mesh each cast their own shadow, where they are (M10 L8b, G941) » (OpenGL et Vulkan :
+722, 760 et 722 pixels assombris dans les trois bandes, contre 0, 0 et 722 avant ; entité détruite, maillage changé, ombre
+dédiée de l'une), « … sharing an animated model each cast their own shadow » (deux bras, 168 et 189 pixels assombris, 0 et 0
+avant) et « … cost of 1000 kSingle entities sharing a mesh, measured » ; `docs/STATUS.md` de la branche, section « M10 lot
+L8b ».

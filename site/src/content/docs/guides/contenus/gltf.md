@@ -71,7 +71,7 @@ modèle animé, `animatedModel(handle)->reloadChanged()`, qui le reconstruit au 
 | Champ | Contenu |
 |---|---|
 | `meshes` | `MeshData` : un nom et des `MeshPrimitive` (positions, normales, tangentes, `uv0`, `uv1`, couleurs, `joints`, `weights`, indices, `material`, bornes). |
-| `materials` | `MaterialData` : métal/rugosité, cartes (`TextureRef`), émission, `alphaMode`, `doubleSided`, `unlit`. |
+| `materials` | `MaterialData` : métal/rugosité, cartes (`TextureRef`), émission, `alphaMode`, `doubleSided`, `unlit` ; extensions de Khronos `clearcoat`, `sheen`, `transmission`, `volume` (`std::optional` : absentes du fichier, `std::nullopt`) et `ior` (1,5 par défaut), lues et écrites mais pas encore dessinées (M10 bis) ; `parallax` vient seulement des fichiers d'objet. |
 | `textures`, `images`, `samplers` | Une texture lie une image et un échantillonneur. Une image est un chemin externe ou des octets inclus (`encoded`). |
 | `nodes` | Hiérarchie TRS : `parent`, `children`, `translation`, `rotation`, `scale`, et les indices `mesh`, `skin`, `camera`, `light` du nœud. |
 | `skins` | Articulations (indices de nœuds) et matrices de liaison inverses. |
@@ -140,7 +140,7 @@ Les pistes `weights` (cibles de forme) sont supprimées à l'export.
 ## Limites
 
 - L'import OBJ n'existe pas. Le tableau complet des extensions est dans [Formats de fichiers](/reference/formats/).
-- Pas de cibles de forme (morph targets) : ignorées (pas encore prévues). Draco et `EXT_meshopt_compression` sont refusés (`kUnsupported`) quand le fichier les exige. `KHR_texture_transform` est ignoré.
+- Pas de cibles de forme (morph targets) : ignorées (pas encore prévues). Draco et `EXT_meshopt_compression` sont refusés (`kUnsupported`) quand le fichier les exige. `KHR_texture_transform` est ignoré. Les extensions de matériau `clearcoat`, `sheen`, `transmission`, `volume` et `ior` sont des données seulement : le rendu ne les lit pas encore.
 - Rendu : un seul jeu d'UV (une carte qui demande `TEXCOORD_1` est lue avec `TEXCOORD_0`, avec un avertissement), un seul mode d'adressage par texture (celui de `wrapS`), tangentes calculées par triangle (pas MikkTSpace), transparents `BLEND` dessinés dans l'ordre du fichier sans tri.
 - Un nœud à échelle négative inverse le sens des faces.
 - Un modèle glTF n'est pas rechargé à chaud : seules les textures le sont (rechargement de textures seulement).

@@ -15,6 +15,7 @@ Lecture : `assets::loadGltf` (`.gltf` avec tampons et images externes ou en data
 |---|---|
 | Géométrie | Primitives triangles (bandes et éventails convertis en listes), indexées ou non. Attributs `POSITION`, `NORMAL`, `TANGENT`, `TEXCOORD_0`, `TEXCOORD_1`, `COLOR_0`, `JOINTS_0`, `WEIGHTS_0`. Accesseurs normalisés et quantifiés (`KHR_mesh_quantization`). |
 | Matériaux | Métal/rugosité : facteurs et cartes (couleur de base, métal/rugosité, normale, occlusion, émission). Modes alpha `OPAQUE`, `MASK`, `BLEND`. Double face. `KHR_materials_unlit`, `KHR_materials_emissive_strength`. |
+| Extensions de matériau (données, M10 bis) | `KHR_materials_clearcoat`, `KHR_materials_sheen`, `KHR_materials_transmission`, `KHR_materials_volume`, `KHR_materials_ior` : facteurs et cartes lus et écrits champ par champ (`MaterialData::clearcoat`, `sheen`, `transmission`, `volume`, `ior`), avec les valeurs par défaut de Khronos ; acceptées aussi quand le fichier les exige. **Pas encore dessinées** : l'image ne change pas (M10 bis L8 et L9). |
 | Textures | Images PNG ou JPG incluses ; images externes (chemin rendu absolu, lues par le `TextureCache`) ; une image KTX2 référencée par `KHR_texture_basisu` si l'extension n'est pas « requise ». Échantillonneurs : adressage et filtre plus proche voisin. |
 | Scène | Nœuds TRS (les matrices sont décomposées), hiérarchie, scènes et scène par défaut. Caméras perspective et orthographique. `KHR_lights_punctual` (directionnelle, ponctuelle, spot). |
 | Animation | Peaux (articulations, matrices de liaison inverses). Translation, rotation, échelle ; interpolations `STEP`, `LINEAR` (slerp) et `CUBICSPLINE`. |
@@ -23,7 +24,7 @@ Lecture : `assets::loadGltf` (`.gltf` avec tampons et images externes ou en data
 |---|---|
 | Extension inconnue listée dans `extensionsRequired` (dont Draco, `EXT_meshopt_compression`, `KHR_texture_basisu` requis) | Refus : `kUnsupported`. |
 | Cibles de forme (morph targets), pistes `weights` | Ignorées (pas encore prévues). Supprimées à l'export. |
-| `KHR_texture_transform`, autres extensions de matériau (clearcoat, transmission, volume, sheen...) | Ignorées. |
+| `KHR_texture_transform`, autres extensions de matériau (`specular`, `iridescence`, `anisotropy`, `dispersion`, `diffuse_transmission`, `variants`...) | Ignorées ; refusées (`kUnsupported`) si le fichier les exige. |
 | Plus de 4 influences par sommet (`JOINTS_1`, `WEIGHTS_1`) | Ignorées, avec un avertissement. |
 | Primitives de points et de lignes | Ignorées, avec un avertissement. |
 | Rendu : `TEXCOORD_1` pour une carte | Lue avec `TEXCOORD_0`, avec un avertissement (un seul jeu d'UV). |
@@ -54,18 +55,19 @@ Format binaire du moteur, produit par `bakePrimitive` et `writeBakedMesh`, relu 
 
 | Zone | Contenu |
 |---|---|
-| En-tête | Signature `OMSH`, version `u32` (1), nombre de primitives `u32`. |
-| Par primitive | Matériau (`i32`), bornes (6 `float32`), nombre de sommets, masque d'attributs, liste des LOD (nombre d'indices de chacun), flux de sommets, indices `u32` de chaque LOD. |
+| En-tête | Signature `OMSH`, version `u32` (2 ; la version 1 reste lisible), nombre de primitives `u32`. |
+| Par primitive | Matériau (`i32`), bornes (6 `float32`), nombre de sommets, masque d'attributs (bit 8, version 2 : uv1 en `unorm16`), liste des LOD (nombre d'indices de chacun), flux de sommets, indices `u32` de chaque LOD. |
 
 | Attribut | Quantifié (défaut) | Non quantifié |
 |---|---|---|
 | Positions | 3 x `float32` | 3 x `float32` |
 | Normales, tangentes | 4 x `snorm16` (`w` des tangentes = signe) | `float32` |
-| UV | 2 x `half` | 2 x `float32` |
+| uv0 | 2 x `half` | 2 x `float32` |
+| uv1 (UV2 des lightmaps) | 2 x `unorm16` si tout est dans [0, 1], sinon 2 x `half` (toujours `half` en version 1) | 2 x `float32` |
 | Couleurs | 4 x `unorm8` | 4 x `unorm8` |
 | Articulations, poids | 4 x `u16`, 4 x `unorm16` | idem |
 
-La lecture vérifie les bornes partout : `kParse` (tronqué, mauvaise signature, indices hors bornes), `kVersionMismatch` (version inconnue). Limites : bibliothèque seulement, pas d'exécutable de cuisson ; LOD guidés par les positions et partageant les sommets du LOD 0 ; peaux non reconstruites ; flottants IEEE supposés.
+La lecture vérifie les bornes partout : `kParse` (tronqué, mauvaise signature, indices hors bornes, bit 8 en version 1), `kVersionMismatch` (version inconnue). Les `.asset` compilés passent eux aussi en version 2 (sections `MESH` en `.omesh` version 2 ; un objet statique y a ses UV2 générées) ; la version 1 reste lisible. Limites : bibliothèque seulement, pas d'exécutable de cuisson ; LOD guidés par les positions et partageant les sommets du LOD 0 ; peaux non reconstruites ; flottants IEEE supposés.
 
 ## LUT .cube
 

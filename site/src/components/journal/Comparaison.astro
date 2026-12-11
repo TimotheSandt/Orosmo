@@ -1,0 +1,199 @@
+---
+// Comparaison avant / après du journal de développement (site/README.md, « Journal de développement ») et de l'aperçu de
+// l'accueil. Deux captures du moteur de même taille, même caméra et mêmes objets (vérifié par tests/journal/).
+// Une seule image de chaque, avec sa légende (rien n'est annoncé deux fois aux lecteurs d'écran). Sans JavaScript, et en
+// `mode="cote"`, elles sont côte à côte (l'une sous l'autre sur un écran étroit). En `mode="curseur"` (par défaut), le script
+// les superpose : « avant » à gauche du séparateur, « après » à droite, légendes en étiquettes du même côté. Le séparateur
+// suit la main : glisser sur l'image (souris, stylet ; au doigt, un glissement horizontal, le vertical fait défiler la page)
+// ou le curseur natif dessous (clavier : flèches, Début, Fin). Position au pour cent près, comme le curseur natif. Rien ne
+// bouge tout seul (CHARTE.md, « Mouvement »).
+import { Image } from 'astro:assets';
+import type { ImageMetadata } from 'astro';
+
+interface Props {
+  avant: ImageMetadata;
+  apres: ImageMetadata;
+  /** Texte alternatif de chaque image : ce qu'on y voit. */
+  altAvant: string;
+  altApres: string;
+  /** Étiquettes courtes, « Avant » et « Après » par défaut (par exemple « Ombre ordinaire », « Ombre dédiée »). */
+  avantNom?: string;
+  apresNom?: string;
+  mode?: 'curseur' | 'cote';
+  /** Petite capture (moins de 480 px de large, comme un test GPU en 128 × 128) : fichier servi tel quel (WebP sans perte,
+   *  aucune recompression), agrandi à l'affichage sans lissage (pixels nets) et limité à 32 rem de large. */
+  pixels?: boolean;
+}
+
+const { avant, apres, altAvant, altApres, avantNom = 'Avant', apresNom = 'Après', mode = 'curseur', pixels = false } =
+  Astro.props;
+const largeurs = [480, 960];
+const tailles = '(max-width: 50rem) 100vw, 48rem';
+---
+
+<figure class:list={['comparaison', { 'comparaison--pixels': pixels }]} data-comparaison={mode} style="--pos: 50%">
+  <div class="comparaison__images">
+    <figure class="comparaison__avant">
+      {
+        pixels ? (
+          <img src={avant.src} width={avant.width} height={avant.height} alt={altAvant} decoding="async" />
+        ) : (
+          <Image src={avant} alt={altAvant} widths={largeurs} sizes={tailles} />
+        )
+      }
+      <figcaption class="comparaison__nom">{avantNom}</figcaption>
+    </figure>
+    <figure class="comparaison__apres">
+      {
+        pixels ? (
+          <img src={apres.src} width={apres.width} height={apres.height} alt={altApres} decoding="async" />
+        ) : (
+          <Image src={apres} alt={altApres} widths={largeurs} sizes={tailles} />
+        )
+      }
+      <figcaption class="comparaison__nom">{apresNom}</figcaption>
+    </figure>
+    {mode === 'curseur' && <span class="comparaison__separateur" aria-hidden="true" hidden />}
+  </div>
+  {
+    mode === 'curseur' && (
+      <label class="comparaison__reglage" hidden>
+        <span aria-hidden="true">{avantNom}</span>
+        <input
+          type="range"
+          min="0"
+          max="100"
+          step="1"
+          value="50"
+          aria-label={`Séparateur : « ${avantNom} » à gauche, « ${apresNom} » à droite`}
+        />
+        <span aria-hidden="true">{apresNom}</span>
+      </label>
+    )
+  }
+  <figcaption class="comparaison__legende"><slot /></figcaption>
+</figure>
+
+<script>
+  // La valeur du curseur est la position du séparateur, en % de la largeur depuis la gauche : « avant » à sa gauche,
+  // « après » à sa droite. Tirer vers la droite pousse le séparateur vers la droite.
+  for (const fig of document.querySelectorAll<HTMLElement>('[data-comparaison="curseur"]')) {
+    const images = fig.querySelector<HTMLElement>('.comparaison__images');
+    const separateur = fig.querySelector<HTMLElement>('.comparaison__separateur');
+    const reglageBloc = fig.querySelector<HTMLElement>('.comparaison__reglage');
+    const reglage = reglageBloc?.querySelector<HTMLInputElement>('input[type="range"]');
+    if (!images || !separateur || !reglageBloc || !reglage) continue;
+    // Arrondi au pour cent, comme le curseur natif (step="1") : les deux disent toujours la même position.
+    const poser = (pourcent: number) => {
+      const p = Math.round(Math.min(100, Math.max(0, pourcent)));
+      reglage.value = String(p);
+      fig.style.setProperty('--pos', `${p}%`);
+    };
+    const sous = (e: PointerEvent) => {
+      const boite = images.getBoundingClientRect();
+      return (100 * (e.clientX - boite.left)) / boite.width;
+    };
+    // Souris, stylet : le séparateur saute sous le pointeur dès l'appui. Doigt : il ne bouge qu'au glissement horizontal
+    // (touch-action: pan-y laisse le vertical au défilement) ; si le navigateur reprend le geste pour défiler
+    // (pointercancel), il revient où il était.
+    let depart: number | null = null;
+    images.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      depart = Number(reglage.value);
+      images.setPointerCapture(e.pointerId);
+      if (e.pointerType !== 'touch') poser(sous(e));
+    });
+    images.addEventListener('pointermove', (e) => {
+      if (depart !== null && images.hasPointerCapture(e.pointerId)) poser(sous(e));
+    });
+    const finir = (e: PointerEvent) => {
+      if (images.hasPointerCapture(e.pointerId)) images.releasePointerCapture(e.pointerId);
+      depart = null;
+    };
+    images.addEventListener('pointerup', finir);
+    images.addEventListener('pointercancel', (e) => {
+      if (depart !== null) poser(depart);
+      finir(e);
+    });
+    reglage.addEventListener('input', () => poser(Number(reglage.value)));
+    poser(Number(reglage.value));
+    separateur.hidden = false;
+    reglageBloc.hidden = false;
+    fig.classList.add('is-curseur');
+  }
+</script>
+
+<style>
+  .comparaison { margin: var(--s-5, 1.5rem) 0; }
+  .comparaison [hidden] { display: none !important; }
+  .comparaison figure { margin: 0; }
+  .comparaison :global(img) { display: block; width: 100%; height: auto; margin: 0; border-radius: var(--r-s, 10px); }
+  .comparaison--pixels :is(.comparaison__images, .comparaison__reglage) { max-width: 32rem; }
+  .comparaison--pixels :global(img) { image-rendering: pixelated; }
+  .comparaison__legende,
+  .comparaison__nom { font-size: var(--t-xs, 0.875rem); color: var(--muted); margin-top: 0.4rem; }
+
+  /* Côte à côte : sans JavaScript, et en mode="cote". */
+  .comparaison__images { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 0.75rem; }
+
+  /* Curseur : les deux images superposées (classe posée par le script). */
+  .is-curseur .comparaison__images {
+    display: block;
+    position: relative;
+    border-radius: var(--r-s, 10px);
+    overflow: hidden;
+    cursor: ew-resize;
+    touch-action: pan-y;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .is-curseur .comparaison__images :global(img) { border-radius: 0; pointer-events: none; }
+  .is-curseur .comparaison__apres { position: absolute; inset: 0; }
+  .is-curseur .comparaison__apres :global(img) { clip-path: inset(0 0 0 var(--pos)); }
+  .is-curseur .comparaison__nom {
+    position: absolute;
+    top: 0.5rem;
+    margin: 0;
+    font: 700 0.75rem/1 var(--f-mono, monospace);
+    background: rgb(0 0 0 / 0.72);
+    color: #fff;
+    padding: 0.3rem 0.45rem;
+    border-radius: 4px;
+    pointer-events: none;
+  }
+  .is-curseur .comparaison__avant .comparaison__nom { left: 0.5rem; }
+  .is-curseur .comparaison__apres .comparaison__nom { right: 0.5rem; }
+  .comparaison__separateur {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: var(--pos);
+    width: 2px;
+    margin-left: -1px;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55);
+    pointer-events: none;
+  }
+  .comparaison__separateur::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 1.75rem;
+    height: 1.75rem;
+    transform: translate(-50%, -50%);
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 0.55), 0 2px 6px rgb(0 0 0 / 0.35);
+  }
+  .comparaison__reglage {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 0.5rem;
+    font-size: var(--t-xs, 0.875rem);
+    color: var(--muted);
+  }
+  .comparaison__reglage input { flex: 1; min-height: 44px; accent-color: var(--accent); margin: 0; }
+  .comparaison__reglage input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+</style>

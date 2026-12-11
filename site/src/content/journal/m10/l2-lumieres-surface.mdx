@@ -1,0 +1,89 @@
+---
+title: "M10 · L2 : lumières de surface"
+description: "Lot L2 du jalon M10 : des lumières rectangulaires et en disque, calculées par LTC dans le forward et le forward+."
+jalon: M10
+lot: L2
+libelle: "L2 · Lumières de surface"
+ordre: 2
+etat: fusionné
+maj: 2026-12-10
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avant from '../../../assets/journal/m10/l2-surface-avant.webp';
+import apres from '../../../assets/journal/m10/l2-surface-apres.webp';
+
+Lot fusionné dans `milestone/M10` le 2026-12-09 (PR #81). Identifiant : REN-42.
+
+## Ce qui change
+
+Avant ce lot, une lumière était un point (ponctuelle, projecteur) ou une direction (soleil). Un néon, une fenêtre ou un écran
+s'imitaient avec une ponctuelle. Le moteur a maintenant des lumières **de surface** (*area lights*), rectangle et disque :
+
+```cpp
+// position, direction, largeur, hauteur, couleur, force, portée
+Entity neon = areaLight({0, 2.6f, 0}, {0, -1, 0}, 3.0f, 0.4f, Color::white, 2.0f, 14.0f);
+diskLight({3, 2.5f, 0}, {0, -1, 0}, 0.4f, Color::yellow, 4.0f);   // disque de 40 cm de rayon
+neon.setTwoSided(true);              // éclaire des deux côtés
+neon.setLightSize(2.0f, 0.6f);       // redimensionner
+```
+
+- La lumière vient de toute la surface : plus elle est grande ou proche, plus elle éclaire, et les objets brillants en
+  reflètent la forme. Une lumière de surface qui remplirait tout le ciel éclaire comme un `sunLight` de même force.
+- Une face par défaut, deux avec `setTwoSided(true)`. Avec `game.enableShadows()`, elle projette une ombre approchée.
+- Côté renderer : `LightType::kRect`, `kDisk`, fabriques `rectLight`, `diskLight` (`orosmo/renderer/area_light.hpp`).
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Trois cubes autour d'une ponctuelle à 1,4 m du sol : une tache de lumière ronde au sol, les cubes à peine éclairés."
+  altApres="La même scène éclairée par un néon de 4 × 0,3 m au même endroit : la lumière s'étire en bande le long du néon et éclaire de côté le dessus des cubes."
+  avantNom="Ponctuelle"
+  apresNom="Rectangle 3 × 0,4 m"
+>
+  Même position (1,4 m du sol), même couleur, sans ombres. À gauche, une ponctuelle, la seule lumière possible avant le lot ;
+  à droite, `areaLight` de 4 × 0,3 m. Forces réglées pour un éclairement voisin du sol sous le centre (gris moyen mesuré : 164
+  et 152 sur 255). Vulkan, 960 × 540.
+</Comparaison>
+
+{/* Capture (images réelles du moteur, sans retouche ; site/README.md, « Journal de développement ») :
+    OROSMO_JOURNAL_DIR=<dossier> ENGINE_TEST_BACKENDS=vulkan apps/demo/bin/tests/tests --no-skip --test-suite=journal/gpu
+    --test-case='*M10-L2*' (scène : tests/journal/m10_captures_tests.cpp), puis, dans site/ :
+    node scripts/journal-images.mjs <dossier> src/assets/journal/m10 --prefixe m10- */}
+
+## Comment ça marche
+
+Éclairer un point par une surface demande d'intégrer la lumière sur toute la surface, pondérée par le reflet du matériau (sa
+BRDF). Pour le diffus, cette intégrale a une formule exacte (le facteur de forme d'un polygone). Pour le reflet d'un matériau
+brillant (GGX), il n'y en a pas : la technique des **LTC** (*linearly transformed cosines*, Heitz et al., 2016) déforme le
+polygone par une matrice 3 × 3 lue dans une table, de sorte que le reflet GGX devienne un simple cosinus, dont l'intégrale est
+de nouveau exacte.
+
+- La table (32 × 32 matrices, selon la rugosité et l'angle de vue) est calculée par `tools/ltc_fit.py` et rangée dans le
+  tampon des lumières (les liaisons de textures étaient pleines).
+- Un disque est intégré comme un polygone régulier de 16 côtés de même aire.
+- Dans le forward+, une lumière de surface est rangée dans un cluster si sa sphère (portée et demi-diagonale) le touche, et
+  seulement devant elle si elle n'a qu'une face. Le rendu forward+ est identique au forward à 1/255 près.
+
+## Performances
+
+Non mesurées dans ce lot (G915) : le lot L9 mesurera le coût par passe sur un GPU au repos. Chaque lumière de surface coûte
+deux intégrales de polygone par fragment (diffus et reflet), et 8 lectures dans la table.
+
+## Limites
+
+- Ombre approchée : celle d'un projecteur au centre, 75° autour de l'axe ; rien derrière une lumière double face (G910). La
+  pénombre selon la taille vient avec le lot L4.
+- Disque à 16 côtés : ses facettes peuvent se voir dans un reflet presque miroir (G911).
+- Table LTC maison, juste à quelques pour cent dans le lobe, trop faible en rétrodiffusion rasante (G912).
+- Matériaux simples (`mesh.frag`) : reflet de Phong approché par GGX (G913).
+- Coût non mesuré, Windows et macOS non vérifiés, pas encore de scène dans la démo (G915).
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md). Guide :
+[Lumières](/guides/rendu-3d/lumieres/).
+
+## Preuves
+
+Suite `renderer/area-light` (7 cas) : facteur de forme à 10⁻⁴ des formules analytiques, intégration par polygone à 0,2 % de
+l'intégrale numérique, plan éclairé par un rectangle sous Vulkan et OpenGL à 2,5/255 près. Cas « REN-42 areaLight and
+diskLight » de l'API simple. Démo inchangée au pixel près. Détail : `docs/STATUS.md`, « M10 lot L2 ».

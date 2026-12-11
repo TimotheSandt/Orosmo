@@ -109,7 +109,7 @@ Options de ligne de commande lues par `run` (`src/app/application.cpp`) : `--api
 | `Game &setReflections(bool on)` / `Game &setReflectionStrength(float strength)` / `bool reflections() const noexcept` | M10 L3. Montrées ou non, force (1 par défaut, 0 : aucune, négative refusée) ; à tout moment, après `enableReflections`. |
 | `Game &enableGlobalIllumination(GlobalIlluminationQuality quality = GlobalIlluminationQuality::Medium)` | M10 L6. Éclairage global par sondes dans les boîtes de `Scene::irradianceVolume` et sondes de reflet de `Scene::reflectionProbe` (voir §9). Avant `run` (chaque forme est alors dessinée seule). `GlobalIlluminationQuality` : `Low` 4 sondes par image, vues de 8 × 8 ; `Medium` 8, 16 × 16 ; `High` 16, 16 × 16. Désactivé sans cet appel ; compute shaders exigés (avertissement sans eux). |
 | `Game &setGlobalIllumination(bool on)` / `bool globalIllumination() const noexcept` | M10 L6. Montré ou non, à tout moment après `enableGlobalIllumination`. |
-| `Game &enableBakedLighting()` / `bool bakedLighting() const noexcept` | M10 L7. Éclairage précalculé (*Baked Global Illumination* d'Unity) : chaque scène lit le fichier de `Scene::bakedLighting` à son démarrage, sans capture (compute shaders non exigés). Avant `run`. Le fichier se fait en lançant le jeu avec `--bake-lighting` (*Generate Lighting* d'Unity, *Build Lighting* d'Unreal) : la première scène est cuite, le fichier écrit, puis le programme s'arrête. Désactivé sans cet appel (`bakedLighting` et `setLightMode` ne changent rien). Voir [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/). |
+| `Game &enableBakedLighting()` / `bool bakedLighting() const noexcept` | M10 L7. Éclairage précalculé (*Baked Global Illumination* d'Unity) : chaque scène lit le fichier de `Scene::bakedLighting` à son démarrage, sans capture (compute shaders non exigés). Avant `run`. Le fichier se fait avec `orosmo bake` dans le projet (toutes les scènes, M10 L7b), ou en lançant le jeu avec `--bake-lighting` (*Generate Lighting* d'Unity, *Build Lighting* d'Unreal) : la première scène est cuite, le fichier écrit, puis le programme s'arrête. Désactivé sans cet appel (`bakedLighting` et `setLightMode` ne changent rien). Voir [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/). |
 | `Game &setShadowMaxDistance(float metres) noexcept` | Distance d'ombre par défaut de chaque scène qui n'en fixe pas ; 0 : aucune. |
 | `Game &setRandomSeed(std::uint64_t seed)` | Graine de `Color::random()` et de `random(min, max)` (un seul générateur ; un `oro::Random` a sa propre graine). |
 | `Game &setSmoothing(bool smooth) noexcept` | Lissage de l'affichage entre deux pas (défaut : oui). |
@@ -424,6 +424,7 @@ JSON, la version finale `preload/<scène>.preload.asset` (compilé par `orosmo-a
 | `bool Game::sceneAnalysed(std::string_view scene) const` ; `std::vector<std::string> scenesNotAnalysed() const` | La scène a son fichier (des listes vides comptent) ; celles de `addScene` qui n'en ont pas, par nom. |
 | `std::filesystem::path Game::learnedPreloadFile(std::string_view scene) const` | `assetDirectory() / "preload" / "<scène>.preload.json"` (sources) ou `.preload.asset` (version finale, `bin/release/assets/` ; l'ancien nom `%XX` si le nouveau manque) ; vide pour un nom refusé (lot 38). |
 | `SceneProgress::desyncTotal`, `desyncDone` | La partie `desyncStart` apprise : ses éléments et ceux déjà faits ; `ready()`, `fraction`, `done`, `total` ne la comptent pas. |
+| options `--list-scenes`, `--bake-scene <scène>` | M10 L7b, pour `orosmo bake`. `--list-scenes` : le nom de chaque scène, un par ligne (ordre alphabétique), puis rend 0 (en debug, après le chargement de la bibliothèque de jeu). `--bake-scene <scène>` : `--bake-lighting` avec cette scène au lieu de la première ; elle est cuite dans son fichier, puis le jeu s'arrête ; une scène qui ne déclare aucun fichier fait échouer le jeu dès sa première image ; scène inconnue : refusée. Avec `ORS_PROGRESS=1`, des lignes `@@ors scene <nom>`, `@@ors baked <ms> <fichier>`, `@@ors bake-none <scène>`. |
 | option `--check-preload` | Sans fenêtre : nomme sur la sortie d'erreur les scènes jamais analysées et les fichiers d'aucune scène, sinon « preload: the N scenes were analysed », puis rend 0. Lancée par `make release`. |
 
 **Nom du fichier** (lot 38 ; `orosmo/assets/preload_asset.hpp`) : le **nom de la scène**, tel quel : `level` →
@@ -687,8 +688,8 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Entity setShadowResolution(std::uint32_t pixels) const` | idem | Lumières. |
 | `Entity setShadowResolution(ShadowResolution pixels) const` | idem | Lumières, deux images (§8). |
 | `Entity setShadowPriority(int priority) const` | idem | Lumières. |
-| `Entity setSourceRadius(float metres) const` | `setSourceRadius(e, m)` | M10 L4, ponctuelles, projecteurs, lumières de surface (« Source Radius » d'Unreal). Rayon de la lumière pour les ombres douces : 0,1 m par défaut, sa vraie taille pour une surface ; 0 : ombre nette ; négatif : par défaut ; non fini : refusé. |
-| `Entity setSourceAngle(float degrees) const` | `setSourceAngle(e, d)` | M10 L4, soleil (« Source Angle » d'Unreal). Diamètre apparent en degrés : 0,5357 par défaut (le vrai soleil) ; plus grand, ombres plus floues ; 0 : nette. |
+| `Entity setSourceRadius(float metres) const` | `setSourceRadius(e, m)` | M10 L4, ponctuelles, projecteurs, lumières de surface (« Source Radius » d'Unreal). Rayon de **cette** lumière pour les ombres douces : 0,1 m par défaut, sa vraie taille pour une surface ; 0 : ombre nette ; négatif : par défaut ; non fini : refusé. Réglage par entité : deux lampes du même type peuvent avoir deux tailles (test « M10-L4b source size per light… »). |
+| `Entity setSourceAngle(float degrees) const` | `setSourceAngle(e, d)` | M10 L4, soleil (« Source Angle » d'Unreal). Diamètre apparent en degrés de **ce** soleil : 0,5357 par défaut (le vrai soleil) ; plus grand, ombres plus floues ; 0 : nette. |
 | `Entity setShadowMaxDistance(float metres) const` | `setShadowMaxDistance(e, m)` | Formes et modèles ; 0 : sans limite. |
 | `Entity setLod(std::vector<DetailLevel> levels) const` | `bool setLod(e, l)` | Modèles (§7). |
 | `Entity setShadowLod(std::vector<DetailLevel> levels) const` | `bool setShadowLod(e, l)` | Formes et modèles (§7). |
@@ -914,7 +915,7 @@ l'atlas est signalée au journal, une fois par changement.
 | `void setShadowResolution(Entity light, std::uint32_t pixels)` [S, FP] | Au plus tant de pixels de côté (puissance de deux, ≥ 64) ; 0 : celle de la qualité. |
 | `void setShadowResolution(Entity light, ShadowResolution pixels)` [S, FP] | `{.fixed = 4096, .moving = 1024}` : le décor `Static` dans une image fine gardée, le reste redessiné dans une plus grossière. 0 : celle de la qualité ; les deux à 0 : une seule image. **Réduit en silence** pour tenir dans l'atlas (`High` : 4096 → 2048 près, 1024 loin ; G623). |
 | `void setShadowPriority(Entity light, int priority)` [S, FP] | Plus haut : servie d'abord quand la place ou le budget manque. |
-| `void setSourceRadius(Entity light, float metres)` / `void setSourceAngle(Entity sun, float degrees)` [S, FP] | M10 L4 : taille de la lumière pour `game.setSoftShadows(true)` (voir `Entity`). |
+| `void setSourceRadius(Entity light, float metres)` / `void setSourceAngle(Entity sun, float degrees)` [S, FP] | M10 L4 : taille de la lumière `light` (ou du soleil `sun`) seule pour `game.setSoftShadows(true)` ; les autres lumières gardent la leur (voir `Entity`). |
 | `void setShadowMaxDistance(Entity object, float metres)` [S, FP] | Distance propre de l'objet (0 : sans limite), l'emporte sur celle de la scène. |
 | `void setShadowMaxDistance(float metres)` [S, FP] | Tous les objets de la scène sans distance propre. |
 | `bool setShadowLod(Entity object, std::vector<DetailLevel> levels)` [S, FP] | §7. |
@@ -964,8 +965,9 @@ scène ; les objets lumineux (`setGlow`) éclairent leurs voisins par la grille.
 (limites : G960 à G968).
 
 Éclairage précalculé (M10 L7) : `game.enableBakedLighting()` avant `run`, `bakedLighting("lighting/scene.oglight")` et
-`setLightMode(LightMode::Baked)` dans la scène ; le jeu lancé avec `--bake-lighting` écrit le fichier, puis le relit sans capture.
-Voir [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/) (limites : G970 à G977).
+`setLightMode(LightMode::Baked)` dans la scène ; `orosmo bake` (M10 L7b) cuit toutes les scènes qui déclarent un fichier, ou le
+jeu lancé avec `--bake-lighting` écrit le fichier de la première ; ensuite le jeu le relit sans capture.
+Voir [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/) (limites : G970 à G977, G1000 à G1004).
 
 Pas de changement de direction du soleil, pas de lecture de la caméra (position, angle de vue)
 dans l'API simple : `app().camera()` (§17). Les lumières sont détruites avec la scène.

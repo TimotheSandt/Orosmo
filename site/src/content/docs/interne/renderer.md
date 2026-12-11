@@ -119,11 +119,11 @@ Le renderer ne connaît que l'interface `RenderFeature` : `name`, `supports(Capa
 
 | Plugin | Rôle |
 | --- | --- |
-| `ForwardPlusLighting` | éclairage forward+ en clusters (grille 16 × 9 × 24 par défaut, calcul), avec pré-passe de profondeur |
-| `ShadowFeature` | ombres en cascade (PCF), atlas, budget, cache, projecteurs, lumières ponctuelles (six vues dans l'atlas), pénombre variable (PCSS, `softShadows`), ombres dédiées par objet sous chaque lumière ombrée (M10 L8), ombres des transparents |
+| `ForwardPlusLighting` | éclairage forward+ en clusters (grille 16 × 9 × 24 par défaut, calcul), avec pré-passe de profondeur ; un projecteur n'entre que dans les clusters que son cône peut toucher (`spotLightTouchesBox`, test conservatif) |
+| `ShadowFeature` | ombres en cascade (PCF), atlas, budget, cache, projecteurs, lumières ponctuelles (six vues dans l'atlas), pénombre variable (PCSS, `softShadows` : moyenne des bloqueurs lue dans l'atlas, lié deux fois au groupe 1 des matériaux, liaison 6 avec comparaison et liaison 8 sans, M10 L4b), ombres dédiées par objet sous chaque lumière ombrée (M10 L8), ombres des transparents |
 | `IblFeature` | éclairage par l'environnement et sondes |
 | `TonemapFeature`, `BloomFeature`, `AutoExposureFeature`, `ColorGradingFeature`, `VignetteFeature` | HDR et post-traitements |
-| `FxaaFeature`, `SmaaFeature`, `TaaFeature` | anticrénelage : FXAA, SMAA 1x, TAA (jitter de Halton) |
+| `FxaaFeature`, `SmaaFeature`, `TaaFeature` | anticrénelage : FXAA, SMAA 1x complet (diagonales, coins arrondis, seuil prédiqué par la profondeur ; aires calculées dans le shader, sans les tables de la référence), TAA (jitter de Halton) |
 | `GpuDrivenFeature` | rendu piloté par le GPU : scène GPU persistante, culling en calcul, occlusion Hi-Z, multi-draw indirect |
 | `TransparentFeature` | transparents triés, 8 modes de fusion (`BlendMode`) |
 | `Layer2DFeature`, `ViewsFeature` | 2D du monde (superposition ou texture), plusieurs vues |
@@ -197,6 +197,44 @@ linéaire, composition dans `post.ssr.out`) et `post.ssr.copy` (retour dans la s
 (`ssrTraceLinear`, `ssrTraceHiZ`) testée sans GPU. Les maillages sans matériau PBR donnent leur rugosité et leur métal par
 `Mesh::setSurface` (bits libres du bloc du modèle, lus par `mesh.frag` pour l'AOV matériau).
 
+## Profondeur de champ et flou de mouvement
+
+`DepthOfFieldFeature` (`post.dof`) et `MotionBlurFeature` (`post.motion-blur`), M10 bis L2 (REN-20a), sont deux `PostEffect`
+enregistrés par `addCameraEffects` entre le TAA et `addPostEffects`, éteints par défaut. Ils lisent la **profondeur de la scène**
+(D32F reverse-Z, linéarisée avec `FrameData::proj` dans `camera_effects_common.glsl`) plutôt que l'AOV de profondeur linéaire :
+elle couvre aussi les objets instanciés et pilotés par le GPU (G169). `addCameraEffects` rend donc la profondeur échantillonnable
+(`SceneRenderer::setDepthAsTextureEnabled(true)`).
+
+- **Profondeur de champ** : `post.dof.setup` (demi-résolution : couleur et cercle de confusion signé du plus proche des 2×2),
+  `post.dof.tiles` et `post.dof.dilate` (cercle proche maximal par tuile de 16 pixels, étendu aux voisines), `post.dof.gather`
+  (deux sorties : champ proche des échantillons nettement devant le pixel, en scatter-as-gather avec couverture ; champ du
+  pixel, un fond plus loin borné), `post.dof.composite` (agrandissement bilatéral selon le cercle de confusion) et `post.dof.copy`. Le cercle de confusion vient d'une lentille mince ; `depthOfFieldCoc` est le seul endroit qui transforme les
+  réglages physiques en paramètres de shader, ce qui laisse la place à un modèle simplifié.
+- **Flou de mouvement** : `post.motion-blur.tiles-x` et `post.motion-blur.tiles` (TileMax séparable sur l'AOV `motion`),
+  `post.motion-blur.neighbor` (NeighborMax 3×3), `post.motion-blur.reconstruct` (échantillons le long du vecteur du voisinage,
+  parts tout ou rien selon la profondeur douce et les vitesses) et `post.motion-blur.copy`. Un voisinage immobile garde la couleur
+  exacte du pixel.
+
+Les références CPU (`thinLensCocDiameter`, `dofCocRadius`, `motionBlurVector`, `motionBlurTileMax`, `motionBlurNeighborMax`) sont
+testées sans GPU ; `tests/renderer/camera_effects_tests.cpp` vérifie aussi sur OpenGL et Vulkan la netteté du plan au point, le
+débordement du premier plan, l'image inchangée effets éteints ou scène immobile et la longueur de la traînée.
+
+## Résolution dynamique
+
+`DynamicResolution` (M10 bis L4, REN-20b) n'est pas un plugin : il reste hors du graphe et passe par `setRenderScale`, que
+`beginFrame` lit pour dimensionner la cible de scène (sortie × échelle). Le reste existait : la passe `upscale` lit la scène à la
+taille de rendu et écrit la sortie par le mode actif (`BilinearBlitUpscaleMode` par défaut, futur FSR1) ; à l'échelle 1, la
+mise à l'échelle est coupée et la passe fait une copie 1:1, d'où une image identique à l'octet.
+
+- **Filtre** : un niveau entier sur une grille (0 = `maxScale`, pas `scaleStep`, dernier = `minScale`), une moyenne glissante,
+  une bande d'hystérésis [budget × (1 − `headroom`), budget], un niveau visé d'après un coût en échelle², des pas bornés
+  (`maxStepsDown`, `maxStepsUp`) et un refroidissement. Aucune horloge ni hasard : testé sans GPU avec des temps simulés.
+- **Mesure** : un anneau de `GpuTimer` (framesInFlight + 1) écrit deux horodatages autour de l'image, lus sans bloquer quelques
+  images plus tard ; chaque mesure garde le niveau de son image et est écartée si le niveau a changé depuis.
+- **Cibles** : refaites seulement au changement d'échelle (`RenderTarget::reconfigure`, graphe reconstruit car `renderSize` est
+  dans sa clé, transitoires de la nouvelle taille ; la réserve garde les anciennes quelques images). Un viewport réduit dans une
+  cible à `maxScale` éviterait ces allocations, mais chaque passe qui lit la scène devrait borner ses coordonnées (A140, G1051).
+
 ## Éclairage global par sondes
 
 `GiFeature` (`gi`, M10 L6) est un plugin du graphe. Il demande au renderer de garder les dessins opaques de l'image
@@ -223,9 +261,49 @@ lumières, et `ShadowFeature` ne lui donne aucune vue (statut `kBaked`). Le dire
 (`applyBakedLighting`) passe par `setVolumeData` et `setReflectionProbeData` ; sans compute, `GiFeature` se crée en lecture seule
 (`dynamicUpdates = false` : pas de programme de capture, textures sans `kStorage`). Fichier « OGBL » : `docs/FORMATS.md`.
 
+## UV2 des lightmaps
+
+M10 L7c-1 (premier sous-lot des lightmaps, A138) fait aller l'UV2 (`TEXCOORD_1`) jusqu'au GPU dans un **second flux de sommets** :
+`MeshData::lightmapUvs`, un tampon à part (`Mesh::lightmapUvBuffer`), liaison 2, emplacement 11. Il n'est pas dans
+`Mesh::vertexBuffers()` : ombres, captures, instances et transparents rejouent le maillage comme avant. `SceneRenderer::record`
+ajoute la disposition et lie le tampon seulement pour un programme qui lit l'UV2 (`readsLightmapUv`), aujourd'hui ceux de la vue
+de debug `uv2` ; L7c-6 y ajoutera le programme des lightmaps. Les shaders `mesh.vert`, `mesh_textured.vert` et `mesh_pbr.vert`
+passent l'UV2 au fragment shader sous `OROSMO_LIGHTMAP`. Les UV2 viennent de `assets::generateLightmapUvs` (xatlas, overlay port
+vcpkg `tools/vcpkg-ports/xatlas`), du glTF, ou de `MeshBuilder::enableLightmapUvs` (charts analytiques rangées sur des étagères).
+
+## Atlas et texel G-buffer des lightmaps
+
+M10 L7c-2 (deuxième sous-lot, A138), code CPU sans GPU (`lightmap_atlas.hpp`, `src/renderer/lightmap/`). `buildLightmapAtlas` donne
+à chaque instance statique un carré de ⌈`texelsPerUnit` × `lightmapScale` × √(aire monde / aire UV2)⌉ texels (ou sa `resolution`),
+rangé par un packing **skyline** bottom-left (taille décroissante, tri stable, `padding` texels entre deux carrés, plusieurs pages de
+même taille, au plus `maxAtlasSize`) ; sortie : page et `scaleOffset` (comme `unity_LightmapST`). `rasterizeLightmapGBuffer`
+rastérise les triangles en espace UV2, de façon **conservative** (tout texel touché, même par un triangle plus petit qu'un texel) et
+**sur-échantillonnée** (couverture) : chaque texel reçoit la position et la normale du point du triangle le plus proche de son
+centre, l'objet, la couverture ; `points` est l'entrée du traceur (`LightmapTracer::bake`). Mêmes octets avec 1 ou N threads.
+`lightmapTexelDensityImage` dessine la vue « texel density » d'une page (damier teinté par la densité, magenta pour un texel partagé
+entre deux charts).
+
+## Dilatation et débruitage des lightmaps
+
+M10 L7c-5 (cinquième sous-lot, A138), code CPU sans GPU (`lightmap_denoise.hpp`, `src/renderer/lightmap/lightmap_denoise.cpp`).
+Après le traceur, `lightmapTexels` range les sorties par point (`LightmapBakeTargets` : `radiance`, `validity`, `indirect`,
+`indirectVariance`) dans les pages de l'atlas, puis `finishLightmap` débruite et dilate :
+
+- **frontière** : le couple (objet, chart) de chaque texel (`LightmapGBuffer::objects` et `charts`) ; ni le filtre ni la dilatation
+  ne lisent un autre couple, même collé dans la page : rien ne traverse une couture ;
+- **débruitage** (`denoiseLightmap`, filtre maison, pas d'OIDN) : ondelettes à trous comme SVGF (Schied 2017), noyau B3-spline 5 × 5
+  aux pas 1, 2, 4…, poids de normale, d'écart au plan du texel et de luminance (variance des chemins du texel). Seul l'**indirect**
+  est filtré : le direct est exact hors de la pénombre, le filtrer flouterait les ombres nettes. Réglages `denoise`,
+  `denoiseIterations` (Preview 3, Medium 2, High 1), `denoiseNormalPower`, `denoisePositionSigma`, `denoiseLuminanceSigma` ;
+- **dilatation** (`dilateLightmap`, « dilation » d'Unity) : un texel invalide (`backfaceTolerance`) prend la moyenne de ses voisins
+  sûrs de sa chart ; un texel vide (bord, `padding`) celle d'une seule chart voisine, pendant `padding` passes au plus.
+
+Le débruitage passe avant la dilatation (les bords reçoivent des valeurs déjà débruitées). Mêmes octets avec 1 ou N threads ; ni
+`exp` ni autre fonction de la libm (e^-x écrit en polynôme et carrés successifs), somme de contrôle figée.
+
 ## Limites
 
-Absents : pénombre variable (PCSS) et ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe),
+Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; atlas et texel G-buffer sur le CPU, L7c-2 ; dilatation et débruitage sur le CPU, L7c-5),
 transparence indépendante de l'ordre ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.

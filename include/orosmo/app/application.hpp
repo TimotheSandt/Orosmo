@@ -155,6 +155,14 @@ enum class BloomMode : std::uint8_t
     kOn,   // toujours
 };
 
+// M10 L7b : qualité de la cuisson de l'éclairage (`--bake-quality`, `orosmo bake --quality`) ; `bakeSettings` donne les réglages.
+enum class BakeQuality : std::uint8_t
+{
+    kLow,    // 2 rebonds, faces de 16² : un aperçu rapide
+    kMedium, // 4 rebonds, faces de 32² : les réglages par défaut de `renderer::GiBakeSettings`
+    kHigh,   // 8 rebonds, faces de 64² : la version finale
+};
+
 // Usine de périphérique (défaut : `rhi::createDevice`) ; un test la remplace pour provoquer un échec de backend.
 using DeviceFactory = std::function<core::Result<std::unique_ptr<rhi::Device>>(const rhi::DeviceDesc &)>;
 
@@ -227,16 +235,21 @@ struct ApplicationSettings
     // implicite. Si rien n'est cuit après `kBakeStartFrames` images, échec (`run` rend faux).
     bool bakeLighting = false;
     static constexpr std::uint32_t kBakeStartFrames = 60;
+    // M10 L7b : --bake-quality low|medium|high : réglages de la cuisson de `bakeLighting(file)` (voir `bakeSettings`).
+    BakeQuality bakeQuality = BakeQuality::kMedium;
 
     static constexpr std::uint32_t kDefaultHeadlessFrames = 3;
 };
 
 // Options de la ligne de commande comprises par `parseArguments` : --api vulkan|opengl, --strict-backend, --headless,
-// --size WxH, --frames N, --capture DIR, --capture-frames N, --bake-lighting (M10 L7), --help. Rend faux pour --help (rien d'autre n'est lu après) ;
+// --size WxH, --frames N, --capture DIR, --capture-frames N, --bake-lighting (M10 L7), --bake-quality low|medium|high (M10 L7b),
+// --help. Rend faux pour --help (rien d'autre n'est lu après) ;
 // kInvalidArgument (message qui nomme l'option) pour une option inconnue ou une valeur invalide. Un dossier de capture relatif
 // est rendu absolu par rapport au dossier courant (avant le changement de dossier de `main`).
 core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const char *const *argv);
 std::string usage(std::string_view program);
+// M10 L7b : réglages de cuisson d'une qualité (`GiBakeSettings` : rebonds, résolution des captures).
+renderer::GiBakeSettings bakeSettings(BakeQuality quality);
 
 // Temps fourni aux rappels (A75.9).
 struct FrameTime
@@ -341,7 +354,10 @@ class Application
     // une autre cuisson. Les erreurs de fin (écriture) font échouer `run`.
     // Pendant la cuisson (quelques images), les lumières Realtime ne sont pas envoyées : appelée dans une partie fenêtrée,
     // l'écran les perd le temps de la cuisson (G974 ; prévu pour `--bake-lighting --headless`).
-    core::Result<> bakeLighting(const std::filesystem::path &file); // réglages par défaut de `renderer::GiBakeSettings`
+    // `ApplicationSettings::bakeQuality` (--bake-quality ; défaut : les réglages par défaut de `renderer::GiBakeSettings`).
+    // Avec la variable d'environnement `ORS_PROGRESS=1` (posée par `orosmo bake`), le fichier écrit est aussi annoncé sur la
+    // sortie standard : `@@ors baked <ms> <chemin absolu>`.
+    core::Result<> bakeLighting(const std::filesystem::path &file);
     core::Result<> bakeLighting(const std::filesystem::path &file, const renderer::GiBakeSettings &settings);
     bool bakingLighting() const noexcept;
 

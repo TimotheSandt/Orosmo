@@ -80,7 +80,11 @@ struct DrivenL7
     Game game;
     std::unique_ptr<app::Application> application;
 
-    DrivenL7(rhi::Backend backend, bool bake) : game(settingsL7(backend, &clock, bake)) { game.addScene<ProbeL7>("probe"); }
+    DrivenL7(rhi::Backend backend, bool bake, int argc = 0, char **argv = nullptr)
+        : game(settingsL7(backend, &clock, bake), argc, argv)
+    {
+        game.addScene<ProbeL7>("probe");
+    }
     ~DrivenL7() { game.detach(); }
     DrivenL7(const DrivenL7 &) = delete;
     DrivenL7 &operator=(const DrivenL7 &) = delete;
@@ -302,6 +306,67 @@ TEST_SUITE("app/simple/gpu")
             CHECK(rednessL7(baked) > rednessL7(without) + 50000);
             std::error_code ec;
             fs::remove_all(mixedFile.parent_path(), ec);
+        }
+    }
+
+    TEST_CASE("M10-L7b --bake-scene NAME bakes NAME instead of the first scene ; a scene that declares no file fails at once ; an "
+              "unknown scene is refused")
+    {
+        REQUIRE_GPU_ALLOWED();
+        struct Other : ProbeL7
+        {
+        };
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(rhi::toString(backend)));
+            const fs::path file = bakedFileFor(backend, "scene");
+            std::error_code ec;
+            fs::remove(file, ec);
+            // `run` gives --bake-lighting to the application in place of --bake-scene (Keeper::takeOptions) : here, the settings.
+            {
+                char program[] = "game", option[] = "--bake-scene", scene[] = "lit";
+                char *argv[] = {program, option, scene, nullptr};
+                DrivenL7 d(backend, true, 3, argv);
+                d.game.enableBakedLighting();
+                d.game.addScene<Other>("lit");
+                d.steps().start = [file](Scene &s)
+                { bakedScene(s, LightMode::Baked, dynamic_cast<Other *>(&s) != nullptr ? file.string() : ""); };
+                d.start(); // "probe" asked : "lit" started
+                CHECK(d.game.sceneName() == "lit");
+                int frames = 0;
+                while (d.step() && frames < 300)
+                    ++frames;
+                CHECK(frames < 300);
+                CHECK(fs::is_regular_file(file));
+                CHECK(d.game.error().empty());
+            }
+            {
+                char program[] = "game", option[] = "--bake-scene", scene[] = "probe";
+                char *argv[] = {program, option, scene, nullptr};
+                DrivenL7 d(backend, true, 3, argv);
+                d.game.enableBakedLighting();
+                d.steps().start = [](Scene &s) { bakedScene(s, LightMode::Baked, ""); }; // no file
+                d.start();
+                int frames = 0;
+                while (d.step() && frames < 300)
+                    ++frames;
+                INFO("frames ", frames);
+                CHECK(frames < 5); // not the 60 frames of the time limit of --bake-lighting
+                CHECK(d.game.error().find("declares no baked lighting file") != std::string::npos);
+            }
+            {
+                char program[] = "game", option[] = "--bake-scene", scene[] = "cave";
+                char *argv[] = {program, option, scene, nullptr};
+                DrivenL7 d(backend, true, 3, argv);
+                auto created = app::Application::create(d.game.settings());
+                REQUIRE(created.has_value());
+                d.application = std::move(*created);
+                auto attached = d.game.attach(*d.application, "probe");
+                REQUIRE_FALSE(attached.has_value());
+                CHECK((attached.error().code == orosmo::core::ErrorCode::kNotFound));
+                CHECK(attached.error().message.find("cave") != std::string::npos);
+            }
+            fs::remove(file, ec);
         }
     }
 }
