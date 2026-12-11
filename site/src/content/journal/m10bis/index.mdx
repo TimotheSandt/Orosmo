@@ -1,0 +1,138 @@
+---
+title: "M10 bis · Finition du rendu"
+description: "Journal du jalon M10 bis (en cours) : ray tracing matériel, matériaux glTF avancés, profondeur de champ, flou de mouvement, résolution dynamique, FSR1 et SMAA complet, avec images avant / après."
+jalon: M10 bis
+nom: Finition du rendu
+libelle: Synthèse
+ordre: 0
+etat: en cours
+debut: "2026-12-10T04:37:59-05:00"
+maj: 2026-12-11
+enBref:
+  - "Les effets d'appareil photo arrivent : profondeur de champ physique et flou de mouvement par objet."
+  - "La résolution dynamique ajuste la taille de rendu au budget GPU, complétée par la mise à l'échelle FSR1."
+  - "L'anticrénelage SMAA lisse maintenant les diagonales tout en gardant les coins nets, et les projecteurs sont triés en cône."
+  - "Les bases du ray tracing matériel et des matériaux glTF avancés (vernis, tissu, verre) sont posées."
+apercu:
+  avant: ../../../assets/journal/m10bis/l2-dof-avant.webp
+  apres: ../../../assets/journal/m10bis/l2-dof-apres.webp
+  altAvant: "Un sol en damier et cinq blocs colorés à différentes distances : tout est uniformément net du premier plan au fond."
+  altApres: "La même scène avec profondeur de champ : le cube jaune au plan de mise au point reste net, le pilier rouge proche et les blocs lointains deviennent flous."
+  avantNom: Sans flou
+  apresNom: Profondeur de champ
+  legende: "Image du moteur, sans retouche : à droite, la profondeur de champ physique garde le sujet net et floute le premier plan comme l'arrière-plan (lot L2)."
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import l2DofAvant from '../../../assets/journal/m10bis/l2-dof-avant.webp';
+import l2DofApres from '../../../assets/journal/m10bis/l2-dof-apres.webp';
+import l2MbAvant from '../../../assets/journal/m10bis/l2-motion-blur-avant.webp';
+import l2MbApres from '../../../assets/journal/m10bis/l2-motion-blur-apres.webp';
+import l4Avant from '../../../assets/journal/m10bis/l4-dynres-avant.webp';
+import l4Apres from '../../../assets/journal/m10bis/l4-dynres-apres.webp';
+import l4bAvant from '../../../assets/journal/m10bis/l4b-fsr1-avant.webp';
+import l4bApres from '../../../assets/journal/m10bis/l4b-fsr1-apres.webp';
+import l6Avant from '../../../assets/journal/m10bis/l6-smaa-avant.webp';
+import l6Apres from '../../../assets/journal/m10bis/l6-smaa-apres.webp';
+
+## Où en est le jalon
+
+Le jalon **M10 bis** finit le rendu 3D dans le prolongement de [M10](/journal/m10/) (branche `milestone/M10bis`, commencée le 10 décembre 2026). Il apporte le ray tracing matériel, les matériaux glTF avancés, la profondeur de champ, le flou de mouvement, la résolution dynamique, la mise à l'échelle FSR1 et le SMAA complet.
+
+Cinq lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4 et L6), et L4b est en relecture. Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
+
+## Les lots en cours et fusionnés
+
+| Lot | Ce qui change | Comment l'utiliser | Par défaut |
+| --- | --- | --- | --- |
+| [L1](/journal/m10bis/l1-ray-queries/) *(PR #96, fusionné)* | Ray tracing matériel (*ray queries*, BLAS et TLAS) depuis un shader de calcul ou de fragment sous Vulkan | `DeviceDesc::enableRayQuery`, puis `Capabilities::rayQuery` ; dans le shader, `#extension GL_EXT_ray_query` | éteint |
+| [L2](/journal/m10bis/l2-profondeur-flou/) *(PR #101, fusionné)* | Profondeur de champ (*depth of field*) physique et flou de mouvement (*motion blur*) par objet | `rd::addCameraEffects(renderer, *post)`, puis `setEnabled(true)` | éteint |
+| [L3](/journal/m10bis/l3-materiaux-gltf/) *(PR #97, fusionné)* | Lecture, export et compilation des matériaux glTF avancés (*clearcoat*, *sheen*, *transmission*, *volume*, *ior*), parallaxe et `emissiveLighting` en fichier d'objet | `as::loadGltf(...)` ou clés `material.*` dans `*.object.json` | données seules (rendu en L8 et L9) |
+| [L4](/journal/m10bis/l4-resolution-dynamique/) *(PR #102, fusionné)* | Résolution dynamique (*dynamic resolution*) pilotée par le temps GPU, sans oscillation | `rd::DynamicResolution::create({...})`, `beginFrame` / `endFrame` | éteint (échelle 1,0) |
+| [L4b](/journal/m10bis/l4b-fsr1/) *(PR #118, en relecture)* | Mise à l'échelle AMD FSR1 (EASU + RCAS) pour des contours nets à échelle réduite | `enableFsr1(renderer, context)` | copie bilinéaire |
+| [L6](/journal/m10bis/l6-smaa-cone/) *(PR #100, fusionné)* | SMAA complet (diagonales, coins, seuil guidé par la profondeur) et tri en cône des projecteurs en *forward+* | `aa.select(rd::AntiAliasingMode::kSmaa)` ou `--aa smaa` ; cône automatique | anticrénelage éteint ; cône toujours actif |
+
+## Les lots en images
+
+Toutes les comparaisons ci-dessous sont des captures directes du moteur, sans retouche, avec la même caméra et les mêmes objets. Glissez le séparateur pour comparer « avant » (à gauche) et « après » (à droite).
+
+### L2 · Profondeur de champ et flou de mouvement
+
+Le flou de profondeur reproduit une lentille mince : le sujet au point reste net tandis que le premier plan déborde légèrement et que l'arrière-plan s'adoucit. Le flou de mouvement étire uniquement les objets qui se déplacent, proportionnellement à leur vitesse et à l'ouverture de l'obturateur. [Lire la page du lot L2](/journal/m10bis/l2-profondeur-flou/).
+
+<Comparaison
+  avant={l2DofAvant}
+  apres={l2DofApres}
+  altAvant="Un sol en damier et cinq blocs colorés à différentes distances : tout est net."
+  altApres="La même scène : le cube jaune au centre reste net, le pilier rouge au premier plan et les blocs au fond sont flous."
+  avantNom="Sans flou"
+  apresNom="Profondeur de champ"
+>
+  Lot L2 : profondeur de champ physique, mise au point sur le cube jaune (Vulkan, 960 × 540).
+</Comparaison>
+
+<Comparaison
+  avant={l2MbAvant}
+  apres={l2MbApres}
+  altAvant="La même scène de blocs colorés : le cube blanc en bas à gauche est net."
+  altApres="Le cube blanc en mouvement laisse une traînée horizontale tandis que les objets immobiles restent nets."
+  avantNom="Sans flou"
+  apresNom="Flou de mouvement"
+>
+  Lot L2 : flou de mouvement par objet sur le cube blanc en déplacement (Vulkan, 960 × 540).
+</Comparaison>
+
+### L4 · Résolution dynamique
+
+Quand le GPU manque de temps, la scène est rendue plus petite puis agrandie à la taille de l'écran ; quand la charge baisse, l'échelle remonte sans faire de va-et-vient. [Lire la page du lot L4](/journal/m10bis/l4-resolution-dynamique/).
+
+<Comparaison
+  avant={l4Avant}
+  apres={l4Apres}
+  altAvant="Un pilier rouge et trois cubes sur un sol en damier, rendus à pleine résolution : contours et damier nets."
+  altApres="La même scène rendue à demi-résolution puis agrandie en bilinéaire : contours et damier plus doux."
+  avantNom="Échelle 1,0"
+  apresNom="Échelle 0,5 (bilinéaire)"
+>
+  Lot L4 : scène rendue à pleine taille puis à l'échelle 0,5 agrandie par copie bilinéaire (Vulkan, 960 × 540).
+</Comparaison>
+
+### L4b · Mise à l'échelle FSR1
+
+Le mode `fsr1` remplace la copie bilinéaire par l'algorithme AMD FidelityFX Super Resolution 1 (EASU + RCAS) pour retrouver des contours nets quand la scène est rendue à échelle réduite. [Lire la page du lot L4b](/journal/m10bis/l4b-fsr1/).
+
+<Comparaison
+  avant={l4bAvant}
+  apres={l4bApres}
+  altAvant="Scène rendue à 50 % et agrandie en bilinéaire : les bords des cubes et du panneau en damier noir et blanc sont flous."
+  altApres="La même image agrandie par FSR1 : les arêtes du pilier, des cubes et du damier noir et blanc sont nettement plus précises."
+  avantNom="Bilinéaire (50 %)"
+  apresNom="FSR1 (50 %)"
+>
+  Lot L4b : agrandissement depuis 50 % vers 1920 × 1080, bilinéaire contre FSR1 (Vulkan).
+</Comparaison>
+
+### L6 · SMAA complet
+
+Le SMAA suit désormais les diagonales et préserve les coins nets. [Lire la page du lot L6](/journal/m10bis/l6-smaa-cone/).
+
+<Comparaison
+  avant={l6Avant}
+  apres={l6Apres}
+  altAvant="Détail agrandi des maisons de la vallée avec l'ancien SMAA : les toits en pente montrent des marches d'escalier et les fenêtres s'arrondissent."
+  altApres="Même détail avec le SMAA complet : les arêtes diagonales des toits sont lissées et les coins des fenêtres restent nets."
+  avantNom="SMAA avant L6"
+  apresNom="SMAA complet (L6)"
+>
+  Lot L6 : extrait agrandi de la scène *valley* avec `--aa smaa` (OpenGL, 1280 × 720).
+</Comparaison>
+
+## Ce qui reste
+
+Le jalon M10 bis se poursuit avec les lots suivants :
+
+- **L5 · Transparence sans tri (*OIT*, *weighted blended order-independent transparency*)** : afficher des surfaces transparentes qui se chevauchent sans devoir trier chaque triangle.
+- **L7 · Tracé logiciel sur GPU (*software ray tracing*)** : une structure accélératrice (BVH) partagée avec les *lightmaps* pour permettre le lancer de rayons même sur les machines sans ray tracing matériel.
+- **L8 · Matériaux avancés (vernis, tissu, parallaxe)** : rendu dans les shaders du vernis (*clearcoat*), du reflet de tissu (*sheen*) et du relief simulé par carte de hauteur (*parallax occlusion mapping*).
+- **L9 · Transmission et volume** : rendu du verre et des matériaux translucides avec réfraction en espace écran (*screen-space refraction*) et absorption dans l'épaisseur.
+- **L10 à L19** : sorties auxiliaires (AOV) et éclairage global des objets instanciés (L10), finitions des ombres comme le fondu entre cascades et les ombres de contact (L11), éclairage global à plusieurs grilles et cascades autour de la caméra (L12), mise à l'échelle temporelle TAAU maison (L13), traceur GPU optionnel pour les *lightmaps* (L14), passe de performance et budgets mesurés au repos (L15), nettoyage du code (L16), revue de la documentation et schémas (L17), emballage de la démo (L18) et validation finale (L19).

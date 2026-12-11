@@ -1,0 +1,71 @@
+---
+title: "M10 bis · L6 : SMAA complet et cône des projecteurs"
+description: "Lot L6 du jalon M10 bis : anticrénelage SMAA complet (diagonales, coins nets, seuil guidé par la profondeur) et tri en cône des projecteurs dans le forward+."
+jalon: M10 bis
+lot: L6
+libelle: "L6 · SMAA et cône des projecteurs"
+ordre: 6
+etat: fusionné
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avant from '../../../assets/journal/m10bis/l6-smaa-avant.webp';
+import apres from '../../../assets/journal/m10bis/l6-smaa-apres.webp';
+
+Lot fusionné dans `milestone/M10bis` le 2026-12-10 (PR #100).
+
+## Ce qui change
+
+Ce lot complète deux parties du rendu déjà présentes dans Orosmo :
+
+- **Anticrénelage SMAA complet** (*Enhanced Subpixel Morphological Antialiasing*, Jimenez et al.). Jusqu'ici, le SMAA d'Orosmo ne repérait que les lignes horizontales et verticales : une arête à 45° ressemblait à une suite de petites marches d'un pixel, à peine adoucies. Il suit maintenant l'algorithme complet :
+  - **diagonales** : sur une arête à 40°, l'écart à une image suréchantillonnée est divisé par cinq (**0,102 → 0,021**) ;
+  - **coins** : la détection d'arrondi préserve les angles nets d'un carré ou d'une fenêtre (écart **14,2 → 3,5**) ;
+  - **seuil guidé par la profondeur** (*predicated thresholding*) : une option qui s'appuie sur la profondeur de la scène pour éviter de lisser de faux contours à l'intérieur d'une texture plane.
+- **Projecteurs mieux rangés en *forward+*** (*spot light cone culling*). Dans le découpage de la scène en cellules (*clusters*), un projecteur (*spot light*) n'est plus rangé comme une grande sphère, mais seulement dans les cellules que son cône peut atteindre :
+  - un projecteur étroit de **12°** ne touche plus que **113 clusters au lieu de 2 567**, sans aucune différence sur l'image ;
+  - avec **64 projecteurs**, chaque *cluster* contient en moyenne **0,7 lumière au lieu de 8,6** ;
+  - sur **4 000 cas** vérifiés par force brute, aucune boîte éclairée n'est oubliée.
+
+## Comment s'en servir
+
+Le SMAA complet est utilisé automatiquement dès que le mode SMAA est choisi :
+
+```cpp
+aa.select(rd::AntiAliasingMode::kSmaa);   // ou --aa smaa dans la démo
+```
+
+Pour activer le seuil guidé par la profondeur (éteint par défaut) : `aa.smaa->settings().predication = true;` (avec `renderer.setDepthAsTextureEnabled(true)`). Le tri en cône des projecteurs est toujours actif en *forward+*, sans réglage à ajouter. Guide : [Anticrénelage](/guides/rendu-3d/anticrenelage/).
+
+## Avant et après
+
+Sans anticrénelage, l'image reste identique octet pour octet. Avec `--aa smaa` sur la scène *valley*, les arêtes inclinées des toits perdent leur effet d'escalier et les coins des fenêtres restent nets.
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Détail agrandi des maisons de la vallée avec l'ancien SMAA : les toits en diagonale montrent des marches de pixels et les petites fenêtres sont légèrement arrondies."
+  altApres="Le même détail avec le SMAA complet : les lignes diagonales des toits sont plus lisses et les coins des fenêtres restent nets."
+  avantNom="SMAA avant L6"
+  apresNom="SMAA complet (L6)"
+>
+  Détail agrandi de la scène *valley* (`--aa smaa`) : ancien SMAA à gauche, SMAA complet à droite. OpenGL, 1280 × 720.
+</Comparaison>
+
+## Performances
+
+Mesures indicatives (Intel Arc intégré, Mesa 26.1.6, GPU partagé) :
+
+- **SMAA complet** sur une image de 1080 × 1080 entièrement couverte de contours (pire cas) : passe d'environ **2,0 à 2,5 ms** (+ 25 %).
+- **Forward+ (64 lumières)** : 0,32 ms avec les projecteurs contre 0,38 ms avec des ponctuelles de mêmes sphères sous Vulkan (1,17 ms contre 1,43 ms sous OpenGL).
+
+## Limites
+
+- **SMAA 1x sans tables précalculées (G1040)** : les aires sont calculées directement dans le shader ; les modes temporels ou multi-échantillons (T2x, S2x, 4x) ne sont pas présents, et une arête exactement à 45° est mélangée à 25 % comme dans l'algorithme de référence.
+- **Seuil guidé par la profondeur (G1041)** : désactivé par défaut et exige une profondeur échantillonnable ; la profondeur ne contient que les objets opaques (pas les transparents), et le réglage n'est pas encore exposé dans l'API simple ni dans la démo.
+- **Test cône contre sphère du cluster (G1042)** : chaque cellule de la grille est testée via sa sphère englobante (conservatif : aucune lumière oubliée, mais un *cluster* lointain très allongé peut parfois garder un projecteur qui passe juste à côté).
+- **Vues de debug cascades et clusters (G1043)** : reportées après la fusion de M10 L7c-1 pour éviter un conflit sur `debug_view`.
+- **Mesures sur GPU partagé (G1044)** : coûts mesurés sur une seule machine pendant que d'autres lots tournaient ; remesure prévue en L15.
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
