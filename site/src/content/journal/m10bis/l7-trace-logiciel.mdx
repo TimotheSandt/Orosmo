@@ -1,0 +1,56 @@
+---
+title: "M10 bis · L7 : tracé de rayons logiciel sur GPU"
+description: "Lot L7 du jalon M10 bis : le lancer de rayons fonctionne aussi sans ray tracing matériel, grâce à un parcours de BVH en shader de calcul, avec RayTracingScene et ray_query.glsl."
+jalon: M10 bis
+lot: L7
+libelle: "L7 · Tracé de rayons logiciel"
+ordre: 7
+etat: fusionné
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avant from '../../../assets/journal/m10bis/l7-rayons-avant.webp';
+import apres from '../../../assets/journal/m10bis/l7-rayons-apres.webp';
+
+Lot fusionné dans `milestone/M10bis` (PR #124). Suite du [ray tracing matériel (lot L1)](/journal/m10bis/l1-ray-queries/).
+
+## Ce qui change
+
+Le lot L1 donnait accès aux ray queries matérielles, seulement sous Vulkan et sur les GPU qui les ont. Le lot L7 ajoute un chemin **logiciel** : le même tracé de rayons, calculé par un shader de calcul (*compute shader*), qui marche aussi sous OpenGL 4.3 et sur les GPU sans ray tracing.
+
+- **Une BVH partagée** (*bounding volume hierarchy*, la structure qui range les triangles pour trouver vite celui qu'un rayon touche). C'est celle du traceur des *lightmaps* : elle est construite avec le même code, et les sommes de contrôle des lightmaps n'ont pas changé. Elle est à deux niveaux : une BVH par maillage, et une BVH de boîtes au-dessus des instances.
+- **`ray_query.glsl`** : un seul fichier d'inclusion, deux implémentations. Le shader appelle `rtTraceClosest` (impact le plus proche) ou `rtTraceAny` (un impact quelconque, pour les ombres), et le même code tourne en matériel (`GL_EXT_ray_query`) ou en logiciel (parcours dans des storage buffers, pile bornée à 64 entrées).
+- **`RayTracingScene`** : la scène de rayons, faite de maillages et d'instances (`addMesh`, `addInstance`, `setTransform`, `commit`). Elle lit `Capabilities` et choisit seule la voie matérielle ou logicielle.
+- **Repli au choix** (`RayTracingFallback`) : `kSoftware` (par défaut), `kDisable` (l'effet se retire, un avertissement est journalisé) ou `kCustom` (le plugin fournit son propre repli).
+
+Les deux chemins donnent le même résultat : même distance, même instance, même triangle, mêmes coordonnées barycentriques, aux arrondis près.
+
+## À qui ça sert
+
+Rien n'est branché dans le moteur, la démo ou l'application (G1110) : sans `RayTracingScene`, rien ne change. Ce lot est une brique pour les plugins et les addons (ombres, occlusion ambiante, voxels), qui sont écrits à part. Le guide de l'addon est sur la page [Tracé de rayons dans un plugin](/guides/avance/trace-de-rayons/) de la documentation.
+
+Pour forcer le logiciel sur une machine qui a le matériel : `RayTracingSceneDesc::allowHardware = false`.
+
+## Avant et après
+
+Image du test du lot : une scène (sol, deux boîtes, une sphère de 16 128 triangles) rendue en compute sous OpenGL avec le chemin logiciel, 320 × 200, même caméra. À gauche, l'éclairage direct seul ; à droite, avec une ombre du soleil par `rtTraceAny` et une occlusion ambiante par 16 rayons courts par pixel. Les quatre chemins testés (`opengl-software`, `vulkan-software`, `vulkan-rq-hardware`, `vulkan-rq-software`) donnent la même image (aucun pixel au-delà de 24 / 255, écart moyen 0).
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Un sol gris, un cube orange, un cube vert et une sphère bleue sous un ciel dégradé : les objets semblent posés sans ancrage, sans ombre."
+  altApres="La même scène : le cube orange, le cube vert et la sphère projettent leur ombre à droite, et un assombrissement léger apparaît à leur base."
+  avantNom="Éclairage direct seul"
+  apresNom="Ombres et occlusion par rayons"
+  pixels
+>
+  Test du lot (OpenGL, tracé logiciel, 320 × 200), image agrandie sans lissage.
+</Comparaison>
+
+## Coût et limites
+
+- **Coût mesuré** (indicatif, Intel Arc, 16 142 triangles, 1,15 million de rayons : primaires, ombre et 16 d'occlusion) : logiciel **2,0 à 3,2 ms**, matériel **17 à 17,4 ms** sous Vulkan. Sur ce GPU et ce pilote, le matériel est donc plus lent que le logiciel (G1114) : c'est pourquoi `allowHardware = false` existe. À remesurer lors de la passe de performance (lot L15).
+- Triangles tous opaques, vus des deux côtés (G1105) ; maillages immuables, seules les instances bougent (G1106) ; BVH binaire simple, parcours correct mais non optimisé (G1108).
+- Sur lavapipe en vecteurs de 128 bits, la construction matérielle plante dans le pilote (G1095, G1109) : seul le chemin logiciel y est testé.
+- Vérifié sous Linux seulement ; Windows et macOS par la CI, Metal natif non écrit (G1112).
