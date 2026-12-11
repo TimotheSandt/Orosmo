@@ -228,4 +228,40 @@ TEST_SUITE("app/simple/gpu")
             CHECK(d.application->globalIllumination() == nullptr);
         }
     }
+
+    TEST_CASE("M10-L6b enableGlobalIllumination : in a still scene the probes stop capturing once converged (on change, the default)")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(rhi::toString(backend)));
+            DrivenL6 d(backend);
+            d.game.enableGlobalIllumination(GlobalIlluminationQuality::High);
+            d.steps().start = [](Scene &scene) { wallScene(scene, true, true); };
+            d.start();
+            orosmo::renderer::GiFeature *gi = d.application->globalIllumination();
+            REQUIRE(gi != nullptr);
+            CHECK((gi->settings().updateMode == orosmo::renderer::GiUpdateMode::kOnChange));
+            d.picture(1); // la scène donne sa grille
+            orosmo::renderer::GiSettings settings = gi->settings();
+            settings.convergencePasses = 6; // phase courte pour le test (75 sondes, 16 par image)
+            REQUIRE(gi->setSettings(settings).has_value());
+            int frames = 0;
+            do
+            {
+                d.picture(1);
+                ++frames;
+            } while (gi->stats().updating && frames < 200);
+            INFO("asleep after " << frames << " pictures");
+            CHECK_FALSE(gi->stats().updating); // le résumé de la scène de l'API simple est stable d'une image à l'autre
+            const std::uint64_t updates = gi->stats().probeUpdates;
+            const auto still = d.picture(5);
+            CHECK(gi->stats().probesCaptured == 0);
+            CHECK(gi->stats().reflectionsCaptured == 0);
+            CHECK(gi->stats().probeUpdates == updates);
+            CHECK(largestDifferenceL6(still, d.picture(1)) == 0);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
 }

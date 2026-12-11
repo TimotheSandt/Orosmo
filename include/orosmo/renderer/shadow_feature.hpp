@@ -152,6 +152,9 @@ struct ShadowSettings
     std::uint32_t softSearchSamples = 8;  // 4 à 32
     float softMaxRadius = 8.0f;           // texels de l'atlas, 1 à 32 ; élargit la bande de garde des faces de cube (pointShadowGuardTexels)
     bool softRotate = true;               // disque tourné par pixel (bruit fin, lissé par le TAA) ; faux : même motif partout
+
+    // M10 L6b : comparaison exacte (flottants compris), pour ne compter que les vrais changements (`lightingRevision`).
+    friend bool operator==(const ShadowSettings &, const ShadowSettings &) noexcept = default;
 };
 
 // M10 L4 : tailles de source par défaut (réglage négatif) : diamètre apparent du soleil (degrés, celui d'Unreal), rayon d'une lampe
@@ -182,6 +185,9 @@ struct LightShadowParams
     // Négatif : par défaut (pcssSourceRadius) ; 0 : ombre nette.
     float sourceRadius = -1.0f;
     float sourceAngle = -1.0f;
+
+    // M10 L6b : comparaison exacte (flottants compris), pour ne compter que les vrais changements (`lightingRevision`).
+    friend bool operator==(const LightShadowParams &, const LightShadowParams &) noexcept = default;
 };
 
 // Compteurs de la dernière image (outils de debug, mesures du cache).
@@ -231,6 +237,10 @@ class ShadowFeature : public RenderFeature
     // A61 C : atlas, cache et passes que le plan de l'image demande (cache statique, copies, atlas) ; un cache d'ombres stable
     // garde le graphe, une vue à redessiner ou à recopier le reconstruit.
     std::optional<std::uint64_t> passSignature() const override;
+    // M10 L6b : change quand `setSettings` ou `setLightParams` change vraiment une valeur (comparaison exacte, après les bornes de
+    // `setSettings`) ; réappliquer les mêmes réglages à chaque image le laisse tel quel (les captures de l'éclairage global lisent les
+    // ombres : un compteur qui avance réveille les sondes).
+    std::uint64_t lightingRevision() const noexcept override { return revision_; }
 
     // Lumières lues à chaque image (mobilité, mode, position, direction) ; non possédé.
     void setLights(const LightManager *lights) noexcept { lights_ = lights; }
@@ -465,6 +475,7 @@ class ShadowFeature : public RenderFeature
     ShadowSettings settings_;
     const LightManager *lights_ = nullptr;
     std::map<std::size_t, LightShadowParams> params_;
+    std::uint64_t revision_ = 0; // M10 L6b : lightingRevision
     std::vector<Light> previousLights_;
     std::vector<ShadowStatus> statuses_;
 
