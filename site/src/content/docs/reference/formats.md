@@ -54,22 +54,43 @@ Format binaire du moteur, produit par `bakePrimitive` et `writeBakedMesh`, relu 
 
 | Zone | Contenu |
 |---|---|
-| En-tête | Signature `OMSH`, version `u32` (1), nombre de primitives `u32`. |
-| Par primitive | Matériau (`i32`), bornes (6 `float32`), nombre de sommets, masque d'attributs, liste des LOD (nombre d'indices de chacun), flux de sommets, indices `u32` de chaque LOD. |
+| En-tête | Signature `OMSH`, version `u32` (2 ; la version 1 reste lisible), nombre de primitives `u32`. |
+| Par primitive | Matériau (`i32`), bornes (6 `float32`), nombre de sommets, masque d'attributs (bit 8, version 2 : uv1 en `unorm16`), liste des LOD (nombre d'indices de chacun), flux de sommets, indices `u32` de chaque LOD. |
 
 | Attribut | Quantifié (défaut) | Non quantifié |
 |---|---|---|
 | Positions | 3 x `float32` | 3 x `float32` |
 | Normales, tangentes | 4 x `snorm16` (`w` des tangentes = signe) | `float32` |
-| UV | 2 x `half` | 2 x `float32` |
+| uv0 | 2 x `half` | 2 x `float32` |
+| uv1 (UV2 des lightmaps) | 2 x `unorm16` si tout est dans [0, 1], sinon 2 x `half` (toujours `half` en version 1) | 2 x `float32` |
 | Couleurs | 4 x `unorm8` | 4 x `unorm8` |
 | Articulations, poids | 4 x `u16`, 4 x `unorm16` | idem |
 
-La lecture vérifie les bornes partout : `kParse` (tronqué, mauvaise signature, indices hors bornes), `kVersionMismatch` (version inconnue). Limites : bibliothèque seulement, pas d'exécutable de cuisson ; LOD guidés par les positions et partageant les sommets du LOD 0 ; peaux non reconstruites ; flottants IEEE supposés.
+La lecture vérifie les bornes partout : `kParse` (tronqué, mauvaise signature, indices hors bornes, bit 8 en version 1), `kVersionMismatch` (version inconnue). Les `.asset` compilés passent eux aussi en version 2 (sections `MESH` en `.omesh` version 2 ; un objet statique y a ses UV2 générées) ; la version 1 reste lisible. Limites : bibliothèque seulement, pas d'exécutable de cuisson ; LOD guidés par les positions et partageant les sommets du LOD 0 ; peaux non reconstruites ; flottants IEEE supposés.
 
 ## LUT .cube
 
 `renderer::parseCubeLut(text)` lit le format Adobe/Resolve `.cube` : `LUT_3D_SIZE N` (entre 2 et 256), puis N³ lignes `r g b`. `TITLE`, `DOMAIN_MIN`/`DOMAIN_MAX` (0 et 1 seulement) et les commentaires `#` sont acceptés. Une LUT 1D (`LUT_1D_SIZE`) est refusée (`kUnsupported`) ; une taille manquante ou hors bornes, une ligne illisible ou un mauvais nombre de couleurs donnent `kInvalidArgument`. Voir [HDR et post-traitement](/guides/rendu-3d/post-traitement/).
+
+## .oglight
+
+Éclairage précalculé d'une scène (« OGBL »), écrit par la cuisson et relu sans calcul : voir
+[Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/). Le moteur écrit la **version 2** et lit les versions 1 et 2.
+
+La version 2 est un conteneur à sections, avec un CRC-32 par section :
+
+| Section | Contenu |
+|---|---|
+| `OGIV` | la grille de sondes (0 ou 1) |
+| `OGIR` | une sonde de reflet par section |
+| `LMPG` | une page de lightmap par section : côté, format (1 = RGBA16F), texels en demi-flottants |
+| `LMOB` | par objet cuit : sa page et son `scaleOffset` (UV de la page = UV2 × xy + zw) |
+| `SCNH` | empreinte de la scène : par objet, hachage de la géométrie, transformation, échelle et résolution |
+
+`LMPG`, `LMOB` et `SCNH` vont ensemble. Un fichier abîmé (CRC), tronqué ou incohérent est refusé (`kParse`), une version plus
+récente aussi (`kVersionMismatch`). Deux écritures des mêmes données donnent les mêmes octets. Un fichier dont l'empreinte ne
+correspond pas à la scène reste lisible : ses lightmaps ne sont pas utilisées (`renderer::applyLightmaps`), un avertissement le dit.
+Pas de compression.
 
 ## Autres formats
 

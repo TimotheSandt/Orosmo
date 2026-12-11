@@ -10,11 +10,16 @@
 #include "../include/orosmo/lights.glsl"
 #include "frame_data.glsl"
 #include "light_block.glsl"
+#include "area_lights.glsl"
 #ifdef OROSMO_FORWARD_PLUS
 #include "clusters.glsl"
 #endif
 // REN-21 : sorties auxiliaires (macros OROSMO_AOV_* : aovShaderDefines) ; sans elles, rien de plus que la couleur.
 #include "aov.glsl"
+#ifdef OROSMO_GI
+// M10 L6 (REN-15) : éclairage global par sondes (GiFeature) : l'ambiante devient l'irradiance de la grille, reflet des sondes.
+#include "gi.glsl"
+#endif
 #ifdef OROSMO_AOV_NORMALS
 #include "../include/orosmo/coords.glsl"
 #endif
@@ -40,6 +45,10 @@ layout(location = 5) in vec4 previousClip;
 layout(location = 6) flat in uint objectId;
 #endif
 #include "shadow_flags.glsl" // API-24 : entrée lue même sans ombres (validation Vulkan)
+#ifdef OROSMO_LIGHTMAP
+// M10 L7c-6 (REN-16) : lightmap cuite du dessin (LightmapFeature) : elle remplace l'ambiante et la grille de l'éclairage global.
+#include "lightmap.glsl"
+#endif
 
 layout(location = 0) out vec4 FragColor;
 
@@ -66,7 +75,7 @@ layout(set = 0, binding = 0, std140) uniform CamBlock
     mat4 matrix;
 } camera;
 
-// REN-06 à REN-08 : ombres (variante OROSMO_SHADOWS : groupe 1, bindings 6 et 7, voir shadow_receiver.glsl). Sans elle : 1.
+// REN-06 à REN-08 : ombres (variante OROSMO_SHADOWS : groupe 1, bindings 6 à 8, voir shadow_receiver.glsl). Sans elle : 1.
 #ifdef OROSMO_SHADOWS
 #include "shadow_receiver.glsl"
 #else
@@ -116,19 +125,89 @@ vec4 lightContribution(int i)
         // Positions des lumières en coordonnées monde, ramenées dans l'espace des shaders (rendu relatif à la caméra, REN-02).
         vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
         const bool spot = lght.type == 4;
-        // REN-08 : ombre du projecteur (1 sans OROSMO_SHADOWS ou sans vue d'ombre pour cette lumière).
-        const float shadow = spot ? orosmoLightShadow(i, crntPos, normalize(normal), vec3(0.0f), camera.position) : 1.0f;
+        // REN-08, REN-09 : ombre du projecteur ou de la ponctuelle (1 sans OROSMO_SHADOWS ou sans vue d'ombre pour cette lumière).
+        const float shadow = orosmoLightShadow(i, crntPos, normalize(normal), vec3(0.0f), camera.position);
         return vec4(localLightRadiance(lght.position - offset, lght.color, lght.strength, lght.a, lght.b, crntPos, normal, camera.position,
                                        spot ? 64.0f : 16.0f, lght.direction, lght.outerCone, lght.innerCone, spot) *
                         shadow,
                     0.0f);
     }
+    if (isAreaLight(lght.type))
+    {
+        // REN-42 : diffus exact (facteur de forme) + spéculaire de Phong 0,5 cos^16 intégré sur la surface, approché par le lobe GGX
+        // de même largeur (rugosité 0,58) : 1 / 17 de l'intégrale LTC normalisée. Ombre : projecteur au centre (ShadowFeature).
+        vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
+        vec3 center = lght.position - offset;
+        float window = areaLightWindow(lght, center, crntPos);
+        if (window <= 0.0f)
+        {
+            return vec4(0.0f);
+        }
+        vec3 n = normalize(normal);
+        float formFactor;
+        float specular;
+        vec2 magnitude;
+        areaLightIntegrals(lght, center, crntPos, n, normalize(camera.position - crntPos), 0.58f, formFactor, specular, magnitude);
+        const float shadow = orosmoLightShadow(i, crntPos, n, vec3(0.0f), camera.position);
+        return vec4(lght.color * lght.strength * window * (formFactor + specular / 17.0f) * shadow, 0.0f);
+    }
     return vec4(0.0f);
 }
 
+#ifdef OROSMO_GI
+// Reflet des sondes de reflet pour un dessin réglé par Mesh::setSurface (rugosité, métal : bit 1 de shadowFlags, octets 1 et 2),
+// pondéré par la part spéculaire (approximation de Karis, comme le SSR sans IBL) ; rien pour les autres dessins.
+vec3 giSurfaceReflection(vec3 base, vec3 n, vec3 toEye)
+{
+    if ((shadowFlags & 2u) == 0u)
+    {
+        return vec3(0.0f);
+    }
+    float roughness = float((shadowFlags >> 8) & 255u) / 255.0f;
+    float metal = float((shadowFlags >> 16) & 255u) / 255.0f;
+    float cover;
+    vec3 probe = giReflection(crntPos, reflect(-toEye, n), roughness, cover);
+    vec3 f0 = mix(vec3(0.04f), base, metal);
+    return probe * cover * giEnvBrdfApprox(f0, roughness, max(dot(n, toEye), 1e-4f));
+}
+#endif
+
 vec4 fillRender()
 {
+#ifdef OROSMO_GI
+    // Dans la grille, l'ambiante est remplacée par la lumière indirecte captée par les sondes (fondu vers l'ambiante au bord).
+    vec3 giN = normalize(normal);
+    vec3 giToEye = normalize(camera.position - crntPos);
+    float giWeight;
+#ifdef OROSMO_LIGHTMAP
+    // Un dessin avec lightmap ne lit pas la grille (jamais les deux sur un même pixel).
+    vec3 giLight;
+    vec4 l;
+    if (orosmoLightmap(giLight))
+    {
+        giWeight = 1.0f; // comme mesh_pbr.frag : jamais lu indéfini
+        l = vec4(giLight, 1.0f);
+    }
+    else
+    {
+        giLight = giIrradiance(crntPos, giN, giToEye, giWeight);
+        l = vec4(mix(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, giLight, giWeight), 1.0f);
+    }
+#else
+    vec3 giLight = giIrradiance(crntPos, giN, giToEye, giWeight);
+    vec4 l = vec4(mix(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, giLight, giWeight), 1.0f);
+#endif
+#else
     vec4 l = vec4(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, 1.0f);
+#ifdef OROSMO_LIGHTMAP
+    // La lightmap contient le ciel (ambiante comprise) : elle remplace l'ambiante.
+    vec3 lightmapLight;
+    if (orosmoLightmap(lightmapLight))
+    {
+        l = vec4(lightmapLight, 1.0f);
+    }
+#endif
+#endif
 #ifdef OROSMO_FORWARD_PLUS
     const uint cluster = clusterIndexAt(crntPos);
 #ifdef OROSMO_CLUSTER_DEBUG
@@ -147,9 +226,16 @@ vec4 fillRender()
 #endif
 
 #ifdef OROSMO_TEXTURED
-    return vec4(texture(albedo, uv).rgb, 1.0f) * l;
+    vec3 base = texture(albedo, uv).rgb;
 #else
-    return vec4(color, 1.0f) * l;
+    vec3 base = color;
+#endif
+#ifdef OROSMO_GI
+    vec4 lit = vec4(base, 1.0f) * l;
+    lit.rgb += giSurfaceReflection(base, giN, giToEye);
+    return lit;
+#else
+    return vec4(base, 1.0f) * l;
 #endif
 }
 
@@ -162,7 +248,8 @@ void writeAovs()
     aovNormals = octEncode(normalize(normal));
 #endif
 #ifdef OROSMO_AOV_MATERIAL
-    aovMaterial = vec2(0.5, 0.0); // rugosité, métal : constantes du matériau par défaut (pas de PBR avant REN-09)
+    // Rugosité, métal : ceux du dessin (Mesh::setSurface : bit 1 de shadowFlags, octets 1 et 2), sinon (0,5 ; 0) comme avant.
+    aovMaterial = (shadowFlags & 2u) != 0u ? vec2(float((shadowFlags >> 8) & 255u), float((shadowFlags >> 16) & 255u)) / 255.0 : vec2(0.5, 0.0);
 #endif
 #ifdef OROSMO_AOV_OBJECT_ID
     aovObjectId = objectId;

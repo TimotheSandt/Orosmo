@@ -70,9 +70,9 @@ class RenderGraphBuilder
     }
 
     // Ajoute une liaison au groupe 0 de l'image (caméra 0, lumières 1, FrameData 2 sont au renderer ; liaisons
-    // kFirstFeatureFrameBinding à 7 : plugins). Liée à la passe de scène et à toute passe qui utilise `ctx.frame()->group`, pour
-    // cette image. Refusée (kInvalidArgument) hors de [kFirstFeatureFrameBinding, rhi::kBindingsPerGroup), déjà prise, ou sans
-    // renderer qui l'accepte. Exemple : les tampons de clusters du forward+ (liaisons 3 et 4).
+    // kFirstFeatureFrameBinding à rhi::kBindingsPerGroup - 1, soit 15 depuis M10 L6 : plugins). Liée à la passe de scène et à toute passe
+    // qui utilise `ctx.frame()->group`, pour cette image. Refusée (kInvalidArgument) hors de [kFirstFeatureFrameBinding,
+    // rhi::kBindingsPerGroup), déjà prise, ou sans renderer qui l'accepte. Exemple : les tampons de clusters du forward+ (liaisons 3 et 4).
     static constexpr std::uint32_t kFirstFeatureFrameBinding = 3;
     core::Result<> addFrameBinding(const rhi::BindGroupEntry &entry)
     {
@@ -93,6 +93,24 @@ class RenderGraphBuilder
         }
         frameBindings_->push_back(entry);
         return {};
+    }
+
+    // M10 L3 : vrai si un plugin déclaré avant celui-ci a ajouté la liaison `binding` au groupe 0 de l'image (`addFrameBinding`,
+    // ex. l'IBL en 5 à 7) : un effet qui lie `ctx.frame()->group` choisit ainsi la variante de shader qui la lit.
+    bool hasFrameBinding(std::uint32_t binding) const noexcept
+    {
+        if (frameBindings_ == nullptr)
+        {
+            return false;
+        }
+        for (const rhi::BindGroupEntry &existing : *frameBindings_)
+        {
+            if (existing.binding == binding)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Écrire APRÈS la mise à l'échelle (interface, superpositions) : une passe déclarée ici qui écrit `resources().output` suit
@@ -121,6 +139,18 @@ template <typename Handle> constexpr std::uint64_t mixPassSignature(std::uint64_
     return mixPassSignature(mixPassSignature(seed, std::uint64_t{handle.index}), std::uint64_t{handle.generation});
 }
 
+// M10 L6b : résumé de ce que voient les captures d'un plugin (sondes de l'éclairage global) à cette image, calculé par le renderer
+// quand un plugin demande la géométrie (`RenderFeature::wantsSceneGeometry`) et donné à `RenderFeature::observeScene`. Même valeur
+// d'une image à l'autre tant que rien de capté ne change ; la caméra n'y entre pas (transformations en repère monde). Hachages
+// mélangés par `mixPassSignature` : peu coûteux (une valeur par dessin et par lumière), sans invalidation fine.
+struct SceneSignature
+{
+    std::uint64_t geometry = 0; // dessins opaques rejouables : tampons, transformation monde, matériau (groupe, paramètres PBR), lueur
+    std::uint64_t lights = 0;   // lumières, ambiante, état de l'éclairage précalculé (LightManager de l'image)
+    std::uint64_t lighting = 0; // révisions des plugins qui changent l'éclairage capté (`RenderFeature::lightingRevision` : IBL, ombres)
+    friend bool operator==(const SceneSignature &, const SceneSignature &) noexcept = default;
+};
+
 class RenderFeature
 {
   public:
@@ -138,9 +168,22 @@ class RenderFeature
     // REN-19 : vrai si ce plugin veut une caméra décalée d'un sous-pixel à chaque image (suite de Halton du renderer, en mode
     // `JitterMode::kAuto`), comme un mode de mise à l'échelle temporel. Lu à `beginFrame` ; faux par défaut (aucun décalage).
     virtual bool wantsJitter() const noexcept { return false; }
+    // M10 L6 : vrai si ce plugin rejoue la géométrie de l'image dans ses propres vues (`FrameResources::geometry`, ex. les captures
+    // des sondes d'éclairage global). Lu à `beginFrame` ; faux par défaut : le renderer ne garde rien de plus.
+    virtual bool wantsSceneGeometry() const noexcept { return false; }
+    // M10 L6b : compteur qui change quand ce plugin change l'éclairage que les captures d'un autre plugin voient (environnement et
+    // intensités de l'IBL, réglages des ombres). 0 par défaut (aucun effet sur les captures).
+    virtual std::uint64_t lightingRevision() const noexcept { return 0; }
+    // M10 L6b : résumé de la scène captée à cette image (voir SceneSignature), donné avant `prepare` quand un plugin demande la
+    // géométrie. Rien par défaut.
+    virtual void observeScene(const SceneSignature &signature) noexcept { (void)signature; }
     // A75.3 : définitions de préprocesseur que ce plugin demande aux programmes de maillage (ex. OROSMO_FORWARD_PLUS). Réunies par
     // `SceneRenderer::shaderDefines()`, dans l'ordre d'enregistrement des plugins ; aucune par défaut.
     virtual std::vector<Define> shaderDefines() const { return {}; }
+    // M10 L7c-6 : définitions de plus pour les programmes des seuls dessins qui portent une lightmap (`Mesh::setLightmap` et UV2 :
+    // second flux de sommets, emplacement 11), ex. OROSMO_LIGHTMAP de `LightmapFeature`. Réunies par
+    // `SceneRenderer::lightmapShaderDefines()` ; aucune par défaut : aucun dessin ne change de programme.
+    virtual std::vector<Define> lightmapShaderDefines() const { return {}; }
     // A63 : vrai si ce plugin, à cette image, modifie ou échantillonne la couleur de scène après la passe de scène (effets de
     // post-traitement). La scène n'est alors pas dessinée droit dans la sortie : l'effet garde sa place avant la superposition
     // (interface) et la couleur qu'il lit reste échantillonnable. Faux par défaut.

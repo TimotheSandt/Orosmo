@@ -63,7 +63,7 @@ Exemple complet et compilé : `apps/demo/src/Game/Game.cpp` (`Game::createGraphi
 
 - **Handles opaques**, destruction différée ; un handle périmé est refusé, jamais déréférencé. **Erreurs** : `Result<T>`, jamais d'exception.
 - **Pas d'état implicite** : chaque passe déclare ses attachements, chaque pipeline porte tout son état fixe (`PipelineCache` les construit).
-- **Liaison** : trois groupes (0 image, 1 matériau, 2 objet) × 8 liaisons ; OpenGL les aplatit en `groupe × 8 + binding`. Push constants : jusqu'à 128 octets.
+- **Liaison** : trois groupes (0 image, 1 matériau, 2 objet) × 16 liaisons (8 avant M10 L6) ; OpenGL les aplatit avec `rhi::flatBinding` (`groupe × 8 + binding` pour 0 à 7, après l'UBO 24 des push constants pour 8 à 15). Push constants : jusqu'à 128 octets.
 - **Shaders** : GLSL 450 « style Vulkan » dans `shaders/rhi/`, compilés (shaderc) puis traduits (SPIRV-Cross) en GLSL 430 pour OpenGL ; rechargement à chaud : `ShaderLibrary::pollHotReload`.
 - **Repère** (QUESTIONS A26, appliqué en M3) : origine en haut à gauche (ligne 0 = haut, viewport et ciseau depuis le haut), NDC y = +1 en haut, profondeur [0, 1], caméra en reverse-Z. OpenGL l'obtient par `glClipControl` (4.5 ou `GL_ARB_clip_control`).
 - **Capacités optionnelles** : toujours lues dans `Capabilities`, jamais supposées (`rayQuery`, `bindless`, `meshShader`... toutes `false`).

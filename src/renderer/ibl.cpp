@@ -19,20 +19,6 @@ namespace
 
 constexpr float kPi = std::numbers::pi_v<float>;
 
-// Base réelle des harmoniques sphériques d'ordre 2 (même ordre que ibl_common.glsl).
-std::array<float, 9> shBasis(const glm::vec3 &n) noexcept
-{
-    return {0.28209479177f,
-            0.48860251190f * n.y,
-            0.48860251190f * n.z,
-            0.48860251190f * n.x,
-            1.09254843059f * n.x * n.y,
-            1.09254843059f * n.y * n.z,
-            0.31539156525f * (3.0f * n.z * n.z - 1.0f),
-            1.09254843059f * n.x * n.z,
-            0.54627421529f * (n.x * n.x - n.y * n.y)};
-}
-
 glm::vec2 hammersley(std::uint32_t i, std::uint32_t count) noexcept
 {
     std::uint32_t bits = i;
@@ -62,6 +48,20 @@ struct PrefilterBlock
 };
 
 } // namespace
+
+// Base réelle des harmoniques sphériques d'ordre 2 (même ordre que ibl_common.glsl).
+std::array<float, 9> shBasis(const glm::vec3 &n) noexcept
+{
+    return {0.28209479177f,
+            0.48860251190f * n.y,
+            0.48860251190f * n.z,
+            0.48860251190f * n.x,
+            1.09254843059f * n.x * n.y,
+            1.09254843059f * n.y * n.z,
+            0.31539156525f * (3.0f * n.z * n.z - 1.0f),
+            1.09254843059f * n.x * n.z,
+            0.54627421529f * (n.x * n.x - n.y * n.y)};
+}
 
 glm::vec2 equirectUv(const glm::vec3 &d) noexcept
 {
@@ -394,6 +394,7 @@ core::Result<> IblFeature::createStaticResources(ShaderLibrary &library, const s
 
 core::Result<> IblFeature::setEnvironment(const EquirectImage &image)
 {
+    ++revision_; // M10 L6b : même en cas d'échec (une partie a pu changer)
     auto sh = projectEquirect(image);
     if (!sh)
     {
@@ -508,15 +509,26 @@ core::Result<> IblFeature::prefilter(rhi::TextureHandle equirect)
 
 void IblFeature::setIntensity(float diffuse, float specular) noexcept
 {
+    // M10 L6b : mêmes valeurs (comparaison exacte, voulue), rien ne change : la révision reste, les sondes dorment.
+    if (diffuse == settings_.diffuseIntensity && specular == settings_.specularIntensity)
+    {
+        return;
+    }
     settings_.diffuseIntensity = diffuse;
     settings_.specularIntensity = specular;
     paramsDirty_ = true;
+    ++revision_;
 }
 
 void IblFeature::setProbes(const ProbeSet &probes)
 {
+    if (probes == probes_) // M10 L6b : les mêmes sondes ne changent pas la révision
+    {
+        return;
+    }
     probes_ = probes;
     paramsDirty_ = true;
+    ++revision_;
 }
 
 GpuIblBlock IblFeature::gpuBlock() const noexcept

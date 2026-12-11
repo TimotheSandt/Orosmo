@@ -51,6 +51,7 @@
 #include <orosmo/core/time.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/image.hpp>
+#include <orosmo/renderer/lightmap_settings.hpp>
 #include <orosmo/renderer/material.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
@@ -66,8 +67,10 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace orosmo::platform
 {
@@ -78,6 +81,11 @@ namespace orosmo::renderer
 {
 class SceneRenderer;
 class ShadowFeature;
+class SsrFeature;
+class GiFeature;
+class LightmapFeature;
+struct GiSettings;
+struct GiBakeSettings;
 } // namespace orosmo::renderer
 namespace orosmo::ui
 {
@@ -151,6 +159,14 @@ enum class BloomMode : std::uint8_t
     kOn,   // toujours
 };
 
+// M10 L7b : qualité de la cuisson de l'éclairage (`--bake-quality`, `orosmo bake --quality`) ; `bakeSettings` donne les réglages.
+enum class BakeQuality : std::uint8_t
+{
+    kLow,    // 2 rebonds, faces de 16² : un aperçu rapide
+    kMedium, // 4 rebonds, faces de 32² : les réglages par défaut de `renderer::GiBakeSettings`
+    kHigh,   // 8 rebonds, faces de 64² : la version finale
+};
+
 // Usine de périphérique (défaut : `rhi::createDevice`) ; un test la remplace pour provoquer un échec de backend.
 using DeviceFactory = std::function<core::Result<std::unique_ptr<rhi::Device>>(const rhi::DeviceDesc &)>;
 
@@ -218,16 +234,53 @@ struct ApplicationSettings
     // Un `frames` non nul plus petit que `captureFrames` arrête sans capture : `run` rend faux.
     std::filesystem::path captureDirectory;
     std::uint32_t captureFrames = 3;
+    // M10 L7 (REN-16) : --bake-lighting. Vrai : l'application cuit l'éclairage précalculé dès que `bakeLighting` est appelé (l'API
+    // simple l'appelle pour `Scene::bakedLighting`), écrit le fichier puis s'arrête ; sans fenêtre, aucune limite d'images
+    // implicite. Si rien n'est cuit après `kBakeStartFrames` images, échec (`run` rend faux).
+    bool bakeLighting = false;
+    static constexpr std::uint32_t kBakeStartFrames = 60;
+    // M10 L7b : --bake-quality low|medium|high : réglages de la cuisson de `bakeLighting(file)` (voir `bakeSettings`).
+    BakeQuality bakeQuality = BakeQuality::kMedium;
+    // M10 L7c-7 : vrai si --bake-quality est sur la ligne de commande : la qualité des lightmaps est alors celle de l'option
+    // (`lightmapQuality`), à la place des réglages donnés par le programme (`Application::setLightmapSettings`).
+    bool bakeQualityGiven = false;
+
+    // M10 L9 : temps GPU de chaque passe du graphe de l'image, relevés par le Profiler sous `RenderGraph/<passe>`
+    // (`renderer::ProfilerGpuTimerFactory`, installé à la création, retiré à la destruction ; `core::Profiler::Process` après
+    // chaque image). Sans `Capabilities::timestampQueries` : un avertissement, les passes sont mesurées sur le CPU. Faux par défaut.
+    bool gpuTimings = false;
 
     static constexpr std::uint32_t kDefaultHeadlessFrames = 3;
 };
 
 // Options de la ligne de commande comprises par `parseArguments` : --api vulkan|opengl, --strict-backend, --headless,
-// --size WxH, --frames N, --capture DIR, --capture-frames N, --help. Rend faux pour --help (rien d'autre n'est lu après) ;
+// --size WxH, --frames N, --capture DIR, --capture-frames N, --bake-lighting (M10 L7), --bake-quality low|medium|high (M10 L7b),
+// --help. Rend faux pour --help (rien d'autre n'est lu après) ;
 // kInvalidArgument (message qui nomme l'option) pour une option inconnue ou une valeur invalide. Un dossier de capture relatif
 // est rendu absolu par rapport au dossier courant (avant le changement de dossier de `main`).
 core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const char *const *argv);
 std::string usage(std::string_view program);
+// M10 L7b : réglages de cuisson d'une qualité (`GiBakeSettings` : rebonds, résolution des captures).
+renderer::GiBakeSettings bakeSettings(BakeQuality quality);
+// M10 L7c-7 : préréglage des lightmaps d'une qualité de cuisson : low → Preview, medium → Medium, high → High (A138).
+renderer::LightmapQuality lightmapQuality(BakeQuality quality) noexcept;
+
+// M10 L7d : chemin connu d'une lumière, pour le keyframed bake (`Application::bakeLighting(file, settings, path)`) : une ligne
+// brisée parcourue à vitesse constante (abscisse curviligne) : t = 0 au premier point, 1 au dernier ; un aller-retour est le même
+// chemin parcouru de 0 à 1 puis de 1 à 0. Noms : « Follow Path » de Blender (Offset Factor), `SplineAnimate.NormalizedTime`
+// d'Unity.
+struct BakedLightPath
+{
+    scene::Entity light = scene::kNullEntity; // entité avec `LightComponent`, en mode Baked ou Mixed
+    std::vector<core::DVec3> points;          // repère de `World::setPositionNow` (celui du parent de l'entité), 2 au moins
+    std::uint32_t keyframes = 5;              // positions cuites (t = k / (keyframes - 1)), 2 à renderer::kMaxBakedKeyframes
+    // kInvalidArgument : moins de 2 points, point non fini, chemin de longueur nulle, keyframes hors bornes.
+    core::Result<> validate() const;
+    // Point du chemin à t (borné à [0, 1]) : `pathPosition(points, t)`.
+    core::DVec3 positionAt(double t) const noexcept;
+};
+// M10 L7d : point d'une ligne brisée à t ∈ [0, 1] (borné), à vitesse constante ; le premier point (ou 0) sans longueur ou pour NaN.
+core::DVec3 pathPosition(std::span<const core::DVec3> points, double t) noexcept;
 
 // Temps fourni aux rappels (A75.9).
 struct FrameTime
@@ -301,6 +354,80 @@ class Application
     void setBloom(BloomMode mode) noexcept;
     BloomMode bloom() const noexcept;
     bool bloomActive() const noexcept; // appliqué à la dernière image
+    // M10 L3 : réflexions écran (REN-15, `renderer::SsrFeature`). Créées et enregistrées au premier appel, hors d'une image, AVANT
+    // le bloom et le tonemapping (s'ils existent déjà, ils sont refaits après elles, mêmes réglages, même état) ; rendues
+    // DÉSACTIVÉES (`setEnabled(true)` les montre, `settings()` les règle). Tant qu'elles sont enregistrées, la passe de scène écrit
+    // les AOV qu'elles lisent (normales, matériau, profondeur linéaire, albédo), allumées ou non. `removeReflections` les retire.
+    core::Result<renderer::SsrFeature *> enableReflections();
+    void removeReflections();
+    renderer::SsrFeature *reflections() noexcept; // nul sans `enableReflections`
+    // M10 L6 : éclairage global par sondes (REN-15, `renderer::GiFeature`). Créé et enregistré au premier appel, hors d'une image,
+    // ALLUMÉ : sans grille d'irradiance (`GiFeature::setVolume`) ni sonde de reflet (`addReflectionProbe`), l'image ne change pas.
+    // Placé avant les réflexions écran (refaites après lui, mêmes réglages, même état) pour qu'elles lisent ses sondes de reflet.
+    // Refusé (kUnsupported) sans compute. Ensuite, les dessins de la scène y sont rejoués à chaque image : l'API simple dessine
+    // alors chaque forme seule (pas d'instances, que les captures ne voient pas). `removeGlobalIllumination` le retire.
+    core::Result<renderer::GiFeature *> enableGlobalIllumination();
+    core::Result<renderer::GiFeature *> enableGlobalIllumination(const renderer::GiSettings &settings);
+    void removeGlobalIllumination();
+    renderer::GiFeature *globalIllumination() noexcept; // nul sans `enableGlobalIllumination`
+    // M10 L7 (REN-16) : éclairage précalculé (renderer/baked_lighting.hpp), en sondes cuites.
+    // Chargement d'un fichier « OGBL » : sa grille et ses sondes de reflet vont dans l'éclairage global (ajouté s'il manque, sans
+    // capture : pas besoin du compute), qui ne capture plus ; les lumières Baked n'éclairent plus en temps réel. Rend les
+    // identifiants des sondes de reflet ajoutées (à retirer par l'appelant). kNotFound sans fichier ; erreurs de lecture ; rien
+    // n'est changé en cas d'erreur de lecture.
+    // M10 L7c-7 : ses lightmaps (v2) vont au plugin `lightmaps()` (ajouté s'il manque) si l'empreinte de la scène (objets qui
+    // reçoivent une lightmap, à cet instant, dans l'ordre canonique) est la leur : chaque objet lit alors la sienne
+    // (`MeshRenderer::lightmapIndex`). Sinon repli : un avertissement, les objets lisent la grille de sondes comme les objets
+    // dynamiques (`renderer::applyLightmaps`), jamais une lightmap fausse. Un fichier sans grille ni sonde de reflet n'ajoute pas
+    // l'éclairage global.
+    core::Result<std::vector<std::uint32_t>> loadBakedLighting(const std::filesystem::path &file);
+    // M10 L7d : keyframed bake chargé : les `keyframes` fichiers de `file` (`renderer::bakedKeyframePath` : salle.k0.oglight…),
+    // mélangés selon `setBakedLightingBlend` (les deux keyframes voisines, sur le processeur, renvoyées au plugin à l'image
+    // suivante quand t change). Mêmes erreurs que `loadBakedLighting`, kNotFound si une keyframe manque.
+    core::Result<std::vector<std::uint32_t>> loadBakedLighting(const std::filesystem::path &file, std::uint32_t keyframes);
+    // M10 L7d : position t ∈ [0, 1] de la lumière sur son chemin (borné ; NaN ignoré). Gardée sans keyframes chargées (appliquée au
+    // chargement), y compris après `clearBakedLighting` : un nouveau chargement part du dernier t demandé. Le blend est refait à
+    // l'image suivante, seulement si t a changé.
+    void setBakedLightingBlend(float t) noexcept;
+    float bakedLightingBlend() const noexcept;
+    std::uint32_t bakedKeyframes() const noexcept; // keyframes chargées (0 : aucune)
+    // Retour au temps réel : lumières Baked de nouveau allumées, captures rendues si l'éclairage global a été demandé dynamique
+    // (`enableGlobalIllumination` avec `dynamicUpdates`), grille retirée. Les sondes de reflet restent (à retirer par l'appelant).
+    void clearBakedLighting();
+    // Cuisson de la grille et des sondes de reflet posées dans l'éclairage global (`renderer::GiBake`), une image après l'autre ;
+    // à la fin, écrit `file` (« OGBL », dossiers créés) et, avec `ApplicationSettings::bakeLighting`, arrête l'application.
+    // kUnsupported sans éclairage global capable de capturer ; kInvalidArgument sans grille ni sonde de reflet ; kBusy pendant
+    // une autre cuisson. Les erreurs de fin (écriture) font échouer `run`.
+    // Pendant la cuisson (quelques images), les lumières Realtime ne sont pas envoyées : appelée dans une partie fenêtrée,
+    // l'écran les perd le temps de la cuisson (G974 ; prévu pour `--bake-lighting --headless`).
+    // `ApplicationSettings::bakeQuality` (--bake-quality ; défaut : les réglages par défaut de `renderer::GiBakeSettings`).
+    // Avec la variable d'environnement `ORS_PROGRESS=1` (posée par `orosmo bake`), le fichier écrit est aussi annoncé sur la
+    // sortie standard : `@@ors baked <ms> <chemin absolu>`.
+    //
+    // M10 L7c-7 (lightmaps, A138) : la même cuisson cuit aussi les lightmaps des objets qui contribuent
+    // (`MeshRenderer::contributeGI`, maillage `kSingle` fait par `addMesh` d'un `MeshBuilder` avec UV2), sur le CPU
+    // (`renderer::bakeLightmaps`), avec la scène et les lumières (Mixed, Baked) du moment de l'appel ; le fichier passe alors en
+    // « OGBL » v2 avec ses pages (`BakedLighting::lightmaps`). Sans objet qui reçoit une lightmap, rien ne change (mêmes octets
+    // qu'avant). Avec des objets qui en reçoivent, ni grille ni sonde de reflet n'est exigée : sans elles (ou sans éclairage
+    // global), seules les lightmaps sont cuites, tout de suite (pas d'image de plus). Réglages : `lightmapSettings`.
+    core::Result<> bakeLighting(const std::filesystem::path &file);
+    core::Result<> bakeLighting(const std::filesystem::path &file, const renderer::GiBakeSettings &settings);
+    // M10 L7d : keyframed bake : la lumière `path.light` est posée à chaque keyframe (`World::setPositionNow`, t = k / (N − 1)),
+    // deux images passent (ombres refaites), puis la scène est cuite à partir d'une grille vide (`GiBakeSettings::startEmpty`) dans
+    // `renderer::bakedKeyframePath(file, k)` ; les autres lumières restent fixes. Chaque fichier est annoncé (`@@ors baked`,
+    // avec `ORS_PROGRESS=1`) ; avec `ApplicationSettings::bakeLighting`, l'application s'arrête après la dernière keyframe.
+    // kInvalidArgument : chemin invalide, entité sans lumière ou lumière Realtime (rien d'elle n'est cuit) ; autres erreurs comme
+    // `bakeLighting(file, settings)`.
+    core::Result<> bakeLighting(const std::filesystem::path &file, const renderer::GiBakeSettings &settings, const BakedLightPath &path);
+    bool bakingLighting() const noexcept;
+    // M10 L7c-7 : réglages des lightmaps des prochaines cuissons. Par défaut le préréglage de `ApplicationSettings::bakeQuality`
+    // (Medium, `lightmapQuality`) ; donnés ici, ils servent tels quels, sauf si --bake-quality est sur la ligne de commande
+    // (`ApplicationSettings::bakeQualityGiven`) : le préréglage de l'option l'emporte, sauf `texelsPerUnit` gardé. Hors bornes
+    // (`LightmapSettings::validate`) : refusés, journal.
+    void setLightmapSettings(const renderer::LightmapSettings &settings);
+    renderer::LightmapSettings lightmapSettings() const;
+    // M10 L7c-7 : plugin des lightmaps de la scène (créé au premier chargement de données qui en ont) ; nul sinon.
+    renderer::LightmapFeature *lightmaps() noexcept;
 
     // ── Scène ─────────────────────────────────────────────────────────────────
     scene::World &world() noexcept;
@@ -371,6 +498,8 @@ class Application
     bool fellBack() const noexcept;
     const renderer::RenderContext &renderContext() const noexcept;
     renderer::SceneRenderer &scene() noexcept;
+    // M10 L9 : vrai si les passes sont mesurées par des minuteries GPU (`ApplicationSettings::gpuTimings` et horodatages).
+    bool gpuTimingsActive() const noexcept;
     renderer::ShadowFeature *shadows() noexcept; // nul sans `shadows`
     renderer::LightManager &lights() noexcept;
     SceneRenderSystem &sceneSystem() noexcept;

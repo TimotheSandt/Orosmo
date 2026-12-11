@@ -1,0 +1,90 @@
+---
+// Une entrée du journal de développement : synthèse d'un jalon (/journal/<jalon>/) ou lot (/journal/<jalon>/l<n>-<sujet>/).
+// Le texte vient de src/content/journal/ (MDX) ; l'en-tête, « En bref » et la navigation, du frontmatter.
+import { render } from 'astro:content';
+import Journal from '../../layouts/Journal.astro';
+import { jalons, adresse, dateLongue, jourGit, jourIso, pastille, type EntreeJournal } from '../../data/journal';
+
+export async function getStaticPaths() {
+  const groupes = await jalons();
+  // Jalons sans lots (d'avant M10) : la page voisine est le jalon d'avant ou d'après, dans l'ordre du temps.
+  const sansLots = groupes.filter((g) => !g.aDesLots);
+  const voisin = (i: number) => {
+    const g = sansLots[i];
+    return g && { entree: g.synthese, libelle: `${g.jalon} · ${g.synthese.data.nom}` };
+  };
+  return groupes.flatMap((g) =>
+    g.aDesLots
+      ? g.entrees.map((entree, i) => ({
+          params: { slug: entree.id },
+          props: {
+            entree,
+            nom: g.synthese.data.nom ?? g.jalon,
+            precedente: g.entrees[i - 1] && { entree: g.entrees[i - 1], libelle: g.entrees[i - 1].data.libelle },
+            suivante: g.entrees[i + 1] && { entree: g.entrees[i + 1], libelle: g.entrees[i + 1].data.libelle },
+          },
+        }))
+      : (() => {
+          const i = sansLots.indexOf(g);
+          return [
+            {
+              params: { slug: g.synthese.id },
+              props: { entree: g.synthese, nom: g.synthese.data.nom ?? g.jalon, precedente: voisin(i + 1), suivante: voisin(i - 1) },
+            },
+          ];
+        })(),
+  );
+}
+
+interface Voisine {
+  entree: EntreeJournal;
+  libelle: string;
+}
+
+interface Props {
+  entree: EntreeJournal;
+  nom: string;
+  precedente?: Voisine;
+  suivante?: Voisine;
+}
+
+const { entree, nom, precedente, suivante } = Astro.props;
+const { Content } = await render(entree);
+const d = entree.data;
+---
+
+<Journal title={`${d.title} · Journal · Orosmo`} description={d.description} courant={adresse(entree)}>
+  <header class="journal__entete">
+    <p class="eyebrow">
+      <a href="/journal/">Journal</a><span aria-hidden="true">·</span>{d.jalon} · {nom}{d.lot && <span aria-hidden="true">·</span>}{d.lot}
+    </p>
+    <h1>{d.title}</h1>
+    <p class="journal__meta">
+      <span class:list={['pill', pastille(d.etat)]}>{d.etat}</span>
+      {d.debut && <span>Commencé le <time datetime={jourIso(d.debut)}>{jourGit(d.debut)}</time></span>}
+      {d.fin && <span>Terminé le <time datetime={jourIso(d.fin)}>{jourGit(d.fin)}</time></span>}
+      {d.version && <span>Version <code>{d.version}</code></span>}
+      <span>Mis à jour le <time datetime={d.maj.toISOString().slice(0, 10)}>{dateLongue(d.maj)}</time></span>
+    </p>
+    <p class="journal__lead">{d.description}</p>
+  </header>
+  {
+    d.enBref && (
+      <section class="journal__bref" aria-labelledby="en-bref">
+        <h2 id="en-bref">En bref</h2>
+        <ul>
+          {d.enBref.map((ligne) => (
+            <li>{ligne}</li>
+          ))}
+        </ul>
+      </section>
+    )
+  }
+  <article class="journal__texte">
+    <Content />
+  </article>
+  <nav class="journal__suite" aria-label="Entrées voisines">
+    {precedente && <a class="journal__prec" href={adresse(precedente.entree)}><span>Précédent</span>{precedente.libelle}</a>}
+    {suivante && <a class="journal__suiv" href={adresse(suivante.entree)}><span>Suivant</span>{suivante.libelle}</a>}
+  </nav>
+</Journal>

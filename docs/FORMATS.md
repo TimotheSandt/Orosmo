@@ -55,11 +55,24 @@ compressées non relisibles (`readTexture`) et sans mips générés (ceux du fic
 ## `.omesh` : maillages cuits (`bake.hpp`, meshoptimizer)
 
 Format binaire du moteur produit par `bakePrimitive` + `writeBakedMesh`, relu par `readBakedMesh` (bornes vérifiées partout).
-Petit-boutiste : « OMSH », version u32 (= 1), nombre de primitives u32 ; puis par primitive : matériau (i32), bornes (6 float32),
-nombre de sommets, masque d'attributs, liste des LOD (nombre d'indices de chacun), flux de sommets, indices u32 de chaque LOD.
+Petit-boutiste : « OMSH », version u32 (= 2 depuis M10 L7c-1 ; la version 1 reste lisible), nombre de primitives u32 ; puis par
+primitive : matériau (i32), bornes (6 float32), nombre de sommets, masque d'attributs, liste des LOD (nombre d'indices de chacun),
+flux de sommets, indices u32 de chaque LOD.
 
-Sommets quantifiés : positions 3 x float32, normales et tangentes 4 x snorm16, UV 2 x half, couleurs 4 x unorm8, articulations
-4 x u16, poids 4 x unorm16 (sans quantification : normales, tangentes et UV en float32). Étapes : dédoublonnage, ordre pour le cache
+Masque d'attributs : bit 0 quantifié, 1 normales, 2 tangentes, 3 uv0, 4 uv1, 5 couleurs, 6 articulations, 7 poids, 8 (version 2) uv1
+en unorm16 ; tout autre bit est refusé (`kParse`), le bit 8 aussi en version 1 ou sans uv1 quantifiées.
+
+Sommets quantifiés : positions 3 x float32, normales et tangentes 4 x snorm16, uv0 2 x half, uv1 2 x unorm16 si toutes ses valeurs
+sont dans [0, 1] (UV2 des lightmaps : un pas de 1/65535 partout) sinon 2 x half (bit 8 à 0, comme en version 1), couleurs
+4 x unorm8, articulations 4 x u16, poids 4 x unorm16 (sans quantification : normales, tangentes et UV en float32). Version 1 : uv1
+toujours en half ; un tel fichier est lu tel quel (`UvEncoding::kHalf`).
+
+UV2 (M10 L7c-1, `lightmap_uv.hpp`) : avec `BakeOptions::generateLightmapUvs`, une primitive sans `TEXCOORD_1` reçoit des UV2
+générées par xatlas (charts sans recouvrement, dans [0, 1]², `packMargin` texels entre eux), une fois, à la cuisson ; un
+`TEXCOORD_1` présent est gardé. `orosmo-assets` le demande pour les objets statiques (`shadow.static`). Mêmes entrées, mêmes octets
+sur une plateforme (entre plateformes : G1006).
+
+Étapes de la cuisson : dédoublonnage, ordre pour le cache
 de sommets, surdessin, ordre mémoire, LOD par simplification. Erreurs : `kParse` (tronqué, magie, indices hors bornes),
 `kVersionMismatch` (version inconnue).
 
@@ -77,13 +90,15 @@ dossier d'assets.
 
 | Octets | Contenu |
 | --- | --- |
-| 0 à 63 | en-tête : `OROASSET`, `formatVersion` u32 (1), `minReader` u32, `kind` u8 (1 objet, 2 groupe), drapeaux u32 (0), nombre de sections u32, CRC-32 de la table, décalage de la table (64), taille de la table, taille du fichier, CRC-32 des 56 premiers octets |
+| 0 à 63 | en-tête : `OROASSET`, `formatVersion` u32 (2 depuis M10 L7c-1 ; 1 avant, toujours lisible), `minReader` u32 (2), `kind` u8 (1 objet, 2 groupe), drapeaux u32 (0), nombre de sections u32, CRC-32 de la table, décalage de la table (64), taille de la table, taille du fichier, CRC-32 des 56 premiers octets |
 | 64 + 32 x i | table : étiquette u32, drapeaux u32 (bit 0 : optionnelle), décalage u64, taille u64, CRC-32 de la section |
 | ensuite | sections alignées sur 16 octets, remplissage à zéro |
 
 Sections d'un objet : `META` (JSON compact, clés triées : nom, échelle, réglages d'ombre, structure du modèle, niveaux `lod` / `shadowLod`
 avec leur distance), `MESH` (un `.omesh` par niveau source), `TEXT` (une texture KTX2 par image et par usage : couleur sRGB, données et
-normales linéaires), `GLTF` (objet animé : le glTF d'origine en `.glb`). Un groupe n'a que `META` : index (nom, emplacement, entrées avec
+normales linéaires), `GLTF` (objet animé : le glTF d'origine en `.glb`). Version 2 (M10 L7c-1) : les sections `MESH` sont des
+`.omesh` version 2 (uv1 en unorm16) et un objet statique y a ses UV2 générées ; un fichier de version 1 (`.omesh` version 1) est lu
+tel quel, un lecteur de version 1 refuse un fichier de version 2 (`minReader`, `kVersionMismatch`). Un groupe n'a que `META` : index (nom, emplacement, entrées avec
 chemin du `.asset`, empreinte FNV-1a 64 bits et taille du fichier, repère local, réglages d'objet fixés par le groupe `params` et, depuis
 le lot 22, `own` : les réglages d'ombre que le fichier de l'objet définit lui-même ; à la racine, `defaults` : ceux du groupe, qui deviennent
 les réglages du `oro::Group` chargé ; deux champs facultatifs, `formatVersion` inchangé, G667). Depuis le lot 24, la clé facultative
@@ -129,6 +144,42 @@ tout est vérifié (CRC, tailles, genre, `copies` ≥ 1, nom non vide, aucun oct
 
 **Ancien fichier** `assets/preload.learned.json` (API-33, un fichier pour toutes les scènes) : converti une fois par le programme de
 debug (A121), refusé avec un avertissement par `orosmo-assets`.
+
+## Éclairage précalculé : `.oglight`, « OGBL » v2 et v1 (M10 L7 et L7c-6, `baked_lighting.hpp`)
+
+Un fichier par scène, écrit par la cuisson (`--bake-lighting`, `Application::bakeLighting`, `saveBakedLighting`) et lu sans capture
+(`Scene::bakedLighting`, `Application::loadBakedLighting`, `loadBakedLighting`). Petit-boutiste. Le moteur **écrit la version 2**
+et **lit les versions 1 et 2**.
+
+**Version 2** (M10 L7c-6, A138) : conteneur à sections ci-dessus (`core/container.hpp` : CRC-32 de l'en-tête, de la table et de
+chaque section, taille du fichier vérifiée), magic `OGBL` suivi de l'entier 2 sur 4 octets (là où la version 1 écrit sa version :
+un lecteur de la version 1 répond `kVersionMismatch`, pas une erreur de lecture), `formatVersion` 2, `minReader` 2, `kind` 0.
+Sections, dans cet ordre :
+
+| Section | Nombre | Contenu |
+| --- | --- | --- |
+| `OGIV` | 0 ou 1 | la grille de sondes, octets de `encodeIrradianceVolume` (« OGIV » v1, L6) |
+| `OGIR` | 0 à `kMaxReflectionProbes` | une sonde de reflet par section, octets de `encodeReflectionProbe` (« OGIR » v1), dans l'ordre |
+| `LMPG` | 0 à 255 (`kMaxLightmapPages`) | une page de lightmap par section, dans l'ordre : u32 côté de la page en texels, u32 format (1 = RGBA16F, le seul), puis côté² × 4 demi-flottants (ligne 0 = v nul) |
+| `LMOB` | 0 ou 1 | u32 nombre d'objets, puis par objet : u32 page, 4 × f32 `scaleOffset` (UV de la page = UV2 × xy + zw, comme `unity_LightmapST`) |
+| `SCNH` | 0 ou 1 | empreinte de la scène : u32 nombre d'objets, puis par objet 88 octets : u64 hachage FNV-1a de la géométrie (espace objet), u32 sommets, u32 index, 16 × f32 transformation (colonnes), f32 `lightmapScale`, u32 `resolution` |
+
+`LMPG`, `LMOB` et `SCNH` vont ensemble (toutes ou aucune : `kParse` sinon) ; toutes les pages ont le même côté. `LMDR` (lightmaps
+directionnelles) est un nom **réservé**, jamais écrit (A138). Lecture : une section inconnue est ignorée si elle porte
+`kSectionOptional`, sinon `kUnsupported` (« bake the lighting again ») ; format de page inconnu : `kUnsupported` ; CRC faux, fichier
+tronqué, tables incohérentes : `kParse` ; version plus récente : `kVersionMismatch`. Écriture **déterministe** : mêmes données, mêmes
+octets (aucune date, aucun chemin ; vérifié par un test). Pas de compression (G1063). L'empreinte ne sert pas à refuser le fichier :
+c'est `applyLightmaps` qui la compare à la scène chargée et, si elle diffère, n'utilise pas les lightmaps (avertissement, sondes
+de L7 seules).
+
+**Version 1** (M10 L7, toujours lue ; écrite seulement par `encodeBakedLightingV1`, pour les tests). En-tête de 16 octets : étiquette
+`OGBL`, u32 version (1), u32 grille présente (0 ou 1), u32 nombre de sondes de reflet (au plus `kMaxReflectionProbes`). Puis la
+grille (si présente) et chaque sonde de reflet, chacune en bloc : u64 taille, puis les octets du format de L6 (« OGIV » v1 pour la
+grille : `encodeIrradianceVolume`, flottants 32 bits ; « OGIR » v1 pour une sonde de reflet : `encodeReflectionProbe`,
+demi-flottants ; `probe_volume.hpp`). Lecture : tout est vérifié (étiquette, version : `kVersionMismatch`, blocs tronqués, octets
+de trop, données de chaque bloc : `kParse`) ; écriture refusée pour des données vides ou incohérentes (`kInvalidArgument`). Pas de
+compression ni d'empreinte de la scène, ni lightmaps. Tests : `tests/renderer/baked_lighting_tests.cpp` (cas « OGBL file… » et
+« M10-L7c6 OGBL v2… »).
 
 ## Limites liées
 

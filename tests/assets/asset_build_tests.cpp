@@ -156,7 +156,8 @@ TEST_SUITE("assets/asset_build")
         }
     }
 
-    TEST_CASE("API-42 shader sources are copied as they are, at the same path ; not with --preload-only")
+    TEST_CASE("API-42 shader sources (M10 L7b : and baked lighting files) are copied as they are, at the same path ; not with "
+              "--preload-only")
     {
         tests::TempDir dir;
         makeProject(dir.path / "assets");
@@ -164,6 +165,8 @@ TEST_SUITE("assets/asset_build")
         write(dir.path / "assets" / "shaders" / "erosion.comp", kernel);
         write(dir.path / "assets" / "shaders" / "common.glsl", "float twice(float x) { return 2.0 * x; }\n");
         write(dir.path / "assets" / "notes.txt", "not a shader");
+        const std::string baked("OGBL\0\x01\xff", 7); // M10 L7b : l'éclairage précalculé, binaire, copié tel quel
+        write(dir.path / "assets" / "lighting" / "salle.oglight", baked);
         auto preloadOnly = options(dir.path / "assets", dir.path / "first");
         preloadOnly.preloadOnly = true;
         (void)tests::valueOf(as::buildAssets(preloadOnly));
@@ -172,8 +175,11 @@ TEST_SUITE("assets/asset_build")
         const auto report = tests::valueOf(as::buildAssets(options(dir.path / "assets", dir.path / "out")));
         CHECK(report.ok());
         CHECK(report.written ==
-              std::vector<std::string>{"props/ball.asset", "props/crate.asset", "scene.asset", "shaders/common.glsl", "shaders/erosion.comp"});
+              std::vector<std::string>{"lighting/salle.oglight", "props/ball.asset", "props/crate.asset", "scene.asset",
+                                       "shaders/common.glsl", "shaders/erosion.comp"});
         CHECK(read(dir.path / "out" / "shaders" / "erosion.comp") == kernel);
+        CHECK(read(dir.path / "out" / "lighting" / "salle.oglight") == baked);
+        CHECK_FALSE(fs::exists(dir.path / "first" / "lighting" / "salle.oglight"));
         CHECK_FALSE(fs::exists(dir.path / "out" / "notes.txt"));
         const auto again = tests::valueOf(as::buildAssets(options(dir.path / "assets", dir.path / "out")));
         CHECK(again.written.empty()); // unchanged : not written again

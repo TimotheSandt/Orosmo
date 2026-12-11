@@ -1,0 +1,6 @@
+xatlas provides CMake targets (Orosmo overlay port):
+
+    find_package(unofficial-xatlas CONFIG REQUIRED)
+    target_link_libraries(main PRIVATE unofficial::xatlas::xatlas)
+
+Without CMake: include <xatlas.h> and link -lxatlas (static library, single-threaded build).

@@ -1,6 +1,7 @@
 // Simple game API (`oro::Game`, `oro::Scene`) over `app::Application`.
 #include <orosmo/app/simple.hpp>
 
+#include "application_lightmaps.hpp" // M10 L7c-8 : `lightmapModelMoves`, `lightmapModelItems`
 #include "simple_animation_impl.hpp" // API-39
 #include "simple_reload_impl.hpp" // API-29
 
@@ -9,6 +10,7 @@
 #include <orosmo/assets/model.hpp>
 #include <orosmo/assets/model_loader.hpp>
 #include <orosmo/assets/object_open.hpp>
+#include <orosmo/assets/preload_asset.hpp>
 #include <orosmo/assets/texture_cache.hpp>
 #include <orosmo/renderer/material.hpp>
 #include <orosmo/app/scene_render_system.hpp>
@@ -20,11 +22,16 @@
 #include <orosmo/platform/gamepad.hpp>
 #include <orosmo/platform/input_manager.hpp>
 #include <orosmo/platform/window.hpp>
+#include <orosmo/renderer/area_light.hpp>
 #include <orosmo/renderer/camera.hpp>
+#include <orosmo/renderer/baked_lighting.hpp>
+#include <orosmo/renderer/gi_feature.hpp>
+#include <orosmo/renderer/glow_light.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
+#include <orosmo/renderer/ssr.hpp>
 #include <orosmo/scene/world.hpp>
 #include <orosmo/sim/simulation.hpp>
 #include <orosmo/ui/frame_history.hpp>
@@ -75,7 +82,7 @@ std::vector<Entity> family(const orosmo::scene::World &world, Entity entity)
 namespace
 {
 constexpr std::uint32_t bitOf(GroupSetting setting) { return 1u << static_cast<unsigned>(setting); }
-constexpr std::uint32_t kEverySetting = (1u << (static_cast<unsigned>(GroupSetting::AnimationEndPose) + 1)) - 1;
+constexpr std::uint32_t kEverySetting = (1u << (static_cast<unsigned>(GroupSetting::ContributeGI) + 1)) - 1;
 } // namespace
 
 // A group of the scene : what it defines (`optional` : not defined) and who is in it.
@@ -86,6 +93,7 @@ struct Scene::GroupState
     bool alive = false;
     std::vector<Entity> members;
     std::optional<bool> cast, fixed, dedicated, visible, receive, active;
+    std::optional<bool> contributeGI; // M10 L7c-7
     std::optional<AnimationEndPose> endPose; // API-41
     std::optional<float> maxDistance; // negative : the one of the scene ; 0 : no limit
     std::optional<std::vector<DetailLevel>> lod, shadowLod;
@@ -113,6 +121,7 @@ struct Scene::Waiting
     bool music = false;
     std::optional<Position> at{};
     std::optional<Entity> on{};
+    bool lightmapUvs = false; // M10 L7c-8 : a model asked with `ModelDesc::generateLightmapUvs`
     std::vector<std::function<void(Scene &)>> calls{}; // asked meanwhile, made in order when it arrives
 };
 
@@ -167,6 +176,21 @@ struct Scene::Owned
     };
     std::map<std::uint64_t, Details> details;
     float shadowMaxDistance = -1.0f; // negative : the one of the game
+    // M10 L6 : `irradianceVolume` and `reflectionProbe`, given to the renderer by `Game::applyGlobalIllumination` at each change.
+    std::optional<rd::IrradianceVolumeDesc> giVolume;
+    std::vector<rd::ReflectionProbeDesc> giReflections;
+    std::uint64_t giRevision = 1;
+    std::string bakedFile; // M10 L7 : `bakedLighting`, as given (empty : none)
+    // M10 L7d : the light on a baked path (`setBakedPath`), its keyframes and where it is (`setPathPosition`).
+    struct BakedPath
+    {
+        Entity light{};
+        std::vector<Position> points;
+        std::uint32_t keyframes = 5;
+        float t = 0.0f;
+    };
+    std::optional<BakedPath> bakedPath;
+    bool pathWarned = false; // `setPathPosition` on a light without a path : said once
 
     std::vector<Scene::GroupState> groups; // by id
     std::map<std::uint64_t, std::uint32_t> groupOf; // by entity : id of its group
@@ -176,6 +200,16 @@ struct Scene::Owned
     std::map<std::uint64_t, bool> inactive;
     std::map<std::uint64_t, bool> activeAsked; // API-34 : `setActive` on an object that waits (API-32), until it arrives
     std::set<std::uint64_t> glowAlone;          // API-40 : shapes drawn alone because they glow (back with the others after)
+    // M10 L7c-7 : shapes that contribute to the baked lighting (`setContributeGI`) : a mesh of their own, with lightmap UVs, and
+    // whether they were drawn instanced before (given back when they no longer contribute).
+    struct Lightmapped
+    {
+        MeshHandle mesh{};
+        bool wasInstanced = false;
+    };
+    std::map<std::uint64_t, Lightmapped> lightmapped;
+    std::map<std::uint64_t, std::pair<int, Vec3>> texturedShapes; // M10 L7c-7 : kind and size of each textured shape
+    float lightmapTexels = 0.0f; // M10 L7c-7 : `lightmapResolution` (0 : the quality's)
     detail::Plays plays;                       // API-39 : the last `play` of each model (simple_animation.cpp)
 };
 
@@ -354,6 +388,11 @@ namespace
 {
 constexpr float kDeadZone = 0.2f;
 constexpr int kCube = 0, kSphere = 1, kPlane = 2;
+// M10 L5 (REN-43) : the shape the lights of a glowing shape copy (`MeshRenderer::emissiveShape`).
+constexpr rd::GlowShape emissiveShapeOf(int kind) noexcept
+{
+    return kind == kCube ? rd::GlowShape::kBox : kind == kSphere ? rd::GlowShape::kSphere : rd::GlowShape::kPlane;
+}
 // API-26 : what a shape is, for its mesh : kind, size, colour (`Scene::Owned::Key`).
 using ShapeKey = std::tuple<int, float, float, float, float, float, float, float>;
 const char *const kFixedSystem = "oro.fixedUpdate";
@@ -369,7 +408,8 @@ glm::vec4 sphereOfShape(int kind, const Vec3 &size)
     return {0.0f, 0.0f, 0.0f, glm::length(kind == 2 ? Vec3{half.x, 0.0f, half.z} : half)};
 }
 
-// Sphere around a model at rest ; an animated one is given half as much again.
+// Sphere around a model at rest. M10 L8 (G621) : the dedicated shadow of a model is framed on its pose of each picture
+// (`SceneRenderSystem`, `AnimatedModel::poseBounds`) ; this sphere only says that it has one.
 glm::vec4 sphereOfModel(const orosmo::assets::Model &model)
 {
     Vec3 low{std::numeric_limits<float>::max()};
@@ -391,17 +431,26 @@ glm::vec4 sphereOfModel(const orosmo::assets::Model &model)
     }
     if (!(low.x <= high.x))
         return {0.0f, 0.0f, 0.0f, 1.0f};
-    const float margin = model.animations.empty() ? 1.0f : 1.5f;
-    return glm::vec4((low + high) * 0.5f, std::max(glm::length(high - low) * 0.5f * margin, 0.01f));
+    return glm::vec4((low + high) * 0.5f, std::max(glm::length(high - low) * 0.5f, 0.01f));
 }
 
-rd::ShadowSettings shadowSettings(ShadowQuality quality)
+// M10 L4 : the soft shadows (PCSS) of `Game::setSoftShadows`, their samples following the quality.
+void softShadowSettings(rd::ShadowSettings &settings, ShadowQuality quality, bool soft)
+{
+    settings.softShadows = soft;
+    settings.softSamples = quality == ShadowQuality::Low ? 8u : quality == ShadowQuality::Medium ? 12u : 16u;
+    settings.softSearchSamples = quality == ShadowQuality::Low ? 4u : quality == ShadowQuality::Medium ? 6u : 8u;
+}
+
+rd::ShadowSettings shadowSettings(ShadowQuality quality, bool soft)
 {
     rd::ShadowSettings settings{};
+    softShadowSettings(settings, quality, soft);
     if (quality == ShadowQuality::High)
         return settings;
     const bool low = quality == ShadowQuality::Low;
     settings.cascadeResolution = settings.spotResolution = low ? 256 : 512;
+    settings.pointResolution = low ? 128 : 256; // REN-09 : six faces par lumière ponctuelle ombrée
     settings.dedicatedResolution = low ? 256 : 512;
     settings.cascadeCount = low ? 2 : 3;
     settings.atlasSize = low ? 1024 : 2048;
@@ -686,6 +735,234 @@ Game &Game::enableShadows(ShadowQuality quality)
     return *this;
 }
 
+Game &Game::setSoftShadows(bool on)
+{
+    softShadows_ = on;
+    applySoftShadows();
+    return *this;
+}
+
+// M10 L4 : the shadows of the application (when this game asked for them) follow `setSoftShadows` ; before `attach`, kept for it.
+void Game::applySoftShadows()
+{
+    if (app_ == nullptr)
+        return;
+    rd::ShadowFeature *shadows = shadowQualityAsked_ ? app_->shadows() : nullptr;
+    if (shadows == nullptr)
+    {
+        if (softShadows_)
+            LOG_WARNING("setSoftShadows: call game.enableShadows() first (before run) : no shadow to soften");
+        return;
+    }
+    if (shadows->settings().softShadows == softShadows_)
+        return;
+    rd::ShadowSettings settings = shadows->settings();
+    softShadowSettings(settings, shadowQuality_, softShadows_);
+    if (auto set = shadows->setSettings(settings); !set)
+        LOG_WARNING("setSoftShadows: ", set.error().message);
+}
+
+Game &Game::enableReflections(ReflectionQuality quality)
+{
+    reflectionsAsked_ = true;
+    reflectionsOn_ = true;
+    reflectionQuality_ = quality;
+    if (app_ != nullptr)
+        LOG_WARNING("enableReflections: call it before run / attach (the shapes made so far are not drawn for them)");
+    applyReflections();
+    return *this;
+}
+
+Game &Game::setReflections(bool on)
+{
+    reflectionsOn_ = on;
+    if (on && !reflectionsAsked_)
+        LOG_WARNING("setReflections: call game.enableReflections() first (before run) : nothing is reflected");
+    applyReflections();
+    return *this;
+}
+
+Game &Game::setReflectionStrength(float strength)
+{
+    if (!std::isfinite(strength) || strength < 0.0f)
+    {
+        LOG_WARNING("setReflectionStrength: the strength is 0 or more (nothing changed)");
+        return *this;
+    }
+    reflectionStrength_ = strength;
+    applyReflections();
+    return *this;
+}
+
+Game &Game::enableGlobalIllumination(GlobalIlluminationQuality quality)
+{
+    giAsked_ = true;
+    giOn_ = true;
+    giQuality_ = quality;
+    if (app_ != nullptr)
+        LOG_WARNING("enableGlobalIllumination: call it before run / attach (the shapes made so far are not seen by the probes)");
+    if (app_ != nullptr && app_->globalIllumination() != nullptr)
+        app_->globalIllumination()->setEnabled(giOn_);
+    return *this;
+}
+
+Game &Game::setGlobalIllumination(bool on)
+{
+    giOn_ = on;
+    if (on && !giAsked_ && !bakedAsked_)
+        LOG_WARNING("setGlobalIllumination: call game.enableGlobalIllumination() first (before run) : no light bounces");
+    if (app_ != nullptr && app_->globalIllumination() != nullptr)
+        app_->globalIllumination()->setEnabled((giAsked_ || bakedAsked_) && giOn_);
+    return *this;
+}
+
+Game &Game::enableBakedLighting(BakedLightingQuality quality)
+{
+    bakedAsked_ = true;
+    lightmap_ = rd::LightmapSettings::fromQuality(quality == BakedLightingQuality::Preview ? rd::LightmapQuality::kPreview
+                                                  : quality == BakedLightingQuality::High  ? rd::LightmapQuality::kHigh
+                                                                                            : rd::LightmapQuality::kMedium);
+    if (app_ != nullptr)
+        LOG_WARNING("enableBakedLighting: call it before run / attach (the shapes made so far do not read the baked lighting)");
+    return *this;
+}
+
+// M10 L7 : with the baked lighting too, the shapes are drawn alone : the default instanced program does not read the probes (G975).
+bool Game::shapesAlone() const { return !app_->scene().aovShaderDefines().empty() || app_->globalIllumination() != nullptr; }
+
+namespace
+{
+// M10 L7 : a baked lighting file of `Scene::bakedLighting` : relative, in the assets of the project.
+std::filesystem::path bakedLightingPath(const Game &game, const std::string &file)
+{
+    const std::filesystem::path given = orosmo::assets::utf8Path(file);
+    return given.is_absolute() ? given : game.assetDirectory() / given;
+}
+} // namespace
+
+// M10 L6 : the volume and the reflection probes of the scene shown, given to the renderer when they change (or the scene does).
+void Game::applyGlobalIllumination(Scene &scene)
+{
+    rd::GiFeature *gi = app_->globalIllumination();
+    if (gi == nullptr || (giScene_ == scene.owned_.get() && giRevision_ == scene.owned_->giRevision))
+        return;
+    giScene_ = scene.owned_.get();
+    giRevision_ = scene.owned_->giRevision;
+    for (const std::uint32_t id : giReflections_)
+        gi->removeReflectionProbe(id);
+    giReflections_.clear();
+    // M10 L7 : the baked lighting of the scene, read without any capture (unless this run bakes it).
+    const std::string &file = scene.owned_->bakedFile;
+    const auto &path = scene.owned_->bakedPath; // M10 L7d : keyframes of a light on a path
+    const bool baking = app_->settings().bakeLighting;
+    if (!file.empty() && bakedAsked_ && !baking && !app_->bakingLighting())
+    {
+        if (path)
+            app_->setBakedLightingBlend(path->t);
+        auto ids = path ? app_->loadBakedLighting(bakedLightingPath(*this, file), path->keyframes)
+                        : app_->loadBakedLighting(bakedLightingPath(*this, file));
+        if (ids)
+        {
+            giReflections_ = std::move(*ids);
+            giBakedFile_ = file;
+            return;
+        }
+        else
+            LOG_WARNING("bakedLighting: ", ids.error().message,
+                        " (run the program with --bake-lighting to make it) ; the lights and the probes work as without it");
+    }
+    if (!giBakedFile_.empty()) // the baked lighting of the scene before : back to real time
+    {
+        app_->clearBakedLighting();
+        giBakedFile_.clear();
+    }
+    if (scene.owned_->giVolume)
+    {
+        if (auto r = gi->setVolume(*scene.owned_->giVolume); !r)
+            LOG_WARNING("irradianceVolume: ", r.error().message);
+    }
+    else
+        gi->clearVolume();
+    for (const rd::ReflectionProbeDesc &desc : scene.owned_->giReflections)
+    {
+        if (auto id = gi->addReflectionProbe(desc); id)
+            giReflections_.push_back(*id);
+        else
+            LOG_WARNING("reflectionProbe: ", id.error().message);
+    }
+    // M10 L7 : --bake-lighting : the scene that declares a file is baked into it (the application stops once it is written).
+    if (baking && !file.empty() && !app_->bakingLighting())
+    {
+        // M10 L7c-7 : the lightmaps of the objects that contribute : the game's settings, the scene's texels per metre.
+        rd::LightmapSettings lightmaps = lightmap_;
+        if (scene.owned_->lightmapTexels > 0.0f)
+            lightmaps.texelsPerUnit = scene.owned_->lightmapTexels;
+        if (auto valid = lightmaps.validate(); !valid)
+            LOG_WARNING("lightmapSettings: ", valid.error().message, " (the settings of the quality are used)");
+        else
+            app_->setLightmapSettings(lightmaps);
+        auto started = path ? app_->bakeLighting(bakedLightingPath(*this, file), app::bakeSettings(app_->settings().bakeQuality),
+                                                 app::BakedLightPath{.light = path->light, .points = path->points, .keyframes = path->keyframes})
+                            : app_->bakeLighting(bakedLightingPath(*this, file));
+        if (!started)
+            LOG_ERROR(1, "bakedLighting: ", started.error().message);
+        else
+            giBakedFile_ = file;
+    }
+}
+
+// M10 L7b : the launch options of `orosmo bake` : `--list-scenes`, `--bake-scene NAME` (Keeper::takeOptions has checked them and
+// gives --bake-lighting to the application in place of --bake-scene).
+void Game::readBakeOptions()
+{
+    listScenes_ = false;
+    bakeScene_.clear();
+    for (int i = 1; i < argc_ && argv_ != nullptr; ++i)
+    {
+        const std::string_view arg = argv_[i] != nullptr ? argv_[i] : "";
+        if (arg == "--list-scenes")
+            listScenes_ = true;
+        else if (arg == "--bake-scene" && i + 1 < argc_ && argv_[i + 1] != nullptr)
+            bakeScene_ = argv_[++i];
+    }
+}
+
+// One line per scene, in the order of their names ; with ORS_PROGRESS=1 (`orosmo bake`), `@@ors scene NAME` (the logger writes
+// to the same output).
+void Game::listScenes() const
+{
+    const char *progress = std::getenv("ORS_PROGRESS");
+    const bool marked = progress != nullptr && std::string_view(progress) == "1";
+    for (const auto &[name, type] : factories_)
+        std::cout << (marked ? "@@ors scene " : "") << name << '\n';
+    std::cout.flush();
+}
+
+void Game::checkBakeScene()
+{
+    if (bakeScene_.empty() || app_ == nullptr || !app_->settings().bakeLighting || !scene_ || !scene_->started_ ||
+        sceneName_ != bakeScene_ || !scene_->owned_->bakedFile.empty() || app_->bakingLighting())
+        return;
+    if (const char *progress = std::getenv("ORS_PROGRESS"); progress != nullptr && std::string_view(progress) == "1")
+        std::cout << "@@ors bake-none " << bakeScene_ << std::endl;
+    fail("--bake-scene " + bakeScene_ + ": the scene declares no baked lighting file (Scene::bakedLighting) : nothing to bake");
+}
+
+// M10 L3 : the reflections of the application (added by `attach`) follow the game's settings.
+void Game::applyReflections()
+{
+    if (app_ == nullptr)
+        return;
+    rd::SsrFeature *ssr = app_->reflections();
+    if (ssr == nullptr)
+        return;
+    ssr->settings().steps = rd::ssrStepsFor(reflectionQuality_ == ReflectionQuality::Low    ? rd::SsrQuality::kLow
+                                            : reflectionQuality_ == ReflectionQuality::High ? rd::SsrQuality::kHigh
+                                                                                            : rd::SsrQuality::kMedium);
+    ssr->settings().intensity = reflectionStrength_;
+    ssr->setEnabled(reflectionsAsked_ && reflectionsOn_);
+}
+
 Game &Game::setRandomSeed(std::uint64_t seed)
 {
     RandomSource &source = randomSource();
@@ -727,6 +1004,17 @@ int Game::run(const std::string &firstScene)
         std::cerr << arguments.error << '\n';
         return EXIT_FAILURE;
     }
+    readBakeOptions(); // M10 L7b : --list-scenes, --bake-scene
+    if (listScenes_ && !detail::Keeper::fromLibrary(*this)) // the scenes are in the program : no window
+    {
+        listScenes();
+        return EXIT_SUCCESS;
+    }
+    if (!bakeScene_.empty() && !detail::Keeper::fromLibrary(*this) && !factories_.contains(bakeScene_))
+    {
+        std::cerr << "--bake-scene: no scene named '" << bakeScene_ << "' (see addScene)\n";
+        return EXIT_FAILURE;
+    }
     if (!detail::Keeper::fromLibrary(*this) && !factories_.contains(firstScene))
     {
         std::cerr << "run: no scene named '" << firstScene << "' (see addScene)\n";
@@ -749,11 +1037,21 @@ int Game::run(const std::string &firstScene)
     return error_.empty() ? code : EXIT_FAILURE;
 }
 
-orosmo::core::Result<> Game::attach(app::Application &application, const std::string &firstScene)
+orosmo::core::Result<> Game::attach(app::Application &application, const std::string &requestedScene)
 {
     using orosmo::core::ErrorCode;
     if (auto listed = detail::Keeper::attaching(*this, application); !listed) // API-29 : the scenes of the game library
         return std::unexpected(listed.error());
+    readBakeOptions(); // M10 L7b
+    if (listScenes_) // the scenes of the game library, known now : named, then the application stops before any scene
+    {
+        listScenes();
+        application.quit();
+        return {};
+    }
+    if (!bakeScene_.empty() && !factories_.contains(bakeScene_))
+        return orosmo::core::makeError(ErrorCode::kNotFound, "--bake-scene: no scene named '" + bakeScene_ + "' (see addScene)");
+    const std::string firstScene = bakeScene_.empty() ? requestedScene : bakeScene_; // M10 L7b : the scene to bake comes first
     if (!factories_.contains(firstScene))
         return orosmo::core::makeError(ErrorCode::kNotFound, "no scene named '" + firstScene + "' (see addScene)");
     if (auto names = checkSceneNames(); !names) // API-38 : their preload files are named after them
@@ -764,6 +1062,41 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     error_.clear();
     bloomBefore_ = static_cast<std::uint8_t>(app_->bloom()); // API-40
     (void)setBloom(bloom_);
+    if (reflectionsAsked_ && app_->reflections() == nullptr) // M10 L3 : before the first scene makes its shapes
+    {
+        if (auto added = app_->enableReflections(); added)
+            reflectionsAdded_ = true;
+        else
+            LOG_WARNING("enableReflections: ", added.error().message, " (no reflections)");
+    }
+    // M10 L6 : before the first scene makes its shapes (drawn alone). M10 L7 : also for the baked lighting (without captures), and
+    // to bake it (--bake-lighting : with captures).
+    const bool baking = app_->settings().bakeLighting;
+    if ((giAsked_ || bakedAsked_ || baking) && app_->globalIllumination() == nullptr)
+    {
+        rd::GiSettings gi;
+        gi.probesPerFrame = giQuality_ == GlobalIlluminationQuality::Low ? 4u : giQuality_ == GlobalIlluminationQuality::High ? 16u : 8u;
+        gi.captureResolution = giQuality_ == GlobalIlluminationQuality::Low ? 8u : 16u;
+        const bool dynamic = giAsked_ || baking;
+        gi.dynamicUpdates = dynamic;
+        auto added = app_->enableGlobalIllumination(gi);
+        if (!added && dynamic && bakedAsked_ && !baking && added.error().code == ErrorCode::kUnsupported)
+        {
+            LOG_WARNING("enableGlobalIllumination: ", added.error().message, " (only the baked lighting is shown)");
+            gi.dynamicUpdates = false;
+            added = app_->enableGlobalIllumination(gi);
+        }
+        if (added)
+        {
+            giAdded_ = true;
+            (*added)->setEnabled(giOn_);
+        }
+        else
+            LOG_WARNING("enableGlobalIllumination: ", added.error().message, " (no global illumination)");
+    }
+    giScene_ = nullptr;
+    giReflections_.clear();
+    applyReflections();
     readDesyncOptions(); // API-32 : the debug delay of `desyncStart`, launch options only
     desyncClock_ = 0.0;
     desyncDraw_ = desyncDelay_.seed;
@@ -818,6 +1151,10 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     if (!added)
     {
         app_->setBloom(static_cast<app::BloomMode>(bloomBefore_)); // API-40 : as it was
+        if (std::exchange(reflectionsAdded_, false)) // M10 L3 : as it was
+            app_->removeReflections();
+        if (std::exchange(giAdded_, false)) // M10 L6 : as it was
+            app_->removeGlobalIllumination();
         app_ = nullptr; // nothing was attached
         link->game = nullptr;
         return std::unexpected(added.error());
@@ -911,6 +1248,8 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
         {
             applyDetails(*scene_);
             applyShadowDistances(*scene_);
+            applyGlobalIllumination(*scene_);
+            checkBakeScene(); // M10 L7b : may stop the application
         }
         for (const auto &monitor : monitors_)
         {
@@ -929,7 +1268,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     // Only when this game asked for a quality (`enableShadows`) : an application given with its own settings keeps them.
     if (rd::ShadowFeature *shadows = shadowQualityAsked_ ? app_->shadows() : nullptr)
     {
-        if (auto set = shadows->setSettings(shadowSettings(shadowQuality_)); !set) // before any shape reads the receiver group
+        if (auto set = shadows->setSettings(shadowSettings(shadowQuality_, softShadows_)); !set) // before any shape reads the receiver group
             fail("shadows: " + set.error().message);
     }
     startServices();
@@ -1020,7 +1359,18 @@ void Game::detach()
         refused_.clear();
     }
     if (app_ != nullptr)
+    {
         app_->setBloom(static_cast<app::BloomMode>(bloomBefore_)); // API-40 : the application's own again
+        if (std::exchange(reflectionsAdded_, false)) // M10 L3 : the reflections this game added
+            app_->removeReflections();
+        if (!giBakedFile_.empty()) // M10 L7 : the lights in real time again
+            app_->clearBakedLighting();
+        giBakedFile_.clear();
+        if (std::exchange(giAdded_, false)) // M10 L6 : the global illumination this game added
+            app_->removeGlobalIllumination();
+        giScene_ = nullptr;
+        giReflections_.clear();
+    }
     app_ = nullptr;
 }
 
@@ -1084,6 +1434,10 @@ void Game::release(Scene &scene)
     for (const auto &[entity, handle] : scene.owned_->textured)
         (void)app_->resources().meshes.remove(handle);
     scene.owned_->textured.clear();
+    scene.owned_->texturedShapes.clear();
+    for (const auto &[entity, lit] : scene.owned_->lightmapped) // M10 L7c-7
+        (void)app_->resources().meshes.remove(lit.mesh);
+    scene.owned_->lightmapped.clear();
     for (const auto &[entity, handle] : scene.owned_->models)
         (void)app_->resources().animatedModels.remove(handle);
     scene.owned_->models.clear();
@@ -1540,12 +1894,14 @@ Entity Game::spawnWithTexture(Scene &owner, int kind, const Shape &shape, std::s
     app::MeshRenderer renderer;
     renderer.mesh = *mesh;
     renderer.castShadows = app_->shadows() != nullptr && kind != kPlane;
+    renderer.emissiveShape = emissiveShapeOf(kind); // M10 L5
     const Entity entity = track(owner, spawnHere(renderer, at(shape.position)));
     if (entity == scn::kNullEntity)
         (void)app_->resources().meshes.remove(*mesh);
     else
     {
         owner.owned_->textured.emplace(keyOf(entity), *mesh);
+        owner.owned_->texturedShapes.emplace(keyOf(entity), std::pair{kind, shape.size}); // M10 L7c-7 : to make it again with UV2
         owner.owned_->spheres.emplace(keyOf(entity), sphereOfShape(kind, shape.size));
     }
     return entity;
@@ -1559,9 +1915,11 @@ ShapeKey shapeKey(int kind, const Shape &shape)
 }
 } // namespace
 
-orosmo::core::Handle<rd::Mesh> Game::buildShapeMesh(int kind, Vec3 size, const glm::vec4 &color, bool instanced)
+orosmo::core::Handle<rd::Mesh> Game::buildShapeMesh(int kind, Vec3 size, const glm::vec4 &color, bool instanced, bool lightmapUvs)
 {
     rd::MeshBuilder builder(rd::MeshLayout::kColored);
+    if (lightmapUvs) // M10 L7c-7 : analytic lightmap UVs (L7c-1) ; the application keeps the geometry for the bake
+        builder.enableLightmapUvs();
     if (kind == kCube)
         builder.addBox(size * 0.5f, color);
     else if (kind == kSphere)
@@ -1662,8 +2020,14 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
         }
     }
     // API-40 : `Shape::glow`, as `setGlow` (a plain shape that glows is drawn alone).
-    const auto glowing = [&owner, &shape](Entity made) {
-        if (made.isNull() || shape.glow.strength == 0.0f)
+    // M10 L5 : `Glow::emissiveLighting`, as `setEmissiveLighting`.
+    const auto glowing = [this, &owner, &shape](Entity made) {
+        if (made.isNull())
+            return made;
+        if (shape.glow.emissiveLighting)
+            if (app::MeshRenderer *renderer = app_->world().get(made, app_->components().mesh))
+                renderer->emissiveLighting = true;
+        if (shape.glow.strength == 0.0f)
             return made;
         const Glow &g = shape.glow;
         if (!std::isfinite(g.strength) || g.strength < 0.0f || !std::isfinite(g.color.r) || !std::isfinite(g.color.g) || !std::isfinite(g.color.b))
@@ -1674,19 +2038,24 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
         return made;
     };
     if (!shape.texture.empty() || !encoded.empty())
+    {
+        if (shape.roughness || shape.metallic) // M10 L3
+            LOG_WARNING("shape: a textured shape keeps the roughness and metallic of its material (Shape::roughness and metallic ignored)");
         return glowing(spawnTextured(owner, kind, shape, encoded));
+    }
     const Scene::Owned::Key key = shapeKey(kind, shape);
     const bool shadowed = app_->shadows() != nullptr;
     const bool casts = shadowed && kind != kPlane; // a ground only receives
     // API-26 : drawn with the others of its kind, in one call, unless the scene asks for auxiliary outputs (motion, object
     // identifier...) that the instanced program does not write (G692) : then alone, as before.
-    const bool instanced = app_->scene().aovShaderDefines().empty();
+    const bool instanced = !shapesAlone(); // M10 L6 : nor with global illumination (its captures replay single draws)
     const Scene::Owned::MeshHandle handle = instanced ? unitMesh(owner, kind) : singleMesh(owner, key);
     if (!handle.valid())
         return scn::kNullEntity;
     app::MeshRenderer renderer;
     renderer.mesh = handle;
     renderer.castShadows = casts;
+    renderer.emissiveShape = emissiveShapeOf(kind); // M10 L5
     if (instanced)
         drawInstanced(renderer, handle, kind, key);
     const Entity entity = track(owner, spawnHere(renderer, at(shape.position)));
@@ -1700,13 +2069,17 @@ Entity Game::spawnShape(Scene &owner, int kind, const Shape &shape, std::span<co
     owner.owned_->shapes.emplace(keyOf(entity), key);
     if (!instanced && shadowed)
         owner.owned_->own.emplace(keyOf(entity), std::pair{key, handle});
+    if (shape.roughness) // M10 L3
+        owner.setRoughness(entity, *shape.roughness);
+    if (shape.metallic)
+        owner.setMetallic(entity, *shape.metallic);
     return glowing(entity);
 }
 
 void Game::prepareShapes(Scene &owner)
 {
     // Not with auxiliary outputs : the shapes are then drawn alone (G692), each with a mesh at its size.
-    if (!warmUp_ || app_ == nullptr || !app_->scene().aovShaderDefines().empty())
+    if (!warmUp_ || app_ == nullptr || shapesAlone())
         return;
     if (owner.owned_->units[0].valid() && owner.owned_->units[1].valid() && owner.owned_->units[2].valid())
         return; // made and prepared by its preparation (API-27)
@@ -1735,6 +2108,8 @@ bool Game::setShapeInstanced(Scene &owner, Entity shape, bool instanced)
     const auto found = owner.owned_->shapes.find(keyOf(shape));
     if (renderer == nullptr || found == owner.owned_->shapes.end())
         return false; // a model, a light, a textured shape (drawn alone, G352), or not of this scene
+    if (owner.owned_->lightmapped.contains(keyOf(shape)))
+        return true; // M10 L7c-7 : drawn alone with its lightmap mesh while it contributes (`setContributeGI(false)` first)
     const Scene::Owned::Key key = found->second;
     const int kind = std::get<0>(key);
     const bool now = renderer->mode == app::DrawMode::kInstanced;
@@ -1764,6 +2139,94 @@ bool Game::setShapeInstanced(Scene &owner, Entity shape, bool instanced)
     renderer->color = glm::vec4(1.0f);
     if (app_->shadows() != nullptr)
         owner.owned_->own.emplace(keyOf(shape), std::pair{key, single});
+    return true;
+}
+
+// M10 L7c-7 : a shape that contributes is drawn alone with a mesh of its own made with lightmap UVs (the application keeps its
+// geometry for the bake) ; a textured one keeps its material. Back : the mesh it had (instanced again if it was).
+bool Game::setShapeLightmapped(Scene &owner, Entity shape, bool lightmapped)
+{
+    Scene::Owned &o = *owner.owned_;
+    const std::uint64_t key = keyOf(shape);
+    app::MeshRenderer *renderer = app_->world().get(shape, app_->components().mesh);
+    if (renderer == nullptr)
+        return false;
+    const auto lit = o.lightmapped.find(key);
+    if (lightmapped == (lit != o.lightmapped.end()))
+        return true;
+    const auto plain = o.shapes.find(key);
+    const auto textured = o.textured.find(key);
+    const auto texturedShape = o.texturedShapes.find(key);
+    if (!lightmapped)
+    {
+        const Scene::Owned::Lightmapped was = lit->second;
+        o.lightmapped.erase(lit);
+        if (plain != o.shapes.end())
+        {
+            const Scene::Owned::MeshHandle single = singleMesh(owner, plain->second);
+            if (!single.valid())
+                return true; // failed : the game stops
+            renderer = app_->world().get(shape, app_->components().mesh);
+            renderer->mesh = single;
+            renderer->mode = app::DrawMode::kSingle;
+            if (app_->shadows() != nullptr)
+                o.own.emplace(key, std::pair{plain->second, single});
+            if (was.wasInstanced)
+                (void)setShapeInstanced(owner, shape, true);
+        }
+        else if (textured != o.textured.end())
+            renderer->mesh = textured->second;
+        app_->device().waitIdle(); // the GPU may still read it
+        (void)app_->resources().meshes.remove(was.mesh);
+        return true;
+    }
+    Scene::Owned::MeshHandle made;
+    if (plain != o.shapes.end())
+    {
+        const Scene::Owned::Key &k = plain->second;
+        made = buildShapeMesh(std::get<0>(k), Vec3{std::get<1>(k), std::get<2>(k), std::get<3>(k)},
+                              glm::vec4{std::get<4>(k), std::get<5>(k), std::get<6>(k), std::get<7>(k)}, false, true);
+    }
+    else if (textured != o.textured.end() && texturedShape != o.texturedShapes.end())
+    {
+        const rd::Mesh *before = app_->mesh(textured->second);
+        if (before == nullptr)
+            return false;
+        const auto [kind, size] = texturedShape->second;
+        rd::MeshBuilder builder(rd::MeshLayout::kPbr);
+        builder.enableLightmapUvs();
+        if (kind == kCube)
+            builder.addBox(size * 0.5f);
+        else if (kind == kSphere)
+            builder.addSphere(size * 0.5f);
+        else
+            builder.addPlane({size.x, size.z});
+        auto mesh = app_->addMesh(builder);
+        if (!mesh)
+        {
+            fail("setContributeGI: " + mesh.error().message);
+            return false;
+        }
+        if (rd::Mesh *after = app_->mesh(*mesh))
+            after->setMaterial(before->material()); // the same material (texture, image of the GPU), its faces and blending
+        made = *mesh;
+    }
+    else
+        return false;
+    if (!made.valid())
+        return false;
+    renderer = app_->world().get(shape, app_->components().mesh); // read again once the mesh is made
+    const bool wasInstanced = renderer->mode == app::DrawMode::kInstanced;
+    if (const auto own = o.own.find(key); own != o.own.end())
+    {
+        o.spare[own->second.first].push_back(own->second.second); // for the next identical one
+        o.own.erase(own);
+    }
+    renderer->mesh = made;
+    renderer->mode = app::DrawMode::kSingle;
+    renderer->size = Vec3{1.0f}; // the size and colour are in its own mesh
+    renderer->color = glm::vec4(1.0f);
+    o.lightmapped.emplace(key, Scene::Owned::Lightmapped{made, wasInstanced});
     return true;
 }
 
@@ -1883,17 +2346,24 @@ Entity Scene::model(const std::string &path, const ModelDesc &desc)
         return Entity{};
     const std::filesystem::path file = assetPath(app(), path);
     if (const auto job = game_->collect(*this, Preload::Kind::Model, path, file.generic_string(), file)) // API-32 : it comes later
-        return note(waitFor({.kind = Preload::Kind::Model, .name = path, .key = file.generic_string(), .job = *job, .due = game_->desyncDue()},
+        return note(waitFor({.kind = Preload::Kind::Model,
+                             .name = path,
+                             .key = file.generic_string(),
+                             .job = *job,
+                             .due = game_->desyncDue(),
+                             .lightmapUvs = desc.generateLightmapUvs},
                             Position(desc.position), desc.scale),
                     ObjectKind::Model, path);
-    return placeLoaded(game_->modelFromFile(*this, file), desc, path, "model " + path);
+    return placeLoaded(desc.generateLightmapUvs ? game_->modelWithLightmapUvs(*this, file) : game_->modelFromFile(*this, file), desc, path,
+                       "model " + path);
 }
 
 Entity Scene::model(orosmo::assets::Model data, const ModelDesc &desc)
 {
     if (!allowedHere("model"))
         return Entity{};
-    return placeLoaded(app().addAnimatedModel(std::move(data)), desc, {}, "model");
+    return placeLoaded(desc.generateLightmapUvs ? game_->modelWithLightmapUvs(std::move(data), "(data)") : app().addAnimatedModel(std::move(data)),
+                       desc, {}, "model");
 }
 
 MeshSource mesh(orosmo::assets::Model data) { return {{}, std::make_shared<const orosmo::assets::Model>(std::move(data))}; }
@@ -2415,6 +2885,13 @@ void Scene::forget(Entity entity)
         (void)app().resources().meshes.remove(found->second);
         owned_->textured.erase(found);
     }
+    owned_->texturedShapes.erase(keyOf(entity));
+    if (const auto found = owned_->lightmapped.find(keyOf(entity)); found != owned_->lightmapped.end()) // M10 L7c-7
+    {
+        app().device().waitIdle();
+        (void)app().resources().meshes.remove(found->second.mesh);
+        owned_->lightmapped.erase(found);
+    }
     if (const auto found = owned_->models.find(keyOf(entity)); found != owned_->models.end())
     {
         app().device().waitIdle();
@@ -2675,6 +3152,11 @@ void Scene::setInstanced(Entity shape, bool instanced)
             owned_->glowAlone.erase(glowing);
         return;
     }
+    if (instanced && owned_->lightmapped.contains(keyOf(shape))) // M10 L7c-7
+    {
+        LOG_WARNING("setInstanced: a shape that contributes to the baked lighting is drawn alone (setContributeGI(false) first)");
+        return;
+    }
     if (!app().world().alive(shape) || !game_->setShapeInstanced(*this, shape, instanced))
         LOG_WARNING("setInstanced: only the cubes, spheres and planes of this scene without a texture can be drawn with others "
                     "(models and textured shapes are always drawn alone)");
@@ -2735,6 +3217,69 @@ void Scene::setGlow(Entity object, Color color, float strength)
     const orosmo::core::Vec4 glow{std::max(color.r, 0.0f) * strength, std::max(color.g, 0.0f) * strength, std::max(color.b, 0.0f) * strength, 1.0f};
     if (!applyGlow(object, glow))
         LOG_WARNING("setGlow: this object does not exist or is not a shape or a model");
+}
+
+// M10 L5 (REN-43) : the glow of a shape or a model lights the other objects too (`SceneRenderSystem`, renderer::glowLights).
+void Scene::setEmissiveLighting(Entity object, bool lights)
+{
+    if (!allowedHere("setEmissiveLighting") || later(object, [object, lights](Scene &s) { s.setEmissiveLighting(object, lights); }))
+        return;
+    scn::World &world = app().world();
+    if (app::AnimatedModelComponent *model = world.get(object, app().components().animatedModel))
+        model->emissiveLighting = lights;
+    else if (app::MeshRenderer *mesh = world.get(object, app().components().mesh))
+        mesh->emissiveLighting = lights;
+    else
+        LOG_WARNING("setEmissiveLighting: this object does not exist or is not a shape or a model");
+}
+
+bool Scene::emissiveLightingOf(Entity object) const
+{
+    if (!allowedHere("emissiveLightingOf"))
+        return false;
+    const scn::World &world = std::as_const(game_->app_->world());
+    if (const app::AnimatedModelComponent *model = world.get(object, game_->app_->components().animatedModel))
+        return model->emissiveLighting;
+    const app::MeshRenderer *mesh = world.get(object, game_->app_->components().mesh);
+    return mesh != nullptr && mesh->emissiveLighting;
+}
+
+void Scene::setRoughness(Entity shape, float roughness)
+{
+    if (!allowedHere("setRoughness") || later(shape, [shape, roughness](Scene &s) { s.setRoughness(shape, roughness); }))
+        return;
+    if (!std::isfinite(roughness))
+    {
+        LOG_WARNING("setRoughness: the roughness is a finite number (nothing changed)");
+        return;
+    }
+    app::MeshRenderer *mesh = app().world().get(shape, app().components().mesh);
+    if (mesh == nullptr || !owned_->shapes.contains(keyOf(shape)))
+    {
+        LOG_WARNING("setRoughness: only the cubes, spheres and planes of this scene without a texture (a model or a textured shape "
+                    "keeps its material's)");
+        return;
+    }
+    mesh->roughness = std::clamp(roughness, 0.0f, 1.0f);
+}
+
+void Scene::setMetallic(Entity shape, float metallic)
+{
+    if (!allowedHere("setMetallic") || later(shape, [shape, metallic](Scene &s) { s.setMetallic(shape, metallic); }))
+        return;
+    if (!std::isfinite(metallic))
+    {
+        LOG_WARNING("setMetallic: the metallic is a finite number (nothing changed)");
+        return;
+    }
+    app::MeshRenderer *mesh = app().world().get(shape, app().components().mesh);
+    if (mesh == nullptr || !owned_->shapes.contains(keyOf(shape)))
+    {
+        LOG_WARNING("setMetallic: only the cubes, spheres and planes of this scene without a texture (a model or a textured shape "
+                    "keeps its material's)");
+        return;
+    }
+    mesh->metallic = std::clamp(metallic, 0.0f, 1.0f);
 }
 
 void Scene::removeGlow(Entity object)
@@ -2820,7 +3365,6 @@ Entity Scene::ambientLight(float intensity, Color color)
 namespace
 {
 constexpr float kSpotSoftness = 0.2f; // API-40 : the edge of a new spot light
-constexpr float kSpotShadowMaxDegrees = 85.0f; // `renderer::kMaxSpotShadowHalfAngle` : wider, its shadow is not drawn
 
 bool spotAngleValid(float degrees) { return std::isfinite(degrees) && degrees > 0.0f && degrees < 180.0f; }
 
@@ -2828,12 +3372,6 @@ bool spotAngleValid(float degrees) { return std::isfinite(degrees) && degrees > 
 float softnessOf(const app::LightComponent &light)
 {
     return light.outerAngleDegrees > 0.0f ? std::clamp(1.0f - light.innerAngleDegrees / light.outerAngleDegrees, 0.0f, 1.0f) : kSpotSoftness;
-}
-
-void warnWideShadow(const app::LightComponent &light, const char *call)
-{
-    if (light.castShadows && light.outerAngleDegrees > kSpotShadowMaxDegrees)
-        LOG_WARNING(std::string(call) + ": a spot light wider than 85 degrees from its axis casts no shadow (it lights all the same)");
 }
 } // namespace
 
@@ -2854,8 +3392,7 @@ Entity Scene::spotLight(Vec3 where, Vec3 direction, float angleDegrees, Color co
     light.range = range;
     light.outerAngleDegrees = angleDegrees;
     light.innerAngleDegrees = angleDegrees * (1.0f - kSpotSoftness);
-    light.castShadows = app().shadows() != nullptr; // as the sun
-    warnWideShadow(light, "spotLight");
+    light.castShadows = app().shadows() != nullptr; // as the sun ; wider than 85 degrees : drawn as a point light's (REN-09)
     return note(game_->track(*this, app().spawn(light, at(where))), ObjectKind::SpotLight);
 }
 
@@ -2888,7 +3425,6 @@ void Scene::setSpotAngle(Entity spot, float degrees)
     const float softness = softnessOf(*light);
     light->outerAngleDegrees = degrees;
     light->innerAngleDegrees = degrees * (1.0f - softness);
-    warnWideShadow(*light, "setSpotAngle");
 }
 
 void Scene::setSpotSoftness(Entity spot, float softness)
@@ -2906,12 +3442,165 @@ void Scene::setSpotSoftness(Entity spot, float softness)
     light->innerAngleDegrees = light->outerAngleDegrees * (1.0f - softness);
 }
 
+// ── Rect and disk lights (REN-42) ──
+
+namespace
+{
+bool lightSizeValid(float metres) { return std::isfinite(metres) && metres > 0.0f; }
+
+// A horizontal width : across `direction` and the vertical (along x when it faces straight up or down), in the frame of the object.
+orosmo::core::Vec3 horizontalWidthAxis(Vec3 direction)
+{
+    const glm::vec3 d(direction);
+    const glm::vec3 across = glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), d);
+    const float length = glm::length(across);
+    return length > 1e-4f * glm::length(d) && std::isfinite(length) ? across / length : glm::vec3(1.0f, 0.0f, 0.0f);
+}
+
+app::LightComponent *areaOf(app::Application &application, Entity entity, const char *call)
+{
+    app::LightComponent *light = application.world().get(entity, application.components().light);
+    if (light == nullptr || !rd::isAreaLight(light->type))
+    {
+        LOG_WARNING(std::string(call) + ": this object does not exist or is not a rect or disk light");
+        return nullptr;
+    }
+    return light;
+}
+} // namespace
+
+Entity Scene::areaLight(Vec3 where, Vec3 direction, float width, float height, Color color, float intensity, float range)
+{
+    if (!allowedHere("areaLight"))
+        return Entity{};
+    if (!lightSizeValid(width) || !lightSizeValid(height))
+    {
+        LOG_WARNING("areaLight: the width and the height are more than 0 metres : 1 is used");
+        width = lightSizeValid(width) ? width : 1.0f;
+        height = lightSizeValid(height) ? height : 1.0f;
+    }
+    app::LightComponent light;
+    light.type = rd::LightType::kRect;
+    light.color = {color.r, color.g, color.b};
+    light.intensity = intensity;
+    light.direction = direction;
+    light.widthAxis = horizontalWidthAxis(direction);
+    light.width = width;
+    light.height = height;
+    light.range = range;
+    light.castShadows = app().shadows() != nullptr; // as a spot light
+    return note(game_->track(*this, app().spawn(light, at(where))), ObjectKind::AreaLight);
+}
+
+Entity Scene::diskLight(Vec3 where, Vec3 direction, float radius, Color color, float intensity, float range)
+{
+    if (!allowedHere("diskLight"))
+        return Entity{};
+    if (!lightSizeValid(radius))
+    {
+        LOG_WARNING("diskLight: the radius is more than 0 metres : 0.5 is used");
+        radius = 0.5f;
+    }
+    app::LightComponent light;
+    light.type = rd::LightType::kDisk;
+    light.color = {color.r, color.g, color.b};
+    light.intensity = intensity;
+    light.direction = direction;
+    light.width = 2.0f * radius;
+    light.height = 2.0f * radius;
+    light.range = range;
+    light.castShadows = app().shadows() != nullptr;
+    return note(game_->track(*this, app().spawn(light, at(where))), ObjectKind::DiskLight);
+}
+
+void Scene::setLightSize(Entity light, float width, float height)
+{
+    if (!allowedHere("setLightSize"))
+        return;
+    app::LightComponent *component = areaOf(app(), light, "setLightSize");
+    if (component == nullptr)
+        return;
+    const bool disk = component->type == rd::LightType::kDisk;
+    if (!lightSizeValid(width) || (!disk && !lightSizeValid(height)))
+    {
+        LOG_WARNING("setLightSize: the size is more than 0 metres (nothing changed)");
+        return;
+    }
+    component->width = width;
+    component->height = disk ? width : height;
+}
+
+void Scene::setTwoSided(Entity light, bool twoSided)
+{
+    if (!allowedHere("setTwoSided"))
+        return;
+    if (app::LightComponent *component = areaOf(app(), light, "setTwoSided"))
+        component->twoSided = twoSided;
+}
+
 void Scene::placeCamera(Vec3 where, Vec3 lookingAt)
 {
     if (!allowedHere("placeCamera"))
         return;
     app().camera().setPosition(where);
     app().camera().lookAt(lookingAt);
+}
+
+void Scene::irradianceVolume(Vec3 from, Vec3 to, float spacing)
+{
+    if (!allowedHere("irradianceVolume"))
+        return;
+    if (spacing == 0.0f)
+    {
+        owned_->giVolume.reset();
+        ++owned_->giRevision;
+        return;
+    }
+    const rd::IrradianceVolumeDesc desc{.boxMin = glm::min(from, to), .boxMax = glm::max(from, to), .spacing = spacing};
+    if (auto layout = rd::IrradianceVolumeLayout::create(desc); !layout)
+    {
+        LOG_WARNING("irradianceVolume: ", layout.error().message, " (nothing changed)");
+        return;
+    }
+    if (!game_->giAsked_ && !game_->bakedAsked_)
+        LOG_WARNING("irradianceVolume: call game.enableGlobalIllumination() first (before run) : no light bounces");
+    owned_->giVolume = desc;
+    ++owned_->giRevision;
+}
+
+void Scene::reflectionProbe(Vec3 position, Vec3 size)
+{
+    if (!allowedHere("reflectionProbe"))
+        return;
+    const glm::vec3 half = glm::abs(glm::vec3(size)) * 0.5f;
+    const rd::ReflectionProbeDesc desc{.position = position,
+                                       .boxMin = glm::vec3(position) - half,
+                                       .boxMax = glm::vec3(position) + half,
+                                       .blendDistance = std::min(0.5f, 0.25f * std::min(half.x, std::min(half.y, half.z)))};
+    if (auto valid = rd::validateReflectionProbe(desc); !valid)
+    {
+        LOG_WARNING("reflectionProbe: ", valid.error().message, " (no probe)");
+        return;
+    }
+    if (owned_->giReflections.size() >= rd::kMaxReflectionProbes)
+    {
+        LOG_WARNING("reflectionProbe: at most ", rd::kMaxReflectionProbes, " per scene (no probe)");
+        return;
+    }
+    if (!game_->giAsked_ && !game_->bakedAsked_)
+        LOG_WARNING("reflectionProbe: call game.enableGlobalIllumination() first (before run) : nothing is reflected");
+    owned_->giReflections.push_back(desc);
+    ++owned_->giRevision;
+}
+
+void Scene::bakedLighting(std::string file)
+{
+    if (!allowedHere("bakedLighting"))
+        return;
+    if (!file.empty() && !game_->bakedAsked_ && !(app().settings().bakeLighting))
+        LOG_WARNING("bakedLighting: call game.enableBakedLighting() first (before run) : the file is not read");
+    owned_->bakedFile = std::move(file);
+    ++owned_->giRevision;
 }
 
 // A value outside its enumeration (`Key::kCount`...) is no input : it would read the next device.
@@ -3423,6 +4112,226 @@ void Scene::setShadowPriority(Entity light, int priority)
             component->shadowPriority = priority;
 }
 
+void Scene::setSourceRadius(Entity light, float metres)
+{
+    if (!std::isfinite(metres))
+    {
+        LOG_WARNING("setSourceRadius: the radius must be finite (nothing changed)");
+        return;
+    }
+    if (allowedHere("setSourceRadius"))
+        if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setSourceRadius"))
+            component->sourceRadius = metres < 0.0f ? -1.0f : metres;
+}
+
+void Scene::setSourceAngle(Entity sun, float degrees)
+{
+    if (!std::isfinite(degrees))
+    {
+        LOG_WARNING("setSourceAngle: the angle must be finite (nothing changed)");
+        return;
+    }
+    if (allowedHere("setSourceAngle"))
+        if (app::LightComponent *component = componentOf(app(), app().components().light, sun, "setSourceAngle"))
+            component->sourceAngle = degrees < 0.0f ? -1.0f : degrees;
+}
+
+void Scene::setLightMode(Entity light, LightMode mode)
+{
+    if (!allowedHere("setLightMode"))
+        return;
+    if (mode != LightMode::Realtime && mode != LightMode::Mixed && mode != LightMode::Baked)
+    {
+        LOG_WARNING("setLightMode: unknown mode (nothing changed)");
+        return;
+    }
+    if (app::LightComponent *component = componentOf(app(), app().components().light, light, "setLightMode"))
+        component->lightMode = mode == LightMode::Baked   ? rd::LightBakeRole::kFull
+                               : mode == LightMode::Mixed ? rd::LightBakeRole::kIndirect
+                                                          : rd::LightBakeRole::kNone;
+}
+
+// M10 L7c-7 : a shape that contributes to the baked lighting gets a mesh of its own with lightmap UVs ; `Shadow::Static` unless
+// it (or its group) chose `Static` or `Dynamic` (decision A138, point 9).
+bool Scene::applyContributeGI(Entity object, bool contributes, bool quiet)
+{
+    const std::uint64_t key = keyOf(object);
+    if (const auto found = owned_->models.find(key); found != owned_->models.end())
+    {
+        // M10 L7c-8 : a model. Nothing of its own to make : its meshes have their lightmap UVs or not since the file was read ;
+        // the bake takes each of its draws, and each gets its place when the baked file is read.
+        app::AnimatedModelComponent *component = app().world().get(object, app().components().animatedModel);
+        const orosmo::anim::AnimatedModel *model = app().animatedModel(found->second);
+        if (component == nullptr || model == nullptr)
+            return false;
+        if (!contributes)
+        {
+            component->contributeGI = false;
+            return true;
+        }
+        if (app::detail::lightmapModelMoves(model->model()))
+        {
+            if (!quiet)
+                LOG_WARNING("setContributeGI: an animated model (a skin or an animation in its file) gets no lightmap : lightmaps are for "
+                            "static objects (nothing changed : it stays lit as a moving object)");
+            return true;
+        }
+        const std::size_t lit = app::detail::lightmapModelItems(*model);
+        const std::size_t draws = model->renderModel().drawCount();
+        if (lit < draws && component->receiveGI == app::ReceiveGI::kLightmaps && !component->contributeGI)
+            LOG_WARNING("setContributeGI: ", draws - lit, " of the ", draws,
+                        " mesh(es) of the model have no lightmap UVs (TEXCOORD_1 within 0 and 1) : they hide and bounce the light of the bake "
+                        "but read no lightmap. Ask for them : ModelDesc::generateLightmapUvs, or \"generateLightmapUvs\": true in the object file");
+        component->contributeGI = true;
+        return true;
+    }
+    if (!owned_->shapes.contains(key) && !owned_->texturedShapes.contains(key))
+        return false; // a light, or not of this scene
+    if (!game_->setShapeLightmapped(*this, object, contributes))
+        return false;
+    app::MeshRenderer *mesh = app().world().get(object, app().components().mesh);
+    if (mesh == nullptr)
+        return false;
+    mesh->contributeGI = contributes;
+    if (!contributes)
+        return true;
+    const auto own = owned_->chosen.find(key);
+    const bool chosen = own != owned_->chosen.end() && (own->second & bitOf(GroupSetting::Static)) != 0;
+    const auto in = owned_->groupOf.find(key);
+    const bool byGroup = in != owned_->groupOf.end() && owned_->groups[in->second].fixed.has_value();
+    if (!chosen && !byGroup)
+        (void)applyStatic(object, true);
+    return true;
+}
+
+void Scene::setContributeGI(Entity object, bool contributes)
+{
+    if (!allowedHere("setContributeGI") || later(object, [object, contributes](Scene &s) { s.setContributeGI(object, contributes); }))
+        return;
+    if (!applyContributeGI(object, contributes))
+    {
+        LOG_WARNING("setContributeGI: only the cubes, spheres, planes and models of this scene contribute to the baked lighting");
+        return;
+    }
+    choose(object, bitOf(GroupSetting::ContributeGI));
+}
+
+bool Scene::contributeGIOf(Entity object) const
+{
+    if (!allowedHere("contributeGI"))
+        return false;
+    const app::MeshRenderer *mesh = std::as_const(game_->app_->world()).get(object, game_->app_->components().mesh);
+    if (mesh != nullptr)
+        return mesh->contributeGI;
+    const app::AnimatedModelComponent *model = std::as_const(game_->app_->world()).get(object, game_->app_->components().animatedModel); // M10 L7c-8
+    return model != nullptr && model->contributeGI;
+}
+
+void Scene::setReceiveGI(Entity object, ReceiveGI receive)
+{
+    if (!allowedHere("setReceiveGI") || later(object, [object, receive](Scene &s) { s.setReceiveGI(object, receive); }))
+        return;
+    if (receive != ReceiveGI::Lightmaps && receive != ReceiveGI::LightProbes)
+    {
+        LOG_WARNING("setReceiveGI: unknown value (nothing changed)");
+        return;
+    }
+    const app::ReceiveGI reads = receive == ReceiveGI::Lightmaps ? app::ReceiveGI::kLightmaps : app::ReceiveGI::kLightProbes;
+    if (app::AnimatedModelComponent *model = app().world().get(object, app().components().animatedModel)) // M10 L7c-8
+        model->receiveGI = reads;
+    else if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, object, "setReceiveGI"))
+        mesh->receiveGI = reads;
+}
+
+void Scene::setLightmapScale(Entity object, float scale)
+{
+    if (!allowedHere("setLightmapScale") || later(object, [object, scale](Scene &s) { s.setLightmapScale(object, scale); }))
+        return;
+    if (!std::isfinite(scale) || !(scale > 0.0f))
+    {
+        LOG_WARNING("setLightmapScale: the scale must be finite and more than 0 (nothing changed)");
+        return;
+    }
+    if (app::AnimatedModelComponent *model = app().world().get(object, app().components().animatedModel)) // M10 L7c-8
+        model->lightmapScale = scale;
+    else if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, object, "setLightmapScale"))
+        mesh->lightmapScale = scale;
+}
+
+void Scene::setLightmapResolution(Entity object, std::uint32_t texels)
+{
+    if (!allowedHere("setLightmapResolution") ||
+        later(object, [object, texels](Scene &s) { s.setLightmapResolution(object, texels); }))
+        return;
+    if (texels > 16384)
+    {
+        LOG_WARNING("setLightmapResolution: at most 16384 texels (nothing changed)");
+        return;
+    }
+    if (app::AnimatedModelComponent *model = app().world().get(object, app().components().animatedModel)) // M10 L7c-8
+        model->lightmapResolution = texels;
+    else if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, object, "setLightmapResolution"))
+        mesh->lightmapResolution = texels;
+}
+
+void Scene::lightmapResolution(float texelsPerMetre)
+{
+    if (!allowedHere("lightmapResolution"))
+        return;
+    if (!std::isfinite(texelsPerMetre) || texelsPerMetre < 0.0f || texelsPerMetre > 1000.0f)
+    {
+        LOG_WARNING("lightmapResolution: more than 0 and at most 1000 texels per metre, or 0 (nothing changed)");
+        return;
+    }
+    owned_->lightmapTexels = texelsPerMetre;
+}
+
+void Scene::setBakedPath(Entity light, std::vector<Position> points, int keyframes)
+{
+    if (!allowedHere("setBakedPath"))
+        return;
+    const app::BakedLightPath path{.light = light,
+                                   .points = std::move(points),
+                                   .keyframes = keyframes < 0 ? 0u : static_cast<std::uint32_t>(keyframes)};
+    if (auto valid = path.validate(); !valid)
+    {
+        LOG_WARNING("setBakedPath: ", valid.error().message, " (nothing changed)");
+        return;
+    }
+    app::LightComponent *component = componentOf(app(), app().components().light, light, "setBakedPath");
+    if (component == nullptr)
+        return;
+    if (owned_->bakedPath && keyOf(owned_->bakedPath->light) != keyOf(light))
+    {
+        LOG_WARNING("setBakedPath: one light on a baked path per scene : the path moves to this light");
+        if (app::LightComponent *before = app().world().get(owned_->bakedPath->light, app().components().light))
+            before->bakedPath = false;
+    }
+    component->bakedPath = true;
+    setPosition(light, path.positionAt(0.0));
+    owned_->bakedPath = Owned::BakedPath{.light = light, .points = path.points, .keyframes = path.keyframes, .t = 0.0f};
+    ++owned_->giRevision;
+}
+
+void Scene::setPathPosition(Entity light, float t)
+{
+    if (!allowedHere("setPathPosition") || std::isnan(t))
+        return;
+    if (!owned_->bakedPath || keyOf(owned_->bakedPath->light) != keyOf(light))
+    {
+        if (!owned_->pathWarned)
+            LOG_WARNING("setPathPosition: this light has no baked path (setBakedPath first) : nothing changed (said once)");
+        owned_->pathWarned = true;
+        return;
+    }
+    if (app().bakingLighting())
+        return; // the bake places the light at its keyframes
+    Owned::BakedPath &path = *owned_->bakedPath;
+    path.t = std::clamp(t, 0.0f, 1.0f);
+    setPosition(light, app::pathPosition(path.points, path.t));
+    app().setBakedLightingBlend(path.t);
+}
+
 void Scene::setShadowMaxDistance(Entity object, float metres)
 {
     if (allowedHere("setShadowMaxDistance") && !later(object, [object, metres](Scene &s) { s.setShadowMaxDistance(object, metres); }))
@@ -3657,6 +4566,10 @@ void Scene::applyGroup(GroupState &state, Entity object, std::uint32_t settings)
         (void)setDetails(object, *state.shadowLod, true);
     if (wants(GroupSetting::Lod) && state.lod && owned_->models.contains(keyOf(object)))
         (void)setDetails(object, *state.lod, false);
+    // M10 L7c-7 : shapes (lights : nothing, without a warning) ; after Static, which it may imply. M10 L7c-8 : static models too.
+    if (wants(GroupSetting::ContributeGI) && state.contributeGI &&
+        (owned_->shapes.contains(keyOf(object)) || owned_->texturedShapes.contains(keyOf(object)) || owned_->models.contains(keyOf(object))))
+        (void)applyContributeGI(object, *state.contributeGI, true);
 }
 
 namespace
@@ -3804,6 +4717,29 @@ Entity Entity::setGlow(Color color, float strength) const
         s->setGlow(*this, color, strength);
     return *this;
 }
+Entity Entity::setRoughness(float roughness) const
+{
+    if (Scene *s = scene("setRoughness"))
+        s->setRoughness(*this, roughness);
+    return *this;
+}
+Entity Entity::setMetallic(float metallic) const
+{
+    if (Scene *s = scene("setMetallic"))
+        s->setMetallic(*this, metallic);
+    return *this;
+}
+Entity Entity::setEmissiveLighting(bool lights) const
+{
+    if (Scene *s = scene("setEmissiveLighting"))
+        s->setEmissiveLighting(*this, lights);
+    return *this;
+}
+bool Entity::emissiveLighting() const
+{
+    Scene *s = scene("emissiveLighting");
+    return s != nullptr && s->emissiveLightingOf(*this);
+}
 Entity Entity::removeGlow() const
 {
     if (Scene *s = scene("removeGlow"))
@@ -3822,10 +4758,81 @@ Entity Entity::setSpotSoftness(float softness) const
         s->setSpotSoftness(*this, softness);
     return *this;
 }
+Entity Entity::setLightSize(float width, float height) const
+{
+    if (Scene *s = scene("setLightSize"))
+        s->setLightSize(*this, width, height);
+    return *this;
+}
+Entity Entity::setTwoSided(bool twoSided) const
+{
+    if (Scene *s = scene("setTwoSided"))
+        s->setTwoSided(*this, twoSided);
+    return *this;
+}
+Entity Entity::setLightMode(LightMode mode) const
+{
+    if (Scene *s = scene("setLightMode"))
+        s->setLightMode(*this, mode);
+    return *this;
+}
+Entity Entity::setContributeGI(bool contributes) const
+{
+    if (Scene *s = scene("setContributeGI"))
+        s->setContributeGI(*this, contributes);
+    return *this;
+}
+bool Entity::contributeGI() const
+{
+    const Scene *s = scene("contributeGI");
+    return s != nullptr && s->contributeGIOf(*this);
+}
+Entity Entity::setReceiveGI(ReceiveGI receive) const
+{
+    if (Scene *s = scene("setReceiveGI"))
+        s->setReceiveGI(*this, receive);
+    return *this;
+}
+Entity Entity::setLightmapScale(float scale) const
+{
+    if (Scene *s = scene("setLightmapScale"))
+        s->setLightmapScale(*this, scale);
+    return *this;
+}
+Entity Entity::setLightmapResolution(std::uint32_t texels) const
+{
+    if (Scene *s = scene("setLightmapResolution"))
+        s->setLightmapResolution(*this, texels);
+    return *this;
+}
+Entity Entity::setBakedPath(std::vector<Position> points, int keyframes) const
+{
+    if (Scene *s = scene("setBakedPath"))
+        s->setBakedPath(*this, std::move(points), keyframes);
+    return *this;
+}
+Entity Entity::setPathPosition(float t) const
+{
+    if (Scene *s = scene("setPathPosition"))
+        s->setPathPosition(*this, t);
+    return *this;
+}
 Entity Entity::setShadowPriority(int priority) const
 {
     if (Scene *s = scene("setShadowPriority"))
         s->setShadowPriority(*this, priority);
+    return *this;
+}
+Entity Entity::setSourceRadius(float metres) const
+{
+    if (Scene *s = scene("setSourceRadius"))
+        s->setSourceRadius(*this, metres);
+    return *this;
+}
+Entity Entity::setSourceAngle(float degrees) const
+{
+    if (Scene *s = scene("setSourceAngle"))
+        s->setSourceAngle(*this, degrees);
     return *this;
 }
 Entity Entity::setShadowMaxDistance(float metres) const
@@ -4163,6 +5170,21 @@ Group Group::setAnimationEndPose(AnimationEndPose pose) const
     return *this;
 }
 
+Group Group::setContributeGI(bool contributes) const
+{
+    Scene *s = scene("setContributeGI");
+    if (s == nullptr || !s->allowedHere("Group::setContributeGI"))
+        return *this;
+    if (Scene::GroupState *state = s->groupState(*this, "setContributeGI"))
+    {
+        state->contributeGI = contributes;
+        const std::vector<Entity> members = state->members;
+        for (const Entity &member : members)
+            s->applyGroup(*state, member, bitOf(GroupSetting::ContributeGI));
+    }
+    return *this;
+}
+
 bool Group::active() const
 {
     Scene *s = scene("active");
@@ -4190,6 +5212,7 @@ Group Group::unset(GroupSetting setting) const
         case GroupSetting::Receive: state->receive.reset(); break;
         case GroupSetting::Active: state->active.reset(); break;
         case GroupSetting::AnimationEndPose: state->endPose.reset(); break;
+        case GroupSetting::ContributeGI: state->contributeGI.reset(); break;
         }
     return *this;
 }
@@ -4313,7 +5336,9 @@ void Scene::arrive(Waiting &waiting)
     {
     case Preload::Kind::Model: {
         game_->graft_ = waiting.entity; // its place stays : the one given here is not used
-        (void)placeLoaded(game_->modelFromFile(*this, assetPath(app(), waiting.name)), ModelDesc{}, waiting.name, "model " + waiting.name);
+        const std::filesystem::path file = assetPath(app(), waiting.name);
+        (void)placeLoaded(waiting.lightmapUvs ? game_->modelWithLightmapUvs(*this, file) : game_->modelFromFile(*this, file), ModelDesc{},
+                          waiting.name, "model " + waiting.name);
         break;
     }
     case Preload::Kind::Object: {

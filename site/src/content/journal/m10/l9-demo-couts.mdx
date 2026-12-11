@@ -1,0 +1,208 @@
+---
+title: "M10 · L9 : chaque effet dans la démo, et ce qu'il coûte"
+description: "Lot L9 du jalon M10 : une scène de la démo montre les huit effets d'éclairage, chacun s'éteint seul à même caméra ; le temps GPU de chaque passe est mesuré sous Vulkan et OpenGL."
+jalon: M10
+lot: L9
+libelle: "L9 · Démo et coûts"
+ordre: 9
+etat: fusionné
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import Mesures from '../../../components/journal/Mesures.astro';
+import tout from '../../../assets/journal/m10/l9-all.webp';
+import sansPonctuelles from '../../../assets/journal/m10/l9-point-shadows.webp';
+import sansSurface from '../../../assets/journal/m10/l9-area-lights.webp';
+import sansSsr from '../../../assets/journal/m10/l9-ssr.webp';
+import sansPcss from '../../../assets/journal/m10/l9-soft-shadows.webp';
+import sansLueur from '../../../assets/journal/m10/l9-emissive-lighting.webp';
+import sansGi from '../../../assets/journal/m10/l9-gi.webp';
+import sansDediees from '../../../assets/journal/m10/l9-dedicated-shadows.webp';
+import cuit from '../../../assets/journal/m10/l9-baked-lighting.webp';
+
+Dernier lot du jalon, fusionné dans `milestone/M10` (PR #133). Il ne change aucun effet : il les montre ensemble et
+les mesure.
+
+## Ce qui change
+
+- **Une scène de la démo pour l'éclairage avancé** : `--scene lighting`. Une boîte ouverte (murs rouge et vert, sol brillant),
+  une lampe ponctuelle ombrée, un néon et un disque lumineux, un soleil large, un cube qui luit, un tabouret à ombres dédiées,
+  un poteau et une sphère. Tous les effets sont allumés ; chacun s'éteint seul, à même caméra :
+
+```bash
+apps/demo/bin/debug/main --scene lighting                    # en fenêtre : touches 1 à 7, Échap pour quitter
+apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans-gi --capture-frames 120 --gi off
+apps/demo/bin/release/Orosmo --scene lighting --headless --gpu-timings on --capture-frames 240   # temps GPU par passe
+```
+
+- **La scène est écrite avec l'API simple** (classe `LightingScene` de `apps/demo/src/Scene/lighting_scene.cpp`, 150 lignes) : c'est aussi la
+  preuve que l'API simple règle chacun des huit effets (`setShadow`, `areaLight`, `diskLight`, `enableReflections`,
+  `setSoftShadows`, `setEmissiveLighting`, `enableGlobalIllumination`, `enableBakedLighting`).
+- **Temps GPU par passe dans la façade** : `ApplicationSettings::gpuTimings = true` installe les minuteries GPU du
+  profileur ; la démo écrit la médiane de chaque passe, et `tools/lighting_costs.py` en tire les tableaux plus bas.
+
+## Chaque effet, allumé puis éteint
+
+Images de la démo, sans retouche : Vulkan, 960 × 540, 120 images (les sondes ont fini leurs captures). À gauche, l'effet
+éteint ; à droite, tous les effets.
+
+<Comparaison
+  avant={sansPonctuelles}
+  apres={tout}
+  altAvant="La boîte éclairée par une lampe basse devant la sphère, sans ombres de la lampe : le mur du fond est uniformément éclairé derrière le poteau."
+  altApres="La même boîte : le poteau projette une ombre sur le mur du fond, la sphère une ombre vers le mur rouge."
+  avantNom="--point-shadows off"
+  apresNom="Tout allumé"
+>
+  **L1, ombres des ponctuelles.** La lampe est basse, devant la sphère : l'ombre du poteau monte sur le mur du fond.
+</Comparaison>
+
+<Comparaison
+  avant={sansSurface}
+  apres={tout}
+  altAvant="Le néon et le disque remplacés par une petite lampe ponctuelle chacun : un point lumineux rond en haut du mur du fond, reflété dans le sol."
+  altApres="Le néon allongé éclaire le haut du mur du fond régulièrement, sans point chaud, et le disque éclaire le tabouret par le haut."
+  avantNom="--area-lights off"
+  apresNom="Tout allumé"
+>
+  **L2, lumières de surface.** Éteintes, le néon et le disque sont remplacés par une ponctuelle chacun, la seule lumière
+  possible avant M10.
+</Comparaison>
+
+<Comparaison
+  avant={sansSsr}
+  apres={tout}
+  altAvant="Le sol brillant ne reflète presque rien : ni la sphère bleue ni le cube lumineux n'y apparaissent."
+  altApres="Le sol reflète nettement la sphère bleue, le cube lumineux et le tabouret."
+  avantNom="--ssr off"
+  apresNom="Tout allumé"
+>
+  **L3, réflexions écran.** Le sol (rugosité 0,15) reflète ce qui est à l'image.
+</Comparaison>
+
+<Comparaison
+  avant={sansPcss}
+  apres={tout}
+  altAvant="Ombres du soleil et de la lampe à bord net et régulier, quelle que soit la distance à l'objet."
+  altApres="Les ombres sont nettes au contact des objets et s'adoucissent en s'éloignant."
+  avantNom="--soft-shadows off"
+  apresNom="Tout allumé"
+>
+  **L4, pénombre variable.** Soleil large de 5°, lampe de 5 cm de rayon.
+</Comparaison>
+
+<Comparaison
+  avant={sansLueur}
+  apres={tout}
+  altAvant="Le cube orange brille mais le sol et le mur vert autour de lui restent gris."
+  altApres="Le cube orange éclaire le sol et le mur vert voisins d'une lueur chaude."
+  avantNom="--emissive-lighting off"
+  apresNom="Tout allumé"
+>
+  **L5, objets lumineux qui éclairent.**
+</Comparaison>
+
+<Comparaison
+  avant={sansGi}
+  apres={tout}
+  altAvant="Sans rebonds : les murs et le sol sont plus sombres, le sol ne prend pas la couleur des murs."
+  altApres="Avec rebonds : les murs sont plus clairs, le sol rosit près du mur rouge et verdit près du mur vert."
+  avantNom="--gi off"
+  apresNom="Tout allumé"
+>
+  **L6, éclairage global par sondes.** Une grille de sondes de 0,6 m remplit la boîte, une sonde de reflet au milieu.
+</Comparaison>
+
+<Comparaison
+  avant={sansGi}
+  apres={cuit}
+  altAvant="La boîte sans éclairage global : murs et sol plus sombres."
+  altApres="La même boîte avec l'éclairage précalculé : murs, fond et sol plus clairs, la lumière des rebonds est cuite dans les lightmaps ; la sphère montre de légères bandes."
+  avantNom="--gi off"
+  apresNom="--baked-lighting on --gi off"
+>
+  **L7, éclairage précalculé.** Cuit une fois (`--bake-lighting`, préréglage `Medium` : 3 s ici), relu sans aucune capture : les
+  lumières sont `Mixed` (directes en temps réel, rebonds cuits), chaque forme a sa lightmap.
+</Comparaison>
+
+<Comparaison
+  avant={sansDediees}
+  apres={tout}
+  altAvant="Le tabouret du fond : l'ombre de ses pieds fins est floue."
+  altApres="Le même tabouret : les pieds dessinent des traits nets dans son ombre."
+  avantNom="--dedicated-shadows off"
+  apresNom="Tout allumé"
+>
+  **L8, ombres dédiées.** L'effet est petit à cette distance : regarder l'ombre du tabouret, au fond à droite. Le lot L8 le
+  montre de près.
+</Comparaison>
+
+{/* Captures : apps/demo/bin/release/Orosmo --scene lighting --api vulkan --headless --size 960x540 --capture-frames 120
+    --capture <dossier>/<effet> [--<effet> off] (pour L7 : --bake-lighting d'abord, puis --baked-lighting on --gi off),
+    PNG renommés m10-l9-<effet>.png, puis, dans site/ : node scripts/journal-images.mjs <dossier> src/assets/journal/m10 --prefixe m10- */}
+
+Le test `tests/apps/demo_lighting_scene_tests.cpp` le vérifie sous Vulkan et OpenGL : chaque effet éteint seul change au moins
+un quart des pixels qu'il change d'habitude, les réflexions et l'éclairage global éteints retirent leurs passes du graphe, et
+l'éclairage cuit est relu sans capture.
+
+## Performances
+
+Chaque effet éteint seul, sous Vulkan et OpenGL : temps GPU de toutes les passes avec tous les effets moins sans lui.
+
+<Mesures
+  gpu="Intel Arc intégré (Mesa 26.1.6, Xe KMD), release"
+  resolution="1280 × 720, scène --scene lighting"
+  methode="minuteries GPU du profileur par passe, 10e centile des 120 dernières images de 240, médiane de trois exécutions entrelacées (tools/lighting_costs.py)"
+  source="docs/STATUS.md, M10 lot L9 ; docs/BASELINE/lighting-costs-M10-L9.json"
+  partage
+>
+
+| Effet, éteint seul | Vulkan : coût | dont passe `scene` | OpenGL : coût | dont passe `scene` | Passes propres (Vulkan / OpenGL) |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Ombres des ponctuelles (L1) | 3,4 | 2,7 | 5,5 | 1,8 | dans `shadow.atlas` (tout l'atlas : 0,35 / 0,78) |
+| Lumières de surface (L2) | 6,4 | 5,9 | 4,7 | 4,2 | aucune |
+| Réflexions écran (L3) | 2,7 | 1,5 | dans le bruit | dans le bruit | `post.ssr.*` : 1,42 / 1,19 |
+| Pénombre variable (L4) | dans le bruit | dans le bruit | 1,9 | 0,9 | aucune |
+| Objets lumineux (L5) | 7,3 | 7,0 | 10,4 | 6,6 | aucune (six lumières de surface, une par face du cube) |
+| Éclairage global par sondes (L6), pendant la convergence | 5,1 | 2,4 | 31,0 | 2,3 | `gi.*` : 2,33 / 28,24 (dont `gi.capture` 0,49 / 21,73, `gi.reflection.capture` 0,72 / 5,03) ; convergé (après ≈ 3 900 images ici) : aucune passe `gi.*` |
+| Précalculé au lieu des sondes (L7) | − 4,6 | − 2,0 | − 30,0 | − 1,4 | aucune passe `gi.*` |
+| Ombres dédiées (L8) | 3,6 | 3,0 | 2,6 | 0,3 | dans `shadow.atlas` |
+| **Tout allumé** (total des passes) | **22,2** | 17,2 | **49,6** | 18,7 | |
+
+</Mesures>
+
+Pourquoi le 10e centile et trois exécutions : le GPU servait aussi à d'autres agents, qui ne font qu'allonger des images. Dans une
+première série, la médiane des images d'une exécution est montée à 172 ms au lieu d'environ 20. Dans la série retenue, le total
+« tout allumé » au 10e centile est resté entre 20,8 et 24,9 ms sous Vulkan et entre 49,2 et 50,1 ms sous OpenGL ; une exécution
+aberrante (343 ms) est écartée par la médiane des trois.
+
+Ce que les mesures apprennent :
+
+- **La passe de scène** coûte 17 à 19 ms à 1280 × 720 sur ce GPU intégré, à égalité entre les backends. Les lumières en sont la
+  plus grosse part : le cube lumineux, six lumières de surface, coûte 7 ms à lui seul.
+- **L'écart OpenGL de l'éclairage global** que L6 avait vu (G962) est confirmé, et plus grand : `gi.capture` prend
+  21,7 ms sous OpenGL contre 0,5 ms sous Vulkan pour onze formes captées (4 à 6 ms pour six formes au lot L6). La cause, côté
+  OpenGL seulement, reste à profiler. Ce coût ne dure que pendant la convergence des sondes : ici environ 3 900 images (336
+  sondes, 72 passages chacune, 8 par image) ; ensuite elles dorment (lot L6b) et les passes `gi.*` disparaissent, ce que la
+  démo vérifie (`Perf: gi updating=0`). L'éclairage précalculé les supprime dès le départ.
+- **Les réflexions écran** coûtent 1,2 à 1,4 ms, comme au lot L3.
+- **Les ombres** coûtent surtout à la lecture ; l'atlas mis en cache ne coûte que 0,35 à 0,8 ms.
+
+## Limites
+
+- La scène n'a ni le HUD ni l'interface de la démo ; les options de la cour (`--post`, `--aa`, `--instances`...) y sont
+  refusées (G1125).
+- L'API simple n'expose pas encore les minuteries GPU (G1126).
+- Un seul GPU, intégré et partagé : les coûts sont des ordres de grandeur (G1127).
+- La cuisson de la scène écrit un seul fichier, à côté de l'exécutable (G1128).
+- Les réflexions de qualité moyenne montrent des marches sur ce sol ; la scène prend la qualité haute (G1129).
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md). Guide :
+[Éclairage avancé](/guides/rendu-3d/eclairage-avance/).
+
+## Preuves
+
+`tests/apps/demo_lighting_scene_tests.cpp` (suite `apps/demo-lighting/gpu` : chaque effet, cuisson relue, minuteries GPU),
+`tests/demo/launch_options_tests.cpp` (options), `tests/tools/test_lighting_costs.py`. Détail : `docs/STATUS.md`,
+« M10 lot L9 ».

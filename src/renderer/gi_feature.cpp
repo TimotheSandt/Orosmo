@@ -1,0 +1,1220 @@
+// M10 L6 (REN-15) : éclairage global dynamique par sondes (GiFeature). Captures en raster (gi_capture.vert/frag, gi_sky.vert/frag),
+// projection en compute (gi_project.comp), préfiltrage des sondes de reflet en compute (gi_reflection_filter.comp). Références
+// CPU des conventions et des formules : probe_volume.cpp (tests/renderer/probe_volume_tests.cpp, tests/renderer/gi_tests.cpp).
+#include "orosmo/renderer/gi_feature.hpp"
+
+#include "orosmo/renderer/ibl.hpp"
+#include "orosmo/renderer/mesh.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <numbers>
+#include <string>
+
+namespace orosmo::renderer
+{
+
+using core::ErrorCode;
+using core::makeError;
+
+namespace
+{
+template <typename T> std::span<const std::byte> asBytes(const T &value) { return std::as_bytes(std::span(&value, 1)); }
+
+constexpr rhi::Format kCaptureFormat = rhi::Format::kRGBA16Float;
+constexpr rhi::Format kCaptureDepthFormat = rhi::Format::kD32Float;
+constexpr std::uint32_t kFilterWorkgroup = 8;                                      // local_size de gi_reflection_filter.comp
+constexpr std::uint32_t kProjectTasks = kGiVisibilityTile * kGiVisibilityTile + 1; // gi_project.comp : texels de la tuile, harmoniques
+constexpr std::uint64_t kProbeBytes = 9 * sizeof(glm::vec4);
+
+// Variantes de capture (bits) : sommets, puis groupe 1 du dessin, puis IBL.
+constexpr std::uint32_t kVariantUv = 1u << 0;
+constexpr std::uint32_t kVariantColor4 = 1u << 1;
+constexpr std::uint32_t kVariantAlbedoMap = 1u << 2;
+constexpr std::uint32_t kVariantPbr = 1u << 3;
+constexpr std::uint32_t kVariantShadows = 1u << 4;
+constexpr std::uint32_t kVariantIbl = 1u << 5;
+constexpr std::uint32_t kVariantTangent = 1u << 6;
+
+// Push constants de gi_capture.vert/frag (std430).
+struct CapturePush
+{
+    glm::mat4 viewProj;
+    glm::vec4 probe;
+};
+static_assert(sizeof(CapturePush) == 80);
+
+// ProjectBlock de gi_project.comp (std140).
+struct ProjectBlock
+{
+    glm::vec4 params; // x : côté d'une face, y : hystérésis, z : netteté, w : distance maximale
+    glm::uvec4 info;  // x : sondes capturées ; y, z : bits « première capture » (rangs 0 à 31, 32 à 63)
+    std::array<glm::uvec4, kMaxGiProbesPerFrame / 4> probes{};
+};
+static_assert(sizeof(ProjectBlock) == 32 + 16 * (kMaxGiProbesPerFrame / 4));
+
+// FilterBlock de gi_reflection_filter.comp (std140).
+struct FilterBlock
+{
+    glm::vec4 params; // x : rugosité, y : côté du niveau, z : échantillons, w : côté d'une face
+    glm::vec4 atlas;  // x : couche, y : 1 / largeur, z : 1 / hauteur, w : angle solide moyen d'un texel capturé
+};
+static_assert(sizeof(FilterBlock) == 32);
+
+std::uint32_t fullMipChain(std::uint32_t size) noexcept
+{
+    std::uint32_t levels = 1;
+    while (size > 1)
+    {
+        size >>= 1;
+        ++levels;
+    }
+    return levels;
+}
+
+std::uint32_t groupsFor(std::uint32_t count, std::uint32_t size) noexcept { return (count + size - 1) / size; }
+
+bool hasAttribute(const Mesh &mesh, std::uint32_t location, rhi::VertexFormat format) noexcept
+{
+    return std::ranges::any_of(mesh.vertexAttributes(), [&](const rhi::VertexAttribute &a)
+                               { return a.location == location && a.binding == 0 && a.format == format; });
+}
+
+core::Result<> validate(const GiSettings &s)
+{
+    const auto bad = [](const char *what) { return makeError(ErrorCode::kInvalidArgument, std::string("GiFeature: ") + what); };
+    if (!std::isfinite(s.intensity) || s.intensity < 0.0f || !std::isfinite(s.reflectionIntensity) || s.reflectionIntensity < 0.0f)
+    {
+        return bad("intensities must be finite and >= 0");
+    }
+    if (s.captureResolution < 4 || s.captureResolution > 64)
+    {
+        return bad("captureResolution must be in [4, 64]");
+    }
+    if (s.probesPerFrame < 1 || s.probesPerFrame > kMaxGiProbesPerFrame)
+    {
+        return bad("probesPerFrame must be in [1, kMaxGiProbesPerFrame]");
+    }
+    if (!(s.hysteresis >= 0.0f) || !(s.hysteresis < 1.0f))
+    {
+        return bad("hysteresis must be in [0, 1)");
+    }
+    if (!std::isfinite(s.normalBias) || s.normalBias < 0.0f || !std::isfinite(s.viewBias) || s.viewBias < 0.0f)
+    {
+        return bad("normalBias and viewBias must be finite and >= 0");
+    }
+    if (!(s.depthSharpness >= 1.0f) || !std::isfinite(s.depthSharpness) || !(s.nearPlane > 0.0f) || !std::isfinite(s.nearPlane))
+    {
+        return bad("depthSharpness must be >= 1 and nearPlane > 0");
+    }
+    if (s.reflectionSize < 8 || s.reflectionSize > 1024 || s.reflectionMipLevels < 1)
+    {
+        return bad("reflectionSize must be in [8, 1024] and reflectionMipLevels >= 1");
+    }
+    if (s.reflectionCaptureResolution < 8 || s.reflectionCaptureResolution > 512 || s.reflectionSamples < 1 || s.reflectionSamples > 1024)
+    {
+        return bad("reflectionCaptureResolution must be in [8, 512] and reflectionSamples in [1, 1024]");
+    }
+    if (s.reflectionProbesPerFrame > 1)
+    {
+        return bad("reflectionProbesPerFrame must be 0 or 1");
+    }
+    if (s.maxProbeAge < 1 || s.maxProbeAge > kMaxProbeAgeLimit || s.convergencePasses > 1000)
+    {
+        return bad("maxProbeAge must be in [1, kMaxProbeAgeLimit (65535)] and convergencePasses in [0, 1000]");
+    }
+    return {};
+}
+} // namespace
+
+std::vector<Define> giDefines() { return {{"OROSMO_GI", "1"}}; }
+
+// ── Création ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+core::Result<std::unique_ptr<GiFeature>> GiFeature::create(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
+                                                           std::filesystem::path shaderDirectory, const GiSettings &settings)
+{
+    // M10 L7 (G965) : sans compute, seules les données chargées ou cuites sont lues (aucune capture) : `dynamicUpdates` faux.
+    if (!device.capabilities().compute && settings.dynamicUpdates)
+    {
+        return makeError(ErrorCode::kUnsupported, "GiFeature: compute shaders are not available (probe projection and prefiltering); "
+                                                  "without them only baked data can be used (GiSettings::dynamicUpdates = false)");
+    }
+    if (auto r = validate(settings); !r)
+    {
+        return std::unexpected(r.error());
+    }
+    std::unique_ptr<GiFeature> feature(new GiFeature(device, library, pipelines, std::move(shaderDirectory), settings));
+    if (auto r = feature->createResources(); !r)
+    {
+        return std::unexpected(r.error());
+    }
+    return feature;
+}
+
+GiFeature::GiFeature(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines, std::filesystem::path shaderDirectory,
+                     const GiSettings &settings)
+    : device_(device), library_(library), pipelines_(pipelines), shaderDirectory_(std::move(shaderDirectory)), settings_(settings),
+      compute_(device.capabilities().compute)
+{
+}
+
+GiFeature::~GiFeature()
+{
+    frameEnded();
+    release();
+}
+
+void GiFeature::release() noexcept
+{
+    device_.destroy(visibility_);
+    device_.destroy(reflections_);
+    device_.destroy(linearSampler_);
+    device_.destroy(mipSampler_);
+    visibility_ = {};
+    reflections_ = {};
+    linearSampler_ = {};
+    mipSampler_ = {};
+}
+
+core::Result<> GiFeature::createResources()
+{
+    // Programmes des captures : seulement avec le compute (sans lui, données cuites seulement, M10 L7).
+    if (compute_)
+    {
+        auto project = library_.loadCompute(shaderDirectory_ / "gi_project.comp");
+        if (!project)
+        {
+            return std::unexpected(project.error());
+        }
+        projectProgram_ = *project;
+        auto filter = library_.loadCompute(shaderDirectory_ / "gi_reflection_filter.comp");
+        if (!filter)
+        {
+            return std::unexpected(filter.error());
+        }
+        filterProgram_ = *filter;
+        for (std::uint32_t ibl = 0; ibl < 2; ++ibl)
+        {
+            auto sky = library_.loadGraphics(shaderDirectory_ / "gi_sky.vert", shaderDirectory_ / "gi_sky.frag",
+                                             ibl != 0 ? iblDefines() : std::vector<Define>{});
+            if (!sky)
+            {
+                return std::unexpected(sky.error());
+            }
+            skyPrograms_[ibl] = *sky;
+        }
+    }
+
+    rhi::SamplerDesc linear;
+    linear.mipFilter = std::nullopt;
+    linear.addressU = linear.addressV = linear.addressW = rhi::AddressMode::kClampToEdge;
+    linear.debugName = "gi.linear";
+    auto linearSampler = device_.createSampler(linear);
+    if (!linearSampler)
+    {
+        return std::unexpected(linearSampler.error());
+    }
+    linearSampler_ = *linearSampler;
+    rhi::SamplerDesc mip = linear;
+    mip.mipFilter = rhi::Filter::kLinear;
+    mip.debugName = "gi.mips";
+    auto mipSampler = device_.createSampler(mip);
+    if (!mipSampler)
+    {
+        return std::unexpected(mipSampler.error());
+    }
+    mipSampler_ = *mipSampler;
+
+    auto params =
+        GpuBuffer::create(device_, {.size = sizeof(ProjectBlock), .usage = rhi::BufferUsage::kUniform, .debugName = "gi.project"});
+    if (!params)
+    {
+        return std::unexpected(params.error());
+    }
+    projectParams_ = std::move(*params);
+
+    // Grille vide (une sonde factice, intensité nulle) : les matériaux compilés avec OROSMO_GI ont toujours leurs liaisons.
+    auto dummy = IrradianceVolumeLayout::create({.boxMin = glm::vec3(0.0f), .boxMax = glm::vec3(1.0f), .spacing = 1.0f});
+    if (!dummy)
+    {
+        return std::unexpected(dummy.error());
+    }
+    if (auto r = resizeVolumeResources(*dummy); !r)
+    {
+        return r;
+    }
+    if (auto r = uploadVolume(IrradianceVolumeData::empty(*dummy)); !r)
+    {
+        return r;
+    }
+    return createReflectionTexture();
+}
+
+core::Result<> GiFeature::createReflectionTexture()
+{
+    device_.destroy(reflections_);
+    reflections_ = {};
+    reflectionLevels_ = std::min(settings_.reflectionMipLevels, fullMipChain(settings_.reflectionSize));
+    rhi::TextureDesc desc;
+    desc.dimension = rhi::TextureDimension::k2DArray;
+    desc.format = kCaptureFormat;
+    desc.size = {settings_.reflectionSize, settings_.reflectionSize, 1};
+    desc.mipLevels = reflectionLevels_;
+    desc.layers = kMaxReflectionProbes;
+    desc.usage = storageUsage();
+    desc.debugName = "gi.reflections";
+    auto texture = device_.createTexture(desc);
+    if (!texture)
+    {
+        return std::unexpected(texture.error());
+    }
+    reflections_ = *texture;
+    // Contenu défini (noir) avant toute capture : les couches non prêtes ne sont jamais lues (poids nul), mais restent valides.
+    for (std::uint32_t layer = 0; layer < kMaxReflectionProbes; ++layer)
+    {
+        for (std::uint32_t level = 0; level < reflectionLevels_; ++level)
+        {
+            const std::uint32_t side = std::max(settings_.reflectionSize >> level, 1u);
+            const std::vector<std::uint16_t> zeros(std::size_t{side} * side * 4, 0);
+            if (auto r = device_.updateTexture(reflections_, {.mipLevel = level, .layer = layer, .size = {side, side, 1}},
+                                               std::as_bytes(std::span(zeros)));
+                !r)
+            {
+                return r;
+            }
+        }
+    }
+    filterParams_.clear();
+    for (std::uint32_t level = 0; level < reflectionLevels_; ++level)
+    {
+        auto block =
+            GpuBuffer::create(device_, {.size = sizeof(FilterBlock), .usage = rhi::BufferUsage::kUniform, .debugName = "gi.filter"});
+        if (!block)
+        {
+            return std::unexpected(block.error());
+        }
+        filterParams_.push_back(std::move(*block));
+    }
+    for (ReflectionSlot &slot : reflectionSlots_)
+    {
+        slot.ready = false;
+    }
+    headerDirty_ = true;
+    return {};
+}
+
+core::Result<> GiFeature::resizeVolumeResources(const IrradianceVolumeLayout &layout)
+{
+    const std::uint64_t bytes = sizeof(GpuGiHeader) + kProbeBytes * std::max(layout.probeCount(), 1u);
+    auto buffer = GpuBuffer::create(device_, {.size = bytes, .usage = rhi::BufferUsage::kStorage, .debugName = "gi.data"});
+    if (!buffer)
+    {
+        return std::unexpected(buffer.error());
+    }
+    const glm::uvec2 atlas = layout.visibilityAtlasSize();
+    rhi::TextureDesc desc;
+    desc.format = kCaptureFormat;
+    desc.size = {atlas.x, atlas.y, 1};
+    desc.usage = storageUsage();
+    desc.debugName = "gi.visibility";
+    auto texture = device_.createTexture(desc);
+    if (!texture)
+    {
+        return std::unexpected(texture.error());
+    }
+    data_ = std::move(*buffer);
+    device_.destroy(visibility_);
+    visibility_ = *texture;
+    visibilitySize_ = atlas;
+    headerDirty_ = true;
+    return {};
+}
+
+core::Result<> GiFeature::uploadVolume(const IrradianceVolumeData &data)
+{
+    std::vector<glm::vec4> sh(std::size_t{data.layout.probeCount()} * 9, glm::vec4(0.0f));
+    for (std::uint32_t p = 0; p < data.layout.probeCount(); ++p)
+    {
+        for (std::size_t k = 0; k < 9; ++k)
+        {
+            sh[std::size_t{p} * 9 + k] = glm::vec4(data.irradiance[p].coefficients[k], k == 0 ? data.state[p] : 0.0f);
+        }
+    }
+    if (auto r = data_.update(sizeof(GpuGiHeader), std::as_bytes(std::span(sh))); !r)
+    {
+        return r;
+    }
+    const std::vector<std::uint16_t> texels = visibilityAtlasTexels(data);
+    const glm::uvec2 atlas = data.layout.visibilityAtlasSize();
+    if (auto r = device_.updateTexture(visibility_, {.size = {atlas.x, atlas.y, 1}}, std::as_bytes(std::span(texels))); !r)
+    {
+        return r;
+    }
+    headerDirty_ = true;
+    return writeHeader();
+}
+
+// ── Grille ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+core::Result<> GiFeature::setVolume(const IrradianceVolumeDesc &desc)
+{
+    auto layout = IrradianceVolumeLayout::create(desc);
+    if (!layout)
+    {
+        return std::unexpected(layout.error());
+    }
+    return setVolumeData(IrradianceVolumeData::empty(*layout));
+}
+
+core::Result<> GiFeature::setVolumeData(const IrradianceVolumeData &data)
+{
+    if (!data.consistent())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "GiFeature::setVolumeData: inconsistent volume data");
+    }
+    if (!volume_ || volume_->probeCount() != data.layout.probeCount())
+    {
+        if (auto r = resizeVolumeResources(data.layout); !r)
+        {
+            return r;
+        }
+    }
+    volume_ = data.layout;
+    {
+        std::vector<glm::vec3> positions(data.layout.probeCount());
+        for (std::uint32_t p = 0; p < data.layout.probeCount(); ++p)
+        {
+            positions[p] = data.layout.probePosition(p);
+        }
+        scheduler_.reset(positions); // M10 L6b : phase ouverte, toute la grille à capturer
+    }
+    captured_.assign(data.layout.probeCount(), false);
+    for (std::uint32_t p = 0; p < data.layout.probeCount(); ++p)
+    {
+        captured_[p] = data.state[p] != kProbeEmpty;
+    }
+    return uploadVolume(data);
+}
+
+void GiFeature::clearVolume()
+{
+    if (!volume_)
+    {
+        return;
+    }
+    volume_.reset();
+    scheduler_.clear();
+    headerDirty_ = true;
+}
+
+core::Result<IrradianceVolumeData> GiFeature::readVolumeData()
+{
+    if (!volume_)
+    {
+        return makeError(ErrorCode::kNotFound, "GiFeature::readVolumeData: no irradiance volume");
+    }
+    const IrradianceVolumeLayout &layout = *volume_;
+    auto bytes = data_.read(sizeof(GpuGiHeader), kProbeBytes * layout.probeCount());
+    if (!bytes)
+    {
+        return std::unexpected(bytes.error());
+    }
+    IrradianceVolumeData data;
+    data.layout = layout;
+    data.irradiance.resize(layout.probeCount());
+    data.state.resize(layout.probeCount());
+    for (std::uint32_t p = 0; p < layout.probeCount(); ++p)
+    {
+        for (std::size_t k = 0; k < 9; ++k)
+        {
+            glm::vec4 v;
+            std::memcpy(&v, bytes->data() + (std::size_t{p} * 9 + k) * sizeof(glm::vec4), sizeof v);
+            data.irradiance[p].coefficients[k] = glm::vec3(v);
+            if (k == 0)
+            {
+                data.state[p] = v.w;
+            }
+        }
+    }
+    auto raw = device_.readTexture(visibility_);
+    if (!raw)
+    {
+        return std::unexpected(raw.error());
+    }
+    std::vector<std::uint16_t> texels(raw->size() / sizeof(std::uint16_t));
+    std::memcpy(texels.data(), raw->data(), texels.size() * sizeof(std::uint16_t));
+    auto moments = visibilityFromAtlas(layout, texels);
+    if (!moments)
+    {
+        return std::unexpected(moments.error());
+    }
+    data.visibility = std::move(*moments);
+    return data;
+}
+
+// ── Sondes de reflet ────────────────────────────────────────────────────────────────────────────────────────────────
+
+core::Result<GiFeature::ReflectionProbeId> GiFeature::addReflectionProbe(const ReflectionProbeDesc &desc)
+{
+    if (auto r = validateReflectionProbe(desc); !r)
+    {
+        return std::unexpected(r.error());
+    }
+    for (ReflectionSlot &slot : reflectionSlots_)
+    {
+        if (!slot.used)
+        {
+            slot = {.id = nextReflectionId_++, .desc = desc, .used = true, .ready = false, .fresh = false};
+            headerDirty_ = true;
+            return slot.id;
+        }
+    }
+    return makeError(ErrorCode::kOutOfRange,
+                     "GiFeature::addReflectionProbe: at most " + std::to_string(kMaxReflectionProbes) + " reflection probes");
+}
+
+void GiFeature::removeReflectionProbe(ReflectionProbeId id)
+{
+    for (ReflectionSlot &slot : reflectionSlots_)
+    {
+        if (slot.used && slot.id == id)
+        {
+            slot = {};
+            headerDirty_ = true;
+        }
+    }
+}
+
+std::size_t GiFeature::reflectionProbeCount() const noexcept
+{
+    return static_cast<std::size_t>(std::ranges::count_if(reflectionSlots_, [](const ReflectionSlot &s) { return s.used; }));
+}
+
+core::Result<> GiFeature::setReflectionProbeData(ReflectionProbeId id, const ReflectionProbeData &data)
+{
+    const auto slot = std::ranges::find_if(reflectionSlots_, [id](const ReflectionSlot &s) { return s.used && s.id == id; });
+    if (slot == reflectionSlots_.end())
+    {
+        return makeError(ErrorCode::kNotFound, "GiFeature::setReflectionProbeData: unknown reflection probe");
+    }
+    if (!data.consistent() || data.size != settings_.reflectionSize || data.mipLevels != reflectionLevels_)
+    {
+        return makeError(ErrorCode::kInvalidArgument, "GiFeature::setReflectionProbeData: size " + std::to_string(data.size) + " and " +
+                                                          std::to_string(data.mipLevels) + " levels expected to be " +
+                                                          std::to_string(settings_.reflectionSize) + " and " +
+                                                          std::to_string(reflectionLevels_));
+    }
+    const auto layer = static_cast<std::uint32_t>(slot - reflectionSlots_.begin());
+    for (std::uint32_t level = 0; level < reflectionLevels_; ++level)
+    {
+        const std::uint32_t side = std::max(data.size >> level, 1u);
+        if (auto r = device_.updateTexture(reflections_, {.mipLevel = level, .layer = layer, .size = {side, side, 1}},
+                                           std::as_bytes(std::span(data.levels[level])));
+            !r)
+        {
+            return r;
+        }
+    }
+    slot->desc = data.desc;
+    slot->ready = true;
+    slot->fresh = true; // M10 L6b : chargée, rien à refaire tant que rien ne change
+    headerDirty_ = true;
+    return {};
+}
+
+core::Result<ReflectionProbeData> GiFeature::readReflectionProbe(ReflectionProbeId id)
+{
+    const auto slot = std::ranges::find_if(reflectionSlots_, [id](const ReflectionSlot &s) { return s.used && s.id == id; });
+    if (slot == reflectionSlots_.end())
+    {
+        return makeError(ErrorCode::kNotFound, "GiFeature::readReflectionProbe: unknown reflection probe");
+    }
+    const auto layer = static_cast<std::uint32_t>(slot - reflectionSlots_.begin());
+    ReflectionProbeData data;
+    data.desc = slot->desc;
+    data.size = settings_.reflectionSize;
+    data.mipLevels = reflectionLevels_;
+    for (std::uint32_t level = 0; level < reflectionLevels_; ++level)
+    {
+        const std::uint32_t side = std::max(data.size >> level, 1u);
+        auto raw = device_.readTexture(reflections_, {.mipLevel = level, .layer = layer, .size = {side, side, 1}});
+        if (!raw)
+        {
+            return std::unexpected(raw.error());
+        }
+        std::vector<std::uint16_t> halves(raw->size() / sizeof(std::uint16_t));
+        std::memcpy(halves.data(), raw->data(), halves.size() * sizeof(std::uint16_t));
+        data.levels.push_back(std::move(halves));
+    }
+    return data;
+}
+
+std::vector<GiFeature::ReflectionProbeId> GiFeature::reflectionProbeIds() const
+{
+    std::vector<ReflectionProbeId> ids;
+    for (const ReflectionSlot &slot : reflectionSlots_)
+    {
+        if (slot.used)
+        {
+            ids.push_back(slot.id);
+        }
+    }
+    return ids;
+}
+
+// ── Réglages ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+core::Result<> GiFeature::setSettings(const GiSettings &settings)
+{
+    if (auto r = validate(settings); !r)
+    {
+        return r;
+    }
+    if (!compute_ && settings.dynamicUpdates)
+    {
+        return makeError(ErrorCode::kUnsupported, "GiFeature::setSettings: no compute shaders, dynamicUpdates must stay false");
+    }
+    const bool reflectionResize =
+        settings.reflectionSize != settings_.reflectionSize || settings.reflectionMipLevels != settings_.reflectionMipLevels;
+    // M10 L6b (revue de la PR #94) : seuls les réglages qui changent l'image convergée réveillent la GI ; le budget et
+    // l'ordonnancement (probesPerFrame, prioritizeCamera, maxProbeAge, reflectionProbesPerFrame) non. Mêmes réglages
+    // réappliqués à chaque image : la GI se rendort quand même (comparaison exacte, voulue).
+    GiSettings scheduling = settings;
+    scheduling.probesPerFrame = settings_.probesPerFrame;
+    scheduling.prioritizeCamera = settings_.prioritizeCamera;
+    scheduling.maxProbeAge = settings_.maxProbeAge;
+    scheduling.reflectionProbesPerFrame = settings_.reflectionProbesPerFrame;
+    const bool changesImage = !(scheduling == settings_);
+    settings_ = settings;
+    headerDirty_ = true;
+    if (changesImage)
+    {
+        wake(); // d'autres réglages, une autre image convergée
+    }
+    if (reflectionResize)
+    {
+        return createReflectionTexture();
+    }
+    return {};
+}
+
+void GiFeature::setEnabled(bool enabled) noexcept
+{
+    if (enabled && !enabled_)
+    {
+        wake(); // M10 L6b : rien n'a été capturé pendant qu'il était éteint
+    }
+    enabled_ = enabled;
+    headerDirty_ = true;
+}
+
+void GiFeature::invalidate() noexcept
+{
+    scheduler_.restart();
+    wake();
+    reflectionCursor_ = 0;
+}
+
+void GiFeature::wake() noexcept
+{
+    scheduler_.wake();
+    for (ReflectionSlot &slot : reflectionSlots_)
+    {
+        slot.fresh = false;
+    }
+    ++stats_.wakeups;
+}
+
+void GiFeature::observeScene(const SceneSignature &signature) noexcept
+{
+    if (!scene_ || *scene_ != signature)
+    {
+        scene_ = signature;
+        sceneChanged_ = true;
+    }
+}
+
+ProbeScheduleSettings GiFeature::scheduleSettings() const noexcept
+{
+    return {.budget = settings_.probesPerFrame,
+            .mode = settings_.updateMode,
+            .convergencePasses = ProbeScheduler::convergencePassesFor(settings_.convergencePasses, settings_.hysteresis),
+            .prioritizeCamera = settings_.prioritizeCamera,
+            .maxProbeAge = settings_.maxProbeAge};
+}
+
+// Borné par le nombre de sondes : une sonde n'apparaît qu'une fois par lot (gi_project.comp écrit ses SH sans barrière entre sondes).
+std::uint32_t GiFeature::batchSize() const noexcept { return volume_ ? std::min(settings_.probesPerFrame, volume_->probeCount()) : 0; }
+
+bool GiFeature::capturesVolume() const noexcept { return compute_ && enabled_ && settings_.dynamicUpdates && volume_.has_value(); }
+
+bool GiFeature::capturesReflection() const noexcept
+{
+    return compute_ && enabled_ && settings_.dynamicUpdates && settings_.reflectionProbesPerFrame > 0 && reflectionProbeCount() > 0;
+}
+
+rhi::TextureUsage GiFeature::storageUsage() const noexcept
+{
+    // Écrites par la projection et le préfiltrage (images de stockage) ; sans compute, seulement envoyées et lues.
+    return compute_ ? rhi::TextureUsage::kSampled | rhi::TextureUsage::kStorage : rhi::TextureUsage::kSampled;
+}
+
+bool GiFeature::wantsSceneGeometry() const noexcept { return capturesVolume() || capturesReflection(); }
+
+std::vector<Define> GiFeature::shaderDefines() const { return enabled_ ? giDefines() : std::vector<Define>{}; }
+
+glm::vec3 GiFeature::relative(const glm::vec3 &world) const noexcept { return glm::vec3(glm::dvec3(world) - shaderOrigin_); }
+
+GpuGiHeader GiFeature::gpuHeader() const noexcept
+{
+    GpuGiHeader header{};
+    if (volume_)
+    {
+        const IrradianceVolumeLayout &layout = *volume_;
+        const float minCell = layout.minCellSize();
+        const glm::uvec2 atlas = layout.visibilityAtlasSize();
+        header.volumeOrigin = glm::vec4(relative(layout.desc().boxMin), enabled_ ? settings_.intensity : 0.0f);
+        header.volumeCell = glm::vec4(layout.cellSize(), settings_.normalBias * minCell);
+        header.volumeBias =
+            glm::vec4(settings_.viewBias * minCell, 0.5f * minCell, 1.0f / static_cast<float>(atlas.x), 1.0f / static_cast<float>(atlas.y));
+        header.volumeCounts = glm::ivec4(glm::ivec3(layout.counts()), static_cast<int>(layout.probeCount()));
+    }
+    std::uint32_t count = 0;
+    for (std::uint32_t i = 0; i < kMaxReflectionProbes; ++i)
+    {
+        const ReflectionSlot &slot = reflectionSlots_[i];
+        if (!slot.used)
+        {
+            continue;
+        }
+        count = i + 1;
+        header.reflectionPosition[i] = glm::vec4(relative(slot.desc.position), static_cast<float>(i));
+        header.reflectionBoxMin[i] = glm::vec4(relative(slot.desc.boxMin), slot.desc.blendDistance);
+        header.reflectionBoxMax[i] = glm::vec4(relative(slot.desc.boxMax), slot.ready ? 1.0f : 0.0f);
+    }
+    header.reflection = glm::vec4(static_cast<float>(count), static_cast<float>(reflectionLevels_ - 1),
+                                  enabled_ ? settings_.reflectionIntensity : 0.0f, 0.0f);
+    return header;
+}
+
+core::Result<> GiFeature::writeHeader()
+{
+    if (!headerDirty_)
+    {
+        return {};
+    }
+    const GpuGiHeader header = gpuHeader();
+    if (auto r = data_.update(0, asBytes(header)); !r)
+    {
+        return r;
+    }
+    headerDirty_ = false;
+    return {};
+}
+
+// ── Image ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+core::Result<> GiFeature::prepare(const FrameData &frame)
+{
+    // Même origine que les positions vues par les shaders (IblFeature::prepare) : caméra en rendu relatif, 0 sinon.
+    const glm::dvec3 world = glm::dvec3(glm::vec3(frame.cameraWorldHigh)) + glm::dvec3(glm::vec3(frame.cameraWorldLow));
+    const glm::dvec3 origin = world - glm::dvec3(glm::vec3(frame.cameraRelativeOrigin));
+    if (origin != shaderOrigin_)
+    {
+        shaderOrigin_ = origin;
+        headerDirty_ = true;
+    }
+    batch_.clear();
+    batchPositions_.clear();
+    reflectionSlot_.reset();
+    stats_.probesCaptured = 0;
+    stats_.reflectionsCaptured = 0;
+    stats_.framesPerSweep = 0;
+    stats_.largestProbeGap = 0;
+
+    // M10 L6b : un changement de la scène captée (résumé du renderer) ouvre ou relance une phase de mise à jour.
+    if (sceneChanged_)
+    {
+        sceneChanged_ = false;
+        if (capturesVolume() || capturesReflection())
+        {
+            wake();
+        }
+    }
+
+    if (capturesVolume())
+    {
+        const IrradianceVolumeLayout &layout = *volume_;
+        const std::uint32_t count = layout.probeCount();
+        const ProbeScheduleSettings schedule = scheduleSettings();
+        // Caméra de l'image : position monde, visée -Z de la vue (invView : rotation de la caméra, aussi en rendu relatif).
+        const glm::vec3 back(frame.invView[2]);
+        const float backLength = glm::length(back);
+        const ProbeScheduleView view{.position = glm::vec3(world),
+                                     .forward = backLength > 0.0f ? -back / backLength : glm::vec3(0.0f, 0.0f, -1.0f),
+                                     .unit = layout.minCellSize()};
+        scheduler_.select(schedule, view, batch_); // chaque sonde une fois au plus (invariant de gi_project.comp)
+        const auto n = static_cast<std::uint32_t>(batch_.size());
+        if (n > 0)
+        {
+            ProjectBlock block{};
+            block.params = glm::vec4(static_cast<float>(settings_.captureResolution), settings_.hysteresis, settings_.depthSharpness,
+                                     layout.maxVisibilityDistance());
+            block.info = glm::uvec4(n, 0, 0, 0);
+            for (std::uint32_t k = 0; k < n; ++k)
+            {
+                const std::uint32_t index = batch_[k];
+                batchPositions_.push_back(relative(layout.probePosition(index)));
+                block.probes[k / 4][k % 4] = index;
+                if (!captured_[index]) // jamais capturée : sans hystérésis (décidé ici, pas par l'état lu sur le GPU)
+                {
+                    block.info[k < 32 ? 1 : 2] |= 1u << (k % 32);
+                    captured_[index] = true;
+                }
+            }
+            if (auto r = projectParams_.update(0, asBytes(block)); !r)
+            {
+                return r;
+            }
+        }
+        const std::uint32_t perFrame = batchSize();
+        stats_.probesCaptured = n;
+        stats_.probeUpdates += n;
+        stats_.framesPerSweep = (count + perFrame - 1) / perFrame;
+        stats_.pendingProbes = scheduler_.pendingCount();
+        stats_.largestProbeGap = scheduler_.lastLargestGap();
+        stats_.maxProbeAge = ProbeScheduler::effectiveMaxAge(schedule, count);
+        stats_.convergencePasses = schedule.convergencePasses;
+    }
+    else
+    {
+        stats_.pendingProbes = 0;
+    }
+
+    bool reflectionsPending = false;
+    if (capturesReflection())
+    {
+        // kContinuous, ou grille en cours de mise à jour : tour à tour comme en L6. kOnChange, grille endormie : seulement les sondes
+        // pas encore capturées depuis la dernière capture de la grille (une fois chacune), puis plus rien.
+        const bool gridUpdating = !batch_.empty();
+        const bool every = settings_.updateMode == GiUpdateMode::kContinuous || gridUpdating;
+        for (std::uint32_t k = 0; k < kMaxReflectionProbes; ++k)
+        {
+            const std::uint32_t slot = (reflectionCursor_ + k) % kMaxReflectionProbes;
+            if (reflectionSlots_[slot].used && (every || !reflectionSlots_[slot].fresh))
+            {
+                reflectionSlot_ = slot;
+                reflectionCursor_ = (slot + 1) % kMaxReflectionProbes;
+                break;
+            }
+        }
+        if (gridUpdating)
+        {
+            for (ReflectionSlot &slot : reflectionSlots_)
+            {
+                slot.fresh = false; // la grille change : chaque sonde de reflet sera reprise une fois après elle
+            }
+        }
+        if (reflectionSlot_)
+        {
+            const float faceSize = static_cast<float>(settings_.reflectionCaptureResolution);
+            const float atlasWidth = faceSize * static_cast<float>(kCaptureFaces);
+            const float texelSolidAngle = 4.0f * std::numbers::pi_v<float> / (static_cast<float>(kCaptureFaces) * faceSize * faceSize);
+            for (std::uint32_t level = 0; level < reflectionLevels_; ++level)
+            {
+                const float roughness =
+                    reflectionLevels_ > 1 ? static_cast<float>(level) / static_cast<float>(reflectionLevels_ - 1) : 0.0f;
+                const FilterBlock block{{roughness, static_cast<float>(std::max(settings_.reflectionSize >> level, 1u)),
+                                         static_cast<float>(settings_.reflectionSamples), faceSize},
+                                        {static_cast<float>(*reflectionSlot_), 1.0f / atlasWidth, 1.0f / faceSize, texelSolidAngle}};
+                if (auto r = filterParams_[level].update(0, asBytes(block)); !r)
+                {
+                    return r;
+                }
+            }
+            // Capturée et préfiltrée dans cette image, avant la passe de scène qui la lit.
+            if (!reflectionSlots_[*reflectionSlot_].ready)
+            {
+                reflectionSlots_[*reflectionSlot_].ready = true;
+                headerDirty_ = true;
+            }
+            reflectionSlots_[*reflectionSlot_].fresh = !gridUpdating;
+            stats_.reflectionsCaptured = 1;
+            ++stats_.reflectionUpdates;
+        }
+        reflectionsPending = settings_.updateMode == GiUpdateMode::kContinuous ||
+                             std::ranges::any_of(reflectionSlots_, [](const ReflectionSlot &s) { return s.used && !s.fresh; });
+    }
+    stats_.updating = (capturesVolume() && scheduler_.active()) || reflectionsPending;
+    return writeHeader();
+}
+
+std::optional<std::uint64_t> GiFeature::passSignature() const
+{
+    std::uint64_t signature = mixPassSignature(0, std::uint64_t{enabled_});
+    if (!enabled_)
+    {
+        return signature;
+    }
+    signature = mixPassSignature(signature, data_.handle());
+    signature = mixPassSignature(signature, visibility_);
+    signature = mixPassSignature(signature, reflections_);
+    signature = mixPassSignature(signature, std::uint64_t{capturesVolume()});
+    signature = mixPassSignature(signature, std::uint64_t{batch_.size()}); // M10 L6b : 0 quand rien n'est capturé
+    signature = mixPassSignature(signature, std::uint64_t{settings_.captureResolution});
+    signature = mixPassSignature(signature, std::uint64_t{reflectionSlot_.has_value()});
+    signature = mixPassSignature(signature, std::uint64_t{settings_.reflectionCaptureResolution});
+    return mixPassSignature(signature, std::uint64_t{reflectionLevels_});
+}
+
+void GiFeature::frameEnded() noexcept
+{
+    for (const rhi::BindGroupHandle group : frameGroups_)
+    {
+        device_.destroy(group);
+    }
+    frameGroups_.clear();
+}
+
+core::Result<rhi::BindGroupHandle> GiFeature::frameGroup(const rhi::BindGroupDesc &desc)
+{
+    auto group = device_.createBindGroup(desc);
+    if (!group)
+    {
+        return std::unexpected(group.error());
+    }
+    frameGroups_.push_back(*group);
+    return *group;
+}
+
+core::Result<std::shared_ptr<ShaderProgram>> GiFeature::captureProgram(std::uint32_t variant)
+{
+    if (auto found = capturePrograms_.find(variant); found != capturePrograms_.end())
+    {
+        return found->second;
+    }
+    std::vector<Define> defines;
+    const std::pair<std::uint32_t, const char *> names[] = {{kVariantUv, "OROSMO_GI_CAPTURE_UV"},
+                                                            {kVariantColor4, "OROSMO_GI_CAPTURE_COLOR4"},
+                                                            {kVariantAlbedoMap, "OROSMO_GI_CAPTURE_ALBEDO_MAP"},
+                                                            {kVariantPbr, "OROSMO_GI_CAPTURE_PBR"},
+                                                            {kVariantShadows, "OROSMO_SHADOWS"},
+                                                            {kVariantIbl, "OROSMO_IBL"},
+                                                            {kVariantTangent, "OROSMO_GI_CAPTURE_TANGENT"}};
+    for (const auto &[bit, name] : names)
+    {
+        if ((variant & bit) != 0)
+        {
+            defines.push_back({name, "1"});
+        }
+    }
+    auto program = library_.loadGraphics(shaderDirectory_ / "gi_capture.vert", shaderDirectory_ / "gi_capture.frag", defines);
+    if (!program)
+    {
+        return std::unexpected(program.error());
+    }
+    capturePrograms_.emplace(variant, *program);
+    return *program;
+}
+
+core::Result<rhi::PipelineHandle> GiFeature::capturePipeline(const SceneGeometryDraw &draw)
+{
+    if (draw.mesh == nullptr || !hasAttribute(*draw.mesh, 0, rhi::VertexFormat::kFloat3) ||
+        !hasAttribute(*draw.mesh, 1, rhi::VertexFormat::kFloat3))
+    {
+        return rhi::PipelineHandle{};
+    }
+    std::uint32_t variant = iblPresent_ ? kVariantIbl : 0u;
+    if (hasAttribute(*draw.mesh, 2, rhi::VertexFormat::kFloat2))
+    {
+        variant |= kVariantUv;
+        variant |= draw.albedoMap ? kVariantAlbedoMap : 0u;
+    }
+    else if (!hasAttribute(*draw.mesh, 2, rhi::VertexFormat::kFloat3))
+    {
+        return rhi::PipelineHandle{}; // ni couleur ni coordonnées de texture : dessin que la capture ne sait pas rejouer
+    }
+    if (hasAttribute(*draw.mesh, 3, rhi::VertexFormat::kFloat4))
+    {
+        variant |= kVariantTangent;
+    }
+    if (hasAttribute(*draw.mesh, 4, rhi::VertexFormat::kFloat4))
+    {
+        variant |= kVariantColor4;
+    }
+    // Une autre entrée (os, poids...) : disposition que la capture ne connaît pas, dessin ignoré.
+    const auto known = [&](const rhi::VertexAttribute &a)
+    {
+        return a.binding == 0 && (a.location <= 2 || (a.location == 3 && (variant & kVariantTangent) != 0) ||
+                                  (a.location == 4 && (variant & kVariantColor4) != 0));
+    };
+    if (!std::ranges::all_of(draw.mesh->vertexAttributes(), known))
+    {
+        return rhi::PipelineHandle{};
+    }
+    variant |= draw.pbrMaterial ? kVariantPbr : 0u;
+    variant |= draw.shadows ? kVariantShadows : 0u;
+    auto program = captureProgram(variant);
+    if (!program)
+    {
+        return std::unexpected(program.error());
+    }
+    GraphicsState state;
+    state.vertexBuffers = draw.mesh->vertexBuffers();
+    state.vertexAttributes = draw.mesh->vertexAttributes();
+    state.raster.cull = rhi::CullMode::kNone; // les faces arrière comptent (sondes dans un objet)
+    state.raster.frontFace = draw.frontFace;
+    state.depth = {true, true, rhi::CompareOp::kGreater}; // reverse-Z
+    state.colorTargets.assign(1, rhi::ColorTargetState{.format = kCaptureFormat});
+    state.depthFormat = kCaptureDepthFormat;
+    state.debugName = "gi.capture";
+    return pipelines_.graphics(**program, state);
+}
+
+core::Result<> GiFeature::recordCapture(RenderPassContext &ctx, std::span<const glm::vec3> probes, std::uint32_t size)
+{
+    const FrameResources *frame = ctx.frame();
+    if (frame == nullptr || frame->group.isNull())
+    {
+        return makeError(ErrorCode::kInvalidArgument, ctx.passName() + ": the frame has no group 0 (lights, FrameData)");
+    }
+    GraphicsState skyState;
+    skyState.raster.cull = rhi::CullMode::kNone;
+    skyState.colorTargets.assign(1, rhi::ColorTargetState{.format = kCaptureFormat});
+    skyState.depthFormat = kCaptureDepthFormat;
+    skyState.debugName = "gi.sky";
+    auto sky = pipelines_.graphics(*skyPrograms_[iblPresent_ ? 1 : 0], skyState);
+    if (!sky)
+    {
+        return std::unexpected(sky.error());
+    }
+    // Pipelines des dessins, une fois par passe.
+    std::vector<rhi::PipelineHandle> drawPipelines;
+    static const std::vector<SceneGeometryDraw> kNoGeometry;
+    const std::vector<SceneGeometryDraw> &geometry =
+        frame->geometry != nullptr && !frame->modelGroup.isNull() ? *frame->geometry : kNoGeometry;
+    drawPipelines.reserve(geometry.size());
+    std::uint32_t replayed = 0;
+    for (const SceneGeometryDraw &draw : geometry)
+    {
+        auto pipeline = capturePipeline(draw);
+        if (!pipeline)
+        {
+            return std::unexpected(pipeline.error());
+        }
+        drawPipelines.push_back(*pipeline);
+        replayed += pipeline->isNull() ? 0u : 1u;
+    }
+    stats_.drawsReplayed = replayed;
+
+    rhi::CommandEncoder &e = ctx.encoder();
+    const glm::mat4 projection = captureProjection(settings_.nearPlane);
+    for (std::size_t row = 0; row < probes.size(); ++row)
+    {
+        for (std::uint32_t face = 0; face < kCaptureFaces; ++face)
+        {
+            const std::uint32_t x = face * size;
+            const std::uint32_t y = static_cast<std::uint32_t>(row) * size;
+            e.setViewport({.x = static_cast<float>(x),
+                           .y = static_cast<float>(y),
+                           .width = static_cast<float>(size),
+                           .height = static_cast<float>(size)});
+            e.setScissor({.x = static_cast<std::int32_t>(x), .y = static_cast<std::int32_t>(y), .width = size, .height = size});
+            // Une seule mise à jour des push constants par face : elles restent d'un pipeline à l'autre (RHI), et OpenGL les envoie
+            // par un tampon dont chaque mise à jour coûte.
+            const CapturePush push{projection * captureFaceView(face, probes[row]), glm::vec4(probes[row], static_cast<float>(face))};
+            e.setPushConstants(asBytes(push));
+            e.setPipeline(*sky);
+            e.setBindGroup(0, frame->group);
+            e.draw(3);
+            for (std::size_t i = 0; i < geometry.size(); ++i)
+            {
+                if (drawPipelines[i].isNull())
+                {
+                    continue;
+                }
+                const SceneGeometryDraw &draw = geometry[i];
+                e.setPipeline(drawPipelines[i]);
+                e.setBindGroup(0, frame->group);
+                if (!draw.materialGroup.isNull())
+                {
+                    e.setBindGroup(1, draw.materialGroup);
+                }
+                const std::uint32_t offset = draw.modelOffset;
+                e.setBindGroup(2, frame->modelGroup, std::span(&offset, 1));
+                e.setVertexBuffer(0, draw.mesh->vertexBuffer());
+                e.setIndexBuffer(draw.mesh->indexBuffer(), rhi::IndexType::kUint32);
+                e.drawIndexed(draw.mesh->indexCount());
+            }
+        }
+    }
+    return {};
+}
+
+core::Result<> GiFeature::recordProjection(RenderPassContext &ctx, RgTexture atlas)
+{
+    if (batch_.empty())
+    {
+        return {};
+    }
+    auto pipeline = pipelines_.compute(*projectProgram_);
+    if (!pipeline)
+    {
+        return std::unexpected(pipeline.error());
+    }
+    rhi::BindGroupDesc desc;
+    desc.debugName = "gi.project";
+    desc.entries = {
+        {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = ctx.texture(atlas), .sampler = linearSampler_},
+        {.binding = 1, .type = rhi::BindingType::kStorageBuffer, .buffer = data_.handle()},
+        {.binding = 2, .type = rhi::BindingType::kStorageImage, .texture = visibility_},
+        {.binding = 3, .type = rhi::BindingType::kUniformBuffer, .buffer = projectParams_.handle(), .size = sizeof(ProjectBlock)}};
+    auto group = frameGroup(desc);
+    if (!group)
+    {
+        return std::unexpected(group.error());
+    }
+    rhi::CommandEncoder &e = ctx.encoder();
+    e.bindComputePipeline(*pipeline);
+    e.setBindGroup(0, *group);
+    e.dispatch(static_cast<std::uint32_t>(batch_.size()), kProjectTasks, 1);
+    return {};
+}
+
+core::Result<> GiFeature::recordReflectionFilter(RenderPassContext &ctx, RgTexture atlas)
+{
+    if (!reflectionSlot_)
+    {
+        return {};
+    }
+    auto pipeline = pipelines_.compute(*filterProgram_);
+    if (!pipeline)
+    {
+        return std::unexpected(pipeline.error());
+    }
+    rhi::CommandEncoder &e = ctx.encoder();
+    const rhi::TextureHandle source = ctx.texture(atlas);
+    e.generateMips(source); // niveaux de la capture : lus selon l'angle solide des échantillons GGX
+    for (std::uint32_t level = 0; level < reflectionLevels_; ++level)
+    {
+        rhi::BindGroupDesc desc;
+        desc.debugName = "gi.reflection.filter";
+        desc.entries = {
+            {.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = source, .sampler = mipSampler_},
+            {.binding = 1, .type = rhi::BindingType::kStorageImage, .texture = reflections_, .mipLevel = level},
+            {.binding = 2, .type = rhi::BindingType::kUniformBuffer, .buffer = filterParams_[level].handle(), .size = sizeof(FilterBlock)}};
+        auto group = frameGroup(desc);
+        if (!group)
+        {
+            return std::unexpected(group.error());
+        }
+        const std::uint32_t side = std::max(settings_.reflectionSize >> level, 1u);
+        e.bindComputePipeline(*pipeline);
+        e.setBindGroup(0, *group);
+        e.dispatch(groupsFor(side, kFilterWorkgroup), groupsFor(side, kFilterWorkgroup), 1);
+    }
+    return {};
+}
+
+core::Result<> GiFeature::declarePasses(RenderGraphBuilder &builder)
+{
+    if (!enabled_)
+    {
+        return {};
+    }
+    if (auto r = builder.addFrameBinding({.binding = kGiDataBinding, .type = rhi::BindingType::kStorageBuffer, .buffer = data_.handle()});
+        !r)
+    {
+        return r;
+    }
+    if (auto r = builder.addFrameBinding({.binding = kGiVisibilityBinding,
+                                          .type = rhi::BindingType::kSampledTexture,
+                                          .texture = visibility_,
+                                          .sampler = linearSampler_});
+        !r)
+    {
+        return r;
+    }
+    if (auto r = builder.addFrameBinding(
+            {.binding = kGiReflectionBinding, .type = rhi::BindingType::kSampledTexture, .texture = reflections_, .sampler = mipSampler_});
+        !r)
+    {
+        return r;
+    }
+    iblPresent_ = builder.hasFrameBinding(kIblEnvironmentBinding) && builder.hasFrameBinding(kIblBrdfLutBinding) &&
+                  builder.hasFrameBinding(kIblParamsBinding);
+
+    RenderGraph &graph = builder.graph();
+    const RgBuffer data = graph.importBuffer("gi.data", data_.handle(), {.size = data_.size(), .usage = rhi::BufferUsage::kStorage});
+    const glm::uvec2 atlasSize = visibilitySize_;
+    const RgTexture visibility = graph.importTexture(
+        "gi.visibility", visibility_,
+        {.format = kCaptureFormat, .size = {atlasSize.x, atlasSize.y}, .usage = storageUsage()});
+    const RgTexture reflections = graph.importTexture("gi.reflections", reflections_,
+                                                      {.format = kCaptureFormat,
+                                                       .size = {settings_.reflectionSize, settings_.reflectionSize},
+                                                       .mipLevels = reflectionLevels_,
+                                                       .usage = storageUsage()});
+    const RgTexture shadowAtlas = graph.findTexture("shadow.atlas");
+    shadowAtlas_ = shadowAtlas.valid();
+
+    if (capturesVolume() && !batch_.empty())
+    {
+        const std::uint32_t size = settings_.captureResolution;
+        const rhi::Extent2D extent{size * kCaptureFaces, size * static_cast<std::uint32_t>(batch_.size())};
+        const RgTexture atlas = graph.createTexture("gi.capture.color", {.format = kCaptureFormat, .size = extent});
+        const RgTexture depth = graph.createTexture(
+            "gi.capture.depth", {.format = kCaptureDepthFormat, .size = extent, .usage = rhi::TextureUsage::kRenderTarget});
+        auto capture = graph.addPass("gi.capture", PassType::kRaster, [this](RenderPassContext &ctx)
+                                     { return recordCapture(ctx, batchPositions_, settings_.captureResolution); });
+        // Elle lit aussi la grille de l'image précédente (groupe 0) : non déclaré, sinon elle suivrait la projection de cette image.
+        capture.writeColor(atlas, rhi::LoadOp::kClear, {0.0f, 0.0f, 0.0f, 0.0f}).writeDepth(depth, rhi::LoadOp::kClear, 0.0f);
+        if (shadowAtlas.valid())
+        {
+            capture.read(shadowAtlas);
+        }
+        graph.addPass("gi.project", PassType::kGeneric, [this, atlas](RenderPassContext &ctx) { return recordProjection(ctx, atlas); })
+            .read(atlas)
+            .write(data)
+            .write(visibility);
+    }
+    if (reflectionSlot_)
+    {
+        const std::uint32_t size = settings_.reflectionCaptureResolution;
+        const rhi::Extent2D extent{size * kCaptureFaces, size};
+        const RgTexture atlas =
+            graph.createTexture("gi.reflection.color", {.format = kCaptureFormat, .size = extent, .mipLevels = fullMipChain(extent.width)});
+        const RgTexture depth = graph.createTexture(
+            "gi.reflection.depth", {.format = kCaptureDepthFormat, .size = extent, .usage = rhi::TextureUsage::kRenderTarget});
+        auto capture = graph.addPass("gi.reflection.capture", PassType::kRaster,
+                                     [this](RenderPassContext &ctx) -> core::Result<>
+                                     {
+                                         if (!reflectionSlot_)
+                                         {
+                                             return {};
+                                         }
+                                         const glm::vec3 position = relative(reflectionSlots_[*reflectionSlot_].desc.position);
+                                         return recordCapture(ctx, std::span(&position, 1), settings_.reflectionCaptureResolution);
+                                     });
+        // Elle lit aussi la grille de l'image précédente (groupe 0) : non déclaré, sinon elle suivrait la projection de cette image.
+        capture.writeColor(atlas, rhi::LoadOp::kClear, {0.0f, 0.0f, 0.0f, 0.0f}).writeDepth(depth, rhi::LoadOp::kClear, 0.0f);
+        if (shadowAtlas.valid())
+        {
+            capture.read(shadowAtlas);
+        }
+        graph
+            .addPass("gi.reflection.filter", PassType::kGeneric,
+                     [this, atlas](RenderPassContext &ctx) { return recordReflectionFilter(ctx, atlas); })
+            .read(atlas)
+            .write(atlas)
+            .write(reflections);
+    }
+    builder.addSceneInput(data);
+    builder.addSceneInput(visibility);
+    builder.addSceneInput(reflections);
+    return {};
+}
+
+} // namespace orosmo::renderer
