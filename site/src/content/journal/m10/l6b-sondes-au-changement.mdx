@@ -99,7 +99,7 @@ d'autres travaux tournaient, donc indicatifs.
 | 125 sondes, 8 par image, 8 passages par sonde | 126 images |
 
 Le nombre de passages par défaut est déduit de l'hystérésis (72 à 0,85) : avec les réglages par défaut, une grille de 125 sondes à
-8 par image demande donc environ 1150 images (19 s à 60 images/s) avant de se rendormir (G997). Réduire `convergencePasses` ou
+8 par image demande donc environ 1150 images (16 images par passage, 125 / 8 arrondi au-dessus, × 72 passages = 1152 ; 19 s à 60 images/s) avant de se rendormir (G997). Réduire `convergencePasses` ou
 monter `probesPerFrame` raccourcit la phase.
 
 **Écart avec le mode continu** : sur la scène de 27 sondes, après 100 images, la plus grande différence sur toute l'image est de
@@ -111,7 +111,7 @@ c'est pourquoi aucune capture « avant et après » n'illustre ce lot.
 - Les dessins non captés (instances, foules, `ObjectSet`, chemin GPU-driven) n'entrent pas dans le résumé : une instance qui
   bouge ne réveille pas les sondes, même si son ombre tombe sur un objet capté (G995). Remède : `invalidate()`.
 - Les captures lisent les ombres vues de la caméra de leur dernière phase : la caméra n'entre pas dans le résumé (G996).
-- Un changement relance **toute** la grille : pas d'invalidation fine par sonde (G995). Une scène qui bouge tout le temps est
+- Un changement relance **toute** la grille : pas d'invalidation fine par sonde (G995, qui regroupe les deux limites du résumé). Une scène qui bouge tout le temps est
   mieux servie par `kContinuous`.
 - Convergence longue avec l'hystérésis par défaut : 72 passages estimés avec un albédo moyen de 0,5 (G997).
 - L'ordre des sondes dépend du trajet de la caméra pendant une phase, pas l'image convergée (G998).
