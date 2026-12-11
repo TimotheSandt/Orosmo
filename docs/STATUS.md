@@ -32,6 +32,53 @@ Mis à jour pour le site du jalon M15 (vitrine « Argile », 2026-12-04, `feat/M
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
 
+## CI : vitesse (`chore/ci-vitesse`, 2026-12-11, décisions de l'auteur du même jour)
+
+Point de départ (run 48701842544, PR #114) : 52 min ; Linux x64 51 min (étape Tests 35,4 min), Linux arm64 49,5, ASan
+`renderer` 49,4 (dont 22 min de compilation, refaite par chacune des quatre parties), Windows 47,2 (vcpkg 18,4), macOS x64 52
+(vcpkg 22,6) ; aucun cache vcpkg ni ccache trouvé (PR vers un jalon) ; cache Actions à 11,0 Go pour 10 permis (69 entrées,
+`ccache-*` en `run_id`).
+
+| Changement | Où | Preuve |
+| --- | --- | --- |
+| vcpkg épinglé : `builtin-baseline` `ef452ad5` (HEAD de microsoft/vcpkg au moment du run vert de la PR #114) | `vcpkg.json`, `tools/vcpkg-baseline.sh`, `tools/vcpkg-bootstrap.sh` (CI et local) | `vcpkg install --dry-run` au commit épinglé, clone superficiel : plans `x64-linux` et `x64-mingw-static` identiques à ceux de la CI (glad 0.1.36, GLFW 3.5.1, msdfgen 1.13.1) |
+| Archives vcpkg : une entrée par triplet et par version des dépendances (sans `run_id`), sauvée seulement sur absence et après une installation réussie | `.github/actions/linux-deps`, `ci.yml`, `build-engine.yml`, `cache-warmup.yml` | `actionlint` 0 erreur |
+| ccache : une entrée par job et par branche (suppression puis sauvegarde), `CCACHE_MAXSIZE` 400M | `.github/actions/ccache-save` | à voir au 2e run d'une PR (> 80 % de hits attendus) |
+| Nettoyage : entrées d'une PR à sa fermeture ; chaque jour PR fermées, branches supprimées, anciennes clés ; budget affiché | `cache-cleanup.yml` | à lancer une fois (`workflow_dispatch`) après la fusion |
+| Préchauffage : push `milestone/**` : dépendances + compilation seule de chaque job (ccache du jalon) ; push `dev` : dépendances | `cache-warmup.yml` | premier push sur le jalon après la fusion |
+| Tests Linux x64 et ASan + UBSan compilés **une fois**, lancés en 5 parties parallèles (artefact d'un jour) ; agrégateurs aux noms requis | `ci.yml` (`linux-tests-build`, `linux-tests`, `linux-ok`, `sanitizer-build`, `sanitizer-parts`, `sanitizers`) | partition `.github/test-parts.json` ; `tools/check_test_parts.py` (5 tests Python) : 1424 cas = 72 + 215 + 934 + 122 + 81, aucun en double ; archive de `tools/ci-pack-tests.sh` dépaquetée dans un checkout neuf sans `vcpkg_installed` : 772 / 772 cas unitaires et 104 cas GPU verts |
+| Caches de shaders (Mesa, SPIR-V et pipelines du moteur) gardés d'un run à l'autre pour les tests GPU | `ci.yml` (parties, arm64) | local, lavapipe, `API-34*` : 96 s à froid, 71 s avec les caches |
+| `OROSMO_TEST_FAST=1` (CI) : moins d'images pour les cas qui ne font que mesurer un coût | `tests::fastTests` / `measuredFrames` (`tests/support/test_support.hpp`) | ci-dessous |
+| macOS x64 seulement sur push `dev` et à la demande (plus sur les PR) ; `main` couvert par `build-engine.yml` | job `plan` de `ci.yml` | — |
+
+**Les 20 cas les plus longs** (CI Linux x64 du run 48701842544, llvmpipe et lavapipe, durées tirées des lignes `[trace]`) :
+`Baked lighting: baked, saved and reloaded…` 29 s ; `API-36 a prepared scene waits…` 27 ; `API-24 a floor with NoReceive…` 26 ;
+**`PCSS GPU cost…` 25** ; `API-32 --desync-delay 1..4…` 20 ; `API-37 inBackground: in start…` 19 ; **`Dedicated shadows GPU cost…`
+18** ; `API-36 relearn…` 17 ; `API-40 (G810) at the end of desyncStart…` 16 ; `M10-L8 two alike shapes…` 16 ; `M10-L7
+--bake-lighting writes…` 15 ; `API-37 background errors…` 15 ; `Spot shadow in mesh.frag…` 15 ; `API-06 identical shapes…` 15 ;
+`API-35 --desync-delay is refused…` 14 ; `REN-19: TAA leaves no excessive ghosting…` 14 ; `API-40 bloom…` 14 ; **`Shadow casters:
+cost of 1000 kSingle entities…` 14** ; `API-27 a heavy scene…` 13 ; `API-36 the automatic test…` 13. Sous ASan, les mêmes cas
+de coût valent 48, 28 et 22 s. La durée est étalée (1424 cas, 28 min de tests) : seuls les trois cas en gras ne font que
+mesurer, et sont allégés sous `OROSMO_TEST_FAST` (24 → 8 images par variante ; 40 → 14 images, les 10 dernières mesurées ; 5 + 20
+→ 2 + 5 images). Mesure locale avant / après (lavapipe et llvmpipe, machine chargée) : 34,2 → 11,3 s, 17,7 → 9,6 s, 90,6 →
+13,4 s. Les autres ne sont pas touchés : ils vérifient une convergence, un ordre ou une image, et moins d'images changerait ce
+qu'ils vérifient. La mesure locale de la suite complète avec `--duration=true` a été arrêtée après 104 cas (machine chargée
+par d'autres compilations : 3 à 5 fois plus lente que la CI) ; les parties de la CI affichent maintenant `--duration=true`.
+
+**Budget du cache estimé** (tailles mesurées le 2026-12-11) : par jalon actif ~2,3 Go (archives vcpkg 0,5, apt 0,1, MSYS2
+0,2, cargo 0,15, ccache des 7 jobs ~1,3) ; `dev` ~3,1 Go (avec macOS x64 et les caches de shaders) ; `main` ~1,3 Go
+(`build-engine.yml`) ; chaque PR ouverte qui a tourné ~1,6 Go (ccache et shaders ; vcpkg et apt viennent de la base), effacés à
+sa fermeture. Jalon + 2 PR ≈ 5,5 Go ; avec `dev` et `main` récents ≈ 10 Go au pire, mais une entrée non lue depuis 7 jours
+disparaît et GitHub évince d'abord les moins récemment lues (celles du jalon sont lues par chaque PR).
+
+**Premier run à regarder** : noms des contrôles requis présents et verts (« Linux x64 (build, tests, checks, capture) »,
+« Linux x64 (ASan + UBSan tests) », « Linux x64 (TSan unit tests) », « Linux arm64 (build, tests) », « Windows x64 (MinGW)
+(build, tests) », « macOS arm64 (build, tests) ») ; pas de macOS x64 ; « Every test case is in exactly one part » vert dans les
+deux jobs de build ; « Restore vcpkg archives » : le premier run d'une PR vers un jalon pas encore préchauffé ne trouve rien
+(attendu), après le push de préchauffage il trouve la clé exacte. **Second run** : « Cache restored from key: ccache-… »,
+`ccache --show-stats` > 80 % de hits, vcpkg < 1 min. Chemin critique attendu : Linux arm64 (~35-38 min, d'un seul tenant, G1087),
+puis ASan (~18-20 min : compilation 3-5 min avec ccache + partie la plus longue ~12 min), Windows (~20 min), Linux x64 (~15 min).
+
 ## M10 lot L7c-1 : UV2 des lightmaps (REN-16, A138)
 
 Branche `feat/M10-L7c1-uv2` (depuis `milestone/M10`), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6 (Xe KMD), Intel Arc partagé,
