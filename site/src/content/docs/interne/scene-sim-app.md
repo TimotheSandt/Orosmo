@@ -69,6 +69,17 @@ fichier. Avec `ORS_PROGRESS=1`, le jeu annonce sur la sortie standard `@@ors sce
 par fichier, plusieurs possibles) et `@@ors bake-none` ; l'outil ne lit que ces lignes (le journal écrit aussi sur la sortie
 standard).
 
+Les *lightmaps* (M10 L7c-7) passent par le même chemin, sans rien changer à l'outil. Au début de la cuisson,
+`Application::bakeLighting` rassemble les entités dont le `MeshRenderer` a `contributeGI` (`src/app/application_lightmaps.cpp`,
+`gatherLightmapContributors`) : leur géométrie est celle que `addMesh(MeshBuilder)` a gardée sur le CPU (seulement les maillages
+avec UV2), leur matériau une couleur moyenne, leurs lumières celles qui sont `Mixed` ou `Baked`. Les objets sont triés par leur
+empreinte (géométrie, transformation, échelle) : l'ordre est le même à la cuisson et au chargement, quel que soit l'ordre de
+l'ECS. À la fin de la cuisson des sondes (ou tout de suite, s'il n'y a ni grille ni sonde de reflet), `bakeLightmaps` tourne sur
+le CPU et ses pages rejoignent le fichier (« OGBL » v2). Au chargement, `applyLightmaps` compare l'empreinte ; si elle correspond,
+chaque objet reçoit son indice (`MeshRenderer::lightmapIndex`) et `SceneRenderSystem` l'attache à son maillage au dessin
+(`LightmapFeature::assign`), sinon un avertissement et repli sur les sondes. Dans l'API simple, `setContributeGI` donne à la
+forme son propre maillage avec UV2 (`Game::setShapeLightmapped`), dessiné seul.
+
 ### Liaison du moteur et de la bibliothèque de jeu
 
 La bibliothèque de jeu ne contient **pas** de copie du moteur : elle appelle celui de l'exécutable, qui exporte ses
