@@ -30,8 +30,8 @@ struct GpuSceneObject
     glm::vec4 model[4];     // transformation (monde)
     glm::vec4 normal[3];    // matrice des normales (inverse transposée), w = 0
     glm::vec4 color;
-    glm::vec4 boundsMin;    // boîte monde (w = 0)
-    glm::vec4 boundsMax;
+    glm::vec4 boundsMin;    // boîte monde ; w : identifiant d'objet (bits de ObjectDesc::objectId, M10 bis L10)
+    glm::vec4 boundsMax;    // w : génération de l'emplacement (bits de ObjectId::generation : historique de mouvement)
     std::uint32_t info[4];  // drapeaux (bit 0 : vivant), nombre de niveaux, réglages de LOD, matériau
     std::uint32_t lods[kGpuSceneMaxLevels]; // maillage de chaque niveau
 };

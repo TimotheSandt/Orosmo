@@ -10,6 +10,9 @@
 // Géométrie : les maillages d'InstanceRenderer de même disposition de sommets sont copiés (copie GPU) dans un pool commun (un tampon
 // de sommets, un d'index) ; une commande = (maillage, matériau), rangée par (matériau, pool) pour que chaque groupe soit UN appel.
 // Mêmes matériaux, programmes, push constants et format d'instance (GpuInstance) qu'InstanceRenderer : même image.
+// M10 bis L10 (G169) : mêmes AOV aussi. Quand un programme lit l'historique des instances (AOV kMotion ou kObjectId actif), le
+// culling tient un historique par emplacement (variante OROSMO_INSTANCE_HISTORY de gpu_cull.comp, liaison 7 : modèle de l'image
+// précédente, identifiant `ObjectDesc::objectId`), lu par le vertex shader (groupe 2) : 8 emplacements de stockage.
 //
 // Capacités (règle 11) : compute, dessin indirect (avec firstInstance non nul : `Capabilities::drawIndirectFirstInstance`) et 7
 // emplacements de tampons de stockage ; sinon `supports` est faux et
@@ -171,23 +174,35 @@ class GpuDrivenFeature final : public RenderFeature
         rhi::BufferCopy region;
     };
 
-    GpuDrivenFeature(rhi::Device &device, PipelineCache &pipelines, const InstanceRenderer &meshes)
-        : device_(device), pipelines_(pipelines), meshes_(meshes)
+    GpuDrivenFeature(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines, std::filesystem::path shaderDirectory,
+                     const InstanceRenderer &meshes)
+        : device_(device), library_(library), pipelines_(pipelines), shaderDirectory_(std::move(shaderDirectory)), meshes_(meshes)
     {
     }
     core::Result<> ensurePools();
     core::Result<> ensureTables();
     core::Result<> ensureBuffer(GpuBuffer &buffer, std::uint64_t size, rhi::BufferUsage usage, const char *name, bool exact = false);
     core::Result<> ensureCullGroup();
+    core::Result<> ensureHistory(std::uint32_t slots);
     core::Result<> ensureHiz(rhi::Extent2D size);
     core::Result<> buildHiz(RenderPassContext &ctx, rhi::TextureHandle depth);
     void releaseHiz() noexcept;
 
     rhi::Device &device_;
+    ShaderLibrary &library_;
     PipelineCache &pipelines_;
+    std::filesystem::path shaderDirectory_;
     const InstanceRenderer &meshes_;
     std::shared_ptr<ShaderProgram> cullProgram_;
     std::shared_ptr<ShaderProgram> cullHizProgram_;
+    // M10 bis L10 : variantes avec l'historique des instances (chargées au premier besoin) et leurs ressources.
+    std::shared_ptr<ShaderProgram> cullHistoryProgram_;
+    std::shared_ptr<ShaderProgram> cullHizHistoryProgram_;
+    GpuBuffer history_;                 // 2 × emplacements GpuInstanceHistory (lus par le vertex shader, puis suivi)
+    std::uint32_t historySlots_ = 0;    // emplacements de la disposition de history_
+    rhi::BindGroupHandle historyGroup_; // groupe 2 des dessins (liaison 0 : history_)
+    rhi::BufferHandle historyGroupBuffer_;
+    bool historyThisFrame_ = false;
     std::shared_ptr<ShaderProgram> hizDepthProgram_;
     std::shared_ptr<ShaderProgram> hizReduceProgram_;
     GpuScene scene_;

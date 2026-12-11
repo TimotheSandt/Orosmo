@@ -30,7 +30,7 @@ Trois groupes de huit liaisons au plus (`kGroupCount` = 3, `kBindingsPerGroup` =
 |---|---|
 | 0 | Image : caméra (0), lumières (1), `FrameData` (2), puis liaisons 3 à 7 ajoutées par les plugins (`addFrameBinding`). |
 | 1 | Matériau ou passe : textures du maillage (liaisons 0, 1, 2...), bloc PBR, récepteurs d'ombres. |
-| 2 | Objet : bloc du modèle (matrice, matrice des normales, modèle précédent, identifiant), choisi par un décalage dynamique. |
+| 2 | Objet : bloc du modèle (matrice, matrice des normales, modèle précédent, identifiant), choisi par un décalage dynamique. Dessins instanciés (M10 bis L10) : tampon de stockage `InstanceHistories` à la liaison 0 (matrice précédente et identifiant par instance ; OpenGL : emplacement plat 16). |
 
 Liaisons du groupe 0 prises par les plugins du moteur : clusters forward+ (3 et 4), cube préfiltré IBL (5), table BRDF (6),
 bloc `IblBlock` (7).
@@ -79,7 +79,9 @@ valent `"1"`. Colonne « Fixée par » : ce qui les passe ; sinon c'est à l'app
 
 | Définition | Shader | Effet | Fixée par |
 |---|---|---|---|
-| `OROSMO_INSTANCED` | `mesh.frag`, `mesh_instanced.vert` | Variante instanciée : tramage de Bayer 4x4 du LOD. | `InstanceRenderer`, `ShadowFeature` |
+| `OROSMO_INSTANCED` | `mesh.frag`, `mesh_instanced.vert`, `debug_view.frag` | Variante instanciée : tramage de Bayer 4x4 du LOD. | `InstanceRenderer`, `ShadowFeature` |
+| `OROSMO_INSTANCE_HISTORY` | `mesh_instanced.vert` (automatique avec `OROSMO_AOV_MOTION` ou `OROSMO_AOV_OBJECT_ID`), `gpu_cull.comp` | Matrice de l'image précédente et identifiant d'objet lus dans `histories[normal[2].w]` (groupe 2, liaison 0) ; dans le culling GPU, suivi des emplacements (liaison 7). | `InstanceRenderer`, `GpuDrivenFeature` |
+| `OROSMO_NO_INSTANCE_HISTORY` | `mesh_instanced.vert` | Pas de tampon d'historique (capacité absente) : mouvement de la caméra seul. | `InstanceRenderer` |
 | `OROSMO_TRANSPARENT` | `mesh.frag` | Variante des objets transparents. | `TransparentFeature` |
 | `OROSMO_TEXTURED` | `mesh.frag`, `mesh_textured.vert`, `debug_view.frag` | Maillage à uv et groupe de textures. | application |
 | `OROSMO_SHADOWS` | `mesh.frag`, `mesh_pbr.frag` | Lecture des ombres (groupe 1, liaisons 6 et 7). | `ShadowFeature`, `PbrMaterial` |
@@ -91,7 +93,7 @@ valent `"1"`. Colonne « Fixée par » : ce qui les passe ; sinon c'est à l'app
 | `OROSMO_PBR_BASE_COLOR_MAP`, `_METALLIC_ROUGHNESS_MAP`, `_NORMAL_MAP`, `_OCCLUSION_MAP`, `_EMISSIVE_MAP` | `mesh_pbr.frag` | La texture correspondante existe. | `PbrMaterialDesc::features` |
 | `OROSMO_PBR_ALPHA_MASK`, `_ALPHA_BLEND`, `_DOUBLE_SIDED`, `_UNLIT` | `mesh_pbr.frag` | Mode alpha, double face, sans éclairage. | `PbrMaterialDesc::features` |
 | `OROSMO_SHADOW_ALPHA`, `OROSMO_SHADOW_COPY` | `shadow_caster.*`, `shadow_tile.frag` | Casters à alpha ; recopie d'une tuile. | `ShadowFeature` |
-| `OROSMO_DEBUG_VIEW` | `debug_view.frag` | `1` albédo, `2` surdessin, `3` fil de fer. | `SceneRenderer::setDebugView` |
+| `OROSMO_DEBUG_VIEW` | `debug_view.frag` | `1` albédo, `2` surdessin, `3` fil de fer, `4` UV2. | `SceneRenderer::setDebugView`, `InstanceRenderer` |
 | `OROSMO_VIEW` | `debug_view_aov.frag` | `1` normales, `2` mouvement. | `SceneRenderer::setDebugView` |
 | `OROSMO_HIZ` | `gpu_cull.comp` | Occlusion contre la Hi-Z. | `GpuDrivenFeature` |
 | `OROSMO_HIZ_FROM_DEPTH` | `hiz_build.comp` | Niveau 0 de la Hi-Z lu depuis la profondeur de la scène. | `GpuDrivenFeature` |

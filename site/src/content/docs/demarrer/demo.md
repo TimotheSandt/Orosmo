@@ -52,7 +52,7 @@ thème s'ouvre directement avec `--tab` et `--theme`.
 | Outils de debug ouverts | `--debug-tools --debug-tab entities` | [Outils de debug](/guides/interface/outils-debug/) |
 | Simulation de 500 agents sans fenêtre, rejouable | `--sim-agents 500 --seed 42` | [Simulation à pas fixe](/guides/scene/simulation/) |
 
-`--aa taa` est refusé avec `--instances` : l'anticrénelage est alors désactivé et un message le dit. Toutes les valeurs sont
+`--aa taa` se combine avec `--instances` depuis M10 bis L10 (les instances écrivent leurs vecteurs de mouvement). Toutes les valeurs sont
 dans [Options de la démo](/reference/options-demo/).
 
 La démo garde l'API bas niveau. Le rechargement à chaud de la logique de jeu et des vues `.cui` se montre avec le projet
