@@ -41,8 +41,11 @@ glm::vec2 haltonJitter(std::uint32_t index, std::uint32_t sequenceLength, int re
             (halton(sampleIndex, 3) - 0.5f) * 2.0f / static_cast<float>(renderHeight)};
 }
 
-// M10 L6b : résumé de ce que les captures voient d'un dessin (SceneSignature::geometry). Repère monde (pas la tranche relative à la
-// caméra) : une caméra qui bouge ne change rien.
+// M10 L6b : résumé de ce que les captures voient d'un dessin (SceneSignature::geometry) : ce que lisent gi_capture.vert et
+// gi_capture.frag, rien d'autre. Repère monde (Mesh::modelMatrix, pas la tranche du bloc, relative à la caméra en rendu relatif) ;
+// ni les push constants du dessin (les captures poussent les leurs ; un programme qui y met une position relative à la caméra
+// réveillerait les sondes à chaque mouvement), ni `lightmapScaleOffset` (non lu par les captures) : une caméra qui bouge ne
+// change rien (revue revuo de la PR #94).
 std::uint64_t mixFloats(std::uint64_t seed, std::span<const float> values) noexcept
 {
     for (const float v : values)
@@ -52,7 +55,7 @@ std::uint64_t mixFloats(std::uint64_t seed, std::span<const float> values) noexc
     return seed;
 }
 
-std::uint64_t captureSignature(const Mesh &mesh, std::span<const std::byte> pushConstants, rhi::BindGroupHandle group) noexcept
+std::uint64_t captureSignature(const Mesh &mesh, rhi::BindGroupHandle group) noexcept
 {
     std::uint64_t s = mixPassSignature(0, mesh.vertexBuffer());
     s = mixPassSignature(s, mesh.indexBuffer());
@@ -61,18 +64,13 @@ std::uint64_t captureSignature(const Mesh &mesh, std::span<const std::byte> push
     s = mixPassSignature(s, static_cast<std::uint64_t>(mesh.frontFace()));
     const glm::mat4 world = mesh.modelMatrix();
     s = mixFloats(s, std::span<const float>(&world[0][0], 16));
-    // Mot d'information du bloc du modèle (objet, réception des ombres, surface, lueur) : derniers 16 octets.
+    // Mot d'information du bloc du modèle (objet, réception des ombres, surface, lueur : `info`, lu par gi_capture.vert).
     const std::span<const std::byte> block = mesh.modelBlock();
-    for (std::size_t offset = Mesh::kModelBlockSize - 16; offset + 4 <= block.size() && offset < Mesh::kModelBlockSize; offset += 4)
+    const std::size_t infoEnd = Mesh::kModelBlockInfoOffset + 16;
+    for (std::size_t offset = Mesh::kModelBlockInfoOffset; offset < infoEnd && offset + 4 <= block.size(); offset += 4)
     {
         std::uint32_t word = 0;
         std::memcpy(&word, block.data() + offset, sizeof word);
-        s = mixPassSignature(s, std::uint64_t{word});
-    }
-    for (std::size_t offset = 0; offset + 4 <= pushConstants.size(); offset += 4)
-    {
-        std::uint32_t word = 0;
-        std::memcpy(&word, pushConstants.data() + offset, sizeof word);
         s = mixPassSignature(s, std::uint64_t{word});
     }
     if (const auto &material = mesh.material(); material != nullptr)
@@ -805,7 +803,7 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
             }
         }
         geometry_.push_back(geometry);
-        geometrySignature_ = mixPassSignature(geometrySignature_, captureSignature(mesh, draw.pushConstants, draw.textureGroup));
+        geometrySignature_ = mixPassSignature(geometrySignature_, captureSignature(mesh, draw.textureGroup));
     }
     draws_.push_back(std::move(draw));
     return {};

@@ -980,6 +980,64 @@ TEST_SUITE("renderer/gi/gpu")
         }
     }
 
+    // Revue revuo de la PR #94 : même chose avec le rendu relatif à la caméra (REN-02), où la tranche du modèle de chaque dessin
+    // (bloc ModelBlock) porte une translation relative à la caméra ; le résumé des dessins captés ne doit lire que le repère monde.
+    // La lueur, elle, voyage dans le mot d'information du bloc : la changer réveille les sondes.
+    TEST_CASE("GI M10-L6b on change (revue revuo de la PR #94): with camera-relative rendering the camera moves far and turns for 40 "
+              "frames and no probe wakes up; a glow change still wakes them")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            scene.renderer->setCameraRelative(true);
+            REQUIRE(scene.renderer->cameraRelative());
+            rd::ShadowSettings shadowSettings;
+            shadowSettings.atlasSize = 512;
+            auto shadowFeature = rd::ShadowFeature::create(scene.device(), *scene.library, *scene.pipelines, shaderDir(), shadowSettings);
+            REQUIRE(shadowFeature.has_value());
+            auto addedShadows = scene.renderer->addFeature(std::move(*shadowFeature));
+            REQUIRE(addedShadows.has_value());
+            static_cast<rd::ShadowFeature *>(*addedShadows)->setLights(&*scene.lights);
+            rd::GiSettings settings = fastSettings();
+            settings.probesPerFrame = 16;
+            REQUIRE(settings.updateMode == rd::GiUpdateMode::kOnChange);
+            rd::GiFeature &gi = scene.addGi(settings);
+            REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+            REQUIRE(gi.addReflectionProbe({.position = {0.0f, 1.5f, 0.0f}, .boxMin = {-2.0f, 0.0f, -2.0f}, .boxMax = {2.0f, 3.0f, 2.0f}})
+                        .has_value());
+            renderUntilAsleep(scene, gi);
+            const std::uint64_t wakeups = gi.stats().wakeups;
+            const std::uint64_t updates = gi.stats().probeUpdates;
+            const std::uint64_t reflections = gi.stats().reflectionUpdates;
+            const glm::vec3 start = scene.camera.position();
+            for (int frame = 0; frame < 40; ++frame)
+            {
+                // Jusqu'à une trentaine de mètres de la pièce : chaque image a une autre origine relative.
+                const float t = 0.1f * static_cast<float>(frame);
+                scene.camera.setPosition(start + glm::vec3(8.0f * std::sin(t), 3.0f * std::sin(0.5f * t), 30.0f * t / 4.0f));
+                scene.camera.lookAt({1.5f * std::cos(1.3f * t), 0.5f + 0.4f * std::sin(t), -1.5f * std::sin(1.3f * t)});
+                scene.render();
+                CHECK(gi.stats().probesCaptured == 0);
+                CHECK(gi.stats().reflectionsCaptured == 0);
+                CHECK_FALSE(gi.stats().updating);
+                CHECK(giPasses(scene) == 0);
+            }
+            CHECK(gi.stats().wakeups == wakeups);
+            CHECK(gi.stats().probeUpdates == updates);
+            CHECK(gi.stats().reflectionUpdates == reflections);
+
+            // La lueur (info.z, info.w du bloc, lue par gi_capture.vert) change ce que voient les captures : réveil à l'image suivante.
+            scene.meshes[4]->setGlow({1.0f, 0.5f, 0.2f, 2.0f}); // cornell.back
+            scene.render();
+            CHECK(gi.stats().wakeups == wakeups + 1);
+            CHECK(gi.stats().probesCaptured == 16);
+            CHECK(gi.stats().updating);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
     TEST_CASE("GI M10-L6b GPU cost: per-frame time of the captures in a still scene (asleep) and during the phase after a change")
     {
         FOR_EACH_BACKEND(backend)

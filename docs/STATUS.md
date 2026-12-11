@@ -380,9 +380,17 @@ inchangés ; une intensité diffuse différente, puis un `pcfRadius` différent 
 suivante ; `setLightParams` et `setProbes` : une valeur différente avance la révision d'un, la même ensuite ne l'avance plus ;
 validation 0. (2) Caméra : cas « … the camera moves and turns for 40 frames » (Vulkan et OpenGL, ombres et sonde de reflet,
 priorité caméra) : endormi, puis 40 images où la caméra se déplace et tourne : **0 sonde, 0 reflet capturés, 0 passe `gi.*`**,
-`wakeups` et compteurs inchangés ; validation 0. Le résumé n'avait rien à corriger : les push constants hachés sont ceux du
-maillage (`Mesh::pushConstants`, données de l'appelant, plus le drapeau du fil de fer, dessins filaires exclus), la caméra n'y
-entre pas ; la priorité caméra ne choisit que l'ordre dans une phase (G996, G998).
+`wakeups` et compteurs inchangés ; validation 0. La priorité caméra ne choisit que l'ordre dans une phase (G996, G998).
+Revue revuo suivante : le résumé hachait les push constants du dessin (données de l'appelant : un programme qui y pousse une
+position relative à la caméra aurait réveillé les sondes à chaque mouvement) et les 16 derniers octets du bloc du modèle, qui sont
+`lightmapScaleOffset` depuis L7c-6 et non plus `info` : une lueur changée (`setGlow`) ne réveillait pas les sondes. Corrigé
+(`captureSignature`, `scene_renderer.cpp`) : seul ce que lisent `gi_capture.vert` et `gi_capture.frag` est haché, dont le mot `info`
+(`Mesh::kModelBlockInfoOffset`) ; plus de push constants. Cas « … with camera-relative rendering the camera moves far and turns for
+40 frames » (Vulkan et OpenGL, rendu relatif à la caméra, ombres, sonde de reflet) : 40 images, caméra jusqu'à ~30 m et rotation :
+0 sonde, 0 reflet, 0 passe `gi.*`, `wakeups` inchangé ; puis `setGlow` sur un mur : `wakeups` + 1 et 16 sondes capturées dès
+l'image suivante ; validation 0. `-tc='*L6b*'` : 7 / 7 cas, 19 966 assertions. Même revue (CI ASan) : le cas « on change: a still
+scene… » passait à `INFO` une expression sur `gi`, évaluée à la demande au `MESSAGE` final, après `scene.removeGi()` (lecture de
+mémoire libérée) : valeur copiée avant.
 (3) `GiFeature::setSettings` réveillait toujours la GI : il ne réveille plus que si un réglage qui change l'image convergée change
 (`GiSettings::operator==`, comparaison exacte) ; le budget et l'ordonnancement (`probesPerFrame`, `prioritizeCamera`, `maxProbeAge`,
 `reflectionProbesPerFrame`) non. Même cas étendu : `setSettings` réappliqué à chaque image, budget changé : pas de réveil ;
