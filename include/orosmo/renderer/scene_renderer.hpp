@@ -94,7 +94,7 @@ class SceneRenderer
     int outputHeight() const noexcept { return outputHeight_; }
     void setRenderScale(float scale) noexcept; // dans (0, 1] ; < 1 active la mise à l'échelle
     float renderScale() const noexcept { return renderScale_; }
-    // Mise à l'échelle désactivée : le mode actif n'est pas exécuté, la scène est copiée 1:1 sur la destination. Exception (A142) :
+    // Mise à l'échelle désactivée : le mode actif n'est pas exécuté, la scène est copiée 1:1 sur la destination. Exception (A147) :
     // à l'échelle 1, un mode temporel (`IUpscaleMode::runsAtNativeScale`, TAAU) s'exécute quand même (anticrénelage) ; choisir
     // « bilinear-blit » pour la copie 1:1.
     void setUpscalingEnabled(bool enabled) noexcept { upscalingEnabled_ = enabled; }
@@ -312,7 +312,7 @@ class SceneRenderer
     {
     }
     bool scaled() const noexcept { return upscalingEnabled_ && renderScale_ < 1.0f && outputWidth_ > 0 && outputHeight_ > 0; }
-    // Mode exécuté : mise à l'échelle active, ou mode temporel à l'échelle 1 (`IUpscaleMode::runsAtNativeScale`, A142).
+    // Mode exécuté : mise à l'échelle active, ou mode temporel à l'échelle 1 (`IUpscaleMode::runsAtNativeScale`, A147).
     bool modeRuns() const noexcept
     {
         return activeUpscaleMode_ != nullptr && (upscalingEnabled_ || (renderScale_ >= 1.0f && activeUpscaleMode_->runsAtNativeScale()));
@@ -441,7 +441,7 @@ class SceneRenderer
     UpscaleTarget passOutput_{};
     rhi::TextureHandle passPreviousHistory_;
     bool passResetHistory_ = false;
-    bool passResetRequested_ = false; // resetTemporalHistory seul (A142 : modes qui gardent leur propre historique)
+    bool passResetRequested_ = false; // resetTemporalHistory seul (A147 : modes qui gardent leur propre historique)
     std::uint32_t passNextHistory_ = 0;
     std::vector<std::unique_ptr<RenderFeature>> features_;
     std::vector<std::string> pendingRemovals_; // removeFeature pendant une image : appliqués à sa fin

@@ -493,7 +493,7 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
         frameWidth_ = outputWidth_;
         frameHeight_ = outputHeight_;
     }
-    // A142 : un mode temporel exécuté (TAAU) choisit la longueur de la suite selon l'échelle (plus de phases quand elle baisse).
+    // A147 : un mode temporel exécuté (TAAU) choisit la longueur de la suite selon l'échelle (plus de phases quand elle baisse).
     const std::uint32_t modeLength = modeRuns() ? activeUpscaleMode_->jitterSequenceLength(scaled() ? renderScale_ : 1.0f) : 0u;
     jitterLengthInUse_ = modeLength > 0 ? modeLength : jitterSequenceLength_;
     if (modeRuns() && activeUpscaleMode_->runsAtNativeScale() && !warnedDoubleTemporal_ &&
@@ -507,6 +507,8 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     {
         if (needsJitter()) // seul un mode exécuté qui demande le jitter le reçoit
         {
+            // L'indice est ramené dans la période courante : elle change avec l'échelle sous TAAU (32 à 0,5, 14 à 0,77).
+            jitterIndex_ %= jitterLengthInUse_;
             currentJitter_ = haltonJitter(jitterIndex_, jitterLengthInUse_, frameWidth_, frameHeight_);
             jitterIndex_ = (jitterIndex_ + 1) % jitterLengthInUse_;
         }
@@ -1323,7 +1325,7 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
                     input.outputResolution = {static_cast<float>(output.size.width), static_cast<float>(output.size.height)};
                     input.jitter = currentJitter_;
                     input.deltaTimeSeconds = deltaTime_;
-                    // A142 : un mode qui garde son propre historique (TAAU, à la taille de sortie) ne reçoit que la demande de
+                    // A147 : un mode qui garde son propre historique (TAAU, à la taille de sortie) ne reçoit que la demande de
                     // l'application ; l'historique du renderer (absent pour lui) ne dit rien du sien.
                     const bool ownHistory = !needsHistory();
                     input.resetHistory = ownHistory ? passResetRequested_ : passResetHistory_;
