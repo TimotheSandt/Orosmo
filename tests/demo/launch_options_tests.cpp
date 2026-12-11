@@ -747,6 +747,57 @@ TEST_SUITE("Demo launch options")
         CHECK(taa.message.empty());
     }
 
+    TEST_CASE("launch options parse --upscale and --render-scale; bilinear and no scale by default (M10 bis L13)")
+    {
+        const char *none[] = {"Orosmo"};
+        const auto defaults = demo::parseLaunchOptions(1, none);
+        REQUIRE(defaults.has_value());
+        CHECK((defaults->upscale == demo::UpscaleChoice::kBilinear));
+        CHECK_FALSE(defaults->renderScale.has_value());
+        const char *taau[] = {"Orosmo", "--upscale", "TAAU", "--render-scale=0.5"};
+        const auto parsed = demo::parseLaunchOptions(4, taau);
+        REQUIRE(parsed.has_value());
+        CHECK((parsed->upscale == demo::UpscaleChoice::kTaau));
+        REQUIRE(parsed->renderScale.has_value());
+        CHECK(*parsed->renderScale == 0.5f);
+        const char *fsr[] = {"Orosmo", "--upscale=fsr1", "--render-scale", "0.77"};
+        const auto fsrParsed = demo::parseLaunchOptions(4, fsr);
+        REQUIRE(fsrParsed.has_value());
+        CHECK((fsrParsed->upscale == demo::UpscaleChoice::kFsr1));
+        CHECK(*fsrParsed->renderScale == doctest::Approx(0.77f));
+        CHECK(demo::upscaleChoiceName(demo::UpscaleChoice::kFsr1) == "fsr1");
+        for (const char *bad : {"0.2", "1.5", "abc", "0.5x", ""})
+        {
+            const char *args[] = {"Orosmo", "--render-scale", bad};
+            INFO(bad);
+            CHECK_FALSE(demo::parseLaunchOptions(3, args).has_value());
+        }
+        const char *badMode[] = {"Orosmo", "--upscale", "dlss"};
+        CHECK_FALSE(demo::parseLaunchOptions(3, badMode).has_value());
+        const char *missing[] = {"Orosmo", "--upscale"};
+        CHECK_FALSE(demo::parseLaunchOptions(2, missing).has_value());
+    }
+
+    TEST_CASE("--upscale taau replaces --aa and is refused with --instances (M10 bis L13)")
+    {
+        using orosmo::renderer::AntiAliasingMode;
+        const demo::UpscaleDecision plain = demo::resolveUpscale(demo::UpscaleChoice::kTaau, AntiAliasingMode::kNone, 0);
+        CHECK((plain.upscale == demo::UpscaleChoice::kTaau));
+        CHECK(plain.message.empty());
+        const demo::UpscaleDecision withTaa = demo::resolveUpscale(demo::UpscaleChoice::kTaau, AntiAliasingMode::kTaa, 0);
+        CHECK((withTaa.upscale == demo::UpscaleChoice::kTaau));
+        CHECK((withTaa.antiAliasing == AntiAliasingMode::kNone));
+        CHECK(withTaa.message.find("--aa taa") != std::string::npos);
+        const demo::UpscaleDecision instanced = demo::resolveUpscale(demo::UpscaleChoice::kTaau, AntiAliasingMode::kFxaa, 10);
+        CHECK((instanced.upscale == demo::UpscaleChoice::kBilinear));
+        CHECK((instanced.antiAliasing == AntiAliasingMode::kFxaa));
+        CHECK(instanced.message.find("--instances") != std::string::npos);
+        const demo::UpscaleDecision fsr = demo::resolveUpscale(demo::UpscaleChoice::kFsr1, AntiAliasingMode::kTaa, 10);
+        CHECK((fsr.upscale == demo::UpscaleChoice::kFsr1));
+        CHECK((fsr.antiAliasing == AntiAliasingMode::kTaa));
+        CHECK(fsr.message.empty());
+    }
+
     TEST_CASE("other backend messages are non-empty")
     {
         Assert(!demo::backendAvailabilityMessage(Backend::kVulkan).empty(), "Vulkan availability message should be present");

@@ -75,6 +75,13 @@ class Game
     void setPostMode(demo::PostMode mode) noexcept { postMode = mode; }
     // --aa (REN-19) : technique activée par init() ; kNone (défaut) : aucun plugin enregistré, image inchangée.
     void setAntiAliasing(orosmo::renderer::AntiAliasingMode mode) noexcept { antiAliasingMode = mode; }
+    // --upscale / --render-scale (M10 bis L13) : mode de mise à l'échelle activé par init() et échelle de départ (sans valeur :
+    // celle du menu). kBilinear et pas d'échelle (défaut) : rien ne change.
+    void setUpscale(demo::UpscaleChoice choice, std::optional<float> renderScale) noexcept
+    {
+        this->upscaleChoice = choice;
+        this->startRenderScale = renderScale;
+    }
     // --lighting / --lights (REN-04) : mode d'éclairage demandé (forward+ : repli sur forward sans compute) et lumières ponctuelles.
     void setLighting(demo::LightingMode mode, std::uint32_t pointLights) noexcept
     {
@@ -225,6 +232,8 @@ class Game
     demo::PostMode postMode = demo::PostMode::kNone;
     orosmo::renderer::PostEffects post; // effets possédés par sceneRenderer
     orosmo::renderer::AntiAliasingMode antiAliasingMode = orosmo::renderer::AntiAliasingMode::kNone;
+    demo::UpscaleChoice upscaleChoice = demo::UpscaleChoice::kBilinear;
+    std::optional<float> startRenderScale;
     orosmo::renderer::AntiAliasing antiAliasing; // plugins possédés par sceneRenderer
     demo::LightingMode lightingMode = demo::LightingMode::kForward;
     std::uint32_t pointLightCount = 0;

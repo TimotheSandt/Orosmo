@@ -79,6 +79,14 @@ enum class SceneLandscape : std::uint8_t
 
 // --gpu-timings auto|on|off : minuteries GPU du Profiler. auto (défaut) : actives seulement quand un panneau de performances affiche
 // des temps GPU (niveaux full et graph du HUD) ; on / off : forcées.
+// --upscale (M10 bis L13, REN-20) : mode de mise à l'échelle de la scène vers la taille de sortie.
+enum class UpscaleChoice : std::uint8_t
+{
+    kBilinear, // copie bilinéaire (défaut du moteur)
+    kFsr1,     // AMD FidelityFX Super Resolution 1 (EASU + RCAS, M10 bis L4b)
+    kTaau,     // TAAU maison (M10 bis L13) : remplace le TAA
+};
+
 enum class GpuTimingsMode : std::uint8_t
 {
     kAuto,
@@ -156,6 +164,11 @@ struct LaunchOptions
     PostMode post = PostMode::kNone;
     // --aa none|fxaa|smaa|taa (REN-19) : anticrénelage. none (défaut) : aucun plugin, captures de référence inchangées.
     orosmo::renderer::AntiAliasingMode antiAliasing = orosmo::renderer::AntiAliasingMode::kNone;
+    // --upscale bilinear|fsr1|taau (M10 bis L13, REN-20) : mise à l'échelle de la scène. bilinear (défaut) : captures de référence
+    // inchangées. taau remplace l'anticrénelage (--aa ignoré, voir resolveUpscale) et tourne aussi à l'échelle 1.
+    UpscaleChoice upscale = UpscaleChoice::kBilinear;
+    // --render-scale S (0,25 à 1) : échelle de rendu de la scène au démarrage, comme le menu de la scène. Absent : celle du menu (1).
+    std::optional<float> renderScale;
     LightingMode lighting = LightingMode::kForward;
     // --lights N (REN-04/05) : N lumières ponctuelles déterministes au-dessus de la cour, en plus du soleil. 0 (défaut) : aucune.
     std::uint32_t pointLights = 0;
@@ -248,5 +261,19 @@ struct AntiAliasingDecision
     std::string message; // vide si la demande est acceptée telle quelle
 };
 AntiAliasingDecision resolveAntiAliasing(orosmo::renderer::AntiAliasingMode requested, std::uint32_t instances);
+
+// « bilinear », « fsr1 », « taau » (casse indifférente).
+std::optional<UpscaleChoice> parseUpscaleChoice(std::string_view value) noexcept;
+std::string_view upscaleChoiceName(UpscaleChoice choice) noexcept;
+// --upscale taau (M10 bis L13) : le TAAU lit l'AOV de mouvement, que les objets de --instances n'écrivent pas : refusé avec
+// --instances (repli sur la copie bilinéaire). Il remplace l'anticrénelage : --aa demandé en même temps est ignoré (aucun plugin).
+// Pure, testable sans GPU ; `message` vide si la demande est acceptée telle quelle.
+struct UpscaleDecision
+{
+    UpscaleChoice upscale = UpscaleChoice::kBilinear;
+    orosmo::renderer::AntiAliasingMode antiAliasing = orosmo::renderer::AntiAliasingMode::kNone;
+    std::string message;
+};
+UpscaleDecision resolveUpscale(UpscaleChoice requested, orosmo::renderer::AntiAliasingMode antiAliasing, std::uint32_t instances);
 
 } // namespace demo
