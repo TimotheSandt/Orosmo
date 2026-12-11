@@ -3,6 +3,12 @@
 // nœud qui porte un maillage un dessin. Une primitive dessinée par plusieurs nœuds garde un seul jeu de tampons (une tranche du
 // modèle par dessin, `SceneRenderer::recordModelSlice`), sauf pour les nœuds skinnés d'un modèle `skinnable` : chacun a son
 // propre maillage GPU, sortie du skinning de SA pose.
+//
+// M10 L7c-8 (REN-16) : lightmaps. Les primitives qui ont un `uv1` (TEXCOORD_1 du fichier, ou UV2 générées :
+// `generateModelLightmapUvs`) l'envoient au GPU (second flux, M10 L7c-1). La place dans les lightmaps est donnée PAR DESSIN
+// (`setItemLightmaps`), pas par maillage : une primitive dessinée par plusieurs nœuds, ou un modèle dessiné à plusieurs endroits,
+// a une place par dessin (elle voyage dans le bloc du modèle, `Mesh::setLightmap`). Les programmes des maillages étant imposés
+// (`Mesh::setProgram`), leur variante avec lightmap l'est aussi (`setLightmapDefines`, `Mesh::setLightmapProgram`).
 #pragma once
 
 #include "orosmo/assets/model.hpp"
@@ -16,6 +22,7 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -75,6 +82,25 @@ class RenderModel
     // est remplacé par celui du matériau du fichier, et les lots de `anim::CrowdRenderer` gardent l'ancien handle (à recréer).
     core::Result<> rebuildMaterials(const renderer::ShadowFeature *shadows, renderer::PbrShaderCache &shaders);
 
+    // M10 L7c-8 : place d'un dessin dans les lightmaps (`renderer::LightmapObject`) ; `lit` faux : ce dessin n'en a pas.
+    struct ItemLightmap
+    {
+        bool lit = false;
+        std::uint32_t page = 0;
+        glm::vec4 scaleOffset{1.0f, 1.0f, 0.0f, 0.0f};
+    };
+    // Places des prochains `draw`, une par dessin (`items()`, même ordre) : chaque dessin règle alors la lightmap de son maillage
+    // (`Mesh::setLightmap`, ou `clearLightmap` pour un dessin sans place ou au-delà de la liste). Vide (défaut) : `draw` ne touche
+    // pas aux lightmaps des maillages (comportement d'avant : à l'appelant de les régler, ou rien).
+    void setItemLightmaps(std::span<const ItemLightmap> lightmaps) { itemLightmaps_.assign(lightmaps.begin(), lightmaps.end()); }
+    std::span<const ItemLightmap> itemLightmaps() const noexcept { return itemLightmaps_; }
+    // Variante avec lightmap des programmes des maillages qui ont des UV2 : la leur (variante du matériau, `extraDefines` des
+    // options) compilée avec `defines` en plus (`renderer::LightmapFeature::lightmapShaderDefines`, ex. OROSMO_LIGHTMAP), donnée
+    // par `Mesh::setLightmapProgram`. `defines` vide : les variantes sont retirées. Gardées à jour par `rebuildMaterials`. Erreurs
+    // de compilation ; les maillages déjà traités gardent leur variante.
+    core::Result<> setLightmapDefines(renderer::PbrShaderCache &shaders, std::vector<renderer::Define> defines);
+    const std::vector<renderer::Define> &lightmapDefines() const noexcept { return lightmapDefines_; }
+
     std::size_t drawCount() const noexcept { return items_.size(); }
     std::size_t meshCount() const noexcept { return meshes_.size(); }
     const std::vector<std::shared_ptr<renderer::PbrMaterial>> &materials() const noexcept { return materials_; }
@@ -107,6 +133,8 @@ class RenderModel
     std::vector<MeshSource> sources_; // un par maillage GPU
     std::vector<std::size_t> meshMaterials_; // un par maillage GPU : indice dans materials_
     std::vector<renderer::Define> extraDefines_; // RenderModelOptions::extraDefines (variantes recréées par rebuildMaterials)
+    std::vector<ItemLightmap> itemLightmaps_;       // M10 L7c-8 : un par dessin, ou vide
+    std::vector<renderer::Define> lightmapDefines_; // M10 L7c-8 : vide : pas de variante avec lightmap
     std::vector<glm::mat4> world_;
     glm::mat4 root_{1.0f};
 };

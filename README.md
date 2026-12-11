@@ -123,7 +123,8 @@ sudo apt install build-essential cmake cargo python3 \
 # glad (v1), msdfgen, nlohmann-json (JSON) et GLFW (3.4 et plus : Wayland natif, X11 sinon ; le paquet apt d'Ubuntu 24.04
 # est en 3.3, X11 seulement, donc XWayland sous Wayland) viennent de vcpkg, en UNE commande qui lit vcpkg.json (et
 # vcpkg-configuration.json : l'overlay port de xatlas, tools/vcpkg-ports/xatlas)
-git clone https://github.com/microsoft/vcpkg ~/vcpkg && ~/vcpkg/bootstrap-vcpkg.sh
+sh tools/vcpkg-bootstrap.sh ~/vcpkg           # vcpkg au commit épinglé par vcpkg.json (builtin-baseline), comme la CI ;
+                                         # un clone existant est mis à ce commit (git fetch + checkout)
 ~/vcpkg/vcpkg install                    # à la racine du dépôt
 
 make all-debug                           # relie les paquets apt tout seul, puis moteur -> démo (debug)
@@ -134,9 +135,11 @@ en cours, restants et à jour (sautés), puis un résumé ; les avertissements, 
 `make V=1 …` montre les commandes complètes ; `ORS_NO_PROGRESS=1 make …` garde l'affichage habituel. Hors terminal (CI,
 redirection vers un fichier), rien ne change. Il faut Python 3 (sinon, affichage habituel).
 
-`vcpkg.json` marque `glm`, `stb`, `freetype`, `vulkan`, `shaderc` et `doctest` en `"platform": "!linux"` (apt les fournit) ; sous Linux `vcpkg install` n'installe donc que `cgltf` et `miniaudio` (en-têtes seuls), `glad`, `msdfgen` (sans options par défaut : noyau seulement, sans skia), `nlohmann-json`, `spirv-cross`, `volk`, `vulkan-memory-allocator`, `glfw3` (avec la fonctionnalité `wayland`, A67), `ktx`, `meshoptimizer` et `xatlas`.
+`vcpkg.json` marque `glm`, `stb`, `freetype`, `vulkan`, `shaderc` et `doctest` en `"platform": "!linux"` (apt les fournit) ; sous Linux `vcpkg install` n'installe donc que `cgltf` et `miniaudio` (en-têtes seuls), `glad`, `msdfgen` (sans options par défaut : noyau seulement, sans skia), `nlohmann-json`, `spirv-cross`, `volk`, `vulkan-memory-allocator`, `glfw3` (avec la fonctionnalité `wayland`, A67), `ktx`, `meshoptimizer` et `xatlas`. Il les place dans `vcpkg_installed/x64-linux/`, où `tools/setup-linux-deps.sh` (lancé par `make`) ajoute les paquets apt.
 
-`xatlas` (UV2 des lightmaps, M10 L7c-1, A138) n'est pas dans le registre vcpkg : `vcpkg-configuration.json` déclare l'**overlay port** `tools/vcpkg-ports/xatlas`, qui télécharge un commit figé de github.com/jpcy/xatlas (SHA512 vérifié) et le construit en bibliothèque statique, sur un seul thread et sans contraction FMA (déterminisme). Aucun code de xatlas n'est copié dans le dépôt ; la même commande `vcpkg install` l'installe sur toutes les plateformes. Il les place dans `vcpkg_installed/x64-linux/`, où `tools/setup-linux-deps.sh` (lancé par `make`) ajoute les paquets apt.
+`xatlas` (UV2 des lightmaps, M10 L7c-1, A138) n'est pas dans le registre vcpkg : `vcpkg-configuration.json` déclare l'**overlay port** `tools/vcpkg-ports/xatlas`, qui télécharge un commit figé de github.com/jpcy/xatlas (SHA512 vérifié) et le construit en bibliothèque statique, sur un seul thread et sans contraction FMA (déterminisme). Aucun code de xatlas n'est copié dans le dépôt ; la même commande `vcpkg install` l'installe sur toutes les plateformes.
+
+**Version de vcpkg épinglée** : `vcpkg.json` porte `builtin-baseline` (commit `ef452ad5` de microsoft/vcpkg, 2026-12-10, celui des runs verts de la CI de la PR #114 : glad 0.1.36, GLFW 3.5.1, msdfgen 1.13.1). Toutes les versions des paquets viennent de ce commit, et la CI clone vcpkg à ce même commit (`tools/vcpkg-bootstrap.sh`, qui lit `tools/vcpkg-baseline.sh`) : les empreintes des paquets ne changent plus à chaque commit de Microsoft, donc le cache binaire de vcpkg sert d'un run à l'autre. Un clone local plus ancien que la baseline échoue (« baseline … not found ») : `sh tools/vcpkg-bootstrap.sh ~/vcpkg` le met au bon commit. Pour monter de version : changer `builtin-baseline` (un commit de microsoft/vcpkg), relancer `vcpkg install` sur les cinq triplets (la CI le fait), noter les versions.
 
 `make clean-all` supprime `vcpkg_installed/` : relance ensuite `~/vcpkg/vcpkg install` (12 s, les archives sont en cache), `make` relie le reste.
 

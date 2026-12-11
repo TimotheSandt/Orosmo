@@ -79,6 +79,7 @@ assets/
 | `defaultAnimation` | Modèle animé : l'animation jouée quand rien d'autre ne joue, en boucle (facultatif ; l'objet seulement, pas les `defaults` d'un groupe). | `setDefaultAnimation` |
 | `defaultAnimationFade` | Son fondu d'entrée, en secondes (facultatif, `0` par défaut). | 3e argument de `setDefaultAnimation` |
 | `animationEndPose` | Fin d'un clip joué une fois sans animation par défaut : `hold` (la dernière pose, défaut) ou `rest` (la pose de repos). | `setAnimationEndPose` |
+| `generateLightmapUvs` | `true` : les maillages du modèle sans second jeu d'UV (`TEXCOORD_1`) en reçoivent un, déplié pour les *lightmaps* (M10 L7c-8 ; facultatif, `false` par défaut ; aussi dans les `defaults` d'un groupe). Fait une fois par `orosmo build-assets` et gardé dans le `.asset` ; en développement, à la lecture du fichier. Sans effet sur une forme (elle a ses UV2) et sur un modèle animé. | `ModelDesc::generateLightmapUvs` (pour `model`) |
 
 Un champ **absent** n'est pas défini : le moteur choisit (un plan, par exemple, ne projette pas d'ombre). `null` est refusé. Un champ inconnu est ignoré avec un avertissement.
 

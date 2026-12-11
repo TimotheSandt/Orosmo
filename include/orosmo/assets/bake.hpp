@@ -61,7 +61,7 @@ struct BakedPrimitive
     std::vector<glm::i16vec4> tangents;  // snorm16 (quantized)
     std::vector<glm::u16vec2> uv0;       // half (quantized)
     std::vector<glm::u16vec2> uv1;       // unorm16 ou half selon `uv1Encoding` (quantized)
-    UvEncoding uv1Encoding = UvEncoding::kUnorm16;
+    UvEncoding uv1Encoding = UvEncoding::kHalf; // comme uv0 et la version 1 ; bakePrimitive et readBakedMesh le règlent
     std::vector<core::Vec3> normalsF;    // flottants (non quantized)
     std::vector<core::Vec4> tangentsF;
     std::vector<core::Vec2> uv0F;

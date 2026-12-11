@@ -45,6 +45,10 @@ layout(location = 5) in vec4 previousClip;
 layout(location = 6) flat in uint objectId;
 #endif
 #include "shadow_flags.glsl" // API-24 : entrée lue même sans ombres (validation Vulkan)
+#ifdef OROSMO_LIGHTMAP
+// M10 L7c-6 (REN-16) : lightmap cuite du dessin (LightmapFeature) : elle remplace l'ambiante et la grille de l'éclairage global.
+#include "lightmap.glsl"
+#endif
 
 layout(location = 0) out vec4 FragColor;
 
@@ -175,10 +179,34 @@ vec4 fillRender()
     vec3 giN = normalize(normal);
     vec3 giToEye = normalize(camera.position - crntPos);
     float giWeight;
+#ifdef OROSMO_LIGHTMAP
+    // Un dessin avec lightmap ne lit pas la grille (jamais les deux sur un même pixel).
+    vec3 giLight;
+    vec4 l;
+    if (orosmoLightmap(giLight))
+    {
+        giWeight = 1.0f; // comme mesh_pbr.frag : jamais lu indéfini
+        l = vec4(giLight, 1.0f);
+    }
+    else
+    {
+        giLight = giIrradiance(crntPos, giN, giToEye, giWeight);
+        l = vec4(mix(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, giLight, giWeight), 1.0f);
+    }
+#else
     vec3 giLight = giIrradiance(crntPos, giN, giToEye, giWeight);
     vec4 l = vec4(mix(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, giLight, giWeight), 1.0f);
+#endif
 #else
     vec4 l = vec4(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, 1.0f);
+#ifdef OROSMO_LIGHTMAP
+    // La lightmap contient le ciel (ambiante comprise) : elle remplace l'ambiante.
+    vec3 lightmapLight;
+    if (orosmoLightmap(lightmapLight))
+    {
+        l = vec4(lightmapLight, 1.0f);
+    }
+#endif
 #endif
 #ifdef OROSMO_FORWARD_PLUS
     const uint cluster = clusterIndexAt(crntPos);

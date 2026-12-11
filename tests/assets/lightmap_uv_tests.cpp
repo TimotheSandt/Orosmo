@@ -330,6 +330,11 @@ TEST_SUITE("assets/lightmap_uv")
         auto halfBytes = tests::valueOf(as::writeBakedMesh(halfOne));
         const as::MeshPrimitive halfBack = tests::valueOf(as::unbake(tests::valueOf(as::readBakedMesh(halfBytes))[0]));
         CHECK(halfBack.uv1[0] == Vec2(-2.0f, 3.5f));
+        // Une primitive remplie à la main (uv1 en half, comme uv0) garde le codage par défaut : relue juste.
+        CHECK((as::BakedPrimitive{}.uv1Encoding == as::UvEncoding::kHalf));
+        as::BakedPrimitive byHand = half;
+        byHand.uv1Encoding = as::BakedPrimitive{}.uv1Encoding;
+        CHECK(tests::valueOf(as::unbake(byHand)).uv1[0] == Vec2(-2.0f, 3.5f));
 
         // Version 1 : même disposition, uv1 en half, sans le bit 8 du masque. Un fichier de la version 1 est lu tel quel.
         auto v1 = halfBytes;

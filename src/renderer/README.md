@@ -119,7 +119,7 @@ enfin `post.<nom>` (un par `IPostProcessPass`) : déclarés après les plugins, 
 donc après eux. Groupe 0 de toute passe : `ctx.frame()->group` (caméra 0, lumières 1, `FrameData` 2).
 Comme les dessins sont joués à `endFrame`, les tampons d'un maillage dessiné doivent rester valides jusque-là ; les constantes, le
 pipeline et la transformation sont résolus à `drawMesh`, les segments de debug copiés à `drawDebug`. La transformation de chaque dessin
-est copiée dans sa propre **tranche** (`recordModelSlice` : bloc `ModelBlock` de 208 octets, pas `minUniformAlignment`, un tampon
+est copiée dans sa propre **tranche** (`recordModelSlice` : bloc `ModelBlock` de 224 octets depuis M10 L7c-6, pas `minUniformAlignment`, un tampon
 envoyé une fois par image, groupe 2 lié avec un décalage dynamique, `FrameResources::modelGroup`) : un maillage dessiné (ou déposé
 dans `TransparentFeature`) plusieurs fois dans l'image garde chaque pose.
 
@@ -355,7 +355,8 @@ une grille par scène ; sondes de reflet sans bordure (coutures légères) et un
 
 ### Éclairage précalculé (M10 L7 : REN-16, sondes cuites)
 
-Les sondes de L6 cuites hors ligne puis relues sans capture (proposition A137 ; **pas de lightmaps**, G970). Noms de Unity
+Les sondes de L6 cuites hors ligne puis relues sans capture (proposition A137 ; les lightmaps sont plus bas : « Lightmaps :
+cuisson, fichier et rendu », M10 L7c-6). Noms de Unity
 (« Baked » / « Mixed » / « Realtime » de `Light.lightmapBakeType`, « Baked Global Illumination », « Lighting Data Asset ») et
 d'Unreal (« Static » / « Stationary » / « Movable », « Build Lighting »).
 
@@ -363,7 +364,7 @@ d'Unreal (« Static » / « Stationary » / « Movable », « Build Lighting »)
 | --- | --- |
 | `shadows.hpp` | `LightBakeRole lightBakeRole(mobility, shadowMode)` : `kNone` (Realtime, mobilité `Dynamic` : jamais cuite), `kIndirect` (Mixed : direct en temps réel, rebonds cuits), `kFull` (Baked : `Static` ou `Stationary` en `ShadowMode::kBaked`, tout cuit) ; `BakedLightingState` (`kNone`, `kBaking`, `kLoaded`) ; `resolveShadowBehavior(mobility, mode, state)` : `ShadowBehavior::lights` faux pour une lumière Baked quand les données sont chargées (statut `kBaked`) et pour une lumière Realtime pendant la cuisson |
 | `light.hpp` | `LightManager::setBakedLighting(state)` / `bakedLighting()` : une lumière qui n'éclaire pas est envoyée vide (type 0), sans coût dans les shaders |
-| `baked_lighting.hpp` | `BakedLighting` (grille `IrradianceVolumeData` + sondes de reflet `ReflectionProbeData`), fichier « OGBL » v1 (`encode` / `decode` / `save` / `loadBakedLighting`, `std::expected`, docs/FORMATS.md), `addDirectLight` (direct d'une lumière Baked ajouté aux SH de chaque sonde visible), `GiBakeSettings`, `GiBake` (cuisson), `applyBakedLighting` (chargement) |
+| `baked_lighting.hpp` | `BakedLighting` (grille `IrradianceVolumeData` + sondes de reflet `ReflectionProbeData`), `lightmaps` facultatives depuis L7c-6, fichier « OGBL » v2 écrit, v1 et v2 lus (`encode` / `decode` / `save` / `loadBakedLighting`, `std::expected`, docs/FORMATS.md), `addDirectLight` (direct d'une lumière Baked ajouté aux SH de chaque sonde visible), `GiBakeSettings`, `GiBake` (cuisson), `applyBakedLighting` (chargement) ; **L7d** keyframed bake : `kMaxBakedKeyframes`, `KeyframeBlend`, `keyframeBlend`, `bakedKeyframePath`, `compatibleBakedLighting`, `blendBakedLighting`, `loadBakedLightingKeyframes`, `updateBakedLighting` |
 | `gi_feature.hpp` | `GiFeature::create` accepte `dynamicUpdates = false` sans compute (G965) : rien n'est capturé, seules les données chargées sont lues ; `canCapture`, `reflectionProbeIds`, `GiStats::reflectionUpdates` |
 
 **Cuisson** (`GiBake::begin(gi, lights, settings)`, puis `update()` à chaque image jusqu'à `done()`, puis `finish()`) : hystérésis 0
@@ -398,8 +399,23 @@ Application : `ApplicationSettings::bakeLighting` / option `--bake-lighting`, `A
 `loadBakedLighting(file)`, `clearBakedLighting`, `bakingLighting` ; API simple : `Game::enableBakedLighting`,
 `Scene::bakedLighting(file)`, `Entity::setLightMode(LightMode::Baked | Mixed | Realtime)` (`src/app/README.md`).
 
-Limites (G970 à G976) : pas de lightmaps (UV2) ; direct cuit basse fréquence, sans ombre nette ; déterminisme vérifié sur une machine ;
+Limites (G970 à G976) : sondes seules, donc direct cuit basse fréquence, sans ombre nette (les lightmaps de L7c-6 la donnent) ; déterminisme vérifié sur une machine ;
 une scène par exécution de cuisson ; lumières Realtime absentes des données ; Metal non vérifié.
+
+**Keyframed bake d'une lumière sur un chemin connu (M10 L7d, A137 question 20)** : une lumière Baked ou Mixed qui suit toujours le
+même chemin (aller-retour compris) est cuite à N positions (`t = k / (N − 1)`), **un fichier « OGBL » v1 complet par keyframe**
+(`bakedKeyframePath("salle.oglight", k)` → `salle.k0.oglight`…, format inchangé), chaque keyframe partant d'une grille vide
+(`GiBakeSettings::startEmpty`) ; les autres lumières restent fixes. Au jeu : `keyframeBlend(t, N)` (keyframes voisines et poids),
+`blendBakedLighting(a, b, poids, out)` (lerp des SH des sondes et des texels des sondes de reflet ; état et visibilité de la plus
+proche ; à 0 et 1 la keyframe exacte, octet pour octet), `updateBakedLighting(gi, ids, data)` (renvoi au plugin sans ajouter de sonde) ;
+`loadBakedLightingKeyframes(file, N)` lit et vérifie les N fichiers (`compatibleBakedLighting`). Le blend est fait sur le processeur :
+**ni `gi_feature` ni `gi.glsl` ne changent**, aucune passe GPU de plus ; seul l'envoi (SH, atlas de visibilité, sondes de reflet) coûte,
+et seulement quand t change. Grilles complètes plutôt que « partie fixe + lumière seule » : la cuisson est linéaire en la lumière, donc
+`lerp(fixe + kᵢ, fixe + kᵢ₊₁, f) = fixe + lerp(kᵢ, kᵢ₊₁, f)`, même résultat sans retirer le ciel et les émissifs des captures ;
+contrepartie : N grilles sur le disque et une seule lumière sur un chemin par scène (G1045). `Light::bakedPath` : la lumière bouge sans
+violation de mobilité dans `ShadowFeature` (ses ombres sont redessinées quand elle bouge). Application : `BakedLightPath`,
+`Application::bakeLighting(file, settings, path)`, `loadBakedLighting(file, keyframes)`, `setBakedLightingBlend(t)` ; API simple :
+`Entity::setBakedPath(points, keyframes)`, `Entity::setPathPosition(t)`. Limites : G1045 à G1049.
 
 ### Profondeur de champ et flou de mouvement (M10 bis L2 : REN-20a)
 
@@ -550,7 +566,7 @@ Premier des sept sous-lots des lightmaps : l'UV2 (TEXCOORD_1) va jusqu'au GPU ; 
 | En-tête / fichier | Rôle |
 | --- | --- |
 | `mesh.hpp` | `MeshData::lightmapUvs` (2 flottants par sommet) : **second flux de sommets**, tampon à part (`Mesh::lightmapUvBuffer`, `hasLightmapUvs`), liaison 2 (`Mesh::kLightmapUvBinding`), emplacement 11 (`kLightmapUvLocation`), `lightmapUvLayout()`, `lightmapUvAttribute()`. Il n'est PAS dans `vertexBuffers()` / `vertexAttributes()` : les dessins qui ne lisent pas l'UV2 (ombres, captures, instances, transparents) ne changent pas. L'instanciation garde la liaison 1 ; un attribut à l'emplacement 11 est refusé avec des UV2 |
-| `scene_renderer.hpp` | `record` ajoute le flux (disposition et attribut) à l'état du pipeline et lie le tampon à la liaison 2 seulement si le programme le lit (`readsLightmapUv` : aujourd'hui les programmes de la vue `uv2` ; L7c-6 y ajoutera celui des lightmaps) |
+| `scene_renderer.hpp` | `record` ajoute le flux (disposition et attribut) à l'état du pipeline et lie le tampon à la liaison 2 seulement si le programme le lit (`readsLightmapUv` : les programmes de la vue `uv2` et, depuis L7c-6, les variantes `OROSMO_LIGHTMAP`) |
 | `mesh_builder.hpp` | `MeshBuilder::enableLightmapUvs(packMargin = 2, resolution = 64)` : UV2 **analytiques** des formes ajoutées ensuite (boîte : une chart par face, 3 × 2 pour un cube ; plan : le carré entier ; sphère : une demi-bande de latitude par chart, trapèze à la taille de la bande), rangées sur des étagères dans [0, 1]² à une même échelle (même densité de texels), `packMargin` texels entre deux charts à `resolution`, la moitié au bord ; `addVertex(vertex, lightmapUv)` (UV2 donnée) ; `lightmapUvs()` ; `build` remplit `MeshData::lightmapUvs`. Sans `enableLightmapUvs`, `build` donne exactement les données d'avant ; avec, la boîte et le plan gardent leurs sommets, la sphère dédouble ceux des bords de bandes |
 | `shaders/rhi/mesh.vert`, `mesh_textured.vert`, `mesh_pbr.vert` | sous `OROSMO_LIGHTMAP` : `in vec2 aLightmapUv` (emplacement 11), recopiée en `out vec2 lightmapUv` (emplacement 11) |
 | `shaders/rhi/debug_view.frag` | `OROSMO_DEBUG_VIEW 4` : rouge = u, vert = v, bleu 0,15, damier de 8 × 8 cases (facteur 1 ou 0,75) ; sans `OROSMO_LIGHTMAP` (maillage sans UV2) : gris violet (0,25 ; 0,1 ; 0,25) |
@@ -562,8 +578,8 @@ Preuves et limites : `docs/STATUS.md` (M10 lot L7c-1), G1005 à G1009.
 ### Lightmaps : traceur CPU (M10 L7c-3 et L7c-4 : REN-16, A138)
 
 Premiers morceaux des lightmaps (proposition A138, path tracing sur CPU) : la BVH, le traceur, la lumière directe (L7c-3) et la
-lumière indirecte à plusieurs rebonds (L7c-4) en des points de surface. Code CPU seul, sans GPU ; pas encore branché à une cuisson
-(atlas L7c-2, débruitage L7c-5, shaders L7c-6). Noms d'Unity (Progressive Lightmapper) pour les réglages, de glTF pour les
+lumière indirecte à plusieurs rebonds (L7c-4) en des points de surface. Code CPU seul, sans GPU ; `bakeLightmaps` (L7c-6) le chaîne
+avec l'atlas (L7c-2) et le débruitage (L7c-5). Noms d'Unity (Progressive Lightmapper) pour les réglages, de glTF pour les
 matériaux.
 
 | En-tête | Rôle |
@@ -695,6 +711,70 @@ auto report = finishLightmap(gbuffer, *texels, settings, &tasks);               
 
 Preuves et limites : `docs/STATUS.md` (M10 lot L7c-5), G1055 à G1059. Tests : `tests/renderer/lightmap_denoise_tests.cpp`, suite
 `lightmap/denoise` (sans GPU).
+
+### Lightmaps : cuisson, fichier et rendu (M10 L7c-6 : REN-16, A138)
+
+Sixième sous-lot : la chaîne complète jusqu'à l'écran, dans le renderer seulement (l'API simple, `Application` et `orosmo bake`
+viennent en L7c-7, G1060). Noms d'Unity : « Baked Lightmaps », `unity_LightmapST` (`scaleOffset`), `Light.lightmapBakeType`.
+
+| En-tête / fichier | Rôle |
+| --- | --- |
+| `lightmap.hpp` | `LightmapData` (pages RGBA16F, `objects` : page et `scaleOffset` par objet, `fingerprint`) ; `bakeLightmaps(LightmapBakeInput, tracer, tasks, report)` : atlas → G-buffer → traceur → `finishLightmap` → demi-flottants ; `LightmapBakeReport` ; `appendLightmapTriangles` (instance → triangles monde de la `LightmapScene`) ; `sampleLightmap` (référence CPU du shader) ; `lightmapHalf` / `lightmapHalfValue` ; `LightmapSceneFingerprint`, `lightmapSceneFingerprint`, `lightmapFingerprintMismatch` |
+| `baked_lighting.hpp` | `BakedLighting::lightmaps` (`std::optional<LightmapData>`) ; « OGBL » **v2** (conteneur à sections de `core/container.hpp` : `OGIV`, `OGIR`, `LMPG`, `LMOB`, `SCNH` ; `LMDR` réservée) ; `encodeBakedLightingV1` (ancien format, pour les tests) ; `decodeBakedLighting` lit v1 et v2 |
+| `lightmap_feature.hpp` | `LightmapFeature` (plugin `RenderFeature` « lightmap », règle 14) : `setData`, `clear`, `setEnabled`, `active`, `assign(mesh, objet)`, `objects`, `warnMismatch` ; `kLightmapBinding` (11) ; `applyLightmaps(feature, lights, data, empreinte)` : chargement ou repli |
+| `mesh.hpp` | `Mesh::setLightmap(page, scaleOffset)`, `clearLightmap`, `hasLightmap`, `setLightmapProgram` (variante d'un programme imposé) ; `kModelBlockSize` 208 → **224** (`vec4 lightmapScaleOffset`) ; page + 1 dans les bits 24 à 31 de `info.y` |
+| `render_feature.hpp`, `scene_renderer.hpp` | `RenderFeature::lightmapShaderDefines()` (vide par défaut), `SceneRenderer::lightmapShaderDefines()` : définitions de la variante des dessins **qui ont une lightmap** |
+| `shaders/rhi/lightmap.glsl` | `orosmoLightmap(out value)` : `sampler2DArray` au groupe 0, liaison 11, UV de la page à l'emplacement 11 ; inclus par `mesh.frag` et `mesh_pbr.frag` sous `OROSMO_LIGHTMAP` |
+
+**Contenu d'un texel** : irradiance / π en RGB linéaire (diffus = albédo × valeur, comme la grille de L6 et L7). Par mode de lumière
+(`LightBakeRole`) : **Baked** = direct et rebonds ; **Mixed** = rebonds seulement (direct et ombre en temps réel, pas de
+*shadowmask*, A138) ; **Realtime** = rien ; le ciel (ambiante comprise) et l'émission des matériaux : toujours. Avec une lumière
+Mixed, le traceur passe deux fois (toutes les lumières cuites pour les rebonds, les Baked seules sans rebond pour le direct, G1064).
+
+**Qui lit quoi, jamais les deux sur un pixel.** Un dessin dont le `Mesh` a une lightmap et un flux UV2 utilise la variante
+`OROSMO_LIGHTMAP` de son programme : la lightmap **remplace** l'ambiante, la grille de sondes et le diffus de l'IBL (le reflet de
+l'IBL reste : `iblShadeSpecular`). Tout autre dessin (objet dynamique, objet sans UV2, instances) garde le programme d'avant, octet
+pour octet, et lit la grille de L7. Le direct des lumières Mixed et Realtime s'ajoute en temps réel ; les lumières Baked sont
+éteintes dès que les données sont chargées (`BakedLightingState::kLoaded`).
+
+**Variante par dessin** (choix, G1069) : un programme qui lit l'UV2 exige ce flux de chaque maillage ; `SceneRenderer` compile donc
+la variante seulement pour les maillages concernés (`resolveProgram`, caches à part) et l'état du pipeline reçoit le flux par
+`readsLightmapUv`. Sans données (ou `setEnabled(false)`) : ni liaison, ni définition, ni programme de plus, **image identique au
+pixel près**.
+
+**Modèles (M10 L7c-8).** Rien n'a changé dans le renderer : la place d'une lightmap voyage dans le bloc du modèle, copié à
+chaque `drawMesh` (`recordModelSlice`), donc un même `Mesh` peut être dessiné plusieurs fois dans l'image avec des places
+différentes. `assets::RenderModel` s'en sert (`setItemLightmaps` : `Mesh::setLightmap` avant chaque dessin, un par nœud et
+primitive) et donne à ses maillages, dont le programme est imposé, leur variante par `Mesh::setLightmapProgram`
+(`setLightmapDefines`, avec `LightmapFeature::lightmapShaderDefines()`). Voir `src/assets/README.md` et `src/app/README.md`.
+
+**Empreinte et repli.** `lightmapSceneFingerprint(instances)` : par objet, hachage FNV-1a de la géométrie en espace objet (exact),
+transformation (comparée à 1e-4 près : une rotation passe par la libm, un hachage refuserait une cuisson faite sur une autre
+machine), `lightmapScale`, `resolution`. `applyLightmaps` compare l'empreinte du fichier à celle de la scène : égale → pages
+envoyées, lumières en `kLoaded`, `true` ; différente → lightmaps retirées, **un** avertissement (`LOG_WARNING`, une fois par
+plugin), lumières intactes, `false` : l'appelant garde les sondes de L7 (`applyBakedLighting`).
+
+```cpp
+// Cuisson (CPU, déterministe) : instances statiques avec UV2, scène complète pour les rayons.
+LightmapBakeInput input{.instances = instances, .scene = scene, .lightRoles = roles,
+                        .settings = LightmapSettings::fromQuality(LightmapQuality::kMedium)};
+CpuLightmapTracer tracer(&tasks);
+auto lightmaps = bakeLightmaps(std::move(input), tracer, &tasks);
+BakedLighting baked{.lightmaps = std::move(*lightmaps)};            // + volume et sondes de reflet de GiBake
+(void)saveBakedLighting("scene.oglight", baked);                    // « OGBL » v2
+
+// Rendu : plugin ajouté au renderer, données comparées à la scène chargée.
+auto *feature = static_cast<LightmapFeature *>(*renderer.addFeature(*LightmapFeature::create(context)));
+auto loaded = loadBakedLighting("scene.oglight");
+auto used = applyLightmaps(*feature, &lights, *loaded->lightmaps, lightmapSceneFingerprint(instances));
+if (used && *used)
+    for (std::uint32_t i = 0; i < meshes.size(); ++i)
+        (void)feature->assign(*meshes[i], i);                       // Mesh::setLightmap(page, scaleOffset)
+```
+
+Preuves et limites : `docs/STATUS.md` (M10 lot L7c-6), G1060 à G1069. Tests : `tests/renderer/lightmap_bake_tests.cpp` (suite
+`lightmap/bake`, sans GPU), `tests/renderer/lightmap_render_tests.cpp` (suite `renderer/lightmap/gpu`, OpenGL et Vulkan),
+`tests/renderer/baked_lighting_tests.cpp` (cas « M10-L7c6 OGBL v2 »).
 
 ### Anticrénelage (M5 : REN-19)
 
@@ -888,7 +968,7 @@ traînée pendant le TAA.
 | En-tête | Rôle |
 | --- | --- |
 | `shadows.hpp` | sans GPU : `LightMobility`, `ShadowMode`, `CasterMobility`, `resolveShadowBehavior` (tableau ci-dessous), `cascadeSplits` (schéma pratique), `cameraShapeFrom` (forme de la caméra depuis `FrameData`, jitter ignoré), `fitCascade` (sphère de rayon constant + ancrage sur la grille de texels), `fitSpot`, `fitSphere`, `fitSphereFromPoint` (M10 L8 : ombre dédiée sous une lumière locale), faces d'ombre omnidirectionnelle (REN-09 : `pointFaceBasis`, `pointShadowFace`, `pointShadowTanHalf`, `fitPointFace`, `pointFaceNdc`, `pointShadowFacesForCone`), pénombre variable (M10 L4 : `pcssPerspectivePenumbra`, `pcssPerspectiveBlocker`, `pcssOrthoPenumbra`, `pcssOrthoHeight`, M10 L4b : `pcssPerspectiveLinearDepth`, `pcssAverageBlockerDepth` ; `pcssFilterRadius`, `vogelDiskSample`, `pointShadowGuardTexels`, `pointShadowGuardOf`, `pointShadowKernelBound`), `atlasTileMatrix`, `ShadowAtlasAllocator` (tuiles carrées en puissances de deux, « buddy », déterministe), `ShadowHash` (FNV-1a) |
-| `shadow_feature.hpp` | `ShadowFeature` (plugin `RenderFeature` « shadows ») : `setLights`, `setLightParams` (priorité, résolution, plans et fondu d'un projecteur ou d'une ponctuelle), `ShadowSettings` (taille d'atlas, cascades, portée, amortissement, budget, PCF, biais, `pointResolution`, `maxPointShadows`, PCSS : `softShadows`, `softSamples`, `softSearchSamples`, `softMaxRadius`, `softRotate`), `LightShadowParams::sourceRadius` / `sourceAngle` et `pcssSourceRadius` (taille de la source, noms d'Unreal), casters `addMeshCaster(mesh, boîte, mobilité)` et `addObjectCasters(ObjectSet, InstanceRenderer, mobilité)`, `receiverGroup` / `appendReceiverBindings`, `receiverProgram` / `instancedReceiverProgram`, `stats`, `lightStatus`, `gpuData`. **API-26** : programmes récepteurs partagés (une table par (définitions, instancié) : une forme ombrée de plus ne compile plus de programme ni de pipeline, `receiverVariantCount`) ; `prepareCasterPipelines(mesh)` (préchauffage des pipelines d'ombre, seul et instancié) |
+| `shadow_feature.hpp` | `ShadowFeature` (plugin `RenderFeature` « shadows ») : `setLights`, `setLightParams` (priorité, résolution, plans et fondu d'un projecteur ou d'une ponctuelle), `ShadowSettings` (taille d'atlas, cascades, portée, amortissement, budget, PCF, biais, `pointResolution`, `maxPointShadows`, PCSS : `softShadows`, `softSamples`, `softSearchSamples`, `softMaxRadius`, `softRotate`), `LightShadowParams::sourceRadius` / `sourceAngle` et `pcssSourceRadius` (taille de la source, noms d'Unreal), casters `addMeshCaster(mesh, boîte, mobilité)`, `addObjectCasters(ObjectSet, InstanceRenderer, mobilité)` et **M10 L8c** `addSourceCaster(source, mobilité)` + `setSourceItems` (casters dessinés par leur propriétaire, `shadow_caster_source.hpp` : `ShadowCasterSource`, `ShadowSourceItem`, `shadowCasterState()` ; une foule, `anim::CrowdRenderer`), `receiverGroup` / `appendReceiverBindings`, `receiverProgram` / `instancedReceiverProgram`, `stats`, `lightStatus`, `gpuData`. **API-26** : programmes récepteurs partagés (une table par (définitions, instancié) : une forme ombrée de plus ne compile plus de programme ni de pipeline, `receiverVariantCount`) ; `prepareCasterPipelines(mesh)` (préchauffage des pipelines d'ombre, seul et instancié) |
 | `shaders/rhi/shadow_receiver.glsl` | `orosmoLightShadow(index, position, normale, vers la lumière, œil)` : rend 1 d'emblée si le dessin ne reçoit pas d'ombre (entrée `flat` `shadowFlags`, emplacement 9, déclarée par `shadow_flags.glsl`, inclus aussi par `mesh.frag`, `mesh_pbr.frag` et `debug_view.frag`, bit 0 : `Mesh::setReceivesShadows(false)` ou `setReceivesShadows(GpuInstance&, false)`, API-24) ; choix de la cascade (la plus fine qui contient le point, PCF compris), décalage normal, biais de pente en mètres, `shadowPcf` (REN-22), fondu ; projecteurs : profondeur recalculée depuis la distance ; ponctuelles et projecteurs larges (REN-09) : `orosmoPointShadow`, face du cube par l'axe dominant (`orosmoCubeFace`). Groupe 1, bindings 6 (atlas, échantillonneur de comparaison) et 7 (`ShadowGpuData`, std140, vérifié par `static_assert`) |
 | `shaders/rhi/shadow_caster*.vert`, `shadow_caster.frag`, `shadow_tile.*` | casters (maillage : clip × modèle en push constants ; instancié : `GpuInstance` aux emplacements 8 à 11) ; effacement et recopie d'une tuile (le RHI n'a pas de copie de texture à texture : `gl_FragDepth`) |
 
@@ -918,6 +998,17 @@ par changement de l'ensemble des réductions, quel que soit l'ordre des demandes
 G623) ; une ombre dédiée n'est jamais réduite (sans place : `dedicatedDropped`, ombre ordinaire gardée). `LightShadowParams::splitMoving` : deux vues par cascade ou projecteur, casters fixes
 gardés (`maxResolution`) et mobiles (`movingResolution`) ; les tailles sont réduites jusqu'à tenir dans l'atlas. Le récepteur
 prend le minimum des visibilités ; données : `ShadowTileData` à la suite de `ShadowGpuData` (même atlas, mêmes liaisons).
+
+**Sources de casters (M10 L8c, G199, G940).** Un caster peut être dessiné par son propriétaire avec ses propres données sur le GPU
+(`ShadowCasterSource`, `shadow_caster_source.hpp`) : le plugin ne connaît que des éléments (`ShadowSourceItem` : numéro, boîte monde,
+révision, groupe et sphère d'ombre dédiée), donnés à chaque image par `setSourceItems`. Pour chaque vue, il garde les éléments
+qu'elle voit (rejet par la boîte ; ceux d'une ombre dédiée dans leur vue seulement, comme `setCasterDedicated`), les ajoute à
+l'empreinte (identifiant, numéro, révision : une source qui s'anime redessine les vues qu'elle touche, comme un caster `kMovable`),
+puis appelle une fois par image `prepareShadowDraws(éléments de tous les dessins retenus, bout à bout)` (la source envoie ses
+instances avant toute passe) et, dans la passe, `recordShadowDraws(encodeur, clip de la vue, premier, nombre)` (la source lie son
+pipeline, base `shadowCasterState()`). Le renderer ne dépend de rien au-dessus de lui : `anim::CrowdRenderer` remplit l'interface
+(palettes de la foule, variante profondeur seule de `mesh_pbr_crowd.vert`) et `app::SceneRenderSystem` l'inscrit. Coût mesuré :
+`docs/STATUS.md`, « M10 lot L8c ».
 
 `Light` porte `mobility` (défaut `kDynamic`) et `shadowMode` (défaut `kNone` : aucune lumière existante n'a d'ombre sans le demander).
 `mesh.frag` multiplie la lumière directionnelle ET les projecteurs (`lightContribution`, donc en forward comme en forward+) par

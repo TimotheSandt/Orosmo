@@ -42,6 +42,17 @@ glm::vec4 tileRect(const AtlasTile &tile, std::uint32_t atlasSize) noexcept
 }
 } // namespace
 
+GraphicsState shadowCasterState()
+{
+    GraphicsState state;
+    state.vertexBuffers.clear();
+    state.raster.cull = rhi::CullMode::kNone; // casters fines et faces des deux côtés
+    state.depth = {true, true, rhi::CompareOp::kLess};
+    state.depthFormat = kShadowFormat;
+    state.colorTargets.clear();
+    return state;
+}
+
 core::Result<std::unique_ptr<ShadowFeature>> ShadowFeature::create(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
                                                                    const std::filesystem::path &shaderDirectory, const ShadowSettings &settings)
 {
@@ -325,9 +336,9 @@ core::Result<> ShadowFeature::setCasterTransparency(CasterId id, const Transpare
     if (Caster *found = findCaster(id))
     {
         Caster &c = *found;
-        if (c.object)
+        if (c.object || c.sourced)
         {
-            return makeError(ErrorCode::kUnsupported, "ShadowFeature::setCasterTransparency: ObjectSet casters only cast full shadows");
+            return makeError(ErrorCode::kUnsupported, "ShadowFeature::setCasterTransparency: ObjectSet and source casters only cast full shadows");
         }
         if (!std::isfinite(shadow.alpha) || !std::isfinite(shadow.cutoff))
         {
@@ -341,7 +352,7 @@ core::Result<> ShadowFeature::setCasterTransparency(CasterId id, const Transpare
 
 core::Result<> ShadowFeature::setCasterPlacement(CasterId id, const glm::mat4 &model)
 {
-    if (Caster *c = findCaster(id); c != nullptr && !c->object)
+    if (Caster *c = findCaster(id); c != nullptr && !c->object && !c->sourced)
     {
         c->mesh.placement = model;
         return {};
@@ -354,10 +365,10 @@ core::Result<> ShadowFeature::setCasterDedicated(CasterId id, std::uint64_t grou
     if (Caster *found = findCaster(id))
     {
         Caster &c = *found;
-        if (c.object)
+        if (c.object || c.sourced)
         {
-            return makeError(ErrorCode::kUnsupported,
-                             "ShadowFeature::setCasterDedicated: the objects of an ObjectSet are set one by one (setObjectDedicated)");
+            return makeError(ErrorCode::kUnsupported, "ShadowFeature::setCasterDedicated: the objects of an ObjectSet (setObjectDedicated) and the "
+                                                      "items of a source (setSourceItems) are set one by one");
         }
         if (group != 0 && (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z) || !std::isfinite(radius) || !(radius > 0.0f)))
         {
@@ -414,12 +425,42 @@ core::Result<> ShadowFeature::setObjectDedicated(CasterId id, ObjectId object, s
 
 core::Result<> ShadowFeature::setCasterRevision(CasterId id, std::uint64_t revision)
 {
-    if (Caster *c = findCaster(id); c != nullptr && !c->object)
+    if (Caster *c = findCaster(id); c != nullptr && !c->object && !c->sourced)
     {
         c->mesh.revision = revision;
         return {};
     }
     return makeError(ErrorCode::kNotFound, "ShadowFeature::setCasterRevision: unknown mesh caster");
+}
+
+ShadowFeature::CasterId ShadowFeature::addSourceCaster(ShadowCasterSource &source, CasterMobility mobility)
+{
+    Caster c;
+    c.id = nextCaster_++;
+    c.sourced = true;
+    c.source.source = &source;
+    c.source.mobility = mobility;
+    casters_.push_back(std::move(c));
+    return casters_.back().id;
+}
+
+core::Result<> ShadowFeature::setSourceItems(CasterId id, std::span<const ShadowSourceItem> items)
+{
+    if (Caster *found = findCaster(id); found != nullptr && found->sourced)
+    {
+        Caster &c = *found;
+        for (const ShadowSourceItem &item : items)
+        {
+            if (item.group != 0 && (!std::isfinite(item.center.x) || !std::isfinite(item.center.y) || !std::isfinite(item.center.z) ||
+                                    !std::isfinite(item.radius) || !(item.radius > 0.0f)))
+            {
+                return makeError(ErrorCode::kInvalidArgument, "ShadowFeature::setSourceItems: a dedicated item's sphere must be finite and not empty");
+            }
+        }
+        c.source.items.assign(items.begin(), items.end());
+        return {};
+    }
+    return makeError(ErrorCode::kNotFound, "ShadowFeature::setSourceItems: unknown source caster");
 }
 
 void ShadowFeature::removeCaster(CasterId id)
@@ -733,6 +774,17 @@ void ShadowFeature::collectDedicated(const glm::vec3 &eye, const std::optional<R
     };
     for (const Caster &c : casters_)
     {
+        if (c.sourced)
+        {
+            for (const ShadowSourceItem &item : c.source.items) // M10 L8c : éléments d'une source (membres d'une foule)
+            {
+                if (item.group != 0)
+                {
+                    addSphere(item.group, item.center, item.radius);
+                }
+            }
+            continue;
+        }
         if (c.object)
         {
             for (const DedicatedObject &d : c.objects.dedicated) // M10 L8 : objets d'un ObjectSet
@@ -1001,6 +1053,42 @@ std::uint64_t ShadowFeature::gatherCasters(const ShadowViewFit &fit, const glm::
     const Frustum frustum = Frustum::fromMatrix(fit.viewProjection);
     for (const Caster &caster : casters_)
     {
+        if (caster.sourced)
+        {
+            // M10 L8c : éléments d'une source, rejetés par vue ; ceux d'une ombre dédiée dans sa vue seulement (pour cette lumière).
+            // Un dessin (instancié) par vue : une tranche de la liste des éléments de l'image.
+            if (caster.source.mobility != mobility || caster.source.source == nullptr)
+            {
+                continue;
+            }
+            const auto first = static_cast<std::uint32_t>(frameSourceItems_.size());
+            for (const ShadowSourceItem &item : caster.source.items)
+            {
+                if (group != 0 ? item.group != group : servedFor(light, item.group))
+                {
+                    continue;
+                }
+                if (item.worldBounds.valid() && frustum.test(item.worldBounds) == CullResult::kOutside)
+                {
+                    continue;
+                }
+                frameSourceItems_.push_back(item.index);
+                hash.value(caster.id);
+                hash.value(item.index);
+                hash.value(item.revision); // pose et place : une foule qui s'anime redessine les vues qu'elle touche
+            }
+            const auto count = static_cast<std::uint32_t>(frameSourceItems_.size()) - first;
+            if (count > 0)
+            {
+                CasterDraw draw;
+                draw.matrix = fit.viewProjection;
+                draw.firstInstance = first;
+                draw.instanceCount = count;
+                draw.source = caster.source.source;
+                draws.push_back(draw);
+            }
+            continue;
+        }
         if (!caster.object)
         {
             if (caster.mesh.mobility != mobility || caster.mesh.mesh == nullptr || !caster.mesh.mesh->valid())
@@ -1110,6 +1198,7 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     invalidatePending(); // l'image précédente n'a pas validé ses mises à jour (échec avant la fin de l'enregistrement) : à redessiner
     planned_.clear();
     frameInstances_.clear();
+    frameSourceItems_.clear();
     const std::vector<std::pair<std::size_t, std::uint64_t>> servedBefore = std::move(served_);
     served_.clear();
     // Inscriptions dédiées d'objets retirés de leur ObjectSet (emplacement libre ou repris, autre génération) : oubliées.
@@ -1140,7 +1229,8 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
             const ShadowBehavior behavior = resolveShadowBehavior(now.mobility, now.shadowMode, lights_->bakedLighting());
             const bool moved = !sameShape(now, before);
             const bool recolored = !sameColor(now, before);
-            if (now.type == before.type && ((moved && !behavior.mayMove) || (recolored && !behavior.mayRecolor)))
+            // M10 L7d : une lumière sur un chemin cuit bouge par construction (pas de violation).
+            if (now.type == before.type && ((moved && !behavior.mayMove && !now.bakedPath) || (recolored && !behavior.mayRecolor)))
             {
                 ++mobilityViolations_;
                 LOG_WARNING("ShadowFeature: light ", i, " is ", now.mobility == LightMobility::kStatic ? "Static" : "Stationary",
@@ -1346,12 +1436,27 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     }
     // Seules les instances des dessins retenus sont envoyées (budget, amortissement, instances fixes des vues recopiées exclus).
     std::vector<GpuInstance> compact;
+    std::vector<std::pair<ShadowCasterSource *, std::vector<std::uint32_t>>> sourceItems; // M10 L8c : éléments retenus, par source
     for (PlannedView &view : planned_)
     {
         for (std::vector<CasterDraw> *draws : {&view.staticDraws, &view.movableDraws})
         {
             for (CasterDraw &d : *draws)
             {
+                if (d.source != nullptr)
+                {
+                    auto it = std::find_if(sourceItems.begin(), sourceItems.end(), [&](const auto &s) { return s.first == d.source; });
+                    if (it == sourceItems.end())
+                    {
+                        sourceItems.emplace_back(d.source, std::vector<std::uint32_t>{});
+                        it = std::prev(sourceItems.end());
+                    }
+                    const auto first = static_cast<std::uint32_t>(it->second.size());
+                    it->second.insert(it->second.end(), frameSourceItems_.begin() + d.firstInstance,
+                                      frameSourceItems_.begin() + d.firstInstance + d.instanceCount);
+                    d.firstInstance = first;
+                    continue;
+                }
                 if (!d.instanced)
                 {
                     continue;
@@ -1365,6 +1470,15 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     frameInstances_ = std::move(compact);
     stats_.uploadedInstances = static_cast<std::uint32_t>(frameInstances_.size());
     stats_.mobilityViolations = mobilityViolations_;
+    for (const auto &[source, items] : sourceItems)
+    {
+        if (auto r = source->prepareShadowDraws(items); !r)
+        {
+            planned_.clear(); // rien de cette image n'est dessiné : les vues seront refaites à la suivante
+            invalidatePending();
+            return r;
+        }
+    }
     writeGpuData(origin);
     return uploadFrame();
 }
@@ -1626,8 +1740,7 @@ core::Result<> ShadowFeature::declarePasses(RenderGraphBuilder &builder)
 
 core::Result<rhi::PipelineHandle> ShadowFeature::casterPipeline(const Mesh &mesh, bool instanced, bool alphaTest)
 {
-    GraphicsState state;
-    state.vertexBuffers.clear();
+    GraphicsState state = shadowCasterState();
     for (const rhi::VertexBufferLayout &layout : mesh.vertexBuffers())
     {
         if (layout.stepRate == rhi::VertexStepRate::kVertex)
@@ -1650,10 +1763,6 @@ core::Result<rhi::PipelineHandle> ShadowFeature::casterPipeline(const Mesh &mesh
             state.vertexAttributes.push_back({.location = kInstanceFirstLocation + i, .binding = 1, .format = rhi::VertexFormat::kFloat4, .offset = i * 16});
         }
     }
-    state.raster.cull = rhi::CullMode::kNone; // casters fines et faces des deux côtés
-    state.depth = {true, true, rhi::CompareOp::kLess};
-    state.depthFormat = kShadowFormat;
-    state.colorTargets.clear();
     state.debugName = instanced ? "shadow.caster.instanced" : (alphaTest ? "shadow.caster.alpha" : "shadow.caster");
     return pipelines_.graphics(instanced ? *instancedCasterProgram_ : (alphaTest ? *alphaCasterProgram_ : *casterProgram_), state);
 }
@@ -1663,6 +1772,19 @@ core::Result<> ShadowFeature::drawCasters(rhi::CommandEncoder &e, const std::vec
     rhi::PipelineHandle current;
     for (const CasterDraw &d : draws)
     {
+        if (d.source != nullptr)
+        {
+            // M10 L8c : la source lie son pipeline, ses groupes et ses tampons ; le suivant est relié ensuite.
+            auto drawn = d.source->recordShadowDraws(e, d.matrix, d.firstInstance, d.instanceCount);
+            if (!drawn)
+            {
+                return std::unexpected(drawn.error());
+            }
+            current = {};
+            stats_.drawCalls += *drawn;
+            stats_.casterInstances += d.instanceCount * *drawn;
+            continue;
+        }
         const bool alphaTest = !d.instanced && (d.transparency.mode == TransparentShadowMode::kMasked || d.transparency.mode == TransparentShadowMode::kDithered);
         auto pipeline = casterPipeline(*d.mesh, d.instanced, alphaTest);
         if (!pipeline)
