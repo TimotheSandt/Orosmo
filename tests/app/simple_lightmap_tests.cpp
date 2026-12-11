@@ -281,7 +281,10 @@ TEST_SUITE("app/simple/gpu")
               "shape as it was")
     {
         REQUIRE_GPU_ALLOWED();
-        const rhi::Backend backend = tests::backendsToRun().front();
+        const std::vector<rhi::Backend> backends = tests::backendsToRun();
+        if (backends.empty())
+            return; // aucun backend (CI sans GPU) : cas sauté, pas de front() sur un vecteur vide
+        const rhi::Backend backend = backends.front();
         DrivenLm d(backend, false);
         d.game.enableShadows();
         d.steps().start = [](Scene &scene)
