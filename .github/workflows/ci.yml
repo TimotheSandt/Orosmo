@@ -415,7 +415,7 @@ jobs:
   linux-arm64:
     name: Linux arm64 (build, tests)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' && needs.plan.outputs.arm64 == 'true' }}
+    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' && needs.plan.outputs.arm64 != 'false' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     permissions:
