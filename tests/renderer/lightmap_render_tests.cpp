@@ -161,7 +161,7 @@ struct Room
         input.scene.lights.push_back(
             {.light = rd::pointLight({.position = kLightPosition, .color = glm::vec3(1.0f), .intensity = kLightIntensity, .range = kLightRange}), .sourceRadius = 0.0f});
         input.scene.sky.ambient = ambient;
-        input.lightRoles = {role};
+        input.lightRoles.assign(1, role); // pas `= {role}` : faux positif -Warray-bounds de GCC 13 sous ASan -O3
         input.settings.texelsPerUnit = texelsPerUnit;
         input.settings.directSamples = input.settings.environmentSamples = 8;
         input.settings.indirectSamples = samples;

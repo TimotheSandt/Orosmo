@@ -62,7 +62,7 @@ struct Room
         rd::appendLightmapTriangles(in.scene, instances[1], 1, 1);
         in.scene.materials = {{.baseColor = glm::vec3(0.8f)}, {.baseColor = glm::vec3(0.8f, 0.1f, 0.1f)}};
         in.scene.lights.push_back({.light = rd::pointLight({.position = {-0.5f, 1.5f, 0.0f}, .intensity = 4.0f, .range = 12.0f}), .sourceRadius = 0.0f});
-        in.lightRoles = {role};
+        in.lightRoles.assign(1, role); // pas `= {role}` : faux positif -Warray-bounds de GCC 13 sous ASan -O3
         in.settings.texelsPerUnit = 6.0f;
         in.settings.directSamples = in.settings.environmentSamples = 4;
         in.settings.indirectSamples = 32;
