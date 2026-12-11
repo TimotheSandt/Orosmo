@@ -1249,9 +1249,9 @@ TEST_SUITE("app/application-gpu")
             };
             const auto measure = [&](const std::string &label)
             {
-                for (int i = 0; i < 5; ++i)
+                for (int i = 0; i < tests::measuredFrames(5, 2); ++i)
                     REQUIRE(a.frame().has_value());
-                constexpr int kFrames = 20;
+                const int kFrames = tests::measuredFrames(20, 5);
                 const auto wall0 = std::chrono::steady_clock::now();
                 const std::clock_t cpu0 = std::clock();
                 for (int i = 0; i < kFrames; ++i)
