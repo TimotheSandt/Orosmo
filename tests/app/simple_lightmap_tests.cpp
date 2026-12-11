@@ -223,6 +223,20 @@ int largestDifferenceLm(const rd::Image &a, const rd::Image &b)
 
 } // namespace
 
+// L'atelier de tools/e2e/bake (exemple du guide) : sol, mur et établi qui contribuent, soleil Baked, sans grille.
+void workshop(Scene &scene, const std::string &file)
+{
+    ProbeLm &s = static_cast<ProbeLm &>(scene);
+    s.plane({.size = {6.0f, 1.0f, 6.0f}, .color = Color::white}).setContributeGI();
+    s.cube({.position = {-1.2f, 1.0f, 0.0f}, .size = {0.4f, 2.0f, 5.0f}, .color = Color::orange}).setContributeGI();
+    s.cube({.position = {0.6f, 0.4f, 0.3f}, .size = {1.2f, 0.8f, 0.8f}, .color = Color::blue}).setContributeGI();
+    s.sunLight({0.5f, -1.0f, -0.3f}).setLightMode(LightMode::Baked);
+    s.ambientLight(0.15f);
+    s.placeCamera({2.0f, 3.0f, 3.5f}, {-0.2f, 0.3f, 0.0f});
+    s.lightmapResolution(16.0f);
+    s.bakedLighting(file);
+}
+
 TEST_SUITE("app/simple")
 {
     TEST_CASE("M10-L7c7 lightmap quality : Medium by default (A138), enableBakedLighting(quality) gives the preset, every field "
@@ -497,6 +511,63 @@ TEST_SUITE("app/simple/gpu")
             CHECK(d.application->device().validationErrorCount() == 0);
             std::error_code ec;
             fs::remove_all(first.parent_path(), ec);
+        }
+    }
+
+    TEST_CASE("M10-L7c7 pictures before / after of the workshop (OROSMO_TEST_DUMP=<folder>, for the devlog ; skipped without it)")
+    {
+        REQUIRE_GPU_ALLOWED();
+        const char *folder = std::getenv("OROSMO_TEST_DUMP");
+        if (folder == nullptr || *folder == '\0')
+            return;
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(rhi::toString(backend)));
+            const std::string tag(rhi::toString(backend));
+            const fs::path file = fileFor(backend, "workshop");
+            std::error_code ec;
+            fs::remove(file, ec);
+            const auto sized = [](DrivenLm &d)
+            {
+                d.game.setWindowSize(640, 400);
+                d.game.enableShadows();
+            };
+            {
+                DrivenLm d(backend, true);
+                sized(d);
+                d.game.enableBakedLighting(); // Medium, the default
+                d.steps().start = [file](Scene &s) { workshop(s, file.string()); };
+                const auto began = std::chrono::steady_clock::now();
+                d.start();
+                int frames = 0;
+                while (d.step() && frames < 300)
+                    ++frames;
+                MESSAGE(tag, " : bake ", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count(),
+                        " ms, file ", fs::file_size(file), " bytes");
+            }
+            rd::Image before, after;
+            {
+                DrivenLm d(backend, false);
+                sized(d);
+                d.steps().start = [file](Scene &s) { workshop(s, file.string()); };
+                d.start();
+                before = d.picture(5);
+            }
+            {
+                DrivenLm d(backend, false);
+                sized(d);
+                d.game.enableBakedLighting();
+                d.steps().start = [file](Scene &s) { workshop(s, file.string()); };
+                d.start();
+                after = d.picture(5);
+                CHECK(d.application->lightmaps() != nullptr);
+                CHECK(d.application->device().validationErrorCount() == 0);
+            }
+            const fs::path dir(folder);
+            fs::create_directories(dir, ec);
+            CHECK(rd::savePng(before, dir / ("m10-l7c7-avant-temps-reel-" + tag + ".png")).has_value());
+            CHECK(rd::savePng(after, dir / ("m10-l7c7-apres-lightmaps-" + tag + ".png")).has_value());
+            fs::remove(file, ec);
         }
     }
 }
