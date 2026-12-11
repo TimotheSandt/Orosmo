@@ -140,6 +140,15 @@ class SceneRenderSystem
     // lightmap de son maillage sur `MeshRenderer::lightmapIndex` (`LightmapFeature::assign`) ; les autres dessins `kSingle` n'en ont
     // pas (`Mesh::clearLightmap` : un maillage partagé ne garde pas celle d'un autre). Nul (défaut) : aucun maillage n'est touché.
     void setLightmaps(const renderer::LightmapFeature *lightmaps) noexcept;
+    // M10 L7c-8 : places des dessins d'une entité modèle `kSingle` qui contribue (`AnimatedModelComponent::contributeGI`,
+    // `receiveGI` = kLightmaps) : `objects[i]` est l'objet des lightmaps du dessin i de son `RenderModel` (`items()`), kNoLightmap :
+    // aucun. Elles valent pour CE modèle dessinable (`model`, et l'objet `RenderModel` qu'il a maintenant) : si le composant en
+    // montre un autre (niveau de détail) ou si le modèle a été reconstruit (`AnimatedModel::rebuild`), l'entité est dessinée sans
+    // lightmap. Avec un plugin (`setLightmaps`), chaque dessin de chaque modèle `kSingle` règle la lightmap de son maillage
+    // (ou la retire : un modèle partagé ne garde pas celle d'une autre entité). `clearModelLightmaps` les oublie toutes.
+    void setModelLightmaps(scene::Entity entity, core::Handle<anim::AnimatedModel> model, std::vector<std::uint32_t> objects);
+    void clearModelLightmaps() noexcept;
+    std::span<const std::uint32_t> modelLightmaps(scene::Entity entity) const noexcept; // vide : aucune
     // M10 L7c-7 : lumières de la scène pour la cuisson des lightmaps, lues des composants (`LightComponent`, transformations monde à
     // jour), dans leur ordre : une `LightmapLight` par lumière allumée et cuite (Mixed ou Baked, `sourceRadius` et `sourceAngle`
     // compris) et son rôle dans `roles` ; les lumières Realtime ne sont pas rendues. `ambient` : couleur × intensité de la dernière
