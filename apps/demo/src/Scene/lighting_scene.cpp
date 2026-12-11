@@ -337,12 +337,9 @@ int runLightingDemo(const LightingRun &run)
             auto image = application.readOutput();
             std::error_code ec;
             std::filesystem::create_directories(run.captureDirectory, ec);
-            if (ec)
-            {
-                LOG_ERROR(1, "Lighting scene capture: cannot create ", run.captureDirectory, ": ", ec.message());
-            }
-            auto saved = image ? orosmo::renderer::savePng(*image, std::filesystem::path(run.captureDirectory) / "scene.png")
-                               : orosmo::core::Result<>(std::unexpected(image.error()));
+            auto saved = ec      ? orosmo::core::Result<>(orosmo::core::makeError(orosmo::core::ErrorCode::kIo, "cannot create " + run.captureDirectory + ": " + ec.message()))
+                         : image ? orosmo::renderer::savePng(*image, std::filesystem::path(run.captureDirectory) / "scene.png")
+                                 : orosmo::core::Result<>(std::unexpected(image.error()));
             if (!saved)
             {
                 LOG_ERROR(1, "Lighting scene capture: ", saved.error().message);
