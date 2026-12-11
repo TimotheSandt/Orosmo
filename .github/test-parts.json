@@ -1,0 +1,7 @@
+[
+  {"part": "renderer 1", "args": "--test-suite=renderer/shadows*,renderer/pcss*,renderer/aa*,renderer/canvas*,renderer/baked*"},
+  {"part": "renderer 2", "args": "--test-suite=renderer/* --test-suite-exclude=renderer/shadows*,renderer/pcss*,renderer/aa*,renderer/canvas*,renderer/baked*"},
+  {"part": "other suites", "args": "--test-suite-exclude=renderer/*,app/simple/gpu"},
+  {"part": "simple API 1", "args": "--test-suite=app/simple/gpu --test-case-exclude=API-3*,API-4*"},
+  {"part": "simple API 2", "args": "--test-suite=app/simple/gpu --test-case=API-3*,API-4*"}
+]
