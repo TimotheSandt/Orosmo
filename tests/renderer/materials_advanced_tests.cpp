@@ -572,6 +572,8 @@ layout(set = 0, binding = 1, std430) buffer Out { float o[]; };
 layout(set = 0, binding = 2) uniform sampler2D flatDeep;   // hauteur 0 partout
 layout(set = 0, binding = 3) uniform sampler2D flatMiddle; // hauteur 0,5
 layout(set = 0, binding = 4) uniform sampler2D ramp;       // hauteur = u
+layout(set = 0, binding = 5) uniform sampler2D below;      // hauteur -1 (carte flottante hors bornes)
+layout(set = 0, binding = 6) uniform sampler2D above;      // hauteur 2
 void put(int i, float v) { o[i] = v; }
 void putPom(int i, sampler2D map, vec2 uv, vec3 viewTs, float scale, int minSteps, int maxSteps)
 {
@@ -606,6 +608,8 @@ void main()
     putPom(32, flatDeep, vec2(0.5, 0.5), normalize(vec3(1.0, 0.0, 0.05)), 0.01, 8, 32); // rasant : près de maxSteps
     putPom(36, flatDeep, vec2(0.5, 0.5), vec3(0.6, 0.0, -0.8), 0.1, 8, 32); // par-dessous : inchangé
     putPom(40, flatDeep, vec2(0.5, 0.5), tilted, 0.0, 8, 32); // profondeur nulle : inchangé
+    putPom(44, below, vec2(0.5, 0.5), tilted, 0.1, 8, 32);    // hors bornes : comme le fond, jamais au-delà
+    putPom(48, above, vec2(0.5, 0.5), tilted, 0.1, 8, 32);    // hors bornes : comme la surface
 }
 )";
         FOR_EACH_BACKEND(backend)
@@ -624,12 +628,16 @@ void main()
             const auto middle = rampTexture(*gpu.device, 4, [](std::uint32_t) { return 0.5f; });
             constexpr std::uint32_t kRamp = 256;
             const auto ramp = rampTexture(*gpu.device, kRamp, [](std::uint32_t i) { return (float(i) + 0.5f) / float(kRamp); });
+            const auto below = rampTexture(*gpu.device, 4, [](std::uint32_t) { return -1.0f; });
+            const auto above = rampTexture(*gpu.device, 4, [](std::uint32_t) { return 2.0f; });
             const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, 64 * 4);
             BindGroupDesc g;
             g.entries = {{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out},
                          {.binding = 2, .type = BindingType::kSampledTexture, .texture = deep->handle(), .sampler = deep->sampler()},
                          {.binding = 3, .type = BindingType::kSampledTexture, .texture = middle->handle(), .sampler = middle->sampler()},
-                         {.binding = 4, .type = BindingType::kSampledTexture, .texture = ramp->handle(), .sampler = ramp->sampler()}};
+                         {.binding = 4, .type = BindingType::kSampledTexture, .texture = ramp->handle(), .sampler = ramp->sampler()},
+                         {.binding = 5, .type = BindingType::kSampledTexture, .texture = below->handle(), .sampler = below->sampler()},
+                         {.binding = 6, .type = BindingType::kSampledTexture, .texture = above->handle(), .sampler = above->sampler()}};
             auto group = gpu->createBindGroup(g);
             REQUIRE(group.has_value());
             gpu.run(
@@ -687,6 +695,13 @@ void main()
             CHECK(o[38] == 0.0f);
             CHECK(o[40] == 0.5f); // profondeur nulle
             CHECK(o[41] == 0.5f);
+            // Hauteurs hors de [0, 1] (revue CodeRabbit de #132) : bornées ; le décalage ne dépasse pas le décalage maximal (le fond).
+            CHECK(o[44] == approx(0.5 + shift.x, 1e-4));
+            CHECK(o[45] == approx(0.5 + shift.y, 1e-4));
+            CHECK(glm::length(glm::dvec2(o[44], o[45]) - glm::dvec2(0.5)) <= glm::length(shift) + 1e-5);
+            CHECK(o[48] == 0.5f);
+            CHECK(o[49] == 0.5f);
+            CHECK(o[51] == 0.0f); // aucune lecture dans la boucle : le rayon part de la surface
             gpu.expectNoValidationErrors();
         }
     }
@@ -1244,7 +1259,10 @@ void main()
                     image.rgba = px;
                     for (std::size_t i = 3; i < image.rgba.size(); i += 4)
                         image.rgba[i] = 255;
-                    (void)rd::savePng(image, std::filesystem::path(dumpFolder) / (api + "-" + name + ".png"));
+                    // Images demandées : une écriture qui échoue fait échouer le test (chemin et message).
+                    const std::filesystem::path path = std::filesystem::path(dumpFolder) / (api + "-" + name + ".png");
+                    const auto saved = rd::savePng(image, path);
+                    CHECK_MESSAGE(saved.has_value(), (path.string() + ": " + (saved ? std::string() : saved.error().message)));
                 };
                 rd::MeshBuilder sphere(rd::MeshLayout::kPbr);
                 sphere.addSphere(glm::vec3(1.0f), glm::vec4(1.0f), glm::vec3(0.0f, 0.0f, -3.2f), 64, 128);
