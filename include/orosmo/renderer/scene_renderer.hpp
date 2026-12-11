@@ -462,6 +462,8 @@ class SceneRenderer
     rhi::TextureHandle passPreviousHistory_;
     bool passResetHistory_ = false;
     bool passResetRequested_ = false; // resetTemporalHistory seul (A147 : modes qui gardent leur propre historique)
+    bool advancedRan_ = false;            // A147 : le mode avancé a tourné avec succès...
+    std::uint64_t advancedRunFrame_ = 0; // ...à cette image (frameIndex_) ; sinon son historique est réinitialisé
     std::uint32_t passNextHistory_ = 0;
     std::vector<std::unique_ptr<RenderFeature>> features_;
     std::vector<std::string> pendingRemovals_; // removeFeature pendant une image : appliqués à sa fin

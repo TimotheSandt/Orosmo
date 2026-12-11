@@ -66,7 +66,8 @@ struct UpscaleInput
     UpscaleAlphaMode alphaMode = UpscaleAlphaMode::kOpaque;
     // Historique à ignorer. Mode qui demande l'historique du renderer (`needsHistory`) : demande de `resetTemporalHistory` ou
     // historique du renderer absent (première image, changement de taille, image ratée). Mode qui garde le sien (`needsHistory`
-    // faux, TAAU, A147) : seulement la demande de `SceneRenderer::resetTemporalHistory` (coupure de scène, téléportation).
+    // faux, TAAU, A147) : la demande de `SceneRenderer::resetTemporalHistory` (coupure de scène, téléportation), ou une image
+    // précédente où le mode n'a pas tourné (mise à l'échelle coupée, image ratée). Un changement d'échelle ne la déclenche pas.
     bool resetHistory = false;
 };
 

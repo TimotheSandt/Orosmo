@@ -43,7 +43,7 @@ Dans la démo : `--upscale taau --render-scale 0.5` (et `--upscale fsr1` ou `bil
 
 ## Avant et après
 
-Images de la démo, sans retouche : `Orosmo --api vulkan --headless --ui off --size 1280x720 --capture-frames 64 --render-scale 0.5 --upscale bilinear` (puis `fsr1`, `taau`, et sans `--render-scale` pour la référence). Même caméra, 64 images à pas fixe ; la scène est rendue en 640 × 360 puis agrandie en 1280 × 720. Les images montrent un extrait de 480 × 270 pixels autour du temple, agrandi deux fois sans lissage pour voir les pixels.
+Images de la démo, sans retouche : `Orosmo --api vulkan --headless --ui off --size 1280x720 --capture-frames 64 --render-scale 0.5 --upscale bilinear --capture captures/bilineaire` (puis `fsr1`, `taau`, et sans `--render-scale` pour la référence, chacun dans son dossier de `--capture`). Même caméra, 64 images à pas fixe ; la scène est rendue en 640 × 360 puis agrandie en 1280 × 720. Les images montrent un extrait de 480 × 270 pixels autour du temple, agrandi deux fois sans lissage pour voir les pixels.
 
 <Comparaison
   avant={bilineaire}

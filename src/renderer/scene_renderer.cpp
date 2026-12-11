@@ -357,6 +357,7 @@ bool SceneRenderer::setActiveUpscaleMode(const std::string &name)
         activeUpscaleMode_->shutdown();
     }
     activeUpscaleMode_ = candidate;
+    advancedRan_ = false; // le nouveau mode part d'un historique vide
     return true;
 }
 
@@ -1357,16 +1358,23 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
                     input.outputResolution = {static_cast<float>(output.size.width), static_cast<float>(output.size.height)};
                     input.jitter = currentJitter_;
                     input.deltaTimeSeconds = deltaTime_;
-                    // A147 : un mode qui garde son propre historique (TAAU, à la taille de sortie) ne reçoit que la demande de
-                    // l'application ; l'historique du renderer (absent pour lui) ne dit rien du sien.
-                    const bool ownHistory = !needsHistory();
-                    input.resetHistory = ownHistory ? passResetRequested_ : passResetHistory_;
+                    // A147 : un mode qui garde son propre historique (TAAU, à la taille de sortie) reçoit la demande de l'application,
+                    // et une réinitialisation s'il n'a pas tourné à l'image précédente (mise à l'échelle coupée une image, image
+                    // ratée) : les matrices « précédentes » ont avancé sans lui, son historique ne leur correspond plus. Le choix
+                    // se fait sur le mode lui-même : un générateur d'images peut demander l'historique du renderer (revue
+                    // CodeRabbit de #126).
+                    const bool ownHistory = !advanced->requirements().needsHistory;
+                    const bool continuous = advancedRan_ && advancedRunFrame_ + 1 == frameIndex_;
+                    input.resetHistory = ownHistory ? (passResetRequested_ || !continuous) : passResetHistory_;
                     UpscaleOutput out;
                     out.output = output.texture;
+                    advancedRan_ = false; // seule une exécution réussie garde la continuité
                     if (auto r = advanced->execute(context, input, out); !r)
                     {
                         return r;
                     }
+                    advancedRan_ = true;
+                    advancedRunFrame_ = frameIndex_;
                     if (ownHistory)
                     {
                         resetHistoryNextFrame_ = false; // demande transmise (sans passe « history » pour la consommer)

@@ -487,7 +487,7 @@ TEST_SUITE("renderer/taau/gpu")
     }
 
     TEST_CASE("REN-20c TAAU (G1052): the history at output size is kept when the scale changes, rebuilt when the output changes, "
-              "ignored on request")
+              "ignored on request or after a frame it did not run")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -538,6 +538,17 @@ TEST_SUITE("renderer/taau/gpu")
             s.frame({&chart}, &dyn);
             CHECK_FALSE(s.taau->lastFrameReset());
             CHECK(s.taau->stats().historyResets == 2);
+            // Mise à l'échelle coupée une image (échelle 0,6 gardée) : le TAAU ne tourne pas, les matrices « précédentes »
+            // avancent sans lui ; à la reprise, son historique ne leur correspond plus et il est ignoré (revue CodeRabbit de #126).
+            s.renderer->setUpscalingEnabled(false);
+            s.frame({&chart});
+            CHECK(s.taau->stats().historyResets == 2); // il n'a pas tourné
+            s.renderer->setUpscalingEnabled(true);
+            s.frame({&chart});
+            CHECK(s.taau->lastFrameReset());
+            s.frame({&chart});
+            CHECK_FALSE(s.taau->lastFrameReset());
+            CHECK(s.taau->stats().historyResets == 3);
             // Sortie redimensionnée : historique refait.
             s.gpu->destroy(s.out);
             s.size = {64, 48};
