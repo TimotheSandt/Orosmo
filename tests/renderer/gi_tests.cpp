@@ -675,8 +675,10 @@ TEST_SUITE("renderer/gi/gpu")
 
             // Phase ouverte par la grille, puis sommeil : plus aucune capture, plus aucune passe « gi.* » dans le graphe.
             const int first = renderUntilAsleep(scene, gi);
-            INFO("first phase: ", first, " frames, ", gi.stats().convergencePasses, " passes per probe");
-            CHECK(gi.stats().convergencePasses == 20); // déduit de l'hystérésis 0,5
+            // Copie : INFO est évalué à la demande (jusqu'au MESSAGE de la fin du cas), après `scene.removeGi()` qui détruit `gi`.
+            const std::uint32_t passes = gi.stats().convergencePasses;
+            INFO("first phase: ", first, " frames, ", passes, " passes per probe");
+            CHECK(passes == 20); // déduit de l'hystérésis 0,5
             CHECK(first >= 20 * 27 / 16);
             const std::uint64_t updates = gi.stats().probeUpdates;
             const std::uint64_t reflections = gi.stats().reflectionUpdates;
