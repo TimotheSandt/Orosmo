@@ -271,6 +271,12 @@ struct ModelDesc
 {
     Vec3 position{0.0f};
     Vec3 scale{1.0f};
+    // M10 L7c-8 : Unity's Generate Lightmap UVs. True : when the file is read, each of its meshes without a second set of UVs
+    // (glTF's TEXCOORD_1) gets one, unwrapped for the lightmaps (charts that do not overlap) ; a mesh that has its own keeps it.
+    // Needed for `Entity::setContributeGI` to give the model its lightmaps when its file has no such UVs. The unwrap takes time
+    // (about a second for 100 000 triangles), each time the file is read : for `model` only ; an object file asks for it itself
+    // (`"generateLightmapUvs": true`), and its compiled `.asset` keeps the UVs. Without effect on an animated model.
+    bool generateLightmapUvs = false;
 };
 
 // Objects and groups described by files (`Scene::object`, `Scene::loadGroup`) : which files are read.
@@ -604,8 +610,13 @@ class Entity : public orosmo::scene::Entity
     // gets a lightmap, a texture of the light baked on its surface (sharp shadows, bounces, the sky), read once the scene's
     // `bakedLighting` is loaded, instead of the probes. The object must not move afterwards (moved, its lightmap is wrong until
     // the next bake) ; it gets `Shadow::Static` unless it chose `Shadow::Dynamic` itself. Cubes, spheres and planes, with or
-    // without a texture (models : not yet, G1071 ; refused and logged) ; each is drawn alone, with a mesh of its own that has its
-    // lightmap UVs. False (the default) : nothing baked on it ; the picture and the baked file are the ones without lightmaps.
+    // without a texture : each is drawn alone, with a mesh of its own that has its lightmap UVs.
+    // M10 L7c-8 : models too (`model`, an `object` whose file gives a mesh) : each of its meshes, where its node puts it, is seen
+    // by the bake with the mean colour of its material, and gets its own lightmap if it has lightmap UVs (its file's TEXCOORD_1,
+    // or `ModelDesc::generateLightmapUvs` / `"generateLightmapUvs"` of its object file) ; without them it still hides and bounces
+    // the light, and reads no lightmap (logged). Two objects of the same file get each their own. Static models only : a model
+    // with a skin or an animation is refused (logged).
+    // False (the default) : nothing baked on it ; the picture and the baked file are the ones without lightmaps.
     Entity setContributeGI(bool contributes = true) const;
     bool contributeGI() const;
     // What it reads (see `ReceiveGI`) ; Lightmaps by default.
@@ -820,6 +831,7 @@ class Group
     // API-41 : `Entity::setAnimationEndPose` for every model of the group that did not set its own.
     Group setAnimationEndPose(AnimationEndPose pose) const;
     // M10 L7c-7 : `Entity::setContributeGI` for every shape of the group that did not set its own ; a shape added later takes it.
+    // M10 L7c-8 : and for every static model of the group (an animated one is passed, without a message).
     Group setContributeGI(bool contributes = true) const;
     // The group no longer defines this setting : the objects keep what they have now.
     Group unset(GroupSetting setting) const;
@@ -2101,7 +2113,9 @@ class Scene
     bool applyStatic(Entity object, bool fixed);
     bool applyReceive(Entity object, bool receives);
     bool applyDedicated(Entity object, bool dedicated);
-    bool applyContributeGI(Entity object, bool contributes); // M10 L7c-7 : false for what is not a shape of this scene
+    // M10 L7c-7 : false for what is neither a shape nor a model of this scene. M10 L7c-8 : a model ; `quiet` (a group's
+    // setting) : an animated model is passed without a message.
+    bool applyContributeGI(Entity object, bool contributes, bool quiet = false);
     void choose(Entity object, std::uint32_t settings); // the object sets these itself : they win over its group
     struct GroupState;
     GroupState *groupState(const Group &group, const char *call);
@@ -2933,6 +2947,10 @@ class Game
     orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelFromData(Scene &owner,
                                                                                          const std::shared_ptr<const orosmo::assets::Model> &data);
     orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelFromFile(Scene &owner, const std::filesystem::path &file);
+    // M10 L7c-8 : the same with lightmap UVs made for the meshes that have none (`ModelDesc::generateLightmapUvs`) ; `name` : for
+    // the messages. An animated model, or a mesh that cannot be unwrapped : logged, the model is made as it is.
+    orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelWithLightmapUvs(orosmo::assets::Model data, const std::string &name);
+    orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelWithLightmapUvs(Scene &owner, const std::filesystem::path &file);
     std::shared_ptr<const orosmo::assets::LoadedObject> preparedObject(Scene &owner, const std::string &name);
     std::shared_ptr<const orosmo::assets::OpenedGroup> preparedGroup(Scene &owner, const std::string &name);
     std::filesystem::path soundPath(const std::string &file) const; // as `playSound` finds it (simple_audio.cpp)

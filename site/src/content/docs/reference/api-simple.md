@@ -562,8 +562,15 @@ static void actions(Actions &a)
 ```cpp
 struct Glow      { Color color = Color::white; float strength = 0; bool emissiveLighting = false; };   // emissiveLighting : M10 L5, voir setEmissiveLighting
 struct Shape     { Vec3 position{0}; Vec3 size{1}; Color color = Color::white; std::string texture{}; Glow glow{}; std::optional<float> roughness{}; std::optional<float> metallic{}; GpuImage image{}; };
-struct ModelDesc { Vec3 position{0}; Vec3 scale{1}; };
+struct ModelDesc { Vec3 position{0}; Vec3 scale{1}; bool generateLightmapUvs = false; };   // generateLightmapUvs : M10 L7c-8
 ```
+
+`ModelDesc::generateLightmapUvs` (M10 L7c-8, *Generate Lightmap UVs* d'Unity) : à la lecture du fichier, chaque maillage du modèle
+sans second jeu d'UV (`TEXCOORD_1`) en reçoit un, déplié pour les lightmaps ; un maillage qui a le sien le garde. À demander pour
+que `setContributeGI()` donne ses lightmaps à un modèle dont le fichier n'a pas ces UV. Un maillage que le dépliage refuse (tous
+ses triangles dégénérés, fréquent dans les exports glTF) reste sans ces UV, sans lightmap, avec un avertissement qui le nomme ; les
+autres maillages du modèle ont les leurs. Le dépliage est refait à chaque lecture ;
+vaut pour `model` (un fichier d'objet le demande lui-même : `"generateLightmapUvs": true`) ; sans effet sur un modèle animé.
 
 | Signature | Rôle |
 | --- | --- |
@@ -678,7 +685,7 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Entity removeGlow() const` | `removeGlow(e)` | API-40. Plus de lueur à soi : un modèle luit de nouveau comme ses matériaux le disent. |
 | `Entity setEmissiveLighting(bool lights = true) const` / `bool emissiveLighting() const` | `setEmissiveLighting(e, b)` / `emissiveLightingOf(e)` | M10 L5 (REN-43). Le seul réglage : la lueur (ou l'émission des matériaux d'un modèle) éclaire aussi les autres objets, par des lumières que le moteur pose à chaque image (plan : ses faces, cube : ses six faces, sphère : son centre, modèle : ses parties qui luisent). Force = lueur × aire ; suit l'objet ; caché ou inactif : rien. Pas d'auto-éclairage, pas d'ombre ; au plus 32 lumières en tout (les moins lumineuses ramenées à une ponctuelle, puis rien). Formes et modèles ; refusé ailleurs (message). Défaut : non. |
 | `Entity setLightMode(LightMode mode) const` | `setLightMode(e, m)` | M10 L7. Lumières : ce qu'elle donne à l'éclairage précalculé (noms d'Unity, `Light.lightmapBakeType`) : `LightMode::Realtime` (défaut ; *Movable* d'Unreal) rien de cuit ; `Mixed` (*Stationary*) direct et ombre en temps réel, ses rebonds cuits ; `Baked` (*Static*) tout cuit : une fois le fichier chargé, ni lumière ni ombre en temps réel (aucun coût), sa lumière vient des sondes (douce, sans ombre nette). Sans fichier chargé, une lumière `Baked` éclaire en temps réel (avec ses ombres, repli `Cached`). Refusé sur autre chose qu'une lumière (message). |
-| `Entity setContributeGI(bool contributes = true) const` / `bool contributeGI() const` | `setContributeGI(e, c)` / `contributeGIOf(e)` | M10 L7c-7. *Contribute Global Illumination* d'Unity (sa case *Static*) : la cuisson voit l'objet (il fait de l'ombre aux lumières `Mixed` et `Baked`, leur lumière rebondit sur lui) et il reçoit une *lightmap* (ombres nettes, rebonds, ciel), lue à la place des sondes une fois `bakedLighting` chargé. L'objet devient `Shadow::Static` s'il n'a pas choisi son mode d'ombre ; il ne doit plus bouger (scène changée : repli, un message). Cubes, sphères et plans, texturés ou non, dessinés seuls avec leur propre maillage (UV2) ; refusé sur un modèle (G1071). |
+| `Entity setContributeGI(bool contributes = true) const` / `bool contributeGI() const` | `setContributeGI(e, c)` / `contributeGIOf(e)` | M10 L7c-7. *Contribute Global Illumination* d'Unity (sa case *Static*) : la cuisson voit l'objet (il fait de l'ombre aux lumières `Mixed` et `Baked`, leur lumière rebondit sur lui) et il reçoit une *lightmap* (ombres nettes, rebonds, ciel), lue à la place des sondes une fois `bakedLighting` chargé. L'objet devient `Shadow::Static` s'il n'a pas choisi son mode d'ombre ; il ne doit plus bouger (scène changée : repli, un message). Cubes, sphères et plans, texturés ou non, dessinés seuls avec leur propre maillage (UV2). M10 L7c-8 : modèles fixes aussi (`model`, `object` d'un fichier qui donne un maillage) : chaque maillage dessiné du modèle est cuit à sa place et reçoit sa lightmap s'il a des UV2 (`TEXCOORD_1` du fichier, `ModelDesc::generateLightmapUvs`, ou `"generateLightmapUvs"` du fichier d'objet) ; sans UV2, il fait de l'ombre et renvoie la lumière sans lightmap (message) ; un modèle animé (*skin* ou animation) est refusé (message). `setReceiveGI`, `setLightmapScale` et `setLightmapResolution` valent pour chaque maillage du modèle. |
 | `Entity setReceiveGI(ReceiveGI receive) const` | `setReceiveGI(e, r)` | M10 L7c-7. *Receive Global Illumination* d'Unity : `ReceiveGI::Lightmaps` (défaut) sa lightmap ; `LightProbes` les sondes, comme un objet mobile (il fait toujours de l'ombre et rebondit dans la cuisson). |
 | `Entity setLightmapScale(float scale) const` | `setLightmapScale(e, s)` | M10 L7c-7. *Scale In Lightmap* d'Unity : texels par mètre de cet objet × `scale` (2 : plus net). Plus de 0, fini. |
 | `Entity setLightmapResolution(std::uint32_t texels) const` | `setLightmapResolution(e, t)` | M10 L7c-7. *Overridden Light Map Res* d'Unreal : une lightmap de `texels` × `texels` quelle que soit sa taille ; 0 : selon sa surface (défaut). Au plus 16384. |
@@ -780,7 +787,7 @@ decor.add(vieilArbre);                                          // un objet de l
 | `Group setVisible(bool visible) const` | |
 | `Group setAnimationEndPose(AnimationEndPose pose) const` | API-41 : `setAnimationEndPose` de chaque modèle qui n'a pas choisi lui-même. |
 | `Group setActive(bool active) const` / `bool active() const` | Lot 34 : `setActive` de chaque membre qui n'a pas choisi lui-même ; ses lumières aussi (API-40). `active()` : ce que le groupe définit (vrai s'il ne définit rien). |
-| `Group setContributeGI(bool contributes = true) const` | M10 L7c-7 : `setContributeGI` de chaque forme qui n'a pas choisi elle-même ; une forme ajoutée ensuite le prend. |
+| `Group setContributeGI(bool contributes = true) const` | M10 L7c-7 : `setContributeGI` de chaque forme qui n'a pas choisi elle-même ; une forme ajoutée ensuite le prend. M10 L7c-8 : et de chaque modèle fixe du groupe (un modèle animé est passé, sans message). |
 | `Group unset(GroupSetting setting) const` | Le groupe ne définit plus ce réglage ; les objets **gardent** leur valeur du moment. |
 | `Group move(Position delta) const` | Décale chaque objet (sauf ceux accrochés à un autre objet du groupe, qui le suivent). |
 | `Group setPosition(Position where) const` / `Position position() const` | Origine du groupe ((0, 0, 0) pour `group`, emplacement de `loadGroup`) ; la changer déplace tout de la différence. |

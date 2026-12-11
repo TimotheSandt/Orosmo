@@ -598,6 +598,12 @@ la variante seulement pour les maillages concernés (`resolveProgram`, caches à
 `readsLightmapUv`. Sans données (ou `setEnabled(false)`) : ni liaison, ni définition, ni programme de plus, **image identique au
 pixel près**.
 
+**Modèles (M10 L7c-8).** Rien n'a changé dans le renderer : la place d'une lightmap voyage dans le bloc du modèle, copié à
+chaque `drawMesh` (`recordModelSlice`), donc un même `Mesh` peut être dessiné plusieurs fois dans l'image avec des places
+différentes. `assets::RenderModel` s'en sert (`setItemLightmaps` : `Mesh::setLightmap` avant chaque dessin, un par nœud et
+primitive) et donne à ses maillages, dont le programme est imposé, leur variante par `Mesh::setLightmapProgram`
+(`setLightmapDefines`, avec `LightmapFeature::lightmapShaderDefines()`). Voir `src/assets/README.md` et `src/app/README.md`.
+
 **Empreinte et repli.** `lightmapSceneFingerprint(instances)` : par objet, hachage FNV-1a de la géométrie en espace objet (exact),
 transformation (comparée à 1e-4 près : une rotation passe par la libm, un hachage refuserait une cuisson faite sur une autre
 machine), `lightmapScale`, `resolution`. `applyLightmaps` compare l'empreinte du fichier à celle de la scène : égale → pages

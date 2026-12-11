@@ -582,11 +582,47 @@ et `sampleIrradianceVolume` (cas « Volume sampling » : échantillon sur une so
 positif. Tests relancés : `renderer/probe-volume` 9 / 9, `renderer/gi/gpu` 4 / 4, `*M10-L6*` 2 / 2, `renderer/ssr*` 9 / 9 (Vulkan et
 OpenGL) ; `make check` vert.
 
+## M10 lot L7c-8 : lightmaps des modèles glTF (REN-16, G1071)
+
+Branche `feat/M10-L7c8-modeles` (base : L7c-7, `feat/M10-L7c7-api`), 2026-12-11. Linux x64, g++ 13.3, Mesa 26.1.6 (Xe KMD), Intel
+Arc partagé, OpenGL 4.6 et Vulkan 1.3. Un modèle glTF fixe contribue aux lightmaps comme une forme. **REN-16 reste Partiel, à
+valider par l'auteur** : manquent la validation A137, la cuisson avec les ressources compilées pour un modèle décrit par un
+fichier d'objet (G1090), les lightmaps d'un *keyframed bake* (G1077), les sondes pour un modèle sans lightmap (G1093), et la suite
+complète avec ASan, laissée à la CI. Limites : G1090 à G1094 (G1071 traité ; G1005 mis à jour). Aucune question nouvelle (A142
+non utilisée).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| UV2 des modèles : fichier d'objet | Fait | clé `"generateLightmapUvs"` d'un `*.object.json` et des `defaults` d'un groupe (`assets::ObjectDesc::generateLightmapUvs`, `ResolvedObject::generateLightmapUvs`, `src/assets/object_desc.cpp`) ; `compileObject` la passe à la compilation du maillage (UV2 gardées dans le `.omesh`), `loadSourceModel` les génère à la lecture des sources (`src/assets/object_asset.cpp`) ; un `.asset` compilé n'est jamais déplié à l'exécution (G1090). Cas « M10-L7c8 generateLightmapUvs of an object file… » (`tests/assets/object_asset_tests.cpp`) : UV2 présentes compilé et depuis les sources, UV2 du fichier gardées, **mêmes octets** à deux compilations, absentes sans la clé |
+| UV2 des modèles : `assets::generateModelLightmapUvs` | Fait | `include/orosmo/assets/lightmap_uv.hpp`, `src/assets/lightmap_uv.cpp` : chaque primitive indexée sans `TEXCOORD_1` est dépliée (xatlas), une primitive qui a ses UV2 est gardée ; rend `ModelLightmapUvReport` (`generated`, `refused`). Correction de revue (PR #120) : une primitive refusée par le dépliage (triangles tous dégénérés, refus de xatlas) reste sans UV2 et la boucle continue, les suivantes sont dépliées ; un seul avertissement les nomme (G1094) ; erreur seulement pour une entrée invalide en soi (réglage hors plage, primitive mal formée), modèle alors inchangé. `compileObject` déplie le modèle entier de la même façon avant `bakePrimitive` (un objet `shadow.static` avec une primitive dégénérée n'est plus refusé à la compilation). Cas « M10-L7c8 generateModelLightmapUvs… » : aucune primitive dépliée deux fois, entrée invalide sans changement, objet animé laissé tel quel ; cas « M10-L7c8 generateModelLightmapUvs : a primitive refused… » : primitive dégénérée puis deux valides, directement, compilé (**mêmes octets** à deux compilations) et depuis les sources : la première sans UV2, les suivantes avec, un avertissement ; cas GPU « M10-L7c8 an animated model is refused… » étendu (modèle du groupe précédé d'une primitive dégénérée : places `{kNoLightmap, n}`, un avertissement, OpenGL et Vulkan) |
+| API simple : `ModelDesc::generateLightmapUvs` et `setContributeGI` sur un modèle | Fait | `include/orosmo/app/simple.hpp`, `src/app/simple.cpp` (`Game::modelWithLightmapUvs`, `Scene::applyContributeGI`), `src/app/simple_prepare.cpp` ; `AnimatedModelComponent::contributeGI`, `receiveGI`, `lightmapScale`, `lightmapResolution` (champs réfléchis, `include/orosmo/app/render_components.hpp`) ; `setReceiveGI`, `setLightmapScale`, `setLightmapResolution`, `Group::setContributeGI` valent pour un modèle |
+| Cuisson : un objet cuit par dessin du modèle | Fait | `src/app/application_lightmaps.{hpp,cpp}` : `lightmapModelMoves`, `lightmapModelItems`, `LightmapContributor::model` / `item`, `modelGeometryOf`, `materialOf` ; transformation entité × nœud, couleur moyenne du matériau (comme G1072), objets triés par empreinte avec les formes (G1070). Cas « M10-L7c8 a model that contributes… » (`tests/app/simple_lightmap_model_tests.cpp`, **OpenGL et Vulkan**) : fichier « OGBL » v2 avec les places du modèle, relu, pixel du modèle égal à la référence (`sampleLightmap`), avec et sans ombres |
+| Rendu : une place par (entité, dessin) | Fait (choix G1092) | `assets::RenderModel::setItemLightmaps` / `ItemLightmap`, `setLightmapDefines` (`include/orosmo/assets/render_model.hpp`, `src/assets/render_model.cpp`) ; `SceneRenderSystem::setModelLightmaps`, `clearModelLightmaps`, `modelLightmaps` (`src/app/scene_render_system.cpp`) ; `applySceneLightmaps`. La place voyage dans le bloc du modèle de chaque `drawMesh` (`Mesh::setLightmap`, mécanisme de L7c-6) : aucun maillage copié, aucun changement du renderer. Cas « M10-L7c8 two objects of the same model at two places… » : deux objets du même modèle et une poignée partagée, **4 places différentes**, lumière **0,8 contre 0,4** |
+| Refus et replis | Fait | cas « M10-L7c8 an animated model is refused… » : modèle avec animation refusé avec un message (il reste éclairé comme un objet qui bouge), modèle sans UV2 cuit comme occulteur sans place (message), groupe ; autre niveau de détail ou modèle reconstruit : dessiné sans lightmap (G1091) |
+| Sans `setContributeGI` sur un modèle, rien ne change | Fait | cas « M10-L7c8 without setContributeGI on a model nothing changes… » : fichier sans lightmap, **mêmes octets** à deux cuissons, même image |
+| `orosmo bake` et e2e | Fait | `make e2e-bake` : l'atelier a une caisse en modèle (`tools/e2e/bake/src/scenes/pieces.hpp`, `generateLightmapUvs`, `setContributeGI`) ; 3 scènes cuites, **mêmes octets** au second `orosmo bake`, jeu relancé sur l'atelier : code 0, « Lightmaps loaded: 4 object(s) » (`tools/e2e_bake.py`) |
+| Validation | Fait | 0 erreur des couches de validation Vulkan et de `GL_KHR_debug` (`validationErrorCount() == 0`) dans chaque cas GPU du lot, OpenGL et Vulkan |
+| Images avant / après | Fait | `OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -tc='*M10-L7c8 pictures*'` : `m10-l7c8-avant-modele-sans-lightmap-<backend>.png` (la caisse ne contribue pas) et `m10-l7c8-apres-modele-lightmap-<backend>.png` (elle contribue), 640 × 400, même caméra ; OpenGL et Vulkan donnent les mêmes octets ; cuisson 2,0 s dans les deux cas, fichiers de 2 097 664 et 2 097 792 octets (indicatif, machine partagée) |
+| Documentation | Fait | `src/app/README.md`, `src/assets/README.md`, `src/renderer/README.md`, `docs/02` (REN-16), G1090 à G1094 ; site : `guides/rendu-3d/eclairage-precalcule.md` (« Un modèle glTF qui contribue »), `guides/contenus/objets-et-groupes.md` (clé), `reference/api-simple.md`, `interne/scene-sim-app.md`, journal `journal/m10/l7c8-modeles.mdx` ; `npm run etat` (Fait 69, Partiel 49, Absent 32), `npm run build` (118 pages), `check-links` (12 217), `check-anchors` (2 905), `check-etat`, `check-extraits` verts |
+
+Commandes (Linux) : construit sous le verrou (`make -j14 all-debug`, `make -j14 demo-test TEST_ARGS=--no-run=true`, sans
+avertissement) ; tests exécutés à part : `apps/demo/bin/tests/tests -tc='*M10-L7c8*'` : **7 / 7 cas** (679 assertions) ;
+`-tc='*M10-L7*'` : **82 / 82 cas** (425 857 assertions) ;
+`-ts='lightmap/*,renderer/lightmap/gpu,renderer/baked-lighting*,assets/*,app/simple,app/application*'` : **242 / 242 cas**
+(441 423 assertions) ; `-ts='app/simple/gpu'` (non-régression de l'API simple) : **214 / 214 cas** (38 164 assertions) ; `make e2e-bake` vert ; `make check`
+vert (390 fichiers, 0 violation de couche, 0 infraction d'isolation, 174 en-têtes autonomes, `check_deterministic_math` OK) ;
+`python3 -m unittest discover -s tests/tools` : 49 tests OK. Suite complète, ASan + UBSan : non lancés en local (la CI les fait).
+Correction de revue (PR #120, primitive refusée) : `-tc='*M10-L7c8*,*lightmap uv*,*Lightmap UV*'` : **11 / 11 cas** (10 081
+assertions, dont les 8 cas du lot) ; `-ts='assets/*'` : **131 / 131 cas** (7 342 assertions) ; `make check` vert.
+
+Démo : `make e2e-bake` (projet `build/e2e-bake/projet`, `orosmo bake` puis le jeu relancé sur l'atelier, caisse en modèle
+comprise), ou dans un projet : l'exemple du guide, `orosmo bake`, puis `make run`.
+
 ## M10 lot L7c-7 : lightmaps dans l'API simple et l'application (REN-16, A138)
 
 Branche `feat/M10-L7c7-api` (base : L7c-6, `feat/M10-L7c6-rendu`), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6 (Xe KMD), Intel
 Arc partagé, OpenGL 4.6 et Vulkan 1.3. Dernier des 7 sous-lots des lightmaps : branchement à `Application`, à l'API simple et à
-`orosmo bake`. **REN-16 reste Partiel, à valider par l'auteur** (manquent les lightmaps des modèles, G1071, celles d'un
+`orosmo bake`. **REN-16 reste Partiel, à valider par l'auteur** (manquent les lightmaps des modèles, G1071, faites en L7c-8, celles d'un
 *keyframed bake*, G1077, et la validation A137). Limites : G1070 à G1077 (G1060 traité ; G970, G1005, G1025, G1036, G1062, G1065 mis à jour). Aucune
 question nouvelle (A142 non utilisée).
 
