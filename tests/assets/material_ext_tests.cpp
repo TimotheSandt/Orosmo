@@ -577,7 +577,9 @@ TEST_SUITE("assets/material_ext")
         REQUIRE(as::saveGltf(plainModel, dir.path / "plain.glb").has_value());
         const auto bytes = tests::valueOf(as::compileObject(resolved(R"({"version":1,"mesh":"plain.glb"})"), dir.path, fast()));
         // Même fichier, META ramenée à la version 1 (le reste de la META d'un objet sans extension est celle d'avant ce lot).
-        auto reader = tests::valueOf(orosmo::core::ContainerReader::open(bytes, {}, "plain"));
+        orosmo::core::ContainerReadOptions readOptions;
+        readOptions.readerVersion = as::kAssetFormatVersion; // .asset v2 depuis M10 L7c-1
+        auto reader = tests::valueOf(orosmo::core::ContainerReader::open(bytes, readOptions, "plain"));
         orosmo::core::ContainerInfo info;
         info.formatVersion = reader.formatVersion();
         info.minReader = reader.formatVersion();
