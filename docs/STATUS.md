@@ -525,6 +525,12 @@ partagée, rouge aussi une fois sur deux avec le binaire de la base L7c-6 (même
 174 en-têtes autonomes, `check_deterministic_math` OK) ; `python3 -m unittest discover -s tests/tools` : 49 tests OK.
 Suite complète, ASan + UBSan : non lancés en local (la CI les fait).
 
+Après la fusion de `milestone/M10` (L7d, G1077) et de A141 (2026-12-10) : même construction sous le verrou, sans avertissement ;
+`-tc='*M10-L7*'` : **75 / 75 cas** (425 178 assertions), cas `M10-L7d…` et `M10-L7c7…` inchangés, plus le cas de G1077 ;
+`-ts='lightmap/*,renderer/lightmap/gpu,renderer/baked-lighting*,app/simple,app/application*'` : **112 / 112 cas** (434 125
+assertions) ; `-ts='app/simple/gpu'` : **209 / 209 cas** (37 405 assertions) ; `make e2e-bake` vert ; `make check` vert ;
+outils Python : 49 tests OK ; site : `npm run -s etat` et `npm run -s build` (117 pages).
+
 Démo : `make e2e-bake` (projet `build/e2e-bake/projet`, `orosmo bake` puis le jeu relancé sur l'atelier), ou dans un projet :
 l'exemple du guide, `orosmo bake`, puis `make run`.
 
