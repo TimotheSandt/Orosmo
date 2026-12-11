@@ -1289,7 +1289,7 @@ ses defines, son programme et ses octets). Noms de glTF (`KHR_materials_clearcoa
   de la base ; la base (émission comprise) est atténuée par `clearcoat × F(n_c·v)`. Énergie ≤ 1 par construction.
 - **Tissu** (*sheen*) : `PbrMaterialDesc::sheen`, `PbrParams::sheenColor`, `sheenRoughness` ; cartes `kSheenColor` (RGB, sRGB),
   `kSheenRoughness` (A). Distribution « Charlie » (Estevez et Kulla 2017), visibilité de Kulla ; albédo directionnel par une formule
-  ajustée (`sheenAlbedo` dans `pbr.glsl`, sans table ; écart à l'intégrale ≤ 0,033, G1135) ; la base est multipliée par
+  ajustée (`sheenAlbedo` dans `pbr.glsl`, sans table ; écart à l'intégrale ≤ 0,04 vérifié, 0,032 mesuré, G1135) ; la base est multipliée par
   `1 − max(sheenColor) × E(n·v)`.
 - **Parallaxe** (*parallax occlusion mapping*) : carte `kHeight` (R : 1 = surface, 0 = fond), `PbrParams::heightScale` (profondeur
   en unités d'UV, défaut 0,02), `parallaxMinSteps` (8) et `parallaxMaxSteps` (32) : nombre de pas selon l'angle (de face : min ; rasant :

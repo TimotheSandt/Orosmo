@@ -1,6 +1,7 @@
 #include "orosmo/anim/crowd.hpp"
 
 #include "orosmo/core/hash.hpp"
+#include "orosmo/core/log.hpp"
 #include "orosmo/renderer/instance_renderer.hpp"
 #include "orosmo/renderer/material.hpp"
 
@@ -77,6 +78,7 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
     float maxSum = -std::numeric_limits<float>::infinity();
 
     std::vector<char> seen(render.meshCount(), 0);
+    bool warnedTextureLimit = false; // un seul avertissement par foule, comme PbrShaderCache
     for (const assets::RenderModel::Item &item : render.items())
     {
         const int skin = model.nodes[static_cast<std::size_t>(item.node)].skin;
@@ -123,8 +125,18 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
         const auto &materials = render.materials();
         const auto &material = prim.material >= 0 ? materials[static_cast<std::size_t>(prim.material)] : materials.back();
         // M10 bis L8 (A139 Q4) : même budget de textures que PbrShaderCache (normale du vernis, puis parallaxe, retirées au-delà).
-        const std::uint32_t features =
-            renderer::fitPbrTextureLimit(material->features(), options.extraDefines, device.capabilities().maxSampledTexturesPerStage).features;
+        const std::uint32_t limit = device.capabilities().maxSampledTexturesPerStage;
+        const renderer::PbrTextureFit fit = renderer::fitPbrTextureLimit(material->features(), options.extraDefines, limit);
+        if ((fit.removed != 0 || !fit.fits) && !warnedTextureLimit)
+        {
+            warnedTextureLimit = true;
+            LOG_WARNING("Crowd '", name, "': ", renderer::pbrSampledTextureCount(material->features(), options.extraDefines),
+                        " sampled textures for ", limit, " allowed per fragment stage (Capabilities::maxSampledTexturesPerStage)",
+                        (fit.removed & renderer::kPbrClearcoatNormalMap) != 0 ? "; drawn without its clearcoat normal map" : "",
+                        (fit.removed & renderer::kPbrParallax) != 0 ? "; drawn without parallax" : "",
+                        fit.fits ? "" : "; still over the limit", " (warned once)");
+        }
+        const std::uint32_t features = fit.features;
         std::vector<renderer::Define> defines = renderer::pbrDefines(features);
         defines.insert(defines.end(), options.extraDefines.begin(), options.extraDefines.end());
         auto program = library.loadGraphics(shaderDirectory / "mesh_pbr_crowd.vert", shaderDirectory / "mesh_pbr.frag", defines);

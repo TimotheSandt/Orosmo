@@ -253,7 +253,7 @@ avant son prochain dessin. `RenderModel::rebuildMaterials` le fait pour un modè
 ## Limites
 
 - Les variantes sont des macros de préprocesseur compilées une par une : le RHI n'a pas de constantes de spécialisation.
-- Pas encore de transmission ni de volume (verre : M10 bis L9). Le reflet de tissu utilise une approximation de son albédo (écart ≤ 0,033 avec l'intégrale) ; la parallaxe n'a ni ombre propre ni silhouette.
+- Pas encore de transmission ni de volume (verre : M10 bis L9). Le reflet de tissu utilise une approximation de son albédo (écart ≤ 0,04 avec l'intégrale, 0,032 mesuré) ; la parallaxe n'a ni ombre propre ni silhouette.
 - Pas de réglage de vernis, de tissu ni de parallaxe dans l'API simple (`Entity`) : seulement par fichier d'objet ou glTF.
 - Les objets instanciés (`InstanceRenderer`, `ObjectSet`) et le rendu piloté par le GPU n'utilisent pas `PbrMaterial`.
 - Un seul jeu d'UV ; tangentes calculées par triangle ; les primitives glTF transparentes ne sont pas triées.

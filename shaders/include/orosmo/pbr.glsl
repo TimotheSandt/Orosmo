@@ -127,8 +127,8 @@ vec3 brdfSheen(vec3 n, vec3 v, vec3 l, vec3 sheenColor, float roughness)
 
 // Albédo directionnel du lobe de tissu (couleur 1) : E(μ, r) = ∫ D V (n · l) dω. Ajustement ANALYTIQUE (A139 : pas de table,
 // ibl.cpp inchangé) exp(c0 + c1 μ + c2 μ²), chaque ci en (1, r, r², 1/r, 1/r²), ajusté (moindres carrés) sur l'intégrale
-// numérique de brdfSheen pour r dans [0,05 ; 1] et μ dans [0,02 ; 1] : écart absolu ≤ 0,04 pour r ≥ 0,1 (0,026 pour μ ≥ 0,1),
-// ≤ 0,052 pour r ≥ 0,05 (tests/renderer/materials_advanced_tests.cpp).
+// numérique de brdfSheen pour r dans [0,05 ; 1] et μ dans [0,02 ; 1] : écart absolu ≤ 0,04 vérifié pour r de 0,1 à 1 (0,032
+// mesuré), ≤ 0,03 pour μ ≥ 0,1 (0,026 mesuré) (tests/renderer/materials_advanced_tests.cpp, G1135).
 float sheenAlbedo(float nDotV, float roughness)
 {
     float r = clamp(roughness, kSheenMinRoughness, 1.0);

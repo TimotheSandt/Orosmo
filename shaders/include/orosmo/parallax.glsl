@@ -1,6 +1,6 @@
 // Boîte à outils de shaders (REN-22) : parallax occlusion mapping (M10 bis L8, REN-12b). Une seule fonction, qui lit la carte de
 // hauteur qu'on lui passe : recherche linéaire par couches, puis un pas de sécante entre la dernière couche au-dessus du relief et
-// la première en dessous (exact pour un relief plan ou incliné). Pas de pixel depth offset ni d'ombre propre (G1137).
+// la première en dessous (exact pour un relief plan ou incliné). Pas de pixel depth offset ni d'ombre propre (G1136).
 #ifndef OROSMO_PARALLAX_GLSL
 #define OROSMO_PARALLAX_GLSL
 
