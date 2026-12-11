@@ -44,9 +44,9 @@ import l8bApres from '../../../assets/journal/m10/l8b-casters-apres.webp';
 
 ## Où en est le jalon
 
-Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur neuf sont fusionnés (L1 à L8), ainsi que trois suites :
-L4b, la pénombre par la profondeur moyenne (PR #91), L8b, une ombre par entité (PR #92), et L7b, la commande `orosmo bake`
-(PR #93). Les lightmaps (L7c) avancent en sept sous-lots : L7c-1 (UV2), L7c-2 (atlas), L7c-3 (traceur), L7c-4 (rebonds)
+Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur neuf sont fusionnés (L1 à L8), ainsi que quatre suites :
+L4b, la pénombre par la profondeur moyenne (PR #91), L8b, une ombre par entité (PR #92), L7b, la commande `orosmo bake`
+(PR #93), et L7d, une lumière cuite sur un chemin (PR #104). Les lightmaps (L7c) avancent en sept sous-lots : L7c-1 (UV2), L7c-2 (atlas), L7c-3 (traceur), L7c-4 (rebonds)
 et L7c-5 (débruitage) sont fusionnés. L9 reste à faire : une démo comparée avec et sans chaque effet, et le coût GPU de chaque passe mesuré sur un
 GPU au repos. Cette page sera complétée par L9, puis conclue à la fin du jalon.
 
@@ -67,6 +67,7 @@ projecteur, l'IBL, le bloom. Après M10 :
 | [L6](/journal/m10/l6-eclairage-global/) | Éclairage global par sondes, sondes de reflet | `enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe` | éteint |
 | [L7](/journal/m10/l7-eclairage-precalcule/) | Éclairage précalculé | `enableBakedLighting`, `bakedLighting`, `setLightMode`, `--bake-lighting` | éteint |
 | [L7b](/journal/m10/l7b-orosmo-bake/) | `orosmo bake` : toutes les scènes cuites en une commande, mêmes octets à chaque fois (PR #93) | `orosmo bake [scène…] --quality --api` | — |
+| [L7d](/journal/m10/l7d-lumiere-sur-chemin/) | Lumière `Baked` sur un chemin connu : cuite à N positions, mélangée en jeu (PR #104) | `setBakedPath`, `setPathPosition` | — |
 | [L7c-1](/journal/m10/l7c1-uv2/) | Lightmaps, sous-lot 1 : UV2 par xatlas, stockées et envoyées au GPU, vue `uv2` (PR #98) | rien encore : sert à la cuisson | — |
 | [L7c-2](/journal/m10/l7c2-atlas/) | Lightmaps, sous-lot 2 : atlas (skyline), texel G-buffer, vue « texel density » (PR #109) | rien encore : sert à la cuisson | — |
 | [L7c-3](/journal/m10/l7c3-traceur-cpu/) | Lightmaps, sous-lot 3 : BVH et traceur de rayons CPU, lumière directe, mêmes octets partout (PR #95) | rien encore : sert à la cuisson | — |
@@ -280,19 +281,19 @@ d'objets identiques, `kInstanced` reste le bon choix : 5 à 13 ms pour toute l'i
 - **Lightmaps** (sous-lots fusionnés, rien de branché au jeu avant L7c-6 et L7c-7) : UV2 transportées mais pas encore lues
   (G1007) ; packing en carrés sans rotation (G1038) ; matériaux diffus seulement dans les rebonds (G1026) ; coutures entre charts
   et lucioles non traitées par le débruitage (G1056, G1057).
+- **Lumière cuite sur un chemin** (L7d) : une seule par scène (G1045) ; entre deux keyframes, un fondu plutôt qu'une ombre qui
+  glisse (G1046) ; la position vient du jeu (G1048).
 - **Plateformes** : tout est vérifié sous Linux (Intel Arc, Mesa, Vulkan et OpenGL) ; Windows et macOS par la CI de compilation
   seulement ; Metal non vérifié (G967).
 - **Démo** : aucune scène de la démo ne montre encore ces effets ; c'est le lot L9.
 
 Liste complète, par lot : G910 à G977, G980 pour L4b, pour L8b G941, G985 et G986, et pour les lightmaps G1005 à G1014,
-G1025 à G1029, G1035 à G1039 et G1055 à G1059 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
+G1025 à G1029, G1035 à G1039 et G1055 à G1059, et pour L7d G1045 à G1049 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
 
 ## Ce qui reste
 
 - **Lightmaps** (L7c, décision de l'auteur du 2026-12-10) : ombres nettes cuites (G970), en cours en sept sous-lots
   (UV2, atlas, traceur CPU, rebonds, débruitage, rendu, API).
-- **Bake d'une lumière en mouvement** (L7d, décision de l'auteur) : cuisson à plusieurs positions le long d'un chemin connu,
-  mélangées pendant le jeu.
 - **Ombres des foules** (L8c), **sondes mises à jour seulement au changement** (L6b) : prêts, en attente d'une décision de
   l'auteur sur leurs ajouts d'architecture.
 - **L9** : démo comparée avec et sans chaque effet, coût GPU par passe sur un GPU au repos, API simple et site relus. Les
