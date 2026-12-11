@@ -81,6 +81,13 @@ Profiler::ClearGpuQueries();
 Sans `Capabilities::timestampQueries`, le fournisseur ne crée pas de minuterie et la mesure se fait sur le CPU. Le graphe de
 passes mesure chaque passe sous le nom `RenderGraph/<passe>` (`RenderGraph/scene`, `RenderGraph/upscale`...).
 
+Avec la façade `app::Application`, un champ suffit (M10 L9) : `ApplicationSettings::gpuTimings = true` installe ce
+fournisseur à la création, lui donne l'encodeur de chaque image, relève les mesures après la soumission et le retire à la
+destruction ; `Application::gpuTimingsActive()` dit s'il est installé (faux sans horodatages : un avertissement, mesure CPU).
+La liste des passes de l'image est `app.scene().renderGraph().executionOrder()`. La démo l'utilise pour
+`--scene lighting --gpu-timings on` ([Éclairage avancé](/guides/rendu-3d/eclairage-avance/#mesurer-soi-même)). L'API simple
+ne l'expose pas encore (G1126).
+
 ## TraceRecorder : traces pour Perfetto
 
 ```cpp

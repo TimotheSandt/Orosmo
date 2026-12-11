@@ -54,7 +54,7 @@ façade attendrait M10.
 
 | Partie | Rôle |
 | --- | --- |
-| `Application` | façade : crée et détruit dans l'ordre fenêtre, périphérique, renderers, interface, simulation, jeu, hôte de vue ; boucle d'image |
+| `Application` | façade : crée et détruit dans l'ordre fenêtre, périphérique, renderers, interface, simulation, jeu, hôte de vue ; boucle d'image ; `ApplicationSettings::gpuTimings` (M10 L9) y installe les minuteries GPU du profileur |
 | `SceneRenderSystem`, `render_components.hpp` | composants de rendu définis par le moteur (ressources par `core::Handle<T>`), dessinés seuls, instanciés ou en foule |
 | `GameModule`, `GameContext`, `game_api.hpp` | bibliothèque de jeu : chargement (copie sous un nom unique), rechargement surveillé, migration, retour en arrière par copie du monde, version statique |
 | `ParamsFile`, `ParamsHost<T>`, `Params<T>` | paramètres JSON relus à chaud |
