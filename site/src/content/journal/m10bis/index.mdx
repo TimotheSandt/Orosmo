@@ -41,7 +41,7 @@ import l10Apres from '../../../assets/journal/m10bis/l10-instances-normales-apre
 
 Le jalon **M10 bis** finit le rendu 3D dans le prolongement de [M10](/journal/m10/) (branche `milestone/M10bis`, commencée le 10 décembre 2026). Il apporte le ray tracing matériel, les matériaux glTF avancés, la profondeur de champ, le flou de mouvement, la résolution dynamique, la mise à l'échelle FSR1 et le SMAA complet.
 
-Cinq lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4 et L6), L4b et L10 sont en relecture. Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
+Huit lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6 et L7), L10 est en relecture. Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
 
 ## Les lots en cours et fusionnés
 
@@ -51,8 +51,10 @@ Cinq lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4 et L6), L4b et
 | [L2](/journal/m10bis/l2-profondeur-flou/) *(PR #101, fusionné)* | Profondeur de champ (*depth of field*) physique et flou de mouvement (*motion blur*) par objet | `rd::addCameraEffects(renderer, *post)`, puis `setEnabled(true)` | éteint |
 | [L3](/journal/m10bis/l3-materiaux-gltf/) *(PR #97, fusionné)* | Lecture, export et compilation des matériaux glTF avancés (*clearcoat*, *sheen*, *transmission*, *volume*, *ior*), parallaxe et `emissiveLighting` en fichier d'objet | `as::loadGltf(...)` ou clés `material.*` dans `*.object.json` | données seules (rendu en L8 et L9) |
 | [L4](/journal/m10bis/l4-resolution-dynamique/) *(PR #102, fusionné)* | Résolution dynamique (*dynamic resolution*) pilotée par le temps GPU, sans oscillation | `rd::DynamicResolution::create({...})`, `beginFrame` / `endFrame` | éteint (échelle 1,0) |
-| [L4b](/journal/m10bis/l4b-fsr1/) *(PR #118, en relecture)* | Mise à l'échelle AMD FSR1 (EASU + RCAS) pour des contours nets à échelle réduite | `enableFsr1(renderer, context)` | copie bilinéaire |
+| [L4b](/journal/m10bis/l4b-fsr1/) *(PR #118, fusionné)* | Mise à l'échelle AMD FSR1 (EASU + RCAS) pour des contours nets à échelle réduite | `enableFsr1(renderer, context)` | copie bilinéaire |
+| [L5](/journal/m10bis/l5-transparence-oit/) *(PR #125, fusionné)* | Transparence indépendante de l'ordre (*weighted blended OIT*) : plusieurs vitres qui se croisent donnent la même image quel que soit l'ordre de dessin, pour les objets déposés dans `TransparentFeature` (les modèles glTF `BLEND` dessinés par `drawMesh` y passeront avec L9) | `renderer.setTransparencyMode(rd::TransparencyMode::kWeightedBlended)` ou `game.setTransparencyMode(TransparencyMode::WeightedBlended)` | tri (`kSorted`) |
 | [L6](/journal/m10bis/l6-smaa-cone/) *(PR #100, fusionné)* | SMAA complet (diagonales, coins, seuil guidé par la profondeur) et tri en cône des projecteurs en *forward+* | `aa.select(rd::AntiAliasingMode::kSmaa)` ou `--aa smaa` ; cône automatique | anticrénelage éteint ; cône toujours actif |
+| [L7](/journal/m10bis/l7-trace-logiciel/) *(PR #124, fusionné)* | Tracé de rayons logiciel sur GPU (BVH partagée avec les *lightmaps*), `ray_query.glsl` matériel ou logiciel, `RayTracingScene` | `rd::RayTracingScene::create(device, {.fallback = ...})` avec `kSoftware`, `kDisable` ou `kCustom` ; guide d'addon | rien n'est branché (brique pour les addons) |
 | [L10](/journal/m10bis/l10-instances/) *(en relecture)* | Les objets instanciés (culling CPU ou GPU) écrivent les AOV et leurs vecteurs de mouvement, reçoivent GI et *forward+*, suivent les vues de debug | automatique ; `VisibilityOptions::motionFrame` pour le mouvement propre ; `--aa taa` avec `--instances` | image inchangée sans AOV |
 
 ## Les lots en images
@@ -149,8 +151,6 @@ Les objets instanciés sont maintenant dessinés comme des maillages seuls : mê
 
 Le jalon M10 bis se poursuit avec les lots suivants :
 
-- **L5 · Transparence sans tri (*OIT*, *weighted blended order-independent transparency*)** : afficher des surfaces transparentes qui se chevauchent sans devoir trier chaque triangle.
-- **L7 · Tracé logiciel sur GPU (*software ray tracing*)** : une structure accélératrice (BVH) partagée avec les *lightmaps* pour permettre le lancer de rayons même sur les machines sans ray tracing matériel.
 - **L8 · Matériaux avancés (vernis, tissu, parallaxe)** : rendu dans les shaders du vernis (*clearcoat*), du reflet de tissu (*sheen*) et du relief simulé par carte de hauteur (*parallax occlusion mapping*).
 - **L9 · Transmission et volume** : rendu du verre et des matériaux translucides avec réfraction en espace écran (*screen-space refraction*) et absorption dans l'épaisseur.
 - **L11 à L19** : finitions des ombres comme le fondu entre cascades et les ombres de contact (L11), éclairage global à plusieurs grilles et cascades autour de la caméra (L12), mise à l'échelle temporelle TAAU maison (L13), traceur GPU optionnel pour les *lightmaps* (L14), passe de performance et budgets mesurés au repos (L15), nettoyage du code (L16), revue de la documentation et schémas (L17), emballage de la démo (L18) et validation finale (L19).
