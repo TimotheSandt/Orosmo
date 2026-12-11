@@ -162,6 +162,7 @@ struct LaunchOptions
     bool freezeFrustum = false;
     // --shadows off|on (REN-06 à 08) : ombres en cascade avec cache. off (défaut) : captures de référence inchangées.
     bool shadows = false;
+    bool shadowsGiven = false; // --scene lighting : ombres toujours allumées, --shadows off refusée
     // --shadow-quality low|medium|high (M8) : préréglage des ombres. high (défaut) : ShadowSettings{}, captures inchangées.
     ShadowQuality shadowQuality = ShadowQuality::kHigh;
     // --soft-shadows off|on (M10 L4, REN-09) : pénombre variable (PCSS, ShadowSettings::softShadows). off (défaut) : captures inchangées.
