@@ -578,9 +578,21 @@ core::Result<> GiFeature::setSettings(const GiSettings &settings)
     }
     const bool reflectionResize =
         settings.reflectionSize != settings_.reflectionSize || settings.reflectionMipLevels != settings_.reflectionMipLevels;
+    // M10 L6b (revue de la PR #94) : seuls les réglages qui changent l'image convergée réveillent la GI ; le budget et
+    // l'ordonnancement (probesPerFrame, prioritizeCamera, maxProbeAge, reflectionProbesPerFrame) non. Mêmes réglages
+    // réappliqués à chaque image : la GI se rendort quand même (comparaison exacte, voulue).
+    GiSettings scheduling = settings;
+    scheduling.probesPerFrame = settings_.probesPerFrame;
+    scheduling.prioritizeCamera = settings_.prioritizeCamera;
+    scheduling.maxProbeAge = settings_.maxProbeAge;
+    scheduling.reflectionProbesPerFrame = settings_.reflectionProbesPerFrame;
+    const bool changesImage = !(scheduling == settings_);
     settings_ = settings;
     headerDirty_ = true;
-    wake(); // M10 L6b : d'autres réglages, une autre image convergée
+    if (changesImage)
+    {
+        wake(); // d'autres réglages, une autre image convergée
+    }
     if (reflectionResize)
     {
         return createReflectionTexture();

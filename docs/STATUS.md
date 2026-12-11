@@ -335,6 +335,10 @@ priorité caméra) : endormi, puis 40 images où la caméra se déplace et tourn
 `wakeups` et compteurs inchangés ; validation 0. Le résumé n'avait rien à corriger : les push constants hachés sont ceux du
 maillage (`Mesh::pushConstants`, données de l'appelant, plus le drapeau du fil de fer, dessins filaires exclus), la caméra n'y
 entre pas ; la priorité caméra ne choisit que l'ordre dans une phase (G996, G998).
+(3) `GiFeature::setSettings` réveillait toujours la GI : il ne réveille plus que si un réglage qui change l'image convergée change
+(`GiSettings::operator==`, comparaison exacte) ; le budget et l'ordonnancement (`probesPerFrame`, `prioritizeCamera`, `maxProbeAge`,
+`reflectionProbesPerFrame`) non. Même cas étendu : `setSettings` réappliqué à chaque image, budget changé : pas de réveil ;
+`hysteresis` changé : réveil et 16 sondes capturées. `-tc='*L6b*'` : 6 / 6 cas, 17 810 assertions.
 
 Défauts choisis : `updateMode = kOnChange`, `prioritizeCamera = true`, `maxProbeAge = 120` (2 s à 60 images/s), `convergencePasses = 0`
 (déduit : 72 passages à l'hystérésis 0,85). Plusieurs grilles : design de l'auteur noté (G966), pour M10 bis.

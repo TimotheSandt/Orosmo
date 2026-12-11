@@ -106,6 +106,8 @@ struct GiSettings
     std::uint32_t reflectionCaptureResolution = 64; // côté d'une face capturée
     std::uint32_t reflectionSamples = 64;           // échantillons GGX par texel du préfiltrage
     std::uint32_t reflectionProbesPerFrame = 1;     // 0 : aucune capture de reflet ; 1 (au plus) : une sonde par image
+
+    bool operator==(const GiSettings &) const = default; // comparaison exacte (M10 L6b : setSettings ne réveille que sur un vrai changement)
 };
 
 struct GiStats

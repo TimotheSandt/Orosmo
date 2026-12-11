@@ -843,8 +843,10 @@ TEST_SUITE("renderer/gi/gpu")
                         .has_value());
             rd::LightShadowParams lightParams;
             float diffuse = 1.0f;
+            rd::GiSettings giSettings = gi.settings();
             const auto reapply = [&]
             {
+                REQUIRE(gi.setSettings(giSettings).has_value()); // GiFeature::setSettings aussi (revue de la PR #94)
                 REQUIRE(shadows->setSettings(shadowSettings).has_value());
                 shadows->setLightParams(0, lightParams);
                 ibl->setIntensity(diffuse, 1.0f);
@@ -881,6 +883,15 @@ TEST_SUITE("renderer/gi/gpu")
             CHECK(gi.stats().wakeups == wakeups);
             CHECK(gi.stats().probeUpdates == updates);
 
+            // Budget et ordonnancement de la GI changés : pas de réveil (l'image convergée ne change pas).
+            giSettings.probesPerFrame = 8;
+            giSettings.maxProbeAge = 240;
+            reapply();
+            scene.render();
+            CHECK(gi.stats().wakeups == wakeups);
+            CHECK(gi.stats().probesCaptured == 0);
+            giSettings.probesPerFrame = 16;
+
             // Une valeur différente réveille les sondes dès l'image suivante : intensité de l'IBL, puis réglages des ombres.
             diffuse = 0.5f;
             reapply();
@@ -894,6 +905,12 @@ TEST_SUITE("renderer/gi/gpu")
             CHECK(shadows->lightingRevision() == shadowRevision + 1);
             scene.render();
             CHECK(gi.stats().wakeups == wakeups + 2);
+            CHECK(gi.stats().probesCaptured == 16);
+            renderUntilAsleepReapplying();
+            giSettings.hysteresis = 0.8f; // un réglage de la GI qui change l'image convergée : réveil
+            reapply();
+            scene.render();
+            CHECK(gi.stats().wakeups == wakeups + 3);
             CHECK(gi.stats().probesCaptured == 16);
 
             // Les deux autres setters : même valeur, révision inchangée ; valeur différente (un seul flottant), révision avancée.
