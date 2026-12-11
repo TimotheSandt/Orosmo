@@ -404,6 +404,24 @@ enum class LightMode : std::uint8_t
               // casts no shadow of its own (the probes see where it does not reach) and must not move
 };
 
+// M10 L7c-7 : quality of the lightmaps baked with the lighting (`Game::enableBakedLighting`), Unity's Progressive Lightmapper presets
+// (A138). `Game::lightmapSettings()` then tunes every field ; `--bake-quality low|medium|high` (and `orosmo bake --quality`) wins
+// for one bake : Preview, Medium, High.
+enum class BakedLightingQuality : std::uint8_t
+{
+    Preview, // 5 texels per metre, 16 samples, 1 bounce : a quick look
+    Medium,  // 10 texels per metre, 64 samples, 2 bounces (the default)
+    High,    // 20 texels per metre, 256 samples, 3 bounces : the final version
+};
+
+// M10 L7c-7 : what an object that contributes to the baked lighting (`Entity::setContributeGI`) reads (Unity's Receive Global
+// Illumination).
+enum class ReceiveGI : std::uint8_t
+{
+    Lightmaps,   // its own lightmap : sharp baked shadows and bounces on it (the default)
+    LightProbes, // the probes of `irradianceVolume`, as a moving object (it still hides and bounces light in the bake)
+};
+
 enum class ShadowQuality : std::uint8_t
 {
     Low,    // short range, small pictures of the shadows : weak machines
@@ -475,6 +493,7 @@ enum class GroupSetting : std::uint8_t
     Receive,        // receives shadows or not (API-24)
     Active,         // `setActive` (API-34)
     AnimationEndPose, // `setAnimationEndPose` (API-41)
+    ContributeGI,     // `setContributeGI` (M10 L7c-7)
 };
 
 // API-41 : what a model shows when a clip it played once (`Scene::play`) reaches its end and it has no default animation
@@ -580,6 +599,23 @@ class Entity : public orosmo::scene::Entity
     // Lights : what it gives to the baked lighting (see `LightMode`). Realtime by default. A Baked light keeps lighting in real
     // time while no baked lighting is loaded. Else refused (logged).
     Entity setLightMode(LightMode mode) const;
+    // M10 L7c-7 : lightmaps (Unity's Contribute Global Illumination, its Static flag ; Unreal's Static mobility). True : the bake
+    // (`--bake-lighting`, `orosmo bake`) sees the object : it hides and bounces the light of the Mixed and Baked lights, and it
+    // gets a lightmap, a texture of the light baked on its surface (sharp shadows, bounces, the sky), read once the scene's
+    // `bakedLighting` is loaded, instead of the probes. The object must not move afterwards (moved, its lightmap is wrong until
+    // the next bake) ; it gets `Shadow::Static` unless it chose `Shadow::Dynamic` itself. Cubes, spheres and planes, with or
+    // without a texture (models : not yet, G1071 ; refused and logged) ; each is drawn alone, with a mesh of its own that has its
+    // lightmap UVs. False (the default) : nothing baked on it ; the picture and the baked file are the ones without lightmaps.
+    Entity setContributeGI(bool contributes = true) const;
+    bool contributeGI() const;
+    // What it reads (see `ReceiveGI`) ; Lightmaps by default.
+    Entity setReceiveGI(ReceiveGI receive) const;
+    // Its texels per metre, times `scale` (Unity's Scale In Lightmap) : 2 for a sharper lightmap, 0.5 for a coarser one. More
+    // than 0, finite (else refused, logged).
+    Entity setLightmapScale(float scale) const;
+    // Its lightmap is `texels` × `texels` (Unreal's Overridden Light Map Res), whatever its size ; 0 : from its area (the default).
+    // At most 16384.
+    Entity setLightmapResolution(std::uint32_t texels) const;
 
     // ── Group (see `Group`) ──
     // The group of the object (an empty `Group` when it is in none).
@@ -771,6 +807,8 @@ class Group
     bool active() const; // what the group defines : false after `setActive(false)`, true otherwise (also once `unset`)
     // API-41 : `Entity::setAnimationEndPose` for every model of the group that did not set its own.
     Group setAnimationEndPose(AnimationEndPose pose) const;
+    // M10 L7c-7 : `Entity::setContributeGI` for every shape of the group that did not set its own ; a shape added later takes it.
+    Group setContributeGI(bool contributes = true) const;
     // The group no longer defines this setting : the objects keep what they have now.
     Group unset(GroupSetting setting) const;
     // Shifts every object by `delta` (not the ones that hang on another object of the group : they follow it).
@@ -1756,6 +1794,12 @@ class Scene
     void setLightSize(Entity light, float width, float height); // `Entity::setLightSize`
     void setTwoSided(Entity light, bool twoSided);              // `Entity::setTwoSided`
     void setLightMode(Entity light, LightMode mode);            // `Entity::setLightMode` (M10 L7)
+    // M10 L7c-7 : `Entity::setContributeGI`, `setReceiveGI`, `setLightmapScale`, `setLightmapResolution`, `contributeGI`.
+    void setContributeGI(Entity object, bool contributes);
+    void setReceiveGI(Entity object, ReceiveGI receive);
+    void setLightmapScale(Entity object, float scale);
+    void setLightmapResolution(Entity object, std::uint32_t texels);
+    bool contributeGIOf(Entity object) const;
     void placeCamera(Vec3 position, Vec3 lookingAt);
     // M10 L6 : where light bounces, with `game.enableGlobalIllumination()` (Blender's Irradiance Volume, Unity's Light Probe Group
     // and Adaptive Probe Volumes, Godot's VoxelGI / LightmapGI, Unreal's Volumetric Lightmap). The box from `from` to `to` is filled
@@ -1779,6 +1823,10 @@ class Scene
     // every scene that declares a file, one run each (M10 L7b). Missing file : a warning, and the lights and the probes behave as
     // without it (with `enableGlobalIllumination`, the light bounces in real time). Empty : none.
     void bakedLighting(std::string file);
+    // M10 L7c-7 : texels per metre of the lightmaps of this scene (Unity's Lightmap Resolution), instead of the quality's (10 for
+    // Medium) ; `Entity::setLightmapScale` multiplies it per object. More than 0 and at most 1000 (else refused, logged) ; 0 : the
+    // quality's again.
+    void lightmapResolution(float texelsPerMetre);
 
     // ── Keyboard, mouse, gamepad ──
     // Down : held. Pressed / released : true once, on the change ; in `fixedUpdate`, each is seen by exactly one step.
@@ -2039,6 +2087,7 @@ class Scene
     bool applyStatic(Entity object, bool fixed);
     bool applyReceive(Entity object, bool receives);
     bool applyDedicated(Entity object, bool dedicated);
+    bool applyContributeGI(Entity object, bool contributes); // M10 L7c-7 : false for what is not a shape of this scene
     void choose(Entity object, std::uint32_t settings); // the object sets these itself : they win over its group
     struct GroupState;
     GroupState *groupState(const Group &group, const char *call);
@@ -2254,8 +2303,15 @@ class Game
     // M10 L7 : the scenes read their baked lighting (`Scene::bakedLighting`), made beforehand by running the program with
     // `--bake-lighting` (Unity's Baked Global Illumination). Before `run` / `attach`. Without `enableGlobalIllumination` the
     // light bounces only where it was baked ; with it, the scenes without a baked file keep the real-time bounces. Off by default.
-    Game &enableBakedLighting();
+    // M10 L7c-7 : and the lightmaps of the objects that contribute (`Entity::setContributeGI`), baked with them, in the same file,
+    // at this quality (Medium by default, A138) ; `lightmapSettings()` tunes each setting.
+    Game &enableBakedLighting(BakedLightingQuality quality = BakedLightingQuality::Medium);
     bool bakedLighting() const noexcept { return bakedAsked_; }
+    // M10 L7c-7 : the settings of the lightmaps baked (`orosmo::renderer::LightmapSettings`, Unity's names : texelsPerUnit,
+    // directSamples, indirectSamples, environmentSamples, bounces, denoise...), from the quality of `enableBakedLighting` ; change
+    // any field before the bake (out of bounds : refused at the bake, logged). `Scene::lightmapResolution` wins for its scene's
+    // texels per metre ; `--bake-quality` on the command line wins over all of them but the texels per metre.
+    orosmo::renderer::LightmapSettings &lightmapSettings() noexcept { return lightmap_; }
     bool reflections() const noexcept { return reflectionsAsked_ && reflectionsOn_; }
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
     // Smooth display of what `fixedUpdate` moves (default : on). At most one step of delay on the picture.
@@ -2685,7 +2741,11 @@ class Game
     Entity spawnTextured(Scene &owner, int kind, const Shape &shape, std::span<const std::byte> encoded);
     // API-26 : the mesh of a shape : the unit mesh of its kind (instanced, made once per scene) or one at its size and colour
     // (drawn alone) ; an empty handle when it failed (the game stops).
-    orosmo::core::Handle<orosmo::renderer::Mesh> buildShapeMesh(int kind, Vec3 size, const glm::vec4 &color, bool instanced);
+    // `lightmapUvs` (M10 L7c-7) : with its analytic lightmap UVs (`MeshBuilder::enableLightmapUvs`), its geometry kept for the bake.
+    orosmo::core::Handle<orosmo::renderer::Mesh> buildShapeMesh(int kind, Vec3 size, const glm::vec4 &color, bool instanced,
+                                                                bool lightmapUvs = false);
+    // M10 L7c-7 : a shape that contributes gets a mesh of its own with lightmap UVs (`setContributeGI`) ; false : refused.
+    bool setShapeLightmapped(Scene &owner, Entity shape, bool lightmapped);
     orosmo::core::Handle<orosmo::renderer::Mesh> unitMesh(Scene &owner, int kind);
     orosmo::core::Handle<orosmo::renderer::Mesh> singleMesh(Scene &owner, const std::tuple<int, float, float, float, float, float, float, float> &key);
     bool setShapeInstanced(Scene &owner, Entity shape, bool instanced); // false : not a shape of `owner` without a texture
@@ -2785,6 +2845,7 @@ class Game
     void applyReflections();
     bool giAsked_ = false; // M10 L6 : `enableGlobalIllumination`
     bool bakedAsked_ = false; // M10 L7 : `enableBakedLighting`
+    orosmo::renderer::LightmapSettings lightmap_{}; // M10 L7c-7 : `lightmapSettings`, from the quality of `enableBakedLighting`
     std::string giBakedFile_; // M10 L7 : the baked lighting loaded (or baked) for the scene shown, empty : none
     bool giOn_ = true;
     bool giAdded_ = false; // added to the application by `attach` (removed at `detach`)
