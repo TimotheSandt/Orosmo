@@ -129,6 +129,8 @@ core::Result<std::unique_ptr<ShadowFeature>> ShadowFeature::create(rhi::Device &
 ShadowFeature::~ShadowFeature()
 {
     destroyAtlases();
+    device_.destroy(contactSourceGroup_);
+    device_.destroy(contactHistory_);
     device_.destroy(compareSampler_);
     device_.destroy(pointSampler_);
 }
@@ -169,6 +171,12 @@ core::Result<> ShadowFeature::setSettings(const ShadowSettings &settings)
     {
         interval = std::max(interval, 1u);
     }
+    // M10 bis L11 : fondu entre cascades, cache des cascades, ombres de contact.
+    s.cascadeBlend = std::isfinite(s.cascadeBlend) ? std::clamp(s.cascadeBlend, 0.0f, 0.5f) : 0.0f;
+    s.cascadeCacheTexels = std::min(s.cascadeCacheTexels, 256u);
+    s.contactLength = std::isfinite(s.contactLength) ? std::clamp(s.contactLength, 0.01f, 10.0f) : 0.25f;
+    s.contactSteps = std::clamp(s.contactSteps, 2u, 64u);
+    s.contactThickness = std::isfinite(s.contactThickness) ? std::clamp(s.contactThickness, 0.001f, 10.0f) : 0.15f;
     const bool recreate = atlas_.isNull() || s.atlasSize != settings_.atlasSize || s.minTileSize != settings_.minTileSize;
     if (recreate)
     {
@@ -1122,6 +1130,7 @@ std::uint64_t ShadowFeature::gatherCasters(const ShadowViewFit &fit, const glm::
                 continue;
             }
             draws.push_back({caster.mesh.mesh, false, fit.viewProjection * model, 0, 1, transparency});
+            draws.back().model = model;
             hash.value(caster.id);
             hash.value(model);
             hash.value(caster.mesh.revision); // G622 : sommets déformés sans changement de matrice
@@ -1155,6 +1164,7 @@ std::uint64_t ShadowFeature::gatherCasters(const ShadowViewFit &fit, const glm::
                     continue;
                 }
                 draws.push_back({mesh, false, fit.viewProjection * object->transform, 0, 1, {}});
+                draws.back().model = object->transform;
                 hash.value(caster.id);
                 hash.value(d.object.index);
                 hash.value(d.object.generation); // un autre objet dans le même emplacement : autre empreinte
@@ -1311,7 +1321,24 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         std::vector<CasterDraw> movableDraws;
         std::uint64_t staticHash = 0;
         std::uint64_t movableHash = 0;
+        // M10 bis L11 (G156) : cascade en cache, décalage depuis l'ancre et bandes entrantes (kCopy).
+        bool cascadeCache = false;
+        glm::ivec3 shift{0};
+        float depthBias = 0.0f;
+        std::uint32_t stripCount = 0;
+        std::array<TileRect, 2> strips{};
+        std::array<std::vector<CasterDraw>, 2> stripDraws;
     };
+    // M10 bis L11 : dessins rejetés dans une vue (cellule du cache, bande) redirigés vers la vue `viewProjection` (mêmes opérations que
+    // gatherCasters : clip × modèle pour un maillage, clip pour un lot instancié ou une source).
+    const auto retarget = [](std::vector<CasterDraw> &draws, const glm::mat4 &viewProjection)
+    {
+        for (CasterDraw &d : draws)
+        {
+            d.matrix = d.mesh != nullptr && !d.instanced ? viewProjection * d.model : viewProjection;
+        }
+    };
+    const auto cell = static_cast<int>(settings_.cascadeCacheTexels);
     std::vector<Candidate> candidates;
     for (const Request &r : requests)
     {
@@ -1327,15 +1354,50 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         // Vue recalculée à la taille de la tuile quand elle a été réduite faute de place (texels, biais et ancrage réels).
         c.fit = state.tile->size == r.size ? r.fit : fitFor(r, state.tile->size);
         const std::size_t mark = frameInstances_.size();
-        ShadowHash staticHash;
-        staticHash.value(c.fit.viewProjection);
-        staticHash.value(*state.tile);
         const bool movingOnly = r.split && r.key.layer == 1;
-        if (!movingOnly)
+        // M10 bis L11 (G156) : cascade d'une lumière en mode Cached : la géométrie fixe reste dans le cache tant que la vue reste dans la
+        // cellule de l'ancre (et que la géométrie fixe de la cellule ne change pas).
+        c.cascadeCache = cell > 0 && group == 0 && !r.spot && !r.cube && r.behavior.cacheStatic && !movingOnly;
+        bool keepAnchor = false;
+        if (c.cascadeCache && state.cacheValid && state.cacheAnchored)
         {
-            staticHash.value(gatherCasters(c.fit, eye, CasterMobility::kStatic, c.staticDraws, group, r.key.light));
+            const std::optional<glm::ivec3> offset = cascadeCacheOffset(state.cacheFit, c.fit);
+            if (offset && std::abs(offset->x) <= cell && std::abs(offset->y) <= cell && std::abs(offset->z) <= cell)
+            {
+                keepAnchor = true;
+                c.shift = *offset;
+            }
         }
-        c.staticHash = staticHash.digest();
+        const auto hashStatic = [&](const ShadowViewFit &anchor)
+        {
+            ShadowHash staticHash;
+            if (c.cascadeCache)
+            {
+                // Empreinte de la cellule : sa matrice et ses casters fixes (rejet sur toute la cellule), stables tant que l'ancre l'est.
+                const ShadowViewFit region = cascadeCacheCell(anchor, settings_.cascadeCacheTexels);
+                staticHash.value(region.viewProjection);
+                staticHash.value(*state.tile);
+                staticHash.value(gatherCasters(region, eye, CasterMobility::kStatic, c.staticDraws, group, r.key.light));
+                retarget(c.staticDraws, anchor.viewProjection);
+                return staticHash.digest();
+            }
+            staticHash.value(c.fit.viewProjection);
+            staticHash.value(*state.tile);
+            if (!movingOnly)
+            {
+                staticHash.value(gatherCasters(c.fit, eye, CasterMobility::kStatic, c.staticDraws, group, r.key.light));
+            }
+            return staticHash.digest();
+        };
+        c.staticHash = hashStatic(keepAnchor ? state.cacheFit : c.fit);
+        if (keepAnchor && c.staticHash != state.staticHash)
+        {
+            // La géométrie fixe de la cellule a changé : nouvelle ancre, la vue de l'image (le cache est redessiné).
+            keepAnchor = false;
+            c.shift = glm::ivec3(0);
+            c.staticDraws.clear();
+            c.staticHash = hashStatic(c.fit);
+        }
         if (!r.split || movingOnly)
         {
             c.movableHash = gatherCasters(c.fit, eye, CasterMobility::kMovable, c.movableDraws, group, r.key.light);
@@ -1352,6 +1414,26 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
             // Dynamic : redessinée à chaque mise à jour ; l'image des casters mobiles restée vide n'a rien à refaire.
             const bool stillEmpty = movingOnly && c.movableDraws.empty() && !matrixChanged && c.movableHash == state.movableHash;
             c.action = stillEmpty ? Action::kNone : Action::kFull;
+        }
+        else if (c.cascadeCache)
+        {
+            if (!keepAnchor)
+            {
+                c.action = Action::kStaticCopy; // cache redessiné pour la vue de l'image (ancre), recopié sans décalage
+            }
+            else if (matrixChanged || c.movableHash != state.movableHash)
+            {
+                // Vue déplacée dans la cellule (ou casters mobiles changés) : recopie décalée du cache, bandes entrantes dessinées depuis
+                // la géométrie fixe (rejet sur la bande, dessins dans la vue de l'image).
+                c.action = Action::kCopy;
+                c.depthBias = cascadeCacheDepthBias(state.cacheFit, c.shift.z);
+                c.stripCount = cascadeCacheStrips(c.shift, state.tile->size, c.strips);
+                for (std::uint32_t i = 0; i < c.stripCount; ++i)
+                {
+                    gatherCasters(cascadeStripView(c.fit, c.strips[i]), eye, CasterMobility::kStatic, c.stripDraws[i], group, r.key.light);
+                    retarget(c.stripDraws[i], c.fit.viewProjection);
+                }
+            }
         }
         else if (!state.cacheValid || matrixChanged || c.staticHash != state.staticHash)
         {
@@ -1430,6 +1512,13 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
             }
             planned.movableDraws = std::move(c.movableDraws);
             ++stats_.cacheCopies;
+            planned.cacheOffset = glm::ivec2(c.shift.x, c.shift.y);
+            planned.cacheDepthBias = c.depthBias;
+            planned.stripCount = c.stripCount;
+            planned.strips = c.strips;
+            planned.stripDraws = std::move(c.stripDraws);
+            stats_.cacheShifts += c.action == Action::kCopy && c.shift != glm::ivec3(0) ? 1u : 0u;
+            stats_.stripRedraws += c.stripCount > 0 ? 1u : 0u;
         }
         ++stats_.viewsUpdated;
         stats_.dedicatedUpdated += r.key.group != 0 ? 1u : 0u;
@@ -1438,6 +1527,11 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         pending_.push_back(r.key);
         state.rendered = true;
         state.cacheValid = r.behavior.cacheStatic;
+        if (c.action == Action::kStaticCopy || !c.cascadeCache)
+        {
+            state.cacheAnchored = c.cascadeCache; // G156 : la géométrie fixe du cache est celle de cette vue
+            state.cacheFit = c.fit;
+        }
         state.renderedFit = c.fit;
         state.staticHash = c.staticHash;
         state.movableHash = c.movableHash;
@@ -1451,7 +1545,7 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     std::vector<std::pair<ShadowCasterSource *, std::vector<std::uint32_t>>> sourceItems; // M10 L8c : éléments retenus, par source
     for (PlannedView &view : planned_)
     {
-        for (std::vector<CasterDraw> *draws : {&view.staticDraws, &view.movableDraws})
+        for (std::vector<CasterDraw> *draws : {&view.staticDraws, &view.movableDraws, &view.stripDraws[0], &view.stripDraws[1]})
         {
             for (CasterDraw &d : *draws)
             {
@@ -1491,8 +1585,48 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
             return r;
         }
     }
+    updateContactView(frame);
     writeGpuData(origin);
     return uploadFrame();
+}
+
+std::vector<Define> ShadowFeature::shaderDefines() const
+{
+    if (settings_.contactShadows)
+    {
+        return {{"OROSMO_CONTACT_SHADOWS", "1"}};
+    }
+    return {};
+}
+
+void ShadowFeature::updateContactView(const FrameData &frame)
+{
+    const rhi::Extent2D size{static_cast<std::uint32_t>(frame.viewport.x), static_cast<std::uint32_t>(frame.viewport.y)};
+    const glm::dvec3 world = glm::dvec3(frame.cameraWorldHigh) + glm::dvec3(frame.cameraWorldLow);
+    const glm::dvec3 origin = world - glm::dvec3(frame.cameraRelativeOrigin); // monde = repère des shaders + origin
+    // La profondeur recopiée à la fin de l'image précédente a été dessinée avec la vue retenue alors (contactView_).
+    contactPrevious_ = contactView_;
+    contactView_ = {frame.viewProj, frame.proj, origin, size, frame_};
+    const ContactView &previous = contactPrevious_;
+    const bool valid = settings_.contactShadows && contactWritten_ != 0 && contactWritten_ + 1 == frame_ && previous.frame + 1 == frame_ &&
+                       previous.size.width == size.width && previous.size.height == size.height && contactSize_.width == size.width &&
+                       contactSize_.height == size.height;
+    stats_.contactShadows = valid;
+    if (!valid)
+    {
+        gpu_.contactMatrix = glm::mat4(1.0f);
+        gpu_.contact = glm::vec4(0.0f);
+        gpu_.contactDepth = glm::vec4(0.0f);
+        return;
+    }
+    // Point du repère des shaders de cette image -> repère des shaders de l'image précédente (l'origine a pu bouger : rendu relatif à
+    // la caméra) -> clip de l'image précédente (jitter compris : celui de la profondeur relue).
+    const glm::vec3 shift = glm::vec3(origin - previous.origin);
+    gpu_.contactMatrix = previous.viewProj * glm::translate(glm::mat4(1.0f), shift);
+    gpu_.contact = {settings_.contactLength, static_cast<float>(settings_.contactSteps), settings_.contactThickness, 1.0f};
+    // w : taille d'un pixel de la profondeur relue à 1 m (perspective) ou partout (orthographique), pour le biais du shader.
+    gpu_.contactDepth = {previous.proj[2][2], previous.proj[3][2], previous.proj[2][3] == 0.0f ? 1.0f : 0.0f,
+                         2.0f / (std::max(std::abs(previous.proj[1][1]), 1e-6f) * static_cast<float>(std::max(previous.size.height, 1u)))};
 }
 
 float pcssSourceRadius(const Light &light, float sourceRadius, float sourceAngle) noexcept
@@ -1598,7 +1732,8 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
         {
             if (!state.spot && key.cascade < kMaxShadowCascades)
             {
-                g.cascadeMoving[key.cascade] = {toAtlas * drawn.viewProjection * toWorld, rect, {drawn.texelWorld, inverseDepth, 1.0f, 0.0f}};
+                g.cascadeMoving[key.cascade] = {toAtlas * drawn.viewProjection * toWorld, rect,
+                                                {drawn.texelWorld, inverseDepth, 1.0f, settings_.cascadeBlend * 0.5f * (rect.z - rect.x)}};
                 g.softSun.x = sourceOf(key.light); // revue #88 : aussi sans vue de cascade ordinaire dans views_
             }
             else if (const auto spot = spotOfLight.find(key.light); state.spot && spot != spotOfLight.end())
@@ -1615,7 +1750,9 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
             g.directional.w = settings_.maxDistance;
             g.cascadeMatrix[key.cascade] = toAtlas * state.renderedFit.viewProjection * toWorld;
             g.cascadeRect[key.cascade] = rect;
-            g.cascadeParams[key.cascade] = {state.renderedFit.texelWorld, 1.0f / std::max(state.renderedFit.depthRange, 1e-6f), 1.0f, 0.0f};
+            // M10 bis L11 : w : largeur de la zone de fondu vers la cascade suivante (uv de l'atlas, 0 : pas de fondu).
+            g.cascadeParams[key.cascade] = {state.renderedFit.texelWorld, 1.0f / std::max(state.renderedFit.depthRange, 1e-6f), 1.0f,
+                                            settings_.cascadeBlend * 0.5f * (rect.z - rect.x)};
             g.softSun.x = sourceOf(key.light);
         }
         else if (state.spot && spots < kMaxSpotShadows)
@@ -1646,6 +1783,9 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
     }
     g.atlas.z = static_cast<float>(spots);
     g.atlas.w = static_cast<float>(dedicated);
+    g.contactMatrix = gpu_.contactMatrix; // M10 bis L11 : écrits par updateContactView
+    g.contact = gpu_.contact;
+    g.contactDepth = gpu_.contactDepth;
     g.points.x = static_cast<float>(pointOfLight.size());
     g.points.y = static_cast<float>(local);
     gpu_ = g;
@@ -1714,16 +1854,47 @@ std::optional<std::uint64_t> ShadowFeature::passSignature() const
     signature = mixPassSignature(signature, std::uint64_t{settings_.atlasSize});
     signature = mixPassSignature(signature, std::uint64_t{staticWorkPlanned()});
     signature = mixPassSignature(signature, std::uint64_t{copiesPlanned()});
+    signature = mixPassSignature(signature, std::uint64_t{settings_.contactShadows}); // M10 bis L11 : passe et liaison des ombres de contact
+    signature = mixPassSignature(signature, contactHistory_);
     return mixPassSignature(signature, std::uint64_t{atlasFresh_ || !planned_.empty()});
 }
 
 core::Result<> ShadowFeature::declarePasses(RenderGraphBuilder &builder)
 {
+    RenderGraph &graph = builder.graph();
+    // M10 bis L11 : ombres de contact. La profondeur de la scène est recopiée APRÈS la passe de scène (sa lecture voit l'écriture de
+    // la scène) dans une texture gardée, lue à l'image suivante par les récepteurs (liaison du groupe 0, non déclarée comme lecture de
+    // la scène : elle lit le contenu de l'image précédente, écrit ensuite).
+    contactCopyDeclared_ = false;
+    if (settings_.contactShadows)
+    {
+        if (auto r = ensureContactHistory(builder.resources().renderSize); !r)
+        {
+            return r;
+        }
+        const RgTexture depth = builder.resources().sceneDepth;
+        if (depth.valid())
+        {
+            const RgTextureDesc historyDesc{.format = kShadowFormat, .size = contactSize_, .usage = rhi::TextureUsage::kRenderTarget | rhi::TextureUsage::kSampled};
+            const RgTexture history = graph.importTexture("shadow.contact.history", contactHistory_, historyDesc);
+            graph.addPass("shadow.contact.depth", PassType::kGeneric, [this, depth](RenderPassContext &ctx) { return recordContactDepth(ctx, depth); })
+                .read(depth)
+                .write(history);
+            contactCopyDeclared_ = true;
+        }
+        if (auto r = builder.addFrameBinding({.binding = kContactDepthBinding,
+                                              .type = rhi::BindingType::kSampledTexture,
+                                              .texture = contactHistory_,
+                                              .sampler = pointSampler_});
+            !r)
+        {
+            return r;
+        }
+    }
     if (atlas_.isNull())
     {
         return {};
     }
-    RenderGraph &graph = builder.graph();
     const RgTextureDesc desc{.format = kShadowFormat, .size = {settings_.atlasSize, settings_.atlasSize}, .usage = rhi::TextureUsage::kRenderTarget | rhi::TextureUsage::kSampled};
     const RgTexture atlas = graph.importTexture("shadow.atlas", atlas_, desc);
     const bool staticWork = staticWorkPlanned();
@@ -1854,6 +2025,25 @@ void setTile(rhi::CommandEncoder &e, const AtlasTile &tile)
     e.setViewport({.x = static_cast<float>(tile.x), .y = static_cast<float>(tile.y), .width = static_cast<float>(tile.size), .height = static_cast<float>(tile.size)});
     e.setScissor({.x = static_cast<std::int32_t>(tile.x), .y = static_cast<std::int32_t>(tile.y), .width = tile.size, .height = tile.size});
 }
+
+// Bloc de shadow_tile.frag (OROSMO_SHADOW_COPY) : rectangle source (pixels, [x0, x1) × [y0, y1)), décalage (source = pixel + décalage),
+// profondeur ajoutée (M10 bis L11). Décalage et ajout nuls : copie exacte.
+struct TileCopyPush
+{
+    glm::ivec4 rect{0};
+    glm::ivec4 offset{0};
+    glm::vec4 depth{0.0f};
+};
+static_assert(sizeof(TileCopyPush) == 48);
+
+void pushCopy(rhi::CommandEncoder &e, std::uint32_t x, std::uint32_t y, std::uint32_t width, std::uint32_t height, glm::ivec2 offset, float bias)
+{
+    TileCopyPush push;
+    push.rect = glm::ivec4(static_cast<int>(x), static_cast<int>(y), static_cast<int>(x + width), static_cast<int>(y + height));
+    push.offset = glm::ivec4(offset, 0, 0);
+    push.depth = glm::vec4(bias, 0.0f, 0.0f, 0.0f);
+    e.setPushConstants(std::as_bytes(std::span(&push, 1)));
+}
 } // namespace
 
 core::Result<> ShadowFeature::recordStatic(RenderPassContext &ctx)
@@ -1920,7 +2110,25 @@ core::Result<> ShadowFeature::recordAtlas(RenderPassContext &ctx)
         {
             e.setPipeline(*copy);
             e.setBindGroup(0, copyGroup_);
+            pushCopy(e, view.tile.x, view.tile.y, view.tile.size, view.tile.size, view.cacheOffset, view.cacheDepthBias);
             e.draw(3);
+            // M10 bis L11 (G156) : bandes entrantes (sans source dans le cache décalé) dessinées depuis la géométrie fixe.
+            for (std::uint32_t i = 0; i < view.stripCount; ++i)
+            {
+                const TileRect &strip = view.strips[i];
+                e.setScissor({.x = static_cast<std::int32_t>(view.tile.x + strip.x), .y = static_cast<std::int32_t>(view.tile.y + strip.y),
+                              .width = strip.width, .height = strip.height});
+                if (auto r = drawCasters(e, view.stripDraws[i]); !r)
+                {
+                    e.endRenderPass();
+                    invalidatePending();
+                    return r;
+                }
+            }
+            if (view.stripCount > 0)
+            {
+                setTile(e, view.tile);
+            }
         }
         const std::vector<CasterDraw> &draws = view.action == Action::kFull ? view.staticDraws : view.movableDraws;
         if (auto r = drawCasters(e, draws); !r)
@@ -1933,6 +2141,82 @@ core::Result<> ShadowFeature::recordAtlas(RenderPassContext &ctx)
     e.endRenderPass();
     atlasFresh_ = false;
     pending_.clear(); // mises à jour enregistrées : le cache et les empreintes de ces vues sont maintenant valides
+    return {};
+}
+
+core::Result<> ShadowFeature::ensureContactHistory(rhi::Extent2D size)
+{
+    size.width = std::max(size.width, 1u);
+    size.height = std::max(size.height, 1u);
+    if (!contactHistory_.isNull() && contactSize_.width == size.width && contactSize_.height == size.height)
+    {
+        return {};
+    }
+    rhi::TextureDesc desc;
+    desc.format = kShadowFormat;
+    desc.size = {size.width, size.height, 1};
+    desc.usage = rhi::TextureUsage::kRenderTarget | rhi::TextureUsage::kSampled;
+    desc.debugName = "shadow.contact.history";
+    auto created = device_.createTexture(desc);
+    if (!created)
+    {
+        return std::unexpected(created.error());
+    }
+    device_.destroy(contactHistory_); // destruction différée par le RHI : une image en vol a pu la lier
+    contactHistory_ = *created;
+    contactSize_ = size;
+    contactWritten_ = 0; // contenu indéfini : rien à relire avant la prochaine recopie
+    return {};
+}
+
+core::Result<> ShadowFeature::recordContactDepth(RenderPassContext &ctx, RgTexture sceneDepth)
+{
+    const rhi::TextureHandle source = ctx.texture(sceneDepth);
+    const auto desc = device_.textureDesc(source);
+    if (!desc || !rhi::hasFlag(desc->usage, rhi::TextureUsage::kSampled) || desc->size.width != contactSize_.width ||
+        desc->size.height != contactSize_.height)
+    {
+        if (!contactWarned_)
+        {
+            contactWarned_ = true;
+            LOG_WARNING("ShadowFeature: contact shadows need the scene depth as a texture (SceneRenderer::setDepthAsTextureEnabled(true)); "
+                        "they stay off");
+        }
+        contactWritten_ = 0;
+        return {};
+    }
+    if (source != contactSource_ || contactSourceGroup_.isNull())
+    {
+        rhi::BindGroupDesc group;
+        group.entries.push_back({.binding = 0, .type = rhi::BindingType::kSampledTexture, .texture = source, .sampler = pointSampler_});
+        group.debugName = "shadow.contact.source";
+        auto created = device_.createBindGroup(group);
+        if (!created)
+        {
+            return std::unexpected(created.error());
+        }
+        device_.destroy(contactSourceGroup_);
+        contactSourceGroup_ = *created;
+        contactSource_ = source;
+    }
+    auto copy = tilePipeline(pipelines_, *copyProgram_, "shadow.contact.copy");
+    if (!copy)
+    {
+        return std::unexpected(copy.error());
+    }
+    rhi::CommandEncoder &e = ctx.encoder();
+    rhi::RenderPassDesc pass;
+    pass.depth = rhi::DepthAttachment{.texture = contactHistory_, .load = rhi::LoadOp::kClear, .clearDepth = 0.0f};
+    pass.debugName = "shadow.contact.depth";
+    e.beginRenderPass(pass);
+    e.setViewport({.x = 0.0f, .y = 0.0f, .width = static_cast<float>(contactSize_.width), .height = static_cast<float>(contactSize_.height)});
+    e.setScissor({.x = 0, .y = 0, .width = contactSize_.width, .height = contactSize_.height});
+    e.setPipeline(*copy);
+    e.setBindGroup(0, contactSourceGroup_);
+    pushCopy(e, 0, 0, contactSize_.width, contactSize_.height, glm::ivec2(0), 0.0f);
+    e.draw(3);
+    e.endRenderPass();
+    contactWritten_ = frame_;
     return {};
 }
 

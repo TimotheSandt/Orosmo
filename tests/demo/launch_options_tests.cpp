@@ -303,6 +303,27 @@ TEST_SUITE("Demo launch options")
         Assert(!demo::parseLaunchOptions(3, bad).has_value(), "An unknown --soft-shadows value is refused");
     }
 
+    TEST_CASE("launch options parse --contact-shadows and --cascade-blend; both off by default (M10 bis L11)")
+    {
+        const char *none[] = {"Orosmo"};
+        Assert(!demo::parseLaunchOptions(1, none)->contactShadows, "No contact shadows by default");
+        AssertEqual(demo::parseLaunchOptions(1, none)->cascadeBlend, 0.0f, "No cascade blending by default");
+        const char *on[] = {"Orosmo", "--contact-shadows", "on", "--cascade-blend", "0.1"};
+        const auto parsed = demo::parseLaunchOptions(5, on);
+        Assert(parsed.has_value() && parsed->contactShadows, "--contact-shadows on");
+        Assert(parsed.has_value() && parsed->cascadeBlend == 0.1f, "--cascade-blend 0.1");
+        const char *off[] = {"Orosmo", "--contact-shadows=OFF", "--cascade-blend=0.5"};
+        Assert(!demo::parseLaunchOptions(3, off)->contactShadows, "--contact-shadows=OFF (case ignored)");
+        AssertEqual(demo::parseLaunchOptions(3, off)->cascadeBlend, 0.5f, "--cascade-blend=0.5 (upper bound)");
+        for (const char *value : {"maybe", "0.6", "-0.1", "0.1x", "nan", " 0.1", "0x1p-3", "+0.1"})
+        {
+            const char *bad[] = {"Orosmo", "--cascade-blend", value};
+            Assert(!demo::parseLaunchOptions(3, bad).has_value(), std::string("--cascade-blend ") + value + " is refused");
+        }
+        const char *badContact[] = {"Orosmo", "--contact-shadows", "maybe"};
+        Assert(!demo::parseLaunchOptions(3, badContact).has_value(), "An unknown --contact-shadows value is refused");
+    }
+
     TEST_CASE("shadow quality presets fill the shadow settings (M8)")
     {
         const orosmo::renderer::ShadowSettings low = demo::shadowSettingsForQuality(demo::ShadowQuality::kLow);
