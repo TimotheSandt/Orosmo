@@ -1,14 +1,20 @@
 // M10 L6 (REN-15, seconde moitié) : éclairage global dynamique par sondes, sans matériel de ray tracing (option A de l'auteur,
 // 2026-12-09), en plugin du graphe de passes (RenderFeature « gi »).
 //
-// Grille d'irradiance (probe_volume.hpp) : à chaque image, `GiSettings::probesPerFrame` sondes (tour à tour, ordre des indices)
-// capturent la scène en six vues basse résolution (« gi.capture ») : ciel (ambiante, plus l'environnement de l'IBL s'il est
+// Grille d'irradiance (probe_volume.hpp) : à chaque image d'une phase de mise à jour, `GiSettings::probesPerFrame` sondes
+// (choisies par `ProbeScheduler`, M10 L6b : d'abord près de la caméra, avec un âge maximum ; ou tour à tour) capturent la scène en six vues basse résolution (« gi.capture ») : ciel (ambiante, plus l'environnement de l'IBL s'il est
 // enregistré avant ce plugin), puis la géométrie opaque de l'image (`FrameResources::geometry`, rejouée avec gi_capture.vert/frag)
 // éclairée en diffus par les lumières directes (ombres comprises pour les dessins récepteurs, si les ombres sont enregistrées avant
 // ce plugin), par la grille de l'image précédente (rebonds multiples, progressifs) et par son émission (lueur `setGlow`,
 // émission PBR : un objet lumineux éclaire ce qui l'entoure). « gi.project » (compute) projette ces vues en harmoniques
 // sphériques et en moments de distance et les mélange dans la grille avec une hystérésis. Coût réparti sur plusieurs images :
 // une grille de N sondes est entièrement renouvelée en N / probesPerFrame images.
+//
+// M10 L6b, mise à jour hybride (`GiSettings::updateMode`, A136 point 5) : en kOnChange (défaut), rien n'est capturé tant que la scène
+// captée ne change pas (résumé `SceneSignature` donné par le renderer : dessins, lumières, IBL, ombres ; plus `setVolume`,
+// `setSettings`, `invalidate`) ; un changement ouvre une phase qui capture `probesPerFrame` sondes par image jusqu'à ce que chacune
+// ait été capturée `convergencePasses` fois, puis chaque sonde de reflet une fois, et le plugin se rendort (coût de capture nul).
+// kContinuous : l'ancien comportement, sans fin.
 //
 // Sondes de reflet : une par image au plus (`reflectionProbesPerFrame`), capturée de même (« gi.reflection.capture », faces
 // plus fines, mips) puis préfiltrée par rugosité dans sa couche (« gi.reflection.filter »).
@@ -31,6 +37,7 @@
 #include "orosmo/core/error.hpp"
 #include "orosmo/renderer/gpu_buffer.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
+#include "orosmo/renderer/probe_scheduler.hpp"
 #include "orosmo/renderer/probe_volume.hpp"
 #include "orosmo/renderer/render_context.hpp"
 #include "orosmo/renderer/render_feature.hpp"
@@ -82,6 +89,16 @@ struct GiSettings
     float depthSharpness = 50.0f;         // netteté du lobe des moments de distance
     float nearPlane = 0.05f;              // plan proche des captures (m)
     bool dynamicUpdates = true;           // faux : plus aucune capture (données chargées ou précalculées, L7)
+    // M10 L6b (A136 points 5 et 7). Mise à jour : kOnChange (hybride, défaut) ou kContinuous (L6, sans fin). Même image convergée.
+    GiUpdateMode updateMode = GiUpdateMode::kOnChange;
+    // kOnChange : captures de chaque sonde après un changement avant de se rendormir (rebonds et hystérésis convergés). 0 : déduit
+    // de `hysteresis` pour que l'écart restant tombe sous 1/256 du changement (72 à 0,85 ; 20 à 0,5 ; 8 à 0) ; au plus 1000.
+    std::uint32_t convergencePasses = 0;
+    // D'abord les sondes proches de la caméra (et devant elle), avec la garantie `maxProbeAge` ; faux : tour à tour (L6, cuisson).
+    bool prioritizeCamera = true;
+    // Images au plus entre deux captures d'une sonde pendant une phase (120 : 2 s à 60 images/s) ; relevé à
+    // ceil(sondes / probesPerFrame) s'il est plus petit (intenable sinon). Dans [1, kMaxProbeAgeLimit = 65535], sinon refusé.
+    std::uint32_t maxProbeAge = 120;
     // Sondes de reflet.
     float reflectionIntensity = 1.0f;
     std::uint32_t reflectionSize = 128;             // côté de la carte octaédrique d'une sonde (niveau 0)
@@ -89,6 +106,8 @@ struct GiSettings
     std::uint32_t reflectionCaptureResolution = 64; // côté d'une face capturée
     std::uint32_t reflectionSamples = 64;           // échantillons GGX par texel du préfiltrage
     std::uint32_t reflectionProbesPerFrame = 1;     // 0 : aucune capture de reflet ; 1 (au plus) : une sonde par image
+
+    bool operator==(const GiSettings &) const = default; // comparaison exacte (M10 L6b : setSettings ne réveille que sur un vrai changement)
 };
 
 struct GiStats
@@ -99,6 +118,13 @@ struct GiStats
     std::uint64_t probeUpdates = 0;        // depuis la création
     std::uint64_t reflectionUpdates = 0;   // M10 L7 : sondes de reflet capturées depuis la création
     std::uint32_t framesPerSweep = 0;      // images pour capturer toute la grille une fois
+    // M10 L6b.
+    bool updating = false;             // une phase de mise à jour continue à l'image suivante (grille ou sondes de reflet)
+    std::uint32_t pendingProbes = 0;   // sondes de la grille qui attendent encore des captures dans la phase
+    std::uint32_t largestProbeGap = 0; // dernière image : plus grand écart (images) entre deux captures d'une sonde prise
+    std::uint32_t maxProbeAge = 0;     // âge maximum garanti (maxProbeAge relevé au besoin)
+    std::uint32_t convergencePasses = 0; // passages par sonde après un changement (kOnChange)
+    std::uint64_t wakeups = 0;         // changements détectés depuis la création (une phase ouverte ou relancée chacun)
 };
 
 class GiFeature final : public RenderFeature
@@ -130,6 +156,8 @@ class GiFeature final : public RenderFeature
     core::Result<> declarePasses(RenderGraphBuilder &builder) override;
     std::optional<std::uint64_t> passSignature() const override;
     void frameEnded() noexcept override;
+    // M10 L6b : un résumé différent de celui de l'image précédente ouvre (ou relance) une phase de mise à jour.
+    void observeScene(const SceneSignature &signature) noexcept override;
 
     // ── Grille d'irradiance (une à la fois) ────────────────────────────────────────────────────────────────────────
     // Nouvelle grille vide (sondes capturées ensuite) ; erreurs de IrradianceVolumeLayout::create.
@@ -160,8 +188,11 @@ class GiFeature final : public RenderFeature
     bool enabled() const noexcept { return enabled_; }
     // Faux : périphérique sans compute, aucune capture possible (données cuites seulement, M10 L7).
     bool canCapture() const noexcept { return compute_; }
-    // Recapture tout (grille depuis la première sonde, reflets), sans effacer ce qui est déjà capturé.
+    // Recapture tout (grille depuis la première sonde, reflets), sans effacer ce qui est déjà capturé. M10 L6b : ouvre une phase
+    // de mise à jour (kOnChange), comme un changement détecté ; à appeler après un changement que le résumé ne voit pas (G995).
     void invalidate() noexcept;
+    // M10 L6b : ordonnanceur des captures (âges, passages ; tests).
+    const ProbeScheduler &scheduler() const noexcept { return scheduler_; }
     const GiStats &stats() const noexcept { return stats_; }
     // En-tête envoyé (positions relatives à l'origine des shaders du dernier `prepare`).
     GpuGiHeader gpuHeader() const noexcept;
@@ -178,6 +209,7 @@ class GiFeature final : public RenderFeature
         ReflectionProbeDesc desc;
         bool used = false;
         bool ready = false; // capturée ou chargée au moins une fois
+        bool fresh = false; // M10 L6b : capturée depuis la dernière capture de la grille (kOnChange : rien à refaire)
     };
 
     GiFeature(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines, std::filesystem::path shaderDirectory,
@@ -195,6 +227,8 @@ class GiFeature final : public RenderFeature
     core::Result<> writeHeader();
     core::Result<rhi::BindGroupHandle> frameGroup(const rhi::BindGroupDesc &desc);
     std::uint32_t batchSize() const noexcept;
+    ProbeScheduleSettings scheduleSettings() const noexcept;
+    void wake() noexcept;
     bool capturesVolume() const noexcept;
     bool capturesReflection() const noexcept;
     rhi::TextureUsage storageUsage() const noexcept;
@@ -233,7 +267,9 @@ class GiFeature final : public RenderFeature
     // Image en cours (lu par les passes à l'exécution).
     glm::dvec3 shaderOrigin_{0.0};
     bool headerDirty_ = true;
-    std::uint32_t cursor_ = 0;              // prochaine sonde de la grille à capturer
+    ProbeScheduler scheduler_;              // M10 L6b : sondes de la grille capturées à chaque image
+    std::optional<SceneSignature> scene_;   // résumé de la dernière image observée
+    bool sceneChanged_ = true;              // changement détecté, pas encore pris en compte par `prepare`
     std::vector<bool> captured_;            // par sonde : déjà capturée ou chargée (sinon sa première capture est sans hystérésis)
     std::vector<std::uint32_t> batch_;      // sondes capturées à cette image
     std::vector<glm::vec3> batchPositions_; // leurs positions (repère des shaders)

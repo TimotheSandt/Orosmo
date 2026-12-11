@@ -96,6 +96,7 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `canvas_renderer.hpp`, `draw_list.hpp` | `CanvasRenderer`, `DrawList` | [Texte et polices](/guides/rendu-2d/texte/) |
 | `layer2d_feature.hpp`, `scene_view.hpp` | `Layer2DFeature`, `SceneView`, `ViewsFeature` | [Mélanger 2D et 3D](/guides/rendu-2d/melange-2d-3d/) |
 | `render_graph.hpp`, `render_feature.hpp`, `frame_data.hpp` | `RenderGraph`, `RenderFeature`, `RenderGraphBuilder`, `FrameData` | [Plugin de rendu](/guides/avance/plugin-de-rendu/), [Renderer](/interne/renderer/) |
+| `ray_tracing_scene.hpp`, `ray_tracing_bvh.hpp` | `RayTracingScene`, `RayTracingFallback`, `RayTracingMode`, `chooseRayTracingMode`, `RayTracingGeometry`, `RayTracingInstanceDesc`, `RayTracingBvh`, `buildBoxBvh` (`triangle_bvh.hpp`) | [Tracé de rayons](/guides/avance/trace-de-rayons/), [Renderer](/interne/renderer/#tracé-de-rayons) |
 | `shader_library.hpp`, `pipeline_cache.hpp` | `ShaderLibrary`, `ShaderProgram`, `PipelineCache` | [Shaders](/guides/avance/shaders/) |
 | `gpu_buffer.hpp`, `texture.hpp`, `render_target.hpp`, `fullscreen_blit.hpp` | `GpuBuffer`, `Texture`, `RenderTarget`, `FullscreenBlit` | [Renderer](/interne/renderer/) |
 | `frame_ring.hpp`, `batch_arena.hpp` | `FrameRing`, `BatchArena` | [Renderer](/interne/renderer/) |

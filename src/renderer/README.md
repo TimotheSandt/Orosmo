@@ -312,12 +312,13 @@ reflet l'image ne change pas.
 | En-tête | Rôle |
 | --- | --- |
 | `probe_volume.hpp` | Données CPU et références des shaders (sans GPU) : `IrradianceVolumeDesc` (boîte, `spacing`), `IrradianceVolumeLayout` (placement déterministe : sondes aux coins des cellules, de `boxMin` à `boxMax`, écart réel ≤ `spacing` ; `probeIndex` / `probeCoords` / `probePosition`, `contains`, `blendWeight`, atlas de visibilité), `IrradianceVolumeData` (9 coefficients SH RGB + état par sonde, moments 8 × 8 octaédriques), `giOctEncode` / `giOctDecode`, faces de capture (`captureFaceView`, `captureTexelDirection`, `captureTexelSolidAngle`), `projectProbeCapture` (SH pondérées par l'angle solide, convolution cosinus, moments de distance, détection « dans un objet »), `blendProbe` (hystérésis), `chebyshevVisibility`, `sampleIrradianceVolume` (référence CPU de `giIrradiance`), atlas de visibilité (`visibilityAtlasTexels`, `visibilityFromAtlas`, bordure), sondes de reflet (`ReflectionProbeDesc`, `reflectionProbeWeight`, `boxProjectedDirection`, `ReflectionProbeData`), sauvegarde (`encode` / `decode` / `save` / `load` `IrradianceVolume` et `ReflectionProbe`, formats « OGIV » et « OGIR » v1, `std::expected`) |
-| `gi_feature.hpp` | `GiFeature` (`setVolume`, `setVolumeData`, `readVolumeData`, `clearVolume`, `addReflectionProbe`, `setReflectionProbeData`, `readReflectionProbe`, `removeReflectionProbe`, `setSettings`, `setEnabled`, `invalidate`, `stats`), `GiSettings` (intensité, budget `probesPerFrame`, `captureResolution`, `hysteresis`, décalages, netteté de Chebyshev, sondes de reflet : taille, niveaux, échantillons), `GiStats`, liaisons `kGiDataBinding` (8), `kGiVisibilityBinding` (9), `kGiReflectionBinding` (10) du groupe 0 |
-| `render_feature.hpp`, `render_graph.hpp` | `RenderFeature::wantsSceneGeometry()` : le renderer garde les dessins opaques de l'image (`FrameResources::geometry`, `SceneGeometryDraw` : maillage, programme, matériau, décalage du modèle) pour qu'un plugin les rejoue dans ses vues |
+| `gi_feature.hpp` | `GiFeature` (`setVolume`, `setVolumeData`, `readVolumeData`, `clearVolume`, `addReflectionProbe`, `setReflectionProbeData`, `readReflectionProbe`, `removeReflectionProbe`, `setSettings`, `setEnabled`, `invalidate`, `stats`, `scheduler`), `GiSettings` (intensité, budget `probesPerFrame`, `captureResolution`, `hysteresis`, décalages, netteté de Chebyshev, sondes de reflet : taille, niveaux, échantillons ; M10 L6b : `updateMode`, `convergencePasses`, `prioritizeCamera`, `maxProbeAge` dans [1, `kMaxProbeAgeLimit` = 65 535]), `GiStats` (M10 L6b : `updating`, `pendingProbes`, `largestProbeGap`, `maxProbeAge`, `convergencePasses`, `wakeups`), liaisons `kGiDataBinding` (8), `kGiVisibilityBinding` (9), `kGiReflectionBinding` (10) du groupe 0 |
+| `probe_scheduler.hpp` | M10 L6b, sans GPU : `GiUpdateMode` (`kContinuous`, `kOnChange`), `ProbeScheduleSettings`, `ProbeScheduleView`, `ProbeScheduler` (`reset`, `wake`, `restart`, `select`, `active`, `pendingCount`, `age`, `passes`, `lastLargestGap`, `effectiveMaxAge`, `convergencePassesFor`) : sondes capturées à chaque image, priorité caméra avec âge maximum, phases du mode hybride |
+| `render_feature.hpp`, `render_graph.hpp` | `RenderFeature::wantsSceneGeometry()` : le renderer garde les dessins opaques de l'image (`FrameResources::geometry`, `SceneGeometryDraw` : maillage, programme, matériau, décalage du modèle) pour qu'un plugin les rejoue dans ses vues. M10 L6b : `SceneSignature` (résumé de la scène captée : dessins en repère monde, lumières, compteurs des plugins), `RenderFeature::observeScene` (appelé avant `prepare` quand un plugin demande la géométrie) et `RenderFeature::lightingRevision` (`IblFeature`, `ShadowFeature`) |
 
 | Passe | Rôle | Entrées → sorties |
 | --- | --- | --- |
-| `gi.capture` (raster) | `probesPerFrame` sondes (tour à tour), six faces de `captureResolution`² chacune : ciel (ambiante, environnement de l'IBL), puis les dessins de l'image éclairés en diffus (lumières directes avec leurs ombres, grille précédente : rebonds multiples, émission) ; `a` = distance (négative sur une face arrière) | atlas d'ombres, grille → transitoires `gi.capture.atlas` (RGBA16F) et profondeur |
+| `gi.capture` (raster) | `probesPerFrame` sondes (`ProbeScheduler` : près de la caméra d'abord, ou tour à tour ; absente quand rien n'est à capturer), six faces de `captureResolution`² chacune : ciel (ambiante, environnement de l'IBL), puis les dessins de l'image éclairés en diffus (lumières directes avec leurs ombres, grille précédente : rebonds multiples, émission) ; `a` = distance (négative sur une face arrière) | atlas d'ombres, grille → transitoires `gi.capture.atlas` (RGBA16F) et profondeur |
 | `gi.project` (compute) | un groupe de travail par (sonde, tâche) : 100 texels de la tuile de visibilité (moments, bordure comprise) et une tâche SH + état ; mélange avec l'hystérésis (première capture sans hystérésis) | atlas de capture → `gi.data` (SSBO) et `gi.visibility` (RGBA16F) |
 | `gi.reflection.capture` (raster) | une sonde de reflet par image au plus, six faces de `reflectionCaptureResolution`² (spéculaire non capté) | → transitoire |
 | `gi.reflection.filter` (compute) | carte octaédrique de la couche, niveau 0 puis un niveau par rugosité (GGX, échantillonnage d'importance sur les mips de la capture) | capture → `gi.reflections` (tableau 2D RGBA16F, une couche par sonde) |
@@ -348,9 +349,33 @@ Coût GPU mesuré (`tests/renderer/gi_tests.cpp`, cas « GI GPU cost », Intel A
 Vulkan : capture 0,21 ms, projection 0,65 ms, capture d'une sonde de reflet 0,12 ms, préfiltrage 0,7 à 1,4 ms ; OpenGL : capture
 4,1 à 5,6 ms (projection non isolée par les requêtes de temps, G921), reflet 0,6 ms, préfiltrage 0,9 à 1,2 ms ; détail dans
 `docs/STATUS.md` (M10 lot L6). Application : `Application::enableGlobalIllumination` ; API simple : `Scene::irradianceVolume`,
-`Scene::reflectionProbe`, `Game::enableGlobalIllumination`, `setGlobalIllumination`.
+`Scene::reflectionProbe`, `Game::enableGlobalIllumination`, `setGlobalIllumination`. M10 L6b : en `kOnChange`, ce coût ne court que pendant une
+phase de mise à jour ; scène immobile : aucune passe `gi.*` (0 ms, cas « GI M10-L6b GPU cost »).
 
-Limites (G960 à G968) : sondes fixes (murs minces : fuites possibles, pas de déplacement automatique des sondes) ; seuls les
+**Mise à jour hybride et priorité caméra (M10 L6b, réponses de l'auteur à A136, 2026-12-10).** `GiSettings::updateMode` :
+`kOnChange` (défaut) ne capture rien tant que la scène captée ne change pas. Le renderer résume chaque image (`SceneSignature` :
+un hachage par dessin capté en repère monde, un par lumière, les compteurs `lightingRevision` de l'IBL et des ombres ; la caméra
+principale n'y entre pas, G996) ; un résumé
+différent, `setVolume`, `setSettings`, `setEnabled(true)` ou `invalidate()` ouvre une phase : `probesPerFrame` sondes par image jusqu'à
+ce que chacune ait été capturée `convergencePasses` fois depuis le dernier changement (0 : déduit de l'hystérésis, 72 à 0,85), puis
+chaque sonde de reflet une fois, et le plugin se rendort : aucune passe `gi.*` dans le graphe. `kContinuous` garde l'ancien
+comportement. Dans une phase, `ProbeScheduler` prend d'abord les sondes dont l'échéance l'exige (EDF : aucune sonde en attente ne
+reste plus de `maxProbeAge` images, 120 par défaut, 65 535 au plus, sans capture), puis le reste du budget près de la caméra et devant elle ; sans
+horloge ni hasard (même trajet de caméra, mêmes sondes) ; `prioritizeCamera = false` : tour à tour (la cuisson l'impose). Même image
+convergée dans les deux modes (même point fixe). Contrat des setters (revue de la PR #94) : `IblFeature::setIntensity`,
+`IblFeature::setProbes`, `ShadowFeature::setSettings` (réglages comparés après leurs bornes) et `ShadowFeature::setLightParams`
+n'avancent `lightingRevision` que si une valeur change vraiment (comparaison exacte, flottants compris : `operator==` de
+`ShadowSettings`, `LightShadowParams`, `ProbeSet`, `LightProbe`, `ShIrradiance`) ; les réappliquer tels quels à chaque image ne
+réveille pas les sondes. `IblFeature::setEnvironment` refait l'environnement : il compte toujours. Plusieurs grilles (volumes manuels et cascades autour de la caméra) : M10 bis, G966.
+
+```cpp
+GiSettings s;                                 // kOnChange, prioritizeCamera, maxProbeAge 120, convergencePasses déduit
+s.updateMode = GiUpdateMode::kContinuous;     // ou : recapture sans fin (L6)
+gi->setSettings(s);
+gi->invalidate();                             // après un changement que le résumé ne voit pas (texture réécrite en place, G995)
+```
+
+Limites (G960 à G968, G995 à G999) : sondes fixes (murs minces : fuites possibles, pas de déplacement automatique des sondes) ; seuls les
 dessins seuls sont captés (pas les instances, le GPU-driven, les terrains) ; captures diffuses seulement, rebonds progressifs ;
 une grille par scène ; sondes de reflet sans bordure (coutures légères) et une par image ; Metal et macOS non vérifiés.
 
@@ -678,6 +703,57 @@ auto ok = tracer.bake(scene, points, LightmapSettings::fromQuality(LightmapQuali
 ```
 
 Tests : `tests/renderer/lightmap_tracer_tests.cpp`, suite `lightmap/tracer` (sans GPU). Limites : G1010 à G1014, G1025 à G1029.
+
+### Tracé de rayons : `RayTracingScene` et `ray_query.glsl` (M10 bis L7 : EXT-03, A139 Q10 et Q11)
+
+Accès au tracé de rayons pour les plugins (ombres, occlusion ambiante, voxels, effets de l'auteur) sans toucher au cœur ni aux
+backends (règle 14). Rien ne change tant qu'aucun plugin ne crée de `RayTracingScene` (règle 2). Ray queries seulement, ni pipeline
+de ray tracing ni shader binding table (A139 Q11). Guide : site, « Avancé › Tracé de rayons ».
+
+| En-tête | Rôle |
+| --- | --- |
+| `ray_tracing_scene.hpp` | `RayTracingScene::create(device, RayTracingSceneDesc)` : maillages (`addMesh` : une ou plusieurs `RayTracingGeometry`, ou un `MeshData`), instances (`addInstance` : maillage, transformation affine, `instanceId` sur 24 bits, masque sur 8 bits ; `setTransform`, `setInstance`, `removeInstance`), `commit(encoder)` (avant les commandes qui tracent), `shaderDefines()` (`OROSMO_RT_HARDWARE` ou `OROSMO_RT_SOFTWARE`), `appendBindings(entries, firstBinding)` et `bindingsRevision()` (refaire le groupe quand elle change), `stats()`, `softwareBvh()`. Repli : `RayTracingFallback::kSoftware` (défaut), `kDisable`, `kCustom` ; voie : `RayTracingMode` (`mode()`, `supported()`), choisie par `chooseRayTracingMode(caps, fallback, allowHardware)` |
+| `ray_tracing_bvh.hpp` | `RayTracingBvh` : BVH à deux niveaux sur CPU (un `TriangleBvh` par maillage, repère du maillage ; `buildBoxBvh` sur les boîtes des instances), à plat pour des storage buffers (`nodes()`, `triangles()`, `instances()` : `RayTracingGpuInstance` de 112 octets, `header()`) ; parcours CPU identique au GLSL (`closestHit`, `anyHit` → `RayTracingHit`) ; `validateRayTracingGeometries`, `validateRayTracingTransform`, `rayTracingRows` (lignes 3 × 4 et inverse, écrite ici) |
+| `triangle_bvh.hpp` | `buildBoxBvh(span<BvhBounds>)` → `BoxBvh` (nœuds, ordre des feuilles) : même construction que `TriangleBvh::build`, partagée (le code de L7c-3 est déplacé dans une fonction commune, octets inchangés) |
+| `shaders/include/orosmo/ray_query.glsl` | `rtTraceClosest(origin, tMin, direction, tMax, cullMask, out RtHit)`, `rtTraceAny(...)`, `rtHitTriangle`, `rtHitNormal`, `rtHitPosition` ; `RtHit` = t, `instanceIndex`, `instanceId`, `geometry`, `primitive` (dans la géométrie), `barycentrics`, `triangle`. Liaisons `ORO_RT_SET` / `ORO_RT_BINDING` (0 / 0 par défaut, 4 réservées), pile `ORO_RT_STACK_SIZE` (64) |
+
+**Voies** (`chooseRayTracingMode`, règle 11) : matérielle si `allowHardware`, `Capabilities::rayQuery` et `accelerationStructure`
+(Vulkan créé avec `DeviceDesc::enableRayQuery`) : une BLAS par maillage (sommets et indices dans des tampons
+`kAccelerationStructureInput`), une TLAS (capacité `instanceCapacity`, recréée deux fois plus grande au besoin), construite au
+`commit`, ou mise à jour en place (`kUpdate`) quand seules des transformations ont changé. Sinon `fallback` : `kSoftware` si
+`Capabilities::compute` et au moins 4 emplacements de storage buffers (OpenGL 4.3 compris), sinon `kDisabled` ; `kDisable` donne
+`kDisabled` (avertissement unique, `supported()` faux : l'effet se retire) ; `kCustom` ne construit rien (le plugin a son propre
+repli). Hors `supported()`, `addMesh`, `addInstance` et `commit` rendent `kUnsupported`, `shaderDefines()` et `appendBindings` rien.
+
+**Disposition** (storage buffers, std430) : liaison +0 la TLAS (matériel) ou les nœuds des deux niveaux (logiciel : `BvhNode`,
+32 octets ; les maillages d'abord, la TLAS à partir de `header.tlasRoot`) ; +1 les triangles (`BvhPackedTriangle`, 48 octets ;
+logiciel : dans l'ordre des feuilles ; matériel : dans l'ordre des primitives, pour `rtHitTriangle`) ; +2 l'en-tête (`uvec4` :
+racine de la TLAS, instances, nœuds, triangles) suivi des instances (lignes objet → monde et monde → objet, racine du maillage,
+identifiant, masque, première géométrie ; logiciel : dans l'ordre des feuilles de la TLAS) ; +3 (matériel) le premier triangle de
+chaque géométrie. Le parcours logiciel est celui des lightmaps (boîtes agrandies de 2 γ₃, inverse sûr de la direction,
+Möller-Trumbore double face), en deux niveaux : rayon transformé dans le repère du maillage (même t), meilleur t partagé pour élaguer.
+
+**Même résultat** : t, instance, géométrie, primitive (dans la géométrie, comme `rayQueryGetIntersectionPrimitiveIndexEXT`) et
+barycentriques (poids de p1 et p2) sont les mêmes en matériel et en logiciel aux arrondis près. Triangles vus des deux côtés,
+tous opaques (pas de test alpha) ; un triangle est vu pour `tMin <= t <= tMax`. `instanceIndex` et `triangle` sont internes (ils
+changent d'une voie et d'un commit à l'autre). **Déterminisme** (règle 9) : la BVH logicielle donne les mêmes octets pour les mêmes
+maillages et instances (inverse des transformations et boîtes en `+ - * /` sur des scalaires ; `tools/check_deterministic_math.py`
+surveille `ray_tracing_bvh.*`) ; somme figée dans le test.
+
+```cpp
+auto scene = rd::RayTracingScene::create(device).value();      // kHardware, kSoftware ou kDisabled selon Capabilities
+if (scene->supported()) {
+    auto box = scene->addMesh(rd::MeshBuilder().addBox({0.5f, 0.5f, 0.5f}).build()).value();
+    auto id = scene->addInstance({.mesh = box, .transform = model, .instanceId = 7}).value();
+    // Shader : #include "orosmo/ray_query.glsl" juste après #version, compilé avec scene->shaderDefines().
+    scene->commit(encoder);                                    // avant le dispatch, dans le même encodeur
+    rhi::BindGroupDesc group;
+    scene->appendBindings(group.entries, 0);                   // liaisons 0 à 3 ; celles du plugin à partir de 4
+}
+```
+
+Tests : `tests/renderer/ray_tracing_tests.cpp`, suites `raytracing/bvh` (sans GPU) et `renderer/raytracing` (GPU). Limites :
+G1105 à G1114.
 
 ### Lightmaps : atlas et texel G-buffer (M10 L7c-2 : REN-16, A138)
 
