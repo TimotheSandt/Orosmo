@@ -39,13 +39,13 @@ import l6Apres from '../../../assets/journal/m10bis/l6-smaa-apres.webp';
 
 Le jalon **M10 bis** finit le rendu 3D dans le prolongement de [M10](/journal/m10/) (branche `milestone/M10bis`, commencée le 10 décembre 2026). Il apporte le ray tracing matériel, les matériaux glTF avancés, la profondeur de champ, le flou de mouvement, la résolution dynamique, la mise à l'échelle FSR1 et le SMAA complet.
 
-Quatre lots sont déjà fusionnés dans `milestone/M10bis` (L2, L3, L4 et L6), et deux sont en relecture (L1 et L4b). Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
+Cinq lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4 et L6), et L4b est en relecture. Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
 
 ## Les lots en cours et fusionnés
 
 | Lot | Ce qui change | Comment l'utiliser | Par défaut |
 | --- | --- | --- | --- |
-| [L1](/journal/m10bis/l1-ray-queries/) *(PR #96, en relecture)* | Ray tracing matériel (*ray queries*, BLAS et TLAS) depuis un shader de calcul ou de fragment sous Vulkan | Demande des *ray queries* à la création du périphérique (`GL_EXT_ray_query`) | éteint |
+| [L1](/journal/m10bis/l1-ray-queries/) *(PR #96)* | Ray tracing matériel (*ray queries*, BLAS et TLAS) depuis un shader de calcul ou de fragment sous Vulkan | `DeviceDesc::enableRayQuery`, puis `Capabilities::rayQuery` ; dans le shader, `#extension GL_EXT_ray_query` | éteint |
 | [L2](/journal/m10bis/l2-profondeur-flou/) *(PR #101, fusionné)* | Profondeur de champ (*depth of field*) physique et flou de mouvement (*motion blur*) par objet | `rd::addCameraEffects(renderer, *post)`, puis `setEnabled(true)` | éteint |
 | [L3](/journal/m10bis/l3-materiaux-gltf/) *(PR #97, fusionné)* | Lecture, export et compilation des matériaux glTF avancés (*clearcoat*, *sheen*, *transmission*, *volume*, *ior*), parallaxe et `emissiveLighting` en fichier d'objet | `as::loadGltf(...)` ou clés `material.*` dans `*.object.json` | données seules (rendu en L8 et L9) |
 | [L4](/journal/m10bis/l4-resolution-dynamique/) *(PR #102, fusionné)* | Résolution dynamique (*dynamic resolution*) pilotée par le temps GPU, sans oscillation | `rd::DynamicResolution::create({...})`, `beginFrame` / `endFrame` | éteint (échelle 1,0) |

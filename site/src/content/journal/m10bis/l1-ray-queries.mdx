@@ -5,11 +5,11 @@ jalon: M10 bis
 lot: L1
 libelle: "L1 · Ray tracing matériel"
 ordre: 1
-etat: en relecture
+etat: fusionné
 maj: 2026-12-11
 ---
 
-Lot en relecture vers `milestone/M10bis` (PR #96). Ce lot ne modifie pas encore l'image affichée : il ajoute la brique matérielle dans la couche graphique (RHI).
+Lot fusionné dans `milestone/M10bis` (PR #96). Ce lot ne modifie pas encore l'image affichée : il ajoute la brique matérielle dans la couche graphique (RHI).
 
 ## Ce qui change
 
@@ -24,13 +24,13 @@ La couche graphique (RHI) se charge de construire et mettre à jour ces structur
 
 ## Comment s'en servir
 
-L'application demande les *ray queries* à la création du périphérique graphique, puis un shader active l'extension pour interroger la TLAS :
+L'application les demande à la création du périphérique (`DeviceDesc::enableRayQuery = true`), puis lit `Capabilities::rayQuery` (et `Capabilities::accelerationStructure`) pour savoir si elles sont là. Côté shader, l'extension GLSL est activée pour interroger la TLAS :
 
 ```glsl
 #extension GL_EXT_ray_query : require
 ```
 
-Si la carte graphique le supporte sous Vulkan, la fonctionnalité est activée ; sinon, et sous les autres backends, l'application en est informée proprement sans plantage.
+Si la carte graphique le permet sous Vulkan, les capacités sont vraies ; sinon, et sous OpenGL et Metal, elles restent fausses et les fonctions rendent une erreur `kUnsupported`, sans plantage. Sur le pilote logiciel lavapipe en vecteurs de 128 bits (Mesa avant 26.3), la construction des structures plante dans le pilote : les tests correspondants y sont sautés (G1095).
 
 ## Avant et après
 
