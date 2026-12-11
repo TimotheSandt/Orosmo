@@ -106,7 +106,10 @@ core::Result<std::unique_ptr<Fsr1UpscaleMode>> Fsr1UpscaleMode::create(rhi::Devi
 Fsr1UpscaleMode::~Fsr1UpscaleMode()
 {
     shutdown();
-    device_.destroy(sampler_);
+    if (!sampler_.isNull()) // nul quand create a échoué avant le sampler
+    {
+        device_.destroy(sampler_);
+    }
 }
 
 void Fsr1UpscaleMode::releaseGroups()
@@ -228,6 +231,12 @@ core::Result<> Fsr1UpscaleMode::upscale(FrameContext &context, const RenderTarge
     const rhi::TextureHandle color = source.color(0);
     if (!settings_.sharpen)
     {
+        if (!intermediate_.isNull()) // RCAS coupé : l'intermédiaire ne sert plus (contrat de intermediate())
+        {
+            device_.destroy(intermediate_); // destruction différée par le RHI : l'image précédente peut encore la lire
+            intermediate_ = {};
+            intermediateSize_ = {};
+        }
         return drawPass(context.encoder, *easu_, color, destination.texture, destination.format, asBytes(constants_), "upscale.fsr1.easu");
     }
     const rhi::Format format = intermediateFormatFor(

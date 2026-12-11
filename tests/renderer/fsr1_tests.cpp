@@ -505,8 +505,10 @@ TEST_SUITE("renderer/fsr1/gpu")
             REQUIRE(s.fsr->setSettings({.sharpen = false}).has_value());
             s.frame({&chart}, &dyn);
             const rd::Image easuOnly = s.image();
+            CHECK(s.fsr->intermediate().isNull()); // sans RCAS, l'intermédiaire est libérée
             REQUIRE(s.fsr->setSettings({.sharpness = 0.0f}).has_value());
             s.frame({&chart}, &dyn);
+            CHECK_FALSE(s.fsr->intermediate().isNull()); // RCAS de retour : refaite
             CHECK(s.image().rgba != easuOnly.rgba);
             CHECK_FALSE(s.fsr->setSettings({.sharpness = -1.0f}).has_value());
             CHECK(s.fsr->settings().sharpness == 0.0f);
