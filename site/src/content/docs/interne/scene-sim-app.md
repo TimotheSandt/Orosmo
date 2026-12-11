@@ -60,6 +60,15 @@ façade attendrait M10.
 | `ParamsFile`, `ParamsHost<T>`, `Params<T>` | paramètres JSON relus à chaud |
 | `ViewHost` | vues `.cui` compilées dans la bibliothèque de jeu (A79, choix 5), reconstruites et recréées à l'enregistrement |
 
+### Cuisson de l'éclairage par l'outil
+
+`orosmo bake` (M10 L7b) n'embarque pas le renderer : l'outil (Rust, `tools/engine-init-rs/src/bake.rs`) construit le jeu et
+le lance une fois par scène. Le jeu fait tout le travail : `Game` lit `--list-scenes` et `--bake-scene <scène>` (remplacée,
+pour l'`Application`, par `--bake-lighting`), démarre la scène demandée, et `Application::bakeLighting` cuit et écrit le
+fichier. Avec `ORS_PROGRESS=1`, le jeu annonce sur la sortie standard `@@ors scene`, `@@ors baked <ms> <fichier>` (une ligne
+par fichier, plusieurs possibles) et `@@ors bake-none` ; l'outil ne lit que ces lignes (le journal écrit aussi sur la sortie
+standard).
+
 ### Liaison du moteur et de la bibliothèque de jeu
 
 La bibliothèque de jeu ne contient **pas** de copie du moteur : elle appelle celui de l'exécutable, qui exporte ses

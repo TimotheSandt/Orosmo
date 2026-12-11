@@ -1,0 +1,49 @@
+---
+title: "M14 · Site vitrine et wiki"
+description: "Le premier site d'Orosmo, en français : une vitrine et un wiki (Astro et Starlight) dans site/, une image Docker et une CI qui les construit ; aucun code du moteur touché."
+jalon: M14
+nom: Site vitrine et wiki
+libelle: Synthèse
+ordre: 0
+etat: terminé
+debut: "2026-11-24T14:51:52-05:00"
+fin: "2026-11-25T18:22:49-05:00"
+version: v0.6.1
+maj: 2026-12-10
+enBref:
+  - "Orosmo a un site : une page de présentation et une documentation complète, en français."
+  - "La documentation explique comment se servir du moteur et comment il marche à l'intérieur."
+  - "Une page raconte l'histoire du projet et la façon dont il est développé avec l'IA."
+---
+
+## Dates et version
+
+Décidé le 21 novembre 2026 (A43), mené en parallèle de M6 à partir du 24 novembre, entré dans `main` par la PR #14 le 25.
+Version `v0.6.1`. Le numéro M14 vient de ce que M7 reste réservé.
+
+## Ce que le jalon a apporté
+
+- **Un site dans `site/`**, construit par Astro et Starlight.
+- **Une vitrine** : vision, captures de référence de la démo, et seulement les fonctions « Fait » de la liste.
+- **La page « Histoire et méthode de développement »** : le projet commencé par l'auteur, l'IA mal utilisée au début, l'arrêt,
+  puis la reprise avec Claude sous sa direction.
+- **Un wiki** : « Utiliser le moteur » et « Architecture interne », chaque page citant ses sources dans `docs/`.
+- **Une refonte après M6** : 64 pages (Démarrer, Guides, Référence, Interne, Projet) ; tutoriels vérifiés, dont un jeu 3D en
+  11 étapes compilé sans avertissement et exécuté.
+- **Une image Docker** (nginx) et un workflow de CI pour le site ; contrôle des liens et des ancres.
+
+## En chiffres
+
+- 64 pages ; 5 375 liens internes et 1 659 ancres vérifiés, aucun cassé.
+- Aucun fichier C++ du moteur modifié (seulement de la documentation et des commentaires).
+
+## Limites à la fin du jalon
+
+- Rien de publié : le workflow n'avait jamais tourné sur GitHub, aucune image sur le registre (G203).
+- Pas encore de serveur ni de domaine (G204), pas de prévisualisation des PR (G205).
+- Contenu à relire à chaque jalon (G206).
+
+## Pour aller plus loin
+
+- Notes du jalon : [`docs/releases/M14.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M14.md).
+- Le site aujourd'hui : [Histoire et méthode](/histoire/), [documentation](/docs/). Sa forme actuelle vient de M15.

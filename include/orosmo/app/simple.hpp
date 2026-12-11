@@ -1775,7 +1775,8 @@ class Scene
     // `irradianceVolume` and `reflectionProbe` comes from it, without any capture (no compute shaders needed ; the shapes are
     // drawn one by one, G975) ; the `LightMode::Baked` lights no longer light nor cast shadows each picture. The file is made by
     // the program itself, run with `--bake-lighting` (Unity's Generate Lighting, Unreal's Build Lighting) : the first scene is
-    // baked, the file written, then the program stops. Missing file : a warning, and the lights and the probes behave as
+    // baked, the file written, then the program stops ; `--bake-scene NAME` bakes NAME ; `orosmo bake` (in the project) bakes
+    // every scene that declares a file, one run each (M10 L7b). Missing file : a warning, and the lights and the probes behave as
     // without it (with `enableGlobalIllumination`, the light bounces in real time). Empty : none.
     void bakedLighting(std::string file);
 
@@ -2288,11 +2289,13 @@ class Game
     template <class T> void publish(T value) { board_.publish(std::move(value)); }
     template <class T> T read() const { return board_.read<T>(); }
 
-    // Runs the game from `firstScene` until `quit` or the window closes. Returns the exit code for `main`.
+    // Runs the game from `firstScene` until `quit` or the window closes. Returns the exit code for `main`. M10 L7b : the launch
+    // option `--bake-scene NAME` starts NAME instead, with `--bake-lighting` ; `--list-scenes` names the scenes and quits.
     int run(const std::string &firstScene);
 
     // For tests and for programs that drive their own loop : installs the game on an application (which must outlive the frames),
-    // starts `firstScene`. `detach` stops the scene ; call it before destroying the application.
+    // starts `firstScene` (or the scene of `--bake-scene`, M10 L7b). `detach` stops the scene ; call it before destroying the
+    // application.
     orosmo::core::Result<> attach(orosmo::app::Application &application, const std::string &firstScene);
     void detach();
     const orosmo::app::ApplicationSettings &settings() const noexcept { return settings_; }
@@ -2790,6 +2793,13 @@ class Game
     std::uint64_t giRevision_ = 0;             // and their revision
     std::vector<std::uint32_t> giReflections_; // the probes given (ids of the renderer)
     void applyGlobalIllumination(Scene &scene);
+    // M10 L7b : `--bake-scene NAME` (the scene baked : the first scene, with --bake-lighting) and `--list-scenes` (the names, then
+    // quit), read from the launch options by `run` and `attach` ; `orosmo bake` runs the game with them.
+    std::string bakeScene_;
+    bool listScenes_ = false;
+    void readBakeOptions();
+    void listScenes() const;
+    void checkBakeScene(); // each picture : the scene to bake declares no file : the run fails (`@@ors bake-none`)
     bool shapesAlone() const;         // drawn one by one : auxiliary outputs (G692) or global illumination (its captures)
     void prepareShapes(Scene &owner); // API-26 : warm-up of the shapes, before `start`
 

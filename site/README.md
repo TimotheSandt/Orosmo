@@ -46,12 +46,12 @@ après chaque changement de `docs/02` ; la CI le vérifie.
 | `src/content/docs/reference/` | listes exhaustives : options de la démo, commande `orosmo`, construction, variables d'environnement, formats, `.cui`, thèmes, GLSL, en-têtes |
 | `src/content/docs/interne/` | pour les contributeurs : couches, RHI, renderer, interface, compilateur `.cui`, shaders, tests |
 | `src/content/docs/projet/` | état du moteur, à propos, contribuer (Histoire et Fonctionnalités sont des pages de la vitrine) |
-| `src/content/journal/` | journal de développement (collection `journal`, hors de Starlight, schéma dans `src/content.config.ts`) : un dossier par jalon (`m10/`) avec sa synthèse (`index.mdx`) et une page par lot (`l1-<sujet>.mdx`…) ; voir « Journal de développement » |
+| `src/content/journal/` | journal de développement (collection `journal`, hors de Starlight, schéma dans `src/content.config.ts`) : un dossier par jalon (`m10/`) avec sa synthèse (`index.mdx`) et une page par lot (`l1-<sujet>.mdx`…) ; les jalons d'avant M10 (`m00/` à `m15/`, `api/`) n'ont que leur synthèse ; voir « Journal de développement » |
 | `src/content/docs/guide-style.md` | page de style des rédacteurs, en brouillon (absente du build) ; règles : `CHARTE.md` |
-| `src/components/` | surcharges de Starlight : `Footer.astro`, `SiteTitle.astro` (logo à visage, étiquette « Documentation »), `SocialIcons.astro` (liens vers la vitrine) ; `doc/Horloge.astro` (horloge à pas fixe du guide de l'API simple) ; `journal/Comparaison.astro` et `journal/Mesures.astro` (journal et accueil : images avant / après, tableau de mesures) ; `vitrine/` : sections de la vitrine, dont `JournalApercu.astro` (accueil : le dernier jalon du journal) |
+| `src/components/` | surcharges de Starlight : `Footer.astro`, `SiteTitle.astro` (logo à visage, étiquette « Documentation »), `SocialIcons.astro` (liens vers la vitrine) ; `doc/Horloge.astro` (horloge à pas fixe du guide de l'API simple) ; `journal/Comparaison.astro`, `journal/Mesures.astro` et `journal/Figure.astro` (journal et accueil : images avant / après, tableau de mesures, image seule avec sa légende) ; `vitrine/` : sections de la vitrine, dont `JournalApercu.astro` (accueil : le dernier jalon du journal) |
 | `src/assets/captures/` | captures de la démo (images de référence de `docs/BASELINE/reference/`, en WebP) |
 | `src/assets/rendus/` | rendus d'Orosmo pour la vitrine (voir « Images ») |
-| `src/assets/journal/<jalon>/` | captures avant / après du journal (WebP, voir « Journal de développement ») |
+| `src/assets/journal/<jalon>/` | captures avant / après du journal (WebP, voir « Journal de développement ») ; pour M4, M5 et M8, images de référence de `docs/BASELINE/reference/` converties en WebP |
 | `public/` | fichiers servis tels quels : polices et licences (`fonts/`), animation d'Oro (`captures/`), favicons, image sociale, installeurs, `_redirects`, `robots.txt` |
 | `src/content/i18n/fr.json` | textes de l'interface de Starlight remplacés |
 | `scripts/check-links.mjs`, `scripts/check-anchors.mjs` | vérification des liens internes et de leurs ancres |
@@ -110,7 +110,8 @@ dans le site construit, sous une image qui n'est pas une capture.
 Le journal (`/journal/`) montre l'avancement : **une entrée par lot**, qui dit ce qui a été modifié et l'explique, et **une
 entrée par jalon**, qui réécrit en synthèse ce qu'ont dit ses lots (elle ne se contente pas d'y renvoyer). C'est une partie de
 la vitrine (charte « Argile », gabarit `src/layouts/Journal.astro`), pas une rubrique de la documentation : sa barre latérale
-ne contient que le journal, par jalon (le plus récemment mis à jour en haut) puis par lot ; la documentation garde la sienne.
+ne contient que le journal, du jalon le plus récent au plus ancien : un jalon à lots (M10…) a son groupe (synthèse et lots),
+les jalons d'avant M10 sont une seule liste, « Jalons précédents » ; la documentation garde la sienne.
 Lien « Journal » dans l'en-tête et le pied de page de la vitrine et de la documentation ; l'accueil de la vitrine montre le
 dernier jalon (`JournalApercu.astro`). Méthode : `docs/06-WORKFLOW_GIT_ET_NETTOYAGE.md` (chaque PR de lot ajoute ou complète
 son entrée, la fin de jalon conclut la synthèse).
@@ -128,8 +129,13 @@ renuméroter les suivants), `etat` (`en cours`,
 dernière mise à jour). Lot : `lot` (`L4`). Synthèse seulement : `nom` (`Éclairage avancé`), `enBref` (3 ou 4 lignes très
 simples, pour tous, sans nom d'API : en tête de la synthèse et sur l'accueil de la vitrine) et `apercu` (la paire avant /
 après de l'accueil : `avant`, `apres` en chemins relatifs vers `src/assets/journal/<jalon>/`, `altAvant`, `altApres`,
-`avantNom`, `apresNom`, `legende`). **À chaque jalon**, mettre à jour ces trois champs de sa synthèse suffit pour changer
-l'accueil ; le jalon affiché est celui dont une entrée a la `maj` la plus récente.
+`avantNom`, `apresNom`, `legende`). Synthèse encore : `debut` (premier commit du jalon, obligatoire) et `fin` (fusion dans `main`,
+obligatoire pour un jalon `terminé` ou `fusionné`), dates git **entre guillemets**, telles que `git log --format=%aI` (ou
+`%cI` pour un commit de fusion) les écrit (`"2026-11-21T16:38:41-05:00"`), affichées au jour de git ; `version` (`v0.7.0`) si
+une version est publiée. État `en attente` : jalon fait mais gardé hors de `dev` et de `main` (M9). **Ordre** : un jalon `en
+cours` (ou `en relecture`) en haut, puis les autres de la `fin` la plus récente à la plus ancienne (sans `fin` : leur `debut`).
+L'accueil de la vitrine montre le premier de cette liste : le jalon en cours, sinon le dernier terminé, jamais un ancien jalon
+relu plus tard. **À chaque jalon**, mettre à jour `nom`, `enBref` et `apercu` de sa synthèse suffit pour changer l'accueil.
 
 **Modèle d'une entrée de lot** (titres dans cet ordre ; une section sans objet est omise) :
 
@@ -173,6 +179,14 @@ Un encadré s'écrit `<aside class="encadre">` (ou `encadre encadre--attention`)
 **Entrée de jalon.** Le frontmatter ci-dessus (avec `nom`, `enBref`, `apercu`), puis un tableau des lots (effet, API simple,
 défaut), une section par lot qui résume sa technique avec sa comparaison, un tableau de mesures commun, les limites
 principales et ce qui reste. Elle réutilise les images des lots (mêmes fichiers, jamais de copie).
+
+**Anciens jalons** (M00 à M8, M14, M15, l'API simple ; M9 en attente ; M7 supprimé n'a qu'une ligne dans `/journal/`).
+Écrites après coup, plus courtes, sans lots ni détail interne : dates et version, « En bref », ce que le jalon a apporté (5 à
+10 puces), quelques chiffres, les limites à la fin du jalon, liens vers sa note de version (`docs/releases/`) et vers la
+documentation. Tout vient des notes de version, de `docs/STATUS.md` ou de git. Images : seulement des images déjà dans le
+dépôt (images de référence de `docs/BASELINE/reference/`, captures et rendus de la vitrine), avec une légende qui dit d'où
+elles viennent et de quelle date elles sont (`Figure`, ou `Comparaison` pour deux images de référence de même caméra) ; aucune
+capture refaite sur une ancienne version.
 
 **Images avant / après.**
 - Toujours dans l'entrée de jalon ; dans une entrée de lot, seulement si le lot change le rendu (pas pour un lot de noms d'API,

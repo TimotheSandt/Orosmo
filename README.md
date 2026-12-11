@@ -94,6 +94,7 @@ Ensuite :
 ```bash
 orosmo init mygame && cd mygame         # config.mk nomme la version du moteur (OROSMO_VERSION)
 orosmo run                              # compile (make debug) puis lance bin/debug/main
+orosmo bake                             # cuit l'éclairage précalculé de chaque scène qui déclare un fichier (API simple)
 ```
 
 Ni vcpkg ni `make install` : les bibliothèques tierces du moteur sont dans le paquet (`deps/`). Linux : glibc 2.39 ou plus
@@ -120,7 +121,8 @@ sudo apt install build-essential cmake cargo python3 \
     pkg-config libwayland-dev libxkbcommon-dev wayland-protocols libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
 
 # glad (v1), msdfgen, nlohmann-json (JSON) et GLFW (3.4 et plus : Wayland natif, X11 sinon ; le paquet apt d'Ubuntu 24.04
-# est en 3.3, X11 seulement, donc XWayland sous Wayland) viennent de vcpkg, en UNE commande qui lit vcpkg.json
+# est en 3.3, X11 seulement, donc XWayland sous Wayland) viennent de vcpkg, en UNE commande qui lit vcpkg.json (et
+# vcpkg-configuration.json : l'overlay port de xatlas, tools/vcpkg-ports/xatlas)
 git clone https://github.com/microsoft/vcpkg ~/vcpkg && ~/vcpkg/bootstrap-vcpkg.sh
 ~/vcpkg/vcpkg install                    # à la racine du dépôt
 
@@ -132,7 +134,9 @@ en cours, restants et à jour (sautés), puis un résumé ; les avertissements, 
 `make V=1 …` montre les commandes complètes ; `ORS_NO_PROGRESS=1 make …` garde l'affichage habituel. Hors terminal (CI,
 redirection vers un fichier), rien ne change. Il faut Python 3 (sinon, affichage habituel).
 
-`vcpkg.json` marque `glm`, `stb`, `freetype`, `vulkan`, `shaderc` et `doctest` en `"platform": "!linux"` (apt les fournit) ; sous Linux `vcpkg install` n'installe donc que `cgltf` et `miniaudio` (en-têtes seuls), `glad`, `msdfgen` (sans options par défaut : noyau seulement, sans skia), `nlohmann-json`, `spirv-cross`, `volk`, `vulkan-memory-allocator` et `glfw3` (avec la fonctionnalité `wayland`, A67). Il les place dans `vcpkg_installed/x64-linux/`, où `tools/setup-linux-deps.sh` (lancé par `make`) ajoute les paquets apt.
+`vcpkg.json` marque `glm`, `stb`, `freetype`, `vulkan`, `shaderc` et `doctest` en `"platform": "!linux"` (apt les fournit) ; sous Linux `vcpkg install` n'installe donc que `cgltf` et `miniaudio` (en-têtes seuls), `glad`, `msdfgen` (sans options par défaut : noyau seulement, sans skia), `nlohmann-json`, `spirv-cross`, `volk`, `vulkan-memory-allocator`, `glfw3` (avec la fonctionnalité `wayland`, A67), `ktx`, `meshoptimizer` et `xatlas`.
+
+`xatlas` (UV2 des lightmaps, M10 L7c-1, A138) n'est pas dans le registre vcpkg : `vcpkg-configuration.json` déclare l'**overlay port** `tools/vcpkg-ports/xatlas`, qui télécharge un commit figé de github.com/jpcy/xatlas (SHA512 vérifié) et le construit en bibliothèque statique, sur un seul thread et sans contraction FMA (déterminisme). Aucun code de xatlas n'est copié dans le dépôt ; la même commande `vcpkg install` l'installe sur toutes les plateformes. Il les place dans `vcpkg_installed/x64-linux/`, où `tools/setup-linux-deps.sh` (lancé par `make`) ajoute les paquets apt.
 
 `make clean-all` supprime `vcpkg_installed/` : relance ensuite `~/vcpkg/vcpkg install` (12 s, les archives sont en cache), `make` relie le reste.
 

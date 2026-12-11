@@ -66,3 +66,14 @@
 .journal__suite span { font-size: var(--t-xs); font-weight: 400; color: var(--muted); }
 .journal__suiv { grid-column: 2; text-align: right; }
 @media (max-width: 560px) { .journal__suite { grid-template-columns: 1fr; } .journal__suiv { grid-column: 1; } }
+
+/* Accueil du journal : les jalons d'avant M10, une ligne chacun (état, dates, version, une phrase) */
+.journal__texte .journal__anciens { list-style: none; padding: 0; margin: var(--s-3) 0 var(--s-5); }
+.journal__anciens > li { padding: var(--s-3) 0; border-bottom: 1px solid var(--line); margin: 0; }
+.journal__anciens > li + li { margin-top: 0; }
+.journal__anciens p { margin: 0 0 .3rem; }
+.journal__anciens p:last-child { margin-bottom: 0; }
+.journal__ancien-titre { font: 600 var(--t-lg)/1.3 var(--f-display); }
+.journal__ancien-titre a { text-decoration: none; }
+.journal__ancien-titre a:hover { text-decoration: underline; }
+.journal__anciens .pill { font-size: .75rem; padding: .1rem .5rem; }
