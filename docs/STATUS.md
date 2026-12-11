@@ -279,13 +279,30 @@ n'oblige à rien) : tampon et boucle bornés par le nombre de sondes, tampon ré
 scheduler, huge maxProbeAge » (65 535, 65 536 et 4 × 10⁹ : lots pleins, sans doublon) et refus par `setSettings` dans le cas « GI
 M10-L6b camera priority ».
 
+Revue de la PR #94 (revuo, suite) : (1) les compteurs `lightingRevision` avançaient à chaque appel des setters, même sans
+changement : un appelant qui réapplique ses réglages à chaque image empêchait la GI de se rendormir. Corrigé : `IblFeature::setIntensity`,
+`IblFeature::setProbes`, `ShadowFeature::setSettings` (réglages comparés après leurs bornes) et `ShadowFeature::setLightParams`
+n'avancent le compteur que si une valeur change (comparaison exacte, `operator==` par défaut sur `ShadowSettings`,
+`LightShadowParams`, `ProbeSet`, `LightProbe`, `ShIrradiance`) ; `setEnvironment` compte toujours (il refait l'environnement). Cas
+« GI M10-L6b on change (revue de la PR #94): shadow and IBL settings reapplied » (Vulkan et OpenGL) : les quatre setters rappelés
+avec les mêmes valeurs avant chaque image, la GI s'endort puis 10 images sans capture ni passe `gi.*`, compteurs et `wakeups`
+inchangés ; une intensité diffuse différente, puis un `pcfRadius` différent : révision + 1 et 16 sondes capturées dès l'image
+suivante ; `setLightParams` et `setProbes` : une valeur différente avance la révision d'un, la même ensuite ne l'avance plus ;
+validation 0. (2) Caméra : cas « … the camera moves and turns for 40 frames » (Vulkan et OpenGL, ombres et sonde de reflet,
+priorité caméra) : endormi, puis 40 images où la caméra se déplace et tourne : **0 sonde, 0 reflet capturés, 0 passe `gi.*`**,
+`wakeups` et compteurs inchangés ; validation 0. Le résumé n'avait rien à corriger : les push constants hachés sont ceux du
+maillage (`Mesh::pushConstants`, données de l'appelant, plus le drapeau du fil de fer, dessins filaires exclus), la caméra n'y
+entre pas ; la priorité caméra ne choisit que l'ordre dans une phase (G996, G998).
+
 Défauts choisis : `updateMode = kOnChange`, `prioritizeCamera = true`, `maxProbeAge = 120` (2 s à 60 images/s), `convergencePasses = 0`
 (déduit : 72 passages à l'hystérésis 0,85). Plusieurs grilles : design de l'auteur noté (G966), pour M10 bis.
 
 Commandes (Linux) : construit sous le verrou (`make demo-test TEST_ARGS='-tc=__none__'`, sans avertissement) ; exécutés à part :
 `renderer/gi*`, `renderer/probe-volume`, `renderer/baked-lighting*` **28 / 28 cas** ; `*M10-L6*`, `*M10-L7*` **8 / 8** ; `make check`
 vert (371 fichiers, 0 violation de couche, 0 infraction d'isolation, 167 en-têtes autonomes). Suite complète et ASan + UBSan : non
-lancés en local (la CI les fait).
+lancés en local (la CI les fait). Après la revue (2026-12-11) : `-tc='*L6b*'` **6 / 6 cas** (16 582 assertions) ;
+`-ts='renderer/gi*,renderer/probe*,renderer/ibl*,renderer/shadow*'` **60 / 60 cas** (61 472 assertions) ; `make check` vert (386
+fichiers, 0 violation, 0 infraction, 173 en-têtes autonomes).
 
 ## M10 lot L7c-5 : dilatation et débruitage à-trous des lightmaps (REN-16, A138)
 

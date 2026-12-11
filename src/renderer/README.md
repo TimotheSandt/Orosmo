@@ -351,14 +351,19 @@ phase de mise à jour ; scène immobile : aucune passe `gi.*` (0 ms, cas « GI M
 
 **Mise à jour hybride et priorité caméra (M10 L6b, réponses de l'auteur à A136, 2026-12-10).** `GiSettings::updateMode` :
 `kOnChange` (défaut) ne capture rien tant que la scène captée ne change pas. Le renderer résume chaque image (`SceneSignature` :
-un hachage par dessin capté en repère monde, un par lumière, les compteurs `lightingRevision` de l'IBL et des ombres) ; un résumé
+un hachage par dessin capté en repère monde, un par lumière, les compteurs `lightingRevision` de l'IBL et des ombres ; la caméra
+principale n'y entre pas, G996) ; un résumé
 différent, `setVolume`, `setSettings`, `setEnabled(true)` ou `invalidate()` ouvre une phase : `probesPerFrame` sondes par image jusqu'à
 ce que chacune ait été capturée `convergencePasses` fois depuis le dernier changement (0 : déduit de l'hystérésis, 72 à 0,85), puis
 chaque sonde de reflet une fois, et le plugin se rendort : aucune passe `gi.*` dans le graphe. `kContinuous` garde l'ancien
 comportement. Dans une phase, `ProbeScheduler` prend d'abord les sondes dont l'échéance l'exige (EDF : aucune sonde en attente ne
 reste plus de `maxProbeAge` images, 120 par défaut, 65 535 au plus, sans capture), puis le reste du budget près de la caméra et devant elle ; sans
 horloge ni hasard (même trajet de caméra, mêmes sondes) ; `prioritizeCamera = false` : tour à tour (la cuisson l'impose). Même image
-convergée dans les deux modes (même point fixe). Plusieurs grilles (volumes manuels et cascades autour de la caméra) : M10 bis, G966.
+convergée dans les deux modes (même point fixe). Contrat des setters (revue de la PR #94) : `IblFeature::setIntensity`,
+`IblFeature::setProbes`, `ShadowFeature::setSettings` (réglages comparés après leurs bornes) et `ShadowFeature::setLightParams`
+n'avancent `lightingRevision` que si une valeur change vraiment (comparaison exacte, flottants compris : `operator==` de
+`ShadowSettings`, `LightShadowParams`, `ProbeSet`, `LightProbe`, `ShIrradiance`) ; les réappliquer tels quels à chaque image ne
+réveille pas les sondes. `IblFeature::setEnvironment` refait l'environnement : il compte toujours. Plusieurs grilles (volumes manuels et cascades autour de la caméra) : M10 bis, G966.
 
 ```cpp
 GiSettings s;                                 // kOnChange, prioritizeCamera, maxProbeAge 120, convergencePasses déduit
