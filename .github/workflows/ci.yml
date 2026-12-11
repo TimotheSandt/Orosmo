@@ -64,13 +64,17 @@ jobs:
         with:
           fetch-depth: 0
       # Matrices: the test parts (.github/test-parts.json, one partition for the Linux x64 tests and for ASan + UBSan,
-      # checked by tools/check_test_parts.py) and the Windows/macOS platforms.
+      # checked by tools/check_test_parts.py) and the Windows/macOS platforms. macOS x64 (Intel) runs on pushes to dev and
+      # manual runs only, not on pull requests (decision of 2026-12-11): main is covered by build-engine.yml, which builds
+      # the macOS x64 package at each push to main, and by the push run of dev, whose content main receives.
       - id: matrix
         env:
           EVENT: ${{ github.event_name }}
         run: |
           platforms='[{"name":"Windows x64 (MinGW)","os":"windows-latest","triplet":"x64-mingw-static"},{"name":"macOS arm64","os":"macos-latest","triplet":"arm64-osx"}]'
-          platforms=$(echo "$platforms" | jq -c '. + [{"name":"macOS x64","os":"macos-15-intel","triplet":"x64-osx"}]')
+          if [ "$EVENT" != pull_request ]; then
+            platforms=$(echo "$platforms" | jq -c '. + [{"name":"macOS x64","os":"macos-15-intel","triplet":"x64-osx"}]')
+          fi
           echo "other_platforms=$platforms" >> "$GITHUB_OUTPUT"
           echo "test_parts=$(jq -c . .github/test-parts.json)" >> "$GITHUB_OUTPUT"
           echo "platforms: $platforms"
@@ -565,8 +569,9 @@ jobs:
 
   # ── Windows and macOS: same entry points through vcpkg manifest mode. ─────────────────────
   # Bloquants depuis le 2026-11-21 (plusieurs runs verts sur les deux systèmes, e2e du paquet compris), avertissements en erreur.
-  # Platforms from `plan` : Windows x64 (MinGW), macOS arm64 and macOS x64 (Intel; its libc++ lacks some C++ features that
-  # arm64 has, such as std::from_chars of floating types, G891).
+  # Platforms from `plan` : Windows x64 (MinGW) and macOS arm64 always ; macOS x64 (Intel) on pushes to dev and manual runs
+  # only (its libc++ lacks some C++ features that arm64 has, such as std::from_chars of floating types, G891 : dev finds them
+  # before main, whose release builds a macOS Intel package in build-engine.yml).
   other-platforms:
     name: ${{ matrix.name }} (build, tests)
     needs: plan
