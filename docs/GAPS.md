@@ -1093,7 +1093,7 @@ G985 à G989.
 
 ## Ajouts de M10 lot L8c, ombres des foules (G990 à G994)
 
-Lot `feat/M10-L8c-ombres-foule` (décision de l'auteur sur A134 point 6, option B, 2026-12-10 ; choix : A134 point 6). Numéros réservés
+Lot `feat/M10-L8c-ombres-foule` (décision de l'auteur sur A134 point 6, option B, 2026-12-10 ; choix : A134 point 6 (a) à (e), acceptés par l'auteur le 2026-12-11). Numéros réservés
 G990 à G994.
 
 | ID | Sujet | Détail | Jalon |
@@ -1101,7 +1101,7 @@ G990 à G994.
 | G990 | Ombres des foules : matériaux pleins seulement | Un membre projette une ombre pleine : le mode transparent d'un matériau (`TransparentShadow`, masqué ou tramé) n'est pas lu par la variante profondeur seule de `mesh_pbr_crowd.vert` ; une pièce rigide du modèle (sans peau) n'est pas dans la foule, elle ne projette donc pas non plus | M10 ou à la demande |
 | G991 | Ombres des foules : boîtes et rejet sur le CPU | Pour chaque membre qui projette, la boîte posée (`agentBounds` : une boîte par os, posée par sa palette) est calculée sur le CPU à chaque image, et chaque vue d'ombre teste chaque membre (pas de culling GPU, pas de hiérarchie) : coût linéaire en membres × vues (mesuré : `docs/STATUS.md`, « M10 lot L8c »). La boîte est prudente (un os qui tourne l'agrandit : cadre d'une ombre dédiée un peu plus large, comme G943) | M10 ou à la demande |
 | G992 | Ombres des foules : instances recopiées par vue | Les instances d'ombre (matrice monde et début de palette, 80 octets) sont réécrites pour chaque vue qui voit le membre (cascades, projecteurs, faces de cube, ombres dédiées), dans un tampon propre aux ombres ; les palettes, elles, ne sont pas copiées. Pas de niveau de détail d'ombre par membre (même maillage que la passe de scène, G198) | M10 ou à la demande |
-| G993 | Ombres des foules : `castShadows` respecté pour toute la foule | Avant L8c, un membre `kCrowd` dont `castShadows` était vrai ne projetait rien (G199) ; maintenant il projette. Le défaut du composant (`AnimatedModelComponent::castShadows`) est faux et l'API simple ne fait pas de foules : la démo et les scènes existantes ne changent pas, mais un programme qui mettait `castShadows` à vrai sur ses membres voit désormais leur ombre. Proposition : A134 point 6 | À confirmer (A134) |
+| G993 | Ombres des foules : `castShadows` respecté pour toute la foule | Avant L8c, un membre `kCrowd` dont `castShadows` était vrai ne projetait rien (G199) ; maintenant il projette. Le défaut du composant (`AnimatedModelComponent::castShadows`) est faux et l'API simple ne fait pas de foules : la démo et les scènes existantes ne changent pas, mais un programme qui mettait `castShadows` à vrai sur ses membres voit désormais leur ombre. Choix accepté par l'auteur (2026-12-11, A134 point 6 (d)) : changement voulu, gardé ici pour mémoire | Accepté (A134, 2026-12-11) |
 | G994 | M10 L8c non vérifié hors Linux ; coût mesuré sur un GPU partagé | Tests par pixels et coût sous Linux (Intel Arc, Mesa, OpenGL et Vulkan) ; Windows et macOS : CI de compilation seulement. Le coût (cas « M10-L8c crowd shadow cost… ») a été mesuré pendant que d'autres agents utilisaient le même GPU : valeurs indicatives | M10 / M9 |
 
 ## Ajouts de M10 lot L4, pénombre variable (G950 à G954)
