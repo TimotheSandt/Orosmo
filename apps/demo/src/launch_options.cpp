@@ -6,10 +6,13 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <limits>
 #include <istream>
 #include <ostream>
+#include <string>
 #include <utility>
 
 namespace demo
@@ -53,6 +56,19 @@ std::optional<std::uint64_t> parseUnsigned64(std::string_view text, std::uint64_
     std::uint64_t value = 0;
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (text.empty() || error != std::errc{} || end != text.data() + text.size() || value > maximum)
+    {
+        return std::nullopt;
+    }
+    return value;
+}
+
+// M10 bis L11 : nombre décimal occupant toute la chaîne (strtof : from_chars flottant manque à certaines libc++) ; rien sinon.
+std::optional<float> parseFloat(std::string_view text)
+{
+    const std::string copy(text);
+    char *end = nullptr;
+    const float value = std::strtof(copy.c_str(), &end);
+    if (copy.empty() || end != copy.c_str() + copy.size() || !std::isfinite(value))
     {
         return std::nullopt;
     }
@@ -681,6 +697,23 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
             }
             options.softShadows = equalsIgnoreCase(*value, "on");
         }
+        else if (matchOption("--contact-shadows", value))
+        {
+            if (!value || (!equalsIgnoreCase(*value, "on") && !equalsIgnoreCase(*value, "off")))
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for --contact-shadows (expected on or off)");
+            }
+            options.contactShadows = equalsIgnoreCase(*value, "on");
+        }
+        else if (matchOption("--cascade-blend", value))
+        {
+            const std::optional<float> blend = value ? parseFloat(*value) : std::nullopt;
+            if (!blend || !(*blend >= 0.0f && *blend <= 0.5f))
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for --cascade-blend (expected a number from 0 to 0.5)");
+            }
+            options.cascadeBlend = *blend;
+        }
         else if (matchOption("--transparent-shadow", value))
         {
             const auto mode = value ? orosmo::renderer::transparentShadowModeFromName(*value) : std::unexpected(makeError(ErrorCode::kInvalidArgument, "").error());
@@ -814,7 +847,7 @@ void printUsage(std::ostream &out)
         << "              [--theme dark|light|framed|argile]"
         << " [--tab scene|widgets|controls|color|windows|layout|themes] [--size WxH]\n"
         << "              [--instances N] [--gpu-driven off|on] [--debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2] [--freeze-frustum]\n"
-        << "              [--shadows off|on] [--shadow-quality low|medium|high] [--soft-shadows off|on] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
+        << "              [--shadows off|on] [--shadow-quality low|medium|high] [--soft-shadows off|on] [--contact-shadows off|on] [--cascade-blend F] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
         << "              [--aa none|fxaa|smaa|taa]\n"
         << "              [--headless] [--vsync [on|off]] [--fps-limit N] [--direct-present on|off] [--gpu-timings auto|on|off]\n"
         << "              [--frames-in-flight 1|2|3] [--graph-cache on|off]\n"
@@ -855,6 +888,8 @@ void printUsage(std::ostream &out)
     out << "          --shadow-quality low|medium|high picks the shadow preset (cascade and spot resolution, cascade count, atlas size,\n";
     out << "          PCF radius, distance, update rate); high (default) is the engine defaults. Needs --shadows on.\n";
     out << "          --soft-shadows on widens the edge of the shadows with the distance to what casts them (PCSS). Off by default.\n";
+    out << "          --contact-shadows on adds short screen-space contact shadows of the sun (the scene depth becomes a texture).\n";
+    out << "          --cascade-blend F (0 to 0.5) blends each cascade into the next over that fraction of its half size. 0 by default.\n";
     out << "          --transparent-shadow none|full|masked|dithered makes the panes of --scene mixed cast a shadow of that kind\n";
     out << "          (needs --shadows on; absent: the panes cast no shadow).\n";
     out << "Post:     --post hdr renders the scene in HDR with ACES tonemapping; bloom adds bloom; full adds auto exposure,\n";

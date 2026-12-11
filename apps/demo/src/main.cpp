@@ -204,6 +204,8 @@ int main(int argc, char **argv)
             game.setShadowsEnabled(launchOptions.shadows);
             orosmo::renderer::ShadowSettings shadowSettings = demo::shadowSettingsForQuality(launchOptions.shadowQuality);
             shadowSettings.softShadows = launchOptions.softShadows; // M10 L4
+            shadowSettings.contactShadows = launchOptions.contactShadows; // M10 bis L11
+            shadowSettings.cascadeBlend = launchOptions.cascadeBlend;
             game.setShadowSettings(shadowSettings);
             game.setPostMode(launchOptions.post);
             game.setAntiAliasing(launchOptions.antiAliasing);
