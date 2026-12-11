@@ -533,8 +533,8 @@ l'exemple du guide, `orosmo bake`, puis `make run`.
 Branche `feat/M10-L7c6-rendu` (base : L7c-5, `feat/M10-L7c5-debruitage`), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6 (Xe KMD),
 Intel Arc partagé, OpenGL 4.6 et Vulkan 1.3. Sixième des 7 sous-lots des lightmaps : cuisson de bout en bout, fichier et rendu,
 **dans le renderer seulement** (ni `Application`, ni API simple, ni `orosmo bake` : L7c-7, G1060). **REN-16 reste Partiel.**
-Limites : G1060 à G1069. Question nouvelle : A141 (crochet `RenderFeature::lightmapShaderDefines`, à confirmer par l'auteur avant
-fusion, règle 7 ; détail en G1069). Pages plus grandes que `Capabilities::maxTextureSize` : refus propre et repli sur les sondes
+Limites : G1060 à G1069. Question nouvelle : A141 (crochet `RenderFeature::lightmapShaderDefines`, accepté par l'auteur le 2026-12-11 ;
+détail en G1069). Pages plus grandes que `Capabilities::maxTextureSize` : refus propre et repli sur les sondes
 (`lightmapPagesFit`, règle 11).
 
 | Fonction | État | Preuve |
