@@ -9,6 +9,7 @@
 #include <orosmo/core/tasks.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/lightmap.hpp>
+#include <orosmo/renderer/lightmap_feature.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
 
 #include "renderer/lightmap_shapes.hpp"
@@ -102,6 +103,25 @@ std::uint64_t checksum(const rd::LightmapData &data)
 
 TEST_SUITE("lightmap/bake")
 {
+    TEST_CASE("M10-L7c6 lightmapPagesFit: pages larger than the GPU's maxTextureSize, or more pages than the block holds, are refused")
+    {
+        // Règle 11 : une cuisson faite sur un GPU qui accepte de grandes pages ne doit pas échouer à la création de la texture sur
+        // un autre ; `applyLightmaps` se replie alors sur les sondes (avertissement), `setData` rend kUnsupported.
+        rd::LightmapData data;
+        data.pageSize = 4096;
+        data.pageCount = 2;
+        orosmo::rhi::Capabilities caps;
+        caps.maxTextureSize = 4096;
+        CHECK(rd::lightmapPagesFit(data, caps));
+        caps.maxTextureSize = 2048;
+        CHECK_FALSE(rd::lightmapPagesFit(data, caps));
+        caps.maxTextureSize = 16384;
+        data.pageCount = rd::kMaxLightmapPages + 1;
+        CHECK_FALSE(rd::lightmapPagesFit(data, caps));
+        data.pageCount = rd::kMaxLightmapPages;
+        CHECK(rd::lightmapPagesFit(data, caps));
+    }
+
     TEST_CASE("M10-L7c6 half floats: every finite half round trips, round to nearest even, negative and NaN give 0, large values 65504")
     {
         for (std::uint32_t h = 0; h <= 0x7BFFu; ++h)

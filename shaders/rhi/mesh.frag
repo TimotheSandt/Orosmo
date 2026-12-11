@@ -185,6 +185,7 @@ vec4 fillRender()
     vec4 l;
     if (orosmoLightmap(giLight))
     {
+        giWeight = 1.0f; // comme mesh_pbr.frag : jamais lu indéfini
         l = vec4(giLight, 1.0f);
     }
     else
