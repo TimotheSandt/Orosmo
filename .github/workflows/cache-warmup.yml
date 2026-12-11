@@ -7,8 +7,9 @@ name: Cache warm-up
 #   - milestone/** (and manual runs): dependencies (apt, vcpkg) of every platform, then the COMPILATION of each CI job
 #     (no test is run: TEST_ARGS=--no-run=true), so that the ccache entries of the milestone exist. The commands are those
 #     of ci.yml, flags included: ccache only hits when the compiler command line is the same.
-#   - dev: dependencies only (one job per platform, macOS x64 included); the push run of ci.yml on dev compiles and saves
-#     the ccache entries of dev itself.
+#     Not Linux arm64 nor macOS x64 (dev_only): ci.yml does not run them on pull requests towards a milestone.
+#   - dev: dependencies only (one job per platform, macOS x64 and Linux arm64 included); the push run of ci.yml on dev
+#     compiles and saves the ccache entries of dev itself.
 # Same cache keys as ci.yml and build-engine.yml (.github/actions/linux-deps, .github/actions/ccache-save).
 on:
   push:
@@ -42,7 +43,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # deps: this entry also warms the dependencies on dev ; dev_only: not on milestones (macOS x64 is not run there).
+          # deps: this entry also warms the dependencies on dev ; dev_only: not on milestones (macOS x64 and Linux arm64 are
+          # not run there: ci.yml runs Linux arm64 on pull requests towards dev or main only, decision of 2026-12-11, G1087).
           - variant: linux-x64 (debug)
             os: ubuntu-24.04
             ccache: ccache-linux-x64
@@ -67,6 +69,7 @@ jobs:
             cache_id: linux-arm64
             ccache: ccache-linux-arm64
             deps: true
+            dev_only: true
             build: make -j"$(nproc)" all-debug && LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test TEST_ARGS=--no-run=true
           - variant: Windows x64 (MinGW)
             os: windows-latest
