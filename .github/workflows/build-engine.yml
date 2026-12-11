@@ -152,6 +152,7 @@ jobs:
       - name: Setup Linux tools
         if: runner.os == 'Linux'
         run: |
+          sudo find /etc/apt/sources.list.d -name 'microsoft-prod*' -print -delete # répond parfois 403 (G1150)
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build python3 pkg-config curl zip unzip tar git \
