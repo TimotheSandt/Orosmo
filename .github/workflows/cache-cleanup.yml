@@ -62,7 +62,7 @@ jobs:
               refs/heads/*)
                 grep -qxF "${ref#refs/heads/}" branches.txt || why="branch deleted" ;;
             esac
-            if [ -z "$why" ] && echo "$key" | grep -Eq '^(ccache|vcpkg-archives)-.*-[0-9]{9,}$'; then why="former key (run id)"; fi
+            if [ -z "$why" ] && echo "$key" | grep -Eq '^(ccache-.*|vcpkg-archives-.*-[0-9a-f]{64})-[0-9]{9,}$'; then why="former key (run id)"; fi
             if [ -n "$why" ]; then
               echo "delete $key on $ref ($((size / 1048576)) MiB): $why"
               if gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"; then

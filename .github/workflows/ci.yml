@@ -344,6 +344,7 @@ jobs:
         with:
           path: |
             ~/.cache/mesa_shader_cache
+            ~/.cache/mesa_shader_cache_db
             ~/.local/share/Orosmo
           key: gpu-shaders-x64-${{ matrix.id }}
       - name: Tests (${{ matrix.part }})
@@ -364,6 +365,7 @@ jobs:
           key: gpu-shaders-x64-${{ matrix.id }}
           path: |
             ~/.cache/mesa_shader_cache
+            ~/.cache/mesa_shader_cache_db
             ~/.local/share/Orosmo
 
   linux-ok:
@@ -435,6 +437,7 @@ jobs:
         with:
           path: |
             ~/.cache/mesa_shader_cache
+            ~/.cache/mesa_shader_cache_db
             ~/.local/share/Orosmo
           key: gpu-shaders-arm64
 
@@ -458,6 +461,7 @@ jobs:
           key: gpu-shaders-arm64
           path: |
             ~/.cache/mesa_shader_cache
+            ~/.cache/mesa_shader_cache_db
             ~/.local/share/Orosmo
 
   # ── Sanitizers : ASan + UBSan on a clean tree (the flags are not part of the object dependencies) ──
@@ -541,6 +545,7 @@ jobs:
         with:
           path: |
             ~/.cache/mesa_shader_cache
+            ~/.cache/mesa_shader_cache_db
             ~/.local/share/Orosmo
           key: gpu-shaders-x64-${{ matrix.id }}
       - name: Tests under ASan + UBSan (${{ matrix.part }})
