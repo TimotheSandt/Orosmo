@@ -135,6 +135,8 @@ class GlDevice final : public Device
     void destroy(PipelineHandle handle) override;
     void destroy(BindGroupHandle handle) override;
     void destroy(QueryPoolHandle handle) override;
+    // EXT-03 : pas de structures d'accélération sur OpenGL : les fonctions de `Device` refusent (kUnsupported) ; destroy est sans effet.
+    using Device::destroy;
 
     Result<TextureDesc> textureDesc(TextureHandle texture) const override;
     Result<> updateBuffer(BufferHandle buffer, std::uint64_t offset, std::span<const std::byte> data) override;

@@ -28,6 +28,8 @@ using ShaderHandle = Handle<struct ShaderTag>;
 using PipelineHandle = Handle<struct PipelineTag>;
 using BindGroupHandle = Handle<struct BindGroupTag>;
 using QueryPoolHandle = Handle<struct QueryPoolTag>;
+// EXT-03 (M10 bis L1) : structure d'accélération de rayons (BLAS ou TLAS), voir types.hpp.
+using AccelerationStructureHandle = Handle<struct AccelerationStructureTag>;
 
 // Table générationnelle : ajout O(1), retrait O(1), emplacements réutilisés (liste libre).
 // Destinée aux backends ; non thread-safe (le périphérique est utilisé depuis un seul thread).

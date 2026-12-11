@@ -66,7 +66,14 @@ Exemple complet et compilé : `apps/demo/src/Game/Game.cpp` (`Game::createGraphi
 - **Liaison** : trois groupes (0 image, 1 matériau, 2 objet) × 16 liaisons (8 avant M10 L6) ; OpenGL les aplatit avec `rhi::flatBinding` (`groupe × 8 + binding` pour 0 à 7, après l'UBO 24 des push constants pour 8 à 15). Push constants : jusqu'à 128 octets.
 - **Shaders** : GLSL 450 « style Vulkan » dans `shaders/rhi/`, compilés (shaderc) puis traduits (SPIRV-Cross) en GLSL 430 pour OpenGL ; rechargement à chaud : `ShaderLibrary::pollHotReload`.
 - **Repère** (QUESTIONS A26, appliqué en M3) : origine en haut à gauche (ligne 0 = haut, viewport et ciseau depuis le haut), NDC y = +1 en haut, profondeur [0, 1], caméra en reverse-Z. OpenGL l'obtient par `glClipControl` (4.5 ou `GL_ARB_clip_control`).
-- **Capacités optionnelles** : toujours lues dans `Capabilities`, jamais supposées (`rayQuery`, `bindless`, `meshShader`... toutes `false`).
+- **Capacités optionnelles** : toujours lues dans `Capabilities`, jamais supposées (`bindless`, `meshShader`... `false` ; `rayQuery` et
+  `accelerationStructure` : voir ci-dessous).
+- **Ray tracing (EXT-03, M10 bis L1)** : ray queries matérielles (GLSL `GL_EXT_ray_query`, compute et fragment), sans pipeline RT ni
+  SBT. `DeviceDesc::enableRayQuery` les demande à la création (sinon le périphérique est celui d'avant) ; Vulkan les active si le
+  pilote les a, `Capabilities::rayQuery` le dit. BLAS et TLAS : `Device::createAccelerationStructure`, `setTopLevelInstances`
+  (transform 3 × 4, `instanceId` 24 bits, `mask` 8 bits), `CommandEncoder::buildAccelerationStructure(handle, kBuild | kUpdate)` ;
+  liaison `BindingType::kAccelerationStructure` (une TLAS). Le RHI pose les barrières et gère le scratch buffer. OpenGL et Metal :
+  `kUnsupported`. Détails : [`src/rhi/README.md`](../src/rhi/README.md), « Structures d'accélération et ray queries ».
 
 ## Preuves et images de référence
 

@@ -64,8 +64,9 @@ Le backend doit donner le même comportement observable qu'OpenGL : mêmes résu
 ### Capacités
 
 Le constructeur du périphérique remplit `Capabilities` honnêtement : limites, fonctions courantes (`compute`,
-`indirectDraw`, `timestampQueries`...) et capacités réservées (`rayQuery`, `bindless`, `meshShader`...), qui restent `false`
-tant que rien ne les implémente. Un drapeau à `true` doit être couvert par un test. Le moteur se fie à ces valeurs pour
+`indirectDraw`, `timestampQueries`...) et capacités réservées (`bindless`, `meshShader`...), qui restent `false`
+tant que rien ne les implémente. `rayQuery` et `accelerationStructure` ne sont vraies que si le backend implémente les
+structures d'accélération (Vulkan, M10 bis L1) ; sinon `Device` refuse déjà ces fonctions par défaut (`kUnsupported`). Un drapeau à `true` doit être couvert par un test. Le moteur se fie à ces valeurs pour
 choisir ses replis ([Capacités optionnelles](/interne/rhi/#capacités-optionnelles)) : un drapeau à `true` sans la fonction
 derrière donne une image fausse ou une erreur de validation, au lieu du repli prévu.
 
