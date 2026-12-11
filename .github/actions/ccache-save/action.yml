@@ -18,7 +18,22 @@ inputs:
 runs:
   using: composite
   steps:
+    # Rien à sauver (dossier absent ou vide : compilation tombée très tôt) : on garde l'ancienne entrée au lieu de la supprimer.
+    - name: Check there is something to save
+      id: content
+      shell: bash
+      env:
+        PATHS: ${{ inputs.path }}
+      run: |
+        found=false
+        while IFS= read -r p; do
+          p="${p/#\~/$HOME}"
+          [ -n "$p" ] && [ -d "$p" ] && [ -n "$(ls -A "$p" 2>/dev/null)" ] && found=true
+        done <<< "$PATHS"
+        echo "found=$found" >> "$GITHUB_OUTPUT"
+        [ "$found" = true ] || echo "nothing to save in: $PATHS (previous entry kept)"
     - name: Delete this branch's previous entry
+      if: steps.content.outputs.found == 'true'
       shell: bash
       env:
         GH_TOKEN: ${{ github.token }}
@@ -29,7 +44,8 @@ runs:
         else
           echo "no previous $KEY on $GITHUB_REF (or no permission to delete it)"
         fi
-    - uses: actions/cache/save@v4
+    - if: steps.content.outputs.found == 'true'
+      uses: actions/cache/save@v4
       with:
         path: ${{ inputs.path }}
         key: ${{ inputs.key }}
