@@ -1889,7 +1889,88 @@ Entity Game::spawnTextured(Scene &owner, int kind, const Shape &shape, std::span
     return spawnWithTexture(owner, kind, shape, *texture);
 }
 
+namespace
+{
+// The material of a textured shape (or of a shape of an object file with clearcoat, sheen or parallax, M10 bis L8).
+rd::PbrMaterialDesc shapeMaterial(const Shape &shape, std::shared_ptr<rd::Texture> texture, std::string name)
+{
+    rd::PbrMaterialDesc material;
+    material.name = std::move(name);
+    material.params.baseColorFactor = {shape.color.r, shape.color.g, shape.color.b, shape.color.a};
+    material.params.metallic = 0.0f;
+    material.params.roughness = 0.8f;
+    material.maps[static_cast<std::size_t>(rd::PbrMap::kBaseColor)] = std::move(texture);
+    return material;
+}
+
+// M10 bis L8 : the settings of an object file that change the picture of a shape (transmission, volume and ior : lot L9).
+bool drawsLayers(const orosmo::assets::LoadedObject &o)
+{
+    const orosmo::assets::MaterialExtras &e = o.materialExtras;
+    return e.clearcoat.factor || e.clearcoat.roughnessFactor || e.sheen.colorFactor || e.sheen.roughnessFactor ||
+           (e.parallax && !o.heightMap.empty());
+}
+} // namespace
+
 Entity Game::spawnWithTexture(Scene &owner, int kind, const Shape &shape, std::shared_ptr<rd::Texture> texture)
+{
+    return spawnPbrShape(owner, kind, shape, shapeMaterial(shape, std::move(texture), shape.texture.empty() ? std::string("gpu-image") : shape.texture));
+}
+
+Entity Game::spawnLayeredShape(Scene &owner, int kind, const Shape &shape, const orosmo::assets::LoadedObject &object, const std::string &name)
+{
+    auto loader = app_->modelLoader();
+    if (!loader)
+    {
+        fail("object " + name + ": " + loader.error().message);
+        return scn::kNullEntity;
+    }
+    std::shared_ptr<rd::Texture> texture;
+    if (!object.shapeTexture.empty())
+    {
+        auto loaded = (*loader)->textures().loadFromMemory(shape.texture, object.shapeTexture);
+        if (!loaded)
+        {
+            fail("object " + name + ": texture: " + loaded.error().message);
+            return scn::kNullEntity;
+        }
+        texture = *loaded;
+    }
+    rd::PbrMaterialDesc material = shapeMaterial(shape, std::move(texture), "object:" + name);
+    // The fields given ; the others keep Khronos' defaults (as `applyMaterialExtras` does for a mesh).
+    const orosmo::assets::MaterialExtras &e = object.materialExtras;
+    if (e.clearcoat.factor || e.clearcoat.roughnessFactor)
+    {
+        material.clearcoat = true;
+        material.params.clearcoat = e.clearcoat.factor.value_or(0.0f);
+        material.params.clearcoatRoughness = e.clearcoat.roughnessFactor.value_or(0.0f);
+    }
+    if (e.sheen.colorFactor || e.sheen.roughnessFactor)
+    {
+        material.sheen = true;
+        const orosmo::core::Vec3 color = e.sheen.colorFactor.value_or(orosmo::core::Vec3(0.0f));
+        material.params.sheenColor = {color.x, color.y, color.z};
+        material.params.sheenRoughness = e.sheen.roughnessFactor.value_or(0.0f);
+    }
+    if (e.parallax && !object.heightMap.empty())
+    {
+        orosmo::assets::TextureRequest request;
+        request.role = orosmo::assets::TextureRole::kData;
+        auto height = (*loader)->textures().loadFromMemory("asset:" + name + "#heightMap", object.heightMap, request);
+        if (!height)
+        {
+            fail("object " + name + ": heightMap: " + height.error().message);
+            return scn::kNullEntity;
+        }
+        material.maps[static_cast<std::size_t>(rd::PbrMap::kHeight)] = *height;
+        material.params.heightScale = e.parallax->heightScale;
+        material.params.parallaxMinSteps = static_cast<std::uint32_t>(e.parallax->minSteps);
+        material.params.parallaxMaxSteps = static_cast<std::uint32_t>(e.parallax->maxSteps);
+    }
+    return spawnPbrShape(owner, kind, shape, material);
+}
+
+Entity Game::spawnPbrShape(Scene &owner, int kind, const Shape &shape, const rd::PbrMaterialDesc &material)
 {
     rd::MeshBuilder builder(rd::MeshLayout::kPbr);
     if (kind == kCube)
@@ -1898,12 +1979,6 @@ Entity Game::spawnWithTexture(Scene &owner, int kind, const Shape &shape, std::s
         builder.addSphere(shape.size * 0.5f);
     else
         builder.addPlane({shape.size.x, shape.size.z});
-    rd::PbrMaterialDesc material;
-    material.name = shape.texture.empty() ? std::string("gpu-image") : shape.texture;
-    material.params.baseColorFactor = {shape.color.r, shape.color.g, shape.color.b, shape.color.a};
-    material.params.metallic = 0.0f;
-    material.params.roughness = 0.8f;
-    material.maps[static_cast<std::size_t>(rd::PbrMap::kBaseColor)] = std::move(texture);
     auto mesh = app_->addMesh(builder, material);
     if (!mesh)
     {
@@ -2465,7 +2540,8 @@ Entity Scene::spawnFile(const FileObject &file, GroupState *group, std::uint32_t
         Shape shape{.position = file.place.position, .size = Vec3{1.0f}, .color = {o.tint.x, o.tint.y, o.tint.z, o.tint.w}};
         if (!o.shapeTexture.empty())
             shape.texture = "asset:" + file.name; // names the image read with the file, in the cache of the textures
-        made = game_->spawnShape(*this, kind, shape, o.shapeTexture);
+        // M10 bis L8 : `material.clearcoat`, `sheen` or `parallax` of the file : a PBR material that draws them.
+        made = drawsLayers(o) ? game_->spawnLayeredShape(*this, kind, shape, o, file.name) : game_->spawnShape(*this, kind, shape, o.shapeTexture);
         game_->noteShape(made, kind == kPlane ? Vec3{0.5f, 0.0f, 0.5f} : Vec3{0.5f});
         if (!made.isNull() && scale != Vec3{1.0f})
             setScale(made, scale);
