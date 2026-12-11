@@ -4,6 +4,7 @@
 
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/profiler.hpp>
+#include <orosmo/renderer/gi_feature.hpp>
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/render_graph.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
@@ -354,6 +355,14 @@ int runLightingDemo(const LightingRun &run)
                 passes.push_back({name, medianOf(samples[name]), percentileOf(samples[name], 0.1)});
             if (!application.gpuTimingsActive())
                 std::cout << "Perf: GPU timers unavailable (no timestamp queries): CPU times of the passes\n";
+            // L'éclairage global travaille-t-il encore (M10 L6b : les sondes se rendorment une fois la lumière stable) ?
+            if (const orosmo::renderer::GiFeature *gi = application.globalIllumination())
+            {
+                const orosmo::renderer::GiStats &stats = gi->stats();
+                std::cout << "Perf: gi updating=" << (stats.updating ? 1 : 0) << " wakeups=" << stats.wakeups
+                          << " probeUpdates=" << stats.probeUpdates << " probesCaptured=" << stats.probesCaptured
+                          << " reflectionsCaptured=" << stats.reflectionsCaptured << '\n';
+            }
             printPassTimes(std::cout, passes);
             std::cout.flush();
         }
