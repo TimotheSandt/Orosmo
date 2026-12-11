@@ -450,6 +450,15 @@ core::Result<> LightmapSettings::validate() const
     {
         return makeError(ErrorCode::kInvalidArgument, "LightmapSettings: backfaceTolerance in [0, 1]");
     }
+    if (denoiseIterations < 1 || denoiseIterations > 10 || denoiseNormalPower < 1 || denoiseNormalPower > 1024)
+    {
+        return makeError(ErrorCode::kInvalidArgument, "LightmapSettings: denoiseIterations in [1, 10], denoiseNormalPower in [1, 1024]");
+    }
+    const auto sigmaOk = [](float sigma) { return std::isfinite(sigma) && sigma > 0.0f; };
+    if (!sigmaOk(denoisePositionSigma) || !sigmaOk(denoiseLuminanceSigma))
+    {
+        return makeError(ErrorCode::kInvalidArgument, "LightmapSettings: denoise sigmas must be finite and > 0");
+    }
     return {};
 }
 
@@ -491,11 +500,15 @@ glm::vec3 lightmapDirect(const LightmapScene &scene, const TriangleBvh &bvh, con
 }
 
 core::Result<> CpuLightmapTracer::bake(const LightmapScene &scene, std::span<const LightmapSurfacePoint> points,
-                                       const LightmapSettings &settings, std::span<glm::vec3> radiance, std::span<std::uint8_t> validity)
+                                       const LightmapSettings &settings, const LightmapBakeTargets &targets)
 {
-    if (radiance.size() != points.size() || (!validity.empty() && validity.size() != points.size()))
+    const auto sized = [&](std::size_t size) { return size == 0 || size == points.size(); };
+    const std::span<glm::vec3> radiance = targets.radiance;
+    const std::span<std::uint8_t> validity = targets.validity;
+    if (radiance.size() != points.size() || !sized(validity.size()) || !sized(targets.indirect.size()) ||
+        !sized(targets.indirectVariance.size()))
     {
-        return makeError(ErrorCode::kInvalidArgument, "CpuLightmapTracer::bake: radiance or validity and points differ in size");
+        return makeError(ErrorCode::kInvalidArgument, "CpuLightmapTracer::bake: an output and the points differ in size");
     }
     if (points.size() > std::numeric_limits<std::uint32_t>::max())
     {
@@ -511,14 +524,31 @@ core::Result<> CpuLightmapTracer::bake(const LightmapScene &scene, std::span<con
         return std::unexpected(bvh.error());
     }
     // Chaque point écrit ses deux cases. `bounces` = 0 : le direct seul, octet pour octet celui de L7c-3 (pas d'ajout de 0).
+    // L'indirect (et ses premiers segments, qui donnent le masque de validité) n'est tracé que si quelqu'un le lit : avec
+    // `bounces` = 0 et aucune sortie de plus, le direct seul ne paie pas `indirectSamples` rayons par point (revue revuo de #93).
+    const bool needIndirect = settings.bounces > 0 || !validity.empty() || !targets.indirect.empty() ||
+                              !targets.indirectVariance.empty();
     const auto one = [&](std::size_t i) {
         const auto index = static_cast<std::uint32_t>(i);
         const glm::vec3 direct = lightmapDirect(scene, *bvh, points[i], index, settings);
+        if (!needIndirect)
+        {
+            radiance[i] = direct;
+            return;
+        }
         const LightmapIndirect indirect = lightmapIndirect(scene, *bvh, points[i], index, settings);
         radiance[i] = settings.bounces > 0 ? direct + indirect.radiance : direct;
         if (!validity.empty())
         {
             validity[i] = indirect.valid ? 1 : 0;
+        }
+        if (!targets.indirect.empty())
+        {
+            targets.indirect[i] = indirect.radiance;
+        }
+        if (!targets.indirectVariance.empty())
+        {
+            targets.indirectVariance[i] = indirect.variance;
         }
     };
     if (tasks_ != nullptr)

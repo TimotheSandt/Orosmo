@@ -136,6 +136,16 @@ struct LightmapSurfacePoint
     glm::vec3 normal{0.0f, 1.0f, 0.0f};
 };
 
+// Sorties de `LightmapTracer::bake`, une case par point. `radiance` est obligatoire ; les autres sont facultatives (vides : pas
+// écrites). `indirect` et `indirectVariance` servent au débruitage (L7c-5, lightmap_denoise.hpp), qui ne filtre que l'indirect.
+struct LightmapBakeTargets
+{
+    std::span<glm::vec3> radiance{};       // irradiance / π totale : direct + indirect
+    std::span<std::uint8_t> validity{};    // 1 point valide, 0 invalide (« Backface Tolerance »)
+    std::span<glm::vec3> indirect{};       // part indirecte seule (0 si `bounces` = 0) ; radiance = direct + indirect
+    std::span<float> indirectVariance{};   // variance de la luminance de `indirect` (variance de la moyenne des chemins)
+};
+
 // Traceur de la cuisson (règle 14), en données simples : la scène (géométrie, matériaux, lumières, ciel), les points, les réglages
 // en entrée ; la radiance de chaque point en sortie. Aucun type propre au CPU : un traceur GPU (EXT-03) ou l'addon de ray tracing
 // de l'auteur le réalise à son tour et se compare point par point à `CpuLightmapTracer` (même hachage aléatoire, même BVH).
@@ -149,12 +159,20 @@ class LightmapTracer
     LightmapTracer &operator=(LightmapTracer &&) noexcept = default;
     virtual ~LightmapTracer() = default;
 
-    // Écrit dans `radiance[i]` l'irradiance / π (RGB) au point `points[i]` : lumière directe et ciel (L7c-3), plus la lumière
-    // indirecte de `bounces` rebonds (L7c-4) ; dans `validity[i]` (si `validity` n'est pas vide) 1 pour un point valide, 0 pour un
-    // point invalide (voir « Texels invalides » plus haut). kInvalidArgument : `radiance` ou `validity` (non vide) d'une autre
-    // taille que `points`, réglages hors bornes (`LightmapSettings::validate`), sommet non fini.
+    // Écrit dans `targets.radiance[i]` l'irradiance / π (RGB) au point `points[i]` : lumière directe et ciel (L7c-3), plus la
+    // lumière indirecte de `bounces` rebonds (L7c-4) ; dans `validity[i]` 1 pour un point valide, 0 pour un point invalide (voir
+    // « Texels invalides » plus haut) ; dans `indirect[i]` et `indirectVariance[i]` la part indirecte et la variance de sa
+    // luminance (L7c-5). kInvalidArgument : une sortie non vide d'une autre taille que `points` (`radiance` vide comprise),
+    // réglages hors bornes (`LightmapSettings::validate`), sommet non fini.
     virtual core::Result<> bake(const LightmapScene &scene, std::span<const LightmapSurfacePoint> points, const LightmapSettings &settings,
-                                std::span<glm::vec3> radiance, std::span<std::uint8_t> validity) = 0;
+                                const LightmapBakeTargets &targets) = 0;
+
+    // Radiance et masque des texels invalides (vide : pas écrit).
+    core::Result<> bake(const LightmapScene &scene, std::span<const LightmapSurfacePoint> points, const LightmapSettings &settings,
+                        std::span<glm::vec3> radiance, std::span<std::uint8_t> validity)
+    {
+        return bake(scene, points, settings, LightmapBakeTargets{.radiance = radiance, .validity = validity});
+    }
 
     // Sans le masque des texels invalides.
     core::Result<> bake(const LightmapScene &scene, std::span<const LightmapSurfacePoint> points, const LightmapSettings &settings,
@@ -173,7 +191,7 @@ class CpuLightmapTracer final : public LightmapTracer
 
     using LightmapTracer::bake;
     core::Result<> bake(const LightmapScene &scene, std::span<const LightmapSurfacePoint> points, const LightmapSettings &settings,
-                        std::span<glm::vec3> radiance, std::span<std::uint8_t> validity) override;
+                        const LightmapBakeTargets &targets) override;
 
   private:
     core::TaskSystem *tasks_ = nullptr;
@@ -203,11 +221,14 @@ glm::vec3 lightmapDirect(const LightmapScene &scene, const TriangleBvh &bvh, con
 
 // Lumière indirecte (L7c-4) au point d'index `pointIndex` : `radiance` (irradiance / π, RGB, `bounces` rebonds, 0 si `bounces` = 0)
 // et validité du point (`backfaceTolerance`). Le total d'un texel est `lightmapDirect` + `radiance` (seul le direct si
-// `bounces` = 0).
+// `bounces` = 0). `variance` (L7c-5) : variance de la luminance (Rec. 709) de `radiance`, c'est-à-dire de la moyenne des
+// `indirectSamples` chemins : (Σ l² - (Σ l)² / N) / (N (N - 1)) ; un seul chemin : l² ; 0 si `bounces` = 0. Elle règle le poids
+// de luminance du débruitage (lightmap_denoise.hpp).
 struct LightmapIndirect
 {
     glm::vec3 radiance{0.0f};
     bool valid = true;
+    float variance = 0.0f;
 };
 LightmapIndirect lightmapIndirect(const LightmapScene &scene, const TriangleBvh &bvh, const LightmapSurfacePoint &point,
                                   std::uint32_t pointIndex, const LightmapSettings &settings) noexcept;
