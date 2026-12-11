@@ -100,17 +100,20 @@ BUILD_TYPE ?= debug
 ENGINE_MK  := mk/engine.mk
 
 # ── Linux (x86_64, arm64): link the apt packages into vcpkg_installed/ automatically ────────────
-# Prerequisites (README.md): the apt packages, then `vcpkg install` at the repository root (vcpkg.json: glad, msdfgen).
+# Prerequisites (README.md): the apt packages, then `vcpkg install` at the repository root (vcpkg.json: glad, glm, msdfgen...).
 # tools/setup-linux-deps.sh adds the apt packages to vcpkg_installed/<triplet>/ (marker file .apt-linked); make runs it
-# when the marker is missing (first build, after `make clean-all`). `make setup` runs it again after `vcpkg install`.
+# when the marker is missing (first build, after `make clean-all`) or when include/glm is still the link to apt's glm of an
+# install made before 2026-12-11 (glm now comes from vcpkg on Linux too: the script removes the link and asks for
+# `vcpkg install`). `make setup` runs it again after `vcpkg install`.
 _DEPS_OS   := $(shell uname -s 2>/dev/null)
 _DEPS_ARCH := $(shell uname -m 2>/dev/null)
 ifeq ($(_DEPS_OS),Linux)
 _DEPS_TRIPLET := $(if $(filter x86_64,$(_DEPS_ARCH)),x64-linux,$(if $(filter aarch64 arm64,$(_DEPS_ARCH)),arm64-linux))
 ifneq ($(_DEPS_TRIPLET),)
 ifeq ($(filter clean clean-all fclean demo-clean demo-fclean check check-repo check-layers check-api check-headers info,$(MAKECMDGOALS)),)
-ifeq ($(wildcard vcpkg_installed/$(_DEPS_TRIPLET)/.apt-linked),)
-$(info [deps] apt packages not linked yet: running tools/setup-linux-deps.sh)
+_DEPS_OLD_GLM := $(shell [ -L vcpkg_installed/$(_DEPS_TRIPLET)/include/glm ] && echo yes)
+ifneq ($(_DEPS_OLD_GLM)$(if $(wildcard vcpkg_installed/$(_DEPS_TRIPLET)/.apt-linked),,missing),)
+$(info [deps] apt packages not linked yet (or include/glm still links to apt): running tools/setup-linux-deps.sh)
 _DEPS_RC := $(shell TRIPLET=$(_DEPS_TRIPLET) sh tools/setup-linux-deps.sh 1>&2; echo $$?)
 ifneq ($(_DEPS_RC),0)
 $(warning tools/setup-linux-deps.sh failed (see above): install the apt packages and run 'vcpkg install' as described in README.md)
