@@ -114,6 +114,26 @@ class TriangleBvh
     BvhStats stats_{};
 };
 
+// M10 bis L7 (EXT-03) : BVH de boîtes, même construction (SAH binnée, mêmes feuilles, même ordre) que `TriangleBvh::build` sur les
+// boîtes données au lieu de celles des triangles : niveau haut (instances) de la BVH à deux niveaux du tracé logiciel
+// (ray_tracing_bvh.hpp). `nodes` : même disposition que `TriangleBvh::nodes` (une feuille désigne `count` positions à partir de
+// `first` dans `order`) ; `order[k]` : index de la boîte placée en position k.
+struct BvhBounds
+{
+    glm::vec3 lo{0.0f};
+    glm::vec3 hi{0.0f};
+};
+
+struct BoxBvh
+{
+    std::vector<BvhNode> nodes;
+    std::vector<std::uint32_t> order;
+    BvhStats stats{};
+};
+
+// kInvalidArgument : une boîte non finie ou renversée (lo > hi), ou 2³² - 1 boîtes ou plus. Sans boîte : arbre vide.
+core::Result<BoxBvh> buildBoxBvh(std::span<const BvhBounds> boxes);
+
 // Référence des tests : intersection la plus proche par une recherche brute (même test de triangle, même règle d'égalité).
 std::optional<BvhHit> bvhClosestHitBruteForce(std::span<const BvhTriangle> triangles, const BvhRay &ray) noexcept;
 

@@ -328,6 +328,30 @@ Après le traceur, `lightmapTexels` range les sorties par point (`LightmapBakeTa
 Le débruitage passe avant la dilatation (les bords reçoivent des valeurs déjà débruitées). Mêmes octets avec 1 ou N threads ; ni
 `exp` ni autre fonction de la libm (e^-x écrit en polynôme et carrés successifs), somme de contrôle figée.
 
+## Tracé de rayons
+
+M10 bis L7 (EXT-03, A139 Q10) : `RayTracingScene` (`ray_tracing_scene.hpp`) et `RayTracingBvh` (`ray_tracing_bvh.hpp`), pour les
+plugins et addons qui tracent des rayons. Rien n'est créé sans eux (règle 2). Voie choisie une fois par
+`chooseRayTracingMode(caps, fallback, allowHardware)` :
+
+- **matérielle** (`rayQuery` et `accelerationStructure`, Vulkan avec `enableRayQuery`) : une BLAS par maillage (sommets et
+  indices dans des tampons `kAccelerationStructureInput`), une TLAS recréée deux fois plus grande quand elle déborde,
+  construite au `commit` ou mise à jour en place (`kUpdate`) si seules des transformations ont changé ;
+- **logicielle** (repli `kSoftware`, `compute` et 4 emplacements de storage buffers) : BVH à deux niveaux. Niveau bas : la
+  `TriangleBvh` des lightmaps (SAH binnée, déterministe) de chaque maillage, dans son repère ; niveau haut : `buildBoxBvh`
+  (même construction, sur les boîtes monde des instances). Nœuds des deux niveaux dans un seul tableau (maillages, puis TLAS à
+  `header.tlasRoot`), triangles dans l'ordre des feuilles, instances dans l'ordre des feuilles de la TLAS avec leurs matrices
+  objet → monde et inverse (lignes 3 × 4). Le shader transforme le rayon dans le repère du maillage (même t) et partage le
+  meilleur t entre les niveaux ;
+- **aucune** : `kDisable` (effet retiré, `supported()` faux, avertissement) ou `kCustom` (repli du développeur).
+
+`shaders/include/orosmo/ray_query.glsl` donne la même interface aux deux voies (`rtTraceClosest`, `rtTraceAny`, `rtHitTriangle`,
+`rtHitNormal`, `rtHitPosition`), choisie par `OROSMO_RT_HARDWARE` ou `OROSMO_RT_SOFTWARE` (`shaderDefines()`). Liaisons :
++0 TLAS ou nœuds, +1 triangles (logiciel : ordre des feuilles ; matériel : ordre des primitives), +2 en-tête et instances, +3
+(matériel) premier triangle de chaque géométrie. `RayTracingBvh::closestHit` / `anyHit` refont le parcours GLSL sur le CPU
+(référence des tests). Même résultat dans les deux voies aux arrondis près ; mêmes octets de BVH pour les mêmes entrées
+(somme figée). Guide : [Tracé de rayons dans un plugin](/guides/avance/trace-de-rayons/).
+
 ## Lightmaps : cuisson, fichier et rendu
 
 M10 L7c-6 (sixième sous-lot, A138) relie les morceaux, dans le renderer seulement (`lightmap.hpp`, `lightmap_feature.hpp`,
@@ -360,7 +384,7 @@ Tests : `lightmap/bake` (CPU, somme figée), `renderer/lightmap/gpu` (OpenGL et 
 
 ## Limites
 
-Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; les lightmaps sont cuites et rendues par le renderer depuis M10 L7c-6, sans branchement à l'API simple, ni instancing, ni compression),
+Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe ; le tracé de rayons est accessible aux plugins, M10 bis L7), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; les lightmaps sont cuites et rendues par le renderer depuis M10 L7c-6, sans branchement à l'API simple, ni instancing, ni compression),
 transparence indépendante de l'ordre exacte (listes chaînées par pixel, moments : seul l'OIT pondéré existe, M10 bis L5) ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.
@@ -368,5 +392,6 @@ un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/e
 ## Voir aussi
 
 - [Écrire un plugin de rendu](/guides/avance/plugin-de-rendu/)
+- [Tracé de rayons dans un plugin](/guides/avance/trace-de-rayons/)
 - [RHI](/interne/rhi/)
 - [Dessiner une scène](/guides/rendu-3d/scene/)

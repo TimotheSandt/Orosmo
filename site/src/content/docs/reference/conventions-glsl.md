@@ -87,6 +87,7 @@ valent `"1"`. Colonne « Fixée par » : ce qui les passe ; sinon c'est à l'app
 | `OROSMO_CLUSTER_DEBUG` | `mesh.frag` | Avec forward+ : affiche le nombre de lumières par cluster. | `forwardPlusDefines(true)` |
 | `OROSMO_IBL` | `mesh_pbr.frag`, `ibl.glsl` | Éclairage d'environnement. | `iblDefines()` |
 | `OROSMO_AOV_<NOM>` | `mesh*.vert/frag`, `aov.glsl` | Emplacement de sortie d'un AOV : `MOTION`, `NORMALS`, `MATERIAL`, `OBJECT_ID`, `LINEAR_DEPTH`, `EMISSION`, `ALBEDO`. | `SceneRenderer::aovShaderDefines()` |
+| `OROSMO_RT_HARDWARE`, `OROSMO_RT_SOFTWARE` | `orosmo/ray_query.glsl` | Voie du tracé de rayons : ray queries matérielles ou BVH logicielle (l'une des deux est obligatoire ; `ORO_RT_SET`, `ORO_RT_BINDING`, `ORO_RT_STACK_SIZE` facultatives). | `RayTracingScene::shaderDefines()` |
 | `OROSMO_PBR_BASE_COLOR_MAP`, `_METALLIC_ROUGHNESS_MAP`, `_NORMAL_MAP`, `_OCCLUSION_MAP`, `_EMISSIVE_MAP` | `mesh_pbr.frag` | La texture correspondante existe. | `PbrMaterialDesc::features` |
 | `OROSMO_PBR_ALPHA_MASK`, `_ALPHA_BLEND`, `_DOUBLE_SIDED`, `_UNLIT` | `mesh_pbr.frag` | Mode alpha, double face, sans éclairage. | `PbrMaterialDesc::features` |
 | `OROSMO_SHADOW_ALPHA`, `OROSMO_SHADOW_COPY` | `shadow_caster.*`, `shadow_tile.frag` | Casters à alpha ; recopie d'une tuile. | `ShadowFeature` |
@@ -107,7 +108,7 @@ compiler les programmes de maillage.
 | Dossier | Contenu |
 |---|---|
 | `shaders/rhi/` | Shaders des maillages, ombres, clusters, culling GPU, 2D, interface ; `frame_data.glsl`, `aov.glsl`, `clusters.glsl`, `ibl.glsl`, `shadow_receiver.glsl`, `shadow_flags.glsl`, `light_block.glsl` ; `post/` pour les post-traitements. |
-| `shaders/include/orosmo/` | Boîte à outils : `math`, `coords`, `depth`, `noise`, `pbr`, `lights`, `shadow` (`.glsl`). |
+| `shaders/include/orosmo/` | Boîte à outils : `math`, `coords`, `depth`, `noise`, `pbr`, `lights`, `shadow` (`.glsl`) ; `ray_query` (tracé de rayons, M10 bis L7 : à inclure juste après `#version`). |
 
 Deux triangles plein écran de référence : `blit.vert` (uv avec v = 0 en haut) et le sommet `gl_VertexIndex` de
 [Écrire un plugin de rendu](/guides/avance/plugin-de-rendu/).

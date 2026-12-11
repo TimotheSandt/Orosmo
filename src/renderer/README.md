@@ -640,6 +640,57 @@ auto ok = tracer.bake(scene, points, LightmapSettings::fromQuality(LightmapQuali
 
 Tests : `tests/renderer/lightmap_tracer_tests.cpp`, suite `lightmap/tracer` (sans GPU). Limites : G1010 à G1014, G1025 à G1029.
 
+### Tracé de rayons : `RayTracingScene` et `ray_query.glsl` (M10 bis L7 : EXT-03, A139 Q10 et Q11)
+
+Accès au tracé de rayons pour les plugins (ombres, occlusion ambiante, voxels, effets de l'auteur) sans toucher au cœur ni aux
+backends (règle 14). Rien ne change tant qu'aucun plugin ne crée de `RayTracingScene` (règle 2). Ray queries seulement, ni pipeline
+de ray tracing ni shader binding table (A139 Q11). Guide : site, « Avancé › Tracé de rayons ».
+
+| En-tête | Rôle |
+| --- | --- |
+| `ray_tracing_scene.hpp` | `RayTracingScene::create(device, RayTracingSceneDesc)` : maillages (`addMesh` : une ou plusieurs `RayTracingGeometry`, ou un `MeshData`), instances (`addInstance` : maillage, transformation affine, `instanceId` sur 24 bits, masque sur 8 bits ; `setTransform`, `setInstance`, `removeInstance`), `commit(encoder)` (avant les commandes qui tracent), `shaderDefines()` (`OROSMO_RT_HARDWARE` ou `OROSMO_RT_SOFTWARE`), `appendBindings(entries, firstBinding)` et `bindingsRevision()` (refaire le groupe quand elle change), `stats()`, `softwareBvh()`. Repli : `RayTracingFallback::kSoftware` (défaut), `kDisable`, `kCustom` ; voie : `RayTracingMode` (`mode()`, `supported()`), choisie par `chooseRayTracingMode(caps, fallback, allowHardware)` |
+| `ray_tracing_bvh.hpp` | `RayTracingBvh` : BVH à deux niveaux sur CPU (un `TriangleBvh` par maillage, repère du maillage ; `buildBoxBvh` sur les boîtes des instances), à plat pour des storage buffers (`nodes()`, `triangles()`, `instances()` : `RayTracingGpuInstance` de 112 octets, `header()`) ; parcours CPU identique au GLSL (`closestHit`, `anyHit` → `RayTracingHit`) ; `validateRayTracingGeometries`, `validateRayTracingTransform`, `rayTracingRows` (lignes 3 × 4 et inverse, écrite ici) |
+| `triangle_bvh.hpp` | `buildBoxBvh(span<BvhBounds>)` → `BoxBvh` (nœuds, ordre des feuilles) : même construction que `TriangleBvh::build`, partagée (le code de L7c-3 est déplacé dans une fonction commune, octets inchangés) |
+| `shaders/include/orosmo/ray_query.glsl` | `rtTraceClosest(origin, tMin, direction, tMax, cullMask, out RtHit)`, `rtTraceAny(...)`, `rtHitTriangle`, `rtHitNormal`, `rtHitPosition` ; `RtHit` = t, `instanceIndex`, `instanceId`, `geometry`, `primitive` (dans la géométrie), `barycentrics`, `triangle`. Liaisons `ORO_RT_SET` / `ORO_RT_BINDING` (0 / 0 par défaut, 4 réservées), pile `ORO_RT_STACK_SIZE` (64) |
+
+**Voies** (`chooseRayTracingMode`, règle 11) : matérielle si `allowHardware`, `Capabilities::rayQuery` et `accelerationStructure`
+(Vulkan créé avec `DeviceDesc::enableRayQuery`) : une BLAS par maillage (sommets et indices dans des tampons
+`kAccelerationStructureInput`), une TLAS (capacité `instanceCapacity`, recréée deux fois plus grande au besoin), construite au
+`commit`, ou mise à jour en place (`kUpdate`) quand seules des transformations ont changé. Sinon `fallback` : `kSoftware` si
+`Capabilities::compute` et au moins 4 emplacements de storage buffers (OpenGL 4.3 compris), sinon `kDisabled` ; `kDisable` donne
+`kDisabled` (avertissement unique, `supported()` faux : l'effet se retire) ; `kCustom` ne construit rien (le plugin a son propre
+repli). Hors `supported()`, `addMesh`, `addInstance` et `commit` rendent `kUnsupported`, `shaderDefines()` et `appendBindings` rien.
+
+**Disposition** (storage buffers, std430) : liaison +0 la TLAS (matériel) ou les nœuds des deux niveaux (logiciel : `BvhNode`,
+32 octets ; les maillages d'abord, la TLAS à partir de `header.tlasRoot`) ; +1 les triangles (`BvhPackedTriangle`, 48 octets ;
+logiciel : dans l'ordre des feuilles ; matériel : dans l'ordre des primitives, pour `rtHitTriangle`) ; +2 l'en-tête (`uvec4` :
+racine de la TLAS, instances, nœuds, triangles) suivi des instances (lignes objet → monde et monde → objet, racine du maillage,
+identifiant, masque, première géométrie ; logiciel : dans l'ordre des feuilles de la TLAS) ; +3 (matériel) le premier triangle de
+chaque géométrie. Le parcours logiciel est celui des lightmaps (boîtes agrandies de 2 γ₃, inverse sûr de la direction,
+Möller-Trumbore double face), en deux niveaux : rayon transformé dans le repère du maillage (même t), meilleur t partagé pour élaguer.
+
+**Même résultat** : t, instance, géométrie, primitive (dans la géométrie, comme `rayQueryGetIntersectionPrimitiveIndexEXT`) et
+barycentriques (poids de p1 et p2) sont les mêmes en matériel et en logiciel aux arrondis près. Triangles vus des deux côtés,
+tous opaques (pas de test alpha) ; un triangle est vu pour `tMin <= t <= tMax`. `instanceIndex` et `triangle` sont internes (ils
+changent d'une voie et d'un commit à l'autre). **Déterminisme** (règle 9) : la BVH logicielle donne les mêmes octets pour les mêmes
+maillages et instances (inverse des transformations et boîtes en `+ - * /` sur des scalaires ; `tools/check_deterministic_math.py`
+surveille `ray_tracing_bvh.*`) ; somme figée dans le test.
+
+```cpp
+auto scene = rd::RayTracingScene::create(device).value();      // kHardware, kSoftware ou kDisabled selon Capabilities
+if (scene->supported()) {
+    auto box = scene->addMesh(rd::MeshBuilder().addBox({0.5f, 0.5f, 0.5f}).build()).value();
+    auto id = scene->addInstance({.mesh = box, .transform = model, .instanceId = 7}).value();
+    // Shader : #include "orosmo/ray_query.glsl" juste après #version, compilé avec scene->shaderDefines().
+    scene->commit(encoder);                                    // avant le dispatch, dans le même encodeur
+    rhi::BindGroupDesc group;
+    scene->appendBindings(group.entries, 0);                   // liaisons 0 à 3 ; celles du plugin à partir de 4
+}
+```
+
+Tests : `tests/renderer/ray_tracing_tests.cpp`, suites `raytracing/bvh` (sans GPU) et `renderer/raytracing` (GPU). Limites :
+G1105 à G1114.
+
 ### Lightmaps : atlas et texel G-buffer (M10 L7c-2 : REN-16, A138)
 
 Deuxième sous-lot : où chaque instance statique range sa lightmap, et quel point de surface chaque texel représente. Code CPU,
