@@ -17,13 +17,14 @@ layout(set = 0, binding = 0, std140) uniform CamBlock
     mat4 matrix;
 } camera;
 
-// Même bloc que mesh.vert (ModelBlock de mesh.cpp, 208 octets).
+// Même bloc que mesh.vert (ModelBlock de mesh.cpp, 224 octets).
 layout(set = 2, binding = 0, std140) uniform ModelBlock
 {
     mat4 model;
     mat4 normalMatrix;
     mat4 prevModel;
     uvec4 info; // x : identifiant d'objet ; y : réglages d'ombre (comme mesh.vert)
+    vec4 lightmapScaleOffset; // M10 L7c-6 : UV de la page de lightmap = UV2 × xy + zw (Mesh::setLightmap)
 } model;
 
 layout(location = 0) out vec3 normal;
@@ -45,7 +46,8 @@ layout(location = 10) flat out vec4 drawGlow;
 
 #ifdef OROSMO_LIGHTMAP
 // M10 L7c-1 : UV2 des lightmaps (TEXCOORD_1), second flux de sommets (liaison 2, Mesh::kLightmapUvLocation), passée au fragment
-// shader ; sans OROSMO_LIGHTMAP, rien ne change.
+// shader ; sans OROSMO_LIGHTMAP, rien ne change. M10 L7c-6 : placée dans la page de l'objet (`lightmapScaleOffset`), sauf pour la
+// vue de debug des UV2 (OROSMO_DEBUG_VIEW), qui montre l'UV2 du maillage.
 layout(location = 11) in vec2 aLightmapUv;
 layout(location = 11) out vec2 lightmapUv;
 #endif
@@ -59,7 +61,11 @@ void main()
     drawGlow = vec4(unpackHalf2x16(model.info.z), unpackHalf2x16(model.info.w));
     gl_Position = camera.matrix * vec4(crntPos, 1.0f);
 #ifdef OROSMO_LIGHTMAP
+#ifdef OROSMO_DEBUG_VIEW
     lightmapUv = aLightmapUv;
+#else
+    lightmapUv = aLightmapUv * model.lightmapScaleOffset.xy + model.lightmapScaleOffset.zw;
+#endif
 #endif
 #ifdef OROSMO_AOV_MOTION
     currentClip = gl_Position;

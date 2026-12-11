@@ -11,7 +11,9 @@ Les noms des variables (`device`, `renderer`…) et les chemins de ressources de
 L'[éclairage global par sondes](/guides/rendu-3d/eclairage-global/) recalcule la lumière en continu. Quand la scène et ses
 lumières ne bougent pas, on peut la **cuire** (*bake*) une fois, hors du jeu, en plusieurs rebonds, puis **relire** le
 résultat : aucune capture en jeu, et des lumières qui ne coûtent plus rien. C'est le « Baked Global Illumination » d'Unity et le
-« Build Lighting » d'Unreal, ici avec les sondes seulement (pas de *lightmaps*, voir les limites).
+« Build Lighting » d'Unreal. Deux formes de lumière cuite, qui se complètent : les **sondes** (une grille de points qui éclairent
+tout ce qui passe, objets mobiles compris) et les **lightmaps** (une texture de lumière collée sur chaque objet fixe, avec des
+ombres nettes) : voir [Lightmaps avec l'API simple](#lightmaps-avec-lapi-simple).
 
 ## Le mode de chaque lumière
 
@@ -65,6 +67,91 @@ void start() override
 
 Sans `enableBakedLighting`, `bakedLighting` et `setLightMode` ne changent rien à l'image.
 
+## Lightmaps avec l'API simple
+
+Une *lightmap* range la lumière cuite dans une texture dépliée sur l'objet (son second jeu d'UV, UV2). Elle garde ce que les
+sondes perdent : l'**ombre nette** d'une lumière `Baked`, le dégradé au pied d'un mur, la couleur d'un mur qui déborde sur le sol.
+Un objet en reçoit une quand il **contribue** à l'éclairage cuit : `setContributeGI()`, le « Contribute Global Illumination »
+d'Unity (sa case *Static*), la mobilité *Static* d'Unreal.
+
+```cpp
+struct Atelier : oro::Scene
+{
+    void start() override
+    {
+        plane({.size = {6, 1, 6}, .color = Color::white}).setContributeGI();
+        cube({.position = {-1.2f, 1, 0}, .size = {0.4f, 2, 5}, .color = Color::orange}).setContributeGI();
+        cube({.position = {0.6f, 0.4f, 0.3f}, .size = {1.2f, 0.8f, 0.8f}, .color = Color::blue}).setContributeGI();
+        sunLight({0.5f, -1, -0.3f}).setLightMode(LightMode::Baked);   // tout cuit : rien en temps réel
+        ambientLight(0.15f);                                            // le ciel, cuit lui aussi
+        placeCamera({2, 3, 3.5f}, {-0.2f, 0.3f, 0});
+        lightmapResolution(16);                                         // texels par mètre (défaut : 10, Medium)
+        bakedLighting("lighting/atelier.oglight");
+    }
+};
+
+int main(int argc, char **argv)
+{
+    Game game("Atelier", argc, argv);
+    game.enableShadows();
+    game.enableBakedLighting();                       // qualité Medium par défaut
+    game.addScene<Atelier>("atelier");
+    return game.run("atelier");
+}
+```
+
+On cuit et on joue comme pour les sondes : `orosmo bake` (ou `--bake-lighting --headless`), puis le jeu relit le fichier au
+démarrage de la scène. Pas besoin de grille de sondes : sans `irradianceVolume`, seules les lightmaps sont cuites (le fichier
+peut contenir les deux).
+
+![L'atelier après la cuisson : sol blanc, mur orange et établi bleu ; ombres nettes cuites, face du mur à l'ombre éclairée par le sol, reflets orange et bleus sur le sol](../../../../assets/journal/m10/l7c7-atelier-apres.webp)
+
+L'atelier relu avec ses lightmaps (Vulkan ; OpenGL donne la même image). En temps réel, la face du mur à l'ombre était presque
+noire : la lumière rebondie du sol l'éclaire maintenant, et la couleur du mur et de l'établi déborde sur le sol.
+
+**Ce que fait `setContributeGI()`** :
+
+- l'objet est vu par la cuisson : il fait de l'ombre aux lumières `Mixed` et `Baked`, et leur lumière rebondit sur lui avec sa
+  couleur (un objet qui ne contribue pas n'existe pas pour la cuisson) ;
+- il reçoit sa lightmap, lue à la place des sondes et de l'ambiante une fois le fichier chargé ;
+- il devient fixe : `Shadow::Static`, sauf s'il a choisi lui-même son mode d'ombre. Déplacé ensuite, sa lightmap est fausse
+  jusqu'à la prochaine cuisson ; si la scène ne correspond plus au fichier (un objet ajouté, retiré, déplacé, redimensionné), le
+  jeu le voit au chargement, écrit **un** avertissement et n'utilise pas les lightmaps (repli sur les sondes ou le temps réel).
+
+Les cubes, sphères et plans contribuent, avec ou sans texture ; un groupe le fait pour tous ses objets :
+`group("decor").setContributeGI()`. Chaque objet qui contribue est dessiné seul, avec son propre maillage (et ses UV2).
+
+**Réglages par objet** (noms d'Unity) :
+
+| Appel | Effet |
+| --- | --- |
+| `setReceiveGI(ReceiveGI::Lightmaps)` | défaut : l'objet lit sa lightmap |
+| `setReceiveGI(ReceiveGI::LightProbes)` | l'objet lit les sondes, comme un objet mobile, mais fait toujours de l'ombre et rebondit dans la cuisson |
+| `setLightmapScale(2)` | deux fois plus de texels par mètre pour cet objet (*Scale In Lightmap*) ; 0,5 : moitié moins |
+| `setLightmapResolution(64)` | une lightmap de 64 × 64 texels quelle que soit sa taille (*Overridden Light Map Res* d'Unreal) |
+
+**Qualité** : `enableBakedLighting(BakedLightingQuality::Preview | Medium | High)`, les préréglages du *Progressive Lightmapper*
+d'Unity. Medium est le défaut.
+
+| Qualité | Texels par mètre | Échantillons par texel | Rebonds |
+| --- | --- | --- | --- |
+| `Preview` | 5 | 16 | 1 |
+| `Medium` (défaut) | 10 | 64 | 2 |
+| `High` | 20 | 256 | 3 |
+
+Chaque réglage reste accessible : `game.lightmapSettings()` rend les `LightmapSettings` du renderer (`texelsPerUnit`,
+`directSamples`, `indirectSamples`, `environmentSamples`, `bounces`, `denoise`…), à changer avant la cuisson.
+`lightmapResolution(texels)` règle la densité d'une scène. `orosmo bake --quality low|medium|high` (ou `--bake-quality`) choisit
+Preview, Medium ou High pour une cuisson, en gardant la densité choisie par le jeu.
+
+**Ce que ça coûte** : à la cuisson, le calcul se fait sur le processeur (tous les cœurs), après les sondes ; l'atelier ci-dessus
+cuit en environ 4 s à 16 texels/m en Medium (Intel Arc et processeur partagés, indicatif) et donne un fichier de 2 Mio (une page
+de 512 × 512 en RGBA16F). En jeu : une lecture de texture par pixel, à la place des sondes ou d'une lumière.
+
+**Escaliers au bord des ombres** : une lightmap a une résolution ; à 16 texels/m, un texel fait 6 cm, et le bord d'une ombre
+nette montre des marches. Plus de texels (`lightmapResolution`, `setLightmapScale` sur l'objet qui reçoit l'ombre, `High`) les
+réduisent, au prix de la mémoire et du temps de cuisson.
+
 ## Une lumière qui suit un chemin connu (*keyframed bake*)
 
 Une lumière `Baked` ou `Mixed` dont le mouvement est **toujours le même** (une lampe sur un rail, un ascenseur, un lustre qui
@@ -113,7 +200,7 @@ while (!bake->done())
     // ... une image du renderer
 }
 auto data = bake->finish();                             // rd::BakedLighting : grille et sondes de reflet
-(void)rd::saveBakedLighting("piece.oglight", *data);   // format « OGBL » v1
+(void)rd::saveBakedLighting("piece.oglight", *data);   // format « OGBL » v2
 
 // Chargement, même sans compute shaders : GiFeature créé avec dynamicUpdates = false.
 auto loaded = rd::loadBakedLighting("piece.oglight");   // std::expected : absent, tronqué, autre version
@@ -126,6 +213,56 @@ Avec la façade : `app.bakeLighting(fichier)` pendant que l'application tourne, 
 *Keyframed bake* : `app.bakeLighting(fichier, réglages, app::BakedLightPath{.light = e, .points = {...}, .keyframes = 5})`,
 `app.loadBakedLighting(fichier, 5)`, `app.setBakedLightingBlend(t)` ; dans le renderer, `rd::keyframeBlend(t, n)`,
 `rd::blendBakedLighting(a, b, poids, out)` et `rd::updateBakedLighting(*gi, ids, out)`, fichiers `rd::bakedKeyframePath(fichier, k)`.
+
+## Lightmaps, avec le renderer
+
+Une *lightmap* (Unity : « Baked Lightmaps », Unreal : « Lightmass ») range la lumière cuite dans une texture dépliée sur chaque
+objet fixe, par son second jeu d'UV (UV2, `TEXCOORD_1`). Elle garde ce que les sondes perdent : l'ombre nette d'une lumière
+`Baked`, le dégradé au pied d'un mur. Le calcul se fait sur le CPU, par *path tracing*, et donne les mêmes octets sur toutes les
+machines.
+
+| Mode de la lumière | Dans la lightmap | En temps réel |
+| --- | --- | --- |
+| `Baked` | direct, ombre et rebonds | rien |
+| `Mixed` | rebonds seulement | direct et ombre |
+| `Realtime` | rien | direct et ombre |
+
+Le ciel (l'ambiante comprise) et l'émission des matériaux sont toujours cuits.
+
+```cpp
+#include <orosmo/renderer/baked_lighting.hpp>
+#include <orosmo/renderer/lightmap_feature.hpp>
+
+// 1. Cuire. instances : les objets fixes qui ont des UV2 ; scene : tous les triangles, matériaux, lumières et ciel.
+rd::LightmapBakeInput input{.instances = instances, .scene = scene, .lightRoles = roles,
+                            .settings = rd::LightmapSettings::fromQuality(rd::LightmapQuality::kMedium)};
+rd::CpuLightmapTracer tracer(&tasks);
+auto lightmaps = rd::bakeLightmaps(std::move(input), tracer, &tasks);     // rd::LightmapData : pages RGBA16F
+rd::BakedLighting baked{.lightmaps = std::move(*lightmaps)};
+(void)rd::saveBakedLighting("piece.oglight", baked);
+
+// 2. Relire. Le plugin est ajouté une fois au renderer.
+auto *feature = static_cast<rd::LightmapFeature *>(*renderer.addFeature(*rd::LightmapFeature::create(context)));
+auto loaded = rd::loadBakedLighting("piece.oglight");
+auto used = rd::applyLightmaps(*feature, &lights, *loaded->lightmaps, rd::lightmapSceneFingerprint(instances));
+if (used && *used)
+    for (std::uint32_t i = 0; i < meshes.size(); ++i)
+        (void)feature->assign(*meshes[i], i);      // l'objet i lit sa place dans les pages
+```
+
+- **Objets fixes et objets mobiles.** Un maillage qui a reçu sa lightmap (`assign`) lit la lightmap, qui remplace l'ambiante et
+  les sondes. Tous les autres (personnages, objets sans UV2) gardent les sondes cuites. Un pixel ne lit jamais les deux : la
+  lumière n'est pas comptée deux fois.
+- **Scène modifiée.** Le fichier garde une empreinte de la scène (géométrie, position, échelle de lightmap de chaque objet cuit).
+  Si elle ne correspond plus, `applyLightmaps` répond `false`, écrit **un** avertissement et n'utilise pas les lightmaps : la scène
+  s'affiche avec les sondes, jamais avec une lumière posée au mauvais endroit. Il reste à recuire.
+- **Sans lightmap**, rien ne change : mêmes shaders, même image au pixel près.
+- **Réglages** : `LightmapSettings` (`texelsPerUnit`, `indirectSamples`, `bounces`, `denoise`…), trois qualités `kPreview`, `kMedium`
+  (défaut), `kHigh`.
+
+Avec la façade `Application`, rien à écrire de plus : `bakeLighting` cuit aussi les lightmaps des entités dont le
+`MeshRenderer` a `contributeGI` (maillages ajoutés par `addMesh(constructeur)` avec des UV2, `MeshBuilder::enableLightmapUvs`), et
+`loadBakedLighting` les applique ; `app.setLightmapSettings(réglages)` choisit la qualité.
 
 ## Comment ça marche
 
@@ -142,12 +279,21 @@ Avec la façade : `app.bakeLighting(fichier)` pendant que l'application tourne, 
 
 ## Limites
 
-- Pas de *lightmaps* : pas d'ombre nette cuite ; une lumière `Baked` donne une lumière douce, basse fréquence.
+- Sondes : pas d'ombre nette cuite, une lumière `Baked` donne une lumière douce, basse fréquence. Pour l'ombre nette : les
+  lightmaps.
+- Lightmaps : formes seulement (cubes, sphères, plans) ; les modèles (glTF) ne contribuent pas encore. La texture d'un objet
+  rebondit avec sa couleur moyenne ; le ciel cuit est l'ambiante (pas l'image d'environnement). Un objet créé après le chargement
+  n'a pas de lightmap. Ni dessins instanciés, ni foules, ni objets transparents ; pages RGBA16F sans compression.
+- Une sphère est hachée au bit près : un fichier cuit sous Linux peut être refusé sous Windows ou macOS (repli propre) ; recuire
+  sur la plateforme cible.
 - Un fichier par scène (un par keyframe avec une lumière sur un chemin) ; `orosmo bake` lance le jeu une fois par scène.
+- Une lumière sur un chemin (`setBakedPath`) : ses keyframes sont des **sondes seules**. Dans une telle scène, aucune lightmap
+  n'est cuite : les objets qui contribuent (`setContributeGI`) lisent les sondes, et la cuisson le dit (un avertissement).
 - Une lumière `Baked` ne doit pas bouger (elle est `Static`) : sans données chargées, la déplacer donne un avertissement. Sauf
   sur un chemin déclaré (`setBakedPath`), une seule par scène.
 - Les lumières `Realtime` ne rebondissent plus quand les données sont chargées ; recuire après chaque changement de la scène fixe.
-- Le fichier ne vérifie pas qu'il correspond encore à la scène.
+- Le fichier vérifie les objets des lightmaps (géométrie, position), pas les lumières, les matériaux ni les sondes : après un
+  changement de lumière, il faut recuire.
 - Avec l'éclairage global (cuit compris), l'API simple dessine chaque forme seule.
 - Metal non vérifié.
 
