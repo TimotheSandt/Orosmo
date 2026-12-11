@@ -34,7 +34,7 @@ Pour forcer le logiciel sur une machine qui a le matériel : `RayTracingSceneDes
 
 ## Avant et après
 
-Image du test du lot : une scène (sol, deux boîtes, une sphère de 16 384 triangles) rendue en compute sous OpenGL avec le chemin logiciel, 320 × 200, même caméra. À gauche, l'éclairage direct seul ; à droite, avec une ombre du soleil par `rtTraceAny` et une occlusion ambiante par 16 rayons courts par pixel. Les quatre chemins testés (`opengl-software`, `vulkan-software`, `vulkan-rq-hardware`, `vulkan-rq-software`) donnent la même image (aucun pixel au-delà de 24 / 255, écart moyen 0).
+Image du test du lot : une scène (sol, deux boîtes, une sphère de 16 128 triangles) rendue en compute sous OpenGL avec le chemin logiciel, 320 × 200, même caméra. À gauche, l'éclairage direct seul ; à droite, avec une ombre du soleil par `rtTraceAny` et une occlusion ambiante par 16 rayons courts par pixel. Les quatre chemins testés (`opengl-software`, `vulkan-software`, `vulkan-rq-hardware`, `vulkan-rq-software`) donnent la même image (aucun pixel au-delà de 24 / 255, écart moyen 0).
 
 <Comparaison
   avant={avant}
