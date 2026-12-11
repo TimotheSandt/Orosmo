@@ -17,10 +17,12 @@ void main()
         discard;
     }
     vec4 accumulation = texelFetch(accumulationTexture, texel, 0);
-    // Débordement du demi-flottant (beaucoup de couches proches) : la moyenne reste bornée.
-    if (isinf(max(max(abs(accumulation.r), abs(accumulation.g)), abs(accumulation.b))))
+    // Débordement du demi-flottant (beaucoup de couches proches, G1100) : `a` déborde en premier (rgb ≤ a pour des couleurs
+    // dans [0, 1]) ou avec rgb. Les infinis sont ramenés au plus grand demi-flottant, 65504 : la moyenne reste finie et bornée
+    // (approchée, jamais NaN ni noire), au lieu de rgb / inf = 0 ou inf / inf = NaN.
+    if (any(isinf(accumulation)))
     {
-        accumulation.rgb = vec3(accumulation.a);
+        accumulation = min(accumulation, vec4(65504.0f));
     }
     vec3 average = accumulation.rgb / max(accumulation.a, 1e-5f);
     FragColor = vec4(average, 1.0f - revealage);

@@ -405,6 +405,32 @@ TEST_SUITE("renderer/oit")
         }
     }
 
+    TEST_CASE("REN-40 overflow: thirty layers at alpha 1 close to the camera, the half-float sum overflows, no NaN nor black pixel")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            INFO("backend ", std::string(tests::backendName(backend)));
+            constexpr Extent2D kSize{16, 16};
+            OitScene s(backend, kSize);
+            REQUIRE(s.gpu.device);
+            // À 0,2 m, le poids atteint son plafond (3e3) : 30 couches donnent a = 9e4 et r = 7,2e4, au-delà de 65504.
+            auto plane = s.quad(16.0f, {0.8f, 0.4f, 0.2f}, {0, 0, -0.2f}, "close");
+            CHECK(rd::oitWeight(0.2f, 1.0f) * 30.0f > 65504.0f);
+            s.renderer->setTransparencyMode(rd::TransparencyMode::kWeightedBlended);
+            const std::vector<OitScene::Item> items(30, {&plane, {.mode = rd::BlendMode::kBlend, .alpha = 1.0f}});
+            const rd::Image image = s.render({0.0f, 0.0f, 1.0f}, items);
+            const Rgb got = at(image, 8, 8);
+            INFO("got ", got[0], " ", got[1], " ", got[2]);
+            // Moyenne bornée (65504, 3,6e4, 1,8e4) / 65504 ≈ (1, 0,55, 0,27) : ni NaN (lu 0), ni noir, ni le fond bleu.
+            CHECK(got[0] >= 200);
+            CHECK(got[1] >= 80);
+            CHECK(got[1] <= 180);
+            CHECK(got[2] >= 30);
+            CHECK(got[2] <= 110);
+            s.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("REN-40 fallback without independentBlend: two accumulation passes, the same picture, geometry drawn twice")
     {
         FOR_EACH_BACKEND(backend)
