@@ -1,4 +1,5 @@
 #include "Game/Game.h"
+#include "Scene/lighting_scene.hpp"
 #include "Sim/agent_simulation.hpp"
 #include "launch_options.hpp"
 
@@ -141,6 +142,32 @@ int main(int argc, char **argv)
             std::cerr << decision.message << '\n';
         }
         selectedApi = decision.backend;
+
+        // M10 L9 : --scene lighting, la scène de l'éclairage avancé, jouée par l'API simple (Scene/lighting_scene.hpp, A148).
+        if (launchOptions.lightingScene)
+        {
+            demo::LightingRun run;
+            run.backend = selectedApi;
+            run.backendFallback = !launchOptions.strictBackend;
+            run.headless = launchOptions.headless;
+            run.width = launchOptions.width;
+            run.height = launchOptions.height;
+            run.vsync = demo::framePacingFor(launchOptions).mode == orosmo::renderer::FramePacingMode::kVSync;
+            run.frames = launchOptions.captureFrames;
+            run.captureDirectory = captureDirectory;
+            run.gpuTimings = launchOptions.gpuTimings == demo::GpuTimingsMode::kOn;
+            run.setup.effects = demo::lightingEffectsFor(launchOptions);
+            run.setup.bake = launchOptions.bakeLighting;
+            run.setup.bakedFile = std::filesystem::current_path() / "baked" / "m10-lighting.oglight"; // dossier de l'exécutable
+            run.setup.shadowQuality = launchOptions.shadowQuality == demo::ShadowQuality::kLow      ? oro::ShadowQuality::Low
+                                      : launchOptions.shadowQuality == demo::ShadowQuality::kMedium ? oro::ShadowQuality::Medium
+                                                                                                    : oro::ShadowQuality::High;
+            LOG_INFO("Lighting scene effects: ", demo::describeLightingEffects(run.setup.effects));
+            const int lightingExit = demo::runLightingDemo(run);
+            platform::Window::terminate();
+            FLUSH_LOG_TO_FILE;
+            return lightingExit;
+        }
 
         const std::vector<std::string> requiredAssets = {
             GET_RESOURCE_PATH("fonts/Roboto-Regular.ttf"),   GET_RESOURCE_PATH("shader/rhi/mesh.vert"),     GET_RESOURCE_PATH("shader/rhi/mesh.frag"),
