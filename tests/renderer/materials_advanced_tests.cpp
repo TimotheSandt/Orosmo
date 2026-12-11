@@ -16,6 +16,7 @@
 #include <orosmo/core/log.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
+#include <orosmo/renderer/ibl.hpp>
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/material.hpp>
@@ -381,10 +382,12 @@ std::shared_ptr<rd::Texture> solidTexture(Device &device, std::array<std::uint8_
     return texture(device, 1, 1, format, px, rd::FilterMode::kNearest);
 }
 
-std::size_t warningsContaining(std::uint64_t since, const std::string &text)
+// Avertissements gardés qui contiennent `text`, répétitions comprises : un message identique à un autre récent est regroupé avec lui
+// (Logger, kDuplicateSearchDepth) ; on compare donc deux totaux plutôt que les messages ajoutés depuis un numéro d'ordre.
+std::size_t warningsContaining(const std::string &text)
 {
     std::size_t count = 0;
-    for (const auto &r : orosmo::core::Logger::RecordsSince(since))
+    for (const auto &r : orosmo::core::Logger::RecordsSince(0))
         if (r.level == orosmo::core::LogLevel::L_WARNING && r.message.find(text) != std::string::npos)
             count += r.repetition;
     return count;
@@ -928,12 +931,13 @@ void main()
                 rd::PbrShaderCache cache(*scene.library, shaderDir());
                 CHECK(cache.sampledTextureLimit() == deviceLimit);
                 cache.setSampledTextureLimit(limit);
-                const std::uint64_t since = orosmo::core::Logger::LastSequence();
+                const std::size_t limitWarnings = warningsContaining("maxSampledTexturesPerStage");
+                const std::size_t removedWarnings = warningsContaining(removed);
                 const auto px = renderWith(cache, full);
                 (void)renderWith(cache, full);
                 CHECK(px == *expected); // même image que le matériau sans ces cartes
-                CHECK(warningsContaining(since, "maxSampledTexturesPerStage") == 1);
-                CHECK(warningsContaining(since, removed) == 1);
+                CHECK(warningsContaining("maxSampledTexturesPerStage") == limitWarnings + 1);
+                CHECK(warningsContaining(removed) == removedWarnings + 1);
             }
             // À la limite du périphérique, rien n'est retiré : l'image change avec la normale du vernis et la parallaxe.
             CHECK(renderWith(unlimited, full) != withoutNormal);
@@ -1086,6 +1090,86 @@ void main()
             scene.gpu.expectNoValidationErrors();
         }
     }
+    // Le vernis et le tissu reçoivent l'IBL comme la base : environnement uniforme L, carré face à la caméra (n·v = 1), base noire.
+    // Vernis : base × (1 − 0,04) + 0,04 × L × (A + B) de la table BRDF ; tissu : base × (1 − E) + L × E (irradiance uniforme = L).
+    TEST_CASE("M10bis-L8 clearcoat and sheen receive the IBL environment like the base (uniform environment, CPU expectation)")
+    {
+        constexpr float kRadiance = 4.0f, kCoatRoughness = 0.1f, kSheenRoughness = 0.5f;
+        rd::IblSettings settings;
+        settings.cubeSize = 16;
+        settings.mipLevels = 3;
+        settings.samples = 32;
+        settings.brdfLutSize = 32;
+        const std::vector<glm::vec2> lut = rd::computeBrdfLut(settings.brdfLutSize);
+        const auto lutSum = [&](float nDotV, float roughness)
+        {
+            const auto index = [&](float t) { return std::min(static_cast<std::uint32_t>(t * float(settings.brdfLutSize)), settings.brdfLutSize - 1); };
+            const glm::vec2 ab = lut[std::size_t{index(roughness)} * settings.brdfLutSize + index(nDotV)];
+            return ab.x + ab.y;
+        };
+        FOR_EACH_BACKEND(backend)
+        {
+            Scene scene(backend, 8);
+            REQUIRE(scene.gpu.device);
+            auto feature = rd::IblFeature::create(*scene.gpu.device, *scene.library, *scene.pipelines, shaderDir(), settings);
+            INFO((feature ? std::string() : feature.error().message));
+            REQUIRE(feature.has_value());
+            auto added = scene.renderer->addFeature(std::move(*feature));
+            REQUIRE(added.has_value());
+            auto *ibl = static_cast<rd::IblFeature *>(*added);
+            REQUIRE(ibl->setEnvironment(rd::uniformEquirect(glm::vec3(kRadiance), 32, 16)).has_value());
+            as::TextureCache textures(*scene.gpu.device);
+            rd::PbrShaderCache shaders(*scene.library, shaderDir());
+            const auto centre = [&](const std::string &key, std::optional<as::ClearcoatData> clearcoat, std::optional<as::SheenData> sheen)
+            {
+                as::Model m;
+                as::MeshPrimitive p;
+                p.positions = {{-3, -3, -1}, {3, -3, -1}, {3, 3, -1}, {-3, 3, -1}};
+                p.normals.assign(4, orosmo::core::Vec3(0, 0, 1));
+                p.uv0 = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+                p.indices = {0, 1, 2, 0, 2, 3};
+                p.material = 0;
+                m.meshes.push_back({"quad", {p}});
+                as::MaterialData mat;
+                mat.name = key;
+                mat.baseColorFactor = {0, 0, 0, 1};
+                mat.metallicFactor = 0.0f;
+                mat.roughnessFactor = 1.0f;
+                mat.clearcoat = std::move(clearcoat);
+                mat.sheen = std::move(sheen);
+                m.materials.push_back(mat);
+                m.nodes.resize(1);
+                m.nodes[0].mesh = 0;
+                m.scenes.push_back({"s", {0}});
+                m.defaultScene = 0;
+                as::RenderModelOptions options;
+                options.sourceKey = key;
+                options.extraDefines = rd::iblDefines();
+                as::RenderModel model = tests::valueOf(as::RenderModel::create(*scene.gpu.device, m, textures, shaders, scene.defaults, options));
+                const std::vector<std::uint8_t> px = scene.render(model);
+                return double(px[(4 * 8 + 4) * 4]) / 255.0;
+            };
+            const double base = centre("base", std::nullopt, std::nullopt);
+            as::ClearcoatData coat;
+            coat.factor = 1.0f;
+            coat.roughnessFactor = kCoatRoughness;
+            const double coated = centre("coat", coat, std::nullopt);
+            as::SheenData sheen;
+            sheen.colorFactor = {1.0f, 1.0f, 1.0f};
+            sheen.roughnessFactor = kSheenRoughness;
+            const double sheened = centre("sheen", std::nullopt, sheen);
+            const double expectedCoat = base * 0.96 + 0.04 * kRadiance * lutSum(1.0f, kCoatRoughness);
+            const double e = ref::sheenAlbedoFit(1.0, kSheenRoughness);
+            const double expectedSheen = base * (1.0 - e) + kRadiance * e;
+            MESSAGE(std::string(tests::backendName(backend)), ": base ", base * 255.0, ", clearcoat ", coated * 255.0, " (expected ", expectedCoat * 255.0,
+                    "), sheen ", sheened * 255.0, " (expected ", expectedSheen * 255.0, ") /255");
+            CHECK(coated > base + 20.0 / 255.0);
+            CHECK(std::abs(coated - expectedCoat) <= 4.0 / 255.0);
+            CHECK(std::abs(sheened - expectedSheen) <= 4.0 / 255.0);
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
     // Coût indicatif (GPU partagé : aucun seuil) et images avant / après à la même caméra (OROSMO_TEST_DUMP=<dossier>).
     TEST_CASE("M10bis-L8 indicative GPU cost of each extension, and before / after pictures with OROSMO_TEST_DUMP")
     {
@@ -1174,6 +1258,7 @@ void main()
                 }
                 rd::MeshBuilder plane(rd::MeshLayout::kPbr);
                 plane.addPlane({4.0f, 4.0f});
+                s.lights->setAmbientLight({1, 1, 1}, 0.8f); // sol sans normale propre : l'ambiante rend les briques lisibles
                 s.camera.setPosition({0.0f, 1.6f, 1.6f});
                 s.camera.lookAt({0.0f, 0.0f, -0.4f});
                 for (const Variant &v : {variants[0], variants[4]})
