@@ -1219,6 +1219,20 @@ Keeper::Arguments Keeper::takeOptions(Game &game)
             ++i;
             continue;
         }
+        if (i > 0 && arg == "--list-scenes") // M10 L7b : read by `run` and `attach` (`Game::readBakeOptions`)
+            continue;
+        if (i > 0 && arg == "--bake-scene") // M10 L7b : the scene, read by `Game::readBakeOptions` ; the application bakes
+        {
+            if (i + 1 >= game.argc_ || game.argv_[i + 1] == nullptr || std::string_view(game.argv_[i + 1]).empty())
+            {
+                out.error = "missing value for --bake-scene (a scene)";
+                return out;
+            }
+            ++i;
+            static char bakeLighting[] = "--bake-lighting";
+            r.arguments.push_back(bakeLighting);
+            continue;
+        }
         if (i > 0 && (arg == "--help" || arg == "-h"))
             out.help = true;
         r.arguments.push_back(argument);
@@ -1254,7 +1268,10 @@ void Keeper::printHelp()
                  "  --test-new-scenes            the same, only the scenes never analysed (no file) (make release)\n"
                  "  --relearn SCENE|all          debug and dev builds: the next end of SCENE (of every scene played) replaces\n"
                  "                               what was learned for it, even when little changed\n"
-                 "  --check-preload              final build, no window: names the scenes never analysed, then quits\n";
+                 "  --check-preload              final build, no window: names the scenes never analysed, then quits\n"
+                 "  --list-scenes                names the scenes of the game, then quits (orosmo bake)\n"
+                 "  --bake-scene SCENE           --bake-lighting, SCENE first: bakes its file (Scene::bakedLighting), then quits ;\n"
+                 "                               fails if it declares none (orosmo bake runs it for each scene)\n";
 }
 
 } // namespace detail

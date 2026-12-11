@@ -5,7 +5,7 @@
 // les paramètres.
 //
 // Disposition du groupe 1 (shaders/rhi/mesh_pbr.frag) : 0 couleur de base (sRGB), 1 métal/rugosité (B = métal, G = rugosité),
-// 2 normale (espace tangent), 3 occlusion (R), 4 émission (sRGB), 5 bloc `MaterialBlock` (std140), 6 et 7 ombres (ShadowFeature).
+// 2 normale (espace tangent), 3 occlusion (R), 4 émission (sRGB), 5 bloc `MaterialBlock` (std140), 6 à 8 ombres (ShadowFeature).
 // La couleur de base est à la liaison 0 comme dans la variante texturée de mesh.frag : les modes de debug (REN-35) la lisent.
 #pragma once
 
@@ -56,7 +56,7 @@ enum PbrFeature : std::uint32_t
     kPbrAlphaBlend = 1u << 6, // alpha de la couleur de base écrit dans la sortie (mélange par le pipeline)
     kPbrDoubleSided = 1u << 7, // normale retournée sur les faces arrière
     kPbrUnlit = 1u << 8,       // KHR_materials_unlit : couleur de base seule
-    kPbrShadows = 1u << 9,     // récepteur d'ombres (liaisons 6 et 7)
+    kPbrShadows = 1u << 9,     // récepteur d'ombres (liaisons 6 à 8)
 };
 
 // Définitions de préprocesseur d'une combinaison (OROSMO_PBR_*), dans un ordre stable.

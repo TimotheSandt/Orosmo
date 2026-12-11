@@ -580,6 +580,18 @@ class Entity : public orosmo::scene::Entity
     // Lights : what it gives to the baked lighting (see `LightMode`). Realtime by default. A Baked light keeps lighting in real
     // time while no baked lighting is loaded. Else refused (logged).
     Entity setLightMode(LightMode mode) const;
+    // M10 L7d : a Baked or Mixed light that follows a known path (the same each time ; back and forth too), like Blender's Follow
+    // Path constraint or Unity's SplineAnimate. `points` : a polyline, gone along at a constant speed (in the frame of
+    // `setPosition`). The bake (`--bake-lighting`, `orosmo bake`) puts the light at `keyframes` places along it (2 to 64 :
+    // t = 0, 1 / (keyframes - 1)… 1) and writes one file each, named from `Scene::bakedLighting` (`room.oglight` : `room.k0.oglight`,
+    // `room.k1.oglight`…) ; the other lights stay where they are. In the game, `setPathPosition(t)` puts the light at t and the
+    // baked lighting is the blend of the two nearest keyframes. One per scene (another light : the path moves to it). The light
+    // is put at the start of the path. Refused (logged) : fewer than 2 points, a path of no length, keyframes out of range.
+    Entity setBakedPath(std::vector<Position> points, int keyframes = 5) const;
+    // M10 L7d : where the light is on its baked path : t from 0 (its first point) to 1 (its last), clamped. The light is put there
+    // and the baked lighting blended between the two nearest keyframes (the next picture). The same t always gives the same
+    // light, going or coming back. Ignored during the bake (the bake places the light).
+    Entity setPathPosition(float t) const;
 
     // ── Group (see `Group`) ──
     // The group of the object (an empty `Group` when it is in none).
@@ -1756,6 +1768,8 @@ class Scene
     void setLightSize(Entity light, float width, float height); // `Entity::setLightSize`
     void setTwoSided(Entity light, bool twoSided);              // `Entity::setTwoSided`
     void setLightMode(Entity light, LightMode mode);            // `Entity::setLightMode` (M10 L7)
+    void setBakedPath(Entity light, std::vector<Position> points, int keyframes = 5); // `Entity::setBakedPath` (M10 L7d)
+    void setPathPosition(Entity light, float t);                                      // `Entity::setPathPosition` (M10 L7d)
     void placeCamera(Vec3 position, Vec3 lookingAt);
     // M10 L6 : where light bounces, with `game.enableGlobalIllumination()` (Blender's Irradiance Volume, Unity's Light Probe Group
     // and Adaptive Probe Volumes, Godot's VoxelGI / LightmapGI, Unreal's Volumetric Lightmap). The box from `from` to `to` is filled
@@ -1775,7 +1789,8 @@ class Scene
     // `irradianceVolume` and `reflectionProbe` comes from it, without any capture (no compute shaders needed ; the shapes are
     // drawn one by one, G975) ; the `LightMode::Baked` lights no longer light nor cast shadows each picture. The file is made by
     // the program itself, run with `--bake-lighting` (Unity's Generate Lighting, Unreal's Build Lighting) : the first scene is
-    // baked, the file written, then the program stops. Missing file : a warning, and the lights and the probes behave as
+    // baked, the file written, then the program stops ; `--bake-scene NAME` bakes NAME ; `orosmo bake` (in the project) bakes
+    // every scene that declares a file, one run each (M10 L7b). Missing file : a warning, and the lights and the probes behave as
     // without it (with `enableGlobalIllumination`, the light bounces in real time). Empty : none.
     void bakedLighting(std::string file);
 
@@ -2288,11 +2303,13 @@ class Game
     template <class T> void publish(T value) { board_.publish(std::move(value)); }
     template <class T> T read() const { return board_.read<T>(); }
 
-    // Runs the game from `firstScene` until `quit` or the window closes. Returns the exit code for `main`.
+    // Runs the game from `firstScene` until `quit` or the window closes. Returns the exit code for `main`. M10 L7b : the launch
+    // option `--bake-scene NAME` starts NAME instead, with `--bake-lighting` ; `--list-scenes` names the scenes and quits.
     int run(const std::string &firstScene);
 
     // For tests and for programs that drive their own loop : installs the game on an application (which must outlive the frames),
-    // starts `firstScene`. `detach` stops the scene ; call it before destroying the application.
+    // starts `firstScene` (or the scene of `--bake-scene`, M10 L7b). `detach` stops the scene ; call it before destroying the
+    // application.
     orosmo::core::Result<> attach(orosmo::app::Application &application, const std::string &firstScene);
     void detach();
     const orosmo::app::ApplicationSettings &settings() const noexcept { return settings_; }
@@ -2790,6 +2807,13 @@ class Game
     std::uint64_t giRevision_ = 0;             // and their revision
     std::vector<std::uint32_t> giReflections_; // the probes given (ids of the renderer)
     void applyGlobalIllumination(Scene &scene);
+    // M10 L7b : `--bake-scene NAME` (the scene baked : the first scene, with --bake-lighting) and `--list-scenes` (the names, then
+    // quit), read from the launch options by `run` and `attach` ; `orosmo bake` runs the game with them.
+    std::string bakeScene_;
+    bool listScenes_ = false;
+    void readBakeOptions();
+    void listScenes() const;
+    void checkBakeScene(); // each picture : the scene to bake declares no file : the run fails (`@@ors bake-none`)
     bool shapesAlone() const;         // drawn one by one : auxiliary outputs (G692) or global illumination (its captures)
     void prepareShapes(Scene &owner); // API-26 : warm-up of the shapes, before `start`
 

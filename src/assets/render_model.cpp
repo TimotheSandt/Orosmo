@@ -313,6 +313,15 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
         data.vertices = pbrVertices(prim);
         data.indices = prim.indices;
         data.attributeSizes.assign(renderer::kPbrVertexAttributeSizes.begin(), renderer::kPbrVertexAttributeSizes.end());
+        // M10 L7c-1 : TEXCOORD_1 (UV2 des lightmaps) jusqu'au GPU, dans le second flux de sommets ; les 16 flottants ne changent pas.
+        if (prim.uv1.size() == prim.positions.size())
+        {
+            data.lightmapUvs.reserve(prim.uv1.size() * 2);
+            for (const core::Vec2 &uv : prim.uv1)
+            {
+                data.lightmapUvs.insert(data.lightmapUvs.end(), {uv.x, uv.y});
+            }
+        }
         data.name = options.sourceKey + "." + model.meshes[m].name + "." + std::to_string(p) + suffix;
         if (options.skinnable && !prim.joints.empty())
         {

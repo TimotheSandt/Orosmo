@@ -194,9 +194,9 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .vcpkg-archives
-          key: vcpkg-archives-${{ matrix.cache_id }}-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-archives-${{ matrix.cache_id }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-${{ github.run_id }}
           restore-keys: |
-            vcpkg-archives-${{ matrix.cache_id }}-${{ hashFiles('vcpkg.json') }}-
+            vcpkg-archives-${{ matrix.cache_id }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-
             vcpkg-archives-${{ matrix.cache_id }}-
 
       # ── Install vcpkg dependencies ─────────────────────────────────────────────
@@ -226,7 +226,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .vcpkg-archives
-          key: vcpkg-archives-${{ matrix.cache_id }}-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-archives-${{ matrix.cache_id }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}-${{ github.run_id }}
 
       # ── Link the apt packages into vcpkg_installed/ (Linux) ────────────────────────────────────
       # `make -f mk/engine.mk` bypasses the root Makefile, which is what normally runs this script; without it

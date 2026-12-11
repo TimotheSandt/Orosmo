@@ -25,7 +25,9 @@
 #include <orosmo/ui/ui.hpp>
 #include <orosmo/ui/window_input.hpp>
 
+#include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <chrono>
 #include <cstdlib>
 #include <iostream>
@@ -163,6 +165,21 @@ core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const
         }
         else if (arg == "--bake-lighting")
             settings.bakeLighting = true;
+        else if (arg == "--bake-quality")
+        {
+            auto text = value();
+            if (!text)
+                return std::unexpected(text.error());
+            if (*text == "low")
+                settings.bakeQuality = BakeQuality::kLow;
+            else if (*text == "medium")
+                settings.bakeQuality = BakeQuality::kMedium;
+            else if (*text == "high")
+                settings.bakeQuality = BakeQuality::kHigh;
+            else
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "invalid value for --bake-quality (low, medium or high): " + std::string(*text));
+        }
         else if (arg == "--capture")
         {
             auto text = value();
@@ -183,14 +200,74 @@ std::string usage(std::string_view program)
     std::ostringstream out;
     out << "Usage: " << program
         << " [--api vulkan|opengl] [--strict-backend] [--headless] [--size WxH] [--frames N] [--capture DIR] [--capture-frames N]"
-           " [--bake-lighting] [--help]\n"
+           " [--bake-lighting] [--bake-quality low|medium|high] [--help]\n"
            "  --api             graphics API (default: Vulkan, falling back to OpenGL if it cannot start)\n"
            "  --strict-backend  no fallback: fail if the requested API cannot start\n"
            "  --headless        no window (off-screen rendering; a GPU is still needed)\n"
            "  --frames N        stop after N frames\n"
            "  --capture DIR     after --capture-frames frames (default 3), write DIR/scene.png and DIR/ui.png, then stop\n"
-           "  --bake-lighting   bake the global illumination of the scene into its baked lighting file, then stop\n";
+           "  --bake-lighting   bake the global illumination of the scene into its baked lighting file, then stop\n"
+           "  --bake-quality Q  bounces and capture size of the bake: low (2, 16), medium (4, 32, default), high (8, 64)\n";
     return out.str();
+}
+
+renderer::GiBakeSettings bakeSettings(BakeQuality quality)
+{
+    renderer::GiBakeSettings settings;
+    if (quality == BakeQuality::kLow)
+    {
+        settings.bounces = 2;
+        settings.captureResolution = 16;
+    }
+    else if (quality == BakeQuality::kHigh)
+    {
+        settings.bounces = 8;
+        settings.captureResolution = 64;
+    }
+    return settings;
+}
+
+// M10 L7d : chemin d'une lumière (keyframed bake), parcouru à vitesse constante.
+core::Result<> BakedLightPath::validate() const
+{
+    if (points.size() < 2)
+        return makeError(ErrorCode::kInvalidArgument, "baked light path: 2 points at least");
+    double length = 0.0;
+    for (std::size_t i = 0; i < points.size(); ++i)
+    {
+        if (!std::isfinite(points[i].x) || !std::isfinite(points[i].y) || !std::isfinite(points[i].z))
+            return makeError(ErrorCode::kInvalidArgument, "baked light path: point " + std::to_string(i) + " is not finite");
+        if (i > 0)
+            length += glm::length(points[i] - points[i - 1]);
+    }
+    if (!(length > 0.0) || !std::isfinite(length))
+        return makeError(ErrorCode::kInvalidArgument, "baked light path: the path has no length");
+    if (keyframes < 2 || keyframes > renderer::kMaxBakedKeyframes)
+        return makeError(ErrorCode::kInvalidArgument, "baked light path: 2 to " + std::to_string(renderer::kMaxBakedKeyframes) +
+                                                          " keyframes, not " + std::to_string(keyframes));
+    return {};
+}
+
+core::DVec3 BakedLightPath::positionAt(double t) const noexcept { return pathPosition(points, t); }
+
+core::DVec3 pathPosition(std::span<const core::DVec3> points, double t) noexcept
+{
+    if (points.empty())
+        return core::DVec3(0.0);
+    double length = 0.0;
+    for (std::size_t i = 1; i < points.size(); ++i)
+        length += glm::length(points[i] - points[i - 1]);
+    if (!(length > 0.0) || !std::isfinite(length) || std::isnan(t))
+        return points.front();
+    double left = std::clamp(t, 0.0, 1.0) * length;
+    for (std::size_t i = 1; i < points.size(); ++i)
+    {
+        const double segment = glm::length(points[i] - points[i - 1]);
+        if (left <= segment && segment > 0.0)
+            return points[i - 1] + (points[i] - points[i - 1]) * (left / segment);
+        left -= segment;
+    }
+    return points.back();
 }
 
 // ── Application ────────────────────────────────────────────────────────────────
@@ -229,6 +306,20 @@ struct Application::Impl
     std::uint32_t bakeFrames = 0;
     bool bakeOk = true;
     bool bakeAttempted = false;
+    // M10 L7d : keyframed bake en cours (`bakeLighting(file, settings, path)`) : keyframe cuite (ou à cuire), images à attendre
+    // après avoir posé la lumière, réglages et fichier déclaré (chaque keyframe va dans `bakedKeyframePath(bakeBase, k)`).
+    std::optional<BakedLightPath> bakePath;
+    std::uint32_t bakeKeyframe = 0;
+    std::uint32_t bakeSettle = 0;
+    renderer::GiBakeSettings bakePathSettings{};
+    std::filesystem::path bakeBase;
+    // M10 L7d : keyframes chargées (`loadBakedLighting(file, keyframes)`), sondes de reflet qui les reçoivent, position sur le
+    // chemin, blend courant (réutilisé), t déjà envoyé au plugin.
+    std::vector<renderer::BakedLighting> keyframes;
+    std::vector<renderer::GiFeature::ReflectionProbeId> keyframeProbes;
+    renderer::BakedLighting blended;
+    float blendT = 0.0f;
+    bool blendDirty = false;
     bool giDynamic = true; // l'éclairage global a été demandé avec des captures (sinon : données cuites seulement)
 
     std::unique_ptr<ui::TextRenderer> text;
@@ -289,6 +380,7 @@ struct Application::Impl
         font.reset();
         text.reset();
         bake.reset();   // M10 L7 : rend ses réglages à l'éclairage global et leur état aux lumières
+        bakePath.reset();
         system.reset(); // retire ses casters du plugin d'ombres
         resources.animatedModels.clear();
         resources.meshes.clear();
@@ -522,7 +614,62 @@ struct Application::Impl
             return makeError(saved.error().code, "bakeLighting: " + saved.error().message);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bakeStarted).count();
         LOG_INFO("Baked lighting written to ", bakeFile.string(), " (", bakeFrames, " frames, ", static_cast<long long>(ms), " ms)");
+        // M10 L7b : `orosmo bake` (ORS_PROGRESS=1) lit le fichier écrit sur la sortie standard ; une ligne par fichier.
+        if (const char *progress = std::getenv("ORS_PROGRESS"); progress != nullptr && std::string_view(progress) == "1")
+        {
+            std::error_code absoluteError;
+            const std::filesystem::path shown = std::filesystem::absolute(bakeFile, absoluteError);
+            std::cout << "@@ors baked " << static_cast<long long>(ms) << ' ' << (absoluteError ? bakeFile : shown).string() << std::endl;
+        }
         return {};
+    }
+
+    // M10 L7d : pose la lumière du chemin à la keyframe `k` ; la cuisson commence `kKeyframeSettleFrames` images plus tard (la
+    // lumière déplacée est envoyée, ses ombres refaites).
+    static constexpr std::uint32_t kKeyframeSettleFrames = 2;
+    void placeKeyframe(std::uint32_t k)
+    {
+        const BakedLightPath &path = *bakePath;
+        const double t = static_cast<double>(k) / static_cast<double>(path.keyframes - 1);
+        (void)simulation->world().setPositionNow(path.light, path.positionAt(t));
+        bakeKeyframe = k;
+        bakeSettle = kKeyframeSettleFrames;
+        bakeFile = renderer::bakedKeyframePath(bakeBase, k);
+    }
+
+    // M10 L7d : une image du keyframed bake sans cuisson en cours : attente, puis cuisson de la keyframe posée.
+    core::Result<> stepKeyframes()
+    {
+        if (bakeSettle > 0)
+        {
+            --bakeSettle;
+            return {};
+        }
+        auto started = renderer::GiBake::begin(*gi, system->lights(), bakePathSettings);
+        if (!started)
+            return makeError(started.error().code, "bakeLighting: keyframe " + std::to_string(bakeKeyframe) + ": " + started.error().message);
+        bake.emplace(std::move(*started));
+        bakeStarted = std::chrono::steady_clock::now();
+        bakeFrames = 0;
+        return {};
+    }
+
+    // M10 L7d : keyframes chargées : blend de t renvoyé au plugin quand t a changé.
+    void applyBlend()
+    {
+        if (!blendDirty || keyframes.empty() || gi == nullptr || bake)
+            return;
+        blendDirty = false;
+        const renderer::KeyframeBlend k = renderer::keyframeBlend(blendT, static_cast<std::uint32_t>(keyframes.size()));
+        core::Result<> r = renderer::blendBakedLighting(keyframes[k.first], keyframes[k.second], k.weight, blended);
+        if (r)
+            r = renderer::updateBakedLighting(*gi, keyframeProbes, blended);
+        if (!r)
+        {
+            LOG_WARNING("baked lighting keyframes: ", r.error().message, " (the blend stops)");
+            keyframes.clear();
+            keyframeProbes.clear();
+        }
     }
 
     // M10 L6 : l'éclairage global est enregistré après les ombres (ses captures lisent l'atlas de l'image) et avant les réflexions
@@ -797,7 +944,7 @@ bool Application::run()
         impl_->captureOk = false;
     }
     // M10 L7 : boucle arrêtée pendant une cuisson demandée par --bake-lighting : fichier non écrit, échec.
-    if (ok && impl_->bakeOk && impl_->settings.bakeLighting && (impl_->bake || !impl_->bakeAttempted))
+    if (ok && impl_->bakeOk && impl_->settings.bakeLighting && (impl_->bake || impl_->bakePath || !impl_->bakeAttempted))
     {
         const std::string message = "--bake-lighting: the loop stopped before the baked lighting was written";
         LOG_ERROR(1, message);
@@ -805,6 +952,7 @@ bool Application::run()
         impl_->bakeOk = false;
     }
     impl_->bake.reset();
+    impl_->bakePath.reset();
     return ok && impl_->captureOk && impl_->bakeOk;
 }
 
@@ -918,6 +1066,7 @@ core::Result<bool> Application::frame()
         (*std::shared_ptr(s.onUi))(*this, time);
 
     // 5. Rendu.
+    s.applyBlend(); // M10 L7d : keyframes de l'éclairage cuit, si t a changé
     auto backbuffer = s.device->beginFrame();
     if (!backbuffer)
     {
@@ -997,12 +1146,32 @@ core::Result<bool> Application::frame()
         ++s.bakeFrames;
         if (s.bake->update())
         {
-            if (auto written = s.finishBake(); !written)
+            auto written = s.finishBake();
+            if (!written)
             {
                 LOG_ERROR(1, written.error().message);
                 std::cerr << written.error().message << '\n';
                 s.bakeOk = false;
             }
+            // M10 L7d : keyframe suivante, ou fin du keyframed bake.
+            if (written && s.bakePath && s.bakeKeyframe + 1 < s.bakePath->keyframes)
+                s.placeKeyframe(s.bakeKeyframe + 1);
+            else
+            {
+                s.bakePath.reset();
+                if (cfg.bakeLighting)
+                    s.quit = true;
+            }
+        }
+    }
+    else if (s.bakePath)
+    {
+        if (auto stepped = s.stepKeyframes(); !stepped)
+        {
+            LOG_ERROR(1, stepped.error().message);
+            std::cerr << stepped.error().message << '\n';
+            s.bakeOk = false;
+            s.bakePath.reset();
             if (cfg.bakeLighting)
                 s.quit = true;
         }
@@ -1175,6 +1344,9 @@ void Application::removeGlobalIllumination()
     if (impl_->gi == nullptr || !impl_->scene)
         return;
     impl_->bake.reset(); // M10 L7 : la cuisson en cours s'arrête (rien n'est écrit)
+    impl_->bakePath.reset();
+    impl_->keyframes.clear();
+    impl_->keyframeProbes.clear();
     impl_->scene->removeFeature(renderer::GiFeature::kName);
     impl_->gi = nullptr;
 }
@@ -1200,12 +1372,60 @@ core::Result<std::vector<std::uint32_t>> Application::loadBakedLighting(const st
     auto ids = renderer::applyBakedLighting(*s.gi, &s.system->lights(), *data);
     if (!ids)
         return makeError(ids.error().code, file.string() + ": " + ids.error().message);
+    s.keyframes.clear(); // M10 L7d : un fichier seul remplace les keyframes
+    s.keyframeProbes.clear();
     return std::vector<std::uint32_t>(ids->begin(), ids->end());
 }
+
+core::Result<std::vector<std::uint32_t>> Application::loadBakedLighting(const std::filesystem::path &file, std::uint32_t keyframes)
+{
+    Impl &s = *impl_;
+    if (!s.scene || !s.system)
+        return makeError(ErrorCode::kInvalidArgument, "loadBakedLighting: the application is not running");
+    if (s.bake || s.bakePath)
+        return makeError(ErrorCode::kBusy, "loadBakedLighting: a bake is running");
+    auto data = renderer::loadBakedLightingKeyframes(file, keyframes);
+    if (!data)
+        return std::unexpected(data.error());
+    if (s.gi == nullptr)
+    {
+        renderer::GiSettings frozen;
+        frozen.dynamicUpdates = false; // données cuites seulement : aucune capture, pas besoin du compute
+        if (auto added = s.addGlobalIllumination(frozen); !added)
+            return std::unexpected(added.error());
+    }
+    const renderer::KeyframeBlend k = renderer::keyframeBlend(s.blendT, keyframes);
+    renderer::BakedLighting first;
+    if (auto blended = renderer::blendBakedLighting((*data)[k.first], (*data)[k.second], k.weight, first); !blended)
+        return makeError(blended.error().code, file.string() + ": " + blended.error().message);
+    auto ids = renderer::applyBakedLighting(*s.gi, &s.system->lights(), first);
+    if (!ids)
+        return makeError(ids.error().code, file.string() + ": " + ids.error().message);
+    s.keyframes = std::move(*data);
+    s.keyframeProbes = *ids;
+    s.blended = std::move(first);
+    s.blendDirty = false;
+    return std::vector<std::uint32_t>(ids->begin(), ids->end());
+}
+
+void Application::setBakedLightingBlend(float t) noexcept
+{
+    if (std::isnan(t))
+        return;
+    const float clamped = std::clamp(t, 0.0f, 1.0f);
+    if (clamped == impl_->blendT)
+        return;
+    impl_->blendT = clamped;
+    impl_->blendDirty = true;
+}
+float Application::bakedLightingBlend() const noexcept { return impl_->blendT; }
+std::uint32_t Application::bakedKeyframes() const noexcept { return static_cast<std::uint32_t>(impl_->keyframes.size()); }
 
 void Application::clearBakedLighting()
 {
     Impl &s = *impl_;
+    s.keyframes.clear(); // M10 L7d
+    s.keyframeProbes.clear();
     if (s.system)
         s.system->lights().setBakedLighting(renderer::BakedLightingState::kNone);
     if (s.gi == nullptr || s.bake)
@@ -1217,12 +1437,15 @@ void Application::clearBakedLighting()
         LOG_WARNING("clearBakedLighting: ", r.error().message);
 }
 
-core::Result<> Application::bakeLighting(const std::filesystem::path &file) { return bakeLighting(file, renderer::GiBakeSettings{}); }
+core::Result<> Application::bakeLighting(const std::filesystem::path &file)
+{
+    return bakeLighting(file, bakeSettings(impl_->settings.bakeQuality));
+}
 
 core::Result<> Application::bakeLighting(const std::filesystem::path &file, const renderer::GiBakeSettings &settings)
 {
     Impl &s = *impl_;
-    if (s.bake)
+    if (s.bake || s.bakePath)
         return makeError(ErrorCode::kBusy, "bakeLighting: a bake is already running");
     if (s.gi == nullptr || !s.system)
         return makeError(ErrorCode::kUnsupported, "bakeLighting: no global illumination (enableGlobalIllumination first)");
@@ -1245,7 +1468,35 @@ core::Result<> Application::bakeLighting(const std::filesystem::path &file, cons
     return {};
 }
 
-bool Application::bakingLighting() const noexcept { return impl_->bake.has_value(); }
+core::Result<> Application::bakeLighting(const std::filesystem::path &file, const renderer::GiBakeSettings &settings,
+                                         const BakedLightPath &path)
+{
+    Impl &s = *impl_;
+    if (s.bake || s.bakePath)
+        return makeError(ErrorCode::kBusy, "bakeLighting: a bake is already running");
+    if (s.gi == nullptr || !s.system)
+        return makeError(ErrorCode::kUnsupported, "bakeLighting: no global illumination (enableGlobalIllumination first)");
+    if (!s.gi->canCapture())
+        return makeError(ErrorCode::kUnsupported, "bakeLighting: this device cannot capture probes (no compute shaders)");
+    if (auto valid = path.validate(); !valid)
+        return valid;
+    const LightComponent *light = std::as_const(s.simulation->world()).get(path.light, s.system->types().light);
+    if (light == nullptr)
+        return makeError(ErrorCode::kInvalidArgument, "bakeLighting: the light of the path is not a light (no LightComponent)");
+    if (light->lightMode == renderer::LightBakeRole::kNone)
+        return makeError(ErrorCode::kInvalidArgument,
+                         "bakeLighting: the light of the path is Realtime: nothing of it is baked (make it Baked or Mixed)");
+    s.bakePath = path;
+    s.bakePathSettings = settings;
+    s.bakePathSettings.startEmpty = true; // keyframes indépendantes l'une de l'autre
+    s.bakeBase = file;
+    s.bakeAttempted = true;
+    s.placeKeyframe(0);
+    LOG_INFO("Baking the lighting into ", path.keyframes, " keyframes of ", file.string(), " (a light on a path)");
+    return {};
+}
+
+bool Application::bakingLighting() const noexcept { return impl_->bake.has_value() || impl_->bakePath.has_value(); }
 bool Application::bloomActive() const noexcept { return impl_->bloomOn; }
 bool Application::animationsPaused() const noexcept { return impl_->animationsPaused; }
 

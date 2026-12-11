@@ -12,6 +12,7 @@
     "nlohmann-json",
     "spirv-cross",
     "meshoptimizer",
+    "xatlas",
     "miniaudio",
     "volk",
     "vulkan-memory-allocator",

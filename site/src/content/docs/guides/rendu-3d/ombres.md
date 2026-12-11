@@ -230,14 +230,21 @@ projecteurs, lumières ponctuelles et lumières de surface. Éteint par défaut 
 rd::ShadowSettings settings;
 settings.softShadows = true;      // pénombre variable
 settings.softSamples = 16;        // échantillons du filtre (4 à 64)
-settings.softSearchSamples = 8;   // échantillons de la recherche des bloqueurs (4 à 32), cinq comparaisons chacun
+settings.softSearchSamples = 8;   // échantillons de la recherche des bloqueurs (4 à 32), une lecture de profondeur chacun
 settings.softMaxRadius = 8.0f;    // rayon maximal du flou, en texels de l'atlas (1 à 32)
 shadows->setSettings(settings);
 
 // Taille de la source, par lumière (noms d'Unreal) : rayon en mètres, angle apparent du soleil en degrés.
 shadows->setLightParams(lampe, {.sourceRadius = 0.3f});   // ampoule de 30 cm de rayon
+shadows->setLightParams(veilleuse, {.sourceRadius = 0.02f}); // autre ponctuelle : sa propre taille, 2 cm
 shadows->setLightParams(soleil, {.sourceAngle = 2.0f});   // soleil voilé, 2° de diamètre apparent
 ```
+
+La taille se règle **par lumière** (l'index de `setLightParams`) : deux ponctuelles, deux projecteurs ou deux rectangles ont
+chacun la leur, et une lumière sans réglage garde la taille par défaut de son type. `setLightParams` remplace tous les réglages
+d'ombre de la lumière : pour ne changer que la taille, partir de `shadows->lightParams(index)`. Dans l'API simple, c'est la même
+chose par entité : `lampe.setSourceRadius(0.3f)`, `soleil.setSourceAngle(2.0f)` (voir la
+[référence de l'API simple](/reference/api-simple/)).
 
 | Lumière | Taille par défaut | Réglage |
 |---|---|---|
@@ -245,15 +252,18 @@ shadows->setLightParams(soleil, {.sourceAngle = 2.0f});   // soleil voilé, 2° 
 | Ponctuelle, projecteur | 0,1 m de rayon | `sourceRadius` (m) |
 | Rectangle, disque | sa vraie taille (un rectangle compte comme le disque de même aire) | `sourceRadius` la remplace |
 
-`0` donne une ombre nette. Le shader cherche d'abord les objets qui font de l'ombre autour du point (s'il n'y en a aucun, le point
-est éclairé et le calcul s'arrête), estime la largeur de la pénombre qu'ils donnent, puis floute l'ombre de cette largeur, au moins
+`0` donne une ombre nette. Le shader cherche d'abord les objets qui font de l'ombre autour du point, en lisant la profondeur de
+l'atlas (s'il n'y en a aucun, le point est éclairé et le calcul s'arrête) ; la **profondeur moyenne** de ces bloqueurs donne la
+largeur de la pénombre (PCSS classique), puis le shader floute l'ombre de cette largeur, au moins
 celle du PCF (`pcfRadius`), au plus `softMaxRadius`. Le motif d'échantillons tourne d'un pixel à l'autre (`softRotate`) : un bruit
 fin que l'anticrénelage temporel (TAA) lisse. Sur les faces d'une lumière ponctuelle, le flou reste dans la face (sa bande de garde
 s'élargit à `softMaxRadius`) : les arêtes du cube ne se voient pas.
 
 Coût (mesuré par les minuteries GPU du profileur, Intel Arc intégré, Mesa, 1280 × 720, un soleil, un projecteur et une
-ponctuelle ombrés) : la passe de scène passe d'environ 7,5 ms avec le PCF à 10,5–13 ms en qualité basse (8 échantillons de filtre,
-4 de recherche) et 12–17 ms en qualité haute (16 et 8), soit +40 à +120 %. La pénombre se règle donc par jeu, pas par défaut.
+ponctuelle ombrés ; GPU partagé, valeurs indicatives) : par rapport au PCF, la passe de scène prend environ +0 à +40 % en
+qualité basse (8 échantillons de filtre, 4 de recherche) et +20 à +70 % en qualité haute (16 et 8). La recherche lit une
+profondeur par échantillon (cinq comparaisons avant M10 L4b), sans écart mesurable au-delà du bruit de la mesure. La pénombre se
+règle donc par jeu ; elle est éteinte par défaut. Détail : `docs/STATUS.md` (« M10 lot L4b »).
 
 ## Ombres des composants de la façade
 
@@ -333,8 +343,8 @@ seul. Un caster dont l'opacité s'anime doit être `kMovable`, sinon tout le cac
 - Pas d'ombres de contact ni de fondu entre cascades ; le cache d'une cascade est redessiné dès que la caméra bouge d'un
   texel.
 - Une seule lumière directionnelle ombrée ; pas d'ombres d'horizon (aucun terrain du moteur ne les utilise).
-- Pénombre variable : flou borné à `softMaxRadius` texels ; toute source est vue comme un disque ; la recherche compte les
-  bloqueurs sans lire leur profondeur (pénombre médiane, pas moyenne).
+- Pénombre variable : flou borné à `softMaxRadius` texels ; toute source est vue comme un disque ; comme tout PCSS, des
+  bloqueurs à des hauteurs différentes sous le même point donnent une seule pénombre, celle de leur profondeur moyenne.
 - Lumières ponctuelles : au plus quatre ombrées, une seule image par face (les deux résolutions ne s'appliquent pas) ; leurs
   plans (`spotNear`, `spotRange`) ne suivent pas la portée de la lumière.
 - Le mode `kBaked` sans données cuites chargées retombe sur une ombre temps réel ; avec elles, la lumière n'a pas d'ombre nette

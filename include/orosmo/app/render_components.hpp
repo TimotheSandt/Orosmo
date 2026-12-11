@@ -124,6 +124,9 @@ struct LightComponent
     // défaut) ; kIndirect « mixed » (Stationary : rebonds cuits, direct et ombre en temps réel) ; kFull « baked » (Static en
     // `ShadowMode::kBaked` : tout cuit, ni lumière ni ombre en temps réel une fois les données chargées ; `castShadows` ignoré).
     renderer::LightBakeRole lightMode = renderer::LightBakeRole::kNone;
+    // M10 L7d : la lumière suit un chemin cuit (keyframed bake, `Application::bakeLighting` avec un `BakedLightPath`) : Baked ou
+    // Mixed, elle bouge sans avertissement de mobilité (`renderer::Light::bakedPath`). Défaut : non.
+    bool bakedPath = false;
 };
 
 // Caméra : position de l'entité ; `forward` et `up` tournés par sa rotation monde. La première caméra `active` (ordre dense du
@@ -236,7 +239,8 @@ template <> struct orosmo::core::Reflect<orosmo::app::LightComponent>
                                field("sourceRadius", &T::sourceRadius, {}, "soft shadows : radius of the light (m) ; < 0 : default"),
                                field("sourceAngle", &T::sourceAngle, {}, "soft shadows : apparent diameter of the sun (degrees) ; < 0 : default"),
                                field("enabled", &T::enabled),
-                               field("lightMode", &T::lightMode, {}, "baked lighting : realtime, mixed (bounces baked) or baked"));
+                               field("lightMode", &T::lightMode, {}, "baked lighting : realtime, mixed (bounces baked) or baked"),
+                               field("bakedPath", &T::bakedPath, {}, "follows a baked path (keyframed bake) : moves without warnings"));
     }
 };
 
