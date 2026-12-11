@@ -6,10 +6,13 @@
 
 Pour chaque backend et chaque configuration (tout allumé, puis un effet éteint à la fois ; avec `--baked`, l'éclairage précalculé
 à la place des sondes, cuit une fois avant par `--bake-lighting`), la démo tourne `runs` fois sans fenêtre, `--gpu-timings on`, et
-écrit le temps GPU médian de chaque passe du graphe sur la seconde moitié des images (`Perf: pass <nom> gpuMedianMs=<ms>`,
-apps/demo/src/Scene/lighting_scene.cpp). Le script garde la médiane des exécutions et écrit deux tableaux Markdown par backend :
-les passes avec tous les effets, puis, par effet, ce qu'il coûte (total des passes avec lui moins sans lui, et la part de la passe
-de scène). GPU partagé ou chargé : valeurs indicatives, répéter (`--runs`). Utiliser un binaire RELEASE (validation coupée).
+écrit le temps GPU de chaque passe du graphe sur la seconde moitié des images, médiane et 10e centile
+(`Perf: pass <nom> gpuMedianMs=<ms> gpuLowMs=<ms>`, apps/demo/src/Scene/lighting_scene.cpp). Les exécutions sont entrelacées
+(une de chaque configuration, puis on recommence) ; le script garde la médiane des exécutions et écrit, pour le 10e centile
+puis pour la médiane, deux tableaux Markdown par backend : les passes avec tous les effets, puis, par effet, ce qu'il coûte
+(total des passes avec lui moins sans lui, et la part de la passe de scène). Sur un GPU partagé, les autres travaux ne font
+qu'allonger des images : le 10e centile approche le coût au repos, la médiane le coût vécu. Valeurs indicatives, répéter
+(`--runs`). Utiliser un binaire RELEASE (validation coupée).
 """
 import argparse
 import json
@@ -21,8 +24,10 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-PASS = re.compile(r"Perf: pass (\S+) gpuMedianMs=([0-9.eE+-]+)")
-TOTAL = re.compile(r"Perf: passes total gpuMedianMs=([0-9.eE+-]+)")
+NUMBER = r"([0-9.eE+-]+)"
+PASS = re.compile(r"Perf: pass (\S+) gpuMedianMs=" + NUMBER + r"(?: gpuLowMs=" + NUMBER + r")?")
+TOTAL = re.compile(r"Perf: passes total gpuMedianMs=" + NUMBER + r"(?: gpuLowMs=" + NUMBER + r")?")
+STATISTICS = (("low", "10e centile des images"), ("median", "médiane des images"))
 
 # (nom affiché, options de la démo) ; la première est la référence (tout allumé).
 CONFIGS = [
@@ -38,11 +43,17 @@ CONFIGS = [
 BAKED = ("baked-lighting", ["--baked-lighting", "on", "--gi", "off"])
 
 
-def parse_passes(log):
-    """Temps de chaque passe (ordre d'exécution) et total, lus dans la sortie d'une exécution."""
-    passes = {name: float(value) for name, value in PASS.findall(log)}
+def parse_passes(log, statistic="median"):
+    """Temps de chaque passe (ordre d'exécution) et total, lus dans la sortie d'une exécution : médiane (`median`) ou 10e
+    centile (`low` ; une sortie sans `gpuLowMs` donne la médiane)."""
+    passes = {}
+    for name, median, low in PASS.findall(log):
+        passes[name] = float(low) if statistic == "low" and low else float(median)
     total = TOTAL.search(log)
-    return passes, (float(total.group(1)) if total else sum(passes.values()))
+    if not total:
+        return passes, sum(passes.values())
+    value = total.group(2) if statistic == "low" and total.group(2) else total.group(1)
+    return passes, float(value)
 
 
 def run_once(binary, api, frames, size, extra):
@@ -53,7 +64,7 @@ def run_once(binary, api, frames, size, extra):
     log = proc.stdout + proc.stderr
     if proc.returncode != 0:
         raise RuntimeError(f"{' '.join(cmd)} : code {proc.returncode}\n{log[-1500:]}")
-    return parse_passes(log)
+    return {statistic: parse_passes(log, statistic) for statistic, _ in STATISTICS}
 
 
 def bake(binary, api):
@@ -91,9 +102,9 @@ def effect_rows(results):
     return rows
 
 
-def markdown(api, results):
+def markdown(api, results, label="médiane des images"):
     reference, total = results["all"]
-    out = [f"### {api}", "", "| Passe (tout allumé) | GPU (ms) |", "|---|---:|"]
+    out = [f"### {api}, {label}", "", "| Passe (tout allumé) | GPU (ms) |", "|---|---:|"]
     out += [f"| `{n}` | {v:.3f} |" for n, v in reference.items()]
     out += [f"| **total** | **{total:.3f}** |", "", "| Effet | Coût total (ms) | Dont passe `scene` (ms) | Passes propres |", "|---|---:|---:|---|"]
     for name, delta, scene, added, removed in effect_rows(results):
@@ -119,15 +130,21 @@ def main(argv=None):
     for api in args.api.split(","):
         if args.baked:
             bake(args.bin, api)
-        results = {}
-        for name, extra in configs:
-            runs = [run_once(args.bin, api, args.frames, args.size, extra) for _ in range(args.runs)]
-            results[name] = median_runs(runs)
-            print(f"{api} {name}: total {results[name][1]:.3f} ms", file=sys.stderr)
-        report[api] = results
-        print(markdown(api, results))
+        runs = {name: [] for name, _ in configs}
+        for attempt in range(args.runs):  # entrelacées : une charge passagère touche toutes les configurations
+            for name, extra in configs:
+                runs[name].append(run_once(args.bin, api, args.frames, args.size, extra))
+                print(f"{api} {name} #{attempt + 1}: total {runs[name][-1]['low'][1]:.3f} ms (10e centile), "
+                      f"{runs[name][-1]['median'][1]:.3f} ms (médiane)", file=sys.stderr)
+        report[api] = {}
+        for statistic, label in STATISTICS:
+            results = {name: median_runs([r[statistic] for r in runs[name]]) for name, _ in configs}
+            report[api][statistic] = results
+            print(markdown(api, results, label))
     if args.out:
-        Path(args.out).write_text(json.dumps({a: {n: {"passes": p, "total": t} for n, (p, t) in r.items()} for a, r in report.items()}, indent=2))
+        Path(args.out).write_text(json.dumps(
+            {a: {st: {n: {"passes": p, "total": t} for n, (p, t) in r.items()} for st, r in by.items()} for a, by in report.items()},
+            indent=2, ensure_ascii=False))
     return 0
 
 

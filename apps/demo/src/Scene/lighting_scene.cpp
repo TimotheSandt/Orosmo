@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
@@ -208,6 +209,17 @@ void prepareLightingGame(oro::Game &game, const LightingSetup &setup)
         game.enableBakedLighting(oro::BakedLightingQuality::Preview);
 }
 
+double percentileOf(std::vector<double> values, double fraction)
+{
+    if (values.empty())
+        return 0.0;
+    const double clamped = std::clamp(fraction, 0.0, 1.0);
+    const auto rank = static_cast<std::size_t>(clamped * static_cast<double>(values.size() - 1));
+    const auto at = values.begin() + static_cast<std::ptrdiff_t>(rank);
+    std::nth_element(values.begin(), at, values.end());
+    return *at;
+}
+
 double medianOf(std::vector<double> values)
 {
     if (values.empty())
@@ -220,12 +232,15 @@ double medianOf(std::vector<double> values)
 void printPassTimes(std::ostream &out, const std::vector<PassTime> &passes)
 {
     double total = 0.0;
+    double low = 0.0;
+    out << std::fixed << std::setprecision(4);
     for (const PassTime &pass : passes)
     {
-        out << "Perf: pass " << pass.name << " gpuMedianMs=" << std::fixed << std::setprecision(4) << pass.medianMs << '\n';
+        out << "Perf: pass " << pass.name << " gpuMedianMs=" << pass.medianMs << " gpuLowMs=" << pass.lowMs << '\n';
         total += pass.medianMs;
+        low += pass.lowMs;
     }
-    out << "Perf: passes total gpuMedianMs=" << std::fixed << std::setprecision(4) << total << '\n';
+    out << "Perf: passes total gpuMedianMs=" << total << " gpuLowMs=" << low << '\n';
     out.unsetf(std::ios::floatfield);
 }
 
@@ -336,7 +351,7 @@ int runLightingDemo(const LightingRun &run)
         {
             std::vector<PassTime> passes;
             for (const std::string &name : order)
-                passes.push_back({name, medianOf(samples[name])});
+                passes.push_back({name, medianOf(samples[name]), percentileOf(samples[name], 0.1)});
             if (!application.gpuTimingsActive())
                 std::cout << "Perf: GPU timers unavailable (no timestamp queries): CPU times of the passes\n";
             printPassTimes(std::cout, passes);

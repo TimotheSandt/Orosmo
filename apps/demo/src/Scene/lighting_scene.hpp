@@ -57,16 +57,19 @@ struct LightingRun
     LightingSetup setup{};
 };
 
-// Temps GPU médian d'une passe du graphe de l'image (ms), sur les images mesurées.
+// Temps GPU d'une passe du graphe de l'image (ms), sur les images mesurées : médiane et 10e centile. Sur un GPU partagé, les
+// autres travaux ne font qu'allonger une image : le 10e centile approche le coût au repos.
 struct PassTime
 {
     std::string name;
     double medianMs = 0.0;
+    double lowMs = 0.0;
 };
 
-// Médiane (vide : 0).
+// Centile `fraction` (0 à 1, au plus proche rang inférieur ; vide : 0). `medianOf` : fraction 0,5.
+double percentileOf(std::vector<double> values, double fraction);
 double medianOf(std::vector<double> values);
-// Lignes « Perf: pass <nom> gpuMedianMs=<ms> » (lues par tools/lighting_costs.py), puis le total.
+// Lignes « Perf: pass <nom> gpuMedianMs=<ms> gpuLowMs=<ms> » (lues par tools/lighting_costs.py), puis les totaux.
 void printPassTimes(std::ostream &out, const std::vector<PassTime> &passes);
 
 // Lance la scène (fenêtre, ou sans fenêtre : `frames` images), écrit la capture, journalise les temps des passes. Code de sortie.
