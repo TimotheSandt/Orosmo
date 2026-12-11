@@ -303,6 +303,91 @@ TEST_SUITE("Demo launch options")
         Assert(!demo::parseLaunchOptions(3, bad).has_value(), "An unknown --soft-shadows value is refused");
     }
 
+    TEST_CASE("launch options parse --scene lighting and its effects on|off; each one on by default (M10 L9)")
+    {
+        const char *none[] = {"Orosmo"};
+        const auto defaults = demo::parseLaunchOptions(1, none);
+        REQUIRE(defaults.has_value());
+        Assert(!defaults->lightingScene, "The courtyard by default");
+        Assert(!defaults->bakeLighting, "No bake by default");
+
+        const char *scene[] = {"Orosmo", "--scene", "lighting"};
+        const auto lighting = demo::parseLaunchOptions(3, scene);
+        REQUIRE(lighting.has_value());
+        Assert(lighting->lightingScene, "--scene lighting");
+        Assert(!lighting->mixedScene && !lighting->animScene && lighting->landscape == demo::SceneLandscape::kNone, "--scene lighting alone");
+        const demo::LightingEffects all = demo::lightingEffectsFor(*lighting);
+        Assert(all.pointShadows && all.areaLights && all.reflections && all.softShadows && all.emissiveLighting && all.globalIllumination &&
+                   all.dedicatedShadows,
+               "Every effect on by default");
+        Assert(!all.bakedLighting, "Baked lighting off by default (it needs a bake)");
+        AssertEqual(demo::describeLightingEffects(all),
+                    std::string("point-shadows on, area-lights on, ssr on, soft-shadows on, emissive-lighting on, gi on, baked-lighting off, "
+                                "dedicated-shadows on"),
+                    "describeLightingEffects");
+
+        // Chaque option éteint son effet seul ; la forme « = » et la casse sont acceptées.
+        const std::pair<const char *, bool demo::LightingEffects::*> flags[] = {
+            {"--point-shadows", &demo::LightingEffects::pointShadows}, {"--area-lights", &demo::LightingEffects::areaLights},
+            {"--ssr", &demo::LightingEffects::reflections},             {"--soft-shadows", &demo::LightingEffects::softShadows},
+            {"--emissive-lighting", &demo::LightingEffects::emissiveLighting}, {"--gi", &demo::LightingEffects::globalIllumination},
+            {"--dedicated-shadows", &demo::LightingEffects::dedicatedShadows},
+        };
+        for (const auto &[flag, member] : flags)
+        {
+            const char *off[] = {"Orosmo", "--scene", "lighting", flag, "off"};
+            const auto parsed = demo::parseLaunchOptions(5, off);
+            REQUIRE(parsed.has_value());
+            const demo::LightingEffects effects = demo::lightingEffectsFor(*parsed);
+            Assert(!(effects.*member), std::string(flag) + " off");
+            for (const auto &[other, otherMember] : flags)
+            {
+                if (otherMember != member)
+                {
+                    Assert(effects.*otherMember, std::string(flag) + " off leaves " + other + " on");
+                }
+            }
+            const std::string equalsForm = std::string(flag) + "=OFF";
+            const char *upper[] = {"Orosmo", equalsForm.c_str(), "--scene=lighting"};
+            Assert(!(demo::lightingEffectsFor(*demo::parseLaunchOptions(3, upper)).*member), equalsForm);
+            const char *bad[] = {"Orosmo", "--scene", "lighting", flag, "maybe"};
+            Assert(!demo::parseLaunchOptions(5, bad).has_value(), std::string(flag) + " maybe is refused");
+        }
+        const char *baked[] = {"Orosmo", "--scene", "lighting", "--baked-lighting", "on"};
+        Assert(demo::lightingEffectsFor(*demo::parseLaunchOptions(5, baked)).bakedLighting, "--baked-lighting on");
+        const char *bake[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--headless"};
+        const auto baking = demo::parseLaunchOptions(5, bake);
+        REQUIRE(baking.has_value());
+        Assert(baking->bakeLighting && baking->headless, "--bake-lighting --headless");
+
+        // Les options de la scène exigent la scène ; --soft-shadows reste une option de la cour (éteinte par défaut).
+        const char *withoutScene[] = {"Orosmo", "--ssr", "off"};
+        const auto refused = demo::parseLaunchOptions(3, withoutScene);
+        Assert(!refused.has_value() && refused.error().message.find("--scene lighting") != std::string::npos, "--ssr requires --scene lighting");
+        const char *bakeWithoutScene[] = {"Orosmo", "--bake-lighting"};
+        Assert(!demo::parseLaunchOptions(2, bakeWithoutScene).has_value(), "--bake-lighting requires --scene lighting");
+        const char *courtyardSoft[] = {"Orosmo", "--soft-shadows", "on"};
+        Assert(demo::parseLaunchOptions(3, courtyardSoft)->softShadows, "--soft-shadows works without --scene lighting");
+
+        // Ce que la scène ne lit pas est refusé ; la cuisson ne se combine pas avec une capture.
+        const char *const courtyardOnly[][5] = {
+            {"Orosmo", "--scene", "lighting", "--instances", "10"}, {"Orosmo", "--scene", "lighting", "--post", "bloom"},
+            {"Orosmo", "--scene", "lighting", "--aa", "taa"},       {"Orosmo", "--scene", "lighting", "--lights", "4"},
+            {"Orosmo", "--scene", "lighting", "--debug-view", "normals"},
+        };
+        for (const auto &args : courtyardOnly)
+        {
+            Assert(!demo::parseLaunchOptions(5, args).has_value(), std::string(args[3]) + " is refused with --scene lighting");
+        }
+        const char *bakeCapture[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--capture", "out"};
+        Assert(!demo::parseLaunchOptions(6, bakeCapture).has_value(), "--bake-lighting with --capture is refused");
+        const char *capture[] = {"Orosmo", "--scene", "lighting", "--headless", "--capture", "out", "--capture-frames", "120", "--gi", "off"};
+        const auto captured = demo::parseLaunchOptions(10, capture);
+        REQUIRE(captured.has_value());
+        AssertEqual(captured->captureFrames, 120u, "--capture-frames with --scene lighting");
+        Assert(!demo::lightingEffectsFor(*captured).globalIllumination, "--gi off with a capture");
+    }
+
     TEST_CASE("shadow quality presets fill the shadow settings (M8)")
     {
         const orosmo::renderer::ShadowSettings low = demo::shadowSettingsForQuality(demo::ShadowQuality::kLow);

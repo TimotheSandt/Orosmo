@@ -1,0 +1,361 @@
+#include "Scene/lighting_scene.hpp"
+
+#include "launch_options.hpp"
+
+#include <orosmo/core/log.hpp>
+#include <orosmo/core/profiler.hpp>
+#include <orosmo/renderer/image.hpp>
+#include <orosmo/renderer/render_graph.hpp>
+#include <orosmo/renderer/scene_renderer.hpp>
+#include <orosmo/rhi/device.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdlib>
+#include <iomanip>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <ostream>
+#include <system_error>
+#include <utility>
+
+namespace demo
+{
+
+namespace
+{
+
+namespace app = orosmo::app;
+using oro::Color;
+using oro::Entity;
+using oro::Key;
+using oro::LightMode;
+using oro::Shadow;
+
+constexpr Color kWall{0.82f, 0.80f, 0.76f, 1.0f};
+constexpr Color kRed{0.80f, 0.12f, 0.10f, 1.0f};
+constexpr Color kGreen{0.12f, 0.62f, 0.18f, 1.0f};
+constexpr Color kWood{0.60f, 0.42f, 0.25f, 1.0f};
+constexpr Color kNeon{1.0f, 0.93f, 0.80f, 1.0f};
+constexpr Color kSky{0.70f, 0.82f, 1.0f, 1.0f};
+
+class LightingScene final : public oro::Scene
+{
+  public:
+    void start() override
+    {
+        LightingSetup &setup = data<LightingSetup>();
+        effects_ = setup.effects;
+        const bool baked = setup.effects.bakedLighting || setup.bake;
+
+        // La boîte : sol brillant (réflexions), mur du fond clair, mur rouge à gauche, vert à droite (la lumière qui rebondit
+        // prend leur couleur), ouverte en haut (le soleil entre) et devant (la caméra).
+        std::vector<Entity> statics;
+        statics.push_back(plane({.size = {4.6f, 1.0f, 4.6f}, .color = Color{0.62f, 0.62f, 0.64f, 1.0f}, .roughness = 0.15f, .metallic = 0.3f}));
+        statics.push_back(cube({.position = {0.0f, 1.5f, -2.15f}, .size = {4.6f, 3.0f, 0.3f}, .color = kWall}));
+        statics.push_back(cube({.position = {-2.15f, 1.5f, 0.0f}, .size = {0.3f, 3.0f, 4.6f}, .color = kRed}));
+        statics.push_back(cube({.position = {2.15f, 1.5f, 0.0f}, .size = {0.3f, 3.0f, 4.6f}, .color = kGreen}));
+        // Un poteau haut (pénombre du soleil qui s'élargit vers le haut de son ombre) et une sphère lisse.
+        statics.push_back(cube({.position = {-1.0f, 1.1f, -1.1f}, .size = {0.22f, 2.2f, 0.22f}, .color = kWall}));
+        statics.push_back(sphere({.position = {-0.35f, 0.45f, 0.35f},
+                                  .size = {0.9f, 0.9f, 0.9f},
+                                  .color = Color{0.25f, 0.45f, 0.85f, 1.0f},
+                                  .roughness = 0.25f}));
+        // L5 : un cube qui luit (orange) ; il éclaire le sol et les murs voisins si `emissiveLighting`.
+        glow_ = cube({.position = {1.05f, 0.25f, 0.95f},
+                      .size = {0.5f, 0.5f, 0.5f},
+                      .color = Color::grey,
+                      .glow = {Color{1.0f, 0.45f, 0.12f, 1.0f}, 1.6f, effects_.emissiveLighting}});
+        statics.push_back(glow_);
+        // L8 : un tabouret (assise, trois pieds fins) dont chaque pièce a son image d'ombre, cadrée sur elle.
+        stool_ = {
+            cube({.position = {0.95f, 0.75f, -0.85f}, .size = {0.7f, 0.06f, 0.7f}, .color = kWood}),
+            cube({.position = {0.67f, 0.37f, -1.13f}, .size = {0.05f, 0.75f, 0.05f}, .color = kWood}),
+            cube({.position = {1.23f, 0.37f, -1.13f}, .size = {0.05f, 0.75f, 0.05f}, .color = kWood}),
+            cube({.position = {0.95f, 0.37f, -0.57f}, .size = {0.05f, 0.75f, 0.05f}, .color = kWood}),
+        };
+        for (const Entity &part : stool_)
+        {
+            part.setInstanced(false);
+            statics.push_back(part);
+        }
+
+        // L4 : un soleil large de 5 degrés qui entre par le haut.
+        sun_ = sunLight({0.35f, -1.0f, -0.45f}, Color{1.0f, 0.97f, 0.90f, 1.0f}, 0.75f);
+        sun_.setSourceAngle(5.0f);
+        // L1 : une lampe ponctuelle basse, devant la sphère : l'ombre du poteau monte sur le mur du fond, celle de la sphère
+        // part vers le mur rouge. La portée règle aussi l'éclat à courte distance (carré inverse ramené à la portée).
+        lamp_ = pointLight({-0.1f, 1.2f, 1.6f}, Color{1.0f, 0.85f, 0.65f, 1.0f}, 2.0f, 18.0f);
+        lamp_.setSourceRadius(0.05f);
+        // L2 : un néon contre le haut du mur du fond, tourné vers la pièce, et un disque froid au-dessus du tabouret. Éteints :
+        // une ponctuelle de lumière voisine à la place de chacun (la seule lumière possible avant L2).
+        rect_ = areaLight({0.0f, 2.55f, -1.9f}, {0.0f, -0.45f, 1.0f}, 2.4f, 0.18f, kNeon, 6.0f, 12.0f);
+        disk_ = diskLight({0.95f, 2.9f, -0.6f}, {0.0f, -1.0f, 0.0f}, 0.3f, kSky, 5.0f, 10.0f);
+        // Ombres approchées des lumières de surface coupées : les quatre pièces du tabouret auraient une image dédiée de plus
+        // sous chacune, et l'atlas n'aurait plus la place de toutes (le soleil et la lampe montrent déjà les ombres).
+        rect_.setShadow(Shadow::NoCast);
+        disk_.setShadow(Shadow::NoCast);
+        rectStandIn_ = pointLight({0.0f, 2.55f, -1.9f}, kNeon, 0.9f, 12.0f);
+        diskStandIn_ = pointLight({0.95f, 2.9f, -0.6f}, kSky, 0.7f, 10.0f);
+        ambientLight(0.05f);
+
+        // L6 : la grille de sondes remplit la boîte ; une sonde de reflet au milieu (le sol reflète aussi ce qui sort de l'écran).
+        if (effects_.globalIllumination || setup.liveToggles)
+        {
+            irradianceVolume({-2.0f, 0.0f, -2.0f}, {2.0f, 3.0f, 2.3f}, 0.6f);
+            reflectionProbe({0.0f, 1.3f, 0.0f}, {4.0f, 3.0f, 4.6f});
+        }
+
+        // L7 : avec l'éclairage précalculé, les lumières sont Mixed (directes en temps réel, rebonds cuits) et chaque forme
+        // contribue (elle a sa lightmap). Mêmes réglages pour cuire et pour lire : l'empreinte de la scène doit être la même.
+        if (baked)
+        {
+            for (const Entity &light : {sun_, lamp_, rect_, disk_, rectStandIn_, diskStandIn_})
+                light.setLightMode(LightMode::Mixed);
+            for (const Entity &shape : statics)
+                shape.setContributeGI(true);
+            bakedLighting(setup.bakedFile.string());
+        }
+
+        placeCamera({0.0f, 1.9f, 4.9f}, {0.0f, 1.0f, -0.6f});
+        apply();
+        if (setup.liveToggles)
+        {
+            LOG_INFO("Lighting scene: keys 1 point shadows, 2 area lights, 3 reflections, 4 soft shadows, 5 emissive lighting, "
+                     "6 global illumination, 7 dedicated shadows; Escape quits");
+        }
+    }
+
+    void update(float) override
+    {
+        if (keyPressed(Key::Escape))
+        {
+            quit();
+            return;
+        }
+        if (!data<LightingSetup>().liveToggles)
+            return;
+        constexpr std::pair<Key, bool LightingEffects::*> kKeys[] = {
+            {Key::Num1, &LightingEffects::pointShadows},     {Key::Num2, &LightingEffects::areaLights},
+            {Key::Num3, &LightingEffects::reflections},      {Key::Num4, &LightingEffects::softShadows},
+            {Key::Num5, &LightingEffects::emissiveLighting}, {Key::Num6, &LightingEffects::globalIllumination},
+            {Key::Num7, &LightingEffects::dedicatedShadows},
+        };
+        bool changed = false;
+        for (const auto &[key, member] : kKeys)
+        {
+            if (keyPressed(key))
+            {
+                effects_.*member = !(effects_.*member);
+                changed = true;
+            }
+        }
+        if (changed)
+        {
+            apply();
+            LOG_INFO("Lighting scene: point shadows ", effects_.pointShadows, ", area lights ", effects_.areaLights, ", reflections ",
+                     effects_.reflections, ", soft shadows ", effects_.softShadows, ", emissive lighting ", effects_.emissiveLighting,
+                     ", global illumination ", effects_.globalIllumination, ", dedicated shadows ", effects_.dedicatedShadows);
+        }
+    }
+
+  private:
+    // Les effets réglés par objet (et, en direct, ceux du jeu).
+    void apply()
+    {
+        const LightingSetup &setup = data<LightingSetup>();
+        lamp_.setShadow(effects_.pointShadows ? Shadow::Cast : Shadow::NoCast);
+        rect_.setActive(effects_.areaLights);
+        disk_.setActive(effects_.areaLights);
+        rectStandIn_.setActive(!effects_.areaLights);
+        diskStandIn_.setActive(!effects_.areaLights);
+        glow_.setEmissiveLighting(effects_.emissiveLighting);
+        for (const Entity &part : stool_)
+            part.setShadow(effects_.dedicatedShadows ? Shadow::Dedicated : Shadow::Ordinary);
+        if (setup.game != nullptr)
+        {
+            setup.game->setSoftShadows(effects_.softShadows);
+            if (setup.liveToggles)
+            {
+                setup.game->setReflections(effects_.reflections);
+                setup.game->setGlobalIllumination(effects_.globalIllumination);
+            }
+        }
+    }
+
+    LightingEffects effects_{};
+    Entity sun_, lamp_, rect_, disk_, rectStandIn_, diskStandIn_, glow_;
+    std::vector<Entity> stool_;
+};
+
+} // namespace
+
+void prepareLightingGame(oro::Game &game, const LightingSetup &setup)
+{
+    game.addScene<LightingScene>(kLightingSceneName);
+    LightingSetup &stored = game.data<LightingSetup>();
+    stored = setup;
+    stored.game = &game;
+    game.enableShadows(setup.shadowQuality);
+    game.setSoftShadows(setup.effects.softShadows);
+    // Pour mesurer le coût d'un effet, il n'est pas créé du tout quand il est éteint ; avec les touches, il l'est toujours.
+    if (setup.effects.reflections || setup.liveToggles)
+        game.enableReflections(oro::ReflectionQuality::High);
+    if (setup.effects.globalIllumination || setup.liveToggles)
+        game.enableGlobalIllumination(oro::GlobalIlluminationQuality::Medium);
+    if (setup.effects.bakedLighting || setup.bake)
+        game.enableBakedLighting(oro::BakedLightingQuality::Preview);
+}
+
+double medianOf(std::vector<double> values)
+{
+    if (values.empty())
+        return 0.0;
+    const auto middle = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
+    std::nth_element(values.begin(), middle, values.end());
+    return *middle;
+}
+
+void printPassTimes(std::ostream &out, const std::vector<PassTime> &passes)
+{
+    double total = 0.0;
+    for (const PassTime &pass : passes)
+    {
+        out << "Perf: pass " << pass.name << " gpuMedianMs=" << std::fixed << std::setprecision(4) << pass.medianMs << '\n';
+        total += pass.medianMs;
+    }
+    out << "Perf: passes total gpuMedianMs=" << std::fixed << std::setprecision(4) << total << '\n';
+    out.unsetf(std::ios::floatfield);
+}
+
+int runLightingDemo(const LightingRun &run)
+{
+    app::ApplicationSettings settings;
+    settings.title = "Orosmo - M10 lighting";
+    settings.width = run.width;
+    settings.height = run.height;
+    settings.backend = run.backend;
+    settings.backendFallback = run.backendFallback;
+    settings.headless = run.headless;
+    settings.windowed = true;
+    settings.vsync = run.vsync && !run.headless;
+    settings.ui = false;
+    settings.gpuTimings = run.gpuTimings;
+    settings.bakeLighting = run.setup.bake;
+#ifdef DEBUG
+    settings.validation = true;
+#else
+    settings.validation = false;
+#endif
+    // Sans fenêtre (ou pour une capture) : `frames` images, puis arrêt. La cuisson s'arrête d'elle-même une fois écrite.
+    if (!run.setup.bake && (run.headless || !run.captureDirectory.empty()))
+        settings.frames = run.frames;
+
+    oro::Game game(settings);
+    LightingSetup setup = run.setup;
+    setup.liveToggles = !run.headless && run.captureDirectory.empty() && !run.setup.bake;
+    prepareLightingGame(game, setup);
+
+    auto created = app::Application::create(game.settings());
+    if (!created)
+    {
+        LOG_ERROR(1, created.error().message);
+        std::cerr << created.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    app::Application &application = **created;
+    if (auto attached = game.attach(application, kLightingSceneName); !attached)
+    {
+        LOG_ERROR(1, attached.error().message);
+        std::cerr << attached.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    LOG_INFO("Lighting scene on ", backendDisplayName(application.backend()), ", GPU pass timers ",
+             application.gpuTimingsActive() ? "on" : "off");
+
+    bool ok = true;
+    if (run.setup.bake)
+    {
+        // Cuisson : `run` s'arrête quand le fichier est écrit et rend faux s'il ne l'est pas.
+        ok = application.run();
+        if (ok)
+            LOG_INFO("Lighting scene: baked lighting written to ", run.setup.bakedFile.string());
+    }
+    else
+    {
+        // Temps GPU de chaque passe, image après image ; seules les images de la seconde moitié (sans fenêtre) ou après les
+        // 120 premières (fenêtre) comptent : compilation des pipelines et convergence de l'éclairage global écartées.
+        const std::uint64_t firstMeasured = settings.frames > 0 ? settings.frames / 2 : 120;
+        const std::string prefix = application.scene().renderGraph().profilePrefix();
+        std::map<std::string, std::vector<double>> samples;
+        std::vector<std::string> order;
+        for (std::uint64_t frame = 0;; ++frame)
+        {
+            auto continued = application.frame();
+            if (!continued)
+            {
+                LOG_ERROR(1, "Frame failed: ", continued.error().message);
+                std::cerr << "Frame failed: " << continued.error().message << '\n';
+                ok = false;
+                break;
+            }
+            if (!*continued)
+                break;
+            if (!run.gpuTimings || frame < firstMeasured)
+                continue;
+            for (const std::string &pass : application.scene().renderGraph().executionOrder())
+            {
+                const auto time = orosmo::core::Profiler::GetLastTime(prefix + pass);
+                if (time.count() <= 0)
+                    continue;
+                auto [it, inserted] = samples.try_emplace(pass);
+                if (inserted)
+                    order.push_back(pass);
+                it->second.push_back(std::chrono::duration<double, std::milli>(time).count());
+            }
+        }
+        application.device().waitIdle();
+        if (ok && !run.captureDirectory.empty())
+        {
+            auto image = application.readOutput();
+            std::error_code ec;
+            std::filesystem::create_directories(run.captureDirectory, ec);
+            auto saved = image ? orosmo::renderer::savePng(*image, std::filesystem::path(run.captureDirectory) / "scene.png")
+                               : orosmo::core::Result<>(std::unexpected(image.error()));
+            if (!saved)
+            {
+                LOG_ERROR(1, "Lighting scene capture: ", saved.error().message);
+                std::cerr << "Lighting scene capture: " << saved.error().message << '\n';
+                ok = false;
+            }
+            else
+                LOG_INFO("Lighting scene: captured ", (std::filesystem::path(run.captureDirectory) / "scene.png").string());
+        }
+        if (run.gpuTimings)
+        {
+            std::vector<PassTime> passes;
+            for (const std::string &name : order)
+                passes.push_back({name, medianOf(samples[name])});
+            if (!application.gpuTimingsActive())
+                std::cout << "Perf: GPU timers unavailable (no timestamp queries): CPU times of the passes\n";
+            printPassTimes(std::cout, passes);
+            std::cout.flush();
+        }
+    }
+    if (!game.error().empty())
+    {
+        LOG_ERROR(1, "Lighting scene: ", game.error());
+        std::cerr << "Lighting scene: " << game.error() << '\n';
+        ok = false;
+    }
+    if (application.device().validationErrorCount() != 0)
+    {
+        LOG_ERROR(1, "Lighting scene: ", application.device().validationErrorCount(), " graphics validation message(s)");
+        ok = false;
+    }
+    game.detach();
+    return ok ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+} // namespace demo
