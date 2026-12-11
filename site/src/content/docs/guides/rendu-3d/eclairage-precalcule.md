@@ -65,6 +65,41 @@ void start() override
 
 Sans `enableBakedLighting`, `bakedLighting` et `setLightMode` ne changent rien à l'image.
 
+## Une lumière qui suit un chemin connu (*keyframed bake*)
+
+Une lumière `Baked` ou `Mixed` dont le mouvement est **toujours le même** (une lampe sur un rail, un ascenseur, un lustre qui
+se balance, à l'aller comme au retour) peut quand même être cuite : elle est cuite à plusieurs endroits de son chemin
+(*keyframes*), et en jeu les deux cuissons les plus proches de sa position sont mélangées (*blend*).
+
+```cpp
+void start() override
+{
+    // ... la pièce, la grille et bakedLighting("lighting/couloir.oglight") comme plus haut
+    lampe = pointLight({0, 1.2f, -2}, Color::white, 3.0f, 6.0f)
+                .setLightMode(LightMode::Baked)
+                .setBakedPath({{-0.6, 1.2, -2.2}, {-0.6, 1.2, 2.2}}, 5); // ligne brisée, 5 keyframes
+}
+
+void update(float dt) override
+{
+    temps += dt;
+    lampe.setPathPosition(0.5f + 0.5f * std::sin(temps));   // t de 0 à 1 : aller et retour
+}
+```
+
+- `setBakedPath(points, keyframes)` : une ligne brisée parcourue à vitesse constante, dans le repère de `setPosition` ; la lampe
+  est posée au début (t = 0). Comme la contrainte *Follow Path* de Blender ou le `SplineAnimate` d'Unity.
+- `setPathPosition(t)` : t de 0 (premier point) à 1 (dernier point) ; la lampe y est posée et l'éclairage cuit est le mélange des
+  deux keyframes voisines. Le même t donne toujours la même lumière, à l'aller comme au retour.
+- **Cuisson** : `orosmo bake` (ou `--bake-lighting`) pose la lampe à chaque keyframe (t = 0, 1/(N−1)… 1) et écrit **un fichier
+  par keyframe**, nommé d'après `bakedLighting` : `couloir.k0.oglight`, `couloir.k1.oglight`… ; chacun est annoncé. Les autres
+  lumières restent où elles sont.
+- **Coût en jeu** : aucun calcul en plus dans les shaders ; quand t change, le mélange est fait sur le processeur (1 à 2 µs pour
+  une grille de 75 sondes) et envoyé au GPU (l'image où t change coûte de 0,1 à 0,4 ms de plus sur un Intel Arc partagé,
+  surtout l'envoi ; indicatif). Quand t ne change pas : rien. Fichiers : 47 Ko par keyframe pour 75 sondes.
+- Une seule lumière sur un chemin par scène ; la lumière ne quitte pas son chemin (entre deux keyframes, la lumière cuite est
+  une moyenne, pas un nouveau calcul : plus de keyframes, plus de précision et plus de fichiers).
+
 ## Avec le renderer
 
 ```cpp
@@ -88,6 +123,10 @@ auto ids = rd::applyBakedLighting(*gi, &lights, *loaded);
 Avec la façade : `app.bakeLighting(fichier)` pendant que l'application tourne, `app.loadBakedLighting(fichier)`,
 `app.clearBakedLighting()`.
 
+*Keyframed bake* : `app.bakeLighting(fichier, réglages, app::BakedLightPath{.light = e, .points = {...}, .keyframes = 5})`,
+`app.loadBakedLighting(fichier, 5)`, `app.setBakedLightingBlend(t)` ; dans le renderer, `rd::keyframeBlend(t, n)`,
+`rd::blendBakedLighting(a, b, poids, out)` et `rd::updateBakedLighting(*gi, ids, out)`, fichiers `rd::bakedKeyframePath(fichier, k)`.
+
 ## Comment ça marche
 
 - **Rebonds** : la grille est capturée `bounces` fois en entier (4 par défaut), sans hystérésis ; chaque passe voit la grille de
@@ -104,8 +143,9 @@ Avec la façade : `app.bakeLighting(fichier)` pendant que l'application tourne, 
 ## Limites
 
 - Pas de *lightmaps* : pas d'ombre nette cuite ; une lumière `Baked` donne une lumière douce, basse fréquence.
-- Un fichier par scène ; `orosmo bake` lance le jeu une fois par scène.
-- Une lumière `Baked` ne doit pas bouger (elle est `Static`) : sans données chargées, la déplacer donne un avertissement.
+- Un fichier par scène (un par keyframe avec une lumière sur un chemin) ; `orosmo bake` lance le jeu une fois par scène.
+- Une lumière `Baked` ne doit pas bouger (elle est `Static`) : sans données chargées, la déplacer donne un avertissement. Sauf
+  sur un chemin déclaré (`setBakedPath`), une seule par scène.
 - Les lumières `Realtime` ne rebondissent plus quand les données sont chargées ; recuire après chaque changement de la scène fixe.
 - Le fichier ne vérifie pas qu'il correspond encore à la scène.
 - Avec l'éclairage global (cuit compris), l'API simple dessine chaque forme seule.

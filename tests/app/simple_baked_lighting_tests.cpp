@@ -19,11 +19,17 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iostream>
+#include <iterator>
 #include <memory>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <system_error>
 #include <utility>
+#include <vector>
 
 using namespace oro;
 namespace app = orosmo::app;
@@ -52,6 +58,7 @@ struct ProbeL7 : Scene
     using Scene::irradianceVolume;
     using Scene::placeCamera;
     using Scene::plane;
+    using Scene::pointLight;
     using Scene::sunLight;
 };
 
@@ -184,6 +191,126 @@ void bakeWithProgram(rhi::Backend backend, LightMode sun, const fs::path &file)
     CHECK(fs::is_regular_file(file));
     CHECK(d.application->device().validationErrorCount() == 0);
     CHECK(d.game.error().empty());
+}
+
+// ── M10 L7d : keyframed bake ──
+
+// Variable d'environnement le temps d'un bloc (ORS_PROGRESS=1 : le jeu annonce ses fichiers, comme pour `orosmo bake`).
+class ScopedEnvL7d
+{
+  public:
+    ScopedEnvL7d(const char *name, const char *value) : name_(name)
+    {
+        if (const char *old = std::getenv(name); old != nullptr)
+            old_ = old;
+        set(value);
+    }
+    ~ScopedEnvL7d() { set(old_ ? old_->c_str() : nullptr); }
+    ScopedEnvL7d(const ScopedEnvL7d &) = delete;
+    ScopedEnvL7d &operator=(const ScopedEnvL7d &) = delete;
+
+  private:
+    void set(const char *value)
+    {
+#if defined(_WIN32)
+        _putenv_s(name_, value != nullptr ? value : "");
+#else
+        if (value != nullptr)
+            setenv(name_, value, 1);
+        else
+            unsetenv(name_);
+#endif
+    }
+    const char *name_;
+    std::optional<std::string> old_;
+};
+
+constexpr int kKeyframesL7d = 3;
+const std::vector<Position> &pathL7d()
+{
+    static const std::vector<Position> points = {{-0.6, 1.2, -2.2}, {-0.6, 1.2, 0.0}, {-0.6, 1.2, 2.2}}; // le long du mur rouge
+    return points;
+}
+
+// Le sol blanc et le mur rouge, sans soleil : une lampe Baked qui longe le mur, une grille. `pathFile` : la lampe suit le chemin
+// (keyframes de ce fichier) ; sinon `plainFile` (fichier seul) avec la lampe posée à `where`.
+Entity pathScene(Scene &scene, const std::string &pathFile, const std::string &plainFile, Position where)
+{
+    ProbeL7 &s = static_cast<ProbeL7 &>(scene);
+    s.plane({.size = {8.0f, 1.0f, 8.0f}, .color = Color::white});
+    s.cube({.position = {-1.5f, 1.5f, 0.0f}, .size = {0.6f, 3.0f, 6.0f}, .color = Color::red});
+    s.ambientLight(0.1f);
+    s.placeCamera({1.5f, 2.0f, 3.0f}, {-0.6f, 0.3f, 0.0f});
+    s.irradianceVolume({-3.0f, 0.0f, -3.0f}, {3.0f, 3.0f, 3.0f}, 1.5f);
+    Entity lamp = s.pointLight({0.0f, 1.0f, 0.0f}, Color{1.0f, 0.9f, 0.7f}, 2.0f, 100.0f).setLightMode(LightMode::Baked);
+    if (!pathFile.empty())
+    {
+        lamp.setBakedPath(pathL7d(), kKeyframesL7d);
+        s.bakedLighting(pathFile);
+    }
+    else
+    {
+        lamp.setPosition(where);
+        if (!plainFile.empty())
+            s.bakedLighting(plainFile);
+    }
+    return lamp;
+}
+
+std::vector<std::byte> bytesOfL7d(const fs::path &file)
+{
+    std::ifstream in(file, std::ios::binary);
+    std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::vector<std::byte> out(raw.size());
+    for (std::size_t i = 0; i < raw.size(); ++i)
+        out[i] = static_cast<std::byte>(raw[i]);
+    return out;
+}
+
+// Programme lancé avec --bake-lighting (qualité basse) : les keyframes de `file` ; rend ce qu'il a écrit sur la sortie standard.
+std::string bakePathWithProgram(rhi::Backend backend, const fs::path &file)
+{
+    std::error_code ec;
+    for (int k = 0; k < kKeyframesL7d; ++k)
+        fs::remove(rd::bakedKeyframePath(file, static_cast<std::uint32_t>(k)), ec);
+    std::ostringstream out;
+    {
+        const ScopedEnvL7d progress("ORS_PROGRESS", "1");
+        struct Redirect
+        {
+            std::streambuf *kept;
+            ~Redirect() { std::cout.rdbuf(kept); }
+        } redirect{std::cout.rdbuf(out.rdbuf())};
+        DrivenL7 d(backend, true);
+        d.game.enableBakedLighting();
+        d.steps().start = [file](Scene &scene) { (void)pathScene(scene, file.string(), "", {}); };
+        d.start();
+        int frames = 0;
+        while (d.step() && frames < 900)
+            ++frames;
+        INFO("frames ", frames);
+        CHECK(frames < 900);
+        CHECK_FALSE(d.application->bakingLighting());
+        CHECK(d.application->device().validationErrorCount() == 0);
+        CHECK(d.game.error().empty());
+    }
+    return out.str();
+}
+
+// Débogage et journal : OROSMO_TEST_DUMP=<dossier> écrit les images comparées.
+void dumpL7d(const orosmo::renderer::Image &image, const std::string &name)
+{
+    if (const char *folder = std::getenv("OROSMO_TEST_DUMP"))
+        (void)orosmo::renderer::savePng(image, fs::path(folder) / (name + ".png"));
+}
+
+double meanDifferenceL7d(const orosmo::renderer::Image &a, const orosmo::renderer::Image &b)
+{
+    REQUIRE(a.rgba.size() == b.rgba.size());
+    long long sum = 0;
+    for (std::size_t i = 0; i < a.rgba.size(); ++i)
+        sum += std::abs(static_cast<int>(a.rgba[i]) - static_cast<int>(b.rgba[i]));
+    return static_cast<double>(sum) / static_cast<double>(a.rgba.size());
 }
 
 } // namespace
@@ -367,6 +494,133 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(attached.error().message.find("cave") != std::string::npos);
             }
             fs::remove(file, ec);
+        }
+    }
+
+    TEST_CASE("M10-L7d keyframed bake of a lamp on a path : one file per keyframe, announced ; the same bytes each time ; the blend "
+              "at t = 0 and 1 is the keyframe's picture, at the middle the mean of the two, the same going and coming back")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(rhi::toString(backend)));
+            const fs::path file = bakedFileFor(backend, "path");
+            const fs::path again = bakedFileFor(backend, "path_again");
+            const std::string said = bakePathWithProgram(backend, file);
+            // Une ligne `@@ors baked <ms> <fichier>` par keyframe, dans l'ordre (lues par `orosmo bake`).
+            std::vector<std::string> announced;
+            std::istringstream lines(said);
+            for (std::string line; std::getline(lines, line);)
+                if (line.rfind("@@ors baked ", 0) == 0)
+                    announced.push_back(line);
+            if (announced.size() != static_cast<std::size_t>(kKeyframesL7d))
+                MESSAGE(said);
+            REQUIRE(announced.size() == static_cast<std::size_t>(kKeyframesL7d));
+            for (int k = 0; k < kKeyframesL7d; ++k)
+            {
+                const fs::path keyframe = rd::bakedKeyframePath(file, static_cast<std::uint32_t>(k));
+                CHECK(fs::is_regular_file(keyframe));
+                const std::string name = keyframe.filename().string();
+                CHECK(announced[static_cast<std::size_t>(k)].ends_with(name));
+                MESSAGE("keyframe ", k, ": ", fs::file_size(keyframe), " bytes");
+            }
+            CHECK_FALSE(fs::exists(file)); // pas de fichier seul : les keyframes seulement
+            // Mêmes octets d'une cuisson à l'autre (règle 9).
+            (void)bakePathWithProgram(backend, again);
+            for (int k = 0; k < kKeyframesL7d; ++k)
+                CHECK(bytesOfL7d(rd::bakedKeyframePath(file, static_cast<std::uint32_t>(k))) ==
+                      bytesOfL7d(rd::bakedKeyframePath(again, static_cast<std::uint32_t>(k))));
+
+            // Image de chaque keyframe chargée seule (fichier seul, lampe posée à sa place).
+            std::vector<orosmo::renderer::Image> keyframes;
+            for (int k = 0; k < kKeyframesL7d; ++k)
+            {
+                DrivenL7 d(backend, false);
+                d.game.enableBakedLighting();
+                const fs::path keyframe = rd::bakedKeyframePath(file, static_cast<std::uint32_t>(k));
+                const Position where = pathL7d()[static_cast<std::size_t>(k)];
+                d.steps().start = [keyframe, where](Scene &scene) { (void)pathScene(scene, "", keyframe.string(), where); };
+                d.start();
+                keyframes.push_back(d.picture());
+                CHECK(d.application->device().validationErrorCount() == 0);
+            }
+            CHECK(meanDifferenceL7d(keyframes[0], keyframes[2]) > 1.0); // la lampe a bougé : l'éclairage cuit aussi
+
+            // Keyframes du chemin, mélangées selon t.
+            DrivenL7 d(backend, false);
+            d.game.enableBakedLighting();
+            Entity lamp;
+            d.steps().start = [file, &lamp](Scene &scene) { lamp = pathScene(scene, file.string(), "", {}); };
+            d.start();
+            const auto at = [&](float t)
+            {
+                lamp.setPathPosition(t);
+                return d.picture();
+            };
+            const auto start = at(0.0f);
+            CHECK(d.application->bakedKeyframes() == static_cast<std::uint32_t>(kKeyframesL7d)); // lues au début de la scène
+            const auto end = at(1.0f);
+            const auto middle = at(0.5f); // keyframe 1, exactement
+            const auto quarter = at(0.25f); // entre les keyframes 0 et 1
+            const auto further = at(0.75f);
+            const auto back = at(0.25f); // aller-retour
+            const std::string tag = std::string("l7d_") + rhi::toString(backend);
+            dumpL7d(start, tag + "_t0");
+            dumpL7d(middle, tag + "_t050");
+            dumpL7d(end, tag + "_t1");
+            dumpL7d(quarter, tag + "_t025");
+            CHECK(largestDifferenceL7(start, keyframes[0]) == 0);
+            CHECK(largestDifferenceL7(end, keyframes[2]) == 0);
+            CHECK(largestDifferenceL7(middle, keyframes[1]) == 0);
+            CHECK(largestDifferenceL7(quarter, back) == 0);
+            CHECK(largestDifferenceL7(quarter, further) > 0);
+            // t = 0,25 : la moyenne des keyframes 0 et 1, à l'arrondi et à la courbe de sortie près.
+            orosmo::renderer::Image mean = keyframes[0];
+            int outside = 0;
+            for (std::size_t i = 0; i < mean.rgba.size(); ++i)
+            {
+                const int a = keyframes[0].rgba[i], b = keyframes[1].rgba[i], q = quarter.rgba[i];
+                mean.rgba[i] = static_cast<std::uint8_t>((a + b + 1) / 2);
+                outside += (q < std::min(a, b) - 1 || q > std::max(a, b) + 1) ? 1 : 0;
+            }
+            INFO("t = 0.25 against the mean : largest ", largestDifferenceL7(quarter, mean), ", mean ", meanDifferenceL7d(quarter, mean));
+            CHECK(outside == 0); // entre les deux keyframes
+            CHECK(largestDifferenceL7(quarter, mean) <= 6);
+            CHECK(meanDifferenceL7d(quarter, mean) < 0.5);
+            const glm::dvec3 placed = d.application->world().transform(lamp)->worldPosition;
+            CHECK(placed.z == doctest::Approx(-1.1)); // la lampe suit le chemin
+            rd::GiFeature *gi = d.application->globalIllumination();
+            REQUIRE(gi != nullptr);
+            CHECK(gi->stats().probesCaptured == 0); // aucune capture : tout vient des fichiers
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+
+            // Coût (indicatif) : une image où t change (blend et envoi) contre une image où il ne change pas.
+            using Clock = std::chrono::steady_clock;
+            const auto timed = [&](bool moving)
+            {
+                const Clock::time_point begun = Clock::now();
+                for (int i = 0; i < 20; ++i)
+                {
+                    if (moving)
+                        lamp.setPathPosition(0.1f + 0.04f * static_cast<float>(i));
+                    d.step();
+                }
+                return std::chrono::duration<double, std::milli>(Clock::now() - begun).count() / 20.0;
+            };
+            const double still = timed(false);
+            const double moving = timed(true);
+            MESSAGE("frame with the blend: ", moving, " ms, without: ", still, " ms (", std::string(rhi::toString(backend)), ")");
+            // Le blend seul, sur le processeur (sans l'envoi) : 75 sondes, SH et visibilité.
+            auto loaded = rd::loadBakedLightingKeyframes(file, kKeyframesL7d);
+            REQUIRE(loaded.has_value());
+            rd::BakedLighting blended;
+            const Clock::time_point begun = Clock::now();
+            for (int i = 0; i < 200; ++i)
+                REQUIRE(rd::blendBakedLighting((*loaded)[0], (*loaded)[1], 0.1f + 0.004f * static_cast<float>(i), blended).has_value());
+            MESSAGE("blend alone: ", std::chrono::duration<double, std::micro>(Clock::now() - begun).count() / 200.0, " us");
+            std::error_code ec;
+            fs::remove_all(file.parent_path(), ec);
         }
     }
 }

@@ -69,6 +69,15 @@ fichier. Avec `ORS_PROGRESS=1`, le jeu annonce sur la sortie standard `@@ors sce
 par fichier, plusieurs possibles) et `@@ors bake-none` ; l'outil ne lit que ces lignes (le journal écrit aussi sur la sortie
 standard).
 
+*Keyframed bake* (M10 L7d) : `Scene::setBakedPath` garde le chemin dans l'état de la scène (`Owned::bakedPath`) et marque la
+lumière (`LightComponent::bakedPath`, puis `renderer::Light::bakedPath` : `ShadowFeature` ne compte pas ses mouvements comme des
+violations de mobilité). À la cuisson, `Game::applyGlobalIllumination` appelle `Application::bakeLighting(file, settings, path)` :
+l'application pose la lumière à chaque keyframe (`World::setPositionNow`), attend deux images, cuit depuis une grille vide
+(`GiBakeSettings::startEmpty`) et écrit `renderer::bakedKeyframePath(file, k)`, une ligne `@@ors baked` par fichier. Au jeu,
+`loadBakedLighting(file, keyframes)` garde les N données ; `setPathPosition(t)` pose la lumière et appelle
+`setBakedLightingBlend(t)` ; avant l'image, si t a changé, `renderer::blendBakedLighting` puis `updateBakedLighting` (sur le
+processeur, sans toucher `GiFeature` ni `gi.glsl`).
+
 ### Liaison du moteur et de la bibliothèque de jeu
 
 La bibliothèque de jeu ne contient **pas** de copie du moteur : elle appelle celui de l'exécutable, qui exporte ses
