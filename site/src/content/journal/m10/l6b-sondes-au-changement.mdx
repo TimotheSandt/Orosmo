@@ -80,14 +80,13 @@ Mode au changement : une phase de mise à jour après le changement, puis zéro.
 
 | Situation | Vulkan | OpenGL |
 | --- | --- | --- |
-| Mode continu (L6), par image, sans fin (**estimé** : même travail qu'une phase `kOnChange`, non chronométré à part) | ≈ 1,95 ms | ≈ 8 à 11 ms |
 | Au changement, pendant la phase (126 images) | 1,95 ms par image | 7,8 à 10,6 ms par image |
 | Au changement, scène immobile (30 images) | **0 passe `gi.*`, 0 ms** | **0 passe `gi.*`, 0 ms** |
 
 </Mesures>
 
-Le mode continu coûte, à chaque image et pour toujours, ce que coûte une phase ; le mode au changement ne le paie que pendant
-la phase, puis plus rien. Sur cette mesure, une phase de 126 images (environ 2 s à 60 images/s) coûte environ 250 ms de GPU
+Le mode continu paie des captures à chaque image et pour toujours (son coût, mesuré par le cas « GI GPU cost » de L6, n'est pas
+celui d'une phase : la phase ajoute le reflet et son préfiltrage) ; le mode au changement ne paie que pendant la phase, puis plus rien. Sur cette mesure, une phase de 126 images (environ 2 s à 60 images/s) coûte environ 250 ms de GPU
 sous Vulkan (126 × 1,95 ms) ; ensuite, la scène immobile ne coûte rien, quelle que soit sa durée. Les valeurs de L6 à budget
 égal, sur ce GPU au repos, étaient différentes (2,4 ms Vulkan, au-dessus des 1,95 ms ci-dessus, et 6 ms OpenGL, en dessous) : les
 chiffres ci-dessus ont été pris pendant que d'autres travaux tournaient, donc indicatifs (la première mesure du lot, plus
@@ -102,7 +101,8 @@ chargée, donnait 8,6 à 9,8 ms Vulkan et 13 à 20 ms OpenGL).
 | 125 sondes, 8 par image, 8 passages par sonde | 126 images |
 
 Le nombre de passages par défaut est déduit de l'hystérésis (72 à 0,85) : avec les réglages par défaut, une grille de 125 sondes à
-8 par image demande donc environ 1150 images (16 images par passage, 125 / 8 arrondi au-dessus, × 72 passages = 1152 ; 19 s à 60 images/s) avant de se rendormir (G997). Réduire `convergencePasses` ou
+8 par image demande donc environ 1125 images (125 sondes × 72 passages / 8 par image, plus le reflet : les passages s'enchaînent
+sans attendre la fin d'une image, comme les 126 images du tableau ; 19 s à 60 images/s) avant de se rendormir (G997). Réduire `convergencePasses` ou
 monter `probesPerFrame` raccourcit la phase.
 
 **Écart avec le mode continu** : sur la scène de 27 sondes, après 100 images, la plus grande différence sur toute l'image est de
