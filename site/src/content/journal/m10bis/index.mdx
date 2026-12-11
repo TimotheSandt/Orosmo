@@ -39,7 +39,7 @@ import l6Apres from '../../../assets/journal/m10bis/l6-smaa-apres.webp';
 
 Le jalon **M10 bis** finit le rendu 3D dans le prolongement de [M10](/journal/m10/) (branche `milestone/M10bis`, commencée le 10 décembre 2026). Il apporte le ray tracing matériel, les matériaux glTF avancés, la profondeur de champ, le flou de mouvement, la résolution dynamique, la mise à l'échelle FSR1 et le SMAA complet.
 
-Sept lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L5, L6 et L7), et L4b est en relecture. Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
+Huit lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6 et L7). Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
 
 ## Les lots en cours et fusionnés
 
@@ -49,7 +49,7 @@ Sept lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L5, L6 et L7)
 | [L2](/journal/m10bis/l2-profondeur-flou/) *(PR #101, fusionné)* | Profondeur de champ (*depth of field*) physique et flou de mouvement (*motion blur*) par objet | `rd::addCameraEffects(renderer, *post)`, puis `setEnabled(true)` | éteint |
 | [L3](/journal/m10bis/l3-materiaux-gltf/) *(PR #97, fusionné)* | Lecture, export et compilation des matériaux glTF avancés (*clearcoat*, *sheen*, *transmission*, *volume*, *ior*), parallaxe et `emissiveLighting` en fichier d'objet | `as::loadGltf(...)` ou clés `material.*` dans `*.object.json` | données seules (rendu en L8 et L9) |
 | [L4](/journal/m10bis/l4-resolution-dynamique/) *(PR #102, fusionné)* | Résolution dynamique (*dynamic resolution*) pilotée par le temps GPU, sans oscillation | `rd::DynamicResolution::create({...})`, `beginFrame` / `endFrame` | éteint (échelle 1,0) |
-| [L4b](/journal/m10bis/l4b-fsr1/) *(PR #118, en relecture)* | Mise à l'échelle AMD FSR1 (EASU + RCAS) pour des contours nets à échelle réduite | `enableFsr1(renderer, context)` | copie bilinéaire |
+| [L4b](/journal/m10bis/l4b-fsr1/) *(PR #118, fusionné)* | Mise à l'échelle AMD FSR1 (EASU + RCAS) pour des contours nets à échelle réduite | `enableFsr1(renderer, context)` | copie bilinéaire |
 | [L5](/journal/m10bis/l5-transparence-oit/) *(PR #125, fusionné)* | Transparence indépendante de l'ordre (*weighted blended OIT*) : plusieurs vitres qui se croisent donnent la même image quel que soit l'ordre de dessin | `renderer.setTransparencyMode(rd::TransparencyMode::kWeightedBlended)` ou `game.setTransparencyMode(TransparencyMode::WeightedBlended)` | tri (`kSorted`) |
 | [L6](/journal/m10bis/l6-smaa-cone/) *(PR #100, fusionné)* | SMAA complet (diagonales, coins, seuil guidé par la profondeur) et tri en cône des projecteurs en *forward+* | `aa.select(rd::AntiAliasingMode::kSmaa)` ou `--aa smaa` ; cône automatique | anticrénelage éteint ; cône toujours actif |
 | [L7](/journal/m10bis/l7-trace-logiciel/) *(PR #124, fusionné)* | Tracé de rayons logiciel sur GPU (BVH partagée avec les *lightmaps*), `ray_query.glsl` matériel ou logiciel, `RayTracingScene` | `rd::RayTracingScene::create(device, {.fallback = ...})` avec `kSoftware`, `kDisable` ou `kCustom` ; guide d'addon | rien n'est branché (brique pour les addons) |
