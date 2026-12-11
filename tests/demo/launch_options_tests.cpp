@@ -374,11 +374,15 @@ TEST_SUITE("Demo launch options")
             {"Orosmo", "--scene", "lighting", "--instances", "10"}, {"Orosmo", "--scene", "lighting", "--post", "bloom"},
             {"Orosmo", "--scene", "lighting", "--aa", "taa"},       {"Orosmo", "--scene", "lighting", "--lights", "4"},
             {"Orosmo", "--scene", "lighting", "--debug-view", "normals"},
+            {"Orosmo", "--scene", "lighting", "--freeze-frustum", "--headless"}, {"Orosmo", "--scene", "lighting", "--lighting", "forwardplus"},
+            {"Orosmo", "--scene", "lighting", "--shadows", "off"},
         };
         for (const auto &args : courtyardOnly)
         {
             Assert(!demo::parseLaunchOptions(5, args).has_value(), std::string(args[3]) + " is refused with --scene lighting");
         }
+        const char *shadowsOn[] = {"Orosmo", "--scene", "lighting", "--shadows", "on"};
+        Assert(demo::parseLaunchOptions(5, shadowsOn).has_value(), "--shadows on is accepted with --scene lighting (its shadows are always on)");
         const char *bakeCapture[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--capture", "out"};
         Assert(!demo::parseLaunchOptions(6, bakeCapture).has_value(), "--bake-lighting with --capture is refused");
         const char *bakeAndRead[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--baked-lighting", "on"};
