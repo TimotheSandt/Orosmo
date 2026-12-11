@@ -232,8 +232,8 @@ réenregistre son plugin d'interface (`removeFeature`) pour qu'il reste le derni
 
 ## Limites
 
-- Pas de mise à l'échelle du type FSR (la [résolution dynamique](/guides/rendu-3d/anticrenelage/#résolution-dynamique)
-  agrandit par une copie bilinéaire). Profondeur de champ : bokeh circulaire seulement, sans points lumineux étalés (G1030).
+- L'agrandissement par défaut est une copie bilinéaire ; FSR1 se choisit à part ([FSR1](/guides/rendu-3d/anticrenelage/#fsr1--agrandissement-plus-net)).
+  Aucun effet ne s'exécute après la mise à l'échelle (grain de film, G1083). Profondeur de champ : bokeh circulaire seulement, sans points lumineux étalés (G1030).
 - Chaque effet qui relit la scène recopie son résultat (une copie plein écran par effet).
 - L'exposition automatique mesure toute l'image, sans pondération au centre.
 - Pas de sortie HDR vers l'écran (PQ, scRGB).
