@@ -36,6 +36,10 @@ struct MeshData
     std::string name = "mesh";
     // Usages en plus du tampon de sommets (ex. kStorage : écrit par un compute, skinning ANIM-01).
     rhi::BufferUsage extraVertexUsage = rhi::BufferUsage::kNone;
+    // M10 L7c-1 : UV2 des lightmaps (TEXCOORD_1), 2 flottants par sommet, dans un SECOND flux de sommets (tampon à part, liaison
+    // `Mesh::kLightmapUvBinding`, emplacement `Mesh::kLightmapUvLocation`) : la disposition de `vertices` ne change pas. Vide :
+    // aucune UV2 (défaut).
+    std::vector<float> lightmapUvs;
 };
 
 // Texture liée au groupe 1 du maillage : handles non possédés (leur propriétaire doit les garder vivants).
@@ -191,6 +195,16 @@ class Mesh
     rhi::BufferHandle vertexBuffer() const noexcept { return vertexBuffer_.handle(); }
     std::uint64_t vertexBufferSize() const noexcept { return vertexBuffer_.size(); } // octets (copie dans un pool, REN-29)
     rhi::BufferHandle instanceBuffer() const noexcept { return instanceBuffer_.handle(); }
+    // M10 L7c-1 : second flux de sommets des UV2 (`MeshData::lightmapUvs`), à part de `vertexBuffers()` / `vertexAttributes()`
+    // (qui ne le décrivent pas : les dessins qui ne lisent pas l'UV2 ne changent pas). Un programme compilé avec `OROSMO_LIGHTMAP`
+    // le lit à l'emplacement 11 ; le dessin ajoute alors `lightmapUvLayout()` et `lightmapUvAttribute()` à son état et lie le tampon
+    // à la liaison 2 (`SceneRenderer`). L'instanciation garde la liaison 1.
+    static constexpr std::uint32_t kLightmapUvBinding = 2;
+    static constexpr std::uint32_t kLightmapUvLocation = 11;
+    static rhi::VertexBufferLayout lightmapUvLayout() noexcept;
+    static rhi::VertexAttribute lightmapUvAttribute() noexcept;
+    bool hasLightmapUvs() const noexcept { return lightmapUvBuffer_.valid(); }
+    rhi::BufferHandle lightmapUvBuffer() const noexcept { return lightmapUvBuffer_.handle(); }
     rhi::BufferHandle indexBuffer() const noexcept { return indexBuffer_.handle(); }
     rhi::BindGroupHandle modelGroup() const noexcept { return modelGroup_; }
     // Bloc ModelBlock (std140, `kModelBlockSize` octets) du dernier `prepareTransform` / `uploadTransform` : copié par chaque dessin dans sa
@@ -208,6 +222,7 @@ class Mesh
     GpuBuffer vertexBuffer_;
     GpuBuffer indexBuffer_;
     GpuBuffer instanceBuffer_;
+    GpuBuffer lightmapUvBuffer_; // M10 L7c-1
     GpuBuffer modelBuffer_;
     rhi::BindGroupHandle modelGroup_;
     rhi::BindGroupHandle textureGroup_;

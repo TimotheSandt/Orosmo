@@ -1,6 +1,14 @@
 // Construction de maillages (A75.5, M8-L11) : sommets et triangles décrits par position, normale, uv et couleur, tangentes calculées
 // pour la disposition PBR (`kPbrVertexAttributeSizes`), boîte et plan prêts à l'emploi. Produit une `MeshData` (ou directement un
 // `Mesh`) ; ne touche pas au GPU avant `create`. Les faces avant sont dans le sens anti-horaire (glTF, `Mesh::frontFace`).
+//
+// UV2 des lightmaps (M10 L7c-1), seulement sur demande (`enableLightmapUvs`, AVANT d'ajouter les formes) : chaque forme découpe sa
+// surface en charts analytiques (boîte : une par face ; plan : une ; sphère : une demi-bande de latitude par bande et par côté,
+// trapèze à la taille de la bande), mesurés en mètres. `build` les range dans [0, 1]² sur des étagères (plus hautes d'abord),
+// à la même échelle pour toutes (même densité de texels), avec une marge : `packMargin` texels entre deux charts et la moitié au
+// bord, pour un atlas de `resolution` texels. Une boîte cubique donne 3 x 2 faces. Les UV2 vont dans `MeshData::lightmapUvs`
+// (second flux de sommets) : la disposition choisie (kColored, kPbr) ne change pas. Sans `enableLightmapUvs`, rien ne change.
+// Mêmes appels, mêmes UV2 (pas d'état global ; la sphère calcule ses points avec std::sin et std::cos, comme sans UV2).
 #pragma once
 
 #include "orosmo/core/error.hpp"
@@ -44,6 +52,14 @@ class MeshBuilder
         name_ = std::move(name);
         return *this;
     }
+    // M10 L7c-1 : UV2 analytiques des formes ajoutées ensuite (voir l'en-tête). `packMargin` >= 1, `resolution` >= 4 x packMargin.
+    MeshBuilder &enableLightmapUvs(std::uint32_t packMargin = 2, std::uint32_t resolution = 64);
+    bool lightmapUvsEnabled() const noexcept { return lightmapUvs_; }
+    // Sommet avec son UV2 donnée telle quelle (dans [0, 1]², rien n'est rangé) ; un maillage fait ainsi ne mêle pas de formes.
+    std::uint32_t addVertex(const MeshVertex &vertex, const glm::vec2 &lightmapUv);
+    // UV2 finales, une par sommet. kInvalidArgument : UV2 non demandées, un sommet sans UV2 (ajouté avant `enableLightmapUvs` ou
+    // par `addVertex(vertex)`), formes mêlées à des UV2 données, réglages hors plage.
+    core::Result<std::vector<glm::vec2>> lightmapUvs() const;
     // Ajoute un sommet ; renvoie son index.
     std::uint32_t addVertex(const MeshVertex &vertex);
     MeshBuilder &addTriangle(std::uint32_t a, std::uint32_t b, std::uint32_t c);
@@ -67,8 +83,9 @@ class MeshBuilder
     const std::vector<MeshVertex> &vertices() const noexcept { return vertices_; }
     const std::vector<std::uint32_t> &indices() const noexcept { return indices_; }
 
-    // Données entrelacées de la disposition choisie (tangentes calculées pour kPbr). kInvalidArgument sans triangle, si le nombre
-    // d'index n'est pas un multiple de 3 ou si un index dépasse les sommets.
+    // Données entrelacées de la disposition choisie (tangentes calculées pour kPbr) ; avec `enableLightmapUvs`, `lightmapUvs` aussi.
+    // kInvalidArgument sans triangle, si le nombre d'index n'est pas un multiple de 3, si un index dépasse les sommets, ou les
+    // erreurs de `lightmapUvs`.
     core::Result<MeshData> build() const;
     // `build`, puis `Mesh::create`.
     core::Result<Mesh> create(rhi::Device &device) const;
@@ -80,10 +97,30 @@ class MeshBuilder
                                                   std::span<const glm::vec2> uvs, std::span<const std::uint32_t> indices);
 
   private:
+    // Chart analytique : boîte de ses coordonnées locales (mètres).
+    struct Chart
+    {
+        glm::vec2 min{0.0f};
+        glm::vec2 max{0.0f};
+    };
+    static constexpr std::uint32_t kNoUv2 = 0;
+    static constexpr std::uint32_t kGivenUv2 = 0xFFFFFFFFu;
+    std::uint32_t beginChart();
+    // Ajoute un sommet du chart `chart` (indice de beginChart) aux coordonnées locales `local` (mètres).
+    std::uint32_t addChartVertex(const MeshVertex &vertex, std::uint32_t chart, const glm::vec2 &local);
+    void addSphereBands(const glm::vec3 &radii, const glm::vec4 &color, const glm::vec3 &center, std::uint32_t rings, std::uint32_t segments);
+
     MeshLayout layout_;
     std::string name_ = "mesh";
     std::vector<MeshVertex> vertices_;
     std::vector<std::uint32_t> indices_;
+    // M10 L7c-1 : par sommet, coordonnées locales de son chart (ou UV2 donnée) et chart + 1 (kNoUv2 : aucune, kGivenUv2 : donnée).
+    bool lightmapUvs_ = false;
+    std::uint32_t packMargin_ = 2;
+    std::uint32_t resolution_ = 64;
+    std::vector<glm::vec2> uv2_;
+    std::vector<std::uint32_t> uv2Chart_;
+    std::vector<Chart> charts_;
 };
 
 } // namespace orosmo::renderer

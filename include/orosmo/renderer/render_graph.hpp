@@ -48,7 +48,7 @@ struct SceneGeometryDraw
     rhi::BindGroupHandle materialGroup; // groupe 1 du dessin (nul : aucun)
     bool albedoMap = false;             // le groupe 1 a une texture de couleur en 0 (mesh.frag texturé, matériau PBR)
     bool pbrMaterial = false;           // le groupe 1 a le bloc du matériau PBR en 5 (mesh_pbr.frag)
-    bool shadows = false;               // le groupe 1 a l'atlas et le bloc des ombres en 6 et 7 (récepteur, shadow_receiver.glsl)
+    bool shadows = false;               // le groupe 1 a l'atlas et le bloc des ombres en 6 à 8 (récepteur, shadow_receiver.glsl)
     rhi::FrontFace frontFace = rhi::FrontFace::kCounterClockwise;
 };
 

@@ -138,6 +138,8 @@ core::Result<> SceneRenderer::setDebugView(DebugView view)
     }
     std::shared_ptr<ShaderProgram> program;
     std::shared_ptr<ShaderProgram> texturedProgram;
+    std::shared_ptr<ShaderProgram> lightmapProgram;
+    std::shared_ptr<ShaderProgram> lightmapTexturedProgram;
     std::unique_ptr<RenderFeature> feature;
     switch (view)
     {
@@ -186,6 +188,35 @@ core::Result<> SceneRenderer::setDebugView(DebugView view)
         texturedProgram = *textured;
         break;
     }
+    case DebugView::kLightmapUv:
+    {
+        // M10 L7c-1 : quatre variantes, avec ou sans UV2 (OROSMO_LIGHTMAP : second flux à l'emplacement 11), texturée ou non.
+        const auto load = [&](const char *vertex, bool textured, bool lightmap) -> core::Result<std::shared_ptr<ShaderProgram>>
+        {
+            std::vector<Define> defines{{"OROSMO_DEBUG_VIEW", "4"}};
+            if (textured)
+                defines.emplace_back("OROSMO_TEXTURED", "1");
+            if (lightmap)
+                defines.emplace_back("OROSMO_LIGHTMAP", "1");
+            return library_.loadGraphics(shaderDirectory_ / vertex, shaderDirectory_ / "debug_view.frag", defines);
+        };
+        auto plain = load("mesh.vert", false, false);
+        auto plainTextured = load("mesh_textured.vert", true, false);
+        auto lightmap = load("mesh.vert", false, true);
+        auto lightmapTextured = load("mesh_textured.vert", true, true);
+        for (const auto *loaded : {&plain, &plainTextured, &lightmap, &lightmapTextured})
+        {
+            if (!*loaded)
+            {
+                return std::unexpected(loaded->error());
+            }
+        }
+        program = *plain;
+        texturedProgram = *plainTextured;
+        lightmapProgram = *lightmap;
+        lightmapTexturedProgram = *lightmapTextured;
+        break;
+    }
     case DebugView::kNone:
     case DebugView::kLod:
         break;
@@ -193,6 +224,8 @@ core::Result<> SceneRenderer::setDebugView(DebugView view)
     removeFeature("debug.view");
     debugViewProgram_ = std::move(program);
     debugViewTexturedProgram_ = std::move(texturedProgram);
+    debugViewLightmapProgram_ = std::move(lightmapProgram);
+    debugViewLightmapTexturedProgram_ = std::move(lightmapTexturedProgram);
     debugView_ = DebugView::kNone;
     if (feature)
     {
@@ -239,6 +272,7 @@ std::string_view debugViewName(DebugView view) noexcept
     case DebugView::kLod: return "lod";
     case DebugView::kWireframe: return "wireframe";
     case DebugView::kMotion: return "motion";
+    case DebugView::kLightmapUv: return "uv2";
     }
     return "none";
 }
@@ -246,7 +280,7 @@ std::string_view debugViewName(DebugView view) noexcept
 std::optional<DebugView> debugViewFromName(std::string_view name) noexcept
 {
     for (const DebugView view : {DebugView::kNone, DebugView::kNormals, DebugView::kAlbedo, DebugView::kOverdraw, DebugView::kLod,
-                                 DebugView::kWireframe, DebugView::kMotion})
+                                 DebugView::kWireframe, DebugView::kMotion, DebugView::kLightmapUv})
     {
         if (debugViewName(view) == name)
         {

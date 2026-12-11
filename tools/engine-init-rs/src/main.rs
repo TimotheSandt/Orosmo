@@ -1,3 +1,4 @@
+mod bake;
 mod doctor;
 mod home;
 mod install;
@@ -169,6 +170,7 @@ fn run() -> Result<i32, String> {
         "build"         => cmd_build(rest),
         "build-assets"  => cmd_build_assets(rest),
         "run"           => cmd_run(rest),
+        "bake"          => bake::cmd_bake(rest, &|dir| program_path(dir, false)),
         "clean"         => cmd_clean(rest),
         "self-update"   => ok(cmd_self_update(rest)),
         "doctor"        => ok(doctor::cmd_doctor(rest, ENGINE_VERSION, platform())),
@@ -750,13 +752,7 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
     if code != 0 {
         return Ok(code);
     }
-    // Mêmes chemins que le Makefile du gabarit : bin/debug/main, bin/release/$(PROJECT_NAME).
-    let exe = if cfg!(windows) { ".exe" } else { "" };
-    let rel = if o.release {
-        PathBuf::from("bin").join("release").join(format!("{}{exe}", project_name(&o.dir)))
-    } else {
-        PathBuf::from("bin").join("debug").join(format!("main{exe}"))
-    };
+    let rel = program_relative(&o.dir, o.release);
     let bin = std::path::absolute(o.dir.join(&rel)).map_err(|e| format!("invalid path {}: {e}", rel.display()))?;
     if !bin.is_file() {
         return Err(format!("built program not found: {}", bin.display()));
@@ -768,6 +764,21 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         .status()
         .map_err(|e| format!("failed to start {}: {e}", bin.display()))?;
     Ok(status.code().unwrap_or(1))
+}
+
+/// Mêmes chemins que le Makefile du gabarit : bin/debug/main, bin/release/$(PROJECT_NAME).
+fn program_relative(dir: &Path, release: bool) -> PathBuf {
+    let exe = if cfg!(windows) { ".exe" } else { "" };
+    if release {
+        PathBuf::from("bin").join("release").join(format!("{}{exe}", project_name(dir)))
+    } else {
+        PathBuf::from("bin").join("debug").join(format!("main{exe}"))
+    }
+}
+
+fn program_path(dir: &Path, release: bool) -> PathBuf {
+    let full = dir.join(program_relative(dir, release));
+    std::path::absolute(&full).unwrap_or(full)
 }
 
 fn cmd_clean(args: &[String]) -> Result<i32, String> {
@@ -1255,6 +1266,9 @@ fn print_usage() {
     eprintln!("  orosmo build --game [--json] [-C dir]        rebuild only the game library (reloaded by the running program)");
     eprintln!("  orosmo build-assets [-C dir]      compile assets/ (*.object.json, *.group.json) into bin/release/assets/*.asset (release only)");
     eprintln!("  orosmo run [--release] [-C dir] [-- args...] build, then run the program with args");
+    eprintln!("  orosmo bake [scene...] [--quality low|medium|high] [--api vulkan|opengl] [-C dir]");
+    eprintln!("                                    build (debug), then bake the lighting of each scene that declares a file");
+    eprintln!("                                    (Scene::bakedLighting), one run of the game each; exit code 1 if one fails");
     eprintln!("  orosmo clean [-C dir]             make clean");
     eprintln!();
     eprintln!("Tool:");

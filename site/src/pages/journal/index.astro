@@ -1,0 +1,135 @@
+---
+// Accueil du journal de développement : ce qu'on y trouve, puis chaque jalon, du plus récent au plus ancien. Un jalon à lots
+// (M10…) a sa carte avec « En bref » et ses lots ; un ancien jalon, une ligne : état, dates, version et une phrase.
+import Journal from '../../layouts/Journal.astro';
+import { jalons, adresse, ancre, dateLongue, jourGit, jourIso, pastille } from '../../data/journal';
+import { REPO } from '../../config';
+
+const groupes = await jalons();
+const avecLots = groupes.filter((g) => g.aDesLots);
+const sansLots = groupes.filter((g) => !g.aDesLots);
+---
+
+<Journal
+  title="Journal de développement · Orosmo"
+  description="Avancement d’Orosmo jalon par jalon et lot par lot : ce qui change, comment ça marche, images avant / après produites par le moteur, mesures et limites."
+  courant="/journal/"
+>
+  <header class="journal__entete">
+    <p class="eyebrow">Journal</p>
+    <h1>Journal de développement</h1>
+    <p class="journal__lead">
+      Le moteur avance par jalons (un thème, par exemple l’éclairage), découpés en lots (une branche et une revue chacun).
+      Chaque lot a son entrée, qui dit ce qui a changé et l’explique ; chaque jalon a une page de synthèse, qui reprend tous
+      ses lots, avec les comparaisons d’images et les chiffres de performance.
+    </p>
+  </header>
+  <article class="journal__texte">
+    <h2 id="contenu-entree">Dans chaque entrée</h2>
+    <ul>
+      <li>ce qui change pour qui écrit un jeu, avec les noms de l’<a href="/guides/application/api-simple/">API simple</a> ;</li>
+      <li>une explication courte de la technique ;</li>
+      <li>
+        des images avant / après, toujours des captures du moteur, sans retouche : même caméra et mêmes objets, seul l’effet
+        change ; « avant » est l’effet éteint, qui donne l’image d’avant le lot ;
+      </li>
+      <li>
+        des mesures, avec la machine, la résolution et la façon de mesurer ; quand le GPU servait à autre chose en même temps,
+        elles sont dites indicatives ;
+      </li>
+      <li>les limites connues, avec leur numéro dans <a href={`${REPO}/blob/dev/docs/GAPS.md`}><code>docs/GAPS.md</code></a>.</li>
+    </ul>
+    <p>
+      Les jalons d’avant M10 ont chacun une page plus courte, écrite après coup : l’essentiel de ce qu’ils ont apporté, leurs
+      dates et leur version, quelques chiffres et leurs limites, sans le détail des lots. Elles résument les notes de version
+      (<a href={`${REPO}/tree/main/docs/releases`}><code>docs/releases/</code></a>) et
+      <a href={`${REPO}/blob/dev/docs/STATUS.md`}><code>docs/STATUS.md</code></a> ; les dates sont celles de git (premier commit
+      du jalon, fusion dans <code>main</code>). L’état officiel de chaque fonction, avec ses preuves, reste l’<a
+        href="/projet/etat/">état du moteur</a> ; l’histoire du projet est dans <a href="/histoire/">Histoire et méthode</a>.
+    </p>
+
+    <h2 id="jalons">Les jalons</h2>
+    {
+      avecLots.map((g) => (
+        <section class="journal__carte card" aria-labelledby={`jalon-${ancre(g.jalon)}`}>
+          <h3 id={`jalon-${ancre(g.jalon)}`}>
+            <a href={adresse(g.synthese)}>
+              {g.jalon} · {g.synthese.data.nom}
+            </a>
+          </h3>
+          <p class="journal__meta">
+            <span class:list={['pill', pastille(g.synthese.data.etat)]}>{g.synthese.data.etat}</span>
+            <span>Mis à jour le {dateLongue(g.maj)}</span>
+          </p>
+          {g.synthese.data.enBref && (
+            <ul>
+              {g.synthese.data.enBref.map((l) => (
+                <li>{l}</li>
+              ))}
+            </ul>
+          )}
+          <ol class="journal__lots" role="list">
+            {g.entrees
+              .filter((e) => e.data.lot)
+              .map((e) => (
+                <li>
+                  <a href={adresse(e)}>{e.data.libelle}</a>
+                  {e.data.etat !== 'fusionné' && <span class:list={['pill', pastille(e.data.etat)]}>{e.data.etat}</span>}
+                </li>
+              ))}
+          </ol>
+        </section>
+      ))
+    }
+
+    <h3 id="jalons-precedents">Jalons précédents</h3>
+    <ol class="journal__anciens" role="list">
+      {
+        sansLots.map((g) => {
+          const d = g.synthese.data;
+          return (
+            <li id={`jalon-${ancre(g.jalon)}`}>
+              <p class="journal__ancien-titre">
+                <a href={adresse(g.synthese)}>
+                  {g.jalon} · {d.nom}
+                </a>
+              </p>
+              <p class="journal__meta">
+                <span class:list={['pill', pastille(d.etat)]}>{d.etat}</span>
+                {d.debut && d.fin && (
+                  <span>
+                    du <time datetime={jourIso(d.debut)}>{jourGit(d.debut)}</time> au{' '}
+                    <time datetime={jourIso(d.fin)}>{jourGit(d.fin)}</time>
+                  </span>
+                )}
+                {d.debut && !d.fin && (
+                  <span>
+                    commencé le <time datetime={jourIso(d.debut)}>{jourGit(d.debut)}</time>
+                  </span>
+                )}
+                {d.version && (
+                  <span>
+                    <code>{d.version}</code>
+                  </span>
+                )}
+              </p>
+              <p>{d.description}</p>
+            </li>
+          );
+        })
+      }
+    </ol>
+    <p id="jalon-M7">
+      <strong>M7 n’a pas de page : il a été supprimé.</strong> Il devait apporter l’atmosphère, les effets et un « monde riche ».
+      L’auteur l’a retiré du plan le 21 novembre 2026, pendant M4 (décision A39), pour garder un moteur générique : les effets
+      deviendront des modules préinstallés (M13), le terrain un futur addon. Le numéro n’est pas réattribué.
+    </p>
+    <p>
+      Versions intermédiaires, sans jalon : <code>v0.4.1</code> (outils pour développer avec le moteur : <code>orosmo doctor</code>,
+      <code>compile_commands.json</code>, CMake optionnel) et <code>v0.6.2</code> (moteur installé une fois par machine,
+      installeurs, outil <code>orosmo</code>, licence Apache-2.0). Notes :
+      <a href={`${REPO}/blob/main/docs/releases/M4-1.md`}><code>M4-1.md</code></a> et
+      <a href={`${REPO}/blob/main/docs/releases/v0.6.2.md`}><code>v0.6.2.md</code></a>.
+    </p>
+  </article>
+</Journal>

@@ -162,12 +162,13 @@ renderer::Light toLight(const LightComponent &c, const scene::Transform &t)
     case renderer::LightBakeRole::kNone:
         break;
     }
+    light.bakedPath = c.bakedPath && c.lightMode != renderer::LightBakeRole::kNone; // M10 L7d
     return light;
 }
 
 bool sameLight(const renderer::Light &a, const renderer::Light &b)
 {
-    return a == b && a.shadowMode == b.shadowMode && a.mobility == b.mobility;
+    return a == b && a.shadowMode == b.shadowMode && a.mobility == b.mobility && a.bakedPath == b.bakedPath;
 }
 
 // M10 L5 (REN-43) : émission d'un dessin, comme ses shaders la montrent : la lueur seule pour un maillage sans matériau PBR
@@ -244,6 +245,7 @@ struct SceneRenderSystem::Impl
     // Réglages d'ombre d'une lumière : résolution, priorité, deux résolutions, résolution des mobiles.
     using LightShadow = std::tuple<std::uint32_t, std::int32_t, bool, std::uint32_t, float, float>;
     std::vector<LightShadow> appliedShadows;
+    bool bakedMoveWarned = false; // M10 L7b : une lumière Baked qui bouge sans données chargées, averti une fois
     // Casters d'ombres inscrits par le système. M10 L8b (G941) : par ENTITÉ (plus par maillage ou par modèle) : des entités qui
     // partagent un maillage ou un modèle projettent chacune leur ombre, à leur place.
     // Casters d'un modèle animé (ou du modèle d'ombre de `setShadowLod`) pour une entité : un par dessin du modèle.
@@ -841,6 +843,20 @@ struct SceneRenderSystem::Impl
                 });
     }
 
+    // M10 L7b (G1000) : une lumière Baked est forcée Static (ombre `Baked`) ; sans données chargées elle éclaire en temps réel,
+    // et rien ne l'empêche de bouger : averti une fois (elle doit rester fixe, et ses données cuites ne la suivront pas).
+    void warnBakedMove(const renderer::Light &before, const renderer::Light &now, renderer::BakedLightingState state)
+    {
+        if (bakedMoveWarned || state != renderer::BakedLightingState::kNone || now.type != before.type || now.bakedPath ||
+            renderer::lightBakeRole(now.mobility, now.shadowMode) != renderer::LightBakeRole::kFull ||
+            renderer::lightBakeRole(before.mobility, before.shadowMode) != renderer::LightBakeRole::kFull ||
+            (now.position == before.position && now.direction == before.direction))
+            return;
+        bakedMoveWarned = true;
+        LOG_WARNING("light mode Baked: a Baked light moved, with no baked lighting loaded: it must stay still (it is Static); "
+                    "make it Realtime or Mixed to move it (shown once)");
+    }
+
     core::Result<> syncLights()
     {
         std::vector<renderer::Light> wanted;
@@ -875,6 +891,7 @@ struct SceneRenderSystem::Impl
         {
             if (!sameLight(lights.lights()[i], wanted[i]))
             {
+                warnBakedMove(lights.lights()[i], wanted[i], lights.bakedLighting());
                 if (auto set = lights.setLight(i, wanted[i]); !set)
                     return set;
             }

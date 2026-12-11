@@ -1,0 +1,43 @@
+---
+title: "M10 · L7b : orosmo bake"
+description: "Lot L7b du jalon M10 : la commande orosmo bake cuit l'éclairage de toutes les scènes d'un projet en une fois, mêmes octets à chaque cuisson."
+jalon: M10
+lot: L7b
+libelle: "L7b · orosmo bake"
+ordre: 7.2
+etat: fusionné
+maj: 2026-12-10
+---
+
+Lot fusionné dans `milestone/M10` le 2026-12-10 (PR #93). Suite de l'[éclairage précalculé de L7](/journal/m10/l7-eclairage-precalcule/).
+
+## Ce qui change
+
+Jusqu'ici, `--bake-lighting` faisait cuire (*bake*) l'éclairage par le jeu lui-même, mais seulement pour la première scène,
+une seule par exécution. La nouvelle commande `orosmo bake` construit le jeu, puis cuit **toutes** les scènes qui déclarent un
+fichier (`bakedLighting(...)`). Elle lance le jeu une fois par scène, sans fenêtre, et affiche pour chacune le fichier écrit et
+la durée.
+
+```sh
+orosmo bake                       # toutes les scènes qui déclarent un fichier
+orosmo bake salle couloir         # seulement celles-ci
+orosmo bake --quality high --api opengl
+```
+
+Une scène qui échoue donne un code d'erreur ; une scène sans fichier est sautée.
+
+## Comment c'est fait
+
+L'outil n'embarque pas le moteur de rendu : c'est le jeu qui cuit, et l'outil le pilote en lisant les lignes qu'il annonce.
+Les fichiers sont rangés dans `assets/` avec les autres sources du projet, et `make release` les copie maintenant à côté du
+jeu final.
+
+## Vérifications
+
+Un test de bout en bout construit un projet, le cuit deux fois de suite et vérifie que les deux cuissons donnent les mêmes
+octets.
+
+## À venir
+
+Les lightmaps (sous-lots L7c), la cuisson à plusieurs positions d'une lumière qui suit un chemin (L7d), puis un bouton
+« Bake » dans l'éditeur (M16).
