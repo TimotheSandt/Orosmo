@@ -414,4 +414,27 @@ core::Result<LightmapUvReport> generateLightmapUvs(MeshPrimitive &primitive, con
     return report;
 }
 
+core::Result<std::size_t> generateModelLightmapUvs(Model &model, const LightmapUvOptions &options)
+{
+    std::size_t made = 0;
+    for (std::size_t m = 0; m < model.meshes.size(); ++m)
+    {
+        for (std::size_t p = 0; p < model.meshes[m].primitives.size(); ++p)
+        {
+            MeshPrimitive &primitive = model.meshes[m].primitives[p];
+            if (primitive.indices.empty() || !primitive.uv1.empty())
+            {
+                continue;
+            }
+            if (auto unwrapped = generateLightmapUvs(primitive, options); !unwrapped)
+            {
+                return makeError(unwrapped.error().code,
+                                 "mesh " + std::to_string(m) + ", primitive " + std::to_string(p) + ": " + unwrapped.error().message);
+            }
+            ++made;
+        }
+    }
+    return made;
+}
+
 } // namespace orosmo::assets

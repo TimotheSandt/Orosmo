@@ -55,6 +55,12 @@ struct LightmapUvReport
 // position non finie, réglage hors plage, aucun triangle dépliable (tous dégénérés) ; kUnknown : refus de xatlas.
 core::Result<LightmapUvReport> generateLightmapUvs(MeshPrimitive &primitive, const LightmapUvOptions &options = {});
 
+// M10 L7c-8 : tout un modèle (Unity « Generate Lightmap UVs » de l'import d'un modèle). Chaque primitive qui a des triangles et
+// PAS de `uv1` reçoit des UV2 (`generateLightmapUvs`) ; un `uv1` présent (TEXCOORD_1 du fichier) est gardé tel quel. Rend le nombre
+// de primitives dépliées (0 : rien à faire). Erreurs de `generateLightmapUvs`, préfixées du maillage ; le modèle est alors à jeter
+// (les primitives déjà dépliées le restent).
+core::Result<std::size_t> generateModelLightmapUvs(Model &model, const LightmapUvOptions &options = {});
+
 UvDistortion measureUvDistortion(std::span<const core::Vec3> positions, std::span<const core::Vec2> uvs, std::span<const std::uint32_t> indices);
 
 } // namespace orosmo::assets

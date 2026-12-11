@@ -8,6 +8,7 @@
 #include "../support/result_support.hpp"
 #include "../support/temp_dir.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <map>
 
@@ -484,5 +485,109 @@ TEST_SUITE("assets/object_asset")
         }
         const auto plain = object(R"({"version":1,"shape":"sphere"})", dir.path);
         CHECK_FALSE(tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(plain, dir.path, fast())))).glow.has_value());
+    }
+    TEST_CASE("M10-L7c8 generateLightmapUvs of an object file : UV2 for the primitives without TEXCOORD_1, compiled or from the "
+              "sources ; the same bytes twice ; a TEXCOORD_1 of the file is kept ; without the key, nothing changes")
+    {
+        tests::TempDir dir;
+        // Two primitives : one without TEXCOORD_1, one with its own (a quarter of the square).
+        as::Model model = gridModel(4, dir.path, false);
+        as::MeshPrimitive own = grid(2);
+        for (const orosmo::core::Vec2 &uv : own.uv0)
+            own.uv1.push_back(uv * 0.5f);
+        model.meshes[0].primitives.push_back(own);
+        save(model, dir.path / "wall.glb");
+        const auto inUnitSquare = [](const as::MeshPrimitive &p)
+        {
+            return p.uv1.size() == p.positions.size() &&
+                   std::all_of(p.uv1.begin(), p.uv1.end(), [](const orosmo::core::Vec2 &uv) { return uv.x >= 0.0f && uv.x <= 1.0f && uv.y >= 0.0f && uv.y <= 1.0f; });
+        };
+
+        const auto plain = object(R"({"version":1,"mesh":"wall.glb"})", dir.path);
+        const auto asked = object(R"({"version":1,"mesh":"wall.glb","generateLightmapUvs":true})", dir.path);
+        CHECK_FALSE(plain.generateLightmapUvs);
+        CHECK(asked.generateLightmapUvs);
+        CHECK_FALSE(as::sameGeometry(plain, asked));
+
+        // Without the key : as before (no UV2 made).
+        const auto plainFile = tests::valueOf(as::compileObject(plain, dir.path, fast()));
+        const auto plainCompiled = tests::valueOf(as::loadObject(plainFile));
+        const auto plainSource = tests::valueOf(as::loadObjectSource(plain, dir.path));
+        for (const auto *o : {&plainCompiled, &plainSource})
+        {
+            REQUIRE(o->model->meshes.at(0).primitives.size() == 2);
+            CHECK(o->model->meshes[0].primitives[0].uv1.empty());
+            CHECK(o->model->meshes[0].primitives[1].uv1.size() == o->model->meshes[0].primitives[1].positions.size());
+        }
+
+        // With the key : compiled.
+        const auto file = tests::valueOf(as::compileObject(asked, dir.path, fast()));
+        CHECK(file != plainFile);
+        CHECK(file == tests::valueOf(as::compileObject(asked, dir.path, fast()))); // the same bytes twice
+        const auto compiled = tests::valueOf(as::loadObject(file));
+        // From the sources (development) : made at the reading, the same twice.
+        const auto source = tests::valueOf(as::loadObjectSource(asked, dir.path));
+        const auto again = tests::valueOf(as::loadObjectSource(asked, dir.path));
+        for (const auto *o : {&compiled, &source})
+        {
+            REQUIRE(o->model->meshes.at(0).primitives.size() == 2);
+            const as::MeshPrimitive &made = o->model->meshes[0].primitives[0];
+            const as::MeshPrimitive &kept = o->model->meshes[0].primitives[1];
+            CHECK(inUnitSquare(made));
+            const auto [low, high] = std::minmax_element(made.uv1.begin(), made.uv1.end(), [](const auto &a, const auto &b) { return a.x < b.x; });
+            CHECK(high->x - low->x > 0.5f); // unwrapped over the square, not left at one point
+            CHECK(inUnitSquare(kept));
+            CHECK(std::all_of(kept.uv1.begin(), kept.uv1.end(), [](const orosmo::core::Vec2 &uv) { return uv.x <= 0.5001f && uv.y <= 0.5001f; }));
+        }
+        const as::MeshPrimitive &a = source.model->meshes[0].primitives[0];
+        const as::MeshPrimitive &b = again.model->meshes[0].primitives[0];
+        CHECK(a.positions == b.positions);
+        CHECK(a.uv1 == b.uv1);
+        CHECK(a.indices == b.indices);
+        CHECK(source.model->meshes[0].primitives[1].uv1 == model.meshes[0].primitives[1].uv1); // kept as written
+
+        // A group's defaults give it to its objects (a leaf like the others) ; the object's own value wins.
+        const auto group = tests::valueOf(as::parseGroup(R"({"version":1,"defaults":{"generateLightmapUvs":true}})", "g.group.json"));
+        const as::ObjectDesc *chain[] = {&group.defaults};
+        CHECK(tests::valueOf(as::resolveObject(tests::valueOf(as::parseObject(R"({"version":1,"mesh":"wall.glb"})", "o.object.json")), chain)).generateLightmapUvs);
+        CHECK_FALSE(tests::valueOf(as::resolveObject(
+                                       tests::valueOf(as::parseObject(R"({"version":1,"mesh":"wall.glb","generateLightmapUvs":false})", "o.object.json")), chain))
+                        .generateLightmapUvs);
+        CHECK((tests::errorOf(as::parseObject(R"({"version":1,"mesh":"wall.glb","generateLightmapUvs":1})", "o.object.json")) == ErrorCode::kParse));
+    }
+
+    TEST_CASE("M10-L7c8 generateModelLightmapUvs : every primitive without TEXCOORD_1, none twice ; an animated object is left as it is")
+    {
+        tests::TempDir dir;
+        as::Model model = gridModel(4, dir.path, false);
+        model.meshes[0].primitives.push_back(grid(2));
+        CHECK(tests::valueOf(as::generateModelLightmapUvs(model)) == 2);
+        const auto first = model.meshes[0].primitives[0].uv1;
+        CHECK(first.size() == model.meshes[0].primitives[0].positions.size());
+        CHECK(tests::valueOf(as::generateModelLightmapUvs(model)) == 0); // they have theirs now
+        CHECK(model.meshes[0].primitives[0].uv1 == first);
+        as::Model broken = gridModel(2, dir.path, false);
+        broken.meshes[0].primitives[0].indices.push_back(0); // not a multiple of 3
+        CHECK((tests::errorOf(as::generateModelLightmapUvs(broken)) == ErrorCode::kInvalidArgument));
+
+        // An animated object (an animation is enough) : the key is ignored (a warning), nothing is unwrapped.
+        as::Model moving = gridModel(2, dir.path, false);
+        as::AnimationData clip;
+        clip.name = "rise";
+        as::AnimationChannel channel;
+        channel.node = 0;
+        channel.times = {0.0f, 1.0f};
+        channel.values = {0, 0, 0, 0, 1, 0};
+        clip.channels.push_back(channel);
+        clip.duration = 1.0f;
+        moving.animations.push_back(clip);
+        save(moving, dir.path / "fan.glb");
+        const auto asked = object(R"({"version":1,"mesh":"fan.glb","generateLightmapUvs":true})", dir.path);
+        const auto source = tests::valueOf(as::loadObjectSource(asked, dir.path));
+        CHECK(source.animated);
+        CHECK(source.model->meshes.at(0).primitives.at(0).uv1.empty());
+        const auto compiled = tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(asked, dir.path, fast()))));
+        CHECK(compiled.animated);
+        CHECK(compiled.model->meshes.at(0).primitives.at(0).uv1.empty());
     }
 }
