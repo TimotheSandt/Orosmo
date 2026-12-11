@@ -44,12 +44,12 @@ import l8bApres from '../../../assets/journal/m10/l8b-casters-apres.webp';
 
 ## Où en est le jalon
 
-Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur neuf sont fusionnés (L1 à L8), ainsi que six suites :
+Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Les neuf lots sont fusionnés (L1 à L9), ainsi que six suites :
 L4b, la pénombre par la profondeur moyenne (PR #91), L6b, les sondes mises à jour seulement au changement (PR #94), L8b, une ombre par entité (PR #92), L8c, les ombres des foules (PR #99), L7b, la commande `orosmo bake`
 (PR #93), et L7d, une lumière cuite sur un chemin (PR #104). Les lightmaps (L7c) avancent en huit sous-lots : L7c-1 (UV2), L7c-2 (atlas), L7c-3 (traceur), L7c-4 (rebonds),
 L7c-5 (débruitage), L7c-6 (rendu) et L7c-7 (API simple, PR #116) sont fusionnés ; L7c-8, les lightmaps des modèles glTF, aussi (PR #120).
-L9 reste à faire : une démo comparée avec et sans chaque effet, et le coût GPU de chaque passe mesuré sur un
-GPU au repos. Cette page sera complétée par L9, puis conclue à la fin du jalon.
+Dans L9, le dernier lot (PR #133), une scène de la démo montre chaque effet, allumé puis éteint à même caméra, et le coût
+GPU de chaque passe est mesuré ([L9](/journal/m10/l9-demo-couts/)). Cette page sera conclue à la fin du jalon.
 
 ## Ce que le jalon apporte
 
@@ -81,6 +81,7 @@ projecteur, l'IBL, le bloom. Après M10 :
 | [L8](/journal/m10/l8-ombres-dediees/) | Ombres dédiées sous toutes les lumières | `setShadow(Shadow::Dedicated)` sous projecteurs et ponctuelles | ombre ordinaire |
 | [L8b](/journal/m10/l8b-une-ombre-par-entite/) | Une ombre par entité pour un maillage ou un modèle partagé (PR #92) | rien à écrire : chaque entité projette la sienne | toujours |
 | [L8c](/journal/m10/l8c-ombres-foules/) | Les foules projettent leur ombre, par un caster qui lit leurs poses (PR #99) | `castShadows` d'un membre de foule | sans ombre |
+| [L9](/journal/m10/l9-demo-couts/) | Démo de chaque effet (`--scene lighting`), coût GPU par passe, minuteries GPU de la façade | `ApplicationSettings::gpuTimings` (façade) | éteint |
 
 Règle tenue par tous les lots : tant qu'on ne demande rien, l'image est celle d'avant, au pixel près. Chaque lot l'a vérifié
 sur la démo (Vulkan et OpenGL) et dans ses tests. C'est aussi ce qui rend les comparaisons ci-dessous honnêtes : l'image
@@ -246,8 +247,8 @@ les vues d'ombre qu'il touche ; `kInstanced` et les ombres dédiées ne changent
 ## Performances
 
 Les lots ont été menés en parallèle le 2026-12-09, sur une même machine dont le GPU servait aussi à d'autres suites de tests :
-toutes les valeurs ci-dessous sont indicatives. Le lot L9 les remesurera, passe par passe, sur un GPU au repos et
-complétera cette section. L1, L2 et L5 n'ont pas mesuré leur coût.
+toutes les valeurs ci-dessous sont indicatives. L1, L2 et L5 n'avaient pas mesuré leur coût ; le lot L9 mesure chaque effet dans
+une même scène (tableau plus bas).
 
 <Mesures
   gpu="Intel Arc intégré (Mesa 26.1.6, Xe KMD), release"
@@ -272,8 +273,39 @@ complétera cette section. L1, L2 et L5 n'ont pas mesuré leur coût.
 </Mesures>
 
 À retenir : les réflexions coûtent environ 2 ms à 1280 × 720 ; la pénombre variable est le plus cher des effets par image, d'où
-son réglage éteint par défaut ; les captures de l'éclairage global sont très bon marché sous Vulkan et lentes sous OpenGL, un
-écart que L9 doit expliquer ; une ombre dédiée immobile ne coûte que sa lecture.
+son réglage éteint par défaut ; les captures de l'éclairage global sont très bon marché sous Vulkan et lentes sous OpenGL ; une
+ombre dédiée immobile ne coûte que sa lecture.
+
+**Chaque effet dans une même scène (L9).** La scène `--scene lighting` de la démo, tous les effets allumés puis chacun éteint
+seul ; GPU encore partagé, mais 10e centile des images et médiane de trois exécutions
+([L9](/journal/m10/l9-demo-couts/)) :
+
+<Mesures
+  gpu="Intel Arc intégré (Mesa 26.1.6, Xe KMD), release"
+  resolution="1280 × 720, scène --scene lighting"
+  methode="minuteries GPU par passe, 10e centile des 120 dernières images, médiane de trois exécutions (tools/lighting_costs.py)"
+  source="docs/STATUS.md, M10 lot L9"
+  partage
+>
+
+| Effet, éteint seul | Vulkan : coût | dont passe `scene` | OpenGL : coût | dont passe `scene` | Passes propres (Vulkan / OpenGL) |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Ombres des ponctuelles (L1) | 3,4 | 2,7 | 5,5 | 1,8 | dans `shadow.atlas` (tout l'atlas : 0,35 / 0,78) |
+| Lumières de surface (L2) | 6,4 | 5,9 | 4,7 | 4,2 | aucune |
+| Réflexions écran (L3) | 2,7 | 1,5 | dans le bruit | dans le bruit | `post.ssr.*` : 1,42 / 1,19 |
+| Pénombre variable (L4) | dans le bruit | dans le bruit | 1,9 | 0,9 | aucune |
+| Objets lumineux (L5) | 7,3 | 7,0 | 10,4 | 6,6 | aucune (six lumières de surface, une par face du cube) |
+| Éclairage global par sondes (L6), pendant la convergence | 5,1 | 2,4 | 31,0 | 2,3 | `gi.*` : 2,33 / 28,24 (dont `gi.capture` 0,49 / 21,73, `gi.reflection.capture` 0,72 / 5,03) ; convergé (après ≈ 3 900 images ici) : aucune passe `gi.*` |
+| Précalculé au lieu des sondes (L7) | − 4,6 | − 2,0 | − 30,0 | − 1,4 | aucune passe `gi.*` |
+| Ombres dédiées (L8) | 3,6 | 3,0 | 2,6 | 0,3 | dans `shadow.atlas` |
+| **Tout allumé** (total des passes) | **22,2** | 17,2 | **49,6** | 18,7 | |
+</Mesures>
+
+L'écart OpenGL de l'éclairage global se confirme, plus grand : 21,7 ms de captures pour onze formes contre 0,5 ms
+sous Vulkan (4 à 6 ms pour six formes au lot L6). La cause, côté OpenGL seulement, reste à profiler (G962). Il ne dure que
+pendant la convergence des sondes (environ 3 900 images dans cette scène), qui dorment ensuite (L6b). L'éclairage précalculé le
+fait disparaître. La pénombre variable, chère au lot L4 avec trois lumières ombrées en qualité haute, reste ici dans le bruit
+sous Vulkan.
 
 L8b se mesure en temps CPU, pas en temps GPU : avec 1 000 cubes d'un même maillage ombrés (machine chargée), 5 à 8 ms de plus
 par image sous OpenGL, rien de visible hors du bruit sous Vulkan, et 31 appels de dessin d'ombre au lieu de 2. Pour beaucoup
@@ -295,15 +327,15 @@ d'objets identiques, `kInstanced` reste le bon choix : 5 à 13 ms pour toute l'i
   glisse (G1046) ; la position vient du jeu (G1048).
 - **Plateformes** : tout est vérifié sous Linux (Intel Arc, Mesa, Vulkan et OpenGL) ; Windows et macOS par la CI de compilation
   seulement ; Metal non vérifié (G967).
-- **Démo** : aucune scène de la démo ne montre encore ces effets ; c'est le lot L9.
+- **Démo** : la scène `--scene lighting` n'a ni le HUD ni l'interface de la démo (G1125) ; l'API simple n'expose pas encore
+  les minuteries GPU (G1126) ; coûts mesurés sur un seul GPU, partagé (G1127).
 
 Liste complète, par lot : G910 à G977, G980 pour L4b, pour L8b G941, G985 et G986, et pour les lightmaps G1005 à G1014,
-G1025 à G1029, G1035 à G1039 et G1055 à G1059, et pour L7d G1045 à G1049 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
+G1025 à G1029, G1035 à G1039 et G1055 à G1059, pour L7d G1045 à G1049, et pour L9 G1125 à G1129 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
 
 ## Ce qui reste
 
 - **Lightmaps** (L7c, décision de l'auteur du 2026-12-10) : les huit sous-lots sont fusionnés ; restent les limites
   notées (ombres nettes cuites G970, G1090 à G1094 pour les modèles).
-- **L9** : démo comparée avec et sans chaque effet, coût GPU par passe sur un GPU au repos, API simple et site relus. Les
-  mesures et une capture de la démo seront ajoutées ici.
+- **L9** (fusionné, PR #133) : les coûts sont à refaire sur un GPU au repos (G1127).
 - **Validation** par l'auteur sur `dev`, puis conclusion de cette page (ce qui est livré, ce qui ne l'est pas) avec la release.

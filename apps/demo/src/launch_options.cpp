@@ -89,6 +89,35 @@ std::string joinBackendNames()
     return names;
 }
 
+// M10 L9 : options on|off des effets de --scene lighting (--soft-shadows est lue à part : elle sert aussi à la cour).
+struct LightingEffectFlag
+{
+    std::string_view flag;
+    bool LightingEffects::*member = nullptr;
+};
+constexpr LightingEffectFlag kLightingEffectFlags[] = {
+    {"--point-shadows", &LightingEffects::pointShadows},
+    {"--area-lights", &LightingEffects::areaLights},
+    {"--ssr", &LightingEffects::reflections},
+    {"--emissive-lighting", &LightingEffects::emissiveLighting},
+    {"--gi", &LightingEffects::globalIllumination},
+    {"--baked-lighting", &LightingEffects::bakedLighting},
+    {"--dedicated-shadows", &LightingEffects::dedicatedShadows},
+};
+
+// L'option de `argument` (« --gi », « --gi=off »), sinon un membre nul.
+LightingEffectFlag lightingEffectOption(std::string_view argument) noexcept
+{
+    for (const LightingEffectFlag &option : kLightingEffectFlags)
+    {
+        if (argument == option.flag || (argument.size() > option.flag.size() && argument.starts_with(option.flag) && argument[option.flag.size()] == '='))
+        {
+            return option;
+        }
+    }
+    return {};
+}
+
 } // namespace
 
 std::string_view backendDisplayName(Backend api) noexcept
@@ -354,6 +383,7 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
     LaunchOptions options;
     bool simSeedGiven = false;
     bool simStepsGiven = false;
+    std::string_view lightingOptionGiven; // M10 L9 : dernière option propre à --scene lighting (exige la scène)
     for (int index = 1; index < argc; ++index)
     {
         const std::string argument(argv[index]);
@@ -667,6 +697,7 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
                 return makeError(ErrorCode::kInvalidArgument, "Invalid value for --shadows (expected on or off)");
             }
             options.shadows = *value == "on";
+            options.shadowsGiven = true;
         }
         else if (matchOption("--shadow-quality", value))
         {
@@ -684,6 +715,22 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
                 return makeError(ErrorCode::kInvalidArgument, "Invalid value for --soft-shadows (expected on or off)");
             }
             options.softShadows = equalsIgnoreCase(*value, "on");
+            options.softShadowsGiven = true;
+        }
+        else if (const auto effect = lightingEffectOption(argument); effect.member != nullptr && matchOption(effect.flag, value))
+        {
+            // M10 L9 : un effet de --scene lighting, on|off (casse indifférente, comme --soft-shadows).
+            if (!value || (!equalsIgnoreCase(*value, "on") && !equalsIgnoreCase(*value, "off")))
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for " + std::string(effect.flag) + " (expected on or off)");
+            }
+            options.lightingEffects.*effect.member = equalsIgnoreCase(*value, "on");
+            lightingOptionGiven = effect.flag;
+        }
+        else if (argument == "--bake-lighting")
+        {
+            options.bakeLighting = true;
+            lightingOptionGiven = "--bake-lighting";
         }
         else if (matchOption("--contact-shadows", value))
         {
@@ -760,11 +807,13 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
         }
         else if (matchOption("--scene", value))
         {
-            if (!value || (*value != "default" && *value != "mixed" && *value != "anim" && *value != "valley" && *value != "valley-dusk"))
+            if (!value || (*value != "default" && *value != "mixed" && *value != "anim" && *value != "valley" && *value != "valley-dusk" &&
+                           *value != "lighting"))
             {
                 return makeError(ErrorCode::kInvalidArgument,
-                                 "Invalid value for --scene (default, mixed, anim, valley or valley-dusk): " + (value ? *value : std::string()));
+                                 "Invalid value for --scene (default, mixed, anim, valley, valley-dusk or lighting): " + (value ? *value : std::string()));
             }
+            options.lightingScene = *value == "lighting";
             options.mixedScene = *value == "mixed";
             options.animScene = *value == "anim";
             options.landscape = *value == "valley" ? SceneLandscape::kValley : *value == "valley-dusk" ? SceneLandscape::kValleyDusk : SceneLandscape::kNone;
@@ -785,6 +834,46 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
         else
         {
             return makeError(ErrorCode::kInvalidArgument, "Unknown argument: " + argument);
+        }
+    }
+
+    if (!lightingOptionGiven.empty() && !options.lightingScene)
+    {
+        return makeError(ErrorCode::kInvalidArgument, std::string(lightingOptionGiven) + " requires --scene lighting");
+    }
+    if (options.lightingScene)
+    {
+        // La scène de l'éclairage ne lit pas les options de la cour : les refuser plutôt que de rendre une image qui ne les suit pas.
+        const std::pair<bool, const char *> courtyardOnly[] = {
+            {options.instances > 0, "--instances"},
+            {options.gpuDriven, "--gpu-driven"},
+            {options.pointLights > 0, "--lights"},
+            {options.post != PostMode::kNone, "--post"},
+            {options.antiAliasing != orosmo::renderer::AntiAliasingMode::kNone, "--aa"},
+            {options.debugView != orosmo::renderer::DebugView::kNone, "--debug-view"},
+            {options.transparentShadow.has_value(), "--transparent-shadow"},
+            {options.freezeFrustum, "--freeze-frustum"},
+            {options.lighting != LightingMode::kForward, "--lighting"},
+            {options.shadowsGiven && !options.shadows, "--shadows off"}, // la scène a toujours ses ombres
+            {options.contactShadows, "--contact-shadows"},
+            {options.cascadeBlend > 0.0f, "--cascade-blend"},
+            {!options.hoverId.empty() || !options.clickId.empty() || !options.focusId.empty(), "--hover, --click and --focus"},
+        };
+        for (const auto &[given, flag] : courtyardOnly)
+        {
+            if (given)
+            {
+                return makeError(ErrorCode::kInvalidArgument, std::string(flag) + " is not read by --scene lighting");
+            }
+        }
+        if (options.bakeLighting && !options.captureDirectory.empty())
+        {
+            return makeError(ErrorCode::kInvalidArgument, "--bake-lighting bakes then quits: it cannot be combined with --capture");
+        }
+        if (options.bakeLighting && options.lightingEffects.bakedLighting)
+        {
+            return makeError(ErrorCode::kInvalidArgument,
+                             "--bake-lighting writes the baked file that --baked-lighting on reads: run them in two commands");
         }
     }
 
@@ -829,14 +918,40 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
     return options;
 }
 
+LightingEffects lightingEffectsFor(const LaunchOptions &options) noexcept
+{
+    LightingEffects effects = options.lightingEffects;
+    effects.softShadows = options.softShadowsGiven ? options.softShadows : true;
+    return effects;
+}
+
+std::string describeLightingEffects(const LightingEffects &effects)
+{
+    const std::pair<const char *, bool> states[] = {
+        {"point-shadows", effects.pointShadows},         {"area-lights", effects.areaLights}, {"ssr", effects.reflections},
+        {"soft-shadows", effects.softShadows},           {"emissive-lighting", effects.emissiveLighting},
+        {"gi", effects.globalIllumination},              {"baked-lighting", effects.bakedLighting},
+        {"dedicated-shadows", effects.dedicatedShadows},
+    };
+    std::string text;
+    for (const auto &[name, on] : states)
+    {
+        text += (text.empty() ? "" : ", ");
+        text += name;
+        text += on ? " on" : " off";
+    }
+    return text;
+}
+
 void printUsage(std::ostream &out)
 {
     out << "Usage: Orosmo [--api|--backend <name>] [--strict-backend] [--choose-api] [--list-apis] [--ui off|hud|full] [--hud off|fps|full|graph]\n"
         << "              [--theme dark|light|framed|argile]"
         << " [--tab scene|widgets|controls|color|windows|layout|themes] [--size WxH]\n"
         << "              [--instances N] [--gpu-driven off|on] [--debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2] [--freeze-frustum]\n"
-        << "              [--shadows off|on] [--shadow-quality low|medium|high] [--soft-shadows off|on] [--contact-shadows off|on] [--cascade-blend F] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
+        << "              [--shadows off|on] [--shadow-quality low|medium|high] [--soft-shadows off|on] [--contact-shadows off|on] [--cascade-blend F] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk|lighting] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
         << "              [--aa none|fxaa|smaa|taa]\n"
+        << "              [--point-shadows|--area-lights|--ssr|--emissive-lighting|--gi|--baked-lighting|--dedicated-shadows on|off] [--bake-lighting]\n"
         << "              [--headless] [--vsync [on|off]] [--fps-limit N] [--direct-present on|off] [--gpu-timings auto|on|off]\n"
         << "              [--frames-in-flight 1|2|3] [--graph-cache on|off]\n"
         << "              [--capture <dir> [--capture-frames N] [--hover <id>] [--click <id>] [--focus <id>]]\n"
@@ -891,6 +1006,14 @@ void printUsage(std::ostream &out)
     out << "Valley  : --scene valley draws a low poly landscape generated by code (seed 7) instead of the courtyard: a valley, its\n";
     out << "          river, a village, fields, autumn trees, rocks and far ridges, under a low sun (long shadows with --shadows on);\n";
     out << "          --scene valley-dusk is the same valley at dusk, lit windows and lanterns (bloom with --post bloom|full).\n";
+    out << "M10     : --scene lighting shows the advanced lighting (simple API scene): area lights, a shadowed point light, a wide\n";
+    out << "          sun (soft shadows), a glowing cube that lights, light probes and a reflection probe, screen-space reflections, a\n";
+    out << "          stool with dedicated shadows. Each effect is on; --point-shadows, --area-lights (point lights instead), --ssr,\n";
+    out << "          --soft-shadows, --emissive-lighting, --gi, --dedicated-shadows off turn one off (same camera: compare captures).\n";
+    out << "          --bake-lighting bakes the scene (probes, lightmaps) to bin/<build>/baked/m10-lighting.oglight and quits;\n";
+    out << "          --baked-lighting on then reads it. --gpu-timings on prints the GPU time of each pass, median and 10th\n";
+    out << "          percentile (Perf: pass ...).\n";
+    out << "          In a window, keys 1 to 7 toggle the effects; Escape quits. Use --capture-frames 120 (light probes converge).\n";
     out << "Lighting: --lighting forwardplus uses clustered forward+ lighting (depth pre-pass, clusters filled by a compute pass;\n";
     out << "          falls back to forward without compute shaders). --lights N adds N deterministic point lights.\n";
     out << "Simulation: --sim-agents N runs N agents on the fixed-step simulation without window nor graphics device (seed\n";

@@ -341,6 +341,69 @@ deux jobs de build ; « Restore vcpkg archives » : le premier run d'une PR vers
 `ccache --show-stats` > 80 % de hits, vcpkg < 1 min. Chemin critique attendu (PR vers `dev` ou `main`) : Linux arm64 (~35-38 min, d'un seul tenant, G1087) ; PR vers un jalon (sans arm64) :
 ASan (~18-20 min : compilation 3-5 min avec ccache + partie la plus longue ~12 min), Windows (~20 min), Linux x64 (~15 min).
 
+## M10 lot L9 : démo comparée de chaque effet et coût GPU par passe
+
+Branche `feat/M10-L9-demo-couts` (depuis `milestone/M10`), 2026-12-11. Linux x64, g++ 13.3, Mesa 26.1.6, Intel Arc (MTL, Xe KMD),
+OpenGL 4.6 et Vulkan 1.4 (`docs/BASELINE/README.md`, « Coûts de M10 »). Périmètre : `docs/05` M10 (démo et coût par passe),
+reste de G1053 pour les options de l'éclairage ; choix faits ici : A148 ; restes : G1125 à G1129.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Scène de la démo pour l'éclairage avancé | Fait | `apps/demo/src/Scene/lighting_scene.cpp` (`LightingScene`, `prepareLightingGame`, `runLightingDemo`), jouée par l'API simple (A148) ; `apps/demo/src/main.cpp` (`--scene lighting`) ; boîte ouverte, lampe ponctuelle ombrée, néon et disque, soleil large, cube lumineux, tabouret à ombres dédiées, sondes |
+| Un interrupteur par effet, même caméra | Fait | `apps/demo/src/launch_options.cpp` (`kLightingEffectFlags`, `lightingEffectsFor`, `describeLightingEffects`) : `--point-shadows`, `--area-lights`, `--ssr`, `--soft-shadows`, `--emissive-lighting`, `--gi`, `--baked-lighting`, `--dedicated-shadows` (`on`/`off`), `--bake-lighting` ; touches 1 à 7 en fenêtre ; options de la cour refusées avec un message (G1125). Cas « launch options parse --scene lighting and its effects on\|off; each one on by default (M10 L9) » |
+| Chaque effet éteint change l'image ou retire sa passe | Fait | cas « M10-L9 lighting scene: each effect turned off alone changes the picture; reflections and GI off leave the graph » (OpenGL et Vulkan, 480 × 270, 40 images, validation à 0) ; pixels changés (un canal > 3/255), Vulkan, sur 129 600 : ombres ponctuelles 1 850, lumières de surface 12 051, réflexions 11 492, pénombre 937, objets lumineux 20 701, éclairage global 36 367, ombres dédiées 84 (seuils : le quart environ) ; sans réflexions, plus de `post.ssr.*` ; sans éclairage global, plus de `gi.*` |
+| Éclairage précalculé cuit, relu, sans capture | Fait | cas « M10-L9 lighting scene: the baked lighting is baked to a file, read back without captures, and changes the picture » : cuisson par `ApplicationSettings::bakeLighting`, fichier écrit, relu ; contre l'image sans éclairage global : 51 959 pixels changés (OpenGL et Vulkan) ; aucune passe `gi.capture` |
+| Temps GPU par passe dans la façade | Fait | `ApplicationSettings::gpuTimings`, `Application::gpuTimingsActive` (`src/app/application.cpp` : `ProfilerGpuTimerFactory` installé à la création, encodeur de chaque image, `Profiler::Process` après la soumission, retiré à la destruction) ; cas « M10-L9 ApplicationSettings::gpuTimings: every pass of the graph is timed on the GPU, and nothing is installed without it » (OpenGL et Vulkan : chaque passe > 0 ms, fournisseur retiré, absent sans le champ) |
+| Coût par passe reproductible | Mesuré | `--gpu-timings on` (médiane et 10e centile de chaque passe sur la seconde moitié des images) ; `tools/lighting_costs.py` (exécutions entrelacées, médiane des exécutions, tableaux) ; `tests/tools/test_lighting_costs.py` (4 tests). Tableaux ci-dessous |
+| L'API simple règle chaque effet | Fait | la scène n'utilise que l'API simple : `pointLight(...).setShadow(Shadow::Cast)`, `areaLight`, `diskLight`, `Game::enableReflections`, `setSoftShadows`, `setSourceAngle`, `setSourceRadius`, `Glow::emissiveLighting` / `setEmissiveLighting`, `enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe`, `enableBakedLighting`, `bakedLighting`, `setLightMode`, `setContributeGI`, `setShadow(Shadow::Dedicated)`. Manque : minuteries GPU dans `oro::Game` (G1126) |
+| Règle 2 (rien ne change par défaut) | Fait | démo sans `--scene lighting` : options et chemins inchangés (`main.cpp` ne bifurque que pour `lightingScene`) ; la démo hors de cette scène n'utilise pas `app::Application` (seul code du moteur modifié) ; captures du binaire du lot : par défaut (`--api opengl --headless --ui off`), 332 pixels d'écart avec `docs/BASELINE/reference/scene-opengl-demo-1280x720.png`, le même écart que celui noté avant ce lot (`docs/BASELINE/README.md`, arêtes) ; Vulkan identique à OpenGL (0 pixel) ; `--shadows on` dans la tolérance de `make demo-capture` (921 pixels au-delà de 8/255, 0,1 %) ; `ApplicationSettings::gpuTimings` faux par défaut : `Application::frame` inchangé sans lui (cas gpuTimings : rien d'installé) |
+| Règles 4, 5, 10, 11 | Fait | aucun appel graphique hors de `src/rhi/<backend>/` ; `app` dépendait déjà de `renderer` (`check_layers` : 0) ; erreurs par `core::Result` ; sans `Capabilities::timestampQueries`, avertissement et mesure CPU |
+| Tests et contrôles | Fait | `-tc='*M10 L9*,*M10-L9*,launch options*'` (OpenGL et Vulkan, binaire final des tests) : 36 / 36 cas, 1 440 assertions (les trois cas de L9 et les 33 cas des options) ; `python3 -m unittest discover -s tests/tools` : 58 tests OK ; `make check` OK (dépôt, couches 0, isolation 0, 176 en-têtes autonomes, maths déterministes, jeu sans état) ; site : `npm run build` (126 pages, après la fusion de `milestone/M10`), `check-links`, `check-anchors`, `check-etat`, `check-extraits` OK. Suite complète et ASan : à la CI (règle des lots) |
+| Documentation | Fait | `src/app/README.md` ; site : `guides/rendu-3d/eclairage-avance.md` (nouvelle page : lequel choisir, exemple, coûts), `reference/options-demo.md` (« Éclairage avancé »), `guides/noyau/profilage.md`, `guides/application/facade.md`, `interne/tests-controles.md`, `interne/scene-sim-app.md`, journal `journal/m10/l9-demo-couts.mdx` et `index.mdx` ; `docs/02` REN-09, REN-15, REN-16, REN-42 (démo) et REN-43 (Fait, à valider) ; `docs/GAPS.md` G1125 à G1129 ; `docs/QUESTIONS.md` A148 ; `docs/BASELINE/README.md` |
+
+États REN de M10 après L9 (`docs/02`) : REN-09 Partiel (ombres d'horizon non faites, G953) ; REN-15 Partiel (à valider : L6b,
+limites G960 à G968, G995 à G999 ; GI par voxels ou rayons en P3) ; REN-16 Partiel, à valider (lightmaps : G1038, G1026,
+G1056, G1057, G1090 à G1094) ; REN-42 Fait ; REN-43 Fait, à valider (le reste par les sondes de L6 ; limites G930 à G934).
+
+Coût GPU par effet (`tools/lighting_costs.py --runs 3 --baked`, binaire release, `--scene lighting`, 1280 × 720, 240 images par
+exécution, mesure sur les 120 dernières ; **10e centile** des images de chaque passe, médiane de trois exécutions entrelacées ; ms).
+Coût d'un effet : total des passes avec tous les effets moins total sans lui. GPU partagé avec d'autres agents pendant la mesure
+(G1127) : le total « tout allumé » a varié de 20,8 à 24,9 ms sous Vulkan et de 49,2 à 50,1 ms sous OpenGL d'une exécution à l'autre ;
+un écart de moins de 2 ms est « dans le bruit ». Données brutes : `docs/BASELINE/lighting-costs-M10-L9.json` (médianes des images
+aussi, et chaque exécution).
+
+| Effet, éteint seul | Vulkan : coût | dont passe `scene` | OpenGL : coût | dont passe `scene` | Passes propres (Vulkan / OpenGL) |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Ombres des ponctuelles (L1) | 3,4 | 2,7 | 5,5 | 1,8 | dans `shadow.atlas` (tout l'atlas : 0,35 / 0,78) |
+| Lumières de surface (L2) | 6,4 | 5,9 | 4,7 | 4,2 | aucune |
+| Réflexions écran (L3) | 2,7 | 1,5 | dans le bruit | dans le bruit | `post.ssr.*` : 1,42 / 1,19 |
+| Pénombre variable (L4) | dans le bruit | dans le bruit | 1,9 | 0,9 | aucune |
+| Objets lumineux (L5) | 7,3 | 7,0 | 10,4 | 6,6 | aucune (six lumières de surface, une par face du cube) |
+| Éclairage global par sondes (L6), pendant la convergence | 5,1 | 2,4 | 31,0 | 2,3 | `gi.*` : 2,33 / 28,24 (dont `gi.capture` 0,49 / 21,73, `gi.reflection.capture` 0,72 / 5,03) ; convergé (après ≈ 3 900 images ici) : aucune passe `gi.*` |
+| Précalculé au lieu des sondes (L7) | − 4,6 | − 2,0 | − 30,0 | − 1,4 | aucune passe `gi.*` |
+| Ombres dédiées (L8) | 3,6 | 3,0 | 2,6 | 0,3 | dans `shadow.atlas` |
+| **Tout allumé** (total des passes) | **22,2** | 17,2 | **49,6** | 18,7 | |
+
+Lecture :
+
+- La passe de scène coûte 17 à 19 ms à 1280 × 720 sur ce GPU intégré, les deux backends à égalité ; les lumières (deux de surface,
+  six de plus pour le cube lumineux) en sont la plus grosse part : objets lumineux 7 ms, lumières de surface 4 à 6 ms.
+- Les réflexions écran coûtent leurs trois passes, 1,2 à 1,4 ms, comme mesuré au lot L3.
+- **L'éclairage global sous OpenGL** : `gi.capture` prend 21,7 ms et `gi.reflection.capture` 5,0 ms, contre 0,5 et 0,7 ms sous
+  Vulkan pour le même travail (onze formes captées, qualité moyenne). L'écart est plus grand qu'au lot L6 (4 à 6 ms pour six formes,
+  G962) ; la scène diffère aussi (sondes, sonde de reflet), la cause n'est pas profilée ici (G962). Avec
+  l'éclairage précalculé, ces passes disparaissent : 30 ms de gagnés sous OpenGL, 4,6 ms sous Vulkan.
+- Les images mesurées (120 à 240) tombent pendant la convergence de l'éclairage global : la grille de 336 sondes demande 72
+  passages par sonde à 8 sondes par image (M10 L6b), soit environ 3 900 images. Une fois convergée, les sondes dorment et les
+  passes `gi.*` disparaissent du graphe : `--capture-frames 8000` sous Vulkan (images 4 000 à 8 000, une exécution) donne
+  `Perf: gi updating=0 … probesCaptured=0`, aucune passe `gi.*` et 18,0 ms au total au 10e centile (22,2 pendant la phase).
+  La démo écrit cet état (`Perf: gi updating=…`, `GiStats`).
+- Les ombres (ponctuelles, dédiées, pénombre) coûtent surtout dans la passe de scène (lecture de l'atlas) ; l'atlas lui-même,
+  mis en cache, ne coûte que 0,35 à 0,78 ms pour toute la scène.
+
+Commande : `python3 tools/lighting_costs.py --runs 3 --baked --out costs.json` (depuis n'importe quel dossier ; binaire
+`apps/demo/bin/release/Orosmo` par défaut).
+
 ## M10 lot L8c : ombres des foules par un caster qui lit leurs poses (G199, G940, A134 point 6)
 
 Branche `feat/M10-L8c-ombres-foule` (depuis `milestone/M10`), 2026-12-10. Linux x64, g++ 13.3, Mesa, Intel Arc (MTL, Xe KMD), OpenGL 4.6
