@@ -64,6 +64,40 @@ float lightAttenuation(float distance, float a, float b, float range) noexcept
     return window * window / (a * distance * distance + b * distance + 1.0f);
 }
 
+bool spotLightTouchesBox(const Light &light, const glm::vec3 &lo, const glm::vec3 &hi) noexcept
+{
+    const float range = lightRange(light);
+    if (!(range > 0.0f))
+    {
+        return false;
+    }
+    const glm::vec3 d = light.position - glm::clamp(light.position, lo, hi);
+    if (glm::dot(d, d) > range * range)
+    {
+        return false;
+    }
+    const float axisLength = glm::length(light.direction);
+    if (light.innerCone < light.outerCone || !(axisLength > 1.0e-6f))
+    {
+        return true;
+    }
+    const glm::vec3 axis = light.direction / axisLength;
+    const glm::vec3 center = 0.5f * (lo + hi);
+    const float radius = 0.5f * glm::length(hi - lo);
+    const glm::vec3 v = center - light.position;
+    const float along = glm::dot(v, axis);
+    const float across = std::sqrt(std::max(glm::dot(v, v) - along * along, 0.0f));
+    const float cosine = std::clamp(light.outerCone, -1.0f, 1.0f);
+    const float sine = std::sqrt(std::max(1.0f - cosine * cosine, 0.0f));
+    // Marge relative : les arrondis du GPU ne doivent pas écarter un cluster que le fragment voit à la limite du cône.
+    const float margin = radius + 1.0e-4f * (std::sqrt(glm::dot(v, v)) + radius);
+    if (cosine * across - along * sine > margin)
+    {
+        return false; // la sphère est entièrement hors du cône
+    }
+    return !(cosine > 0.0f && along < -margin); // cône de moins de 90° : la sphère est entièrement derrière le sommet
+}
+
 std::uint32_t clusterSlice(const ForwardPlusSettings &settings, float viewDepth) noexcept
 {
     if (viewDepth <= settings.nearDepth || settings.gridZ == 0)

@@ -544,18 +544,33 @@ rejet). Historique propre au plugin (RGBA16F, double tampon) ; il est ignoré à
 changement de taille ou une image sautée (plugin désactivé). Celui de `SceneRenderer` (RGBA8, après les post-traitements, pour
 les modes de mise à l'échelle) n'est pas utilisé : il ne convient pas à une accumulation HDR.
 
-**SMAA 1x (Partiel).** Détection des contours de luminance (seuil 0,1, adaptation au contraste local × 2), poids de mélange,
-mélange du voisinage, comme la référence (Jimenez et al., 2012). Différences : la recherche le long des contours lit les texels un
-par un (16 pas de chaque côté, pas de SearchTex) et l'aire couverte par la ligne de reconstruction (formes L, Z, U : hauteur ±1/2
-aux extrémités, 0 au milieu) est calculée dans le shader, par la construction géométrique qui produit AreaTex : aucune table n'est
-embarquée (ni provenance ni licence de données). Absents : diagonales, arrondi des coins, seuil prédiqué, T2x/S2x/4x.
+**SMAA 1x (M10 bis L6).** Les trois passes de la référence (Jimenez et al., 2012), réglages du préréglage « High » : détection
+des contours de luminance (seuil 0,1, adaptation au contraste local × 2), poids de mélange, mélange du voisinage.
+- **Diagonales** (`maxDiagonalSearchSteps` = 8, 0 : désactivées) : recherche des lignes de marches à 45° dans les deux sens
+  (SMAASearchDiag1/2), contours croisés aux extrémités, aire sous la droite de reconstruction pour les 16 formes d'extrémités de
+  `AreaTex.py` (moyenne de deux droites quand l'extrémité est ambiguë) ; un pixel sur une diagonale d'au moins 4 pixels saute le
+  traitement horizontal et vertical.
+- **Coins** (`cornerRounding` = 0,25, SMAA_CORNER_ROUNDING / 100 ; 1 : aucun traitement) : à l'extrémité la plus proche d'une ligne,
+  si le contour croisé se prolonge (vrai coin), le mélange est réduit (SMAADetect*CornerPattern).
+- **Seuil prédiqué** (`predication`, désactivé par défaut comme dans la référence) : la profondeur de la scène, ramenée en profondeur
+  de vue (`FrameData::invProj`), donne les contours géométriques (écart relatif > `predicationThreshold` = 1 %) ; ailleurs le seuil
+  vaut `threshold × predicationScale` (× 2), sur un contour géométrique `× (1 - predicationStrength)` (× 0,6). Il faut une
+  profondeur échantillonnable (`SceneRenderer::setDepthAsTextureEnabled(true)`) ; sinon le seuil reste simple, sans erreur
+  (`lastFramePredicated()`).
+
+Variante analytique : la recherche le long des contours lit les texels un par un (pas de SearchTex), et les aires sont calculées
+dans le shader par la construction géométrique qui produit AreaTex (orthogonales : formes L, Z, U, hauteur ±1/2 aux extrémités ;
+diagonales : aire exacte de chaque cellule, là où `AreaTex.py` l'échantillonne en 30 × 30) : aucune table n'est embarquée (ni
+provenance ni licence de données). Absents : modes T2x, S2x et 4x (G1040). Coût (horodatages GPU, image de 1080 × 1080 pleine de
+contours, Intel Arc, GPU partagé) : environ 2 ms avant, 2 à 3 ms après ; détail dans `docs/STATUS.md`, « M10 bis lot L6 ».
 
 **FXAA.** Algorithme « qualité » de FXAA 3.11 (T. Lottes), réécrit d'après sa description (aucun code de NVIDIA copié).
 
 Démo : `apps/demo/bin/debug/main --aa none|fxaa|smaa|taa` (défaut `none` : aucun plugin, captures de référence inchangées) ;
 combinable avec `--post`. Tests : `tests/renderer/antialiasing_tests.cpp` (suites `aa/names` et `renderer/aa`, chaque backend) :
 arête en escalier lissée par FXAA et SMAA (horizontale et verticale, pixels intermédiaires comptés, zones unies intactes), ordre du
-graphe, convergence du TAA sur une image fixe (écart moyen entre images successives divisé par plus de 2) et arêtes lissées, rejet
+graphe, SMAA (M10 bis L6 : arête à 40° et à 50° plus proche d'une référence suréchantillonnée 8 × 8, arête à 45° au dégradé plus
+doux, coins d'un carré gardés, seuil prédiqué, SMAA éteint sans effet, coût), convergence du TAA sur une image fixe (écart moyen entre images successives divisé par plus de 2) et arêtes lissées, rejet
 de l'historique sur une coupure (profondeur) et sur `resetHistory`, traînée derrière un objet en mouvement bornée (au plus 4 pixels
 à plus de 0,1 du fond hors de l'objet dilaté de 2 pixels ; mesuré : voir le rapport du test).
 
@@ -877,11 +892,11 @@ image à image, invalidation du cache, validation à 0).
 
 | En-tête / fichier | Rôle |
 | --- | --- |
-| `forward_plus.hpp` | `ForwardPlusLighting` (plugin `RenderFeature` « forward-plus ») : passe compute `forwardplus.clusters` ; `ForwardPlusSettings` (grille 16×9×24 par défaut, budgets `maxLightsPerCluster` = 128 et `maxLights`, tranches exponentielles `nearDepth`/`farDepth`) ; `enableForwardPlus` / `disableForwardPlus` (plugin + pré-passe) ; `forwardPlusDefines` (variante de `mesh.frag`) ; références CPU `lightRange`, `lightAttenuation`, `clusterSlice` ; `GpuClusterHeader` (std430, `static_assert`) ; debug `readClusterLightCounts`, `readClusterLights`, `readClusterStats` / `summarizeClusterCounts` |
+| `forward_plus.hpp` | `ForwardPlusLighting` (plugin `RenderFeature` « forward-plus ») : passe compute `forwardplus.clusters` ; `ForwardPlusSettings` (grille 16×9×24 par défaut, budgets `maxLightsPerCluster` = 128 et `maxLights`, tranches exponentielles `nearDepth`/`farDepth`) ; `enableForwardPlus` / `disableForwardPlus` (plugin + pré-passe) ; `forwardPlusDefines` (variante de `mesh.frag`) ; références CPU `lightRange`, `lightAttenuation`, `clusterSlice`, `spotLightTouchesBox` (M10 bis L6 : cône d'un projecteur contre une boîte, conservatif) ; `GpuClusterHeader` (std430, `static_assert`) ; debug `readClusterLightCounts`, `readClusterLights`, `readClusterStats` / `summarizeClusterCounts` |
 | `shaders/include/orosmo/lights.glsl` | REN-05 : portée (`lightRange` : là où l'intensité atténuée tombe à 1/256), atténuation `1 / (a d² + b d + 1)` fenêtrée par `(1 - (d / portée)⁴)²` (nulle au-delà), cône de projecteur (`spotCone`, cosinus `outerCone` / `innerCone`), `localLightRadiance` (diffus + spéculaire Phong) |
 | `shaders/rhi/light_block.glsl` | bloc `LightBlock` (groupe 0, binding 1), même disposition que `GpuLightHeader` + `GpuLight` |
 | `shaders/rhi/clusters.glsl` | bloc `ClusterGrid` (binding 3 : en-tête + nombre de lumières par cluster) et `ClusterLights` (binding 4 : indices) ; `clusterIndexAt`, `clusterLightCount`, `clusterLight`, `clusterHeatColor` |
-| `shaders/rhi/light_clusters.comp` | un fil par cluster : boîte englobante en espace de vue (perspective ou orthographique), test sphère/boîte avec la portée de chaque lumière, dans l'ordre du tampon ; ambiantes et directionnelles dans tous les clusters |
+| `shaders/rhi/light_clusters.comp` | un fil par cluster : boîte englobante en espace de vue (perspective ou orthographique), test sphère/boîte avec la portée de chaque lumière, dans l'ordre du tampon ; ambiantes et directionnelles dans tous les clusters ; projecteurs (M10 bis L6, G166) : en plus, cône contre la sphère englobante de la boîte (`spotLightTouchesBox`) |
 
 **Types de lumières (REN-05).** Ambiante (en-tête et type 1), directionnelle (type 2, `direction` vers la lumière), ponctuelle
 (type 3) et projecteur (type 4, `direction` = sens du faisceau, spéculaire en puissance 64 comme l'ancien shader) sont rendus par
@@ -898,8 +913,13 @@ seulement, sans fil de fer ; premier entier des push constants à 2 : `mesh.frag
 grand ou égal » sans écriture : chaque pixel n'est éclairé qu'une fois). Les tampons de clusters sont liés au groupe 0 par
 `RenderGraphBuilder::addFrameBinding` (liaisons 3 et 4 ; 3 à 7 sont réservées aux plugins) et lus par la scène
 (`addSceneInput(RgBuffer)`). Le forward et le forward+ évaluent chaque lumière par la même fonction et dans le même ordre ; une
-lumière écartée d'un cluster n'apporte exactement rien (fenêtre de portée) : **même image** (test : tolérance 8, en pratique
-identique). Compute absent ou moins de 5 emplacements de tampons de stockage : `supports` faux, `enableForwardPlus` renvoie
+lumière écartée d'un cluster n'apporte exactement rien (fenêtre de portée, et pour un projecteur le cône extérieur où `spotCone`
+est nul) : **même image** (test : tolérance 8, en pratique identique). Culling (M10 bis L6, G166) : ponctuelles et projecteurs par
+leur sphère de portée contre la boîte du cluster ; un projecteur ensuite par son cône (demi-angle `acos(outerCone)`) contre la
+sphère englobante de la boîte (distance signée au cône, demi-espace derrière le sommet sous 90°), conservatif et comparé à la force
+brute (`spotLightTouchesBox`) ; un cône inversé (`innerCone < outerCone`) garde la sphère seule. Un projecteur de 12° est listé
+dans 113 clusters au lieu de 2567 pour sa sphère ; 64 projecteurs de 15° : 0,70 lumière par cluster en moyenne au lieu de 8,6
+(mesures : `docs/STATUS.md`, « M10 bis lot L6 »). Compute absent ou moins de 5 emplacements de tampons de stockage : `supports` faux, `enableForwardPlus` renvoie
 kUnsupported, l'application garde le forward (la démo le journalise).
 
 **Budgets.** `maxLights` : seules les N premières lumières du tampon sont examinées. `maxLightsPerCluster` : un cluster liste au plus

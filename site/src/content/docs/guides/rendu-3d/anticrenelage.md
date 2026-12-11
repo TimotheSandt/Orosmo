@@ -100,6 +100,12 @@ tout seul à la première image, après un changement de taille et après une im
 | `threshold` | `float` | `0.1` | Contraste de luminance minimal d'un contour. |
 | `localContrastFactor` | `float` | `2` | Ignore un contour plus faible que (contraste voisin maximal / facteur). |
 | `maxSearchSteps` | `uint32_t` | `16` | Texels cherchés de chaque côté le long d'un contour, 1 à 64. |
+| `maxDiagonalSearchSteps` | `uint32_t` | `8` | Pixels cherchés de chaque côté le long d'une diagonale ; 0 : pas de détection des diagonales (au plus 20). |
+| `cornerRounding` | `float` | `0.25` | Part du lissage gardée sur un vrai coin (SMAA_CORNER_ROUNDING / 100) ; 1 : coins lissés comme des lignes. |
+| `predication` | `bool` | `false` | Seuil guidé par la profondeur (predicated thresholding) ; demande `renderer.setDepthAsTextureEnabled(true)`, sinon ignoré. |
+| `predicationThreshold` | `float` | `0.01` | Écart relatif de profondeur qui fait un contour géométrique. |
+| `predicationScale` | `float` | `2` | Seuil hors contour géométrique : `threshold × predicationScale`. |
+| `predicationStrength` | `float` | `0.4` | Sur un contour géométrique : seuil × `predicationScale` × (1 - `predicationStrength`). |
 
 | Option (`TaaSettings`) | Type | Défaut | Effet |
 |---|---|---|---|
@@ -160,8 +166,9 @@ bilinéaire (FSR1 viendra à cette place) ; l'historique du TAA repart à chaque
 
 ## Limites
 
-- Le SMAA est une version simplifiée : pas de détection des diagonales, pas d'arrondi des coins, pas de seuil guidé par la
-  profondeur.
+- Le SMAA est le SMAA 1x complet de Jimenez et al. (diagonales, coins, seuil guidé par la profondeur), calculé sans les tables
+  précalculées de la référence ; les modes T2x, S2x et 4x n'existent pas. Une arête exactement à 45° est mélangée à 25 %
+  (dégradé plus doux) comme dans la référence ; une arête proche de 45° (40°, 50°) est nettement plus juste qu'avant.
 - Pas de MSAA : le RHI n'a pas encore de cibles multi-échantillons.
 - Le TAA n'utilise pas de filtre Catmull-Rom et ne retire pas le jitter de l'image courante ; les objets sans vecteurs de
   mouvement peuvent laisser une traînée.
