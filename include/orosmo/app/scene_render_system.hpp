@@ -20,7 +20,9 @@
 // `renderer::ObjectSet` (fixes, mobiles) que le plugin dessine en un appel instancié par maillage et par vue ; une entité à
 // ombre dédiée a un caster à elle, posé à sa place. Un caster qu'aucune entité ne demande
 // pendant un `draw` (détruite, `visible` ou `castShadows` faux, modèle passé en `kCrowd`) est retiré à la fin de ce `draw`. La
-// feature lit les lumières du système (`lights()`).
+// feature lit les lumières du système (`lights()`). M10 L8c : les membres d'une foule (`kCrowd`) dont `castShadows` est vrai
+// projettent par la foule elle-même (`anim::CrowdRenderer`, source de casters du plugin : un dessin instancié par vue, palettes de la
+// foule) ; un membre à ombre dédiée (`dedicatedRadius` > 0) a son image à lui, cadrée sur sa pose, sans copie du modèle.
 #pragma once
 
 #include <orosmo/app/render_components.hpp>
@@ -36,11 +38,14 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace orosmo::renderer
 {
+class LightmapFeature;
 class Mesh;
 class ShadowFeature;
+struct LightmapLight;
 } // namespace orosmo::renderer
 namespace orosmo::anim
 {
@@ -90,6 +95,7 @@ struct SceneRenderStats
     std::uint32_t skipped = 0;     // poignée vide ou périmée, clip hors limites, foule non prise en charge
     std::uint32_t shadowCasters = 0; // casters inscrits par le système (une entité `kInstanced` compte pour un)
     std::uint32_t instancedCasters = 0; // API-26 : entités `kInstanced` dont l'ombre est dessinée par instances
+    std::uint32_t crowdCasters = 0;     // M10 L8c : membres de foules qui projettent (compris dans `shadowCasters`)
     // API-40 : entités visibles qui brillent, vues par le dernier `update` : lueur propre (`glow`, `kSingle`) ou modèle dont un
     // matériau émet (sans lueur qui le remplace). Lu par le bloom automatique de l'application (`Application::setBloom`).
     std::uint32_t glowing = 0;
@@ -132,6 +138,16 @@ class SceneRenderSystem
     // une lumière par objet d'abord, par puissance décroissante, puis la forme complète si le budget le permet, sinon une ponctuelle.
     void setEmissiveLightBudget(std::uint32_t lights) noexcept;
     std::uint32_t emissiveLightBudget() const noexcept;
+    // M10 L7c-7 (REN-16) : lightmaps lues par les dessins `kSingle`. Avec un plugin (non nul, il doit survivre au système ou être
+    // retiré avant), chaque dessin d'une entité qui contribue (`MeshRenderer::contributeGI`, `receiveGI` = kLightmaps) règle la
+    // lightmap de son maillage sur `MeshRenderer::lightmapIndex` (`LightmapFeature::assign`) ; les autres dessins `kSingle` n'en ont
+    // pas (`Mesh::clearLightmap` : un maillage partagé ne garde pas celle d'un autre). Nul (défaut) : aucun maillage n'est touché.
+    void setLightmaps(const renderer::LightmapFeature *lightmaps) noexcept;
+    // M10 L7c-7 : lumières de la scène pour la cuisson des lightmaps, lues des composants (`LightComponent`, transformations monde à
+    // jour), dans leur ordre : une `LightmapLight` par lumière allumée et cuite (Mixed ou Baked, `sourceRadius` et `sourceAngle`
+    // compris) et son rôle dans `roles` ; les lumières Realtime ne sont pas rendues. `ambient` : couleur × intensité de la dernière
+    // lumière ambiante allumée (0 sans elle). Les lumières des objets lumineux (M10 L5) ne sont pas cuites.
+    void lightmapLights(std::vector<renderer::LightmapLight> &lights, std::vector<renderer::LightBakeRole> &roles, glm::vec3 &ambient) const;
 
     renderer::LightManager &lights() noexcept;
     const RenderComponentTypes &types() const noexcept;

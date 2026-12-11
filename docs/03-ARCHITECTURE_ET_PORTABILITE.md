@@ -217,6 +217,7 @@ Règles :
 ## 11. Rendu : plugins, MRT, AOV, 2D
 
 **Plugins de rendu (render features).** Le renderer ne connaît que l'interface `RenderFeature` : `declarePasses(RenderGraphBuilder&)`, `prepare(const FrameData&)`, `declareAov()`. Maillages, terrain, 2D, et plus tard voxels et ray tracing sont des plugins. Un plugin accède aux capacités optionnelles via `Capabilities` et se désactive proprement si elles manquent. *Graphe gardé (A61 C, M8, à confirmer) : le graphe compilé est réutilisé tant que plugins, cibles, tailles et `RenderFeature::passSignature()` ne changent pas ; un plugin sans signature le fait reconstruire à chaque image.*
+*Sources de casters d'ombre (A134 point 6, M10 L8c, acceptée par l'auteur le 2026-12-11) : un module au-dessus du renderer (ex. `anim::CrowdRenderer`) dessine ses propres casters dans le plugin d'ombres en implémentant `renderer::ShadowCasterSource` (`prepareShadowDraws`, `recordShadowDraws`) ; le plugin garde rejet par vue, cache et ombres dédiées, et le renderer ne dépend toujours de rien au-dessus de lui.*
 
 **Sorties multiples (MRT) et AOV.**
 - `RenderPassDesc` accepte jusqu'à `Capabilities::maxColorAttachments` cibles couleur (au moins 4 attendues) plus la profondeur, chacune avec format, `loadOp`, `storeOp`.

@@ -23,6 +23,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 using namespace oro;
 namespace app = orosmo::app;
@@ -207,7 +208,10 @@ struct Pair
 void capturePair(const Pair &pair)
 {
     REQUIRE_GPU_ALLOWED();
-    const rhi::Backend backend = tests::backendsToRun().front();
+    const std::vector<rhi::Backend> backends = tests::backendsToRun();
+    if (backends.empty())
+        return; // aucun backend (CI sans GPU) : cas sauté, pas de front() sur un vecteur vide
+    const rhi::Backend backend = backends.front();
     MESSAGE(pair.name << " : " << std::string(tests::backendName(backend)));
     orosmo::renderer::Image images[2];
     for (const bool on : {false, true})

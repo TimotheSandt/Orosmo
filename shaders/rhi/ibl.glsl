@@ -76,6 +76,17 @@ vec3 iblShade(vec3 pos, vec3 n, vec3 v, vec3 albedo, float metallic, float rough
     return (diffuse * ibl.params.x + specularColor * prefiltered * ibl.params.y) * occlusion;
 }
 
+// M10 L7c-6 : part spéculaire seule d'iblShade, pour un dessin dont le diffus vient d'une lightmap (lightmap.glsl).
+vec3 iblShadeSpecular(vec3 pos, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, float occlusion)
+{
+    float nDotV = max(dot(n, v), 1e-4);
+    vec3 f0 = baseReflectance(albedo, metallic);
+    vec2 ab = textureLod(iblBrdfLut, vec2(nDotV, roughness), 0.0).rg;
+    vec3 specularColor = f0 * ab.x + ab.y;
+    vec3 prefiltered = textureLod(iblEnvironment, reflect(-v, n), roughness * ibl.params.z).rgb;
+    return specularColor * prefiltered * ibl.params.y * occlusion;
+}
+
 #ifdef OROSMO_GI
 // M10 L6 (REN-15) : iblShade avec l'éclairage global par sondes. Le diffus de l'environnement est pondéré par `diffuseWeight`
 // (1 - part de la grille d'irradiance, qui le remplace) ; le spéculaire préfiltré est remplacé par les sondes de reflet là où

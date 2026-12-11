@@ -69,6 +69,17 @@ fichier. Avec `ORS_PROGRESS=1`, le jeu annonce sur la sortie standard `@@ors sce
 par fichier, plusieurs possibles) et `@@ors bake-none` ; l'outil ne lit que ces lignes (le journal écrit aussi sur la sortie
 standard).
 
+Les *lightmaps* (M10 L7c-7) passent par le même chemin, sans rien changer à l'outil. Au début de la cuisson,
+`Application::bakeLighting` rassemble les entités dont le `MeshRenderer` a `contributeGI` (`src/app/application_lightmaps.cpp`,
+`gatherLightmapContributors`) : leur géométrie est celle que `addMesh(MeshBuilder)` a gardée sur le CPU (seulement les maillages
+avec UV2), leur matériau une couleur moyenne, leurs lumières celles qui sont `Mixed` ou `Baked`. Les objets sont triés par leur
+empreinte (géométrie, transformation, échelle) : l'ordre est le même à la cuisson et au chargement, quel que soit l'ordre de
+l'ECS. À la fin de la cuisson des sondes (ou tout de suite, s'il n'y a ni grille ni sonde de reflet), `bakeLightmaps` tourne sur
+le CPU et ses pages rejoignent le fichier (« OGBL » v2). Au chargement, `applyLightmaps` compare l'empreinte ; si elle correspond,
+chaque objet reçoit son indice (`MeshRenderer::lightmapIndex`) et `SceneRenderSystem` l'attache à son maillage au dessin
+(`LightmapFeature::assign`), sinon un avertissement et repli sur les sondes. Dans l'API simple, `setContributeGI` donne à la
+forme son propre maillage avec UV2 (`Game::setShapeLightmapped`), dessiné seul.
+
 *Keyframed bake* (M10 L7d) : `Scene::setBakedPath` garde le chemin dans l'état de la scène (`Owned::bakedPath`) et marque la
 lumière (`LightComponent::bakedPath`, puis `renderer::Light::bakedPath` : `ShadowFeature` ne compte pas ses mouvements comme des
 violations de mobilité). À la cuisson, `Game::applyGlobalIllumination` appelle `Application::bakeLighting(file, settings, path)` :
@@ -77,6 +88,10 @@ l'application pose la lumière à chaque keyframe (`World::setPositionNow`), att
 `loadBakedLighting(file, keyframes)` garde les N données ; `setPathPosition(t)` pose la lumière et appelle
 `setBakedLightingBlend(t)` ; avant l'image, si t a changé, `renderer::blendBakedLighting` puis `updateBakedLighting` (sur le
 processeur, sans toucher `GiFeature` ni `gi.glsl`).
+
+Keyframes et lightmaps (G1077) : un *keyframed bake* ne cuit que les sondes. `bakeLighting(file, settings, path)` ne prépare
+aucune lightmap (un avertissement si des objets contribuent) et `loadBakedLighting(file, keyframes)` retire celles d'un fichier
+d'avant ; les objets qui contribuent lisent alors les sondes.
 
 ### Liaison du moteur et de la bibliothèque de jeu
 

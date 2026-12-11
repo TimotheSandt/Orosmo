@@ -180,6 +180,10 @@ class RenderFeature
     // A75.3 : définitions de préprocesseur que ce plugin demande aux programmes de maillage (ex. OROSMO_FORWARD_PLUS). Réunies par
     // `SceneRenderer::shaderDefines()`, dans l'ordre d'enregistrement des plugins ; aucune par défaut.
     virtual std::vector<Define> shaderDefines() const { return {}; }
+    // M10 L7c-6 : définitions de plus pour les programmes des seuls dessins qui portent une lightmap (`Mesh::setLightmap` et UV2 :
+    // second flux de sommets, emplacement 11), ex. OROSMO_LIGHTMAP de `LightmapFeature`. Réunies par
+    // `SceneRenderer::lightmapShaderDefines()` ; aucune par défaut : aucun dessin ne change de programme.
+    virtual std::vector<Define> lightmapShaderDefines() const { return {}; }
     // A63 : vrai si ce plugin, à cette image, modifie ou échantillonne la couleur de scène après la passe de scène (effets de
     // post-traitement). La scène n'est alors pas dessinée droit dans la sortie : l'effet garde sa place avant la superposition
     // (interface) et la couleur qu'il lit reste échantillonnable. Faux par défaut.

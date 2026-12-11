@@ -1,0 +1,96 @@
+---
+title: "M10 · L7c-7 : les lightmaps dans l'API simple"
+description: "Sous-lot 7 des lightmaps du jalon M10 : un appel, setContributeGI(), et l'objet reçoit sa lumière cuite, avec ombres nettes et rebonds ; orosmo bake et --bake-lighting la cuisent, le jeu la relit."
+jalon: M10
+lot: L7c-7
+libelle: "L7c-7 · Lightmaps dans l'API simple"
+ordre: 7.37
+etat: fusionné
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import Mesures from '../../../components/journal/Mesures.astro';
+import avant from '../../../assets/journal/m10/l7c7-atelier-avant.webp';
+import apres from '../../../assets/journal/m10/l7c7-atelier-apres.webp';
+
+Lot fusionné dans `milestone/M10` (PR #116, branche `feat/M10-L7c7-api`). Dernier des sept sous-lots des lightmaps : les six premiers ont fait les UV2, l'atlas,
+le traceur, les rebonds, le débruitage et le rendu, mais seulement dans le renderer. Celui-ci les branche au jeu.
+
+## Ce qui change
+
+Une *lightmap* est une texture de lumière collée sur un objet fixe. Elle est calculée une fois, à la cuisson, et le jeu n'a plus
+qu'à la lire. Jusqu'ici, il fallait tout assembler à la main avec le renderer. Maintenant, dans l'API simple, un appel suffit :
+`setContributeGI()` (le *Contribute Global Illumination* d'Unity, sa case *Static*).
+
+```cpp
+plane({.size = {6, 1, 6}, .color = Color::white}).setContributeGI();
+cube({.position = {-1.2f, 1, 0}, .size = {0.4f, 2, 5}, .color = Color::orange}).setContributeGI();
+sunLight({0.5f, -1, -0.3f}).setLightMode(LightMode::Baked);
+bakedLighting("lighting/atelier.oglight");
+```
+
+`orosmo bake` (ou le jeu lancé avec `--bake-lighting`) cuit les lightmaps de ces objets dans le même fichier que les sondes.
+Au démarrage de la scène, le jeu les relit. La qualité se choisit avec `enableBakedLighting(BakedLightingQuality::Preview | Medium
+| High)`, Medium par défaut, et chaque réglage reste accessible (`game.lightmapSettings()`).
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Sol blanc, mur orange et établi bleu sous un soleil en temps réel : ombres nettes, face du mur à l'ombre presque noire."
+  altApres="La même scène avec ses lightmaps : la face du mur à l'ombre est éclairée par le sol, reflets orange et bleus sur le sol, bord d'ombre en marches."
+  avantNom="Soleil en temps réel"
+  apresNom="Lightmaps cuites (Medium, 16 texels/m)"
+>
+  L'atelier de l'exemple du guide, même caméra. À gauche, le soleil en temps réel : ce qui est à l'ombre ne reçoit que
+  l'ambiante. À droite, les lightmaps : la lumière rebondie du sol éclaire la face cachée du mur, l'orange du mur et le bleu de
+  l'établi débordent sur le sol. Le bord de l'ombre montre des marches : un texel fait 6 cm à 16 texels par mètre.
+</Comparaison>
+
+{/* Capture : cas « M10-L7c7 pictures before / after of the workshop » (tests/app/simple_lightmap_tests.cpp), lancé avec
+    OROSMO_TEST_DUMP=<dossier> ; images Vulkan 640 × 400 (OpenGL : mêmes octets), puis node scripts/journal-images.mjs <dossier>
+    src/assets/journal/m10 --prefixe m10- (fichiers m10-l7c7-atelier-avant.png et -apres.png). Même scène, même caméra : seul
+    change le chargement des lightmaps (le soleil est Baked dans les deux ; sans fichier chargé, il éclaire en temps réel). */}
+
+## Comment ça marche
+
+- **L'objet devient fixe.** `setContributeGI()` lui donne `Shadow::Static` (sauf choix contraire) et son propre maillage avec
+  des UV2, le second jeu de coordonnées de texture où la lightmap est dépliée.
+- **La cuisson voit les objets qui contribuent, et eux seuls.** Leur géométrie, leur couleur et les lumières `Mixed` et `Baked`
+  partent au traceur CPU de L7c-3 et L7c-4. Sans grille de sondes dans la scène, seules les lightmaps sont cuites.
+- **Le même ordre à la cuisson et au chargement.** Les objets sont triés par leur empreinte (forme, place, taille), pas par
+  l'ordre de création : une scène relue retrouve chaque lightmap sur le bon objet.
+- **Repli propre.** Si la scène a changé depuis la cuisson (un objet ajouté, déplacé), le jeu le voit au chargement, écrit un
+  avertissement et n'utilise pas les lightmaps.
+- **Rien ne change sans `setContributeGI`** : même fichier, octet pour octet, et même image qu'avant le lot.
+
+## Performances
+
+<Mesures
+  gpu="Intel Arc (Mesa 26.1.6, Xe KMD), debug"
+  resolution="640 × 400 ; lightmaps de l'atelier : 3 objets, 16 texels/m, Medium"
+  methode="durée de la cuisson mesurée par le test (cuisson CPU sur tous les cœurs)"
+  source="docs/STATUS.md, M10 lot L7c-7"
+  partage
+>
+
+| Cas | Vulkan | OpenGL |
+| --- | --- | --- |
+| Cuisson de l'atelier (lancement compris) | 4,2 s | 3,7 s |
+| Fichier écrit | 2 Mio (une page de 512 × 512, RGBA16F) | les mêmes octets |
+
+</Mesures>
+
+En jeu, une lightmap coûte une lecture de texture par pixel, à la place des sondes ou d'une lumière en temps réel : L7c-6 a
+mesuré 1,80 ms par image contre 1,83 ms sans lightmap (OpenGL), 1,33 contre 1,34 ms (Vulkan). La cuisson est faite par le
+processeur, la même sur les deux API.
+
+## Limites
+
+- Formes seulement (cubes, sphères, plans) : les modèles glTF ne contribuent pas encore.
+- La texture d'un objet rebondit avec sa couleur moyenne ; le ciel cuit est l'ambiante.
+- Un objet créé après le chargement n'a pas de lightmap avant le chargement suivant.
+- La cuisson bloque une image, sans barre de progression.
+- Une scène avec une lumière sur un chemin (*keyframed bake*) est cuite en sondes seules : pas de lightmap dans cette scène.
+
+Détail : [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/#lightmaps-avec-lapi-simple), manques G1070 à G1077.
