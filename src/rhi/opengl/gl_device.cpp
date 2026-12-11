@@ -268,6 +268,7 @@ Result<> GlDevice::init(const DeviceDesc &desc)
     caps_.shaderFloat64 = true;  // cœur de GL 4.0 (GL_ARB_gpu_shader_fp64)
     caps_.independentBlend = true; // REN-40 : glBlendFuncSeparatei, glBlendEquationSeparatei, glColorMaski (cœur de GL 4.0)
     maxImageUnits_ = getInt(GL_MAX_IMAGE_UNITS);
+    caps_.maxSampledTexturesPerStage = static_cast<std::uint32_t>(getInt(GL_MAX_TEXTURE_IMAGE_UNITS)); // M10 bis L8 : étage fragment
 
     // Tampons de stockage : OpenGL 4.3 n'en garantit que 8 ; la limite est exposée et vérifiée à la liaison (setBindGroup), un
     // périphérique qui n'en offre que 8 reste utilisable pour tout ce qui n'en lie pas au-delà.

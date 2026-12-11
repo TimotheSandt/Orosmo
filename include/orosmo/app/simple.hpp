@@ -95,6 +95,7 @@ struct Clip;
 namespace orosmo::renderer
 {
 class Texture;
+struct PbrMaterialDesc;
 }
 namespace orosmo::core
 {
@@ -2751,6 +2752,11 @@ class Game
     Entity spawnImageShape(Scene &owner, int kind, const Shape &shape);
     // A shape drawn with `texture` (a file's, or an image of the GPU), a material of its own (simple.cpp).
     Entity spawnWithTexture(Scene &owner, int kind, const Shape &shape, std::shared_ptr<orosmo::renderer::Texture> texture);
+    // A shape drawn with a PBR material of its own (`material`) : what `spawnWithTexture` makes.
+    Entity spawnPbrShape(Scene &owner, int kind, const Shape &shape, const orosmo::renderer::PbrMaterialDesc &material);
+    // M10 bis L8 : a shape of an object file whose `material` has a clearcoat, a sheen or a parallax (with its height map) : drawn
+    // with a PBR material that has them (its texture, if any, as its base colour), not as a plain shape. `name` : the file's.
+    Entity spawnLayeredShape(Scene &owner, int kind, const Shape &shape, const orosmo::assets::LoadedObject &object, const std::string &name);
     // API-33 (simple_learn.cpp) : learning what the scenes load.
     std::shared_ptr<detail::Learning> learning_;
     detail::Learning &learning();

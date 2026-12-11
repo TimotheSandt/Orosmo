@@ -30,7 +30,7 @@ en B6. Aucune ne se « lie » : tout passe par des handles RHI, des groupes de l
 | `area_light.hpp` | **REN-42 (M10 L2)** : lumières de surface `LightType::kRect` et `kDisk`. Fabriques `rectLight(RectLightDesc)` (centre, `direction` = normale de la face qui éclaire, `widthAxis`, `width` × `height` en m, couleur, intensité, portée depuis la surface, `twoSided`) et `diskLight(DiskLightDesc)` (rayon) ; champs `Light::axis`, `halfWidth`, `halfHeight`, `twoSided` (GPU : `GpuLight` 112 octets). Unités : une surface blanche mate reçoit intensité × facteur de forme (une lumière infinie éclaire comme un soleil de même intensité). Éclairage par **Linearly Transformed Cosines** (Heitz et al. 2016) dans `shaders/rhi/area_lights.glsl` (inclus par `mesh.frag`, `mesh_pbr.frag`, `simple_height.frag`) : diffus = intégrale exacte du cosinus sur le polygone coupé à l'horizon, spéculaire GGX = même intégrale après l'inverse de la table `kLtcTable` (32 × 32, `src/renderer/ltc_table.cpp`, générée par `tools/ltc_fit.py`, ajustement réécrit, licence du dépôt) ; un disque est intégré comme un polygone régulier de 16 côtés de même aire. La table est dans le tampon des lumières (entre l'en-tête et le tableau) : aucune liaison de plus (groupes 0 et 1 pleins, A131). Culling du forward+ : sphère (portée + demi-diagonale) et demi-espace devant une lumière à une face (`areaLightTouchesBox`, `light_clusters.comp`). Ombre approchée : projecteur au centre, demi-angle 75° (`kAreaShadowHalfAngle`, `ShadowFeature`). Références CPU : `areaLightPolygon`, `areaLightFormFactor`, `areaLightSpecularIntegral`, `ltcCoefficients`, `ltcIntegrate`, `areaLightWindow`. Tests : `tests/renderer/area_light_tests.cpp`. Limites : G910 à G915 |
 | `glow_light.hpp` | **REN-43 (M10 L5)** : objets lumineux qui éclairent. `GlowSource` (forme `GlowShape` : `kPlane`, `kDisk`, `kBox`, `kSphere`, `kAuto`, `kPoint` ; transformation, boîte locale, aire, émission linéaire, deux faces) -> lumières ordinaires : `appendGlowLights` (plan ou disque : une lumière de surface à une face par face émettrice, cube : une par face, sphère et maillage épais : une ponctuelle de même aire, maillage plat : rectangle à deux faces), `glowLights(sources, budget, out)` (une lumière par source d'abord, par puissance décroissante, puis la forme complète, sinon une ponctuelle ; `GlowLightStats`), `glowArea`, `glowPower`, `glowLightCount`, `glowPointLight`. Intensité : l'émission pour une surface (une surface blanche reçoit émission × facteur de forme), `émission × r² / d²` pour une sphère (ponctuelle adoucie, `kGlowPointSoftening`). Pas d'auto-éclairage : lumières à une face posées `kGlowLightOffset` devant la surface, tournées vers l'extérieur ; pas d'ombre. Aides : `Mesh::localArea()` (aire des triangles, calculée par `create`) et `Texture::average()` (couleur moyenne linéaire du niveau 0 envoyé, formats RGBA8). Utilisé par `app::SceneRenderSystem` (`MeshRenderer::emissiveLighting`). Tests : `tests/renderer/glow_light_tests.cpp`. Limites : G930 à G934 ; choix : A133 |
 | `mesh.hpp` | `Mesh` : sommets, index (chacun vérifié contre le nombre de sommets), instances optionnelles, attributs décrits par leurs tailles en flottants, transformation (translation, rotations X/Y/Z, échelle, ou matrice donnée par `setModelMatrix` depuis M6) et matrice des normales (inverse transposée, calculée par objet), faces éliminées (`setCullMode`, défaut `kNone`), textures liées (groupe 1), constantes de shader (push constants) |
-| `material.hpp` | REN-10 / REN-11 (M6) : `PbrMaterial` (bloc de paramètres std140 + groupe 1 : couleur de base, métal/rugosité, normale, occlusion, émission, bloc à la liaison 5, ombres en 6 et 7), `PbrDefaults` (textures neutres), `PbrMaterialDesc::features` → `pbrDefines` (variantes par définitions, A48, A71), `instantiate` (instance qui surcharge les paramètres), `setParams`, `rebuild` (nouvel atlas d'ombres) ; `PbrShaderCache` (un programme `mesh_pbr.vert` + `mesh_pbr.frag` par combinaison) ; `kPbrVertexAttributeSizes` (position, normale, uv, tangente, couleur) |
+| `material.hpp` | REN-10 / REN-11 (M6) : `PbrMaterial` (bloc de paramètres std140 + groupe 1 : couleur de base, métal/rugosité, normale, occlusion, émission, bloc à la liaison 5, ombres en 6 et 7 ; **M10 bis L8** : vernis, tissu et parallaxe en 9 à 14, voir « Vernis, tissu et parallaxe »), `PbrDefaults` (textures neutres), `PbrMaterialDesc::features` → `pbrDefines` (variantes par définitions, A48, A71), `instantiate` (instance qui surcharge les paramètres), `setParams`, `rebuild` (nouvel atlas d'ombres) ; `PbrShaderCache` (un programme `mesh_pbr.vert` + `mesh_pbr.frag` par combinaison) ; `kPbrVertexAttributeSizes` (position, normale, uv, tangente, couleur) |
 | `ibl.hpp` | REN-13 (M6) : `EquirectImage`, `equirectUv`/`equirectDirection` (−Z au centre, +Y en haut), `ShIrradiance` et `projectEquirect` (harmoniques sphériques d'ordre 2, irradiance / π), `computeBrdfLut` (A, B du split-sum, même BRDF que `pbr.glsl`), `ProbeSet` (16 sondes au plus, poids (1 − d/r)², l'environnement complète), `IblFeature` (plugin : `setEnvironment`, `setIntensity`, `setProbes` ; liaisons de l'image 5 cube préfiltré, 6 table BRDF, 7 bloc `IblBlock`), `iblDefines()` pour un `PbrMaterial` éclairé par l'environnement |
 | `fullscreen_blit.hpp` | `FullscreenBlit` : copie plein écran par triangle (le RHI n'a pas de commande de blit) ; `draw` respecte le viewport et le ciseau actifs ; `compose` pose une source prémultipliée sur la cible |
 | `upscaling.hpp` | extensions de fin d'image : `IUpscaleMode` (avec `initialize`/`shutdown`), `IAdvancedUpscaleMode`, `IPostProcessPass`, `IFrameGenerationMode`, `BilinearBlitUpscaleMode` |
@@ -1413,6 +1413,37 @@ premier `submit` de l'image). Désactivé (défaut) : mêmes passes, mêmes pipe
 un pipeline), l'accumulation se fait en deux passes d'une cible (même image, géométrie dessinée deux fois) ; `setOitPasses(kTwoPasses)`
 force ce repli. `TransparentStats::weightedBlended`, `TransparentStats::oitPasses`. API simple : `Game::setTransparencyMode`. Tests :
 `tests/renderer/oit_tests.cpp` (suite `renderer/oit`). Limites : G1100 à G1104.
+
+## Vernis, tissu et parallaxe (REN-12b, M10 bis L8)
+
+`material.hpp` : trois extensions du matériau PBR, chacune une variante par defines (un matériau qui ne les a pas garde ses bits,
+ses defines, son programme et ses octets). Noms de glTF (`KHR_materials_clearcoat`, `KHR_materials_sheen`).
+
+- **Vernis** (*clearcoat*) : `PbrMaterialDesc::clearcoat`, `PbrParams::clearcoat`, `clearcoatRoughness`, `clearcoatNormalScale` ;
+  cartes `PbrMap::kClearcoat` (R), `kClearcoatRoughness` (G), `kClearcoatNormal`. Couche GGX de F0 0,04 (Smith corrélé) au-dessus
+  de la base ; la base (émission comprise) est atténuée par `clearcoat × F(n_c·v)`. Énergie ≤ 1 par construction.
+- **Tissu** (*sheen*) : `PbrMaterialDesc::sheen`, `PbrParams::sheenColor`, `sheenRoughness` ; cartes `kSheenColor` (RGB, sRGB),
+  `kSheenRoughness` (A). Distribution « Charlie » (Estevez et Kulla 2017), visibilité de Kulla ; albédo directionnel par une formule
+  ajustée (`sheenAlbedo` dans `pbr.glsl`, sans table ; écart à l'intégrale ≤ 0,04 vérifié, 0,032 mesuré, G1135) ; la base est multipliée par
+  `1 − max(sheenColor) × E(n·v)`.
+- **Parallaxe** (*parallax occlusion mapping*) : carte `kHeight` (R : 1 = surface, 0 = fond), `PbrParams::heightScale` (profondeur
+  en unités d'UV, défaut 0,02), `parallaxMinSteps` (8) et `parallaxMaxSteps` (32) : nombre de pas selon l'angle (de face : min ; rasant :
+  max), recherche linéaire puis une sécante (`shaders/include/orosmo/parallax.glsl`, `parallaxOcclusionUv`). Toutes les cartes du
+  matériau sont lues aux UV décalées. Sans ombre propre ni *pixel depth offset* (G1136).
+
+Liaisons du groupe 1 : 0 à 4 cartes de base, 5 bloc `MaterialBlock` (128 octets depuis L8 : trois `vec4` de plus), 6 à 8 ombres,
+**9 à 14** cartes des extensions (`pbrMapBinding`), 15 libre. Bits de variante 10 à 19 (`kPbrClearcoat` … `kPbrSheenRoughnessPacked`) ;
+une carte de rugosité qui est la même texture que la carte de vernis (ou de couleur du tissu), comme dans les exemples de Khronos,
+n'est pas liée deux fois (variante « packed »). Les deux couches reçoivent les lumières directes (directionnelle,
+ponctuelle, spot, surface via les LTC : `layerLight`). Le vernis reçoit en plus les réflexions de l'environnement (`coatEnvironment` :
+IBL préfiltrée + table BRDF, mêlée aux sondes de réflexion de la GI, ou la GI seule), pas l'éclairage diffus ; le tissu reçoit
+l'irradiance diffuse (`layerDiffuse` : ambiante, grille GI et sondes cuites, lightmap, irradiance IBL).
+
+**Budget de textures** : `pbrSampledTextureCount(features, extraDefines)` compte les textures lues par le fragment (12 au plus avant
+L8, 18 avec tout) ; `fitPbrTextureLimit(features, extraDefines, limit)` retire d'abord la normale du vernis, puis la parallaxe ;
+`PbrShaderCache::program` l'applique avec `rhi::Capabilities::maxSampledTexturesPerStage` (ou `setSampledTextureLimit`, pour les
+tests) et avertit une fois. Les foules (`anim/crowd.cpp`) suivent la même règle. Tests : `tests/renderer/materials_advanced_tests.cpp`
+(suites `renderer/materials-advanced` et `renderer/materials-advanced/gpu`). Limites : G1135 à G1139.
 
 ## Mélange 2D/3D et plusieurs vues (R2D-05, R2D-06)
 
