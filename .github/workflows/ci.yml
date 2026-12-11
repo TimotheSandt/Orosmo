@@ -32,6 +32,8 @@ env:
   # the objects of a few older versions (budget: docs/STATUS.md, section CI).
   CCACHE_MAXSIZE: 400M
   CCACHE_COMPRESS: "true"
+  # Mesa's shader cache (kept from run to run by the test jobs) stays small.
+  MESA_SHADER_CACHE_MAX_SIZE: 300M
 
 jobs:
   # ── Plan: do not repeat a run that already exists ────────────────────────────────────────────────
@@ -313,6 +315,9 @@ jobs:
     needs: [plan, linux-tests-build]
     if: ${{ !cancelled() && needs.linux-tests-build.result == 'success' }}
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: write   # replace this branch's shader cache entry
     strategy:
       fail-fast: false
       matrix:
@@ -327,6 +332,17 @@ jobs:
           name: tests-linux-x64
       - name: Unpack the tests
         run: tar -xf tests-linux-x64.tar && rm tests-linux-x64.tar
+      # Shader caches kept from run to run (one entry per part and per branch): Mesa's (llvmpipe and lavapipe compile every
+      # shader with LLVM) and the engine's (SPIR-V, Vulkan pipelines, in the user data folder). Measured on API-34
+      # (2026-12-11, lavapipe): 96 s cold, 71 s warm. Nothing the tests check depends on them (a stale entry is recompiled).
+      - name: Restore shader caches
+        id: shader-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cache/mesa_shader_cache
+            ~/.local/share/Orosmo
+          key: gpu-shaders-x64-${{ matrix.id }}
       - name: Tests (${{ matrix.part }})
         working-directory: apps/demo
         env:
@@ -338,6 +354,14 @@ jobs:
           set -f
           # shellcheck disable=SC2086
           xvfb-run -a -s "-screen 0 1280x720x24" ./bin/tests/tests $TEST_ARGS --duration=true
+      - name: Save shader caches
+        if: always() && steps.shader-cache.outcome == 'success'
+        uses: ./.github/actions/ccache-save
+        with:
+          key: gpu-shaders-x64-${{ matrix.id }}
+          path: |
+            ~/.cache/mesa_shader_cache
+            ~/.local/share/Orosmo
 
   linux-ok:
     name: Linux x64 (build, tests, checks, capture)
@@ -401,8 +425,18 @@ jobs:
       - name: Build (debug)
         run: make -j"$(nproc)" all-debug
 
+      # Shader caches kept from run to run (see the job linux-tests).
+      - name: Restore shader caches
+        id: shader-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cache/mesa_shader_cache
+            ~/.local/share/Orosmo
+          key: gpu-shaders-arm64
+
       - name: Tests
-        run: LIBGL_ALWAYS_SOFTWARE=1 ENGINE_TEST_REQUIRE_GPU=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test
+        run: LIBGL_ALWAYS_SOFTWARE=1 ENGINE_TEST_REQUIRE_GPU=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test TEST_ARGS=--duration=true
 
       - name: ccache statistics
         if: always()
@@ -413,6 +447,15 @@ jobs:
         uses: ./.github/actions/ccache-save
         with:
           key: ccache-linux-arm64
+
+      - name: Save shader caches
+        if: always() && steps.shader-cache.outcome == 'success'
+        uses: ./.github/actions/ccache-save
+        with:
+          key: gpu-shaders-arm64
+          path: |
+            ~/.cache/mesa_shader_cache
+            ~/.local/share/Orosmo
 
   # ── Sanitizers : ASan + UBSan on a clean tree (the flags are not part of the object dependencies) ──
   # Built ONCE (job `sanitizer-build`, 16 to 22 minutes of compilation that each of the four former parts repeated), then the
@@ -489,6 +532,14 @@ jobs:
           name: tests-linux-asan
       - name: Unpack the tests
         run: tar -xf tests-linux-asan.tar && rm tests-linux-asan.tar
+      # Same shaders as the Linux x64 parts: their caches are read, never saved here.
+      - name: Restore shader caches
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cache/mesa_shader_cache
+            ~/.local/share/Orosmo
+          key: gpu-shaders-x64-${{ matrix.id }}
       - name: Tests under ASan + UBSan (${{ matrix.part }})
         working-directory: apps/demo
         env:
