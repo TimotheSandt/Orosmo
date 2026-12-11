@@ -2,7 +2,7 @@
 // sphère, copies instanciées, une instance masquée), tire une grille de rayons et compare chaque hit (t, instance, géométrie,
 // primitive, barycentriques) à une référence CPU en force brute ; même chose après une mise à jour (kUpdate) de la TLAS ; un
 // fragment trace un rayon d'ombre. OpenGL et Vulkan sans `enableRayQuery` refusent proprement. Sans le support (pilote trop
-// ancien : CI), les cas Vulkan sont sautés avec un message, d'après `Capabilities`.
+// ancien : CI), les cas Vulkan sont sautés avec un message, d'après `Capabilities` ; de même sur lavapipe en 128 bits (G1095).
 #include <doctest/doctest.h>
 
 #include "rhi/gpu_fixture.hpp"
@@ -333,6 +333,16 @@ std::unique_ptr<Device> makeRayQueryDevice(bool &skipped)
     {
         // CI (Mesa trop ancien) : pas d'échec, même avec ENGINE_TEST_REQUIRE_GPU ; la capacité est lue, jamais supposée.
         WARN_MESSAGE(false, "Skipped (no hardware ray query on ", (*created)->capabilities().deviceName, "): Capabilities::rayQuery is false");
+        skipped = true;
+        return nullptr;
+    }
+    // G1095 : lavapipe (Mesa < 26.3) trie les codes de Morton de toute construction avec radix_sort_vk, réglé en dur pour des
+    // sous-groupes de 8 ; llvmpipe en vecteurs de 128 bits (aarch64 NEON, x64 sans AVX, LP_NATIVE_VECTOR_WIDTH=128) n'a que des
+    // sous-groupes de 4 : la première construction de BLAS plante (SIGSEGV dans le code JIT). Défaut du pilote, pas du RHI.
+    const std::string &name = (*created)->capabilities().deviceName;
+    if (name.starts_with("llvmpipe") && name.find(", 128 bits)") != std::string::npos)
+    {
+        WARN_MESSAGE(false, "Skipped (G1095, lavapipe bug: acceleration structure builds crash with 4-wide subgroups) on ", name);
         skipped = true;
         return nullptr;
     }

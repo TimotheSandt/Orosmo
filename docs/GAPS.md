@@ -1190,7 +1190,7 @@ REN-16 (`feat/M10-L7c3-traceur-cpu`) : BVH, traceur CPU et lumière directe des 
 ## Ajouts de M10 bis lot L1, accès au ray tracing dans le RHI (G1015 à G1019)
 
 EXT-03a (`feat/M10bis-L1-rhi-ray-query`) : structures d'accélération (BLAS, TLAS) et ray queries matérielles sur Vulkan
-(`src/rhi/README.md`, « Structures d'accélération et ray queries » ; questions A139). Numéros réservés : G1015 à G1019.
+(`src/rhi/README.md`, « Structures d'accélération et ray queries » ; questions A139). Numéros réservés : G1015 à G1019 ; G1095 (défaut de lavapipe en 128 bits, correction de CI).
 
 | ID | Sujet | Détail | Jalon |
 | --- | --- | --- | --- |
@@ -1199,6 +1199,7 @@ EXT-03a (`feat/M10bis-L1-rhi-ray-query`) : structures d'accélération (BLAS, TL
 | G1017 | « Construite » à l'enregistrement | Le backend note une structure comme construite quand `buildAccelerationStructure` est ENREGISTRÉ : un encodeur abandonné sans `submit` la laisse marquée construite, contenu indéfini. Comme pour les autres ressources, une BLAS détruite entre l'enregistrement et le `submit` d'un encodeur qui construit une TLAS n'est pas protégée. | M10 bis L16 |
 | G1018 | Géométrie et instances limitées | Positions `kFloat3` seulement (ni demi-flottants ni normalisés), pas de boîtes (AABB, géométrie procédurale), pas de transform par géométrie, pas de drapeaux d'instance (`TRIANGLE_FACING_CULL_DISABLE`, `FORCE_OPAQUE`…), pas d'offset de SBT. Une mise à jour (`kUpdate`) garde la topologie et, pour une TLAS, le nombre d'instances. | À la demande |
 | G1019 | Couverture des plateformes | Vulkan seulement, à la demande (`DeviceDesc::enableRayQuery`) : rien ne la pose encore dans le renderer ni l'API simple (lot L7, avec le repli logiciel). OpenGL n'aura jamais de ray queries matérielles ; Metal (M9) non écrit. Vérifié sur Intel Arc (Mesa ANV 26.1.6) et lavapipe ; la CI (Mesa 25.2.8) saute les cas GPU si `Capabilities::rayQuery` est faux. | M10 bis L7, M9 |
+| G1095 | lavapipe en 128 bits : construction impossible | Défaut du pilote, pas du RHI : lavapipe (Mesa 25.2.8 de la CI, et encore 26.1.6) trie les codes de Morton de toute construction de BLAS ou de TLAS avec `radix_sort_vk`, dont la configuration (`lvp_radix_sort_config`, `lvp_acceleration_structure.c`) fixe des sous-groupes de 8 (`subgroup_size_log2 = 3`, `requiredSubgroupSize = 8`) ; llvmpipe en vecteurs de 128 bits (aarch64 NEON : job CI Linux arm64 ; x64 sans AVX ; `LP_NATIVE_VECTOR_WIDTH=128`) n'a que des sous-groupes de 4 (`vulkaninfo` : min = max = 4). La première construction plante (SIGSEGV dans le code JIT d'un thread de calcul). Reproduit sur x64 avec le même exécutable : `LP_NATIVE_VECTOR_WIDTH=128` plante dès la BLAS du cube, 256 passe (mêmes entrées, validation Vulkan à 0). Les cas GPU de `rhi/vulkan/raytracing` qui construisent sont sautés (« Skipped (G1095…) ») sur `llvmpipe (…, 128 bits)`. Mesa 26.3 retire `radix_sort_vk` (commit `ebcfbe60`, tri par fusion) : à revérifier quand la CI y passera, puis retirer le saut. Le RHI annonce toujours `rayQuery` sur ce pilote (aucune capacité ne décrit le défaut) ; un refus dans le backend serait une décision à proposer. | M10 bis L7 (revoir avec la Mesa de la CI) |
 
 ## Ajouts de M10 lot L7c-4, rebonds des lightmaps (G1025 à G1029)
 
