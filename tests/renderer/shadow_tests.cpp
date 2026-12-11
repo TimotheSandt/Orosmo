@@ -2032,7 +2032,7 @@ TEST_SUITE("renderer/shadows-gpu")
                 Cost cost;
                 std::vector<double> atlas;
                 std::vector<double> sceneTimes;
-                constexpr int kFrames = 40;
+                const int kFrames = tests::measuredFrames(40, 14); // les 10 dernières sont mesurées
                 for (int frame = 0; frame < kFrames; ++frame)
                 {
                     for (const auto id : ids)

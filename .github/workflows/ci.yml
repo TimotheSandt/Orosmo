@@ -34,6 +34,9 @@ env:
   CCACHE_COMPRESS: "true"
   # Mesa's shader cache (kept from run to run by the test jobs) stays small.
   MESA_SHADER_CACHE_MAX_SIZE: 300M
+  # Cases that only MEASURE a cost take fewer pictures (tests::fastTests, tests/support/test_support.hpp); what they check
+  # does not change.
+  OROSMO_TEST_FAST: "1"
 
 jobs:
   # ── Plan: do not repeat a run that already exists ────────────────────────────────────────────────
