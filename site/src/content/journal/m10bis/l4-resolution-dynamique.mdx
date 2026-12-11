@@ -1,0 +1,74 @@
+---
+title: "M10 bis · L4 : résolution dynamique"
+description: "Lot L4 (noyau) du jalon M10 bis : un contrôleur ajuste automatiquement l'échelle de rendu selon le temps GPU pour tenir un budget par image, sans oscillation."
+jalon: M10 bis
+lot: L4
+libelle: "L4 · Résolution dynamique"
+ordre: 4
+etat: fusionné
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avant from '../../../assets/journal/m10bis/l4-dynres-avant.webp';
+import apres from '../../../assets/journal/m10bis/l4-dynres-apres.webp';
+
+Lot fusionné dans `milestone/M10bis` le 2026-12-10 (PR #102).
+
+## Ce qui change
+
+Quand une scène devient lourde et qu'une image coûte trop cher à la carte graphique (GPU), le moteur réduit automatiquement la taille à laquelle la scène est rendue, puis agrandit l'image à la taille de l'écran. Quand il reste de la marge par rapport au budget de temps visé, l'échelle remonte. Cette **résolution dynamique** (*dynamic resolution*, comme dans Unreal et Unity) est désactivée par défaut.
+
+Pour éviter que l'image ne « pompe » d'une image à l'autre :
+
+- la décision porte sur une **moyenne de 8 images** (`historyFrames`) ;
+- une **bande d'hystérésis** (*headroom*, 10 % par défaut) empêche de changer tant que le temps reste proche du budget ;
+- un **temps de refroidissement** (*cooldown*, 3 images) ignore les mesures encore prises à l'ancienne échelle ;
+- le contrôleur **descend vite** (jusqu'à 4 pas d'un coup) pour absorber une pointe de charge, et **remonte un pas à la fois** sur une grille d'échelles (par exemple de 1,0 à 0,5 par pas de 0,05).
+
+## Comment s'en servir
+
+Le contrôleur (`rd::DynamicResolution`) s'attache aux minuteries GPU du périphérique et encadre le rendu de la scène :
+
+```cpp
+auto dynamic = rd::DynamicResolution::create({.targetFrameTimeMs = 16.6f, .minScale = 0.5f, .maxScale = 1.0f});
+dynamic->attachGpuTimer(device);
+dynamic->setEnabled(true);
+```
+
+À chaque image, on appelle `dynamic->beginFrame(renderer, *encoder)` avant `renderer.beginFrame` et `dynamic->endFrame(*encoder)` après `renderer.endFrame`. Guide : [Anticrénelage et résolution dynamique](/guides/rendu-3d/anticrenelage/).
+
+## Avant et après
+
+Désactivé ou à l'échelle **1,0**, le contrôleur laisse l'image identique octet pour octet à un rendu classique. À l'échelle **0,5**, la scène est calculée à demi-taille (480 × 270 pour une sortie 960 × 540) puis remise à la taille de l'écran par une simple copie bilinéaire (*bilinear*), donc plus douce.
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Un pilier rouge et trois cubes colorés sur un sol en damier rendus à pleine taille (960 × 540) : les arêtes et le damier sont nets."
+  altApres="La même scène rendue à demi-taille (échelle 0,5) puis agrandie par copie bilinéaire : les bords et le damier apparaissent plus doux."
+  avantNom="Échelle 1,0"
+  apresNom="Échelle 0,5 (bilinéaire)"
+>
+  Scène rendue à pleine résolution (échelle 1,0) puis à l'échelle 0,5 avec agrandissement bilinéaire. Vulkan, 960 × 540.
+</Comparaison>
+
+## Performances
+
+Mesures indicatives en **Vulkan**, **960 × 540** (Intel Arc intégré, GPU partagé) :
+
+- **1,7 ms** à l'échelle 1,0 ;
+- **1,3 à 1,6 ms** à l'échelle 0,75 ;
+- **1,0 à 1,3 ms** à l'échelle 0,5.
+
+La passe d'agrandissement bilinéaire coûte environ **0,1 ms** (0,07 à 0,16 ms).
+
+## Limites
+
+- **Agrandissement bilinéaire dans ce lot (G1050)** : l'image réduite reste un peu floue ; la mise à l'échelle **FSR1** arrive juste après dans le lot [L4b](/journal/m10bis/l4b-fsr1/).
+- **Cibles recréées au changement d'échelle (G1051)** : quand l'échelle change, les cibles de rendu et le graphe sont reconstruits (+ 0,7 à 1,9 ms côté CPU sur cette image précise, espacé par le refroidissement et l'hystérésis).
+- **Historique du TAA remis à zéro (G1052)** : l'historique temporel repart de zéro à chaque changement d'échelle ; un TAAU maison (lot L13) qui garde l'historique à la taille de sortie l'évitera.
+- **API simple et démo (G1053)** : seul le noyau du renderer est livré ici ; l'API simple et l'option `--dynamic-resolution` viendront après M10.
+- **Sans minuteries GPU (G1054)** : si la carte n'expose pas `timestampQueries`, `attachGpuTimer` renvoie `kUnsupported` et l'application peut donner sa propre mesure de temps à `dynamic->update(ms)`.
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).

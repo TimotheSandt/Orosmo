@@ -1265,6 +1265,20 @@ Limites : `MaskA2C` est **Partiel** (se comporte comme `Mask` : `rhi::GraphicsPi
 proposition : ajouter `bool alphaToCoverage` et un nombre d'échantillons au RHI) ; `Transmission` se compose comme `Blend` (pas de copie de
 la scène, REN-38) ; l'opacité et le seuil sont par objet, pas par texel.
 
+## Transparence indépendante de l'ordre, OIT pondéré (REN-40, M10 bis L5)
+
+`oit.hpp` : `TransparencyMode` (`kSorted` par défaut, `kWeightedBlended`), `OitPasses` (`kAuto`, `kSinglePass`, `kTwoPasses`),
+`oitPassesFor(capabilities, requested)`, `oitWeight(viewDepth, alpha)` (équation 7 de McGuire et Bavoil 2013, même formule dans
+`shaders/rhi/oit.glsl`), `oitComposite` (référence CPU d'un pixel), `kOitAccumulationFormat` (RGBA16F), `kOitRevealageFormat` (R16F),
+`transparencyModeName` / `transparencyModeFromName`. Réglage : `SceneRenderer::setTransparencyMode` (lu par `TransparentFeature` au
+premier `submit` de l'image). Désactivé (défaut) : mêmes passes, mêmes pipelines, mêmes octets. Activé : les objets `Blend`,
+`Premultiplied`, `Transmission` sont accumulés (`mesh.frag` avec `OROSMO_OIT`), puis composés plein écran (`oit_resolve.frag`) ; passes
+`transparents` (objets qui écrivent la profondeur, s'il y en a), `transparents.oit.accumulate`, `transparents.oit.revealage` (repli),
+`transparents.oit.resolve`, `transparents.additive` (s'il y en a). Sans `Capabilities::independentBlend` (deux mélanges différents dans
+un pipeline), l'accumulation se fait en deux passes d'une cible (même image, géométrie dessinée deux fois) ; `setOitPasses(kTwoPasses)`
+force ce repli. `TransparentStats::weightedBlended`, `TransparentStats::oitPasses`. API simple : `Game::setTransparencyMode`. Tests :
+`tests/renderer/oit_tests.cpp` (suite `renderer/oit`). Limites : G1100 à G1104.
+
 ## Mélange 2D/3D et plusieurs vues (R2D-05, R2D-06)
 
 Décision : `Renderer2D::render` reste (même API, plus une surcharge à `Render2DOptions` : profondeur et matrice de vue-projection), mais il

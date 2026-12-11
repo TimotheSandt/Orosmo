@@ -1,0 +1,53 @@
+---
+title: "M10 bis · L4b : mise à l'échelle FSR1"
+description: "Lot L4b du jalon M10 bis : portage d'AMD FidelityFX Super Resolution 1 (EASU + RCAS) pour agrandir nettement une scène rendue à échelle réduite."
+jalon: M10 bis
+lot: L4b
+libelle: "L4b · Mise à l'échelle FSR1"
+ordre: 4.5
+etat: en relecture
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avant from '../../../assets/journal/m10bis/l4b-fsr1-avant.webp';
+import apres from '../../../assets/journal/m10bis/l4b-fsr1-apres.webp';
+
+Lot en relecture vers `milestone/M10bis` (PR #118). Suite directe de la [résolution dynamique (lot L4)](/journal/m10bis/l4-resolution-dynamique/).
+
+## Ce qui change
+
+Quand la scène est rendue plus petite que l'écran — soit par la résolution dynamique, soit par une échelle de rendu fixe — l'image était jusqu'ici agrandie par une simple copie bilinéaire (*bilinear*), ce qui la rendait floue.
+
+Le nouveau mode **`fsr1`** porte le code d'AMD **FidelityFX Super Resolution 1** (licence MIT) en deux passes qui s'exécutent après le *tonemapping* et l'anticrénelage, avant l'interface, et suivent automatiquement les changements de la résolution dynamique :
+
+- **EASU** (*Edge-Adaptive Spatial Upsampling*) agrandit l'image en détectant l'orientation des contours grâce à un filtre de Lanczos orienté ;
+- **RCAS** (*Robust Contrast-Adaptive Sharpening*) redonne de la netteté aux détails sans dépasser les couleurs voisines (pas de halo artificiel autour des arêtes).
+
+## Comment s'en servir
+
+FSR1 est optionnel : la copie bilinéaire reste le mode par défaut. On l'active en une ligne :
+
+```cpp
+enableFsr1(renderer, context);
+```
+
+## Avant et après
+
+Sur une mire à l'échelle **0,5**, le contraste maximal d'un contour **double** par rapport au bilinéaire (**108 → 211**). Une zone plate reste parfaitement plate, et à l'échelle **1,0**, l'image est identique octet pour octet.
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Une scène avec un pilier rouge, des cubes et un panneau en damier noir et blanc rendue à 50 % et agrandie en bilinéaire : les contours et les cases du damier sont flous."
+  altApres="La même image agrandie par FSR1 : les arêtes des cubes, du pilier et les cases du panneau en damier sont nettement plus franches."
+  avantNom="Bilinéaire (50 %)"
+  apresNom="FSR1 (50 %)"
+>
+  Scène rendue à 50 % (960 × 540) puis agrandie en 1920 × 1080 : copie bilinéaire à gauche, FSR1 (EASU + RCAS) à droite. Vulkan.
+</Comparaison>
+
+## Performances et limites
+
+- **Coût indicatif en 1080p** (GPU intégré partagé pendant les tests) : **5 à 9 ms** pour FSR1 contre **0,5 à 1 ms** pour la copie bilinéaire. Ce coût élevé sur GPU intégré partagé est noté pour être remesuré sur un GPU au repos lors de la passe de performance du jalon (lot L15).
+- FSR1 est une mise à l'échelle purement spatiale (elle ne lit que l'image courante, sans historique temporel) ; une mise à l'échelle temporelle maison (TAAU) est prévue en lot L13.

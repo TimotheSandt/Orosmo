@@ -17,6 +17,7 @@
 #include "orosmo/renderer/light.hpp"
 #include "orosmo/renderer/material.hpp"
 #include "orosmo/renderer/mesh.hpp"
+#include "orosmo/renderer/oit.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
 #include "orosmo/renderer/render_feature.hpp"
 #include "orosmo/renderer/render_context.hpp"
@@ -162,6 +163,13 @@ class SceneRenderer
     // en compte au `beginFrame` suivant. Désactivée par défaut (image et coût inchangés).
     void setDepthPrepass(bool enabled) noexcept { depthPrepass_ = enabled; }
     bool depthPrepass() const noexcept { return depthPrepass_; }
+
+    // REN-40 (M10 bis L5) : rendu des objets mélangés (oit.hpp). kSorted (défaut) : tri par objet, image inchangée ;
+    // kWeightedBlended : OIT pondéré, indépendant de l'ordre. Lu par `TransparentFeature` à chaque dépôt (`submit`), donc pour
+    // l'image en cours si l'appel précède les dépôts. Les maillages mélangés dessinés par `drawMesh` (matériaux PBR, glTF BLEND)
+    // ne sont pas concernés (dessinés dans la passe de scène, sans tri : G1101).
+    void setTransparencyMode(TransparencyMode mode) noexcept { transparencyMode_ = mode; }
+    TransparencyMode transparencyMode() const noexcept { return transparencyMode_; }
 
     // ── Plugins de rendu (REN-01) ───────────────────────────────────────────────────────────────────────────────────
     // Enregistre un plugin : ses passes sont ajoutées au graphe à chaque `endFrame`, dans l'ordre d'enregistrement. Refusé
@@ -519,6 +527,7 @@ class SceneRenderer
     glm::vec2 currentJitter_{0.0f};
     bool resetHistoryNextFrame_ = false;
     JitterMode jitterMode_ = JitterMode::kAuto;
+    TransparencyMode transparencyMode_ = TransparencyMode::kSorted; // REN-40
     std::uint32_t jitterSequenceLength_ = 16;
     std::uint32_t jitterIndex_ = 0;
 };

@@ -603,6 +603,7 @@ void VulkanDevice::fillCapabilities()
     caps_.wireframe = features_.fillModeNonSolid != VK_FALSE;
     caps_.spirvShaders = true;
     caps_.shaderFloat64 = features_.shaderFloat64 != VK_FALSE;
+    caps_.independentBlend = features_.independentBlend != VK_FALSE; // REN-40 : vérifié par createGraphicsPipeline
     // EXT-03 : structures d'accélération et ray queries (activées à la création si demandées et présentes).
     if (rayQueryEnabled_)
     {

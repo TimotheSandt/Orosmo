@@ -391,6 +391,14 @@ enum class ReflectionQuality : std::uint8_t
     High,   // 64
 };
 
+// M10 bis L5 (REN-40) : how what lets light through is drawn (`Game::setTransparencyMode`). The names of Unreal's
+// « Order Independent Transparency » and Unity's sorting of transparent objects.
+enum class TransparencyMode : std::uint8_t
+{
+    Sorted,          // the default : each transparent object drawn from the back to the front (by its centre)
+    WeightedBlended, // order-independent transparency, weighted blended : crossing objects mix right whatever the order, approached
+};
+
 // M10 L6 : light that bounces (`Game::enableGlobalIllumination`). The probes of the volume see the scene a few at a time, each
 // picture : the more probes per picture and the finer their views, the faster the light follows what moves, and the dearer.
 enum class GlobalIlluminationQuality : std::uint8_t
@@ -2320,6 +2328,13 @@ class Game
     // Shown or not (after `enableReflections` ; any time, from the main thread). Strength : 1 by default, 0 none, more : stronger.
     Game &setReflections(bool on);
     Game &setReflectionStrength(float strength);
+    // M10 bis L5 (REN-40) : how the transparent objects of the renderer's transparent pass (`renderer::TransparentFeature`) are
+    // mixed. `Sorted` (default) : nothing changes. `WeightedBlended` : order-independent transparency, weighted blended
+    // (McGuire and Bavoil 2013) : objects that cross each other mix the same whatever the order they are drawn in ; several
+    // layers become a mean weighted by the distance (an approximation). Any time, from the main thread. The transparent
+    // materials of models (glTF `BLEND`) are not concerned yet : they are drawn with the opaque ones, unsorted (G1101).
+    Game &setTransparencyMode(TransparencyMode mode);
+    TransparencyMode transparencyMode() const noexcept { return transparencyMode_; }
     // M10 L6 : light that bounces off what it lights (global illumination), in the boxes of `Scene::irradianceVolume`, and the
     // reflection probes of `Scene::reflectionProbe`. Before `run` / `attach` (each shape is then drawn alone : one draw call per
     // shape ; what the scene draws itself, such as `heightPlane`, is not seen by the probes). Off by default ; nothing changes
@@ -2871,6 +2886,8 @@ class Game
     ReflectionQuality reflectionQuality_ = ReflectionQuality::Medium;
     float reflectionStrength_ = 1.0f;
     void applyReflections();
+    TransparencyMode transparencyMode_ = TransparencyMode::Sorted; // M10 bis L5 : `setTransparencyMode`
+    void applyTransparencyMode();
     bool giAsked_ = false; // M10 L6 : `enableGlobalIllumination`
     bool bakedAsked_ = false; // M10 L7 : `enableBakedLighting`
     orosmo::renderer::LightmapSettings lightmap_{}; // M10 L7c-7 : `lightmapSettings`, from the quality of `enableBakedLighting`

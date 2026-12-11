@@ -125,7 +125,7 @@ Le renderer ne connaît que l'interface `RenderFeature` : `name`, `supports(Capa
 | `TonemapFeature`, `BloomFeature`, `AutoExposureFeature`, `ColorGradingFeature`, `VignetteFeature` | HDR et post-traitements |
 | `FxaaFeature`, `SmaaFeature`, `TaaFeature` | anticrénelage : FXAA, SMAA 1x complet (diagonales, coins arrondis, seuil prédiqué par la profondeur ; aires calculées dans le shader, sans les tables de la référence), TAA (jitter de Halton) |
 | `GpuDrivenFeature` | rendu piloté par le GPU : scène GPU persistante, culling en calcul, occlusion Hi-Z, multi-draw indirect |
-| `TransparentFeature` | transparents triés, 8 modes de fusion (`BlendMode`) |
+| `TransparentFeature` | transparents triés, 8 modes de fusion (`BlendMode`) ; OIT pondéré en option (`SceneRenderer::setTransparencyMode`, `oit.hpp`, M10 bis L5) : accumulation RGBA16F + révélation R16F, composition plein écran (`oit_resolve.frag`), repli en deux passes sans `Capabilities::independentBlend` |
 | `Layer2DFeature`, `ViewsFeature` | 2D du monde (superposition ou texture), plusieurs vues |
 
 ### Enregistrement et ordre
@@ -196,6 +196,21 @@ la profondeur la plus proche, en compute, seulement en Hi-Z), `post.ssr.trace` (
 linéaire, composition dans `post.ssr.out`) et `post.ssr.copy` (retour dans la scène). Les marches ont une référence CPU
 (`ssrTraceLinear`, `ssrTraceHiZ`) testée sans GPU. Les maillages sans matériau PBR donnent leur rugosité et leur métal par
 `Mesh::setSurface` (bits libres du bloc du modèle, lus par `mesh.frag` pour l'AOV matériau).
+
+## Transparence indépendante de l'ordre
+
+`TransparentFeature` lit `SceneRenderer::transparencyMode()` au premier `submit` de l'image (M10 bis L5, REN-40). En
+`TransparencyMode::kSorted` (défaut), rien ne change : une passe `transparents`, mêmes pipelines, même signature de passes. En
+`kWeightedBlended`, les objets `kBlend`, `kPremultiplied` et `kTransmission` prennent un pipeline d'accumulation (`mesh.frag` compilé
+avec `OROSMO_TRANSPARENT` et `OROSMO_OIT` : 1 deux sorties, 2 accumulation seule, 3 révélation seule) et l'image déclare
+`transparents` (objets qui écrivent la profondeur, s'il y en a), `transparents.oit.accumulate` (transitoires
+`transparents.oit.accumulation` en RGBA16F, mélange ONE/ONE, et `transparents.oit.revealage` en R16F, mélange
+ZERO/ONE_MINUS_SRC_COLOR ; profondeur testée, pas écrite), `transparents.oit.revealage` (repli), `transparents.oit.resolve`
+(`blit.vert` + `oit_resolve.frag` : moyenne pondérée posée avec l'opacité 1 − révélation, pixels sans transparent rejetés) et
+`transparents.additive`. Le poids est l'équation (7) de McGuire et Bavoil (2013), écrit deux fois : `oitWeight` (`oit.cpp`) et
+`shaders/rhi/oit.glsl`, comparés par `tests/renderer/oit_tests.cpp`. Une organisation en une passe demande
+`Capabilities::independentBlend` (deux cibles au mélange différent) ; sinon `oitPassesFor` choisit deux passes d'une cible
+chacune (même image, géométrie dessinée deux fois). `TransparentFeature::setOitPasses(OitPasses::kTwoPasses)` force ce repli.
 
 ## Profondeur de champ et flou de mouvement
 
@@ -346,7 +361,7 @@ Tests : `lightmap/bake` (CPU, somme figée), `renderer/lightmap/gpu` (OpenGL et 
 ## Limites
 
 Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; les lightmaps sont cuites et rendues par le renderer depuis M10 L7c-6, sans branchement à l'API simple, ni instancing, ni compression),
-transparence indépendante de l'ordre ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
+transparence indépendante de l'ordre exacte (listes chaînées par pixel, moments : seul l'OIT pondéré existe, M10 bis L5) ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.
 
