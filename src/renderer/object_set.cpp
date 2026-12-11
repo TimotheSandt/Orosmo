@@ -239,7 +239,7 @@ VisibilityStats ObjectSet::prepare(const CullView &view, InstanceBatchBuilder &o
             if (tracked || object.objectId != 0)
             {
                 out.add(key, makeGpuInstance(object.transform, color, draw.dither),
-                        InstanceAovData{.previousModel = object.track.previousWorld, .objectId = object.objectId, .hasPrevious = tracked});
+                        InstanceAovData{.previousModel = tracked ? object.track.previousWorld : object.transform, .objectId = object.objectId, .hasPrevious = tracked});
             }
             else
             {
