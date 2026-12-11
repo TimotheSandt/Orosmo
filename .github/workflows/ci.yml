@@ -365,7 +365,7 @@ jobs:
       # therefore carries a hash of the CPU flags (G1131).
       - name: CPU identity (shader cache key)
         id: cpu
-        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+        run: line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo) && echo "id=$(printf '%s' "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches
         id: shader-cache
         uses: actions/cache/restore@v4
@@ -473,7 +473,7 @@ jobs:
       # therefore carries a hash of the CPU flags (G1131).
       - name: CPU identity (shader cache key)
         id: cpu
-        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+        run: line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo) && echo "id=$(printf '%s' "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches
         id: shader-cache
         uses: actions/cache/restore@v4
@@ -591,7 +591,7 @@ jobs:
       # therefore carries a hash of the CPU flags (G1131).
       - name: CPU identity (shader cache key)
         id: cpu
-        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+        run: line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo) && echo "id=$(printf '%s' "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches
         uses: actions/cache/restore@v4
         with:
