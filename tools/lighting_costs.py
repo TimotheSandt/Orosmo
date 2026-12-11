@@ -10,7 +10,7 @@ Pour chaque backend et chaque configuration (tout allumé, puis un effet éteint
 (`Perf: pass <nom> gpuMedianMs=<ms> gpuLowMs=<ms>`, apps/demo/src/Scene/lighting_scene.cpp). Les exécutions sont entrelacées
 (une de chaque configuration, puis on recommence) ; le script garde la médiane des exécutions et écrit, pour le 10e centile
 puis pour la médiane, deux tableaux Markdown par backend : les passes avec tous les effets, puis, par effet, ce qu'il coûte
-(total des passes avec lui moins sans lui, et la part de la passe de scène). Sur un GPU partagé, les autres travaux ne font
+(total des passes avec lui moins sans lui, et la part de la passe de scène). `--out` garde aussi chaque exécution (`runs`). Sur un GPU partagé, les autres travaux ne font
 qu'allonger des images : le 10e centile approche le coût au repos, la médiane le coût vécu. Valeurs indicatives, répéter
 (`--runs`). Utiliser un binaire RELEASE (validation coupée).
 """
@@ -136,14 +136,16 @@ def main(argv=None):
                 runs[name].append(run_once(args.bin, api, args.frames, args.size, extra))
                 print(f"{api} {name} #{attempt + 1}: total {runs[name][-1]['low'][1]:.3f} ms (10e centile), "
                       f"{runs[name][-1]['median'][1]:.3f} ms (médiane)", file=sys.stderr)
-        report[api] = {}
+        report[api] = {"runs": {name: [{st: {"passes": r[st][0], "total": r[st][1]} for st, _ in STATISTICS} for r in runs[name]]
+                                for name, _ in configs}}
         for statistic, label in STATISTICS:
             results = {name: median_runs([r[statistic] for r in runs[name]]) for name, _ in configs}
             report[api][statistic] = results
             print(markdown(api, results, label))
     if args.out:
         Path(args.out).write_text(json.dumps(
-            {a: {st: {n: {"passes": p, "total": t} for n, (p, t) in r.items()} for st, r in by.items()} for a, by in report.items()},
+            {a: {st: (r if st == "runs" else {n: {"passes": p, "total": t} for n, (p, t) in r.items()}) for st, r in by.items()}
+             for a, by in report.items()},
             indent=2, ensure_ascii=False))
     return 0
 

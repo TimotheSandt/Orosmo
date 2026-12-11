@@ -57,7 +57,7 @@ app::ApplicationSettings lightingSettings(rhi::Backend backend, const orosmo::co
     return s;
 }
 
-// Lightmaps rapides pour les tests (la cuisson de la démo garde le préréglage Preview).
+// Lightmaps rapides pour les tests (la cuisson de la démo prend le préréglage Medium).
 void quickLightmaps(oro::Game &game)
 {
     rd::LightmapSettings &s = game.lightmapSettings();

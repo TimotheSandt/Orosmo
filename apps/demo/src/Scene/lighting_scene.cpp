@@ -206,7 +206,7 @@ void prepareLightingGame(oro::Game &game, const LightingSetup &setup)
     if (setup.effects.globalIllumination || setup.liveToggles)
         game.enableGlobalIllumination(oro::GlobalIlluminationQuality::Medium);
     if (setup.effects.bakedLighting || setup.bake)
-        game.enableBakedLighting(oro::BakedLightingQuality::Preview);
+        game.enableBakedLighting(oro::BakedLightingQuality::Medium);
 }
 
 double percentileOf(std::vector<double> values, double fraction)

@@ -977,7 +977,8 @@ void printUsage(std::ostream &out)
     out << "          stool with dedicated shadows. Each effect is on; --point-shadows, --area-lights (point lights instead), --ssr,\n";
     out << "          --soft-shadows, --emissive-lighting, --gi, --dedicated-shadows off turn one off (same camera: compare captures).\n";
     out << "          --bake-lighting bakes the scene (probes, lightmaps) to bin/<build>/baked/m10-lighting.oglight and quits;\n";
-    out << "          --baked-lighting on then reads it. --gpu-timings on prints the median GPU time of each pass (Perf: pass ...).\n";
+    out << "          --baked-lighting on then reads it. --gpu-timings on prints the GPU time of each pass, median and 10th\n";
+    out << "          percentile (Perf: pass ...).\n";
     out << "          In a window, keys 1 to 7 toggle the effects; Escape quits. Use --capture-frames 120 (light probes converge).\n";
     out << "Lighting: --lighting forwardplus uses clustered forward+ lighting (depth pre-pass, clusters filled by a compute pass;\n";
     out << "          falls back to forward without compute shaders). --lights N adds N deterministic point lights.\n";
