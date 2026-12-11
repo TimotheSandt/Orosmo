@@ -122,7 +122,10 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
         }
         const auto &materials = render.materials();
         const auto &material = prim.material >= 0 ? materials[static_cast<std::size_t>(prim.material)] : materials.back();
-        std::vector<renderer::Define> defines = renderer::pbrDefines(material->features());
+        // M10 bis L8 (A139 Q4) : même budget de textures que PbrShaderCache (normale du vernis, puis parallaxe, retirées au-delà).
+        const std::uint32_t features =
+            renderer::fitPbrTextureLimit(material->features(), options.extraDefines, device.capabilities().maxSampledTexturesPerStage).features;
+        std::vector<renderer::Define> defines = renderer::pbrDefines(features);
         defines.insert(defines.end(), options.extraDefines.begin(), options.extraDefines.end());
         auto program = library.loadGraphics(shaderDirectory / "mesh_pbr_crowd.vert", shaderDirectory / "mesh_pbr.frag", defines);
         if (!program)
