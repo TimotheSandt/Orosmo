@@ -490,7 +490,10 @@ Limites : G1060 à G1069. Aucune question nouvelle (A141 non utilisée ; choix n
 
 Commandes (Linux) : construit sous le verrou (`make -j14 demo-test TEST_ARGS=--no-run=true`, sans avertissement) ; tests exécutés à
 part : `apps/demo/bin/tests/tests -tc='*M10-L7c6*'` : **13 / 13 cas** (33 753 assertions) ;
-`-ts='lightmap/*,renderer/lightmap/gpu,renderer/baked-lighting*'` : **55 / 55 cas** (412 138 assertions) ; `make check` vert
+`-ts='lightmap/*,renderer/lightmap/gpu,renderer/baked-lighting*'` : **55 / 55 cas** (412 138 assertions) ; non-régression du bloc du
+modèle : `-ts='renderer/*,lightmap/*'` **334 / 334 cas** (506 810 assertions) et
+`-ts='anim/skinning/gpu,assets/pbr/gpu,assets/render_model/gpu,app/application-gpu,apps/demo,anim/crowd'` **50 / 50 cas**
+(4 703 assertions) ; `make check` vert
 (388 fichiers, 0 violation de couche, 0 infraction d'isolation, 174 en-têtes autonomes, `check_deterministic_math` OK).
 Suite complète, ASan + UBSan : non lancés en local (la CI les fait).
 
