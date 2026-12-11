@@ -10,7 +10,7 @@ export const REPO = 'https://github.com/TimotheSandt/Orosmo';
 export const EXEMPLE_COMPLET = `${REPO}/tree/dev/tools/engine-sdk/examples/complet`;
 
 /** Version publiée la plus récente (docs/STATUS.md). L'API simple n'est pas encore dans une version publiée. */
-export const VERSION = '0.8.0';
+export const VERSION = '0.9.0';
 
 /** Adresse de la documentation (Starlight). */
 export const DOCS = '/docs/';

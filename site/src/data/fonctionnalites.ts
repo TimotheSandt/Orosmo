@@ -1,6 +1,7 @@
 // Page « Fonctionnalités » de la vitrine. Une fonction n'est marquée « Fait » que si elle l'est dans docs/02 avec sa
-// preuve dans docs/STATUS.md ; « Partiel » de même. « Nouveau en 0.8.0 » : l'API simple (lots API-01 à API-42), développée
-// et testée (docs/STATUS.md, « API simple »), publiée en 0.8.0, sans ligne à elle dans docs/02. Contenu repris de la maquette Argile v3 et
+// preuve dans docs/STATUS.md ; « Partiel » de même. « Nouveau en 0.9.0 » : l'éclairage avancé de M10 (REN-09, REN-15, REN-16,
+// REN-42, REN-43 ; docs/STATUS.md, « M10 lot … »), publié en 0.9.0. L'API simple (lots API-01 à API-42, publiée en 0.8.0,
+// sans ligne à elle dans docs/02) est marquée « Fait » : développée et testée (docs/STATUS.md, « API simple »). Contenu repris de la maquette Argile v3 et
 // de la page de documentation qui listait les mêmes fonctions (site/src/content/docs/projet/fonctionnalites.md, avant M15),
 // avec le lien de chaque guide.
 
@@ -32,20 +33,20 @@ export const DOMAINES: Domaine[] = [
     icone: '<path d="M8 4h11l6 6v18H8z"/><path d="M19 4v6h6"/><path d="M13 17l-2 2.5 2 2.5M19 17l2 2.5-2 2.5"/>',
     note: 'L’API simple <code>oro::Game</code> / <code>oro::Scene</code>. Développée et testée (lots API-01 à API-42, OpenGL et Vulkan, sous Linux), elle est publiée avec la version 0.8.0.',
     fonctions: [
-      { html: 'Un seul en-tête <code>&lt;orosmo/orosmo.hpp&gt;</code> ; un jeu, ce sont des scènes (<code>start</code>, <code>fixedUpdate</code>, <code>update</code>, <code>stop</code>)', etat: 'nouveau', guide: `${API}#une-scène` },
-      { html: 'Formes (<code>cube</code>, <code>sphere</code>, <code>plane</code>), lumières, caméra', etat: 'nouveau', guide: `${API}#un-jeu-complet` },
-      { html: 'Actions et axes : clavier, souris, manette', etat: 'nouveau', guide: `${API}#actions` },
-      { html: 'Données conservées entre scènes (<code>data&lt;T&gt;()</code>), <code>Monitor</code>, <code>Service</code>, <code>parallelFor</code>', etat: 'nouveau', guide: `${API}#monitor--le-surveillant` },
-      { html: 'Ombres réglables par objet ou par groupe, niveaux de détail', etat: 'nouveau', guide: `${API}#ombres` },
-      { html: 'Objets et groupes décrits en fichiers (<code>*.object.json</code>, <code>*.group.json</code>), compilés pour la version finale', etat: 'nouveau', guide: '/guides/contenus/objets-et-groupes/' },
-      { html: 'Sons déclarés par leur nom, <code>playSound</code>, sons 3D, musique (testés sans carte son, pas encore écoutés en fenêtre)', etat: 'nouveau', guide: `${API}#son` },
-      { html: 'Préparer une scène à l’avance (<code>static void preload</code>, <code>prepareScene</code>), écran de chargement', etat: 'nouveau', guide: `${API}#préparer-une-scène-sans-figer-le-jeu` },
-      { html: 'Modifier les scènes en direct : <kbd>F5</kbd> recompile et recharge, <code>OROSMO_KEEP</code> garde les valeurs', etat: 'nouveau', guide: `${API}#modifier-les-scènes-en-direct` },
-      { html: 'Charger en arrière-plan (<code>desyncStart</code>, <code>inBackground</code>), préchargement appris en debug', etat: 'nouveau', guide: `${API}#préparer-une-scène-sans-figer-le-jeu` },
-      { html: 'Objet, groupe ou scène sans effet (<code>setActive</code>) ; minuteries (<code>after</code>, <code>repeat</code>, <code>every</code>) ; hasard (<code>oro::random</code>, <code>oro::Random</code>)', etat: 'nouveau', guide: `${API}#garder-un-objet-sans-effet--setactive` },
-      { html: 'Lumières : soleil, point, projecteur, éteintes et rallumées ; objets qui luisent (émission glTF, <code>setGlow</code>) et bloom automatique', etat: 'nouveau', guide: `${API}#projecteurs-lueur-et-bloom-api-40` },
-      { html: 'Animations des modèles : <code>play</code>, animation par défaut, <code>playWhile</code> avec priorité, plusieurs couches', etat: 'nouveau', guide: `${API}#animer-un-modèle` },
-      { html: 'Calcul sur le GPU : <code>compute</code>, <code>gpuBuffer</code>, <code>gpuImage</code>, plan déplacé par une image (<code>heightPlane</code>), effets d’écran', etat: 'nouveau', guide: '/guides/application/calcul-gpu/' },
+      { html: 'Un seul en-tête <code>&lt;orosmo/orosmo.hpp&gt;</code> ; un jeu, ce sont des scènes (<code>start</code>, <code>fixedUpdate</code>, <code>update</code>, <code>stop</code>)', etat: 'fait', guide: `${API}#une-scène` },
+      { html: 'Formes (<code>cube</code>, <code>sphere</code>, <code>plane</code>), lumières, caméra', etat: 'fait', guide: `${API}#un-jeu-complet` },
+      { html: 'Actions et axes : clavier, souris, manette', etat: 'fait', guide: `${API}#actions` },
+      { html: 'Données conservées entre scènes (<code>data&lt;T&gt;()</code>), <code>Monitor</code>, <code>Service</code>, <code>parallelFor</code>', etat: 'fait', guide: `${API}#monitor--le-surveillant` },
+      { html: 'Ombres réglables par objet ou par groupe, niveaux de détail', etat: 'fait', guide: `${API}#ombres` },
+      { html: 'Objets et groupes décrits en fichiers (<code>*.object.json</code>, <code>*.group.json</code>), compilés pour la version finale', etat: 'fait', guide: '/guides/contenus/objets-et-groupes/' },
+      { html: 'Sons déclarés par leur nom, <code>playSound</code>, sons 3D, musique (testés sans carte son, pas encore écoutés en fenêtre)', etat: 'fait', guide: `${API}#son` },
+      { html: 'Préparer une scène à l’avance (<code>static void preload</code>, <code>prepareScene</code>), écran de chargement', etat: 'fait', guide: `${API}#préparer-une-scène-sans-figer-le-jeu` },
+      { html: 'Modifier les scènes en direct : <kbd>F5</kbd> recompile et recharge, <code>OROSMO_KEEP</code> garde les valeurs', etat: 'fait', guide: `${API}#modifier-les-scènes-en-direct` },
+      { html: 'Charger en arrière-plan (<code>desyncStart</code>, <code>inBackground</code>), préchargement appris en debug', etat: 'fait', guide: `${API}#préparer-une-scène-sans-figer-le-jeu` },
+      { html: 'Objet, groupe ou scène sans effet (<code>setActive</code>) ; minuteries (<code>after</code>, <code>repeat</code>, <code>every</code>) ; hasard (<code>oro::random</code>, <code>oro::Random</code>)', etat: 'fait', guide: `${API}#garder-un-objet-sans-effet--setactive` },
+      { html: 'Lumières : soleil, point, projecteur, éteintes et rallumées ; objets qui luisent (émission glTF, <code>setGlow</code>) et bloom automatique', etat: 'fait', guide: `${API}#projecteurs-lueur-et-bloom-api-40` },
+      { html: 'Animations des modèles : <code>play</code>, animation par défaut, <code>playWhile</code> avec priorité, plusieurs couches', etat: 'fait', guide: `${API}#animer-un-modèle` },
+      { html: 'Calcul sur le GPU : <code>compute</code>, <code>gpuBuffer</code>, <code>gpuImage</code>, plan déplacé par une image (<code>heightPlane</code>), effets d’écran', etat: 'fait', guide: '/guides/application/calcul-gpu/' },
     ],
   },
   {
@@ -65,6 +66,10 @@ export const DOMAINES: Domaine[] = [
       { html: 'Instancing et culling sur le CPU ; culling et dessin indirect sur le GPU', etat: 'fait', guide: '/guides/rendu-3d/instancing-culling/' },
       { html: 'Tri des objets transparents et ombres des transparents', etat: 'fait', guide: '/guides/rendu-3d/transparence/' },
       { html: 'Dessin de debug : lignes, boîtes, sphères, repères', etat: 'fait', guide: '/guides/rendu-3d/debug-visuel/' },
+      { html: 'Ombres des lumières ponctuelles et des projecteurs larges, pénombre variable (ombres douces), ombres dédiées sous toutes les lumières, ombres des foules', etat: 'nouveau', guide: '/guides/rendu-3d/ombres/' },
+      { html: 'Lumières de surface (rectangle, disque) et objets lumineux qui éclairent leurs voisins', etat: 'nouveau', guide: '/guides/rendu-3d/lumieres/' },
+      { html: 'Réflexions écran ; éclairage global par sondes, mises à jour au changement, et sondes de reflet', etat: 'nouveau', guide: '/guides/rendu-3d/eclairage-global/' },
+      { html: 'Éclairage précalculé : sondes cuites, lightmaps (UV2, traceur de rayons, rebonds, débruitage), <code>orosmo bake</code>, lumière cuite le long d’un chemin', etat: 'nouveau', guide: '/guides/rendu-3d/eclairage-precalcule/' },
     ],
   },
   {
@@ -143,13 +148,12 @@ export const DOMAINES: Domaine[] = [
 export const ETATS: Record<Etat, { nom: string; pill: string }> = {
   fait: { nom: 'Fait', pill: 'pill--fait' },
   partiel: { nom: 'Partiel', pill: 'pill--partiel' },
-  nouveau: { nom: 'Nouveau en 0.8.0', pill: 'pill--nouveau' },
+  nouveau: { nom: 'Nouveau en 0.9.0', pill: 'pill--nouveau' },
 };
 
 /** Prévu (docs/05-PLAN_PAR_JALONS.md). */
 export const PREVU = [
   { m: 'M9', texte: 'Validation sur macOS et backend Metal.' },
-  { m: 'M10', texte: 'Éclairage avancé : lumières de surface, objets lumineux qui éclairent, éclairage global et réflexions, éclairage précalculé, ombres avancées, qualité d’ombre selon l’importance des objets.' },
   { m: 'M10 bis', texte: 'Finition : documentation, nettoyage, performance, paquets ; matériaux avancés, profondeur de champ et flou de mouvement, transparence indépendante de l’ordre ; accès au ray tracing matériel dans le RHI, pour écrire ses propres effets.' },
   { m: 'M11 · M12', texte: 'Modules et addons, aussi rapides que le code du moteur, puis registre d’addons.' },
   { m: 'M13', texte: 'Effets livrés comme modules : brouillard, particules, occlusion ambiante, eau, réfraction.' },

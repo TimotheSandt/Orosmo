@@ -21,7 +21,7 @@ En-têtes : `orosmo/ui/ui.hpp`, `orosmo/ui/widget.hpp`, `orosmo/ui/gamepad_navig
 ```text
 Button("Play").id("play").tabIndex(1)
 Button("Options").id("options").tabIndex(2)
-Label("Version 0.8.0").focusable(false)
+Label("Version 0.9.0").focusable(false)
 ```
 
 En C++ : `ui.focus(widget)`, `ui.focusNext()` (et `focusNext(true)` pour revenir en arrière), `ui.focused()`.
