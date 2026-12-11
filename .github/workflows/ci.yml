@@ -409,8 +409,9 @@ jobs:
   # Bloquant (comme Linux x64) depuis le 2026-11-21 : plusieurs runs verts, avertissements en erreur (-Werror).
   # Seulement vers dev et main (décision du 2026-12-11, G1087 ; sortie `arm64` de `plan`) : PR vers dev ou main, push sur dev,
   # lancement manuel. Les PR vers un jalon le sautent (le job sauté s'affiche vert, sans exécuter) ; la PR jalon → dev le
-  # lance. Contrôle REQUIS du ruleset ci-verte de main : le nom ne change pas, et une PR vers main l'exécute toujours (un job
-  # sauté par `if:` compterait comme réussi). Pas de push sur main ici : build-engine.yml y construit le paquet arm64.
+  # lance. Contrôle REQUIS du ruleset ci-verte de main : le nom ne change pas, et une PR vers main l'exécute (un job sauté par
+  # `if:` compterait comme réussi), sauf `skip` (contenu d'un push dev réussi) et docs seules ; base changée après coup : fermer
+  # puis rouvrir la PR (G1130). Pas de push sur main ici : build-engine.yml y construit le paquet arm64.
   linux-arm64:
     name: Linux arm64 (build, tests)
     needs: plan
