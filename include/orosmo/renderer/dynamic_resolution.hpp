@@ -1,7 +1,7 @@
 // REN-20b (M10 bis L4, noyau) : résolution dynamique (dynamic resolution). Un contrôleur choisit, d'après le temps GPU mesuré et
 // un budget, l'échelle de rendu de `SceneRenderer` (`setRenderScale`) dans [minScale, maxScale] ; la scène est rendue à
 // échelle × taille de sortie puis remise à la taille de sortie par le mode de mise à l'échelle actif (passe « upscale » du graphe :
-// `BilinearBlitUpscaleMode` par défaut, là où FSR1 viendra, A139 Q5). Noms d'Unreal (`r.DynamicRes.*`) et d'Unity
+// `BilinearBlitUpscaleMode` par défaut, ou FSR1 : `Fsr1UpscaleMode`, fsr1.hpp, M10 bis L4b). Noms d'Unreal (`r.DynamicRes.*`) et d'Unity
 // (`DynamicResolutionHandler`, `ScalableBufferManager`) : `targetFrameTimeMs`, `minScale`, `maxScale`, `scaleStep`.
 //
 // Le filtre est déterministe (aucune horloge, aucun hasard : mêmes temps donnés, mêmes échelles, règle 9) et testable sans GPU :

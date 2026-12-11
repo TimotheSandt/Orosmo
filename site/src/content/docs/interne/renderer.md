@@ -238,7 +238,7 @@ débordement du premier plan, l'image inchangée effets éteints ou scène immob
 
 `DynamicResolution` (M10 bis L4, REN-20b) n'est pas un plugin : il reste hors du graphe et passe par `setRenderScale`, que
 `beginFrame` lit pour dimensionner la cible de scène (sortie × échelle). Le reste existait : la passe `upscale` lit la scène à la
-taille de rendu et écrit la sortie par le mode actif (`BilinearBlitUpscaleMode` par défaut, futur FSR1) ; à l'échelle 1, la
+taille de rendu et écrit la sortie par le mode actif (`BilinearBlitUpscaleMode` par défaut, ou FSR1) ; à l'échelle 1, la
 mise à l'échelle est coupée et la passe fait une copie 1:1, d'où une image identique à l'octet.
 
 - **Filtre** : un niveau entier sur une grille (0 = `maxScale`, pas `scaleStep`, dernier = `minScale`), une moyenne glissante,
@@ -249,6 +249,18 @@ mise à l'échelle est coupée et la passe fait une copie 1:1, d'où une image i
 - **Cibles** : refaites seulement au changement d'échelle (`RenderTarget::reconfigure`, graphe reconstruit car `renderSize` est
   dans sa clé, transitoires de la nouvelle taille ; la réserve garde les anciennes quelques images). Un viewport réduit dans une
   cible à `maxScale` éviterait ces allocations, mais chaque passe qui lit la scène devrait borner ses coordonnées (A140, G1051).
+
+### FSR1
+
+`Fsr1UpscaleMode` (`fsr1.hpp`, M10 bis L4b) est un `IUpscaleMode` simple, nommé « fsr1 » : la passe `upscale` lui donne la cible
+de scène et la destination, il enregistre lui-même deux passes de rendu dans l'encodeur. EASU (`post/fsr1_easu.frag`) écrit une
+texture intermédiaire à la taille de sortie, gardée par le mode et refaite seulement si la taille ou le format de sortie change ;
+RCAS (`post/fsr1_rcas.frag`) écrit la destination. Les shaders sont le port GLSL 450 de la version 32 bits de `ffx_fsr1.h` et
+des fonctions de `ffx_a.h` qu'elle appelle (`post/fsr1_common.glsl`), avec l'en-tête MIT d'AMD ; le C++ ne fait que calculer les
+constantes (`fsr1EasuConstants`, formules de `FsrEasuCon`, recalculées quand une taille change ; `fsr1RcasSharpness`) et les
+passer en push constants. Écarts du port (fragments au lieu du compute, position du pixel tirée de `uv`, lectures de RCAS bornées,
+dénominateurs des limiteurs écartés de 0) : en tête des shaders. La passe `upscale` lit la scène avec `readFinal`, donc après
+tonemapping et anticrénelage : l'ordre recommandé par AMD sans rien changer au graphe.
 
 ## Éclairage global par sondes
 
