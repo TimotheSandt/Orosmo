@@ -84,6 +84,7 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `transparent_feature.hpp`, `blend_mode.hpp` | `TransparentFeature`, `BlendMode` | [Transparence](/guides/rendu-3d/transparence/) |
 | `post_effects.hpp`, `tonemap.hpp` | `TonemapFeature`, `BloomFeature`, `AutoExposureFeature`, `ColorGradingFeature`, `VignetteFeature` | [Post-traitement](/guides/rendu-3d/post-traitement/) |
 | `antialiasing.hpp`, `upscaling.hpp` | `FxaaFeature`, `SmaaFeature`, `TaaFeature`, `IUpscaleMode`, `IPostProcessPass` | [Anticrénelage](/guides/rendu-3d/anticrenelage/) |
+| `fsr1.hpp`, `dynamic_resolution.hpp` | `Fsr1UpscaleMode`, `Fsr1Settings`, `enableFsr1`, `DynamicResolution` | [Anticrénelage](/guides/rendu-3d/anticrenelage/#fsr1--agrandissement-plus-net) |
 | `instance_renderer.hpp`, `instance_batch.hpp`, `object_set.hpp`, `culling.hpp` | `InstanceRenderer`, `ObjectSet`, `Frustum`, `Bvh`, `Aabb` | [Instancing et culling](/guides/rendu-3d/instancing-culling/) |
 | `lod.hpp` | `LodSettings`, `LodSelection` | [LOD](/guides/rendu-3d/lod/) |
 | `gpu_driven.hpp`, `gpu_scene.hpp` | `GpuDrivenFeature`, `GpuScene` | [Culling sur le GPU](/guides/rendu-3d/rendu-gpu/) |

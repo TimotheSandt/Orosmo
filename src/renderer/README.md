@@ -35,6 +35,7 @@ en B6. Aucune ne se « lie » : tout passe par des handles RHI, des groupes de l
 | `fullscreen_blit.hpp` | `FullscreenBlit` : copie plein écran par triangle (le RHI n'a pas de commande de blit) ; `draw` respecte le viewport et le ciseau actifs ; `compose` pose une source prémultipliée sur la cible |
 | `upscaling.hpp` | extensions de fin d'image : `IUpscaleMode` (avec `initialize`/`shutdown`), `IAdvancedUpscaleMode`, `IPostProcessPass`, `IFrameGenerationMode`, `BilinearBlitUpscaleMode` |
 | `dynamic_resolution.hpp` | **REN-20b (M10 bis L4, noyau)** : `DynamicResolution` (contrôleur de résolution dynamique : `create`, `validate`, `setSettings`, `update`, `scale`, `level`, `levelCount`, `scaleOfLevel`, `reset`, `stats`, `setEnabled`, `attachGpuTimer`, `beginFrame` / `endFrame`), `DynamicResolutionSettings` (`targetFrameTimeMs`, `minScale`, `maxScale`, `scaleStep`, `historyFrames`, `headroom`, `cooldownFrames`, `maxStepsDown`, `maxStepsUp`), `DynamicResolutionStats`. Voir « Résolution dynamique » plus bas |
+| `fsr1.hpp` | **REN-20b (M10 bis L4b)** : `Fsr1UpscaleMode` (mode de mise à l'échelle « fsr1 » : EASU puis RCAS, shaders portés d'AMD FidelityFX FSR1, licence MIT ; `create`, `validate`, `setSettings`, `settings`, `easuConstants`, `constantUpdates`, `intermediate`, `intermediateAllocations`), `Fsr1Settings` (`sharpness` en stops, `sharpen`), `fsr1EasuConstants`, `fsr1RcasSharpness`, `enableFsr1`. Voir « FSR1 » plus bas |
 | `scene_renderer.hpp` | `SceneRenderer` : cible de scène, groupe 0 (caméra, lumières, `FrameData`, liaisons 3 à 7 des plugins), pré-passe de profondeur optionnelle (`setDepthPrepass`, REN-04), `beginFrame` / `setCamera` / `drawMesh` (enregistre) / `endFrame` (construit et exécute le graphe de l'image, voir plus bas), plugins (`addFeature`), échelle de rendu, jitter de Halton (seulement pour un mode exécuté ou un plugin qui le demande : `RenderFeature::wantsJitter`, REN-19), historique (les consommateurs lisent l'image PRÉCÉDENTE, `resetHistory` à la première image et après un redimensionnement), vecteurs de mouvement, profondeur lisible. Un mode de mise à l'échelle n'est exécuté que si `upscalingEnabled()` (sinon copie 1:1), il est initialisé avant d'être activé et arrêté quand il est remplacé ; un mode de génération refusé laisse l'actif en place ; `generatedFrame()` expose son image. `abortFrame` ferme une image ouverte sans l'exécuter ; pendant une image, `addFeature` et `setDebugView` sont refusés (kBusy) et `removeFeature` / `removePostProcessPass` différés à sa fin (revue PR #37). Remplace `Renderer` + `Renderer3D` |
 | `debug_draw.hpp` | `DebugDraw` (REN-34) : lignes, boîtes, sphères, repères en coordonnées monde ; désactivé par défaut hors debug (chaque appel revient au premier test) ; dessiné par `SceneRenderer::drawDebug` dans la passe de scène, test de profondeur au choix (shaders `debug_line.*` chargés au premier appel) |
 | `shaders/rhi/` | `mesh.vert` / `mesh.frag` (éclairage identique à l'ancien), `blit.vert` / `blit.frag` : GLSL 450 (`set`/`binding`, push constants) |
@@ -473,8 +474,8 @@ donner un autre temps à `update`) et crée un anneau de `GpuTimer` (framesInFli
 `SceneRenderer::beginFrame`, lit sans bloquer les mesures terminées (dans l'ordre ; une mesure prise à un autre niveau est écartée),
 pose l'échelle par `setRenderScale` et commence la mesure ; `endFrame(encoder)`, après `SceneRenderer::endFrame`, la termine. La
 scène, ses AOV et les post-traitements sont rendus à échelle × sortie ; la passe `upscale` existante (mode actif,
-`BilinearBlitUpscaleMode` par défaut) remet l'image à la taille de sortie : c'est la place de FSR1 (EASU + RCAS), qui attend
-A139 Q5 (G1050). À l'échelle 1, `setRenderScale(1)` coupe la mise à l'échelle (copie 1:1) : image identique à l'octet (règle 2).
+`BilinearBlitUpscaleMode` par défaut) remet l'image à la taille de sortie ; FSR1 (EASU + RCAS, M10 bis L4b) s'y branche à la
+place du bilinéaire (« FSR1 » plus bas). À l'échelle 1, `setRenderScale(1)` coupe la mise à l'échelle (copie 1:1) : image identique à l'octet (règle 2).
 Désactivé après avoir piloté, le renderer retrouve l'échelle et la mise à l'échelle qu'il avait avant.
 
 **Cibles.** Elles sont refaites seulement quand l'échelle change (cible de scène `reconfigure`, graphe reconstruit, transitoires à
@@ -499,6 +500,48 @@ convergence vers le budget, aucune oscillation avec un bruit fixé par graine, p
 `renderer/dynamic-resolution/gpu`, OpenGL et Vulkan, validation à 0 : demi-taille puis agrandissement bilinéaire, échelle 1
 identique à l'octet, minuteries GPU qui pilotent l'échelle, cible et graphe gardés à échelle stable, coût). Limites : G1050 à
 G1054 (FSR1, viewport réduit, historique du TAA repris, pas d'API simple ni d'option de la démo, Metal non vérifié).
+
+### FSR1 (M10 bis L4b : REN-20b)
+
+`Fsr1UpscaleMode` (`fsr1.hpp`, `src/renderer/fsr1.cpp`) est un `IUpscaleMode` nommé « fsr1 » : AMD FidelityFX Super Resolution 1,
+**porté du code d'AMD** (A139 Q5 ; `ffx_fsr1.h` et `ffx_a.h` v1.20210629, licence MIT). Seuls les shaders sont portés, en GLSL 450,
+avec l'en-tête de licence d'AMD : `shaders/rhi/post/fsr1_common.glsl` (fonctions de `ffx_a.h`, dont les approximations de
+M. Drobot), `fsr1_easu.frag` (`FsrEasuF` 32 bits) et `fsr1_rcas.frag` (`FsrRcasF` 32 bits, alpha transmis). Mentions reprises dans
+`THIRD_PARTY_NOTICES.md` à la racine (copié dans le paquet du moteur). Écarts du port, notés en tête des shaders : shaders de
+fragments au lieu du compute, constantes en flottants par push constants, lectures de RCAS bornées au bord, dénominateurs des
+limiteurs de RCAS écartés de 0 (un `max` avec NaN n'est pas défini en GLSL).
+
+**Deux passes** dans la passe `upscale` du graphe : EASU (Edge Adaptive Spatial Upsampling : lanczos 2 approché, orienté et étiré
+le long des contours, 12 texels lus par 4 `textureGather`, borné au min et max des 4 texels voisins) de la résolution de rendu vers
+une texture intermédiaire à la taille de sortie (RGBA8, RGBA16F si la source ou la sortie est en flottants), puis RCAS (Robust
+Contrast Adaptive Sharpening : croix de 5 texels, lobe négatif le plus fort qui ne sort pas de [0, 1]) vers la destination.
+`Fsr1Settings::sharpness` est en stops comme `FsrRcasCon` (0 = maximum, chaque stop divise la netteté par 2 ; défaut 0,2) ;
+`sharpen = false` garde EASU seul, écrit directement dans la destination. Réglages hors bornes ([0, 20], fini) : `kInvalidArgument`.
+
+**Choisi par l'application**, jamais par défaut : `enableFsr1(renderer, context)` crée, enregistre et active le mode ; le mode
+actif par défaut reste `bilinear-blit` (image inchangée, règle 2). `setActiveUpscaleMode("bilinear-blit")` revient au bilinéaire
+(la texture intermédiaire est alors libérée, `shutdown`).
+
+**Ordre** (recommandation d'AMD : « after tonemapping but before film grain or composite of the UI ») : la passe `upscale` lit la
+scène avec `readFinal`, donc après tous les plugins qui la post-traitent (TAA, bloom, tonemapping, étalonnage, FXAA/SMAA,
+vignettage) : FSR1 travaille sur l'image tonemappée et anticrénelée, à la résolution de rendu ; l'interface est composée ensuite.
+Aucun changement d'ordre n'a été nécessaire. Sans tonemapping, une scène HDR est hors des conditions d'emploi de FSR1 (G1082).
+
+**Résolution dynamique.** `DynamicResolution` change l'échelle ; le mode recalcule les constantes d'EASU (`fsr1EasuConstants`,
+formules de `FsrEasuCon`) à chaque changement de taille de la source ou de la sortie (`constantUpdates`), et ne refait la texture
+intermédiaire que si la taille ou le format de sortie change (`intermediateAllocations`). À l'échelle 1, `setRenderScale(1)` coupe
+la mise à l'échelle : copie 1:1, FSR1 n'est pas exécuté, image identique à l'octet.
+
+```cpp
+auto fsr = rd::enableFsr1(*renderer, *context);            // mode « fsr1 » actif
+(*fsr)->setSettings({.sharpness = 0.5f});                   // facultatif
+dynamic->setEnabled(true);                                  // ou renderer->setRenderScale(0.77f)
+```
+
+Tests : `tests/renderer/fsr1_tests.cpp` (suite CPU `renderer/fsr1` : constantes, netteté, réglages refusés ; suite
+`renderer/fsr1/gpu`, OpenGL et Vulkan, validation à 0 : contours d'une mire plus nets qu'en bilinéaire aux échelles 0,5 et 0,77,
+image plate qui reste plate, échelle 1 et mode bilinéaire identiques à l'octet, constantes recalculées avec la résolution
+dynamique, coût en 1080p). Limites : G1080 à G1084.
 
 ### UV2 des lightmaps (M10 L7c-1 : REN-16, A138)
 

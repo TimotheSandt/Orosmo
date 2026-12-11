@@ -24,6 +24,7 @@
 #       tools/      — CUI precompiler
 #       VERSION     — engine version (x.y.z)
 #       LICENSE     — Apache-2.0 (the engine's licence; third-party licences are in deps/licenses/)
+#       THIRD_PARTY_NOTICES.md — notices of third-party code ported into the engine (AMD FSR1, MIT)
 #
 # ── orosmo tool (make engine-tool) ───────────────────────────────────────────
 #   dist/orosmo-<platform>[.exe]  — scaffolding tool (orosmo init/update)
@@ -474,6 +475,7 @@ endif
 	@sh tools/package-deps.sh "$(VCPKG_INSTALLED_DIR)" "$(DIST_PKG_DIR)/deps"
 	@printf '%s\n' "$(ENGINE_VERSION)" > "$(DIST_PKG_DIR)/VERSION"
 	@cp LICENSE "$(DIST_PKG_DIR)/LICENSE"   # Apache-2.0 du moteur, à la racine du paquet
+	@cp THIRD_PARTY_NOTICES.md "$(DIST_PKG_DIR)/THIRD_PARTY_NOTICES.md"   # code tiers porté dans le moteur (FSR1, MIT)
 	@echo "Engine package ready: $(DIST_PKG_DIR)/"
 
 # ── zip helper ────────────────────────────────────────────────────────────────

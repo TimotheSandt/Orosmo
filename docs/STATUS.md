@@ -32,6 +32,33 @@ Mis à jour pour le site du jalon M15 (vitrine « Argile », 2026-12-04, `feat/M
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
 
+## M10 bis lot L4b : FSR1, EASU + RCAS (REN-20b, G1050, G1080 à G1084)
+
+Branche `feat/M10bis-L4b-fsr1` (depuis `milestone/M10bis`), 2026-12-10. Linux x64, g++ 13.3, Mesa, Intel Arc (MTL, Xe KMD), OpenGL
+4.6 et Vulkan 1.3. A139 Q5 : port du code d'AMD (licence MIT). G1050 fermé ; **REN-20 reste Partiel** (API simple, options de la
+démo, variantes 16 bits : G1080 à G1084). Aucune question ouverte (A143 non utilisée).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Mode « fsr1 » | Fait | `include/orosmo/renderer/fsr1.hpp`, `src/renderer/fsr1.cpp` (`Fsr1UpscaleMode` : `create`, `validate`, `upscale`, `shutdown`, `setSettings`, `easuConstants`, `constantUpdates`, `intermediate`, `intermediateAllocations` ; `Fsr1Settings` : `sharpness` en stops, défaut 0,2, `sharpen` ; `fsr1EasuConstants`, `fsr1RcasSharpness`, `enableFsr1`) |
+| Shaders portés d'AMD, licence | Fait | `shaders/rhi/post/fsr1_common.glsl` (`ffx_a.h` : `ARcpF1`, `ASatF1`, `AMin3*`, `AMax3*`, `APrxLoRcpF1`, `APrxMedRcpF1`, `APrxLoRsqF1`), `fsr1_easu.frag` (`FsrEasuTapF`, `FsrEasuSetF`, `FsrEasuF`), `fsr1_rcas.frag` (`FsrRcasF`, alpha transmis) : en-tête MIT d'AMD (et de M. Drobot pour les approximations) dans chaque fichier ; `THIRD_PARTY_NOTICES.md` à la racine, copié dans le paquet (`mk/engine.mk`, cible du paquet) ; écarts du port en tête des shaders |
+| Constantes (CPU) | Fait | suite `renderer/fsr1`, cas « EASU constants follow FsrEasuCon… » : con0 à con3 pour 960 × 540 → 1920 × 1080 et 1478 × 831 → 1920 × 1080, `fsr1RcasSharpness` (0 → 1, 1 → 0,5, 0,2 → 2^-0,2), quatre réglages refusés (`kInvalidArgument`) |
+| Contours plus nets qu'en bilinéaire | Fait | suite `renderer/fsr1/gpu` (OpenGL et Vulkan, validation à 0), cas « at scale 0.5 and 0.77 the edges of a test chart are sharper than bilinear… » (mire 128 × 96 : damier et carré incliné) : gradient maximal de luminance **108 → 211** à 0,5 et **157 → 219** à 0,77 ; énergie des gradients par unité de variation 65 → 109 et 110 → 138 (mêmes valeurs sur les deux backends) |
+| Image plate → plate | Fait | même cas : fond seul noir, (0,5 ; 0,25 ; 0,75) et blanc, échelles 0,5 et 0,77 : écart entre pixels 0, écart à la couleur de fond ≤ 1 |
+| Règle 2 : échelle 1 et bilinéaire identiques | Fait | cas « at scale 1, and with the bilinear mode active, the image is identical to the byte » : FSR1 actif à l'échelle 1 (non exécuté, `constantUpdates` = 0) = image d'un renderer sans FSR1 ; de même après un passage à 0,77 ; FSR1 enregistré mais `bilinear-blit` actif à 0,5 = image du renderer sans FSR1 à 0,5, octet pour octet |
+| Résolution dynamique | Fait | cas « with dynamic resolution: EASU constants are recomputed when the scale changes… » : échelles 0,5 → 0,77 → 0,6 → 0,5 par `DynamicResolution` : 4 calculs de constantes (aucun à échelle stable), con0 et con1 suivent la taille de rendu, une seule texture intermédiaire ; EASU seul (`sharpen = false`) ≠ EASU + RCAS ; réglage refusé sans effet ; intermédiaire libérée au changement de mode |
+| Ordre dans l'image | Fait (rien à changer) | la passe `upscale` lit la scène par `readFinal` : après TAA, bloom, tonemapping, étalonnage, FXAA/SMAA, vignettage, avant l'interface, comme le recommande AMD ; cas de coût exécuté avec bloom et tonemapping |
+| Coût (indicatif, G1084) | Mesuré | cas « FSR1 GPU cost… » : passe `upscale` vers 1920 × 1080 (minuteries du graphe, moyenne de 8 images, scène HDR tonemappée, **GPU partagé avec d'autres lots**), deux passages : bilinéaire 0,5 à 1,0 ms ; EASU seul 3,6 à 6,0 ms ; EASU + RCAS 5,4 à 7,7 ms en OpenGL, 6,2 à 9,2 ms en Vulkan, aux échelles 0,5, 0,67 et 0,77 |
+| Images avant/après | Fait | `Orosmo-rapports/images-nuit-2026-12-10/fsr1-img/` : `devlog_fsr1_{bilinear,fsr1}_{50,77}_{opengl,vulkan}.png` (même caméra, même cadrage), `devlog_fsr1_native_*.png` (échelle 1), mires `fsr1_chart_*` |
+| Règles 4, 10, 11 | Fait | aucun appel graphique hors de `src/rhi/<backend>/` (`make check`) ; erreurs par `core::Result` ; aucune capacité optionnelle utilisée (`textureGather` et `texelFetch` : GL 4.0+ et Vulkan 1.0) |
+
+Commandes (Linux) : construction sous le verrou (`make -j14 all-debug`, puis `make -j14 demo-test TEST_ARGS=--no-run=true`, sans
+avertissement) ; puis `apps/demo/bin/tests/tests -ts='renderer/fsr1*'` (5 cas, 2 968 assertions, 0 échec), suites voisines
+`-ts='renderer/dynamic-resolution*,renderer/post*,post/*' -tce='*GPU cost*'` (20 cas, 18 117 assertions) et `-tc='*pscal*'`
+(10 cas, 4 828 assertions), 0 échec ; `make check` vert (391 fichiers, 0 violation de couche, 0 infraction d'isolation, 175
+en-têtes autonomes). Suite complète et ASan à la CI. Images : `OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests
+-ts='renderer/fsr1*'`.
+
 ## M10 bis lot L1 : accès au ray tracing matériel dans le RHI (EXT-03a, A139, G1015 à G1019)
 
 Branche `feat/M10bis-L1-rhi-ray-query` (depuis `milestone/M10bis` = `milestone/M10` à `fb2b4b9c`), 2026-12-10. Linux x64,
