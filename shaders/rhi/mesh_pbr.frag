@@ -40,6 +40,10 @@ layout(location = 6) flat in uint objectId;
 layout(location = 7) in vec4 tangent;
 layout(location = 8) in vec4 vertexColor;
 #include "shadow_flags.glsl" // API-24 : entrée lue même sans ombres (validation Vulkan)
+#ifdef OROSMO_LIGHTMAP
+// M10 L7c-6 (REN-16) : lightmap cuite du dessin (LightmapFeature) : elle remplace l'ambiante, la grille et le diffus de l'IBL.
+#include "lightmap.glsl"
+#endif
 
 layout(location = 0) out vec4 FragColor;
 
@@ -239,7 +243,20 @@ void main()
     s.ambientResponse = base.rgb * (1.0 - metallic) * occlusion;
 #ifdef OROSMO_GI
     float giWeight;
+#ifdef OROSMO_LIGHTMAP
+    // Un dessin avec lightmap ne lit pas la grille (jamais les deux sur un même pixel) ; poids 1 : pas de diffus de l'IBL non plus.
+    vec3 giLight;
+    if (orosmoLightmap(giLight))
+    {
+        giWeight = 1.0;
+    }
+    else
+    {
+        giLight = giIrradiance(crntPos, s.n, s.v, giWeight);
+    }
+#else
     vec3 giLight = giIrradiance(crntPos, s.n, s.v, giWeight);
+#endif
     vec3 color = mix(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, giLight, giWeight) * s.ambientResponse;
 #ifdef OROSMO_IBL
     color += iblShadeWeighted(crntPos, s.n, s.v, s.albedo, s.metallic, s.roughness, occlusion, 1.0 - giWeight);
@@ -251,9 +268,20 @@ void main()
     }
 #endif
 #else
+#ifdef OROSMO_LIGHTMAP
+    // Sans éclairage global : la lightmap remplace l'ambiante et le diffus de l'IBL (le ciel est déjà dedans) ; le reflet de l'IBL reste.
+    vec3 lightmapLight;
+    bool lightmapped = orosmoLightmap(lightmapLight);
+    vec3 color = (lightmapped ? lightmapLight : lights.AmbientLightColor.rgb * lights.AmbientLightStrength) * s.ambientResponse;
+#ifdef OROSMO_IBL
+    color += lightmapped ? iblShadeSpecular(crntPos, s.n, s.v, s.albedo, s.metallic, s.roughness, occlusion)
+                         : iblShade(crntPos, s.n, s.v, s.albedo, s.metallic, s.roughness, occlusion);
+#endif
+#else
     vec3 color = lights.AmbientLightColor.rgb * lights.AmbientLightStrength * s.ambientResponse;
 #ifdef OROSMO_IBL
     color += iblShade(crntPos, s.n, s.v, s.albedo, s.metallic, s.roughness, occlusion); // sondes relatives, comme crntPos
+#endif
 #endif
 #endif
 #ifdef OROSMO_FORWARD_PLUS
