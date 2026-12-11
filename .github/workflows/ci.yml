@@ -160,6 +160,7 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: write   # replace this branch's ccache entry (.github/actions/ccache-save)
@@ -267,6 +268,7 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: write   # replace this branch's ccache entry
@@ -317,11 +319,16 @@ jobs:
         with:
           key: ccache-linux-x64-tests
 
+  # timeout-minutes (revue revuo de la PR #94) : un processus de tests qui ne rend pas la main (ASan qui abandonne sous
+  # xvfb-run) occupait le job jusqu'aux 360 min par défaut. Environ deux fois la plus longue durée notée (docs/STATUS.md, « CI :
+  # vitesse ») : parties Linux 30, parties ASan 45 (7 à 19 min), compilations seules et TSan 60 (22 min à froid), arm64 90
+  # (49,5 min à froid, ~35 avec les caches), Windows et macOS 100 (47 et 52 min à froid, vcpkg compris).
   linux-tests:
     name: Linux x64 (tests, ${{ matrix.part }})
     needs: [plan, linux-tests-build]
     if: ${{ !cancelled() && needs.linux-tests-build.result == 'success' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
       actions: write   # replace this branch's shader cache entry
@@ -394,6 +401,7 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
     permissions:
       contents: read
       actions: write   # replace this branch's ccache entry
@@ -482,6 +490,7 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: write   # replace this branch's ccache entry
@@ -533,6 +542,7 @@ jobs:
     needs: [plan, sanitizer-build]
     if: ${{ !cancelled() && needs.sanitizer-build.result == 'success' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -591,6 +601,7 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: read
       actions: write   # replace this branch's ccache entry
@@ -651,6 +662,7 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
     permissions:
       contents: read
       actions: write   # replace this branch's ccache entry
