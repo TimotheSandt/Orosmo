@@ -245,9 +245,27 @@ centre, l'objet, la couverture ; `points` est l'entrée du traceur (`LightmapTra
 `lightmapTexelDensityImage` dessine la vue « texel density » d'une page (damier teinté par la densité, magenta pour un texel partagé
 entre deux charts).
 
+## Dilatation et débruitage des lightmaps
+
+M10 L7c-5 (cinquième sous-lot, A138), code CPU sans GPU (`lightmap_denoise.hpp`, `src/renderer/lightmap/lightmap_denoise.cpp`).
+Après le traceur, `lightmapTexels` range les sorties par point (`LightmapBakeTargets` : `radiance`, `validity`, `indirect`,
+`indirectVariance`) dans les pages de l'atlas, puis `finishLightmap` débruite et dilate :
+
+- **frontière** : le couple (objet, chart) de chaque texel (`LightmapGBuffer::objects` et `charts`) ; ni le filtre ni la dilatation
+  ne lisent un autre couple, même collé dans la page : rien ne traverse une couture ;
+- **débruitage** (`denoiseLightmap`, filtre maison, pas d'OIDN) : ondelettes à trous comme SVGF (Schied 2017), noyau B3-spline 5 × 5
+  aux pas 1, 2, 4…, poids de normale, d'écart au plan du texel et de luminance (variance des chemins du texel). Seul l'**indirect**
+  est filtré : le direct est exact hors de la pénombre, le filtrer flouterait les ombres nettes. Réglages `denoise`,
+  `denoiseIterations` (Preview 3, Medium 2, High 1), `denoiseNormalPower`, `denoisePositionSigma`, `denoiseLuminanceSigma` ;
+- **dilatation** (`dilateLightmap`, « dilation » d'Unity) : un texel invalide (`backfaceTolerance`) prend la moyenne de ses voisins
+  sûrs de sa chart ; un texel vide (bord, `padding`) celle d'une seule chart voisine, pendant `padding` passes au plus.
+
+Le débruitage passe avant la dilatation (les bords reçoivent des valeurs déjà débruitées). Mêmes octets avec 1 ou N threads ; ni
+`exp` ni autre fonction de la libm (e^-x écrit en polynôme et carrés successifs), somme de contrôle figée.
+
 ## Limites
 
-Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; atlas et texel G-buffer sur le CPU, L7c-2),
+Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; atlas et texel G-buffer sur le CPU, L7c-2 ; dilatation et débruitage sur le CPU, L7c-5),
 transparence indépendante de l'ordre ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.

@@ -512,6 +512,46 @@ sans GPU, déterministe (règle 9 : `tools/check_deterministic_math.py` couvre `
 Preuves et limites : `docs/STATUS.md` (M10 lot L7c-2), G1035 à G1039. Tests : `tests/renderer/lightmap_atlas_tests.cpp`, suite
 `lightmap/atlas` (sans GPU).
 
+### Lightmaps : dilatation et débruitage (M10 L7c-5 : REN-16, A138)
+
+Cinquième sous-lot : la finition des texels après le traceur. Code CPU, sans GPU, déterministe (règle 9 :
+`tools/check_deterministic_math.py` couvre `src/renderer/lightmap/` et l'en-tête, signe du zéro compris).
+
+| En-tête / fichier | Rôle |
+| --- | --- |
+| `lightmap_denoise.hpp` | `LightmapTexels` (radiance, indirect, variance, masque `valid`, rangés comme les pages) ; `lightmapTexels` (sorties du traceur → pages) ; `denoiseLightmap` (à-trous) ; `dilateLightmap` → `LightmapDilation` (passes, invalides remplis ou restants, texels de bord remplis) ; `finishLightmap` (les deux, dans cet ordre) |
+| `lightmap_settings.hpp` | `denoise`, `denoiseIterations` (Preview 3, Medium 2 par défaut, High 1), `denoiseNormalPower` (128), `denoisePositionSigma` (0,2), `denoiseLuminanceSigma` (2) ; `padding` borne les passes de dilatation des bords |
+| `lightmap_tracer.hpp` | `LightmapBakeTargets` : sorties de `LightmapTracer::bake` (`radiance`, `validity`, et pour L7c-5 `indirect` et `indirectVariance`) ; `LightmapIndirect::variance` (variance de la luminance de la moyenne des chemins) |
+| `lightmap_atlas.hpp` | `LightmapGBuffer::charts` : chart de chaque texel dans son instance (0, 1… dans l'ordre du premier triangle ; `kLightmapNoChart`) |
+| `src/renderer/lightmap/lightmap_denoise.cpp` | filtre, dilatation, `expNegative` (e^-x par carrés successifs, sans la libm) |
+
+- **Frontière** : le couple (objet, chart). Ni le filtre ni la dilatation ne lisent un texel d'un autre couple, même collé dans la
+  page : rien ne traverse une couture. Un texel partagé par deux charts (`kLightmapTexelShared`) n'est jamais une source.
+- **Débruitage** (filtre maison, décision A138) : ondelettes à trous (Dammertz 2010) avec les poids d'arêtes de SVGF (Schied 2017) ;
+  passe i : 5 × 5 texels distants de 2^i, noyau B3-spline, poids de normale max(0, n·n')^p, de plan exp(-|n·(x' - x)| / (σ |x' - x|))
+  (sans unité : ne dépend pas de l'échelle), de luminance exp(-|l - l'| / (σ √g)) si la variance est connue (g : variance filtrée
+  3 × 3) ; la variance suit (Σ w² V / (Σ w)²). Poids normalisés : la moyenne est gardée.
+- **Indirect seul** : le direct de L7c-3 est exact et sans bruit hors de la pénombre (ombre par rapport) ; le filtrer flouterait les
+  ombres nettes (rayon de 6 texels en Medium, 14 en Preview) sans rien gagner. Valeur finale : (radiance - indirect) + indirect débruité.
+- **Dilatation** (Unity : « dilation ») : passes de Jacobi sur les 8 voisins (poids 2 par une arête, 1 par un coin). Un texel
+  invalide (`backfaceTolerance`) prend la moyenne de ses voisins sûrs de la même chart, jusqu'au bout ; un texel vide (marge des UV2,
+  `padding` entre rectangles) prend celle d'UNE chart voisine (la plus présente ; égalité : le plus petit couple), pendant `padding`
+  passes au plus. Une valeur sûre n'est jamais réécrite ; une chart toute invalide garde ses valeurs (`invalidLeft`).
+- **Ordre** : débruitage puis dilatation (la dilatation recopie des valeurs déjà débruitées dans les bords).
+
+```cpp
+std::vector<glm::vec3> radiance(n), indirect(n);
+std::vector<std::uint8_t> validity(n);
+std::vector<float> variance(n);
+tracer.bake(scene, gbuffer.points, settings, {.radiance = radiance, .validity = validity, .indirect = indirect,
+                                             .indirectVariance = variance});
+auto texels = lightmapTexels(gbuffer, radiance, validity, indirect, variance);   // rangés dans les pages
+auto report = finishLightmap(gbuffer, *texels, settings, &tasks);                // débruitage, puis dilatation
+```
+
+Preuves et limites : `docs/STATUS.md` (M10 lot L7c-5), G1055 à G1059. Tests : `tests/renderer/lightmap_denoise_tests.cpp`, suite
+`lightmap/denoise` (sans GPU).
+
 ### Anticrénelage (M5 : REN-19)
 
 Trois plugins du graphe (`antialiasing.hpp`, `src/renderer/post/antialiasing.cpp` et `taa.cpp`, shaders `shaders/rhi/post/fxaa.frag`,
