@@ -1,7 +1,10 @@
 #include "orosmo/renderer/material.hpp"
 
+#include "orosmo/core/log.hpp"
 #include "orosmo/renderer/shadow_feature.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstring>
 
@@ -22,9 +25,14 @@ struct ParamsBlock
     glm::vec4 params; // métal, rugosité, échelle de normale, force d'occlusion
     glm::vec4 alpha;  // x : seuil
     glm::uvec4 flags; // x : combinaison de variante
+    // M10 bis L8 (après les 80 octets d'avant, inchangés)
+    glm::vec4 clearcoat; // facteur, rugosité, échelle de la normale du vernis
+    glm::vec4 sheen;     // couleur, rugosité
+    glm::vec4 parallax;  // profondeur, couches de face, couches en vue rasante
 };
 static_assert(offsetof(ParamsBlock, emissive) == 16 && offsetof(ParamsBlock, params) == 32);
 static_assert(offsetof(ParamsBlock, alpha) == 48 && offsetof(ParamsBlock, flags) == 64);
+static_assert(offsetof(ParamsBlock, clearcoat) == 80 && offsetof(ParamsBlock, sheen) == 96 && offsetof(ParamsBlock, parallax) == 112);
 static_assert(sizeof(ParamsBlock) == PbrMaterial::kParamsBlockSize);
 
 ParamsBlock packParams(const PbrParams &p, std::uint32_t features)
@@ -35,7 +43,27 @@ ParamsBlock packParams(const PbrParams &p, std::uint32_t features)
     block.params = glm::vec4(p.metallic, p.roughness, p.normalScale, p.occlusionStrength);
     block.alpha = glm::vec4(p.alphaCutoff, 0.0f, 0.0f, 0.0f);
     block.flags = glm::uvec4(features, 0u, 0u, 0u);
+    block.clearcoat = glm::vec4(p.clearcoat, p.clearcoatRoughness, p.clearcoatNormalScale, 0.0f);
+    block.sheen = glm::vec4(p.sheenColor, p.sheenRoughness);
+    block.parallax = glm::vec4(p.heightScale, static_cast<float>(p.parallaxMinSteps), static_cast<float>(p.parallaxMaxSteps), 0.0f);
     return block;
+}
+
+// Réglages de la parallaxe utilisables : profondeur finie >= 0, 1 <= minSteps <= maxSteps <= 256 (bornes des fichiers d'objet).
+core::Result<> checkParams(const PbrParams &p, const std::string &name)
+{
+    if (!std::isfinite(p.heightScale) || p.heightScale < 0.0f || p.parallaxMinSteps < 1 || p.parallaxMaxSteps < p.parallaxMinSteps ||
+        p.parallaxMaxSteps > 256)
+    {
+        return makeError(ErrorCode::kInvalidArgument, "PbrMaterial: parallax needs a finite heightScale >= 0 and 1 <= parallaxMinSteps <= "
+                                                      "parallaxMaxSteps <= 256 (" + name + ")");
+    }
+    return {};
+}
+
+bool hasDefine(const std::vector<Define> &defines, std::string_view name)
+{
+    return std::ranges::any_of(defines, [name](const Define &d) { return d.first == name; });
 }
 
 core::Result<Texture> solid(rhi::Device &device, std::uint8_t r, std::uint8_t g, std::uint8_t b, const char *name)
@@ -59,6 +87,17 @@ std::vector<Define> pbrDefines(std::uint32_t features)
         {kPbrEmissiveMap, "OROSMO_PBR_EMISSIVE_MAP"},    {kPbrAlphaMask, "OROSMO_PBR_ALPHA_MASK"},
         {kPbrAlphaBlend, "OROSMO_PBR_ALPHA_BLEND"},      {kPbrDoubleSided, "OROSMO_PBR_DOUBLE_SIDED"},
         {kPbrUnlit, "OROSMO_PBR_UNLIT"},                 {kPbrShadows, "OROSMO_SHADOWS"},
+        // M10 bis L8
+        {kPbrClearcoat, "OROSMO_PBR_CLEARCOAT"},
+        {kPbrClearcoatMap, "OROSMO_PBR_CLEARCOAT_MAP"},
+        {kPbrClearcoatRoughnessMap, "OROSMO_PBR_CLEARCOAT_ROUGHNESS_MAP"},
+        {kPbrClearcoatNormalMap, "OROSMO_PBR_CLEARCOAT_NORMAL_MAP"},
+        {kPbrSheen, "OROSMO_PBR_SHEEN"},
+        {kPbrSheenColorMap, "OROSMO_PBR_SHEEN_COLOR_MAP"},
+        {kPbrSheenRoughnessMap, "OROSMO_PBR_SHEEN_ROUGHNESS_MAP"},
+        {kPbrParallax, "OROSMO_PBR_PARALLAX"},
+        {kPbrClearcoatRoughnessPacked, "OROSMO_PBR_CLEARCOAT_ROUGHNESS_PACKED"},
+        {kPbrSheenRoughnessPacked, "OROSMO_PBR_SHEEN_ROUGHNESS_PACKED"},
     };
     std::vector<Define> out;
     for (const auto &[bit, name] : kNames)
@@ -71,18 +110,91 @@ std::vector<Define> pbrDefines(std::uint32_t features)
     return out;
 }
 
+std::uint32_t pbrSampledTextureCount(std::uint32_t f, const std::vector<Define> &extraDefines)
+{
+    std::uint32_t count = static_cast<std::uint32_t>(kPbrCoreMapCount);
+    count += (f & kPbrShadows) != 0 || hasDefine(extraDefines, "OROSMO_SHADOWS") ? 2u : 0u; // atlas (comparaison) et profondeur
+    count += hasDefine(extraDefines, "OROSMO_IBL") ? 2u : 0u;                              // cube préfiltré, table BRDF
+    count += hasDefine(extraDefines, "OROSMO_GI") ? 2u : 0u;                               // visibilité, reflets
+    count += hasDefine(extraDefines, "OROSMO_LIGHTMAP") ? 1u : 0u;
+    const auto on = [f](std::uint32_t bit) { return (f & bit) != 0 ? 1u : 0u; };
+    if ((f & kPbrClearcoat) != 0)
+    {
+        count += on(kPbrClearcoatMap) + on(kPbrClearcoatRoughnessMap) + on(kPbrClearcoatNormalMap);
+    }
+    if ((f & kPbrSheen) != 0)
+    {
+        count += on(kPbrSheenColorMap) + on(kPbrSheenRoughnessMap);
+    }
+    return count + on(kPbrParallax);
+}
+
+PbrTextureFit fitPbrTextureLimit(std::uint32_t features, const std::vector<Define> &extraDefines, std::uint32_t limit)
+{
+    PbrTextureFit fit;
+    fit.features = features;
+    fit.textures = pbrSampledTextureCount(features, extraDefines);
+    if (limit == 0)
+    {
+        return fit;
+    }
+    // A139 Q4 : la normale du vernis d'abord, puis la parallaxe.
+    for (const std::uint32_t bit : {static_cast<std::uint32_t>(kPbrClearcoatNormalMap), static_cast<std::uint32_t>(kPbrParallax)})
+    {
+        if (fit.textures <= limit)
+        {
+            break;
+        }
+        const bool counted = bit == kPbrParallax ? (fit.features & bit) != 0 : (fit.features & bit) != 0 && (fit.features & kPbrClearcoat) != 0;
+        if (counted)
+        {
+            fit.features &= ~bit;
+            fit.removed |= bit;
+            fit.textures = pbrSampledTextureCount(fit.features, extraDefines);
+        }
+    }
+    fit.fits = fit.textures <= limit;
+    return fit;
+}
+
 std::uint32_t PbrMaterialDesc::features() const noexcept
 {
     std::uint32_t f = 0;
-    static constexpr std::uint32_t kMapBits[kPbrMapCount] = {kPbrBaseColorMap, kPbrMetallicRoughnessMap, kPbrNormalMap, kPbrOcclusionMap,
-                                                             kPbrEmissiveMap};
-    for (std::size_t i = 0; i < kPbrMapCount; ++i)
+    static constexpr std::uint32_t kMapBits[kPbrCoreMapCount] = {kPbrBaseColorMap, kPbrMetallicRoughnessMap, kPbrNormalMap, kPbrOcclusionMap,
+                                                                 kPbrEmissiveMap};
+    for (std::size_t i = 0; i < kPbrCoreMapCount; ++i)
     {
         if (maps[i] && maps[i]->valid())
         {
             f |= kMapBits[i];
         }
     }
+    const auto has = [this](PbrMap map) {
+        const auto &m = maps[static_cast<std::size_t>(map)];
+        return m && m->valid();
+    };
+    const auto same = [this](PbrMap a, PbrMap b) { return maps[static_cast<std::size_t>(a)] == maps[static_cast<std::size_t>(b)]; };
+    if (clearcoat && !unlit)
+    {
+        f |= kPbrClearcoat;
+        f |= has(PbrMap::kClearcoat) ? kPbrClearcoatMap : 0u;
+        if (has(PbrMap::kClearcoatRoughness))
+        {
+            // Même texture que le facteur (canaux partagés comme glTF) : une seule liaison, rugosité lue dans G.
+            f |= same(PbrMap::kClearcoat, PbrMap::kClearcoatRoughness) ? kPbrClearcoatRoughnessPacked : kPbrClearcoatRoughnessMap;
+        }
+        f |= has(PbrMap::kClearcoatNormal) ? kPbrClearcoatNormalMap : 0u;
+    }
+    if (sheen && !unlit)
+    {
+        f |= kPbrSheen;
+        f |= has(PbrMap::kSheenColor) ? kPbrSheenColorMap : 0u;
+        if (has(PbrMap::kSheenRoughness))
+        {
+            f |= same(PbrMap::kSheenColor, PbrMap::kSheenRoughness) ? kPbrSheenRoughnessPacked : kPbrSheenRoughnessMap;
+        }
+    }
+    f |= has(PbrMap::kHeight) ? kPbrParallax : 0u;
     if (blend == BlendMode::kMask || blend == BlendMode::kMaskA2C)
     {
         f |= kPbrAlphaMask;
@@ -136,6 +248,10 @@ core::Result<std::shared_ptr<PbrMaterial>> PbrMaterial::create(rhi::Device &devi
     material->desc_ = std::move(desc);
     material->defaults_ = std::move(defaults);
     material->features_ = material->desc_.features();
+    if (auto r = checkParams(material->desc_.params, material->desc_.name); !r)
+    {
+        return std::unexpected(r.error());
+    }
     const ParamsBlock block = packParams(material->desc_.params, material->features_);
     rhi::BufferDesc bd;
     bd.size = sizeof(ParamsBlock);
@@ -158,13 +274,22 @@ core::Result<> PbrMaterial::buildGroup(const ShadowFeature *shadows)
 {
     rhi::BindGroupDesc desc;
     desc.debugName = desc_.name;
-    for (std::size_t i = 0; i < kPbrMapCount; ++i)
+    for (std::size_t i = 0; i < kPbrCoreMapCount; ++i)
     {
         const Texture *texture = desc_.maps[i] && desc_.maps[i]->valid() ? desc_.maps[i].get()
                                  : i == static_cast<std::size_t>(PbrMap::kNormal) ? &defaults_->flatNormal()
                                                                                   : &defaults_->white();
         desc.entries.push_back({.binding = static_cast<std::uint32_t>(i), .type = rhi::BindingType::kSampledTexture, .texture = texture->handle(),
                                 .sampler = texture->sampler()});
+    }
+    // M10 bis L8 : cartes des extensions, liées seulement si données (aucune entrée de plus pour un matériau sans extension).
+    for (std::size_t i = kPbrCoreMapCount; i < kPbrMapCount; ++i)
+    {
+        if (const auto &texture = desc_.maps[i]; texture && texture->valid())
+        {
+            desc.entries.push_back({.binding = pbrMapBinding(static_cast<PbrMap>(i)), .type = rhi::BindingType::kSampledTexture,
+                                    .texture = texture->handle(), .sampler = texture->sampler()});
+        }
     }
     desc.entries.push_back({.binding = kPbrParamsBinding, .type = rhi::BindingType::kUniformBuffer, .buffer = params_.handle(), .size = sizeof(ParamsBlock)});
     if (shadows != nullptr)
@@ -187,6 +312,10 @@ core::Result<> PbrMaterial::rebuild(const ShadowFeature *shadows) { return build
 
 core::Result<> PbrMaterial::setParams(const PbrParams &params)
 {
+    if (auto r = checkParams(params, desc_.name); !r)
+    {
+        return r;
+    }
     const ParamsBlock block = packParams(params, features_);
     if (auto r = params_.update(0, std::as_bytes(std::span(&block, 1))); !r)
     {
@@ -204,6 +333,11 @@ core::Result<std::shared_ptr<PbrMaterial>> PbrMaterial::instantiate(const PbrPar
     return create(*device_, std::move(desc), defaults_, shadows_);
 }
 
+std::uint32_t PbrShaderCache::sampledTextureLimit() const noexcept
+{
+    return limitOverride_ != 0 ? limitOverride_ : library_->device().capabilities().maxSampledTexturesPerStage;
+}
+
 core::Result<std::shared_ptr<ShaderProgram>> PbrShaderCache::program(std::uint32_t features, const std::vector<Define> &extraDefines)
 {
     auto key = std::make_pair(features, extraDefines);
@@ -211,7 +345,19 @@ core::Result<std::shared_ptr<ShaderProgram>> PbrShaderCache::program(std::uint32
     {
         return it->second;
     }
-    std::vector<Define> defines = pbrDefines(features);
+    // M10 bis L8 (A139 Q4) : au-delà de la limite de l'étage, la normale du vernis puis la parallaxe sont retirées de la variante.
+    const std::uint32_t limit = sampledTextureLimit();
+    const PbrTextureFit fit = fitPbrTextureLimit(features, extraDefines, limit);
+    if ((fit.removed != 0 || !fit.fits) && !warnedTextureLimit_)
+    {
+        warnedTextureLimit_ = true;
+        LOG_WARNING("PBR material: ", pbrSampledTextureCount(features, extraDefines), " sampled textures for ", limit,
+                    " allowed per fragment stage (Capabilities::maxSampledTexturesPerStage)",
+                    (fit.removed & kPbrClearcoatNormalMap) != 0 ? "; drawn without its clearcoat normal map" : "",
+                    (fit.removed & kPbrParallax) != 0 ? "; drawn without parallax" : "", fit.fits ? "" : "; still over the limit",
+                    " (warned once)");
+    }
+    std::vector<Define> defines = pbrDefines(fit.features);
     defines.insert(defines.end(), extraDefines.begin(), extraDefines.end());
     auto program = library_->loadGraphics(shaderDirectory_ / "mesh_pbr.vert", shaderDirectory_ / "mesh_pbr.frag", defines);
     if (!program)

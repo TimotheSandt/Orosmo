@@ -78,9 +78,9 @@ auto program = shaders.loadGraphics(shaderDir / "mesh.vert", shaderDir / "mesh.f
 ```
 
 :::caution
-Un objet qui n'écrit pas l'AOV de mouvement (objets instanciés de `InstanceRenderer`, transparents, rendu GPU) prend le
-mouvement de ce qui est derrière lui et peut laisser une traînée. La démo refuse `--aa taa` avec `--instances` et passe
-alors en `none` ; le moteur, lui, ne refuse rien.
+Un objet qui n'écrit pas l'AOV de mouvement (transparent qui ne le demande pas, foule `CrowdRenderer`) prend le
+mouvement de ce qui est derrière lui et peut laisser une traînée. Les objets instanciés et pilotés par le GPU l'écrivent
+depuis M10 bis L10 : la démo accepte `--aa taa` avec `--instances`.
 :::
 
 Le jitter est la suite de Halton(2, 3) du `SceneRenderer`, appliquée seulement quand le TAA est actif (16 positions,

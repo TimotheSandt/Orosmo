@@ -69,7 +69,7 @@ Chaque ligne cite l'identifiant de la checklist.
 - Noyau : journal avec pile d'appels, tâches, allocateurs, configuration, temps à pas fixe, événements, réflexion et
   sérialisation (CORE, 10 sur 13).
 - RHI : Vulkan 1.3 et OpenGL 4.3 derrière une interface commune, compute, rendu vers plusieurs cibles, dessin indirect.
-- Rendu 3D : graphe de passes et plugins, forward+, ombres en cascade avec cache, HDR et bloom, instancing, culling CPU et GPU, LOD, transparents triés, matériaux PBR, éclairage par environnement (REN-10, REN-13).
+- Rendu 3D : graphe de passes et plugins, forward+, ombres en cascade avec cache (qui suit la caméra, fondu entre cascades et ombres de contact : REN-08, M10 bis L11), HDR et bloom, instancing, culling CPU et GPU, LOD, transparents triés, matériaux PBR, éclairage par environnement (REN-10, REN-13).
 - Rendu 2D : sprites en lots, caméra 2D, formes, texte, mélange 2D/3D.
 - Contenu : glTF 2.0 en lecture et en écriture (ASSET-01), textures sRGB ou linéaires (ASSET-02), KTX2 (ASSET-03), cuisson de
   maillages (ASSET-04).
@@ -87,7 +87,7 @@ Chaque ligne cite l'identifiant de la checklist.
 - Plateformes (PLAT-01 à 05) : manettes limitées à la navigation de l'interface (PLAT-03, G223) ; Windows et macOS sont compilés par la CI mais pas vérifiés pour le code récent ;
   `--headless` n'est vérifié que sous Linux ; pas de composition IME (G107).
 - RHI : Vulkan n'est vérifié que sous Linux avec un GPU (G142) ; Metal est reconnu mais refusé.
-- Rendu : anticrénelage FXAA, SMAA 1x complet (diagonales, coins, seuil prédiqué ; M10 bis L6) et TAA livrés, MSAA absent (REN-19) ; ombres de contact (REN-08), variantes de matériaux sans constantes de
+- Rendu : anticrénelage FXAA, SMAA 1x complet (diagonales, coins, seuil prédiqué ; M10 bis L6) et TAA livrés, MSAA absent (REN-19) ; variantes de matériaux sans constantes de
   spécialisation (REN-11, A71), imposteurs (REN-31) ; réflexions et éclairage global (REN-15 : réflexions écran et éclairage global par sondes du jalon M10, à valider ; limites G960 à G968) ;
   objets lumineux qui éclairent les autres par des lumières de surface ou des ponctuelles, sans ombre (REN-43, M10 L5 ; leur émission est aussi
   captée par la grille de sondes, M10 L6).

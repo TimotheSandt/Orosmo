@@ -63,6 +63,13 @@ struct SceneDrawInfo
     std::vector<rhi::Format> colorFormats;
     rhi::Format depthFormat = rhi::Format::kD32Float;
     glm::vec3 cameraOrigin{0.0f};
+    // M10 bis L10 (G169, G170) : de quoi dessiner comme `drawMesh`. AOV de la cible (couleur 0 puis `AovLayout(aovs)`), définitions
+    // de l'image (`shaderDefines()` résolues à beginFrame : GI, forward+, AOV), historique de mouvement (`motionHistory()`) et mode
+    // d'affichage de debug.
+    AovSet aovs;
+    std::vector<Define> defines;
+    TransformHistory history;
+    DebugView debugView = DebugView::kNone;
 };
 using SceneDrawCallback = std::function<core::Result<>(rhi::CommandEncoder &encoder, rhi::BindGroupHandle frameGroup)>;
 
@@ -271,6 +278,9 @@ class SceneRenderer
     // REN-28 : dessin externe (InstanceRenderer), enregistré à sa place parmi les dessins et joué dans la passe « scene ». Après
     // setCamera ; `info` donne les formats de la cible (pipelines) et l'origine du rendu relatif à la caméra.
     core::Result<SceneDrawInfo> sceneDrawInfo() const;
+    // M10 bis L10 : historique de mouvement de l'image ouverte, celui que `drawMesh` donne à `Mesh::prepareTransform` : numéro
+    // d'image non nul seulement si l'AOV de mouvement est actif (à donner à `VisibilityOptions::motionFrame` ou `TransformTrack`).
+    TransformHistory motionHistory() const noexcept;
     core::Result<> drawCustom(SceneDrawCallback draw);
     // Copie le bloc du modèle de `mesh` (celui de son dernier `prepareTransform` / `uploadTransform`) dans une tranche propre à un dessin de l'image et
     // rend son décalage dynamique dans `FrameResources::modelGroup` (groupe 2). Chaque dessin garde ainsi SA transformation jusqu'à
@@ -355,8 +365,7 @@ class SceneRenderer
     void configureMaterialState(GraphicsState &state, BlendMode blend, bool lines) const;
     bool replacesMeshProgram() const noexcept
     {
-        return debugView_ == DebugView::kAlbedo || debugView_ == DebugView::kOverdraw || debugView_ == DebugView::kWireframe ||
-               debugView_ == DebugView::kLightmapUv;
+        return debugViewReplacesProgram(debugView_);
     }
     // M10 L7c-1 : le programme lit-il l'UV2 (emplacement 11, `OROSMO_LIGHTMAP`) ? Aujourd'hui : les programmes de la vue kLightmapUv.
     bool readsLightmapUv(const ShaderProgram &program) const noexcept
@@ -546,5 +555,10 @@ class SceneRenderer
     std::uint32_t jitterLengthInUse_ = 16;
     bool warnedDoubleTemporal_ = false; // avertissement donné une fois : TAA et mode temporel actifs ensemble
 };
+
+// REN-35 : état de pipeline d'un mode d'affichage de debug, appliqué aux dessins de la passe de scène (maillages et, M10 bis L10,
+// objets instanciés) : kOverdraw additionne chaque fragment sans test de profondeur (sauf le passage filaire) ; sinon rien. Vrai si
+// l'état a été changé.
+bool applyDebugViewState(GraphicsState &state, DebugView view, bool lines);
 
 } // namespace orosmo::renderer

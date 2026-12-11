@@ -3,11 +3,22 @@
 // atténuation que mesh.frag), cartes optionnelles (OROSMO_PBR_*_MAP), alpha masqué ou mélangé, double face, sans éclairage
 // (KHR_materials_unlit), éclairage par l'environnement et sondes (OROSMO_IBL, ibl.glsl, REN-13). Groupe 1 : material.hpp. Unités : une lumière de force 1 éclaire une surface blanche mate de face à 1
 // (radiance × π × BRDF), comme le diffus de mesh.frag.
+// M10 bis L8 (REN-12b), seulement dans les variantes qui les demandent (un matériau sans ces extensions compile le même code) :
+// vernis (OROSMO_PBR_CLEARCOAT, KHR_materials_clearcoat : lobe GGX de F0 0,04 sur la normale du vernis, la couche du dessous
+// atténuée par facteur × Fresnel), tissu (OROSMO_PBR_SHEEN, KHR_materials_sheen : Charlie, couche de base atténuée par
+// 1 - max(couleur) × albédo analytique), parallaxe (OROSMO_PBR_PARALLAX : parallax occlusion mapping, toutes les cartes lues aux UV
+// décalées). Les deux couches reçoivent les mêmes lumières, ombres, ambiante, grille, lightmap et environnement que la base.
 // Push constants : premier entier = fil de fer (1) ou pré-passe (2), convention de SceneRenderer.
 
 #include "../include/orosmo/math.glsl"
 #include "../include/orosmo/lights.glsl"
 #include "../include/orosmo/pbr.glsl"
+#ifdef OROSMO_PBR_PARALLAX
+#include "../include/orosmo/parallax.glsl"
+#endif
+#if defined(OROSMO_PBR_CLEARCOAT) || defined(OROSMO_PBR_SHEEN)
+#define OROSMO_PBR_LAYERS
+#endif
 #include "frame_data.glsl"
 #include "light_block.glsl"
 #include "area_lights.glsl"
@@ -70,7 +81,32 @@ layout(set = 1, binding = 5, std140) uniform MaterialBlock
     vec4 params; // métal, rugosité, échelle de normale, force d'occlusion
     vec4 alpha;  // x : seuil
     uvec4 flags;
+    vec4 clearcoat; // M10 bis L8 : facteur, rugosité, échelle de la normale du vernis
+    vec4 sheen;     // couleur (linéaire), rugosité
+    vec4 parallax;  // profondeur (unités d'UV), couches de face, couches en vue rasante
 } material;
+// M10 bis L8 : cartes des extensions (liaisons 9 à 14, déclarées seulement par les variantes qui les lisent ; material.hpp).
+#ifdef OROSMO_PBR_CLEARCOAT_MAP
+layout(set = 1, binding = 9) uniform sampler2D clearcoatMap; // R : facteur ; G : rugosité si OROSMO_PBR_CLEARCOAT_ROUGHNESS_PACKED
+#endif
+#ifdef OROSMO_PBR_CLEARCOAT_ROUGHNESS_MAP
+layout(set = 1, binding = 10) uniform sampler2D clearcoatRoughnessMap; // G
+#endif
+#ifdef OROSMO_PBR_CLEARCOAT_NORMAL_MAP
+layout(set = 1, binding = 11) uniform sampler2D clearcoatNormalMap;
+#endif
+#ifdef OROSMO_PBR_SHEEN_COLOR_MAP
+layout(set = 1, binding = 12) uniform sampler2D sheenColorMap; // RGB (sRGB) ; A : rugosité si OROSMO_PBR_SHEEN_ROUGHNESS_PACKED
+#endif
+#ifdef OROSMO_PBR_SHEEN_ROUGHNESS_MAP
+layout(set = 1, binding = 13) uniform sampler2D sheenRoughnessMap; // A
+#endif
+#ifdef OROSMO_PBR_PARALLAX
+layout(set = 1, binding = 14) uniform sampler2D heightMap; // R : hauteur (1 = surface)
+vec2 surfaceUv; // UV vues à travers le relief, posées au début de main()
+#else
+#define surfaceUv uv
+#endif
 
 #ifdef OROSMO_SHADOWS
 #include "shadow_receiver.glsl"
@@ -89,7 +125,44 @@ struct Surface
     float metallic;
     float roughness;
     vec3 ambientResponse; // ce que renvoie une lumière ambiante : albédo × (1 - métal) × occlusion
+#ifdef OROSMO_PBR_SHEEN
+    vec3 sheenColor;
+    float sheenRoughness;
+    vec3 sheenAlbedo;   // couleur × albédo directionnel E(n · v) : ce que le tissu renvoie d'une lumière qui vient de partout
+    vec3 sheenResponse; // sheenAlbedo × occlusion (ambiante, grille, lightmap, diffus de l'environnement)
+#endif
+#ifdef OROSMO_PBR_CLEARCOAT
+    vec3 coatN;          // normale du vernis : géométrique, ou sa propre carte (pas celle de la base, spec glTF)
+    float coatRoughness;
+    float coat;          // facteur × Fresnel(n_vernis · v) : poids du lobe du vernis, et ce qu'il retire à ce qui est dessous
+#endif
 };
+
+#ifdef OROSMO_PBR_LAYERS
+// M10 bis L8 : contributions des couches, accumulées à part (main() les compose) : tissu (sous le vernis) et vernis.
+vec3 sheenLight = vec3(0.0);
+vec3 coatLight = vec3(0.0);
+
+// Une lumière de radiance `radiance` (× π, ombre comprise) venant de `l` : lobe du tissu et lobe du vernis.
+void layerLight(vec3 radiance, vec3 l, Surface s)
+{
+#ifdef OROSMO_PBR_SHEEN
+    sheenLight += radiance * brdfSheen(s.n, s.v, l, s.sheenColor, s.sheenRoughness);
+#endif
+#ifdef OROSMO_PBR_CLEARCOAT
+    coatLight += radiance * (s.coat * brdfClearcoat(s.coatN, s.v, l, s.coatRoughness));
+#endif
+}
+
+// Lumière diffuse `light` (ambiante, grille, lightmap, irradiance de l'environnement, déjà × occlusion côté tissu) : le tissu
+// la renvoie selon son albédo ; le vernis n'en renvoie rien (comme le spéculaire de la base).
+void layerDiffuse(vec3 light, Surface s)
+{
+#ifdef OROSMO_PBR_SHEEN
+    sheenLight += light * s.sheenResponse;
+#endif
+}
+#endif
 
 // Radiance de la lumière i vers le point, multipliée par π × BRDF ; une ambiante (type 1) éclaire le diffus seul.
 vec3 lightContribution(int i, Surface s)
@@ -97,13 +170,22 @@ vec3 lightContribution(int i, Surface s)
     LightStruct lght = lights.lights[i];
     if (lght.type == 1)
     {
+#ifdef OROSMO_PBR_LAYERS
+        layerDiffuse(lght.color * lght.strength, s);
+#endif
         return lght.color * lght.strength * s.ambientResponse;
     }
     if (lght.type == 2)
     {
         vec3 l = normalize(lght.direction);
+#ifdef OROSMO_PBR_LAYERS
+        vec3 radiance = lght.color * lght.strength * kPi * orosmoLightShadow(i, crntPos, s.n, l, camera.position);
+        layerLight(radiance, l, s);
+        return radiance * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness);
+#else
         return lght.color * lght.strength * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness) *
                orosmoLightShadow(i, crntPos, s.n, l, camera.position);
+#endif
     }
     if (lght.type == 3 || lght.type == 4)
     {
@@ -121,6 +203,9 @@ vec3 lightContribution(int i, Surface s)
             attenuation *= spotCone(lght.direction, l, lght.outerCone, lght.innerCone);
         }
         const float shadow = orosmoLightShadow(i, crntPos, s.n, vec3(0.0), camera.position); // REN-08, REN-09 : projecteur ou ponctuelle
+#ifdef OROSMO_PBR_LAYERS
+        layerLight(lght.color * lght.strength * attenuation * kPi * shadow, l, s);
+#endif
         return lght.color * lght.strength * attenuation * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness) * shadow;
     }
     if (isAreaLight(lght.type))
@@ -140,7 +225,24 @@ vec3 lightContribution(int i, Surface s)
         areaLightIntegrals(lght, center, crntPos, s.n, s.v, s.roughness, formFactor, specular, magnitude);
         vec3 f0 = baseReflectance(s.albedo, s.metallic);
         vec3 radiance = s.albedo * (1.0 - s.metallic) * formFactor + specular * (f0 * (magnitude.x - magnitude.y) + magnitude.y);
+#ifdef OROSMO_PBR_LAYERS
+        // Tissu : son albédo × le facteur de forme (comme un diffus) ; vernis : le même LTC avec sa normale et sa rugosité, sans
+        // Fresnel (porté par s.coat).
+        vec3 incoming = lght.color * lght.strength * window * orosmoLightShadow(i, crntPos, s.n, vec3(0.0), camera.position);
+#ifdef OROSMO_PBR_SHEEN
+        sheenLight += incoming * formFactor * s.sheenAlbedo;
+#endif
+#ifdef OROSMO_PBR_CLEARCOAT
+        float coatForm;
+        float coatSpecular;
+        vec2 coatMagnitude;
+        areaLightIntegrals(lght, center, crntPos, s.coatN, s.v, s.coatRoughness, coatForm, coatSpecular, coatMagnitude);
+        coatLight += incoming * (s.coat * coatSpecular * coatMagnitude.x);
+#endif
+        return incoming * radiance;
+#else
         return lght.color * lght.strength * window * radiance * orosmoLightShadow(i, crntPos, s.n, vec3(0.0), camera.position);
+#endif
     }
     return vec3(0.0);
 }
@@ -149,7 +251,7 @@ vec4 baseColor()
 {
     vec4 c = material.baseColorFactor * vertexColor;
 #ifdef OROSMO_PBR_BASE_COLOR_MAP
-    c *= texture(baseColorMap, uv); // texture sRGB : lue linéaire
+    c *= texture(baseColorMap, surfaceUv); // texture sRGB : lue linéaire
 #endif
     return c;
 }
@@ -175,7 +277,7 @@ vec3 shadingNormal()
             b = -b;
         }
 #endif
-        vec3 tn = texture(normalMap, uv).xyz * 2.0 - 1.0;
+        vec3 tn = texture(normalMap, surfaceUv).xyz * 2.0 - 1.0;
         tn.xy *= material.params.z;
         n = normalize(mat3(t, b, n) * tn);
     }
@@ -183,8 +285,117 @@ vec3 shadingNormal()
     return n;
 }
 
+#if defined(OROSMO_PBR_PARALLAX) || defined(OROSMO_PBR_CLEARCOAT_NORMAL_MAP)
+// M10 bis L8 : repère tangent de la surface géométrique (même construction que shadingNormal) ; faux sans tangente utilisable.
+bool tangentFrame(out vec3 t, out vec3 b, out vec3 n)
+{
+    n = normalize(normal);
+#ifdef OROSMO_PBR_DOUBLE_SIDED
+    if (!gl_FrontFacing)
+    {
+        n = -n;
+    }
+#endif
+    t = tangent.xyz - n * dot(n, tangent.xyz);
+    if (dot(t, t) <= 1e-8)
+    {
+        b = vec3(0.0);
+        return false;
+    }
+    t = normalize(t);
+    b = cross(n, t) * (tangent.w < 0.0 ? -1.0 : 1.0);
+#ifdef OROSMO_PBR_DOUBLE_SIDED
+    if (!gl_FrontFacing)
+    {
+        b = -b;
+    }
+#endif
+    return true;
+}
+#endif
+
+#ifdef OROSMO_PBR_PARALLAX
+// UV vues à travers le relief de la carte de hauteur (parallax occlusion mapping) ; `uv` sans tangente ou vue par-dessous.
+vec2 parallaxUv(vec2 dx, vec2 dy)
+{
+    vec3 t;
+    vec3 b;
+    vec3 n;
+    if (!tangentFrame(t, b, n))
+    {
+        return uv;
+    }
+    vec3 v = normalize(camera.position - crntPos);
+    vec3 viewTs = vec3(dot(v, t), dot(v, b), dot(v, n));
+    int layers;
+    int steps;
+    return parallaxOcclusionUv(heightMap, uv, viewTs, material.parallax.x, int(material.parallax.y), int(material.parallax.z), dx, dy, layers, steps);
+}
+#endif
+
+#ifdef OROSMO_PBR_CLEARCOAT
+// Normale du vernis : la normale géométrique, ou celle de sa carte (clearcoatNormalTexture, échelle material.clearcoat.z).
+vec3 clearcoatNormal()
+{
+#ifdef OROSMO_PBR_CLEARCOAT_NORMAL_MAP
+    vec3 t;
+    vec3 b;
+    vec3 n;
+    if (tangentFrame(t, b, n))
+    {
+        vec3 tn = texture(clearcoatNormalMap, surfaceUv).xyz * 2.0 - 1.0;
+        tn.xy *= material.clearcoat.z;
+        return normalize(mat3(t, b, n) * tn);
+    }
+    return n;
+#else
+    vec3 n = normalize(normal);
+#ifdef OROSMO_PBR_DOUBLE_SIDED
+    if (!gl_FrontFacing)
+    {
+        n = -n;
+    }
+#endif
+    return n;
+#endif
+}
+#endif
+
+#ifdef OROSMO_PBR_LAYERS
+// Reflet de l'environnement pour le lobe du vernis (rugosité et normale du vernis, sans Fresnel) : la même source que le
+// spéculaire de la base (cube préfiltré de l'IBL, sondes de reflet de la grille là où elles couvrent le point), × occlusion.
+vec3 coatEnvironment(Surface s, float occlusion)
+{
+#ifdef OROSMO_PBR_CLEARCOAT
+    float nDotV = max(dot(s.coatN, s.v), 1e-4);
+    vec3 r = reflect(-s.v, s.coatN);
+#if defined(OROSMO_IBL)
+    vec2 ab = textureLod(iblBrdfLut, vec2(nDotV, s.coatRoughness), 0.0).rg;
+    vec3 light = textureLod(iblEnvironment, r, s.coatRoughness * ibl.params.z).rgb * ibl.params.y;
+#ifdef OROSMO_GI
+    float cover;
+    vec3 probe = giReflection(crntPos, r, s.coatRoughness, cover);
+    light = mix(light, probe, cover);
+#endif
+    return light * (s.coat * (ab.x + ab.y) * occlusion);
+#elif defined(OROSMO_GI)
+    float cover;
+    vec3 probe = giReflection(crntPos, r, s.coatRoughness, cover);
+    return probe * cover * (s.coat * giEnvBrdfApprox(vec3(1.0), s.coatRoughness, nDotV).x * occlusion);
+#else
+    return vec3(0.0);
+#endif
+#else
+    return vec3(0.0);
+#endif
+}
+#endif
+
 void main()
 {
+#ifdef OROSMO_PBR_PARALLAX
+    surfaceUv = parallaxUv(dFdx(uv), dFdy(uv)); // dérivées prises en flot uniforme, avant toute branche
+#endif
     vec4 base = baseColor();
 #ifdef OROSMO_PBR_ALPHA_MASK
     if (base.a < material.alpha.x)
@@ -210,7 +421,7 @@ void main()
     float metallic = material.params.x;
     float roughness = material.params.y;
 #ifdef OROSMO_PBR_METALLIC_ROUGHNESS_MAP
-    vec4 mr = texture(metallicRoughnessMap, uv);
+    vec4 mr = texture(metallicRoughnessMap, surfaceUv);
     metallic *= mr.b;
     roughness *= mr.g;
 #endif
@@ -218,7 +429,7 @@ void main()
     roughness = clamp(roughness, 0.03, 1.0);
     vec3 emission = material.emissive.rgb;
 #ifdef OROSMO_PBR_EMISSIVE_MAP
-    emission *= texture(emissiveMap, uv).rgb;
+    emission *= texture(emissiveMap, surfaceUv).rgb;
 #endif
     if (drawGlow.a > 0.0)
     {
@@ -231,7 +442,7 @@ void main()
 #else
     float occlusion = 1.0;
 #ifdef OROSMO_PBR_OCCLUSION_MAP
-    occlusion = 1.0 + material.params.w * (texture(occlusionMap, uv).r - 1.0);
+    occlusion = 1.0 + material.params.w * (texture(occlusionMap, surfaceUv).r - 1.0);
 #endif
     Surface s;
     s.n = n;
@@ -241,6 +452,44 @@ void main()
     s.roughness = roughness;
     // Ambiante : diffuse seulement, sans réflexion (l'IBL l'ajoute) ; un métal pur n'y renvoie rien.
     s.ambientResponse = base.rgb * (1.0 - metallic) * occlusion;
+#ifdef OROSMO_PBR_SHEEN
+    s.sheenColor = material.sheen.rgb;
+    s.sheenRoughness = material.sheen.a;
+#ifdef OROSMO_PBR_SHEEN_COLOR_MAP
+    vec4 sheenTexel = texture(sheenColorMap, surfaceUv); // sRGB : lue linéaire ; l'alpha reste linéaire
+    s.sheenColor *= sheenTexel.rgb;
+#ifdef OROSMO_PBR_SHEEN_ROUGHNESS_PACKED
+    s.sheenRoughness *= sheenTexel.a;
+#endif
+#endif
+#ifdef OROSMO_PBR_SHEEN_ROUGHNESS_MAP
+    s.sheenRoughness *= texture(sheenRoughnessMap, surfaceUv).a;
+#endif
+    s.sheenRoughness = clamp(s.sheenRoughness, kSheenMinRoughness, 1.0);
+    float sheenE = sheenAlbedo(max(dot(s.n, s.v), 1e-4), s.sheenRoughness);
+    s.sheenAlbedo = s.sheenColor * sheenE;
+    s.sheenResponse = s.sheenAlbedo * occlusion;
+    // Ce que le tissu laisse à la couche de base (glTF : 1 - max(couleur) × E), appliqué à toute la base à la fin.
+    float sheenScaling = saturate(1.0 - max(s.sheenColor.r, max(s.sheenColor.g, s.sheenColor.b)) * sheenE);
+#endif
+#ifdef OROSMO_PBR_CLEARCOAT
+    float coatFactor = material.clearcoat.x;
+    s.coatRoughness = material.clearcoat.y;
+#ifdef OROSMO_PBR_CLEARCOAT_MAP
+    vec4 coatTexel = texture(clearcoatMap, surfaceUv);
+    coatFactor *= coatTexel.r;
+#ifdef OROSMO_PBR_CLEARCOAT_ROUGHNESS_PACKED
+    s.coatRoughness *= coatTexel.g;
+#endif
+#endif
+#ifdef OROSMO_PBR_CLEARCOAT_ROUGHNESS_MAP
+    s.coatRoughness *= texture(clearcoatRoughnessMap, surfaceUv).g;
+#endif
+    coatFactor = saturate(coatFactor);
+    s.coatRoughness = clamp(s.coatRoughness, 0.03, 1.0);
+    s.coatN = clearcoatNormal();
+    s.coat = coatFactor * clearcoatFresnel(max(dot(s.coatN, s.v), 1e-4));
+#endif
 #ifdef OROSMO_GI
     float giWeight;
 #ifdef OROSMO_LIGHTMAP
@@ -258,6 +507,12 @@ void main()
     vec3 giLight = giIrradiance(crntPos, s.n, s.v, giWeight);
 #endif
     vec3 color = mix(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, giLight, giWeight) * s.ambientResponse;
+#ifdef OROSMO_PBR_LAYERS
+    layerDiffuse(mix(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, giLight, giWeight), s);
+#ifdef OROSMO_IBL
+    layerDiffuse(iblIrradiance(crntPos, s.n) * (ibl.params.x * (1.0 - giWeight)), s);
+#endif
+#endif
 #ifdef OROSMO_IBL
     color += iblShadeWeighted(crntPos, s.n, s.v, s.albedo, s.metallic, s.roughness, occlusion, 1.0 - giWeight);
 #else
@@ -273,12 +528,27 @@ void main()
     vec3 lightmapLight;
     bool lightmapped = orosmoLightmap(lightmapLight);
     vec3 color = (lightmapped ? lightmapLight : lights.AmbientLightColor.rgb * lights.AmbientLightStrength) * s.ambientResponse;
+#ifdef OROSMO_PBR_LAYERS
+    layerDiffuse(lightmapped ? lightmapLight : lights.AmbientLightColor.rgb * lights.AmbientLightStrength, s);
+#ifdef OROSMO_IBL
+    if (!lightmapped)
+    {
+        layerDiffuse(iblIrradiance(crntPos, s.n) * ibl.params.x, s);
+    }
+#endif
+#endif
 #ifdef OROSMO_IBL
     color += lightmapped ? iblShadeSpecular(crntPos, s.n, s.v, s.albedo, s.metallic, s.roughness, occlusion)
                          : iblShade(crntPos, s.n, s.v, s.albedo, s.metallic, s.roughness, occlusion);
 #endif
 #else
     vec3 color = lights.AmbientLightColor.rgb * lights.AmbientLightStrength * s.ambientResponse;
+#ifdef OROSMO_PBR_LAYERS
+    layerDiffuse(lights.AmbientLightColor.rgb * lights.AmbientLightStrength, s);
+#ifdef OROSMO_IBL
+    layerDiffuse(iblIrradiance(crntPos, s.n) * ibl.params.x, s);
+#endif
+#endif
 #ifdef OROSMO_IBL
     color += iblShade(crntPos, s.n, s.v, s.albedo, s.metallic, s.roughness, occlusion); // sondes relatives, comme crntPos
 #endif
@@ -297,7 +567,18 @@ void main()
         color += lightContribution(i, s);
     }
 #endif
+#ifdef OROSMO_PBR_LAYERS
+    // M10 bis L8 : base × part laissée par le tissu, + tissu ; le tout (émission comprise) sous le vernis, + vernis.
+#ifdef OROSMO_PBR_SHEEN
+    color = color * sheenScaling + sheenLight;
+#endif
     color += emission;
+#ifdef OROSMO_PBR_CLEARCOAT
+    color = color * (1.0 - s.coat) + coatLight + coatEnvironment(s, occlusion);
+#endif
+#else
+    color += emission;
+#endif
 #endif
     FragColor = vec4(color, alpha);
 

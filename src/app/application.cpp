@@ -8,12 +8,14 @@
 #include <orosmo/assets/model_loader.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/paths.hpp>
+#include <orosmo/core/profiler.hpp>
 #include <orosmo/core/system.hpp>
 #include <orosmo/platform/window.hpp>
 #include <orosmo/renderer/baked_lighting.hpp>
 #include <orosmo/renderer/canvas_renderer.hpp>
 #include <orosmo/renderer/draw_list.hpp>
 #include <orosmo/renderer/gi_feature.hpp>
+#include <orosmo/renderer/gpu_timer.hpp>
 #include <orosmo/renderer/lightmap_feature.hpp>
 #include <orosmo/renderer/post_effects.hpp>
 #include <orosmo/renderer/render_target.hpp>
@@ -339,6 +341,8 @@ struct Application::Impl
     float blendT = 0.0f;
     bool blendDirty = false;
     bool giDynamic = true; // l'éclairage global a été demandé avec des captures (sinon : données cuites seulement)
+    // M10 L9 : minuteries GPU des passes (`settings.gpuTimings`), installées dans le Profiler ; nulles sans horodatages.
+    std::unique_ptr<renderer::ProfilerGpuTimerFactory> gpuTimers;
 
     std::unique_ptr<ui::TextRenderer> text;
     std::unique_ptr<ui::TextRendererFont> font;
@@ -397,6 +401,13 @@ struct Application::Impl
         ui.reset();
         font.reset();
         text.reset();
+        if (gpuTimers) // M10 L9 : mesures en attente abandonnées (leurs pools sont au périphérique), fournisseur retiré
+        {
+            core::Profiler::ClearGpuQueries();
+            if (core::Profiler::GetGpuTimerFactory() == gpuTimers.get())
+                core::Profiler::SetGpuTimerFactory(nullptr);
+            gpuTimers.reset();
+        }
         bake.reset();   // M10 L7 : rend ses réglages à l'éclairage global et leur état aux lumières
         bakePath.reset();
         system.reset(); // retire ses casters du plugin d'ombres
@@ -907,6 +918,18 @@ core::Result<std::unique_ptr<Application>> Application::create(ApplicationSettin
     if (auto graphics = impl->createGraphics(); !graphics)
         return std::unexpected(graphics.error());
 
+    // M10 L9 : temps GPU de chaque passe du graphe (`RenderGraph/<passe>` du Profiler).
+    if (s.gpuTimings)
+    {
+        if (impl->device->capabilities().timestampQueries)
+        {
+            impl->gpuTimers = std::make_unique<renderer::ProfilerGpuTimerFactory>(*impl->device);
+            core::Profiler::SetGpuTimerFactory(impl->gpuTimers.get());
+        }
+        else
+            LOG_WARNING("gpuTimings: the device has no timestamp queries; the passes are timed on the CPU");
+    }
+
     impl->simulation = std::make_unique<sim::Simulation>(s.simulation);
     auto system = SceneRenderSystem::create(*impl->context, impl->simulation->world(), impl->resources, impl->shadows);
     if (!system)
@@ -1162,6 +1185,8 @@ core::Result<bool> Application::frame()
         return std::unexpected(bloomed.error());
 
     auto encoder = s.device->createCommandEncoder();
+    if (s.gpuTimers)
+        s.gpuTimers->setEncoder(encoder.get()); // M10 L9 : les passes de cette image sont mesurées dans son encodeur
     core::Result<> ok = s.system->dispatch(*encoder); // skinning en compute : hors passe, avant beginFrame (A75.2)
     if (ok)
         ok = s.scene->beginFrame(*encoder, {.clearColor = cfg.clearColor});
@@ -1195,7 +1220,11 @@ core::Result<bool> Application::frame()
     if (ok)
         ok = s.scene->blit().copy(*encoder, composed.color(0), s.scene->blit().linearSampler(), *backbuffer, rhi::Format::kRGBA8Unorm,
                                   "app.present");
+    if (s.gpuTimers)
+        s.gpuTimers->setEncoder(nullptr);
     auto submitted = s.device->submit(std::move(encoder));
+    if (s.gpuTimers)
+        core::Profiler::Process(); // mesures terminées relevées (sans fenêtre, `Window::newFrame` ne le fait pas)
     if (!ok || !submitted)
     {
         if (auto presented = s.device->present(); !presented)
@@ -1808,6 +1837,7 @@ rhi::Backend Application::backend() const noexcept { return impl_->backend; }
 bool Application::fellBack() const noexcept { return impl_->fellBack; }
 const renderer::RenderContext &Application::renderContext() const noexcept { return *impl_->context; }
 renderer::SceneRenderer &Application::scene() noexcept { return *impl_->scene; }
+bool Application::gpuTimingsActive() const noexcept { return impl_->gpuTimers != nullptr; }
 renderer::ShadowFeature *Application::shadows() noexcept { return impl_->shadows; }
 renderer::LightManager &Application::lights() noexcept { return impl_->system->lights(); }
 SceneRenderSystem &Application::sceneSystem() noexcept { return *impl_->system; }

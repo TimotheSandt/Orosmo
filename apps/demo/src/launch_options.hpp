@@ -77,6 +77,20 @@ enum class SceneLandscape : std::uint8_t
     kValleyDusk, // même vallée au crépuscule, fenêtres et lanternes allumées
 };
 
+// --scene lighting (M10 L9) : effets de l'éclairage avancé montrés par la scène, chacun allumé par défaut et éteint seul par son
+// option (on|off) : même caméra, mêmes objets, captures avec et sans comparables (`Scene/lighting_scene.hpp`).
+struct LightingEffects
+{
+    bool pointShadows = true;       // L1 --point-shadows : la lampe ponctuelle projette ses ombres (six faces)
+    bool areaLights = true;         // L2 --area-lights : néon et disque (LTC) ; off : une ponctuelle à la place de chacun
+    bool reflections = true;        // L3 --ssr : réflexions écran (off : le plugin n'est pas créé, ses passes non plus)
+    bool softShadows = true;        // L4 --soft-shadows : pénombre variable (PCSS)
+    bool emissiveLighting = true;   // L5 --emissive-lighting : le cube qui luit éclaire les autres
+    bool globalIllumination = true; // L6 --gi : éclairage global par sondes et sonde de reflet (off : plugin non créé)
+    bool bakedLighting = false;     // L7 --baked-lighting : éclairage précalculé et lightmaps (cuits avant par --bake-lighting)
+    bool dedicatedShadows = true;   // L8 --dedicated-shadows : chaque pièce du tabouret a son image d'ombre
+};
+
 // --gpu-timings auto|on|off : minuteries GPU du Profiler. auto (défaut) : actives seulement quand un panneau de performances affiche
 // des temps GPU (niveaux full et graph du HUD) ; on / off : forcées.
 // --upscale (M10 bis L13, REN-20) : mode de mise à l'échelle de la scène vers la taille de sortie.
@@ -156,10 +170,17 @@ struct LaunchOptions
     bool freezeFrustum = false;
     // --shadows off|on (REN-06 à 08) : ombres en cascade avec cache. off (défaut) : captures de référence inchangées.
     bool shadows = false;
+    bool shadowsGiven = false; // --scene lighting : ombres toujours allumées, --shadows off refusée
     // --shadow-quality low|medium|high (M8) : préréglage des ombres. high (défaut) : ShadowSettings{}, captures inchangées.
     ShadowQuality shadowQuality = ShadowQuality::kHigh;
     // --soft-shadows off|on (M10 L4, REN-09) : pénombre variable (PCSS, ShadowSettings::softShadows). off (défaut) : captures inchangées.
     bool softShadows = false;
+    // --contact-shadows off|on (M10 bis L11, REN-08) : ombres de contact du soleil (ShadowSettings::contactShadows ; la profondeur de la
+    // scène devient une texture). off (défaut) : captures inchangées.
+    bool contactShadows = false;
+    // --cascade-blend <0 à 0,5> (M10 bis L11, REN-08) : fondu entre cascades (ShadowSettings::cascadeBlend). 0 (défaut) : captures inchangées.
+    float cascadeBlend = 0.0f;
+    bool softShadowsGiven = false; // --scene lighting : sans l'option, pénombre variable allumée
     // --post none|hdr|bloom|full (défaut : none, captures de référence inchangées).
     PostMode post = PostMode::kNone;
     // --aa none|fxaa|smaa|taa (REN-19) : anticrénelage. none (défaut) : aucun plugin, captures de référence inchangées.
@@ -181,6 +202,14 @@ struct LaunchOptions
     // --scene valley | valley-dusk (M15) : paysage low poly généré par le code à la place de la cour (Fig. 2 et 3 de la vitrine),
     // en plein jour ou au crépuscule.
     SceneLandscape landscape = SceneLandscape::kNone;
+    // --scene lighting (M10 L9) : la scène de l'éclairage avancé (API simple, `Scene/lighting_scene.hpp`) à la place de la cour.
+    // Lit --api, --strict-backend, --headless, --size, --vsync, --capture, --capture-frames, --gpu-timings, --shadow-quality,
+    // --soft-shadows et les options de `lighting` ; refuse celles qui changeraient la cour (--instances, --post...).
+    bool lightingScene = false;
+    LightingEffects lightingEffects{}; // réglés par les options on|off ci-dessus (voir LightingEffects)
+    // --bake-lighting (avec --scene lighting) : cuit l'éclairage précalculé de la scène (sondes et lightmaps) dans
+    // bin/<type>/baked/m10-lighting.oglight, puis quitte ; --baked-lighting on le lit ensuite.
+    bool bakeLighting = false;
     // --transparent-shadow none|full|masked|dithered (REN-39) : ombre des vitres de --scene mixed avec --shadows on. Absent (défaut) :
     // les vitres ne sont pas des casters (comportement d'avant REN-39, captures de référence inchangées).
     std::optional<orosmo::renderer::TransparentShadowMode> transparentShadow;
@@ -227,6 +256,11 @@ bool sameShadowSettings(const orosmo::renderer::ShadowSettings &left, const oros
 // Nom du préréglage égal à `settings` (« low », « medium », « high »), sinon « custom » : affiché par le panneau de performances.
 std::string_view shadowQualityLabel(const orosmo::renderer::ShadowSettings &settings) noexcept;
 
+// Effets de --scene lighting demandés (--soft-shadows absent : allumée).
+LightingEffects lightingEffectsFor(const LaunchOptions &options) noexcept;
+// Options de --scene lighting lues, dans l'ordre de LightingEffects : nom (« point-shadows »...) et état. Pour l'aide et le journal.
+std::string describeLightingEffects(const LightingEffects &effects);
+
 // Argument inconnu ou valeur invalide : erreur kInvalidArgument (message prêt à afficher).
 orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *const *argv);
 void printUsage(std::ostream &out);
@@ -252,9 +286,8 @@ struct BackendDecision
 // indisponibles sont refusés.
 BackendDecision resolveBackend(orosmo::rhi::Backend requested, bool strict, BackendAvailability availability, std::string_view failureReason = {});
 
-// --aa taa avec --instances N : les objets instanciés (InstanceRenderer, culling GPU) n'écrivent pas l'AOV de mouvement que le TAA
-// lit ; leur historique serait reprojeté avec un mouvement nul (traînées). Combinaison refusée : le TAA est désactivé (aucun
-// anticrénelage) et `message` dit pourquoi. Pure, testable sans GPU.
+// --aa taa avec --instances N : refusée jusqu'à M10 bis L10 (les objets instanciés n'écrivaient pas l'AOV de mouvement). Depuis
+// L10 (G169), ils l'écrivent : toute demande est gardée telle quelle (`message` vide). Pure, testable sans GPU.
 struct AntiAliasingDecision
 {
     orosmo::renderer::AntiAliasingMode mode = orosmo::renderer::AntiAliasingMode::kNone;

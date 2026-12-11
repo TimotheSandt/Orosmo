@@ -152,7 +152,7 @@ le GPU, retirer son fournisseur avant de détruire le périphérique ([Mesurer](
 ## Capacités optionnelles
 
 `Device::capabilities()` rend une `Capabilities` remplie par le backend : nom du GPU et du pilote, limites
-(`maxTextureSize`, `maxColorAttachments`, `maxComputeWorkGroupSize`, `maxStorageBufferBindings`, `minUniformAlignment`...)
+(`maxTextureSize`, `maxColorAttachments`, `maxComputeWorkGroupSize`, `maxStorageBufferBindings`, `maxSampledTexturesPerStage`, `minUniformAlignment`...)
 et fonctions qui peuvent manquer : `compute`, `indirectDraw`, `multiDrawIndirect`, `drawIndirectFirstInstance`,
 `timestampQueries`, `anisotropy`, `bc7Textures`, `astcTextures`, `wireframe`, `spirvShaders`, `shaderFloat64`. Les capacités
 réservées (`bindless`, `meshShader`, `bufferDeviceAddress`, `sparseResources`) valent `false` : rien ne les implémente

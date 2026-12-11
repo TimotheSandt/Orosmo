@@ -326,8 +326,8 @@ orosmo::core::Result<> Game::init()
     {
         return orosmo::core::makeError(set.error().code, "Failed to set the debug view: " + set.error().message);
     }
-    // Le TAA lit l'AOV de mouvement, que les objets instanciés n'écrivent pas : combinaison refusée (TAA désactivé), avant
-    // la déclaration des AOV et DemoScene::initInstances.
+    // Le TAA lit l'AOV de mouvement, que les objets instanciés écrivent depuis M10 bis L10 : la demande est gardée (le message
+    // reste prévu pour un refus futur), avant la déclaration des AOV et DemoScene::initInstances.
     if (const demo::AntiAliasingDecision aa = demo::resolveAntiAliasing(this->antiAliasingMode, this->instanceCount); !aa.message.empty())
     {
         LOG_WARNING(aa.message);
@@ -416,6 +416,10 @@ orosmo::core::Result<> Game::init()
         }
         shadowFeature = static_cast<rd::ShadowFeature *>(*added);
         this->shadowFeature = shadowFeature;
+        if (shadowFeature->settings().contactShadows)
+        {
+            this->sceneRenderer->setDepthAsTextureEnabled(true); // M10 bis L11 : les ombres de contact relisent la profondeur de la scène
+        }
     }
     if (valleyScene)
     {

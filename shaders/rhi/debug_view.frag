@@ -2,6 +2,7 @@
 // REN-35 : remplace mesh.frag pour les modes d'affichage de debug (avec mesh.vert). OROSMO_DEBUG_VIEW : 1 albédo, 2 surdessin, 3 filaire,
 // 4 UV2 des lightmaps (M10 L7c-1 : avec OROSMO_LIGHTMAP, l'UV2 de l'emplacement 11 ; sans, le gris violet « pas d'UV2 »).
 // OROSMO_TEXTURED (avec mesh_textured.vert) : la couleur de base est lue dans la texture du groupe 1, binding 0, comme mesh.frag.
+// M10 bis L10 (G170) : OROSMO_INSTANCED (avec mesh_instanced.vert) : objets instanciés, avec le tramage du LOD de mesh.frag.
 layout(location = 0) in vec3 normal;
 layout(location = 1) in vec3 crntPos;
 #ifdef OROSMO_TEXTURED
@@ -9,6 +10,10 @@ layout(location = 2) in vec2 uv;
 layout(set = 1, binding = 0) uniform sampler2D albedo;
 #else
 layout(location = 2) in vec3 color;
+#endif
+
+#ifdef OROSMO_INSTANCED
+layout(location = 3) flat in float dither;
 #endif
 
 #if OROSMO_DEBUG_VIEW == 4 && defined(OROSMO_LIGHTMAP)
@@ -26,6 +31,18 @@ layout(push_constant) uniform Push
 
 void main()
 {
+#ifdef OROSMO_INSTANCED
+    if (dither != 0.0)
+    {
+        const float bayer[16] = float[16](0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0);
+        const ivec2 p = ivec2(gl_FragCoord.xy) & 3;
+        const float n = bayer[p.y * 4 + p.x] / 16.0;
+        if ((dither > 0.0 && n < dither) || (dither < 0.0 && n >= -dither))
+        {
+            discard;
+        }
+    }
+#endif
 #if OROSMO_DEBUG_VIEW == 1
 #ifdef OROSMO_TEXTURED
     FragColor = vec4(texture(albedo, uv).rgb, 1.0);

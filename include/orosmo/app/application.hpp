@@ -245,6 +245,11 @@ struct ApplicationSettings
     // (`lightmapQuality`), à la place des réglages donnés par le programme (`Application::setLightmapSettings`).
     bool bakeQualityGiven = false;
 
+    // M10 L9 : temps GPU de chaque passe du graphe de l'image, relevés par le Profiler sous `RenderGraph/<passe>`
+    // (`renderer::ProfilerGpuTimerFactory`, installé à la création, retiré à la destruction ; `core::Profiler::Process` après
+    // chaque image). Sans `Capabilities::timestampQueries` : un avertissement, les passes sont mesurées sur le CPU. Faux par défaut.
+    bool gpuTimings = false;
+
     static constexpr std::uint32_t kDefaultHeadlessFrames = 3;
 };
 
@@ -493,6 +498,8 @@ class Application
     bool fellBack() const noexcept;
     const renderer::RenderContext &renderContext() const noexcept;
     renderer::SceneRenderer &scene() noexcept;
+    // M10 L9 : vrai si les passes sont mesurées par des minuteries GPU (`ApplicationSettings::gpuTimings` et horodatages).
+    bool gpuTimingsActive() const noexcept;
     renderer::ShadowFeature *shadows() noexcept; // nul sans `shadows`
     renderer::LightManager &lights() noexcept;
     SceneRenderSystem &sceneSystem() noexcept;
