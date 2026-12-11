@@ -615,7 +615,7 @@ TEST_SUITE("renderer/taau/gpu")
             CHECK(eTaau < eBilinear * 0.75);
             CHECK(eTaau < eFsr);
             CHECK(eTaau < eFirst);
-            CHECK(eTaau < 6.0); // seuil mesuré (voir docs/STATUS.md, M10 bis L13), avec de la marge
+            CHECK(eTaau < 3.5); // seuil mesuré : 2,74 (voir docs/STATUS.md, M10 bis L13)
             dump(reference, "taau_chart_reference_" + name);
             dump(bilinear, "taau_chart_bilinear_50_" + name);
             dump(fsr, "taau_chart_fsr1_50_" + name);
