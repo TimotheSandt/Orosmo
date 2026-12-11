@@ -1,0 +1,80 @@
+---
+title: "M10 bis · L2 : profondeur de champ et flou de mouvement"
+description: "Lot L2 du jalon M10 bis : profondeur de champ physique (lentille mince, bokeh à demi-résolution) et flou de mouvement par objet selon McGuire (2012)."
+jalon: M10 bis
+lot: L2
+libelle: "L2 · Profondeur et flou"
+ordre: 2
+etat: fusionné
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avantDof from '../../../assets/journal/m10bis/l2-dof-avant.webp';
+import apresDof from '../../../assets/journal/m10bis/l2-dof-apres.webp';
+import avantMb from '../../../assets/journal/m10bis/l2-motion-blur-avant.webp';
+import apresMb from '../../../assets/journal/m10bis/l2-motion-blur-apres.webp';
+
+Lot fusionné dans `milestone/M10bis` le 2026-12-10 (PR #101).
+
+## Ce qui change
+
+Deux effets classiques d'appareil photo (*post-processing*) arrivent dans le noyau du moteur de rendu, tous deux éteints par défaut :
+
+- **Profondeur de champ (*depth of field*, DoF).** Comme dans un appareil photo ou dans Blender/Unreal, un plan à la distance choisie reste net, tandis que ce qui est devant ou derrière devient flou. La taille du flou — le cercle de confusion (*circle of confusion*) — suit l'équation physique d'une lentille mince (*thin lens*), pilotée par la distance de mise au point (`focusDistance`), l'ouverture en *f-stop* (`aperture`), la focale (`focalLength`, déduite du champ de vision par défaut) et la hauteur du capteur (`sensorHeight`, 24 mm plein format). Le premier plan flou déborde naturellement sur l'arrière-plan net ; le fond flou ne bave pas sur le sujet net.
+- **Flou de mouvement (*motion blur*) par objet.** Chaque objet qui bouge laisse une traînée le long de son déplacement entre deux images (à partir des vecteurs de mouvement, *motion vectors*), centrée sur sa position. La longueur de la traînée vaut la vitesse multipliée par la durée d'ouverture de l'obturateur (`shutter`, 0,5 par défaut, soit 180°). L'algorithme suit la structure de McGuire (2012) par tuiles de vitesse maximale, avec des poids « tout ou rien » par échantillon pour ne pas raccourcir la traînée. Si la caméra et la scène sont immobiles, l'image ne change pas.
+
+## Comment s'en servir
+
+Les deux effets s'enregistrent ensemble dans le renderer, après le TAA et avant les autres post-traitements (bloom, tonemapping) :
+
+```cpp
+auto camera = rd::addCameraEffects(renderer, *post);
+camera->depthOfField->setEnabled(true);
+camera->motionBlur->setEnabled(true);
+```
+
+On règle ensuite la mise au point ou l'obturateur via `camera->depthOfField->settings()` (`focusDistance`, `aperture`) et `camera->motionBlur->settings()` (`shutter`, `maxBlurPixels`, `sampleCount`). Guide complet : [HDR et post-traitement](/guides/rendu-3d/post-traitement/).
+
+## Avant et après
+
+Éteints, les deux effets n'ajoutent aucune passe et l'image est identique au pixel près à celle d'avant le lot.
+
+<Comparaison
+  avant={avantDof}
+  apres={apresDof}
+  altAvant="Un sol en damier et cinq blocs colorés à différentes distances : tout est uniformément net."
+  altApres="La même scène avec la profondeur de champ : le cube jaune au plan de mise au point reste net, le pilier rouge proche déborde en flou et les blocs bleu et vert au fond s'adoucissent."
+  avantNom="Sans flou"
+  apresNom="Profondeur de champ"
+>
+  Profondeur de champ physique : le cube jaune au centre est au point ; le pilier rouge proche et le fond sont floutés. Vulkan, 960 × 540.
+</Comparaison>
+
+<Comparaison
+  avant={avantMb}
+  apres={apresMb}
+  altAvant="La même scène de blocs colorés : le cube blanc en bas à gauche a des bords parfaitement nets."
+  altApres="Avec le flou de mouvement : le cube blanc en déplacement laisse une traînée horizontale tandis que les objets immobiles et le sol restent nets."
+  avantNom="Sans flou"
+  apresNom="Flou de mouvement"
+>
+  Flou de mouvement par objet : seul le cube blanc en bas à gauche se déplace et laisse une traînée horizontale. Vulkan, 960 × 540.
+</Comparaison>
+
+## Performances
+
+Mesures indicatives sur Intel Arc intégré (Mesa 26.1.6, GPU partagé avec d'autres travaux en cours), en **960 × 540** :
+
+- **Profondeur de champ** (calculée à demi-résolution puis recomposée à pleine résolution) : **1,1 à 2,7 ms** sous Vulkan (1,3 à 1,5 ms sous OpenGL).
+- **Flou de mouvement** : **0,57 à 0,59 ms** sous Vulkan (0,42 à 0,54 ms sous OpenGL).
+
+## Limites
+
+- **Bokeh simplifié (G1030)** : le flou est circulaire (pas de forme de diaphragme ni d'étalement de points lumineux façon *scatter*), sans mise au point automatique ; les objets transparents lisent la profondeur des objets opaques derrière eux.
+- **Ciel immobile (G1031)** : le ciel n'écrit pas de vecteur de mouvement, donc une rotation de caméra ne floute pas le fond du ciel.
+- **Objets instanciés (G1032)** : les objets dessinés en *instancing* n'écrivent pas encore de vecteurs de mouvement et ne sont donc pas floutés (prévu en lot L10) ; leur profondeur étant juste, la profondeur de champ les traite bien.
+- **API simple et démo (G1033)** : seul le noyau du renderer est livré ici ; les raccourcis de l'API simple et les options `--dof` / `--motion-blur` de la démo viendront après la fin de M10.
+- **Caméra orthographique (G1034)** : sans lentille perspective, la profondeur de champ ne s'applique pas.
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
