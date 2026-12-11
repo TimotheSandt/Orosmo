@@ -120,6 +120,10 @@ core::Result<> validate(const GiSettings &s)
     {
         return bad("reflectionProbesPerFrame must be 0 or 1");
     }
+    if (s.maxProbeAge < 1 || s.maxProbeAge > kMaxProbeAgeLimit || s.convergencePasses > 1000)
+    {
+        return bad("maxProbeAge must be in [1, kMaxProbeAgeLimit (65535)] and convergencePasses in [0, 1000]");
+    }
     return {};
 }
 } // namespace
@@ -378,7 +382,14 @@ core::Result<> GiFeature::setVolumeData(const IrradianceVolumeData &data)
         }
     }
     volume_ = data.layout;
-    cursor_ = 0;
+    {
+        std::vector<glm::vec3> positions(data.layout.probeCount());
+        for (std::uint32_t p = 0; p < data.layout.probeCount(); ++p)
+        {
+            positions[p] = data.layout.probePosition(p);
+        }
+        scheduler_.reset(positions); // M10 L6b : phase ouverte, toute la grille à capturer
+    }
     captured_.assign(data.layout.probeCount(), false);
     for (std::uint32_t p = 0; p < data.layout.probeCount(); ++p)
     {
@@ -394,7 +405,7 @@ void GiFeature::clearVolume()
         return;
     }
     volume_.reset();
-    cursor_ = 0;
+    scheduler_.clear();
     headerDirty_ = true;
 }
 
@@ -455,7 +466,7 @@ core::Result<GiFeature::ReflectionProbeId> GiFeature::addReflectionProbe(const R
     {
         if (!slot.used)
         {
-            slot = {.id = nextReflectionId_++, .desc = desc, .used = true, .ready = false};
+            slot = {.id = nextReflectionId_++, .desc = desc, .used = true, .ready = false, .fresh = false};
             headerDirty_ = true;
             return slot.id;
         }
@@ -508,6 +519,7 @@ core::Result<> GiFeature::setReflectionProbeData(ReflectionProbeId id, const Ref
     }
     slot->desc = data.desc;
     slot->ready = true;
+    slot->fresh = true; // M10 L6b : chargée, rien à refaire tant que rien ne change
     headerDirty_ = true;
     return {};
 }
@@ -566,8 +578,21 @@ core::Result<> GiFeature::setSettings(const GiSettings &settings)
     }
     const bool reflectionResize =
         settings.reflectionSize != settings_.reflectionSize || settings.reflectionMipLevels != settings_.reflectionMipLevels;
+    // M10 L6b (revue de la PR #94) : seuls les réglages qui changent l'image convergée réveillent la GI ; le budget et
+    // l'ordonnancement (probesPerFrame, prioritizeCamera, maxProbeAge, reflectionProbesPerFrame) non. Mêmes réglages
+    // réappliqués à chaque image : la GI se rendort quand même (comparaison exacte, voulue).
+    GiSettings scheduling = settings;
+    scheduling.probesPerFrame = settings_.probesPerFrame;
+    scheduling.prioritizeCamera = settings_.prioritizeCamera;
+    scheduling.maxProbeAge = settings_.maxProbeAge;
+    scheduling.reflectionProbesPerFrame = settings_.reflectionProbesPerFrame;
+    const bool changesImage = !(scheduling == settings_);
     settings_ = settings;
     headerDirty_ = true;
+    if (changesImage)
+    {
+        wake(); // d'autres réglages, une autre image convergée
+    }
     if (reflectionResize)
     {
         return createReflectionTexture();
@@ -577,14 +602,47 @@ core::Result<> GiFeature::setSettings(const GiSettings &settings)
 
 void GiFeature::setEnabled(bool enabled) noexcept
 {
+    if (enabled && !enabled_)
+    {
+        wake(); // M10 L6b : rien n'a été capturé pendant qu'il était éteint
+    }
     enabled_ = enabled;
     headerDirty_ = true;
 }
 
 void GiFeature::invalidate() noexcept
 {
-    cursor_ = 0;
+    scheduler_.restart();
+    wake();
     reflectionCursor_ = 0;
+}
+
+void GiFeature::wake() noexcept
+{
+    scheduler_.wake();
+    for (ReflectionSlot &slot : reflectionSlots_)
+    {
+        slot.fresh = false;
+    }
+    ++stats_.wakeups;
+}
+
+void GiFeature::observeScene(const SceneSignature &signature) noexcept
+{
+    if (!scene_ || *scene_ != signature)
+    {
+        scene_ = signature;
+        sceneChanged_ = true;
+    }
+}
+
+ProbeScheduleSettings GiFeature::scheduleSettings() const noexcept
+{
+    return {.budget = settings_.probesPerFrame,
+            .mode = settings_.updateMode,
+            .convergencePasses = ProbeScheduler::convergencePassesFor(settings_.convergencePasses, settings_.hysteresis),
+            .prioritizeCamera = settings_.prioritizeCamera,
+            .maxProbeAge = settings_.maxProbeAge};
 }
 
 // Borné par le nombre de sondes : une sonde n'apparaît qu'une fois par lot (gi_project.comp écrit ses SH sans barrière entre sondes).
@@ -674,48 +732,89 @@ core::Result<> GiFeature::prepare(const FrameData &frame)
     stats_.probesCaptured = 0;
     stats_.reflectionsCaptured = 0;
     stats_.framesPerSweep = 0;
+    stats_.largestProbeGap = 0;
+
+    // M10 L6b : un changement de la scène captée (résumé du renderer) ouvre ou relance une phase de mise à jour.
+    if (sceneChanged_)
+    {
+        sceneChanged_ = false;
+        if (capturesVolume() || capturesReflection())
+        {
+            wake();
+        }
+    }
 
     if (capturesVolume())
     {
         const IrradianceVolumeLayout &layout = *volume_;
         const std::uint32_t count = layout.probeCount();
-        const std::uint32_t n = batchSize();
-        ProjectBlock block{};
-        block.params = glm::vec4(static_cast<float>(settings_.captureResolution), settings_.hysteresis, settings_.depthSharpness,
-                                 layout.maxVisibilityDistance());
-        block.info = glm::uvec4(n, 0, 0, 0);
-        for (std::uint32_t k = 0; k < n; ++k)
+        const ProbeScheduleSettings schedule = scheduleSettings();
+        // Caméra de l'image : position monde, visée -Z de la vue (invView : rotation de la caméra, aussi en rendu relatif).
+        const glm::vec3 back(frame.invView[2]);
+        const float backLength = glm::length(back);
+        const ProbeScheduleView view{.position = glm::vec3(world),
+                                     .forward = backLength > 0.0f ? -back / backLength : glm::vec3(0.0f, 0.0f, -1.0f),
+                                     .unit = layout.minCellSize()};
+        scheduler_.select(schedule, view, batch_); // chaque sonde une fois au plus (invariant de gi_project.comp)
+        const auto n = static_cast<std::uint32_t>(batch_.size());
+        if (n > 0)
         {
-            const std::uint32_t index = (cursor_ + k) % count;
-            batch_.push_back(index);
-            batchPositions_.push_back(relative(layout.probePosition(index)));
-            block.probes[k / 4][k % 4] = index;
-            if (!captured_[index]) // jamais capturée : sans hystérésis (décidé ici, pas par l'état lu sur le GPU)
+            ProjectBlock block{};
+            block.params = glm::vec4(static_cast<float>(settings_.captureResolution), settings_.hysteresis, settings_.depthSharpness,
+                                     layout.maxVisibilityDistance());
+            block.info = glm::uvec4(n, 0, 0, 0);
+            for (std::uint32_t k = 0; k < n; ++k)
             {
-                block.info[k < 32 ? 1 : 2] |= 1u << (k % 32);
-                captured_[index] = true;
+                const std::uint32_t index = batch_[k];
+                batchPositions_.push_back(relative(layout.probePosition(index)));
+                block.probes[k / 4][k % 4] = index;
+                if (!captured_[index]) // jamais capturée : sans hystérésis (décidé ici, pas par l'état lu sur le GPU)
+                {
+                    block.info[k < 32 ? 1 : 2] |= 1u << (k % 32);
+                    captured_[index] = true;
+                }
+            }
+            if (auto r = projectParams_.update(0, asBytes(block)); !r)
+            {
+                return r;
             }
         }
-        cursor_ = (cursor_ + n) % count;
-        if (auto r = projectParams_.update(0, asBytes(block)); !r)
-        {
-            return r;
-        }
+        const std::uint32_t perFrame = batchSize();
         stats_.probesCaptured = n;
         stats_.probeUpdates += n;
-        stats_.framesPerSweep = (count + n - 1) / n;
+        stats_.framesPerSweep = (count + perFrame - 1) / perFrame;
+        stats_.pendingProbes = scheduler_.pendingCount();
+        stats_.largestProbeGap = scheduler_.lastLargestGap();
+        stats_.maxProbeAge = ProbeScheduler::effectiveMaxAge(schedule, count);
+        stats_.convergencePasses = schedule.convergencePasses;
+    }
+    else
+    {
+        stats_.pendingProbes = 0;
     }
 
+    bool reflectionsPending = false;
     if (capturesReflection())
     {
+        // kContinuous, ou grille en cours de mise à jour : tour à tour comme en L6. kOnChange, grille endormie : seulement les sondes
+        // pas encore capturées depuis la dernière capture de la grille (une fois chacune), puis plus rien.
+        const bool gridUpdating = !batch_.empty();
+        const bool every = settings_.updateMode == GiUpdateMode::kContinuous || gridUpdating;
         for (std::uint32_t k = 0; k < kMaxReflectionProbes; ++k)
         {
             const std::uint32_t slot = (reflectionCursor_ + k) % kMaxReflectionProbes;
-            if (reflectionSlots_[slot].used)
+            if (reflectionSlots_[slot].used && (every || !reflectionSlots_[slot].fresh))
             {
                 reflectionSlot_ = slot;
                 reflectionCursor_ = (slot + 1) % kMaxReflectionProbes;
                 break;
+            }
+        }
+        if (gridUpdating)
+        {
+            for (ReflectionSlot &slot : reflectionSlots_)
+            {
+                slot.fresh = false; // la grille change : chaque sonde de reflet sera reprise une fois après elle
             }
         }
         if (reflectionSlot_)
@@ -741,10 +840,14 @@ core::Result<> GiFeature::prepare(const FrameData &frame)
                 reflectionSlots_[*reflectionSlot_].ready = true;
                 headerDirty_ = true;
             }
+            reflectionSlots_[*reflectionSlot_].fresh = !gridUpdating;
             stats_.reflectionsCaptured = 1;
             ++stats_.reflectionUpdates;
         }
+        reflectionsPending = settings_.updateMode == GiUpdateMode::kContinuous ||
+                             std::ranges::any_of(reflectionSlots_, [](const ReflectionSlot &s) { return s.used && !s.fresh; });
     }
+    stats_.updating = (capturesVolume() && scheduler_.active()) || reflectionsPending;
     return writeHeader();
 }
 
@@ -759,7 +862,7 @@ std::optional<std::uint64_t> GiFeature::passSignature() const
     signature = mixPassSignature(signature, visibility_);
     signature = mixPassSignature(signature, reflections_);
     signature = mixPassSignature(signature, std::uint64_t{capturesVolume()});
-    signature = mixPassSignature(signature, std::uint64_t{batchSize()});
+    signature = mixPassSignature(signature, std::uint64_t{batch_.size()}); // M10 L6b : 0 quand rien n'est capturé
     signature = mixPassSignature(signature, std::uint64_t{settings_.captureResolution});
     signature = mixPassSignature(signature, std::uint64_t{reflectionSlot_.has_value()});
     signature = mixPassSignature(signature, std::uint64_t{settings_.reflectionCaptureResolution});
@@ -1057,10 +1160,10 @@ core::Result<> GiFeature::declarePasses(RenderGraphBuilder &builder)
     const RgTexture shadowAtlas = graph.findTexture("shadow.atlas");
     shadowAtlas_ = shadowAtlas.valid();
 
-    if (capturesVolume() && batchSize() > 0)
+    if (capturesVolume() && !batch_.empty())
     {
         const std::uint32_t size = settings_.captureResolution;
-        const rhi::Extent2D extent{size * kCaptureFaces, size * batchSize()};
+        const rhi::Extent2D extent{size * kCaptureFaces, size * static_cast<std::uint32_t>(batch_.size())};
         const RgTexture atlas = graph.createTexture("gi.capture.color", {.format = kCaptureFormat, .size = extent});
         const RgTexture depth = graph.createTexture(
             "gi.capture.depth", {.format = kCaptureDepthFormat, .size = extent, .usage = rhi::TextureUsage::kRenderTarget});

@@ -459,6 +459,7 @@ class SceneRenderer
     std::vector<SceneDraw> draws_;
     std::vector<SceneGeometryDraw> geometry_; // M10 L6 : dessins opaques rejouables (si un plugin les demande)
     bool geometryWanted_ = false;             // un plugin demande la géométrie (lu au beginFrame)
+    std::uint64_t geometrySignature_ = 0;     // M10 L6b : résumé des dessins de geometry_ (SceneSignature::geometry)
     FrameOptions frameOptions_;
 
     RenderTarget sceneTarget_;

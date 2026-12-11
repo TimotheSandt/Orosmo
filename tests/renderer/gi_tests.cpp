@@ -324,6 +324,65 @@ as::Model mirrorSphereModel(const glm::vec3 &center, float radius)
     return m;
 }
 
+// M10 L6b : grille plus petite (27 sondes) pour des phases courtes.
+constexpr rd::IrradianceVolumeDesc kSmallCornellVolume{.boxMin = {-1.85f, 0.1f, -1.85f}, .boxMax = {1.85f, 2.9f, 1.85f}, .spacing = 1.85f};
+
+// Images rendues jusqu'à ce que l'éclairage global se rendorme (kOnChange), 400 au plus.
+int renderUntilAsleep(GiScene &scene, const rd::GiFeature &gi)
+{
+    int frames = 0;
+    do
+    {
+        scene.render();
+        ++frames;
+    } while (gi.stats().updating && frames < 400);
+    REQUIRE_FALSE(gi.stats().updating);
+    return frames;
+}
+
+// Passes « gi.* » exécutées à la dernière image.
+std::size_t giPasses(GiScene &scene)
+{
+    const std::vector<std::string> order = scene.renderer->renderGraph().executionOrder();
+    return static_cast<std::size_t>(std::ranges::count_if(order, [](const std::string &name) { return name.starts_with("gi."); }));
+}
+
+void moveCornellLight(GiScene &scene, const glm::vec3 &position)
+{
+    const rd::Light *current = scene.lights->light(0);
+    REQUIRE(current != nullptr);
+    rd::Light light = *current;
+    light.position = position;
+    REQUIRE(scene.lights->setLight(0, light).has_value());
+    REQUIRE(scene.lights->upload().has_value());
+}
+
+std::vector<std::uint8_t> readImage(GiScene &scene, TextureHandle image)
+{
+    TextureCopy c;
+    c.size = {kSize, kSize, 1};
+    auto raw = scene.gpu.device->readTexture(image, c);
+    REQUIRE(raw.has_value());
+    std::vector<std::uint8_t> bytes(raw->size());
+    std::memcpy(bytes.data(), raw->data(), bytes.size());
+    return bytes;
+}
+
+// Plus grand écart sur un canal de couleur (alpha ignoré).
+int maxImageDifference(const std::vector<std::uint8_t> &a, const std::vector<std::uint8_t> &b)
+{
+    REQUIRE(a.size() == b.size());
+    int largest = 0;
+    for (std::size_t i = 0; i < a.size(); ++i)
+    {
+        if (i % 4 != 3)
+        {
+            largest = std::max(largest, std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i])));
+        }
+    }
+    return largest;
+}
+
 } // namespace
 
 TEST_SUITE("renderer/gi/gpu")
@@ -498,9 +557,13 @@ TEST_SUITE("renderer/gi/gpu")
             auto probe =
                 gi.addReflectionProbe({.position = {0.0f, 3.0f, 0.0f}, .boxMin = {-2.5f, 0.0f, -2.5f}, .boxMax = {2.5f, 4.0f, 2.5f}});
             REQUIRE(probe.has_value());
+            const std::uint64_t reflectionsBefore = gi.stats().reflectionUpdates;
             const auto room = scene.at(scene.render(2), center);
             INFO("with the probe: ", room[0], " ", room[1], " ", room[2]);
-            CHECK(gi.stats().reflectionsCaptured == 1);
+            // M10 L6b (kOnChange, défaut) : capturée une fois, puis plus rien tant que rien ne change.
+            CHECK(gi.stats().reflectionUpdates == reflectionsBefore + 1);
+            CHECK(gi.stats().reflectionsCaptured == 0);
+            CHECK_FALSE(gi.stats().updating);
             CHECK(room[0] > room[2] + 60); // la pièce orange
             CHECK(room[1] > room[2] + 20);
 
@@ -586,6 +649,479 @@ TEST_SUITE("renderer/gi/gpu")
             CHECK(probeUpdates >= settings.probesPerFrame);
             CHECK(reflectionsCaptured >= 1);
             CHECK(drawsReplayed > 0);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    // ── M10 L6b : mise à jour hybride, priorité caméra ───────────────────────────────────────────────────────────────────
+
+    TEST_CASE("GI M10-L6b on change: a still scene captures nothing once converged; a moving light wakes the captures and the image "
+              "converges to the image of the continuous mode")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            rd::GiSettings settings = fastSettings();
+            settings.probesPerFrame = 16;
+            REQUIRE(settings.updateMode == rd::GiUpdateMode::kOnChange); // défaut
+            REQUIRE(settings.prioritizeCamera);
+            rd::GiFeature &gi = scene.addGi(settings);
+            REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+            REQUIRE(gi.volume()->probeCount() == 27);
+            REQUIRE(gi.addReflectionProbe({.position = {0.0f, 1.5f, 0.0f}, .boxMin = {-2.0f, 0.0f, -2.0f}, .boxMax = {2.0f, 3.0f, 2.0f}})
+                        .has_value());
+
+            // Phase ouverte par la grille, puis sommeil : plus aucune capture, plus aucune passe « gi.* » dans le graphe.
+            const int first = renderUntilAsleep(scene, gi);
+            // Copie : INFO est évalué à la demande (jusqu'au MESSAGE de la fin du cas), après `scene.removeGi()` qui détruit `gi`.
+            const std::uint32_t passes = gi.stats().convergencePasses;
+            INFO("first phase: ", first, " frames, ", passes, " passes per probe");
+            CHECK(passes == 20); // déduit de l'hystérésis 0,5
+            CHECK(first >= 20 * 27 / 16);
+            const std::uint64_t updates = gi.stats().probeUpdates;
+            const std::uint64_t reflections = gi.stats().reflectionUpdates;
+            TextureHandle still{};
+            for (int i = 0; i < 5; ++i)
+            {
+                still = scene.render();
+                CHECK(gi.stats().probesCaptured == 0);
+                CHECK(gi.stats().reflectionsCaptured == 0);
+                CHECK_FALSE(gi.stats().updating);
+                CHECK(giPasses(scene) == 0);
+            }
+            CHECK(gi.stats().probeUpdates == updates);
+            CHECK(gi.stats().reflectionUpdates == reflections);
+
+            // La lumière bouge : les captures reprennent dès l'image suivante, puis se rendorment.
+            const std::uint64_t wakeups = gi.stats().wakeups;
+            moveCornellLight(scene, {-1.2f, 2.4f, 0.6f});
+            scene.render();
+            CHECK(gi.stats().probesCaptured == 16);
+            CHECK(gi.stats().wakeups == wakeups + 1);
+            const int second = renderUntilAsleep(scene, gi);
+            INFO("second phase: ", second, " frames");
+            const std::vector<std::uint8_t> onChange = readImage(scene, scene.render());
+            CHECK(gi.stats().probesCaptured == 0);
+            CHECK(maxImageDifference(onChange, readImage(scene, still)) > 8); // la lumière a bien changé l'image
+
+            // Référence : mode continu, tour à tour (L6), longtemps (100 images, 50 passages par sonde).
+            scene.removeGi();
+            rd::GiSettings continuous = settings;
+            continuous.updateMode = rd::GiUpdateMode::kContinuous;
+            continuous.prioritizeCamera = false;
+            rd::GiFeature &reference = scene.addGi(continuous);
+            REQUIRE(reference.setVolume(kSmallCornellVolume).has_value());
+            REQUIRE(reference.addReflectionProbe({.position = {0.0f, 1.5f, 0.0f}, .boxMin = {-2.0f, 0.0f, -2.0f}, .boxMax = {2.0f, 3.0f, 2.0f}})
+                        .has_value());
+            const std::vector<std::uint8_t> continuousImage = readImage(scene, scene.render(100));
+            CHECK(reference.stats().probesCaptured == 16);
+            CHECK(reference.stats().updating);
+            const int largest = maxImageDifference(onChange, continuousImage);
+            MESSAGE(std::string(tests::backendName(backend)), " GI on change: first phase ", first, " frames, after the light moved ",
+                    second, " frames, then asleep; largest difference with the continuous mode (whole image): ", largest, "/255");
+            CHECK(largest <= 3);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("GI M10-L6b camera priority: the first probes captured are the nearest the camera; along a camera path no probe goes "
+              "more than maxProbeAge frames without a capture")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            rd::GiSettings settings = fastSettings();
+            settings.updateMode = rd::GiUpdateMode::kContinuous;
+            settings.probesPerFrame = 8;
+            settings.maxProbeAge = 20; // 125 sondes / 8 = 16 images par tour : 20 tient
+            rd::GiFeature &gi = scene.addGi(settings);
+            // Revue de la PR #94 : un âge maximum au-delà de kMaxProbeAgeLimit est refusé, les réglages d'avant restent.
+            rd::GiSettings huge = settings;
+            huge.maxProbeAge = rd::kMaxProbeAgeLimit + 1;
+            auto refused = gi.setSettings(huge);
+            REQUIRE_FALSE(refused.has_value());
+            CHECK((refused.error().code == core::ErrorCode::kInvalidArgument));
+            CHECK(gi.settings().maxProbeAge == 20);
+            huge.maxProbeAge = 0;
+            CHECK_FALSE(gi.setSettings(huge).has_value());
+            REQUIRE(gi.setVolume(kCornellVolume).has_value());
+            const rd::IrradianceVolumeLayout &layout = *gi.volume();
+            const std::uint32_t count = layout.probeCount();
+
+            // Première image : les 8 sondes de meilleur score (âges égaux : les plus proches, devant la caméra d'abord).
+            scene.render();
+            const glm::vec3 eye = scene.camera.position();
+            const glm::vec3 forward = -glm::normalize(glm::vec3(glm::inverse(scene.camera.viewMatrix())[2]));
+            std::vector<std::uint32_t> order(count);
+            std::vector<float> distance(count);
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                order[i] = i;
+                const glm::vec3 toProbe = layout.probePosition(i) - eye;
+                distance[i] = glm::length(toProbe) / layout.minCellSize() * (glm::dot(toProbe, forward) < 0.0f ? 2.0f : 1.0f);
+            }
+            std::ranges::stable_sort(order, [&](std::uint32_t a, std::uint32_t b) { return distance[a] < distance[b]; });
+            std::vector<std::uint32_t> captured;
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                if (gi.scheduler().age(i) == 0)
+                {
+                    captured.push_back(i);
+                }
+            }
+            CHECK(gi.stats().probesCaptured == 8);
+            REQUIRE(captured.size() == 8);
+            // Les sondes prises sont aussi proches que les 8 plus proches (à l'arrondi près : égalités possibles).
+            float farthestTaken = 0.0f;
+            for (const std::uint32_t i : captured)
+            {
+                farthestTaken = std::max(farthestTaken, distance[i]);
+            }
+            INFO("farthest captured ", farthestTaken, " cells, 8th nearest ", distance[order[7]], ", 9th ", distance[order[8]]);
+            CHECK(farthestTaken <= distance[order[7]] + 1e-3f);
+
+            // Trajet de caméra : l'âge maximum tient pour toutes les sondes, à chaque image.
+            for (int frame = 0; frame < 80; ++frame)
+            {
+                const float angle = 0.05f * static_cast<float>(frame);
+                scene.camera.setPosition({1.5f * std::cos(angle), 1.8f, 1.5f * std::sin(angle)});
+                scene.camera.lookAt({0.0f, 0.8f, 0.0f});
+                scene.render();
+                CHECK(gi.stats().maxProbeAge == 20);
+                CHECK(gi.stats().largestProbeGap <= 20);
+                CHECK(gi.stats().probesCaptured == 8);
+            }
+            std::uint32_t oldest = 0;
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                oldest = std::max(oldest, gi.scheduler().age(i));
+            }
+            CHECK(oldest < 20);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    // Revue de la PR #94 : un appelant qui réapplique ses réglages à chaque image ne doit pas empêcher les sondes de se rendormir.
+    TEST_CASE("GI M10-L6b on change (revue de la PR #94): shadow and IBL settings reapplied unchanged every frame leave the probes "
+              "asleep; a different value wakes them")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            rd::ShadowSettings shadowSettings;
+            shadowSettings.atlasSize = 500; // borné à 512 par setSettings : la comparaison porte sur les réglages retenus
+            auto shadowFeature = rd::ShadowFeature::create(scene.device(), *scene.library, *scene.pipelines, shaderDir(), shadowSettings);
+            INFO((shadowFeature ? std::string() : shadowFeature.error().message));
+            REQUIRE(shadowFeature.has_value());
+            auto addedShadows = scene.renderer->addFeature(std::move(*shadowFeature));
+            REQUIRE(addedShadows.has_value());
+            auto *shadows = static_cast<rd::ShadowFeature *>(*addedShadows);
+            shadows->setLights(&*scene.lights);
+            rd::IblSettings iblSettings;
+            iblSettings.cubeSize = 16;
+            iblSettings.mipLevels = 3;
+            iblSettings.samples = 16;
+            iblSettings.brdfLutSize = 32;
+            auto iblFeature = rd::IblFeature::create(scene.device(), *scene.library, *scene.pipelines, shaderDir(), iblSettings);
+            REQUIRE(iblFeature.has_value());
+            REQUIRE((*iblFeature)->setEnvironment(rd::uniformEquirect({0.1f, 0.1f, 0.2f}, 32, 16)).has_value());
+            auto addedIbl = scene.renderer->addFeature(std::move(*iblFeature));
+            REQUIRE(addedIbl.has_value());
+            auto *ibl = static_cast<rd::IblFeature *>(*addedIbl);
+            rd::GiSettings settings = fastSettings();
+            settings.probesPerFrame = 16;
+            rd::GiFeature &gi = scene.addGi(settings);
+            REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+
+            // Réglages réappliqués tels quels avant chaque image (lumière 0 : ses réglages par défaut, écrits explicitement).
+            rd::ProbeSet probes;
+            REQUIRE(probes.add({.position = {0.0f, 1.0f, 0.0f}, .radius = 2.0f, .irradiance = rd::ShIrradiance::uniform(glm::vec3(0.2f))})
+                        .has_value());
+            rd::LightShadowParams lightParams;
+            float diffuse = 1.0f;
+            rd::GiSettings giSettings = gi.settings();
+            const auto reapply = [&]
+            {
+                REQUIRE(gi.setSettings(giSettings).has_value()); // GiFeature::setSettings aussi (revue de la PR #94)
+                REQUIRE(shadows->setSettings(shadowSettings).has_value());
+                shadows->setLightParams(0, lightParams);
+                ibl->setIntensity(diffuse, 1.0f);
+                ibl->setProbes(probes);
+            };
+            const auto renderUntilAsleepReapplying = [&]
+            {
+                int frames = 0;
+                do
+                {
+                    reapply();
+                    scene.render();
+                    ++frames;
+                } while (gi.stats().updating && frames < 400);
+                REQUIRE_FALSE(gi.stats().updating);
+                return frames;
+            };
+            const int first = renderUntilAsleepReapplying();
+            INFO("asleep after ", first, " frames");
+            const std::uint64_t shadowRevision = shadows->lightingRevision();
+            const std::uint64_t iblRevision = ibl->lightingRevision();
+            const std::uint64_t wakeups = gi.stats().wakeups;
+            const std::uint64_t updates = gi.stats().probeUpdates;
+            for (int i = 0; i < 10; ++i)
+            {
+                reapply();
+                scene.render();
+                CHECK(gi.stats().probesCaptured == 0);
+                CHECK_FALSE(gi.stats().updating);
+                CHECK(giPasses(scene) == 0);
+            }
+            CHECK(shadows->lightingRevision() == shadowRevision);
+            CHECK(ibl->lightingRevision() == iblRevision);
+            CHECK(gi.stats().wakeups == wakeups);
+            CHECK(gi.stats().probeUpdates == updates);
+
+            // Budget et ordonnancement de la GI changés : pas de réveil (l'image convergée ne change pas).
+            giSettings.probesPerFrame = 8;
+            giSettings.maxProbeAge = 240;
+            reapply();
+            scene.render();
+            CHECK(gi.stats().wakeups == wakeups);
+            CHECK(gi.stats().probesCaptured == 0);
+            giSettings.probesPerFrame = 16;
+
+            // Une valeur différente réveille les sondes dès l'image suivante : intensité de l'IBL, puis réglages des ombres.
+            diffuse = 0.5f;
+            reapply();
+            CHECK(ibl->lightingRevision() == iblRevision + 1);
+            scene.render();
+            CHECK(gi.stats().wakeups == wakeups + 1);
+            CHECK(gi.stats().probesCaptured == 16);
+            renderUntilAsleepReapplying();
+            shadowSettings.pcfRadius = 2;
+            reapply();
+            CHECK(shadows->lightingRevision() == shadowRevision + 1);
+            scene.render();
+            CHECK(gi.stats().wakeups == wakeups + 2);
+            CHECK(gi.stats().probesCaptured == 16);
+            renderUntilAsleepReapplying();
+            giSettings.hysteresis = 0.8f; // un réglage de la GI qui change l'image convergée : réveil
+            reapply();
+            scene.render();
+            CHECK(gi.stats().wakeups == wakeups + 3);
+            CHECK(gi.stats().probesCaptured == 16);
+
+            // Les deux autres setters : même valeur, révision inchangée ; valeur différente (un seul flottant), révision avancée.
+            const std::uint64_t shadowBefore = shadows->lightingRevision();
+            const std::uint64_t iblBefore = ibl->lightingRevision();
+            lightParams.sourceRadius = 0.25f;
+            shadows->setLightParams(0, lightParams);
+            CHECK(shadows->lightingRevision() == shadowBefore + 1);
+            shadows->setLightParams(0, lightParams);
+            CHECK(shadows->lightingRevision() == shadowBefore + 1);
+            rd::ProbeSet moved;
+            REQUIRE(moved.add({.position = {0.0f, 1.25f, 0.0f}, .radius = 2.0f, .irradiance = rd::ShIrradiance::uniform(glm::vec3(0.2f))})
+                        .has_value());
+            ibl->setProbes(moved);
+            CHECK(ibl->lightingRevision() == iblBefore + 1);
+            ibl->setProbes(moved);
+            CHECK(ibl->lightingRevision() == iblBefore + 1);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    // Revue de la PR #94 : les sondes ne dépendent pas de la caméra principale (G996) ; la déplacer ne doit pas les réveiller.
+    TEST_CASE("GI M10-L6b on change (revue de la PR #94): in a still scene the camera moves and turns for 40 frames and no probe is "
+              "captured")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            rd::ShadowSettings shadowSettings;
+            shadowSettings.atlasSize = 512;
+            auto shadowFeature = rd::ShadowFeature::create(scene.device(), *scene.library, *scene.pipelines, shaderDir(), shadowSettings);
+            REQUIRE(shadowFeature.has_value());
+            auto addedShadows = scene.renderer->addFeature(std::move(*shadowFeature));
+            REQUIRE(addedShadows.has_value());
+            static_cast<rd::ShadowFeature *>(*addedShadows)->setLights(&*scene.lights);
+            rd::GiSettings settings = fastSettings();
+            settings.probesPerFrame = 16;
+            REQUIRE(settings.prioritizeCamera); // la priorité caméra ne choisit que l'ordre dans une phase, pas son ouverture
+            rd::GiFeature &gi = scene.addGi(settings);
+            REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+            REQUIRE(gi.addReflectionProbe({.position = {0.0f, 1.5f, 0.0f}, .boxMin = {-2.0f, 0.0f, -2.0f}, .boxMax = {2.0f, 3.0f, 2.0f}})
+                        .has_value());
+            renderUntilAsleep(scene, gi);
+            const std::uint64_t wakeups = gi.stats().wakeups;
+            const std::uint64_t updates = gi.stats().probeUpdates;
+            const std::uint64_t reflections = gi.stats().reflectionUpdates;
+            const glm::vec3 start = scene.camera.position();
+            for (int frame = 0; frame < 40; ++frame)
+            {
+                const float t = 0.1f * static_cast<float>(frame);
+                scene.camera.setPosition(start + glm::vec3(0.8f * std::sin(t), -0.6f * std::sin(0.5f * t), -1.5f * t / 4.0f));
+                scene.camera.lookAt({1.5f * std::cos(1.3f * t), 0.5f + 0.4f * std::sin(t), -1.5f * std::sin(1.3f * t)});
+                scene.render();
+                CHECK(gi.stats().probesCaptured == 0);
+                CHECK(gi.stats().reflectionsCaptured == 0);
+                CHECK_FALSE(gi.stats().updating);
+                CHECK(giPasses(scene) == 0);
+            }
+            CHECK(gi.stats().wakeups == wakeups);
+            CHECK(gi.stats().probeUpdates == updates);
+            CHECK(gi.stats().reflectionUpdates == reflections);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    // Revue revuo de la PR #94 : même chose avec le rendu relatif à la caméra (REN-02), où la tranche du modèle de chaque dessin
+    // (bloc ModelBlock) porte une translation relative à la caméra ; le résumé des dessins captés ne doit lire que le repère monde.
+    // La lueur, elle, voyage dans le mot d'information du bloc : la changer réveille les sondes.
+    TEST_CASE("GI M10-L6b on change (revue revuo de la PR #94): with camera-relative rendering the camera moves far and turns for 40 "
+              "frames and no probe wakes up; a glow change still wakes them")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            scene.renderer->setCameraRelative(true);
+            REQUIRE(scene.renderer->cameraRelative());
+            rd::ShadowSettings shadowSettings;
+            shadowSettings.atlasSize = 512;
+            auto shadowFeature = rd::ShadowFeature::create(scene.device(), *scene.library, *scene.pipelines, shaderDir(), shadowSettings);
+            REQUIRE(shadowFeature.has_value());
+            auto addedShadows = scene.renderer->addFeature(std::move(*shadowFeature));
+            REQUIRE(addedShadows.has_value());
+            static_cast<rd::ShadowFeature *>(*addedShadows)->setLights(&*scene.lights);
+            rd::GiSettings settings = fastSettings();
+            settings.probesPerFrame = 16;
+            REQUIRE(settings.updateMode == rd::GiUpdateMode::kOnChange);
+            rd::GiFeature &gi = scene.addGi(settings);
+            REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+            REQUIRE(gi.addReflectionProbe({.position = {0.0f, 1.5f, 0.0f}, .boxMin = {-2.0f, 0.0f, -2.0f}, .boxMax = {2.0f, 3.0f, 2.0f}})
+                        .has_value());
+            renderUntilAsleep(scene, gi);
+            const std::uint64_t wakeups = gi.stats().wakeups;
+            const std::uint64_t updates = gi.stats().probeUpdates;
+            const std::uint64_t reflections = gi.stats().reflectionUpdates;
+            const glm::vec3 start = scene.camera.position();
+            for (int frame = 0; frame < 40; ++frame)
+            {
+                // Jusqu'à une trentaine de mètres de la pièce : chaque image a une autre origine relative.
+                const float t = 0.1f * static_cast<float>(frame);
+                scene.camera.setPosition(start + glm::vec3(8.0f * std::sin(t), 3.0f * std::sin(0.5f * t), 30.0f * t / 4.0f));
+                scene.camera.lookAt({1.5f * std::cos(1.3f * t), 0.5f + 0.4f * std::sin(t), -1.5f * std::sin(1.3f * t)});
+                scene.render();
+                CHECK(gi.stats().probesCaptured == 0);
+                CHECK(gi.stats().reflectionsCaptured == 0);
+                CHECK_FALSE(gi.stats().updating);
+                CHECK(giPasses(scene) == 0);
+            }
+            CHECK(gi.stats().wakeups == wakeups);
+            CHECK(gi.stats().probeUpdates == updates);
+            CHECK(gi.stats().reflectionUpdates == reflections);
+
+            // La lueur (info.z, info.w du bloc, lue par gi_capture.vert) change ce que voient les captures : réveil à l'image suivante.
+            scene.meshes[4]->setGlow({1.0f, 0.5f, 0.2f, 2.0f}); // cornell.back
+            scene.render();
+            CHECK(gi.stats().wakeups == wakeups + 1);
+            CHECK(gi.stats().probesCaptured == 16);
+            CHECK(gi.stats().updating);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("GI M10-L6b GPU cost: per-frame time of the captures in a still scene (asleep) and during the phase after a change")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            if (!scene.gpu.device->capabilities().timestampQueries)
+            {
+                MESSAGE("no timestamp queries: cost not measured");
+                continue;
+            }
+            buildCornell(scene);
+            rd::GiSettings settings; // budget par défaut (8 sondes de 6 × 16²), kOnChange
+            settings.convergencePasses = 8; // phase courte pour la mesure (125 sondes : 16 images par passage)
+            rd::GiFeature &gi = scene.addGi(settings);
+            REQUIRE(gi.setVolume(kCornellVolume).has_value());
+            REQUIRE(gi.addReflectionProbe({.position = {0.0f, 1.5f, 0.0f}, .boxMin = {-2.0f, 0.0f, -2.0f}, .boxMax = {2.0f, 3.0f, 2.0f}})
+                        .has_value());
+            rd::ProfilerGpuTimerFactory timers(*scene.gpu.device);
+            GpuTimerFactoryGuard guard;
+            core::Profiler::SetGpuTimerFactory(&timers);
+            const std::string prefix = scene.renderer->renderGraph().profilePrefix();
+            const TextureHandle out = scene.gpu.target(Format::kRGBA8Unorm, {kSize, kSize}, "gi.cost");
+            const auto frame = [&]
+            {
+                scene.gpu.run(
+                    [&](CommandEncoder &e)
+                    {
+                        timers.setEncoder(&e);
+                        REQUIRE(scene.renderer->beginFrame(e, {.clearColor = {0, 0, 0, 1}}).has_value());
+                        REQUIRE(scene.renderer->setCamera(scene.camera).has_value());
+                        for (const auto &mesh : scene.meshes)
+                        {
+                            REQUIRE(scene.renderer->drawMesh(*mesh).has_value());
+                        }
+                        REQUIRE(scene.renderer->endFrame({out, Format::kRGBA8Unorm, {kSize, kSize}}).has_value());
+                        timers.setEncoder(nullptr);
+                    });
+                core::Profiler::Process();
+            };
+            const auto ms = [&](const char *pass)
+            { return std::chrono::duration<double, std::milli>(core::Profiler::GetLastTime(prefix + pass)).count(); };
+            // Phase : moyenne des passes de l'éclairage global sur les images qui en ont.
+            const auto phase = [&](int &frames)
+            {
+                double total = 0.0;
+                int measured = 0;
+                frames = 0;
+                do
+                {
+                    frame();
+                    ++frames;
+                    if (gi.stats().probesCaptured > 0 || gi.stats().reflectionsCaptured > 0)
+                    {
+                        const double t = ms("gi.capture") + ms("gi.project") + ms("gi.reflection.capture") + ms("gi.reflection.filter");
+                        if (t > 0.0)
+                        {
+                            total += t;
+                            ++measured;
+                        }
+                    }
+                } while (gi.stats().updating && frames < 1000);
+                return measured > 0 ? total / measured : 0.0;
+            };
+            int firstFrames = 0;
+            const double first = phase(firstFrames);
+            REQUIRE_FALSE(gi.stats().updating);
+            // Immobile : aucune passe de l'éclairage global (coût de capture nul), mesuré sur 30 images.
+            int still = 0;
+            for (int i = 0; i < 30; ++i)
+            {
+                frame();
+                still += static_cast<int>(giPasses(scene));
+            }
+            CHECK(still == 0);
+            moveCornellLight(scene, {0.8f, 2.4f, -0.5f});
+            int secondFrames = 0;
+            const double second = phase(secondFrames);
+            MESSAGE(std::string(tests::backendName(backend)), " GI on change, budget ", settings.probesPerFrame, " probes x 6 x ",
+                    settings.captureResolution, "^2, ", gi.stats().convergencePasses, " passes: first phase ", firstFrames, " frames at ",
+                    first, " ms/frame (captures + projection + reflection), still scene 0 GI passes over 30 frames (0 ms), after the "
+                    "light moved ", secondFrames, " frames at ", second, " ms/frame (scene ", ms("scene"), " ms)");
+            CHECK(firstFrames >= 8 * 125 / 8);
+            CHECK(secondFrames >= 8 * 125 / 8);
             CHECK(scene.gpu.device->validationErrorCount() == 0);
         }
     }

@@ -311,12 +311,13 @@ reflet l'image ne change pas.
 | En-tête | Rôle |
 | --- | --- |
 | `probe_volume.hpp` | Données CPU et références des shaders (sans GPU) : `IrradianceVolumeDesc` (boîte, `spacing`), `IrradianceVolumeLayout` (placement déterministe : sondes aux coins des cellules, de `boxMin` à `boxMax`, écart réel ≤ `spacing` ; `probeIndex` / `probeCoords` / `probePosition`, `contains`, `blendWeight`, atlas de visibilité), `IrradianceVolumeData` (9 coefficients SH RGB + état par sonde, moments 8 × 8 octaédriques), `giOctEncode` / `giOctDecode`, faces de capture (`captureFaceView`, `captureTexelDirection`, `captureTexelSolidAngle`), `projectProbeCapture` (SH pondérées par l'angle solide, convolution cosinus, moments de distance, détection « dans un objet »), `blendProbe` (hystérésis), `chebyshevVisibility`, `sampleIrradianceVolume` (référence CPU de `giIrradiance`), atlas de visibilité (`visibilityAtlasTexels`, `visibilityFromAtlas`, bordure), sondes de reflet (`ReflectionProbeDesc`, `reflectionProbeWeight`, `boxProjectedDirection`, `ReflectionProbeData`), sauvegarde (`encode` / `decode` / `save` / `load` `IrradianceVolume` et `ReflectionProbe`, formats « OGIV » et « OGIR » v1, `std::expected`) |
-| `gi_feature.hpp` | `GiFeature` (`setVolume`, `setVolumeData`, `readVolumeData`, `clearVolume`, `addReflectionProbe`, `setReflectionProbeData`, `readReflectionProbe`, `removeReflectionProbe`, `setSettings`, `setEnabled`, `invalidate`, `stats`), `GiSettings` (intensité, budget `probesPerFrame`, `captureResolution`, `hysteresis`, décalages, netteté de Chebyshev, sondes de reflet : taille, niveaux, échantillons), `GiStats`, liaisons `kGiDataBinding` (8), `kGiVisibilityBinding` (9), `kGiReflectionBinding` (10) du groupe 0 |
-| `render_feature.hpp`, `render_graph.hpp` | `RenderFeature::wantsSceneGeometry()` : le renderer garde les dessins opaques de l'image (`FrameResources::geometry`, `SceneGeometryDraw` : maillage, programme, matériau, décalage du modèle) pour qu'un plugin les rejoue dans ses vues |
+| `gi_feature.hpp` | `GiFeature` (`setVolume`, `setVolumeData`, `readVolumeData`, `clearVolume`, `addReflectionProbe`, `setReflectionProbeData`, `readReflectionProbe`, `removeReflectionProbe`, `setSettings`, `setEnabled`, `invalidate`, `stats`, `scheduler`), `GiSettings` (intensité, budget `probesPerFrame`, `captureResolution`, `hysteresis`, décalages, netteté de Chebyshev, sondes de reflet : taille, niveaux, échantillons ; M10 L6b : `updateMode`, `convergencePasses`, `prioritizeCamera`, `maxProbeAge` dans [1, `kMaxProbeAgeLimit` = 65 535]), `GiStats` (M10 L6b : `updating`, `pendingProbes`, `largestProbeGap`, `maxProbeAge`, `convergencePasses`, `wakeups`), liaisons `kGiDataBinding` (8), `kGiVisibilityBinding` (9), `kGiReflectionBinding` (10) du groupe 0 |
+| `probe_scheduler.hpp` | M10 L6b, sans GPU : `GiUpdateMode` (`kContinuous`, `kOnChange`), `ProbeScheduleSettings`, `ProbeScheduleView`, `ProbeScheduler` (`reset`, `wake`, `restart`, `select`, `active`, `pendingCount`, `age`, `passes`, `lastLargestGap`, `effectiveMaxAge`, `convergencePassesFor`) : sondes capturées à chaque image, priorité caméra avec âge maximum, phases du mode hybride |
+| `render_feature.hpp`, `render_graph.hpp` | `RenderFeature::wantsSceneGeometry()` : le renderer garde les dessins opaques de l'image (`FrameResources::geometry`, `SceneGeometryDraw` : maillage, programme, matériau, décalage du modèle) pour qu'un plugin les rejoue dans ses vues. M10 L6b : `SceneSignature` (résumé de la scène captée : dessins en repère monde, lumières, compteurs des plugins), `RenderFeature::observeScene` (appelé avant `prepare` quand un plugin demande la géométrie) et `RenderFeature::lightingRevision` (`IblFeature`, `ShadowFeature`) |
 
 | Passe | Rôle | Entrées → sorties |
 | --- | --- | --- |
-| `gi.capture` (raster) | `probesPerFrame` sondes (tour à tour), six faces de `captureResolution`² chacune : ciel (ambiante, environnement de l'IBL), puis les dessins de l'image éclairés en diffus (lumières directes avec leurs ombres, grille précédente : rebonds multiples, émission) ; `a` = distance (négative sur une face arrière) | atlas d'ombres, grille → transitoires `gi.capture.atlas` (RGBA16F) et profondeur |
+| `gi.capture` (raster) | `probesPerFrame` sondes (`ProbeScheduler` : près de la caméra d'abord, ou tour à tour ; absente quand rien n'est à capturer), six faces de `captureResolution`² chacune : ciel (ambiante, environnement de l'IBL), puis les dessins de l'image éclairés en diffus (lumières directes avec leurs ombres, grille précédente : rebonds multiples, émission) ; `a` = distance (négative sur une face arrière) | atlas d'ombres, grille → transitoires `gi.capture.atlas` (RGBA16F) et profondeur |
 | `gi.project` (compute) | un groupe de travail par (sonde, tâche) : 100 texels de la tuile de visibilité (moments, bordure comprise) et une tâche SH + état ; mélange avec l'hystérésis (première capture sans hystérésis) | atlas de capture → `gi.data` (SSBO) et `gi.visibility` (RGBA16F) |
 | `gi.reflection.capture` (raster) | une sonde de reflet par image au plus, six faces de `reflectionCaptureResolution`² (spéculaire non capté) | → transitoire |
 | `gi.reflection.filter` (compute) | carte octaédrique de la couche, niveau 0 puis un niveau par rugosité (GGX, échantillonnage d'importance sur les mips de la capture) | capture → `gi.reflections` (tableau 2D RGBA16F, une couche par sonde) |
@@ -347,9 +348,33 @@ Coût GPU mesuré (`tests/renderer/gi_tests.cpp`, cas « GI GPU cost », Intel A
 Vulkan : capture 0,21 ms, projection 0,65 ms, capture d'une sonde de reflet 0,12 ms, préfiltrage 0,7 à 1,4 ms ; OpenGL : capture
 4,1 à 5,6 ms (projection non isolée par les requêtes de temps, G921), reflet 0,6 ms, préfiltrage 0,9 à 1,2 ms ; détail dans
 `docs/STATUS.md` (M10 lot L6). Application : `Application::enableGlobalIllumination` ; API simple : `Scene::irradianceVolume`,
-`Scene::reflectionProbe`, `Game::enableGlobalIllumination`, `setGlobalIllumination`.
+`Scene::reflectionProbe`, `Game::enableGlobalIllumination`, `setGlobalIllumination`. M10 L6b : en `kOnChange`, ce coût ne court que pendant une
+phase de mise à jour ; scène immobile : aucune passe `gi.*` (0 ms, cas « GI M10-L6b GPU cost »).
 
-Limites (G960 à G968) : sondes fixes (murs minces : fuites possibles, pas de déplacement automatique des sondes) ; seuls les
+**Mise à jour hybride et priorité caméra (M10 L6b, réponses de l'auteur à A136, 2026-12-10).** `GiSettings::updateMode` :
+`kOnChange` (défaut) ne capture rien tant que la scène captée ne change pas. Le renderer résume chaque image (`SceneSignature` :
+un hachage par dessin capté en repère monde, un par lumière, les compteurs `lightingRevision` de l'IBL et des ombres ; la caméra
+principale n'y entre pas, G996) ; un résumé
+différent, `setVolume`, `setSettings`, `setEnabled(true)` ou `invalidate()` ouvre une phase : `probesPerFrame` sondes par image jusqu'à
+ce que chacune ait été capturée `convergencePasses` fois depuis le dernier changement (0 : déduit de l'hystérésis, 72 à 0,85), puis
+chaque sonde de reflet une fois, et le plugin se rendort : aucune passe `gi.*` dans le graphe. `kContinuous` garde l'ancien
+comportement. Dans une phase, `ProbeScheduler` prend d'abord les sondes dont l'échéance l'exige (EDF : aucune sonde en attente ne
+reste plus de `maxProbeAge` images, 120 par défaut, 65 535 au plus, sans capture), puis le reste du budget près de la caméra et devant elle ; sans
+horloge ni hasard (même trajet de caméra, mêmes sondes) ; `prioritizeCamera = false` : tour à tour (la cuisson l'impose). Même image
+convergée dans les deux modes (même point fixe). Contrat des setters (revue de la PR #94) : `IblFeature::setIntensity`,
+`IblFeature::setProbes`, `ShadowFeature::setSettings` (réglages comparés après leurs bornes) et `ShadowFeature::setLightParams`
+n'avancent `lightingRevision` que si une valeur change vraiment (comparaison exacte, flottants compris : `operator==` de
+`ShadowSettings`, `LightShadowParams`, `ProbeSet`, `LightProbe`, `ShIrradiance`) ; les réappliquer tels quels à chaque image ne
+réveille pas les sondes. `IblFeature::setEnvironment` refait l'environnement : il compte toujours. Plusieurs grilles (volumes manuels et cascades autour de la caméra) : M10 bis, G966.
+
+```cpp
+GiSettings s;                                 // kOnChange, prioritizeCamera, maxProbeAge 120, convergencePasses déduit
+s.updateMode = GiUpdateMode::kContinuous;     // ou : recapture sans fin (L6)
+gi->setSettings(s);
+gi->invalidate();                             // après un changement que le résumé ne voit pas (texture réécrite en place, G995)
+```
+
+Limites (G960 à G968, G995 à G999) : sondes fixes (murs minces : fuites possibles, pas de déplacement automatique des sondes) ; seuls les
 dessins seuls sont captés (pas les instances, le GPU-driven, les terrains) ; captures diffuses seulement, rebonds progressifs ;
 une grille par scène ; sondes de reflet sans bordure (coutures légères) et une par image ; Metal et macOS non vérifiés.
 

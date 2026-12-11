@@ -601,6 +601,8 @@ core::Result<GiBake> GiBake::begin(GiFeature &gi, LightManager &lights, const Gi
     GiSettings s = bake.saved_;
     s.dynamicUpdates = true;
     s.hysteresis = 0.0f; // chaque passe remplace la précédente : un rebond de plus, sans mémoire (déterministe)
+    s.updateMode = GiUpdateMode::kContinuous; // M10 L6b : passes complètes tour à tour, sans priorité caméra (mêmes octets)
+    s.prioritizeCamera = false;
     s.captureResolution = settings.captureResolution;
     s.probesPerFrame = settings.probesPerFrame;
     s.reflectionProbesPerFrame = volume != nullptr ? 0u : 1u; // reflets capturés après la grille (phase 2)
