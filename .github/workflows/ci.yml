@@ -175,8 +175,7 @@ jobs:
 
       - name: Bootstrap vcpkg
         run: |
-          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" --depth=1
-          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          sh tools/vcpkg-bootstrap.sh "$VCPKG_ROOT"   # commit épinglé par vcpkg.json (builtin-baseline)
 
       - name: Restore vcpkg archives
         id: vcpkg-cache
@@ -341,8 +340,7 @@ jobs:
 
       - name: Bootstrap vcpkg
         run: |
-          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" --depth=1
-          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          sh tools/vcpkg-bootstrap.sh "$VCPKG_ROOT"   # commit épinglé par vcpkg.json (builtin-baseline)
 
       - name: Restore vcpkg archives
         uses: actions/cache/restore@v4
@@ -455,8 +453,7 @@ jobs:
           key: apt-sanitizer-parts-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
       - name: Bootstrap vcpkg
         run: |
-          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" --depth=1
-          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          sh tools/vcpkg-bootstrap.sh "$VCPKG_ROOT"   # commit épinglé par vcpkg.json (builtin-baseline)
       - name: Restore vcpkg archives
         id: vcpkg-cache
         uses: actions/cache/restore@v4
@@ -562,8 +559,7 @@ jobs:
           key: apt-tsan-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
       - name: Bootstrap vcpkg
         run: |
-          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" --depth=1
-          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          sh tools/vcpkg-bootstrap.sh "$VCPKG_ROOT"   # commit épinglé par vcpkg.json (builtin-baseline)
       - name: Restore vcpkg archives
         uses: actions/cache/restore@v4
         with:
@@ -659,15 +655,13 @@ jobs:
       - name: Bootstrap vcpkg (Unix)
         if: runner.os != 'Windows'
         run: |
-          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" --depth=1
-          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          sh tools/vcpkg-bootstrap.sh "$VCPKG_ROOT"   # commit épinglé par vcpkg.json (builtin-baseline)
 
       - name: Bootstrap vcpkg (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
-          git clone https://github.com/microsoft/vcpkg.git /tmp/vcpkg --depth=1
-          /tmp/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          sh tools/vcpkg-bootstrap.sh /tmp/vcpkg   # commit épinglé par vcpkg.json (builtin-baseline)
 
       - name: Restore vcpkg archives
         id: vcpkg-cache

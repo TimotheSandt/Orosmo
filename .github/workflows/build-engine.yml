@@ -174,16 +174,14 @@ jobs:
       - name: Bootstrap vcpkg (Unix)
         if: runner.os != 'Windows'
         run: |
-          git clone https://github.com/microsoft/vcpkg.git /tmp/vcpkg --depth=1
-          /tmp/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          sh tools/vcpkg-bootstrap.sh /tmp/vcpkg   # commit épinglé par vcpkg.json (builtin-baseline)
           echo "VCPKG_ROOT=/tmp/vcpkg" >> $GITHUB_ENV
 
       - name: Bootstrap vcpkg (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
-          git clone https://github.com/microsoft/vcpkg.git /tmp/vcpkg --depth=1
-          /tmp/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+          sh tools/vcpkg-bootstrap.sh /tmp/vcpkg   # commit épinglé par vcpkg.json (builtin-baseline)
           echo "VCPKG_ROOT=/tmp/vcpkg" >> $GITHUB_ENV
 
       # ── vcpkg cache (shared with ci.yml) ───────────────────────────────────────
