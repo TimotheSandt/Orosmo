@@ -37,6 +37,34 @@ GraphicsState instancedGraphicsState(const Mesh &layoutOf, rhi::CullMode cull, c
     return state;
 }
 
+GraphicsState instancedGraphicsState(const Mesh &layoutOf, rhi::CullMode cull, const SceneDrawInfo &info, bool lines, const ShaderProgram &program)
+{
+    GraphicsState state = instancedGraphicsState(layoutOf, cull, info, lines);
+    if (!info.colorFormats.empty())
+    {
+        // Comme SceneRenderer::record : une instance est opaque, elle écrit tous les AOV actifs que son programme sort.
+        aovColorTargets(state.colorTargets, AovLayout(info.aovs), info.colorFormats.front(), lines ? AovSet{} : info.aovs,
+                        program.reflection().colorOutputs);
+    }
+    applyDebugViewState(state, info.debugView, lines);
+    return state;
+}
+
+bool readsInstanceHistory(const ShaderProgram &program) noexcept
+{
+    return std::ranges::any_of(program.reflection().bindings,
+                               [](const rhi::ReflectedBinding &b)
+                               {
+                                   return b.set == kInstanceHistoryGroup && b.binding == kInstanceHistoryBinding &&
+                                          b.type == rhi::BindingType::kStorageBuffer;
+                               });
+}
+
+bool instanceHistorySupported(const rhi::Capabilities &capabilities) noexcept
+{
+    return capabilities.maxStorageBufferBindings > rhi::flatBinding(kInstanceHistoryGroup, kInstanceHistoryBinding);
+}
+
 std::vector<std::byte> instancedPushConstants(PipelineCache &pipelines, rhi::PipelineHandle pipeline, const InstanceMaterial &material, bool lines)
 {
     std::vector<std::byte> bytes;
@@ -64,9 +92,67 @@ core::Result<std::unique_ptr<InstanceRenderer>> InstanceRenderer::create(rhi::De
     {
         return std::unexpected(program.error());
     }
-    std::unique_ptr<InstanceRenderer> renderer(new InstanceRenderer(device, pipelines));
+    std::unique_ptr<InstanceRenderer> renderer(new InstanceRenderer(device, library, pipelines, shaderDirectory));
     renderer->defaultProgram_ = *program;
     return renderer;
+}
+
+InstanceRenderer::~InstanceRenderer()
+{
+    if (!historyGroup_.isNull())
+    {
+        device_.destroy(historyGroup_);
+    }
+}
+
+core::Result<std::shared_ptr<ShaderProgram>> InstanceRenderer::resolveProgram(const InstanceMaterial &material, const SceneDrawInfo &info) const
+{
+    if (debugViewReplacesProgram(info.debugView))
+    {
+        // REN-35 (G170) : variante instanciée du programme de debug (albédo, surdessin, filaire ; UV2 : pas d'UV2, le gris violet).
+        if (auto found = debugPrograms_.find(info.debugView); found != debugPrograms_.end())
+        {
+            return found->second;
+        }
+        const char *mode = info.debugView == DebugView::kAlbedo     ? "1"
+                           : info.debugView == DebugView::kOverdraw ? "2"
+                           : info.debugView == DebugView::kWireframe ? "3"
+                                                                     : "4";
+        auto program = library_.loadGraphics(shaderDirectory_ / "mesh_instanced.vert", shaderDirectory_ / "debug_view.frag",
+                                             {{"OROSMO_DEBUG_VIEW", mode}, {"OROSMO_INSTANCED", "1"}});
+        if (!program)
+        {
+            return std::unexpected(program.error());
+        }
+        debugPrograms_.emplace(info.debugView, *program);
+        return *program;
+    }
+    if (material.program)
+    {
+        return material.program;
+    }
+    if (info.defines.empty())
+    {
+        return defaultProgram_; // aucune définition : le programme d'avant, au bit près
+    }
+    if (auto found = definedPrograms_.find(info.defines); found != definedPrograms_.end())
+    {
+        return found->second;
+    }
+    // Les définitions de l'image (comme le programme par défaut d'un maillage, SceneRenderer::resolveProgram), puis l'instanciation.
+    std::vector<Define> defines = info.defines;
+    defines.emplace_back("OROSMO_INSTANCED", "1");
+    if (!instanceHistorySupported(device_.capabilities()))
+    {
+        defines.emplace_back("OROSMO_NO_INSTANCE_HISTORY", "1");
+    }
+    auto program = library_.loadGraphics(shaderDirectory_ / "mesh_instanced.vert", shaderDirectory_ / "mesh.frag", defines);
+    if (!program)
+    {
+        return std::unexpected(program.error());
+    }
+    definedPrograms_.emplace(info.defines, *program);
+    return *program;
 }
 
 core::Result<std::uint32_t> InstanceRenderer::addMesh(const Mesh &mesh)
@@ -102,18 +188,85 @@ bool InstanceRenderer::setMaterial(std::uint32_t id, InstanceMaterial material)
     return true;
 }
 
-core::Result<> InstanceRenderer::upload(const InstanceBatchBuilder &batches, const glm::vec3 &origin, InstanceDrawStats &stats)
+core::Result<> InstanceRenderer::upload(const InstanceBatchBuilder &batches, const SceneDrawInfo &info, bool history, InstanceDrawStats &stats)
 {
     std::span<const GpuInstance> instances = batches.instances();
-    if (origin != glm::vec3(0.0f))
+    const glm::vec3 origin = info.cameraOrigin;
+    if (history && instances.size() > kMaxInstanceHistoryIndex)
+    {
+        return makeError(ErrorCode::kOutOfRange, "InstanceRenderer::draw: more than 2^24 instances in one frame with motion or object-id AOVs");
+    }
+    if (origin != glm::vec3(0.0f) || history)
     {
         // Rendu relatif à la caméra (REN-02) : translations par rapport à la caméra, calculées ici une fois par instance.
+        // M10 bis L10 : le rang de l'instance (indice de son historique) voyage dans `normal[2].w`.
         scratch_.assign(instances.begin(), instances.end());
-        for (GpuInstance &instance : scratch_)
+        for (std::size_t i = 0; i < scratch_.size(); ++i)
         {
+            GpuInstance &instance = scratch_[i];
             instance.model[3] -= glm::vec4(origin, 0.0f);
+            if (history)
+            {
+                instance.normal[2].w = static_cast<float>(i);
+            }
         }
         instances = scratch_;
+    }
+    if (history)
+    {
+        // Modèle de l'image précédente, relatif à l'origine de l'image précédente (comme Mesh::prepareTransform) ; sans suivi de
+        // mouvement (AOV kMotion absent), le modèle courant relatif à l'origine courante.
+        const std::span<const GpuInstance> sorted = batches.instances();
+        const std::span<const InstanceAovData> aov = batches.aovData();
+        const bool tracked = info.history.frame != 0;
+        const glm::vec3 previousOrigin = tracked ? info.history.previousOrigin : origin;
+        historyScratch_.resize(sorted.size());
+        for (std::size_t i = 0; i < sorted.size(); ++i)
+        {
+            GpuInstanceHistory &h = historyScratch_[i];
+            const bool moved = tracked && i < aov.size() && aov[i].hasPrevious;
+            h.previousModel = moved ? aov[i].previousModel
+                                    : glm::mat4(sorted[i].model[0], sorted[i].model[1], sorted[i].model[2], sorted[i].model[3]);
+            h.previousModel[3] -= glm::vec4(previousOrigin, 0.0f);
+            h.info[0] = i < aov.size() ? aov[i].objectId : 0u;
+        }
+        const std::uint64_t historyBytes = std::uint64_t{historyScratch_.size()} * sizeof(GpuInstanceHistory);
+        if (!historyBuffer_.valid() || historyBuffer_.size() < historyBytes)
+        {
+            const std::uint64_t size = std::bit_ceil(std::max<std::uint64_t>(historyBytes, 64 * sizeof(GpuInstanceHistory)));
+            rhi::BufferDesc desc;
+            desc.size = size;
+            desc.usage = rhi::BufferUsage::kStorage | rhi::BufferUsage::kCopyDst;
+            desc.debugName = "instances.history";
+            auto buffer = GpuBuffer::create(device_, desc);
+            if (!buffer)
+            {
+                return std::unexpected(buffer.error());
+            }
+            historyBuffer_ = std::move(*buffer); // l'ancien est détruit (destruction retardée par le RHI)
+        }
+        if (historyGroup_.isNull() || historyGroupBuffer_ != historyBuffer_.handle())
+        {
+            rhi::BindGroupDesc desc;
+            desc.entries.push_back({.binding = kInstanceHistoryBinding, .type = rhi::BindingType::kStorageBuffer, .buffer = historyBuffer_.handle()});
+            desc.debugName = "instances.history";
+            auto group = device_.createBindGroup(desc);
+            if (!group)
+            {
+                return std::unexpected(group.error());
+            }
+            if (!historyGroup_.isNull())
+            {
+                device_.destroy(historyGroup_);
+            }
+            historyGroup_ = *group;
+            historyGroupBuffer_ = historyBuffer_.handle();
+        }
+        if (auto r = historyBuffer_.update(0, std::as_bytes(std::span<const GpuInstanceHistory>(historyScratch_))); !r)
+        {
+            return r;
+        }
+        stats.uploadedBytes += historyBytes;
     }
     const std::uint64_t bytes = instances.size_bytes();
     if (!instanceBuffer_.valid() || instanceBuffer_.size() < bytes)
@@ -141,7 +294,7 @@ core::Result<> InstanceRenderer::upload(const InstanceBatchBuilder &batches, con
             instanceBuffer_ = std::move(*buffer);
         }
     }
-    stats.uploadedBytes = bytes;
+    stats.uploadedBytes += bytes;
     return instanceBuffer_.update(0, std::as_bytes(instances));
 }
 
@@ -151,10 +304,14 @@ core::Result<> InstanceRenderer::preparePipeline(const SceneDrawInfo &info, std:
     {
         return makeError(ErrorCode::kNotFound, "InstanceRenderer::preparePipeline: unknown mesh or material");
     }
-    const ShaderProgram &program = materials_[material].program ? *materials_[material].program : *defaultProgram_;
-    GraphicsState state = instancedGraphicsState(*meshes_[mesh], materials_[material].cull, info, false);
-    state.debugName = program.name() + ".instanced"; // comme `draw` (le nom n'entre pas dans la clé du cache)
-    auto pipeline = pipelines_.graphics(program, state);
+    auto program = resolveProgram(materials_[material], info);
+    if (!program)
+    {
+        return std::unexpected(program.error());
+    }
+    GraphicsState state = instancedGraphicsState(*meshes_[mesh], materials_[material].cull, info, false, **program);
+    state.debugName = (*program)->name() + ".instanced"; // comme `draw` (le nom n'entre pas dans la clé du cache)
+    auto pipeline = pipelines_.graphics(**program, state);
     if (!pipeline)
     {
         return std::unexpected(pipeline.error());
@@ -190,7 +347,32 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
     {
         return stats;
     }
-    if (auto r = upload(batches, info->cameraOrigin, stats); !r)
+    // REN-35 : le mode filaire ajoute le passage des arêtes, comme pour un maillage.
+    wireframe = wireframe || info->debugView == DebugView::kWireframe;
+    // Programmes résolus d'abord : l'historique n'est envoyé que si l'un d'eux le lit.
+    std::vector<std::shared_ptr<ShaderProgram>> programs(materials_.size());
+    bool history = false;
+    for (const InstanceBatch &batch : batches.batches())
+    {
+        std::shared_ptr<ShaderProgram> &program = programs[batch.key.material];
+        if (program)
+        {
+            continue;
+        }
+        auto resolved = resolveProgram(materials_[batch.key.material], *info);
+        if (!resolved)
+        {
+            return std::unexpected(resolved.error());
+        }
+        program = *resolved;
+        history = history || readsInstanceHistory(*program);
+    }
+    if (history && !instanceHistorySupported(device_.capabilities()))
+    {
+        return makeError(ErrorCode::kUnsupported, "InstanceRenderer::draw: a program reads the instance history (group 2, binding 0) and the device "
+                                                  "has too few storage buffer bindings (Capabilities::maxStorageBufferBindings)");
+    }
+    if (auto r = upload(batches, *info, history, stats); !r)
     {
         return std::unexpected(r.error());
     }
@@ -200,6 +382,7 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
     {
         rhi::PipelineHandle pipeline; // nul : même pipeline que la commande précédente
         rhi::BindGroupHandle textures;
+        rhi::BindGroupHandle history; // M10 bis L10 : groupe 2 (historique des instances) si le programme le lit
         std::vector<std::byte> pushConstants;
         rhi::BufferHandle vertexBuffer;
         rhi::BufferHandle indexBuffer;
@@ -217,9 +400,9 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
         {
             const Mesh &mesh = *meshes_[batch.key.mesh];
             const InstanceMaterial &material = materials_[batch.key.material];
-            const ShaderProgram &program = material.program ? *material.program : *defaultProgram_;
+            const ShaderProgram &program = *programs[batch.key.material];
 
-            GraphicsState state = instancedGraphicsState(mesh, material.cull, *info, lines);
+            GraphicsState state = instancedGraphicsState(mesh, material.cull, *info, lines, program);
             state.debugName = program.name() + ".instanced" + (lines ? ".lines" : "");
             auto pipeline = pipelines_.graphics(program, state);
             if (!pipeline)
@@ -234,6 +417,7 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
                 ++stats.pipelineChanges;
             }
             command.textures = material.textures;
+            command.history = readsInstanceHistory(program) ? historyGroup_ : rhi::BindGroupHandle{};
             command.pushConstants = instancedPushConstants(pipelines_, *pipeline, material, lines);
             command.vertexBuffer = mesh.vertexBuffer();
             command.indexBuffer = mesh.indexBuffer();
@@ -260,6 +444,10 @@ core::Result<InstanceDrawStats> InstanceRenderer::draw(SceneRenderer &scene, con
                 if (!c.textures.isNull())
                 {
                     e.setBindGroup(1, c.textures);
+                }
+                if (!c.history.isNull())
+                {
+                    e.setBindGroup(kInstanceHistoryGroup, c.history);
                 }
                 if (!c.pushConstants.empty())
                 {

@@ -1112,11 +1112,8 @@ BackendDecision resolveBackend(Backend requested, bool strict, BackendAvailabili
 
 AntiAliasingDecision resolveAntiAliasing(orosmo::renderer::AntiAliasingMode requested, std::uint32_t instances)
 {
-    if (requested == orosmo::renderer::AntiAliasingMode::kTaa && instances > 0)
-    {
-        return {orosmo::renderer::AntiAliasingMode::kNone,
-                "--aa taa is not supported with --instances: the instanced objects write no motion vectors; anti-aliasing disabled"};
-    }
+    // M10 bis L10 (G169) : les objets instanciés écrivent l'AOV de mouvement (culling CPU et GPU) : le TAA est accepté avec eux.
+    (void)instances;
     return {requested, {}};
 }
 

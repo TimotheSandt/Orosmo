@@ -736,7 +736,7 @@ orosmo::core::Result<> DemoScene::renderInstances(orosmo::renderer::SceneRendere
         frustumFreeze_.freeze(view, camera.projectionMatrix() * camera.viewMatrix());
     }
     view = frustumFreeze_.apply(view);
-    // Fil de fer : raccourci de la caméra ou vue de débogage (SceneRenderer l'applique à ses maillages, pas aux dessins personnalisés).
+    // Fil de fer : raccourci de la caméra ou vue de débogage (M10 bis L10 : les instances suivent aussi la vue de debug d'elles-mêmes).
     const bool wireframe = camera.wireframe() || debugView_ == rd::DebugView::kWireframe;
     // REN-35 : les couleurs de LOD ne sont produites que par le culling CPU (VisibilityOptions::lodColors) : la vue kLod le garde.
     lastInstancesGpuDriven_ = gpuDriven_ != nullptr && debugView_ != rd::DebugView::kLod;
@@ -775,6 +775,7 @@ orosmo::core::Result<> DemoScene::renderInstances(orosmo::renderer::SceneRendere
     }
     rd::VisibilityOptions visibility;
     visibility.lodColors = debugView_ == rd::DebugView::kLod;
+    visibility.motionFrame = renderer.motionHistory().frame; // M10 bis L10 : vecteurs de mouvement des instances (TAA)
     instanceVisibility_ = instanceObjects_.prepare(view, instanceBatches_, visibility);
 
     auto drawn = instanceRenderer_->draw(renderer, instanceBatches_, wireframe);

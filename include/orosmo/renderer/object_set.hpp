@@ -9,6 +9,7 @@
 #include "orosmo/renderer/culling.hpp"
 #include "orosmo/renderer/instance_batch.hpp"
 #include "orosmo/renderer/lod.hpp"
+#include "orosmo/renderer/transform_history.hpp"
 
 #include <glm/glm.hpp>
 
@@ -35,6 +36,7 @@ struct ObjectDesc
     Aabb localBounds;               // dans le repère du maillage
     glm::mat4 transform{1.0f};
     glm::vec4 color{1.0f};
+    std::uint32_t objectId = 0; // M10 bis L10 : écrit dans l'AOV kObjectId (comme Mesh::setObjectId) ; 0 = aucun objet
 };
 
 // Lecture d'un objet par son emplacement (miroirs comme GpuScene, REN-29). Valable jusqu'à la prochaine modification de l'ensemble.
@@ -46,6 +48,8 @@ struct ObjectView
     Aabb worldBounds;
     glm::mat4 transform{1.0f};
     glm::vec4 color{1.0f};
+    std::uint32_t objectId = 0;
+    std::uint32_t generation = 0; // ObjectId::generation de l'objet (un emplacement réutilisé change de génération)
 };
 
 struct VisibilityOptions
@@ -56,6 +60,10 @@ struct VisibilityOptions
     bool lodColors = false; // REN-35 : une couleur par niveau de détail (debug_view.hpp : lodDebugColor)
     // M10 L8 : emplacements (ObjectId::index), triés, des objets à ne pas produire (ombre dédiée : dessinés dans leur propre vue).
     std::span<const std::uint32_t> skipSlots{};
+    // M10 bis L10 (G169) : numéro d'image du suivi de mouvement (`SceneRenderer::motionHistory().frame` ; 0 : pas de suivi). Non
+    // nul, chaque instance produite porte le modèle de l'image précédente de son objet (`TransformTrack`, comme un maillage) ; les
+    // objets qui ont un identifiant le portent toujours. Plusieurs `prepare` de la même image (autres vues) ne changent rien.
+    std::uint64_t motionFrame = 0;
 };
 
 struct VisibilityStats
@@ -115,6 +123,8 @@ class ObjectSet
         glm::mat4 transform{1.0f};
         glm::vec4 color{1.0f};
         std::uint32_t slot = 0; // index dans slots_ (pour le retrait par échange)
+        std::uint32_t objectId = 0;
+        TransformTrack track; // M10 bis L10 : modèle de l'image précédente (VisibilityOptions::motionFrame)
     };
     struct Slot
     {

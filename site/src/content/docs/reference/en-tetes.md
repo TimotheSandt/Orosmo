@@ -75,7 +75,7 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `scene_renderer.hpp` | `SceneRenderer`, `SceneRendererConfig`, `FrameOptions` | [Dessiner une scène](/guides/rendu-3d/scene/) |
 | `camera.hpp`, `mesh.hpp` | `Camera`, `Mesh`, `MeshData`, `TextureBinding` | [Dessiner une scène](/guides/rendu-3d/scene/) |
 | `render_context.hpp`, `mesh_builder.hpp` | `RenderContext`, `MeshBuilder`, `MeshVertex` | [Dessiner une scène](/guides/rendu-3d/scene/#contexte-de-rendu-depuis-m8) |
-| `material.hpp` | `PbrMaterial`, `PbrDefaults`, `PbrShaderCache`, `PbrParams` | [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/) |
+| `material.hpp` | `PbrMaterial`, `PbrDefaults`, `PbrShaderCache`, `PbrParams` (M10 bis L8 : vernis, tissu, parallaxe), `pbrSampledTextureCount`, `fitPbrTextureLimit` | [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/) |
 | `light.hpp`, `forward_plus.hpp` | `Light`, `LightManager`, `ForwardPlusLighting`, `enableForwardPlus` | [Lumières](/guides/rendu-3d/lumieres/) |
 | `ibl.hpp` | `IblFeature`, `ProbeSet`, `EquirectImage` | [Environnement et sondes](/guides/rendu-3d/environnement-ibl/) |
 | `lightmap_atlas.hpp` | `buildLightmapAtlas`, `packLightmapAtlas`, `LightmapAtlas`, `rasterizeLightmapGBuffer`, `LightmapGBuffer`, `lightmapTexelDensityImage` | [Renderer](/interne/renderer/#atlas-et-texel-g-buffer-des-lightmaps) |
@@ -87,7 +87,7 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `post_effects.hpp`, `tonemap.hpp` | `TonemapFeature`, `BloomFeature`, `AutoExposureFeature`, `ColorGradingFeature`, `VignetteFeature` | [Post-traitement](/guides/rendu-3d/post-traitement/) |
 | `antialiasing.hpp`, `upscaling.hpp` | `FxaaFeature`, `SmaaFeature`, `TaaFeature`, `IUpscaleMode`, `IPostProcessPass` | [Anticrénelage](/guides/rendu-3d/anticrenelage/) |
 | `fsr1.hpp`, `dynamic_resolution.hpp` | `Fsr1UpscaleMode`, `Fsr1Settings`, `enableFsr1`, `DynamicResolution` | [Anticrénelage](/guides/rendu-3d/anticrenelage/#fsr1--agrandissement-plus-net) |
-| `instance_renderer.hpp`, `instance_batch.hpp`, `object_set.hpp`, `culling.hpp` | `InstanceRenderer`, `ObjectSet`, `Frustum`, `Bvh`, `Aabb` | [Instancing et culling](/guides/rendu-3d/instancing-culling/) |
+| `instance_renderer.hpp`, `instance_batch.hpp`, `object_set.hpp`, `culling.hpp`, `transform_history.hpp` | `InstanceRenderer`, `ObjectSet`, `InstanceAovData`, `GpuInstanceHistory`, `TransformTrack`, `Frustum`, `Bvh`, `Aabb` | [Instancing et culling](/guides/rendu-3d/instancing-culling/) |
 | `lod.hpp` | `LodSettings`, `LodSelection` | [LOD](/guides/rendu-3d/lod/) |
 | `gpu_driven.hpp`, `gpu_scene.hpp` | `GpuDrivenFeature`, `GpuScene` | [Culling sur le GPU](/guides/rendu-3d/rendu-gpu/) |
 | `debug_draw.hpp`, `debug_view.hpp`, `aov.hpp` | `DebugDraw`, `DebugView`, `Aov`, `AovSet` | [Debug visuel](/guides/rendu-3d/debug-visuel/) |

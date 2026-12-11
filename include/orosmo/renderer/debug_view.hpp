@@ -30,6 +30,12 @@ enum class DebugView : std::uint8_t
     kLightmapUv,
 };
 
+// Le mode remplace-t-il le programme des maillages et des objets instanciés (albédo, surdessin, filaire, UV2) ?
+constexpr bool debugViewReplacesProgram(DebugView view) noexcept
+{
+    return view == DebugView::kAlbedo || view == DebugView::kOverdraw || view == DebugView::kWireframe || view == DebugView::kLightmapUv;
+}
+
 // "none", "normals", "albedo", "overdraw", "lod", "wireframe", "motion", "uv2"
 std::string_view debugViewName(DebugView view) noexcept;
 std::optional<DebugView> debugViewFromName(std::string_view name) noexcept;

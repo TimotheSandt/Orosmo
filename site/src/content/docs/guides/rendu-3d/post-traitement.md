@@ -219,7 +219,8 @@ Un champ de vision étroit (16°, soit 85 mm) ou une `focalLength` explicite don
 | `maxBlurPixels` | `float` | `32` | Longueur maximale de la traînée (pixels), 2 à 128. |
 | `sampleCount` | `uint32_t` | `16` | Échantillons le long du mouvement, 4 à 64. |
 
-Les objets instanciés n'ont pas encore de vecteur de mouvement : ils ne sont pas floutés (G1032). Le ciel n'est pas flouté par
+Les objets instanciés (culling CPU ou GPU) écrivent leur vecteur de mouvement depuis M10 bis L10 et sont floutés comme les autres ;
+les foules (`CrowdRenderer`) ne le sont pas encore (G1140). Le ciel n'est pas flouté par
 une rotation de la caméra (G1031).
 
 ## Ordre des effets

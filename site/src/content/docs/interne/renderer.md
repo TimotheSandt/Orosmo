@@ -184,7 +184,11 @@ Sur Vulkan, `updateBuffer` est un transfert soumis avant les commandes de l'enco
 
 `InstanceRenderer` et `ObjectSet` dessinent par instances (10 000 instances en 2 draw calls dans la démo), avec culling CPU
 par frustum et BVH et choix du LOD avec fondu tramé. `GpuDrivenFeature` produit le même ensemble visible et la même image
-sur le GPU (vérifié par les tests sur OpenGL et Vulkan). En 2D : `Renderer2D` (lots de sprites, formes, lignes),
+sur le GPU (vérifié par les tests sur OpenGL et Vulkan). Depuis M10 bis L10, une instance écrit aussi les AOV (mouvement par sa
+matrice de l'image précédente, `TransformTrack`), reçoit les définitions de la scène (GI, forward+) par `SceneDrawInfo::defines`
+et suit les vues de debug : `InstanceRenderer::resolveProgram` choisit le programme de chaque lot, le vertex shader lit
+l'historique dans un tampon de stockage du groupe 2 (indice dans `normal[2].w` de `GpuInstance`) et le culling GPU tient cet
+historique par emplacement (`gpu_cull.comp`, liaison 7). En 2D : `Renderer2D` (lots de sprites, formes, lignes),
 `Camera2D`, `CanvasRenderer` (listes de dessin de l'interface).
 
 ## Réflexions écran
@@ -212,12 +216,33 @@ ZERO/ONE_MINUS_SRC_COLOR ; profondeur testée, pas écrite), `transparents.oit.r
 `Capabilities::independentBlend` (deux cibles au mélange différent) ; sinon `oitPassesFor` choisit deux passes d'une cible
 chacune (même image, géométrie dessinée deux fois). `TransparentFeature::setOitPasses(OitPasses::kTwoPasses)` force ce repli.
 
+## Vernis, tissu et parallaxe du matériau PBR
+
+M10 bis L8 (REN-12b) étend `PbrMaterial` sans nouveau plugin ni passe : trois variantes de `mesh_pbr.frag` par defines
+(`OROSMO_PBR_CLEARCOAT`, `OROSMO_PBR_SHEEN`, `OROSMO_PBR_PARALLAX` et leurs cartes), bits `kPbrClearcoat` à
+`kPbrSheenRoughnessPacked` (10 à 19). Sans ces bits, le texte du shader après préprocesseur est celui d'avant : le programme et les
+octets de l'image ne changent pas (cas « no regression », démo comparée à l'octet). Groupe 1 : cartes de base 0 à 4, bloc 5
+(128 octets : `clearcoat`, `sheen`, `parallax` en trois `vec4`), ombres 6 à 8, extensions 9 à 14 (`pbrMapBinding`), 15 libre.
+
+Dans le fragment, `parallaxUv` décale d'abord les UV (toutes les cartes sont lues aux UV décalées ; dérivées prises avant toute
+branche, `textureGrad` dans la boucle). Chaque lumière passe par `layerLight` (lobes de vernis et de tissu en plus du lobe de base),
+les lumières diffuses (ambiante, GI, lightmap, irradiance IBL) par `layerDiffuse` (tissu × albédo). Composition finale :
+`(base × (1 − max(sheenColor) × E) + tissu + émission) × (1 − vernis × F) + vernis direct + vernis d'environnement` ;
+`coatEnvironment` lit l'IBL (cube préfiltré + table BRDF, mêlé aux sondes de GI) ou la GI seule. Fonctions dans la boîte à outils :
+`pbr.glsl` (`brdfClearcoat`, `brdfSheen`, `sheenAlbedo`) et `parallax.glsl` (`parallaxOcclusionUv`), comparées à des références CPU
+par `tests/renderer/materials_advanced_tests.cpp`.
+
+Budget : `pbrSampledTextureCount` compte les textures du fragment ; `PbrShaderCache::program` applique `fitPbrTextureLimit` avec
+`rhi::Capabilities::maxSampledTexturesPerStage` (OpenGL : `GL_MAX_TEXTURE_IMAGE_UNITS` ; Vulkan : le plus petit de
+`maxPerStageDescriptorSampledImages` et `maxPerStageDescriptorSamplers`) : la normale du vernis, puis la parallaxe sont retirées,
+un avertissement par cache. La clé du cache reste la variante demandée.
+
 ## Profondeur de champ et flou de mouvement
 
 `DepthOfFieldFeature` (`post.dof`) et `MotionBlurFeature` (`post.motion-blur`), M10 bis L2 (REN-20a), sont deux `PostEffect`
 enregistrés par `addCameraEffects` entre le TAA et `addPostEffects`, éteints par défaut. Ils lisent la **profondeur de la scène**
 (D32F reverse-Z, linéarisée avec `FrameData::proj` dans `camera_effects_common.glsl`) plutôt que l'AOV de profondeur linéaire :
-elle couvre aussi les objets instanciés et pilotés par le GPU (G169). `addCameraEffects` rend donc la profondeur échantillonnable
+elle couvre tout ce qui écrit la profondeur de la scène. `addCameraEffects` rend donc la profondeur échantillonnable
 (`SceneRenderer::setDepthAsTextureEnabled(true)`).
 
 - **Profondeur de champ** : `post.dof.setup` (demi-résolution : couleur et cercle de confusion signé du plus proche des 2×2),
@@ -398,7 +423,7 @@ Tests : `lightmap/bake` (CPU, somme figée), `renderer/lightmap/gpu` (OpenGL et 
 
 ## Limites
 
-Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe ; le tracé de rayons est accessible aux plugins, M10 bis L7), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; les lightmaps sont cuites et rendues par le renderer depuis M10 L7c-6, sans branchement à l'API simple, ni instancing, ni compression),
+Absents : ombres d'horizon, transmission et volume des matériaux (vernis, tissu et parallaxe existent depuis M10 bis L8), GI par voxels ou par rayons (l'éclairage global par sondes existe ; le tracé de rayons est accessible aux plugins, M10 bis L7), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; les lightmaps sont cuites et rendues par le renderer depuis M10 L7c-6, sans branchement à l'API simple, ni instancing, ni compression),
 transparence indépendante de l'ordre exacte (listes chaînées par pixel, moments : seul l'OIT pondéré existe, M10 bis L5) ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.

@@ -1,0 +1,117 @@
+---
+title: "M10 bis · L10 : les instances au même rang que les maillages"
+description: "Lot L10 du jalon M10 bis : les objets instanciés (culling CPU ou GPU) écrivent les sorties auxiliaires et leurs vecteurs de mouvement, reçoivent la GI et le forward+, et suivent les vues de debug."
+jalon: M10 bis
+lot: L10
+libelle: "L10 · Instances : AOV, GI et debug"
+ordre: 10
+etat: en relecture
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import normalesAvant from '../../../assets/journal/m10bis/l10-instances-normales-avant.webp';
+import normalesApres from '../../../assets/journal/m10bis/l10-instances-normales-apres.webp';
+import taaAvant from '../../../assets/journal/m10bis/l10-instances-taa-avant.webp';
+import taaApres from '../../../assets/journal/m10bis/l10-instances-taa-apres.webp';
+
+Lot en relecture vers `milestone/M10bis` (branche `feat/M10bis-L10-instances`).
+
+## Ce qui change
+
+Orosmo dessine les grands ensembles d'objets par **instances** (*instancing*) : un seul appel de dessin pour des milliers
+de copies d'un maillage, triées sur le CPU (`ObjectSet` + `InstanceRenderer`) ou sur le GPU (`GpuDrivenFeature`). Jusqu'ici,
+ces objets n'écrivaient que la couleur. Ils étaient donc absents de tout ce qui lit les **sorties auxiliaires** (*AOV*,
+*arbitrary output variables*) : vecteurs de mouvement, normales, profondeur linéaire, identifiant d'objet. Conséquences :
+pas de TAA avec des instances, pas de flou de mouvement, ni reflets écran ni vues de debug.
+
+Ce lot les met au même rang qu'un maillage seul :
+
+- **Mêmes AOV qu'un maillage identique**, les sept : mouvement, normales, matériau, identifiant, profondeur linéaire, émission,
+  albédo. Le test compare pixel à pixel une boîte dessinée seule, par le culling CPU et par le culling GPU : écart nul à la
+  tolérance du 8 bits près, sous OpenGL et Vulkan.
+- **Vecteurs de mouvement** (*motion vectors*) : chaque instance garde sa matrice de l'image précédente. Sur le CPU, `ObjectSet`
+  la suit pour chaque objet. Sur le GPU, le shader de culling la suit pour chaque emplacement. Une boîte qui avance d'une unité
+  donne exactement le vecteur attendu, que la caméra soit fixe ou qu'elle bouge aussi.
+- **GI par sondes et forward+** : les instances reçoivent les mêmes définitions de shader que les maillages. Une grille de sondes
+  rouge les teinte comme un maillage, et un budget d'une lumière par *cluster* les éclaire pareil.
+- **Vues de debug** : albédo, surdessin (*overdraw*), fil de fer, normales, mouvement et UV2 montrent les instances comme les
+  maillages.
+- **La démo accepte `--aa taa` avec `--instances`**. Avant ce lot, elle désactivait l'anticrénelage dans ce cas.
+
+Sans AOV demandé, rien ne change : même programme, même tampon d'instances, même image, octet pour octet.
+
+## Comment s'en servir
+
+Rien à faire pour les AOV, la GI, le forward+ et les vues de debug : `InstanceRenderer` et `GpuDrivenFeature` lisent la
+configuration de la scène à chaque image. Pour le mouvement propre de chaque objet sur le culling CPU, il suffit de donner
+le numéro d'image à `ObjectSet::prepare` :
+
+```cpp
+rd::VisibilityOptions options;
+options.motionFrame = renderer.motionHistory().frame;    // suit la matrice précédente de chaque objet
+objects.prepare(view, batches, options);
+instances.draw(renderer, batches);
+```
+
+Sans `motionFrame`, une instance n'a que le mouvement de la caméra. `ObjectDesc::objectId` remplit l'AOV d'identifiant
+(sélection à la souris). Le culling GPU suit tout seul. Guide : [Instancing et culling](/guides/rendu-3d/instancing-culling/).
+
+```bash
+apps/demo/bin/debug/main --instances 2000 --aa taa              # TAA avec des instances
+apps/demo/bin/debug/main --instances 2000 --debug-view normals  # les instances dans la vue des normales
+```
+
+## Avant et après
+
+Même caméra, même scène (la scène par défaut avec 2 000 instances), images directes du moteur.
+
+<Comparaison
+  avant={normalesAvant}
+  apres={normalesApres}
+  altAvant="Vue de debug des normales : seul le temple, dessiné en maillages seuls, apparaît en couleurs de normales ; les 2 000 objets instanciés autour sont invisibles."
+  altApres="La même vue : les 2 000 objets instanciés autour du temple apparaissent avec leurs normales colorées, comme le temple."
+  avantNom="Avant L10"
+  apresNom="Après L10"
+>
+  `--instances 2000 --debug-view normals` (OpenGL, 1280 × 720 réduit). Avant, les instances n'écrivaient pas l'AOV des normales.
+</Comparaison>
+
+<Comparaison
+  avant={taaAvant}
+  apres={taaApres}
+  altAvant="Détail agrandi des objets instanciés sans anticrénelage : les arêtes montrent des marches de pixels."
+  altApres="Le même détail avec le TAA : les arêtes des objets instanciés sont lissées."
+  avantNom="--aa taa refusé"
+  apresNom="--aa taa accepté"
+>
+  `--instances 2000 --aa taa`, détail agrandi deux fois (OpenGL). Avant, la démo refusait le TAA et rendait sans anticrénelage.
+</Comparaison>
+
+## Performances
+
+Mesures indicatives : Intel Arc intégré, Mesa 26.1.6, GPU **partagé** avec d'autres travaux. 10 000 instances visibles en
+256 × 256, passe de scène mesurée par les minuteries GPU, quatre séries :
+
+| Chemin | Sans AOV | Avec mouvement, normales, profondeur linéaire et identifiant |
+| --- | --- | --- |
+| OpenGL, culling CPU | 1,1 à 2,3 ms | 1,3 à 2,2 ms (une série à 10,1 ms) |
+| OpenGL, culling GPU | 0,9 à 2,3 ms | 1,2 à 3,5 ms |
+| Vulkan, culling CPU | 1,2 à 4,0 ms | 2,0 à 4,8 ms |
+| Vulkan, culling GPU | 1,3 à 3,6 ms | 1,2 à 4,3 ms |
+
+L'écart dû aux AOV reste dans le bruit de la machine partagée. Le culling GPU avec suivi du mouvement coûte de 1,2 à 1,9 ms
+sous Vulkan (0,6 à 1,3 ms sans). Sous OpenGL, il coûte de 1,8 à 5,1 ms, mais la mesure y est aussi bruitée sans AOV (2,7 à 4,4 ms).
+
+## Limites
+
+- **Foules (G1140)** : `CrowdRenderer` n'écrit toujours aucun AOV. Il faudrait aussi la palette d'os de l'image précédente.
+- **Lightmaps et capture de GI (G1141)** : une instance ne lit pas de lightmap, et les sondes de GI ne voient pas les instances
+  quand elles capturent la scène. Les instances *reçoivent* bien la GI.
+- **Capacités (G1142)** : l'historique demande un tampon de stockage de plus (OpenGL : plus de 16 liaisons). Sans lui, seul le
+  mouvement de la caméra est écrit.
+- **Programmes imposés (G1143)** : un programme donné par l'application garde ses définitions de compilation. L'API simple
+  dessine encore chaque forme seule quand les réflexions sont demandées.
+- **Suivi GPU (G1144)** : un agrandissement des tampons remet le suivi à zéro pendant une image.
+
+Choix d'architecture : A151. Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).

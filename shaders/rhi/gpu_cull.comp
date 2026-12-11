@@ -4,6 +4,9 @@
 // lod.cpp : selectLod), puis, avec OROSMO_HIZ, occlusion contre la pyramide de profondeur (Hi-Z) de l'image PRÉCÉDENTE. Chaque
 // instance visible est ajoutée (compteur atomique) à la commande indirecte de sa clé (maillage, matériau) et écrite au format
 // GpuInstance (instance_batch.hpp) dans la plage de cette commande : le dessin indirect lit le résultat sans retour au CPU.
+// M10 bis L10 (G169) : avec OROSMO_INSTANCE_HISTORY, chaque objet vivant met à jour son historique (liaison 7 : les `capacité`
+// premières entrées sont lues par mesh_instanced.vert, modèle de l'image précédente et identifiant ; les suivantes gardent le dernier
+// modèle vu, son image et la génération de l'emplacement) et chaque instance écrite porte son emplacement dans `normal[2].w`.
 
 layout(local_size_x = 64) in;
 
@@ -12,8 +15,8 @@ struct SceneObject // GpuSceneObject (gpu_scene.hpp)
     vec4 model[4];
     vec4 normal[3];
     vec4 color;
-    vec4 boundsMin;
-    vec4 boundsMax;
+    vec4 boundsMin; // w : identifiant d'objet (bits, M10 bis L10)
+    vec4 boundsMax; // w : génération de l'emplacement (bits, M10 bis L10)
     uvec4 info; // drapeaux (bit 0 : vivant), niveaux, réglages de LOD, matériau
     uvec4 lods[2];
 };
@@ -50,6 +53,8 @@ layout(set = 0, binding = 0, std140) uniform CullBlock // GpuCullParams (gpu_dri
     vec4 hiz;               // largeur, hauteur (niveau 0), nombre de niveaux, réservé
     vec4 forward;           // xyz : direction de visée (unitaire ; nulle : distance euclidienne)
     uvec4 counts;           // emplacements, maillages, matériaux, drapeaux (1 : orthographique, 2 : pyramide, 4 : LOD)
+    vec4 previousOrigin;    // M10 bis L10 : xyz : origine du rendu relatif à la caméra de l'image précédente
+    uvec4 motion;           // M10 bis L10 : x : numéro d'image (32 bits bas), y : 1 si le mouvement est suivi, z : capacité de l'historique
 } cull;
 
 layout(set = 0, binding = 1, std430) readonly buffer Objects { SceneObject objects[]; };
@@ -65,6 +70,14 @@ layout(set = 0, binding = 6, std430) buffer Stats
     uint stats[16];
     uint visibility[];
 };
+#ifdef OROSMO_INSTANCE_HISTORY
+struct InstanceHistory // GpuInstanceHistory (instance_batch.hpp)
+{
+    mat4 previousModel;
+    uvec4 info;
+};
+layout(set = 0, binding = 7, std430) buffer Histories { InstanceHistory histories[]; };
+#endif
 #ifdef OROSMO_HIZ
 layout(set = 1, binding = 0) uniform sampler2D hizTexture; // R32F, mips : profondeur la plus LOINTAINE (reverse-Z : minimum)
 #endif
@@ -164,6 +177,30 @@ bool occluded(vec3 lo, vec3 hi)
 
 float switchAt(LodSettings s, int j) { return s.switches[j >> 2][j & 3]; }
 
+uint currentSlot = 0u; // emplacement de l'objet examiné (écrit dans `normal[2].w` des instances avec l'historique)
+
+#ifdef OROSMO_INSTANCE_HISTORY
+// Même règle que TransformTrack (transform_history.hpp) : le modèle précédent est le dernier vu s'il date de l'image qui précède
+// directement et si l'emplacement porte toujours le même objet (génération) ; sinon le modèle courant (aucun faux mouvement).
+void trackObject(uint slot, SceneObject o)
+{
+    uint capacity = cull.motion.z; // début de la seconde moitié (capacité en emplacements)
+    InstanceHistory last = histories[capacity + slot];
+    mat4 current = mat4(o.model[0], o.model[1], o.model[2], o.model[3]);
+    uint frame = cull.motion.x;
+    uint generation = floatBitsToUint(o.boundsMax.w);
+    bool tracked = cull.motion.y != 0u;
+    mat4 previous = current;
+    if (tracked && last.info.z == 1u && last.info.y + 1u == frame && last.info.w == generation)
+    {
+        previous = last.previousModel;
+    }
+    previous[3] -= vec4(cull.previousOrigin.xyz, 0.0);
+    histories[slot] = InstanceHistory(previous, uvec4(floatBitsToUint(o.boundsMin.w), 0u, 0u, 0u));
+    histories[capacity + slot] = InstanceHistory(current, uvec4(0u, frame, tracked ? 1u : 0u, generation));
+}
+#endif
+
 // Vrai si l'instance a été écrite (faux : maillage ou matériau inconnu, ou plage pleine) : seul un objet écrit est « dessiné ».
 bool emit(SceneObject o, uint level, float dither)
 {
@@ -191,7 +228,11 @@ bool emit(SceneObject o, uint level, float dither)
     instance.model[3] = o.model[3] - vec4(cull.origin.xyz, 0.0);
     instance.normal[0] = vec4(o.normal[0].xyz, dither);
     instance.normal[1] = o.normal[1];
+#ifdef OROSMO_INSTANCE_HISTORY
+    instance.normal[2] = vec4(o.normal[2].xyz, float(currentSlot));
+#else
     instance.normal[2] = o.normal[2];
+#endif
     instance.color = o.color;
     instances[commands[command].firstInstance + index] = instance;
     count(kInstances);
@@ -205,6 +246,10 @@ uint cullObject(uint slot)
     {
         return 0u;
     }
+    currentSlot = slot;
+#ifdef OROSMO_INSTANCE_HISTORY
+    trackObject(slot, o); // tout objet vivant, visible ou non : son historique suit chaque image
+#endif
     count(kObjects);
     vec3 lo = o.boundsMin.xyz;
     vec3 hi = o.boundsMax.xyz;
