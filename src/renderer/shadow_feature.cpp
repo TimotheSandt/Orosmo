@@ -136,7 +136,6 @@ void ShadowFeature::destroyAtlases() noexcept
 
 core::Result<> ShadowFeature::setSettings(const ShadowSettings &settings)
 {
-    ++revision_; // M10 L6b
     ShadowSettings s = settings;
     s.atlasSize = nextPowerOfTwo(std::clamp(s.atlasSize, 64u, std::max(64u, device_.capabilities().maxTextureSize)));
     if (s.atlasSize > device_.capabilities().maxTextureSize && device_.capabilities().maxTextureSize > 0)
@@ -167,6 +166,11 @@ core::Result<> ShadowFeature::setSettings(const ShadowSettings &settings)
         {
             return r;
         }
+    }
+    // M10 L6b : révision avancée seulement si les réglages retenus (bornés) changent ; un échec plus haut n'a rien changé.
+    if (recreate || s != settings_)
+    {
+        ++revision_;
     }
     settings_ = s;
     invalidate();
@@ -268,8 +272,11 @@ core::Result<std::shared_ptr<ShaderProgram>> ShadowFeature::receiverProgramWith(
 
 void ShadowFeature::setLightParams(std::size_t lightIndex, const LightShadowParams &params)
 {
+    if (paramsFor(lightIndex) != params) // M10 L6b : les mêmes réglages ne changent pas la révision
+    {
+        ++revision_;
+    }
     params_[lightIndex] = params;
-    ++revision_;
 }
 
 LightShadowParams ShadowFeature::paramsFor(std::size_t light) const

@@ -509,6 +509,11 @@ core::Result<> IblFeature::prefilter(rhi::TextureHandle equirect)
 
 void IblFeature::setIntensity(float diffuse, float specular) noexcept
 {
+    // M10 L6b : mêmes valeurs (comparaison exacte, voulue), rien ne change : la révision reste, les sondes dorment.
+    if (diffuse == settings_.diffuseIntensity && specular == settings_.specularIntensity)
+    {
+        return;
+    }
     settings_.diffuseIntensity = diffuse;
     settings_.specularIntensity = specular;
     paramsDirty_ = true;
@@ -517,6 +522,10 @@ void IblFeature::setIntensity(float diffuse, float specular) noexcept
 
 void IblFeature::setProbes(const ProbeSet &probes)
 {
+    if (probes == probes_) // M10 L6b : les mêmes sondes ne changent pas la révision
+    {
+        return;
+    }
     probes_ = probes;
     paramsDirty_ = true;
     ++revision_;

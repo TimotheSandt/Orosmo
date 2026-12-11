@@ -803,6 +803,164 @@ TEST_SUITE("renderer/gi/gpu")
         }
     }
 
+    // Revue de la PR #94 : un appelant qui réapplique ses réglages à chaque image ne doit pas empêcher les sondes de se rendormir.
+    TEST_CASE("GI M10-L6b on change (revue de la PR #94): shadow and IBL settings reapplied unchanged every frame leave the probes "
+              "asleep; a different value wakes them")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            rd::ShadowSettings shadowSettings;
+            shadowSettings.atlasSize = 500; // borné à 512 par setSettings : la comparaison porte sur les réglages retenus
+            auto shadowFeature = rd::ShadowFeature::create(scene.device(), *scene.library, *scene.pipelines, shaderDir(), shadowSettings);
+            INFO((shadowFeature ? std::string() : shadowFeature.error().message));
+            REQUIRE(shadowFeature.has_value());
+            auto addedShadows = scene.renderer->addFeature(std::move(*shadowFeature));
+            REQUIRE(addedShadows.has_value());
+            auto *shadows = static_cast<rd::ShadowFeature *>(*addedShadows);
+            shadows->setLights(&*scene.lights);
+            rd::IblSettings iblSettings;
+            iblSettings.cubeSize = 16;
+            iblSettings.mipLevels = 3;
+            iblSettings.samples = 16;
+            iblSettings.brdfLutSize = 32;
+            auto iblFeature = rd::IblFeature::create(scene.device(), *scene.library, *scene.pipelines, shaderDir(), iblSettings);
+            REQUIRE(iblFeature.has_value());
+            REQUIRE((*iblFeature)->setEnvironment(rd::uniformEquirect({0.1f, 0.1f, 0.2f}, 32, 16)).has_value());
+            auto addedIbl = scene.renderer->addFeature(std::move(*iblFeature));
+            REQUIRE(addedIbl.has_value());
+            auto *ibl = static_cast<rd::IblFeature *>(*addedIbl);
+            rd::GiSettings settings = fastSettings();
+            settings.probesPerFrame = 16;
+            rd::GiFeature &gi = scene.addGi(settings);
+            REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+
+            // Réglages réappliqués tels quels avant chaque image (lumière 0 : ses réglages par défaut, écrits explicitement).
+            rd::ProbeSet probes;
+            REQUIRE(probes.add({.position = {0.0f, 1.0f, 0.0f}, .radius = 2.0f, .irradiance = rd::ShIrradiance::uniform(glm::vec3(0.2f))})
+                        .has_value());
+            rd::LightShadowParams lightParams;
+            float diffuse = 1.0f;
+            const auto reapply = [&]
+            {
+                REQUIRE(shadows->setSettings(shadowSettings).has_value());
+                shadows->setLightParams(0, lightParams);
+                ibl->setIntensity(diffuse, 1.0f);
+                ibl->setProbes(probes);
+            };
+            const auto renderUntilAsleepReapplying = [&]
+            {
+                int frames = 0;
+                do
+                {
+                    reapply();
+                    scene.render();
+                    ++frames;
+                } while (gi.stats().updating && frames < 400);
+                REQUIRE_FALSE(gi.stats().updating);
+                return frames;
+            };
+            const int first = renderUntilAsleepReapplying();
+            INFO("asleep after ", first, " frames");
+            const std::uint64_t shadowRevision = shadows->lightingRevision();
+            const std::uint64_t iblRevision = ibl->lightingRevision();
+            const std::uint64_t wakeups = gi.stats().wakeups;
+            const std::uint64_t updates = gi.stats().probeUpdates;
+            for (int i = 0; i < 10; ++i)
+            {
+                reapply();
+                scene.render();
+                CHECK(gi.stats().probesCaptured == 0);
+                CHECK_FALSE(gi.stats().updating);
+                CHECK(giPasses(scene) == 0);
+            }
+            CHECK(shadows->lightingRevision() == shadowRevision);
+            CHECK(ibl->lightingRevision() == iblRevision);
+            CHECK(gi.stats().wakeups == wakeups);
+            CHECK(gi.stats().probeUpdates == updates);
+
+            // Une valeur différente réveille les sondes dès l'image suivante : intensité de l'IBL, puis réglages des ombres.
+            diffuse = 0.5f;
+            reapply();
+            CHECK(ibl->lightingRevision() == iblRevision + 1);
+            scene.render();
+            CHECK(gi.stats().wakeups == wakeups + 1);
+            CHECK(gi.stats().probesCaptured == 16);
+            renderUntilAsleepReapplying();
+            shadowSettings.pcfRadius = 2;
+            reapply();
+            CHECK(shadows->lightingRevision() == shadowRevision + 1);
+            scene.render();
+            CHECK(gi.stats().wakeups == wakeups + 2);
+            CHECK(gi.stats().probesCaptured == 16);
+
+            // Les deux autres setters : même valeur, révision inchangée ; valeur différente (un seul flottant), révision avancée.
+            const std::uint64_t shadowBefore = shadows->lightingRevision();
+            const std::uint64_t iblBefore = ibl->lightingRevision();
+            lightParams.sourceRadius = 0.25f;
+            shadows->setLightParams(0, lightParams);
+            CHECK(shadows->lightingRevision() == shadowBefore + 1);
+            shadows->setLightParams(0, lightParams);
+            CHECK(shadows->lightingRevision() == shadowBefore + 1);
+            rd::ProbeSet moved;
+            REQUIRE(moved.add({.position = {0.0f, 1.25f, 0.0f}, .radius = 2.0f, .irradiance = rd::ShIrradiance::uniform(glm::vec3(0.2f))})
+                        .has_value());
+            ibl->setProbes(moved);
+            CHECK(ibl->lightingRevision() == iblBefore + 1);
+            ibl->setProbes(moved);
+            CHECK(ibl->lightingRevision() == iblBefore + 1);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    // Revue de la PR #94 : les sondes ne dépendent pas de la caméra principale (G996) ; la déplacer ne doit pas les réveiller.
+    TEST_CASE("GI M10-L6b on change (revue de la PR #94): in a still scene the camera moves and turns for 40 frames and no probe is "
+              "captured")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            rd::ShadowSettings shadowSettings;
+            shadowSettings.atlasSize = 512;
+            auto shadowFeature = rd::ShadowFeature::create(scene.device(), *scene.library, *scene.pipelines, shaderDir(), shadowSettings);
+            REQUIRE(shadowFeature.has_value());
+            auto addedShadows = scene.renderer->addFeature(std::move(*shadowFeature));
+            REQUIRE(addedShadows.has_value());
+            static_cast<rd::ShadowFeature *>(*addedShadows)->setLights(&*scene.lights);
+            rd::GiSettings settings = fastSettings();
+            settings.probesPerFrame = 16;
+            REQUIRE(settings.prioritizeCamera); // la priorité caméra ne choisit que l'ordre dans une phase, pas son ouverture
+            rd::GiFeature &gi = scene.addGi(settings);
+            REQUIRE(gi.setVolume(kSmallCornellVolume).has_value());
+            REQUIRE(gi.addReflectionProbe({.position = {0.0f, 1.5f, 0.0f}, .boxMin = {-2.0f, 0.0f, -2.0f}, .boxMax = {2.0f, 3.0f, 2.0f}})
+                        .has_value());
+            renderUntilAsleep(scene, gi);
+            const std::uint64_t wakeups = gi.stats().wakeups;
+            const std::uint64_t updates = gi.stats().probeUpdates;
+            const std::uint64_t reflections = gi.stats().reflectionUpdates;
+            const glm::vec3 start = scene.camera.position();
+            for (int frame = 0; frame < 40; ++frame)
+            {
+                const float t = 0.1f * static_cast<float>(frame);
+                scene.camera.setPosition(start + glm::vec3(0.8f * std::sin(t), -0.6f * std::sin(0.5f * t), -1.5f * t / 4.0f));
+                scene.camera.lookAt({1.5f * std::cos(1.3f * t), 0.5f + 0.4f * std::sin(t), -1.5f * std::sin(1.3f * t)});
+                scene.render();
+                CHECK(gi.stats().probesCaptured == 0);
+                CHECK(gi.stats().reflectionsCaptured == 0);
+                CHECK_FALSE(gi.stats().updating);
+                CHECK(giPasses(scene) == 0);
+            }
+            CHECK(gi.stats().wakeups == wakeups);
+            CHECK(gi.stats().probeUpdates == updates);
+            CHECK(gi.stats().reflectionUpdates == reflections);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
     TEST_CASE("GI M10-L6b GPU cost: per-frame time of the captures in a still scene (asleep) and during the phase after a change")
     {
         FOR_EACH_BACKEND(backend)
