@@ -223,7 +223,7 @@ débordement du premier plan, l'image inchangée effets éteints ou scène immob
 
 `DynamicResolution` (M10 bis L4, REN-20b) n'est pas un plugin : il reste hors du graphe et passe par `setRenderScale`, que
 `beginFrame` lit pour dimensionner la cible de scène (sortie × échelle). Le reste existait : la passe `upscale` lit la scène à la
-taille de rendu et écrit la sortie par le mode actif (`BilinearBlitUpscaleMode` par défaut, ou FSR1) ; à l'échelle 1, la
+taille de rendu et écrit la sortie par le mode actif (`BilinearBlitUpscaleMode` par défaut, FSR1 ou TAAU) ; à l'échelle 1, la
 mise à l'échelle est coupée et la passe fait une copie 1:1, d'où une image identique à l'octet.
 
 - **Filtre** : un niveau entier sur une grille (0 = `maxScale`, pas `scaleStep`, dernier = `minScale`), une moyenne glissante,
@@ -246,6 +246,20 @@ constantes (`fsr1EasuConstants`, formules de `FsrEasuCon`, recalculées quand un
 passer en push constants. Écarts du port (fragments au lieu du compute, position du pixel tirée de `uv`, lectures de RCAS bornées,
 dénominateurs des limiteurs écartés de 0) : en tête des shaders. La passe `upscale` lit la scène avec `readFinal`, donc après
 tonemapping et anticrénelage : l'ordre recommandé par AMD sans rien changer au graphe.
+
+### TAAU
+
+`TaauUpscaleMode` (`taau.hpp`, M10 bis L13) est un `IAdvancedUpscaleMode` nommé « taau » : la passe `upscale` lui donne la
+couleur, la profondeur (si elle est échantillonnable), les vecteurs de mouvement et le jitter de l'image. Il garde son historique
+(couleur RGBA16F et information RGBA16F : poids accumulé, mouvement), en double tampon **à la taille de sortie**, et enregistre
+deux passes : `post/taau_resolve.frag` (une invocation par pixel de sortie, deux cibles) puis RCAS (`post/fsr1_rcas.frag`,
+réutilisé) ou une copie vers la destination. La résolution prend les 3 × 3 pixels de rendu autour du pixel de sortie ; chaque
+échantillon, au centre de son pixel décalé du jitter (`taauSampleOffset`), pèse exp(−2,29 d²) avec d en pixels de sortie
+(`taauSampleWeight`) ; l'historique est reprojeté par le mouvement du pixel le plus proche de la caméra, lu en Catmull-Rom,
+écarté si le mouvement diffère du sien, puis écrêté dans la boîte de variance YCoCg du voisinage ; le résultat est la moyenne
+pondérée (poids d'historique borné). Trois ajouts à l'interface des modes (A147) : `IUpscaleMode::runsAtNativeScale` (le mode
+tourne aussi à l'échelle 1), `IUpscaleMode::jitterSequenceLength(scale)` (ceil(8 / s²) phases, lue par `beginFrame`) et, pour un
+mode qui garde son historique, `UpscaleInput::resetHistory` réduit à la demande `resetTemporalHistory`.
 
 ## Éclairage global par sondes
 

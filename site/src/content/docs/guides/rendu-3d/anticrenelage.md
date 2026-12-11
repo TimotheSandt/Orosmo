@@ -121,8 +121,9 @@ Chaque plugin expose `settings()` en référence : `aa.smaa->settings().threshol
 
 `renderer.setRenderScale(0.5f)` rend la scène à la moitié de la taille de sortie, puis l'agrandit par le mode de mise à
 l'échelle actif. Deux modes sont fournis : `rd::BilinearBlitUpscaleMode` (`"bilinear-blit"`, actif par défaut), une copie
-bilinéaire, et `rd::Fsr1UpscaleMode` (`"fsr1"`, [plus bas](#fsr1--agrandissement-plus-net)). Les effets et l'anticrénelage
-s'exécutent à la résolution de rendu, avant l'agrandissement.
+bilinéaire, `rd::Fsr1UpscaleMode` (`"fsr1"`, [plus bas](#fsr1--agrandissement-plus-net)) et `rd::TaauUpscaleMode`
+(`"taau"`, [plus bas](#taau--agrandissement-temporel)). Les effets et l'anticrénelage s'exécutent à la résolution de rendu,
+avant l'agrandissement.
 
 `IUpscaleMode` et `IAdvancedUpscaleMode` permettent d'écrire son propre mode (`registerUpscaleMode`,
 `setActiveUpscaleMode(nom)`).
@@ -163,7 +164,8 @@ dynamic->endFrame(*encoder);               // fin de la mesure de cette image
 Pourquoi l'image ne « pompe » pas : la décision porte sur une moyenne de plusieurs images, il faut sortir d'une bande autour du
 budget pour changer, et chaque changement est suivi d'une pause. Le calcul ne dépend que des temps donnés : mêmes temps, mêmes
 échelles. À l'échelle 1, l'image est exactement celle d'un rendu sans contrôleur. L'agrandissement est par défaut une copie
-bilinéaire ; FSR1 (ci-dessous) la remplace si l'application le demande. L'historique du TAA repart à chaque changement d'échelle.
+bilinéaire ; FSR1 ou le TAAU (ci-dessous) la remplacent si l'application le demande. L'historique du TAA repart à chaque
+changement d'échelle ; celui du TAAU, gardé à la taille de l'écran, traverse les changements d'échelle.
 
 ### FSR1 : agrandissement plus net
 
@@ -197,6 +199,48 @@ renderer->setActiveUpscaleMode("bilinear-blit");   // retour à la copie biliné
 Avec la résolution dynamique, les constantes d'EASU sont recalculées à chaque changement d'échelle ; à l'échelle 1, la mise à
 l'échelle est coupée et l'image est identique à celle d'un rendu sans FSR1.
 
+### TAAU : agrandissement temporel
+
+Le TAAU (*temporal anti-aliasing upsampling*, M10 bis L13) agrandit **et** anticrénèle à la fois, en réutilisant les images
+précédentes, comme le « TAAU » d'Unreal :
+
+- la caméra est décalée d'une fraction de pixel à chaque image (*jitter*, suite de Halton) : chaque image voit la scène à un
+  endroit un peu différent ;
+- chaque image ajoute ses échantillons à un **historique à la taille de l'écran** ; un échantillon compte d'autant plus qu'il tombe
+  près du centre d'un pixel de l'écran. Après quelques dizaines d'images, une scène rendue à 50 % retrouve des détails proches d'une
+  image plein écran ;
+- l'historique suit le mouvement (vecteurs de mouvement de la scène), est écarté là où un objet découvre le fond (désocclusion) et
+  ramené dans les couleurs du voisinage courant (*variance clipping*), ce qui évite les traînées.
+
+Il **remplace le TAA** : ne pas activer les deux (le moteur l'écrit une fois dans le journal). FXAA et SMAA deviennent inutiles.
+Il n'est jamais actif par défaut.
+
+```cpp
+#include <orosmo/renderer/taau.hpp>
+
+auto taau = rd::enableTaau(*renderer, *context);  // crée, enregistre, active « taau » ; vecteurs de mouvement et profondeur demandés
+if (!taau) { /* taau.error() : shader introuvable, réglage refusé... */ }
+renderer->setRenderScale(0.5f);                    // ou la résolution dynamique ci-dessus
+renderer->resetTemporalHistory();                  // à une coupure de caméra ou une téléportation
+(*taau)->setSettings({.sharpen = true});           // facultatif : renfort de netteté (RCAS de FSR1)
+```
+
+Les programmes de maillage chargés à la main doivent l'être **après** `enableTaau` (ils écrivent alors le mouvement) ; ceux que le
+renderer résout lui-même suivent tout seuls.
+
+| Option (`TaauSettings`) | Type | Défaut | Effet |
+|---|---|---|---|
+| `maxAccumulatedWeight` | `float` | `16` | Poids maximal de l'historique : plus grand, image plus stable mais plus lente à réagir (2 à 256). |
+| `clipGamma` | `float` | `1` | Largeur de la boîte de couleurs du voisinage (écarts types) où l'historique est ramené (0 à 8). |
+| `clampHistory` | `bool` | `true` | Faux : pas de ramenage (debug). |
+| `motionTolerancePixels` | `float` | `2` | Écart de mouvement (pixels de l'écran) au-delà duquel l'historique est écarté (désocclusion). |
+| `sharpen` / `sharpness` | `bool` / `float` | `false` / `0.5` | Renfort de netteté RCAS après l'accumulation, en *stops* comme FSR1. |
+| `baseJitterPhases` / `maxJitterPhases` | `uint32_t` | `8` / `64` | Longueur de la suite de jitter : 8 / échelle², bornée (32 à 50 %). |
+
+L'historique est gardé à la taille de l'écran : un changement d'échelle (résolution dynamique) ne le remet pas à zéro. À
+l'échelle 1, le TAAU tourne encore et sert alors d'anticrénelage temporel à la taille de l'écran. Dans la démo :
+`--upscale taau --render-scale 0.5` (aussi `--upscale fsr1`).
+
 ## Limites
 
 - Le SMAA est le SMAA 1x complet de Jimenez et al. (diagonales, coins, seuil guidé par la profondeur), calculé sans les tables
@@ -206,8 +250,11 @@ l'échelle est coupée et l'image est identique à celle d'un rendu sans FSR1.
 - Le TAA n'utilise pas de filtre Catmull-Rom et ne retire pas le jitter de l'image courante ; les objets sans vecteurs de
   mouvement peuvent laisser une traînée.
 - FSR1 est porté en version 32 bits, en shaders de fragments (pas de variante 16 bits ni compute, G1080) ; il attend une image
-  tonemappée (G1082) ; pas encore d'option dans la démo ni dans l'API simple (G1083). Les cibles sont refaites à chaque
-  changement d'échelle (G1051).
+  tonemappée (G1082) ; pas encore d'option dans l'API simple (G1083). Les cibles sont refaites à chaque changement d'échelle
+  (G1051).
+- Le TAAU travaille, comme FSR1, sur l'image tonemappée : les effets (bloom, tonemapping, profondeur de champ...) tournent à la
+  résolution de rendu (G1116). Les objets sans vecteurs de mouvement (instances, GPU-driven) traînent ; pas de masque réactif
+  pour les transparents ou les particules (G1117). Pas d'option dans l'API simple (G1115).
 
 Détail et suivi : [État du projet](/projet/etat/).
 
