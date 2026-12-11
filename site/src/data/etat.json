@@ -1,12 +1,12 @@
 {
   "source": "docs/02-CHECKLIST_FONCTIONNALITES.md",
   "fait": 70,
-  "partiel": 50,
+  "partiel": 51,
   "absent": 30,
-  "suivies": 150,
+  "suivies": 151,
   "autres": {
     "archive": 11,
     "horsMoteur": 7,
-    "incompatible": 1
+    "incompatible": 0
   }
 }

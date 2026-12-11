@@ -101,7 +101,8 @@ de commande : `--api vulkan|opengl`, `--list-apis`, `--choose-api`
 | `timestampQueries` | minuteries GPU |
 | `anisotropy`, `wireframe`, `shaderFloat64`, `spirvShaders` | fonctions de rendu et de shaders |
 | `bc7Textures`, `astcTextures` | formats compressés échantillonnables |
-| `rayQuery`, `accelerationStructure`, `bindless`, `meshShader`, `bufferDeviceAddress`, `sparseResources` | réservés : toujours `false` |
+| `rayQuery`, `accelerationStructure` | ray queries matérielles et structures d'accélération : Vulkan seulement, avec `DeviceDesc::enableRayQuery` ([détails](/interne/rhi/#ray-queries-et-structures-daccélération)) |
+| `bindless`, `meshShader`, `bufferDeviceAddress`, `sparseResources` | réservés : toujours `false` |
 
 ```cpp
 const rhi::Capabilities &caps = device.capabilities();
@@ -139,8 +140,9 @@ testez avant de créer.
 | `IblFeature` (environnement) | `compute` | pas d'éclairage par environnement |
 | textures KTX2 compressées | `bc7Textures` ou `astcTextures` | décodage en RGBA8 |
 
-Les capacités optionnelles du tableau précédent (ray tracing, bindless, shaders de maillage) sont toujours fausses : le
-moteur ne les utilise pas.
+Les capacités réservées du tableau précédent (bindless, shaders de maillage) sont toujours fausses : le moteur ne les utilise
+pas. Les ray queries ne sont vraies que si l'application les demande à la création du périphérique ; le moteur ne s'en sert
+pas encore.
 
 ## Validation
 

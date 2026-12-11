@@ -151,6 +151,9 @@ enum class BufferUsage : std::uint16_t
     kIndirect = 1 << 4,
     kCopySrc = 1 << 5,
     kCopyDst = 1 << 6,
+    // EXT-03 : sommets ou indices lus par la construction d'une structure d'accélération (BLAS). Exige
+    // `Capabilities::accelerationStructure` : sinon `createBuffer` refuse avec kUnsupported.
+    kAccelerationStructureInput = 1 << 7,
 };
 
 // docs/03 §3 règle 6.
@@ -443,6 +446,9 @@ enum class BindingType : std::uint8_t
     kStorageBuffer,
     kSampledTexture, // texture + échantillonneur (liés ensemble)
     kStorageImage,
+    // EXT-03 : structure d'accélération de haut niveau (TLAS), `accelerationStructureEXT` en GLSL (ray queries). Exige
+    // `Capabilities::rayQuery`.
+    kAccelerationStructure,
 };
 
 struct BindGroupEntry
@@ -458,6 +464,8 @@ struct BindGroupEntry
     TextureHandle texture{};
     SamplerHandle sampler{}; // kSampledTexture
     std::uint32_t mipLevel = 0; // kStorageImage ; tableaux, cubes et 3D sont liés en entier (toutes les couches) ; un cube se lit en imageCube
+    // kAccelerationStructure : une TLAS construite (une BLAS est refusée).
+    AccelerationStructureHandle accelerationStructure{};
 };
 
 struct BindGroupDesc
@@ -554,5 +562,72 @@ struct TextureCopy
     std::uint64_t bufferOffset = 0;
     std::uint32_t bufferRowLength = 0; // en texels ; 0 : lignes serrées
 };
+
+// ── Structures d'accélération de rayons (EXT-03, M10 bis L1) ─────────────────────────────────────────────────────────
+// Ray queries seulement (GLSL `GL_EXT_ray_query`, en compute et en fragment) : ni pipeline de ray tracing, ni shader binding
+// table. Noms de Vulkan, DX12 et Unity : BLAS (bottom-level, la géométrie d'un maillage) et TLAS (top-level, des instances de
+// BLAS placées dans le monde). Disponibles selon `Capabilities::accelerationStructure` et `Capabilities::rayQuery` ; sinon
+// (OpenGL, Metal, Vulkan sans les extensions ou sans `DeviceDesc::enableRayQuery`) les fonctions refusent avec kUnsupported.
+enum class AccelerationStructureType : std::uint8_t
+{
+    kBottomLevel, // BLAS : triangles
+    kTopLevel,    // TLAS : instances de BLAS
+};
+
+// Préférences de construction (VkBuildAccelerationStructureFlagsKHR, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAGS).
+enum class AccelerationStructureFlags : std::uint8_t
+{
+    kNone = 0,
+    kPreferFastTrace = 1 << 0, // tracé plus rapide, construction plus lente (géométrie statique)
+    kPreferFastBuild = 1 << 1, // construction plus rapide (géométrie qui change souvent) ; exclusif avec kPreferFastTrace
+    kAllowUpdate = 1 << 2,     // autorise `buildAccelerationStructure(..., kUpdate)` (mise à jour en place, refit)
+};
+
+enum class AccelerationStructureBuildMode : std::uint8_t
+{
+    kBuild,  // construction complète
+    kUpdate, // mise à jour en place d'une structure déjà construite avec kAllowUpdate (même topologie, même nombre d'instances)
+};
+
+// Une géométrie de triangles d'une BLAS. Les tampons portent l'usage kAccelerationStructureInput ; ils sont lus à chaque
+// construction (pas à la création) et doivent alors être vivants.
+struct AccelerationStructureGeometry
+{
+    BufferHandle vertexBuffer{};
+    std::uint64_t vertexOffset = 0;                 // multiple de 4
+    VertexFormat vertexFormat = VertexFormat::kFloat3; // position : kFloat3 seulement
+    std::uint32_t vertexStride = 12;                // octets entre deux sommets : multiple de 4, au moins 12
+    std::uint32_t vertexCount = 0;
+    BufferHandle indexBuffer{};                     // nul : triangles non indexés (vertexCount multiple de 3)
+    std::uint64_t indexOffset = 0;                  // multiple de la taille d'un indice
+    IndexType indexType = IndexType::kUint32;
+    std::uint32_t indexCount = 0;                   // multiple de 3 (indexé)
+    bool opaque = true;                             // VK_GEOMETRY_OPAQUE_BIT_KHR : pas de candidat non opaque à confirmer
+};
+
+struct AccelerationStructureDesc
+{
+    AccelerationStructureType type = AccelerationStructureType::kBottomLevel;
+    AccelerationStructureFlags flags = AccelerationStructureFlags::kPreferFastTrace;
+    std::vector<AccelerationStructureGeometry> geometries{}; // BLAS : au moins une ; TLAS : aucune
+    std::uint32_t maxInstances = 0;                          // TLAS : au moins 1 ; BLAS : 0
+    std::string debugName{};
+};
+
+// Plus grand `instanceId` : 24 bits (VkAccelerationStructureInstanceKHR::instanceCustomIndex).
+inline constexpr std::uint32_t kMaxAccelerationStructureInstanceId = (1u << 24) - 1;
+
+// Une instance d'une TLAS (`Device::setTopLevelInstances`).
+struct AccelerationStructureInstance
+{
+    // Objet -> monde, matrice 3 × 4 rangée par lignes (VkTransformMatrixKHR, D3D12 Transform[3][4]) : les trois premières
+    // colonnes sont la rotation et l'échelle, la quatrième la translation.
+    std::array<float, 12> transform{1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    std::uint32_t instanceId = 0; // 24 bits ; lu par rayQueryGetIntersectionInstanceCustomIndexEXT
+    std::uint8_t mask = 0xFF;     // 8 bits ; un rayon ne voit l'instance que si (mask & cullMask du rayon) != 0
+    AccelerationStructureHandle blas{};
+};
+
+// Validation sans périphérique : `validateAccelerationStructureDesc` et `validateAccelerationStructureInstance` (device.hpp).
 
 } // namespace orosmo::rhi

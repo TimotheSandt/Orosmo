@@ -295,10 +295,10 @@ Chaque matériau porte un `BlendMode`. L'ordre de rendu dans la passe principale
 
 ## 14. Extensions prévues : voxels et ray tracing
 
-Ces fonctions ne sont pas écrites maintenant ; l'architecture doit seulement les accepter.
+Ces fonctions ne sont pas toutes écrites ; l'architecture doit les accepter. Seul l'accès au ray tracing dans le RHI existe (M10 bis lot L1, Vulkan).
 
 - **Voxels** : un plugin de rendu (maillage par chunks, ou tracé de rayons en compute sur voxels creux). Besoins du RHI déjà couverts : textures 3D, images de stockage, compute, dessin indirect, grands buffers.
-- **Ray tracing** : `AccelerationStructure` (BLAS/TLAS) et requêtes de rayon dans le RHI, activés par `Capabilities::rayQuery`. Vulkan et Metal les exposent ; OpenGL non. Sans matériel, le plugin choisit un tracé logiciel en compute ou se désactive.
+- **Ray tracing** (décision de l'auteur, 2026-12-11, `docs/QUESTIONS.md` A139 Q10, Q11 et choix (e) du lot L1) : `AccelerationStructureHandle` (BLAS de triangles, TLAS d'instances), `Device::createAccelerationStructure` et `setTopLevelInstances`, `CommandEncoder::buildAccelerationStructure` (construction et mise à jour en place ; barrières calculées par le RHI, scratch buffer géré par le backend) et ray queries (`GL_EXT_ray_query`, en compute et en fragment, SPIR-V 1.4 pour ces shaders seulement) ; ni pipeline de ray tracing ni shader binding table. Demandés par `DeviceDesc::enableRayQuery`, disponibles si `Capabilities::rayQuery` et `accelerationStructure` sont vrais : Vulkan seulement ; OpenGL et Metal refusent avec `kUnsupported` (OpenGL n'a pas de ray queries matérielles). Côté renderer (lot L7 de M10 bis, accepté par Q10) : `RayTracingScene` et le repli `RayTracingFallback` quand le matériel manque : tracé logiciel en compute (même structure, même fonction de tracé), effet retiré, ou code du développeur.
 - **Critère** : ajouter l'un de ces plugins ne doit modifier ni le renderer, ni les backends existants, hors l'ajout des fonctions d'accélération au RHI.
 
 ## 15. Cœur générique, modules optionnels et addons (décision A34)

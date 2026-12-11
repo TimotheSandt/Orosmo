@@ -149,11 +149,16 @@ Result<BufferHandle> VulkanDevice::createBuffer(const BufferDesc &desc, std::spa
         return makeError(ErrorCode::kInvalidArgument, "createBuffer: no usage flag (" + desc.debugName + ")");
     if (initial.size() > desc.size)
         return makeError(ErrorCode::kInvalidArgument, "createBuffer: initial data larger than the buffer (" + desc.debugName + ")");
+    if (hasFlag(desc.usage, BufferUsage::kAccelerationStructureInput) && !rayQueryEnabled_)
+        return makeError(ErrorCode::kUnsupported, "createBuffer: kAccelerationStructureInput needs Capabilities::accelerationStructure (" + desc.debugName + ")");
     collectReleases();
 
     auto info = makeStruct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
     info.size = desc.size;
     info.usage = bufferUsageFlags(desc.usage);
+    // EXT-03 : entrée de construction d'une BLAS, lue par son adresse de tampon.
+    if (hasFlag(desc.usage, BufferUsage::kAccelerationStructureInput))
+        info.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VmaAllocationCreateInfo alloc{};
     switch (desc.memory)

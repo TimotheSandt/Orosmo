@@ -1,6 +1,6 @@
 ---
 title: RHI, la couche graphique abstraite
-description: Ce que fait le RHI et ce qu'il laisse au renderer, le cycle d'une image, les handles et leur destruction différée, les durées de vie et l'ordre de destruction, les capacités optionnelles, les liaisons et les backends.
+description: Ce que fait le RHI et ce qu'il laisse au renderer, le cycle d'une image, les handles et leur destruction différée, les durées de vie et l'ordre de destruction, les capacités optionnelles, les ray queries, les liaisons et les backends.
 sidebar:
   order: 2
 ---
@@ -80,11 +80,12 @@ attributs de contexte du backend (OpenGL 4.3 core et contexte de debug, ou aucun
 | `vsync` | `false` | Synchronisation verticale ; changeable par `setVSync`. |
 | `directPresentation` | `true` | Vulkan : dessin direct dans l'image présentée (une copie de moins). Sans effet en OpenGL et hors écran. |
 | `appName` | `"engine"` | Nom donné au pilote. |
+| `enableRayQuery` | `false` | Vulkan : demande les ray queries matérielles (voir [Ray queries](#ray-queries-et-structures-daccélération)). Faux : périphérique identique à avant. |
 
 ## Handles et destruction différée
 
 Un handle (`BufferHandle`, `TextureHandle`, `SamplerHandle`, `ShaderHandle`, `PipelineHandle`, `BindGroupHandle`,
-`QueryPoolHandle`) est un couple indice + génération. Il ne possède rien : pas de destructeur, pas de comptage. On le libère
+`QueryPoolHandle`, `AccelerationStructureHandle`) est un couple indice + génération. Il ne possède rien : pas de destructeur, pas de comptage. On le libère
 par `Device::destroy(handle)`.
 
 - `destroy` rend le handle périmé tout de suite. La ressource GPU n'est libérée qu'une fois les images en vol terminées
@@ -154,8 +155,8 @@ le GPU, retirer son fournisseur avant de détruire le périphérique ([Mesurer](
 (`maxTextureSize`, `maxColorAttachments`, `maxComputeWorkGroupSize`, `maxStorageBufferBindings`, `minUniformAlignment`...)
 et fonctions qui peuvent manquer : `compute`, `indirectDraw`, `multiDrawIndirect`, `drawIndirectFirstInstance`,
 `timestampQueries`, `anisotropy`, `bc7Textures`, `astcTextures`, `wireframe`, `spirvShaders`, `shaderFloat64`. Les capacités
-réservées (`rayQuery`, `accelerationStructure`, `bindless`, `meshShader`, `bufferDeviceAddress`, `sparseResources`) valent
-toutes `false` : rien ne les implémente encore.
+réservées (`bindless`, `meshShader`, `bufferDeviceAddress`, `sparseResources`) valent `false` : rien ne les implémente
+encore. `rayQuery` et `accelerationStructure` sont vraies sur Vulkan quand on les demande et que le pilote les a (section suivante).
 
 Le moteur lit ces valeurs, il ne les suppose jamais. Sur un pilote logiciel (Mesa llvmpipe) ou sur macOS (OpenGL 4.1 au
 plus), le calcul ou les tampons de stockage peuvent manquer. Les objets qui en ont besoin le disent de deux façons :
@@ -182,6 +183,48 @@ if (auto fp = rd::enableForwardPlus(renderer, device, shaders, pipelines, shader
 ```
 
 Adapté de [`apps/demo/src/Game/Game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Game/Game.cpp).
+
+## Ray queries et structures d'accélération
+
+Depuis M10 bis (lot L1, EXT-03), le RHI donne accès au ray tracing matériel par **ray queries** : un shader de calcul ou de
+fragment lance un rayon (`GL_EXT_ray_query`) dans une **TLAS** (top-level acceleration structure : des instances placées dans
+le monde) faite de **BLAS** (bottom-level : les triangles d'un maillage). Il n'y a ni pipeline de ray tracing ni shader binding
+table. Les noms suivent Vulkan, DX12 et Unity.
+
+```cpp
+rhi::DeviceDesc desc{.backend = rhi::Backend::kVulkan, .enableRayQuery = true};
+auto created = rhi::createDevice(desc);
+rhi::Device &device = **created;
+if (!device.capabilities().rayQuery) { /* repli : tracé logiciel, effet retiré, ou code du jeu */ }
+
+auto vb = device.createBuffer({.size = bytes, .usage = rhi::BufferUsage::kAccelerationStructureInput}, positions);
+auto blas = device.createAccelerationStructure({.type = rhi::AccelerationStructureType::kBottomLevel,
+    .geometries = {{.vertexBuffer = *vb, .vertexCount = n}}});           // triangles non indexés
+auto tlas = device.createAccelerationStructure({.type = rhi::AccelerationStructureType::kTopLevel,
+    .flags = rhi::AccelerationStructureFlags::kPreferFastTrace | rhi::AccelerationStructureFlags::kAllowUpdate,
+    .maxInstances = 64});
+rhi::AccelerationStructureInstance one{.transform = rowMajor3x4, .instanceId = 7, .mask = 0xFF, .blas = *blas};
+(void)device.setTopLevelInstances(*tlas, std::span(&one, 1));
+
+auto encoder = device.createCommandEncoder();
+encoder->buildAccelerationStructure(*blas);                  // hors passe ; barrières posées par le RHI
+encoder->buildAccelerationStructure(*tlas);                  // plus tard : kUpdate après un déplacement
+// groupe : {.binding = 0, .type = rhi::BindingType::kAccelerationStructure, .accelerationStructure = *tlas}
+```
+
+Côté shader (`#version 460`) : `#extension GL_EXT_ray_query : require`, puis
+`layout(set = 0, binding = 0) uniform accelerationStructureEXT scene;`, `rayQueryInitializeEXT`, `rayQueryProceedEXT` et
+`rayQueryGetIntersection*EXT`. Ce shader est compilé en SPIR-V 1.4 ; les autres restent en SPIR-V 1.3.
+
+- **Demande à la création** : Vulkan n'active ses extensions qu'en créant le périphérique. Sans `enableRayQuery`, rien ne
+  change (mêmes extensions, même mémoire, mêmes images). Avec, il active `VK_KHR_acceleration_structure`, `VK_KHR_ray_query`,
+  `VK_KHR_deferred_host_operations` et les adresses de tampons, s'ils sont tous là ; sinon `rayQuery` reste faux.
+- **Refus propres** : OpenGL et Metal rendent `kUnsupported` (création, tampon d'entrée, shader à ray queries, liaison,
+  construction).
+- **Mise à jour** : `kUpdate` exige `kAllowUpdate`, une construction précédente et, pour une TLAS, le même nombre d'instances.
+  Une instance porte une matrice 3 × 4 rangée par lignes, un `instanceId` sur 24 bits et un `mask` sur 8 bits.
+- **Mémoire** : le backend garde un scratch buffer par structure ; une BLAS détruite rend sa TLAS inutilisable jusqu'à sa
+  reconstruction. Limites : `docs/GAPS.md`, G1015 à G1019.
 
 ## Modèle de liaison
 

@@ -101,6 +101,9 @@ Result<ShaderInterface> reflectSpirv(const std::vector<std::uint32_t> &words, Sh
         add(resources.storage_buffers, BindingType::kStorageBuffer);
         add(resources.sampled_images, BindingType::kSampledTexture);
         add(resources.storage_images, BindingType::kStorageImage);
+        add(resources.acceleration_structures, BindingType::kAccelerationStructure);
+        for (const spv::Capability capability : compiler.get_declared_capabilities())
+            out.rayQuery = out.rayQuery || capability == spv::CapabilityRayQueryKHR;
         if (!resources.separate_images.empty() || !resources.separate_samplers.empty())
             problem = "separate textures and samplers are not supported: declare a combined 'sampler2D' (RHI binding model)";
         if (!problem.empty())
@@ -330,6 +333,8 @@ Result<ShaderHandle> VulkanDevice::createShader(const ShaderDesc &desc)
     auto interface = reflectSpirv(words, desc.stage, desc.entryPoint, desc.debugName);
     if (!interface)
         return std::unexpected(interface.error());
+    if (interface->rayQuery && !caps_.rayQuery)
+        return makeError(ErrorCode::kUnsupported, "createShader: ray queries need Capabilities::rayQuery (DeviceDesc::enableRayQuery) (" + desc.debugName + ")");
 
     auto info = makeStruct<VkShaderModuleCreateInfo>(VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO);
     info.codeSize = desc.code.size();
@@ -738,6 +743,17 @@ Result<BindGroupHandle> VulkanDevice::createBindGroup(const BindGroupDesc &desc)
                     return makeError(ErrorCode::kInvalidArgument, "createBindGroup: texture lacks the Storage usage" + where);
                 break;
             }
+            case BindingType::kAccelerationStructure:
+            {
+                if (!caps_.rayQuery)
+                    return makeError(ErrorCode::kUnsupported, "createBindGroup: acceleration structures need Capabilities::rayQuery" + where);
+                const AccelerationStructureRes *a = accelerationStructures_.get(e.accelerationStructure);
+                if (a == nullptr)
+                    return makeError(ErrorCode::kNotFound, "createBindGroup: stale or null acceleration structure" + where);
+                if (a->desc.type != AccelerationStructureType::kTopLevel)
+                    return makeError(ErrorCode::kInvalidArgument, "createBindGroup: shaders trace a TLAS, not a BLAS" + where);
+                break;
+            }
         }
     }
     BindGroupRes res;
@@ -764,16 +780,18 @@ Result<std::pair<VkDescriptorSet, VkDescriptorPool>> VulkanDevice::allocateDescr
                 return std::unexpected(fromVk(result, "vkAllocateDescriptorSets").error());
         }
         // Réserve pleine (ou aucune) : une nouvelle. Les anciennes restent ; leurs jeux sont libérés avec leurs groupes.
+        // EXT-03 : des TLAS seulement quand l'extension est active (le type n'existe pas sinon).
         const VkDescriptorPoolSize sizes[] = {
             {VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kSetsPerPool * 2},
             {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC, kSetsPerPool * 2},
             {VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kSetsPerPool * 4},
             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, kSetsPerPool},
+            {VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kSetsPerPool / 4},
         };
         auto info = makeStruct<VkDescriptorPoolCreateInfo>(VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO);
         info.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
         info.maxSets = kSetsPerPool;
-        info.poolSizeCount = static_cast<std::uint32_t>(std::size(sizes));
+        info.poolSizeCount = static_cast<std::uint32_t>(std::size(sizes)) - (rayQueryEnabled_ ? 0u : 1u);
         info.pPoolSizes = sizes;
         VkDescriptorPool pool = VK_NULL_HANDLE;
         if (auto r = fromVk(vkCreateDescriptorPool(device_, &info, nullptr, &pool), "vkCreateDescriptorPool"); !r)
@@ -804,6 +822,7 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
             case BindingType::kStorageBuffer: alive = buffers_.get(e.buffer) != nullptr; break;
             case BindingType::kSampledTexture: alive = textures_.get(e.texture) != nullptr && samplers_.get(e.sampler) != nullptr; break;
             case BindingType::kStorageImage: alive = textures_.get(e.texture) != nullptr; break;
+            case BindingType::kAccelerationStructure: alive = accelerationStructures_.get(e.accelerationStructure) != nullptr; break;
         }
         if (!alive)
             return makeError(ErrorCode::kNotFound, "bind group: a resource of the group (" + group->debugName + ", binding " + std::to_string(e.binding) +
@@ -823,6 +842,7 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
         VkDescriptorType type;
         VkDescriptorBufferInfo buffer;
         VkDescriptorImageInfo image;
+        VkAccelerationStructureKHR structure;
     };
     std::vector<Write> writes;
     for (const DescriptorBinding &b : layout.bindings)
@@ -836,7 +856,7 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
                 return makeError(ErrorCode::kInvalidArgument, "bind group: the pipeline needs a binding the group does not provide" + where);
             if (it->type != b.type)
                 return makeError(ErrorCode::kInvalidArgument, "bind group: the binding type differs from the shader's" + where);
-            Write w{b.binding, i, toVk(b.type), {}, {}};
+            Write w{b.binding, i, toVk(b.type), {}, {}, VK_NULL_HANDLE};
             switch (b.type)
             {
                 case BindingType::kUniformBuffer:
@@ -888,6 +908,14 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
                     w.image = {VK_NULL_HANDLE, *view, VK_IMAGE_LAYOUT_GENERAL};
                     break;
                 }
+                case BindingType::kAccelerationStructure:
+                {
+                    const AccelerationStructureRes *a = accelerationStructures_.get(it->accelerationStructure);
+                    if (a == nullptr)
+                        return makeError(ErrorCode::kNotFound, "bind group: an acceleration structure of the group was destroyed" + where);
+                    w.structure = a->structure;
+                    break;
+                }
             }
             writes.push_back(w);
         }
@@ -898,6 +926,8 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
         return std::unexpected(allocated.error());
     std::vector<VkWriteDescriptorSet> vkWrites;
     vkWrites.reserve(writes.size());
+    std::vector<VkWriteDescriptorSetAccelerationStructureKHR> structureWrites;
+    structureWrites.reserve(writes.size()); // adresses stables : pointées par les pNext
     for (const Write &w : writes)
     {
         auto write = makeStruct<VkWriteDescriptorSet>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET);
@@ -908,6 +938,14 @@ Result<VkDescriptorSet> VulkanDevice::descriptorSetFor(BindGroupHandle handle, c
         write.descriptorType = w.type;
         if (w.type == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC || w.type == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)
             write.pBufferInfo = &w.buffer;
+        else if (w.type == VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
+        {
+            auto &structureWrite = structureWrites.emplace_back(
+                makeStruct<VkWriteDescriptorSetAccelerationStructureKHR>(VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR));
+            structureWrite.accelerationStructureCount = 1;
+            structureWrite.pAccelerationStructures = &w.structure;
+            write.pNext = &structureWrite;
+        }
         else
             write.pImageInfo = &w.image;
         vkWrites.push_back(write);

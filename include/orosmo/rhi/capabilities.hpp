@@ -46,9 +46,17 @@ struct Capabilities
     bool spirvShaders = false; // ShaderLanguage::kSpirv accepté
     bool shaderFloat64 = false; // `double` dans les shaders (OpenGL 4.0+, Vulkan shaderFloat64)
 
-    // Capacités optionnelles réservées (RHI-18) : `false` tant que non implémentées.
+    // EXT-03 (M10 bis L1) : ray queries matérielles (GLSL GL_EXT_ray_query, compute et fragment) et structures d'accélération
+    // (BLAS, TLAS). Vrais seulement sur Vulkan, avec `DeviceDesc::enableRayQuery` et les extensions présentes ; toujours faux sur
+    // OpenGL et Metal. Les limites valent 0 sans la capacité.
     bool rayQuery = false;
     bool accelerationStructure = false;
+    std::uint32_t maxAccelerationStructureInstances = 0;  // instances d'une TLAS
+    std::uint64_t maxAccelerationStructurePrimitives = 0; // triangles d'une BLAS
+    std::uint64_t maxAccelerationStructureGeometries = 0; // géométries d'une BLAS
+
+    // Capacités optionnelles réservées (RHI-18) : `false` tant que non implémentées. `bufferDeviceAddress` reste faux même quand
+    // Vulkan l'active pour les structures d'accélération : le RHI n'expose pas d'adresse de tampon.
     bool bindless = false;
     bool meshShader = false;
     bool bufferDeviceAddress = false;
