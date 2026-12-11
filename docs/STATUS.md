@@ -463,6 +463,39 @@ et `sampleIrradianceVolume` (cas « Volume sampling » : échantillon sur une so
 positif. Tests relancés : `renderer/probe-volume` 9 / 9, `renderer/gi/gpu` 4 / 4, `*M10-L6*` 2 / 2, `renderer/ssr*` 9 / 9 (Vulkan et
 OpenGL) ; `make check` vert.
 
+## M10 lot L7c-6 : rendu des lightmaps, fichier « OGBL » v2 (REN-16, A138)
+
+Branche `feat/M10-L7c6-rendu` (base : L7c-5, `feat/M10-L7c5-debruitage`), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6 (Xe KMD),
+Intel Arc partagé, OpenGL 4.6 et Vulkan 1.3. Sixième des 7 sous-lots des lightmaps : cuisson de bout en bout, fichier et rendu,
+**dans le renderer seulement** (ni `Application`, ni API simple, ni `orosmo bake` : L7c-7, G1060). **REN-16 reste Partiel.**
+Limites : G1060 à G1069. Aucune question nouvelle (A141 non utilisée ; choix noté en G1069).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Cuisson de bout en bout | Fait | `bakeLightmaps(LightmapBakeInput, tracer, tasks, report)` → `LightmapData` (`include/orosmo/renderer/lightmap.hpp`, `src/renderer/lightmap/lightmap_bake.cpp`) : atlas → G-buffer → traceur → `finishLightmap` → pages RGBA16F (`lightmapHalf`) ; cas « bakeLightmaps errors » : aucune instance, `lightRoles` d'une autre longueur, réglages hors bornes (`kInvalidArgument`), plus de 255 pages (`kOutOfRange`) ; cas « half floats » : les 31 744 demi-flottants finis positifs font l'aller-retour, arrondi au plus proche pair |
+| Baked, Mixed, Realtime dans les texels | Fait | cas « a Baked light gives direct and bounces… » : sous la lumière, Baked 0,174 / 0,162 / 0,162 (direct 0,160 + rebonds rouges du mur), Mixed 0,0143 / 0,0018 / 0,0018 (rebonds seuls), Realtime 0 ; Baked = Mixed + direct seul à 0,084 % près sur 1 427 texels |
+| Fichier « OGBL » v2 | Fait | `encodeBakedLighting` (conteneur de `core/container.hpp`, sections `OGIV`, `OGIR`, `LMPG`, `LMOB`, `SCNH` ; `LMDR` réservée), `decodeBakedLighting` (v1 et v2), `encodeBakedLightingV1`, `BakedLighting::lightmaps` (`include/orosmo/renderer/baked_lighting.hpp`, `src/renderer/baked_lighting.cpp`, `docs/FORMATS.md`) ; `tests/renderer/baked_lighting_tests.cpp`, cas « M10-L7c6 OGBL v2… » : aller-retour (pages, objets, empreinte), **mêmes octets** à deux écritures, CRC faux et fichier tronqué refusés (`kParse`), `minReader` plus récent (`kVersionMismatch`), section inconnue obligatoire (`kUnsupported`) ou optionnelle (ignorée), sections de lightmap dépareillées (`kParse`) ; cas « OGBL file… » de L7 adapté : un fichier v1 (`encodeBakedLightingV1`) est relu et ses erreurs refusées comme avant |
+| Plugin `LightmapFeature` | Fait | `include/orosmo/renderer/lightmap_feature.hpp`, `src/renderer/lightmap_feature.cpp` : `sampler2DArray` RGBA16F au groupe 0, liaison 11 (`kLightmapBinding`), `setData`, `clear`, `setEnabled`, `assign(mesh, objet)` ; `ModelBlock` 208 → 224 octets (`kModelBlockSize`, `Mesh::setLightmap` : `lightmapScaleOffset`, page + 1 dans les bits 24 à 31 de `info.y`) ; variante `OROSMO_LIGHTMAP` par dessin (`RenderFeature::lightmapShaderDefines`, `SceneRenderer::lightmapShaderDefines`, `Mesh::setLightmapProgram`) |
+| Shaders, Vulkan et OpenGL | Fait | `shaders/rhi/lightmap.glsl` (`orosmoLightmap`), `mesh.vert`, `mesh_textured.vert`, `mesh_pbr.vert`, `mesh.frag`, `mesh_pbr.frag`, `ibl.glsl` (`iblShadeSpecular`) ; cas « Baked light: static objects read their lightmap… » : pixel = albédo × `sampleLightmap` (référence CPU), **écart 0 / 255** sur 5 points, maillages par défaut et PBR, OpenGL et Vulkan ; ombre cuite du bloc visible, lumière Baked éteinte en temps réel |
+| Mixed : rebonds cuits, direct en temps réel | Fait | cas « Mixed light… » : pixel = image du direct seul + albédo × lightmap, écart **1 / 255** (OpenGL et Vulkan) ; lumière Realtime : absente de la lightmap, présente à l'écran |
+| Jamais les deux sur un pixel | Fait | cas « never both on one pixel » : ambiante 0,5 et grille de sondes uniforme 0,5 chargées ; sol avec lightmap : 49 / 255 avec ou sans la grille (102 avec la grille seule) ; le bloc sans UV2 lit la grille |
+| Repli sur empreinte différente | Fait | `lightmapSceneFingerprint`, `lightmapFingerprintMismatch`, `applyLightmaps` ; cas « fallback » : objet déplacé → `false`, **un** avertissement (pas de second au deuxième appel), lumières intactes, image = celle sans lightmap ; cas « scene fingerprint » (CPU) : maillage, compteurs, échelle, déplacement refusés ; dernier bit de la transformation ou zéro négatif acceptés |
+| Sans lightmap, image inchangée | Fait | cas « without lightmaps the image does not change by one byte » : sans plugin, plugin vide, données chargées sans `setLightmap`, plugin désactivé, après `clear` : **mêmes octets** que l'image d'avant (OpenGL et Vulkan) ; `SceneRenderer::lightmapShaderDefines()` vide sans données |
+| Du fichier à l'écran | Fait | cas « OGBL v2 file to screen » : cuisson, `saveBakedLighting`, `loadBakedLighting`, `applyLightmaps`, rendu : même image que sans le fichier ; fichier de 131 488 octets (1 page de 128) |
+| Validation | Fait | 0 erreur des couches de validation Vulkan et de `GL_KHR_debug`, vérifié dans chaque cas de `renderer/lightmap/gpu` |
+| Déterminisme (règle 9) | Fait | cas « determinism » : mêmes octets deux fois, avec 1 ou N threads, somme figée `0x13f11160c26754a1` (Linux x64 ; les autres plateformes par la CI, G1068) ; `tools/check_deterministic_math.py` OK |
+| Coût | Mesuré | salle de test en 512 × 512, page de 256 (fichier 524 704 octets, cuisson 86 ms sur 8 threads, machine chargée) : **1,80 ms par image avec lightmaps contre 1,83 ms** avec la même lumière en temps réel sans lightmap en OpenGL, **1,33 contre 1,34 ms** en Vulkan (indicatif : une lecture de texture remplace une lumière ponctuelle) |
+| Images avant / après | Fait | `OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -tc='*M10-L7c6 OGBL v2 file to screen*'` : `m10-l7c6-avant-temps-reel-<backend>.png` (lumière en temps réel, sans ombre) et `m10-l7c6-apres-lightmaps-<backend>.png` (lumière Baked : ombre du bloc et rouge du mur sur le sol), même caméra |
+| Documentation | Fait | `src/renderer/README.md` (« Lightmaps : cuisson, fichier et rendu »), `docs/FORMATS.md` (« OGBL » v2), `docs/02` (REN-16), G1060 à G1069 (G970, G976, G1037, G1055 mis à jour) ; site : `guides/rendu-3d/eclairage-precalcule.md`, `interne/renderer.md`, `reference/formats.md`, `reference/en-tetes.md` ; `npm run etat`, `npm run build` (114 pages), `check-links`, `check-anchors`, `check-extraits` verts |
+
+Commandes (Linux) : construit sous le verrou (`make -j14 demo-test TEST_ARGS=--no-run=true`, sans avertissement) ; tests exécutés à
+part : `apps/demo/bin/tests/tests -tc='*M10-L7c6*'` : **13 / 13 cas** (33 753 assertions) ;
+`-ts='lightmap/*,renderer/lightmap/gpu,renderer/baked-lighting*'` : **55 / 55 cas** (412 138 assertions) ; `make check` vert
+(388 fichiers, 0 violation de couche, 0 infraction d'isolation, 174 en-têtes autonomes, `check_deterministic_math` OK).
+Suite complète, ASan + UBSan : non lancés en local (la CI les fait).
+
+Démo : pas de commande de démo (rien n'est branché à l'application, G1060) ; les images ci-dessus viennent du test.
+
 ## M15 : site vitrine et documentation (A78, A114)
 
 Branche `feat/M15-site` (depuis `feat/API-28-29-integration`), 2026-12-04. Linux, Node 24.20.0, npm 11.19.0, Docker,
