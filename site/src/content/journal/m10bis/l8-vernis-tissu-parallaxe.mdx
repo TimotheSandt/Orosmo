@@ -22,7 +22,7 @@ Lot en relecture vers `milestone/M10bis`. Il dessine enfin trois des matériaux 
 Trois extensions du matériau PBR passent des données à l'écran, avec les noms de glTF (ceux qu'exporte Blender) :
 
 - le **vernis** (*clearcoat*, `KHR_materials_clearcoat`) : une couche transparente et brillante par-dessus la surface, comme une carrosserie ou un bois laqué. Elle reflète 4 % de la lumière de face, davantage en vue rasante, et assombrit d'autant ce qui est dessous ;
-- le **reflet de tissu** (*sheen*, `KHR_materials_sheen`) : l'éclat doux du velours, surtout visible sur les bords de l'objet. Le modèle est celui de la spécification (distribution « Charlie » d'Estevez et Kulla) ; la part de lumière que le tissu prend à la base est donnée par une formule ajustée sur l'intégrale exacte (écart au plus 0,033), sans table précalculée ;
+- le **reflet de tissu** (*sheen*, `KHR_materials_sheen`) : l'éclat doux du velours, surtout visible sur les bords de l'objet. Le modèle est celui de la spécification (distribution « Charlie » d'Estevez et Kulla) ; la part de lumière que le tissu prend à la base est donnée par une formule ajustée sur l'intégrale exacte (écart au plus 0,04, 0,032 mesuré), sans table précalculée ;
 - le **relief simulé** (*parallax occlusion mapping*) : à partir d'une carte de hauteur, le shader cherche où le regard touche le relief et lit les textures à cet endroit. La surface reste plate, mais les briques du fond cachent leurs joints.
 
 Les deux couches reçoivent toutes les lumières, l'environnement (IBL), l'éclairage global et les *lightmaps*, comme la base. Un matériau qui n'utilise aucune de ces extensions garde exactement le même shader : les captures de la démo sont identiques à l'octet près.
