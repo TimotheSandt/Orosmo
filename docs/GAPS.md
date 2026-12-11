@@ -188,7 +188,7 @@ Issues de M00 (G1 à G15, conservées) et de l'audit.
 | G5 | Cycles entre modules | `Graphics` ↔ `UI` ↔ `Profiler` (règle 5). | M1 / M2 (proposé) |
 | G6 | `UI.h`, `PresentationController.h` | Aucun fichier ne les inclut ; conservés ; usage à trancher à l'implémentation de l'UI. | M3 (UI) |
 | G7 | Module `Benchmark` | Repris de `dev` sans test ni validation. | À décider |
-| G8 | Dépendances non épinglées | `vcpkg.json` sans `builtin-baseline` ; apt selon distribution. | M0 |
+| G8 | Dépendances non épinglées | **vcpkg traité** (`chore/ci-vitesse`, 2026-12-11) : `vcpkg.json` porte `builtin-baseline` (`ef452ad5`), la CI et l'installation locale clonent vcpkg à ce commit (`tools/vcpkg-bootstrap.sh`). Reste : apt selon la distribution (versions de l'image `ubuntu-24.04` de GitHub). | M0 |
 | G9 | Tests | Framework maison, pas de CI de tests, pas d'ASan/UBSan, release seulement. | M0 |
 | G10 | Licence | Aucun `LICENSE` (Apache-2.0 probable) ; licence de Roboto à documenter. | Décision de l'auteur |
 | G11 | Référence visuelle | Pas de capture de référence ; parité Vulkan/OpenGL non mesurée. | M0 / M2 |
@@ -1296,6 +1296,16 @@ G1079 (G1078 et G1079 non utilisés ; G1077 : fusion avec L7d).
 
 Mis à jour : G1060 (traité), G1062 (ordre : G1070), G1065 (la cuisson bloque une image ; pas de progression), G1005, G1025, G1036,
 G970. Fusion avec L7d (G1045 à G1049) : G1077.
+
+## Ajouts de la CI rapide (`chore/ci-vitesse`, PR #119) (G1085 à G1089)
+
+| ID | Sujet | Détail | Jalon |
+| --- | --- | --- | --- |
+| G1085 | CI : contrôles requis d'une matrice sautée | Constaté sur la PR #115 (docs seulement) : un job à matrice sauté par sa condition (`other-platforms`) apparaît sous le nom brut « ${{ matrix.name }} (build, tests) », pas sous « Windows x64 (MinGW) (build, tests) » ni « macOS arm64 (build, tests) » qu'exigent les rulesets ; une PR « docs only » ne satisfait donc peut-être pas ces deux contrôles (fusion par contournement de l'admin ?). Non corrigé (renommer ou sortir ces jobs de la matrice touche les rulesets) ; à vérifier par l'auteur. | Décision de l'auteur |
+| G1086 | CI : première PR d'un jalon, ccache partiel du job Linux x64 | `cache-warmup.yml` compile sur le jalon `all-debug` et l'exécutable des tests de chaque variante, pas ce que compilent `make e2e-init` et `make demo-capture` (paquet, exemples) : au premier run d'une PR, ces compilations manquent ccache (au second, l'entrée de la PR les a). | Plus tard |
+| G1087 | CI : Linux arm64 reste d'un seul tenant | Build puis `make demo-test` complet (33 min de tests le 2026-12-11) : c'est le job le plus long des PR. Prévu : arm64 seulement sur `dev` et `main` (décision de l'auteur, après la fusion des lightmaps), ou le même découpage que Linux x64. | Après les lightmaps |
+| G1088 | CI : cache apt jamais rafraîchi | La clé des `.deb` est le hachage de `.github/apt-packages.txt` : quand l'image `ubuntu-24.04` passe à des paquets plus récents, les `.deb` en cache ne servent plus et sont retéléchargés à chaque run, sans nouvelle sauvegarde, tant que la liste ne change pas. | Plus tard |
+| G1089 | CI : archives vcpkg d'anciennes versions | Quand la clé exacte manque (nouvelle baseline, nouveau port), les archives de la version précédente sont restaurées (`restore-keys`) puis sauvées avec les nouvelles : le dossier grossit à chaque montée de version (rien ne retire les archives inutilisées). Vider en supprimant l'entrée (`gh cache delete`) si elle dépasse ~500 Mo. | Plus tard |
 
 ## Ajouts de M10 lot L7c-8, lightmaps des modèles glTF (G1090 à G1094)
 
