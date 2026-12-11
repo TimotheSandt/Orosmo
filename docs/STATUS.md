@@ -257,7 +257,8 @@ ciblés verts (`shadows-pcss` 4 cas, `M10-L4` API simple, options de la démo) e
 
 Branche `feat/M10-L6b-sondes-hybrides` (depuis `milestone/M10`, L1 à L8 compris), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6
 (Xe KMD), Intel Arc **partagé** (une autre compilation tournait : temps indicatifs), OpenGL 4.6 et Vulkan 1.3. Réponses de l'auteur
-à A136 (points 4 à 7) du 2026-12-10. **REN-15 : reste Partiel, à valider.** Limites : G995 à G999 (G960 à G966 mis à jour).
+à A136 (points 4 à 7) du 2026-12-10 ; ajout d'architecture `RenderFeature::observeScene` / `lightingRevision` (règle 7)
+**accepté** par l'auteur le 2026-12-11. **REN-15 : reste Partiel, à valider.** Limites : G995 à G999 (G960 à G966 mis à jour).
 
 | Fonction | État | Preuve |
 | --- | --- | --- |
