@@ -693,6 +693,7 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
                 return makeError(ErrorCode::kInvalidArgument, "Invalid value for --shadows (expected on or off)");
             }
             options.shadows = *value == "on";
+            options.shadowsGiven = true;
         }
         else if (matchOption("--shadow-quality", value))
         {
@@ -830,6 +831,9 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
             {options.antiAliasing != orosmo::renderer::AntiAliasingMode::kNone, "--aa"},
             {options.debugView != orosmo::renderer::DebugView::kNone, "--debug-view"},
             {options.transparentShadow.has_value(), "--transparent-shadow"},
+            {options.freezeFrustum, "--freeze-frustum"},
+            {options.lighting != LightingMode::kForward, "--lighting"},
+            {options.shadowsGiven && !options.shadows, "--shadows off"}, // la scène a toujours ses ombres
             {!options.hoverId.empty() || !options.clickId.empty() || !options.focusId.empty(), "--hover, --click and --focus"},
         };
         for (const auto &[given, flag] : courtyardOnly)
