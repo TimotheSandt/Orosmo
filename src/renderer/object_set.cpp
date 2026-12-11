@@ -52,7 +52,7 @@ core::Result<ObjectId> ObjectSet::add(const ObjectDesc &desc)
         slots_.push_back({});
     }
     slots_[slot].dense = static_cast<std::uint32_t>(objects_.size());
-    objects_.push_back({desc.lodMeshes, desc.material, desc.lodSettings, desc.localBounds, desc.transform, desc.color, slot});
+    objects_.push_back({desc.lodMeshes, desc.material, desc.lodSettings, desc.localBounds, desc.transform, desc.color, slot, desc.objectId, {}});
     worldBounds_.push_back(desc.localBounds.transformed(desc.transform));
     slots_[slot].changed = ++changeCounter_;
     structureDirty_ = true;
@@ -155,7 +155,7 @@ std::optional<ObjectView> ObjectSet::objectAtSlot(std::uint32_t slot) const noex
     }
     const std::uint32_t dense = slots_[slot].dense;
     const Object &object = objects_[dense];
-    return ObjectView{object.lodMeshes, object.material, object.lodSettings, worldBounds_[dense], object.transform, object.color};
+    return ObjectView{object.lodMeshes, object.material, object.lodSettings, worldBounds_[dense], object.transform, object.color, object.objectId, slots_[slot].generation};
 }
 
 VisibilityStats ObjectSet::prepare(const CullView &view, InstanceBatchBuilder &out, const VisibilityOptions &options)
@@ -199,7 +199,7 @@ VisibilityStats ObjectSet::prepare(const CullView &view, InstanceBatchBuilder &o
     out.reserve(visible_.size());
     for (const std::uint32_t index : visible_)
     {
-        const Object &object = objects_[index];
+        Object &object = objects_[index];
         if (!options.skipSlots.empty() && std::binary_search(options.skipSlots.begin(), options.skipSlots.end(), object.slot))
         {
             continue;
@@ -224,12 +224,27 @@ VisibilityStats ObjectSet::prepare(const CullView &view, InstanceBatchBuilder &o
         {
             ++stats.crossFades;
         }
+        // M10 bis L10 : modèle de l'image précédente (suivi seulement pour les objets produits, comme un maillage dessiné).
+        const bool tracked = options.motionFrame != 0;
+        if (tracked)
+        {
+            object.track.advance(object.transform, options.motionFrame);
+        }
         for (std::uint8_t i = 0; i < selection.count; ++i)
         {
             const LodDraw &draw = selection.draws[i];
             // REN-35 : la couleur de l'instance devient celle de son niveau de détail (mode « lod »).
             const glm::vec4 color = options.lodColors ? glm::vec4(lodDebugColor(draw.level), object.color.a) : object.color;
-            out.add({object.lodMeshes[draw.level], object.material}, object.transform, color, draw.dither);
+            const InstanceKey key{object.lodMeshes[draw.level], object.material};
+            if (tracked || object.objectId != 0)
+            {
+                out.add(key, makeGpuInstance(object.transform, color, draw.dither),
+                        InstanceAovData{.previousModel = object.track.previousWorld, .objectId = object.objectId, .hasPrevious = tracked});
+            }
+            else
+            {
+                out.add(key, object.transform, color, draw.dither);
+            }
             ++stats.instances;
         }
     }

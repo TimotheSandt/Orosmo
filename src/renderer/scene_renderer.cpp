@@ -837,10 +837,7 @@ core::Result<> SceneRenderer::drawMeshWith(Mesh &mesh, bool wireframe, bool reso
     {
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::drawMesh: the mesh is empty or has no graphics program");
     }
-    // Vecteurs de mouvement : l'historique du modèle n'est suivi que si l'AOV existe (sinon l'envoi est celui d'avant).
-    const TransformHistory history = aovActive_.has(Aov::kMotion)
-                                               ? TransformHistory{frameIndex_ + 1, hasPreviousFrame_ ? previousCameraOrigin_ : cameraOrigin_}
-                                               : TransformHistory{};
+    const TransformHistory history = motionHistory();
     // Bloc calculé côté CPU seulement : la tranche de l'image (anneau) le porte au GPU ; le tampon propre du maillage n'est plus
     // réécrit à chaque image (Mesh::uploadTransform le met à jour pour qui le lit lui-même).
     if (auto r = mesh.prepareTransform(cameraOrigin_, history); !r)
@@ -929,7 +926,14 @@ core::Result<SceneDrawInfo> SceneRenderer::sceneDrawInfo() const
     {
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::sceneDrawInfo: no frame is open");
     }
-    return SceneDrawInfo{sceneTarget_.info().colorFormats, rhi::Format::kD32Float, cameraOrigin_};
+    return SceneDrawInfo{sceneTarget_.info().colorFormats, rhi::Format::kD32Float, cameraOrigin_, aovActive_, resolvedDefines_, motionHistory(), debugView_};
+}
+
+TransformHistory SceneRenderer::motionHistory() const noexcept
+{
+    // Vecteurs de mouvement : l'historique du modèle n'est suivi que si l'AOV existe (sinon l'envoi est celui d'avant).
+    return aovActive_.has(Aov::kMotion) ? TransformHistory{frameIndex_ + 1, hasPreviousFrame_ ? previousCameraOrigin_ : cameraOrigin_}
+                                        : TransformHistory{};
 }
 
 core::Result<> SceneRenderer::drawCustom(SceneDrawCallback draw)
