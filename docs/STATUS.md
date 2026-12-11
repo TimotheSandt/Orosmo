@@ -36,7 +36,9 @@ Mis à jour pour le site du jalon M15 (vitrine « Argile », 2026-12-04, `feat/M
 
 Branche `feat/M10bis-L1-rhi-ray-query` (depuis `milestone/M10bis` = `milestone/M10` à `fb2b4b9c`), 2026-12-10. Linux x64,
 g++ 13.3, Mesa 26.1.6 : Intel Arc (MTL, ANV) et lavapipe (llvmpipe, LLVM 20.1.2), Vulkan 1.3 ; OpenGL 4.6. Périmètre : lot L1 de la
-proposition de M10 bis (questions A139, réponses en attente : noms et choix réversibles avant la PR). Ray queries seulement (Q11).
+proposition de M10 bis (questions A139 : **toutes les recommandations acceptées par l'auteur le 2026-12-11**, dont Q10, Q11 et les choix (a) à (e) du lot ;
+mise à jour de `docs/03` §14 appliquée ; `milestone/M10bis` (L2, L3, L4, L6 et synchronisations de M10) fusionné dans la branche le
+2026-12-11). Ray queries seulement (Q11).
 
 | Fonction | État | Preuve |
 | --- | --- | --- |
@@ -50,8 +52,8 @@ proposition de M10 bis (questions A139, réponses en attente : noms et choix ré
 | SPIR-V 1.4 par shader | Fait | `src/rhi/shader_compiler.cpp` `usesRayQuery`, `baseOptions` (Vulkan 1.2 / SPIR-V 1.4 seulement si le source prétraité active `GL_EXT_ray_query`), `ShaderReflection::rayQuery` ; cas « EXT-03: only shaders with GL_EXT_ray_query target SPIR-V 1.4… » (1.4 pour le shader à ray queries, 1.3 pour l'autre, même résultat par `ShaderCache`) ; `createShaderFromCompiled` refuse un shader à ray queries sans la capacité |
 | Aucun changement sans la demande | Fait | `DeviceDesc::enableRayQuery` faux par défaut : `createLogicalDevice` active les mêmes extensions et `createAllocator` les mêmes drapeaux qu'avant ; aucun shader du dépôt n'active `GL_EXT_ray_query` (`grep`), donc tous gardent la même cible (SPIR-V 1.3) et la même traduction GLSL 430 ; `kCacheVersion` inchangé. Suites `rhi*` : 120 / 120 cas (16 203 assertions) |
 | Capacités | Fait | `Capabilities::rayQuery`, `accelerationStructure`, `maxAccelerationStructureInstances`, `…Primitives`, `…Geometries` (Vulkan, avec la demande) ; `bufferDeviceAddress` reste faux (non exposé). CI sans le support (Mesa trop ancien) : les cas Vulkan s'arrêtent avec « Skipped (no hardware ray query on …) », même sous `ENGINE_TEST_REQUIRE_GPU` |
-| Tests et contrôles | Fait | `apps/demo/bin/tests/tests -ts='rhi/raytracing,rhi/vulkan/raytracing,rhi/opengl/raytracing'` : 9 / 9 cas (11 971 assertions) ; `make check` vert (couches, isolation des API, en-têtes autonomes). Suite complète et ASan : CI |
-| Documentation | Fait | `src/rhi/README.md` et `src/rhi/vulkan/README.md` (« Structures d'accélération »), `docs/RHI.md`, `docs/ADD_A_BACKEND.md`, proposition marquée dans `docs/03` §14, `docs/02` EXT-03 → Partiel (`site/src/data/etat.json` régénéré), `docs/QUESTIONS.md` A139, `docs/GAPS.md` G1015 à G1019 ; site : `interne/rhi.md` (« Ray queries et structures d'accélération »), `guides/application/peripherique.md`, `interne/ajouter-un-backend.md`, `projet/etat.md` |
+| Tests et contrôles | Fait | `apps/demo/bin/tests/tests -ts='rhi/raytracing,rhi/vulkan/raytracing,rhi/opengl/raytracing'` : 9 / 9 cas (11 971 assertions) ; `make check` vert (couches, isolation des API, en-têtes autonomes). Après la fusion de `milestone/M10bis` (2026-12-11) : `make all-debug` et la construction des tests sans avertissement (`-Werror`), mêmes 9 / 9 cas, `-ts='rhi*'` 120 / 120 cas (16 203 assertions), validation Vulkan à 0, `make check` vert. Suite complète et ASan : CI |
+| Documentation | Fait | `src/rhi/README.md` et `src/rhi/vulkan/README.md` (« Structures d'accélération »), `docs/RHI.md`, `docs/ADD_A_BACKEND.md`, `docs/03` §14 mis à jour (A139 Q10 et choix (e), acceptés le 2026-12-11), `docs/02` EXT-03 → Partiel (`site/src/data/etat.json` régénéré), `docs/QUESTIONS.md` A139, `docs/GAPS.md` G1015 à G1019 ; site : `interne/rhi.md` (« Ray queries et structures d'accélération »), `guides/application/peripherique.md`, `interne/ajouter-un-backend.md`, `projet/etat.md` |
 | Repli logiciel, `RayTracingScene`, guide d'addon | Absent (lot L7) | `docs/05` EXT-03 ; G1019 |
 
 ## M10 bis lot L6 : petits restes du rendu (REN-19, REN-05, G159, G166)
