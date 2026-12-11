@@ -623,4 +623,61 @@ TEST_SUITE("app/simple/gpu")
             fs::remove_all(file.parent_path(), ec);
         }
     }
+
+    // Fusion de L7c-7 et L7d (G1077) : les keyframes sont des sondes seules, même si des objets contribuent.
+    TEST_CASE("M10-L7c7 keyframed bake of a scene whose objects contribute : the keyframes are probes only (no lightmap baked, "
+              "no lightmap read), the objects read the probes")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(rhi::toString(backend)));
+            const fs::path file = bakedFileFor(backend, "path_contribute");
+            std::error_code ec;
+            for (int k = 0; k < kKeyframesL7d; ++k)
+                fs::remove(rd::bakedKeyframePath(file, static_cast<std::uint32_t>(k)), ec);
+            const auto scene = [file](Scene &s)
+            {
+                Entity lamp = pathScene(s, file.string(), "", {});
+                ProbeL7 &probe = static_cast<ProbeL7 &>(s);
+                probe.cube({.position = {1.0f, 0.5f, 0.0f}, .size = {1.0f, 1.0f, 1.0f}, .color = Color::white}).setContributeGI();
+                return lamp;
+            };
+            {
+                DrivenL7 d(backend, true);
+                d.game.enableBakedLighting();
+                d.steps().start = [scene](Scene &s) { (void)scene(s); };
+                d.start();
+                int frames = 0;
+                while (d.step() && frames < 900)
+                    ++frames;
+                CHECK(frames < 900);
+                CHECK_FALSE(d.application->bakingLighting());
+                CHECK(d.application->device().validationErrorCount() == 0);
+                CHECK(d.game.error().empty());
+            }
+            CHECK_FALSE(fs::exists(file));
+            for (int k = 0; k < kKeyframesL7d; ++k)
+            {
+                auto keyframe = rd::loadBakedLighting(rd::bakedKeyframePath(file, static_cast<std::uint32_t>(k)));
+                REQUIRE(keyframe.has_value());
+                CHECK(keyframe->volume.has_value());
+                CHECK_FALSE(keyframe->lightmaps.has_value());
+            }
+            {
+                DrivenL7 d(backend, false);
+                d.game.enableBakedLighting();
+                Entity lamp;
+                d.steps().start = [scene, &lamp](Scene &s) { lamp = scene(s); };
+                d.start();
+                lamp.setPathPosition(0.25f);
+                (void)d.picture();
+                CHECK(d.application->bakedKeyframes() == static_cast<std::uint32_t>(kKeyframesL7d));
+                CHECK(d.application->lightmaps() == nullptr); // aucune lightmap lue : les sondes
+                CHECK(d.application->device().validationErrorCount() == 0);
+                CHECK(d.game.error().empty());
+            }
+            fs::remove_all(file.parent_path(), ec);
+        }
+    }
 }

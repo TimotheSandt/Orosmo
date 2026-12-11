@@ -1468,6 +1468,17 @@ core::Result<std::vector<std::uint32_t>> Application::loadBakedLighting(const st
     auto data = renderer::loadBakedLightingKeyframes(file, keyframes);
     if (!data)
         return std::unexpected(data.error());
+    // M10 L7c-7 × L7d (G1077) : les keyframes sont des sondes seules. Des lightmaps dans un fichier de keyframe (écrit à la main
+    // ou renommé) ne sont pas lues : une lightmap ne suit pas une lumière qui bouge.
+    std::size_t withLightmaps = 0;
+    for (renderer::BakedLighting &keyframe : *data)
+    {
+        withLightmaps += keyframe.lightmaps ? 1u : 0u;
+        keyframe.lightmaps.reset();
+    }
+    if (withLightmaps > 0)
+        LOG_WARNING("loadBakedLighting: ", withLightmaps, " keyframe file(s) of ", file.string(),
+                    " hold lightmaps: not read (keyframes are probes only)");
     if (s.gi == nullptr)
     {
         renderer::GiSettings frozen;
@@ -1482,6 +1493,11 @@ core::Result<std::vector<std::uint32_t>> Application::loadBakedLighting(const st
     auto ids = renderer::applyBakedLighting(*s.gi, &s.system->lights(), first);
     if (!ids)
         return makeError(ids.error().code, file.string() + ": " + ids.error().message);
+    if (s.lightmaps != nullptr) // M10 L7c-7 : les lightmaps d'un fichier d'avant ne sont plus lues (repli sur les sondes)
+    {
+        s.lightmaps->clear();
+        detail::clearLightmapIndices(*s.system);
+    }
     s.keyframes = std::move(*data);
     s.keyframeProbes = *ids;
     s.blended = std::move(first);
@@ -1602,6 +1618,14 @@ core::Result<> Application::bakeLighting(const std::filesystem::path &file, cons
     if (light->lightMode == renderer::LightBakeRole::kNone)
         return makeError(ErrorCode::kInvalidArgument,
                          "bakeLighting: the light of the path is Realtime: nothing of it is baked (make it Baked or Mixed)");
+    // M10 L7c-7 × L7d (G1077) : un keyframed bake ne cuit que les sondes ; les objets qui contribuent n'ont pas de lightmap
+    // (ils lisent les sondes, comme sans `setContributeGI`).
+    s.lightmapJob.reset();
+    s.lightmapGeometries.prune(s.resources);
+    const std::size_t receivers = detail::gatherLightmapContributors(*s.system, s.resources, s.lightmapGeometries).receivers;
+    if (receivers > 0)
+        LOG_WARNING("bakeLighting: a light on a path: the keyframes are probes only, ", receivers,
+                    " object(s) that contribute get no lightmap (they read the probes)");
     s.bakePath = path;
     s.bakePathSettings = settings;
     s.bakePathSettings.startEmpty = true; // keyframes indépendantes l'une de l'autre
