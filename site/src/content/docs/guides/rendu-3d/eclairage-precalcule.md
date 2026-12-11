@@ -119,7 +119,48 @@ noire : la lumière rebondie du sol l'éclaire maintenant, et la couleur du mur 
   jeu le voit au chargement, écrit **un** avertissement et n'utilise pas les lightmaps (repli sur les sondes ou le temps réel).
 
 Les cubes, sphères et plans contribuent, avec ou sans texture ; un groupe le fait pour tous ses objets :
-`group("decor").setContributeGI()`. Chaque objet qui contribue est dessiné seul, avec son propre maillage (et ses UV2).
+`group("decor").setContributeGI()`. Chaque forme qui contribue est dessinée seule, avec son propre maillage (et ses UV2).
+
+### Un modèle glTF qui contribue
+
+Un modèle fixe (un bâtiment, une caisse, un meuble) contribue comme une forme. Il lui faut des UV2 : celles de son fichier
+(`TEXCOORD_1`, dépliées dans Blender par exemple), ou celles que le moteur génère quand on le demande avec
+`generateLightmapUvs`, le « Generate Lightmap UVs » de l'import d'un modèle dans Unity.
+
+```cpp
+model("props/caisse.glb", {.position = {0.2f, 0.35f, 1.6f}, .generateLightmapUvs = true}).setContributeGI();
+```
+
+Pour un objet décrit par un fichier, c'est le fichier qui le demande, et le code ne change pas :
+
+```json
+{ "version": 1, "mesh": "caisse.glb", "generateLightmapUvs": true }
+```
+
+```cpp
+object("props/caisse").setContributeGI();
+```
+
+![L'atelier avec une caisse en modèle glTF, lightmaps chargées : la caisse est éclairée par sa lightmap et son ombre cuite tombe sur le sol](../../../../assets/journal/m10/l7c8-atelier-modele-apres.webp)
+
+L'atelier avec une caisse en modèle glTF qui contribue (Vulkan ; OpenGL donne la même image).
+
+Ce qu'il faut savoir :
+
+- **Chaque maillage du modèle a sa lightmap.** Un modèle fait de plusieurs maillages, ou d'un même maillage posé à plusieurs
+  endroits par ses nœuds, a une place par maillage dessiné. Deux objets du même fichier ont chacun les leurs : la lumière n'est
+  pas la même à deux endroits.
+- **Modèles fixes seulement.** Un modèle dont le fichier a un squelette (*skin*) ou une animation est refusé, avec un message :
+  une lightmap est cuite pour un objet qui ne bouge pas.
+- **Sans UV2**, un modèle qui contribue fait quand même de l'ombre et renvoie la lumière dans la cuisson, mais il ne reçoit pas
+  de lightmap ; `setContributeGI()` le dit dans le journal.
+- **Où les UV2 sont générées.** Avec `model(...)` : à chaque lecture du fichier (le dépliage prend du temps sur un gros
+  maillage). Avec un fichier d'objet : une fois, par `orosmo build-assets`, et gardées dans le `.asset` ; en développement, à la
+  lecture des sources.
+- **Cuire avec les fichiers que le jeu lira.** Le maillage compilé d'un `.asset` n'a pas ses sommets dans le même ordre que sa
+  source. Le fichier d'éclairage vérifie la géométrie : des lightmaps cuites avec les sources d'un fichier d'objet ne sont pas
+  lues par la version finale (repli, un avertissement). Les modèles lus par `model("x.glb")` et les formes ne sont pas concernés.
+- Les réglages par objet ci-dessous valent pour chaque maillage du modèle.
 
 **Réglages par objet** (noms d'Unity) :
 
@@ -281,7 +322,9 @@ Avec la façade `Application`, rien à écrire de plus : `bakeLighting` cuit aus
 
 - Sondes : pas d'ombre nette cuite, une lumière `Baked` donne une lumière douce, basse fréquence. Pour l'ombre nette : les
   lightmaps.
-- Lightmaps : formes seulement (cubes, sphères, plans) ; les modèles (glTF) ne contribuent pas encore. La texture d'un objet
+- Lightmaps : formes et modèles glTF fixes ; pas les modèles animés, ni un autre niveau de détail que le modèle de base.
+  `orosmo bake` lit les sources : les lightmaps d'un modèle décrit par un fichier d'objet ne sont pas lues par la version
+  finale, qui lit le `.asset`. Un modèle qui ne reçoit pas de lightmap ne lit pas non plus la grille de sondes. La texture d'un objet
   rebondit avec sa couleur moyenne ; le ciel cuit est l'ambiante (pas l'image d'environnement). Un objet créé après le chargement
   n'a pas de lightmap. Ni dessins instanciés, ni foules, ni objets transparents ; pages RGBA16F sans compression.
 - Une sphère est hachée au bit près : un fichier cuit sous Linux peut être refusé sous Windows ou macOS (repli propre) ; recuire

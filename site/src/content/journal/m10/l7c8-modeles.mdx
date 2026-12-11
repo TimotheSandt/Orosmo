@@ -1,0 +1,99 @@
+---
+title: "M10 · L7c-8 : les lightmaps des modèles glTF"
+description: "Sous-lot 8 des lightmaps du jalon M10 : un modèle glTF fixe contribue comme une forme. generateLightmapUvs lui donne ses UV2, setContributeGI() le cuit, et chaque maillage dessiné reçoit sa lightmap."
+jalon: M10
+lot: L7c-8
+libelle: "L7c-8 · Lightmaps des modèles glTF"
+ordre: 7.38
+etat: en relecture
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import Mesures from '../../../components/journal/Mesures.astro';
+import avant from '../../../assets/journal/m10/l7c8-atelier-modele-avant.webp';
+import apres from '../../../assets/journal/m10/l7c8-atelier-modele-apres.webp';
+
+Lot en relecture (branche `feat/M10-L7c8-modeles`). L7c-7 a branché les lightmaps au jeu, pour les cubes, les sphères et les
+plans. Celui-ci fait la même chose pour les modèles lus dans un fichier glTF.
+
+## Ce qui change
+
+Un modèle fixe (une caisse, un meuble, un bâtiment) reçoit sa lumière cuite avec le même appel qu'une forme,
+`setContributeGI()` (le *Contribute Global Illumination* d'Unity). Il lui faut un second jeu de coordonnées de texture, les UV2,
+où la lightmap est dépliée. Si son fichier ne les a pas (`TEXCOORD_1`), le moteur les génère quand on le demande avec
+`generateLightmapUvs`, le *Generate Lightmap UVs* de l'import d'un modèle dans Unity :
+
+```cpp
+model("props/caisse.glb", {.position = {0.2f, 0.35f, 1.6f}, .generateLightmapUvs = true}).setContributeGI();
+```
+
+Un objet décrit par un fichier le demande dans son fichier, et le code ne change pas :
+
+```json
+{ "version": 1, "mesh": "caisse.glb", "generateLightmapUvs": true }
+```
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Sol blanc, mur orange, établi bleu et une caisse presque noire posée devant le mur : elle ne fait aucune ombre sur le sol."
+  altApres="La même scène : la caisse est brune, éclairée par sa lightmap, et son ombre en marches tombe sur le sol."
+  avantNom="La caisse ne contribue pas"
+  apresNom="La caisse contribue"
+>
+  L'atelier de L7c-7 avec une caisse en modèle glTF, même caméra, lightmaps chargées dans les deux images. À gauche, la caisse
+  ne contribue pas : la cuisson ne la voit pas, elle ne fait pas d'ombre, et le soleil cuit ne l'éclaire pas. À droite, elle
+  contribue : elle a sa lightmap et son ombre est cuite dans celle du sol.
+</Comparaison>
+
+{/* Capture : cas « M10-L7c8 pictures before / after of the workshop with a model » (tests/app/simple_lightmap_model_tests.cpp),
+    lancé avec OROSMO_TEST_DUMP=<dossier> ; images Vulkan 640 × 400 (OpenGL : mêmes octets), puis node scripts/journal-images.mjs
+    <dossier> src/assets/journal/m10 --prefixe m10- --sans-perte (fichiers m10-l7c8-atelier-modele-avant.png et -apres.png).
+    Même scène, même caméra : seul change setContributeGI() sur la caisse. */}
+
+## Comment ça marche
+
+- **Les UV2 sont générées là où le maillage est lu.** Avec `model(...)`, à la lecture du fichier glTF. Avec un fichier d'objet,
+  une fois, par `orosmo build-assets`, et elles sont gardées dans le `.asset` ; en développement, à la lecture des sources. Le jeu
+  ne déplie jamais un `.asset` compilé : le dépliage prend du temps, il est fait avant. Un maillage qui a déjà ses UV2 les garde.
+- **Un objet cuit par maillage dessiné.** Un modèle est fait de nœuds qui dessinent des maillages. Chacun part au traceur avec sa
+  vraie place (celle de l'objet fois celle du nœud) et la couleur moyenne de son matériau, et reçoit sa place dans l'atlas.
+- **Deux objets du même modèle ont chacun leurs lightmaps.** La lumière n'est pas la même à deux endroits. La place n'est pas
+  rangée dans le maillage, qui peut être partagé : elle voyage avec chaque dessin. Aucun maillage n'est copié.
+- **Modèles fixes seulement.** Un modèle dont le fichier a un squelette (*skin*) ou une animation est refusé, avec un message :
+  il reste éclairé comme un objet qui bouge.
+- **Sans UV2**, un modèle qui contribue fait quand même de l'ombre et renvoie la lumière dans la cuisson. Il ne reçoit pas de
+  lightmap, et `setContributeGI()` le dit dans le journal.
+- **Rien ne change sans `setContributeGI`** sur un modèle : même fichier, octet pour octet, et même image qu'avant le lot.
+
+## Performances
+
+<Mesures
+  gpu="Intel Arc (Mesa 26.1.6, Xe KMD), debug"
+  resolution="640 × 400 ; lightmaps de l'atelier : 3 formes et une caisse en modèle, 16 texels/m, Medium"
+  methode="durée de la cuisson mesurée par le test (cuisson CPU sur tous les cœurs, machine partagée)"
+  source="docs/STATUS.md, M10 lot L7c-8"
+  partage
+>
+
+| Cas | Sans la caisse dans la cuisson | Avec la caisse |
+| --- | --- | --- |
+| Cuisson de l'atelier | 2,0 s | 2,0 s |
+| Fichier écrit | 2 097 664 octets | 2 097 792 octets (une place de plus, même page) |
+
+</Mesures>
+
+En jeu, le coût par pixel est celui de L7c-6 : une lecture de texture à la place d'une lumière en temps réel. Un modèle qui a
+ses lightmaps est dessiné comme avant, maillage par maillage ; le lot n'ajoute aucun dessin.
+
+## Limites
+
+- Pas les modèles animés, ni un autre niveau de détail que le modèle de base : un niveau plus simple est dessiné sans lightmap.
+- `orosmo bake` lit les sources. Le maillage compilé d'un `.asset` n'a pas ses sommets dans le même ordre : les lightmaps d'un
+  modèle décrit par un fichier d'objet ne sont pas lues par la version finale (repli, un avertissement). `model("x.glb")` et les
+  formes ne sont pas concernés.
+- Un modèle qui ne reçoit pas de lightmap ne lit pas non plus la grille de sondes : il garde l'ambiante.
+- Avec `model(...)`, le dépliage est refait à chaque lecture du fichier.
+
+Détail : [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/#un-modèle-gltf-qui-contribue), manques G1090 à G1094.
