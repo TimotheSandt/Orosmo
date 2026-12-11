@@ -1,0 +1,73 @@
+---
+title: "M10 bis · L11 : fondu entre cascades, ombres de contact et cache qui suit la caméra"
+description: "Lot L11 du jalon M10 bis : les dernières briques des ombres du soleil. Fondu entre cascades, ombres de contact en espace écran et cache des cascades qui ne redessine plus la géométrie fixe quand la caméra glisse."
+jalon: M10 bis
+lot: L11
+libelle: "L11 · Ombres restantes"
+ordre: 11
+etat: en relecture
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avant from '../../../assets/journal/m10bis/l11-contact-avant.webp';
+import apres from '../../../assets/journal/m10bis/l11-contact-apres.webp';
+
+Lot en relecture vers `milestone/M10bis`. Il termine la ligne REN-08 de la checklist (atlas d'ombres et cache), qui passe de « Partiel » à « Fait ».
+
+## Ce qui change
+
+Trois manques des ombres du soleil sont comblés :
+
+- **Fondu entre cascades** (*cascade blending*). Les ombres du soleil sont découpées en cascades : une image d'ombre fine près de la caméra, des images de plus en plus grossières au loin. À la frontière, la netteté changeait d'un coup et une couture pouvait se voir sur un grand sol. Avec `cascadeBlend`, une cascade se mélange progressivement à la suivante au bord de sa zone. Sur un sol plat, le plus grand saut d'une rangée de pixels à l'autre à la frontière passe de **127 à 29** (sur 255), avec le filtrage classique (PCF) comme avec la pénombre variable (PCSS).
+- **Ombres de contact** (*contact shadows*). Une carte d'ombre a des texels de quelques centimètres et un petit décalage (biais) : un objet fin posé au sol semble parfois flotter. Les ombres de contact ajoutent une courte marche **à l'écran**, depuis chaque pixel, vers le soleil : si elle passe derrière un objet dessiné, le pixel est à l'ombre. Le pied des objets est de nouveau ancré au sol.
+- **Cache qui suit la caméra.** Le cache des ombres gardait déjà la géométrie fixe tant que rien ne bougeait, mais la redessinait entièrement dès que la caméra se déplaçait d'un texel. Maintenant, tant que la caméra reste dans une **cellule** de 32 texels, l'image d'ombre est simplement recopiée avec un décalage, et seules les bandes qui entrent dans le champ sont dessinées. Sur dix images où la caméra glisse, la géométrie fixe n'est plus redessinée **aucune fois** (13 fois avant), et l'image reste **identique octet pour octet** à un dessin complet.
+
+## Comment s'en servir
+
+Le fondu et les ombres de contact sont éteints par défaut ; le cache qui suit la caméra est actif sans rien faire.
+
+```cpp
+rd::ShadowSettings settings;
+settings.cascadeBlend = 0.1f;      // fondu sur 10 % du demi-côté de chaque cascade
+settings.contactShadows = true;    // ombres de contact du soleil
+shadows->setSettings(settings);
+renderer.setDepthAsTextureEnabled(true); // les ombres de contact relisent la profondeur de la scène
+```
+
+Dans la démo : `--shadows on --contact-shadows on --cascade-blend 0.1`. Guide : [Ajouter des ombres](/guides/rendu-3d/ombres/).
+
+## Avant et après
+
+Même caméra, mêmes réglages, ombres de contact éteintes puis allumées. Les petits cubes jaunes (6 cm) et la planche bleue (3 cm) sont des *casters* : leur ombre dans la carte d'ombre est floue et détachée de leur pied ; l'ombre de contact les pose au sol.
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Un cube rouge, une planche bleue et cinq petits cubes jaunes sur un sol gris, éclairés par un soleil rasant : les petits cubes n'ont qu'une ombre pâle et floue, comme s'ils flottaient."
+  altApres="La même scène avec les ombres de contact : chaque petit cube a une ombre sombre et nette qui part de son pied, et la planche est soulignée au sol."
+  avantNom="Sans ombres de contact"
+  apresNom="Ombres de contact"
+>
+  Rendu du moteur sans retouche (Vulkan, 960 × 456, cascades de 512 texels). Image produite par le test `M10bis-L11 journal images`.
+</Comparaison>
+
+Sans ces réglages, rien ne change : dix captures de la démo (OpenGL et Vulkan, cour, vallée, scène mixte, ombres douces) sont identiques au pixel près à celles d'avant le lot.
+
+## Performances
+
+Mesures indicatives (Intel Arc intégré, Mesa 26.1.6, 1280 × 720, GPU partagé avec d'autres travaux, séries très bruitées) :
+
+- **Fondu entre cascades** (0,1) : de +0 à +1,4 ms sur la passe de scène ; seuls les pixels de la zone de fondu lisent deux cascades.
+- **Ombres de contact** : de +3 à +11 ms avec 12 pas, de +6 à +17 ms avec 24 pas, plus 0,5 à 1,3 ms pour recopier la profondeur. C'est cher sur ce GPU : elles restent éteintes par défaut et seront remesurées au repos (lot L15).
+- **Cache des cascades** : la recopie remplace le dessin de toute la géométrie fixe ; seules les bandes entrantes (quelques texels de large) sont dessinées.
+
+## Limites
+
+- **Profondeur de l'image précédente (G1147)** : le plugin ne peut pas lire la profondeur avant la passe de scène de la même image ; il relit celle de l'image précédente. Un objet rapide a une ombre de contact en retard d'une image, et une zone qui vient d'apparaître n'en a pas encore. Un accès direct est proposé (A152).
+- **Soleil seulement, à l'écran seulement (G1147, G1148)** : pas d'ombre de contact pour les projecteurs ou les lumières ponctuelles, ni pour un objet hors de l'écran ou transparent ; seuls les matériaux compilés avec les définitions de la scène les reçoivent (pas la scène *valley* de la démo).
+- **Cache des cascades (G1145)** : redessiné quand la caméra sort de sa cellule ; projecteurs et lumières ponctuelles gardent le cache d'avant.
+- **Pas encore dans l'API simple (A152)** : réglages proposés à l'auteur.
+- **Mesures sur GPU partagé (G1149)**.
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).

@@ -152,6 +152,11 @@ struct LaunchOptions
     ShadowQuality shadowQuality = ShadowQuality::kHigh;
     // --soft-shadows off|on (M10 L4, REN-09) : pénombre variable (PCSS, ShadowSettings::softShadows). off (défaut) : captures inchangées.
     bool softShadows = false;
+    // --contact-shadows off|on (M10 bis L11, REN-08) : ombres de contact du soleil (ShadowSettings::contactShadows ; la profondeur de la
+    // scène devient une texture). off (défaut) : captures inchangées.
+    bool contactShadows = false;
+    // --cascade-blend <0 à 0,5> (M10 bis L11, REN-08) : fondu entre cascades (ShadowSettings::cascadeBlend). 0 (défaut) : captures inchangées.
+    float cascadeBlend = 0.0f;
     // --post none|hdr|bloom|full (défaut : none, captures de référence inchangées).
     PostMode post = PostMode::kNone;
     // --aa none|fxaa|smaa|taa (REN-19) : anticrénelage. none (défaut) : aucun plugin, captures de référence inchangées.

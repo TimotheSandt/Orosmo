@@ -381,6 +381,10 @@ orosmo::core::Result<> Game::init()
         }
         shadowFeature = static_cast<rd::ShadowFeature *>(*added);
         this->shadowFeature = shadowFeature;
+        if (shadowFeature->settings().contactShadows)
+        {
+            this->sceneRenderer->setDepthAsTextureEnabled(true); // M10 bis L11 : les ombres de contact relisent la profondeur de la scène
+        }
     }
     if (valleyScene)
     {

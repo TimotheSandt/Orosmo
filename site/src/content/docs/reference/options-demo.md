@@ -62,6 +62,8 @@ Les valeurs de `--api`, `--ui`, `--hud`, `--theme`, `--tab`, `--post`, `--aa`, `
 |---|---|---|---|
 | `--shadows` | `on`, `off` | `off` | Ombres en cascade avec cache. |
 | `--shadow-quality` | `low`, `medium`, `high` | `high` | Préréglage des ombres (résolution et nombre des cascades, taille de l'atlas, résolution des projecteurs, rayon du PCF, portée, cadence de mise à jour). `high` est égal aux réglages du moteur (`ShadowSettings{}`). Demande `--shadows on`. |
+| `--contact-shadows` | `on`, `off` | `off` | Ombres de contact du soleil (courte marche en espace écran vers la lumière, M10 bis L11) ; active la profondeur de la scène en texture. Scène par défaut seulement (pas `valley`). Demande `--shadows on`. |
+| `--cascade-blend` | `0` à `0.5` | `0` | Fondu entre cascades : fraction du demi-côté de la tuile où une cascade se mélange à la suivante (M10 bis L11). Demande `--shadows on`. |
 | `--transparent-shadow` | `none`, `full`, `masked`, `dithered` | absent | Ombre des vitres de `--scene mixed`. Demande `--shadows on`. Absent : les vitres ne projettent pas d'ombre. |
 | `--post` | `none`, `hdr`, `bloom`, `full` | `none` | `hdr` : scène HDR et tonemapping ACES. `bloom` : + bloom. `full` : + exposition automatique, étalonnage par LUT, vignettage. |
 | `--aa` | `none`, `fxaa`, `smaa`, `taa` | `none` | Anticrénelage. |
@@ -118,6 +120,7 @@ Les messages sont ceux du code, en anglais.
 apps/demo/bin/debug/main --api opengl --headless --capture /tmp/out
 apps/demo/bin/debug/main --scene mixed --shadows on --transparent-shadow dithered
 apps/demo/bin/debug/main --shadows on --shadow-quality low
+apps/demo/bin/debug/main --shadows on --contact-shadows on --cascade-blend 0.1
 apps/demo/bin/debug/main --sim-agents 500 --seed 42 --sim-steps 1000
 apps/demo/bin/debug/main --debug-tools --debug-tab entities
 apps/demo/bin/debug/main --instances 10000 --gpu-driven on --hud graph

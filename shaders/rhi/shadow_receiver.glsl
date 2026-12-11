@@ -31,7 +31,7 @@ layout(set = 1, binding = 7, std140) uniform OrosmoShadowBlock
 {
     mat4 cascadeMatrix[OROSMO_SHADOW_CASCADES]; // repère des shaders -> (u, v, profondeur) dans l'atlas
     vec4 cascadeRect[OROSMO_SHADOW_CASCADES];   // tuile : u0, v0, u1, v1
-    vec4 cascadeParams[OROSMO_SHADOW_CASCADES]; // x : texel (m), y : 1 / profondeur couverte (m), z : 1 si dessinée
+    vec4 cascadeParams[OROSMO_SHADOW_CASCADES]; // x : texel (m), y : 1 / profondeur couverte (m), z : 1 si dessinée, w : zone de fondu (uv)
     vec4 directional;                           // x : index de la lumière (-1 : aucune), y : cascades, z, w : fondu (m)
     vec4 filtering;                                // x : rayon PCF, y : biais constant, z : biais de pente, w : décalage normal (texels)
     vec4 atlas;                                 // x : 1 / taille, y : taille, z : projecteurs, w : ombres dédiées
@@ -50,12 +50,21 @@ layout(set = 1, binding = 7, std140) uniform OrosmoShadowBlock
     vec4 soft;          // M10 L4 (PCSS) : x : échantillons du filtre (0 : éteinte), y : de la recherche, z : rayon maximal (texels), w : 1 si tourné
     vec4 softSun;       // x : tangente du rayon apparent du soleil
     vec4 spotSource[2]; // rayon de la source (m) du projecteur s : [s / 4][s % 4]
+    mat4 contactMatrix; // M10 bis L11 : repère des shaders -> clip de l'image précédente (profondeur relue des ombres de contact)
+    vec4 contact;       // x : longueur (m), y : pas, z : épaisseur (m), w : 1 si la profondeur relue est valide
+    vec4 contactDepth;  // x : A = P[2][2], y : B = P[3][2] de l'image précédente, z : 1 si orthographique
     OrosmoShadowTile dedicated[OROSMO_SHADOW_DEDICATED]; // directionnelle (atlas.w), puis lumières locales (points.y)
 } orosmoShadows;
 
 // API-24 : réglages d'ombre de l'objet (shadow_flags.glsl) ; bit 0 : l'objet ne reçoit pas d'ombre. Un bit par dessin, pas de
 // variante de pipeline.
 #include "shadow_flags.glsl"
+
+// M10 bis L11 : profondeur (reverse-Z) de la scène de l'image précédente, recopiée par ShadowFeature (kContactDepthBinding du groupe 0,
+// seulement avec OROSMO_CONTACT_SHADOWS, que ShadowFeature::shaderDefines donne quand les ombres de contact sont allumées).
+#ifdef OROSMO_CONTACT_SHADOWS
+layout(set = 0, binding = 15) uniform sampler2D orosmoContactDepth;
+#endif
 
 bool orosmoInsideTile(vec2 uv, vec4 rect, float margin)
 {
@@ -364,6 +373,120 @@ float orosmoLocalDedicated(int lightIndex, vec3 position, vec3 n, vec3 origin, f
     return mix(1.0, visibility, fade);
 }
 
+// ── M10 bis L11 (REN-08) : fondu entre cascades ───────────────────────────────────────────────────────────────────────
+// Distance (uv) du point au bord de la tuile, marge du PCF retirée : 0 sur la limite où la cascade cesse d'être choisie.
+float orosmoTileEdge(vec2 uv, vec4 rect, float margin)
+{
+    return min(min(uv.x - rect.x, rect.z - uv.x), min(uv.y - rect.y, rect.w - uv.y)) - margin;
+}
+
+// Visibilité de la cascade `c` (PCF ou PCSS) ; -1 si elle n'est pas dessinée ou ne contient pas le point. `edge` : orosmoTileEdge.
+float orosmoCascade(int c, vec3 position, vec3 n, float nDotL, float margin, out float edge)
+{
+    edge = 0.0;
+    const vec4 params = orosmoShadows.cascadeParams[c];
+    if (params.z == 0.0)
+    {
+        return -1.0;
+    }
+    const vec3 p = position + n * (orosmoShadows.filtering.w * params.x);
+    vec3 coord = (orosmoShadows.cascadeMatrix[c] * vec4(p, 1.0)).xyz;
+    if (!orosmoInsideTile(coord.xy, orosmoShadows.cascadeRect[c], margin) || coord.z < 0.0 || coord.z > 1.0)
+    {
+        return -1.0;
+    }
+    edge = orosmoTileEdge(coord.xy, orosmoShadows.cascadeRect[c], margin);
+    coord.z -= shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * params.x * params.y;
+    return orosmoSoftShadows() ? orosmoPcss(orosmoOrthoPcssView(orosmoShadows.cascadeMatrix[c], orosmoShadows.cascadeRect[c], params, false), p, n,
+                                            coord.z, orosmoShadows.filtering.x, orosmoShadows.soft.z)
+                               : shadowPcf(orosmoShadowAtlas, coord, vec2(orosmoShadows.atlas.x), int(orosmoShadows.filtering.x));
+}
+
+// Même chose pour l'image des casters mobiles de la cascade `c` (deux résolutions).
+float orosmoMovingCascade(int c, vec3 position, vec3 n, float nDotL, float margin, out float edge)
+{
+    edge = 0.0;
+    const OrosmoShadowTile moving = orosmoShadows.cascadeMoving[c];
+    if (moving.params.z == 0.0)
+    {
+        return -1.0;
+    }
+    const vec3 coord = (moving.matrix * vec4(position + n * (orosmoShadows.filtering.w * moving.params.x), 1.0)).xyz;
+    if (!orosmoInsideTile(coord.xy, moving.rect, margin) || coord.z < 0.0 || coord.z > 1.0)
+    {
+        return -1.0;
+    }
+    edge = orosmoTileEdge(coord.xy, moving.rect, margin);
+    return orosmoOrthoTile(moving.matrix, moving.rect, moving.params, position, n, nDotL, margin, false);
+}
+
+// Poids de la cascade choisie dans la zone de fondu de largeur `zone` (1 : hors de la zone ; 0 : sur la limite).
+float orosmoBlendWeight(float edge, float zone)
+{
+    return smoothstep(0.0, 1.0, edge / zone);
+}
+
+// ── M10 bis L11 (REN-08) : ombres de contact (screen-space contact shadows) ─────────────────────────────────────────────────
+// Marche de `contact.y` pas sur `contact.x` m vers la lumière dans la profondeur de la scène de l'image précédente (reprojection
+// exacte pour la caméra ; un objet mobile y est vu une image en retard, G1147) : un pas est caché si la scène y est devant lui de moins
+// de `contact.z` m (au-delà : objet mince devant, la lumière passe derrière). Départ décalé par pixel (bruit lissé par le TAA).
+#ifdef OROSMO_CONTACT_SHADOWS
+float orosmoContactDistance(float depth)
+{
+    const vec4 d = orosmoShadows.contactDepth;
+    return d.z > 0.0 ? (d.y - depth) / d.x : d.y / (depth + d.x);
+}
+
+float orosmoContactShadow(vec3 position, vec3 n, vec3 toLight)
+{
+    const vec4 c = orosmoShadows.contact;
+    if (c.w == 0.0 || dot(n, toLight) <= 0.0)
+    {
+        return 1.0;
+    }
+    const int steps = int(c.y);
+    const float stepLength = c.x / c.y;
+    const float start = orosmoPcssNoise(gl_FragCoord.xy);
+    // Taille d'un pixel à la distance du point (contactDepth.w : 2 / (P[1][1] × hauteur) ; × distance en perspective) : le rayon part
+    // à deux pixels de la surface le long de la normale et ne compte un objet que s'il passe derrière de plus de deux pixels (pas
+    // d'ombre de la surface sur elle-même, ni de marches sur une face rasante).
+    const vec4 surface = orosmoShadows.contactMatrix * vec4(position, 1.0);
+    const float perspective = orosmoShadows.contactDepth.z > 0.0 ? 0.0 : 1.0;
+    const float pixel = orosmoShadows.contactDepth.w * mix(1.0, max(surface.w, 0.0), perspective);
+    // Le clip est linéaire en la position : premier pas projeté une fois, puis un incrément par pas (pas de matrice dans la boucle).
+    const vec4 first = orosmoShadows.contactMatrix * vec4(position + n * (2.0 * pixel) + toLight * (stepLength * start), 1.0);
+    const vec4 increment = orosmoShadows.contactMatrix * vec4(toLight * stepLength, 0.0);
+    const ivec2 size = textureSize(orosmoContactDepth, 0);
+    // Quatre pas par tour : les quatre lectures partent ensemble (latence masquée), puis un seul test. Un pas hors de l'image, derrière
+    // la caméra ou au-delà de `steps` compte pour « rien touché » (rayon et scène à 0).
+    for (int i = 0; i < steps; i += 4)
+    {
+        vec4 ray = vec4(0.0);
+        vec4 scene = vec4(0.0);
+        for (int k = 0; k < 4; ++k)
+        {
+            const vec4 clip = first + increment * float(i + k);
+            const vec3 ndc = clip.xyz / max(clip.w, 1e-6);
+            const vec2 uv = vec2(0.5 + 0.5 * ndc.x, 0.5 - 0.5 * ndc.y); // y = +1 en haut de l'image (A26)
+            const ivec2 texel = clamp(ivec2(uv * vec2(size)), ivec2(0), size - 1);
+            const float stored = texelFetch(orosmoContactDepth, texel, 0).r;
+            if (i + k < steps && clip.w > 0.0 && all(greaterThanEqual(uv, vec2(0.0))) && all(lessThan(uv, vec2(1.0))))
+            {
+                ray[k] = orosmoContactDistance(ndc.z);
+                scene[k] = orosmoContactDistance(stored);
+            }
+        }
+        const vec4 delta = ray - scene;
+        const vec4 bias = 2.0 * orosmoShadows.contactDepth.w * mix(vec4(1.0), ray, perspective);
+        if (dot(vec4(greaterThan(delta, bias)) * vec4(lessThan(delta, vec4(c.z))), vec4(1.0)) > 0.0)
+        {
+            return 0.0;
+        }
+    }
+    return 1.0;
+}
+#endif
+
 // Visibilité (1 = éclairé) de la lumière `lightIndex` (index dans le tampon des lumières) au point `position`, de normale `n`
 // (normalisée) ; `toLight` : vers la lumière (directionnelle) ; `eye` : position de la caméra (repère des shaders).
 float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec3 eye)
@@ -381,47 +504,72 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
         const float fade = orosmoFade(distanceToEye, orosmoShadows.directional.z, orosmoShadows.directional.w);
         if (fade <= 0.0)
         {
+#ifdef OROSMO_CONTACT_SHADOWS
+            return orosmoContactShadow(position, n, toLight); // M10 bis L11 : aussi au-delà de la portée des cascades
+#else
             return 1.0;
+#endif
         }
         const float nDotL = saturate(dot(n, toLight));
         const int count = int(orosmoShadows.directional.y);
         float visibility = 1.0;
-        // Première cascade (la plus fine) qui contient le point, PCF compris ; une cascade pas encore dessinée est sautée.
+        // Première cascade (la plus fine) qui contient le point, PCF compris ; une cascade pas encore dessinée est sautée. M10 bis L11 :
+        // dans la zone de fondu au bord de sa tuile, mélange avec la cascade suivante qui contient le point (éclairé s'il n'y en a pas).
         for (int c = 0; c < count; ++c)
         {
-            const vec4 params = orosmoShadows.cascadeParams[c];
-            if (params.z == 0.0)
+            float edge;
+            const float v = orosmoCascade(c, position, n, nDotL, margin, edge);
+            if (v < 0.0)
             {
                 continue;
             }
-            const vec3 p = position + n * (orosmoShadows.filtering.w * params.x);
-            vec3 coord = (orosmoShadows.cascadeMatrix[c] * vec4(p, 1.0)).xyz;
-            if (!orosmoInsideTile(coord.xy, orosmoShadows.cascadeRect[c], margin) || coord.z < 0.0 || coord.z > 1.0)
+            visibility = v;
+            const float zone = orosmoShadows.cascadeParams[c].w;
+            if (zone > 0.0 && edge < zone)
             {
-                continue;
+                float next = 1.0;
+                for (int d = c + 1; d < count; ++d)
+                {
+                    float unused;
+                    const float w = orosmoCascade(d, position, n, nDotL, margin, unused);
+                    if (w >= 0.0)
+                    {
+                        next = w;
+                        break;
+                    }
+                }
+                visibility = mix(next, v, orosmoBlendWeight(edge, zone));
             }
-            coord.z -= shadowSlopeBias(nDotL, orosmoShadows.filtering.y, orosmoShadows.filtering.z) * params.x * params.y;
-            visibility = orosmoSoftShadows()
-                             ? orosmoPcss(orosmoOrthoPcssView(orosmoShadows.cascadeMatrix[c], orosmoShadows.cascadeRect[c], params, false), p, n,
-                                          coord.z, orosmoShadows.filtering.x, orosmoShadows.soft.z)
-                             : shadowPcf(orosmoShadowAtlas, coord, texel, radius);
             break;
         }
         // Deux résolutions : à l'ombre si l'une des deux images le dit. L'image des casters mobiles a son propre cadrage : la
-        // première cascade qui contient le point dans la sienne.
+        // première cascade qui contient le point dans la sienne (même fondu).
         for (int c = 0; c < count; ++c)
         {
-            const OrosmoShadowTile moving = orosmoShadows.cascadeMoving[c];
-            if (moving.params.z == 0.0)
+            float edge;
+            float v = orosmoMovingCascade(c, position, n, nDotL, margin, edge);
+            if (v < 0.0)
             {
                 continue;
             }
-            const vec3 coord = (moving.matrix * vec4(position + n * (orosmoShadows.filtering.w * moving.params.x), 1.0)).xyz;
-            if (orosmoInsideTile(coord.xy, moving.rect, margin) && coord.z >= 0.0 && coord.z <= 1.0)
+            const float zone = orosmoShadows.cascadeMoving[c].params.w;
+            if (zone > 0.0 && edge < zone)
             {
-                visibility = min(visibility, orosmoOrthoTile(moving.matrix, moving.rect, moving.params, position, n, nDotL, margin, false));
-                break;
+                float next = 1.0;
+                for (int d = c + 1; d < count; ++d)
+                {
+                    float unused;
+                    const float w = orosmoMovingCascade(d, position, n, nDotL, margin, unused);
+                    if (w >= 0.0)
+                    {
+                        next = w;
+                        break;
+                    }
+                }
+                v = mix(next, v, orosmoBlendWeight(edge, zone));
             }
+            visibility = min(visibility, v);
+            break;
         }
         const int dedicated = int(orosmoShadows.atlas.w);
         for (int d = 0; d < dedicated; ++d)
@@ -429,7 +577,13 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
             visibility = min(visibility, orosmoOrthoTile(orosmoShadows.dedicated[d].matrix, orosmoShadows.dedicated[d].rect,
                                                          orosmoShadows.dedicated[d].params, position, n, nDotL, margin, true));
         }
-        return mix(1.0, visibility, fade);
+        const float shadowed = mix(1.0, visibility, fade);
+#ifdef OROSMO_CONTACT_SHADOWS
+        // Marche seulement là où un peu de lumière passe encore (à l'ombre complète, elle ne changerait rien).
+        return shadowed > 0.0 ? min(shadowed, orosmoContactShadow(position, n, toLight)) : 0.0;
+#else
+        return shadowed;
+#endif
     }
     const int spots = int(orosmoShadows.atlas.z);
     for (int s = 0; s < spots; ++s)
