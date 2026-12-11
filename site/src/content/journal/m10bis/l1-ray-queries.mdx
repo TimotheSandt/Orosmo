@@ -42,7 +42,7 @@ Un test dédié vérifie l'exactitude du tracé en tirant **3 200 rayons** sur d
 - le même contrôle est rejoué après avoir déplacé des objets dans la TLAS ;
 - des rayons d'ombre sont ensuite lancés depuis un shader de fragment.
 
-L'ensemble passe sur l'Intel Arc comme sur *lavapipe* (implémentation logicielle de Vulkan sur CPU), sans aucun message de la couche de validation Vulkan.
+L'ensemble passe sur l'Intel Arc comme sur *lavapipe* (implémentation logicielle de Vulkan sur CPU) en vecteurs de 256 bits, sans aucun message de la couche de validation Vulkan. Sur lavapipe en vecteurs de 128 bits (Mesa avant 26.3), ces tests sont sautés (G1095, voir plus haut).
 
 ## Limites et suite
 

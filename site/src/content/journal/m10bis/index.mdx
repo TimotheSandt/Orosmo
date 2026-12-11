@@ -45,7 +45,7 @@ Cinq lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4 et L6), et L4b
 
 | Lot | Ce qui change | Comment l'utiliser | Par défaut |
 | --- | --- | --- | --- |
-| [L1](/journal/m10bis/l1-ray-queries/) *(PR #96)* | Ray tracing matériel (*ray queries*, BLAS et TLAS) depuis un shader de calcul ou de fragment sous Vulkan | `DeviceDesc::enableRayQuery`, puis `Capabilities::rayQuery` ; dans le shader, `#extension GL_EXT_ray_query` | éteint |
+| [L1](/journal/m10bis/l1-ray-queries/) *(PR #96, fusionné)* | Ray tracing matériel (*ray queries*, BLAS et TLAS) depuis un shader de calcul ou de fragment sous Vulkan | `DeviceDesc::enableRayQuery`, puis `Capabilities::rayQuery` ; dans le shader, `#extension GL_EXT_ray_query` | éteint |
 | [L2](/journal/m10bis/l2-profondeur-flou/) *(PR #101, fusionné)* | Profondeur de champ (*depth of field*) physique et flou de mouvement (*motion blur*) par objet | `rd::addCameraEffects(renderer, *post)`, puis `setEnabled(true)` | éteint |
 | [L3](/journal/m10bis/l3-materiaux-gltf/) *(PR #97, fusionné)* | Lecture, export et compilation des matériaux glTF avancés (*clearcoat*, *sheen*, *transmission*, *volume*, *ior*), parallaxe et `emissiveLighting` en fichier d'objet | `as::loadGltf(...)` ou clés `material.*` dans `*.object.json` | données seules (rendu en L8 et L9) |
 | [L4](/journal/m10bis/l4-resolution-dynamique/) *(PR #102, fusionné)* | Résolution dynamique (*dynamic resolution*) pilotée par le temps GPU, sans oscillation | `rd::DynamicResolution::create({...})`, `beginFrame` / `endFrame` | éteint (échelle 1,0) |
