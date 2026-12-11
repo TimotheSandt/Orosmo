@@ -463,6 +463,40 @@ et `sampleIrradianceVolume` (cas « Volume sampling » : échantillon sur une so
 positif. Tests relancés : `renderer/probe-volume` 9 / 9, `renderer/gi/gpu` 4 / 4, `*M10-L6*` 2 / 2, `renderer/ssr*` 9 / 9 (Vulkan et
 OpenGL) ; `make check` vert.
 
+## M10 lot L7c-7 : lightmaps dans l'API simple et l'application (REN-16, A138)
+
+Branche `feat/M10-L7c7-api` (base : L7c-6, `feat/M10-L7c6-rendu`), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6 (Xe KMD), Intel
+Arc partagé, OpenGL 4.6 et Vulkan 1.3. Dernier des 7 sous-lots des lightmaps : branchement à `Application`, à l'API simple et à
+`orosmo bake`. **REN-16 reste Partiel, à valider par l'auteur** (manquent les lightmaps des modèles, G1071, le *keyframed bake*,
+L7d, et la validation A137). Limites : G1070 à G1076 (G1060 traité ; G970, G1005, G1025, G1036, G1062, G1065 mis à jour). Aucune
+question nouvelle (A142 non utilisée).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| API simple : `setContributeGI` | Fait | `Entity::setContributeGI` / `contributeGI`, `Scene::setContributeGI` / `contributeGIOf`, `Group::setContributeGI` (`GroupSetting::ContributeGI`) (`include/orosmo/app/simple.hpp`, `src/app/simple.cpp` : `Scene::applyContributeGI`, `Game::setShapeLightmapped`, `buildShapeMesh(..., lightmapUvs)`) ; cas « M10-L7c7 setContributeGI… » : la forme quitte l'instancing (`kSingle`), son maillage a des UV2 (`Mesh::hasLightmapUvs`), `Shadow::Static` implicite, un `Shadow::Dynamic` choisi l'emporte, le groupe donne le réglage, `false` rend la forme instanciée ; modèle refusé (G1071) |
+| API simple : réglages par objet et par scène | Fait | `setReceiveGI(ReceiveGI::Lightmaps\|LightProbes)`, `setLightmapScale`, `setLightmapResolution`, `Scene::lightmapResolution(texels par mètre)` ; même cas : `MeshRenderer::receiveGI`, `lightmapScale`, `lightmapResolution` (champs réfléchis de `include/orosmo/app/render_components.hpp`) |
+| Qualité : Medium par défaut, tout réglable | Fait | `Game::enableBakedLighting(BakedLightingQuality)`, `Game::lightmapSettings()`, `lightmapQuality(BakeQuality)`, `ApplicationSettings::bakeQualityGiven` ; cas « M10-L7c7 lightmap quality… » : défaut = `LightmapSettings::fromQuality(kMedium)` (10 texels/m, 64 échantillons, 2 rebonds), Preview (5, 16, 1), High (20, 256, 3), un champ changé à la main gardé ; `--bake-quality low\|medium\|high` → Preview, Medium, High (`orosmo bake --quality` inchangé, `tools/engine-init-rs/src/bake.rs`) |
+| `Application` : cuisson | Fait | `Application::bakeLighting` (`src/app/application.cpp`, `src/app/application_lightmaps.{hpp,cpp}` : `gatherLightmapContributors`, `prepareLightmapBake`, `runLightmapBake`) : lightmaps cuites à la fin des sondes, ou seules sans grille ni sonde de reflet, dans le même fichier « OGBL » v2 ; objets triés par empreinte (G1070) ; cas « M10-L7c7 --bake-lighting bakes the lightmaps… » : fichier sans grille, une lightmap, texel du sol = 0,8 (soleil Baked de 0,8) à 1 % près |
+| `Application` : lecture | Fait | `Application::loadBakedLighting` → `applySceneLightmaps` (`LightmapFeature`, `applyLightmaps`, `MeshRenderer::lightmapIndex`, `SceneRenderSystem::setLightmaps`), `Application::lightmaps()` ; même cas : pixel du sol égal à celui d'une scène de référence éclairée par l'ambiante seule à **2 / 255** près au centre, plus grand écart **3 / 255**, avec et sans ombres (variante du programme récepteur d'ombres) ; lightmaps désactivées : sol noir (≤ 3) |
+| Déterminisme et repli | Fait | cas « M10-L7c7 a room… » : salle de trois objets, **mêmes octets** à deux cuissons (sondes et lightmaps), indices {0, 1, 2} ; bloc déplacé : empreinte refusée, un avertissement (`mismatchWarned`), aucun indice posé |
+| Sans `setContributeGI`, rien ne change | Fait | cas « M10-L7c7 without setContributeGI nothing changes » : fichier sans lightmap, mêmes octets à deux cuissons, réencodé à l'identique ; aucun plugin `LightmapFeature` créé |
+| `orosmo bake` et e2e | Fait | `make e2e-bake` (`tools/e2e_bake.py`, `tools/e2e/bake`, scène `atelier` : sol, mur et établi qui contribuent, soleil Baked, sans grille) : `orosmo bake --api opengl` 3 scènes cuites (atelier 0,1 s de cuisson, fichier de 524 800 octets), en-tête v2 et sections `LMPG`, `LMOB`, `SCNH` présentes pour l'atelier seul ; **mêmes octets** au second `orosmo bake salle couloir atelier` ; jeu relancé sur l'atelier (`BAKE_E2E_SCENE=atelier`, `--headless --frames 20`) : code 0, « Lightmaps loaded: 3 object(s) », aucun « made for another scene » |
+| Validation | Fait | 0 erreur des couches de validation Vulkan et de `GL_KHR_debug` (`validationErrorCount() == 0`) dans chaque cas GPU du lot, OpenGL et Vulkan |
+| Images avant / après | Fait | `OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -tc='*M10-L7c7 pictures*'` : `m10-l7c7-avant-temps-reel-<backend>.png` (soleil en temps réel) et `m10-l7c7-apres-lightmaps-<backend>.png` (lightmaps de l'atelier, Medium, 16 texels/m), 640 × 400, même caméra ; OpenGL et Vulkan donnent les mêmes octets ; cuisson 3,7 s (OpenGL) et 4,2 s (Vulkan) lancement compris, fichier de 2 097 664 octets (indicatif, machine partagée) |
+| Documentation | Fait | `src/app/README.md`, `docs/02` (REN-16), G1070 à G1076 ; site : `guides/rendu-3d/eclairage-precalcule.md` (exemple complet de l'API simple), `reference/api-simple.md`, `interne/scene-sim-app.md`, journal `journal/m10/l7c7-lightmaps-api.mdx` ; `npm run etat` (Fait 69, Partiel 49, Absent 32), `npm run build` (115 pages), `check-links` (11 895), `check-anchors` (2 886), `check-etat`, `check-extraits` verts |
+
+Commandes (Linux) : construit sous le verrou (`make -j14 all-debug`, `make -j14 demo-test TEST_ARGS=--no-run=true`, sans
+avertissement) ; tests exécutés à part : `apps/demo/bin/tests/tests -tc='*M10-L7c7*'` : **6 / 6 cas** (413 assertions) ;
+`-ts='lightmap/*,renderer/lightmap/gpu,renderer/baked-lighting*,assets/lightmap_uv,app/application,app/application-gpu,app/simple'` :
+**117 / 117 cas** (437 544 assertions) ; `-ts='app/simple/gpu'` (non-régression de l'API simple) : **205 / 206 cas** (36 699 / 36 700
+assertions), le cas rouge est une mesure de temps (« API-27 a heavy scene… », `preparedChange < plainChange / 2`) sur la machine
+partagée, rouge aussi une fois sur deux avec le binaire de la base L7c-6 (même scène, sans lightmap) ; `make e2e-bake` vert ; `make check` vert (390 fichiers, 0 violation de couche, 0 infraction d'isolation,
+174 en-têtes autonomes, `check_deterministic_math` OK) ; `python3 -m unittest discover -s tests/tools` : 49 tests OK.
+Suite complète, ASan + UBSan : non lancés en local (la CI les fait).
+
+Démo : `make e2e-bake` (projet `build/e2e-bake/projet`, `orosmo bake` puis le jeu relancé sur l'atelier), ou dans un projet :
+l'exemple du guide, `orosmo bake`, puis `make run`.
+
 ## M10 lot L7c-6 : rendu des lightmaps, fichier « OGBL » v2 (REN-16, A138)
 
 Branche `feat/M10-L7c6-rendu` (base : L7c-5, `feat/M10-L7c5-debruitage`), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6 (Xe KMD),
