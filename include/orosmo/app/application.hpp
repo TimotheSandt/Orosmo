@@ -369,7 +369,8 @@ class Application
     // suivante quand t change). Mêmes erreurs que `loadBakedLighting`, kNotFound si une keyframe manque.
     core::Result<std::vector<std::uint32_t>> loadBakedLighting(const std::filesystem::path &file, std::uint32_t keyframes);
     // M10 L7d : position t ∈ [0, 1] de la lumière sur son chemin (borné ; NaN ignoré). Gardée sans keyframes chargées (appliquée au
-    // chargement). Le blend est refait à l'image suivante, seulement si t a changé.
+    // chargement), y compris après `clearBakedLighting` : un nouveau chargement part du dernier t demandé. Le blend est refait à
+    // l'image suivante, seulement si t a changé.
     void setBakedLightingBlend(float t) noexcept;
     float bakedLightingBlend() const noexcept;
     std::uint32_t bakedKeyframes() const noexcept; // keyframes chargées (0 : aucune)

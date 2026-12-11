@@ -495,6 +495,38 @@ auto ok = tracer.bake(scene, points, LightmapSettings::fromQuality(LightmapQuali
 
 Tests : `tests/renderer/lightmap_tracer_tests.cpp`, suite `lightmap/tracer` (sans GPU). Limites : G1010 à G1014, G1025 à G1029.
 
+### Lightmaps : atlas et texel G-buffer (M10 L7c-2 : REN-16, A138)
+
+Deuxième sous-lot : où chaque instance statique range sa lightmap, et quel point de surface chaque texel représente. Code CPU,
+sans GPU, déterministe (règle 9 : `tools/check_deterministic_math.py` couvre `src/renderer/lightmap/` et l'en-tête).
+
+| En-tête / fichier | Rôle |
+| --- | --- |
+| `lightmap_atlas.hpp` | réglages : `texelsPerUnit`, `maxAtlasSize`, `padding` de `LightmapSettings` ; `LightmapAtlasInstance` (positions, normales, UV2, indices, `transform`, `lightmapScale`, `resolution`), `measureLightmapInstance` (aire monde, aire UV2), `lightmapRectSize`, `packLightmapAtlas`, `buildLightmapAtlas` → `LightmapAtlas` (`pageSize`, `pageCount`, `LightmapAtlasRect` : page, x, y, size, `scaleOffset`, `texelDensity`) ; `rasterizeLightmapGBuffer` → `LightmapGBuffer` ; `lightmapTexelDensityImage` |
+| `src/renderer/lightmap/lightmap_atlas.cpp` | taille des carrés, packing **skyline** bottom-left maison |
+| `src/renderer/lightmap/lightmap_gbuffer.cpp` | rastérisation conservative et sur-échantillonnée en espace UV2, vue « texel density » |
+
+- **Taille** d'une instance : carré de ⌈`texelsPerUnit` × `lightmapScale` × √(aire monde / aire UV2)⌉ texels, borné à
+  [1, `maxAtlasSize`] ; `resolution` > 0 l'impose. L'aire UV2 (part de [0, 1]² couverte par les charts) corrige les marges des UV2 :
+  la densité obtenue (`texelDensity`) est `texelsPerUnit` × `lightmapScale`, arrondie au texel supérieur.
+- **Packing** : carrés triés par taille décroissante (tri stable : à égalité, l'indice), placés au plus bas puis au plus à gauche de
+  la ligne d'horizon (skyline) d'une page (first fit sur les pages, nouvelle page si besoin) ; `padding` texels entre deux carrés.
+  Pages de même taille (tableau de textures) : la plus petite puissance de deux qui contient tout, au plus `maxAtlasSize`.
+- **Sortie** : `scaleOffset` comme `unity_LightmapST` (UV de la page = UV2 × xy + zw), page ; ligne 0 = v nul.
+- **Texel G-buffer** : chaque triangle marque les texels qu'il touche (séparation des axes, contact > 1/1000 de texel ; un triangle
+  qui n'en touche aucun marque le texel de son centre) ; point du texel = point du triangle le plus proche du centre du texel (le plus
+  proche des triangles gagne, égalité : le premier) ; position et normale interpolées en double (normale par l'inverse transposée,
+  ou celle de la face sans normales) ; couverture par `subsamples`² sous-échantillons (4 × 4 par défaut, 8 × 8 au plus) ; objet =
+  indice de l'instance ; `kLightmapTexelShared` et `sharedTexels` : texels touchés par deux charts d'une instance (marge des UV2
+  trop faible à cette taille, G1008, G1036). `points` (`LightmapSurfacePoint` des texels valides, dans l'ordre page, ligne, colonne) est l'entrée de
+  `LightmapTracer::bake` (L7c-3) ; une instance par tâche de `TaskSystem::parallelFor` : mêmes octets avec 1 ou N threads.
+- **Vue de debug « texel density »** : image CPU d'une page (`lightmapTexelDensityImage`) : damier d'un texel teinté par le rapport
+  densité / `texelsPerUnit` (bleu ≤ 0,5, vert = 1, rouge ≥ 2), magenta pour un texel partagé entre deux charts, gris sombre pour un
+  texel vide. Pas encore dans la scène (G1037).
+
+Preuves et limites : `docs/STATUS.md` (M10 lot L7c-2), G1035 à G1039. Tests : `tests/renderer/lightmap_atlas_tests.cpp`, suite
+`lightmap/atlas` (sans GPU).
+
 ### Anticrénelage (M5 : REN-19)
 
 Trois plugins du graphe (`antialiasing.hpp`, `src/renderer/post/antialiasing.cpp` et `taa.cpp`, shaders `shaders/rhi/post/fxaa.frag`,

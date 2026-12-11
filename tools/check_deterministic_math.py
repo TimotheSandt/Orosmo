@@ -21,6 +21,7 @@ DETERMINISTIC_PATHS = [
     "include/orosmo/sim",
     "src/scene",
     "include/orosmo/scene",
+    "include/orosmo/renderer/lightmap_atlas.hpp",
     "include/orosmo/core/random.hpp",
     "include/orosmo/core/hash.hpp",
     "apps/demo/src/Sim",
