@@ -370,16 +370,27 @@ TEST_SUITE("Demo launch options")
         Assert(demo::parseLaunchOptions(3, courtyardSoft)->softShadows, "--soft-shadows works without --scene lighting");
 
         // Ce que la scène ne lit pas est refusé ; la cuisson ne se combine pas avec une capture.
-        const char *const courtyardOnly[][5] = {
-            {"Orosmo", "--scene", "lighting", "--instances", "10"}, {"Orosmo", "--scene", "lighting", "--post", "bloom"},
-            {"Orosmo", "--scene", "lighting", "--aa", "taa"},       {"Orosmo", "--scene", "lighting", "--lights", "4"},
-            {"Orosmo", "--scene", "lighting", "--debug-view", "normals"},
-            {"Orosmo", "--scene", "lighting", "--freeze-frustum", "--headless"}, {"Orosmo", "--scene", "lighting", "--lighting", "forwardplus"},
-            {"Orosmo", "--scene", "lighting", "--shadows", "off"},
-        };
-        for (const auto &args : courtyardOnly)
+        // Chaque refus vient de la règle de la scène (message vérifié), pas d'une autre validation.
+        struct CourtyardOnly
         {
-            Assert(!demo::parseLaunchOptions(5, args).has_value(), std::string(args[3]) + " is refused with --scene lighting");
+            const char *args[5];
+            const char *flag;
+        };
+        const CourtyardOnly courtyardOnly[] = {
+            {{"Orosmo", "--scene", "lighting", "--instances", "10"}, "--instances"},
+            {{"Orosmo", "--scene", "lighting", "--post", "bloom"}, "--post"},
+            {{"Orosmo", "--scene", "lighting", "--aa", "taa"}, "--aa"},
+            {{"Orosmo", "--scene", "lighting", "--lights", "4"}, "--lights"},
+            {{"Orosmo", "--scene", "lighting", "--debug-view", "normals"}, "--debug-view"},
+            {{"Orosmo", "--scene", "lighting", "--freeze-frustum", "--headless"}, "--freeze-frustum"},
+            {{"Orosmo", "--scene", "lighting", "--lighting", "forwardplus"}, "--lighting"},
+            {{"Orosmo", "--scene", "lighting", "--shadows", "off"}, "--shadows off"},
+        };
+        for (const auto &[args, flag] : courtyardOnly)
+        {
+            const auto refusedHere = demo::parseLaunchOptions(5, args);
+            Assert(!refusedHere.has_value() && refusedHere.error().message == std::string(flag) + " is not read by --scene lighting",
+                   std::string(flag) + " is refused with --scene lighting, by the scene's rule");
         }
         const char *shadowsOn[] = {"Orosmo", "--scene", "lighting", "--shadows", "on"};
         Assert(demo::parseLaunchOptions(5, shadowsOn).has_value(), "--shadows on is accepted with --scene lighting (its shadows are always on)");
