@@ -159,16 +159,41 @@ tout est vérifié (CRC, tailles, genre, `copies` ≥ 1, nom non vide, aucun oct
 **Ancien fichier** `assets/preload.learned.json` (API-33, un fichier pour toutes les scènes) : converti une fois par le programme de
 debug (A121), refusé avec un avertissement par `orosmo-assets`.
 
-## Éclairage précalculé : `.oglight`, « OGBL » v1 (M10 L7, `baked_lighting.hpp`)
+## Éclairage précalculé : `.oglight`, « OGBL » v2 et v1 (M10 L7 et L7c-6, `baked_lighting.hpp`)
 
 Un fichier par scène, écrit par la cuisson (`--bake-lighting`, `Application::bakeLighting`, `saveBakedLighting`) et lu sans capture
-(`Scene::bakedLighting`, `Application::loadBakedLighting`, `loadBakedLighting`). Petit-boutiste. En-tête de 16 octets : étiquette
+(`Scene::bakedLighting`, `Application::loadBakedLighting`, `loadBakedLighting`). Petit-boutiste. Le moteur **écrit la version 2**
+et **lit les versions 1 et 2**.
+
+**Version 2** (M10 L7c-6, A138) : conteneur à sections ci-dessus (`core/container.hpp` : CRC-32 de l'en-tête, de la table et de
+chaque section, taille du fichier vérifiée), magic `OGBL` suivi de l'entier 2 sur 4 octets (là où la version 1 écrit sa version :
+un lecteur de la version 1 répond `kVersionMismatch`, pas une erreur de lecture), `formatVersion` 2, `minReader` 2, `kind` 0.
+Sections, dans cet ordre :
+
+| Section | Nombre | Contenu |
+| --- | --- | --- |
+| `OGIV` | 0 ou 1 | la grille de sondes, octets de `encodeIrradianceVolume` (« OGIV » v1, L6) |
+| `OGIR` | 0 à `kMaxReflectionProbes` | une sonde de reflet par section, octets de `encodeReflectionProbe` (« OGIR » v1), dans l'ordre |
+| `LMPG` | 0 à 255 (`kMaxLightmapPages`) | une page de lightmap par section, dans l'ordre : u32 côté de la page en texels, u32 format (1 = RGBA16F, le seul), puis côté² × 4 demi-flottants (ligne 0 = v nul) |
+| `LMOB` | 0 ou 1 | u32 nombre d'objets, puis par objet : u32 page, 4 × f32 `scaleOffset` (UV de la page = UV2 × xy + zw, comme `unity_LightmapST`) |
+| `SCNH` | 0 ou 1 | empreinte de la scène : u32 nombre d'objets, puis par objet 88 octets : u64 hachage FNV-1a de la géométrie (espace objet), u32 sommets, u32 index, 16 × f32 transformation (colonnes), f32 `lightmapScale`, u32 `resolution` |
+
+`LMPG`, `LMOB` et `SCNH` vont ensemble (toutes ou aucune : `kParse` sinon) ; toutes les pages ont le même côté. `LMDR` (lightmaps
+directionnelles) est un nom **réservé**, jamais écrit (A138). Lecture : une section inconnue est ignorée si elle porte
+`kSectionOptional`, sinon `kUnsupported` (« bake the lighting again ») ; format de page inconnu : `kUnsupported` ; CRC faux, fichier
+tronqué, tables incohérentes : `kParse` ; version plus récente : `kVersionMismatch`. Écriture **déterministe** : mêmes données, mêmes
+octets (aucune date, aucun chemin ; vérifié par un test). Pas de compression (G1063). L'empreinte ne sert pas à refuser le fichier :
+c'est `applyLightmaps` qui la compare à la scène chargée et, si elle diffère, n'utilise pas les lightmaps (avertissement, sondes
+de L7 seules).
+
+**Version 1** (M10 L7, toujours lue ; écrite seulement par `encodeBakedLightingV1`, pour les tests). En-tête de 16 octets : étiquette
 `OGBL`, u32 version (1), u32 grille présente (0 ou 1), u32 nombre de sondes de reflet (au plus `kMaxReflectionProbes`). Puis la
 grille (si présente) et chaque sonde de reflet, chacune en bloc : u64 taille, puis les octets du format de L6 (« OGIV » v1 pour la
 grille : `encodeIrradianceVolume`, flottants 32 bits ; « OGIR » v1 pour une sonde de reflet : `encodeReflectionProbe`,
 demi-flottants ; `probe_volume.hpp`). Lecture : tout est vérifié (étiquette, version : `kVersionMismatch`, blocs tronqués, octets
 de trop, données de chaque bloc : `kParse`) ; écriture refusée pour des données vides ou incohérentes (`kInvalidArgument`). Pas de
-compression ni d'empreinte de la scène (G976). Tests : `tests/renderer/baked_lighting_tests.cpp`.
+compression ni d'empreinte de la scène, ni lightmaps. Tests : `tests/renderer/baked_lighting_tests.cpp` (cas « OGBL file… » et
+« M10-L7c6 OGBL v2… »).
 
 ## Limites liées
 

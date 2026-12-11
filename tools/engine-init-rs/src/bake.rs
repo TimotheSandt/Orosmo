@@ -310,6 +310,8 @@ mod tests {
                case \"$2\" in\n\
                menu) echo \"@@ors bake-none menu\"; echo 'no file' >&2; exit 1 ;;\n\
                casse) echo 'crash' >&2; exit 3 ;;\n\
+               chemin) mkdir -p assets/lighting && for k in 0 1 2; do printf k > \"assets/lighting/chemin.k$k.oglight\"; \
+                  echo \"@@ors baked $k $(pwd)/assets/lighting/chemin.k$k.oglight\"; done ;;\n\
                *) mkdir -p assets/lighting && printf '%s' \"$*\" > \"assets/lighting/$2.oglight\" && \
                   echo \"@@ors baked 7 $(pwd)/assets/lighting/$2.oglight\" ;;\n\
                esac ;;\n\
@@ -351,6 +353,26 @@ mod tests {
         let (dir, bin) = fake_game("nothing", "menu");
         let program = move |_: &Path| bin.clone();
         assert_eq!(cmd_bake(&args(&dir, &[]), &program), Ok(0));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    // M10 L7d : une scène avec une lumière sur un chemin (keyframed bake) écrit et annonce un fichier par keyframe : tous lus.
+    #[cfg(unix)]
+    #[test]
+    fn a_scene_with_keyframes_writes_one_file_each() {
+        let markers: Vec<Marker> = (0..3).map(|k| Marker::Baked { ms: k, file: PathBuf::from(format!("/p/salle.k{k}.oglight")) }).collect();
+        match classify(0, &markers) {
+            Outcome::Baked(files) => assert_eq!(files.iter().map(|(_, f)| f.display().to_string()).collect::<Vec<_>>(),
+                                                ["/p/salle.k0.oglight", "/p/salle.k1.oglight", "/p/salle.k2.oglight"]),
+            other => panic!("{other:?}"),
+        }
+        let (dir, bin) = fake_game("keyframes", "chemin salle");
+        let program = move |_: &Path| bin.clone();
+        assert_eq!(cmd_bake(&args(&dir, &["chemin"]), &program), Ok(0));
+        for k in 0..3 {
+            assert!(dir.join(format!("assets/lighting/chemin.k{k}.oglight")).is_file(), "keyframe {k}");
+        }
+        assert!(!dir.join("assets/lighting/chemin.oglight").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }

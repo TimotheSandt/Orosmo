@@ -21,9 +21,13 @@
 //     "lod": [ { "mesh": "hero_lod1.glb", "distance": 20 } ], "autoLod": { "ratios": [0.5, 0.25], "distances": [20, 60], "error": 0.01 },
 //     "shadow": { "cast": true, "mode": "ordinary|dedicated", "importance": "hero|normal|minor", "maxDistance": 80, "static": false,
 //                 "receive": true, "lod": [ ... ], "autoLod": { ... } },   (`receive` : API-24, facultatif, défaut true)
-//     "defaultAnimation": "respire", "defaultAnimationFade": 0.3, "animationEndPose": "hold|rest" }
+//     "defaultAnimation": "respire", "defaultAnimationFade": 0.3, "animationEndPose": "hold|rest",
+//     "generateLightmapUvs": true }
 //     (API-41, facultatifs, objet seulement : l'animation par défaut d'un modèle animé, son fondu d'entrée en secondes, et ce
 //     que montre la fin d'un clip joué une fois sans animation par défaut ; `Scene::setDefaultAnimation`, `setAnimationEndPose`)
+//     (`generateLightmapUvs` : M10 L7c-8, facultatif, objet ou `defaults` d'un groupe, défaut false ; nom du réglage d'import
+//     d'Unity : les primitives du maillage sans TEXCOORD_1 reçoivent des UV2 de lightmap, voir lightmap_uv.hpp ; sans effet sur
+//     une forme, qui a ses UV2 analytiques, et sur un modèle animé)
 // Schéma 1 d'un groupe :
 //   { "version": 1, "name": "decor", "position": [..], "rotation": [degrés], "scale": [..], "defaults": { champs d'objet sans
 //     name/mesh/shape }, "objects": [ "a.object.json", { "ref": "b.object.json", "position": [..], "rotation": [..], "scale": [..] } ],
@@ -207,6 +211,7 @@ struct ObjectDesc
     std::optional<std::string> defaultAnimation; // API-41 : nom du clip
     std::optional<float> defaultAnimationFade;   // secondes, >= 0
     std::optional<EndPose> endPose;              // `animationEndPose`
+    std::optional<bool> generateLightmapUvs;     // M10 L7c-8 : UV2 des lightmaps générées (feuille héritée des `defaults`)
     bool operator==(const ObjectDesc &) const = default;
 };
 
@@ -288,11 +293,12 @@ struct ResolvedObject
     std::string defaultAnimation; // API-41 ; vide : aucune
     float defaultAnimationFade = 0.0f;
     std::optional<EndPose> endPose; // absent : le moteur décide (la dernière pose)
+    bool generateLightmapUvs = false; // M10 L7c-8 : UV2 générées pour les primitives sans TEXCOORD_1 (compilation et sources)
     bool operator==(const ResolvedObject &) const = default;
 };
 
 // Vrai si les deux objets ont la même géométrie, les mêmes textures et les mêmes réglages de matériau (lueur, extensions de
-// M10 bis L3) ; le reste (échelle, ombres) ne compte pas.
+// M10 bis L3) ; le reste (échelle, ombres) ne compte pas. Les UV2 générées (`generateLightmapUvs`) font partie de la géométrie.
 bool sameGeometry(const ResolvedObject &a, const ResolvedObject &b);
 
 // Fusionne l'objet avec `defaults` (du plus proche au plus lointain) puis pose les défauts du moteur. kParse si ni `mesh` ni

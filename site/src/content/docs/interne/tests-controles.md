@@ -44,6 +44,7 @@ make demo-test TEST_ARGS='--test-suite=core/config'
 | `ENGINE_TEST_REQUIRE_GPU=1` | Un test GPU sans pilote échoue au lieu d'être sauté (utilisé en CI). |
 | `ENGINE_TEST_NO_GPU=1` | Une aide de test qui crée un périphérique échoue (posée par `make demo-test-unit`). |
 | `LIBGL_ALWAYS_SOFTWARE=1` | Force le rendu logiciel de Mesa (llvmpipe), comme en CI. |
+| `OROSMO_TEST_FAST=1` | Les cas qui ne font que mesurer un coût (temps GPU affichés, sans seuil) prennent moins d'images ; ce qu'ils vérifient ne change pas (posée en CI). |
 
 Sous Linux sans affichage, les tests GPU tournent sous Xvfb :
 
@@ -111,15 +112,33 @@ Les mesures de performance comparées se font avec `tools/perf_compare.py` ([Mes
 
 ## Intégration continue
 
-`.github/workflows/ci.yml` à chaque poussée. Une PR (ou une poussée) qui ne change que `site/`, le Markdown de `docs/`
-(hors `docs/BASELINE/`) ou le Markdown de la racine ne lance que les contrôles du dépôt (tâche « Docs only ») :
+`.github/workflows/ci.yml` à chaque PR et à chaque poussée sur `dev`. Une PR (ou une poussée) qui ne change que `site/`, le
+Markdown de `docs/` (hors `docs/BASELINE/`) ou le Markdown de la racine ne lance que les contrôles du dépôt (tâche « Docs only ») :
 
 | Tâche | Contenu |
 | --- | --- |
-| Linux x64 | `make check`, build debug `-Werror`, `make demo-test` (Mesa llvmpipe et lavapipe sous Xvfb), `make cui-test`, capture et comparaison à la référence, capture sans fenêtre identique à la capture fenêtrée, tests Python, `make demo-capture`, `make e2e-init` (paquet avec `deps/` extrait en lecture seule, `orosmo init`, compilation sans vcpkg, lancement). |
+| Linux x64 (build, checks, capture) | `make check`, build debug `-Werror`, `make cui-test`, capture et comparaison à la référence, capture sans fenêtre identique à la capture fenêtrée, tests Python, `make demo-capture`, `make e2e-init` (paquet avec `deps/` extrait en lecture seule, `orosmo init`, compilation sans vcpkg, lancement). |
+| Linux x64 (tests build), puis (tests, …) | L'exécutable des tests (release) est compilé **une fois**, publié en artefact, puis lancé en cinq parties parallèles (Mesa llvmpipe et lavapipe sous Xvfb) ; la tâche « Linux x64 (build, tests, checks, capture) » n'est verte que si tout l'est. |
+| Linux x64 ASan + UBSan | Même schéma : une compilation sous sanitizers, les mêmes cinq parties ; « Linux x64 (ASan + UBSan tests) » agrège. |
+| Linux x64 TSan | `make demo-test-unit SANITIZE=thread`. |
 | Linux arm64 | Build debug et `make demo-test`. |
-| Linux x64 ASan + UBSan | `make demo-test SANITIZE=address,undefined`, en quatre parties parallèles (`renderer/*`, les autres suites, puis `app/simple/gpu` en deux) ; la tâche « Linux x64 (ASan + UBSan tests) » n'est verte que si les quatre le sont. |
-| Windows x64 (MinGW), macOS arm64, macOS x64 (Intel) | Build debug et `make demo-test` par vcpkg, `make e2e-init` sans lancement graphique (`E2E_RUN_GRAPHICS=0`) ; bloquants. Sans `ENGINE_TEST_REQUIRE_GPU`, un test GPU sans pilote y est sauté. |
+| Windows x64 (MinGW), macOS arm64 | Build debug et `make demo-test` par vcpkg, `make e2e-init` sans lancement graphique (`E2E_RUN_GRAPHICS=0`) ; bloquants. Sans `ENGINE_TEST_REQUIRE_GPU`, un test GPU sans pilote y est sauté. |
+| macOS x64 (Intel) | Comme macOS arm64, sur les poussées sur `dev` et à la demande seulement (pas sur les PR) ; `main` est couvert par `build-engine.yml`. |
+
+Les cinq parties sont décrites une seule fois dans `.github/test-parts.json` (filtres doctest `--test-suite`, `--test-case` et
+leurs `-exclude`) : `renderer/*` en deux, les autres suites, puis `app/simple/gpu` en deux. Avant de publier l'exécutable,
+`tools/check_test_parts.py` liste les cas avec les filtres de chaque partie et échoue si un cas n'est dans aucune partie ou dans
+deux : une nouvelle suite ne peut pas être oubliée.
+
+### Caches
+
+- **vcpkg épinglé** : `vcpkg.json` porte `builtin-baseline` ; la CI et l'installation locale clonent vcpkg à ce commit
+  (`tools/vcpkg-bootstrap.sh`). Les archives binaires de vcpkg ont une entrée par triplet et par version des dépendances.
+- **ccache** : une entrée par job et par branche (`.github/actions/ccache-save` remplace l'entrée de la branche à chaque run).
+- **Préchauffage** (`cache-warmup.yml`) : à chaque poussée sur un jalon (`milestone/**`), les dépendances puis la compilation
+  seule de chaque job, pour que la première CI d'une PR vers ce jalon trouve vcpkg et ccache ; sur `dev`, les dépendances.
+- **Nettoyage** (`cache-cleanup.yml`) : les entrées d'une PR à sa fermeture ; chaque jour, celles des PR fermées, des branches
+  supprimées et des anciennes clés ; le budget restant (10 Go au plus pour le dépôt) est affiché par branche.
 
 Les pilotes logiciels de la CI n'ont pas toutes les capacités d'un GPU : un test qui ne passe qu'en CI se reproduit avec la
 même version de Mesa et `LIBGL_ALWAYS_SOFTWARE=1`. Le GPU, le pilote et les mesures de référence sont notés dans

@@ -109,7 +109,10 @@ Options de ligne de commande lues par `run` (`src/app/application.cpp`) : `--api
 | `Game &setReflections(bool on)` / `Game &setReflectionStrength(float strength)` / `bool reflections() const noexcept` | M10 L3. Montrées ou non, force (1 par défaut, 0 : aucune, négative refusée) ; à tout moment, après `enableReflections`. |
 | `Game &enableGlobalIllumination(GlobalIlluminationQuality quality = GlobalIlluminationQuality::Medium)` | M10 L6. Éclairage global par sondes dans les boîtes de `Scene::irradianceVolume` et sondes de reflet de `Scene::reflectionProbe` (voir §9). Avant `run` (chaque forme est alors dessinée seule). `GlobalIlluminationQuality` : `Low` 4 sondes par image, vues de 8 × 8 ; `Medium` 8, 16 × 16 ; `High` 16, 16 × 16. Désactivé sans cet appel ; compute shaders exigés (avertissement sans eux). |
 | `Game &setGlobalIllumination(bool on)` / `bool globalIllumination() const noexcept` | M10 L6. Montré ou non, à tout moment après `enableGlobalIllumination`. |
-| `Game &enableBakedLighting()` / `bool bakedLighting() const noexcept` | M10 L7. Éclairage précalculé (*Baked Global Illumination* d'Unity) : chaque scène lit le fichier de `Scene::bakedLighting` à son démarrage, sans capture (compute shaders non exigés). Avant `run`. Le fichier se fait avec `orosmo bake` dans le projet (toutes les scènes, M10 L7b), ou en lançant le jeu avec `--bake-lighting` (*Generate Lighting* d'Unity, *Build Lighting* d'Unreal) : la première scène est cuite, le fichier écrit, puis le programme s'arrête. Désactivé sans cet appel (`bakedLighting` et `setLightMode` ne changent rien). Voir [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/). |
+| `Game &enableBakedLighting(BakedLightingQuality quality = BakedLightingQuality::Medium)` / `bool bakedLighting() const noexcept` | M10 L7. Éclairage précalculé (*Baked Global Illumination* d'Unity) : chaque scène lit le fichier de `Scene::bakedLighting` à son démarrage, sans capture (compute shaders non exigés). Avant `run`. Le fichier se fait avec `orosmo bake` dans le projet (toutes les scènes, M10 L7b), ou en lançant le jeu avec `--bake-lighting` (*Generate Lighting* d'Unity, *Build Lighting* d'Unreal) : la première scène est cuite, le fichier écrit, puis le programme s'arrête. Désactivé sans cet appel (`bakedLighting` et `setLightMode` ne changent rien). Voir [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/). |
+| `BakedLightingQuality` (argument d'`enableBakedLighting`) | M10 L7c-7. Qualité des *lightmaps* des objets qui contribuent (`Entity::setContributeGI`), préréglages du *Progressive Lightmapper* d'Unity : `Preview` (5 texels/m, 16 échantillons, 1 rebond), `Medium` (10, 64, 2 ; le défaut), `High` (20, 256, 3). `--bake-quality low\|medium\|high` (et `orosmo bake --quality`) l'emporte pour une cuisson, en gardant les texels par mètre du jeu. |
+| `orosmo::renderer::LightmapSettings &lightmapSettings() noexcept` | M10 L7c-7. Tous les réglages des lightmaps (`texelsPerUnit`, `directSamples`, `indirectSamples`, `environmentSamples`, `bounces`, `denoise`…), tirés de la qualité de `enableBakedLighting` ; à changer avant la cuisson (hors bornes : refusé à la cuisson, message). |
+| `Game &setTransparencyMode(TransparencyMode mode)` / `TransparencyMode transparencyMode() const noexcept` | M10 bis L5 (REN-40). Mélange des objets transparents de la passe des transparents (`renderer::TransparentFeature`). `TransparencyMode::Sorted` (défaut) : triés de l'arrière vers l'avant, rien ne change. `TransparencyMode::WeightedBlended` : transparence indépendante de l'ordre, pondérée (*Order-Independent Transparency* d'Unreal) : des objets qui se croisent se mélangent de la même façon quel que soit l'ordre, plusieurs couches deviennent une moyenne pondérée par la distance (approchée). À tout moment. Les matériaux transparents des modèles (glTF `BLEND`) ne sont pas encore concernés (G1101). Voir [Transparence](/guides/rendu-3d/transparence/#transparence-indépendante-de-lordre-oit). |
 | `Game &setShadowMaxDistance(float metres) noexcept` | Distance d'ombre par défaut de chaque scène qui n'en fixe pas ; 0 : aucune. |
 | `Game &setRandomSeed(std::uint64_t seed)` | Graine de `Color::random()` et de `random(min, max)` (un seul générateur ; un `oro::Random` a sa propre graine). |
 | `Game &setSmoothing(bool smooth) noexcept` | Lissage de l'affichage entre deux pas (défaut : oui). |
@@ -560,8 +563,15 @@ static void actions(Actions &a)
 ```cpp
 struct Glow      { Color color = Color::white; float strength = 0; bool emissiveLighting = false; };   // emissiveLighting : M10 L5, voir setEmissiveLighting
 struct Shape     { Vec3 position{0}; Vec3 size{1}; Color color = Color::white; std::string texture{}; Glow glow{}; std::optional<float> roughness{}; std::optional<float> metallic{}; GpuImage image{}; };
-struct ModelDesc { Vec3 position{0}; Vec3 scale{1}; };
+struct ModelDesc { Vec3 position{0}; Vec3 scale{1}; bool generateLightmapUvs = false; };   // generateLightmapUvs : M10 L7c-8
 ```
+
+`ModelDesc::generateLightmapUvs` (M10 L7c-8, *Generate Lightmap UVs* d'Unity) : à la lecture du fichier, chaque maillage du modèle
+sans second jeu d'UV (`TEXCOORD_1`) en reçoit un, déplié pour les lightmaps ; un maillage qui a le sien le garde. À demander pour
+que `setContributeGI()` donne ses lightmaps à un modèle dont le fichier n'a pas ces UV. Un maillage que le dépliage refuse (tous
+ses triangles dégénérés, fréquent dans les exports glTF) reste sans ces UV, sans lightmap, avec un avertissement qui le nomme ; les
+autres maillages du modèle ont les leurs. Le dépliage est refait à chaque lecture ;
+vaut pour `model` (un fichier d'objet le demande lui-même : `"generateLightmapUvs": true`) ; sans effet sur un modèle animé.
 
 | Signature | Rôle |
 | --- | --- |
@@ -676,6 +686,12 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Entity removeGlow() const` | `removeGlow(e)` | API-40. Plus de lueur à soi : un modèle luit de nouveau comme ses matériaux le disent. |
 | `Entity setEmissiveLighting(bool lights = true) const` / `bool emissiveLighting() const` | `setEmissiveLighting(e, b)` / `emissiveLightingOf(e)` | M10 L5 (REN-43). Le seul réglage : la lueur (ou l'émission des matériaux d'un modèle) éclaire aussi les autres objets, par des lumières que le moteur pose à chaque image (plan : ses faces, cube : ses six faces, sphère : son centre, modèle : ses parties qui luisent). Force = lueur × aire ; suit l'objet ; caché ou inactif : rien. Pas d'auto-éclairage, pas d'ombre ; au plus 32 lumières en tout (les moins lumineuses ramenées à une ponctuelle, puis rien). Formes et modèles ; refusé ailleurs (message). Défaut : non. |
 | `Entity setLightMode(LightMode mode) const` | `setLightMode(e, m)` | M10 L7. Lumières : ce qu'elle donne à l'éclairage précalculé (noms d'Unity, `Light.lightmapBakeType`) : `LightMode::Realtime` (défaut ; *Movable* d'Unreal) rien de cuit ; `Mixed` (*Stationary*) direct et ombre en temps réel, ses rebonds cuits ; `Baked` (*Static*) tout cuit : une fois le fichier chargé, ni lumière ni ombre en temps réel (aucun coût), sa lumière vient des sondes (douce, sans ombre nette). Sans fichier chargé, une lumière `Baked` éclaire en temps réel (avec ses ombres, repli `Cached`). Refusé sur autre chose qu'une lumière (message). |
+| `Entity setContributeGI(bool contributes = true) const` / `bool contributeGI() const` | `setContributeGI(e, c)` / `contributeGIOf(e)` | M10 L7c-7. *Contribute Global Illumination* d'Unity (sa case *Static*) : la cuisson voit l'objet (il fait de l'ombre aux lumières `Mixed` et `Baked`, leur lumière rebondit sur lui) et il reçoit une *lightmap* (ombres nettes, rebonds, ciel), lue à la place des sondes une fois `bakedLighting` chargé. L'objet devient `Shadow::Static` s'il n'a pas choisi son mode d'ombre ; il ne doit plus bouger (scène changée : repli, un message). Cubes, sphères et plans, texturés ou non, dessinés seuls avec leur propre maillage (UV2). M10 L7c-8 : modèles fixes aussi (`model`, `object` d'un fichier qui donne un maillage) : chaque maillage dessiné du modèle est cuit à sa place et reçoit sa lightmap s'il a des UV2 (`TEXCOORD_1` du fichier, `ModelDesc::generateLightmapUvs`, ou `"generateLightmapUvs"` du fichier d'objet) ; sans UV2, il fait de l'ombre et renvoie la lumière sans lightmap (message) ; un modèle animé (*skin* ou animation) est refusé (message). `setReceiveGI`, `setLightmapScale` et `setLightmapResolution` valent pour chaque maillage du modèle. |
+| `Entity setReceiveGI(ReceiveGI receive) const` | `setReceiveGI(e, r)` | M10 L7c-7. *Receive Global Illumination* d'Unity : `ReceiveGI::Lightmaps` (défaut) sa lightmap ; `LightProbes` les sondes, comme un objet mobile (il fait toujours de l'ombre et rebondit dans la cuisson). |
+| `Entity setLightmapScale(float scale) const` | `setLightmapScale(e, s)` | M10 L7c-7. *Scale In Lightmap* d'Unity : texels par mètre de cet objet × `scale` (2 : plus net). Plus de 0, fini. |
+| `Entity setLightmapResolution(std::uint32_t texels) const` | `setLightmapResolution(e, t)` | M10 L7c-7. *Overridden Light Map Res* d'Unreal : une lightmap de `texels` × `texels` quelle que soit sa taille ; 0 : selon sa surface (défaut). Au plus 16384. |
+| `Entity setBakedPath(std::vector<Position> points, int keyframes = 5) const` | `setBakedPath(e, points, keyframes)` | M10 L7d. *Keyframed bake* : une lumière `Baked` ou `Mixed` qui suit toujours le même chemin (aller-retour compris ; *Follow Path* de Blender, `SplineAnimate` d'Unity). `points` : une ligne brisée parcourue à vitesse constante (repère de `setPosition`) ; la cuisson pose la lumière à `keyframes` endroits (2 à 64 : t = 0, 1/(keyframes − 1)… 1) et écrit un fichier par keyframe, nommé d'après `bakedLighting` (`salle.k0.oglight`, `salle.k1.oglight`…). Une par scène (une autre lumière : le chemin passe à elle). La lumière est posée au début du chemin. Refusé (message) : moins de 2 points, chemin sans longueur, keyframes hors bornes, autre chose qu'une lumière. |
+| `Entity setPathPosition(float t) const` | `setPathPosition(e, t)` | M10 L7d. Position sur le chemin de `setBakedPath` : t de 0 (premier point) à 1 (dernier), borné. La lumière y est posée et l'éclairage cuit est le mélange (*blend*) des deux keyframes voisines, envoyé à l'image suivante (seulement si t change). Même t, même lumière, à l'aller comme au retour. Ignoré pendant la cuisson ; sans chemin : un message, une fois. |
 | `Entity setRoughness(float roughness) const` | `setRoughness(e, r)` | M10 L3. Avec `Game::enableReflections` : `roughness` 0 miroir à 1 mat (non réglée : celle du matériau par défaut). Cubes, sphères et plans sans texture ; un modèle ou une forme texturée garde son matériau (message). Valeur bornée à [0, 1], non finie refusée. |
 | `Entity setMetallic(float metallic) const` | `setMetallic(e, m)` | M10 L3. `metallic` 0 à 1 : un métal reflète dans sa propre couleur. Mêmes limites que `setRoughness`. |
 | `Entity setSpotAngle(float degrees) const` | `setSpotAngle(e, d)` | API-40, projecteurs. Demi-ouverture (de l'axe au bord), entre 0 et 180 exclus ; le bord garde sa douceur. |
@@ -772,6 +788,7 @@ decor.add(vieilArbre);                                          // un objet de l
 | `Group setVisible(bool visible) const` | |
 | `Group setAnimationEndPose(AnimationEndPose pose) const` | API-41 : `setAnimationEndPose` de chaque modèle qui n'a pas choisi lui-même. |
 | `Group setActive(bool active) const` / `bool active() const` | Lot 34 : `setActive` de chaque membre qui n'a pas choisi lui-même ; ses lumières aussi (API-40). `active()` : ce que le groupe définit (vrai s'il ne définit rien). |
+| `Group setContributeGI(bool contributes = true) const` | M10 L7c-7 : `setContributeGI` de chaque forme qui n'a pas choisi elle-même ; une forme ajoutée ensuite le prend. M10 L7c-8 : et de chaque modèle fixe du groupe (un modèle animé est passé, sans message). |
 | `Group unset(GroupSetting setting) const` | Le groupe ne définit plus ce réglage ; les objets **gardent** leur valeur du moment. |
 | `Group move(Position delta) const` | Décale chaque objet (sauf ceux accrochés à un autre objet du groupe, qui le suivent). |
 | `Group setPosition(Position where) const` / `Position position() const` | Origine du groupe ((0, 0, 0) pour `group`, emplacement de `loadGroup`) ; la changer déplace tout de la différence. |
@@ -779,7 +796,7 @@ decor.add(vieilArbre);                                          // un objet de l
 | `void dissolve() const` | Le groupe seulement ; les objets restent tels quels. |
 | `friend bool operator==(const Group &, const Group &)` | Même groupe (pas deux homonymes de scènes différentes). |
 
-`GroupSetting` : `Cast, Static, Dedicated, ShadowDistance, ShadowLod, Lod, Visible, Receive, Active, AnimationEndPose` (API-41).
+`GroupSetting` : `Cast, Static, Dedicated, ShadowDistance, ShadowLod, Lod, Visible, Receive, Active, AnimationEndPose` (API-41), `ContributeGI` (M10 L7c-7).
 
 `setVisible` et `setActive` sont deux réglages à part : un membre est dessiné s'il est visible **et** actif. Le groupe qui
 cache ses membres ne les rend pas inactifs, et l'inverse ; chacun suit la règle « l'objet l'emporte » de son côté.
@@ -954,6 +971,9 @@ caillou.setShadow(Shadow::Minor);
 | `void reflectionProbe(Vec3 position, Vec3 size)` | M10 L6. Sonde de reflet (*Reflection Probe*) en `position`, boîte de `size` m centrée sur elle : ce qui brille dedans (`roughness` bas) reflète la scène vue de là, même hors de l'écran. 8 par scène au plus ; une rafraîchie par image. Avec `game.enableGlobalIllumination()`. |
 | `void bakedLighting(std::string file)` | M10 L7. Fichier de l'éclairage précalculé de la scène (*Lighting Data Asset* d'Unity), relatif au dossier des assets (`game.assetDirectory()`) ou absolu. Avec `game.enableBakedLighting()`, lu au démarrage de la scène : la lumière de `irradianceVolume` et `reflectionProbe` en vient, sans capture. Fichier absent : message, et la scène comme sans lui. Vide : aucun. |
 | `void setLightMode(Entity light, LightMode mode)` | M10 L7 : `Entity::setLightMode`. |
+| `void lightmapResolution(float texelsPerMetre)` | M10 L7c-7. Texels par mètre des lightmaps de la scène (*Lightmap Resolution* d'Unity), à la place de ceux de la qualité (10 en Medium) ; `setLightmapScale` le multiplie par objet. Plus de 0 et au plus 1000 ; 0 : ceux de la qualité. |
+| `void setContributeGI(Entity object, bool contributes)` / `setReceiveGI` / `setLightmapScale` / `setLightmapResolution` / `bool contributeGIOf(Entity object) const` | M10 L7c-7 : `Entity::setContributeGI`, `setReceiveGI`, `setLightmapScale`, `setLightmapResolution`, `contributeGI`. |
+| `void setBakedPath(Entity light, std::vector<Position> points, int keyframes = 5)` / `void setPathPosition(Entity light, float t)` | M10 L7d : `Entity::setBakedPath`, `Entity::setPathPosition`. |
 | `void placeCamera(Vec3 position, Vec3 lookingAt)` [S, FP] | Place la caméra (pas une `Entity`). Remise à (0, 2, 6) → origine à chaque changement de scène. |
 
 Réflexions (M10 L3) : `game.enableReflections()` avant `run`, puis `roughness` / `setRoughness` sur les formes. Seul ce qui est à l'image
@@ -966,8 +986,12 @@ scène ; les objets lumineux (`setGlow`) éclairent leurs voisins par la grille.
 
 Éclairage précalculé (M10 L7) : `game.enableBakedLighting()` avant `run`, `bakedLighting("lighting/scene.oglight")` et
 `setLightMode(LightMode::Baked)` dans la scène ; `orosmo bake` (M10 L7b) cuit toutes les scènes qui déclarent un fichier, ou le
-jeu lancé avec `--bake-lighting` écrit le fichier de la première ; ensuite le jeu le relit sans capture.
-Voir [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/) (limites : G970 à G977, G1000 à G1004).
+jeu lancé avec `--bake-lighting` écrit le fichier de la première ; ensuite le jeu le relit sans capture. Lightmaps (M10 L7c-7) :
+`setContributeGI()` sur les formes fixes ; elles sont cuites dans le même fichier, sans grille de sondes s'il n'y en a pas, et
+relues au démarrage de la scène (repli si la scène a changé). Une lumière sur un chemin connu (M10 L7d) :
+`setBakedPath(points, keyframes)` puis `setPathPosition(t)` en jeu ; ses keyframes sont des sondes seules, sans lightmap (G1077).
+Voir [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/) (limites : G970 à G977, G1000 à G1004, G1045 à G1049,
+G1070 à G1077).
 
 Pas de changement de direction du soleil, pas de lecture de la caméra (position, angle de vue)
 dans l'API simple : `app().camera()` (§17). Les lumières sont détruites avec la scène.

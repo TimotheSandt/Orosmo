@@ -58,6 +58,29 @@ Images (avant : éclairage seul ; après : ombres et AO par rayons) : `Orosmo-ra
 (`opengl-software`, `vulkan-software`, `vulkan-rq-hardware`, `vulkan-rq-software`, `comparaison-opengl-logiciel.png`) ;
 copies WebP du site : `site/src/assets/captures/rt-logiciel-avant.webp`, `rt-logiciel-apres.webp`.
 
+## M10 bis lot L5 : OIT pondéré (REN-40, G1100 à G1104)
+
+Branche `feat/M10bis-L5-oit` (depuis `milestone/M10bis` c590b29c), 2026-12-11. Linux x64, g++ 13.3, Mesa (Intel Arc, MTL), OpenGL 4.6
+et Vulkan 1.3. Périmètre : lot L5 de la proposition M10 bis (A139 Q9 acceptée : weighted blended seulement, désactivé par défaut).
+Limites : G1100 à G1104. Nom d'API retenu : celui proposé, `setTransparencyMode` (`SceneRenderer`, `Game`), `TransparencyMode::kSorted` /
+`kWeightedBlended` (API simple : `Sorted` / `WeightedBlended`).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| `Capabilities::independentBlend` | Fait | `include/orosmo/rhi/capabilities.hpp` ; Vulkan : `features_.independentBlend` (`vk_device.cpp`, déjà vérifié par `createGraphicsPipeline`) ; OpenGL : vrai (`glBlendFuncSeparatei`, cœur 4.0) ; Metal : via MoltenVK (non vérifié, G1103). L'état de mélange par cible existait déjà (`ColorTargetState::blend`). Cas « capabilities describe the device… » (OpenGL : `independentBlend` vrai) ; vrai aussi sur Vulkan Intel Arc |
+| OIT pondéré (accumulation, révélation, composition) | Fait | `include/orosmo/renderer/oit.hpp`, `src/renderer/oit.cpp` (`TransparencyMode`, `OitPasses`, `oitPassesFor`, `oitWeight`, `oitComposite`) ; `TransparentFeature` (`submit` : pipelines d'accumulation RGBA16F ONE/ONE et de révélation R16F ZERO/ONE_MINUS_SRC_COLOR ; passes `transparents.oit.accumulate`, `transparents.oit.revealage`, `transparents.oit.resolve`, `transparents.additive`) ; `shaders/rhi/mesh.frag` (`OROSMO_OIT` 1, 2, 3), `shaders/rhi/oit.glsl`, `shaders/rhi/oit_resolve.frag`. Poids : équation (7) de McGuire et Bavoil 2013, α · clamp(10 / (1e-5 + (\|z\|/5)² + (\|z\|/200)⁶), 0,01, 3000), z en espace vue |
+| Désactivé par défaut, mêmes octets | Fait | `SceneRenderer::setTransparencyMode` (défaut `kSorted`) ; cas « REN-40 not enabled… » (OpenGL et Vulkan) : image par défaut **identique à l'octet** à celle d'un renderer neuf, une seule passe `transparents`, aucune passe d'OIT ; activé : l'image change ; remis à `kSorted` : de nouveau identique à l'octet. Suites voisines inchangées (ci-dessous) |
+| Indépendance de l'ordre | Fait | cas « REN-40 crossing planes… » (128 × 128, trois plans de même centre qui se croisent, alpha 0,5, OpenGL et Vulkan) : trié, ordre de dépôt inversé → **87 / 255** d'écart (artefact de tri) ; OIT pondéré, ordre inversé → **1 / 255** (arrondi des demi-flottants, tolérance documentée : 1) |
+| Composition | Fait | cas « REN-40 composition… » : une couche à alpha 1 (`kBlend`, `kPremultiplied`, `kTransmission`) = couleur opaque à **1 / 255** près ; une couche à 0,5 = `src × a + dst × (1 − a)` à 1 près ; deux couches parallèles (profondeurs 3 et 8, alphas 0,5 et 0,7) = référence CPU `oitComposite` à 2 près dans les deux ordres (poids GLSL = poids CPU) ; cas « REN-40 oitWeight… » (sans GPU) : formule de l'article à 1e-5 près, plafond, plancher, une couche = mélange exact, deux couches = moyenne pondérée |
+| Repli sans independentBlend | Fait (simulé, G1103) | `oitPassesFor` : `independentBlend` faux → `kTwoPasses` (cas « REN-40 oitPassesFor… » avec une `Capabilities` simulée) ; `TransparentFeature::setOitPasses(OitPasses::kTwoPasses)` : cas « REN-40 fallback… » (OpenGL et Vulkan) : passe `transparents.oit.revealage` entre accumulation et composition, 6 dessins pour 3 objets, image **identique à l'octet** à celle d'une passe. Choix : deux passes plutôt qu'un refus, l'image reste la même (coût : géométrie dessinée deux fois) |
+| Ordre des passes avec les autres modes | Fait | cas « REN-40 with depth writers and additives… » : `scene` < `transparents` (objets qui écrivent la profondeur, cachent l'OIT derrière eux) < `transparents.oit.accumulate` < `transparents.oit.resolve` < `transparents.additive` ; pixels attendus à 2 près |
+| API simple | Fait (effet limité, G1101) | `Game::setTransparencyMode(TransparencyMode)`, `Game::transparencyMode()` (`include/orosmo/app/simple.hpp`, `src/app/simple.cpp`) ; cas « M10bis-L5 setTransparencyMode… » (`tests/app/simple_transparency_tests.cpp`, OpenGL et Vulkan) : `Sorted` par défaut, gardé jusqu'à `attach`, appliqué tout de suite après, rendu au défaut par `detach`, même image sans transparent. Les modèles glTF `BLEND` de l'API simple passent par `drawMesh`, pas encore par l'OIT (lot L9) |
+| Coût GPU (indicatif, G1104) | Mesuré | cas « REN-40 GPU cost… » (640 × 360, 16 plans plein écran d'alpha 0,3, image entière, meilleur de 4, Intel Arc, GPU partagé avec d'autres lots) : OpenGL trié **0,45 ms**, OIT une passe **0,56 ms**, deux passes **0,79 ms** ; Vulkan trié **0,37 ms**, OIT une passe **0,52 ms**, deux passes **0,69 ms** |
+| Images du journal | Fait | `OROSMO_TEST_DUMP=<dossier>` sur le cas des plans croisés (Vulkan, même caméra) : `Orosmo-rapports/images-nuit-2026-12-10/l5bis-oit/` (trié et OIT dans les deux ordres, paires avant/après) ; site : `site/src/assets/captures/transparence-oit.webp` |
+| Règles 2, 4, 7, 10, 11 | Fait | rien ne change sans activation (cas ci-dessus) ; aucun appel d'API graphique hors de `src/rhi/<backend>/` (`make check`) ; aucun ajout d'architecture hors de `docs/03` (un plugin existant gagne des passes, une capacité de plus) ; erreurs par `core::Result` ; `independentBlend` lu dans `Capabilities`, jamais supposé |
+| Tests et contrôles | Fait | suite `renderer/oit` : **8 / 8 cas** (1145 assertions) ; `M10bis-L5*` : 1 / 1 (44) ; suites voisines `renderer/transparency*`, `renderer/blend*`, `rhi/*` : **130 / 130 cas** (19 812 assertions) ; validation Vulkan et `GL_KHR_debug` à 0 ; suite complète et ASan + UBSan laissées à la CI (règle du 2026-12-09) |
+| Documentation | Fait | `src/renderer/README.md` (« Transparence indépendante de l'ordre »), `src/rhi/README.md` ; site : `guides/rendu-3d/transparence.md` (OIT, poids, repli, coût), `reference/api-simple.md`, `interne/renderer.md` ; `docs/02` REN-40 ; `docs/GAPS.md` G1100 à G1104 |
+
 ## M10 bis lot L4b : FSR1, EASU + RCAS (REN-20b, G1050, G1080 à G1084)
 
 Branche `feat/M10bis-L4b-fsr1` (depuis `milestone/M10bis`), 2026-12-10. Linux x64, g++ 13.3, Mesa, Intel Arc (MTL, Xe KMD), OpenGL
@@ -201,6 +224,95 @@ n'est rendu** (M10 bis L8 et L9).
 | Tests et contrôles | Fait | `apps/demo/bin/tests/tests -ts=assets/material_ext` : 11 cas, 509 assertions ; `-ts=assets/gltf,assets/object_desc,assets/object_asset,assets/object_open,assets/asset_build,assets/preload_asset,assets/bake` : 74 cas, 2093 assertions ; `-tc='API-22*,API-40*,API-41*,*REN-43*'` : 36 cas ; `-ts='assets/pbr*,assets/render_model*'` : 13 cas ; `make check` OK ; build release sans avertissement. Suite complète et ASan : en CI |
 | Documentation | Fait | `docs/FORMATS.md` (glTF, META 2), `src/assets/README.md`, `docs/GAPS.md` G1020 à G1024 (G932 mis à jour), `docs/02` REN-12 et REN-43 ; site : `guides/contenus/objets-et-groupes.md`, `guides/contenus/gltf.md`, `reference/formats.md` |
 
+## CI : vitesse (`chore/ci-vitesse`, 2026-12-11, décisions de l'auteur du même jour)
+
+Point de départ (run 48701842544, PR #114) : 52 min ; Linux x64 51 min (étape Tests 35,4 min), Linux arm64 49,5, ASan
+`renderer` 49,4 (dont 22 min de compilation, refaite par chacune des quatre parties), Windows 47,2 (vcpkg 18,4), macOS x64 52
+(vcpkg 22,6) ; aucun cache vcpkg ni ccache trouvé (PR vers un jalon) ; cache Actions à 11,0 Go pour 10 permis (69 entrées,
+`ccache-*` en `run_id`).
+
+| Changement | Où | Preuve |
+| --- | --- | --- |
+| vcpkg épinglé : `builtin-baseline` `ef452ad5` (HEAD de microsoft/vcpkg au moment du run vert de la PR #114) | `vcpkg.json`, `tools/vcpkg-baseline.sh`, `tools/vcpkg-bootstrap.sh` (CI et local) | `vcpkg install --dry-run` au commit épinglé, clone superficiel : plans `x64-linux` et `x64-mingw-static` identiques à ceux de la CI (glad 0.1.36, GLFW 3.5.1, msdfgen 1.13.1) |
+| Archives vcpkg : une entrée par triplet et par version des dépendances (sans `run_id`), sauvée seulement sur absence et après une installation réussie | `.github/actions/linux-deps`, `ci.yml`, `build-engine.yml`, `cache-warmup.yml` | `actionlint` 0 erreur |
+| ccache : une entrée par job et par branche (suppression puis sauvegarde), `CCACHE_MAXSIZE` 400M | `.github/actions/ccache-save` | à voir au 2e run d'une PR (> 80 % de hits attendus) |
+| Nettoyage : entrées d'une PR à sa fermeture ; chaque jour PR fermées, branches supprimées, anciennes clés ; budget affiché | `cache-cleanup.yml` | à lancer une fois (`workflow_dispatch`) après la fusion |
+| Préchauffage : push `milestone/**` : dépendances + compilation seule de chaque job (ccache du jalon) ; push `dev` : dépendances | `cache-warmup.yml` | premier push sur le jalon après la fusion |
+| Tests Linux x64 et ASan + UBSan compilés **une fois**, lancés en 5 parties parallèles (artefact d'un jour) ; agrégateurs aux noms requis | `ci.yml` (`linux-tests-build`, `linux-tests`, `linux-ok`, `sanitizer-build`, `sanitizer-parts`, `sanitizers`) | partition `.github/test-parts.json` ; `tools/check_test_parts.py` (5 tests Python) : 1424 cas = 72 + 215 + 934 + 122 + 81, aucun en double ; archive de `tools/ci-pack-tests.sh` dépaquetée dans un checkout neuf sans `vcpkg_installed` : 772 / 772 cas unitaires et 104 cas GPU verts |
+| Caches de shaders (Mesa, SPIR-V et pipelines du moteur) gardés d'un run à l'autre pour les tests GPU | `ci.yml` (parties, arm64) | local, lavapipe, `API-34*` : 96 s à froid, 71 s avec les caches |
+| `OROSMO_TEST_FAST=1` (CI) : moins d'images pour les cas qui ne font que mesurer un coût | `tests::fastTests` / `measuredFrames` (`tests/support/test_support.hpp`) | ci-dessous |
+| macOS x64 seulement sur push `dev` et à la demande (plus sur les PR) ; `main` couvert par `build-engine.yml` | job `plan` de `ci.yml` | — |
+
+**Les 20 cas les plus longs** (CI Linux x64 du run 48701842544, llvmpipe et lavapipe, durées tirées des lignes `[trace]`) :
+`Baked lighting: baked, saved and reloaded…` 29 s ; `API-36 a prepared scene waits…` 27 ; `API-24 a floor with NoReceive…` 26 ;
+**`PCSS GPU cost…` 25** ; `API-32 --desync-delay 1..4…` 20 ; `API-37 inBackground: in start…` 19 ; **`Dedicated shadows GPU cost…`
+18** ; `API-36 relearn…` 17 ; `API-40 (G810) at the end of desyncStart…` 16 ; `M10-L8 two alike shapes…` 16 ; `M10-L7
+--bake-lighting writes…` 15 ; `API-37 background errors…` 15 ; `Spot shadow in mesh.frag…` 15 ; `API-06 identical shapes…` 15 ;
+`API-35 --desync-delay is refused…` 14 ; `REN-19: TAA leaves no excessive ghosting…` 14 ; `API-40 bloom…` 14 ; **`Shadow casters:
+cost of 1000 kSingle entities…` 14** ; `API-27 a heavy scene…` 13 ; `API-36 the automatic test…` 13. Sous ASan, les mêmes cas
+de coût valent 48, 28 et 22 s. La durée est étalée (1424 cas, 28 min de tests) : seuls les trois cas en gras ne font que
+mesurer, et sont allégés sous `OROSMO_TEST_FAST` (24 → 8 images par variante ; 40 → 14 images, les 10 dernières mesurées ; 5 + 20
+→ 2 + 5 images). Mesure locale avant / après (lavapipe et llvmpipe, machine chargée) : 34,2 → 11,3 s, 17,7 → 9,6 s, 90,6 →
+13,4 s. Les autres ne sont pas touchés : ils vérifient une convergence, un ordre ou une image, et moins d'images changerait ce
+qu'ils vérifient. La mesure locale de la suite complète avec `--duration=true` a été arrêtée après 104 cas (machine chargée
+par d'autres compilations : 3 à 5 fois plus lente que la CI) ; les parties de la CI affichent maintenant `--duration=true`.
+
+**Budget du cache estimé** (tailles mesurées le 2026-12-11) : par jalon actif ~2,3 Go (archives vcpkg 0,5, apt 0,1, MSYS2
+0,2, cargo 0,15, ccache des 7 jobs ~1,3) ; `dev` ~3,1 Go (avec macOS x64 et les caches de shaders) ; `main` ~1,3 Go
+(`build-engine.yml`) ; chaque PR ouverte qui a tourné ~1,6 Go (ccache et shaders ; vcpkg et apt viennent de la base), effacés à
+sa fermeture. Jalon + 2 PR ≈ 5,5 Go ; avec `dev` et `main` récents ≈ 10 Go au pire, mais une entrée non lue depuis 7 jours
+disparaît et GitHub évince d'abord les moins récemment lues (celles du jalon sont lues par chaque PR).
+
+**Premier run à regarder** : noms des contrôles requis présents et verts (« Linux x64 (build, tests, checks, capture) »,
+« Linux x64 (ASan + UBSan tests) », « Linux x64 (TSan unit tests) », « Linux arm64 (build, tests) », « Windows x64 (MinGW)
+(build, tests) », « macOS arm64 (build, tests) ») ; pas de macOS x64 ; « Every test case is in exactly one part » vert dans les
+deux jobs de build ; « Restore vcpkg archives » : le premier run d'une PR vers un jalon pas encore préchauffé ne trouve rien
+(attendu), après le push de préchauffage il trouve la clé exacte. **Second run** : « Cache restored from key: ccache-… »,
+`ccache --show-stats` > 80 % de hits, vcpkg < 1 min. Chemin critique attendu : Linux arm64 (~35-38 min, d'un seul tenant, G1087),
+puis ASan (~18-20 min : compilation 3-5 min avec ccache + partie la plus longue ~12 min), Windows (~20 min), Linux x64 (~15 min).
+
+## M10 lot L8c : ombres des foules par un caster qui lit leurs poses (G199, G940, A134 point 6)
+
+Branche `feat/M10-L8c-ombres-foule` (depuis `milestone/M10`), 2026-12-10. Linux x64, g++ 13.3, Mesa, Intel Arc (MTL, Xe KMD), OpenGL 4.6
+et Vulkan 1.3. Périmètre : décision de l'auteur sur A134 point 6 (option B, 2026-12-10) ; choix faits ici : A134 point 6 (a) à (e), **acceptés par l'auteur
+le 2026-12-11**, dont l'interface `ShadowCasterSource` ;
+restes : G990 à G994.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Source de casters du renderer | Fait | `include/orosmo/renderer/shadow_caster_source.hpp` (`ShadowCasterSource::prepareShadowDraws`, `recordShadowDraws`, `ShadowSourceItem`, `shadowCasterState`) ; `ShadowFeature::addSourceCaster`, `setSourceItems`, `gatherCasters` (rejet par vue, empreinte : identifiant, numéro, révision ; ombre dédiée par groupe), `collectDedicated`, `prepare` (éléments retenus par source, une liste par image), `drawCasters` ; cas « Shadow casters: a source's items cast where they are, are cached by revision and get their dedicated view (M10 L8c) » (OpenGL et Vulkan : deux ombres à leur place, rien redessiné sans changement, redessiné à une autre révision, vue dédiée d'un élément qui quitte les cascades, plus d'ombre sans élément, refus `kNotFound` / `kInvalidArgument` / `kUnsupported`) |
+| La foule, source de casters | Fait | `anim::CrowdRenderer` (`include/orosmo/anim/crowd.hpp`) : `prepareShadowDraws` (instances en monde, tampon `crowd.shadow.instances`), `recordShadowDraws` (même tampon de palettes que la passe de scène, `shaders/rhi/mesh_pbr_crowd.vert` avec `OROSMO_CROWD_SHADOW` + `shadow_caster.frag`, un appel instancié par lot et par vue), `agentBounds` (boîte par os des lots dessinés, posée par la palette, poids non normalisés suivis), `agentRevision` (matrice + indice du clip + temps ramené, ou pose, ou palette) |
+| G199 ombre ordinaire de la foule | Fait | `SceneRenderSystem::Impl::castCrowd` (`src/app/scene_render_system.cpp`) : un élément par membre dont `castShadows` est vrai, cascades, projecteurs et ponctuelles ; `SceneRenderStats::crowdCasters` ; cas « M10-L8c each crowd member casts its shadow on the ground; none by default, none when hidden » (OpenGL et Vulkan : trois membres, une ombre par tiers de l'image, plus de 20 pixels assombris chacun ; par défaut et caché : aucun dessin d'ombre) |
+| G940 ombre dédiée sans copie | Fait | `CrowdShadow`, `retiredCrowdShadows`, `poseCrowdShadows`, `castCrowdShadow`, `crowdDrawnItems` supprimés ; cas « Shadow casters: a crowd member with a dedicated shadow casts it through the crowd's caster, without a copy (M10 L8c) » (tampons du périphérique identiques d'un membre dédié à deux, révision par la pose, retrait), « Shadow casters: a crowd entity's dedicated shadow plays its clip by index… » (clip par indice ; la pièce rigide n'élargit plus le cadre : même texel que sans elle), « M10-L8c a crowd member's dedicated shadow falls where the ordinary one does; the clip is taken by index » (pixels : ombre dédiée à 0,7–1,3 fois l'ordinaire au même endroit, deux clips : deux ombres) |
+| Cache des vues | Fait | une foule animée change la révision de ses membres : les vues qui la voient sont redessinées comme un caster `kMovable` ; immobile : gardées (cas renderer ci-dessus, `viewsUpdated` 0) |
+| Coût | Mesuré | cas « M10-L8c crowd shadow cost: 1, 10 and 100 dedicated members and 500 ordinary, GPU timers and CPU time » (1280 × 720, membre de 656 sommets, animé, médiane des 10 dernières de 40 images) ; avant (copie) et après, tableau ci-dessous. Indicatif : machine chargée (charge 16 à 20, autres compilations), valeurs de deux ou trois passages |
+| Règle 2 (rien ne change par défaut) | Fait | `AnimatedModelComponent::castShadows` vaut faux par défaut ; l'API simple ne fait pas de foules ; la démo n'a pas d'entité `kCrowd` (sa foule `--scene anim` n'a pas de plugin d'ombres). Cas ci-dessus : `castShadows` faux, aucun dessin d'ombre de la foule. Changement seulement pour un programme qui mettait déjà `castShadows` à vrai sur des membres (G993, A134 (d)) |
+| Règles 4, 5, 10, 11 | Fait | aucun appel graphique hors de `src/rhi/<backend>/` ; `renderer` ne connaît pas `anim` (`check_layers` : 0 violation) ; erreurs par `core::Result` ; capacité inchangée (sans foules, pas d'ombre de foule) |
+| Tests et contrôles | Fait | `-tc='*M10-L8c*,*M10 L8c*,*M10 L8*,*M10-L8*,*Shadow casters*'` (sans le coût) : 26 / 26 cas, 3 842 assertions ; suites `anim/crowd*`, `shadows*`, `renderer/shadows*`, `app/crowd-shadows/gpu` (sans le coût) : 49 / 49 cas, 12 584 assertions (après la fusion de `milestone/M10` avec L7 et L8b) ; OpenGL et Vulkan, validation Vulkan à 0 (les cas la vérifient) ; `make check` OK (dépôt, couches 0, isolation 0, 166 en-têtes autonomes, maths déterministes, jeu sans état). Après la fusion de `milestone/M10` du 2026-12-10 (L4b, L8b, L7b, L7d, L7c-1 à L7c-5) : `make all-debug` et tests sans avertissement ; `-tc='*L8c*'` (sans le coût) **5 / 5** (738 assertions) ; `-tc='*L8*'` (sans le coût) **67 / 67** (424 039 assertions) ; suites `renderer/shadow*`, `anim/crowd*`, `app/crowd-shadows/gpu`, `shadows*`, `*transparent-shadow` (sans le coût) **67 / 67** (434 002 assertions) ; `make check` OK (385 fichiers, 0 violation de couche, 0 infraction d'isolation, 173 en-têtes autonomes). Suite complète et ASan : CI |
+| Documentation | Fait | `src/renderer/README.md` (« Sources de casters »), `src/anim/README.md`, `src/app/README.md` ; site : `guides/rendu-3d/ombres.md` (« Une foule »), `guides/animation/foules.md` (« Ombres »), `reference/en-tetes.md` ; `docs/GAPS.md` G199, G353, G620, G940, G990 à G994 ; `docs/QUESTIONS.md` A134 point 6 ; `docs/02` ANIM-04 (preuve des ombres) |
+
+Coût (avant : copie d'un modèle animé par membre dédié, binaire de `c5c6979c` ; après : L8c). Passe d'atlas : minuterie GPU
+`shadow.atlas` ; CPU : image entière. La passe de scène n'est pas comparée : le sol du cas « après » reçoit les ombres, pas celui du
+binaire « avant ».
+
+| Cas | Passe d'atlas avant → après | CPU par image avant → après | Première image avant → après | Tampons créés | Appels d'ombre |
+| --- | --- | --- | --- | --- | --- |
+| OpenGL, 1 dédié | 1,1–1,9 → 1,4–2,8 ms | 0,7–1,2 → 0,8–1,7 ms | 0,8–1,5 → 0,7–2,6 s | + 18 → + 11 | 1 → 1 |
+| OpenGL, 10 dédiés | 2,6–3,1 → 2,6–6,4 ms | 0,5–1,7 → 0,5–1,6 ms | 1,0–4,2 → 0,7–1,7 s | + 90 → + 11 | 6 → 6 |
+| OpenGL, 100 dédiés | 3,0–6,7 → 3,2–5,1 ms | 2,2–6,3 → 0,7–2,0 ms | 9,3–20,8 → 0,6–1,6 s | + 810 → + 11 | 182 → 8 |
+| OpenGL, 500 ordinaires | 0,7–1,3 (rien) → 4,2–7,1 ms | 0,5–1,8 → 0,8–3,1 ms | 0,4–1,2 → 0,5–1,9 s | + 10 → + 11 | 0 → 1 (223 instances) |
+| Vulkan, 1 dédié | 1,3–1,6 → 1,3–1,6 ms | 0,9–3,3 → 1,1–3,1 ms | 0,4–1,3 → 0,5–1,2 s | + 18 → + 11 | 1 → 1 |
+| Vulkan, 10 dédiés | 2,4–4,2 → 2,6–3,9 ms | 1,4–4,3 → 1,4–3,0 ms | 0,9–2,3 → 0,4–1,3 s | + 90 → + 11 | 6 → 6 |
+| Vulkan, 100 dédiés | 3,7–5,7 → 2,8–3,8 ms | 18–44 → 1,3–3,3 ms | 8,3–20,3 → 0,4–0,7 s | + 810 → + 11 | 182 → 8 |
+| Vulkan, 500 ordinaires | 1,1–1,2 (rien) → 3,4–6,8 ms | 1,3–3,1 → 1,0–3,6 ms | 0,3–0,9 → 0,5–1,1 s | + 10 → + 11 | 0 → 1 (223 instances) |
+
+Lecture : pour les membres dédiés, la copie coûtait surtout à la création (un `AnimatedModel` par membre : 6 à 20 s de première image
+et 810 tampons pour 100 membres) et au CPU (pose de chaque copie : 18 à 44 ms sous Vulkan pour 100) ; le caster de la foule ne crée
+rien par membre (les 11 tampons sont ceux de la foule), dessine un appel instancié par vue et par lot (8 au lieu de 182), et la passe
+d'atlas reste du même ordre. Les 500 membres ordinaires projettent maintenant (avant : rien, G199) : 2 à 6 ms de GPU de plus pour
+l'atlas (223 membres dans les vues), un appel par vue. Commande : `cd apps/demo && nice -n 10 ./bin/tests/tests -tc='M10-L8c crowd
+shadow cost*' -s`.
+
 ## M10 lot L7c-1 : UV2 des lightmaps (REN-16, A138)
 
 Branche `feat/M10-L7c1-uv2` (depuis `milestone/M10`), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6 (Xe KMD), Intel Arc partagé,
@@ -212,7 +324,7 @@ lightmap encore. **REN-16 : inchangé (Partiel)**. Limites : G1005 à G1009.
 | xatlas par vcpkg, sans code copié | Fait | overlay port `tools/vcpkg-ports/xatlas` (commit `f700c779` épinglé, SHA512, `CMakeLists.txt` d'installation, licence MIT, `usage`), `vcpkg-configuration.json` (`overlay-ports`), `vcpkg.json`, `-lxatlas` (`tools/engine-sdk/engine.mk`), clés de cache de la CI sur le port ; `~/vcpkg/vcpkg install` n'ajoute que `xatlas:x64-linux@2022-07-25` (11 s, aucun paquet retiré) ; construit sans multithread et sans contraction FMA |
 | `generateLightmapUvs` | Fait | `include/orosmo/assets/lightmap_uv.hpp`, `src/assets/lightmap_uv.cpp` (`LightmapUvOptions` : `hardAngle`, `packMargin`, `angleError`, `areaError`, `resolution` ; `LightmapUvReport` ; `measureUvDistortion`) ; `tests/assets/lightmap_uv_tests.cpp`, suite `assets/lightmap_uv` : cube soudé, tore, sphère, grille rastérisés sur le CPU (`tests/assets/chart_raster.hpp`) : tout dans [0, 1]², aucun texel partagé entre deux charts, marge ≥ `packMargin` texels, attributs suivis ; `hardAngle` découpe le cube en charts plates ; distorsion mesurée ; entrées invalides refusées (`kInvalidArgument`) |
 | Déterminisme | Fait (une plateforme, G1006) | cas « generateLightmapUvs is deterministic » (tore, sphère, cube : mêmes octets) ; `bakePrimitive` deux fois : même `.omesh` |
-| Cuisson et formats | Fait | `BakeOptions::generateLightmapUvs` (UV2 générées seulement sans `TEXCOORD_1` ; un `TEXCOORD_1` donné est gardé), `UvEncoding`, `.omesh` v2 (bit 8 : uv1 en unorm16 si tout est dans [0, 1]) ; `.asset` v2 (`kAssetFormatVersion`, `compileObject` les génère pour `shadow.static`, `assetKind` lit la v2) ; `docs/FORMATS.md` ; cas « .omesh version 2 … version 1 still read » et « .asset version 2 … version 1 file is still read » (aller-retour unorm16 à 1/65535 près, fichiers v1 relus, bit 8 refusé en v1) |
+| Cuisson et formats | Fait | `BakeOptions::generateLightmapUvs` (UV2 générées seulement sans `TEXCOORD_1` ; un `TEXCOORD_1` donné est gardé), `UvEncoding`, `.omesh` v2 (bit 8 : uv1 en unorm16 si tout est dans [0, 1]) ; `.asset` v2 (`kAssetFormatVersion`, `compileObject` les génère pour `shadow.static`, `assetKind` lit la v2) ; `docs/FORMATS.md` ; cas « .omesh version 2 … version 1 still read » et « .asset version 2 … version 1 file is still read » (aller-retour unorm16 à 1/65535 près, fichiers v1 relus, bit 8 refusé en v1) ; `BakedPrimitive::uv1Encoding` vaut `kHalf` par défaut (comme `uv0` et la version 1 : une primitive remplie à la main est relue juste ; `bakePrimitive` et `readBakedMesh` règlent toujours le codage ; décision de l'auteur du 2026-12-10) |
 | UV2 jusqu'au GPU | Fait | `MeshData::lightmapUvs`, `Mesh::kLightmapUvBinding` (2) et `kLightmapUvLocation` (11), `Mesh::lightmapUvBuffer` (hors de `vertexBuffers()`), `SceneRenderer::readsLightmapUv` ; `mesh.vert`, `mesh_textured.vert`, `mesh_pbr.vert` sous `OROSMO_LIGHTMAP` ; `render_model.cpp` remplit le flux depuis `uv1` |
 | Vue de debug `uv2` | Fait | `DebugView::kLightmapUv`, `debug_view.frag` mode 4, `--debug-view uv2` (démo) ; `tests/renderer/aov_tests.cpp`, cas « M10-L7c1 the uv2 debug view … » : couleurs des UV2 lues dans l'image, maillage sans UV2 gris violet, **même image sous Vulkan et OpenGL** (écart ≤ 2 par canal), sans la vue l'image est celle d'un maillage sans UV2, validation 0 |
 | UV2 analytiques de `MeshBuilder` | Fait | `MeshBuilder::enableLightmapUvs`, `lightmapUvs()`, `addVertex(vertex, uv2)` (cube 3 × 2, plan entier, sphère en bandes, rangées sur des étagères) ; `tests/renderer/mesh_lightmap_uv_tests.cpp` : mêmes règles (dans [0, 1]², aucun recouvrement, marge), format `kColored` inchangé sans l'option, erreurs, déterminisme |
@@ -295,7 +407,7 @@ OpenGL 4.6 et Vulkan 1.3. Périmètre : réponse de l'auteur à A80 (2026-12-09)
 | G620 ombres dédiées sous les projecteurs et les ponctuelles | Fait | `ShadowFeature::collectDedicated` (une demande par objet et par lumière qui l'atteint : portée, cône), `fitFor` → `fitSphereFromPoint` (`src/renderer/shadows.cpp`), `writeGpuData` (`ShadowGpuData::points.y` : nombre d'ombres dédiées locales), `shaders/rhi/shadow_receiver.glsl` `orosmoLocalDedicated` ; `gatherCasters` : les vues ordinaires de la lumière ne dessinent plus l'objet servi ; cas « fitSphereFromPoint: … » (sans GPU), « Dedicated shadow under a spot light and under a point light… » (OpenGL et Vulkan : vue depuis la lumière, ombre au bon endroit, l'objet hors des autres vues, lumière dans la sphère : ombre ordinaire), « M10-L8 a dedicated shadow under a spot light and under a point light » (API simple : deux images, ombres des deux lumières, plus de 300 pixels assombris chacune) |
 | G620 `ObjectSet` | Fait | `ShadowFeature::setObjectDedicated`, `ObjectCasters::dedicated`, `VisibilityOptions::skipSlots` (`src/renderer/object_set.cpp`) ; cas « Dedicated shadow of one object of an ObjectSet… » (l'objet seul dans sa vue, plus dans les cascades : 3 dessins, 3 instances ; erreurs `kUnsupported`, `kInvalidArgument`, `kNotFound`) |
 | G620 maillage partagé, réglage par entité | Fait | `src/app/scene_render_system.cpp` : `castEntity` (une entité `kSingle` à ombre dédiée a son caster), `placeMeshCaster` ; cas « Shadow casters: entities sharing a mesh keep their own dedicated shadow setting (M10 L8) » (trois entités, un maillage : 0 → 1 → 2 → 3 images dédiées, casters 1 → 2 → 3 → 3 → 1) et « M10-L8 two alike shapes keep their own shadow setting… » (API simple, pixels) |
-| G620 foules | Fait (copie par membre, G940) | `SceneRenderSystem::Impl::poseCrowdShadows`, `castCrowdShadow` ; cas « Shadow casters: a crowd entity with a dedicated shadow casts it from a posed copy of its model (M10 L8) » (une image, révision par la pose, retirée au retour à 0 et à la destruction ; la foule seule ne projette toujours rien) |
+| G620 foules | Fait (copie par membre, G940 ; remplacé par le caster de la foule au lot L8c, voir « M10 lot L8c ») | `SceneRenderSystem::Impl::poseCrowdShadows`, `castCrowdShadow` ; cas « Shadow casters: a crowd entity with a dedicated shadow casts it from a posed copy of its model (M10 L8) » (une image, révision par la pose, retirée au retour à 0 et à la destruction ; la foule seule ne projette toujours rien) |
 | G621 cadre qui suit la pose | Fait | `include/orosmo/anim/pose_bounds.hpp` (`poseBoundsParts`, `poseBounds`), `AnimatedModel::poseBounds`, `poseHash` ; `posedSphere` (modèle et modèle d'ombre de `setShadowLod`) ; `sphereOfModel` sans la marge de 1,5 ; suite `anim/pose-bounds` (chaque sommet déformé dans la boîte, au repos et coude porté à 3 m) ; cas « M10-L8 an animated model's dedicated shadow is framed on its pose… » (rayon du cadre > 1,5 m, ombre de la partie éloignée présente) |
 | G622 cache et budget | Fait | `ShadowFeature::prepare` (action `kFull` seulement si la matrice ou une empreinte change ; première image hors budget ; `ShadowStats::dedicatedUpdated`) ; cas « Dedicated shadow cache: a still object is not redrawn… » (immobile : 0 mise à jour, 0 passe ; déplacé ou déformé (révision) : sa seule vue redessinée ; deux à la fois avec un budget de 1 : une par image, l'autre gardée ; lumière qui tourne : toutes refaites au rythme du budget) ; « a nearer dedicated shadow takes the tile… » : 3 vues mises à jour au lieu de 4 (celle qui ne change pas est gardée) |
 | G622 coût GPU mesuré | Fait | cas « Dedicated shadows GPU cost… » (minuteries GPU du profileur, `waitIdle` après chaque image, 40 images par cas, médiane des 10 dernières ; 1280 × 720, réglages par défaut, huit boules de 1024 redessinées à chaque image)  : passe de l'atlas avec les huit images dédiées **+ 1,4 à 4,7 ms** (OpenGL, quatre passages : 2,3 à 7,5 ms contre 1,0 à 2,8 ms pour les mêmes boules dans les quatre cascades seules) et **+ 2,6 à 4,8 ms** (Vulkan, trois passages : 3,9 à 7,8 ms contre 1,3 à 3,1 ms), soit 0,2 à 0,6 ms par image de 1024 ; passe de scène qui les lit : + 0,5 à 3,1 ms (OpenGL), + 1,0 à 2,7 ms (Vulkan) ; immobiles : aucune image redessinée, seule la lecture reste. GPU partagé avec d'autres suites de tests pendant la mesure : écarts d'un passage à l'autre jusqu'au triple, à refaire au calme (G944) |
@@ -448,6 +560,36 @@ Commandes (Linux) : construit sous le verrou (`make demo-test TEST_ARGS='-tc=__n
 `OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -tc='*M10-L7c5 Cornell*'` ; `make check` vert (384 fichiers, 0 violation de
 couche, 0 infraction d'isolation, 172 en-têtes autonomes, `check_deterministic_math` OK) ; `python3 -m unittest discover -s
 tests/tools` : 49 tests OK. Suite complète, ASan + UBSan et TSan : non lancés en local (la CI les fait).
+
+## M10 lot L7d : keyframed bake d'une lumière qui suit un chemin connu (REN-16, A137 question 20)
+
+Branche `feat/M10-L7d-bake-trajectoire` (empilée sur `feat/M10-L7b-orosmo-bake`, PR #93), 2026-12-10. Linux x64, g++ 13.3,
+Mesa 26.1.6 (Xe KMD), Intel Arc partagé, OpenGL 4.6 et Vulkan 1.3. Réponse de l'auteur (A137, question 20 : **B, dans M10**) ;
+choix proposés sous A137 (détail de la réponse 20). **G1002 fait** ; limites G1045 à G1049.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Blend de deux keyframes de l'éclairage cuit (SH des sondes, texels des sondes de reflet ; état et visibilité de la plus proche) | Fait | `renderer::keyframeBlend`, `blendBakedLighting`, `compatibleBakedLighting`, `bakedKeyframePath`, `loadBakedLightingKeyframes`, `updateBakedLighting` (`src/renderer/baked_lighting.cpp`) ; `tests/renderer/baked_lighting_tests.cpp`, cas « M10-L7d keyframe blend… » et « M10-L7d blend of two keyframes… » : keyframes voisines et poids (bornes, NaN, aller-retour), noms `salle.k0.oglight`, octets exacts à 0 et 1, moyenne à 0,5, visibilité de la plus proche, scènes différentes refusées, keyframe manquante nommée |
+| Keyframed bake (un fichier « OGBL » par keyframe, v1 dans ce lot seul, v2 sans lightmap une fois fusionné avec L7c-6 et L7c-7 (G1077), grille vide au départ de chacune, lumière posée puis deux images) | Fait | `GiBakeSettings::startEmpty`, `app::BakedLightPath` (`validate`, `positionAt`), `app::pathPosition`, `Application::bakeLighting(file, settings, path)` (`Impl::placeKeyframe`, `stepKeyframes`) ; `tests/app/simple_baked_lighting_tests.cpp`, cas « M10-L7d keyframed bake of a lamp on a path… » (**OpenGL et Vulkan**) : 3 keyframes écrites, pas de fichier seul, **une ligne `@@ors baked` par keyframe, dans l'ordre** (`ORS_PROGRESS=1`), **mêmes octets** d'une cuisson à l'autre, validation à 0 |
+| Blend au jeu selon t | Fait | `Application::loadBakedLighting(file, keyframes)`, `setBakedLightingBlend`, `Impl::applyBlend` (avant l'image, seulement si t change) ; même cas : **t = 0, 0,5 et 1 : image identique (0/255) à celle de la keyframe chargée seule** ; t = 0,25 : chaque pixel entre ceux des keyframes 0 et 1 (±1), écart à leur moyenne 3/255 au plus, 0,15 en moyenne ; **aller-retour** (0,25 → 0,75 → 0,25) : même image ; aucune capture ; lampe posée sur le chemin |
+| API simple | Fait | `Entity::setBakedPath(points, keyframes = 5)`, `Entity::setPathPosition(t)`, `Scene::setBakedPath`, `Scene::setPathPosition` (`src/app/simple.cpp`, `Owned::BakedPath`, `Game::applyGlobalIllumination`) ; même cas |
+| Lumière Baked ou Mixed qui bouge sur son chemin | Fait | `renderer::Light::bakedPath`, `app::LightComponent::bakedPath` (champ réfléchi), `ShadowFeature` (pas de violation de mobilité), `SceneRenderSystem` (pas d'avertissement G1000, `sameLight`) ; pas de test d'image Mixed à part (G1049) |
+| Sans chemin déclaré : rien ne change (règle 2) | Fait | `startEmpty` faux par défaut, `bakeLighting(file)` et `loadBakedLighting(file)` inchangés ; cas `*M10-L7*` de L7 et L7b et suites `app/application*`, `renderer/baked-lighting*` verts sans changement d'attente |
+| `orosmo bake` et plusieurs fichiers par scène (G1002) | Fait | `tools/engine-init-rs/src/bake.rs`, test « a_scene_with_keyframes_writes_one_file_each » (faux jeu qui écrit et annonce trois keyframes : trois fichiers, montrés chacun) ; `cargo test bake` **6 / 6** ; pas ajouté à `make e2e-bake` (G1049) |
+| Documentation | Fait | A137 (détail de la réponse 20), G1002, G1045 à G1049, `docs/02` (REN-16) ; `src/renderer/README.md`, `src/app/README.md` ; site : `guides/rendu-3d/eclairage-precalcule.md`, `guides/application/api-simple.mdx`, `reference/api-simple.md`, `reference/commande-orosmo.md`, `interne/scene-sim-app.md` |
+
+Mesures (indicatives, Intel Arc partagé, scène du test : 75 sondes, pas de sonde de reflet) : **47 Ko par keyframe** (46 868 octets) ;
+**blend seul 1,1 µs (OpenGL) à 2,3 µs (Vulkan)** sur le processeur ; une image où t change coûte de 0,1 à 0,4 ms de plus qu'une
+image où il ne change pas (OpenGL 0,56 contre 0,39 ms, Vulkan 1,20 contre 0,76 ms, mesures bruitées d'un GPU partagé), surtout
+l'envoi (SH, état et atlas de visibilité, G1047) ; aucune passe GPU de plus, rien quand t ne change pas.
+
+Commandes (Linux) : construit sous le verrou (`make -j14 demo-test TEST_ARGS='-tc=__none__'`), sans avertissement ; exécuté à
+part : cas `*M10-L7*` **6 / 6** (1 136 assertions, OpenGL et Vulkan) ; suites `app/application*` et `renderer/baked-lighting*`
+**35 / 35** (5 928 assertions) ; `cargo test bake` 6 / 6 ; `make check` vert (369 fichiers, 0 violation, 166 en-têtes
+autonomes). Suite complète et ASan : non lancés en local (la CI les fait).
+
+Démo : `OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -tc='*M10-L7d keyframed*'` écrit les images à t = 0, 0,25, 0,5 et 1.
+Dans un jeu : `lampe.setLightMode(LightMode::Baked).setBakedPath({p0, p1}, 5)`, `orosmo bake`, puis `lampe.setPathPosition(t)`.
 
 ## M10 lot L7b : commande `orosmo bake` (REN-16, A137, G973)
 
@@ -631,6 +773,121 @@ clang absent ici, vérification manuelle des constantes des fichiers du lot) ; g
 et `sampleIrradianceVolume` (cas « Volume sampling » : échantillon sur une sonde, fini) ; cas « GI GPU cost » indépendant d'un temps
 positif. Tests relancés : `renderer/probe-volume` 9 / 9, `renderer/gi/gpu` 4 / 4, `*M10-L6*` 2 / 2, `renderer/ssr*` 9 / 9 (Vulkan et
 OpenGL) ; `make check` vert.
+
+## M10 lot L7c-8 : lightmaps des modèles glTF (REN-16, G1071)
+
+Branche `feat/M10-L7c8-modeles` (base : L7c-7, `feat/M10-L7c7-api`), 2026-12-11. Linux x64, g++ 13.3, Mesa 26.1.6 (Xe KMD), Intel
+Arc partagé, OpenGL 4.6 et Vulkan 1.3. Un modèle glTF fixe contribue aux lightmaps comme une forme. **REN-16 reste Partiel, à
+valider par l'auteur** : manquent la validation A137, la cuisson avec les ressources compilées pour un modèle décrit par un
+fichier d'objet (G1090), les lightmaps d'un *keyframed bake* (G1077), les sondes pour un modèle sans lightmap (G1093), et la suite
+complète avec ASan, laissée à la CI. Limites : G1090 à G1094 (G1071 traité ; G1005 mis à jour). Aucune question nouvelle (A142
+non utilisée).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| UV2 des modèles : fichier d'objet | Fait | clé `"generateLightmapUvs"` d'un `*.object.json` et des `defaults` d'un groupe (`assets::ObjectDesc::generateLightmapUvs`, `ResolvedObject::generateLightmapUvs`, `src/assets/object_desc.cpp`) ; `compileObject` la passe à la compilation du maillage (UV2 gardées dans le `.omesh`), `loadSourceModel` les génère à la lecture des sources (`src/assets/object_asset.cpp`) ; un `.asset` compilé n'est jamais déplié à l'exécution (G1090). Cas « M10-L7c8 generateLightmapUvs of an object file… » (`tests/assets/object_asset_tests.cpp`) : UV2 présentes compilé et depuis les sources, UV2 du fichier gardées, **mêmes octets** à deux compilations, absentes sans la clé |
+| UV2 des modèles : `assets::generateModelLightmapUvs` | Fait | `include/orosmo/assets/lightmap_uv.hpp`, `src/assets/lightmap_uv.cpp` : chaque primitive indexée sans `TEXCOORD_1` est dépliée (xatlas), une primitive qui a ses UV2 est gardée ; rend `ModelLightmapUvReport` (`generated`, `refused`). Correction de revue (PR #120) : une primitive refusée par le dépliage (triangles tous dégénérés, refus de xatlas) reste sans UV2 et la boucle continue, les suivantes sont dépliées ; un seul avertissement les nomme (G1094) ; erreur seulement pour une entrée invalide en soi (réglage hors plage, primitive mal formée), modèle alors inchangé. `compileObject` déplie le modèle entier de la même façon avant `bakePrimitive` (un objet `shadow.static` avec une primitive dégénérée n'est plus refusé à la compilation). Cas « M10-L7c8 generateModelLightmapUvs… » : aucune primitive dépliée deux fois, entrée invalide sans changement, objet animé laissé tel quel ; cas « M10-L7c8 generateModelLightmapUvs : a primitive refused… » : primitive dégénérée puis deux valides, directement, compilé (**mêmes octets** à deux compilations) et depuis les sources : la première sans UV2, les suivantes avec, un avertissement ; cas GPU « M10-L7c8 an animated model is refused… » étendu (modèle du groupe précédé d'une primitive dégénérée : places `{kNoLightmap, n}`, un avertissement, OpenGL et Vulkan) |
+| API simple : `ModelDesc::generateLightmapUvs` et `setContributeGI` sur un modèle | Fait | `include/orosmo/app/simple.hpp`, `src/app/simple.cpp` (`Game::modelWithLightmapUvs`, `Scene::applyContributeGI`), `src/app/simple_prepare.cpp` ; `AnimatedModelComponent::contributeGI`, `receiveGI`, `lightmapScale`, `lightmapResolution` (champs réfléchis, `include/orosmo/app/render_components.hpp`) ; `setReceiveGI`, `setLightmapScale`, `setLightmapResolution`, `Group::setContributeGI` valent pour un modèle |
+| Cuisson : un objet cuit par dessin du modèle | Fait | `src/app/application_lightmaps.{hpp,cpp}` : `lightmapModelMoves`, `lightmapModelItems`, `LightmapContributor::model` / `item`, `modelGeometryOf`, `materialOf` ; transformation entité × nœud, couleur moyenne du matériau (comme G1072), objets triés par empreinte avec les formes (G1070). Cas « M10-L7c8 a model that contributes… » (`tests/app/simple_lightmap_model_tests.cpp`, **OpenGL et Vulkan**) : fichier « OGBL » v2 avec les places du modèle, relu, pixel du modèle égal à la référence (`sampleLightmap`), avec et sans ombres |
+| Rendu : une place par (entité, dessin) | Fait (choix G1092) | `assets::RenderModel::setItemLightmaps` / `ItemLightmap`, `setLightmapDefines` (`include/orosmo/assets/render_model.hpp`, `src/assets/render_model.cpp`) ; `SceneRenderSystem::setModelLightmaps`, `clearModelLightmaps`, `modelLightmaps` (`src/app/scene_render_system.cpp`) ; `applySceneLightmaps`. La place voyage dans le bloc du modèle de chaque `drawMesh` (`Mesh::setLightmap`, mécanisme de L7c-6) : aucun maillage copié, aucun changement du renderer. Cas « M10-L7c8 two objects of the same model at two places… » : deux objets du même modèle et une poignée partagée, **4 places différentes**, lumière **0,8 contre 0,4** |
+| Refus et replis | Fait | cas « M10-L7c8 an animated model is refused… » : modèle avec animation refusé avec un message (il reste éclairé comme un objet qui bouge), modèle sans UV2 cuit comme occulteur sans place (message), groupe ; autre niveau de détail ou modèle reconstruit : dessiné sans lightmap (G1091) |
+| Sans `setContributeGI` sur un modèle, rien ne change | Fait | cas « M10-L7c8 without setContributeGI on a model nothing changes… » : fichier sans lightmap, **mêmes octets** à deux cuissons, même image |
+| `orosmo bake` et e2e | Fait | `make e2e-bake` : l'atelier a une caisse en modèle (`tools/e2e/bake/src/scenes/pieces.hpp`, `generateLightmapUvs`, `setContributeGI`) ; 3 scènes cuites, **mêmes octets** au second `orosmo bake`, jeu relancé sur l'atelier : code 0, « Lightmaps loaded: 4 object(s) » (`tools/e2e_bake.py`) |
+| Validation | Fait | 0 erreur des couches de validation Vulkan et de `GL_KHR_debug` (`validationErrorCount() == 0`) dans chaque cas GPU du lot, OpenGL et Vulkan |
+| Images avant / après | Fait | `OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -tc='*M10-L7c8 pictures*'` : `m10-l7c8-avant-modele-sans-lightmap-<backend>.png` (la caisse ne contribue pas) et `m10-l7c8-apres-modele-lightmap-<backend>.png` (elle contribue), 640 × 400, même caméra ; OpenGL et Vulkan donnent les mêmes octets ; cuisson 2,0 s dans les deux cas, fichiers de 2 097 664 et 2 097 792 octets (indicatif, machine partagée) |
+| Documentation | Fait | `src/app/README.md`, `src/assets/README.md`, `src/renderer/README.md`, `docs/02` (REN-16), G1090 à G1094 ; site : `guides/rendu-3d/eclairage-precalcule.md` (« Un modèle glTF qui contribue »), `guides/contenus/objets-et-groupes.md` (clé), `reference/api-simple.md`, `interne/scene-sim-app.md`, journal `journal/m10/l7c8-modeles.mdx` ; `npm run etat` (Fait 69, Partiel 49, Absent 32), `npm run build` (118 pages), `check-links` (12 217), `check-anchors` (2 905), `check-etat`, `check-extraits` verts |
+
+Commandes (Linux) : construit sous le verrou (`make -j14 all-debug`, `make -j14 demo-test TEST_ARGS=--no-run=true`, sans
+avertissement) ; tests exécutés à part : `apps/demo/bin/tests/tests -tc='*M10-L7c8*'` : **7 / 7 cas** (679 assertions) ;
+`-tc='*M10-L7*'` : **82 / 82 cas** (425 857 assertions) ;
+`-ts='lightmap/*,renderer/lightmap/gpu,renderer/baked-lighting*,assets/*,app/simple,app/application*'` : **242 / 242 cas**
+(441 423 assertions) ; `-ts='app/simple/gpu'` (non-régression de l'API simple) : **214 / 214 cas** (38 164 assertions) ; `make e2e-bake` vert ; `make check`
+vert (390 fichiers, 0 violation de couche, 0 infraction d'isolation, 174 en-têtes autonomes, `check_deterministic_math` OK) ;
+`python3 -m unittest discover -s tests/tools` : 49 tests OK. Suite complète, ASan + UBSan : non lancés en local (la CI les fait).
+Correction de revue (PR #120, primitive refusée) : `-tc='*M10-L7c8*,*lightmap uv*,*Lightmap UV*'` : **11 / 11 cas** (10 081
+assertions, dont les 8 cas du lot) ; `-ts='assets/*'` : **131 / 131 cas** (7 342 assertions) ; `make check` vert.
+
+Démo : `make e2e-bake` (projet `build/e2e-bake/projet`, `orosmo bake` puis le jeu relancé sur l'atelier, caisse en modèle
+comprise), ou dans un projet : l'exemple du guide, `orosmo bake`, puis `make run`.
+
+## M10 lot L7c-7 : lightmaps dans l'API simple et l'application (REN-16, A138)
+
+Branche `feat/M10-L7c7-api` (base : L7c-6, `feat/M10-L7c6-rendu`), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6 (Xe KMD), Intel
+Arc partagé, OpenGL 4.6 et Vulkan 1.3. Dernier des 7 sous-lots des lightmaps : branchement à `Application`, à l'API simple et à
+`orosmo bake`. **REN-16 reste Partiel, à valider par l'auteur** (manquent les lightmaps des modèles, G1071, faites en L7c-8, celles d'un
+*keyframed bake*, G1077, et la validation A137). Limites : G1070 à G1077 (G1060 traité ; G970, G1005, G1025, G1036, G1062, G1065 mis à jour). Aucune
+question nouvelle (A142 non utilisée).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| API simple : `setContributeGI` | Fait | `Entity::setContributeGI` / `contributeGI`, `Scene::setContributeGI` / `contributeGIOf`, `Group::setContributeGI` (`GroupSetting::ContributeGI`) (`include/orosmo/app/simple.hpp`, `src/app/simple.cpp` : `Scene::applyContributeGI`, `Game::setShapeLightmapped`, `buildShapeMesh(..., lightmapUvs)`) ; cas « M10-L7c7 setContributeGI… » : la forme quitte l'instancing (`kSingle`), son maillage a des UV2 (`Mesh::hasLightmapUvs`), `Shadow::Static` implicite, un `Shadow::Dynamic` choisi l'emporte, le groupe donne le réglage, `false` rend la forme instanciée ; modèle refusé (G1071) |
+| API simple : réglages par objet et par scène | Fait | `setReceiveGI(ReceiveGI::Lightmaps\|LightProbes)`, `setLightmapScale`, `setLightmapResolution`, `Scene::lightmapResolution(texels par mètre)` ; même cas : `MeshRenderer::receiveGI`, `lightmapScale`, `lightmapResolution` (champs réfléchis de `include/orosmo/app/render_components.hpp`) |
+| Qualité : Medium par défaut, tout réglable | Fait | `Game::enableBakedLighting(BakedLightingQuality)`, `Game::lightmapSettings()`, `lightmapQuality(BakeQuality)`, `ApplicationSettings::bakeQualityGiven` ; cas « M10-L7c7 lightmap quality… » : défaut = `LightmapSettings::fromQuality(kMedium)` (10 texels/m, 64 échantillons, 2 rebonds), Preview (5, 16, 1), High (20, 256, 3), un champ changé à la main gardé ; `--bake-quality low\|medium\|high` → Preview, Medium, High (`orosmo bake --quality` inchangé, `tools/engine-init-rs/src/bake.rs`) |
+| `Application` : cuisson | Fait | `Application::bakeLighting` (`src/app/application.cpp`, `src/app/application_lightmaps.{hpp,cpp}` : `gatherLightmapContributors`, `prepareLightmapBake`, `runLightmapBake`) : lightmaps cuites à la fin des sondes, ou seules sans grille ni sonde de reflet, dans le même fichier « OGBL » v2 ; objets triés par empreinte (G1070) ; cas « M10-L7c7 --bake-lighting bakes the lightmaps… » : fichier sans grille, une lightmap, texel du sol = 0,8 (soleil Baked de 0,8) à 1 % près |
+| `Application` : lecture | Fait | `Application::loadBakedLighting` → `applySceneLightmaps` (`LightmapFeature`, `applyLightmaps`, `MeshRenderer::lightmapIndex`, `SceneRenderSystem::setLightmaps`), `Application::lightmaps()` ; même cas : pixel du sol égal à celui d'une scène de référence éclairée par l'ambiante seule à **2 / 255** près au centre, plus grand écart **3 / 255**, avec et sans ombres (variante du programme récepteur d'ombres) ; lightmaps désactivées : sol noir (≤ 3) |
+| Déterminisme et repli | Fait | cas « M10-L7c7 a room… » : salle de trois objets, **mêmes octets** à deux cuissons (sondes et lightmaps), indices {0, 1, 2} ; bloc déplacé : empreinte refusée, un avertissement (`mismatchWarned`), aucun indice posé |
+| Sans `setContributeGI`, rien ne change | Fait | cas « M10-L7c7 without setContributeGI nothing changes » : fichier sans lightmap, mêmes octets à deux cuissons, réencodé à l'identique ; aucun plugin `LightmapFeature` créé |
+| `orosmo bake` et e2e | Fait | `make e2e-bake` (`tools/e2e_bake.py`, `tools/e2e/bake`, scène `atelier` : sol, mur et établi qui contribuent, soleil Baked, sans grille) : `orosmo bake --api opengl` 3 scènes cuites (atelier 0,1 s de cuisson, fichier de 524 800 octets), en-tête v2 et sections `LMPG`, `LMOB`, `SCNH` présentes pour l'atelier seul ; **mêmes octets** au second `orosmo bake salle couloir atelier` ; jeu relancé sur l'atelier (`BAKE_E2E_SCENE=atelier`, `--headless --frames 20`) : code 0, « Lightmaps loaded: 3 object(s) », aucun « made for another scene » |
+| Fusion avec L7d (*keyframed bake*) : keyframes en sondes seules | Fait (choix G1077) | `Application::bakeLighting(file, settings, path)` ne prépare aucune lightmap (avertissement s'il y a des objets qui contribuent) ; `loadBakedLighting(file, keyframes)` retire les lightmaps lues avant et ignore celles d'un fichier de keyframe ; `loadBakedLighting(file)` oublie les keyframes ; `Game::applyGlobalIllumination` pose les réglages des lightmaps puis choisit la cuisson avec ou sans chemin. Cas « M10-L7c7 keyframed bake of a scene whose objects contribute… » (`tests/app/simple_baked_lighting_tests.cpp`, OpenGL et Vulkan) : 3 keyframes écrites, aucune avec lightmap, relues (`bakedKeyframes() == 3`, `lightmaps() == nullptr`), validation à 0 ; cas `M10-L7d…` inchangés et verts |
+| Validation | Fait | 0 erreur des couches de validation Vulkan et de `GL_KHR_debug` (`validationErrorCount() == 0`) dans chaque cas GPU du lot, OpenGL et Vulkan |
+| Images avant / après | Fait | `OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -tc='*M10-L7c7 pictures*'` : `m10-l7c7-avant-temps-reel-<backend>.png` (soleil en temps réel) et `m10-l7c7-apres-lightmaps-<backend>.png` (lightmaps de l'atelier, Medium, 16 texels/m), 640 × 400, même caméra ; OpenGL et Vulkan donnent les mêmes octets ; cuisson 3,7 s (OpenGL) et 4,2 s (Vulkan) lancement compris, fichier de 2 097 664 octets (indicatif, machine partagée) |
+| Documentation | Fait | `src/app/README.md`, `docs/02` (REN-16), G1070 à G1077 ; site : `guides/rendu-3d/eclairage-precalcule.md` (exemple complet de l'API simple), `reference/api-simple.md`, `interne/scene-sim-app.md`, journal `journal/m10/l7c7-lightmaps-api.mdx` ; `npm run etat` (Fait 69, Partiel 49, Absent 32), `npm run build` (115 pages), `check-links` (11 895), `check-anchors` (2 886), `check-etat`, `check-extraits` verts |
+
+Commandes (Linux) : construit sous le verrou (`make -j14 all-debug`, `make -j14 demo-test TEST_ARGS=--no-run=true`, sans
+avertissement) ; tests exécutés à part : `apps/demo/bin/tests/tests -tc='*M10-L7c7*'` : **6 / 6 cas** (413 assertions) ;
+`-ts='lightmap/*,renderer/lightmap/gpu,renderer/baked-lighting*,assets/lightmap_uv,app/application,app/application-gpu,app/simple'` :
+**117 / 117 cas** (437 544 assertions) ; `-ts='app/simple/gpu'` (non-régression de l'API simple) : **205 / 206 cas** (36 699 / 36 700
+assertions), le cas rouge est une mesure de temps (« API-27 a heavy scene… », `preparedChange < plainChange / 2`) sur la machine
+partagée, rouge aussi une fois sur deux avec le binaire de la base L7c-6 (même scène, sans lightmap) ; `make e2e-bake` vert ; `make check` vert (390 fichiers, 0 violation de couche, 0 infraction d'isolation,
+174 en-têtes autonomes, `check_deterministic_math` OK) ; `python3 -m unittest discover -s tests/tools` : 49 tests OK.
+Suite complète, ASan + UBSan : non lancés en local (la CI les fait).
+
+Après la fusion de `milestone/M10` (L7d, G1077) et de A141 (2026-12-10) : même construction sous le verrou, sans avertissement ;
+`-tc='*M10-L7*'` : **75 / 75 cas** (425 178 assertions), cas `M10-L7d…` et `M10-L7c7…` inchangés, plus le cas de G1077 ;
+`-ts='lightmap/*,renderer/lightmap/gpu,renderer/baked-lighting*,app/simple,app/application*'` : **112 / 112 cas** (434 125
+assertions) ; `-ts='app/simple/gpu'` : **209 / 209 cas** (37 405 assertions) ; `make e2e-bake` vert ; `make check` vert ;
+outils Python : 49 tests OK ; site : `npm run -s etat` et `npm run -s build` (117 pages).
+
+Démo : `make e2e-bake` (projet `build/e2e-bake/projet`, `orosmo bake` puis le jeu relancé sur l'atelier), ou dans un projet :
+l'exemple du guide, `orosmo bake`, puis `make run`.
+
+## M10 lot L7c-6 : rendu des lightmaps, fichier « OGBL » v2 (REN-16, A138)
+
+Branche `feat/M10-L7c6-rendu` (base : L7c-5, `feat/M10-L7c5-debruitage`), 2026-12-10. Linux x64, g++ 13.3, Mesa 26.1.6 (Xe KMD),
+Intel Arc partagé, OpenGL 4.6 et Vulkan 1.3. Sixième des 7 sous-lots des lightmaps : cuisson de bout en bout, fichier et rendu,
+**dans le renderer seulement** (ni `Application`, ni API simple, ni `orosmo bake` : L7c-7, G1060). **REN-16 reste Partiel.**
+Limites : G1060 à G1069. Question nouvelle : A141 (crochet `RenderFeature::lightmapShaderDefines`, accepté par l'auteur le 2026-12-11 ;
+détail en G1069). Pages plus grandes que `Capabilities::maxTextureSize` : refus propre et repli sur les sondes
+(`lightmapPagesFit`, règle 11).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Cuisson de bout en bout | Fait | `bakeLightmaps(LightmapBakeInput, tracer, tasks, report)` → `LightmapData` (`include/orosmo/renderer/lightmap.hpp`, `src/renderer/lightmap/lightmap_bake.cpp`) : atlas → G-buffer → traceur → `finishLightmap` → pages RGBA16F (`lightmapHalf`) ; cas « bakeLightmaps errors » : aucune instance, `lightRoles` d'une autre longueur, réglages hors bornes (`kInvalidArgument`), plus de 255 pages (`kOutOfRange`) ; cas « half floats » : les 31 744 demi-flottants finis positifs font l'aller-retour, arrondi au plus proche pair |
+| Baked, Mixed, Realtime dans les texels | Fait | cas « a Baked light gives direct and bounces… » : sous la lumière, Baked 0,174 / 0,162 / 0,162 (direct 0,160 + rebonds rouges du mur), Mixed 0,0143 / 0,0018 / 0,0018 (rebonds seuls), Realtime 0 ; Baked = Mixed + direct seul à 0,084 % près sur 1 427 texels |
+| Fichier « OGBL » v2 | Fait | `encodeBakedLighting` (conteneur de `core/container.hpp`, sections `OGIV`, `OGIR`, `LMPG`, `LMOB`, `SCNH` ; `LMDR` réservée), `decodeBakedLighting` (v1 et v2), `encodeBakedLightingV1`, `BakedLighting::lightmaps` (`include/orosmo/renderer/baked_lighting.hpp`, `src/renderer/baked_lighting.cpp`, `docs/FORMATS.md`) ; `tests/renderer/baked_lighting_tests.cpp`, cas « M10-L7c6 OGBL v2… » : aller-retour (pages, objets, empreinte), **mêmes octets** à deux écritures, CRC faux et fichier tronqué refusés (`kParse`), `minReader` plus récent (`kVersionMismatch`), section inconnue obligatoire (`kUnsupported`) ou optionnelle (ignorée), sections de lightmap dépareillées (`kParse`) ; cas « OGBL file… » de L7 adapté : un fichier v1 (`encodeBakedLightingV1`) est relu et ses erreurs refusées comme avant |
+| Plugin `LightmapFeature` | Fait | `include/orosmo/renderer/lightmap_feature.hpp`, `src/renderer/lightmap_feature.cpp` : `sampler2DArray` RGBA16F au groupe 0, liaison 11 (`kLightmapBinding`), `setData`, `clear`, `setEnabled`, `assign(mesh, objet)` ; `ModelBlock` 208 → 224 octets (`kModelBlockSize`, `Mesh::setLightmap` : `lightmapScaleOffset`, page + 1 dans les bits 24 à 31 de `info.y`) ; variante `OROSMO_LIGHTMAP` par dessin (`RenderFeature::lightmapShaderDefines`, `SceneRenderer::lightmapShaderDefines`, `Mesh::setLightmapProgram`) |
+| Shaders, Vulkan et OpenGL | Fait | `shaders/rhi/lightmap.glsl` (`orosmoLightmap`), `mesh.vert`, `mesh_textured.vert`, `mesh_pbr.vert`, `mesh.frag`, `mesh_pbr.frag`, `ibl.glsl` (`iblShadeSpecular`) ; cas « Baked light: static objects read their lightmap… » : pixel = albédo × `sampleLightmap` (référence CPU), **écart 0 / 255** sur 5 points, maillages par défaut et PBR, OpenGL et Vulkan ; ombre cuite du bloc visible, lumière Baked éteinte en temps réel |
+| Mixed : rebonds cuits, direct en temps réel | Fait | cas « Mixed light… » : pixel = image du direct seul + albédo × lightmap, écart **1 / 255** (OpenGL et Vulkan) ; lumière Realtime : absente de la lightmap, présente à l'écran |
+| Jamais les deux sur un pixel | Fait | cas « never both on one pixel » : ambiante 0,5 et grille de sondes uniforme 0,5 chargées ; sol avec lightmap : 49 / 255 avec ou sans la grille (102 avec la grille seule) ; le bloc sans UV2 lit la grille |
+| Repli sur empreinte différente | Fait | `lightmapSceneFingerprint`, `lightmapFingerprintMismatch`, `applyLightmaps` ; cas « fallback » : objet déplacé → `false`, **un** avertissement (pas de second au deuxième appel), lumières intactes, image = celle sans lightmap ; cas « scene fingerprint » (CPU) : maillage, compteurs, échelle, déplacement refusés ; dernier bit de la transformation ou zéro négatif acceptés |
+| Sans lightmap, image inchangée | Fait | cas « without lightmaps the image does not change by one byte » : sans plugin, plugin vide, données chargées sans `setLightmap`, plugin désactivé, après `clear` : **mêmes octets** que l'image d'avant (OpenGL et Vulkan) ; `SceneRenderer::lightmapShaderDefines()` vide sans données |
+| Du fichier à l'écran | Fait | cas « OGBL v2 file to screen » : cuisson, `saveBakedLighting`, `loadBakedLighting`, `applyLightmaps`, rendu : même image que sans le fichier ; fichier de 131 488 octets (1 page de 128) |
+| Validation | Fait | 0 erreur des couches de validation Vulkan et de `GL_KHR_debug`, vérifié dans chaque cas de `renderer/lightmap/gpu` |
+| Déterminisme (règle 9) | Fait | cas « determinism » : mêmes octets deux fois, avec 1 ou N threads, somme figée `0x13f11160c26754a1` (Linux x64 ; les autres plateformes par la CI, G1068) ; `tools/check_deterministic_math.py` OK |
+| Coût | Mesuré | salle de test en 512 × 512, page de 256 (fichier 524 704 octets, cuisson 86 ms sur 8 threads, machine chargée) : **1,80 ms par image avec lightmaps contre 1,83 ms** avec la même lumière en temps réel sans lightmap en OpenGL, **1,33 contre 1,34 ms** en Vulkan (indicatif : une lecture de texture remplace une lumière ponctuelle) |
+| Images avant / après | Fait | `OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -tc='*M10-L7c6 OGBL v2 file to screen*'` : `m10-l7c6-avant-temps-reel-<backend>.png` (lumière en temps réel, sans ombre) et `m10-l7c6-apres-lightmaps-<backend>.png` (lumière Baked : ombre du bloc et rouge du mur sur le sol), même caméra |
+| Documentation | Fait | `src/renderer/README.md` (« Lightmaps : cuisson, fichier et rendu »), `docs/FORMATS.md` (« OGBL » v2), `docs/02` (REN-16), G1060 à G1069 (G970, G976, G1037, G1055 mis à jour) ; site : `guides/rendu-3d/eclairage-precalcule.md`, `interne/renderer.md`, `reference/formats.md`, `reference/en-tetes.md` ; `npm run etat`, `npm run build` (114 pages), `check-links`, `check-anchors`, `check-extraits` verts |
+
+Commandes (Linux) : construit sous le verrou (`make -j14 demo-test TEST_ARGS=--no-run=true`, sans avertissement) ; tests exécutés à
+part : `apps/demo/bin/tests/tests -tc='*M10-L7c6*'` : **13 / 13 cas** (33 753 assertions) ;
+`-ts='lightmap/*,renderer/lightmap/gpu,renderer/baked-lighting*'` : **55 / 55 cas** (412 138 assertions) ; non-régression du bloc du
+modèle : `-ts='renderer/*,lightmap/*'` **334 / 334 cas** (506 810 assertions) et
+`-ts='anim/skinning/gpu,assets/pbr/gpu,assets/render_model/gpu,app/application-gpu,apps/demo,anim/crowd'` **50 / 50 cas**
+(4 703 assertions) ; `make check` vert
+(388 fichiers, 0 violation de couche, 0 infraction d'isolation, 174 en-têtes autonomes, `check_deterministic_math` OK).
+Suite complète, ASan + UBSan : non lancés en local (la CI les fait).
+
+Démo : pas de commande de démo (rien n'est branché à l'application, G1060) ; les images ci-dessus viennent du test.
 
 ## M15 : site vitrine et documentation (A78, A114)
 

@@ -23,6 +23,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <span>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -2032,7 +2033,7 @@ TEST_SUITE("renderer/shadows-gpu")
                 Cost cost;
                 std::vector<double> atlas;
                 std::vector<double> sceneTimes;
-                constexpr int kFrames = 40;
+                const int kFrames = tests::measuredFrames(40, 14); // les 10 dernières sont mesurées
                 for (int frame = 0; frame < kFrames; ++frame)
                 {
                     for (const auto id : ids)
@@ -2078,6 +2079,135 @@ TEST_SUITE("renderer/shadows-gpu")
             {
                 MESSAGE(std::string(tests::backendName(backend)), ": GPU time of the atlas pass unavailable (no sample from the profiler)");
             }
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+}
+
+namespace
+{
+// M10 L8c : source de casters de test : chaque élément est le maillage `mesh` à sa place (`placements[index]`), dessiné un par un avec
+// shadow_caster.vert (la foule, elle, dessine les siens en un appel instancié). Compte les appels du plugin.
+struct PlacedSource final : rd::ShadowCasterSource
+{
+    rd::ShaderLibrary &library;
+    rd::PipelineCache &pipelines;
+    const rd::Mesh &mesh;
+    std::vector<glm::mat4> placements;
+    std::vector<std::uint32_t> prepared;
+    int prepares = 0;
+    std::uint32_t recorded = 0; // éléments dessinés
+
+    PlacedSource(rd::ShaderLibrary &l, rd::PipelineCache &p, const rd::Mesh &m, std::vector<glm::mat4> places)
+        : library(l), pipelines(p), mesh(m), placements(std::move(places))
+    {
+    }
+    orosmo::core::Result<> prepareShadowDraws(std::span<const std::uint32_t> items) override
+    {
+        prepared.assign(items.begin(), items.end());
+        ++prepares;
+        return {};
+    }
+    orosmo::core::Result<std::uint32_t> recordShadowDraws(orosmo::rhi::CommandEncoder &e, const glm::mat4 &viewProjection, std::uint32_t first,
+                                                          std::uint32_t count) override
+    {
+        auto program = library.loadGraphics(shaderDir() / "shadow_caster.vert", shaderDir() / "shadow_caster.frag", {});
+        if (!program)
+            return std::unexpected(program.error());
+        rd::GraphicsState state = rd::shadowCasterState();
+        for (const auto &layout : mesh.vertexBuffers())
+            if (layout.stepRate == orosmo::rhi::VertexStepRate::kVertex)
+                state.vertexBuffers.push_back(layout);
+        for (const auto &attribute : mesh.vertexAttributes())
+            if (attribute.location == 0)
+                state.vertexAttributes.push_back(attribute);
+        state.debugName = "test.source";
+        auto pipeline = pipelines.graphics(**program, state);
+        if (!pipeline)
+            return std::unexpected(pipeline.error());
+        e.setPipeline(*pipeline);
+        for (std::uint32_t i = first; i < first + count; ++i)
+        {
+            const glm::mat4 matrix = viewProjection * placements.at(prepared.at(i));
+            e.setPushConstants(std::as_bytes(std::span(&matrix, 1)));
+            e.setVertexBuffer(0, mesh.vertexBuffer());
+            e.setIndexBuffer(mesh.indexBuffer(), orosmo::rhi::IndexType::kUint32);
+            e.drawIndexed(mesh.indexCount(), 1, 0, 0, 0);
+        }
+        recorded += count;
+        return count;
+    }
+};
+} // namespace
+
+TEST_SUITE("renderer/shadows-gpu")
+{
+    // M10 L8c (G199, G940) : une source de casters (une foule, dans le moteur) : ses éléments projettent à leur place, sont rejetés par
+    // vue, gardés par le cache tant que leur révision ne change pas, et l'un d'eux peut avoir son ombre dédiée (dans sa vue seulement).
+    TEST_CASE("Shadow casters: a source's items cast where they are, are cached by revision and get their dedicated view (M10 L8c)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.dedicatedResolution = 256;
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            // Le quad `caster` (x de -6 à -2, à 2 m) : élément 0 à sa place, élément 1 décalé de 8 m (x de 2 à 6).
+            PlacedSource source(*scene.library, *scene.pipelines, scene.caster,
+                                {glm::mat4(1.0f), glm::translate(glm::mat4(1.0f), glm::vec3(8.0f, 0.0f, 0.0f))});
+            const rd::ShadowFeature::CasterId id = scene.shadows->addSourceCaster(source, rd::CasterMobility::kMovable);
+            rd::ShadowSourceItem left{.index = 0, .worldBounds = {{-6, 2, -2}, {-2, 2, 2}}, .revision = 1};
+            rd::ShadowSourceItem right{.index = 1, .worldBounds = {{2, 2, -2}, {6, 2, 2}}, .revision = 1};
+            const std::vector<rd::ShadowSourceItem> both{left, right};
+            REQUIRE(scene.shadows->setSourceItems(id, both).has_value());
+            scene.sun(rd::LightMobility::kStationary, rd::ShadowMode::kCached);
+            rd::ShadowStats stats = scene.frame();
+            CHECK(source.prepares == 1);
+            CHECK(source.prepared.size() >= 2); // chaque élément dans au moins une cascade
+            CHECK(stats.drawCalls >= 4);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2)); // chacun à sa place
+            CHECK(near(static_cast<std::uint8_t>(scene.red(4.0f, 0.0f)), 26, 2));
+            CHECK(scene.red(0.0f, 0.0f) > kLit);
+            stats = scene.frame();
+            CHECK(stats.viewsUpdated == 0); // rien n'a bougé : gardé
+            CHECK(source.prepares == 1);
+            right.revision = 2; // une autre pose : les vues qui le contiennent sont redessinées
+            REQUIRE(scene.shadows->setSourceItems(id, std::vector<rd::ShadowSourceItem>{left, right}).has_value());
+            stats = scene.frame();
+            CHECK(stats.viewsUpdated > 0);
+            CHECK(source.prepares == 2);
+
+            // Ombre dédiée de l'élément 1 : sa vue à lui, il quitte les cascades.
+            right.group = 7;
+            right.center = {4.0f, 2.0f, 0.0f};
+            right.radius = 3.0f;
+            REQUIRE(scene.shadows->setSourceItems(id, std::vector<rd::ShadowSourceItem>{left, right}).has_value());
+            stats = scene.frame();
+            CHECK(stats.dedicatedViews == 1);
+            CHECK(std::count(source.prepared.begin(), source.prepared.end(), 1u) == 1);
+            CHECK(near(static_cast<std::uint8_t>(scene.red(4.0f, 0.0f)), 26, 4));
+            CHECK(near(static_cast<std::uint8_t>(scene.red(-4.0f, 0.0f)), 26, 2));
+
+            // Plus d'élément : plus d'ombre.
+            REQUIRE(scene.shadows->setSourceItems(id, {}).has_value());
+            stats = scene.frame();
+            CHECK(stats.dedicatedViews == 0);
+            CHECK(scene.red(-4.0f, 0.0f) > kLit);
+            CHECK(scene.red(4.0f, 0.0f) > kLit);
+
+            // Refus : caster inconnu ou d'une autre sorte, sphère vide ; réglages propres aux maillages.
+            auto mesh = scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic);
+            REQUIRE(mesh.has_value());
+            CHECK((scene.shadows->setSourceItems(*mesh, both).error().code == orosmo::core::ErrorCode::kNotFound));
+            CHECK((scene.shadows->setSourceItems(9999, both).error().code == orosmo::core::ErrorCode::kNotFound));
+            rd::ShadowSourceItem empty = left;
+            empty.group = 3;
+            CHECK((scene.shadows->setSourceItems(id, std::vector<rd::ShadowSourceItem>{empty}).error().code ==
+                  orosmo::core::ErrorCode::kInvalidArgument));
+            CHECK((scene.shadows->setCasterDedicated(id, 1, {0, 0, 0}, 1.0f).error().code == orosmo::core::ErrorCode::kUnsupported));
+            CHECK((scene.shadows->setCasterRevision(id, 1).error().code == orosmo::core::ErrorCode::kNotFound));
+            scene.shadows->removeCaster(id);
+            scene.frame();
             scene.gpu.expectNoValidationErrors();
         }
     }
