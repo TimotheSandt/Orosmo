@@ -166,7 +166,8 @@ Lighting » d'Unreal) de toutes les scènes d'un jeu de l'[API simple](/guides/a
 3. pour chaque scène, une exécution du jeu : `bin/debug/main --bake-scene <scène> --headless` (avec `--api` et
    `--bake-quality`). La scène démarre à la place de la première, sa grille et ses sondes de reflet sont cuites, le fichier
    est écrit dans le dossier `assets/` du projet, puis le jeu s'arrête. Une scène qui ne déclare aucun fichier s'arrête à sa
-   première image.
+   première image. Une scène avec une lumière sur un chemin (`setBakedPath`, *keyframed bake*, M10 L7d) écrit un fichier par
+   keyframe (`salle.k0.oglight`, `salle.k1.oglight`…), chacun annoncé et montré sur sa ligne `baked`.
 
 L'outil ne contient pas le moteur de rendu : il lance le jeu, qui cuit lui-même, et lit ce qu'il annonce sur sa sortie
 standard (`ORS_PROGRESS=1`) : `@@ors scene <nom>`, `@@ors baked <ms> <fichier>` (une ligne par fichier écrit),

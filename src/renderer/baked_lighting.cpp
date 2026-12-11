@@ -11,6 +11,8 @@
 #include <orosmo/core/container.hpp>
 #include <orosmo/core/log.hpp>
 
+#include <glm/gtc/packing.hpp>
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -607,6 +609,16 @@ core::Result<GiBake> GiBake::begin(GiFeature &gi, LightManager &lights, const Gi
         return std::unexpected(r.error());
     }
     gi.setEnabled(true);
+    if (settings.startEmpty && volume != nullptr)
+    {
+        // M10 L7d : chaque keyframe part d'une grille vide (indépendante de la précédente).
+        if (auto r = gi.setVolumeData(IrradianceVolumeData::empty(*volume)); !r)
+        {
+            bake.restore();
+            bake.phase_ = Phase::kFinished;
+            return std::unexpected(r.error());
+        }
+    }
     gi.invalidate();
     lights.setBakedLighting(BakedLightingState::kBaking);
     if (auto r = lights.upload(); !r)
@@ -789,6 +801,172 @@ core::Result<std::vector<GiFeature::ReflectionProbeId>> applyBakedLighting(GiFea
         lights->setBakedLighting(BakedLightingState::kLoaded);
     }
     return ids;
+}
+
+// ── M10 L7d : keyframed bake ────────────────────────────────────────────────────────────────────────────────────────
+
+KeyframeBlend keyframeBlend(float t, std::uint32_t keyframes) noexcept
+{
+    if (keyframes < 2 || keyframes > kMaxBakedKeyframes)
+    {
+        return {};
+    }
+    const float clamped = std::isnan(t) ? 0.0f : std::clamp(t, 0.0f, 1.0f);
+    const float u = clamped * static_cast<float>(keyframes - 1);
+    const auto first = std::min(static_cast<std::uint32_t>(u), keyframes - 2);
+    return {.first = first, .second = first + 1, .weight = std::clamp(u - static_cast<float>(first), 0.0f, 1.0f)};
+}
+
+std::filesystem::path bakedKeyframePath(const std::filesystem::path &file, std::uint32_t keyframe)
+{
+    std::filesystem::path out = file;
+    out.replace_filename(file.stem().string() + ".k" + std::to_string(keyframe) + file.extension().string());
+    return out;
+}
+
+bool compatibleBakedLighting(const BakedLighting &a, const BakedLighting &b) noexcept
+{
+    if (a.volume.has_value() != b.volume.has_value() || a.reflections.size() != b.reflections.size())
+    {
+        return false;
+    }
+    if (a.volume && !(a.volume->layout == b.volume->layout))
+    {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.reflections.size(); ++i)
+    {
+        const ReflectionProbeData &ra = a.reflections[i];
+        const ReflectionProbeData &rb = b.reflections[i];
+        if (!(ra.desc == rb.desc) || ra.size != rb.size || ra.mipLevels != rb.mipLevels || ra.levels.size() != rb.levels.size())
+        {
+            return false;
+        }
+        for (std::size_t level = 0; level < ra.levels.size(); ++level)
+        {
+            if (ra.levels[level].size() != rb.levels[level].size())
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+core::Result<> blendBakedLighting(const BakedLighting &a, const BakedLighting &b, float weight, BakedLighting &out)
+{
+    if (!a.consistent() || !b.consistent() || !compatibleBakedLighting(a, b))
+    {
+        return makeError(ErrorCode::kInvalidArgument, "blendBakedLighting: keyframes of different scenes (volume or reflection probes)");
+    }
+    const float w = std::isnan(weight) ? 0.0f : std::clamp(weight, 0.0f, 1.0f);
+    if (w == 0.0f || w == 1.0f)
+    {
+        out = w == 0.0f ? a : b; // la keyframe exacte (copie, mêmes octets)
+        return {};
+    }
+    const BakedLighting &nearest = w < 0.5f ? a : b;
+    const float keep = 1.0f - w;
+    if (a.volume)
+    {
+        if (!out.volume)
+        {
+            out.volume.emplace();
+        }
+        IrradianceVolumeData &v = *out.volume;
+        v.layout = nearest.volume->layout;
+        v.state = nearest.volume->state;
+        v.visibility = nearest.volume->visibility;
+        const std::vector<ShIrradiance> &ia = a.volume->irradiance;
+        const std::vector<ShIrradiance> &ib = b.volume->irradiance;
+        v.irradiance.resize(ia.size());
+        for (std::size_t p = 0; p < ia.size(); ++p)
+        {
+            for (std::size_t k = 0; k < 9; ++k)
+            {
+                v.irradiance[p].coefficients[k] = ia[p].coefficients[k] * keep + ib[p].coefficients[k] * w;
+            }
+        }
+    }
+    else
+    {
+        out.volume.reset();
+    }
+    out.reflections.resize(a.reflections.size());
+    for (std::size_t i = 0; i < a.reflections.size(); ++i)
+    {
+        const ReflectionProbeData &ra = a.reflections[i];
+        const ReflectionProbeData &rb = b.reflections[i];
+        ReflectionProbeData &ro = out.reflections[i];
+        ro.desc = ra.desc;
+        ro.size = ra.size;
+        ro.mipLevels = ra.mipLevels;
+        ro.levels.resize(ra.levels.size());
+        for (std::size_t level = 0; level < ra.levels.size(); ++level)
+        {
+            const std::vector<std::uint16_t> &la = ra.levels[level];
+            const std::vector<std::uint16_t> &lb = rb.levels[level];
+            std::vector<std::uint16_t> &lo = ro.levels[level];
+            lo.resize(la.size());
+            for (std::size_t t = 0; t < la.size(); ++t)
+            {
+                // Texels égaux (la plupart, loin de la lumière) : copiés tels quels, sans conversion.
+                lo[t] = la[t] == lb[t] ? la[t]
+                                       : glm::packHalf1x16(glm::unpackHalf1x16(la[t]) * keep + glm::unpackHalf1x16(lb[t]) * w);
+            }
+        }
+    }
+    return {};
+}
+
+core::Result<std::vector<BakedLighting>> loadBakedLightingKeyframes(const std::filesystem::path &file, std::uint32_t keyframes)
+{
+    if (keyframes < 2 || keyframes > kMaxBakedKeyframes)
+    {
+        return makeError(ErrorCode::kInvalidArgument, "loadBakedLightingKeyframes: 2 to " + std::to_string(kMaxBakedKeyframes) +
+                                                          " keyframes, not " + std::to_string(keyframes));
+    }
+    std::vector<BakedLighting> out;
+    out.reserve(keyframes);
+    for (std::uint32_t k = 0; k < keyframes; ++k)
+    {
+        auto data = loadBakedLighting(bakedKeyframePath(file, k));
+        if (!data)
+        {
+            return std::unexpected(data.error());
+        }
+        if (!out.empty() && !compatibleBakedLighting(out.front(), *data))
+        {
+            return makeError(ErrorCode::kInvalidArgument, bakedKeyframePath(file, k).string() +
+                                                              ": keyframe of another scene (volume or reflection probes differ from keyframe 0)");
+        }
+        out.push_back(std::move(*data));
+    }
+    return out;
+}
+
+core::Result<> updateBakedLighting(GiFeature &gi, std::span<const GiFeature::ReflectionProbeId> reflections, const BakedLighting &data)
+{
+    if (reflections.size() != data.reflections.size())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "updateBakedLighting: " + std::to_string(data.reflections.size()) +
+                                                          " reflection probes in the data, " + std::to_string(reflections.size()) + " given");
+    }
+    if (data.volume)
+    {
+        if (auto r = gi.setVolumeData(*data.volume); !r)
+        {
+            return r;
+        }
+    }
+    for (std::size_t i = 0; i < reflections.size(); ++i)
+    {
+        if (auto r = gi.setReflectionProbeData(reflections[i], data.reflections[i]); !r)
+        {
+            return r;
+        }
+    }
+    return {};
 }
 
 } // namespace orosmo::renderer

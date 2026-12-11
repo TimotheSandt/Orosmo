@@ -682,6 +682,8 @@ balles.push_back(sphere({.color = Color::orange}).setShadow(Shadow::Dynamic));  
 | `Entity setReceiveGI(ReceiveGI receive) const` | `setReceiveGI(e, r)` | M10 L7c-7. *Receive Global Illumination* d'Unity : `ReceiveGI::Lightmaps` (défaut) sa lightmap ; `LightProbes` les sondes, comme un objet mobile (il fait toujours de l'ombre et rebondit dans la cuisson). |
 | `Entity setLightmapScale(float scale) const` | `setLightmapScale(e, s)` | M10 L7c-7. *Scale In Lightmap* d'Unity : texels par mètre de cet objet × `scale` (2 : plus net). Plus de 0, fini. |
 | `Entity setLightmapResolution(std::uint32_t texels) const` | `setLightmapResolution(e, t)` | M10 L7c-7. *Overridden Light Map Res* d'Unreal : une lightmap de `texels` × `texels` quelle que soit sa taille ; 0 : selon sa surface (défaut). Au plus 16384. |
+| `Entity setBakedPath(std::vector<Position> points, int keyframes = 5) const` | `setBakedPath(e, points, keyframes)` | M10 L7d. *Keyframed bake* : une lumière `Baked` ou `Mixed` qui suit toujours le même chemin (aller-retour compris ; *Follow Path* de Blender, `SplineAnimate` d'Unity). `points` : une ligne brisée parcourue à vitesse constante (repère de `setPosition`) ; la cuisson pose la lumière à `keyframes` endroits (2 à 64 : t = 0, 1/(keyframes − 1)… 1) et écrit un fichier par keyframe, nommé d'après `bakedLighting` (`salle.k0.oglight`, `salle.k1.oglight`…). Une par scène (une autre lumière : le chemin passe à elle). La lumière est posée au début du chemin. Refusé (message) : moins de 2 points, chemin sans longueur, keyframes hors bornes, autre chose qu'une lumière. |
+| `Entity setPathPosition(float t) const` | `setPathPosition(e, t)` | M10 L7d. Position sur le chemin de `setBakedPath` : t de 0 (premier point) à 1 (dernier), borné. La lumière y est posée et l'éclairage cuit est le mélange (*blend*) des deux keyframes voisines, envoyé à l'image suivante (seulement si t change). Même t, même lumière, à l'aller comme au retour. Ignoré pendant la cuisson ; sans chemin : un message, une fois. |
 | `Entity setRoughness(float roughness) const` | `setRoughness(e, r)` | M10 L3. Avec `Game::enableReflections` : `roughness` 0 miroir à 1 mat (non réglée : celle du matériau par défaut). Cubes, sphères et plans sans texture ; un modèle ou une forme texturée garde son matériau (message). Valeur bornée à [0, 1], non finie refusée. |
 | `Entity setMetallic(float metallic) const` | `setMetallic(e, m)` | M10 L3. `metallic` 0 à 1 : un métal reflète dans sa propre couleur. Mêmes limites que `setRoughness`. |
 | `Entity setSpotAngle(float degrees) const` | `setSpotAngle(e, d)` | API-40, projecteurs. Demi-ouverture (de l'axe au bord), entre 0 et 180 exclus ; le bord garde sa douceur. |
@@ -963,6 +965,7 @@ caillou.setShadow(Shadow::Minor);
 | `void setLightMode(Entity light, LightMode mode)` | M10 L7 : `Entity::setLightMode`. |
 | `void lightmapResolution(float texelsPerMetre)` | M10 L7c-7. Texels par mètre des lightmaps de la scène (*Lightmap Resolution* d'Unity), à la place de ceux de la qualité (10 en Medium) ; `setLightmapScale` le multiplie par objet. Plus de 0 et au plus 1000 ; 0 : ceux de la qualité. |
 | `void setContributeGI(Entity object, bool contributes)` / `setReceiveGI` / `setLightmapScale` / `setLightmapResolution` / `bool contributeGIOf(Entity object) const` | M10 L7c-7 : `Entity::setContributeGI`, `setReceiveGI`, `setLightmapScale`, `setLightmapResolution`, `contributeGI`. |
+| `void setBakedPath(Entity light, std::vector<Position> points, int keyframes = 5)` / `void setPathPosition(Entity light, float t)` | M10 L7d : `Entity::setBakedPath`, `Entity::setPathPosition`. |
 | `void placeCamera(Vec3 position, Vec3 lookingAt)` [S, FP] | Place la caméra (pas une `Entity`). Remise à (0, 2, 6) → origine à chaque changement de scène. |
 
 Réflexions (M10 L3) : `game.enableReflections()` avant `run`, puis `roughness` / `setRoughness` sur les formes. Seul ce qui est à l'image
@@ -977,8 +980,10 @@ scène ; les objets lumineux (`setGlow`) éclairent leurs voisins par la grille.
 `setLightMode(LightMode::Baked)` dans la scène ; `orosmo bake` (M10 L7b) cuit toutes les scènes qui déclarent un fichier, ou le
 jeu lancé avec `--bake-lighting` écrit le fichier de la première ; ensuite le jeu le relit sans capture. Lightmaps (M10 L7c-7) :
 `setContributeGI()` sur les formes fixes ; elles sont cuites dans le même fichier, sans grille de sondes s'il n'y en a pas, et
-relues au démarrage de la scène (repli si la scène a changé).
-Voir [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/) (limites : G970 à G977, G1000 à G1004, G1070 à G1076).
+relues au démarrage de la scène (repli si la scène a changé). Une lumière sur un chemin connu (M10 L7d) :
+`setBakedPath(points, keyframes)` puis `setPathPosition(t)` en jeu ; ses keyframes sont des sondes seules, sans lightmap (G1077).
+Voir [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/) (limites : G970 à G977, G1000 à G1004, G1045 à G1049,
+G1070 à G1077).
 
 Pas de changement de direction du soleil, pas de lecture de la caméra (position, angle de vue)
 dans l'API simple : `app().camera()` (§17). Les lumières sont détruites avec la scène.

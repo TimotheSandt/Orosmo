@@ -20,6 +20,7 @@
 #include <filesystem>
 #include <limits>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -454,6 +455,110 @@ TEST_SUITE("renderer/baked-lighting")
         broken.lightmaps->objects.pop_back();
         CHECK_FALSE(broken.consistent());
         CHECK((codeOf(rd::saveBakedLighting(dir / "broken.oglight", broken)) == core::ErrorCode::kInvalidArgument));
+        std::filesystem::remove_all(dir);
+    }
+
+    // M10 L7d : keyframed bake (lumière sur un chemin connu) : keyframes voisines de t, noms des fichiers, blend.
+    TEST_CASE("M10-L7d keyframe blend: neighbours of t, clamped, back and forth the same; keyframe files named from the scene's file")
+    {
+        auto same = [](const rd::KeyframeBlend &b, std::uint32_t first, float weight)
+        { return b.first == first && b.second == first + 1 && b.weight == doctest::Approx(weight); };
+        CHECK(same(rd::keyframeBlend(0.0f, 2), 0, 0.0f));
+        CHECK(same(rd::keyframeBlend(1.0f, 2), 0, 1.0f));
+        CHECK(same(rd::keyframeBlend(0.25f, 2), 0, 0.25f));
+        CHECK(same(rd::keyframeBlend(0.5f, 3), 1, 0.0f)); // exactement la keyframe du milieu
+        CHECK(rd::keyframeBlend(0.5f, 3).weight == 0.0f);
+        CHECK(same(rd::keyframeBlend(0.75f, 3), 1, 0.5f));
+        CHECK(same(rd::keyframeBlend(1.0f, 5), 3, 1.0f));
+        CHECK(same(rd::keyframeBlend(-2.0f, 5), 0, 0.0f));
+        CHECK(same(rd::keyframeBlend(7.0f, 5), 3, 1.0f));
+        CHECK(same(rd::keyframeBlend(std::numeric_limits<float>::quiet_NaN(), 5), 0, 0.0f));
+        const rd::KeyframeBlend none = rd::keyframeBlend(0.5f, 1);
+        CHECK((none.first == 0 && none.second == 0 && none.weight == 0.0f));
+        CHECK(rd::keyframeBlend(0.5f, rd::kMaxBakedKeyframes + 1).second == 0);
+        // Aller-retour : même t, même blend (aucun état).
+        const rd::KeyframeBlend going = rd::keyframeBlend(0.3f, 4);
+        (void)rd::keyframeBlend(0.9f, 4);
+        const rd::KeyframeBlend back = rd::keyframeBlend(0.3f, 4);
+        CHECK((going.first == back.first && going.weight == back.weight));
+
+        CHECK(rd::bakedKeyframePath("lighting/room.oglight", 0) == std::filesystem::path("lighting/room.k0.oglight"));
+        CHECK(rd::bakedKeyframePath("room.oglight", 12) == std::filesystem::path("room.k12.oglight"));
+        CHECK(rd::bakedKeyframePath("room", 2) == std::filesystem::path("room.k2"));
+    }
+
+    TEST_CASE("M10-L7d blend of two keyframes: exact keyframe at 0 and 1, the mean at 0.5, geometry of the nearest; other scenes "
+              "refused; keyframe files loaded together, a missing one named")
+    {
+        rd::BakedLighting a, b;
+        a.volume = validVolume({.boxMin = {-1, 0, -1}, .boxMax = {1, 2, 1}, .spacing = 1.0f});
+        b.volume = a.volume;
+        for (std::size_t p = 0; p < a.volume->irradiance.size(); ++p)
+        {
+            a.volume->irradiance[p].coefficients[0] = glm::vec3(0.2f, 0.4f, 0.6f) * static_cast<float>(p + 1);
+            b.volume->irradiance[p].coefficients[0] = glm::vec3(1.0f, 0.0f, 0.5f);
+            b.volume->irradiance[p].coefficients[3] = glm::vec3(-0.5f);
+        }
+        b.volume->visibility[3] = glm::vec2(0.5f, 0.25f); // une autre géométrie, pour voir laquelle est gardée
+        a.reflections = {reflection(8, 2, 1.0f)};
+        b.reflections = {reflection(8, 2, 3.0f)};
+        REQUIRE(rd::compatibleBakedLighting(a, b));
+
+        rd::BakedLighting out;
+        REQUIRE(rd::blendBakedLighting(a, b, 0.0f, out).has_value());
+        CHECK(rd::encodeBakedLighting(out) == rd::encodeBakedLighting(a));
+        REQUIRE(rd::blendBakedLighting(a, b, 1.0f, out).has_value());
+        CHECK(rd::encodeBakedLighting(out) == rd::encodeBakedLighting(b));
+        REQUIRE(rd::blendBakedLighting(a, b, 0.5f, out).has_value());
+        REQUIRE(out.volume.has_value());
+        for (std::size_t p = 0; p < out.volume->irradiance.size(); ++p)
+        {
+            const glm::vec3 mean0 = (a.volume->irradiance[p].coefficients[0] + b.volume->irradiance[p].coefficients[0]) * 0.5f;
+            CHECK(out.volume->irradiance[p].coefficients[0].x == doctest::Approx(mean0.x));
+            CHECK(out.volume->irradiance[p].coefficients[0].z == doctest::Approx(mean0.z));
+            CHECK(out.volume->irradiance[p].coefficients[3].y == doctest::Approx(-0.25f));
+        }
+        CHECK(out.volume->visibility == b.volume->visibility); // 0,5 : la seconde est la plus proche
+        CHECK(glm::unpackHalf1x16(out.reflections[0].levels[1][5]) == doctest::Approx(2.0f));
+        REQUIRE(rd::blendBakedLighting(a, b, 0.25f, out).has_value());
+        CHECK(out.volume->visibility == a.volume->visibility);
+        CHECK(glm::unpackHalf1x16(out.reflections[0].levels[0][0]) == doctest::Approx(1.5f));
+        // Bornes : hors de [0, 1] ou NaN, la keyframe la plus proche.
+        REQUIRE(rd::blendBakedLighting(a, b, 4.0f, out).has_value());
+        CHECK(rd::encodeBakedLighting(out) == rd::encodeBakedLighting(b));
+        REQUIRE(rd::blendBakedLighting(a, b, std::numeric_limits<float>::quiet_NaN(), out).has_value());
+        CHECK(rd::encodeBakedLighting(out) == rd::encodeBakedLighting(a));
+
+        // Autre scène : autre grille, autres sondes de reflet, grille absente.
+        rd::BakedLighting other = b;
+        other.volume = validVolume({.boxMin = {-1, 0, -1}, .boxMax = {1, 2, 1}, .spacing = 0.5f});
+        CHECK_FALSE(rd::compatibleBakedLighting(a, other));
+        CHECK((codeOf(rd::blendBakedLighting(a, other, 0.5f, out)) == core::ErrorCode::kInvalidArgument));
+        other = b;
+        other.reflections[0].desc.position.x = 0.5f;
+        CHECK_FALSE(rd::compatibleBakedLighting(a, other));
+        other = b;
+        other.volume.reset();
+        CHECK_FALSE(rd::compatibleBakedLighting(a, other));
+
+        // Fichiers des keyframes : tous lus, compatibles ; un manquant est nommé.
+        const std::filesystem::path dir = std::filesystem::temp_directory_path() / "orosmo_baked_keyframes_tests";
+        std::filesystem::create_directories(dir);
+        const std::filesystem::path file = dir / "room.oglight";
+        REQUIRE(rd::saveBakedLighting(rd::bakedKeyframePath(file, 0), a).has_value());
+        REQUIRE(rd::saveBakedLighting(rd::bakedKeyframePath(file, 1), b).has_value());
+        auto two = rd::loadBakedLightingKeyframes(file, 2);
+        INFO((two ? std::string() : two.error().message));
+        REQUIRE(two.has_value());
+        REQUIRE(two->size() == 2);
+        CHECK(rd::encodeBakedLighting((*two)[1]) == rd::encodeBakedLighting(b));
+        auto three = rd::loadBakedLightingKeyframes(file, 3);
+        REQUIRE_FALSE(three.has_value());
+        CHECK((three.error().code == core::ErrorCode::kNotFound));
+        CHECK(three.error().message.find("room.k2.oglight") != std::string::npos);
+        CHECK((codeOf(rd::loadBakedLightingKeyframes(file, 1)) == core::ErrorCode::kInvalidArgument));
+        REQUIRE(rd::saveBakedLighting(rd::bakedKeyframePath(file, 2), other).has_value()); // sans grille : autre scène
+        CHECK((codeOf(rd::loadBakedLightingKeyframes(file, 3)) == core::ErrorCode::kInvalidArgument));
         std::filesystem::remove_all(dir);
     }
 }
