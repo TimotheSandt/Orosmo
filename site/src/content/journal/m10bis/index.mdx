@@ -34,12 +34,14 @@ import l4bAvant from '../../../assets/journal/m10bis/l4b-fsr1-avant.webp';
 import l4bApres from '../../../assets/journal/m10bis/l4b-fsr1-apres.webp';
 import l6Avant from '../../../assets/journal/m10bis/l6-smaa-avant.webp';
 import l6Apres from '../../../assets/journal/m10bis/l6-smaa-apres.webp';
+import l11Avant from '../../../assets/journal/m10bis/l11-contact-avant.webp';
+import l11Apres from '../../../assets/journal/m10bis/l11-contact-apres.webp';
 
 ## Où en est le jalon
 
 Le jalon **M10 bis** finit le rendu 3D dans le prolongement de [M10](/journal/m10/) (branche `milestone/M10bis`, commencée le 10 décembre 2026). Il apporte le ray tracing matériel, les matériaux glTF avancés, la profondeur de champ, le flou de mouvement, la résolution dynamique, la mise à l'échelle FSR1 et le SMAA complet.
 
-Cinq lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4 et L6), et L4b est en relecture. Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
+Cinq lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4 et L6), et L4b et L11 sont en relecture. Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
 
 ## Les lots en cours et fusionnés
 
@@ -51,6 +53,7 @@ Cinq lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4 et L6), et L4b
 | [L4](/journal/m10bis/l4-resolution-dynamique/) *(PR #102, fusionné)* | Résolution dynamique (*dynamic resolution*) pilotée par le temps GPU, sans oscillation | `rd::DynamicResolution::create({...})`, `beginFrame` / `endFrame` | éteint (échelle 1,0) |
 | [L4b](/journal/m10bis/l4b-fsr1/) *(PR #118, en relecture)* | Mise à l'échelle AMD FSR1 (EASU + RCAS) pour des contours nets à échelle réduite | `enableFsr1(renderer, context)` | copie bilinéaire |
 | [L6](/journal/m10bis/l6-smaa-cone/) *(PR #100, fusionné)* | SMAA complet (diagonales, coins, seuil guidé par la profondeur) et tri en cône des projecteurs en *forward+* | `aa.select(rd::AntiAliasingMode::kSmaa)` ou `--aa smaa` ; cône automatique | anticrénelage éteint ; cône toujours actif |
+| [L11](/journal/m10bis/l11-ombres-restantes/) *(en relecture)* | Fondu entre cascades (*cascade blending*), ombres de contact (*contact shadows*) et cache des cascades qui suit la caméra | `ShadowSettings::cascadeBlend`, `contactShadows` ; `--contact-shadows on`, `--cascade-blend 0.1` | fondu et contact éteints ; cache actif (image identique) |
 
 ## Les lots en images
 
@@ -127,6 +130,21 @@ Le SMAA suit désormais les diagonales et préserve les coins nets. [Lire la pag
   Lot L6 : extrait agrandi de la scène *valley* avec `--aa smaa` (OpenGL, 1280 × 720).
 </Comparaison>
 
+### L11 · Ombres de contact
+
+Une courte marche à l'écran vers le soleil pose au sol le pied des petits objets que la carte d'ombre rend flous ou détachés. Le même lot ajoute le fondu entre cascades et un cache des ombres qui ne redessine plus la géométrie fixe quand la caméra glisse. [Lire la page du lot L11](/journal/m10bis/l11-ombres-restantes/).
+
+<Comparaison
+  avant={l11Avant}
+  apres={l11Apres}
+  altAvant="Un cube rouge, une planche bleue et cinq petits cubes jaunes sur un sol gris sous un soleil rasant : les petits cubes semblent flotter, leur ombre est pâle et floue."
+  altApres="La même scène avec les ombres de contact : les petits cubes et la planche ont une ombre sombre qui part de leur pied."
+  avantNom="Sans ombres de contact"
+  apresNom="Ombres de contact"
+>
+  Lot L11 : ombres de contact du soleil, même caméra (Vulkan, 960 × 456).
+</Comparaison>
+
 ## Ce qui reste
 
 Le jalon M10 bis se poursuit avec les lots suivants :
@@ -135,4 +153,4 @@ Le jalon M10 bis se poursuit avec les lots suivants :
 - **L7 · Tracé logiciel sur GPU (*software ray tracing*)** : une structure accélératrice (BVH) partagée avec les *lightmaps* pour permettre le lancer de rayons même sur les machines sans ray tracing matériel.
 - **L8 · Matériaux avancés (vernis, tissu, parallaxe)** : rendu dans les shaders du vernis (*clearcoat*), du reflet de tissu (*sheen*) et du relief simulé par carte de hauteur (*parallax occlusion mapping*).
 - **L9 · Transmission et volume** : rendu du verre et des matériaux translucides avec réfraction en espace écran (*screen-space refraction*) et absorption dans l'épaisseur.
-- **L10 à L19** : sorties auxiliaires (AOV) et éclairage global des objets instanciés (L10), finitions des ombres comme le fondu entre cascades et les ombres de contact (L11), éclairage global à plusieurs grilles et cascades autour de la caméra (L12), mise à l'échelle temporelle TAAU maison (L13), traceur GPU optionnel pour les *lightmaps* (L14), passe de performance et budgets mesurés au repos (L15), nettoyage du code (L16), revue de la documentation et schémas (L17), emballage de la démo (L18) et validation finale (L19).
+- **L10 à L19** : sorties auxiliaires (AOV) et éclairage global des objets instanciés (L10), éclairage global à plusieurs grilles et cascades autour de la caméra (L12), mise à l'échelle temporelle TAAU maison (L13), traceur GPU optionnel pour les *lightmaps* (L14), passe de performance et budgets mesurés au repos (L15), nettoyage du code (L16), revue de la documentation et schémas (L17), emballage de la démo (L18) et validation finale (L19).
