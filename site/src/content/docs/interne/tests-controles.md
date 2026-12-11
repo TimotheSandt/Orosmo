@@ -121,7 +121,7 @@ Markdown de `docs/` (hors `docs/BASELINE/`) ou le Markdown de la racine ne lance
 | Linux x64 (tests build), puis (tests, …) | L'exécutable des tests (release) est compilé **une fois**, publié en artefact, puis lancé en cinq parties parallèles (Mesa llvmpipe et lavapipe sous Xvfb) ; la tâche « Linux x64 (build, tests, checks, capture) » n'est verte que si tout l'est. |
 | Linux x64 ASan + UBSan | Même schéma : une compilation sous sanitizers, les mêmes cinq parties ; « Linux x64 (ASan + UBSan tests) » agrège. |
 | Linux x64 TSan | `make demo-test-unit SANITIZE=thread`. |
-| Linux arm64 | Build debug et `make demo-test`. |
+| Linux arm64 | Build debug et `make demo-test`, d'un seul tenant (~35 min) : sur les PR vers `dev` ou `main`, les poussées sur `dev` et à la demande seulement (pas sur les PR vers un jalon). Contrôle requis de `main` : une PR vers `main` l'exécute (sauf contenu déjà validé par un push `dev` ou docs seules ; après un changement de base, fermer puis rouvrir la PR). |
 | Windows x64 (MinGW), macOS arm64 | Build debug et `make demo-test` par vcpkg, `make e2e-init` sans lancement graphique (`E2E_RUN_GRAPHICS=0`) ; bloquants. Sans `ENGINE_TEST_REQUIRE_GPU`, un test GPU sans pilote y est sauté. |
 | macOS x64 (Intel) | Comme macOS arm64, sur les poussées sur `dev` et à la demande seulement (pas sur les PR) ; `main` est couvert par `build-engine.yml`. |
 
