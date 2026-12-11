@@ -82,7 +82,7 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `lightmap.hpp` | `bakeLightmaps`, `LightmapBakeInput`, `LightmapData`, `LightmapObject`, `sampleLightmap`, `lightmapSceneFingerprint`, `lightmapFingerprintMismatch` | [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/#lightmaps-avec-le-renderer) |
 | `lightmap_feature.hpp` | `LightmapFeature`, `applyLightmaps`, `kLightmapBinding` | [Renderer](/interne/renderer/#lightmaps--cuisson-fichier-et-rendu) |
 | `lightmap_denoise.hpp` | `LightmapTexels`, `lightmapTexels`, `denoiseLightmap`, `dilateLightmap`, `LightmapDilation`, `finishLightmap` | [Renderer](/interne/renderer/#dilatation-et-débruitage-des-lightmaps) |
-| `shadow_feature.hpp`, `shadows.hpp`, `transparent_shadow.hpp` | `ShadowFeature`, `ShadowSettings`, `TransparentShadow` | [Ombres](/guides/rendu-3d/ombres/) |
+| `shadow_feature.hpp`, `shadows.hpp`, `transparent_shadow.hpp`, `shadow_caster_source.hpp` | `ShadowFeature`, `ShadowSettings`, `TransparentShadow`, `ShadowCasterSource`, `ShadowSourceItem` | [Ombres](/guides/rendu-3d/ombres/) |
 | `transparent_feature.hpp`, `blend_mode.hpp` | `TransparentFeature`, `BlendMode` | [Transparence](/guides/rendu-3d/transparence/) |
 | `post_effects.hpp`, `tonemap.hpp` | `TonemapFeature`, `BloomFeature`, `AutoExposureFeature`, `ColorGradingFeature`, `VignetteFeature` | [Post-traitement](/guides/rendu-3d/post-traitement/) |
 | `antialiasing.hpp`, `upscaling.hpp` | `FxaaFeature`, `SmaaFeature`, `TaaFeature`, `IUpscaleMode`, `IPostProcessPass` | [Anticrénelage](/guides/rendu-3d/anticrenelage/) |
