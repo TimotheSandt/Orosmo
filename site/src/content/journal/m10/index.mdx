@@ -47,7 +47,7 @@ import l8bApres from '../../../assets/journal/m10/l8b-casters-apres.webp';
 Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur neuf sont fusionnés (L1 à L8), ainsi que cinq suites :
 L4b, la pénombre par la profondeur moyenne (PR #91), L8b, une ombre par entité (PR #92), L8c, les ombres des foules (PR #99), L7b, la commande `orosmo bake`
 (PR #93), et L7d, une lumière cuite sur un chemin (PR #104). Les lightmaps (L7c) avancent en huit sous-lots : L7c-1 (UV2), L7c-2 (atlas), L7c-3 (traceur), L7c-4 (rebonds),
-L7c-5 (débruitage), L7c-6 (rendu) et L7c-7 (API simple, PR #116) sont fusionnés ; L7c-8, les lightmaps des modèles glTF, est en relecture (PR #120).
+L7c-5 (débruitage), L7c-6 (rendu) et L7c-7 (API simple, PR #116) sont fusionnés ; L7c-8, les lightmaps des modèles glTF, aussi (PR #120).
 L6b, les sondes mises à jour seulement au changement, est aussi en relecture (PR #94). L9 reste à faire : une démo comparée avec et sans chaque effet, et le coût GPU de chaque passe mesuré sur un
 GPU au repos. Cette page sera complétée par L9, puis conclue à la fin du jalon.
 
@@ -76,6 +76,7 @@ projecteur, l'IBL, le bloom. Après M10 :
 | [L7c-5](/journal/m10/l7c5-debruitage/) | Lightmaps, sous-lot 5 : débruitage à-trous de l'indirect, dilatation (PR #110) | rien encore : sert à la cuisson | — |
 | [L7c-6](/journal/m10/l7c6-rendu-lightmaps/) | Lightmaps, sous-lot 6 : cuisson de bout en bout, fichier OGBL v2, rendu des lightmaps (PR #113) | rien encore : sert à la cuisson | — |
 | [L7c-7](/journal/m10/l7c7-lightmaps-api/) | Lightmaps, sous-lot 7 : dans l'API simple et `orosmo bake` (PR #116) | `setContributeGI`, `setReceiveGI`, `setLightmapScale`, `enableBakedLighting(BakedLightingQuality)` | éteint |
+| [L7c-8](/journal/m10/l7c8-modeles/) | Lightmaps, sous-lot 8 : modèles glTF fixes (PR #120) | `ModelDesc::generateLightmapUvs`, `"generateLightmapUvs"` d'un fichier d'objet, `setContributeGI` sur un modèle | éteint |
 | [L8](/journal/m10/l8-ombres-dediees/) | Ombres dédiées sous toutes les lumières | `setShadow(Shadow::Dedicated)` sous projecteurs et ponctuelles | ombre ordinaire |
 | [L8b](/journal/m10/l8b-une-ombre-par-entite/) | Une ombre par entité pour un maillage ou un modèle partagé (PR #92) | rien à écrire : chaque entité projette la sienne | toujours |
 | [L8c](/journal/m10/l8c-ombres-foules/) | Les foules projettent leur ombre, par un caster qui lit leurs poses (PR #99) | `castShadows` d'un membre de foule | sans ombre |
@@ -296,8 +297,8 @@ G1025 à G1029, G1035 à G1039 et G1055 à G1059, et pour L7d G1045 à G1049 dan
 
 ## Ce qui reste
 
-- **Lightmaps** (L7c, décision de l'auteur du 2026-12-10) : ombres nettes cuites (G970). Sept sous-lots fusionnés ; reste
-  L7c-8, les lightmaps des modèles glTF (PR #120, en relecture).
+- **Lightmaps** (L7c, décision de l'auteur du 2026-12-10) : les huit sous-lots sont fusionnés ; restent les limites
+  notées (ombres nettes cuites G970, G1090 à G1094 pour les modèles).
 - **Sondes mises à jour seulement au changement** (L6b, PR #94, en relecture) : ajout d'architecture (`observeScene`)
   accepté par l'auteur.
 - **L9** : démo comparée avec et sans chaque effet, coût GPU par passe sur un GPU au repos, API simple et site relus. Les

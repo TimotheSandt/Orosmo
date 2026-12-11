@@ -1,6 +1,7 @@
 // Simple game API (`oro::Game`, `oro::Scene`) over `app::Application`.
 #include <orosmo/app/simple.hpp>
 
+#include "application_lightmaps.hpp" // M10 L7c-8 : `lightmapModelMoves`, `lightmapModelItems`
 #include "simple_animation_impl.hpp" // API-39
 #include "simple_reload_impl.hpp" // API-29
 
@@ -120,6 +121,7 @@ struct Scene::Waiting
     bool music = false;
     std::optional<Position> at{};
     std::optional<Entity> on{};
+    bool lightmapUvs = false; // M10 L7c-8 : a model asked with `ModelDesc::generateLightmapUvs`
     std::vector<std::function<void(Scene &)>> calls{}; // asked meanwhile, made in order when it arrives
 };
 
@@ -2344,17 +2346,24 @@ Entity Scene::model(const std::string &path, const ModelDesc &desc)
         return Entity{};
     const std::filesystem::path file = assetPath(app(), path);
     if (const auto job = game_->collect(*this, Preload::Kind::Model, path, file.generic_string(), file)) // API-32 : it comes later
-        return note(waitFor({.kind = Preload::Kind::Model, .name = path, .key = file.generic_string(), .job = *job, .due = game_->desyncDue()},
+        return note(waitFor({.kind = Preload::Kind::Model,
+                             .name = path,
+                             .key = file.generic_string(),
+                             .job = *job,
+                             .due = game_->desyncDue(),
+                             .lightmapUvs = desc.generateLightmapUvs},
                             Position(desc.position), desc.scale),
                     ObjectKind::Model, path);
-    return placeLoaded(game_->modelFromFile(*this, file), desc, path, "model " + path);
+    return placeLoaded(desc.generateLightmapUvs ? game_->modelWithLightmapUvs(*this, file) : game_->modelFromFile(*this, file), desc, path,
+                       "model " + path);
 }
 
 Entity Scene::model(orosmo::assets::Model data, const ModelDesc &desc)
 {
     if (!allowedHere("model"))
         return Entity{};
-    return placeLoaded(app().addAnimatedModel(std::move(data)), desc, {}, "model");
+    return placeLoaded(desc.generateLightmapUvs ? game_->modelWithLightmapUvs(std::move(data), "(data)") : app().addAnimatedModel(std::move(data)),
+                       desc, {}, "model");
 }
 
 MeshSource mesh(orosmo::assets::Model data) { return {{}, std::make_shared<const orosmo::assets::Model>(std::move(data))}; }
@@ -4144,11 +4153,40 @@ void Scene::setLightMode(Entity light, LightMode mode)
 
 // M10 L7c-7 : a shape that contributes to the baked lighting gets a mesh of its own with lightmap UVs ; `Shadow::Static` unless
 // it (or its group) chose `Static` or `Dynamic` (decision A138, point 9).
-bool Scene::applyContributeGI(Entity object, bool contributes)
+bool Scene::applyContributeGI(Entity object, bool contributes, bool quiet)
 {
     const std::uint64_t key = keyOf(object);
+    if (const auto found = owned_->models.find(key); found != owned_->models.end())
+    {
+        // M10 L7c-8 : a model. Nothing of its own to make : its meshes have their lightmap UVs or not since the file was read ;
+        // the bake takes each of its draws, and each gets its place when the baked file is read.
+        app::AnimatedModelComponent *component = app().world().get(object, app().components().animatedModel);
+        const orosmo::anim::AnimatedModel *model = app().animatedModel(found->second);
+        if (component == nullptr || model == nullptr)
+            return false;
+        if (!contributes)
+        {
+            component->contributeGI = false;
+            return true;
+        }
+        if (app::detail::lightmapModelMoves(model->model()))
+        {
+            if (!quiet)
+                LOG_WARNING("setContributeGI: an animated model (a skin or an animation in its file) gets no lightmap : lightmaps are for "
+                            "static objects (nothing changed : it stays lit as a moving object)");
+            return true;
+        }
+        const std::size_t lit = app::detail::lightmapModelItems(*model);
+        const std::size_t draws = model->renderModel().drawCount();
+        if (lit < draws && component->receiveGI == app::ReceiveGI::kLightmaps && !component->contributeGI)
+            LOG_WARNING("setContributeGI: ", draws - lit, " of the ", draws,
+                        " mesh(es) of the model have no lightmap UVs (TEXCOORD_1 within 0 and 1) : they hide and bounce the light of the bake "
+                        "but read no lightmap. Ask for them : ModelDesc::generateLightmapUvs, or \"generateLightmapUvs\": true in the object file");
+        component->contributeGI = true;
+        return true;
+    }
     if (!owned_->shapes.contains(key) && !owned_->texturedShapes.contains(key))
-        return false; // a model, a light, or not of this scene
+        return false; // a light, or not of this scene
     if (!game_->setShapeLightmapped(*this, object, contributes))
         return false;
     app::MeshRenderer *mesh = app().world().get(object, app().components().mesh);
@@ -4172,8 +4210,7 @@ void Scene::setContributeGI(Entity object, bool contributes)
         return;
     if (!applyContributeGI(object, contributes))
     {
-        LOG_WARNING("setContributeGI: only the cubes, spheres and planes of this scene contribute to the baked lighting (models : "
-                    "not yet, G1071)");
+        LOG_WARNING("setContributeGI: only the cubes, spheres, planes and models of this scene contribute to the baked lighting");
         return;
     }
     choose(object, bitOf(GroupSetting::ContributeGI));
@@ -4184,7 +4221,10 @@ bool Scene::contributeGIOf(Entity object) const
     if (!allowedHere("contributeGI"))
         return false;
     const app::MeshRenderer *mesh = std::as_const(game_->app_->world()).get(object, game_->app_->components().mesh);
-    return mesh != nullptr && mesh->contributeGI;
+    if (mesh != nullptr)
+        return mesh->contributeGI;
+    const app::AnimatedModelComponent *model = std::as_const(game_->app_->world()).get(object, game_->app_->components().animatedModel); // M10 L7c-8
+    return model != nullptr && model->contributeGI;
 }
 
 void Scene::setReceiveGI(Entity object, ReceiveGI receive)
@@ -4196,8 +4236,11 @@ void Scene::setReceiveGI(Entity object, ReceiveGI receive)
         LOG_WARNING("setReceiveGI: unknown value (nothing changed)");
         return;
     }
-    if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, object, "setReceiveGI"))
-        mesh->receiveGI = receive == ReceiveGI::Lightmaps ? app::ReceiveGI::kLightmaps : app::ReceiveGI::kLightProbes;
+    const app::ReceiveGI reads = receive == ReceiveGI::Lightmaps ? app::ReceiveGI::kLightmaps : app::ReceiveGI::kLightProbes;
+    if (app::AnimatedModelComponent *model = app().world().get(object, app().components().animatedModel)) // M10 L7c-8
+        model->receiveGI = reads;
+    else if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, object, "setReceiveGI"))
+        mesh->receiveGI = reads;
 }
 
 void Scene::setLightmapScale(Entity object, float scale)
@@ -4209,7 +4252,9 @@ void Scene::setLightmapScale(Entity object, float scale)
         LOG_WARNING("setLightmapScale: the scale must be finite and more than 0 (nothing changed)");
         return;
     }
-    if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, object, "setLightmapScale"))
+    if (app::AnimatedModelComponent *model = app().world().get(object, app().components().animatedModel)) // M10 L7c-8
+        model->lightmapScale = scale;
+    else if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, object, "setLightmapScale"))
         mesh->lightmapScale = scale;
 }
 
@@ -4223,7 +4268,9 @@ void Scene::setLightmapResolution(Entity object, std::uint32_t texels)
         LOG_WARNING("setLightmapResolution: at most 16384 texels (nothing changed)");
         return;
     }
-    if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, object, "setLightmapResolution"))
+    if (app::AnimatedModelComponent *model = app().world().get(object, app().components().animatedModel)) // M10 L7c-8
+        model->lightmapResolution = texels;
+    else if (app::MeshRenderer *mesh = componentOf(app(), app().components().mesh, object, "setLightmapResolution"))
         mesh->lightmapResolution = texels;
 }
 
@@ -4519,10 +4566,10 @@ void Scene::applyGroup(GroupState &state, Entity object, std::uint32_t settings)
         (void)setDetails(object, *state.shadowLod, true);
     if (wants(GroupSetting::Lod) && state.lod && owned_->models.contains(keyOf(object)))
         (void)setDetails(object, *state.lod, false);
-    // M10 L7c-7 : shapes only (models, lights : nothing, without a warning) ; after Static, which it may imply.
+    // M10 L7c-7 : shapes (lights : nothing, without a warning) ; after Static, which it may imply. M10 L7c-8 : static models too.
     if (wants(GroupSetting::ContributeGI) && state.contributeGI &&
-        (owned_->shapes.contains(keyOf(object)) || owned_->texturedShapes.contains(keyOf(object))))
-        (void)applyContributeGI(object, *state.contributeGI);
+        (owned_->shapes.contains(keyOf(object)) || owned_->texturedShapes.contains(keyOf(object)) || owned_->models.contains(keyOf(object))))
+        (void)applyContributeGI(object, *state.contributeGI, true);
 }
 
 namespace
@@ -5289,7 +5336,9 @@ void Scene::arrive(Waiting &waiting)
     {
     case Preload::Kind::Model: {
         game_->graft_ = waiting.entity; // its place stays : the one given here is not used
-        (void)placeLoaded(game_->modelFromFile(*this, assetPath(app(), waiting.name)), ModelDesc{}, waiting.name, "model " + waiting.name);
+        const std::filesystem::path file = assetPath(app(), waiting.name);
+        (void)placeLoaded(waiting.lightmapUvs ? game_->modelWithLightmapUvs(*this, file) : game_->modelFromFile(*this, file), ModelDesc{},
+                          waiting.name, "model " + waiting.name);
         break;
     }
     case Preload::Kind::Object: {

@@ -204,6 +204,15 @@ struct SceneRenderSystem::Impl
     SceneResources *resources = nullptr;
     renderer::ShadowFeature *shadows = nullptr;
     const renderer::LightmapFeature *lightmaps = nullptr; // M10 L7c-7 : `setLightmaps`
+    // M10 L7c-8 : places des dessins des entités modèles (`setModelLightmaps`), par entité (entityKey).
+    struct ModelLightmaps
+    {
+        core::Handle<anim::AnimatedModel> model{};
+        const assets::RenderModel *render = nullptr; // le modèle dessinable d'alors (reconstruit : places périmées)
+        std::vector<std::uint32_t> objects;          // un par dessin ; kNoLightmap : aucun
+    };
+    std::unordered_map<std::uint64_t, ModelLightmaps> modelLightmaps;
+    std::vector<assets::RenderModel::ItemLightmap> itemLightmaps; // d'un dessin de modèle, réutilisé
     RenderComponentTypes types;
     renderer::LightManager lights;
     SceneRenderStats stats;
@@ -1161,13 +1170,31 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                     drawable.mesh(i).setReceivesShadows(c.receiveShadows);
                     drawable.mesh(i).setGlow(c.glow); // API-40
                 }
+                if (s.lightmaps != nullptr) // M10 L7c-8 : une place par (entité, dessin), ou aucune (le modèle peut être partagé)
+                {
+                    s.itemLightmaps.assign(drawable.drawCount(), assets::RenderModel::ItemLightmap{});
+                    const auto placed = s.modelLightmaps.find(entityKey(entity));
+                    if (placed != s.modelLightmaps.end() && c.contributeGI && c.receiveGI == ReceiveGI::kLightmaps &&
+                        placed->second.model == c.model && placed->second.render == &drawable &&
+                        placed->second.objects.size() == drawable.drawCount() && s.lightmaps->active())
+                    {
+                        const std::span<const renderer::LightmapObject> objects = s.lightmaps->objects();
+                        for (std::size_t i = 0; i < placed->second.objects.size(); ++i)
+                            if (const std::uint32_t object = placed->second.objects[i]; object < objects.size())
+                                s.itemLightmaps[i] = {true, objects[object].page, objects[object].scaleOffset};
+                    }
+                    drawable.setItemLightmaps(s.itemLightmaps);
+                }
                 if (c.castShadows && s.shadows != nullptr) // a proxy has placed its own
                     if (auto placed = s.placeModelCasters(entityKey(entity), c.model, *model); !placed)
                     {
                         failure = placed;
                         return;
                     }
-                if (auto drawn = model->draw(scene, camera); !drawn)
+                const auto drawn = model->draw(scene, camera);
+                if (s.lightmaps != nullptr)
+                    drawable.setItemLightmaps({}); // les places ne valent que pour ce dessin
+                if (!drawn)
                 {
                     failure = drawn;
                     return;
@@ -1239,6 +1266,25 @@ void SceneRenderSystem::setEmissiveLightBudget(std::uint32_t lights) noexcept { 
 std::uint32_t SceneRenderSystem::emissiveLightBudget() const noexcept { return impl_->glowBudget; }
 
 void SceneRenderSystem::setLightmaps(const renderer::LightmapFeature *lightmaps) noexcept { impl_->lightmaps = lightmaps; }
+
+void SceneRenderSystem::setModelLightmaps(scene::Entity entity, core::Handle<anim::AnimatedModel> model, std::vector<std::uint32_t> objects)
+{
+    const anim::AnimatedModel *made = impl_->resources->animatedModels.get(model);
+    if (made == nullptr)
+    {
+        impl_->modelLightmaps.erase(entityKey(entity));
+        return;
+    }
+    impl_->modelLightmaps[entityKey(entity)] = Impl::ModelLightmaps{model, &made->renderModel(), std::move(objects)};
+}
+
+void SceneRenderSystem::clearModelLightmaps() noexcept { impl_->modelLightmaps.clear(); }
+
+std::span<const std::uint32_t> SceneRenderSystem::modelLightmaps(scene::Entity entity) const noexcept
+{
+    const auto found = impl_->modelLightmaps.find(entityKey(entity));
+    return found != impl_->modelLightmaps.end() ? std::span<const std::uint32_t>(found->second.objects) : std::span<const std::uint32_t>{};
+}
 
 void SceneRenderSystem::lightmapLights(std::vector<renderer::LightmapLight> &lights, std::vector<renderer::LightBakeRole> &roles,
                                        glm::vec3 &ambient) const

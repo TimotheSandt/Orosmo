@@ -1,0 +1,41 @@
+# Paquets apt des jobs Linux de la CI (ci.yml, cache-warmup.yml ; x64 et arm64, avec et sans sanitizers).
+# Lu par .github/actions/linux-deps : la clé du cache des .deb est le hachage de ce fichier (même clé pour tous les jobs).
+# Un nom par ligne ; les lignes vides et celles qui commencent par # sont ignorées.
+build-essential
+cmake
+ninja-build
+python3
+pkg-config
+curl
+zip
+unzip
+tar
+git
+ccache
+# Construction de GLFW (vcpkg) : Wayland et X11
+autoconf
+autoconf-archive
+automake
+libtool
+libwayland-dev
+libxkbcommon-dev
+wayland-protocols
+libx11-dev
+libxrandr-dev
+libxinerama-dev
+libxcursor-dev
+libxi-dev
+# Dépendances du moteur fournies par apt sous Linux (vcpkg.json : "platform": "!linux")
+libglm-dev
+libstb-dev
+libshaderc-dev
+glslc
+doctest-dev
+libfreetype-dev
+libvulkan-dev
+libgl-dev
+# Tests graphiques : Xvfb, Mesa llvmpipe (OpenGL) et lavapipe (Vulkan), couches de validation
+xvfb
+libgl1-mesa-dri
+mesa-vulkan-drivers
+vulkan-validationlayers

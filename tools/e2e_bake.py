@@ -4,15 +4,17 @@
     python3 tools/e2e_bake.py --project DIR --tool OROSMO [--api opengl] [--quality low] [--record FICHIER]
 
 Le projet (créé par `orosmo init --simple`, sources de tools/e2e/bake/src) a quatre scènes : `menu` (sans fichier), `salle`,
-`couloir` (sondes cuites) et `atelier` (M10 L7c-7 : objets qui contribuent, lightmaps seules), un fichier chacune sous
+`couloir` (sondes cuites) et `atelier` (M10 L7c-7 : objets qui contribuent, lightmaps seules ; M10 L7c-8 : dont un modèle glTF),
+un fichier chacune sous
 assets/lighting/. Vérifie :
   1. `orosmo bake` : code 0, les trois fichiers écrits (et rien pour `menu`, sautée), une ligne `baked` par scène ;
      `atelier` : « OGBL » v2 avec les sections des lightmaps (LMPG, LMOB, SCNH) ; `salle`, `couloir` : sans elles ;
   2. un second bake (scènes nommées) donne les mêmes octets (même machine, G972 ; lightmaps : partout, règle 9) ;
   3. scène inconnue : code non nul, message qui la nomme, aucun fichier touché ;
   4. scène nommée sans fichier : code 1, message clair ;
-  5. (M10 L7c-7) le jeu démarré sur `atelier` (BAKE_E2E_SCENE, --headless) relit son fichier : lightmaps chargées pour ses trois
-     objets, aucun avertissement de scène différente, code 0 ; avec --capture DIR, l'image (scene.png) est gardée.
+  5. (M10 L7c-7) le jeu démarré sur `atelier` (BAKE_E2E_SCENE, --headless) relit son fichier : lightmaps chargées pour ses
+     quatre objets (trois formes et, M10 L7c-8, un modèle glTF), aucun avertissement de scène différente, code 0 ; avec
+     --capture DIR, l'image (scene.png) est gardée.
 Code 0 si tout passe, 1 sinon. La construction du jeu est faite par `orosmo bake` (rien à refaire si le projet est à jour).
 """
 
@@ -114,7 +116,7 @@ def main():
     log.append(out)
     print(f"$ BAKE_E2E_SCENE=atelier {' '.join(command[1:])}   (code {done.returncode})")
     check(done.returncode == 0, f"atelier read back: code {done.returncode}")
-    check("Lightmaps loaded: 3 object(s)" in out, "atelier: lightmaps not loaded")
+    check("Lightmaps loaded: 4 object(s)" in out, "atelier: lightmaps not loaded (3 shapes and 1 model expected)")
     check("made for another scene" not in out, "atelier: the lightmaps do not match the scene")
 
     if a.record:

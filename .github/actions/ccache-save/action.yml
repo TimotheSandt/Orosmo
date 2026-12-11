@@ -1,0 +1,35 @@
+name: Save ccache (one entry per branch)
+description: >-
+  Remplace l'entrée ccache de cette branche (ou de cette PR) : une entrée de cache GitHub ne se met jamais à jour, donc
+  l'ancienne (même clé, même ref) est supprimée puis le dossier .ccache (ou `path`) est sauvé sous la même clé. Sert aussi
+  aux caches de shaders des tests GPU. Une seule entrée par
+  clé et par branche, au lieu d'une par run (clés en run_id : 5 copies par plateforme, 11 Go pour 10 permis, 2026-12-11).
+  Le job doit avoir la permission actions: write ; sans elle (PR d'un fork) la suppression échoue, la sauvegarde aussi
+  (clé déjà prise, simple avertissement) et l'ancienne entrée reste.
+
+inputs:
+  key:
+    description: clé du cache (stable, sans run_id), par exemple ccache-linux-x64
+    required: true
+  path:
+    description: dossiers sauvés (même valeur qu'à la restauration, sinon la clé ne se retrouve pas)
+    default: .ccache
+
+runs:
+  using: composite
+  steps:
+    - name: Delete this branch's previous entry
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        KEY: ${{ inputs.key }}
+      run: |
+        if gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches?key=$KEY&ref=$GITHUB_REF" >/dev/null 2>&1; then
+          echo "deleted the previous $KEY of $GITHUB_REF"
+        else
+          echo "no previous $KEY on $GITHUB_REF (or no permission to delete it)"
+        fi
+    - uses: actions/cache/save@v4
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ inputs.key }}

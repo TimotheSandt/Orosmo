@@ -1,0 +1,84 @@
+name: Linux dependencies (apt, vcpkg)
+description: >-
+  Paquets apt (.github/apt-packages.txt, .deb en cache) puis, si demandé, vcpkg au commit épinglé par vcpkg.json et ses
+  paquets (archives binaires en cache), reliés par tools/setup-linux-deps.sh. Mêmes clés de cache pour ci.yml et
+  cache-warmup.yml : une PR lit celles de sa branche de base (jalon, dev) et de main.
+  Attend dans l'environnement du job VCPKG_ROOT et VCPKG_DEFAULT_BINARY_CACHE (niveau du workflow).
+
+inputs:
+  vcpkg:
+    description: "true : installer aussi vcpkg et les paquets de vcpkg.json ; false : apt seulement (jobs qui ne compilent pas)"
+    default: "true"
+  triplet:
+    description: triplet vcpkg (x64-linux ou arm64-linux)
+    default: x64-linux
+  cache-id:
+    description: nom des archives vcpkg dans le cache (linux pour x64, linux-arm64), partagé avec build-engine.yml
+    default: linux
+
+runs:
+  using: composite
+  steps:
+    # .deb gardés d'un run à l'autre : le miroir d'Ubuntu descend parfois à 30 ko/s (29 min pour 55 Mo, 2026-12-08).
+    - name: Restore apt archives
+      id: apt-cache
+      uses: actions/cache/restore@v4
+      with:
+        path: .apt-archives
+        key: apt-${{ runner.arch }}-${{ hashFiles('.github/apt-packages.txt') }}
+        restore-keys: apt-${{ runner.arch }}-
+    - name: Install system packages (apt)
+      shell: bash
+      run: |
+        mkdir -p .apt-archives/partial
+        sudo apt-get update -qq
+        grep -v '^[[:space:]]*\(#\|$\)' .github/apt-packages.txt | xargs sudo apt-get install -y --no-install-recommends \
+          -o Dir::Cache::Archives="$PWD/.apt-archives" -o APT::Keep-Downloaded-Packages=true
+    - name: Save apt archives (cache)
+      if: steps.apt-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: sudo chown -R "$(id -u):$(id -g)" .apt-archives && rm -f .apt-archives/lock
+    - if: steps.apt-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: .apt-archives
+        key: apt-${{ runner.arch }}-${{ hashFiles('.github/apt-packages.txt') }}
+
+    # vcpkg n'a pas d'outils précompilés pour Linux arm64 : il prend cmake et ninja du système.
+    - name: Bootstrap vcpkg (pinned commit)
+      if: inputs.vcpkg == 'true'
+      shell: bash
+      run: |
+        if [ "$RUNNER_ARCH" = ARM64 ]; then export VCPKG_FORCE_SYSTEM_BINARIES=1; fi
+        sh tools/vcpkg-bootstrap.sh "$VCPKG_ROOT"
+    # Clé = triplet + hachage du manifeste (dont builtin-baseline) et des overlay ports : sans run_id, une seule entrée par
+    # version des dépendances. Trouvée telle quelle (cache-hit) : rien n'est sauvé. Sinon les archives d'une ancienne
+    # version (restore-keys) servent pour les paquets inchangés, et l'ensemble est sauvé après une installation réussie
+    # (jamais un ensemble incomplet sous la clé exacte).
+    - name: Restore vcpkg archives
+      id: vcpkg-cache
+      if: inputs.vcpkg == 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: .vcpkg-archives
+        key: vcpkg-archives-${{ inputs.cache-id }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}
+        restore-keys: vcpkg-archives-${{ inputs.cache-id }}-
+    # Mode manifeste : vcpkg.json (glad v1, msdfgen, GLFW, ...) ; vcpkg-configuration.json ajoute les overlay ports
+    # de tools/vcpkg-ports (xatlas). Le reste vient d'apt sous Linux.
+    - name: Install vcpkg packages (vcpkg.json)
+      if: inputs.vcpkg == 'true'
+      shell: bash
+      run: |
+        if [ "$RUNNER_ARCH" = ARM64 ]; then export VCPKG_FORCE_SYSTEM_BINARIES=1; fi
+        mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+        "$VCPKG_ROOT/vcpkg" install --triplet=${{ inputs.triplet }}
+    - name: Save vcpkg archives
+      if: inputs.vcpkg == 'true' && steps.vcpkg-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: .vcpkg-archives
+        key: vcpkg-archives-${{ inputs.cache-id }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}
+    - name: Link dependencies (apt + vcpkg)
+      if: inputs.vcpkg == 'true'
+      shell: bash
+      run: TRIPLET=${{ inputs.triplet }} sh tools/setup-linux-deps.sh

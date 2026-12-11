@@ -37,10 +37,11 @@ glm::mat4 drawMatrixOf(const scene::Transform &t, const core::Vec3 &size)
 // ; le facteur de base du matériau PBR, multiplié par la couleur moyenne de sa carte quand elle est connue (`Texture::average`).
 // L'émission est celle de `SceneRenderSystem` (lueur, ou émission du matériau), SAUF pour un objet dont la lueur éclaire déjà les
 // autres en temps réel (`emissiveLighting`, M10 L5) : la compter aussi dans la lightmap l'ajouterait deux fois (G1025).
-renderer::LightmapMaterial materialOf(const MeshRenderer &c, const renderer::Mesh &mesh, const LightmapGeometry &geometry)
+// M10 L7c-8 : `pbr` est le matériau du maillage d'une forme, ou celui du dessin d'un modèle ; `glow` et `emissiveLighting` ceux
+// du composant.
+renderer::LightmapMaterial materialOf(const renderer::PbrMaterial *pbr, const core::Vec4 &glow, bool emissiveLighting, const glm::vec3 &vertexColor)
 {
     renderer::LightmapMaterial material;
-    const renderer::PbrMaterial *pbr = mesh.material().get();
     if (pbr != nullptr)
     {
         glm::vec3 base(pbr->params().baseColorFactor);
@@ -50,11 +51,11 @@ renderer::LightmapMaterial materialOf(const MeshRenderer &c, const renderer::Mes
         material.doubleSided = pbr->doubleSided();
     }
     else
-        material.baseColor = geometry.vertexColor;
-    if (!c.emissiveLighting)
+        material.baseColor = vertexColor;
+    if (!emissiveLighting)
     {
-        if (pbr == nullptr || c.glow.w > 0.0f)
-            material.emission = {c.glow.x, c.glow.y, c.glow.z};
+        if (pbr == nullptr || glow.w > 0.0f)
+            material.emission = {glow.x, glow.y, glow.z};
         else
         {
             material.emission = pbr->params().emissive;
@@ -85,7 +86,53 @@ bool before(const renderer::LightmapObjectFingerprint &a, const renderer::Lightm
     return a.resolution < b.resolution;
 }
 
+bool unitSquare(const std::vector<core::Vec2> &uvs, std::size_t vertices)
+{
+    return uvs.size() == vertices && std::ranges::all_of(uvs, [](const core::Vec2 &uv)
+                                                         { return uv.x >= 0.0f && uv.x <= 1.0f && uv.y >= 0.0f && uv.y <= 1.0f; });
+}
+
+// Géométrie d'un maillage GPU d'un modèle : la primitive que `RenderModel` a envoyée (`flatShaded` sans normales). `receives` :
+// ses UV2 sont utilisables ; sinon elles valent 0 (l'objet cache et renvoie la lumière, il n'a pas de place dans l'atlas).
+struct ModelGeometry
+{
+    std::shared_ptr<const LightmapGeometry> geometry;
+    bool receives = false;
+};
+
+ModelGeometry modelGeometryOf(const assets::Model &model, const assets::RenderModel::MeshSource &source)
+{
+    const assets::MeshPrimitive &written = model.meshes[source.mesh].primitives[source.primitive];
+    const std::optional<assets::MeshPrimitive> flat = assets::flatShaded(written);
+    const assets::MeshPrimitive &primitive = flat ? *flat : written;
+    auto geometry = std::make_shared<LightmapGeometry>();
+    geometry->positions.assign(primitive.positions.begin(), primitive.positions.end());
+    geometry->normals.assign(primitive.normals.begin(), primitive.normals.end());
+    geometry->indices = primitive.indices;
+    const bool receives = unitSquare(primitive.uv1, primitive.positions.size());
+    if (receives)
+        geometry->lightmapUvs.assign(primitive.uv1.begin(), primitive.uv1.end());
+    else
+        geometry->lightmapUvs.assign(primitive.positions.size(), glm::vec2(0.0f));
+    return {std::move(geometry), receives};
+}
+
 } // namespace
+
+bool lightmapModelMoves(const assets::Model &model) noexcept { return !model.skins.empty() || !model.animations.empty(); }
+
+std::size_t lightmapModelItems(const anim::AnimatedModel &model)
+{
+    const assets::RenderModel &render = model.renderModel();
+    std::size_t count = 0;
+    for (const assets::RenderModel::Item &item : render.items())
+    {
+        const assets::RenderModel::MeshSource &source = render.meshSource(item.mesh);
+        const assets::MeshPrimitive &primitive = model.model().meshes[source.mesh].primitives[source.primitive];
+        count += render.mesh(item.mesh).hasLightmapUvs() && unitSquare(primitive.uv1, primitive.positions.size()) ? 1u : 0u;
+    }
+    return count;
+}
 
 std::shared_ptr<const LightmapGeometry> lightmapGeometryOf(const renderer::MeshBuilder &builder)
 {
@@ -174,7 +221,7 @@ LightmapContributors gatherLightmapContributors(SceneRenderSystem &system, Scene
                 object.lightmapScale = std::isfinite(c.lightmapScale) && c.lightmapScale > 0.0f ? c.lightmapScale : 1.0f;
                 object.resolution = c.lightmapResolution;
                 object.receives = c.receiveGI == ReceiveGI::kLightmaps && mesh->hasLightmapUvs();
-                object.material = materialOf(c, *mesh, *object.geometry);
+                object.material = materialOf(mesh->material().get(), c.glow, c.emissiveLighting, object.geometry->vertexColor);
                 if (auto measured = renderer::measureLightmapInstance(object.instance()); !measured)
                 {
                     LOG_WARNING("lightmaps: an object that contributes is ignored: ", measured.error().message);
@@ -182,6 +229,47 @@ LightmapContributors gatherLightmapContributors(SceneRenderSystem &system, Scene
                     return;
                 }
                 (object.receives ? receivers : others).push_back(std::move(object));
+            });
+    // M10 L7c-8 : les modèles, un objet par dessin (nœud × primitive). La géométrie d'une primitive est faite une fois par modèle.
+    world.view(world.transformType(), system.types().animatedModel)
+        .each(
+            [&](scene::Entity entity, scene::Transform &t, AnimatedModelComponent &c)
+            {
+                if (!c.contributeGI || !c.visible)
+                    return;
+                const anim::AnimatedModel *model = resources.animatedModels.get(c.model);
+                if (model == nullptr || c.mode != DrawMode::kSingle || lightmapModelMoves(model->model()))
+                {
+                    ++out.skippedModels;
+                    return;
+                }
+                const assets::RenderModel &render = model->renderModel();
+                const glm::mat4 root = scene::relativeMatrix(t, core::WorldPosition{});
+                std::vector<ModelGeometry> geometries(render.meshCount());
+                for (std::size_t i = 0; i < render.drawCount(); ++i)
+                {
+                    const assets::RenderModel::Item &item = render.items()[i];
+                    ModelGeometry &made = geometries[item.mesh];
+                    if (made.geometry == nullptr)
+                        made = modelGeometryOf(model->model(), render.meshSource(item.mesh));
+                    LightmapContributor object;
+                    object.entity = entity;
+                    object.model = c.model;
+                    object.item = i;
+                    object.geometry = made.geometry;
+                    object.transform = root * render.nodeMatrices()[static_cast<std::size_t>(item.node)];
+                    object.lightmapScale = std::isfinite(c.lightmapScale) && c.lightmapScale > 0.0f ? c.lightmapScale : 1.0f;
+                    object.resolution = c.lightmapResolution;
+                    object.receives = c.receiveGI == ReceiveGI::kLightmaps && made.receives && render.mesh(item.mesh).hasLightmapUvs();
+                    object.material = materialOf(render.meshMaterial(item.mesh).get(), c.glow, c.emissiveLighting, glm::vec3(1.0f));
+                    if (auto measured = renderer::measureLightmapInstance(object.instance()); !measured)
+                    {
+                        LOG_WARNING("lightmaps: a draw of a model that contributes is ignored: ", measured.error().message);
+                        ++out.skipped;
+                        continue;
+                    }
+                    (object.receives ? receivers : others).push_back(std::move(object));
+                }
             });
     // Ordre canonique : par empreinte (une seule par objet ; l'empreinte d'une scène est celle de ses objets dans l'ordre).
     const auto sorted = [](std::vector<LightmapContributor> &objects)
@@ -208,6 +296,10 @@ LightmapContributors gatherLightmapContributors(SceneRenderSystem &system, Scene
     if (out.skipped > 0)
         LOG_WARNING("lightmaps: ", out.skipped,
                     " object(s) that contribute are not baked (drawn instanced, without a mesh kept with its lightmap UVs, or invalid)");
+    if (out.skippedModels > 0)
+        LOG_WARNING("lightmaps: ", out.skippedModels,
+                    " model(s) that contribute are not baked (animated : a skin or an animation, drawn as a crowd, or not loaded) : lightmaps "
+                    "are for static objects");
     return out;
 }
 
@@ -261,6 +353,7 @@ void clearLightmapIndices(SceneRenderSystem &system)
 {
     scene::World &world = system.world();
     world.view(system.types().mesh).each([](scene::Entity, MeshRenderer &c) { c.lightmapIndex = kNoLightmap; });
+    system.clearModelLightmaps(); // M10 L7c-8
 }
 
 core::Result<bool> applySceneLightmaps(renderer::LightmapFeature &feature, renderer::LightManager *lights, const renderer::LightmapData &data,
@@ -294,9 +387,35 @@ core::Result<bool> applySceneLightmaps(renderer::LightmapFeature &feature, rende
                         " (the shapes that receive shadows do not read their lightmap)");
     }
     scene::World &world = system.world();
+    // M10 L7c-8 : places des dessins des modèles, réunies par entité ; variante avec lightmap des programmes de chaque modèle.
+    struct ModelPlaces
+    {
+        scene::Entity entity{};
+        core::Handle<anim::AnimatedModel> model{};
+        std::vector<std::uint32_t> objects;
+    };
+    std::vector<ModelPlaces> models; // dans l'ordre de la première place de chaque entité (peu d'entités : recherche linéaire)
     for (std::size_t i = 0; i < contributors.receivers; ++i)
     {
         const LightmapContributor &object = contributors.objects[i];
+        if (object.item != kNoModelItem)
+        {
+            anim::AnimatedModel *model = resources.animatedModels.get(object.model);
+            if (model == nullptr)
+                continue;
+            auto found = std::ranges::find_if(models, [&object](const ModelPlaces &m) { return m.entity == object.entity; });
+            if (found == models.end())
+            {
+                models.push_back({object.entity, object.model, std::vector<std::uint32_t>(model->renderModel().drawCount(), kNoLightmap)});
+                found = models.end() - 1;
+                if (model->renderModel().lightmapDefines() != feature.lightmapShaderDefines())
+                    if (auto set = model->renderModel().setLightmapDefines(model->loader().shaders(), feature.lightmapShaderDefines()); !set)
+                        LOG_WARNING("lightmaps: ", set.error().message, " (a model does not read its lightmaps)");
+            }
+            if (object.item < found->objects.size())
+                found->objects[object.item] = static_cast<std::uint32_t>(i);
+            continue;
+        }
         if (MeshRenderer *c = world.get(object.entity, system.types().mesh))
             c->lightmapIndex = static_cast<std::uint32_t>(i);
         renderer::Mesh *mesh = resources.meshes.get(object.mesh);
@@ -304,6 +423,8 @@ core::Result<bool> applySceneLightmaps(renderer::LightmapFeature &feature, rende
             mesh->program() == receiver)
             mesh->setLightmapProgram(lightmapReceiver);
     }
+    for (ModelPlaces &placed : models)
+        system.setModelLightmaps(placed.entity, placed.model, std::move(placed.objects));
     return true;
 }
 
