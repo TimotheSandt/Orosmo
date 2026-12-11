@@ -56,11 +56,24 @@ compressées non relisibles (`readTexture`) et sans mips générés (ceux du fic
 ## `.omesh` : maillages cuits (`bake.hpp`, meshoptimizer)
 
 Format binaire du moteur produit par `bakePrimitive` + `writeBakedMesh`, relu par `readBakedMesh` (bornes vérifiées partout).
-Petit-boutiste : « OMSH », version u32 (= 1), nombre de primitives u32 ; puis par primitive : matériau (i32), bornes (6 float32),
-nombre de sommets, masque d'attributs, liste des LOD (nombre d'indices de chacun), flux de sommets, indices u32 de chaque LOD.
+Petit-boutiste : « OMSH », version u32 (= 2 depuis M10 L7c-1 ; la version 1 reste lisible), nombre de primitives u32 ; puis par
+primitive : matériau (i32), bornes (6 float32), nombre de sommets, masque d'attributs, liste des LOD (nombre d'indices de chacun),
+flux de sommets, indices u32 de chaque LOD.
 
-Sommets quantifiés : positions 3 x float32, normales et tangentes 4 x snorm16, UV 2 x half, couleurs 4 x unorm8, articulations
-4 x u16, poids 4 x unorm16 (sans quantification : normales, tangentes et UV en float32). Étapes : dédoublonnage, ordre pour le cache
+Masque d'attributs : bit 0 quantifié, 1 normales, 2 tangentes, 3 uv0, 4 uv1, 5 couleurs, 6 articulations, 7 poids, 8 (version 2) uv1
+en unorm16 ; tout autre bit est refusé (`kParse`), le bit 8 aussi en version 1 ou sans uv1 quantifiées.
+
+Sommets quantifiés : positions 3 x float32, normales et tangentes 4 x snorm16, uv0 2 x half, uv1 2 x unorm16 si toutes ses valeurs
+sont dans [0, 1] (UV2 des lightmaps : un pas de 1/65535 partout) sinon 2 x half (bit 8 à 0, comme en version 1), couleurs
+4 x unorm8, articulations 4 x u16, poids 4 x unorm16 (sans quantification : normales, tangentes et UV en float32). Version 1 : uv1
+toujours en half ; un tel fichier est lu tel quel (`UvEncoding::kHalf`).
+
+UV2 (M10 L7c-1, `lightmap_uv.hpp`) : avec `BakeOptions::generateLightmapUvs`, une primitive sans `TEXCOORD_1` reçoit des UV2
+générées par xatlas (charts sans recouvrement, dans [0, 1]², `packMargin` texels entre eux), une fois, à la cuisson ; un
+`TEXCOORD_1` présent est gardé. `orosmo-assets` le demande pour les objets statiques (`shadow.static`). Mêmes entrées, mêmes octets
+sur une plateforme (entre plateformes : G1006).
+
+Étapes de la cuisson : dédoublonnage, ordre pour le cache
 de sommets, surdessin, ordre mémoire, LOD par simplification. Erreurs : `kParse` (tronqué, magie, indices hors bornes),
 `kVersionMismatch` (version inconnue).
 
@@ -78,13 +91,15 @@ dossier d'assets.
 
 | Octets | Contenu |
 | --- | --- |
-| 0 à 63 | en-tête : `OROASSET`, `formatVersion` u32 (1), `minReader` u32, `kind` u8 (1 objet, 2 groupe), drapeaux u32 (0), nombre de sections u32, CRC-32 de la table, décalage de la table (64), taille de la table, taille du fichier, CRC-32 des 56 premiers octets |
+| 0 à 63 | en-tête : `OROASSET`, `formatVersion` u32 (2 depuis M10 L7c-1 ; 1 avant, toujours lisible), `minReader` u32 (2), `kind` u8 (1 objet, 2 groupe), drapeaux u32 (0), nombre de sections u32, CRC-32 de la table, décalage de la table (64), taille de la table, taille du fichier, CRC-32 des 56 premiers octets |
 | 64 + 32 x i | table : étiquette u32, drapeaux u32 (bit 0 : optionnelle), décalage u64, taille u64, CRC-32 de la section |
 | ensuite | sections alignées sur 16 octets, remplissage à zéro |
 
 Sections d'un objet : `META` (JSON compact, clés triées : nom, échelle, réglages d'ombre, structure du modèle, niveaux `lod` / `shadowLod`
 avec leur distance), `MESH` (un `.omesh` par niveau source), `TEXT` (une texture KTX2 par image et par usage : couleur sRGB, données et
-normales linéaires), `GLTF` (objet animé : le glTF d'origine en `.glb`). Un groupe n'a que `META` : index (nom, emplacement, entrées avec
+normales linéaires), `GLTF` (objet animé : le glTF d'origine en `.glb`). Version 2 (M10 L7c-1) : les sections `MESH` sont des
+`.omesh` version 2 (uv1 en unorm16) et un objet statique y a ses UV2 générées ; un fichier de version 1 (`.omesh` version 1) est lu
+tel quel, un lecteur de version 1 refuse un fichier de version 2 (`minReader`, `kVersionMismatch`). Un groupe n'a que `META` : index (nom, emplacement, entrées avec
 chemin du `.asset`, empreinte FNV-1a 64 bits et taille du fichier, repère local, réglages d'objet fixés par le groupe `params` et, depuis
 le lot 22, `own` : les réglages d'ombre que le fichier de l'objet définit lui-même ; à la racine, `defaults` : ceux du groupe, qui deviennent
 les réglages du `oro::Group` chargé ; deux champs facultatifs, `formatVersion` inchangé, G667). Depuis le lot 24, la clé facultative

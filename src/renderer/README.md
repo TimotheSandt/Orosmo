@@ -46,7 +46,7 @@ Moins de code pour l'usage courant ; les anciennes signatures restent jusqu'à M
 | En-tête | Rôle |
 | --- | --- |
 | `render_context.hpp` | `RenderContext` (A75.4) : périphérique, `ShaderLibrary`, `PipelineCache` et dossier des shaders. `RenderContext::create(device, dir)` possède la bibliothèque et le cache ; le constructeur référence des objets existants. Surcharges `create(const RenderContext &, ...)` sur `SceneRenderer`, `CanvasRenderer`, `FullscreenBlit`, `Renderer2D`, `InstanceRenderer`, `TransparentFeature`, `ShadowFeature`, `ForwardPlusLighting` (et `enableForwardPlus`), `IblFeature`, `GpuDrivenFeature` (et `enableGpuDriven`), `PostContext`, `SceneView`, `ViewsFeature`, `Layer2DFeature`, `PbrShaderCache`, `anim::SkinnedModel`, `anim::CrowdRenderer` |
-| `mesh_builder.hpp` | `MeshBuilder` (A75.5) : sommets (`MeshVertex` : position, normale, uv, couleur), triangles, quadrilatères, `addBox`, `addPlane` ; disposition `MeshLayout::kPbr` (tangentes calculées, `computeTangents` : Gram-Schmidt, signe glTF) ou `kColored` (programme par défaut de la scène) ; `build` → `MeshData`, `create` → `Mesh` |
+| `mesh_builder.hpp` | `MeshBuilder` (A75.5) : sommets (`MeshVertex` : position, normale, uv, couleur), triangles, quadrilatères, `addBox`, `addPlane`, `addSphere` ; UV2 analytiques sur demande (`enableLightmapUvs`, M10 L7c-1, plus bas) ; disposition `MeshLayout::kPbr` (tangentes calculées, `computeTangents` : Gram-Schmidt, signe glTF) ou `kColored` (programme par défaut de la scène) ; `build` → `MeshData`, `create` → `Mesh` |
 | `scene_renderer.hpp` | `shaderDefines()` (définitions des plugins, `RenderFeature::shaderDefines`, puis des AOV actifs) et `revision()` (A75.3) ; `drawMesh(Mesh &)` sans caméra et `setWireframe` (A75.6) ; `drawMesh(Mesh &)` résout le programme au dessin quand le maillage n'en impose pas (l'ancienne `drawMesh(mesh, camera)` exige toujours `setProgram`) : celui du matériau (`PbrShaderCache` interne) ou `mesh.vert`/`mesh.frag` pour la disposition kColored, compilés avec `shaderDefines()` et recompilés à la révision suivante (lue à `beginFrame`) ; `endFrame(rhi::TextureHandle)` lit format et taille de la sortie (A75.7) |
 | `mesh.hpp` | `Mesh::setMaterial(std::shared_ptr<PbrMaterial>)` (A75.5) : le maillage garde le matériau vivant, suit son groupe 1 (même après `PbrMaterial::rebuild`), règle les faces éliminées (`kBack`, `kNone` en double face : A75.15) et le mode de fusion des AOV. Défaut `setCullMode` inchangé (`kNone`) pour l'existant ; `assets::RenderModel` met `kBack` depuis M6 |
 | `forward_plus.hpp` | `ForwardPlusLighting::shaderDefines()` renvoie `forwardPlusDefines()` : la variante forward+ n'est plus propagée à la main |
@@ -187,7 +187,7 @@ en Vulkan et sans fenêtre, hors capture.
 | En-tête | Rôle |
 | --- | --- |
 | `aov.hpp` | `Aov` (mouvement RG16F, normales octaédriques RG16F, rugosité/métal RG8, identifiant R32Uint, profondeur linéaire R32F, émission RGBA16F, albédo RGBA8), `AovSet`, `AovLayout` (couleur 0 puis un attachement par AOV actif, dans l'ordre de l'énumération), `aovShaderDefines`, `AovMaterial` / `aovWrites` (REN-41), `aovColorTargets` |
-| `debug_view.hpp` | `DebugView` (none, normals, albedo, overdraw, lod, wireframe, motion), `lodDebugColor`, `FrustumFreeze` |
+| `debug_view.hpp` | `DebugView` (none, normals, albedo, overdraw, lod, wireframe, motion, uv2 : M10 L7c-1), `lodDebugColor`, `FrustumFreeze` |
 | `shaders/rhi/aov.glsl`, `debug_view*.frag` | sorties GLSL (macros `OROSMO_AOV_*`) ; visualisations |
 
 **À la demande.** `SceneRenderer::declareAov(aov)`, `RenderFeature::requiredAovs()`, `setMotionVectorsEnabled` ou un mode de debug ajoutent des
@@ -499,6 +499,159 @@ convergence vers le budget, aucune oscillation avec un bruit fixé par graine, p
 `renderer/dynamic-resolution/gpu`, OpenGL et Vulkan, validation à 0 : demi-taille puis agrandissement bilinéaire, échelle 1
 identique à l'octet, minuteries GPU qui pilotent l'échelle, cible et graphe gardés à échelle stable, coût). Limites : G1050 à
 G1054 (FSR1, viewport réduit, historique du TAA repris, pas d'API simple ni d'option de la démo, Metal non vérifié).
+
+### UV2 des lightmaps (M10 L7c-1 : REN-16, A138)
+
+Premier des sept sous-lots des lightmaps : l'UV2 (TEXCOORD_1) va jusqu'au GPU ; rien ne la lit encore, sauf une vue de debug.
+
+| En-tête / fichier | Rôle |
+| --- | --- |
+| `mesh.hpp` | `MeshData::lightmapUvs` (2 flottants par sommet) : **second flux de sommets**, tampon à part (`Mesh::lightmapUvBuffer`, `hasLightmapUvs`), liaison 2 (`Mesh::kLightmapUvBinding`), emplacement 11 (`kLightmapUvLocation`), `lightmapUvLayout()`, `lightmapUvAttribute()`. Il n'est PAS dans `vertexBuffers()` / `vertexAttributes()` : les dessins qui ne lisent pas l'UV2 (ombres, captures, instances, transparents) ne changent pas. L'instanciation garde la liaison 1 ; un attribut à l'emplacement 11 est refusé avec des UV2 |
+| `scene_renderer.hpp` | `record` ajoute le flux (disposition et attribut) à l'état du pipeline et lie le tampon à la liaison 2 seulement si le programme le lit (`readsLightmapUv` : aujourd'hui les programmes de la vue `uv2` ; L7c-6 y ajoutera celui des lightmaps) |
+| `mesh_builder.hpp` | `MeshBuilder::enableLightmapUvs(packMargin = 2, resolution = 64)` : UV2 **analytiques** des formes ajoutées ensuite (boîte : une chart par face, 3 × 2 pour un cube ; plan : le carré entier ; sphère : une demi-bande de latitude par chart, trapèze à la taille de la bande), rangées sur des étagères dans [0, 1]² à une même échelle (même densité de texels), `packMargin` texels entre deux charts à `resolution`, la moitié au bord ; `addVertex(vertex, lightmapUv)` (UV2 donnée) ; `lightmapUvs()` ; `build` remplit `MeshData::lightmapUvs`. Sans `enableLightmapUvs`, `build` donne exactement les données d'avant ; avec, la boîte et le plan gardent leurs sommets, la sphère dédouble ceux des bords de bandes |
+| `shaders/rhi/mesh.vert`, `mesh_textured.vert`, `mesh_pbr.vert` | sous `OROSMO_LIGHTMAP` : `in vec2 aLightmapUv` (emplacement 11), recopiée en `out vec2 lightmapUv` (emplacement 11) |
+| `shaders/rhi/debug_view.frag` | `OROSMO_DEBUG_VIEW 4` : rouge = u, vert = v, bleu 0,15, damier de 8 × 8 cases (facteur 1 ou 0,75) ; sans `OROSMO_LIGHTMAP` (maillage sans UV2) : gris violet (0,25 ; 0,1 ; 0,25) |
+
+Vue de debug : `SceneRenderer::setDebugView(DebugView::kLightmapUv)` (nom `uv2`, démo : `--debug-view uv2`). Quatre programmes : avec ou
+sans UV2, texturé ou non. Les UV2 des modèles viennent de `assets` (`generateLightmapUvs`, `.omesh` v2 ; `src/assets/README.md`).
+Preuves et limites : `docs/STATUS.md` (M10 lot L7c-1), G1005 à G1009.
+
+### Lightmaps : traceur CPU (M10 L7c-3 et L7c-4 : REN-16, A138)
+
+Premiers morceaux des lightmaps (proposition A138, path tracing sur CPU) : la BVH, le traceur, la lumière directe (L7c-3) et la
+lumière indirecte à plusieurs rebonds (L7c-4) en des points de surface. Code CPU seul, sans GPU ; pas encore branché à une cuisson
+(atlas L7c-2, débruitage L7c-5, shaders L7c-6). Noms d'Unity (Progressive Lightmapper) pour les réglages, de glTF pour les
+matériaux.
+
+| En-tête | Rôle |
+| --- | --- |
+| `lightmap_settings.hpp` | `LightmapSettings` (`texelsPerUnit`, `maxAtlasSize`, `padding`, `directSamples`, `indirectSamples`, `environmentSamples`, `bounces`, `backfaceTolerance`, `denoise`, `seed`), `LightmapQuality::kPreview` (16 échantillons, 1 rebond) / `kMedium` (défaut : 64, 2 rebonds) / `kHigh` (256, 3 rebonds), `fromQuality`, `validate`. Le traceur lit `directSamples`, `environmentSamples`, `indirectSamples`, `bounces`, `backfaceTolerance` et `seed` ; les autres champs servent à L7c-2 et L7c-5 |
+| `triangle_bvh.hpp` | `TriangleBvh::build(span<BvhTriangle>)` : BVH2 SAH binnée (16 cases × 3 axes, feuilles de 4), même arbre octet pour octet partout ; `closestHit` / `anyHit` (`BvhRay` : origine, direction, `tMax`, masque ; `BvhHit` : t, primitive, objet, barycentriques) ; disposition plate `nodes()` (32 octets) et `triangles()` (48 octets), lisible en GLSL telle quelle ; `bvhClosestHitBruteForce` (référence) |
+| `lightmap_tracer.hpp` | `LightmapScene` (triangles monde avec objet, matériau et `uvs`, face avant dans le sens trigonométrique ; `LightmapMaterial` = `baseColor`, `baseColorTexture`, `emission`, `doubleSided` ; `LightmapTexture` RGB linéaire ; `LightmapLight` = `Light` + `sourceRadius` / `sourceAngle` de L4 ; `LightmapSky` = ambiante + SH de l'IBL) ; `LightmapTracer::bake(scene, points, settings, radiance[, validity])` (interface en données simples, règle 14) ; `CpuLightmapTracer(TaskSystem *)` ; briques : `lightmapDirect`, `lightmapIndirect` (→ `LightmapIndirect{radiance, valid}`), `lightmapAlbedo`, `lightmapRandom` (hachage sans état), `lightmapOffsetOrigin`, `lightmapBvhTriangles` |
+
+**Valeur rendue** : irradiance / π dans la convention des lumières du moteur (celle des SH de L6 : une surface face à une lumière
+d'intensité I reçoit I ; diffus = albédo × valeur). Next event estimation par lumière :
+
+- ponctuelle, projecteur : atténuation fenêtrée et cône du temps réel, n·l ; ombre nette (`sourceRadius = 0`) ou douce (disque de
+  `sourceRadius` face au point ; négatif : 0,1 m comme L4) ;
+- directionnelle : n·l ; pénombre par le diamètre apparent `sourceAngle` (degrés ; négatif : 0,5357°, comme L4) ;
+- rectangle, disque : facteur de forme exact du polygone coupé à l'horizon (le diffus LTC du temps réel, sans table) × fenêtre ;
+  pénombre par des points tirés sur la vraie surface ;
+- ciel : ambiante (et lumières `kAmbient`) + environnement en SH, occulté par `environmentSamples` rayons tirés selon le cosinus.
+
+L'ombre est un rapport (« ratio estimator ») : valeur sans ombre exacte × part visible pondérée. Hors pénombre, le résultat est exact
+et sans bruit ; une ombre totale donne exactement 0. Origine des rayons décalée de quelques ulps le long de la normale (Wächter et
+Binder) contre l'acné.
+
+**Rebonds** (L7c-4, `src/renderer/lightmap/lightmap_indirect.cpp`) : path tracing de `indirectSamples` chemins par point, au plus
+`bounces` rebonds. Valeur d'un texel = direct (L7c-3) + indirect, toujours en irradiance / π.
+
+- Chaque segment part selon le cosinus (le premier est stratifié). À chaque impact sur une face avant (ou d'un matériau
+  `doubleSided`) : l'émission du matériau s'ajoute (radiance, comme `setGlow`) ; l'albédo (`baseColor` × texture bilinéaire répétée)
+  multiplie le poids du chemin ; next event estimation de chaque lumière (un échantillon, mêmes fonctions que le direct) ; roulette
+  russe à partir du 2e rebond (survie = max(poids), tirée par le hachage).
+- Le dernier segment ne ramasse que l'émission et le ciel. Un segment qui s'échappe ramasse le ciel, sauf le premier (déjà dans
+  le direct). Une face arrière d'un matériau simple face arrête le chemin.
+- Chaque source n'est vue que par une stratégie (lumières : NEE ; émission et ciel des rebonds : segments) : ni double compte ni
+  MIS. Dans une boîte fermée d'albédo ρ qui émet Le, N rebonds donnent Le (1 + ρ + … + ρᴺ) (test du four blanc).
+- `bounces = 0` : aucun rayon indirect, exactement le direct de L7c-3 (l'émission des matériaux demande au moins un rebond, comme
+  la lumière indirecte d'Unity).
+
+**Texels invalides** (« Backface Tolerance » d'Unity, `backfaceTolerance` = 0,9) : si moins de 90 % des premiers segments qui
+touchent une surface voient une face avant (ou `doubleSided`), le point est dans un objet. `bake` écrit alors 0 dans le masque
+`validity` (1 sinon ; 0 aussi pour une normale nulle) et garde la radiance calculée, que la dilatation (L7c-5) remplacera. Le masque
+ne dépend pas de `bounces` (mêmes premiers rayons, tirés aussi avec 0 rebond).
+
+**Déterminisme** (règle 9) : nombres tirés par un hachage sans état (PCG hash sur graine, point, rebond, échantillon, dimension :
+la même formule en GLSL refera les mêmes échantillons), échantillons stratifiés (grille m × m) ; chaque point écrit sa case ;
+aucune fonction transcendante de la libm (sinus, cosinus, arc tangente en polynômes, `src/renderer/lightmap/lightmap_sampling.hpp`),
+contrôlé par `tools/check_deterministic_math.py`. Les rebonds tirent leurs nombres sur (point, rebond ≥ 1, chemin, dimension) :
+direction 0-1, roulette 2, NEE 3 + 2k. Mêmes octets avec 1 ou 8 threads ; deux sommes de contrôle figées dans le test (direct seul,
+et rebonds avec matériaux, émission et texels invalides), vérifiées par la CI sur toutes les plateformes.
+
+```cpp
+LightmapScene scene;                                   // triangles monde, lumières, ciel
+scene.lights.push_back({.light = rectLight({.position = {0, 4, 0}, .width = 1, .height = 1, .intensity = 5})});
+core::TaskSystem tasks;
+CpuLightmapTracer tracer(&tasks);
+std::vector<glm::vec3> radiance(points.size());        // points : LightmapSurfacePoint (position, normale)
+std::vector<std::uint8_t> validity(points.size());     // 1 valide, 0 dans un objet (dilatation, L7c-5)
+auto ok = tracer.bake(scene, points, LightmapSettings::fromQuality(LightmapQuality::kMedium), radiance, validity);
+```
+
+Tests : `tests/renderer/lightmap_tracer_tests.cpp`, suite `lightmap/tracer` (sans GPU). Limites : G1010 à G1014, G1025 à G1029.
+
+### Lightmaps : atlas et texel G-buffer (M10 L7c-2 : REN-16, A138)
+
+Deuxième sous-lot : où chaque instance statique range sa lightmap, et quel point de surface chaque texel représente. Code CPU,
+sans GPU, déterministe (règle 9 : `tools/check_deterministic_math.py` couvre `src/renderer/lightmap/` et l'en-tête).
+
+| En-tête / fichier | Rôle |
+| --- | --- |
+| `lightmap_atlas.hpp` | réglages : `texelsPerUnit`, `maxAtlasSize`, `padding` de `LightmapSettings` ; `LightmapAtlasInstance` (positions, normales, UV2, indices, `transform`, `lightmapScale`, `resolution`), `measureLightmapInstance` (aire monde, aire UV2), `lightmapRectSize`, `packLightmapAtlas`, `buildLightmapAtlas` → `LightmapAtlas` (`pageSize`, `pageCount`, `LightmapAtlasRect` : page, x, y, size, `scaleOffset`, `texelDensity`) ; `rasterizeLightmapGBuffer` → `LightmapGBuffer` ; `lightmapTexelDensityImage` |
+| `src/renderer/lightmap/lightmap_atlas.cpp` | taille des carrés, packing **skyline** bottom-left maison |
+| `src/renderer/lightmap/lightmap_gbuffer.cpp` | rastérisation conservative et sur-échantillonnée en espace UV2, vue « texel density » |
+
+- **Taille** d'une instance : carré de ⌈`texelsPerUnit` × `lightmapScale` × √(aire monde / aire UV2)⌉ texels, borné à
+  [1, `maxAtlasSize`] ; `resolution` > 0 l'impose. L'aire UV2 (part de [0, 1]² couverte par les charts) corrige les marges des UV2 :
+  la densité obtenue (`texelDensity`) est `texelsPerUnit` × `lightmapScale`, arrondie au texel supérieur.
+- **Packing** : carrés triés par taille décroissante (tri stable : à égalité, l'indice), placés au plus bas puis au plus à gauche de
+  la ligne d'horizon (skyline) d'une page (first fit sur les pages, nouvelle page si besoin) ; `padding` texels entre deux carrés.
+  Pages de même taille (tableau de textures) : la plus petite puissance de deux qui contient tout, au plus `maxAtlasSize`.
+- **Sortie** : `scaleOffset` comme `unity_LightmapST` (UV de la page = UV2 × xy + zw), page ; ligne 0 = v nul.
+- **Texel G-buffer** : chaque triangle marque les texels qu'il touche (séparation des axes, contact > 1/1000 de texel ; un triangle
+  qui n'en touche aucun marque le texel de son centre) ; point du texel = point du triangle le plus proche du centre du texel (le plus
+  proche des triangles gagne, égalité : le premier) ; position et normale interpolées en double (normale par l'inverse transposée,
+  ou celle de la face sans normales) ; couverture par `subsamples`² sous-échantillons (4 × 4 par défaut, 8 × 8 au plus) ; objet =
+  indice de l'instance ; `kLightmapTexelShared` et `sharedTexels` : texels touchés par deux charts d'une instance (marge des UV2
+  trop faible à cette taille, G1008, G1036). `points` (`LightmapSurfacePoint` des texels valides, dans l'ordre page, ligne, colonne) est l'entrée de
+  `LightmapTracer::bake` (L7c-3) ; une instance par tâche de `TaskSystem::parallelFor` : mêmes octets avec 1 ou N threads.
+- **Vue de debug « texel density »** : image CPU d'une page (`lightmapTexelDensityImage`) : damier d'un texel teinté par le rapport
+  densité / `texelsPerUnit` (bleu ≤ 0,5, vert = 1, rouge ≥ 2), magenta pour un texel partagé entre deux charts, gris sombre pour un
+  texel vide. Pas encore dans la scène (G1037).
+
+Preuves et limites : `docs/STATUS.md` (M10 lot L7c-2), G1035 à G1039. Tests : `tests/renderer/lightmap_atlas_tests.cpp`, suite
+`lightmap/atlas` (sans GPU).
+
+### Lightmaps : dilatation et débruitage (M10 L7c-5 : REN-16, A138)
+
+Cinquième sous-lot : la finition des texels après le traceur. Code CPU, sans GPU, déterministe (règle 9 :
+`tools/check_deterministic_math.py` couvre `src/renderer/lightmap/` et l'en-tête, signe du zéro compris).
+
+| En-tête / fichier | Rôle |
+| --- | --- |
+| `lightmap_denoise.hpp` | `LightmapTexels` (radiance, indirect, variance, masque `valid`, rangés comme les pages) ; `lightmapTexels` (sorties du traceur → pages) ; `denoiseLightmap` (à-trous) ; `dilateLightmap` → `LightmapDilation` (passes, invalides remplis ou restants, texels de bord remplis) ; `finishLightmap` (les deux, dans cet ordre) |
+| `lightmap_settings.hpp` | `denoise`, `denoiseIterations` (Preview 3, Medium 2 par défaut, High 1), `denoiseNormalPower` (128), `denoisePositionSigma` (0,2), `denoiseLuminanceSigma` (2) ; `padding` borne les passes de dilatation des bords |
+| `lightmap_tracer.hpp` | `LightmapBakeTargets` : sorties de `LightmapTracer::bake` (`radiance`, `validity`, et pour L7c-5 `indirect` et `indirectVariance`) ; `LightmapIndirect::variance` (variance de la luminance de la moyenne des chemins) |
+| `lightmap_atlas.hpp` | `LightmapGBuffer::charts` : chart de chaque texel dans son instance (0, 1… dans l'ordre du premier triangle ; `kLightmapNoChart`) |
+| `src/renderer/lightmap/lightmap_denoise.cpp` | filtre, dilatation, `expNegative` (e^-x par carrés successifs, sans la libm) |
+
+- **Frontière** : le couple (objet, chart). Ni le filtre ni la dilatation ne lisent un texel d'un autre couple, même collé dans la
+  page : rien ne traverse une couture. Un texel partagé par deux charts (`kLightmapTexelShared`) n'est jamais une source.
+- **Débruitage** (filtre maison, décision A138) : ondelettes à trous (Dammertz 2010) avec les poids d'arêtes de SVGF (Schied 2017) ;
+  passe i : 5 × 5 texels distants de 2^i, noyau B3-spline, poids de normale max(0, n·n')^p, de plan exp(-|n·(x' - x)| / (σ |x' - x|))
+  (sans unité : ne dépend pas de l'échelle), de luminance exp(-|l - l'| / (σ √g)) si la variance est connue (g : variance filtrée
+  3 × 3) ; la variance suit (Σ w² V / (Σ w)²). Poids normalisés : la moyenne est gardée.
+- **Indirect seul** : le direct de L7c-3 est exact et sans bruit hors de la pénombre (ombre par rapport) ; le filtrer flouterait les
+  ombres nettes (rayon de 6 texels en Medium, 14 en Preview) sans rien gagner. Valeur finale : (radiance - indirect) + indirect débruité.
+- **Dilatation** (Unity : « dilation ») : passes de Jacobi sur les 8 voisins (poids 2 par une arête, 1 par un coin). Un texel
+  invalide (`backfaceTolerance`) prend la moyenne de ses voisins sûrs de la même chart, jusqu'au bout ; un texel vide (marge des UV2,
+  `padding` entre rectangles) prend celle d'UNE chart voisine (la plus présente ; égalité : le plus petit couple), pendant `padding`
+  passes au plus. Une valeur sûre n'est jamais réécrite ; une chart toute invalide garde ses valeurs (`invalidLeft`).
+- **Ordre** : débruitage puis dilatation (la dilatation recopie des valeurs déjà débruitées dans les bords).
+
+```cpp
+std::vector<glm::vec3> radiance(n), indirect(n);
+std::vector<std::uint8_t> validity(n);
+std::vector<float> variance(n);
+tracer.bake(scene, gbuffer.points, settings, {.radiance = radiance, .validity = validity, .indirect = indirect,
+                                             .indirectVariance = variance});
+auto texels = lightmapTexels(gbuffer, radiance, validity, indirect, variance);   // rangés dans les pages
+auto report = finishLightmap(gbuffer, *texels, settings, &tasks);                // débruitage, puis dilatation
+```
+
+Preuves et limites : `docs/STATUS.md` (M10 lot L7c-5), G1055 à G1059. Tests : `tests/renderer/lightmap_denoise_tests.cpp`, suite
+`lightmap/denoise` (sans GPU).
 
 ### Anticrénelage (M5 : REN-19)
 

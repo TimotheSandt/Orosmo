@@ -21,7 +21,8 @@ archives release du moteur.
 | `make demo-test-unit` | Seulement ceux qui n'ont besoin ni de GPU ni de fenêtre. |
 | `make demo-test-gpu` | Seulement l'intégration graphique (suites de `GPU_TEST_SUITES`). |
 | `make demo-test SANITIZE=address,undefined` | Sous ASan et UBSan ; partir d'un arbre propre (`make fclean`). |
-| `make cui-test` | Compilateur `.cui` : `cargo test`, entrées invalides, erreurs C++ ramenées au `.cui`. |
+| `make cui-test` | Compilateur `.cui` : `cargo test`, entrées invalides, erreurs C++ ramenées au `.cui`. Les tests de l'outil `orosmo` (`cargo test -p orosmo`) en font partie, dont ceux de `orosmo bake` avec un faux jeu (Unix). |
+| `make e2e-bake` | M10 L7b : `orosmo bake` de bout en bout sur `tools/e2e/bake/` (projet `--simple` à trois scènes, `tools/e2e_bake.py`) : deux fichiers cuits, mêmes octets au second bake, scène inconnue et scène sans fichier refusées. `make e2e-bake-build` (sous le verrou de compilation), puis `make e2e-bake-run` ; `make e2e-init` fait la même vérification en OpenGL. |
 | `python3 -m unittest discover -s tests/tools` | Outils Python (`compare_png.py`, barre de progression...). |
 
 Les suites GPU sont listées dans `GPU_TEST_SUITES` du `Makefile` : `rhi/opengl*`, `rhi/vulkan*`, `rhi/backend*`,

@@ -140,6 +140,26 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
         }
         mesh.instanceBuffer_ = std::move(*inst);
     }
+    if (!data.lightmapUvs.empty())
+    {
+        // M10 L7c-1 : second flux (UV2), une paire par sommet ; l'emplacement 11 ne doit pas être pris par un autre attribut.
+        if (data.lightmapUvs.size() != vertexCount * 2)
+        {
+            return makeError(ErrorCode::kInvalidArgument, "Mesh::create: lightmapUvs needs 2 floats per vertex (" + std::to_string(data.lightmapUvs.size()) +
+                                                              " for " + std::to_string(vertexCount) + " vertices, " + data.name + ")");
+        }
+        if (std::ranges::any_of(mesh.attributes_, [](const rhi::VertexAttribute &a) { return a.location == kLightmapUvLocation; }))
+        {
+            return makeError(ErrorCode::kInvalidArgument, "Mesh::create: location " + std::to_string(kLightmapUvLocation) +
+                                                              " is used by an attribute and by lightmapUvs (" + data.name + ")");
+        }
+        auto uv2 = makeBuffer(rhi::BufferUsage::kVertex, std::as_bytes(std::span(data.lightmapUvs)), ".lightmapUvs");
+        if (!uv2)
+        {
+            return std::unexpected(uv2.error());
+        }
+        mesh.lightmapUvBuffer_ = std::move(*uv2);
+    }
     // Bloc ModelBlock de mesh.vert (std140) : matrice du modèle puis matrice des normales (inverse transposée, en mat4).
     rhi::BufferDesc md;
     md.size = sizeof(ModelBlock);
@@ -195,6 +215,16 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
         return std::unexpected(r.error());
     }
     return mesh;
+}
+
+rhi::VertexBufferLayout Mesh::lightmapUvLayout() noexcept
+{
+    return {.binding = kLightmapUvBinding, .stride = 2 * sizeof(float), .stepRate = rhi::VertexStepRate::kVertex};
+}
+
+rhi::VertexAttribute Mesh::lightmapUvAttribute() noexcept
+{
+    return {.location = kLightmapUvLocation, .binding = kLightmapUvBinding, .format = rhi::VertexFormat::kFloat2, .offset = 0};
 }
 
 glm::mat4 Mesh::modelMatrix() const
@@ -420,6 +450,7 @@ void Mesh::reset() noexcept
     vertexBuffer_.reset();
     indexBuffer_.reset();
     instanceBuffer_.reset();
+    lightmapUvBuffer_.reset();
     modelBuffer_.reset();
     modelGroup_ = {};
     textureGroup_ = {};
@@ -456,6 +487,7 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(vertexBuffer_, other.vertexBuffer_);
     std::swap(indexBuffer_, other.indexBuffer_);
     std::swap(instanceBuffer_, other.instanceBuffer_);
+    std::swap(lightmapUvBuffer_, other.lightmapUvBuffer_);
     std::swap(modelBuffer_, other.modelBuffer_);
     std::swap(modelGroup_, other.modelGroup_);
     std::swap(textureGroup_, other.textureGroup_);

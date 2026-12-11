@@ -55,18 +55,19 @@ Format binaire du moteur, produit par `bakePrimitive` et `writeBakedMesh`, relu 
 
 | Zone | Contenu |
 |---|---|
-| En-tête | Signature `OMSH`, version `u32` (1), nombre de primitives `u32`. |
-| Par primitive | Matériau (`i32`), bornes (6 `float32`), nombre de sommets, masque d'attributs, liste des LOD (nombre d'indices de chacun), flux de sommets, indices `u32` de chaque LOD. |
+| En-tête | Signature `OMSH`, version `u32` (2 ; la version 1 reste lisible), nombre de primitives `u32`. |
+| Par primitive | Matériau (`i32`), bornes (6 `float32`), nombre de sommets, masque d'attributs (bit 8, version 2 : uv1 en `unorm16`), liste des LOD (nombre d'indices de chacun), flux de sommets, indices `u32` de chaque LOD. |
 
 | Attribut | Quantifié (défaut) | Non quantifié |
 |---|---|---|
 | Positions | 3 x `float32` | 3 x `float32` |
 | Normales, tangentes | 4 x `snorm16` (`w` des tangentes = signe) | `float32` |
-| UV | 2 x `half` | 2 x `float32` |
+| uv0 | 2 x `half` | 2 x `float32` |
+| uv1 (UV2 des lightmaps) | 2 x `unorm16` si tout est dans [0, 1], sinon 2 x `half` (toujours `half` en version 1) | 2 x `float32` |
 | Couleurs | 4 x `unorm8` | 4 x `unorm8` |
 | Articulations, poids | 4 x `u16`, 4 x `unorm16` | idem |
 
-La lecture vérifie les bornes partout : `kParse` (tronqué, mauvaise signature, indices hors bornes), `kVersionMismatch` (version inconnue). Limites : bibliothèque seulement, pas d'exécutable de cuisson ; LOD guidés par les positions et partageant les sommets du LOD 0 ; peaux non reconstruites ; flottants IEEE supposés.
+La lecture vérifie les bornes partout : `kParse` (tronqué, mauvaise signature, indices hors bornes, bit 8 en version 1), `kVersionMismatch` (version inconnue). Les `.asset` compilés passent eux aussi en version 2 (sections `MESH` en `.omesh` version 2 ; un objet statique y a ses UV2 générées) ; la version 1 reste lisible. Limites : bibliothèque seulement, pas d'exécutable de cuisson ; LOD guidés par les positions et partageant les sommets du LOD 0 ; peaux non reconstruites ; flottants IEEE supposés.
 
 ## LUT .cube
 

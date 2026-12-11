@@ -40,6 +40,13 @@ layout(location = 9) flat out uint shadowFlags;
 // couleur, a > 0 : remplace l'émission du matériau PBR. Toujours écrite.
 layout(location = 10) flat out vec4 drawGlow;
 
+#ifdef OROSMO_LIGHTMAP
+// M10 L7c-1 : UV2 des lightmaps (TEXCOORD_1), second flux de sommets (liaison 2, Mesh::kLightmapUvLocation), passée au fragment
+// shader ; sans OROSMO_LIGHTMAP, rien ne change.
+layout(location = 11) in vec2 aLightmapUv;
+layout(location = 11) out vec2 lightmapUv;
+#endif
+
 void main()
 {
     crntPos = vec3(model.model * vec4(aPos, 1.0f));
@@ -49,6 +56,10 @@ void main()
     drawGlow = vec4(unpackHalf2x16(model.info.z), unpackHalf2x16(model.info.w));
 
     gl_Position = camera.matrix * vec4(crntPos, 1.0f);
+#ifdef OROSMO_LIGHTMAP
+
+    lightmapUv = aLightmapUv;
+#endif
 #ifdef OROSMO_AOV_MOTION
     currentClip = gl_Position;
     previousClip = frame.prevViewProj * (model.prevModel * vec4(aPos, 1.0f));

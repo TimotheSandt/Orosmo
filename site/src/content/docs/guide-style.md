@@ -47,7 +47,8 @@ Un piège ou un risque de perte de données.
 Une entrée par lot (ce qui a été modifié, expliqué) et une par jalon (la synthèse de ses lots, réécrite). Le journal est une
 partie de la vitrine, hors de cette documentation : pages `.mdx` sous `src/content/journal/<jalon>/` (collection `journal`),
 avec leur frontmatter (`jalon`, `lot`, `libelle`, `ordre`, `etat`, `maj` ; pour la synthèse, `nom`, `enBref` et `apercu`,
-repris par l'accueil de la vitrine). Modèle complet, règles des images et des mesures : `site/README.md`, « Journal de
+repris par l'accueil de la vitrine, et `debut`, `fin`, `version`, tirés de git). Les jalons d'avant M10 n'ont qu'une synthèse
+courte, écrite après coup : dates et version, apports, chiffres, limites, liens. Modèle complet, règles des images et des mesures : `site/README.md`, « Journal de
 développement ». Ordre des sections d'un lot : Ce qui change, Comment ça marche, Performances, Limites, Preuves. Les encadrés
 `:::note` n'y marchent pas : `<aside class="encadre">`.
 
