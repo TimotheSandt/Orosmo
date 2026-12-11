@@ -267,7 +267,7 @@ struct TimerReset
 
 } // namespace
 
-TEST_SUITE("app/crowd-shadows")
+TEST_SUITE("app/crowd-shadows/gpu") // tous les cas créent un device : suite GPU (*/gpu de GPU_TEST_SUITES)
 {
     // Coût, avant (copie du modèle par membre à ombre dédiée, G940) et après (caster qui lit les palettes de la foule) : même cas,
     // mêmes API. Minuteries GPU du profileur (passe de l'atlas, passe de scène), temps CPU d'une image (`Application::frame`, GPU
