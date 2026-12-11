@@ -1310,7 +1310,7 @@ G1079 (G1078 et G1079 non utilisés ; G1077 : fusion avec L7d).
 Mis à jour : G1060 (traité), G1062 (ordre : G1070), G1065 (la cuisson bloque une image ; pas de progression), G1005, G1025, G1036,
 G970. Fusion avec L7d (G1045 à G1049) : G1077.
 
-## Ajouts de la CI rapide (`chore/ci-vitesse`, PR #119) (G1085 à G1089)
+## Ajouts de la CI rapide (`chore/ci-vitesse`, PR #119) (G1085 à G1089 ; G1115, revue de la PR #94)
 
 | ID | Sujet | Détail | Jalon |
 | --- | --- | --- | --- |
@@ -1319,6 +1319,7 @@ G970. Fusion avec L7d (G1045 à G1049) : G1077.
 | G1087 | CI : Linux arm64 reste d'un seul tenant | Build puis `make demo-test` complet (33 min de tests le 2026-12-11) : c'est le job le plus long des PR. Prévu : arm64 seulement sur `dev` et `main` (décision de l'auteur, après la fusion des lightmaps), ou le même découpage que Linux x64. | Après les lightmaps |
 | G1088 | CI : cache apt jamais rafraîchi | La clé des `.deb` est le hachage de `.github/apt-packages.txt` : quand l'image `ubuntu-24.04` passe à des paquets plus récents, les `.deb` en cache ne servent plus et sont retéléchargés à chaque run, sans nouvelle sauvegarde, tant que la liste ne change pas. | Plus tard |
 | G1089 | CI : archives vcpkg d'anciennes versions | Quand la clé exacte manque (nouvelle baseline, nouveau port), les archives de la version précédente sont restaurées (`restore-keys`) puis sauvées avec les nouvelles : le dossier grossit à chaque montée de version (rien ne retire les archives inutilisées). Vider en supprimant l'entrée (`gh cache delete`) si elle dépasse ~500 Mo. | Plus tard |
+| G1115 | CI : sauvegarde ccache interrompue | `.github/actions/ccache-save` supprime l'entrée de la branche puis sauve `.ccache` sous la même clé (une entrée de cache GitHub ne se remplace pas). Depuis la revue revuo de la PR #94, la sauvegarde ne tourne plus après une annulation (un push plus récent annule le run : `concurrency`) ni après une compilation ratée : `success()` dans `cache-warmup.yml` ; dans `ci.yml`, `!cancelled()` et l'étape de compilation (`id: build`) réussie, les tests ratés sauvent encore (compilation et tests séparés en deux étapes pour arm64, TSan, Windows et macOS). **Reste** : une annulation qui tombe pendant l'étape de sauvegarde elle-même, entre la suppression et la fin d'`actions/cache/save`, laisse la branche sans entrée jusqu'au run suivant (repli sur l'entrée de la branche de base). Remède possible : clés suffixées par le run (`restore-keys` sur le préfixe) et suppression des anciennes après une sauvegarde réussie. | Plus tard |
 
 ## Ajouts de M10 lot L7c-8, lightmaps des modèles glTF (G1090 à G1094)
 

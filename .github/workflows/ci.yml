@@ -204,6 +204,7 @@ jobs:
           python3 tools/check_game_static.py             # GAME-02 (A79 L5) : bibliothèque de jeu sans état (.data/.bss/TLS)
 
       - name: Build (debug, -Werror)
+        id: build
         run: make -j"$(nproc)" all-debug
 
       - name: Interface language compiler (UI-11; cargo test + invalid inputs + C++ errors mapped to the .cui)
@@ -240,8 +241,10 @@ jobs:
         if: always()
         run: ccache --show-stats
 
+      # ccache-save deletes the branch's entry before saving it: never after a cancel (a newer push cancels this run), never
+      # after a failed compilation; failed tests still save it (revuo review of PR #94). Same rule in every job below.
       - name: Save ccache
-        if: always() && steps.ccache-restore.outcome == 'success'
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome == 'success' }}
         uses: ./.github/actions/ccache-save
         with:
           key: ccache-linux-x64
@@ -293,6 +296,7 @@ jobs:
           echo "/usr/lib/ccache" >> "$GITHUB_PATH"
           ccache --zero-stats
       - name: Build the tests (release)
+        id: build
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test TEST_ARGS=--no-run=true
       - name: Every test case is in exactly one part (.github/test-parts.json)
         run: python3 tools/check_test_parts.py --tests apps/demo/bin/tests/tests
@@ -308,7 +312,7 @@ jobs:
         if: always()
         run: ccache --show-stats
       - name: Save ccache
-        if: always() && steps.ccache-restore.outcome == 'success'
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome == 'success' }}
         uses: ./.github/actions/ccache-save
         with:
           key: ccache-linux-x64-tests
@@ -359,7 +363,7 @@ jobs:
           # shellcheck disable=SC2086
           xvfb-run -a -s "-screen 0 1280x720x24" ./bin/tests/tests $TEST_ARGS --duration=true
       - name: Save shader caches
-        if: always() && steps.shader-cache.outcome == 'success'
+        if: ${{ !cancelled() && steps.shader-cache.outcome == 'success' }}
         uses: ./.github/actions/ccache-save
         with:
           key: gpu-shaders-x64-${{ matrix.id }}
@@ -427,8 +431,11 @@ jobs:
           echo "/usr/lib/ccache" >> "$GITHUB_PATH"
           ccache --zero-stats
 
-      - name: Build (debug)
-        run: make -j"$(nproc)" all-debug
+      - name: Build (debug, then the tests)
+        id: build
+        run: |
+          make -j"$(nproc)" all-debug
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test TEST_ARGS=--no-run=true
 
       # Shader caches kept from run to run (see the job linux-tests).
       - name: Restore shader caches
@@ -449,13 +456,13 @@ jobs:
         run: ccache --show-stats
 
       - name: Save ccache
-        if: always() && steps.ccache-restore.outcome == 'success'
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome == 'success' }}
         uses: ./.github/actions/ccache-save
         with:
           key: ccache-linux-arm64
 
       - name: Save shader caches
-        if: always() && steps.shader-cache.outcome == 'success'
+        if: ${{ !cancelled() && steps.shader-cache.outcome == 'success' }}
         uses: ./.github/actions/ccache-save
         with:
           key: gpu-shaders-arm64
@@ -495,6 +502,7 @@ jobs:
           echo "/usr/lib/ccache" >> "$GITHUB_PATH"
           ccache --zero-stats
       - name: Build the tests under ASan + UBSan
+        id: build
         env:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
@@ -515,7 +523,7 @@ jobs:
         if: always()
         run: ccache --show-stats
       - name: Save ccache
-        if: always() && steps.ccache-restore.outcome == 'success'
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome == 'success' }}
         uses: ./.github/actions/ccache-save
         with:
           key: ccache-linux-asan
@@ -609,6 +617,13 @@ jobs:
         run: sudo sysctl -w vm.mmap_rnd_bits=28
       # No display and no Vulkan driver on purpose, so that nothing reports races inside the uninstrumented Mesa and xcb
       # libraries. demo-test-unit sets ENGINE_TEST_NO_GPU=1: a test outside GPU_TEST_SUITES that creates a device fails.
+      - name: Build the tests under TSan
+        id: build
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+          VK_DRIVER_FILES: /nonexistent/icd.json
+          VK_ICD_FILENAMES: /nonexistent/icd.json
+        run: make -j"$(nproc)" demo-test SANITIZE=thread TEST_ARGS=--no-run=true
       - name: Unit tests under TSan
         env:
           TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
@@ -621,7 +636,7 @@ jobs:
         run: ccache --show-stats
 
       - name: Save ccache
-        if: always() && steps.ccache-restore.outcome == 'success'
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome == 'success' }}
         uses: ./.github/actions/ccache-save
         with:
           key: ccache-linux-tsan
@@ -726,23 +741,36 @@ jobs:
           if [ -d /mingw64/lib/ccache/bin ]; then echo "ccache: /mingw64/lib/ccache/bin (mis en tête du PATH par chaque étape de compilation)"; else echo "ccache: /mingw64/lib/ccache/bin absent, compilation directe"; fi
           ccache --zero-stats
 
-      - name: Build and test (Unix)
+      - name: Build (Unix)
+        id: build-unix
         if: runner.os != 'Windows'
         run: |
           make -j3 all-debug VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed
-          make -j3 demo-test VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed
+          make -j3 demo-test VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed TEST_ARGS=--no-run=true
+
+      - name: Tests (Unix)
+        if: runner.os != 'Windows'
+        run: make -j3 demo-test VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed
 
       - name: End to end from the package (Unix)
         if: runner.os != 'Windows'
         run: make -j3 e2e-init VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed E2E_RUN_GRAPHICS=0 E2E_RELOAD_MAX=60
 
-      - name: Build and test (Windows)
+      - name: Build (Windows)
+        id: build-windows
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
           # Le profil MINGW64 met /mingw64/bin avant le PATH hérité : les lanceurs ccache sont remis devant ici.
           if [ -d /mingw64/lib/ccache/bin ]; then export PATH="/mingw64/lib/ccache/bin:$PATH"; fi
           mingw32-make -j3 all-debug VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed
+          mingw32-make -j3 demo-test VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed TEST_ARGS=--no-run=true
+
+      - name: Tests (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          if [ -d /mingw64/lib/ccache/bin ]; then export PATH="/mingw64/lib/ccache/bin:$PATH"; fi
           mingw32-make -j3 demo-test VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed
 
       - name: End to end from the package (Windows)
@@ -762,7 +790,7 @@ jobs:
         run: ccache --show-stats
 
       - name: Save ccache
-        if: always() && steps.ccache-restore.outcome == 'success'
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && (steps.build-unix.outcome == 'success' || steps.build-windows.outcome == 'success') }}
         uses: ./.github/actions/ccache-save
         with:
           key: ccache-${{ matrix.triplet }}
