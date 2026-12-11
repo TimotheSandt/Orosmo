@@ -51,6 +51,7 @@ Point de départ (run 48701842544, PR #114) : 52 min ; Linux x64 51 min (étape 
 | Caches de shaders (Mesa, SPIR-V et pipelines du moteur) gardés d'un run à l'autre pour les tests GPU | `ci.yml` (parties, arm64) | local, lavapipe, `API-34*` : 96 s à froid, 71 s avec les caches |
 | `OROSMO_TEST_FAST=1` (CI) : moins d'images pour les cas qui ne font que mesurer un coût | `tests::fastTests` / `measuredFrames` (`tests/support/test_support.hpp`) | ci-dessous |
 | macOS x64 seulement sur push `dev` et à la demande (plus sur les PR) ; `main` couvert par `build-engine.yml` | job `plan` de `ci.yml` | — |
+| Linux arm64 (~35 min, le plus long) seulement sur les PR vers `dev` ou `main`, push `dev` et à la demande (jamais sur les PR vers un jalon ; décision du 2026-12-11, G1087 fait) ; contrôle requis de `main` : condition sur la branche visée, donc **exécuté** sur les PR vers `main` (un job sauté compterait comme réussi ; exceptions `skip` et docs seules, base changée après coup : G1130) ; préchauffage arm64 du jalon retiré (`dev_only`) | `plan` (sortie `arm64`) et `linux-arm64` de `ci.yml`, `cache-warmup.yml` | `actionlint` 0 problème ; à voir au premier run (PR vers le jalon : « Linux arm64 » sauté ; PR jalon → `dev` : exécuté) |
 
 **Les 20 cas les plus longs** (CI Linux x64 du run 48701842544, llvmpipe et lavapipe, durées tirées des lignes `[trace]`) :
 `Baked lighting: baked, saved and reloaded…` 29 s ; `API-36 a prepared scene waits…` 27 ; `API-24 a floor with NoReceive…` 26 ;
@@ -77,8 +78,8 @@ disparaît et GitHub évince d'abord les moins récemment lues (celles du jalon 
 (build, tests) », « macOS arm64 (build, tests) ») ; pas de macOS x64 ; « Every test case is in exactly one part » vert dans les
 deux jobs de build ; « Restore vcpkg archives » : le premier run d'une PR vers un jalon pas encore préchauffé ne trouve rien
 (attendu), après le push de préchauffage il trouve la clé exacte. **Second run** : « Cache restored from key: ccache-… »,
-`ccache --show-stats` > 80 % de hits, vcpkg < 1 min. Chemin critique attendu : Linux arm64 (~35-38 min, d'un seul tenant, G1087),
-puis ASan (~18-20 min : compilation 3-5 min avec ccache + partie la plus longue ~12 min), Windows (~20 min), Linux x64 (~15 min).
+`ccache --show-stats` > 80 % de hits, vcpkg < 1 min. Chemin critique attendu (PR vers `dev` ou `main`) : Linux arm64 (~35-38 min, d'un seul tenant, G1087) ; PR vers un jalon (sans arm64) :
+ASan (~18-20 min : compilation 3-5 min avec ccache + partie la plus longue ~12 min), Windows (~20 min), Linux x64 (~15 min).
 
 ## M10 lot L8c : ombres des foules par un caster qui lit leurs poses (G199, G940, A134 point 6)
 
