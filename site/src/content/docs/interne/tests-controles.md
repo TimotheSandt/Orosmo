@@ -108,7 +108,12 @@ celle de llvmpipe contre un GPU matériel.
 | `make demo-capture` | Captures sans fenêtre de la démo (HUD, chaque onglet, thèmes, menus, post-traitements, scène animée) ; compare les post-traitements, la scène mixte et l'ombre tramée à leurs références. |
 | `make demo-vulkan-check` | `tools/demo_parity.py` : chaque cas en OpenGL puis en Vulkan, `scene.png` et `ui.png` comparés, et 0 message de validation Vulkan exigé. `FULL=1` ajoute les cas de `demo-capture`. |
 
-Les mesures de performance comparées se font avec `tools/perf_compare.py` ([Mesurer](/guides/noyau/profilage/)).
+Les mesures de performance comparées se font avec `tools/perf_compare.py` ([Mesurer](/guides/noyau/profilage/)). Le coût GPU de
+chaque effet de M10 se mesure avec `tools/lighting_costs.py` (M10 L9) : la scène `--scene lighting` de la démo, avec tous les
+effets puis sans chacun, sous Vulkan et OpenGL, médiane de plusieurs exécutions, deux tableaux Markdown par backend
+(`--baked` ajoute l'éclairage précalculé ; tests de l'analyse : `tests/tools/test_lighting_costs.py`). Le test
+`tests/apps/demo_lighting_scene_tests.cpp` (suite `apps/demo-lighting/gpu`) vérifie que chaque effet éteint change l'image
+ou retire sa passe.
 
 ## Intégration continue
 
