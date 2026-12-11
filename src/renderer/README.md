@@ -1043,8 +1043,8 @@ traînée pendant le TAA.
 
 | En-tête | Rôle |
 | --- | --- |
-| `shadows.hpp` | sans GPU : `LightMobility`, `ShadowMode`, `CasterMobility`, `resolveShadowBehavior` (tableau ci-dessous), `cascadeSplits` (schéma pratique), `cameraShapeFrom` (forme de la caméra depuis `FrameData`, jitter ignoré), `fitCascade` (sphère de rayon constant + ancrage sur la grille de texels), `fitSpot`, `fitSphere`, `fitSphereFromPoint` (M10 L8 : ombre dédiée sous une lumière locale), faces d'ombre omnidirectionnelle (REN-09 : `pointFaceBasis`, `pointShadowFace`, `pointShadowTanHalf`, `fitPointFace`, `pointFaceNdc`, `pointShadowFacesForCone`), pénombre variable (M10 L4 : `pcssPerspectivePenumbra`, `pcssPerspectiveBlocker`, `pcssOrthoPenumbra`, `pcssOrthoHeight`, M10 L4b : `pcssPerspectiveLinearDepth`, `pcssAverageBlockerDepth` ; `pcssFilterRadius`, `vogelDiskSample`, `pointShadowGuardTexels`, `pointShadowGuardOf`, `pointShadowKernelBound`), `atlasTileMatrix`, `ShadowAtlasAllocator` (tuiles carrées en puissances de deux, « buddy », déterministe), `ShadowHash` (FNV-1a) |
-| `shadow_feature.hpp` | `ShadowFeature` (plugin `RenderFeature` « shadows ») : `setLights`, `setLightParams` (priorité, résolution, plans et fondu d'un projecteur ou d'une ponctuelle), `ShadowSettings` (taille d'atlas, cascades, portée, amortissement, budget, PCF, biais, `pointResolution`, `maxPointShadows`, PCSS : `softShadows`, `softSamples`, `softSearchSamples`, `softMaxRadius`, `softRotate`), `LightShadowParams::sourceRadius` / `sourceAngle` et `pcssSourceRadius` (taille de la source, noms d'Unreal), casters `addMeshCaster(mesh, boîte, mobilité)`, `addObjectCasters(ObjectSet, InstanceRenderer, mobilité)` et **M10 L8c** `addSourceCaster(source, mobilité)` + `setSourceItems` (casters dessinés par leur propriétaire, `shadow_caster_source.hpp` : `ShadowCasterSource`, `ShadowSourceItem`, `shadowCasterState()` ; une foule, `anim::CrowdRenderer`), `receiverGroup` / `appendReceiverBindings`, `receiverProgram` / `instancedReceiverProgram`, `stats`, `lightStatus`, `gpuData`. **API-26** : programmes récepteurs partagés (une table par (définitions, instancié) : une forme ombrée de plus ne compile plus de programme ni de pipeline, `receiverVariantCount`) ; `prepareCasterPipelines(mesh)` (préchauffage des pipelines d'ombre, seul et instancié) |
+| `shadows.hpp` | sans GPU : `LightMobility`, `ShadowMode`, `CasterMobility`, `resolveShadowBehavior` (tableau ci-dessous), `cascadeSplits` (schéma pratique), `cameraShapeFrom` (forme de la caméra depuis `FrameData`, jitter ignoré), `fitCascade` (sphère de rayon constant + ancrage sur la grille de texels), `fitSpot`, `fitSphere`, `fitSphereFromPoint` (M10 L8 : ombre dédiée sous une lumière locale), faces d'ombre omnidirectionnelle (REN-09 : `pointFaceBasis`, `pointShadowFace`, `pointShadowTanHalf`, `fitPointFace`, `pointFaceNdc`, `pointShadowFacesForCone`), pénombre variable (M10 L4 : `pcssPerspectivePenumbra`, `pcssPerspectiveBlocker`, `pcssOrthoPenumbra`, `pcssOrthoHeight`, M10 L4b : `pcssPerspectiveLinearDepth`, `pcssAverageBlockerDepth` ; `pcssFilterRadius`, `vogelDiskSample`, `pointShadowGuardTexels`, `pointShadowGuardOf`, `pointShadowKernelBound`), cache des cascades (M10 bis L11 : `TileRect`, `cascadeCacheOffset`, `lightRegionView`, `cascadeCacheCell`, `cascadeCacheStrips`, `cascadeStripView`, `cascadeCacheDepthBias`, `cascadeCacheCopyDepth`), `atlasTileMatrix`, `ShadowAtlasAllocator` (tuiles carrées en puissances de deux, « buddy », déterministe), `ShadowHash` (FNV-1a) |
+| `shadow_feature.hpp` | `ShadowFeature` (plugin `RenderFeature` « shadows ») : `setLights`, `setLightParams` (priorité, résolution, plans et fondu d'un projecteur ou d'une ponctuelle), `ShadowSettings` (taille d'atlas, cascades, portée, amortissement, budget, PCF, biais, `pointResolution`, `maxPointShadows`, PCSS : `softShadows`, `softSamples`, `softSearchSamples`, `softMaxRadius`, `softRotate` ; M10 bis L11 : `cascadeBlend`, `cascadeCacheTexels`, `contactShadows`, `contactLength`, `contactSteps`, `contactThickness`), `shaderDefines()` (`OROSMO_CONTACT_SHADOWS`), `LightShadowParams::sourceRadius` / `sourceAngle` et `pcssSourceRadius` (taille de la source, noms d'Unreal), casters `addMeshCaster(mesh, boîte, mobilité)`, `addObjectCasters(ObjectSet, InstanceRenderer, mobilité)` et **M10 L8c** `addSourceCaster(source, mobilité)` + `setSourceItems` (casters dessinés par leur propriétaire, `shadow_caster_source.hpp` : `ShadowCasterSource`, `ShadowSourceItem`, `shadowCasterState()` ; une foule, `anim::CrowdRenderer`), `receiverGroup` / `appendReceiverBindings`, `receiverProgram` / `instancedReceiverProgram`, `stats`, `lightStatus`, `gpuData`. **API-26** : programmes récepteurs partagés (une table par (définitions, instancié) : une forme ombrée de plus ne compile plus de programme ni de pipeline, `receiverVariantCount`) ; `prepareCasterPipelines(mesh)` (préchauffage des pipelines d'ombre, seul et instancié) |
 | `shaders/rhi/shadow_receiver.glsl` | `orosmoLightShadow(index, position, normale, vers la lumière, œil)` : rend 1 d'emblée si le dessin ne reçoit pas d'ombre (entrée `flat` `shadowFlags`, emplacement 9, déclarée par `shadow_flags.glsl`, inclus aussi par `mesh.frag`, `mesh_pbr.frag` et `debug_view.frag`, bit 0 : `Mesh::setReceivesShadows(false)` ou `setReceivesShadows(GpuInstance&, false)`, API-24) ; choix de la cascade (la plus fine qui contient le point, PCF compris), décalage normal, biais de pente en mètres, `shadowPcf` (REN-22), fondu ; projecteurs : profondeur recalculée depuis la distance ; ponctuelles et projecteurs larges (REN-09) : `orosmoPointShadow`, face du cube par l'axe dominant (`orosmoCubeFace`). Groupe 1, bindings 6 (atlas, échantillonneur de comparaison) et 7 (`ShadowGpuData`, std140, vérifié par `static_assert`) |
 | `shaders/rhi/shadow_caster*.vert`, `shadow_caster.frag`, `shadow_tile.*` | casters (maillage : clip × modèle en push constants ; instancié : `GpuInstance` aux emplacements 8 à 11) ; effacement et recopie d'une tuile (le RHI n'a pas de copie de texture à texture : `gl_FragDepth`) |
 
@@ -1215,6 +1215,44 @@ Coût mesuré (cas « PCSS GPU cost », 1280 × 720, sol avec le vrai `mesh.frag
 binaire de tests en release) : voir `docs/STATUS.md`, « M10 lot L4 » et « M10 lot L4b ». API simple : `Game::setSoftShadows`,
 `Scene::setSourceRadius` / `setSourceAngle`, `Entity::setSourceRadius` / `setSourceAngle` (`LightComponent::sourceRadius`, `sourceAngle`). Tests : `tests/renderer/pcss_tests.cpp`
 (suites `shadows-pcss` sans GPU et `renderer/pcss` sur OpenGL et Vulkan). Limites : G950 (résolu par L4b) à G954, G980.
+
+#### Ombres restantes : cache des cascades, fondu, ombres de contact (M10 bis L11 : REN-08, G156)
+
+**Cache des cascades qui suit la caméra (G156).** Avant L11, la géométrie fixe d'une cascade était redessinée dès que la caméra
+bougeait d'un texel (la matrice change, l'empreinte du cache aussi). Maintenant, pour une directionnelle dont la géométrie fixe est en
+cache (`kCached`, image ordinaire), le cache est dessiné pour une **ancre** (la vue d'une image) avec les casters de sa **cellule**
+(`cascadeCacheCell` : la vue élargie de `ShadowSettings::cascadeCacheTexels` texels de chaque côté et en profondeur, 32 par défaut,
+0 : comportement d'avant). Tant que la vue de l'image reste dans la cellule, `cascadeCacheOffset(ancre, vue)` donne le décalage entier
+(colonnes, rangées, profondeur en texels : les deux vues sont sur la même grille, `fitCascade` expose `lightCenter` et `lightHalf`)
+et l'action est une recopie décalée (`shadow_tile.frag`, variante `OROSMO_SHADOW_COPY` : `texelFetch` au pixel + décalage, profondeur
++ `cascadeCacheDepthBias`, 1 hors de la source, le vide reste vide : `cascadeCacheCopyDepth`), puis les bandes entrantes
+(`cascadeCacheStrips` : au plus deux rectangles, sans recouvrement) sont dessinées depuis la géométrie fixe dans un ciseau
+(`cascadeStripView` pour le rejet ; dessins dans la vue de l'image : `CasterDraw::model` garde la matrice du modèle pour refaire
+`clip × modèle` exactement), puis les mobiles par-dessus comme avant. L'ancre est refaite quand la vue sort de la cellule ou quand
+l'empreinte de la géométrie fixe de la cellule change. Compteurs : `ShadowStats::cacheShifts` (recopies décalées), `stripRedraws`
+(vues avec bandes) ; `staticRedraws` reste à 0 en glissant. Limites : G1145.
+
+**Fondu entre cascades.** `ShadowSettings::cascadeBlend` (0 à 0,5, 0 par défaut : image inchangée) : fraction du demi-côté de la
+tuile où une cascade se mélange à la suivante qui contient le point (`smoothstep` sur la distance au bord de la tuile, en uv de
+l'atlas : `cascadeParams[c].w` et `cascadeMoving[c].params.w`), éclairé s'il n'y en a pas. Même chose pour l'image des casters
+mobiles des deux résolutions ; marche avec le PCF et le PCSS (chaque cascade avec son filtre). Fonctions : `orosmoCascade`,
+`orosmoMovingCascade`, `orosmoBlendWeight` (`shadow_receiver.glsl`). Limites : G1146.
+
+**Ombres de contact.** `ShadowSettings::contactShadows` (faux par défaut), `contactLength` (0,25 m), `contactSteps` (12),
+`contactThickness` (0,15 m) : pour la directionnelle ombrée, une courte marche en espace écran vers la lumière ; le point est à l'ombre
+si un pas passe derrière la profondeur de la scène de plus de deux pixels et de moins de l'épaisseur (`orosmoContactShadow`, quatre
+lectures par tour, départ décalé par pixel ; seulement là où un peu de lumière passe encore). Le plugin ajoute
+`OROSMO_CONTACT_SHADOWS` à `shaderDefines()` (les programmes compilés avec `SceneRenderer::shaderDefines()` déclarent l'échantillonneur
+`orosmoContactDepth`, liaison `kContactDepthBinding` = 15 du groupe 0, ajoutée par `addFrameBinding`) ; sans la définition, le shader
+et les octets de l'image sont ceux d'avant. La profondeur relue est celle de **l'image précédente** : la passe `shadow.contact.depth`
+la recopie après la passe de scène (lecture de `sceneDepth`, qui doit être échantillonnable :
+`SceneRenderer::setDepthAsTextureEnabled(true)`, sinon un avertissement et rien), et `contactMatrix` reprojette le point de cette
+image dans le clip de la précédente (origine du rendu relatif à la caméra comprise). `ShadowStats::contactShadows` dit si elles
+étaient actives. Limites : G1147, G1148 ; choix et proposition d'accès à la profondeur du prépassage : A152.
+
+Tests : `tests/renderer/shadow_cascade_contact_tests.cpp` (suites `renderer/shadow-cascades`, sans GPU, et
+`renderer/shadow-cascades/gpu`, OpenGL et Vulkan). Démo : `--contact-shadows on`, `--cascade-blend 0.1`. Coût mesuré :
+`docs/STATUS.md`, « M10 bis lot L11 ».
 
 #### Ombres des transparents (M5 : REN-39)
 

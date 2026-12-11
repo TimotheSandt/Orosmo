@@ -117,9 +117,13 @@ struct ShadowViewFit
     float radius = 0.0f;
     float texelWorld = 0.0f; // côté d'un texel (m)
     float depthRange = 1.0f; // distance couverte par la profondeur [0, 1] (m)
-    float nearPlane = 0.0f;  // projecteur : plans proche et lointain réellement utilisés par la projection (après bornage)
-    float farPlane = 0.0f;
+    float nearPlane = 0.0f;  // projecteur : plans proche et lointain réellement utilisés par la projection (après bornage) ;
+    float farPlane = 0.0f;   // cascade (M10 bis L11) : plans de la projection orthographique dans le repère de la lumière (m)
     bool valid = true;       // faux : la vue ne peut pas couvrir la zone demandée (projecteur plus large que ce que la perspective représente)
+    // Cascade (M10 bis L11, G156) : centre de la projection dans le repère de la lumière (ancré : multiples de `texelWorld`) et
+    // demi-côté de la projection (m). Le cache des cascades compare deux vues par eux (cascadeCacheOffset).
+    glm::vec3 lightCenter{0.0f};
+    float lightHalf = 0.0f;
 };
 // Cascade de la tranche [nearDistance, farDistance] pour une lumière directionnelle (`toLight` : vers la lumière, comme
 // `Light::direction`). Stabilité : le rayon ne dépend que de la tranche et du champ (pas de l'orientation), le centre et la
@@ -128,6 +132,43 @@ struct ShadowViewFit
 // (casters hors de la sphère qui projettent une ombre dedans).
 ShadowViewFit fitCascade(const CameraShape &camera, float nearDistance, float farDistance, const glm::vec3 &toLight, std::uint32_t resolution,
                          float depthExtension) noexcept;
+// ── Cache des cascades (G156, M10 bis L11) ────────────────────────────────────────────────────────────────────────
+// La géométrie fixe d'une cascade (lumière en mode Cached) est dessinée dans le cache pour une vue « ancre » ; tant que la vue de
+// l'image reste à moins de `margin` texels de l'ancre (dans les trois axes du repère de la lumière), le cache est recopié dans l'atlas
+// avec le décalage entier qui les sépare (shadow_tile.frag), et seules les bandes qui entrent dans la vue (pixels sans source dans le
+// cache) sont dessinées depuis la géométrie fixe. Au-delà de la cellule, ou si la géométrie fixe change, le cache est redessiné pour
+// la vue de l'image (nouvelle ancre).
+// Rectangle de pixels d'une tuile (origine en haut à gauche, comme l'atlas).
+struct TileRect
+{
+    std::uint32_t x = 0;
+    std::uint32_t y = 0;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+    bool operator==(const TileRect &) const = default;
+};
+// Décalage entier de la vue `fine` par rapport à la vue `cached` (deux cascades de la même lumière, même texel, même côté, même
+// profondeur couverte) : x en colonnes de la tuile (vers la droite), y en rangées (vers le bas), z en texels de profondeur (vers le
+// lointain). Le pixel (colonne, rangée) de `fine` est le texel (colonne + x, rangée + y) de `cached`. nullopt si les vues ne sont pas
+// comparables (autre rotation, autre texel, autre taille).
+std::optional<glm::ivec3> cascadeCacheOffset(const ShadowViewFit &cached, const ShadowViewFit &fine) noexcept;
+// Vue orthographique de même rotation que `fit` sur le rectangle [x0, x1] × [y0, y1] du repère de la lumière et la profondeur
+// [nearPlane, farPlane] (m) : pour le rejet des casters (cellule, bandes), jamais pour dessiner.
+ShadowViewFit lightRegionView(const ShadowViewFit &fit, float x0, float x1, float y0, float y1, float nearPlane, float farPlane) noexcept;
+// Cellule du cache : la vue `cached` élargie de `margin` texels de tous côtés (profondeur comprise). Ses casters (rejet) et sa matrice
+// font l'empreinte du cache : elle ne change pas tant que l'ancre ne change pas.
+ShadowViewFit cascadeCacheCell(const ShadowViewFit &cached, std::uint32_t margin) noexcept;
+// Bandes de la tuile (côté `size` pixels) sans source dans le cache pour le décalage `offset` : 0 à 2 rectangles (colonnes puis
+// rangées, sans recouvrement), écrits dans `strips`.
+std::uint32_t cascadeCacheStrips(const glm::ivec3 &offset, std::uint32_t size, std::array<TileRect, 2> &strips) noexcept;
+// Région du repère de la lumière que couvrent les pixels `rect` de la vue `fine`, élargie d'un texel : rejet des casters d'une bande.
+ShadowViewFit cascadeStripView(const ShadowViewFit &fine, const TileRect &rect) noexcept;
+// Profondeur à ajouter à celle du cache pour la vue décalée de `offsetZ` texels de profondeur (même profondeur couverte).
+float cascadeCacheDepthBias(const ShadowViewFit &cached, int offsetZ) noexcept;
+// Copie CPU de shadow_tile.frag : profondeur écrite dans l'atlas pour la valeur `stored` du cache (1 : vide, reste vide ; sinon
+// décalée de `bias` et bornée à [0, 1] : un caster passé devant le plan proche est plaqué sur lui).
+float cascadeCacheCopyDepth(float stored, float bias) noexcept;
+
 // Projecteur : perspective depuis `position` le long de `direction`, demi-angle `halfAngle` (radians), profondeur classique [0, 1].
 // `texelWorld` est la taille d'un texel à 1 m (à multiplier par la distance). Un cône de demi-angle au-delà de `kMaxSpotShadowHalfAngle`
 // ne se projette pas sans être tronqué : la vue est alors refusée (`valid == false`) au lieu de réduire le cône.
