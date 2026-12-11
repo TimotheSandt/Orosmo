@@ -12,6 +12,8 @@
 #include <orosmo/renderer/glow_light.hpp>
 #include <orosmo/renderer/instance_batch.hpp>
 #include <orosmo/renderer/instance_renderer.hpp>
+#include <orosmo/renderer/lightmap_feature.hpp>
+#include <orosmo/renderer/lightmap_tracer.hpp>
 #include <orosmo/renderer/material.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/object_set.hpp>
@@ -223,6 +225,7 @@ struct SceneRenderSystem::Impl
     scene::World *world = nullptr;
     SceneResources *resources = nullptr;
     renderer::ShadowFeature *shadows = nullptr;
+    const renderer::LightmapFeature *lightmaps = nullptr; // M10 L7c-7 : `setLightmaps`
     RenderComponentTypes types;
     renderer::LightManager lights;
     SceneRenderStats stats;
@@ -1159,6 +1162,12 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                     s.batches.add({instancedAs->mesh, instancedAs->material}, instance);
                     return;
                 }
+                if (s.lightmaps != nullptr) // M10 L7c-7 : par dessin, comme la lueur (le maillage peut être partagé)
+                {
+                    if (!(c.contributeGI && c.receiveGI == ReceiveGI::kLightmaps && c.lightmapIndex != kNoLightmap &&
+                          s.lightmaps->assign(*mesh, c.lightmapIndex)))
+                        mesh->clearLightmap();
+                }
                 mesh->setHistorySlot(drawsOfMesh[mesh]++);
                 mesh->setModelMatrix(model);
                 mesh->setReceivesShadows(c.receiveShadows); // par dessin : le maillage peut être partagé
@@ -1331,6 +1340,35 @@ const SceneRenderStats &SceneRenderSystem::stats() const noexcept { return impl_
 void SceneRenderSystem::setEmissiveLightBudget(std::uint32_t lights) noexcept { impl_->glowBudget = lights; }
 
 std::uint32_t SceneRenderSystem::emissiveLightBudget() const noexcept { return impl_->glowBudget; }
+
+void SceneRenderSystem::setLightmaps(const renderer::LightmapFeature *lightmaps) noexcept { impl_->lightmaps = lightmaps; }
+
+void SceneRenderSystem::lightmapLights(std::vector<renderer::LightmapLight> &lights, std::vector<renderer::LightBakeRole> &roles,
+                                       glm::vec3 &ambient) const
+{
+    lights.clear();
+    roles.clear();
+    ambient = glm::vec3(0.0f);
+    scene::World &world = *impl_->world;
+    world.view(world.transformType(), impl_->types.light)
+        .each(
+            [&](scene::Entity, scene::Transform &t, LightComponent &c)
+            {
+                if (c.type == renderer::LightType::kNone || !c.enabled)
+                    return;
+                if (c.type == renderer::LightType::kAmbient)
+                {
+                    ambient = c.color * c.intensity;
+                    return;
+                }
+                const renderer::Light light = toLight(c, t);
+                const renderer::LightBakeRole role = renderer::lightBakeRole(light.mobility, light.shadowMode);
+                if (role == renderer::LightBakeRole::kNone)
+                    return;
+                lights.push_back({.light = light, .sourceRadius = c.sourceRadius, .sourceAngle = c.sourceAngle});
+                roles.push_back(role);
+            });
+}
 scene::World &SceneRenderSystem::world() const noexcept { return *impl_->world; }
 
 } // namespace orosmo::app

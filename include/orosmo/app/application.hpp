@@ -51,6 +51,7 @@
 #include <orosmo/core/time.hpp>
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/image.hpp>
+#include <orosmo/renderer/lightmap_settings.hpp>
 #include <orosmo/renderer/material.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
@@ -80,6 +81,7 @@ class SceneRenderer;
 class ShadowFeature;
 class SsrFeature;
 class GiFeature;
+class LightmapFeature;
 struct GiSettings;
 struct GiBakeSettings;
 } // namespace orosmo::renderer
@@ -237,6 +239,9 @@ struct ApplicationSettings
     static constexpr std::uint32_t kBakeStartFrames = 60;
     // M10 L7b : --bake-quality low|medium|high : réglages de la cuisson de `bakeLighting(file)` (voir `bakeSettings`).
     BakeQuality bakeQuality = BakeQuality::kMedium;
+    // M10 L7c-7 : vrai si --bake-quality est sur la ligne de commande : la qualité des lightmaps est alors celle de l'option
+    // (`lightmapQuality`), à la place des réglages donnés par le programme (`Application::setLightmapSettings`).
+    bool bakeQualityGiven = false;
 
     static constexpr std::uint32_t kDefaultHeadlessFrames = 3;
 };
@@ -250,6 +255,8 @@ core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const
 std::string usage(std::string_view program);
 // M10 L7b : réglages de cuisson d'une qualité (`GiBakeSettings` : rebonds, résolution des captures).
 renderer::GiBakeSettings bakeSettings(BakeQuality quality);
+// M10 L7c-7 : préréglage des lightmaps d'une qualité de cuisson : low → Preview, medium → Medium, high → High (A138).
+renderer::LightmapQuality lightmapQuality(BakeQuality quality) noexcept;
 
 // Temps fourni aux rappels (A75.9).
 struct FrameTime
@@ -344,6 +351,11 @@ class Application
     // capture : pas besoin du compute), qui ne capture plus ; les lumières Baked n'éclairent plus en temps réel. Rend les
     // identifiants des sondes de reflet ajoutées (à retirer par l'appelant). kNotFound sans fichier ; erreurs de lecture ; rien
     // n'est changé en cas d'erreur de lecture.
+    // M10 L7c-7 : ses lightmaps (v2) vont au plugin `lightmaps()` (ajouté s'il manque) si l'empreinte de la scène (objets qui
+    // reçoivent une lightmap, à cet instant, dans l'ordre canonique) est la leur : chaque objet lit alors la sienne
+    // (`MeshRenderer::lightmapIndex`). Sinon repli : un avertissement, les objets lisent la grille de sondes comme les objets
+    // dynamiques (`renderer::applyLightmaps`), jamais une lightmap fausse. Un fichier sans grille ni sonde de reflet n'ajoute pas
+    // l'éclairage global.
     core::Result<std::vector<std::uint32_t>> loadBakedLighting(const std::filesystem::path &file);
     // Retour au temps réel : lumières Baked de nouveau allumées, captures rendues si l'éclairage global a été demandé dynamique
     // (`enableGlobalIllumination` avec `dynamicUpdates`), grille retirée. Les sondes de reflet restent (à retirer par l'appelant).
@@ -357,9 +369,24 @@ class Application
     // `ApplicationSettings::bakeQuality` (--bake-quality ; défaut : les réglages par défaut de `renderer::GiBakeSettings`).
     // Avec la variable d'environnement `ORS_PROGRESS=1` (posée par `orosmo bake`), le fichier écrit est aussi annoncé sur la
     // sortie standard : `@@ors baked <ms> <chemin absolu>`.
+    //
+    // M10 L7c-7 (lightmaps, A138) : la même cuisson cuit aussi les lightmaps des objets qui contribuent
+    // (`MeshRenderer::contributeGI`, maillage `kSingle` fait par `addMesh` d'un `MeshBuilder` avec UV2), sur le CPU
+    // (`renderer::bakeLightmaps`), avec la scène et les lumières (Mixed, Baked) du moment de l'appel ; le fichier passe alors en
+    // « OGBL » v2 avec ses pages (`BakedLighting::lightmaps`). Sans objet qui reçoit une lightmap, rien ne change (mêmes octets
+    // qu'avant). Avec des objets qui en reçoivent, ni grille ni sonde de reflet n'est exigée : sans elles (ou sans éclairage
+    // global), seules les lightmaps sont cuites, tout de suite (pas d'image de plus). Réglages : `lightmapSettings`.
     core::Result<> bakeLighting(const std::filesystem::path &file);
     core::Result<> bakeLighting(const std::filesystem::path &file, const renderer::GiBakeSettings &settings);
     bool bakingLighting() const noexcept;
+    // M10 L7c-7 : réglages des lightmaps des prochaines cuissons. Par défaut le préréglage de `ApplicationSettings::bakeQuality`
+    // (Medium, `lightmapQuality`) ; donnés ici, ils servent tels quels, sauf si --bake-quality est sur la ligne de commande
+    // (`ApplicationSettings::bakeQualityGiven`) : le préréglage de l'option l'emporte, sauf `texelsPerUnit` gardé. Hors bornes
+    // (`LightmapSettings::validate`) : refusés, journal.
+    void setLightmapSettings(const renderer::LightmapSettings &settings);
+    renderer::LightmapSettings lightmapSettings() const;
+    // M10 L7c-7 : plugin des lightmaps de la scène (créé au premier chargement de données qui en ont) ; nul sinon.
+    renderer::LightmapFeature *lightmaps() noexcept;
 
     // ── Scène ─────────────────────────────────────────────────────────────────
     scene::World &world() noexcept;
