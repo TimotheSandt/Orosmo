@@ -381,6 +381,8 @@ TEST_SUITE("Demo launch options")
         }
         const char *bakeCapture[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--capture", "out"};
         Assert(!demo::parseLaunchOptions(6, bakeCapture).has_value(), "--bake-lighting with --capture is refused");
+        const char *bakeAndRead[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--baked-lighting", "on"};
+        Assert(!demo::parseLaunchOptions(6, bakeAndRead).has_value(), "--bake-lighting with --baked-lighting on is refused");
         const char *capture[] = {"Orosmo", "--scene", "lighting", "--headless", "--capture", "out", "--capture-frames", "120", "--gi", "off"};
         const auto captured = demo::parseLaunchOptions(10, capture);
         REQUIRE(captured.has_value());

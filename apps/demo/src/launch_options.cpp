@@ -843,6 +843,11 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
         {
             return makeError(ErrorCode::kInvalidArgument, "--bake-lighting bakes then quits: it cannot be combined with --capture");
         }
+        if (options.bakeLighting && options.lightingEffects.bakedLighting)
+        {
+            return makeError(ErrorCode::kInvalidArgument,
+                             "--bake-lighting writes the baked file that --baked-lighting on reads: run them in two commands");
+        }
     }
 
     if (options.simAgents == 0 && (simSeedGiven || simStepsGiven))
