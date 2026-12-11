@@ -48,7 +48,7 @@ Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Huit lots sur ne
 L4b, la pénombre par la profondeur moyenne (PR #91), L6b, les sondes mises à jour seulement au changement (PR #94), L8b, une ombre par entité (PR #92), L8c, les ombres des foules (PR #99), L7b, la commande `orosmo bake`
 (PR #93), et L7d, une lumière cuite sur un chemin (PR #104). Les lightmaps (L7c) avancent en huit sous-lots : L7c-1 (UV2), L7c-2 (atlas), L7c-3 (traceur), L7c-4 (rebonds),
 L7c-5 (débruitage), L7c-6 (rendu) et L7c-7 (API simple, PR #116) sont fusionnés ; L7c-8, les lightmaps des modèles glTF, aussi (PR #120).
-L9, le dernier lot, est en relecture : une scène de la démo montre chaque effet, allumé puis éteint à même caméra, et le coût
+L9, le dernier lot, est fusionné (PR #133) : une scène de la démo montre chaque effet, allumé puis éteint à même caméra, et le coût
 GPU de chaque passe est mesuré ([L9](/journal/m10/l9-demo-couts/)). Cette page sera conclue à la fin du jalon.
 
 ## Ce que le jalon apporte
@@ -337,5 +337,5 @@ G1025 à G1029, G1035 à G1039 et G1055 à G1059, pour L7d G1045 à G1049, et po
 
 - **Lightmaps** (L7c, décision de l'auteur du 2026-12-10) : les huit sous-lots sont fusionnés ; restent les limites
   notées (ombres nettes cuites G970, G1090 à G1094 pour les modèles).
-- **L9** (en relecture) : à relire par l'auteur ; les coûts sont à refaire sur un GPU au repos (G1127).
+- **L9** (fusionné, PR #133) : les coûts sont à refaire sur un GPU au repos (G1127).
 - **Validation** par l'auteur sur `dev`, puis conclusion de cette page (ce qui est livré, ce qui ne l'est pas) avec la release.
