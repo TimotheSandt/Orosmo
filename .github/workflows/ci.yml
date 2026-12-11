@@ -360,6 +360,12 @@ jobs:
       # Shader caches kept from run to run (one entry per part and per branch): Mesa's (llvmpipe and lavapipe compile every
       # shader with LLVM) and the engine's (SPIR-V, Vulkan pipelines, in the user data folder). Measured on API-34
       # (2026-12-11, lavapipe): 96 s cold, 71 s warm. Nothing the tests check depends on them (a stale entry is recompiled).
+      # llvmpipe and lavapipe cache JIT machine code built for the CPU of the runner that wrote it: a cache restored on a runner
+      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). The key
+      # therefore carries a hash of the CPU flags (G1131).
+      - name: CPU identity (shader cache key)
+        id: cpu
+        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches
         id: shader-cache
         uses: actions/cache/restore@v4
@@ -368,7 +374,7 @@ jobs:
             ~/.cache/mesa_shader_cache
             ~/.cache/mesa_shader_cache_db
             ~/.local/share/Orosmo
-          key: gpu-shaders-x64-${{ matrix.id }}
+          key: gpu-shaders-x64-${{ matrix.id }}-${{ steps.cpu.outputs.id }}
       - name: Tests (${{ matrix.part }})
         working-directory: apps/demo
         env:
@@ -384,7 +390,7 @@ jobs:
         if: ${{ !cancelled() && steps.shader-cache.outcome == 'success' }}
         uses: ./.github/actions/ccache-save
         with:
-          key: gpu-shaders-x64-${{ matrix.id }}
+          key: gpu-shaders-x64-${{ matrix.id }}-${{ steps.cpu.outputs.id }}
           path: |
             ~/.cache/mesa_shader_cache
             ~/.cache/mesa_shader_cache_db
@@ -462,6 +468,12 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test TEST_ARGS=--no-run=true
 
       # Shader caches kept from run to run (see the job linux-tests).
+      # llvmpipe and lavapipe cache JIT machine code built for the CPU of the runner that wrote it: a cache restored on a runner
+      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). The key
+      # therefore carries a hash of the CPU flags (G1131).
+      - name: CPU identity (shader cache key)
+        id: cpu
+        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches
         id: shader-cache
         uses: actions/cache/restore@v4
@@ -470,7 +482,7 @@ jobs:
             ~/.cache/mesa_shader_cache
             ~/.cache/mesa_shader_cache_db
             ~/.local/share/Orosmo
-          key: gpu-shaders-arm64
+          key: gpu-shaders-arm64-${{ steps.cpu.outputs.id }}
 
       - name: Tests
         run: LIBGL_ALWAYS_SOFTWARE=1 ENGINE_TEST_REQUIRE_GPU=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test TEST_ARGS=--duration=true
@@ -489,7 +501,7 @@ jobs:
         if: ${{ !cancelled() && steps.shader-cache.outcome == 'success' }}
         uses: ./.github/actions/ccache-save
         with:
-          key: gpu-shaders-arm64
+          key: gpu-shaders-arm64-${{ steps.cpu.outputs.id }}
           path: |
             ~/.cache/mesa_shader_cache
             ~/.cache/mesa_shader_cache_db
@@ -574,6 +586,12 @@ jobs:
       - name: Unpack the tests
         run: tar -xf tests-linux-asan.tar && rm tests-linux-asan.tar
       # Same shaders as the Linux x64 parts: their caches are read, never saved here.
+      # llvmpipe and lavapipe cache JIT machine code built for the CPU of the runner that wrote it: a cache restored on a runner
+      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). The key
+      # therefore carries a hash of the CPU flags (G1131).
+      - name: CPU identity (shader cache key)
+        id: cpu
+        run: echo "id=$(grep -m1 '^flags' /proc/cpuinfo | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches
         uses: actions/cache/restore@v4
         with:
@@ -581,7 +599,7 @@ jobs:
             ~/.cache/mesa_shader_cache
             ~/.cache/mesa_shader_cache_db
             ~/.local/share/Orosmo
-          key: gpu-shaders-x64-${{ matrix.id }}
+          key: gpu-shaders-x64-${{ matrix.id }}-${{ steps.cpu.outputs.id }}
       - name: Tests under ASan + UBSan (${{ matrix.part }})
         working-directory: apps/demo
         env:
