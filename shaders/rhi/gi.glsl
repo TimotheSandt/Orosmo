@@ -102,28 +102,32 @@ vec3 giIrradiance(vec3 pos, vec3 n, vec3 toEye, out float weight)
     weight = 0.0;
     vec3 result = vec3(0.0);
     int count = min(int(gi.volumeInfo.x), OROSMO_GI_MAX_GRIDS);
-    for (int v = 0; v < count && weight < 1.0; ++v)
+    // Borne constante, sortie par break, sans continue : la forme « v < count && weight < 1.0 » avec des continue ne se
+    // terminait pas sous lavapipe de Mesa 25.2 (CI, PR #148). Même calcul, dans le même ordre.
+    for (int v = 0; v < OROSMO_GI_MAX_GRIDS; ++v)
     {
+        if (v >= count || weight >= 1.0)
+        {
+            break;
+        }
         float w = giVolumeWeight(v, pos);
-        if (w <= 0.0)
+        if (w > 0.0)
         {
-            continue;
-        }
-        vec3 e = giVolumeIrradiance(v, pos, n, toEye, w);
-        if (w <= 0.0)
-        {
-            continue;
-        }
-        if (weight <= 0.0)
-        {
-            result = e; // première grille : telle quelle
-            weight = w;
-        }
-        else
-        {
-            float add = w * (1.0 - weight);
-            result = mix(result, e, add / (weight + add));
-            weight += add;
+            vec3 e = giVolumeIrradiance(v, pos, n, toEye, w);
+            if (w > 0.0)
+            {
+                if (weight <= 0.0)
+                {
+                    result = e; // première grille : telle quelle
+                    weight = w;
+                }
+                else
+                {
+                    float add = w * (1.0 - weight);
+                    result = mix(result, e, add / (weight + add));
+                    weight += add;
+                }
+            }
         }
     }
     return result;
