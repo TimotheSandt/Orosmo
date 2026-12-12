@@ -14,17 +14,18 @@
 
 #include <algorithm>
 #include <bit>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <limits>
-#include <regex>
 #include <sstream>
 #include <iterator>
 #include <span>
 #include <set>
+#include <string>
 #include <vector>
 
 namespace rd = orosmo::renderer;
@@ -86,9 +87,16 @@ TEST_SUITE("renderer/gi/grids")
         std::stringstream text;
         text << glsl.rdbuf();
         const std::string source = text.str();
-        std::smatch match;
-        REQUIRE(std::regex_search(source, match, std::regex(R"(#define\s+OROSMO_GI_MAX_GRIDS\s+(\d+))")));
-        CHECK(std::stoul(match[1].str()) == rd::kMaxGiGrids);
+        // Recherche simple (std::regex : faux avertissement maybe-uninitialized de GCC 13 avec ASan et -O3).
+        const std::string name = "#define OROSMO_GI_MAX_GRIDS";
+        const std::size_t at = source.find(name);
+        REQUIRE(at != std::string::npos);
+        const std::size_t digits = source.find_first_of("0123456789", at + name.size());
+        REQUIRE(digits != std::string::npos);
+        std::uint32_t value = 0;
+        const auto parsed = std::from_chars(source.data() + digits, source.data() + source.size(), value);
+        REQUIRE((parsed.ec == std::errc{}));
+        CHECK(value == rd::kMaxGiGrids);
     }
 
     TEST_CASE("M10bis-L12 grid blend (CPU reference of giIrradiance): one grid gives exactly the L6 sample; inside the finer volume "
