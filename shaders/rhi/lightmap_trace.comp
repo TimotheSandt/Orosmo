@@ -978,9 +978,18 @@ void main()
 #if defined(OROSMO_RT_HARDWARE)
         // Ray queries du pilote : son test de triangle n'est pas celui du CPU ; un rayon qui part exactement sur un plan (bas
         // d'un mur posé sur le sol) y trouve t ≈ ±1e-7 au lieu de 0. Les touches à moins de 1e-5 × la taille de l'origine
-        // sont ignorées, comme le CPU ignore t = 0 (G1186).
+        // (distance monde) sont ignorées, comme le CPU ignore t = 0 (G1186). La direction n'est pas toujours unitaire (rayon
+        // d'ombre vers une lumière : t = 1 sur la lumière) : la distance est convertie en unités de t, puis tenue sous la moitié
+        // de tMax (tMin <= tMax, exigé par rayQueryInitializeEXT, même pour un récepteur très loin de l'origine ; revue de la
+        // PR #152).
         const vec3 magnitude = abs(gPendingOrigin);
-        const float tMin = 1e-5 * max(1.0, max(magnitude.x, max(magnitude.y, magnitude.z)));
+        const float worldEpsilon = 1e-5 * max(1.0, max(magnitude.x, max(magnitude.y, magnitude.z)));
+        const float directionLength = length(gPendingDirection);
+        float tMin = directionLength > 0.0 ? worldEpsilon / directionLength : worldEpsilon;
+        if (!isinf(gPendingEnd))
+        {
+            tMin = min(tMin, 0.5 * gPendingEnd);
+        }
 #else
         const float tMin = uintBitsToFloat(0x00800000u);
 #endif
