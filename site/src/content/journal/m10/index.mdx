@@ -1,13 +1,13 @@
 ---
 title: "M10 · Éclairage avancé"
-description: "Journal du jalon M10 (en cours) : ombres des ponctuelles, lumières de surface, réflexions écran, pénombre variable, objets lumineux, éclairage global, ombres dédiées et éclairage précalculé, avec images avant / après et mesures."
+description: "Journal du jalon M10 : ombres des ponctuelles, lumières de surface, réflexions écran, pénombre variable, objets lumineux, éclairage global, ombres dédiées et éclairage précalculé, avec images avant / après et mesures."
 jalon: M10
 nom: Éclairage avancé
 libelle: Synthèse
 ordre: 0
-etat: en cours
+etat: en relecture
 debut: "2026-12-09T00:46:24-05:00"
-maj: 2026-12-11
+maj: 2026-12-12
 enBref:
   - "Les ampoules et les lampes posées dans une pièce font maintenant de vraies ombres."
   - "La lumière rebondit sur les murs : un mur rouge teinte le sol à côté de lui."
@@ -44,12 +44,16 @@ import l8bApres from '../../../assets/journal/m10/l8b-casters-apres.webp';
 
 ## Où en est le jalon
 
-Jalon en cours (branche `milestone/M10`, depuis le 2026-12-09). Les neuf lots sont fusionnés (L1 à L9), ainsi que six suites :
+Jalon développé sur `milestone/M10` (du 2026-12-09 au 2026-12-11). Les neuf lots sont fusionnés (L1 à L9), ainsi que six suites :
 L4b, la pénombre par la profondeur moyenne (PR #91), L6b, les sondes mises à jour seulement au changement (PR #94), L8b, une ombre par entité (PR #92), L8c, les ombres des foules (PR #99), L7b, la commande `orosmo bake`
 (PR #93), et L7d, une lumière cuite sur un chemin (PR #104). Les lightmaps (L7c) avancent en huit sous-lots : L7c-1 (UV2), L7c-2 (atlas), L7c-3 (traceur), L7c-4 (rebonds),
 L7c-5 (débruitage), L7c-6 (rendu) et L7c-7 (API simple, PR #116) sont fusionnés ; L7c-8, les lightmaps des modèles glTF, aussi (PR #120).
 Dans L9, le dernier lot (PR #133), une scène de la démo montre chaque effet, allumé puis éteint à même caméra, et le coût
-GPU de chaque passe est mesuré ([L9](/journal/m10/l9-demo-couts/)). Cette page sera conclue à la fin du jalon.
+GPU de chaque passe est mesuré ([L9](/journal/m10/l9-demo-couts/)).
+
+Le jalon est fusionné dans `dev` (PR #142, 2026-12-11), suivi de deux correctifs : les remarques de revue de L9 (PR #143) et un
+changement de scène préparé redevenu rapide, trouvé par la vérification depuis un clone propre ([correctif](/journal/m10/correctif-changement-scene/), PR #144).
+La version 0.9.0 est prête ; la fusion dans `main` et le tag reviennent à l'auteur.
 
 ## Ce que le jalon apporte
 
