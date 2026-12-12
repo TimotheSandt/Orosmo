@@ -97,6 +97,8 @@ La caméra et les objets ne changent pas : deux captures, avec et sans un effet,
 | `--gi` | `on`, `off` | `on` | Pas d'éclairage global par sondes (L6) : plugin non créé, la lumière ne rebondit pas. |
 | `--baked-lighting` | `on`, `off` | `off` | `on` : l'éclairage précalculé (sondes et lightmaps, L7) est lu dans `bin/<build>/baked/m10-lighting.oglight` au lieu des captures en temps réel ; les lumières passent en `Mixed`. |
 | `--dedicated-shadows` | `on`, `off` | `on` | Les pièces du tabouret ont l'ombre ordinaire au lieu de leur image dédiée (L8). |
+| `--gi-volumes` | `on`, `off` | `off` | `on` : un second volume de sondes, plus fin (0,3 m), sur le cube lumineux et la sphère ; il l'emporte dans sa boîte, avec un fondu d'une demi-cellule (M10 bis L12). |
+| `--gi-cascades` | `on`, `off` | `off` | `on` : des sondes qui suivent la caméra (`probeCascades`, M10 bis L12). |
 | `--bake-lighting` | (aucune) | non | Cuit l'éclairage précalculé de la scène dans `bin/<build>/baked/m10-lighting.oglight`, puis quitte. |
 
 La scène lit aussi `--api`, `--strict-backend`, `--headless`, `--size`, `--vsync`, `--capture`, `--capture-frames` (capture :
@@ -139,7 +141,7 @@ Même graine et même nombre de pas : même empreinte à chaque lancement (`test
 | `--focus` avec `--capture-frames` < 2 | `--focus requires --capture-frames 2 or more` | idem |
 | `--seed` ou `--sim-steps` sans `--sim-agents` | `--seed and --sim-steps require --sim-agents` | |
 | `--sim-agents` avec `--headless` ou `--capture` | `--sim-agents runs without window nor graphics device: it cannot be combined with --headless or --capture` | la simulation n'ouvre aucun périphérique |
-| `--point-shadows`, `--area-lights`, `--ssr`, `--emissive-lighting`, `--gi`, `--baked-lighting`, `--dedicated-shadows` ou `--bake-lighting` sans `--scene lighting` | `--ssr requires --scene lighting` (nom de l'option) | options de cette scène seulement |
+| `--point-shadows`, `--area-lights`, `--ssr`, `--emissive-lighting`, `--gi`, `--baked-lighting`, `--dedicated-shadows`, `--gi-volumes`, `--gi-cascades` ou `--bake-lighting` sans `--scene lighting` | `--ssr requires --scene lighting` (nom de l'option) | options de cette scène seulement |
 | `--scene lighting` avec `--instances`, `--gpu-driven`, `--lights`, `--post`, `--aa`, `--debug-view`, `--transparent-shadow`, `--freeze-frustum`, `--lighting forwardplus`, `--shadows off`, `--contact-shadows on`, `--cascade-blend` non nul, `--upscale` autre que `bilinear`, `--render-scale`, `--fps-limit` (au-dessus de 0), `--hover`, `--click` ou `--focus` | `--post is not read by --scene lighting` (nom de l'option) | options de la cour, que la scène ne lit pas (`--fps-limit` : l'API simple n'a pas de limite de cadence) |
 | `--bake-lighting` avec `--capture` | `--bake-lighting bakes then quits: it cannot be combined with --capture` | la cuisson ne rend pas d'image |
 | `--bake-lighting` avec `--baked-lighting on` | `--bake-lighting writes the baked file that --baked-lighting on reads: run them in two commands` | on ne lit pas le fichier qu'on est en train d'écrire |

@@ -330,6 +330,18 @@ compte la taille du lot, toujours pleine pendant une phase pour ne pas reconstru
 distance en cellules)², distance doublée derrière la caméra ; égalités départagées par l'indice. `GiBake` impose `kContinuous` et
 l'ordre tour à tour.
 
+M10 bis L12 : **plusieurs grilles** (8 volumes manuels, 4 cascades autour de la caméra). Toutes sont mises bout à bout dans le
+tampon de la liaison 8 et l'atlas de la liaison 9 (le groupe 0 est plein) ; l'en-tête du tampon décrit chaque grille
+(`GpuGiVolume` : origine, cellule, décalages, tailles, premier indice, décalage torique), dans l'ordre de lecture
+(`readOrder` : la plus petite cellule d'abord, puis l'ordre d'ajout). `giIrradiance` boucle sur les grilles autour d'un seul
+appel à `giVolumeIrradiance` (une copie de la fonction, G1155) et s'arrête au premier poids plein ; la première grille qui
+contribue est prise telle quelle, ce qui garde l'image d'une grille unique identique à l'octet. Les cascades (`GiCascadeGrid`,
+`gi_cascade.hpp`) suivent la caméra en double précision ; leurs sondes sont rangées en tore (`(c + scroll) mod n`), si bien
+qu'un décalage d'une cellule ne copie rien : les sondes entrées sont mises à zéro sur le GPU et passées à
+`ProbeScheduler::relocate`. Un seul ordonnanceur pour toutes les grilles captées (`rebuild` garde l'âge et les passes des sondes
+qui restent quand une grille arrive ou part ; distance en cellules de la grille de chaque sonde). Ajouter ou retirer une grille
+refait les deux ressources, en relisant le contenu déjà capté (G1170).
+
 ## Éclairage précalculé
 
 M10 L7 (REN-16) réutilise `GiFeature` sans nouveau plugin (`baked_lighting.hpp`). `GiBake` règle le plugin pour cuire
@@ -339,7 +351,7 @@ réglages. L'état des lumières est dans `LightManager` (`BakedLightingState`) 
 une lumière éclaire (`ShadowBehavior::lights`) ; une lumière qui n'éclaire pas est écrite vide (type 0) dans le tampon des
 lumières, et `ShadowFeature` ne lui donne aucune vue (statut `kBaked`). Le direct des lumières `Baked` est ajouté sur le CPU
 (`addDirectLight` : lobe en harmoniques sphériques, visibilité par les moments de chaque sonde). Le chargement
-(`applyBakedLighting`) passe par `setVolumeData` et `setReflectionProbeData` ; sans compute, `GiFeature` se crée en lecture seule
+(`applyBakedLighting`) passe par `setVolumesData` (tous les volumes du fichier, M10 bis L12) et `setReflectionProbeData` ; sans compute, `GiFeature` se crée en lecture seule
 (`dynamicUpdates = false` : pas de programme de capture, textures sans `kStorage`). Fichier « OGBL » : `docs/FORMATS.md`.
 
 ## UV2 des lightmaps
