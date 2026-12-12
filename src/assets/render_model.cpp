@@ -414,7 +414,12 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
             return std::unexpected(program.error());
         }
         mesh->setProgram(*program);
-        mesh->setMaterial(material); // M10 bis L9 : le renderer connaît le matériau (OIT des mélangés, G1101) ; le programme imposé reste
+        // M10 bis L9 (G1101) : un matériau mélangé est posé sur le maillage (le renderer en tire la variante OIT ; le programme imposé
+        // reste). Pas les autres : leur groupe reste celui de setMaterialGroup, qu'une instance (`PbrMaterial::instantiate`) peut remplacer.
+        if (material->blend() == renderer::BlendMode::kBlend || material->blend() == renderer::BlendMode::kPremultiplied)
+        {
+            mesh->setMaterial(material);
+        }
         mesh->setMaterialGroup(material->group());
         mesh->setAovMaterial({material->blend(), {}});
         mesh->setCullMode(material->doubleSided() ? rhi::CullMode::kNone : rhi::CullMode::kBack);
