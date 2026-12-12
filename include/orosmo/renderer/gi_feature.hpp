@@ -348,7 +348,6 @@ class GiFeature final : public RenderFeature
     core::Result<> scrollCascades(const glm::dvec3 &camera);
     bool capturesGrid(const Grid &grid) const noexcept;
     const Grid *findVolume(VolumeId id) const noexcept;
-    std::uint32_t totalProbes() const noexcept;
     core::Result<std::shared_ptr<ShaderProgram>> captureProgram(std::uint32_t variant);
     // Pipeline de capture d'un dessin (nul : dessin que la capture ne sait pas rejouer, ignoré).
     core::Result<rhi::PipelineHandle> capturePipeline(const SceneGeometryDraw &draw);
