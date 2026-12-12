@@ -311,6 +311,28 @@ core::Result<> GiFeature::createReflectionTexture()
 
 core::Result<> GiFeature::resizeVolumeResources(std::uint32_t probeCount)
 {
+    auto created = createVolumeResources(probeCount);
+    if (!created)
+    {
+        return std::unexpected(created.error());
+    }
+    installVolumeResources(std::move(*created));
+    return {};
+}
+
+void GiFeature::installVolumeResources(VolumeResources &&resources) noexcept
+{
+    data_ = std::move(resources.data);
+    device_.destroy(visibility_);
+    visibility_ = resources.visibility;
+    visibilitySize_ = resources.size;
+    headerDirty_ = true;
+}
+
+// M10 bis L12 (revue de la PR #148) : ressources neuves, pas encore installées ; celles du plugin restent en place tant que tout
+// n'y est pas envoyé (storeGrids).
+core::Result<GiFeature::VolumeResources> GiFeature::createVolumeResources(std::uint32_t probeCount)
+{
     const std::uint64_t bytes = sizeof(GpuGiHeader) + kProbeBytes * std::max(probeCount, 1u);
     auto buffer = GpuBuffer::create(device_, {.size = bytes, .usage = rhi::BufferUsage::kStorage, .debugName = "gi.data"});
     if (!buffer)
@@ -333,20 +355,15 @@ core::Result<> GiFeature::resizeVolumeResources(std::uint32_t probeCount)
     if (auto r = buffer->update(0, zeros); !r)
     {
         device_.destroy(*texture);
-        return r;
+        return std::unexpected(r.error());
     }
     const std::vector<std::uint16_t> texels(std::size_t{atlas.x} * atlas.y * 4, 0);
     if (auto r = device_.updateTexture(*texture, {.size = {atlas.x, atlas.y, 1}}, std::as_bytes(std::span(texels))); !r)
     {
         device_.destroy(*texture);
-        return r;
+        return std::unexpected(r.error());
     }
-    data_ = std::move(*buffer);
-    device_.destroy(visibility_);
-    visibility_ = *texture;
-    visibilitySize_ = atlas;
-    headerDirty_ = true;
-    return {};
+    return VolumeResources{.data = std::move(*buffer), .visibility = *texture, .size = atlas};
 }
 
 GiFeature::GridContent GiFeature::contentOf(const IrradianceVolumeData &data)
@@ -377,16 +394,22 @@ GiFeature::GridContent GiFeature::emptyContent(const Grid &grid)
 
 core::Result<> GiFeature::uploadGrid(const Grid &grid, const GridContent &content)
 {
+    return uploadGrid(data_, visibility_, grid, content);
+}
+
+core::Result<> GiFeature::uploadGrid(GpuBuffer &data, rhi::TextureHandle visibility, const Grid &grid, const GridContent &content)
+{
     const std::uint32_t count = grid.probeCount();
     if (count == 0)
     {
         return {};
     }
-    if (auto r = data_.update(sizeof(GpuGiHeader) + kProbeBytes * grid.first, std::as_bytes(std::span(content.sh))); !r)
+    if (auto r = data.update(sizeof(GpuGiHeader) + kProbeBytes * grid.first, std::as_bytes(std::span(content.sh))); !r)
     {
         return r;
     }
-    // Tuiles de visibilité (bordure octaédrique comprise), ligne de tuiles par ligne de tuiles de l'atlas.
+    // Tuiles de visibilité (bordure octaédrique comprise). Régions de l'atlas : le début de ligne partiel, puis toutes les lignes
+    // complètes en un envoi, puis la fin partielle (jamais les tuiles d'une autre grille).
     constexpr std::uint32_t kPerTile = kGiVisibilityTexels * kGiVisibilityTexels;
     std::vector<std::uint16_t> texels;
     std::uint32_t probe = 0;
@@ -395,19 +418,25 @@ core::Result<> GiFeature::uploadGrid(const Grid &grid, const GridContent &conten
         const std::uint32_t global = grid.first + probe;
         const std::uint32_t column = global % kGiVisibilityTilesPerRow;
         const std::uint32_t row = global / kGiVisibilityTilesPerRow;
-        const std::uint32_t tiles = std::min(count - probe, kGiVisibilityTilesPerRow - column);
-        const std::uint32_t width = tiles * kGiVisibilityTile;
-        texels.assign(std::size_t{width} * kGiVisibilityTile * 4, 0);
+        const std::uint32_t fullRows = column == 0 ? (count - probe) / kGiVisibilityTilesPerRow : 0;
+        const std::uint32_t columns = fullRows > 0 ? kGiVisibilityTilesPerRow : std::min(count - probe, kGiVisibilityTilesPerRow - column);
+        const std::uint32_t rows = std::max(fullRows, 1u);
+        const std::uint32_t tiles = columns * rows;
+        const std::uint32_t width = columns * kGiVisibilityTile;
+        const std::uint32_t height = rows * kGiVisibilityTile;
+        texels.assign(std::size_t{width} * height * 4, 0);
         for (std::uint32_t t = 0; t < tiles; ++t)
         {
             const std::size_t base = std::size_t{probe + t} * kPerTile;
+            const std::uint32_t tileX = (t % columns) * kGiVisibilityTile;
+            const std::uint32_t tileY = (t / columns) * kGiVisibilityTile;
             for (std::uint32_t y = 0; y < kGiVisibilityTile; ++y)
             {
                 for (std::uint32_t x = 0; x < kGiVisibilityTile; ++x)
                 {
                     const glm::uvec2 src = visibilityBorderSource({x, y});
                     const glm::vec2 m = content.moments[base + std::size_t{src.y} * kGiVisibilityTexels + src.x];
-                    const std::size_t at = (std::size_t{y} * width + t * kGiVisibilityTile + x) * 4;
+                    const std::size_t at = (std::size_t{tileY + y} * width + tileX + x) * 4;
                     texels[at + 0] = glm::packHalf1x16(m.x);
                     texels[at + 1] = glm::packHalf1x16(m.y);
                     texels[at + 2] = glm::packHalf1x16(0.0f);
@@ -417,8 +446,8 @@ core::Result<> GiFeature::uploadGrid(const Grid &grid, const GridContent &conten
         }
         const rhi::TextureCopy region{.offset = {static_cast<std::int32_t>(column * kGiVisibilityTile),
                                                  static_cast<std::int32_t>(row * kGiVisibilityTile), 0},
-                                      .size = {width, kGiVisibilityTile, 1}};
-        if (auto r = device_.updateTexture(visibility_, region, std::as_bytes(std::span(texels))); !r)
+                                      .size = {width, height, 1}};
+        if (auto r = device_.updateTexture(visibility, region, std::as_bytes(std::span(texels))); !r)
         {
             return r;
         }
@@ -556,18 +585,23 @@ core::Result<> GiFeature::storeGrids(std::vector<Grid> grids, std::vector<std::o
             }
         }
     }
-    if (auto r = resizeVolumeResources(static_cast<std::uint32_t>(total)); !r)
+    // Revue de la PR #148 : tout est envoyé dans des ressources neuves, installées seulement après le dernier envoi ; un échec laisse
+    // les grilles, les ressources et l'ordonnanceur d'avant intacts.
+    auto resources = createVolumeResources(static_cast<std::uint32_t>(total));
+    if (!resources)
     {
-        return r;
+        return std::unexpected(resources.error());
     }
     for (std::size_t g = 0; g < grids.size(); ++g)
     {
         // Vide : sondes jamais capturées, visibilité à la distance maximale (comme IrradianceVolumeData::empty).
-        if (auto r = uploadGrid(grids[g], contents[g] ? *contents[g] : emptyContent(grids[g])); !r)
+        if (auto r = uploadGrid(resources->data, resources->visibility, grids[g], contents[g] ? *contents[g] : emptyContent(grids[g])); !r)
         {
+            device_.destroy(resources->visibility);
             return r;
         }
     }
+    installVolumeResources(std::move(*resources));
     grids_ = std::move(grids);
     captured_ = std::move(captured);
     rebuildSchedule();
@@ -742,17 +776,35 @@ void GiFeature::clearVolume()
     {
         return;
     }
+    dropGrids([](const Grid &g) { return !g.cascade; }, "GiFeature::clearVolume");
+}
+
+// Revue de la PR #148 : grilles retirées même si le rangement échoue (mémoire, relecture) : elles sortent alors seulement de la liste
+// (plus lues ni capturées) et les autres gardent leur place dans les ressources actuelles, jusqu'au prochain rangement.
+void GiFeature::dropGrids(const std::function<bool(const Grid &)> &drop, const char *what)
+{
     std::vector<Grid> grids;
     for (const Grid &grid : grids_)
     {
-        if (grid.cascade)
+        if (!drop(grid))
         {
             grids.push_back(grid);
         }
     }
+    if (grids.size() == grids_.size())
+    {
+        return;
+    }
     if (auto r = storeGrids(std::move(grids), {}); !r)
     {
-        LOG_WARNING("GiFeature::clearVolume: ", r.error().message);
+        LOG_WARNING(what, ": ", r.error().message, " (grids removed without moving the others)");
+        std::erase_if(grids_, drop);
+        rebuildSchedule();
+        headerDirty_ = true;
+        if (auto w = writeHeader(); !w)
+        {
+            LOG_WARNING(what, ": ", w.error().message, " (header written at the next frame)");
+        }
     }
 }
 
@@ -918,18 +970,7 @@ void GiFeature::removeVolume(VolumeId id)
     {
         return;
     }
-    std::vector<Grid> grids;
-    for (const Grid &grid : grids_)
-    {
-        if (grid.cascade || grid.id != id)
-        {
-            grids.push_back(grid);
-        }
-    }
-    if (auto r = storeGrids(std::move(grids), {}); !r)
-    {
-        LOG_WARNING("GiFeature::removeVolume: ", r.error().message);
-    }
+    dropGrids([id](const Grid &g) { return !g.cascade && g.id == id; }, "GiFeature::removeVolume");
 }
 
 std::vector<GiFeature::VolumeId> GiFeature::volumeIds() const
@@ -985,10 +1026,11 @@ core::Result<> GiFeature::setCascades(const GiCascadeSettings &settings)
         return r;
     }
     const GiCascadeSettings before = cascadeSettings_;
+    const bool wasActive = cascadesActive();
     cascadeSettings_ = settings;
     const bool layoutChanged = settings.count != before.count || settings.spacing != before.spacing ||
                                settings.scale != before.scale || settings.probesPerAxis != before.probesPerAxis;
-    if (!layoutChanged)
+    if (!layoutChanged && wasActive == cascadesActive())
     {
         rebuildSchedule(); // seulement keepWithBakedData : cascades capturées ou non
         headerDirty_ = true;
@@ -1002,8 +1044,15 @@ core::Result<> GiFeature::setCascades(const GiCascadeSettings &settings)
     return {};
 }
 
+// Revue de la PR #148 : cascades rangées seulement quand elles sont actives ; coupées (données cuites sans `keepWithBakedData`, pas
+// de compute), leurs sondes ne comptent plus dans kMaxIrradianceProbes. Les retirer ne peut pas échouer (dropGrids).
 core::Result<> GiFeature::rebuildCascades()
 {
+    if (!cascadesActive())
+    {
+        dropGrids([](const Grid &g) { return g.cascade; }, "GiFeature: cascades");
+        return {};
+    }
     std::vector<Grid> grids;
     for (const Grid &grid : grids_)
     {
@@ -1059,16 +1108,10 @@ std::vector<std::uint32_t> GiFeature::readOrder() const
 core::Result<> GiFeature::scrollCascades(const glm::dvec3 &camera)
 {
     stats_.probesScrolled = 0;
-    if (!cascadesActive())
+    // Plugin éteint : rien n'est capturé, le défilement attend (placement et données gardés ; au retour, le recentrage reprend les
+    // tranches entrées depuis, ou toute la cascade après un saut). Cascades coupées : elles ne sont plus rangées (rebuildCascades).
+    if (!cascadesActive() || !enabled_)
     {
-        for (Grid &grid : grids_)
-        {
-            if (grid.cascade && grid.grid.placed())
-            {
-                grid.grid.unplace(); // reprise complète au retour (la caméra a pu bouger, les données sont d'avant)
-                headerDirty_ = true;
-            }
-        }
         return {};
     }
     const std::uint32_t target = scheduleSettings().convergencePasses;
@@ -1078,6 +1121,7 @@ core::Result<> GiFeature::scrollCascades(const glm::dvec3 &camera)
         {
             continue;
         }
+        const GiCascadeGrid placement = grid.grid;
         if (!grid.grid.recenter(camera, entered_))
         {
             continue;
@@ -1096,6 +1140,10 @@ core::Result<> GiFeature::scrollCascades(const glm::dvec3 &camera)
             const std::vector<std::byte> zeros(static_cast<std::size_t>(kProbeBytes) * (end - k), std::byte{0});
             if (auto r = data_.update(sizeof(GpuGiHeader) + kProbeBytes * (grid.first + entered_[k]), zeros); !r)
             {
+                // Revue de la PR #148 : transfert refusé, des sondes peuvent être à moitié vidées. Ancien placement rendu puis retiré de
+                // la lecture : la cascade n'est plus lue et sera reprise en entier (saut) au prochain recentrage réussi.
+                grid.grid = placement;
+                grid.grid.unplace();
                 return r;
             }
             k = end;
@@ -1261,7 +1309,18 @@ core::Result<> GiFeature::setSettings(const GiSettings &settings)
     scheduling.reflectionProbesPerFrame = settings_.reflectionProbesPerFrame;
     const bool changesImage = !(scheduling == settings_);
     const bool capturing = settings.dynamicUpdates != settings_.dynamicUpdates;
+    const bool wasActive = cascadesActive();
+    const GiSettings before = settings_;
     settings_ = settings;
+    if (wasActive != cascadesActive())
+    {
+        // M10 bis L12 : cascades rangées ou retirées (dynamicUpdates). Échec (quota, mémoire) : réglages d'avant gardés.
+        if (auto r = rebuildCascades(); !r)
+        {
+            settings_ = before;
+            return r;
+        }
+    }
     headerDirty_ = true;
     if (capturing)
     {

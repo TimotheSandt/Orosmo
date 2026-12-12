@@ -649,14 +649,10 @@ core::Result<GiBake> GiBake::begin(GiFeature &gi, LightManager &lights, const Gi
     s.captureResolution = settings.captureResolution;
     s.probesPerFrame = settings.probesPerFrame;
     s.reflectionProbesPerFrame = volume ? 0u : 1u; // reflets capturés après la grille (phase 2)
-    if (auto r = gi.setSettings(s); !r)
-    {
-        return std::unexpected(r.error());
-    }
-    gi.setEnabled(true);
     if (bake.savedCascades_.count > 0)
     {
-        // M10 bis L12 : les cascades suivent la caméra, elles ne se cuisent pas (et ne prennent pas le budget de la cuisson).
+        // M10 bis L12 : les cascades suivent la caméra, elles ne se cuisent pas (et ne prennent pas le budget de la cuisson). Coupées
+        // avant `dynamicUpdates` (revue de la PR #148) : sinon, rangées un instant, elles compteraient dans kMaxIrradianceProbes.
         GiCascadeSettings off = bake.savedCascades_;
         off.count = 0;
         if (auto r = gi.setCascades(off); !r)
@@ -666,6 +662,13 @@ core::Result<GiBake> GiBake::begin(GiFeature &gi, LightManager &lights, const Gi
             return std::unexpected(r.error());
         }
     }
+    if (auto r = gi.setSettings(s); !r)
+    {
+        bake.restore();
+        bake.phase_ = Phase::kFinished;
+        return std::unexpected(r.error());
+    }
+    gi.setEnabled(true);
     if (settings.startEmpty && volume)
     {
         // M10 L7d : chaque keyframe part de grilles vides (indépendantes de la précédente).
@@ -833,7 +836,8 @@ core::Result<std::vector<GiFeature::ReflectionProbeId>> applyBakedLighting(GiFea
     {
         return makeError(ErrorCode::kInvalidArgument, "applyBakedLighting: inconsistent baked lighting");
     }
-    GiSettings s = gi.settings();
+    const GiSettings before = gi.settings();
+    GiSettings s = before;
     s.dynamicUpdates = false; // aucune capture : les données cuites restent telles quelles
     if (!data.reflections.empty())
     {
@@ -855,6 +859,11 @@ core::Result<std::vector<GiFeature::ReflectionProbeId>> applyBakedLighting(GiFea
         const std::vector<IrradianceVolumeData> volumes = data.volumes();
         if (auto r = gi.setVolumesData(volumes); !r)
         {
+            // Revue de la PR #148 : grilles refusées (quota, mémoire) : les volumes et les cascades d'avant restent, avec leur mode.
+            if (auto back = gi.setSettings(before); !back)
+            {
+                LOG_WARNING("applyBakedLighting: ", back.error().message);
+            }
             return std::unexpected(r.error());
         }
     }

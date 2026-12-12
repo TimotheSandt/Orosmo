@@ -59,6 +59,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -84,6 +85,10 @@ struct alignas(16) GpuGiVolume
     glm::ivec4 scroll{0};   // xyz : décalage torique (cascade) ; 0 pour un volume manuel
 };
 static_assert(sizeof(GpuGiVolume) == 80, "GiVolume std430 : 5 vec4");
+// Revue de la PR #148 : chaque champ à sa place std430 (GiVolume de gi_common.glsl : vec4, vec4, vec4, ivec4, ivec4).
+static_assert(offsetof(GpuGiVolume, cell) == 16 && offsetof(GpuGiVolume, bias) == 32 && offsetof(GpuGiVolume, counts) == 48 &&
+                  offsetof(GpuGiVolume, scroll) == 64,
+              "GiVolume std430 : champs de 16 octets dans l'ordre du GLSL");
 
 // En-tête std430 de la liaison kGiDataBinding (shaders/rhi/gi.glsl, gi_project.comp), suivi de 9 vec4 par sonde, grilles bout à
 // bout (M10 bis L12).
@@ -98,6 +103,8 @@ struct alignas(16) GpuGiHeader
 };
 static_assert(sizeof(GpuGiHeader) == 16 * (2 + 3 * kMaxReflectionProbes) + sizeof(GpuGiVolume) * kMaxGiGrids,
               "GiData std430 : vec4 et GiVolume seulement");
+static_assert(offsetof(GpuGiHeader, volumes) == 16 * (2 + 3 * kMaxReflectionProbes) && sizeof(GpuGiHeader) % 16 == 0,
+              "GiData std430 : grilles après les sondes de reflet, harmoniques alignées sur 16 octets");
 
 struct GiSettings
 {
@@ -220,7 +227,9 @@ class GiFeature final : public RenderFeature
     // (kInvalidArgument, validateCascades) ; kOutOfRange si les sondes dépassent kMaxIrradianceProbes avec les volumes.
     core::Result<> setCascades(const GiCascadeSettings &settings);
     const GiCascadeSettings &cascades() const noexcept { return cascadeSettings_; }
-    // Cascades lues et capturées maintenant (compute, plugin allumé, grilles capturées ou `keepWithBakedData`).
+    // Cascades rangées, lues et capturées maintenant : `count` > 0, compute, et grilles capturées (`dynamicUpdates`) ou
+    // `keepWithBakedData`. Inactives, elles ne sont pas rangées (leurs sondes ne comptent pas dans kMaxIrradianceProbes). Plugin
+    // éteint (setEnabled(false)) : rangées mais ni lues ni défilées, le recentrage reprend au retour.
     bool cascadesActive() const noexcept;
     // Placement de la cascade k (0 : la plus fine) ; nul sans cascade k.
     const GiCascadeGrid *cascade(std::uint32_t k) const noexcept;
@@ -315,8 +324,20 @@ class GiFeature final : public RenderFeature
     // d'avant (relu sur le GPU s'il y a des captures), sinon vide.
     core::Result<> storeGrids(std::vector<Grid> grids, std::vector<std::optional<GridContent>> contents);
     core::Result<std::vector<std::optional<GridContent>>> readContents(std::span<const Grid> grids);
+    // Tampon et atlas des grilles (revue de la PR #148 : créés sans être installés, installés après le dernier envoi).
+    struct VolumeResources
+    {
+        GpuBuffer data;
+        rhi::TextureHandle visibility;
+        glm::uvec2 size{0};
+    };
     core::Result<> resizeVolumeResources(std::uint32_t probeCount);
+    core::Result<VolumeResources> createVolumeResources(std::uint32_t probeCount);
+    void installVolumeResources(VolumeResources &&resources) noexcept;
+    // Grilles retirées ; si le rangement échoue, retirées de la liste seulement (les autres gardent leur place).
+    void dropGrids(const std::function<bool(const Grid &)> &drop, const char *what);
     core::Result<> uploadGrid(const Grid &grid, const GridContent &content);
+    core::Result<> uploadGrid(GpuBuffer &data, rhi::TextureHandle visibility, const Grid &grid, const GridContent &content);
     static GridContent contentOf(const IrradianceVolumeData &data);
     static GridContent emptyContent(const Grid &grid);
     static Grid manualGrid(std::uint64_t uid, VolumeId id, const IrradianceVolumeLayout &layout);

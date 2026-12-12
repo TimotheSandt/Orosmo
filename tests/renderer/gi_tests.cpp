@@ -1628,6 +1628,21 @@ TEST_SUITE("renderer/gi/gpu")
             CHECK(gi.stats().probeUpdates - before == 32);
             CHECK(gi.stats().scrolledProbeTotal == 64 + 16);
 
+            // Revue de la PR #148 : plugin éteint, le défilement attend (rien de vidé ni déplacé) ; rallumé, la tranche entrée
+            // depuis est reprise.
+            gi.setEnabled(false);
+            const glm::ivec3 kept = gi.cascade(0)->origin();
+            scene.camera.setPosition({1.0f, 2.2f, 1.8f});
+            scene.camera.lookAt({1.0f, 0.0f, -0.2f});
+            scene.render();
+            CHECK(gi.stats().probesScrolled == 0);
+            CHECK(gi.cascade(0)->origin() == kept);
+            gi.setEnabled(true);
+            scene.render();
+            CHECK(gi.stats().probesScrolled == 16);
+            CHECK(gi.cascade(0)->origin() == kept + glm::ivec3(1, 0, 0));
+            renderUntilAsleep(scene, gi);
+
             // Données cuites (plus de capture des grilles) : cascades coupées (A139 Q16), sauf keepWithBakedData.
             rd::GiSettings frozen = gi.settings();
             frozen.dynamicUpdates = false;
@@ -1646,6 +1661,102 @@ TEST_SUITE("renderer/gi/gpu")
             CHECK(gi.stats().grids == 3);
             CHECK(gi.stats().probesScrolled == 64); // reprise complète (données d'avant la coupure)
             renderUntilAsleep(scene, gi);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("M10bis-L12 limits (review of PR #148): cascades that are off are not stored and do not count against the 32768 "
+              "probes of baked data; a refused baked file keeps the mode before; a grid that starts mid-row of the atlas with full rows "
+              "reads back exactly")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            auto layout = rd::IrradianceVolumeLayout::create({.boxMin = glm::vec3(-3.1f), .boxMax = glm::vec3(3.1f), .spacing = 0.2f});
+            REQUIRE(layout.has_value());
+            REQUIRE(layout->probeCount() == rd::kMaxIrradianceProbes);
+            rd::BakedLighting full;
+            full.volume = rd::IrradianceVolumeData::empty(*layout);
+            const rd::GiCascadeSettings four{.count = 4, .spacing = 0.5f, .scale = 2.0f, .probesPerAxis = 8}; // 2048 sondes
+
+            // Cascades gardées avec les données cuites : 32768 + 2048 sondes, refusé ; captures, cascades et volumes d'avant gardés.
+            {
+                rd::GiFeature &gi = scene.addGi(fastSettings());
+                rd::GiCascadeSettings keep = four;
+                keep.keepWithBakedData = true;
+                REQUIRE(gi.setCascades(keep).has_value());
+                REQUIRE(gi.addVolume(kSmallCornellVolume).has_value());
+                auto refused = rd::applyBakedLighting(gi, nullptr, full);
+                REQUIRE_FALSE(refused.has_value());
+                CHECK((refused.error().code == core::ErrorCode::kOutOfRange));
+                CHECK(gi.settings().dynamicUpdates); // le mode d'avant
+                CHECK(gi.cascadesActive());
+                CHECK(gi.volumeProbeCount() == 27);
+                scene.render();
+                CHECK(gi.stats().grids == 5);
+                scene.removeGi();
+            }
+            // Cascades coupées par les données cuites : pas rangées, le fichier de 32768 sondes est lu.
+            {
+                rd::GiFeature &gi = scene.addGi(fastSettings());
+                REQUIRE(gi.setCascades(four).has_value());
+                REQUIRE(gi.cascade(3) != nullptr);
+                auto loaded = rd::applyBakedLighting(gi, nullptr, full);
+                INFO((loaded ? std::string() : loaded.error().message));
+                REQUIRE(loaded.has_value());
+                CHECK(gi.volumeProbeCount() == rd::kMaxIrradianceProbes);
+                CHECK_FALSE(gi.cascadesActive());
+                CHECK(gi.cascade(0) == nullptr); // pas rangées
+                CHECK(gi.cascades().count == 4);  // réglage gardé
+                // Les garder maintenant dépasserait la limite : refusé, réglage d'avant gardé.
+                rd::GiCascadeSettings keep = four;
+                keep.keepWithBakedData = true;
+                auto more = gi.setCascades(keep);
+                REQUIRE_FALSE(more.has_value());
+                CHECK((more.error().code == core::ErrorCode::kOutOfRange));
+                CHECK_FALSE(gi.cascades().keepWithBakedData);
+                scene.render();
+                CHECK(gi.stats().grids == 1);
+                // Captures rallumées sans le volume : les cascades sont rangées de nouveau.
+                gi.clearVolume();
+                rd::GiSettings dynamic = gi.settings();
+                dynamic.dynamicUpdates = true;
+                REQUIRE(gi.setSettings(dynamic).has_value());
+                CHECK(gi.cascadesActive());
+                REQUIRE(gi.cascade(3) != nullptr);
+                scene.render();
+                CHECK(gi.stats().grids == 4);
+                scene.removeGi();
+            }
+            // Atlas : 27 sondes, puis une grille de 150 (fin de la ligne 0, ligne 1 complète, début de la ligne 2), relue exactement.
+            {
+                rd::GiFeature &gi = scene.addGi(frozenSettings());
+                REQUIRE(gi.addVolume(kSmallCornellVolume).has_value());
+                auto wide = rd::IrradianceVolumeLayout::create({.boxMin = glm::vec3(-2.0f), .boxMax = {2.0f, 2.0f, 3.0f}, .spacing = 1.0f});
+                REQUIRE(wide.has_value());
+                REQUIRE(wide->probeCount() == 150);
+                rd::IrradianceVolumeData data = rd::IrradianceVolumeData::empty(*wide);
+                for (std::uint32_t p = 0; p < 150; ++p)
+                {
+                    data.irradiance[p] = rd::ShIrradiance::uniform(glm::vec3(static_cast<float>(p) / 150.0f, 0.5f, 0.25f));
+                    data.state[p] = rd::kProbeValid;
+                    for (std::uint32_t i = 0; i < rd::kGiVisibilityTexels * rd::kGiVisibilityTexels; ++i)
+                    {
+                        data.visibility[std::size_t{p} * rd::kGiVisibilityTexels * rd::kGiVisibilityTexels + i] =
+                            glm::vec2(static_cast<float>(p), static_cast<float>(i)); // entiers : exacts en demi-précision
+                    }
+                }
+                auto id = gi.addVolumeData(data);
+                REQUIRE(id.has_value());
+                auto back = gi.readVolumeData(*id);
+                REQUIRE(back.has_value());
+                CHECK(back->visibility == data.visibility);
+                CHECK(back->state == data.state);
+                CHECK(largestVolumeDifference(*back, data) == 0.0f);
+                scene.removeGi();
+            }
             CHECK(scene.gpu.device->validationErrorCount() == 0);
         }
     }
