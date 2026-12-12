@@ -1841,9 +1841,16 @@ class Scene
     // with light probes `spacing` metres apart (the same grid on every machine) ; inside it, what the lights, the glowing objects
     // and the sky give to the walls around is given back to the objects near them : a white floor beside a red wall turns pink,
     // the light of a lamp reaches the corners it does not see. Thick walls (as thick as a fifth of the spacing at least) keep the
-    // light on their side. Outside the box, the ambient light, as before. One per scene : another call replaces it ; spacing 0
-    // removes it. Up to 32768 probes.
+    // light on their side. Outside the box, the ambient light, as before. M10 bis L12 : up to 8 per scene, each call with another box
+    // adds one (the same box again changes its spacing) ; spacing 0 removes them all. Where they overlap, the finest spacing wins
+    // (the first given for the same spacing), blended over half a cell at its edges. Up to 32768 probes in all.
     void irradianceVolume(Vec3 from, Vec3 to, float spacing = 1.0f);
+    // M10 bis L12 : probes that follow the camera (Godot's SDFGI cascades, DDGI's scrolling volumes) : boxes of probes centred on
+    // the camera, finer near it (2 to 4 of them, from the quality of `enableGlobalIllumination`), that move with it a cell at a
+    // time and capture only the probes that come in. Light bounces around the camera even outside the `irradianceVolume` boxes ;
+    // inside a finer volume, the volume wins. Off by default ; with `game.enableGlobalIllumination()` (compute shaders). Not
+    // baked : once the scene's `bakedLighting` is loaded, they are off.
+    void probeCascades(bool on = true);
     // M10 L6 : a reflection probe (Unity's Reflection Probe, Blender's Reflection Cubemap, Godot's ReflectionProbe) : at
     // `position`, it sees the whole scene around it, and the shiny objects (`Shape::roughness`) inside the box of `size` metres
     // centred on it reflect that instead of nothing (or the sky) : what is not on the screen too. Up to 8 per scene ; refreshed
