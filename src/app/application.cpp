@@ -1,19 +1,27 @@
 // Façade d'application (A75.1, reste d'A75.9 ; A79 lot L13) : voir include/orosmo/app/application.hpp.
 #include <orosmo/app/application.hpp>
 
+#include "application_lightmaps.hpp"
+
 #include <orosmo/anim/animated_model.hpp>
 #include <orosmo/assets/model.hpp>
 #include <orosmo/assets/model_loader.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/paths.hpp>
+#include <orosmo/core/profiler.hpp>
 #include <orosmo/core/system.hpp>
 #include <orosmo/platform/window.hpp>
+#include <orosmo/renderer/baked_lighting.hpp>
 #include <orosmo/renderer/canvas_renderer.hpp>
 #include <orosmo/renderer/draw_list.hpp>
+#include <orosmo/renderer/gi_feature.hpp>
+#include <orosmo/renderer/gpu_timer.hpp>
+#include <orosmo/renderer/lightmap_feature.hpp>
 #include <orosmo/renderer/post_effects.hpp>
 #include <orosmo/renderer/render_target.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
+#include <orosmo/renderer/ssr.hpp>
 #include <orosmo/platform/gamepad.hpp>
 #include <orosmo/ui/gamepad_navigation.hpp>
 #include <orosmo/ui/debug_tools.hpp>
@@ -22,9 +30,13 @@
 #include <orosmo/ui/ui.hpp>
 #include <orosmo/ui/window_input.hpp>
 
+#include <algorithm>
 #include <charconv>
+#include <cmath>
+#include <chrono>
 #include <cstdlib>
 #include <iostream>
+#include <optional>
 #include <sstream>
 #include <vector>
 #include <string>
@@ -156,6 +168,24 @@ core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const
                 return std::unexpected(n.error());
             settings.captureFrames = *n;
         }
+        else if (arg == "--bake-lighting")
+            settings.bakeLighting = true;
+        else if (arg == "--bake-quality")
+        {
+            auto text = value();
+            if (!text)
+                return std::unexpected(text.error());
+            settings.bakeQualityGiven = true; // M10 L7c-7 : la qualité des lightmaps suit l'option
+            if (*text == "low")
+                settings.bakeQuality = BakeQuality::kLow;
+            else if (*text == "medium")
+                settings.bakeQuality = BakeQuality::kMedium;
+            else if (*text == "high")
+                settings.bakeQuality = BakeQuality::kHigh;
+            else
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "invalid value for --bake-quality (low, medium or high): " + std::string(*text));
+        }
         else if (arg == "--capture")
         {
             auto text = value();
@@ -176,13 +206,82 @@ std::string usage(std::string_view program)
     std::ostringstream out;
     out << "Usage: " << program
         << " [--api vulkan|opengl] [--strict-backend] [--headless] [--size WxH] [--frames N] [--capture DIR] [--capture-frames N]"
-           " [--help]\n"
+           " [--bake-lighting] [--bake-quality low|medium|high] [--help]\n"
            "  --api             graphics API (default: Vulkan, falling back to OpenGL if it cannot start)\n"
            "  --strict-backend  no fallback: fail if the requested API cannot start\n"
            "  --headless        no window (off-screen rendering; a GPU is still needed)\n"
            "  --frames N        stop after N frames\n"
-           "  --capture DIR     after --capture-frames frames (default 3), write DIR/scene.png and DIR/ui.png, then stop\n";
+           "  --capture DIR     after --capture-frames frames (default 3), write DIR/scene.png and DIR/ui.png, then stop\n"
+           "  --bake-lighting   bake the global illumination of the scene into its baked lighting file, then stop\n"
+           "  --bake-quality Q  bounces and capture size of the bake: low (2, 16), medium (4, 32, default), high (8, 64);\n"
+           "                    lightmaps: low = Preview, medium = Medium, high = High\n";
     return out.str();
+}
+
+renderer::GiBakeSettings bakeSettings(BakeQuality quality)
+{
+    renderer::GiBakeSettings settings;
+    if (quality == BakeQuality::kLow)
+    {
+        settings.bounces = 2;
+        settings.captureResolution = 16;
+    }
+    else if (quality == BakeQuality::kHigh)
+    {
+        settings.bounces = 8;
+        settings.captureResolution = 64;
+    }
+    return settings;
+}
+
+renderer::LightmapQuality lightmapQuality(BakeQuality quality) noexcept
+{
+    return quality == BakeQuality::kLow    ? renderer::LightmapQuality::kPreview
+           : quality == BakeQuality::kHigh ? renderer::LightmapQuality::kHigh
+                                           : renderer::LightmapQuality::kMedium;
+}
+
+// M10 L7d : chemin d'une lumière (keyframed bake), parcouru à vitesse constante.
+core::Result<> BakedLightPath::validate() const
+{
+    if (points.size() < 2)
+        return makeError(ErrorCode::kInvalidArgument, "baked light path: 2 points at least");
+    double length = 0.0;
+    for (std::size_t i = 0; i < points.size(); ++i)
+    {
+        if (!std::isfinite(points[i].x) || !std::isfinite(points[i].y) || !std::isfinite(points[i].z))
+            return makeError(ErrorCode::kInvalidArgument, "baked light path: point " + std::to_string(i) + " is not finite");
+        if (i > 0)
+            length += glm::length(points[i] - points[i - 1]);
+    }
+    if (!(length > 0.0) || !std::isfinite(length))
+        return makeError(ErrorCode::kInvalidArgument, "baked light path: the path has no length");
+    if (keyframes < 2 || keyframes > renderer::kMaxBakedKeyframes)
+        return makeError(ErrorCode::kInvalidArgument, "baked light path: 2 to " + std::to_string(renderer::kMaxBakedKeyframes) +
+                                                          " keyframes, not " + std::to_string(keyframes));
+    return {};
+}
+
+core::DVec3 BakedLightPath::positionAt(double t) const noexcept { return pathPosition(points, t); }
+
+core::DVec3 pathPosition(std::span<const core::DVec3> points, double t) noexcept
+{
+    if (points.empty())
+        return core::DVec3(0.0);
+    double length = 0.0;
+    for (std::size_t i = 1; i < points.size(); ++i)
+        length += glm::length(points[i] - points[i - 1]);
+    if (!(length > 0.0) || !std::isfinite(length) || std::isnan(t))
+        return points.front();
+    double left = std::clamp(t, 0.0, 1.0) * length;
+    for (std::size_t i = 1; i < points.size(); ++i)
+    {
+        const double segment = glm::length(points[i] - points[i - 1]);
+        if (left <= segment && segment > 0.0)
+            return points[i - 1] + (points[i] - points[i - 1]) * (left / segment);
+        left -= segment;
+    }
+    return points.back();
 }
 
 // ── Application ────────────────────────────────────────────────────────────────
@@ -208,10 +307,42 @@ struct Application::Impl
     renderer::TonemapFeature *hdrTonemap = nullptr;   // avec `hdr` : celui de la création (refait après le bloom)
     BloomMode bloomMode = BloomMode::kOff;
     bool bloomOn = false;
+    renderer::SsrFeature *ssr = nullptr; // M10 L3 : réflexions écran (`enableReflections`)
+    renderer::GiFeature *gi = nullptr;   // M10 L6 : éclairage global par sondes (`enableGlobalIllumination`)
     std::unique_ptr<assets::ModelLoader> loader;
     SceneResources resources;
     std::unique_ptr<sim::Simulation> simulation;
     std::unique_ptr<SceneRenderSystem> system;
+    // M10 L7 : cuisson en cours (`bakeLighting`) ; après `system` (ses lumières) et `scene` (l'éclairage global) : détruite avant.
+    std::optional<renderer::GiBake> bake;
+    std::filesystem::path bakeFile;
+    std::chrono::steady_clock::time_point bakeStarted{};
+    std::uint32_t bakeFrames = 0;
+    bool bakeOk = true;
+    bool bakeAttempted = false;
+    // M10 L7c-7 : lightmaps (application_lightmaps.hpp) : géométrie gardée des maillages à UV2, réglages donnés, cuisson préparée
+    // au début de `bakeLighting` (faite à la fin), plugin du rendu (créé au premier chargement qui en a).
+    detail::LightmapGeometries lightmapGeometries;
+    std::optional<renderer::LightmapSettings> lightmapSettings;
+    std::unique_ptr<detail::LightmapBakeJob> lightmapJob;
+    renderer::LightmapFeature *lightmaps = nullptr;
+    // M10 L7d : keyframed bake en cours (`bakeLighting(file, settings, path)`) : keyframe cuite (ou à cuire), images à attendre
+    // après avoir posé la lumière, réglages et fichier déclaré (chaque keyframe va dans `bakedKeyframePath(bakeBase, k)`).
+    std::optional<BakedLightPath> bakePath;
+    std::uint32_t bakeKeyframe = 0;
+    std::uint32_t bakeSettle = 0;
+    renderer::GiBakeSettings bakePathSettings{};
+    std::filesystem::path bakeBase;
+    // M10 L7d : keyframes chargées (`loadBakedLighting(file, keyframes)`), sondes de reflet qui les reçoivent, position sur le
+    // chemin, blend courant (réutilisé), t déjà envoyé au plugin.
+    std::vector<renderer::BakedLighting> keyframes;
+    std::vector<renderer::GiFeature::ReflectionProbeId> keyframeProbes;
+    renderer::BakedLighting blended;
+    float blendT = 0.0f;
+    bool blendDirty = false;
+    bool giDynamic = true; // l'éclairage global a été demandé avec des captures (sinon : données cuites seulement)
+    // M10 L9 : minuteries GPU des passes (`settings.gpuTimings`), installées dans le Profiler ; nulles sans horodatages.
+    std::unique_ptr<renderer::ProfilerGpuTimerFactory> gpuTimers;
 
     std::unique_ptr<ui::TextRenderer> text;
     std::unique_ptr<ui::TextRendererFont> font;
@@ -270,6 +401,15 @@ struct Application::Impl
         ui.reset();
         font.reset();
         text.reset();
+        if (gpuTimers) // M10 L9 : mesures en attente abandonnées (leurs pools sont au périphérique), fournisseur retiré
+        {
+            core::Profiler::ClearGpuQueries();
+            if (core::Profiler::GetGpuTimerFactory() == gpuTimers.get())
+                core::Profiler::SetGpuTimerFactory(nullptr);
+            gpuTimers.reset();
+        }
+        bake.reset();   // M10 L7 : rend ses réglages à l'éclairage global et leur état aux lumières
+        bakePath.reset();
         system.reset(); // retire ses casters du plugin d'ombres
         resources.animatedModels.clear();
         resources.meshes.clear();
@@ -279,6 +419,8 @@ struct Application::Impl
         canvas.reset();
         bloom = nullptr;
         bloomTonemap = hdrTonemap = nullptr;
+        ssr = nullptr;
+        gi = nullptr;
         scene.reset(); // ses effets tiennent `post` aussi
         post.reset();  // API-40 : avant le contexte et le périphérique
         simulation.reset();
@@ -423,6 +565,224 @@ struct Application::Impl
         return {};
     }
 
+    // M10 L3 : les réflexions lisent la scène HDR linéaire : enregistrées avant le bloom et le tonemapping, refaits après elles.
+    core::Result<renderer::SsrFeature *> addReflections()
+    {
+        if (ssr != nullptr)
+            return ssr;
+        if (!post)
+        {
+            auto made = renderer::PostContext::create(*context);
+            if (!made)
+                return makeError(made.error().code, "reflections: " + made.error().message);
+            post = std::move(*made);
+        }
+        auto made = renderer::SsrFeature::create(post);
+        if (!made)
+            return makeError(made.error().code, "reflections: " + made.error().message);
+        (*made)->setEnabled(false);
+        // Ajoutées d'abord (refusé pendant une image : rien n'est changé), puis le bloom et le tonemapping (un seul des deux
+        // tonemappings existe) sont retirés et refaits après elles, mêmes réglages, même état.
+        auto added = scene->addFeature(std::move(*made));
+        if (!added)
+            return makeError(added.error().code, "reflections: " + added.error().message);
+        ssr = static_cast<renderer::SsrFeature *>(*added);
+        std::optional<std::pair<renderer::BloomSettings, bool>> keptBloom;
+        std::optional<std::pair<renderer::TonemapSettings, bool>> keptTonemap;
+        const bool tonemapOfBloom = bloomTonemap != nullptr;
+        if (bloom != nullptr)
+        {
+            keptBloom.emplace(bloom->settings(), bloom->enabled());
+            scene->removeFeature(renderer::BloomFeature::kName); // hors d'une image : retiré tout de suite
+            bloom = nullptr;
+        }
+        if (renderer::TonemapFeature *tonemap = bloomTonemap != nullptr ? bloomTonemap : hdrTonemap)
+        {
+            keptTonemap.emplace(tonemap->settings(), tonemap->enabled());
+            scene->removeFeature(renderer::TonemapFeature::kName);
+            bloomTonemap = hdrTonemap = nullptr;
+        }
+        if (keptBloom)
+        {
+            auto again = renderer::BloomFeature::create(post);
+            if (!again)
+                return makeError(again.error().code, "bloom: " + again.error().message);
+            (*again)->settings() = keptBloom->first;
+            (*again)->setEnabled(keptBloom->second);
+            auto back = scene->addFeature(std::move(*again));
+            if (!back)
+                return makeError(back.error().code, "bloom: " + back.error().message);
+            bloom = static_cast<renderer::BloomFeature *>(*back);
+        }
+        if (keptTonemap)
+        {
+            auto again = renderer::TonemapFeature::create(post);
+            if (!again)
+                return makeError(again.error().code, "tonemapping: " + again.error().message);
+            (*again)->settings() = keptTonemap->first;
+            (*again)->setEnabled(keptTonemap->second);
+            auto back = scene->addFeature(std::move(*again));
+            if (!back)
+                return makeError(back.error().code, "tonemapping: " + back.error().message);
+            (tonemapOfBloom ? bloomTonemap : hdrTonemap) = static_cast<renderer::TonemapFeature *>(*back);
+        }
+        return ssr;
+    }
+
+    // M10 L7 : fin de la cuisson : lecture du GPU, fichier écrit (dossiers créés).
+    core::Result<> finishBake()
+    {
+        auto data = bake->finish();
+        bake.reset();
+        if (!data)
+        {
+            lightmapJob.reset();
+            return makeError(data.error().code, "bakeLighting: " + data.error().message);
+        }
+        if (auto lit = bakeLightmapsInto(*data); !lit) // M10 L7c-7 : les lightmaps préparées au début, dans le même fichier
+            return lit;
+        return writeBaked(*data);
+    }
+
+    // M10 L7c-7 : lightmaps chargées (`loadBakedLighting`) : plugin ajouté s'il manque, puis lues si la scène est la leur. Une
+    // lumière Baked n'est éteinte en temps réel que si ses données sont lues (grille, ou lightmaps qui correspondent) : un fichier
+    // de lightmaps seules qui ne correspond pas laisse les lumières telles quelles.
+    core::Result<> applyLightmaps(const renderer::LightmapData &data)
+    {
+        if (lightmaps == nullptr)
+        {
+            auto feature = renderer::LightmapFeature::create(*context);
+            if (!feature)
+                return std::unexpected(feature.error());
+            auto added = scene->addFeature(std::move(*feature));
+            if (!added)
+                return std::unexpected(added.error());
+            lightmaps = static_cast<renderer::LightmapFeature *>(*added);
+            system->setLightmaps(lightmaps);
+        }
+        auto applied = detail::applySceneLightmaps(*lightmaps, &system->lights(), data, *system, resources, lightmapGeometries, *scene, shadows);
+        if (!applied)
+            return std::unexpected(applied.error());
+        if (*applied)
+            LOG_INFO("Lightmaps loaded: ", data.objects.size(), " object(s), ", data.pageCount, " page(s) of ", data.pageSize, " texels");
+        return {};
+    }
+
+    // M10 L7c-7 : lightmaps préparées par `bakeLighting` (s'il y en a), cuites sur le CPU et ajoutées à `data`.
+    core::Result<> bakeLightmapsInto(renderer::BakedLighting &data)
+    {
+        if (!lightmapJob)
+            return {};
+        auto baked = detail::runLightmapBake(*lightmapJob);
+        lightmapJob.reset();
+        if (!baked)
+            return makeError(baked.error().code, "bakeLighting: " + baked.error().message);
+        data.lightmaps = std::move(*baked);
+        return {};
+    }
+
+    // Fichier écrit (dossiers créés), durée journalisée et annoncée à `orosmo bake`.
+    core::Result<> writeBaked(const renderer::BakedLighting &data)
+    {
+        std::error_code ec;
+        if (bakeFile.has_parent_path())
+            std::filesystem::create_directories(bakeFile.parent_path(), ec);
+        if (auto saved = renderer::saveBakedLighting(bakeFile, data); !saved)
+            return makeError(saved.error().code, "bakeLighting: " + saved.error().message);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - bakeStarted).count();
+        LOG_INFO("Baked lighting written to ", bakeFile.string(), " (", bakeFrames, " frames, ", static_cast<long long>(ms), " ms)");
+        // M10 L7b : `orosmo bake` (ORS_PROGRESS=1) lit le fichier écrit sur la sortie standard ; une ligne par fichier.
+        if (const char *progress = std::getenv("ORS_PROGRESS"); progress != nullptr && std::string_view(progress) == "1")
+        {
+            std::error_code absoluteError;
+            const std::filesystem::path shown = std::filesystem::absolute(bakeFile, absoluteError);
+            std::cout << "@@ors baked " << static_cast<long long>(ms) << ' ' << (absoluteError ? bakeFile : shown).string() << std::endl;
+        }
+        return {};
+    }
+
+    // M10 L7d : pose la lumière du chemin à la keyframe `k` ; la cuisson commence `kKeyframeSettleFrames` images plus tard (la
+    // lumière déplacée est envoyée, ses ombres refaites).
+    static constexpr std::uint32_t kKeyframeSettleFrames = 2;
+    void placeKeyframe(std::uint32_t k)
+    {
+        const BakedLightPath &path = *bakePath;
+        const double t = static_cast<double>(k) / static_cast<double>(path.keyframes - 1);
+        (void)simulation->world().setPositionNow(path.light, path.positionAt(t));
+        bakeKeyframe = k;
+        bakeSettle = kKeyframeSettleFrames;
+        bakeFile = renderer::bakedKeyframePath(bakeBase, k);
+    }
+
+    // M10 L7d : une image du keyframed bake sans cuisson en cours : attente, puis cuisson de la keyframe posée.
+    core::Result<> stepKeyframes()
+    {
+        if (bakeSettle > 0)
+        {
+            --bakeSettle;
+            return {};
+        }
+        auto started = renderer::GiBake::begin(*gi, system->lights(), bakePathSettings);
+        if (!started)
+            return makeError(started.error().code, "bakeLighting: keyframe " + std::to_string(bakeKeyframe) + ": " + started.error().message);
+        bake.emplace(std::move(*started));
+        bakeStarted = std::chrono::steady_clock::now();
+        bakeFrames = 0;
+        return {};
+    }
+
+    // M10 L7d : keyframes chargées : blend de t renvoyé au plugin quand t a changé.
+    void applyBlend()
+    {
+        if (!blendDirty || keyframes.empty() || gi == nullptr || bake)
+            return;
+        blendDirty = false;
+        const renderer::KeyframeBlend k = renderer::keyframeBlend(blendT, static_cast<std::uint32_t>(keyframes.size()));
+        core::Result<> r = renderer::blendBakedLighting(keyframes[k.first], keyframes[k.second], k.weight, blended);
+        if (r)
+            r = renderer::updateBakedLighting(*gi, keyframeProbes, blended);
+        if (!r)
+        {
+            LOG_WARNING("baked lighting keyframes: ", r.error().message, " (the blend stops)");
+            keyframes.clear();
+            keyframeProbes.clear();
+        }
+    }
+
+    // M10 L6 : l'éclairage global est enregistré après les ombres (ses captures lisent l'atlas de l'image) et avant les réflexions
+    // écran (qui lisent ses sondes de reflet) : si elles existent déjà, elles sont refaites après lui, mêmes réglages, même état.
+    core::Result<renderer::GiFeature *> addGlobalIllumination(const renderer::GiSettings &settings)
+    {
+        if (gi != nullptr)
+        {
+            if (auto r = gi->setSettings(settings); !r)
+                return std::unexpected(r.error());
+            giDynamic = settings.dynamicUpdates;
+            return gi;
+        }
+        giDynamic = settings.dynamicUpdates;
+        auto made = renderer::GiFeature::create(*context, settings);
+        if (!made)
+            return makeError(made.error().code, "global illumination: " + made.error().message);
+        auto added = scene->addFeature(std::move(*made));
+        if (!added)
+            return makeError(added.error().code, "global illumination: " + added.error().message);
+        gi = static_cast<renderer::GiFeature *>(*added);
+        if (ssr != nullptr)
+        {
+            const renderer::SsrSettings kept = ssr->settings();
+            const bool enabled = ssr->enabled();
+            scene->removeFeature(renderer::SsrFeature::kName); // hors d'une image : retiré tout de suite
+            ssr = nullptr;
+            auto again = addReflections();
+            if (!again)
+                return std::unexpected(again.error());
+            (*again)->settings() = kept;
+            (*again)->setEnabled(enabled);
+        }
+        return gi;
+    }
+
     // API-40 : avant `beginFrame` de la scène, le bloom de cette image (format de la scène compris, pris par ce `beginFrame`).
     core::Result<> syncBloom()
     {
@@ -558,6 +918,23 @@ core::Result<std::unique_ptr<Application>> Application::create(ApplicationSettin
     if (auto graphics = impl->createGraphics(); !graphics)
         return std::unexpected(graphics.error());
 
+    // M10 L9 : temps GPU de chaque passe du graphe (`RenderGraph/<passe>` du Profiler).
+    if (s.gpuTimings)
+    {
+        // Le fournisseur du Profiler est unique : une autre application qui l'a déjà installé le garde (le remplacer laisserait
+        // ses passes sans encodeur lié, donc sans mesure). Celle-ci n'a alors pas de minuteries GPU (`gpuTimingsActive` faux).
+        if (!impl->device->capabilities().timestampQueries)
+            LOG_WARNING("gpuTimings: the device has no timestamp queries; the passes are timed on the CPU");
+        else if (core::Profiler::GetGpuTimerFactory() != nullptr)
+            LOG_WARNING("gpuTimings: another GPU timer provider is already installed in the Profiler (another application); "
+                        "this application's passes get no GPU timers");
+        else
+        {
+            impl->gpuTimers = std::make_unique<renderer::ProfilerGpuTimerFactory>(*impl->device);
+            core::Profiler::SetGpuTimerFactory(impl->gpuTimers.get());
+        }
+    }
+
     impl->simulation = std::make_unique<sim::Simulation>(s.simulation);
     auto system = SceneRenderSystem::create(*impl->context, impl->simulation->world(), impl->resources, impl->shadows);
     if (!system)
@@ -660,7 +1037,17 @@ bool Application::run()
         std::cerr << message << '\n';
         impl_->captureOk = false;
     }
-    return ok && impl_->captureOk;
+    // M10 L7 : boucle arrêtée pendant une cuisson demandée par --bake-lighting : fichier non écrit, échec.
+    if (ok && impl_->bakeOk && impl_->settings.bakeLighting && (impl_->bake || impl_->bakePath || !impl_->bakeAttempted))
+    {
+        const std::string message = "--bake-lighting: the loop stopped before the baked lighting was written";
+        LOG_ERROR(1, message);
+        std::cerr << message << '\n';
+        impl_->bakeOk = false;
+    }
+    impl_->bake.reset();
+    impl_->bakePath.reset();
+    return ok && impl_->captureOk && impl_->bakeOk;
 }
 
 core::Result<bool> Application::frame()
@@ -773,6 +1160,7 @@ core::Result<bool> Application::frame()
         (*std::shared_ptr(s.onUi))(*this, time);
 
     // 5. Rendu.
+    s.applyBlend(); // M10 L7d : keyframes de l'éclairage cuit, si t a changé
     auto backbuffer = s.device->beginFrame();
     if (!backbuffer)
     {
@@ -802,6 +1190,8 @@ core::Result<bool> Application::frame()
         return std::unexpected(bloomed.error());
 
     auto encoder = s.device->createCommandEncoder();
+    if (s.gpuTimers)
+        s.gpuTimers->setEncoder(encoder.get()); // M10 L9 : les passes de cette image sont mesurées dans son encodeur
     core::Result<> ok = s.system->dispatch(*encoder); // skinning en compute : hors passe, avant beginFrame (A75.2)
     if (ok)
         ok = s.scene->beginFrame(*encoder, {.clearColor = cfg.clearColor});
@@ -835,7 +1225,11 @@ core::Result<bool> Application::frame()
     if (ok)
         ok = s.scene->blit().copy(*encoder, composed.color(0), s.scene->blit().linearSampler(), *backbuffer, rhi::Format::kRGBA8Unorm,
                                   "app.present");
+    if (s.gpuTimers)
+        s.gpuTimers->setEncoder(nullptr);
     auto submitted = s.device->submit(std::move(encoder));
+    if (s.gpuTimers)
+        core::Profiler::Process(); // mesures terminées relevées (sans fenêtre, `Window::newFrame` ne le fait pas)
     if (!ok || !submitted)
     {
         if (auto presented = s.device->present(); !presented)
@@ -845,6 +1239,53 @@ core::Result<bool> Application::frame()
     s.publishComposed(&composed);
     s.outputSize = size;
     ++s.frame;
+
+    // M10 L7 : cuisson de l'éclairage (`bakeLighting`) : une image de plus ; à la fin, le fichier est écrit.
+    if (s.bake)
+    {
+        ++s.bakeFrames;
+        if (s.bake->update())
+        {
+            auto written = s.finishBake();
+            if (!written)
+            {
+                LOG_ERROR(1, written.error().message);
+                std::cerr << written.error().message << '\n';
+                s.bakeOk = false;
+            }
+            // M10 L7d : keyframe suivante, ou fin du keyframed bake.
+            if (written && s.bakePath && s.bakeKeyframe + 1 < s.bakePath->keyframes)
+                s.placeKeyframe(s.bakeKeyframe + 1);
+            else
+            {
+                s.bakePath.reset();
+                if (cfg.bakeLighting)
+                    s.quit = true;
+            }
+        }
+    }
+    else if (s.bakePath)
+    {
+        if (auto stepped = s.stepKeyframes(); !stepped)
+        {
+            LOG_ERROR(1, stepped.error().message);
+            std::cerr << stepped.error().message << '\n';
+            s.bakeOk = false;
+            s.bakePath.reset();
+            if (cfg.bakeLighting)
+                s.quit = true;
+        }
+    }
+    else if (cfg.bakeLighting && !s.bakeAttempted && s.frame >= ApplicationSettings::kBakeStartFrames)
+    {
+        const std::string message = "--bake-lighting: nothing was baked after " + std::to_string(s.frame) +
+                                    " frames (no global illumination with a volume or a reflection probe, or no baked lighting file "
+                                    "declared: Application::bakeLighting, Scene::bakedLighting)";
+        LOG_ERROR(1, message);
+        std::cerr << message << '\n';
+        s.bakeOk = false;
+        s.quit = true;
+    }
 
     if (capturing && s.frame >= cfg.captureFrames)
     {
@@ -858,7 +1299,8 @@ core::Result<bool> Application::frame()
         s.quit = true;
     }
     // La limite implicite sans fenêtre ne coupe pas une capture ; une limite demandée avant elle est un échec de la capture.
-    const std::uint32_t limit = cfg.frames != 0 ? cfg.frames : (s.window || capturing ? 0u : ApplicationSettings::kDefaultHeadlessFrames);
+    const std::uint32_t limit =
+        cfg.frames != 0 ? cfg.frames : (s.window || capturing || cfg.bakeLighting ? 0u : ApplicationSettings::kDefaultHeadlessFrames);
     if (limit != 0 && s.frame >= limit)
     {
         if (capturing && s.frame < cfg.captureFrames)
@@ -976,6 +1418,284 @@ bool Application::simulationPaused() const noexcept { return impl_->paused; }
 void Application::pauseAnimations(bool paused) noexcept { impl_->animationsPaused = paused; }
 void Application::setBloom(BloomMode mode) noexcept { impl_->bloomMode = mode; }
 BloomMode Application::bloom() const noexcept { return impl_->bloomMode; }
+core::Result<renderer::SsrFeature *> Application::enableReflections()
+{
+    if (!impl_->scene)
+        return makeError(ErrorCode::kInvalidArgument, "enableReflections: no scene renderer (the application is not running)");
+    return impl_->addReflections();
+}
+void Application::removeReflections()
+{
+    if (impl_->ssr == nullptr || !impl_->scene)
+        return;
+    impl_->scene->removeFeature(renderer::SsrFeature::kName);
+    impl_->ssr = nullptr;
+}
+renderer::SsrFeature *Application::reflections() noexcept { return impl_->ssr; }
+core::Result<renderer::GiFeature *> Application::enableGlobalIllumination() { return enableGlobalIllumination(renderer::GiSettings{}); }
+core::Result<renderer::GiFeature *> Application::enableGlobalIllumination(const renderer::GiSettings &settings)
+{
+    if (!impl_->scene)
+        return makeError(ErrorCode::kInvalidArgument, "enableGlobalIllumination: no scene renderer (the application is not running)");
+    return impl_->addGlobalIllumination(settings);
+}
+void Application::removeGlobalIllumination()
+{
+    if (impl_->gi == nullptr || !impl_->scene)
+        return;
+    impl_->bake.reset(); // M10 L7 : la cuisson en cours s'arrête (rien n'est écrit)
+    impl_->bakePath.reset();
+    impl_->keyframes.clear();
+    impl_->keyframeProbes.clear();
+    impl_->scene->removeFeature(renderer::GiFeature::kName);
+    impl_->gi = nullptr;
+}
+renderer::GiFeature *Application::globalIllumination() noexcept { return impl_->gi; }
+
+core::Result<std::vector<std::uint32_t>> Application::loadBakedLighting(const std::filesystem::path &file)
+{
+    Impl &s = *impl_;
+    if (!s.scene || !s.system)
+        return makeError(ErrorCode::kInvalidArgument, "loadBakedLighting: the application is not running");
+    if (s.bake)
+        return makeError(ErrorCode::kBusy, "loadBakedLighting: a bake is running");
+    auto data = renderer::loadBakedLighting(file);
+    if (!data)
+        return std::unexpected(data.error());
+    std::vector<std::uint32_t> reflectionIds;
+    if (data->volume || !data->reflections.empty() || !data->lightmaps) // M10 L7c-7 : un fichier de lightmaps seules : pas de grille
+    {
+        if (s.gi == nullptr)
+        {
+            renderer::GiSettings frozen;
+            frozen.dynamicUpdates = false; // données cuites seulement : aucune capture, pas besoin du compute
+            if (auto added = s.addGlobalIllumination(frozen); !added)
+                return std::unexpected(added.error());
+        }
+        auto ids = renderer::applyBakedLighting(*s.gi, &s.system->lights(), *data);
+        if (!ids)
+            return makeError(ids.error().code, file.string() + ": " + ids.error().message);
+        reflectionIds.assign(ids->begin(), ids->end());
+    }
+    if (data->lightmaps) // M10 L7c-7 : lues si l'empreinte de la scène est la leur, sinon repli sur les sondes (averti)
+    {
+        if (auto lit = s.applyLightmaps(*data->lightmaps); !lit)
+            return makeError(lit.error().code, file.string() + ": " + lit.error().message);
+    }
+    else if (s.lightmaps != nullptr) // celles d'un fichier d'avant ne sont plus lues
+    {
+        s.lightmaps->clear();
+        detail::clearLightmapIndices(*s.system);
+    }
+    s.keyframes.clear(); // M10 L7d : un fichier seul remplace les keyframes
+    s.keyframeProbes.clear();
+    return reflectionIds;
+}
+
+core::Result<std::vector<std::uint32_t>> Application::loadBakedLighting(const std::filesystem::path &file, std::uint32_t keyframes)
+{
+    Impl &s = *impl_;
+    if (!s.scene || !s.system)
+        return makeError(ErrorCode::kInvalidArgument, "loadBakedLighting: the application is not running");
+    if (s.bake || s.bakePath)
+        return makeError(ErrorCode::kBusy, "loadBakedLighting: a bake is running");
+    auto data = renderer::loadBakedLightingKeyframes(file, keyframes);
+    if (!data)
+        return std::unexpected(data.error());
+    // M10 L7c-7 × L7d (G1077) : les keyframes sont des sondes seules. Des lightmaps dans un fichier de keyframe (écrit à la main
+    // ou renommé) ne sont pas lues : une lightmap ne suit pas une lumière qui bouge.
+    std::size_t withLightmaps = 0;
+    for (renderer::BakedLighting &keyframe : *data)
+    {
+        withLightmaps += keyframe.lightmaps ? 1u : 0u;
+        keyframe.lightmaps.reset();
+    }
+    if (withLightmaps > 0)
+        LOG_WARNING("loadBakedLighting: ", withLightmaps, " keyframe file(s) of ", file.string(),
+                    " hold lightmaps: not read (keyframes are probes only)");
+    if (s.gi == nullptr)
+    {
+        renderer::GiSettings frozen;
+        frozen.dynamicUpdates = false; // données cuites seulement : aucune capture, pas besoin du compute
+        if (auto added = s.addGlobalIllumination(frozen); !added)
+            return std::unexpected(added.error());
+    }
+    const renderer::KeyframeBlend k = renderer::keyframeBlend(s.blendT, keyframes);
+    renderer::BakedLighting first;
+    if (auto blended = renderer::blendBakedLighting((*data)[k.first], (*data)[k.second], k.weight, first); !blended)
+        return makeError(blended.error().code, file.string() + ": " + blended.error().message);
+    auto ids = renderer::applyBakedLighting(*s.gi, &s.system->lights(), first);
+    if (!ids)
+        return makeError(ids.error().code, file.string() + ": " + ids.error().message);
+    if (s.lightmaps != nullptr) // M10 L7c-7 : les lightmaps d'un fichier d'avant ne sont plus lues (repli sur les sondes)
+    {
+        s.lightmaps->clear();
+        detail::clearLightmapIndices(*s.system);
+    }
+    s.keyframes = std::move(*data);
+    s.keyframeProbes = *ids;
+    s.blended = std::move(first);
+    s.blendDirty = false;
+    return std::vector<std::uint32_t>(ids->begin(), ids->end());
+}
+
+void Application::setBakedLightingBlend(float t) noexcept
+{
+    if (std::isnan(t))
+        return;
+    const float clamped = std::clamp(t, 0.0f, 1.0f);
+    if (clamped == impl_->blendT)
+        return;
+    impl_->blendT = clamped;
+    impl_->blendDirty = true;
+}
+float Application::bakedLightingBlend() const noexcept { return impl_->blendT; }
+std::uint32_t Application::bakedKeyframes() const noexcept { return static_cast<std::uint32_t>(impl_->keyframes.size()); }
+
+void Application::clearBakedLighting()
+{
+    Impl &s = *impl_;
+    s.keyframes.clear(); // M10 L7d
+    s.keyframeProbes.clear();
+    if (s.system)
+        s.system->lights().setBakedLighting(renderer::BakedLightingState::kNone);
+    if (s.lightmaps != nullptr) // M10 L7c-7 : plus aucune lightmap lue
+    {
+        s.lightmaps->clear();
+        if (s.system)
+            detail::clearLightmapIndices(*s.system);
+    }
+    if (s.gi == nullptr || s.bake)
+        return;
+    s.gi->clearVolume();
+    renderer::GiSettings settings = s.gi->settings();
+    settings.dynamicUpdates = s.giDynamic && s.gi->canCapture();
+    if (auto r = s.gi->setSettings(settings); !r)
+        LOG_WARNING("clearBakedLighting: ", r.error().message);
+}
+
+core::Result<> Application::bakeLighting(const std::filesystem::path &file)
+{
+    return bakeLighting(file, bakeSettings(impl_->settings.bakeQuality));
+}
+
+core::Result<> Application::bakeLighting(const std::filesystem::path &file, const renderer::GiBakeSettings &settings)
+{
+    Impl &s = *impl_;
+    if (s.bake || s.bakePath)
+        return makeError(ErrorCode::kBusy, "bakeLighting: a bake is already running");
+    // M10 L7c-7 : les lightmaps des objets qui contribuent, préparées sur la scène de cet instant, cuites à la fin (nul : aucune).
+    std::unique_ptr<detail::LightmapBakeJob> lightmapJob;
+    if (s.system)
+    {
+        s.lightmapGeometries.prune(s.resources);
+        lightmapJob = detail::prepareLightmapBake(*s.system, s.resources, s.lightmapGeometries, lightmapSettings());
+    }
+    if ((s.gi == nullptr && !lightmapJob) || !s.system)
+        return makeError(ErrorCode::kUnsupported, "bakeLighting: no global illumination (enableGlobalIllumination first)");
+    renderer::LightManager &lights = s.system->lights();
+    std::size_t realtime = 0;
+    for (const renderer::Light &light : lights.lights())
+        realtime += renderer::lightBakeRole(light.mobility, light.shadowMode) == renderer::LightBakeRole::kNone ? 1u : 0u;
+    std::optional<renderer::GiBake> bake;
+    if (s.gi != nullptr)
+    {
+        auto began = renderer::GiBake::begin(*s.gi, lights, settings);
+        if (!began && !(lightmapJob && began.error().code == ErrorCode::kInvalidArgument))
+            return makeError(began.error().code, "bakeLighting: " + began.error().message);
+        if (began)
+            bake.emplace(std::move(*began));
+        else
+            LOG_INFO("bakeLighting: lightmaps only (", began.error().message, ")");
+    }
+    if (realtime > 0)
+        LOG_WARNING("bakeLighting: ", realtime, " real-time (Dynamic) light(s) are not baked: make them Mixed or Baked to bake their light");
+    s.bakeFile = file;
+    s.bakeStarted = std::chrono::steady_clock::now();
+    s.bakeFrames = 0;
+    s.bakeAttempted = true;
+    s.lightmapJob = std::move(lightmapJob);
+    if (!bake) // M10 L7c-7 : lightmaps seules : cuites et écrites tout de suite, sans image de plus
+    {
+        LOG_INFO("Baking the lightmaps into ", file.string());
+        renderer::BakedLighting data;
+        auto written = s.bakeLightmapsInto(data);
+        if (written)
+            written = s.writeBaked(data);
+        if (s.settings.bakeLighting)
+            s.quit = true;
+        if (!written)
+            s.bakeOk = false;
+        return written;
+    }
+    const std::uint32_t planned = bake->plannedFrames();
+    s.bake.emplace(std::move(*bake));
+    LOG_INFO("Baking the lighting into ", file.string(), " (about ", planned, " frames)");
+    return {};
+}
+
+core::Result<> Application::bakeLighting(const std::filesystem::path &file, const renderer::GiBakeSettings &settings,
+                                         const BakedLightPath &path)
+{
+    Impl &s = *impl_;
+    if (s.bake || s.bakePath)
+        return makeError(ErrorCode::kBusy, "bakeLighting: a bake is already running");
+    if (s.gi == nullptr || !s.system)
+        return makeError(ErrorCode::kUnsupported, "bakeLighting: no global illumination (enableGlobalIllumination first)");
+    if (!s.gi->canCapture())
+        return makeError(ErrorCode::kUnsupported, "bakeLighting: this device cannot capture probes (no compute shaders)");
+    if (auto valid = path.validate(); !valid)
+        return valid;
+    const LightComponent *light = std::as_const(s.simulation->world()).get(path.light, s.system->types().light);
+    if (light == nullptr)
+        return makeError(ErrorCode::kInvalidArgument, "bakeLighting: the light of the path is not a light (no LightComponent)");
+    if (light->lightMode == renderer::LightBakeRole::kNone)
+        return makeError(ErrorCode::kInvalidArgument,
+                         "bakeLighting: the light of the path is Realtime: nothing of it is baked (make it Baked or Mixed)");
+    // M10 L7c-7 × L7d (G1077) : un keyframed bake ne cuit que les sondes ; les objets qui contribuent n'ont pas de lightmap
+    // (ils lisent les sondes, comme sans `setContributeGI`).
+    s.lightmapJob.reset();
+    s.lightmapGeometries.prune(s.resources);
+    const std::size_t receivers = detail::gatherLightmapContributors(*s.system, s.resources, s.lightmapGeometries).receivers;
+    if (receivers > 0)
+        LOG_WARNING("bakeLighting: a light on a path: the keyframes are probes only, ", receivers,
+                    " object(s) that contribute get no lightmap (they read the probes)");
+    s.bakePath = path;
+    s.bakePathSettings = settings;
+    s.bakePathSettings.startEmpty = true; // keyframes indépendantes l'une de l'autre
+    s.bakeBase = file;
+    s.bakeAttempted = true;
+    s.placeKeyframe(0);
+    LOG_INFO("Baking the lighting into ", path.keyframes, " keyframes of ", file.string(), " (a light on a path)");
+    return {};
+}
+
+void Application::setLightmapSettings(const renderer::LightmapSettings &settings)
+{
+    if (auto valid = settings.validate(); !valid)
+    {
+        LOG_WARNING("setLightmapSettings: ", valid.error().message, " (settings not changed)");
+        return;
+    }
+    impl_->lightmapSettings = settings;
+}
+
+renderer::LightmapSettings Application::lightmapSettings() const
+{
+    const ApplicationSettings &cfg = impl_->settings;
+    if (!impl_->lightmapSettings || cfg.bakeQualityGiven)
+    {
+        renderer::LightmapSettings preset = renderer::LightmapSettings::fromQuality(lightmapQuality(cfg.bakeQuality));
+        if (impl_->lightmapSettings) // --bake-quality : le préréglage de l'option, la densité du programme
+            preset.texelsPerUnit = impl_->lightmapSettings->texelsPerUnit;
+        return preset;
+    }
+    return *impl_->lightmapSettings;
+}
+
+renderer::LightmapFeature *Application::lightmaps() noexcept { return impl_->lightmaps; }
+
+bool Application::bakingLighting() const noexcept { return impl_->bake.has_value() || impl_->bakePath.has_value(); }
 bool Application::bloomActive() const noexcept { return impl_->bloomOn; }
 bool Application::animationsPaused() const noexcept { return impl_->animationsPaused; }
 
@@ -1034,7 +1754,9 @@ core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::
     auto mesh = builder.create(*impl_->device);
     if (!mesh)
         return std::unexpected(mesh.error());
-    return addMesh(std::move(*mesh));
+    const core::Handle<renderer::Mesh> handle = addMesh(std::move(*mesh));
+    impl_->lightmapGeometries.add(handle, detail::lightmapGeometryOf(builder)); // M10 L7c-7 : avec UV2 seulement
+    return handle;
 }
 
 core::Result<std::shared_ptr<renderer::PbrMaterial>> Application::createMaterial(const renderer::PbrMaterialDesc &desc)
@@ -1056,7 +1778,9 @@ core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::
     if (!mesh)
         return std::unexpected(mesh.error());
     mesh->setMaterial(std::move(*created));
-    return addMesh(std::move(*mesh));
+    const core::Handle<renderer::Mesh> handle = addMesh(std::move(*mesh));
+    impl_->lightmapGeometries.add(handle, detail::lightmapGeometryOf(builder)); // M10 L7c-7 : avec UV2 seulement
+    return handle;
 }
 
 renderer::Mesh *Application::mesh(core::Handle<renderer::Mesh> handle) noexcept { return impl_->resources.meshes.get(handle); }
@@ -1118,6 +1842,12 @@ rhi::Backend Application::backend() const noexcept { return impl_->backend; }
 bool Application::fellBack() const noexcept { return impl_->fellBack; }
 const renderer::RenderContext &Application::renderContext() const noexcept { return *impl_->context; }
 renderer::SceneRenderer &Application::scene() noexcept { return *impl_->scene; }
+bool Application::gpuTimingsActive() const noexcept
+{
+    // Ses minuteries, encore celles du Profiler, et le commutateur global allumé (éteint : `ProfileGPU` mesure sur le CPU).
+    return impl_->gpuTimers != nullptr && core::Profiler::GetGpuTimerFactory() == impl_->gpuTimers.get() &&
+           core::Profiler::GpuTimingsEnabled();
+}
 renderer::ShadowFeature *Application::shadows() noexcept { return impl_->shadows; }
 renderer::LightManager &Application::lights() noexcept { return impl_->system->lights(); }
 SceneRenderSystem &Application::sceneSystem() noexcept { return *impl_->system; }

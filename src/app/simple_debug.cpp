@@ -42,7 +42,8 @@ std::uint64_t keyOf(const scn::Entity &entity) { return (static_cast<std::uint64
 
 bool isLight(ObjectKind kind)
 {
-    return kind == ObjectKind::SunLight || kind == ObjectKind::PointLight || kind == ObjectKind::AmbientLight || kind == ObjectKind::SpotLight;
+    return kind == ObjectKind::SunLight || kind == ObjectKind::PointLight || kind == ObjectKind::AmbientLight || kind == ObjectKind::SpotLight ||
+           kind == ObjectKind::AreaLight || kind == ObjectKind::DiskLight;
 }
 
 std::string number(double value)
@@ -66,6 +67,8 @@ std::string_view kindName(ObjectKind kind) noexcept
     case ObjectKind::PointLight: return "point light";
     case ObjectKind::AmbientLight: return "ambient light";
     case ObjectKind::SpotLight: return "spot light";
+    case ObjectKind::AreaLight: return "area light";
+    case ObjectKind::DiskLight: return "disk light";
     }
     return "object";
 }

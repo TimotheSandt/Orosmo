@@ -1,0 +1,55 @@
+---
+title: "M10 · CI plus rapide"
+description: "Lot d'outillage du jalon M10 : vcpkg épinglé, caches gardés d'une branche à l'autre, tests compilés une fois et lancés en parallèle."
+jalon: M10
+lot: CI
+libelle: "CI · Plus rapide"
+ordre: 9.9
+etat: en relecture
+maj: 2026-12-11
+---
+
+import Mesures from '../../../components/journal/Mesures.astro';
+
+Lot d'outillage (`chore/ci-vitesse`), sans changement du moteur. À relire par l'auteur ; les durées « après » sont des
+estimations tant que la CI n'a pas tourné deux fois sur la branche.
+
+## Ce qui change
+
+La CI d'une PR du jalon M10 prenait **52 minutes**. Trois raisons :
+
+- **Rien n'était en cache.** Une PR ne lit que les caches de sa branche de base et de `main`, et la CI ne tournait jamais sur
+  les branches de jalon : chaque PR recompilait toutes les dépendances (*vcpkg*), 18 à 23 minutes sous Windows et macOS.
+  Et vcpkg était cloné à son dernier commit : la moindre mise à jour chez Microsoft changeait les empreintes des paquets.
+- **Le cache débordait** : une copie du cache de compilation (*ccache*) par run, 11 Go pour 10 Go permis ; GitHub effaçait
+  alors les archives de vcpkg.
+- **Les tests tournaient d'un bloc** : 35 minutes sous Linux, et les quatre parties ASan recompilaient chacune tout le moteur.
+
+Maintenant :
+
+- vcpkg est **épinglé** (`builtin-baseline` dans `vcpkg.json`), en CI comme en local (`sh tools/vcpkg-bootstrap.sh ~/vcpkg`) ;
+- une seule entrée de cache **par branche** et par job, et un **nettoyage** quotidien (PR fermées, branches supprimées) ;
+- à chaque push sur un jalon, un **préchauffage** installe les dépendances et compile chaque job sans lancer les tests : la
+  première CI d'une PR trouve déjà vcpkg et ccache ;
+- l'exécutable des tests est **compilé une fois** puis lancé en **cinq parties parallèles** (Linux x64 et ASan) ; un contrôle
+  vérifie que chaque cas est dans exactement une partie ;
+- les caches de **shaders** de Mesa (rendu logiciel de la CI) sont gardés d'un run à l'autre, et les trois cas qui ne font que
+  mesurer un coût prennent moins d'images en CI (`OROSMO_TEST_FAST`) ;
+- macOS Intel ne tourne plus que sur `dev`.
+
+## Mesures
+
+<Mesures gpu="Runners GitHub, Mesa llvmpipe et lavapipe" resolution="—" methode="durée des jobs (avant : run 48701842544 ; après : estimation)" source="docs/STATUS.md, « CI : vitesse »">
+
+| Job | Avant | Après (estimé, ccache chaud) |
+| --- | --- | --- |
+| Linux x64 (build, tests, checks, capture) | 51 min | ~15 min |
+| Linux x64 ASan + UBSan | 49 min | ~18-20 min |
+| Windows x64 (MinGW) | 47 min | ~20 min |
+| macOS arm64 | 28 min | ~10 min |
+| Linux arm64 | 50 min | ~35-38 min (encore d'un bloc) |
+| **Total d'une PR** | **52 min** | **~35-38 min**, puis ~20 min sans arm64 sur les PR |
+
+</Mesures>
+
+Linux arm64 reste le plus long : il passera sur `dev` seulement (décision de l'auteur, après les lightmaps).

@@ -1,0 +1,67 @@
+---
+title: "M15 · Façade du projet"
+description: "Le site refait sur la charte « Argile » choisie par l'auteur : une vitrine (accueil, fonctionnalités, histoire, installation) séparée de la documentation, avec des rendus du moteur et des chiffres lus dans le dépôt."
+jalon: M15
+nom: Façade du projet
+libelle: Synthèse
+ordre: 0
+etat: terminé
+debut: "2026-12-04T01:50:19-05:00"
+fin: "2026-12-09T03:47:23+01:00"
+version: v0.8.0
+maj: 2026-12-10
+enBref:
+  - "Le site d'Orosmo a une vraie page d'accueil, dessinée d'après la charte choisie par l'auteur."
+  - "La documentation est séparée de la vitrine et habillée des mêmes couleurs."
+  - "Les images de la vitrine sont des rendus du moteur, et les chiffres d'avancement sont lus dans le dépôt."
+---
+
+import Figure from '../../../components/journal/Figure.astro';
+import reglages from '../../../assets/captures/ecran-reglages.webp';
+
+## Dates et version
+
+Décidé le 26 novembre 2026 (A78). Le site a été construit à partir du 4 décembre sur la branche `feat/M15-site`, entrée dans
+`dev` par la PR #78, puis dans `main` le 9 décembre par la PR #76, avec la version `v0.8.0`.
+
+## Ce que le jalon a apporté
+
+- **La charte « Argile »** (maquette v3), choisie par l'auteur parmi les propositions A à F : le site suit sa charte et son
+  wireframe.
+- **Une vitrine** : accueil avec Oro, la mascotte (rendue par le moteur sous Vulkan), installation en deux étapes, étapes de
+  code, captures ; pages Fonctionnalités, Histoire, Installation et 404.
+- **La documentation à part**, en `/docs/`, habillée des mêmes couleurs et polices ; une horloge à pas fixe interactive dans le
+  guide de l'API simple.
+- **Des chiffres et du code vérifiés en CI** : la barre d'avancement est calculée depuis `docs/02` (`check-etat`), les extraits
+  de code de l'accueil sont comparés à l'exemple complet et aux en-têtes de l'API simple (`check-extraits`).
+- **Un thème d'interface `argile`** pour la démo et l'exemple complet, et un écran de réglages dans l'exemple complet.
+- **Des ressources légères** : polices auto-hébergées (licence OFL), images en WebP, favicon et image sociale.
+- **Le `README.md` du dépôt** mis au même niveau.
+
+<Figure
+  src={reglages}
+  alt="L'écran de réglages de l'exemple complet sur un fond brun chaud : trois curseurs de volume à gauche, des sphères et un cube à droite."
+>
+  Capture faite pendant M15 (5 décembre 2026) pour la vitrine : écran de réglages de l'exemple complet, thème `argile`,
+  Vulkan, Intel Arc, Mesa 26.1.6, 1280 × 720.
+</Figure>
+
+## En chiffres
+
+- 82 pages construites sans avertissement ; 8 986 liens internes et 2 628 liens avec ancre, aucun cassé.
+- JavaScript de l'accueil : 15,5 Ko minifié (5,8 Ko compressé), sous le plafond de 20 Ko.
+- Image Docker du site : 117 Mo.
+- Côté C++ : le thème `argile`, une scène de paysage de la démo pour les captures et l'écran de réglages de l'exemple
+  complet ; les thèmes existants sont identiques au pixel près.
+
+## Limites à la fin du jalon
+
+- Les notes de version sont restées à l'état de brouillon, et les choix par défaut de la décision A114 sont à confirmer par
+  l'auteur.
+- Le contenu de la documentation n'est pas encore simplifié (G740).
+- Pas vérifié dans Firefox, Safari, avec un lecteur d'écran ni sur un vrai écran tactile (G741).
+
+## Pour aller plus loin
+
+- Notes du jalon : [`docs/releases/M15.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M15.md).
+- Le site : [l'accueil](/), [Histoire et méthode](/histoire/), [la documentation](/docs/).

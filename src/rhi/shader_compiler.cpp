@@ -174,6 +174,13 @@ core::Result<ShaderReflection> reflect(const std::vector<std::uint32_t> &spirv, 
                               std::to_string(b.binding + count - 1) + ": the RHI has " + std::to_string(kGroupCount) + " groups of " +
                               std::to_string(kBindingsPerGroup) + " bindings";
                 }
+                else if (count > 1 && b.binding < kLowBindingsPerGroup && b.binding + count > kLowBindingsPerGroup)
+                {
+                    // M10 L6 : OpenGL range les liaisons 8 à 15 ailleurs (flatBinding) : un tableau ne peut pas passer de 7 à 8.
+                    problem = "'" + r.name + "' uses set " + std::to_string(b.set) + ", bindings " + std::to_string(b.binding) + ".." +
+                              std::to_string(b.binding + count - 1) + ": an array of resources cannot cross from binding " +
+                              std::to_string(kLowBindingsPerGroup - 1) + " to " + std::to_string(kLowBindingsPerGroup);
+                }
                 out.bindings.push_back(std::move(b));
             }
         };
@@ -354,7 +361,7 @@ core::Result<std::string> translateToGlsl430(const CompiledShader &shader)
                 const std::uint32_t set = glsl.get_decoration(r.id, spv::DecorationDescriptorSet);
                 const std::uint32_t binding = glsl.get_decoration(r.id, spv::DecorationBinding);
                 glsl.unset_decoration(r.id, spv::DecorationDescriptorSet);
-                glsl.set_decoration(r.id, spv::DecorationBinding, set * kBindingsPerGroup + binding);
+                glsl.set_decoration(r.id, spv::DecorationBinding, flatBinding(set, binding));
             }
         };
         remap(resources.uniform_buffers);

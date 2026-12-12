@@ -396,6 +396,10 @@ core::Result<ObjectDesc> getCommon(const Ctx &c, const Json &j, const std::strin
     auto shadow = getShadow(c, j, path);
     if (!shadow)
         return std::unexpected(shadow.error());
+    auto lightmapUvs = getBool(c, j, "generateLightmapUvs", path); // M10 L7c-8
+    if (!lightmapUvs)
+        return std::unexpected(lightmapUvs.error());
+    out.generateLightmapUvs = *lightmapUvs;
     out.material = std::move(*mat);
     out.scale = *scale;
     out.lod = std::move(*lod);
@@ -571,7 +575,7 @@ core::Result<ObjectDesc> parseObject(std::string_view text, std::string_view fil
     if (!j)
         return std::unexpected(j.error());
     checkKeys(c, *j, "", {"version", "name", "mesh", "shape", "material", "scale", "lod", "autoLod", "shadow", "defaultAnimation", "defaultAnimationFade",
-                          "animationEndPose"});
+                          "animationEndPose", "generateLightmapUvs"});
     auto common = getCommon(c, *j, "");
     if (!common)
         return std::unexpected(common.error());
@@ -632,7 +636,7 @@ core::Result<GroupDesc> parseGroup(std::string_view text, std::string_view file,
         for (const char *forbidden : {"name", "mesh", "shape"})
             if ((*defs)->contains(forbidden))
                 FAIL_AT(c, ErrorCode::kParse, sub("defaults", forbidden), "not allowed in defaults (it belongs to one object)");
-        checkKeys(c, **defs, "defaults", {"material", "scale", "lod", "autoLod", "shadow"});
+        checkKeys(c, **defs, "defaults", {"material", "scale", "lod", "autoLod", "shadow", "generateLightmapUvs"});
         auto d = getCommon(c, **defs, "defaults");
         if (!d)
             return std::unexpected(d.error());
@@ -674,6 +678,7 @@ ObjectDesc mergeObjectDesc(const ObjectDesc &h, const ObjectDesc &l)
     o.defaultAnimation = pick(h.defaultAnimation, l.defaultAnimation);
     o.defaultAnimationFade = pick(h.defaultAnimationFade, l.defaultAnimationFade);
     o.endPose = pick(h.endPose, l.endPose);
+    o.generateLightmapUvs = pick(h.generateLightmapUvs, l.generateLightmapUvs);
     return o;
 }
 
@@ -708,6 +713,7 @@ core::Result<ResolvedObject> resolveObject(const ObjectDesc &object, std::span<c
     r.defaultAnimation = m.defaultAnimation.value_or("");
     r.defaultAnimationFade = m.defaultAnimationFade.value_or(0.0f);
     r.endPose = m.endPose;
+    r.generateLightmapUvs = m.generateLightmapUvs.value_or(false);
     if (r.shape && (!r.lod.empty() || m.autoLod.ratios || m.autoLod.distances))
         return makeError(ErrorCode::kInvalidArgument, w + ": a primitive shape has no levels of detail (lod / autoLod need a \"mesh\")");
     auto a = resolveAuto(m.autoLod, r.lod, w, "autoLod");
@@ -724,7 +730,7 @@ core::Result<ResolvedObject> resolveObject(const ObjectDesc &object, std::span<c
 bool sameGeometry(const ResolvedObject &a, const ResolvedObject &b)
 {
     return a.mesh == b.mesh && a.shape == b.shape && a.texture == b.texture && a.textureMode == b.textureMode && a.tint == b.tint && a.glow == b.glow && a.lod == b.lod &&
-           a.autoLod == b.autoLod && a.shadowLod == b.shadowLod && a.shadowAutoLod == b.shadowAutoLod;
+           a.autoLod == b.autoLod && a.shadowLod == b.shadowLod && a.shadowAutoLod == b.shadowAutoLod && a.generateLightmapUvs == b.generateLightmapUvs;
 }
 
 Transform toTransform(const Placement &p)

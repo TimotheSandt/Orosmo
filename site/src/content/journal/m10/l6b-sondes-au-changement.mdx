@@ -1,0 +1,142 @@
+---
+title: "M10 · L6b : les sondes ne travaillent qu'au changement"
+description: "Suite du lot L6 du jalon M10 : l'éclairage global par sondes se rendort quand la scène est immobile. Après une phase de mise à jour, plus aucune capture : le coût GPU tombe à zéro, pour la même image."
+jalon: M10
+lot: L6b
+libelle: "L6b · Sondes au changement"
+ordre: 6.5
+etat: fusionné
+maj: 2026-12-11
+---
+
+import Mesures from '../../../components/journal/Mesures.astro';
+
+Lot fusionné dans `milestone/M10` le 2026-12-11 (PR #94). Suite de l'[éclairage global par sondes de L6](/journal/m10/l6-eclairage-global/).
+Identifiant : REN-15 (toujours Partiel, à valider par l'auteur).
+
+## Ce qui change
+
+Avec L6, les sondes se mettaient à jour **sans fin** : à chaque image, quelques sondes regardaient de nouveau la scène, même quand
+rien ne bougeait. C'était un coût constant pour une lumière qui ne changeait plus. Désormais, le mode par défaut est **hybride**
+(`GiUpdateMode::kOnChange`) : les sondes ne se remettent à travailler que lorsque quelque chose change, puis se rendorment.
+
+Rien à écrire pour en profiter : `game.enableGlobalIllumination(...)` et `Application::enableGlobalIllumination` prennent le mode
+par défaut. Les réglages, pour qui veut les toucher (côté renderer, `GiSettings`) :
+
+```cpp
+rd::GiSettings settings;                              // kOnChange, priorité caméra, maxProbeAge 120
+settings.updateMode = rd::GiUpdateMode::kContinuous;  // l'ancien comportement : une scène qui bouge tout le temps
+settings.maxProbeAge = 60;                            // une sonde attend au plus 60 images pendant une mise à jour
+settings.convergencePasses = 0;                       // captures par sonde après un changement ; 0 : déduit de l'hystérésis
+gi->setSettings(settings);
+gi->invalidate();                                     // force une nouvelle phase après un changement que le moteur ne voit pas
+```
+
+- `updateMode` : `kOnChange` (défaut) ou `kContinuous` (L6). Les deux donnent la même image une fois la lumière stable.
+- `prioritizeCamera` (vrai par défaut) et `maxProbeAge` (120 images, soit 2 s à 60 images/s) : pendant une mise à jour, les
+  sondes proches de la caméra et devant elle passent d'abord, sans qu'aucune ne reste plus de `maxProbeAge` images sans capture.
+  La borne effective ne descend pas sous un tour complet de la grille : `max(maxProbeAge, ceil(sondes / probesPerFrame))`
+  (125 sondes à 8 par image : 16 images au moins), exposée par `stats().maxProbeAge`.
+- `convergencePasses` : combien de fois chaque sonde est recapturée après un changement, pour que les rebonds et l'hystérésis
+  se stabilisent. 0 le déduit (72 passages à l'hystérésis 0,85 ; 20 à 0,5 ; 8 à 0).
+- `GiFeature::stats()` : `updating`, `pendingProbes`, `largestProbeGap` et `wakeups` disent où en est le plugin.
+
+## Comment ça marche
+
+- **Signature de scène** (*scene signature*) : à chaque image, le renderer calcule un petit résumé de ce que lisent les captures :
+  un nombre par dessin capté (tampons, transformation, matériau, ombres reçues, lueur), un par lumière, l'ambiante, et des
+  compteurs de révision (`lightingRevision`) pour l'IBL et les ombres. C'est la nouvelle interface `RenderFeature::observeScene`
+  (ajout d'architecture accepté par l'auteur, A136).
+- **Réveil** : si le résumé change, une phase s'ouvre. Les sondes sont recapturées quelques-unes par image, les plus proches de
+  la caméra d'abord, jusqu'à ce que chacune ait été capturée `convergencePasses` fois ; puis chaque sonde de reflet une fois.
+- **Sommeil** : la phase finie, le plugin ne dépose plus aucune passe `gi.*` dans l'image. Rien n'est capturé jusqu'au
+  prochain changement.
+- **Ce qui ne réveille pas** : la caméra qui bouge ou tourne (même en rendu relatif à la caméra), un réglage réappliqué avec
+  les mêmes valeurs, un réglage de budget (`probesPerFrame`, `maxProbeAge`…). Les compteurs ne comptent que de vrais changements
+  ; `setSettings` ne réveille que si l'image convergée change.
+- **Ce qui réveille** : une lumière ou l'ambiante qui change, un objet capté qui bouge ou change de matériau ou de lueur
+  (`setGlow`), l'environnement de l'IBL, les réglages des ombres, `setVolume`, `invalidate()`.
+
+Le cuiseur d'éclairage précalculé de L7 reste en mode continu et dans l'ordre tour à tour : ses octets ne changent pas.
+
+## Avant et après
+
+Pas de capture d'écran pour ce lot : l'image convergée est la même dans les deux modes, et c'est précisément ce que les tests
+mesurent. Dans une scène de 27 sondes avec une sonde de reflet, après 100 images, le mode `kOnChange` et le mode `kContinuous`
+diffèrent d'**au plus 1/255** sur toute l'image (seuil du test : 3). Le gain n'est pas visible : il se lit dans le coût.
+
+## Performances
+
+Le gain se lit en **coût GPU par image** dans une scène qui ne bouge plus. Mode continu (L6) : chaque image paie les captures.
+Mode au changement : une phase de mise à jour après le changement, puis zéro.
+
+<Mesures
+  gpu="Intel Arc (Mesa 26.1.6, Xe KMD), release"
+  resolution="125 sondes, 8 par image × six vues de 16 × 16, une sonde de reflet, 6 dessins, 8 passages par sonde"
+  methode="minuteries GPU du profileur, captures + projection + reflet, moyenne par image sur la phase ; 30 images pour la scène immobile"
+  source="docs/STATUS.md, M10 lot L6b (cas « GI M10-L6b GPU cost », relance du 2026-12-11 consignée sur la même ligne)"
+  partage
+>
+
+| Situation | Vulkan | OpenGL |
+| --- | --- | --- |
+| Au changement, pendant la phase (126 images) | 1,95 ms par image | 7,8 à 10,6 ms par image |
+| Au changement, scène immobile (30 images) | **0 passe `gi.*`, 0 ms** | **0 passe `gi.*`, 0 ms** |
+
+</Mesures>
+
+Le mode continu paie des captures à chaque image et pour toujours (son coût, mesuré par le cas « GI GPU cost » de L6, n'est pas
+celui d'une phase : la phase ajoute le reflet et son préfiltrage) ; le mode au changement ne paie que pendant la phase, puis plus rien. Sur cette mesure, une phase de 126 images (environ 2 s à 60 images/s) coûte environ 250 ms de GPU
+sous Vulkan (126 × 1,95 ms) ; ensuite, la scène immobile ne coûte rien, quelle que soit sa durée. Les valeurs de L6 à budget
+égal, sur ce GPU au repos, étaient différentes (2,4 ms Vulkan, au-dessus des 1,95 ms ci-dessus, et 6 ms OpenGL, en dessous) : les
+chiffres ci-dessus ont été pris pendant que d'autres travaux tournaient, donc indicatifs (la première mesure du lot, plus
+chargée, donnait 8,6 à 9,8 ms Vulkan et 13 à 20 ms OpenGL).
+
+**Vitesse de convergence** (nombre d'images avant de se rendormir) :
+
+| Cas | Images pour converger |
+| --- | --- |
+| 27 sondes, 16 par image, 20 passages par sonde, premier calcul | 40 images |
+| Même scène, une lumière déplacée | 39 images |
+| 125 sondes, 8 par image, 8 passages par sonde | 126 images |
+
+Le nombre de passages par défaut est déduit de l'hystérésis (72 à 0,85) : avec les réglages par défaut, une grille de 125 sondes à
+8 par image demande donc environ 1125 images (125 sondes × 72 passages / 8 par image, plus le reflet : les passages s'enchaînent
+sans attendre la fin d'une image, comme les 126 images du tableau ; 19 s à 60 images/s) avant de se rendormir (G997). Réduire `convergencePasses` ou
+monter `probesPerFrame` raccourcit la phase.
+
+**Écart avec le mode continu** : sur la scène de 27 sondes, après 100 images, la plus grande différence sur toute l'image est de
+**1/255**, aussi bien sous Vulkan que sous OpenGL (seuil du test : 3). Les deux modes affichent donc la même image convergée ;
+c'est pourquoi aucune capture « avant et après » n'illustre ce lot.
+
+## Limites
+
+- Les dessins non captés (instances, foules, `ObjectSet`, chemin GPU-driven) n'entrent pas dans le résumé : une instance qui
+  bouge ne réveille pas les sondes, même si son ombre tombe sur un objet capté (G995). Remède : `invalidate()`.
+- Les captures lisent les ombres vues de la caméra de leur dernière phase : la caméra n'entre pas dans le résumé (G996).
+- Un changement relance **toute** la grille : pas d'invalidation fine par sonde (G995, qui regroupe les deux limites du résumé). Une scène qui bouge tout le temps est
+  mieux servie par `kContinuous`.
+- Convergence longue avec l'hystérésis par défaut : 72 passages estimés avec un albédo moyen de 0,5 (G997).
+- L'ordre des sondes dépend du trajet de la caméra pendant une phase, pas l'image convergée (G998).
+- L'API simple garde les défauts du moteur, sans réglage de ces options (G999).
+- Plusieurs grilles (volumes manuels plus cascades autour de la caméra) : design décidé par l'auteur, pour M10 bis (G966).
+- Vérifié sous Linux (Intel Arc, Mesa, OpenGL et Vulkan) ; coût mesuré sur un GPU partagé.
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md) (G995 à G999, et G960 à G966 mis à jour).
+Guide : [Éclairage global](/guides/rendu-3d/eclairage-global/), section « Quand les sondes se mettent à jour ».
+
+## Revue de la PR
+
+Les relectures ont corrigé quatre choses, chacune avec un test : `maxProbeAge` est borné à 65 535 (tampon et boucle bornés par le
+nombre de sondes) ; les setters de l'IBL et des ombres n'avancent leur compteur que si une valeur change (sinon un programme qui
+réapplique ses réglages à chaque image empêchait le sommeil) ; le résumé ne hache plus les push constants du dessin (une position
+relative à la caméra aurait tout réveillé) mais le mot `info` du bloc du modèle, ce qui fait qu'un `setGlow` réveille de nouveau les
+sondes ; `setSettings` ne réveille que si un réglage qui change l'image convergée change. La CI a aussi attrapé une lecture de
+mémoire libérée dans un test (ASan).
+
+## Preuves
+
+Suite `renderer/gi/scheduler` (sans GPU : ordre de L6, priorité caméra, âge maximum tenu sur 3000 images, phases et sommeil) ;
+suite `renderer/gi/gpu` (OpenGL et Vulkan : cas « GI M10-L6b on change », « camera priority », « GPU cost » ; relevés de la
+caméra, réglages réappliqués, `setGlow`) ; `tests/app/simple_gi_tests.cpp` (« M10-L6b enableGlobalIllumination »).
+`-tc='*L6b*'` : 7 cas verts. Détail : `docs/STATUS.md`, « M10 lot L6b ».

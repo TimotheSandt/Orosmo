@@ -6,6 +6,7 @@
 
 #include <orosmo/anim/animated_model.hpp>
 #include <orosmo/app/scene_render_system.hpp>
+#include <orosmo/assets/lightmap_uv.hpp>
 #include <orosmo/assets/model.hpp>
 #include <orosmo/assets/model_loader.hpp>
 #include <orosmo/assets/object_open.hpp>
@@ -996,7 +997,7 @@ void Game::pumpPreparations()
             q.making = "warm-up";
             q.steps.emplace_back([this, &q] {
                 // The meshes of the shapes and their pipelines (`setWarmUp`, API-26) : made now, the scene takes them.
-                if (warmUp_ && app_->scene().aovShaderDefines().empty())
+                if (warmUp_ && !shapesAlone())
                 {
                     for (const int kind : {0, 1, 2})
                         if (!(q.made->units[static_cast<std::size_t>(kind)] = buildShapeMesh(kind, Vec3{1.0f}, glm::vec4(1.0f), true)).valid())
@@ -1584,6 +1585,30 @@ orosmo::core::Result<ModelHandle> Game::modelFromFile(Scene &owner, const std::f
         }
     ++loads_.fromFiles;
     return app_->loadAnimatedModel(file);
+}
+
+orosmo::core::Result<ModelHandle> Game::modelWithLightmapUvs(as::Model data, const std::string &name)
+{
+    if (!data.skins.empty() || !data.animations.empty())
+        LOG_WARNING("model ", name, ": generateLightmapUvs is ignored for an animated model (a skin or an animation) : lightmaps are for static objects");
+    else if (auto made = as::generateModelLightmapUvs(data, {}, "model " + name); !made) // primitive refusée : un avertissement
+        LOG_WARNING("model ", name, ": generateLightmapUvs: ", made.error().message, " (the model keeps the lightmap UVs it has)");
+    return app_->addAnimatedModel(std::move(data));
+}
+
+orosmo::core::Result<ModelHandle> Game::modelWithLightmapUvs(Scene &owner, const std::filesystem::path &file)
+{
+    if (owner.prepared_)
+        if (const auto found = owner.prepared_->models.find(file.generic_string()); found != owner.prepared_->models.end() && found->second)
+        {
+            ++loads_.fromPreparation; // read in advance ; the one made in advance (without these UVs) is not taken
+            return modelWithLightmapUvs(as::Model(*found->second), file.generic_string());
+        }
+    ++loads_.fromFiles;
+    auto read = as::loadGltf(file);
+    if (!read)
+        return std::unexpected(read.error());
+    return modelWithLightmapUvs(std::move(*read), file.generic_string());
 }
 
 std::shared_ptr<const as::LoadedObject> Game::preparedObject(Scene &owner, const std::string &name)

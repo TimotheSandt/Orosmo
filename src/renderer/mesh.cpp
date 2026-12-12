@@ -19,20 +19,28 @@ namespace orosmo::renderer
 
 namespace
 {
-// Bloc ModelBlock de shaders/rhi/mesh.vert (std140) : trois mat4 de 64 octets (modèle, normales, modèle précédent) puis un uvec4.
+// Bloc ModelBlock de shaders/rhi/mesh.vert (std140) : trois mat4 de 64 octets (modèle, normales, modèle précédent), un uvec4 puis
+// un vec4 (M10 L7c-6).
 struct ModelBlock
 {
     glm::mat4 model;
     glm::mat4 normalMatrix;
     glm::mat4 prevModel;
-    glm::uvec4 info; // x : identifiant d'objet ; y : réglages d'ombre (kNoReceiveBit) ; z, w : lueur (API-40, demi-flottants r g, b a)
+    // x : identifiant d'objet ; y : réglages d'ombre (kNoReceiveBit), surface (M10 L3), page de lightmap + 1 dans les bits 24 à 31
+    // (M10 L7c-6) ; z, w : lueur (API-40, demi-flottants r g, b a)
+    glm::uvec4 info;
+    glm::vec4 lightmapScaleOffset; // M10 L7c-6 : UV de la page = UV2 × xy + zw
 };
 constexpr std::uint32_t kNoReceiveBit = 1u; // shadow_receiver.glsl : le dessin ne reçoit pas d'ombre (API-24)
+constexpr std::uint32_t kSurfaceBit = 2u;   // M10 L3 : rugosité (bits 8 à 15) et métal (bits 16 à 23) réglés (mesh.frag, AOV)
 static_assert(sizeof(glm::mat4) == 64);
 static_assert(offsetof(ModelBlock, model) == 0);
 static_assert(offsetof(ModelBlock, normalMatrix) == 64);
-static_assert(offsetof(ModelBlock, prevModel) == 128 && offsetof(ModelBlock, info) == 192);
-static_assert(sizeof(ModelBlock) == 208 && sizeof(ModelBlock) == Mesh::kModelBlockSize);
+static_assert(offsetof(ModelBlock, prevModel) == 128 && offsetof(ModelBlock, info) == Mesh::kModelBlockInfoOffset);
+constexpr std::uint32_t kLightmapPageShift = 24; // M10 L7c-6 : page + 1 sur 8 bits (lightmap.glsl)
+static_assert(offsetof(ModelBlock, lightmapScaleOffset) == 208);
+static_assert(sizeof(ModelBlock) == 224 && sizeof(ModelBlock) == Mesh::kModelBlockSize);
+static_assert(Mesh::kMaxLightmapPages == 255, "page + 1 tient sur 8 bits");
 } // namespace
 
 
@@ -139,6 +147,26 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
         }
         mesh.instanceBuffer_ = std::move(*inst);
     }
+    if (!data.lightmapUvs.empty())
+    {
+        // M10 L7c-1 : second flux (UV2), une paire par sommet ; l'emplacement 11 ne doit pas être pris par un autre attribut.
+        if (data.lightmapUvs.size() != vertexCount * 2)
+        {
+            return makeError(ErrorCode::kInvalidArgument, "Mesh::create: lightmapUvs needs 2 floats per vertex (" + std::to_string(data.lightmapUvs.size()) +
+                                                              " for " + std::to_string(vertexCount) + " vertices, " + data.name + ")");
+        }
+        if (std::ranges::any_of(mesh.attributes_, [](const rhi::VertexAttribute &a) { return a.location == kLightmapUvLocation; }))
+        {
+            return makeError(ErrorCode::kInvalidArgument, "Mesh::create: location " + std::to_string(kLightmapUvLocation) +
+                                                              " is used by an attribute and by lightmapUvs (" + data.name + ")");
+        }
+        auto uv2 = makeBuffer(rhi::BufferUsage::kVertex, std::as_bytes(std::span(data.lightmapUvs)), ".lightmapUvs");
+        if (!uv2)
+        {
+            return std::unexpected(uv2.error());
+        }
+        mesh.lightmapUvBuffer_ = std::move(*uv2);
+    }
     // Bloc ModelBlock de mesh.vert (std140) : matrice du modèle puis matrice des normales (inverse transposée, en mat4).
     rhi::BufferDesc md;
     md.size = sizeof(ModelBlock);
@@ -168,6 +196,25 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
             const float *p = data.vertices.data() + v * floats;
             mesh.localBounds_.merge(Aabb{{p[0], p[1], p[2]}, {p[0], p[1], p[2]}});
         }
+        // M10 L5 : aire des triangles (indexés, sinon sommets pris trois par trois) ; un index hors limites est ignoré.
+        const auto corner = [&](std::size_t v)
+        {
+            const float *q = data.vertices.data() + v * floats;
+            return glm::dvec3(q[0], q[1], q[2]);
+        };
+        const std::size_t corners = data.indices.empty() ? vertexCount : data.indices.size();
+        double area = 0.0;
+        for (std::size_t t = 0; t + 2 < corners; t += 3)
+        {
+            const std::size_t a = data.indices.empty() ? t : data.indices[t];
+            const std::size_t b = data.indices.empty() ? t + 1 : data.indices[t + 1];
+            const std::size_t c = data.indices.empty() ? t + 2 : data.indices[t + 2];
+            if (a < vertexCount && b < vertexCount && c < vertexCount)
+            {
+                area += 0.5 * glm::length(glm::cross(corner(b) - corner(a), corner(c) - corner(a)));
+            }
+        }
+        mesh.localArea_ = static_cast<float>(area);
     }
     mesh.device_ = &device;
     if (auto r = mesh.uploadTransform(); !r)
@@ -175,6 +222,16 @@ core::Result<Mesh> Mesh::create(rhi::Device &device, const MeshData &data)
         return std::unexpected(r.error());
     }
     return mesh;
+}
+
+rhi::VertexBufferLayout Mesh::lightmapUvLayout() noexcept
+{
+    return {.binding = kLightmapUvBinding, .stride = 2 * sizeof(float), .stepRate = rhi::VertexStepRate::kVertex};
+}
+
+rhi::VertexAttribute Mesh::lightmapUvAttribute() noexcept
+{
+    return {.location = kLightmapUvLocation, .binding = kLightmapUvBinding, .format = rhi::VertexFormat::kFloat2, .offset = 0};
 }
 
 glm::mat4 Mesh::modelMatrix() const
@@ -246,7 +303,9 @@ core::Result<> Mesh::prepareTransform(const glm::vec3 &origin, const TransformHi
     }
     // Les normales se transforment par l'inverse transposée de la partie 3x3 (juste aussi avec une échelle non uniforme) ; calculée
     // une fois par objet ici plutôt qu'à chaque sommet. Matrice non inversible (échelle nulle) : identité, la normale est inutile.
-    ModelBlock block{world, glm::mat4(1.0f), world, glm::uvec4(objectId_, receivesShadows_ ? 0u : kNoReceiveBit, glowPacked_[0], glowPacked_[1])};
+    ModelBlock block{world, glm::mat4(1.0f), world, glm::uvec4(objectId_, (receivesShadows_ ? 0u : kNoReceiveBit) | surfaceBits_ | (lightmapPage_ << kLightmapPageShift),
+                                glowPacked_[0], glowPacked_[1]),
+                     lightmapScaleOffset_};
     block.model[3] -= glm::vec4(origin, 0.0f); // translation relative à `origin` (0 : repère monde)
     block.prevModel = block.model;
     if (history.frame != 0)
@@ -267,6 +326,32 @@ core::Result<> Mesh::prepareTransform(const glm::vec3 &origin, const TransformHi
     uploadedPreviousWorld_ = history.frame != 0 ? slot.previousWorld : world;
     uploadedPreviousOrigin_ = history.previousOrigin;
     return {};
+}
+
+void Mesh::setLightmap(std::uint32_t page, const glm::vec4 &scaleOffset) noexcept
+{
+    const bool finite = std::isfinite(scaleOffset.x) && std::isfinite(scaleOffset.y) && std::isfinite(scaleOffset.z) && std::isfinite(scaleOffset.w);
+    if (page >= kMaxLightmapPages || !finite)
+    {
+        clearLightmap();
+        return;
+    }
+    if (lightmapPage_ != page + 1 || lightmapScaleOffset_ != scaleOffset)
+    {
+        lightmapPage_ = page + 1;
+        lightmapScaleOffset_ = scaleOffset;
+        transformDirty_ = true; // la lightmap voyage dans le bloc du modèle
+    }
+}
+
+void Mesh::clearLightmap() noexcept
+{
+    if (lightmapPage_ != 0)
+    {
+        lightmapPage_ = 0;
+        lightmapScaleOffset_ = glm::vec4(1.0f, 1.0f, 0.0f, 0.0f);
+        transformDirty_ = true;
+    }
 }
 
 void Mesh::setHistorySlot(std::uint32_t slot)
@@ -358,6 +443,35 @@ void Mesh::setGlow(const glm::vec4 &glow) noexcept
     transformDirty_ = true; // la lueur voyage dans le bloc du modèle
 }
 
+void Mesh::setSurface(float roughness, float metallic) noexcept
+{
+    const auto quantize = [](float v) { return static_cast<std::uint32_t>(std::lround(std::clamp(std::isfinite(v) ? v : 0.0f, 0.0f, 1.0f) * 255.0f)); };
+    const std::uint32_t bits = kSurfaceBit | (quantize(roughness) << 8) | (quantize(metallic) << 16);
+    if (bits != surfaceBits_)
+    {
+        surfaceBits_ = bits;
+        transformDirty_ = true; // voyage dans le bloc du modèle
+    }
+}
+
+void Mesh::clearSurface() noexcept
+{
+    if (surfaceBits_ != 0)
+    {
+        surfaceBits_ = 0;
+        transformDirty_ = true;
+    }
+}
+
+glm::vec2 Mesh::surface() const noexcept
+{
+    if (surfaceBits_ == 0)
+    {
+        return {0.5f, 0.0f};
+    }
+    return {static_cast<float>((surfaceBits_ >> 8) & 255u) / 255.0f, static_cast<float>((surfaceBits_ >> 16) & 255u) / 255.0f};
+}
+
 void Mesh::reset() noexcept
 {
     if (device_ != nullptr)
@@ -371,6 +485,7 @@ void Mesh::reset() noexcept
     vertexBuffer_.reset();
     indexBuffer_.reset();
     instanceBuffer_.reset();
+    lightmapUvBuffer_.reset();
     modelBuffer_.reset();
     modelGroup_ = {};
     textureGroup_ = {};
@@ -382,7 +497,9 @@ void Mesh::reset() noexcept
     instanceCount_ = 1;
     program_.reset();
     instancedProgram_.reset();
+    lightmapProgram_.reset();
     localBounds_ = Aabb::empty();
+    localArea_ = 0.0f;
     material_.reset();
     pushConstants_.clear();
     device_ = nullptr;
@@ -406,6 +523,7 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(vertexBuffer_, other.vertexBuffer_);
     std::swap(indexBuffer_, other.indexBuffer_);
     std::swap(instanceBuffer_, other.instanceBuffer_);
+    std::swap(lightmapUvBuffer_, other.lightmapUvBuffer_);
     std::swap(modelBuffer_, other.modelBuffer_);
     std::swap(modelGroup_, other.modelGroup_);
     std::swap(textureGroup_, other.textureGroup_);
@@ -417,7 +535,9 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(instanceCount_, other.instanceCount_);
     std::swap(program_, other.program_);
     std::swap(instancedProgram_, other.instancedProgram_);
+    std::swap(lightmapProgram_, other.lightmapProgram_);
     std::swap(localBounds_, other.localBounds_);
+    std::swap(localArea_, other.localArea_);
     std::swap(material_, other.material_);
     std::swap(pushConstants_, other.pushConstants_);
     std::swap(position_, other.position_);
@@ -439,6 +559,9 @@ void Mesh::swap(Mesh &other) noexcept
     std::swap(receivesShadows_, other.receivesShadows_);
     std::swap(glow_, other.glow_);
     std::swap(glowPacked_, other.glowPacked_);
+    std::swap(surfaceBits_, other.surfaceBits_);
+    std::swap(lightmapPage_, other.lightmapPage_);
+    std::swap(lightmapScaleOffset_, other.lightmapScaleOffset_);
     std::swap(aovMaterial_, other.aovMaterial_);
     std::swap(modelBlock_, other.modelBlock_);
 }

@@ -1,6 +1,10 @@
 name: CI
 
-# Pull requests, pushes to dev, manual runs. The release workflow (build-engine.yml) stays tag-only.
+# Pull requests, pushes to dev, manual runs. The release workflow (build-engine.yml) builds main and the tags.
+# Caches (chore/ci-vitesse, 2026-12-11): vcpkg pinned by vcpkg.json (builtin-baseline), one vcpkg archive entry per
+# dependency version, one ccache entry per branch and platform (.github/actions/ccache-save), entries of closed PRs and
+# deleted branches removed by cache-cleanup.yml, and the base branches (milestone/**, dev) warmed by cache-warmup.yml so that
+# the first run of a pull request already finds them.
 on:
   pull_request:
   push:
@@ -24,8 +28,15 @@ env:
   # (/usr/lib/ccache, libexec de Homebrew, lib/ccache/bin de MSYS2) : g++, gcc, c++ et cc passent par lui sans toucher aux Makefiles.
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_BASEDIR: ${{ github.workspace }}
-  CCACHE_MAXSIZE: 500M
+  # A full build of one job takes 35 to 300 MB compressed (2026-12-11) ; the limit keeps each entry under it with room for
+  # the objects of a few older versions (budget: docs/STATUS.md, section CI).
+  CCACHE_MAXSIZE: 400M
   CCACHE_COMPRESS: "true"
+  # Mesa's shader cache (kept from run to run by the test jobs) stays small.
+  MESA_SHADER_CACHE_MAX_SIZE: 300M
+  # Cases that only MEASURE a cost take fewer pictures (tests::fastTests, tests/support/test_support.hpp); what they check
+  # does not change.
+  OROSMO_TEST_FAST: "1"
 
 jobs:
   # ── Plan: do not repeat a run that already exists ────────────────────────────────────────────────
@@ -51,11 +62,38 @@ jobs:
     outputs:
       skip: ${{ steps.decide.outputs.skip }}
       docs_only: ${{ steps.docs.outputs.docs_only }}
+      other_platforms: ${{ steps.matrix.outputs.other_platforms }}
+      arm64: ${{ steps.matrix.outputs.arm64 }}
+      test_parts: ${{ steps.matrix.outputs.test_parts }}
     steps:
       - uses: actions/checkout@v4
-        if: github.event_name != 'workflow_dispatch'
         with:
           fetch-depth: 0
+      # Matrices: the test parts (.github/test-parts.json, one partition for the Linux x64 tests and for ASan + UBSan,
+      # checked by tools/check_test_parts.py) and the Windows/macOS platforms. macOS x64 (Intel) runs on pushes to dev and
+      # manual runs only, not on pull requests (decision of 2026-12-11): main is covered by build-engine.yml, which builds
+      # the macOS x64 package at each push to main, and by the push run of dev, whose content main receives.
+      # Linux arm64 (job linux-arm64, ~35 min, the longest) runs on pull requests towards dev or main, pushes to dev and
+      # manual runs only, not on pull requests towards milestone/** or other branches (decision of 2026-12-11, G1087).
+      # Unlike macOS x64 it is a REQUIRED check of main (ruleset ci-verte): a job skipped by its `if:` reports "Success" and
+      # would satisfy that check without running (GitHub docs, "Using conditions to control job execution"), so it must
+      # really run on every pull request towards main: the test is on the base branch, not on the event alone.
+      - id: matrix
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          platforms='[{"name":"Windows x64 (MinGW)","os":"windows-latest","triplet":"x64-mingw-static"},{"name":"macOS arm64","os":"macos-latest","triplet":"arm64-osx"}]'
+          if [ "$EVENT" != pull_request ]; then
+            platforms=$(echo "$platforms" | jq -c '. + [{"name":"macOS x64","os":"macos-15-intel","triplet":"x64-osx"}]')
+          fi
+          arm64=true
+          if [ "$EVENT" = pull_request ] && [ "$BASE_REF" != main ] && [ "$BASE_REF" != dev ]; then arm64=false; fi
+          echo "arm64=$arm64" >> "$GITHUB_OUTPUT"
+          echo "linux arm64: $arm64 ($EVENT, base '${BASE_REF}')"
+          echo "other_platforms=$platforms" >> "$GITHUB_OUTPUT"
+          echo "test_parts=$(jq -c . .github/test-parts.json)" >> "$GITHUB_OUTPUT"
+          echo "platforms: $platforms"
       - id: docs
         env:
           EVENT: ${{ github.event_name }}
@@ -121,12 +159,22 @@ jobs:
       - name: Repository checks
         run: sh tools/check-repo.sh
 
-  # ── Linux : reference platform. apt for everything it has, vcpkg for glad (v1) and msdfgen. ──
+  # ── Linux x64 : reference platform. apt for everything it has, vcpkg for the rest (.github/actions/linux-deps). ──
+  # Four jobs (chore/ci-vitesse, 2026-12-11; the tests took 35 of the 51 minutes of the single job) :
+  #   linux              build debug -Werror, repository checks, cui, captures, end to end ;
+  #   linux-tests-build  builds the test executable ONCE (release, like `make demo-test`) and uploads it with what it reads ;
+  #   linux-tests        the test parts of .github/test-parts.json, in parallel, each running the downloaded executable
+  #                      (nothing is compiled again) ;
+  #   linux-ok           keeps the name that the rulesets require (docs/06 §5) and is green only if the three others are.
   linux:
-    name: Linux x64 (build, tests, checks, capture)
+    name: Linux x64 (build, checks, capture)
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write   # replace this branch's ccache entry (.github/actions/ccache-save)
     steps:
       - uses: actions/checkout@v4
 
@@ -144,72 +192,14 @@ jobs:
           key: cargo-linux-${{ hashFiles('tools/Cargo.lock') }}
           restore-keys: cargo-linux-
 
-      # .deb gardés d'un run à l'autre : le miroir d'Ubuntu descend parfois à 30 ko/s (29 min pour 55 Mo, 2026-12-08).
-      - name: Restore apt archives
-        id: apt-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: .apt-archives
-          key: apt-linux-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
-          restore-keys: apt-linux-${{ runner.arch }}-
-      - name: Install system packages (apt)
-        run: |
-          mkdir -p .apt-archives/partial
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$PWD/.apt-archives" -o APT::Keep-Downloaded-Packages=true \
-            build-essential cmake python3 pkg-config curl zip unzip tar git \
-            autoconf autoconf-archive automake libtool \
-            libwayland-dev libxkbcommon-dev wayland-protocols libglm-dev libstb-dev libshaderc-dev glslc doctest-dev \
-            libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
-            libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
-            xvfb libgl1-mesa-dri mesa-vulkan-drivers ccache
-      - name: Prepare apt archives for the cache
-        if: steps.apt-cache.outputs.cache-hit != 'true'
-        run: sudo chown -R "$(id -u):$(id -g)" .apt-archives && rm -f .apt-archives/lock
-      - name: Save apt archives (cache)
-        if: steps.apt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: .apt-archives
-          key: apt-linux-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
-
-      - name: Bootstrap vcpkg
-        run: |
-          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" --depth=1
-          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
-
-      - name: Restore vcpkg archives
-        id: vcpkg-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: .vcpkg-archives
-          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
-          restore-keys: |
-            vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-
-            vcpkg-archives-linux-
-
-      # Manifest mode: vcpkg.json lists glad and msdfgen (core only, no skia); the other packages come from apt on Linux.
-      - name: Install glad and msdfgen (vcpkg, vcpkg.json)
-        run: |
-          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
-          "$VCPKG_ROOT/vcpkg" install
-
-      - name: Save vcpkg archives
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: .vcpkg-archives
-          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
-
-      - name: Link dependencies (apt + vcpkg)
-        run: sh tools/setup-linux-deps.sh
+      - uses: ./.github/actions/linux-deps
 
       - name: Restore ccache
+        id: ccache-restore
         uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: ccache-linux-x64-${{ github.run_id }}
-          restore-keys: ccache-linux-x64-
+          key: ccache-linux-x64
 
       - name: Enable ccache
         run: |
@@ -226,10 +216,8 @@ jobs:
           python3 tools/check_game_static.py             # GAME-02 (A79 L5) : bibliothèque de jeu sans état (.data/.bss/TLS)
 
       - name: Build (debug, -Werror)
+        id: build
         run: make -j"$(nproc)" all-debug
-
-      - name: Tests
-        run: LIBGL_ALWAYS_SOFTWARE=1 ENGINE_TEST_REQUIRE_GPU=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test
 
       - name: Interface language compiler (UI-11; cargo test + invalid inputs + C++ errors mapped to the .cui)
         run: make cui-test
@@ -265,12 +253,13 @@ jobs:
         if: always()
         run: ccache --show-stats
 
+      # ccache-save deletes the branch's entry before saving it: never after a cancel (a newer push cancels this run), never
+      # after a failed compilation; failed tests still save it (revuo review of PR #94). Same rule in every job below.
       - name: Save ccache
-        if: always()
-        uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome == 'success' }}
+        uses: ./.github/actions/ccache-save
         with:
-          path: .ccache
-          key: ccache-linux-x64-${{ github.run_id }}
+          key: ccache-linux-x64
 
       - name: Upload capture
         uses: actions/upload-artifact@v4
@@ -281,16 +270,168 @@ jobs:
             build/demo-capture/*/*.png
           retention-days: 7
 
+  # Test executable, built once (release, like `make demo-test`; TEST_ARGS=--no-run=true builds everything `make test` needs,
+  # runs the static game test, and runs no test case). The archive holds what the tests read at run time below apps/demo/
+  # (bin/, the engine synced in orosmo/ with its shaders and tools, Generated/), with the dates of the files kept: the parts
+  # launch the executable directly, never make, so nothing is compiled again.
+  linux-tests-build:
+    name: Linux x64 (tests build)
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write   # replace this branch's ccache entry
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # branch stable, pinned: the branch moves
+        with:
+          toolchain: stable
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/cargo-tools
+          key: cargo-linux-${{ hashFiles('tools/Cargo.lock') }}
+          restore-keys: cargo-linux-
+      - uses: ./.github/actions/linux-deps
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-linux-x64-tests
+      - name: Enable ccache
+        run: |
+          echo "/usr/lib/ccache" >> "$GITHUB_PATH"
+          ccache --zero-stats
+      - name: Build the tests (release)
+        id: build
+        run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test TEST_ARGS=--no-run=true
+      - name: Every test case is in exactly one part (.github/test-parts.json)
+        run: python3 tools/check_test_parts.py --tests apps/demo/bin/tests/tests
+      - name: Pack the tests
+        run: sh tools/ci-pack-tests.sh tests-linux-x64.tar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tests-linux-x64
+          path: tests-linux-x64.tar
+          retention-days: 1
+          compression-level: 1
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats
+      - name: Save ccache
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome == 'success' }}
+        uses: ./.github/actions/ccache-save
+        with:
+          key: ccache-linux-x64-tests
+
+  # timeout-minutes (revue revuo de la PR #94) : un processus de tests qui ne rend pas la main (ASan qui abandonne sous
+  # xvfb-run) occupait le job jusqu'aux 360 min par défaut. Environ deux fois la plus longue durée notée (docs/STATUS.md, « CI :
+  # vitesse ») : parties Linux 30, parties ASan 45 (7 à 19 min), compilations seules et TSan 60 (22 min à froid), arm64 90
+  # (49,5 min à froid, ~35 avec les caches), Windows et macOS 100 (47 et 52 min à froid, vcpkg compris).
+  linux-tests:
+    name: Linux x64 (tests, ${{ matrix.part }})
+    needs: [plan, linux-tests-build]
+    if: ${{ !cancelled() && needs.linux-tests-build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write   # replace this branch's shader cache entry
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.test_parts) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-deps
+        with:
+          vcpkg: "false"
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests-linux-x64
+      - name: Unpack the tests
+        run: tar -xf tests-linux-x64.tar && rm tests-linux-x64.tar
+      # Shader caches kept from run to run (one entry per part and per branch): Mesa's (llvmpipe and lavapipe compile every
+      # shader with LLVM) and the engine's (SPIR-V, Vulkan pipelines, in the user data folder). Measured on API-34
+      # (2026-12-11, lavapipe): 96 s cold, 71 s warm. Nothing the tests check depends on them (a stale entry is recompiled).
+      # llvmpipe and lavapipe cache JIT machine code built for the CPU of the runner that wrote it: a cache restored on a runner
+      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). The key
+      # therefore carries a hash of the CPU flags (G1131).
+      - name: CPU identity (shader cache key)
+        id: cpu
+        # Also prints the CPU model in the job log, so a crash tied to one runner type can be spotted (G1158).
+        run: |
+          line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo)
+          grep -m4 -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo || true
+          printf '%s\n' "$line"
+          echo "id=$(printf '%s' "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - name: Restore shader caches
+        id: shader-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cache/mesa_shader_cache
+            ~/.cache/mesa_shader_cache_db
+            ~/.local/share/Orosmo
+          key: gpu-shaders-x64-${{ matrix.id }}-${{ steps.cpu.outputs.id }}
+      - name: Tests (${{ matrix.part }})
+        working-directory: apps/demo
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          ENGINE_TEST_REQUIRE_GPU: "1"
+          TEST_ARGS: ${{ matrix.args }}
+        # TEST_ARGS is split on spaces on purpose (several doctest options; the filters contain no space), without glob expansion.
+        run: |
+          set -f
+          # shellcheck disable=SC2086
+          xvfb-run -a -s "-screen 0 1280x720x24" ./bin/tests/tests $TEST_ARGS --duration=true
+      - name: Save shader caches
+        if: ${{ !cancelled() && steps.shader-cache.outcome == 'success' }}
+        uses: ./.github/actions/ccache-save
+        with:
+          key: gpu-shaders-x64-${{ matrix.id }}-${{ steps.cpu.outputs.id }}
+          path: |
+            ~/.cache/mesa_shader_cache
+            ~/.cache/mesa_shader_cache_db
+            ~/.local/share/Orosmo
+
+  linux-ok:
+    name: Linux x64 (build, tests, checks, capture)
+    needs: [plan, linux, linux-tests-build, linux-tests]
+    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Build, checks, capture and every test part are green
+        env:
+          BUILD: ${{ needs.linux.result }}
+          TESTS_BUILD: ${{ needs.linux-tests-build.result }}
+          TESTS: ${{ needs.linux-tests.result }}
+        run: |
+          echo "build, checks, capture: $BUILD ; tests build: $TESTS_BUILD ; test parts: $TESTS"
+          test "$BUILD" = success && test "$TESTS_BUILD" = success && test "$TESTS" = success
+
   # ── Linux arm64 (ubuntu-24.04-arm) ────────────────────────────────────────────────────────
   # Bloquant (comme Linux x64) depuis le 2026-11-21 : plusieurs runs verts, avertissements en erreur (-Werror).
-  # vcpkg has no prebuilt tools for arm64 Linux: VCPKG_FORCE_SYSTEM_BINARIES=1 makes it use the system cmake and ninja.
+  # Seulement vers dev et main (décision du 2026-12-11, G1087 ; sortie `arm64` de `plan`) : PR vers dev ou main, push sur dev,
+  # lancement manuel. Les PR vers un jalon le sautent (le job sauté s'affiche vert, sans exécuter) ; la PR jalon → dev le
+  # lance. Contrôle REQUIS du ruleset ci-verte de main : le nom ne change pas, et une PR vers main l'exécute (un job sauté par
+  # `if:` compterait comme réussi), sauf `skip` (contenu d'un push dev réussi) et docs seules ; base changée après coup : fermer
+  # puis rouvrir la PR (G1130). Pas de push sur main ici : build-engine.yml y construit le paquet arm64.
   linux-arm64:
     name: Linux arm64 (build, tests)
     needs: plan
-    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
+    if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' && needs.plan.outputs.arm64 != 'false' }}
     runs-on: ubuntu-24.04-arm
-    env:
-      VCPKG_FORCE_SYSTEM_BINARIES: "1"
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: write   # replace this branch's ccache entry
     steps:
       - uses: actions/checkout@v4
 
@@ -308,215 +449,199 @@ jobs:
           key: cargo-linux-arm64-${{ hashFiles('tools/Cargo.lock') }}
           restore-keys: cargo-linux-arm64-
 
-      # .deb gardés d'un run à l'autre : le miroir d'Ubuntu descend parfois à 30 ko/s (29 min pour 55 Mo, 2026-12-08).
-      - name: Restore apt archives
-        id: apt-cache
-        uses: actions/cache/restore@v4
+      - uses: ./.github/actions/linux-deps
         with:
-          path: .apt-archives
-          key: apt-linux-arm64-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
-          restore-keys: apt-linux-arm64-${{ runner.arch }}-
-      - name: Install system packages (apt)
-        run: |
-          mkdir -p .apt-archives/partial
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$PWD/.apt-archives" -o APT::Keep-Downloaded-Packages=true \
-            build-essential cmake ninja-build python3 pkg-config curl zip unzip tar git \
-            autoconf autoconf-archive automake libtool \
-            libwayland-dev libxkbcommon-dev wayland-protocols libglm-dev libstb-dev libshaderc-dev glslc doctest-dev \
-            libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
-            libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
-            xvfb libgl1-mesa-dri mesa-vulkan-drivers ccache
-      - name: Prepare apt archives for the cache
-        if: steps.apt-cache.outputs.cache-hit != 'true'
-        run: sudo chown -R "$(id -u):$(id -g)" .apt-archives && rm -f .apt-archives/lock
-      - name: Save apt archives (cache)
-        if: steps.apt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: .apt-archives
-          key: apt-linux-arm64-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
-
-      - name: Bootstrap vcpkg
-        run: |
-          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" --depth=1
-          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
-
-      - name: Restore vcpkg archives
-        uses: actions/cache/restore@v4
-        with:
-          path: .vcpkg-archives
-          key: vcpkg-archives-linux-arm64-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
-          restore-keys: |
-            vcpkg-archives-linux-arm64-${{ hashFiles('vcpkg.json') }}-
-            vcpkg-archives-linux-arm64-
-
-      - name: Install glad, msdfgen and nlohmann-json (vcpkg, vcpkg.json)
-        run: |
-          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
-          "$VCPKG_ROOT/vcpkg" install --triplet=arm64-linux
-
-      - name: Save vcpkg archives
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: .vcpkg-archives
-          key: vcpkg-archives-linux-arm64-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
-
-      - name: Link dependencies (apt + vcpkg)
-        run: TRIPLET=arm64-linux sh tools/setup-linux-deps.sh
+          triplet: arm64-linux
+          cache-id: linux-arm64
 
       - name: Restore ccache
+        id: ccache-restore
         uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: ccache-linux-arm64-${{ github.run_id }}
-          restore-keys: ccache-linux-arm64-
+          key: ccache-linux-arm64
 
       - name: Enable ccache
         run: |
           echo "/usr/lib/ccache" >> "$GITHUB_PATH"
           ccache --zero-stats
 
-      - name: Build (debug)
-        run: make -j"$(nproc)" all-debug
+      - name: Build (debug, then the tests)
+        id: build
+        run: |
+          make -j"$(nproc)" all-debug
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test TEST_ARGS=--no-run=true
+
+      # Shader caches kept from run to run (see the job linux-tests).
+      # llvmpipe and lavapipe cache JIT machine code built for the CPU of the runner that wrote it: a cache restored on a runner
+      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). The key
+      # therefore carries a hash of the CPU flags (G1131).
+      - name: CPU identity (shader cache key)
+        id: cpu
+        # Also prints the CPU model in the job log, so a crash tied to one runner type can be spotted (G1158).
+        run: |
+          line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo)
+          grep -m4 -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo || true
+          printf '%s\n' "$line"
+          echo "id=$(printf '%s' "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - name: Restore shader caches
+        id: shader-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cache/mesa_shader_cache
+            ~/.cache/mesa_shader_cache_db
+            ~/.local/share/Orosmo
+          key: gpu-shaders-arm64-${{ steps.cpu.outputs.id }}
 
       - name: Tests
-        run: LIBGL_ALWAYS_SOFTWARE=1 ENGINE_TEST_REQUIRE_GPU=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test
+        run: LIBGL_ALWAYS_SOFTWARE=1 ENGINE_TEST_REQUIRE_GPU=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test TEST_ARGS=--duration=true
 
       - name: ccache statistics
         if: always()
         run: ccache --show-stats
 
       - name: Save ccache
-        if: always()
-        uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome == 'success' }}
+        uses: ./.github/actions/ccache-save
         with:
-          path: .ccache
-          key: ccache-linux-arm64-${{ github.run_id }}
+          key: ccache-linux-arm64
+
+      - name: Save shader caches
+        if: ${{ !cancelled() && steps.shader-cache.outcome == 'success' }}
+        uses: ./.github/actions/ccache-save
+        with:
+          key: gpu-shaders-arm64-${{ steps.cpu.outputs.id }}
+          path: |
+            ~/.cache/mesa_shader_cache
+            ~/.cache/mesa_shader_cache_db
+            ~/.local/share/Orosmo
 
   # ── Sanitizers : ASan + UBSan on a clean tree (the flags are not part of the object dependencies) ──
-  # Four parts run in parallel (the tests took 46 minutes in one job, 25 of them for app/simple/gpu under ASan and Mesa's
-  # software rasterizers). The filters are complements of each other, so every test case runs in exactly one part, new suites
-  # and new API-nn cases included: renderer/* ; every other suite but app/simple/gpu ; app/simple/gpu without API-3x and
-  # API-4x ; app/simple/gpu, API-3x and API-4x. Times measured on 2026-12-08 (run 47982149009) : 15, 6, 14 and 11 minutes.
-  # The job `sanitizers` below keeps the name that the rulesets require (docs/06 §5) and is green only if every part is.
-  sanitizer-parts:
-    name: Linux x64 (ASan + UBSan, ${{ matrix.part }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - part: renderer
-            args: --test-suite=renderer/*
-          - part: other suites
-            args: --test-suite-exclude=renderer/*,app/simple/gpu
-          - part: simple API 1
-            args: --test-suite=app/simple/gpu --test-case-exclude=API-3*,API-4*
-          - part: simple API 2
-            args: --test-suite=app/simple/gpu --test-case=API-3*,API-4*
+  # Built ONCE (job `sanitizer-build`, 16 to 22 minutes of compilation that each of the four former parts repeated), then the
+  # parts of .github/test-parts.json run the downloaded executable in parallel. The parts are complements of each other, so
+  # every test case runs in exactly one part, new suites and new API-nn cases included (tools/check_test_parts.py fails the
+  # build otherwise). The job `sanitizers` below keeps the name that the rulesets require (docs/06 §5) and is green only if
+  # the build and every part are.
+  sanitizer-build:
+    name: Linux x64 (ASan + UBSan build)
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write   # replace this branch's ccache entry
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # branch stable, pinned: the branch moves
         with:
           toolchain: stable
-      # .deb gardés d'un run à l'autre : le miroir d'Ubuntu descend parfois à 30 ko/s (29 min pour 55 Mo, 2026-12-08).
-      - name: Restore apt archives
-        id: apt-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: .apt-archives
-          key: apt-sanitizer-parts-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
-          restore-keys: apt-sanitizer-parts-${{ runner.arch }}-
-      - name: Install system packages (apt)
-        run: |
-          mkdir -p .apt-archives/partial
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$PWD/.apt-archives" -o APT::Keep-Downloaded-Packages=true \
-            build-essential cmake python3 pkg-config curl zip unzip tar git \
-            autoconf autoconf-archive automake libtool \
-            libwayland-dev libxkbcommon-dev wayland-protocols libglm-dev libstb-dev libshaderc-dev glslc doctest-dev \
-            libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
-            libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
-            xvfb libgl1-mesa-dri mesa-vulkan-drivers ccache
-      - name: Prepare apt archives for the cache
-        if: steps.apt-cache.outputs.cache-hit != 'true'
-        run: sudo chown -R "$(id -u):$(id -g)" .apt-archives && rm -f .apt-archives/lock
-      - name: Save apt archives (cache)
-        if: steps.apt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: .apt-archives
-          key: apt-sanitizer-parts-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
-      - name: Bootstrap vcpkg
-        run: |
-          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" --depth=1
-          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
-      - name: Restore vcpkg archives
-        id: vcpkg-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: .vcpkg-archives
-          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
-          restore-keys: |
-            vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-
-            vcpkg-archives-linux-
-      - name: Install glad and msdfgen (vcpkg, vcpkg.json)
-        run: |
-          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
-          "$VCPKG_ROOT/vcpkg" install
-      - name: Save vcpkg archives
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: .vcpkg-archives
-          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
-      - name: Link dependencies
-        run: sh tools/setup-linux-deps.sh
-
+      - uses: ./.github/actions/linux-deps
       - name: Restore ccache
+        id: ccache-restore
         uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: ccache-linux-asan-${{ github.run_id }}
-          restore-keys: ccache-linux-asan-
-
+          key: ccache-linux-asan
       - name: Enable ccache
         run: |
           echo "/usr/lib/ccache" >> "$GITHUB_PATH"
           ccache --zero-stats
-      - name: Tests under ASan + UBSan
+      - name: Build the tests under ASan + UBSan
+        id: build
         env:
           ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
           UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
-        run: LIBGL_ALWAYS_SOFTWARE=1 ENGINE_TEST_REQUIRE_GPU=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test SANITIZE=address,undefined TEST_ARGS='${{ matrix.args }}'
-
+        run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" demo-test SANITIZE=address,undefined TEST_ARGS=--no-run=true
+      - name: Every test case is in exactly one part (.github/test-parts.json)
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+        run: python3 tools/check_test_parts.py --tests apps/demo/bin/tests/tests
+      - name: Pack the tests
+        run: sh tools/ci-pack-tests.sh tests-linux-asan.tar
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tests-linux-asan
+          path: tests-linux-asan.tar
+          retention-days: 1
+          compression-level: 1
       - name: ccache statistics
         if: always()
         run: ccache --show-stats
-
       - name: Save ccache
-        if: always()
-        uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome == 'success' }}
+        uses: ./.github/actions/ccache-save
         with:
-          path: .ccache
-          key: ccache-linux-asan-${{ github.run_id }}
+          key: ccache-linux-asan
+
+  sanitizer-parts:
+    name: Linux x64 (ASan + UBSan, ${{ matrix.part }})
+    needs: [plan, sanitizer-build]
+    if: ${{ !cancelled() && needs.sanitizer-build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.test_parts) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/linux-deps
+        with:
+          vcpkg: "false"
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests-linux-asan
+      - name: Unpack the tests
+        run: tar -xf tests-linux-asan.tar && rm tests-linux-asan.tar
+      # Same shaders as the Linux x64 parts: their caches are read, never saved here.
+      # llvmpipe and lavapipe cache JIT machine code built for the CPU of the runner that wrote it: a cache restored on a runner
+      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). The key
+      # therefore carries a hash of the CPU flags (G1131).
+      - name: CPU identity (shader cache key)
+        id: cpu
+        # Also prints the CPU model in the job log, so a crash tied to one runner type can be spotted (G1158).
+        run: |
+          line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo)
+          grep -m4 -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo || true
+          printf '%s\n' "$line"
+          echo "id=$(printf '%s' "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+      - name: Restore shader caches
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cache/mesa_shader_cache
+            ~/.cache/mesa_shader_cache_db
+            ~/.local/share/Orosmo
+          key: gpu-shaders-x64-${{ matrix.id }}-${{ steps.cpu.outputs.id }}
+      - name: Tests under ASan + UBSan (${{ matrix.part }})
+        working-directory: apps/demo
+        env:
+          ASAN_OPTIONS: detect_leaks=0:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          ENGINE_TEST_REQUIRE_GPU: "1"
+          TEST_ARGS: ${{ matrix.args }}
+        # TEST_ARGS is split on spaces on purpose (several doctest options; the filters contain no space), without glob expansion.
+        run: |
+          set -f
+          # shellcheck disable=SC2086
+          xvfb-run -a -s "-screen 0 1280x720x24" ./bin/tests/tests $TEST_ARGS --duration=true
 
   sanitizers:
     name: Linux x64 (ASan + UBSan tests)
-    needs: [plan, sanitizer-parts]
+    needs: [plan, sanitizer-build, sanitizer-parts]
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     steps:
-      - name: Every part is green
+      - name: The build and every part are green
         env:
+          BUILD: ${{ needs.sanitizer-build.result }}
           RESULT: ${{ needs.sanitizer-parts.result }}
         run: |
-          echo "ASan + UBSan parts: $RESULT"
-          test "$RESULT" = success
+          echo "ASan + UBSan build: $BUILD ; parts: $RESULT"
+          test "$BUILD" = success && test "$RESULT" = success
 
   # ── ThreadSanitizer (M8, A79 lot L1) : unit tests (no GPU, no window) under TSan, in a job of its own because TSan cannot be
   #    combined with ASan. Covers core::SpscQueue between two threads, TaskSystem, and later the simulation thread (lot L4). ──
@@ -525,64 +650,23 @@ jobs:
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write   # replace this branch's ccache entry
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # branch stable, pinned: the branch moves
         with:
           toolchain: stable
-      # .deb gardés d'un run à l'autre : le miroir d'Ubuntu descend parfois à 30 ko/s (29 min pour 55 Mo, 2026-12-08).
-      - name: Restore apt archives
-        id: apt-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: .apt-archives
-          key: apt-tsan-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
-          restore-keys: apt-tsan-${{ runner.arch }}-
-      - name: Install system packages (apt)
-        run: |
-          mkdir -p .apt-archives/partial
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends -o Dir::Cache::Archives="$PWD/.apt-archives" -o APT::Keep-Downloaded-Packages=true \
-            build-essential cmake python3 pkg-config curl zip unzip tar git \
-            autoconf autoconf-archive automake libtool \
-            libwayland-dev libxkbcommon-dev wayland-protocols libglm-dev libstb-dev libshaderc-dev glslc doctest-dev \
-            libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
-            libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
-            ccache
-      - name: Prepare apt archives for the cache
-        if: steps.apt-cache.outputs.cache-hit != 'true'
-        run: sudo chown -R "$(id -u):$(id -g)" .apt-archives && rm -f .apt-archives/lock
-      - name: Save apt archives (cache)
-        if: steps.apt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: .apt-archives
-          key: apt-tsan-${{ runner.arch }}-${{ hashFiles('.github/workflows/ci.yml') }}
-      - name: Bootstrap vcpkg
-        run: |
-          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" --depth=1
-          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
-      - name: Restore vcpkg archives
-        uses: actions/cache/restore@v4
-        with:
-          path: .vcpkg-archives
-          key: vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
-          restore-keys: |
-            vcpkg-archives-linux-${{ hashFiles('vcpkg.json') }}-
-            vcpkg-archives-linux-
-      - name: Install glad and msdfgen (vcpkg, vcpkg.json)
-        run: |
-          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
-          "$VCPKG_ROOT/vcpkg" install
-      - name: Link dependencies
-        run: sh tools/setup-linux-deps.sh
+      - uses: ./.github/actions/linux-deps
 
       - name: Restore ccache
+        id: ccache-restore
         uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: ccache-linux-tsan-${{ github.run_id }}
-          restore-keys: ccache-linux-tsan-
+          key: ccache-linux-tsan
 
       - name: Enable ccache
         run: |
@@ -593,6 +677,13 @@ jobs:
         run: sudo sysctl -w vm.mmap_rnd_bits=28
       # No display and no Vulkan driver on purpose, so that nothing reports races inside the uninstrumented Mesa and xcb
       # libraries. demo-test-unit sets ENGINE_TEST_NO_GPU=1: a test outside GPU_TEST_SUITES that creates a device fails.
+      - name: Build the tests under TSan
+        id: build
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+          VK_DRIVER_FILES: /nonexistent/icd.json
+          VK_ICD_FILENAMES: /nonexistent/icd.json
+        run: make -j"$(nproc)" demo-test SANITIZE=thread TEST_ARGS=--no-run=true
       - name: Unit tests under TSan
         env:
           TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
@@ -605,34 +696,29 @@ jobs:
         run: ccache --show-stats
 
       - name: Save ccache
-        if: always()
-        uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome == 'success' }}
+        uses: ./.github/actions/ccache-save
         with:
-          path: .ccache
-          key: ccache-linux-tsan-${{ github.run_id }}
+          key: ccache-linux-tsan
 
   # ── Windows and macOS: same entry points through vcpkg manifest mode. ─────────────────────
   # Bloquants depuis le 2026-11-21 (plusieurs runs verts sur les deux systèmes, e2e du paquet compris), avertissements en erreur.
+  # Platforms from `plan` : Windows x64 (MinGW) and macOS arm64 always ; macOS x64 (Intel) on pushes to dev and manual runs
+  # only (its libc++ lacks some C++ features that arm64 has, such as std::from_chars of floating types, G891 : dev finds them
+  # before main, whose release builds a macOS Intel package in build-engine.yml).
   other-platforms:
     name: ${{ matrix.name }} (build, tests)
     needs: plan
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      actions: write   # replace this branch's ccache entry
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - name: Windows x64 (MinGW)
-            os: windows-latest
-            triplet: x64-mingw-static
-          - name: macOS arm64
-            os: macos-latest
-            triplet: arm64-osx
-          # The release builds a macOS Intel package (build-engine.yml) : its libc++ lacks some C++ features that arm64 has
-          # (std::from_chars of floating types, G891), which only the build of main used to find.
-          - name: macOS x64
-            os: macos-15-intel
-            triplet: x64-osx
+        include: ${{ fromJSON(needs.plan.outputs.other_platforms) }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # branch stable, pinned: the branch moves
@@ -656,26 +742,22 @@ jobs:
 
       - name: Bootstrap vcpkg (Unix)
         if: runner.os != 'Windows'
-        run: |
-          git clone https://github.com/microsoft/vcpkg.git "$VCPKG_ROOT" --depth=1
-          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+        run: sh tools/vcpkg-bootstrap.sh "$VCPKG_ROOT"   # commit épinglé par vcpkg.json (builtin-baseline)
 
       - name: Bootstrap vcpkg (Windows)
         if: runner.os == 'Windows'
         shell: msys2 {0}
-        run: |
-          git clone https://github.com/microsoft/vcpkg.git /tmp/vcpkg --depth=1
-          /tmp/vcpkg/bootstrap-vcpkg.sh -disableMetrics
+        run: sh tools/vcpkg-bootstrap.sh /tmp/vcpkg   # commit épinglé par vcpkg.json (builtin-baseline)
 
+      # Same keys as .github/actions/linux-deps (one entry per dependency version, saved only on a miss after a
+      # successful install) and as build-engine.yml and cache-warmup.yml.
       - name: Restore vcpkg archives
         id: vcpkg-cache
         uses: actions/cache/restore@v4
         with:
           path: .vcpkg-archives
-          key: vcpkg-archives-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
-          restore-keys: |
-            vcpkg-archives-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}-
-            vcpkg-archives-${{ matrix.triplet }}-
+          key: vcpkg-archives-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}
+          restore-keys: vcpkg-archives-${{ matrix.triplet }}-
 
       - name: Install vcpkg dependencies (Unix)
         if: runner.os != 'Windows'
@@ -693,18 +775,18 @@ jobs:
             --x-install-root=./vcpkg_installed --no-print-usage
 
       - name: Save vcpkg archives
-        if: always()
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .vcpkg-archives
-          key: vcpkg-archives-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json') }}-${{ github.run_id }}
+          key: vcpkg-archives-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}
 
       - name: Restore ccache
+        id: ccache-restore
         uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: ccache-${{ matrix.triplet }}-${{ github.run_id }}
-          restore-keys: ccache-${{ matrix.triplet }}-
+          key: ccache-${{ matrix.triplet }}
 
       - name: Enable ccache
         if: runner.os == 'macOS'
@@ -720,23 +802,36 @@ jobs:
           if [ -d /mingw64/lib/ccache/bin ]; then echo "ccache: /mingw64/lib/ccache/bin (mis en tête du PATH par chaque étape de compilation)"; else echo "ccache: /mingw64/lib/ccache/bin absent, compilation directe"; fi
           ccache --zero-stats
 
-      - name: Build and test (Unix)
+      - name: Build (Unix)
+        id: build-unix
         if: runner.os != 'Windows'
         run: |
           make -j3 all-debug VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed
-          make -j3 demo-test VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed
+          make -j3 demo-test VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed TEST_ARGS=--no-run=true
+
+      - name: Tests (Unix)
+        if: runner.os != 'Windows'
+        run: make -j3 demo-test VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed
 
       - name: End to end from the package (Unix)
         if: runner.os != 'Windows'
         run: make -j3 e2e-init VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed E2E_RUN_GRAPHICS=0 E2E_RELOAD_MAX=60
 
-      - name: Build and test (Windows)
+      - name: Build (Windows)
+        id: build-windows
         if: runner.os == 'Windows'
         shell: msys2 {0}
         run: |
           # Le profil MINGW64 met /mingw64/bin avant le PATH hérité : les lanceurs ccache sont remis devant ici.
           if [ -d /mingw64/lib/ccache/bin ]; then export PATH="/mingw64/lib/ccache/bin:$PATH"; fi
           mingw32-make -j3 all-debug VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed
+          mingw32-make -j3 demo-test VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed TEST_ARGS=--no-run=true
+
+      - name: Tests (Windows)
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          if [ -d /mingw64/lib/ccache/bin ]; then export PATH="/mingw64/lib/ccache/bin:$PATH"; fi
           mingw32-make -j3 demo-test VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed
 
       - name: End to end from the package (Windows)
@@ -756,8 +851,7 @@ jobs:
         run: ccache --show-stats
 
       - name: Save ccache
-        if: always()
-        uses: actions/cache/save@v4
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && (steps.build-unix.outcome == 'success' || steps.build-windows.outcome == 'success') }}
+        uses: ./.github/actions/ccache-save
         with:
-          path: .ccache
-          key: ccache-${{ matrix.triplet }}-${{ github.run_id }}
+          key: ccache-${{ matrix.triplet }}

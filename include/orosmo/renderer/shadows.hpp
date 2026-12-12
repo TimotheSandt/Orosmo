@@ -1,7 +1,8 @@
 // REN-06 à REN-08 : partie des ombres SANS dépendance graphique (testable sans GPU). Mobilité des lumières et mode d'ombre (avec le
 // comportement résolu de chaque combinaison), découpage des cascades, ajustement stable d'une cascade (sphère englobante de taille
 // constante, ancrée sur la grille de texels : pas de scintillement quand la caméra bouge ou tourne), matrices des projecteurs,
-// allocateur de l'atlas d'ombres (tuiles carrées en puissances de deux, « buddy »), hachage des listes de casters (cache).
+// faces des ombres omnidirectionnelles (ponctuelles et projecteurs larges, REN-09 : six vues perspectives dans l'atlas), allocateur
+// de l'atlas d'ombres (tuiles carrées en puissances de deux, « buddy »), hachage des listes de casters (cache).
 // Le plugin qui dessine les ombres est `shadow_feature.hpp`.
 #pragma once
 
@@ -28,7 +29,7 @@ enum class LightMobility : std::uint8_t
 enum class ShadowMode : std::uint8_t
 {
     kNone,    // pas d'ombre
-    kBaked,   // lightmaps ou sondes cuites (REN-16, absent) : voir resolveShadowBehavior
+    kBaked,   // éclairage précalculé (REN-16, M10 L7) : direct et indirect cuits dans la grille de sondes ; voir resolveShadowBehavior
     kDynamic, // toutes les casters redessinées à chaque mise à jour de la vue
     kCached,  // géométrie fixe gardée en cache ; seules les casters mobiles sont redessinées par-dessus
 };
@@ -43,12 +44,31 @@ enum class ShadowStatus : std::uint8_t
 {
     kNone,               // pas d'ombre demandée (mode None, lumière ambiante)
     kRealtime,           // ombre temps réel (Dynamic ou Cached)
-    kBakedFallback,      // Baked sur une lumière Static ou Stationary : pas de cuisson (REN-16), repli temps réel en Cached
+    kBakedFallback,      // Baked sur une lumière Static ou Stationary sans données cuites chargées : repli temps réel en Cached
     kInvalidCombination, // Baked sur une lumière Dynamic (une lumière mobile ne se cuit pas) : repli Dynamic, avertissement
-    kUnsupportedType,    // lumière ponctuelle (cubemaps : REN-09) ou directionnelle au-delà de la première ombrée
+    kUnsupportedType,    // directionnelle au-delà de la première ombrée (ambiante : sans ombre)
     kFaded,              // projecteur au-delà de sa distance de fondu : aucune vue allouée
     kAtlasFull,          // aucune place dans l'atlas, même à la résolution minimale
+    kBaked,              // M10 L7 : Baked avec données cuites chargées : ni éclairage ni ombre en temps réel (tout est dans la grille)
 };
+
+// M10 L7 (REN-16) : état de l'éclairage précalculé de la scène, lu par `LightManager` (ce qu'il envoie au GPU) et `ShadowFeature`.
+enum class BakedLightingState : std::uint8_t
+{
+    kNone,    // pas de données cuites : une lumière Baked éclaire en temps réel (repli kBakedFallback, avertissement)
+    kBaking,  // cuisson en cours (`GiBake`) : seules les lumières cuites (Static, Stationary) éclairent les captures
+    kLoaded,  // données cuites chargées : les lumières Baked n'éclairent plus en temps réel, leur apport est dans la grille
+};
+
+// Part d'une lumière dans la cuisson, d'après sa mobilité et son mode d'ombre. Noms des logiciels 3D : « Realtime », « Mixed »,
+// « Baked » d'Unity (`Light.lightmapBakeType`) ; « Movable », « Stationary », « Static » d'Unreal (mobilité de la lumière).
+enum class LightBakeRole : std::uint8_t
+{
+    kNone,     // Dynamic : pas cuite (Realtime d'Unity, Movable d'Unreal) ; absente des captures de la cuisson
+    kIndirect, // Static ou Stationary, mode d'ombre autre que Baked : rebonds cuits, direct et ombre en temps réel (Mixed)
+    kFull,     // Static ou Stationary en mode Baked : direct et rebonds cuits, rien en temps réel une fois chargée (Baked)
+};
+LightBakeRole lightBakeRole(LightMobility mobility, ShadowMode mode) noexcept;
 
 // Comportement résolu d'une combinaison (mobilité, mode). Tableau complet dans src/renderer/README.md (« Ombres »).
 struct ShadowBehavior
@@ -57,9 +77,12 @@ struct ShadowBehavior
     bool cacheStatic = false; // la géométrie fixe est gardée en cache (ne se redessine que si elle ou la vue change)
     bool mayMove = true;      // position, direction, cône peuvent changer (sinon : violation comptée, cache invalidé)
     bool mayRecolor = true;   // couleur, intensité peuvent changer (Static : non ; sans effet sur l'ombre, seulement compté)
+    bool lights = true;       // M10 L7 : éclaire en temps réel (faux : envoyée au GPU comme une lumière vide, aucun coût par pixel)
     ShadowStatus status = ShadowStatus::kNone;
 };
-ShadowBehavior resolveShadowBehavior(LightMobility mobility, ShadowMode mode) noexcept;
+// `baked` (M10 L7) : sans données cuites (kNone), comportement d'avant ; données chargées (kLoaded), une lumière Baked (kFull)
+// n'éclaire plus et n'a plus d'ombre (statut kBaked) ; pendant la cuisson (kBaking), une lumière Dynamic (kNone) n'éclaire pas.
+ShadowBehavior resolveShadowBehavior(LightMobility mobility, ShadowMode mode, BakedLightingState baked = BakedLightingState::kNone) noexcept;
 
 // ── Cascades (REN-07) ──────────────────────────────────────────────────────────────────────────────────────────────
 // Distances de fin des `count` cascades entre `nearPlane` et `farPlane` : schéma « pratique » (mélange `lambda` du découpage
@@ -112,9 +135,81 @@ inline constexpr float kMaxSpotShadowHalfAngle = 1.4835299f; // 85 degrés
 ShadowViewFit fitSpot(const glm::vec3 &position, const glm::vec3 &direction, float halfAngle, float nearPlane, float farPlane,
                       std::uint32_t resolution) noexcept;
 
+// ── Ombres omnidirectionnelles (REN-09) ───────────────────────────────────────────────────────────────────────────
+// Lumière ponctuelle, ou projecteur de demi-angle au-delà de `kMaxSpotShadowHalfAngle` : six vues perspectives (faces d'un cube)
+// dessinées chacune dans une tuile de l'atlas, comme un projecteur. Faces dans l'ordre +X, -X, +Y, -Y, +Z, -Z ; base de la face f :
+// `forward` (axe), `up`, `right = cross(forward, up)`. Le récepteur (shadow_receiver.glsl) choisit la face par l'axe dominant de
+// (point - lumière) et projette avec la même base : `pointFaceNdc` en est la copie testée sur le CPU.
+inline constexpr std::uint32_t kPointShadowFaces = 6;
+inline constexpr std::uint32_t kAllPointShadowFaces = 0x3Fu; // masque des six faces
+struct PointFaceBasis
+{
+    glm::vec3 forward{0.0f};
+    glm::vec3 up{0.0f};
+    glm::vec3 right{0.0f};
+};
+PointFaceBasis pointFaceBasis(std::uint32_t face) noexcept;
+// Face qui contient la direction `fromLight` (lumière -> point) : axe dominant, à égalité x puis y puis z (même règle que le shader).
+std::uint32_t pointShadowFace(const glm::vec3 &fromLight) noexcept;
+// Tangente du demi-angle d'une face de `resolution` texels : un peu plus de 90 degrés pour qu'une bande de `guardTexels` texels
+// entoure la région où la face est dominante (le PCF et la marge du récepteur ne sortent pas de la tuile près des arêtes du cube).
+float pointShadowTanHalf(std::uint32_t resolution, std::uint32_t guardTexels) noexcept;
+// Vue de la face `face` depuis `position` ; profondeur classique [0, 1] entre `nearPlane` et `farPlane` (bornés comme fitSpot),
+// `texelWorld` à 1 m. Translation en double précision (loin de l'origine, comme fitSpot).
+ShadowViewFit fitPointFace(const glm::vec3 &position, std::uint32_t face, float nearPlane, float farPlane, std::uint32_t resolution,
+                           std::uint32_t guardTexels) noexcept;
+// Coordonnées NDC (x, y dans [-1, 1], y = +1 en haut) de `fromLight` dans la face `face` de demi-angle de tangente `tanHalf` ; z :
+// profondeur le long de l'axe de la face (m). Copie CPU du calcul de shadow_receiver.glsl.
+glm::vec3 pointFaceNdc(const glm::vec3 &fromLight, std::uint32_t face, float tanHalf) noexcept;
+// Faces utiles à un cône d'axe `direction` (sens du faisceau) et de demi-angle `halfAngle` (radians) : celles dont la région dominante
+// (pyramide de 90 degrés) touche le cône. Une ponctuelle (ou un demi-angle d'au moins 180 degrés) : les six (kAllPointShadowFaces).
+std::uint32_t pointShadowFacesForCone(const glm::vec3 &direction, float halfAngle) noexcept;
+
+// ── Pénombre variable (PCSS, REN-09, M10 L4) ──────────────────────────────────────────────────────────────────────
+// Copies CPU (testées) des calculs de shaders/rhi/shadow_receiver.glsl. La pénombre est mesurée en texels de l'atlas au récepteur
+// (demi-largeur : rayon du noyau du filtre). PCSS classique (M10 L4b) : la recherche lit la profondeur des bloqueurs (l'atlas est
+// aussi lié sans comparaison, liaison 8 du groupe 1) et la pénombre vient de leur profondeur moyenne.
+// Projecteur ou face de cube, source de rayon `radius` (m), récepteur et bloqueur à `receiver` et `blocker` m de la lumière le long de
+// l'axe de la vue, `texelAt1m` : côté d'un texel à 1 m. 0 si le bloqueur n'est pas entre la lumière et le récepteur.
+float pcssPerspectivePenumbra(float radius, float receiver, float blocker, float texelAt1m) noexcept;
+// Inverse : distance du bloqueur qui donne une pénombre de `texels` au récepteur (receiver pour 0). Pour les outils et les tests : le
+// shader n'en a plus besoin depuis M10 L4b.
+float pcssPerspectiveBlocker(float radius, float receiver, float texels, float texelAt1m) noexcept;
+// Soleil (cascades, ombres dédiées) : `tanAngle`, tangente du rayon apparent de la source ; `height` : distance du récepteur au
+// bloqueur vers la lumière (m) ; `texelWorld` : côté d'un texel (m).
+float pcssOrthoPenumbra(float tanAngle, float height, float texelWorld) noexcept;
+// Inverse : hauteur du bloqueur au-dessus du récepteur qui donne `texels`.
+float pcssOrthoHeight(float tanAngle, float texels, float texelWorld) noexcept;
+// Projecteur ou face de cube : profondeur lue dans l'atlas (far (d − near) / (d (far − near)), celle que compare le récepteur) ->
+// distance `d` le long de l'axe de la vue (m). Orthographique (soleil) : la profondeur de l'atlas est déjà linéaire.
+float pcssPerspectiveLinearDepth(float atlasDepth, float nearPlane, float farPlane) noexcept;
+// Recherche des bloqueurs : `samples` = (profondeur lue dans l'atlas, profondeur du récepteur sous l'échantillon), toutes deux
+// linéaires. Profondeur moyenne des échantillons plus proches de la lumière que le récepteur ; aucun : nullopt (point éclairé, le
+// shader sort sans filtrer). Même suite d'opérations que le shader.
+std::optional<float> pcssAverageBlockerDepth(std::span<const glm::vec2> samples) noexcept;
+// Rayon du noyau du filtre (texels) : la pénombre bornée à [minTexels, maxTexels] (minTexels : rayon du PCF ordinaire).
+float pcssFilterRadius(float penumbra, float minTexels, float maxTexels) noexcept;
+// Échantillon `index` de `count` d'un disque de Vogel (spirale d'angle d'or, répartition proche d'un disque de Poisson) de rayon 1,
+// tourné de `rotation` radians (le shader tourne le disque par pixel : bruit au lieu de motifs).
+glm::vec2 vogelDiskSample(std::uint32_t index, std::uint32_t count, float rotation) noexcept;
+// Faces de cube : bande de garde (texels) autour de la région dominante. PCF : rayon + 2 ; PCSS : le rayon maximal du noyau (arrondi
+// au-dessus) + 2, pour que le noyau reste dans la face.
+std::uint32_t pointShadowGuardTexels(int pcfRadius, bool soft, float softMaxRadius) noexcept;
+// Bande de garde réelle d'une face de `resolution` texels de demi-angle de tangente `tanHalf` (pointShadowTanHalf la réduit sur une
+// petite tuile) et rayon de noyau qui n'en sort pas (empreinte bilinéaire comprise : garde − 1,5 texel, au moins 0).
+float pointShadowGuardOf(float resolution, float tanHalf) noexcept;
+float pointShadowKernelBound(float guardTexels) noexcept;
+
 // Ombre dédiée à un objet : projection orthographique cadrée sur sa sphère englobante (monde), vue depuis la lumière
 // directionnelle (`toLight`). Bord de 5 texels autour de la sphère (PCF et ancrage), centre ancré sur la grille de texels.
 ShadowViewFit fitSphere(const glm::vec3 &center, float radius, const glm::vec3 &toLight, std::uint32_t resolution) noexcept;
+// M10 L8 (G620) : ombre dédiée sous une lumière locale (projecteur, ponctuelle) : perspective depuis `position` (la lumière), axe vers
+// le centre de la sphère, demi-angle juste assez large pour elle (bord de 5 texels), proche à la surface de la sphère (borné par
+// `nearPlane`), lointain `farPlane` (portée de la lumière, au moins l'arrière de la sphère). Refusée (`valid == false`) si la lumière
+// est dans la sphère ou trop près d'elle (demi-angle au-delà de 60 degrés), ou si `nearPlane` coupe la sphère (plus loin que sa
+// surface) : l'objet garde alors l'ombre ordinaire de la lumière.
+ShadowViewFit fitSphereFromPoint(const glm::vec3 &position, const glm::vec3 &center, float radius, float nearPlane, float farPlane,
+                                 std::uint32_t resolution) noexcept;
 
 // ── Atlas (REN-08) ─────────────────────────────────────────────────────────────────────────────────────────────────
 struct AtlasTile

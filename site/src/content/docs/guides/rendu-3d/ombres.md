@@ -1,6 +1,6 @@
 ---
 title: "Ajouter des ombres"
-description: "Activer les ombres en cascade du soleil et des projecteurs, déclarer les objets qui projettent, régler l'atlas et le cache."
+description: "Activer les ombres en cascade du soleil, des projecteurs et des lumières ponctuelles, déclarer les objets qui projettent, régler l'atlas et le cache."
 sidebar:
   order: 5
   label: Ombres
@@ -9,7 +9,7 @@ sidebar:
 Les noms des variables (`device`, `renderer`…) et les chemins de ressources des extraits sont expliqués dans les [conventions des exemples](/demarrer/premiere-application/#conventions-des-exemples).
 
 `rd::ShadowFeature` est un plugin qui tient à jour un atlas d'ombres : des cascades pour la première lumière
-directionnelle ombrée et une vue par projecteur ombré. En mode `kCached`, la géométrie fixe est dessinée une fois dans un
+directionnelle ombrée, une vue par projecteur ombré et six vues (les faces d'un cube) par lumière ponctuelle ombrée. En mode `kCached`, la géométrie fixe est dessinée une fois dans un
 cache ; quand rien ne bouge, rien n'est redessiné. Il faut trois choses : le plugin, des objets qui projettent (casters)
 et des matériaux qui reçoivent.
 
@@ -88,6 +88,36 @@ programme du [tutoriel](/demarrer/tutoriel-jeu-3d/) (en `kCached`, l'ombre ne bo
 pose) ; aucun test automatique ni la démo ne couvrent encore ce cas.
 :::
 
+## Une foule (depuis M10 L8c)
+
+Une foule `anim::CrowdRenderer` projette ses ombres elle-même : c'est une **source de casters** du plugin
+(`rd::ShadowCasterSource`). On l'inscrit une fois, puis on donne à chaque image un élément par agent qui projette : sa boîte
+posée (rejet par vue), sa révision (une autre valeur redessine les vues qui le contiennent, même en `kCached`) et, s'il en a
+une, son ombre dédiée. La foule dessine ensuite ces agents dans chaque vue d'ombre avec leurs palettes (les mêmes que la passe
+de scène), en un appel instancié par lot : aucune copie du modèle.
+
+```cpp
+const auto id = shadows->addSourceCaster(crowd, rd::CasterMobility::kMovable);   // une fois
+// chaque image, après crowd.setAgents(...) :
+std::vector<rd::ShadowSourceItem> items;
+for (std::uint32_t a = 0; a < crowd.agentCount(); ++a) {
+    rd::ShadowSourceItem item{.index = a, .worldBounds = crowd.agentBounds(a), .revision = crowd.agentRevision(a)};
+    if (a == hero) {                                                      // ombre dédiée de cet agent, cadrée sur sa pose
+        item.group = 1;
+        item.center = item.worldBounds.center();
+        item.radius = item.worldBounds.radius();
+    }
+    items.push_back(item);
+}
+(void)shadows->setSourceItems(id, items);
+// ... shadows->removeCaster(id) avant de détruire la foule
+```
+
+Avec `app::Application` (composants), il suffit de `castShadows = true` sur les entités `kCrowd` (faux par défaut) ; un
+`dedicatedRadius` positif donne au membre son ombre dédiée. Une autre source (autre genre d'objet dessiné par son propriétaire)
+implémente `prepareShadowDraws` (envoi de ses instances, une fois par image) et `recordShadowDraws` (dessin dans une vue, pipeline
+de base `rd::shadowCasterState()`).
+
 ## Un maillage écrit à la main
 
 Un `rd::Mesh` au format de `mesh.vert` (position, normale, couleur) reçoit par la variante `OROSMO_SHADOWS` de `mesh.frag`,
@@ -126,13 +156,124 @@ La lumière porte `mobility` (`LightMobility`) et `shadowMode` (`ShadowMode`). L
 
 | Mobilité de la lumière \ mode | `kNone` | `kBaked` | `kDynamic` | `kCached` |
 |---|---|---|---|---|
-| `kStatic` (rien ne change) | pas d'ombre | repli `kCached` (pas de cuisson) | tout redessiné à chaque mise à jour | fixe en cache, mobiles par-dessus |
-| `kStationary` (couleur seule) | pas d'ombre | repli `kCached` | idem | idem |
+| `kStatic` (rien ne change) | pas d'ombre | données cuites chargées : ni direct ni ombre en temps réel (`kBaked`) ; sinon repli `kCached` | tout redessiné à chaque mise à jour | fixe en cache, mobiles par-dessus |
+| `kStationary` (couleur seule) | pas d'ombre | comme `kStatic` | idem | idem |
 | `kDynamic` (tout, défaut) | pas d'ombre | invalide : repli `kDynamic` | idem | cache invalidé à chaque changement |
 
 Une lumière `kStatic` qui bouge ou change de couleur, ou `kStationary` qui bouge, est comptée dans
 `ShadowStats::mobilityViolations` et avertie dans le journal ; l'ombre reste juste. `lightStatus(index)` donne le résultat
-pour une lumière (`ShadowStatus` : `kRealtime`, `kBakedFallback`, `kUnsupportedType` pour une ponctuelle, `kAtlasFull`…).
+pour une lumière (`ShadowStatus` : `kRealtime`, `kBaked` quand l'[éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/)
+est chargé, `kBakedFallback` sans lui (averti une fois), `kUnsupportedType` pour une seconde directionnelle, `kAtlasFull`…).
+
+## Lumières ponctuelles et projecteurs larges
+
+Une lumière ponctuelle se déclare comme les autres : `shadowMode` suffit.
+
+```cpp
+rd::Light lampe = rd::pointLight({.position = {0, 2, 0}, .range = 12.0f});
+lampe.shadowMode = rd::ShadowMode::kCached;       // fixe : la géométrie fixe est dessinée une fois
+lights.addLight(lampe);
+shadows->setLightParams(lights.lights().size() - 1, {.spotNear = 0.1f, .spotRange = 12.0f});   // plans de ses vues (m)
+```
+
+Elle est dessinée en six vues perspectives (les faces d'un cube : +X, -X, +Y, -Y, +Z, -Z), une tuile de l'atlas chacune, comme
+un projecteur : même cache, même budget, mêmes casters. Un projecteur de plus de 85 degrés de demi-ouverture, qu'une seule
+perspective ne peut pas couvrir, est ombré de la même façon, avec seulement les faces que son cône touche (cinq pour un cône de
+100 degrés vers le bas). Chaque face couvre un peu plus de 90 degrés : le filtrage ne déborde jamais d'une face à l'autre, les
+arêtes du cube ne se voient pas. Les six faces d'une lumière sont mises à jour la même image.
+
+Pourquoi pas une cubemap : les six vues dans l'atlas réutilisent tout le plugin (allocation, cache, budget) et ne demandent
+rien de nouveau au RHI, sur Vulkan comme sur OpenGL.
+
+Coût : six tuiles par lumière (`pointResolution`, 512 par défaut) ; au plus `maxPointShadows` (4) lumières ombrées, les plus
+prioritaires puis les plus proches, les autres en `kAtlasFull`. `ShadowStats::pointFaces` compte les faces demandées.
+
+## Ombres dédiées
+
+Un objet important (personnage, véhicule) peut avoir sa propre image d'ombre, cadrée sur lui et bien plus nette que la
+cascade qui le couvre. Un caster maillage la demande par `setCasterDedicated(id, groupe, centre, rayon)` (sphère en
+coordonnées du monde, groupe non nul ; `0` l'enlève) ; un objet d'un `ObjectSet` inscrit par `addObjectCasters` la demande
+par `setObjectDedicated(id, objet, groupe, centre, rayon)`. Les casters d'un même groupe partagent l'image.
+
+```cpp
+shadows->setCasterDedicated(hero, 1, heroCenter, heroRadius);               // maillage, chaque image si l'objet bouge
+shadows->setObjectDedicated(rocks, rockId, 2, rockCenter, rockRadius);     // un objet d'un ObjectSet
+shadows->setCasterRevision(hero, poseHash);                                 // modèle animé : pose changée => image redessinée
+```
+
+- **Toutes les lumières ombrées** (M10 L8) : une image par lumière qui atteint la sphère. Le soleil prend une vue
+  orthographique ; un projecteur ou une lumière ponctuelle prend une vue en perspective depuis la lumière, cadrée sur la
+  sphère (`rd::fitSphereFromPoint`), si la sphère est dans sa portée (`spotRange`) et, pour un projecteur, dans son cône.
+  Une lumière placée dans la sphère, trop près d'elle (environ 1,16 rayon à la résolution de 1024, 1,84 à 16 : le cadre a
+  un bord de cinq texels) ou dont le plan proche (`spotNear`) la coupe, garde l'ombre ordinaire. La portée de l'ombre
+  (`spotNear` à `spotRange`) vaut pour l'image dédiée comme pour l'ordinaire ; hors de l'image ordinaire d'un projecteur
+  (bord du cône), l'image dédiée est lue quand même.
+- Les vues ordinaires de cette lumière ne dessinent plus l'objet : il n'est pas compté deux fois. L'image où il devient
+  dédié (ou cesse de l'être), ces vues sont redessinées aussitôt, hors budget : pas d'ombre double à son ancienne place.
+- **Cache** : l'image n'est redessinée que si la matrice de la vue (objet ou lumière qui bouge), un caster du groupe ou sa
+  révision change. Un modèle animé donne le hachage de sa pose par `setCasterRevision`, sinon une pose nouvelle sur place
+  n'est pas vue. La première image d'une ombre dédiée sort du budget ; ses mises à jour suivantes y entrent
+  (`maxViewUpdatesPerFrame`), et une image différée garde l'ancienne ombre jusqu'à sa prochaine mise à jour permise par
+  le budget.
+- Résolution : `dedicatedResolution` (1024), jamais réduite ; sans place dans l'atlas, l'objet garde l'ombre ordinaire
+  (compté dans `dedicatedDropped`). Les plus proches de la caméra sont servies d'abord.
+- Coût mesuré (tests GPU `renderer/shadows-gpu`, 1280×720, huit images de 1024 redessinées à chaque image) : voir
+  l'[état du projet](/projet/etat/).
+
+## Pénombre variable (ombres douces)
+
+Une vraie lumière a une taille : l'ombre d'un objet est nette là où il touche le sol et devient floue en s'en éloignant, d'autant
+plus que la lumière est grande. `softShadows` l'imite (PCSS, *percentage-closer soft shadows*) pour toutes les ombres : soleil,
+projecteurs, lumières ponctuelles et lumières de surface. Éteint par défaut : sans lui, l'image est exactement celle du PCF.
+
+```cpp
+rd::ShadowSettings settings;
+settings.softShadows = true;      // pénombre variable
+settings.softSamples = 16;        // échantillons du filtre (4 à 64)
+settings.softSearchSamples = 8;   // échantillons de la recherche des bloqueurs (4 à 32), une lecture de profondeur chacun
+settings.softMaxRadius = 8.0f;    // rayon maximal du flou, en texels de l'atlas (1 à 32)
+shadows->setSettings(settings);
+
+// Taille de la source, par lumière (noms d'Unreal) : rayon en mètres, angle apparent du soleil en degrés.
+shadows->setLightParams(lampe, {.sourceRadius = 0.3f});   // ampoule de 30 cm de rayon
+shadows->setLightParams(veilleuse, {.sourceRadius = 0.02f}); // autre ponctuelle : sa propre taille, 2 cm
+shadows->setLightParams(soleil, {.sourceAngle = 2.0f});   // soleil voilé, 2° de diamètre apparent
+```
+
+La taille se règle **par lumière** (l'index de `setLightParams`) : deux ponctuelles, deux projecteurs ou deux rectangles ont
+chacun la leur, et une lumière sans réglage garde la taille par défaut de son type. `setLightParams` remplace tous les réglages
+d'ombre de la lumière : pour ne changer que la taille, partir de `shadows->lightParams(index)`. Dans l'API simple, c'est la même
+chose par entité : `lampe.setSourceRadius(0.3f)`, `soleil.setSourceAngle(2.0f)` (voir la
+[référence de l'API simple](/reference/api-simple/)).
+
+| Lumière | Taille par défaut | Réglage |
+|---|---|---|
+| Soleil (directionnelle) | 0,5357° de diamètre apparent (le vrai soleil) | `sourceAngle` (degrés) |
+| Ponctuelle, projecteur | 0,1 m de rayon | `sourceRadius` (m) |
+| Rectangle, disque | sa vraie taille (un rectangle compte comme le disque de même aire) | `sourceRadius` la remplace |
+
+`0` donne une ombre nette. Le shader cherche d'abord les objets qui font de l'ombre autour du point, en lisant la profondeur de
+l'atlas (s'il n'y en a aucun, le point est éclairé et le calcul s'arrête) ; la **profondeur moyenne** de ces bloqueurs donne la
+largeur de la pénombre (PCSS classique), puis le shader floute l'ombre de cette largeur, au moins
+celle du PCF (`pcfRadius`), au plus `softMaxRadius`. Le motif d'échantillons tourne d'un pixel à l'autre (`softRotate`) : un bruit
+fin que l'anticrénelage temporel (TAA) lisse. Sur les faces d'une lumière ponctuelle, le flou reste dans la face (sa bande de garde
+s'élargit à `softMaxRadius`) : les arêtes du cube ne se voient pas.
+
+Coût (mesuré par les minuteries GPU du profileur, Intel Arc intégré, Mesa, 1280 × 720, un soleil, un projecteur et une
+ponctuelle ombrés ; GPU partagé, valeurs indicatives) : par rapport au PCF, la passe de scène prend environ +0 à +40 % en
+qualité basse (8 échantillons de filtre, 4 de recherche) et +20 à +70 % en qualité haute (16 et 8). La recherche lit une
+profondeur par échantillon (cinq comparaisons avant M10 L4b), sans écart mesurable au-delà du bruit de la mesure. La pénombre se
+règle donc par jeu ; elle est éteinte par défaut. Détail : `docs/STATUS.md` (« M10 lot L4b »).
+
+## Ombres des composants de la façade
+
+Avec la façade (`ApplicationSettings::shadows`), les composants qui ont `castShadows` inscrivent leurs casters eux-mêmes, **un
+par entité** et posés à sa place : plusieurs entités qui partagent un maillage ou un modèle animé projettent chacune leur ombre
+(M10 L8b ; avant, un seul caster par maillage, posé à la dernière entité). Une entité détruite, cachée, sans ombre ou qui
+change de maillage retire ou refait le sien à l'image suivante. Un caster d'entité `kSingle` porte la boîte du maillage : il
+n'est dessiné que dans les vues qu'il touche. Coût : un appel de dessin par entité et par vue d'ombre ; pour beaucoup d'objets
+identiques, le mode `kInstanced` les réunit en un appel instancié par vue
+([Façade d'application](/guides/application/facade/)).
 
 ## Réglages
 
@@ -153,20 +294,33 @@ pour une lumière (`ShadowStatus` : `kRealtime`, `kBakedFallback`, `kUnsupported
 | `normalOffset` | `float` | `1` | Décalage du récepteur le long de la normale (texels). |
 | `spotResolution` | `uint32_t` | `1024` | Résolution d'un projecteur proche. |
 | `maxSpotShadows` | `uint32_t` | `8` | Projecteurs ombrés au plus. |
+| `pointResolution` | `uint32_t` | `512` | Côté d'une face d'une lumière ponctuelle proche (six faces). |
+| `maxPointShadows` | `uint32_t` | `4` | Lumières ponctuelles (et projecteurs de plus de 85°) ombrées au plus. |
+| `dedicatedResolution` | `uint32_t` | `1024` | Côté d'une ombre dédiée, par lumière ; jamais réduit. |
+| `softShadows` | `bool` | `false` | Pénombre variable (PCSS) pour toutes les ombres. |
+| `softSamples`, `softSearchSamples` | `uint32_t` | `16`, `8` | Échantillons du filtre et de la recherche des bloqueurs. |
+| `softMaxRadius` | `float` | `8` | Rayon maximal du flou (texels de l'atlas). |
+| `softRotate` | `bool` | `true` | Motif tourné par pixel (bruit) ; `false` : le même partout. |
 
 Les réglages se passent à `ShadowFeature::create(..., settings)` ou à `setSettings`. Un changement de `atlasSize` recrée
 l'atlas : `receiverGroup()` change, et chaque maillage ou matériau doit être remis à jour (`PbrMaterial::rebuild`,
 `RenderModel::rebuildMaterials`).
 
 Par lumière, `setLightParams(index, params)` règle `LightShadowParams` : `priority` (`0`, plus grand servi d'abord),
-`maxResolution` (`0` : celle par défaut), et pour un projecteur `spotNear` (`0.1`), `spotRange` (`30`), `fadeStart`
-(`40`) et `fadeEnd` (`50`, au-delà plus d'ombre).
+`maxResolution` (`0` : celle par défaut ; par face pour une ponctuelle), et pour un projecteur ou une ponctuelle `spotNear` (`0.1`), `spotRange` (`30`), `fadeStart`
+(`40`) et `fadeEnd` (`50`, au-delà plus d'ombre) ; avec `softShadows`, `sourceRadius` (m) et `sourceAngle` (degrés, soleil) : taille de la source (négatif : par défaut).
 
 ## Statistiques
 
 `shadows->stats()` rend un `ShadowStats` de la dernière image : `views`, `viewsUpdated`, `staticRedraws`,
-`movableRedraws`, `cacheCopies`, `cacheHits`, `deferred`, `dropped`, `renderPasses`, `drawCalls`… Sur une image où rien ne
+`movableRedraws`, `cacheCopies`, `cacheHits`, `deferred`, `dropped`, `renderPasses`, `drawCalls`, `dedicatedViews`,
+`dedicatedUpdated` (images dédiées redessinées), `shrunkViews` (vues plus petites que demandé)… Sur une image où rien ne
 bouge en mode `kCached`, `viewsUpdated`, `renderPasses` et `drawCalls` valent 0. La démo les journalise.
+
+Quand l'atlas est trop petit pour les tailles demandées, les vues ordinaires sont réduites et le journal reçoit **un**
+avertissement à chaque changement de la liste des vues réduites (pas un par image, ni quand seul leur ordre change) : il
+nomme la lumière, la taille demandée et celle obtenue. Une ombre dédiée n'est jamais réduite : sans place, elle est
+comptée dans `dedicatedDropped` et l'objet garde l'ombre ordinaire.
 
 ## Ombres des objets transparents
 
@@ -188,11 +342,20 @@ seul. Un caster dont l'opacité s'anime doit être `kMovable`, sinon tout le cac
 
 - Pas d'ombres de contact ni de fondu entre cascades ; le cache d'une cascade est redessiné dès que la caméra bouge d'un
   texel.
-- Une seule lumière directionnelle ombrée ; pas d'ombres des lumières ponctuelles ni de pénombre variable.
-- Le mode `kBaked` n'a pas de cuisson : il retombe sur une ombre temps réel.
+- Une seule lumière directionnelle ombrée ; pas d'ombres d'horizon (aucun terrain du moteur ne les utilise).
+- Pénombre variable : flou borné à `softMaxRadius` texels ; toute source est vue comme un disque ; comme tout PCSS, des
+  bloqueurs à des hauteurs différentes sous le même point donnent une seule pénombre, celle de leur profondeur moyenne.
+- Lumières ponctuelles : au plus quatre ombrées, une seule image par face (les deux résolutions ne s'appliquent pas) ; leurs
+  plans (`spotNear`, `spotRange`) ne suivent pas la portée de la lumière.
+- Le mode `kBaked` sans données cuites chargées retombe sur une ombre temps réel ; avec elles, la lumière n'a pas d'ombre nette
+  (sa lumière est dans les sondes, pas de *lightmaps*).
 - Ombre des transparents : opacité par objet (pas par texel), pas d'ombre colorée ; les objets instanciés projettent une
   ombre pleine.
-- Les foules (`CrowdRenderer`) ne projettent pas d'ombre.
+- Foules (`CrowdRenderer`, M10 L8c) : ombre pleine seulement (pas de matériau masqué ni tramé), boîtes des membres calculées
+  sur le CPU et testées par vue, instances d'ombre réécrites pour chaque vue ; les pièces rigides du modèle ne sont pas dans
+  la foule et ne projettent pas.
+- Ombre dédiée : une lumière dans la sphère de l'objet (ou trop près, ou dont le plan proche la coupe) garde l'ombre
+  ordinaire ; une image différée par le budget garde l'ancienne ombre jusqu'à sa prochaine mise à jour permise.
 
 Détail et suivi : [État du projet](/projet/etat/).
 
