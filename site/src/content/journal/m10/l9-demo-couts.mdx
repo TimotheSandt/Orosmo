@@ -36,11 +36,16 @@ apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans-gi --ca
 apps/demo/bin/release/Orosmo --scene lighting --headless --gpu-timings on --capture-frames 240   # temps GPU par passe
 ```
 
+(`Orosmo` est le `PROJECT_NAME` de `apps/demo/config.local.mk` ; sans ce fichier, le binaire release porte le nom de
+`apps/demo/config.mk`. `tools/lighting_costs.py` le lit de la même façon ; `--bin` en donne un autre.)
+
 - **La scène est écrite avec l'API simple** (classe `LightingScene` de `apps/demo/src/Scene/lighting_scene.cpp`, 150 lignes) : c'est aussi la
   preuve que l'API simple règle chacun des huit effets (`setShadow`, `areaLight`, `diskLight`, `enableReflections`,
   `setSoftShadows`, `setEmissiveLighting`, `enableGlobalIllumination`, `enableBakedLighting`).
 - **Temps GPU par passe dans la façade** : `ApplicationSettings::gpuTimings = true` installe les minuteries GPU du
-  profileur ; la démo écrit la médiane de chaque passe, et `tools/lighting_costs.py` en tire les tableaux plus bas.
+  profileur ; la démo écrit la médiane de chaque passe, et `tools/lighting_costs.py` en tire les tableaux plus bas. Sans
+  horodatages, les passes sont mesurées sur le CPU : la sortie le dit (`Perf: pass timers source=cpu`) et le script refuse ces
+  mesures.
 
 ## Chaque effet, allumé puis éteint
 

@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -157,6 +158,27 @@ std::size_t changedPixels(const rd::Image &a, const rd::Image &b)
 
 } // namespace
 
+TEST_SUITE("apps/demo-lighting")
+{
+    TEST_CASE("M10-L9 printPassTimes names the timer source: gpu keys for GPU timers, cpu keys for the CPU fallback")
+    {
+        const std::vector<demo::PassTime> passes = {{"scene", 2.0, 1.5}, {"post.ssr.trace", 0.75, 0.5}};
+        std::ostringstream gpu;
+        demo::printPassTimes(gpu, passes, demo::TimerSource::kGpu);
+        CHECK(gpu.str() == "Perf: pass timers source=gpu\n"
+                           "Perf: pass scene gpuMedianMs=2.0000 gpuLowMs=1.5000\n"
+                           "Perf: pass post.ssr.trace gpuMedianMs=0.7500 gpuLowMs=0.5000\n"
+                           "Perf: passes total gpuMedianMs=2.7500 gpuLowMs=2.0000\n");
+        std::ostringstream cpu;
+        demo::printPassTimes(cpu, passes, demo::TimerSource::kCpu);
+        CHECK(cpu.str() == "Perf: pass timers source=cpu\n"
+                           "Perf: pass scene cpuMedianMs=2.0000 cpuLowMs=1.5000\n"
+                           "Perf: pass post.ssr.trace cpuMedianMs=0.7500 cpuLowMs=0.5000\n"
+                           "Perf: passes total cpuMedianMs=2.7500 cpuLowMs=2.0000\n");
+        CHECK(cpu.str().find("gpu") == std::string::npos); // rien de CPU sous une clé GPU
+    }
+}
+
 TEST_SUITE("apps/demo-lighting/gpu")
 {
     TEST_CASE("M10-L9 lighting scene: each effect turned off alone changes the picture; reflections and GI off leave the graph")
@@ -248,7 +270,6 @@ TEST_SUITE("apps/demo-lighting/gpu")
             CHECK_FALSE(plain.gpuTimed);
         }
     }
-}
 
     TEST_CASE("M10-L9 ApplicationSettings::gpuTimings: a second application keeps the first one's GPU timers, and "
               "gpuTimingsActive follows Profiler::GpuTimingsEnabled")
@@ -299,3 +320,4 @@ TEST_SUITE("apps/demo-lighting/gpu")
             CHECK(Profiler::GetGpuTimerFactory() == nullptr);
         }
     }
+}

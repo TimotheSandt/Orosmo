@@ -230,18 +230,22 @@ double medianOf(std::vector<double> values)
     return *middle;
 }
 
-void printPassTimes(std::ostream &out, const std::vector<PassTime> &passes)
+void printPassTimes(std::ostream &out, const std::vector<PassTime> &passes, TimerSource source)
 {
+    // Les clés portent la source : des temps CPU (repli sans horodatages) ne se lisent jamais comme des temps GPU.
+    const char *prefix = source == TimerSource::kGpu ? "gpu" : "cpu";
     double total = 0.0;
     double low = 0.0;
+    out << "Perf: pass timers source=" << prefix << '\n';
     out << std::fixed << std::setprecision(4);
     for (const PassTime &pass : passes)
     {
-        out << "Perf: pass " << pass.name << " gpuMedianMs=" << pass.medianMs << " gpuLowMs=" << pass.lowMs << '\n';
+        out << "Perf: pass " << pass.name << ' ' << prefix << "MedianMs=" << pass.medianMs << ' ' << prefix << "LowMs=" << pass.lowMs
+            << '\n';
         total += pass.medianMs;
         low += pass.lowMs;
     }
-    out << "Perf: passes total gpuMedianMs=" << total << " gpuLowMs=" << low << '\n';
+    out << "Perf: passes total " << prefix << "MedianMs=" << total << ' ' << prefix << "LowMs=" << low << '\n';
     out.unsetf(std::ios::floatfield);
 }
 
@@ -364,7 +368,7 @@ int runLightingDemo(const LightingRun &run)
                           << " probeUpdates=" << stats.probeUpdates << " probesCaptured=" << stats.probesCaptured
                           << " reflectionsCaptured=" << stats.reflectionsCaptured << '\n';
             }
-            printPassTimes(std::cout, passes);
+            printPassTimes(std::cout, passes, application.gpuTimingsActive() ? TimerSource::kGpu : TimerSource::kCpu);
             std::cout.flush();
         }
     }

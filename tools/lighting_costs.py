@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
 """Coût GPU par passe des effets de M10 (M10 L9) : la scène `--scene lighting` de la démo, avec chaque effet puis sans lui.
 
-    lighting_costs.py [--bin apps/demo/bin/release/Orosmo] [--api vulkan,opengl] [--runs 3] [--frames 240] [--size 1280x720]
-                      [--baked] [--out FICHIER.json]
+    lighting_costs.py [--bin apps/demo/bin/release/<PROJECT_NAME>] [--api vulkan,opengl] [--runs 3] [--frames 240]
+                      [--size 1280x720] [--baked] [--out FICHIER.json]
+
+Binaire par défaut : celui de `make all-release` (ou `make demo-release`), `apps/demo/bin/release/<PROJECT_NAME>`, le nom étant
+lu comme le Makefile de la démo le lit (`apps/demo/config.mk`, puis `apps/demo/config.local.mk`, ignoré par git, qui le
+remplace ; l'environnement l'emporte sur un `?=`). `--bin` choisit un autre binaire.
 
 Pour chaque backend et chaque configuration (tout allumé, puis un effet éteint à la fois ; avec `--baked`, l'éclairage précalculé
 à la place des sondes, cuit une fois avant par `--bake-lighting`), la démo tourne `runs` fois sans fenêtre, `--gpu-timings on`, et
 écrit le temps GPU de chaque passe du graphe sur la seconde moitié des images, médiane et 10e centile
-(`Perf: pass <nom> gpuMedianMs=<ms> gpuLowMs=<ms>`, apps/demo/src/Scene/lighting_scene.cpp). Les exécutions sont entrelacées
+(`Perf: pass <nom> gpuMedianMs=<ms> gpuLowMs=<ms>`, apps/demo/src/Scene/lighting_scene.cpp). Une exécution dont les passes
+sont mesurées sur le CPU (`Perf: pass timers source=cpu` : périphérique sans horodatages) est refusée : le rapport ne compare
+que des temps GPU. Les exécutions sont entrelacées
 (une de chaque configuration, puis on recommence) ; le script garde la médiane des exécutions et écrit, pour le 10e centile
 puis pour la médiane, deux tableaux Markdown par backend : les passes avec tous les effets, puis, par effet, ce qu'il coûte
 (total des passes avec lui moins sans lui, et la part de la passe de scène). `--out` garde aussi chaque exécution (`runs`). Sur un GPU partagé, les autres travaux ne font
@@ -16,6 +22,7 @@ qu'allonger des images : le 10e centile approche le coût au repos, la médiane 
 """
 import argparse
 import json
+import os
 import re
 import statistics
 import subprocess
@@ -28,6 +35,9 @@ NUMBER = r"([0-9.eE+-]+)"
 PASS = re.compile(r"Perf: pass (\S+) gpuMedianMs=" + NUMBER + r"(?: gpuLowMs=" + NUMBER + r")?")
 TOTAL = re.compile(r"Perf: passes total gpuMedianMs=" + NUMBER + r"(?: gpuLowMs=" + NUMBER + r")?")
 STATISTICS = (("low", "10e centile des images"), ("median", "médiane des images"))
+SOURCE = re.compile(r"Perf: pass timers source=(\w+)")
+CPU_PASS = re.compile(r"Perf: pass \S+ cpuMedianMs=")
+PROJECT_NAME = re.compile(r"\s*PROJECT_NAME\s*(\?=|::=|:=|=)\s*(.*?)\s*(?:#.*)?$")
 
 # (nom affiché, options de la démo) ; la première est la référence (tout allumé).
 CONFIGS = [
@@ -56,6 +66,46 @@ def parse_passes(log, statistic="median"):
     return passes, float(value)
 
 
+def project_name(root=ROOT, environ=None):
+    """Nom de l'exécutable release de la démo, lu comme son Makefile le lit : `config.mk` puis `config.local.mk` (inclus après) ;
+    `:=` et `=` remplacent, `?=` ne pose le nom que s'il ne l'est pas encore (l'environnement compte comme déjà posé)."""
+    environ = os.environ if environ is None else environ
+    name = environ.get("PROJECT_NAME") or None
+    for config in ("config.mk", "config.local.mk"):
+        path = Path(root) / "apps" / "demo" / config
+        if not path.is_file():
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            match = PROJECT_NAME.match(line)
+            if match and not (match.group(1) == "?=" and name is not None):
+                name = match.group(2)
+    return name or "Orosmo"
+
+
+def default_binary(root=ROOT, environ=None):
+    """Binaire release de la démo produit par `make all-release` : `apps/demo/bin/release/<PROJECT_NAME>[.exe]`."""
+    return Path(root) / "apps" / "demo" / "bin" / "release" / (project_name(root, environ) + (".exe" if os.name == "nt" else ""))
+
+
+def timer_source(log):
+    """Source des temps des passes d'une sortie : `gpu`, `cpu`, ou None (sortie sans passes ni ligne de source)."""
+    match = SOURCE.search(log)
+    if match:
+        return match.group(1)
+    if CPU_PASS.search(log) or "Perf: GPU timers unavailable" in log:
+        return "cpu"
+    return "gpu" if PASS.search(log) else None
+
+
+def require_gpu_times(log, what):
+    """Refuse une sortie dont les passes sont mesurées ailleurs que sur le GPU (repli CPU sans horodatages)."""
+    source = timer_source(log)
+    if source != "gpu":
+        found = "aucun temps de passe" if source is None else f"temps de passes mesurés sur le {source.upper()}"
+        raise RuntimeError(f"{what} : {found} (minuteries GPU absentes : `Capabilities::timestampQueries`, ou "
+                           "`--gpu-timings on` manquant) ; refusé, ce rapport ne compare que des temps GPU")
+
+
 def run_once(binary, api, frames, size, extra):
     with tempfile.TemporaryDirectory() as scratch:
         cmd = [str(binary), "--scene", "lighting", "--api", api, "--strict-backend", "--headless", "--gpu-timings", "on",
@@ -64,6 +114,7 @@ def run_once(binary, api, frames, size, extra):
     log = proc.stdout + proc.stderr
     if proc.returncode != 0:
         raise RuntimeError(f"{' '.join(cmd)} : code {proc.returncode}\n{log[-1500:]}")
+    require_gpu_times(log, " ".join(cmd))
     return {statistic: parse_passes(log, statistic) for statistic, _ in STATISTICS}
 
 
@@ -117,7 +168,8 @@ def markdown(api, results, label="médiane des images"):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--bin", default=str(ROOT / "apps/demo/bin/release/Orosmo"))
+    parser.add_argument("--bin", default=str(default_binary()),
+                        help="binaire release de la démo (défaut : apps/demo/bin/release/<PROJECT_NAME> de apps/demo/config*.mk)")
     parser.add_argument("--api", default="vulkan,opengl")
     parser.add_argument("--runs", type=int, default=3)
     parser.add_argument("--frames", type=int, default=240)
@@ -125,6 +177,16 @@ def main(argv=None):
     parser.add_argument("--baked", action="store_true", help="ajoute l'éclairage précalculé (cuit une fois avant)")
     parser.add_argument("--out")
     args = parser.parse_args(argv)
+    if not Path(args.bin).is_file():
+        parser.error(f"binaire introuvable : {args.bin} (construire d'abord avec `make all-release`, ou donner --bin)")
+    try:
+        return measure(args)
+    except RuntimeError as error:
+        print(error, file=sys.stderr)
+        return 1
+
+
+def measure(args):
     configs = CONFIGS + ([BAKED] if args.baked else [])
     report = {}
     for api in args.api.split(","):
