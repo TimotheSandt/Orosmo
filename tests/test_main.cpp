@@ -8,6 +8,16 @@
 #include <orosmo/core/log.hpp>
 #include <orosmo/platform/window.hpp>
 
+// Pile au plantage (G1158) : hors ASan, qui imprime déjà la sienne. glibc et macOS fournissent <execinfo.h>.
+#if !defined(__SANITIZE_ADDRESS__) && ((defined(__linux__) && defined(__GLIBC__)) || defined(__APPLE__))
+#define OROSMO_TEST_CRASH_STACK 1
+#include <csignal>
+#include <cstddef>
+#include <iterator>
+#include <execinfo.h>
+#include <unistd.h>
+#endif
+
 #if defined(__SANITIZE_ADDRESS__)
 // libshaderc 2023.8 (Ubuntu 24.04, apt) alloue ses options avec `operator new` et les libère avec `free` : ASan signale un
 // alloc-dealloc-mismatch qui ne vient pas de notre code. On désactive CE contrôle seulement, pour les tests (docs/GAPS.md G76).
@@ -45,9 +55,54 @@ struct TraceListener : doctest::IReporter
 } // namespace
 DOCTEST_REGISTER_LISTENER("trace", 1, TraceListener);
 
+#if defined(OROSMO_TEST_CRASH_STACK)
+// doctest pose ses propres gestionnaires pendant les tests : au signal, il écrit le rapport, remet le gestionnaire d'avant (celui-ci)
+// puis relance le signal. Ce gestionnaire, appelé dans le fil fautif, écrit alors la pile sur stderr (une ligne par adresse,
+// `binaire(+décalage)` pour les tests, symboles des bibliothèques partagées comme Mesa), puis remet l'action par défaut et relance :
+// le code de sortie reste celui du signal. Un SIGSEGV unique de la CI arm64 (G1158) n'avait laissé aucune pile.
+namespace
+{
+constexpr int kCrashSignals[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+struct sigaction gPreviousCrashActions[std::size(kCrashSignals)] = {};
+
+void printCrashStack(int signal)
+{
+    static constexpr char kHeader[] = "[crash] pile du fil fautif :\n";
+    (void)!write(STDERR_FILENO, kHeader, sizeof(kHeader) - 1);
+    void *frames[64];
+    const int count = backtrace(frames, static_cast<int>(std::size(frames)));
+    backtrace_symbols_fd(frames, count, STDERR_FILENO);
+    for (std::size_t i = 0; i < std::size(kCrashSignals); ++i)
+    {
+        if (kCrashSignals[i] == signal)
+        {
+            sigaction(signal, &gPreviousCrashActions[i], nullptr);
+        }
+    }
+    raise(signal);
+}
+
+void installCrashStackHandler()
+{
+    void *warmup[1];
+    (void)backtrace(warmup, 1); // charge libgcc maintenant : backtrace() peut allouer à son premier appel
+    struct sigaction action = {};
+    action.sa_handler = printCrashStack;
+    sigemptyset(&action.sa_mask);
+    for (std::size_t i = 0; i < std::size(kCrashSignals); ++i)
+    {
+        sigaction(kCrashSignals[i], &action, &gPreviousCrashActions[i]);
+    }
+}
+} // namespace
+#endif
+
 int main(int argc, char **argv)
 {
     orosmo::core::Logger::SetMinimumLevel(orosmo::core::L_FATAL);
+#if defined(OROSMO_TEST_CRASH_STACK)
+    installCrashStackHandler();
+#endif
 
 #if defined(__linux__)
     // Les tests créent des fenêtres cachées. Sous Wayland, une fenêtre jamais affichée ne reçoit pas de rappel d'image : une
