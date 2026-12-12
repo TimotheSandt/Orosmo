@@ -76,7 +76,9 @@ def make_project_name(root=ROOT, environ=None):
     if not (demo / "Makefile").is_file() or shutil.which("make") is None:
         return None
     try:
-        proc = subprocess.run(["make", "-s", "--no-print-directory", "-C", str(demo), "--eval",
+        # BUILD_TYPE=release : le nom que donne `make all-release` (un nom qui en dépend suit la release, pas l'environnement).
+        # `--eval` demande GNU make 3.82 ou plus : un make plus ancien échoue, et la lecture des fichiers prend le relais.
+        proc = subprocess.run(["make", "-s", "--no-print-directory", "-C", str(demo), "BUILD_TYPE=release", "--eval",
                                "__orosmo_project_name: ; @echo $(PROJECT_NAME)", "__orosmo_project_name"],
                               capture_output=True, text=True, errors="replace", timeout=60, env=dict(environ))
     except (OSError, subprocess.SubprocessError):
@@ -104,6 +106,7 @@ def project_name(root=ROOT, environ=None):
             conditional = CONDITIONAL.match(line)
             if conditional:
                 word = conditional.group(1)
+                # `else` et `else ifeq …` restent dans la même condition (un seul `endif`) : profondeur inchangée.
                 depth += 1 if word.startswith("if") else -1 if word == "endif" else 0
                 depth = max(depth, 0)
                 continue
@@ -207,7 +210,7 @@ def markdown(api, results, label="médiane des images"):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--bin", default=str(default_binary()),
+    parser.add_argument("--bin", default=None,
                         help="binaire release de la démo (défaut : apps/demo/bin/release/<PROJECT_NAME> de apps/demo/config*.mk)")
     parser.add_argument("--api", default="vulkan,opengl")
     parser.add_argument("--runs", type=int, default=3)
@@ -216,6 +219,8 @@ def main(argv=None):
     parser.add_argument("--baked", action="store_true", help="ajoute l'éclairage précalculé (cuit une fois avant)")
     parser.add_argument("--out")
     args = parser.parse_args(argv)
+    if args.bin is None:  # make n'est demandé qu'ici : ni pour --help ni quand --bin est donné
+        args.bin = str(default_binary())
     if not Path(args.bin).is_file():
         parser.error(f"binaire introuvable : {args.bin} (construire d'abord avec `make all-release`, ou donner --bin)")
     try:

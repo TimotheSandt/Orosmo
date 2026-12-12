@@ -1,5 +1,5 @@
 """Tests de tools/lighting_costs.py (exécution : python3 -m unittest discover -s tests/tools)."""
-import contextlib, importlib.util, io, os, shutil, tempfile, unittest
+import contextlib, importlib.util, io, os, shutil, subprocess, tempfile, unittest
 from pathlib import Path
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -96,6 +96,18 @@ class LightingCosts(unittest.TestCase):
             self.assertIn("--bin", warned.getvalue())  # ... avec un avertissement
 
 
+def make_has_eval():
+    """GNU make qui accepte `--eval` (3.82 ou plus ; macOS livre 3.81)."""
+    if shutil.which("make") is None:
+        return False
+    try:
+        proc = subprocess.run(["make", "-s", "-f", os.devnull, "--eval", "__probe: ; @echo ok", "__probe"],
+                              capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return proc.returncode == 0 and proc.stdout.strip() == "ok"
+
+
 class ProjectNameConditionalTest(unittest.TestCase):
     CONDITIONAL_MK = "ifneq ($(OS),Windows_NT)\nPROJECT_NAME := Orosmo\nelse\nPROJECT_NAME := OrosmoWindows\nendif\n"
 
@@ -115,7 +127,15 @@ class ProjectNameConditionalTest(unittest.TestCase):
             self.assertIn("condition", warned.getvalue())
             self.assertIn("--bin", warned.getvalue())
 
-    @unittest.skipUnless(shutil.which("make"), "make absent")
+    def test_else_if_stays_in_the_same_conditional(self):
+        with tempfile.TemporaryDirectory() as root:
+            demo = self.demo(root)
+            (demo / "config.local.mk").write_text("ifeq ($(A),1)\nPROJECT_NAME := One\nelse ifeq ($(A),2)\nPROJECT_NAME := Two\n"
+                                                  "else\nPROJECT_NAME := Other\nendif\nPROJECT_NAME ?= After\n")
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(lc.project_name(root, {}), "Template")  # les trois branches ignorées, `?=` ensuite sans effet
+
+    @unittest.skipUnless(make_has_eval(), "GNU make 3.82 ou plus absent (--eval)")
     def test_make_evaluates_the_conditionals(self):
         with tempfile.TemporaryDirectory() as root:
             demo = self.demo(root)
@@ -123,6 +143,9 @@ class ProjectNameConditionalTest(unittest.TestCase):
             environ = {key: value for key, value in os.environ.items() if key not in ("OS", "PROJECT_NAME")}
             self.assertEqual(lc.project_name(root, environ), "Orosmo")
             self.assertEqual(lc.project_name(root, dict(environ, OS="Windows_NT")), "OrosmoWindows")
+            # Le nom de `make all-release`, même si l'environnement demande une autre construction.
+            (demo / "config.local.mk").write_text("PROJECT_NAME = $(if $(filter release,$(BUILD_TYPE)),Orosmo,OrosmoDebug)\n")
+            self.assertEqual(lc.project_name(root, dict(environ, BUILD_TYPE="debug")), "Orosmo")
 
 
 if __name__ == "__main__":
