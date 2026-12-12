@@ -43,6 +43,7 @@ namespace orosmo::renderer
 class LightmapFeature;
 class LightManager;
 class MeshBuilder;
+class RenderContext;
 class SceneRenderer;
 class ShadowFeature;
 } // namespace orosmo::renderer
@@ -127,8 +128,10 @@ struct LightmapBakeJob
 std::unique_ptr<LightmapBakeJob> prepareLightmapBake(SceneRenderSystem &system, SceneResources &resources,
                                                      const LightmapGeometries &geometries, const renderer::LightmapSettings &settings);
 
-// Cuisson CPU (`bakeLightmaps`, tous les cœurs) ; erreurs de `bakeLightmaps`, préfixées.
-core::Result<renderer::LightmapData> runLightmapBake(const LightmapBakeJob &job);
+// Cuisson (`bakeLightmaps`) : traceur CPU sur tous les cœurs, ou GPU selon `job.settings.lightmapper` (M10 bis L14,
+// `makeLightmapTracer` : `context` nul ou GPU sans compute : CPU, avec un message) ; durée et traceur journalisés. Erreurs de
+// `bakeLightmaps`, préfixées.
+core::Result<renderer::LightmapData> runLightmapBake(const LightmapBakeJob &job, renderer::RenderContext *context = nullptr);
 
 // Chargement : empreinte de la scène comparée à celle des données (`applyLightmaps`) ; si elles correspondent, chaque récepteur
 // reçoit son `lightmapIndex` et, s'il a le programme imposé récepteur d'ombres de `shadows`, sa variante avec lightmap
