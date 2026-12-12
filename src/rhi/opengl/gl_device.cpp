@@ -403,7 +403,16 @@ DeviceStats GlDevice::stats() const noexcept
     s.bindGroups = static_cast<std::uint32_t>(bindGroups_.size());
     s.queryPools = static_cast<std::uint32_t>(queryPools_.size());
     s.pendingDestruction = static_cast<std::uint32_t>(pending_.size());
+    s.drawCalls = drawCalls_;
+    s.dispatches = dispatches_;
     return s;
+}
+
+MemoryStats GlDevice::memoryStats() const
+{
+    MemoryStats stats;
+    memory_.fill(stats); // pas de budget : Capabilities::memoryBudget reste faux sur OpenGL (G1203)
+    return stats;
 }
 
 // ── Destruction différée ───────────────────────────────────────────────────────────────────────────────────────────
@@ -615,6 +624,7 @@ Result<BufferHandle> GlDevice::createBuffer(const BufferDesc &desc, std::span<co
         }
     }
     label(GL_BUFFER, id, desc.debugName);
+    memory_.add(MemoryCategory::kBuffer, desc.size); // M10 bis L15
     BufferRes res{id, desc};
     res.mapped = static_cast<std::byte *>(mapped);
     return buffers_.add(std::move(res));
@@ -816,11 +826,16 @@ Result<TextureHandle> GlDevice::createTextureImpl(const TextureDesc &requested)
         return makeError(ErrorCode::kOutOfRange, "createTexture: the driver could not create or allocate the texture (" + desc.debugName + ")");
     }
     label(GL_TEXTURE, res.id, desc.debugName);
+    memory_.add(detail::textureCategory(desc.usage), textureBytes(desc)); // M10 bis L15
     return textures_.add(std::move(res));
 }
 
 void GlDevice::releaseTexture(const TextureRes &texture)
 {
+    if (!texture.defaultFramebuffer)
+    {
+        memory_.remove(detail::textureCategory(texture.desc.usage), textureBytes(texture.desc)); // M10 bis L15
+    }
     eraseFramebuffersUsing(texture.id);
     GLuint id = texture.id;
     glDeleteTextures(1, &id);
@@ -1430,7 +1445,12 @@ void GlDevice::destroy(BufferHandle handle)
 {
     if (auto res = buffers_.remove(handle))
     {
-        queueRelease([id = res->id]() mutable { glDeleteBuffers(1, &id); });
+        queueRelease(
+            [this, id = res->id, size = res->desc.size]() mutable
+            {
+                glDeleteBuffers(1, &id);
+                memory_.remove(MemoryCategory::kBuffer, size); // M10 bis L15
+            });
     }
 }
 
@@ -1587,6 +1607,7 @@ Result<> GlDevice::resize(Extent2D size)
         return makeError(ErrorCode::kOutOfRange, "resize: the driver could not allocate the new backbuffer"); // l'ancien reste intact
     }
     label(GL_TEXTURE, fresh.id, fresh.desc.debugName);
+    memory_.add(detail::textureCategory(fresh.desc.usage), textureBytes(fresh.desc)); // M10 bis L15 ; l'ancien part avec releaseTexture
     queueRelease([this, old]() { releaseTexture(old); }); // seulement après le succès
     *bb = fresh; // le handle reste valide
     backbufferSize_ = size;

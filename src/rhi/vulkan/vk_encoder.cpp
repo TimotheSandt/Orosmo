@@ -151,6 +151,9 @@ Result<> VulkanDevice::submit(std::unique_ptr<CommandEncoder> encoder)
     auto serial = submitCommandBuffers(*commandBuffers);
     if (serial)
     {
+        // M10 bis L15 : commandes soumises.
+        drawCalls_ += vkEncoder->counters().drawCalls;
+        dispatches_ += vkEncoder->counters().dispatches;
         // Tampons kUpload lus ou écrits par ce travail : pas d'écriture directe tant que cette série n'est pas finie.
         for (BufferHandle h : vkEncoder->uploadBuffers())
         {
@@ -589,14 +592,20 @@ bool VkEncoder::beforeDraw(bool indexed, const char *what)
 void VkEncoder::draw(std::uint32_t vertexCount, std::uint32_t instanceCount, std::uint32_t firstVertex, std::uint32_t firstInstance)
 {
     if (beforeDraw(false, "draw"))
+    {
         vkCmdDraw(commandBuffer_, vertexCount, instanceCount, firstVertex, firstInstance);
+        countDraws(1);
+    }
 }
 
 void VkEncoder::drawIndexed(std::uint32_t indexCount, std::uint32_t instanceCount, std::uint32_t firstIndex, std::int32_t vertexOffset,
                             std::uint32_t firstInstance)
 {
     if (beforeDraw(true, "drawIndexed"))
+    {
         vkCmdDrawIndexed(commandBuffer_, indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
+        countDraws(1);
+    }
 }
 
 void VkEncoder::drawIndirect(BufferHandle args, std::uint64_t offset, std::uint32_t drawCount, std::uint32_t stride)
@@ -615,6 +624,7 @@ void VkEncoder::drawIndirect(BufferHandle args, std::uint64_t offset, std::uint3
                "drawIndirect: the device lacks drawIndirectFirstInstance") ||
         !beforeDraw(false, "drawIndirect"))
         return;
+    countDraws(drawCount);
     const VkBuffer buffer = b->buffer;
     // Sans multiDrawIndirect (ou au-delà de la limite), une commande par appel.
     if (device_.features_.multiDrawIndirect && drawCount <= device_.properties().limits.maxDrawIndirectCount)
@@ -644,6 +654,7 @@ void VkEncoder::drawIndexedIndirect(BufferHandle args, std::uint64_t offset, std
                "drawIndexedIndirect: the device lacks drawIndirectFirstInstance") ||
         !beforeDraw(true, "drawIndexedIndirect"))
         return;
+    countDraws(drawCount);
     const VkBuffer buffer = b->buffer;
     if (device_.features_.multiDrawIndirect && drawCount <= device_.properties().limits.maxDrawIndirectCount)
     {
@@ -680,6 +691,7 @@ void VkEncoder::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z)
         return;
     vkCmdDispatch(commandBuffer_, x, y, z);
     memoryBarrierAll(commandBuffer_);
+    countDispatch();
 }
 
 void VkEncoder::dispatchIndirect(BufferHandle args, std::uint64_t offset)
@@ -702,6 +714,7 @@ void VkEncoder::dispatchIndirect(BufferHandle args, std::uint64_t offset)
         return;
     vkCmdDispatchIndirect(commandBuffer_, buffer, offset);
     memoryBarrierAll(commandBuffer_);
+    countDispatch();
 }
 
 // ── Copies ───────────────────────────────────────────────────────────────────

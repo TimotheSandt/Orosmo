@@ -129,6 +129,9 @@ Result<> GlDevice::submit(std::unique_ptr<CommandEncoder> encoder)
     {
         error = makeError(ErrorCode::kInvalidArgument, "submit: a render pass or a debug group is still open").error();
     }
+    // M10 bis L15 : commandes déjà exécutées par le contexte (OpenGL), comptées même si la soumission est refusée.
+    drawCalls_ += glEncoder->counters().drawCalls;
+    dispatches_ += glEncoder->counters().dispatches;
     encoder.reset(); // referme quand même la passe ou le groupe laissé ouvert, pour ne rien laisser dans le contexte
     // Fin du lot : ses commandes sont dans le flux GL. Une clôture seulement s'il a utilisé un tampon kUpload mappé (updateBuffer
     // saura quand le GPU a fini de le lire).
@@ -700,6 +703,7 @@ void GlEncoder::draw(std::uint32_t vertexCount, std::uint32_t instanceCount, std
     const GLenum topology = device_.get(pipeline_)->topology;
     glDrawArraysInstancedBaseInstance(topology, static_cast<GLint>(firstVertex), static_cast<GLsizei>(vertexCount),
                                       static_cast<GLsizei>(instanceCount), firstInstance);
+    countDraws(1);
 }
 
 void GlEncoder::drawIndexed(std::uint32_t indexCount, std::uint32_t instanceCount, std::uint32_t firstIndex, std::int32_t vertexOffset,
@@ -714,6 +718,7 @@ void GlEncoder::drawIndexed(std::uint32_t indexCount, std::uint32_t instanceCoun
     glDrawElementsInstancedBaseVertexBaseInstance(device_.get(pipeline_)->topology, static_cast<GLsizei>(indexCount),
                                                   wide ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, reinterpret_cast<const void *>(offset),
                                                   static_cast<GLsizei>(instanceCount), vertexOffset, firstInstance);
+    countDraws(1);
 }
 
 void GlEncoder::drawIndirect(BufferHandle args, std::uint64_t offset, std::uint32_t drawCount, std::uint32_t stride)
@@ -733,6 +738,7 @@ void GlEncoder::drawIndirect(BufferHandle args, std::uint64_t offset, std::uint3
     glBindBuffer(GL_DRAW_INDIRECT_BUFFER, b->id);
     glMultiDrawArraysIndirect(device_.get(pipeline_)->topology, reinterpret_cast<const void *>(offset), static_cast<GLsizei>(drawCount),
                               static_cast<GLsizei>(stride));
+    countDraws(drawCount);
 }
 
 void GlEncoder::drawIndexedIndirect(BufferHandle args, std::uint64_t offset, std::uint32_t drawCount, std::uint32_t stride)
@@ -754,6 +760,7 @@ void GlEncoder::drawIndexedIndirect(BufferHandle args, std::uint64_t offset, std
     glBindBuffer(GL_DRAW_INDIRECT_BUFFER, b->id);
     glMultiDrawElementsIndirect(device_.get(pipeline_)->topology, indexType_ == IndexType::kUint32 ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT,
                                 reinterpret_cast<const void *>(offset), static_cast<GLsizei>(drawCount), static_cast<GLsizei>(stride));
+    countDraws(drawCount);
 }
 
 // ── Calcul ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -780,6 +787,7 @@ void GlEncoder::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z)
         glUseProgram(device_.get(computePipeline_)->program); // une passe graphique a pu changer le programme courant
         glDispatchCompute(x, y, z);
         glMemoryBarrier(GL_ALL_BARRIER_BITS);
+        countDispatch();
     }
 }
 
@@ -797,6 +805,7 @@ void GlEncoder::dispatchIndirect(BufferHandle args, std::uint64_t offset)
         glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, b->id);
         glDispatchComputeIndirect(static_cast<GLintptr>(offset));
         glMemoryBarrier(GL_ALL_BARRIER_BITS);
+        countDispatch();
     }
 }
 

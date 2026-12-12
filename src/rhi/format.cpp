@@ -1,5 +1,7 @@
 #include "orosmo/rhi/types.hpp"
 
+#include <algorithm>
+
 namespace orosmo::rhi
 {
 
@@ -51,6 +53,29 @@ std::uint64_t imageBytes(Format format, std::uint32_t width, std::uint32_t heigh
         return bx * by * depth * info.bytesPerBlock;
     }
     return static_cast<std::uint64_t>(width) * height * depth * info.bytesPerTexel;
+}
+
+std::uint64_t textureBytes(const TextureDesc &desc) noexcept
+{
+    const std::uint32_t largest = std::max({desc.size.width, desc.size.height, desc.dimension == TextureDimension::k3D ? desc.size.depth : 1u, 1u});
+    std::uint32_t fullChain = 1;
+    for (std::uint32_t side = largest; side > 1; side /= 2)
+    {
+        ++fullChain;
+    }
+    const std::uint32_t levels = desc.mipLevels == 0 ? fullChain : std::min(desc.mipLevels, fullChain);
+    const std::uint32_t layers = desc.dimension == TextureDimension::kCube      ? 6u
+                                 : desc.dimension == TextureDimension::k2DArray ? std::max(desc.layers, 1u)
+                                                                                : 1u;
+    std::uint64_t total = 0;
+    for (std::uint32_t level = 0; level < levels; ++level)
+    {
+        const std::uint32_t w = std::max(desc.size.width >> level, 1u);
+        const std::uint32_t h = std::max(desc.size.height >> level, 1u);
+        const std::uint32_t d = desc.dimension == TextureDimension::k3D ? std::max(desc.size.depth >> level, 1u) : 1u;
+        total += imageBytes(desc.format, w, h, d) * layers;
+    }
+    return total;
 }
 
 bool blockAligned(Format format, std::int32_t x, std::int32_t y, std::uint32_t width, std::uint32_t height, std::uint32_t levelWidth,

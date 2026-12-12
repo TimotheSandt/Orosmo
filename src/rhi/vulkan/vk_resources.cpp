@@ -181,6 +181,7 @@ Result<BufferHandle> VulkanDevice::createBuffer(const BufferDesc &desc, std::spa
         !r)
         return std::unexpected(r.error());
     res.mapped = allocInfo.pMappedData;
+    trackAllocation(MemoryCategory::kBuffer, res.allocation); // M10 bis L15
     setObjectName(VK_OBJECT_TYPE_BUFFER, reinterpret_cast<std::uint64_t>(res.buffer), desc.debugName);
 
     const BufferHandle handle = buffers_.add(res);
@@ -389,6 +390,7 @@ Result<TextureHandle> VulkanDevice::createTexture(const TextureDesc &requested)
                         ("createTexture: cannot allocate the image (" + name + ")").c_str());
         !r)
         return std::unexpected(r.error());
+    trackAllocation(detail::textureCategory(desc.usage), res.allocation); // M10 bis L15
     setObjectName(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<std::uint64_t>(res.image), name);
     const TextureHandle handle = textures_.add(std::move(res));
     markPendingInitialization(handle);

@@ -55,6 +55,10 @@ struct Capabilities
     // (glBlendFuncSeparatei, glColorMaski : cœur depuis 4.0) ; Metal (MoltenVK) : celui que rapporte MoltenVK, vrai sur tout GPU
     // Apple. Sans elle, un pipeline dont les cibles n'ont pas toutes le même mélange est refusé (kUnsupported).
     bool independentBlend = false;
+    // M10 bis L15 : budgets des tas de mémoire lus auprès du pilote (`MemoryStats::heaps`). Vulkan : `VK_EXT_memory_budget`, activée
+    // quand le pilote la propose ; OpenGL : toujours faux (aucune extension portable : GL_NVX_gpu_memory_info et GL_ATI_meminfo ne
+    // sont pas lus, G1203).
+    bool memoryBudget = false;
 
     // EXT-03 (M10 bis L1) : ray queries matérielles (GLSL GL_EXT_ray_query, compute et fragment) et structures d'accélération
     // (BLAS, TLAS). Vrais seulement sur Vulkan, avec `DeviceDesc::enableRayQuery` et les extensions présentes ; toujours faux sur

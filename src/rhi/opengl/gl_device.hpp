@@ -2,6 +2,7 @@
 #pragma once
 
 #include "orosmo/rhi/device.hpp"
+#include "../memory_ledger.hpp"
 
 #include <glad/glad.h>
 
@@ -158,6 +159,7 @@ class GlDevice final : public Device
 
     std::uint64_t validationErrorCount() const noexcept override { return validationErrors_.load(); }
     DeviceStats stats() const noexcept override;
+    MemoryStats memoryStats() const override; // M10 bis L15
 
     // ── Usage interne (GlEncoder) ────────────────────────────────────────────────────────────────────────────────
     // Un tampon mappé obtenu ici par l'encodeur est « utilisé » par le lot en cours (voir BufferRes::lastUse) : marquage prudent,
@@ -279,6 +281,11 @@ class GlDevice final : public Device
     std::deque<UseFence> useFences_;
     std::uint64_t mappedWrites_ = 0;
     std::uint64_t orderedWrites_ = 0;
+    // M10 bis L15 : octets par catégorie (données des tampons et des textures ; le framebuffer d'une fenêtre ne compte pas) et
+    // commandes soumises.
+    detail::MemoryLedger memory_;
+    std::uint64_t drawCalls_ = 0;
+    std::uint64_t dispatches_ = 0;
     std::vector<std::pair<FboKey, GLuint>> framebuffers_;
     GLuint scratchFbo_ = 0;
     GLuint pushBuffer_ = 0;
