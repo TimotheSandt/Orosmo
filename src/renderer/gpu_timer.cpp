@@ -108,6 +108,12 @@ std::unique_ptr<core::IGpuTimer> ProfilerGpuTimerFactory::CreateTimer(const std:
     {
         return nullptr;
     }
+    // Hors image (aucun encodeur lié) : une minuterie ne commencerait jamais et bloquerait la file du Profiler jusqu'à son délai
+    // (passes d'une seconde application, G1152 ; revue CodeRabbit de #143) : nul, mesure sur le CPU.
+    if (encoder_ == nullptr)
+    {
+        return nullptr;
+    }
     std::unique_ptr<GpuTimer> timer = takeRecycled();
     if (timer == nullptr)
     {

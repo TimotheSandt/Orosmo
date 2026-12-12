@@ -143,14 +143,15 @@ struct Surface
 vec3 sheenLight = vec3(0.0);
 vec3 coatLight = vec3(0.0);
 
-// Une lumière de radiance `radiance` (× π, ombre comprise) venant de `l` : lobe du tissu et lobe du vernis.
-void layerLight(vec3 radiance, vec3 l, Surface s)
+// Une lumière de radiance `radiance` (× π, sans l'ombre) venant de `l` : lobe du tissu et lobe du vernis, ajoutés à `sheen` et
+// `coat` ; lightContribution les multiplie par l'ombre une seule fois (G1155).
+void layerLight(vec3 radiance, vec3 l, Surface s, inout vec3 sheen, inout vec3 coat)
 {
 #ifdef OROSMO_PBR_SHEEN
-    sheenLight += radiance * brdfSheen(s.n, s.v, l, s.sheenColor, s.sheenRoughness);
+    sheen += radiance * brdfSheen(s.n, s.v, l, s.sheenColor, s.sheenRoughness);
 #endif
 #ifdef OROSMO_PBR_CLEARCOAT
-    coatLight += radiance * (s.coat * brdfClearcoat(s.coatN, s.v, l, s.coatRoughness));
+    coat += radiance * (s.coat * brdfClearcoat(s.coatN, s.v, l, s.coatRoughness));
 #endif
 }
 
@@ -164,7 +165,9 @@ void layerDiffuse(vec3 light, Surface s)
 }
 #endif
 
-// Radiance de la lumière i vers le point, multipliée par π × BRDF ; une ambiante (type 1) éclaire le diffus seul.
+// Radiance de la lumière i vers le point, multipliée par π × BRDF ; une ambiante (type 1) éclaire le diffus seul. Un seul appel à
+// orosmoLightShadow, à la fin : le pilote copie la fonction à chaque appel (G1155, voir mesh.frag). Les couches (tissu, vernis)
+// sont accumulées sans l'ombre, puis multipliées par elle avec la base.
 vec3 lightContribution(int i, Surface s)
 {
     LightStruct lght = lights.lights[i];
@@ -175,40 +178,43 @@ vec3 lightContribution(int i, Surface s)
 #endif
         return lght.color * lght.strength * s.ambientResponse;
     }
+    vec3 radiance;
+    vec3 toLight = vec3(0.0); // directionnelle seulement
+#ifdef OROSMO_PBR_LAYERS
+    vec3 sheenHere = vec3(0.0);
+    vec3 coatHere = vec3(0.0);
+#endif
     if (lght.type == 2)
     {
         vec3 l = normalize(lght.direction);
 #ifdef OROSMO_PBR_LAYERS
-        vec3 radiance = lght.color * lght.strength * kPi * orosmoLightShadow(i, crntPos, s.n, l, camera.position);
-        layerLight(radiance, l, s);
-        return radiance * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness);
-#else
-        return lght.color * lght.strength * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness) *
-               orosmoLightShadow(i, crntPos, s.n, l, camera.position);
+        layerLight(lght.color * lght.strength * kPi, l, s, sheenHere, coatHere);
 #endif
+        radiance = lght.color * lght.strength * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness);
+        toLight = l;
     }
-    if (lght.type == 3 || lght.type == 4)
+    else if (lght.type == 3 || lght.type == 4)
     {
         vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
-        vec3 toLight = (lght.position - offset) - crntPos;
-        float d = length(toLight);
+        vec3 toPoint = (lght.position - offset) - crntPos;
+        float d = length(toPoint);
         float attenuation = lightAttenuation(d, lght.a, lght.b, lightRange(lght.color, lght.strength, lght.a, lght.b));
         if (attenuation <= 0.0)
         {
             return vec3(0.0);
         }
-        vec3 l = d > kEpsilon ? toLight / d : vec3(0.0, 1.0, 0.0);
+        vec3 l = d > kEpsilon ? toPoint / d : vec3(0.0, 1.0, 0.0);
         if (lght.type == 4)
         {
             attenuation *= spotCone(lght.direction, l, lght.outerCone, lght.innerCone);
         }
-        const float shadow = orosmoLightShadow(i, crntPos, s.n, vec3(0.0), camera.position); // REN-08, REN-09 : projecteur ou ponctuelle
+        // REN-08, REN-09 : ombre du projecteur ou de la ponctuelle, plus bas.
 #ifdef OROSMO_PBR_LAYERS
-        layerLight(lght.color * lght.strength * attenuation * kPi * shadow, l, s);
+        layerLight(lght.color * lght.strength * attenuation * kPi, l, s, sheenHere, coatHere);
 #endif
-        return lght.color * lght.strength * attenuation * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness) * shadow;
+        radiance = lght.color * lght.strength * attenuation * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness);
     }
-    if (isAreaLight(lght.type))
+    else if (isAreaLight(lght.type))
     {
         // REN-42 : diffus = albédo × (1 - métal) × facteur de forme ; spéculaire GGX par LTC (area_lights.glsl). Ombre : celle du
         // projecteur placé au centre (ShadowFeature), s'il y en a une.
@@ -224,27 +230,34 @@ vec3 lightContribution(int i, Surface s)
         vec2 magnitude;
         areaLightIntegrals(lght, center, crntPos, s.n, s.v, s.roughness, formFactor, specular, magnitude);
         vec3 f0 = baseReflectance(s.albedo, s.metallic);
-        vec3 radiance = s.albedo * (1.0 - s.metallic) * formFactor + specular * (f0 * (magnitude.x - magnitude.y) + magnitude.y);
+        vec3 surface = s.albedo * (1.0 - s.metallic) * formFactor + specular * (f0 * (magnitude.x - magnitude.y) + magnitude.y);
+        vec3 incoming = lght.color * lght.strength * window;
 #ifdef OROSMO_PBR_LAYERS
         // Tissu : son albédo × le facteur de forme (comme un diffus) ; vernis : le même LTC avec sa normale et sa rugosité, sans
         // Fresnel (porté par s.coat).
-        vec3 incoming = lght.color * lght.strength * window * orosmoLightShadow(i, crntPos, s.n, vec3(0.0), camera.position);
 #ifdef OROSMO_PBR_SHEEN
-        sheenLight += incoming * formFactor * s.sheenAlbedo;
+        sheenHere += incoming * formFactor * s.sheenAlbedo;
 #endif
 #ifdef OROSMO_PBR_CLEARCOAT
         float coatForm;
         float coatSpecular;
         vec2 coatMagnitude;
         areaLightIntegrals(lght, center, crntPos, s.coatN, s.v, s.coatRoughness, coatForm, coatSpecular, coatMagnitude);
-        coatLight += incoming * (s.coat * coatSpecular * coatMagnitude.x);
+        coatHere += incoming * (s.coat * coatSpecular * coatMagnitude.x);
 #endif
-        return incoming * radiance;
-#else
-        return lght.color * lght.strength * window * radiance * orosmoLightShadow(i, crntPos, s.n, vec3(0.0), camera.position);
 #endif
+        radiance = incoming * surface;
     }
-    return vec3(0.0);
+    else
+    {
+        return vec3(0.0);
+    }
+    const float shadow = orosmoLightShadow(i, crntPos, s.n, toLight, camera.position);
+#ifdef OROSMO_PBR_LAYERS
+    sheenLight += sheenHere * shadow;
+    coatLight += coatHere * shadow;
+#endif
+    return radiance * shadow;
 }
 
 vec4 baseColor()

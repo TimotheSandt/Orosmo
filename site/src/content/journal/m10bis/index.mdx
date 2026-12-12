@@ -7,7 +7,7 @@ libelle: Synthèse
 ordre: 0
 etat: en cours
 debut: "2026-12-10T04:37:59-05:00"
-maj: 2026-12-11
+maj: 2026-12-12
 enBref:
   - "Les effets d'appareil photo arrivent : profondeur de champ physique et flou de mouvement par objet."
   - "La résolution dynamique ajuste la taille de rendu au budget GPU, complétée par la mise à l'échelle FSR1."
@@ -47,7 +47,7 @@ import l13Apres from '../../../assets/journal/m10bis/l13-taau-taau.webp';
 
 Le jalon **M10 bis** finit le rendu 3D dans le prolongement de [M10](/journal/m10/) (branche `milestone/M10bis`, commencée le 10 décembre 2026). Il apporte le ray tracing matériel, les matériaux glTF avancés, la profondeur de champ, le flou de mouvement, la résolution dynamique, la mise à l'échelle FSR1 et le SMAA complet.
 
-Onze lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6, L7, L8, L10 et L11), L13 est en relecture. Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
+Douze lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6, L7, L8, L10, L11 et L13). Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
 
 ## Les lots en cours et fusionnés
 
@@ -55,7 +55,7 @@ Onze lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6, 
 | --- | --- | --- | --- |
 | [L1](/journal/m10bis/l1-ray-queries/) *(PR #96, fusionné)* | Ray tracing matériel (*ray queries*, BLAS et TLAS) depuis un shader de calcul ou de fragment sous Vulkan | `DeviceDesc::enableRayQuery`, puis `Capabilities::rayQuery` ; dans le shader, `#extension GL_EXT_ray_query` | éteint |
 | [L2](/journal/m10bis/l2-profondeur-flou/) *(PR #101, fusionné)* | Profondeur de champ (*depth of field*) physique et flou de mouvement (*motion blur*) par objet | `rd::addCameraEffects(renderer, *post)`, puis `setEnabled(true)` | éteint |
-| [L3](/journal/m10bis/l3-materiaux-gltf/) *(PR #97, fusionné)* | Lecture, export et compilation des matériaux glTF avancés (*clearcoat*, *sheen*, *transmission*, *volume*, *ior*), parallaxe et `emissiveLighting` en fichier d'objet | `as::loadGltf(...)` ou clés `material.*` dans `*.object.json` | données seules (rendu en L8 et L9 ; L8 en relecture) |
+| [L3](/journal/m10bis/l3-materiaux-gltf/) *(PR #97, fusionné)* | Lecture, export et compilation des matériaux glTF avancés (*clearcoat*, *sheen*, *transmission*, *volume*, *ior*), parallaxe et `emissiveLighting` en fichier d'objet | `as::loadGltf(...)` ou clés `material.*` dans `*.object.json` | données seules (rendu en L8, fusionné, et L9) |
 | [L4](/journal/m10bis/l4-resolution-dynamique/) *(PR #102, fusionné)* | Résolution dynamique (*dynamic resolution*) pilotée par le temps GPU, sans oscillation | `rd::DynamicResolution::create({...})`, `beginFrame` / `endFrame` | éteint (échelle 1,0) |
 | [L4b](/journal/m10bis/l4b-fsr1/) *(PR #118, fusionné)* | Mise à l'échelle AMD FSR1 (EASU + RCAS) pour des contours nets à échelle réduite | `enableFsr1(renderer, context)` | copie bilinéaire |
 | [L5](/journal/m10bis/l5-transparence-oit/) *(PR #125, fusionné)* | Transparence indépendante de l'ordre (*weighted blended OIT*) : plusieurs vitres qui se croisent donnent la même image quel que soit l'ordre de dessin, pour les objets déposés dans `TransparentFeature` (les modèles glTF `BLEND` dessinés par `drawMesh` y passeront avec L9) | `renderer.setTransparencyMode(rd::TransparencyMode::kWeightedBlended)` ou `game.setTransparencyMode(TransparencyMode::WeightedBlended)` | tri (`kSorted`) |
@@ -64,7 +64,7 @@ Onze lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6, 
 | [L8](/journal/m10bis/l8-vernis-tissu-parallaxe/) *(PR #132, fusionné)* | Rendu du vernis (*clearcoat*), du reflet de tissu (*sheen*) et du relief simulé (*parallax occlusion mapping*) | glTF `KHR_materials_clearcoat` / `sheen`, clés `material.*` des `*.object.json`, `rd::PbrMaterialDesc` | rien ne change sans l'extension |
 | [L10](/journal/m10bis/l10-instances/) *(PR #138, fusionné)* | Les objets instanciés (culling CPU ou GPU) écrivent les AOV et leurs vecteurs de mouvement, reçoivent GI et *forward+*, suivent les vues de debug | automatique ; `VisibilityOptions::motionFrame` pour le mouvement propre ; `--aa taa` avec `--instances` | image inchangée sans AOV |
 | [L11](/journal/m10bis/l11-ombres-restantes/) *(PR #135, fusionné)* | Fondu entre cascades (*cascade blending*), ombres de contact (*contact shadows*) et cache des cascades qui suit la caméra | `ShadowSettings::cascadeBlend`, `contactShadows` ; `--contact-shadows on`, `--cascade-blend 0.1` | fondu et contact éteints ; cache actif (image identique) |
-| [L13](/journal/m10bis/l13-taau/) *(en relecture)* | Mise à l'échelle temporelle maison (TAAU) : historique à la taille de l'écran, gardé quand l'échelle change | `rd::enableTaau(renderer, context)` ou `--upscale taau --render-scale 0.5` | copie bilinéaire |
+| [L13](/journal/m10bis/l13-taau/) *(PR #126, fusionné)* | Mise à l'échelle temporelle maison (TAAU) : historique à la taille de l'écran, gardé quand l'échelle change | `rd::enableTaau(renderer, context)` ou `--upscale taau --render-scale 0.5` | copie bilinéaire |
 
 ## Les lots en images
 

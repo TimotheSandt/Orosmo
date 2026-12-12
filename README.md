@@ -26,7 +26,7 @@ de thèmes JSON.
 
 L'API simple (`oro::Game`, `oro::Scene`, un seul en-tête) : extrait de l'exemple complet,
 [`tools/engine-sdk/examples/complet/src/main.cpp`](tools/engine-sdk/examples/complet/src/main.cpp) (les coupes sont
-marquées `// …`). Elle est développée et testée, mais pas encore dans une version publiée.
+marquées `// …`). Elle est développée et testée, et publiée depuis la version 0.8.0.
 
 ```cpp
 #include <orosmo/orosmo.hpp> // le seul en-tête du moteur

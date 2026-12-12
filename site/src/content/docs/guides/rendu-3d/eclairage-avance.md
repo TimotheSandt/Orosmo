@@ -130,8 +130,11 @@ Détail par passe et données brutes : `docs/STATUS.md` (« M10 lot L9 ») et `d
 
 - Dans la démo : `--gpu-timings on` écrit à la fin le temps GPU de chaque passe du graphe sur la seconde moitié des images,
   médiane et 10e centile (sur un GPU partagé, le 10e centile approche le coût au repos).
-  `python3 tools/lighting_costs.py --runs 3` lance la scène avec tous les effets puis sans chacun, sous Vulkan et OpenGL, et
-  écrit les tableaux ci-dessus (`--baked` ajoute l'éclairage précalculé, cuit d'abord).
+  `python3 tools/lighting_costs.py --runs 3` (après `make all-release`) lance la scène avec tous les effets puis sans chacun,
+  sous Vulkan et OpenGL, et écrit les tableaux ci-dessus (`--baked` ajoute l'éclairage précalculé, cuit d'abord). Il prend le
+  binaire release de la démo, `apps/demo/bin/release/<PROJECT_NAME>` (nom lu dans `apps/demo/config.local.mk`, sinon
+  `apps/demo/config.mk`), ou celui de `--bin`. Sans minuteries GPU (pas d'horodatages), la démo mesure ses passes sur le CPU
+  et l'écrit (`Perf: pass timers source=cpu`) : le script refuse ces mesures.
 - Dans un programme : `ApplicationSettings::gpuTimings = true` installe les minuteries GPU du profileur ; chaque passe est
   mesurée sous `RenderGraph/<passe>` (`core::Profiler::GetLastTime`, `GetAverageTimeMs`), la liste des passes est
   `app.scene().renderGraph().executionOrder()`.

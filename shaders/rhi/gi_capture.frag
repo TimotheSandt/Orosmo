@@ -53,7 +53,8 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
 }
 #endif
 
-// Lumière directe reçue (diffus de mesh.frag : couleur × force × n·l, mêmes atténuations et ombres).
+// Lumière directe reçue (diffus de mesh.frag : couleur × force × n·l, mêmes atténuations et ombres). Un seul appel à
+// orosmoLightShadow, à la fin de la boucle : le pilote copie la fonction à chaque appel (G1155, voir mesh.frag).
 vec3 directLight(vec3 n, vec3 eye)
 {
     vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
@@ -64,38 +65,47 @@ vec3 directLight(vec3 n, vec3 eye)
         if (l.type == 1)
         {
             sum += l.color * l.strength;
+            continue;
         }
-        else if (l.type == 2)
+        vec3 radiance;
+        vec3 toLight = vec3(0.0); // directionnelle seulement
+        if (l.type == 2)
         {
-            vec3 toLight = normalize(l.direction);
-            sum += l.color * l.strength * saturate(dot(n, toLight)) * orosmoLightShadow(i, crntPos, n, toLight, eye);
+            toLight = normalize(l.direction);
+            radiance = l.color * l.strength * saturate(dot(n, toLight));
         }
         else if (l.type == 3 || l.type == 4)
         {
             const bool spot = l.type == 4;
-            vec3 toLight = l.position - offset - crntPos;
-            float d = length(toLight);
+            vec3 toPoint = l.position - offset - crntPos;
+            float d = length(toPoint);
             float attenuation = lightAttenuation(d, l.a, l.b, lightRange(l.color, l.strength, l.a, l.b));
-            if (attenuation > 0.0)
+            if (attenuation <= 0.0)
             {
-                vec3 dir = d > kEpsilon ? toLight / d : vec3(0.0, 1.0, 0.0);
-                if (spot)
-                {
-                    attenuation *= spotCone(l.direction, dir, l.outerCone, l.innerCone);
-                }
-                sum += l.color * l.strength * saturate(dot(n, dir)) * attenuation * orosmoLightShadow(i, crntPos, n, vec3(0.0), eye);
+                continue;
             }
+            vec3 dir = d > kEpsilon ? toPoint / d : vec3(0.0, 1.0, 0.0);
+            if (spot)
+            {
+                attenuation *= spotCone(l.direction, dir, l.outerCone, l.innerCone);
+            }
+            radiance = l.color * l.strength * saturate(dot(n, dir)) * attenuation;
         }
         else if (isAreaLight(l.type))
         {
             vec3 center = l.position - offset;
             float window = areaLightWindow(l, center, crntPos);
-            if (window > 0.0)
+            if (window <= 0.0)
             {
-                sum += l.color * l.strength * window * areaLightFormFactor(l, center, crntPos, n)
-                     * orosmoLightShadow(i, crntPos, n, vec3(0.0), eye);
+                continue;
             }
+            radiance = l.color * l.strength * window * areaLightFormFactor(l, center, crntPos, n);
         }
+        else
+        {
+            continue;
+        }
+        sum += radiance * orosmoLightShadow(i, crntPos, n, toLight, eye);
     }
     return sum;
 }
