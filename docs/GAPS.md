@@ -1342,7 +1342,7 @@ réservés : G1090 à G1094. Aucune question nouvelle (A142 non utilisée).
 
 Mis à jour : G1071 (traité), G1005.
 
-## Ajouts de M10 lot L9, démo comparée et coût par passe (G1125 à G1129)
+## Ajouts de M10 lot L9, démo comparée et coût par passe (G1125 à G1129, G1152)
 
 | ID | Sujet | Détail | Jalon |
 | --- | --- | --- | --- |
@@ -1351,3 +1351,4 @@ Mis à jour : G1071 (traité), G1005.
 | G1127 | Coûts mesurés sur un seul GPU, partagé | Tableau de `docs/STATUS.md` (« M10 lot L9 ») : Intel Arc intégré, Mesa, Linux, GPU partagé avec d'autres compilations et suites pendant la mesure (10e centile des images, médiane de trois exécutions entrelacées : le total « tout allumé » a varié de 20,8 à 24,9 ms sous Vulkan ; un écart de moins de 2 ms est dans le bruit ; valeurs indicatives). À refaire au repos : `python3 tools/lighting_costs.py --runs 5 --baked` ; aucun autre GPU, ni Windows ni macOS. | Après M10 |
 | G1128 | `--bake-lighting` de la scène : un seul fichier, à côté de l'exécutable | La cuisson écrit `bin/<build>/baked/m10-lighting.oglight` (dossier de l'exécutable, hors du dépôt) ; pas d'option pour un autre chemin ; `--baked-lighting on` sans cuisson préalable : un avertissement et l'éclairage en temps réel (comportement de `Scene::bakedLighting`). | Après M10 |
 | G1129 | Réflexions écran `ReflectionQuality::Medium` : marches et traînées sur un sol brillant | Vu dans `--scene lighting` (sol `roughness` 0,15, `metallic` 0,3, 960 × 540) : avec la qualité moyenne, le reflet du sol montre des blocs et des traînées verticales ; `High` donne un reflet propre, la scène l'utilise. Non analysé (pas de pas, épaisseur ou Hi-Z en cause identifié), aucun test ne le fige. | M10 bis |
+| G1152 | Minuteries GPU d'une seule application à la fois | Le fournisseur de minuteries du `core::Profiler` est global (un pointeur, comme les clés `RenderGraph/<passe>`) : la première `app::Application` créée avec `gpuTimings` le garde, une seconde ne le remplace pas (avertissement au journal, `gpuTimingsActive()` faux pour elle). Pendant que la première vit, les passes de la seconde passent par son fournisseur sans encodeur lié et ne mesurent rien ; leurs temps partagent aussi les clés du Profiler. Isoler le fournisseur et les mesures par application demande un Profiler par contexte (`docs/03` §7). | Après M10 |
