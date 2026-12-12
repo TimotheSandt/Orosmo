@@ -30,11 +30,21 @@
 // ou cuites sont lues (`GiSettings::dynamicUpdates` faux, sinon `create` rend kUnsupported et `addFeature` refuse). Désactivé
 // (`setEnabled(false)`) ou sans grille ni sonde de reflet : aucun changement d'image, aucune capture.
 //
+// M10 bis L12 (A139 Q14 à Q16, G966) : plusieurs grilles. Jusqu'à kMaxGiVolumes volumes manuels (`addVolume`, « Light Probe
+// Group » d'Unity) et kMaxGiCascades cascades qui suivent la caméra par défilement (`setCascades`, gi_cascade.hpp ; désactivées
+// par défaut). Leurs sondes sont mises bout à bout dans le même tampon (liaison 8) et le même atlas de visibilité (liaison 9) :
+// aucune liaison de plus. À la lecture, la grille la plus fine l'emporte, à égalité l'ordre d'ajout (les volumes avant les
+// cascades), avec un fondu d'une demi-cellule hors de sa boîte vers la suivante. Un seul budget de captures par image
+// (`probesPerFrame`) pour toutes les grilles, priorité caméra comprise ; une cascade qui défile ne recapture que les tranches qui
+// entrent. Les cascades sont coupées quand les grilles ne sont plus capturées (`dynamicUpdates` faux : données cuites chargées),
+// sauf `GiCascadeSettings::keepWithBakedData`. Une seule grille : même image qu'avant (L6, octet pour octet).
+//
 // Ordre d'enregistrement : après `ShadowFeature` (les captures lisent l'atlas d'ombres de l'image) et `IblFeature` (le ciel des
 // captures et le repli lisent l'IBL), avant `SsrFeature`.
 #pragma once
 
 #include "orosmo/core/error.hpp"
+#include "orosmo/renderer/gi_cascade.hpp"
 #include "orosmo/renderer/gpu_buffer.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
 #include "orosmo/renderer/probe_scheduler.hpp"
@@ -64,19 +74,30 @@ inline constexpr std::uint32_t kGiVisibilityBinding = 9;
 inline constexpr std::uint32_t kGiReflectionBinding = 10;
 inline constexpr std::uint32_t kMaxGiProbesPerFrame = 64;
 
-// En-tête std430 de la liaison kGiDataBinding (shaders/rhi/gi.glsl, gi_project.comp), suivi de 9 vec4 par sonde de la grille.
+// M10 bis L12 : une grille dans l'en-tête (GiVolume de shaders/rhi/gi_common.glsl), dans l'ordre de lecture.
+struct alignas(16) GpuGiVolume
+{
+    glm::vec4 origin{0.0f}; // xyz : sonde logique (0, 0, 0), repère des shaders ; w : intensité (0 : grille ignorée)
+    glm::vec4 cell{0.0f};   // xyz : cellule ; w : décalage le long de la normale (m)
+    glm::vec4 bias{0.0f};   // x : décalage vers l'observateur (m) ; y : demi-cellule (fondu) ; zw : 0
+    glm::ivec4 counts{0};   // xyz : sondes par axe ; w : première sonde dans le tampon et l'atlas
+    glm::ivec4 scroll{0};   // xyz : décalage torique (cascade) ; 0 pour un volume manuel
+};
+static_assert(sizeof(GpuGiVolume) == 80, "GiVolume std430 : 5 vec4");
+
+// En-tête std430 de la liaison kGiDataBinding (shaders/rhi/gi.glsl, gi_project.comp), suivi de 9 vec4 par sonde, grilles bout à
+// bout (M10 bis L12).
 struct alignas(16) GpuGiHeader
 {
-    glm::vec4 volumeOrigin{0.0f}; // xyz : sonde (0, 0, 0), repère des shaders ; w : intensité (0 : pas de grille)
-    glm::vec4 volumeCell{0.0f};   // xyz : cellule ; w : décalage le long de la normale (m)
-    glm::vec4 volumeBias{0.0f};   // x : décalage vers l'observateur (m) ; y : demi-cellule (fondu) ; zw : 1 / taille de l'atlas
-    glm::ivec4 volumeCounts{0};   // xyz : sondes par axe ; w : nombre de sondes
-    glm::vec4 reflection{0.0f};   // x : sondes de reflet ; y : dernier niveau ; z : intensité
+    glm::vec4 volumeInfo{0.0f}; // x : grilles (ordre de lecture) ; y : 0 ; zw : 1 / taille de l'atlas de visibilité
+    glm::vec4 reflection{0.0f}; // x : sondes de reflet ; y : dernier niveau ; z : intensité
     std::array<glm::vec4, kMaxReflectionProbes> reflectionPosition{}; // xyz : point de capture ; w : couche
     std::array<glm::vec4, kMaxReflectionProbes> reflectionBoxMin{};   // w : fondu (m)
     std::array<glm::vec4, kMaxReflectionProbes> reflectionBoxMax{};   // w : 1 une fois capturée ou chargée
+    std::array<GpuGiVolume, kMaxGiGrids> volumes{};
 };
-static_assert(sizeof(GpuGiHeader) == 16 * (5 + 3 * kMaxReflectionProbes), "GiData std430 : vec4 seulement");
+static_assert(sizeof(GpuGiHeader) == 16 * (2 + 3 * kMaxReflectionProbes) + sizeof(GpuGiVolume) * kMaxGiGrids,
+              "GiData std430 : vec4 et GiVolume seulement");
 
 struct GiSettings
 {
@@ -125,6 +146,10 @@ struct GiStats
     std::uint32_t maxProbeAge = 0;     // âge maximum garanti (maxProbeAge relevé au besoin)
     std::uint32_t convergencePasses = 0; // passages par sonde après un changement (kOnChange)
     std::uint64_t wakeups = 0;         // changements détectés depuis la création (une phase ouverte ou relancée chacun)
+    // M10 bis L12.
+    std::uint32_t grids = 0;              // grilles lues (volumes manuels et cascades actives)
+    std::uint32_t probesScrolled = 0;     // dernière image : sondes de cascade entrées par défilement (à recapturer)
+    std::uint64_t scrolledProbeTotal = 0; // depuis la création
 };
 
 class GiFeature final : public RenderFeature
@@ -159,15 +184,50 @@ class GiFeature final : public RenderFeature
     // M10 L6b : un résumé différent de celui de l'image précédente ouvre (ou relance) une phase de mise à jour.
     void observeScene(const SceneSignature &signature) noexcept override;
 
-    // ── Grille d'irradiance (une à la fois) ────────────────────────────────────────────────────────────────────────
-    // Nouvelle grille vide (sondes capturées ensuite) ; erreurs de IrradianceVolumeLayout::create.
+    // ── Grilles d'irradiance ───────────────────────────────────────────────────────────────────────────────────────
+    // L6 (une grille) : `setVolume` / `setVolumeData` remplacent tous les volumes manuels par celui-ci ; `volume()` et
+    // `readVolumeData()` désignent le premier volume manuel ; `clearVolume` les retire tous. Erreurs de IrradianceVolumeLayout::create.
     core::Result<> setVolume(const IrradianceVolumeDesc &desc);
     // Contenu complet (chargé ou précalculé) ; kInvalidArgument s'il est incohérent.
     core::Result<> setVolumeData(const IrradianceVolumeData &data);
     void clearVolume();
-    const IrradianceVolumeLayout *volume() const noexcept { return volume_ ? &*volume_ : nullptr; }
+    const IrradianceVolumeLayout *volume() const noexcept;
     // Contenu de la grille sur le GPU (lecture synchrone : attend le GPU), à sauvegarder (saveIrradianceVolume). kNotFound sans grille.
     core::Result<IrradianceVolumeData> readVolumeData();
+
+    // M10 bis L12 : volumes manuels, kMaxGiVolumes au plus (kOutOfRange au-delà, ou plus de kMaxIrradianceProbes sondes en tout).
+    // Un volume ajouté attend ses captures (les autres grilles gardent leurs données, relues sur le GPU si besoin).
+    using VolumeId = std::uint32_t;
+    core::Result<VolumeId> addVolume(const IrradianceVolumeDesc &desc);
+    core::Result<VolumeId> addVolumeData(const IrradianceVolumeData &data);
+    // Contenu complet d'un volume (même boîte et même espacement : envoyé tel quel ; autre grille : le volume est remplacé à sa
+    // place). kNotFound, kInvalidArgument.
+    core::Result<> setVolumeData(VolumeId id, const IrradianceVolumeData &data);
+    // Tous les volumes manuels remplacés d'un coup par ceux-ci (données cuites : un seul rangement, aucune relecture du GPU) ; les
+    // mêmes grilles dans le même ordre sont envoyées à leur place. Rend les identifiants dans l'ordre de `volumes`. kOutOfRange au-delà
+    // de kMaxGiVolumes, kInvalidArgument pour des données incohérentes.
+    core::Result<std::vector<VolumeId>> setVolumesData(std::span<const IrradianceVolumeData> volumes);
+    void removeVolume(VolumeId id);
+    // Volumes manuels dans l'ordre d'ajout.
+    std::vector<VolumeId> volumeIds() const;
+    std::size_t volumeCount() const noexcept;
+    const IrradianceVolumeLayout *volume(VolumeId id) const noexcept;
+    core::Result<IrradianceVolumeData> readVolumeData(VolumeId id);
+    // Sondes des volumes manuels (sans les cascades).
+    std::uint32_t volumeProbeCount() const noexcept;
+
+    // M10 bis L12 : cascades autour de la caméra (désactivées par défaut, `count` 0). Réglages hors bornes refusés
+    // (kInvalidArgument, validateCascades) ; kOutOfRange si les sondes dépassent kMaxIrradianceProbes avec les volumes.
+    core::Result<> setCascades(const GiCascadeSettings &settings);
+    const GiCascadeSettings &cascades() const noexcept { return cascadeSettings_; }
+    // Cascades lues et capturées maintenant (compute, plugin allumé, grilles capturées ou `keepWithBakedData`).
+    bool cascadesActive() const noexcept;
+    // Placement de la cascade k (0 : la plus fine) ; nul sans cascade k.
+    const GiCascadeGrid *cascade(std::uint32_t k) const noexcept;
+    // Grilles lues dans l'ordre de lecture (premier = prioritaire) : volumes manuels puis cascades actives, triés par plus petite
+    // cellule (tri stable). Indices : 0 à volumeCount() − 1 pour les volumes (ordre d'ajout), puis volumeCount() + k pour la
+    // cascade k.
+    std::vector<std::uint32_t> readOrder() const;
 
     // ── Sondes de reflet (kMaxReflectionProbes au plus) ────────────────────────────────────────────────────────────
     core::Result<ReflectionProbeId> addReflectionProbe(const ReflectionProbeDesc &desc);
@@ -203,6 +263,41 @@ class GiFeature final : public RenderFeature
     std::uint32_t reflectionMipLevels() const noexcept { return reflectionLevels_; }
 
   private:
+    // M10 bis L12 : une grille (volume manuel ou cascade), rangée à partir de `first` dans le tampon et l'atlas.
+    struct Grid
+    {
+        std::uint64_t uid = 0;    // unique, pour suivre ses sondes d'un rangement à l'autre
+        VolumeId id = 0;          // volume manuel ; 0 pour une cascade
+        std::uint32_t level = 0;  // cascade : 0 la plus fine
+        bool cascade = false;
+        std::optional<IrradianceVolumeLayout> layout; // volume manuel
+        GiCascadeGrid grid;                           // cascade
+        std::uint32_t first = 0;
+        std::uint32_t probeCount() const noexcept { return cascade ? grid.probeCount() : layout->probeCount(); }
+        glm::uvec3 counts() const noexcept { return cascade ? glm::uvec3(grid.probesPerAxis()) : layout->counts(); }
+        glm::vec3 cellSize() const noexcept { return cascade ? glm::vec3(grid.spacing()) : layout->cellSize(); }
+        float minCellSize() const noexcept { return cascade ? grid.spacing() : layout->minCellSize(); }
+        float maxVisibilityDistance() const noexcept { return 1.5f * glm::length(cellSize()); }
+        glm::dvec3 boxMin() const noexcept { return cascade ? grid.boxMin() : glm::dvec3(layout->desc().boxMin); }
+        glm::dvec3 probePosition(std::uint32_t local) const noexcept
+        {
+            return cascade ? grid.probePosition(local) : glm::dvec3(layout->probePosition(local));
+        }
+    };
+    // Contenu brut d'une grille dans son ordre de rangement : 9 vec4 par sonde (w du premier : état), moments 8 × 8 par sonde.
+    struct GridContent
+    {
+        std::vector<glm::vec4> sh;
+        std::vector<glm::vec2> moments;
+    };
+    // Plage de l'ordonnanceur occupée par une grille capturée.
+    struct ScheduledRange
+    {
+        std::uint64_t uid = 0;
+        std::uint32_t start = 0;
+        std::uint32_t count = 0;
+    };
+
     struct ReflectionSlot
     {
         ReflectionProbeId id = 0;
@@ -216,8 +311,23 @@ class GiFeature final : public RenderFeature
               const GiSettings &settings);
     core::Result<> createResources();
     core::Result<> createReflectionTexture();
-    core::Result<> resizeVolumeResources(const IrradianceVolumeLayout &layout);
-    core::Result<> uploadVolume(const IrradianceVolumeData &data);
+    // M10 bis L12 : grilles rangées de nouveau (bout à bout), contenu de chacune : `contents[i]` s'il est donné, sinon celui
+    // d'avant (relu sur le GPU s'il y a des captures), sinon vide.
+    core::Result<> storeGrids(std::vector<Grid> grids, std::vector<std::optional<GridContent>> contents);
+    core::Result<std::vector<std::optional<GridContent>>> readContents(std::span<const Grid> grids);
+    core::Result<> resizeVolumeResources(std::uint32_t probeCount);
+    core::Result<> uploadGrid(const Grid &grid, const GridContent &content);
+    static GridContent contentOf(const IrradianceVolumeData &data);
+    static GridContent emptyContent(const Grid &grid);
+    static Grid manualGrid(std::uint64_t uid, VolumeId id, const IrradianceVolumeLayout &layout);
+    core::Result<IrradianceVolumeData> readGrid(const Grid &grid);
+    core::Result<> rebuildCascades();
+    // Ordonnanceur refait sur les grilles capturées (état gardé par grille ; `freshUid` : grille dont les sondes repartent à zéro).
+    void rebuildSchedule(std::uint64_t freshUid = 0);
+    core::Result<> scrollCascades(const glm::dvec3 &camera);
+    bool capturesGrid(const Grid &grid) const noexcept;
+    const Grid *findVolume(VolumeId id) const noexcept;
+    std::uint32_t totalProbes() const noexcept;
     core::Result<std::shared_ptr<ShaderProgram>> captureProgram(std::uint32_t variant);
     // Pipeline de capture d'un dessin (nul : dessin que la capture ne sait pas rejouer, ignoré).
     core::Result<rhi::PipelineHandle> capturePipeline(const SceneGeometryDraw &draw);
@@ -233,6 +343,7 @@ class GiFeature final : public RenderFeature
     bool capturesReflection() const noexcept;
     rhi::TextureUsage storageUsage() const noexcept;
     glm::vec3 relative(const glm::vec3 &world) const noexcept;
+    glm::vec3 relative(const glm::dvec3 &world) const noexcept;
     void release() noexcept;
 
     rhi::Device &device_;
@@ -243,7 +354,14 @@ class GiFeature final : public RenderFeature
     bool compute_ = true; // le périphérique a le compute (sinon : données cuites seulement)
     bool enabled_ = true;
 
-    std::optional<IrradianceVolumeLayout> volume_;
+    std::vector<Grid> grids_;                // M10 bis L12 : volumes manuels (ordre d'ajout) puis cascades (la plus fine d'abord)
+    std::uint64_t nextGridUid_ = 1;
+    VolumeId nextVolumeId_ = 1;
+    GiCascadeSettings cascadeSettings_{};
+    std::vector<ScheduledRange> scheduled_;  // grilles dans l'ordonnanceur, dans l'ordre de ses sondes
+    std::vector<std::uint32_t> scheduledProbes_; // sonde de l'ordonnanceur → indice de rangement (grilles bout à bout)
+    std::uint64_t scheduleKey_ = 0;          // grilles capturées au dernier `rebuildSchedule`
+    std::vector<std::uint32_t> entered_;     // tampon : sondes entrées par défilement
     GpuBuffer data_;                // en-tête + harmoniques des sondes
     rhi::TextureHandle visibility_; // atlas RGBA16F
     glm::uvec2 visibilitySize_{0};
@@ -270,8 +388,9 @@ class GiFeature final : public RenderFeature
     ProbeScheduler scheduler_;              // M10 L6b : sondes de la grille capturées à chaque image
     std::optional<SceneSignature> scene_;   // résumé de la dernière image observée
     bool sceneChanged_ = true;              // changement détecté, pas encore pris en compte par `prepare`
-    std::vector<bool> captured_;            // par sonde : déjà capturée ou chargée (sinon sa première capture est sans hystérésis)
-    std::vector<std::uint32_t> batch_;      // sondes capturées à cette image
+    std::vector<bool> captured_;            // par sonde (rangement) : déjà capturée ou chargée (sinon première capture sans hystérésis)
+    std::vector<std::uint32_t> batchStorage_; // M10 bis L12 : indices de rangement des sondes du lot
+    std::vector<std::uint32_t> batch_;      // sondes capturées à cette image (indices de l'ordonnanceur)
     std::vector<glm::vec3> batchPositions_; // leurs positions (repère des shaders)
     std::uint32_t reflectionCursor_ = 0;
     std::optional<std::uint32_t> reflectionSlot_; // couche capturée à cette image

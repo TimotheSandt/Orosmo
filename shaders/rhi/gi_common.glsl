@@ -11,6 +11,26 @@
 #define OROSMO_GI_VISIBILITY_TILE 10
 #define OROSMO_GI_TILES_PER_ROW 64
 #define OROSMO_GI_MAX_REFLECTION_PROBES 8
+#define OROSMO_GI_MAX_GRIDS 12 // M10 bis L12 : kMaxGiGrids (8 volumes manuels, 4 cascades)
+
+// M10 bis L12 : une grille de sondes (GpuGiVolume, gi_feature.hpp), dans l'ordre de lecture (la plus fine d'abord).
+struct GiVolume
+{
+    vec4 origin; // xyz : sonde logique (0, 0, 0), repère des shaders ; w : intensité (0 : grille ignorée)
+    vec4 cell;   // xyz : cellule ; w : décalage le long de la normale (m)
+    vec4 bias;   // x : décalage vers l'observateur (m) ; y : demi-cellule la plus petite (fondu hors de la boîte) ; zw : 0
+    ivec4 counts; // xyz : sondes par axe ; w : première sonde dans le tampon et l'atlas (rangement)
+    ivec4 scroll; // xyz : décalage torique d'une cascade (sonde logique c rangée à (c + scroll) % counts) ; 0 pour un volume ; w : 0
+};
+
+// En-tête de la liaison GiData (gi.glsl, gi_project.comp) : même disposition std430 que GpuGiHeader.
+#define OROSMO_GI_DATA_HEADER                                                                                                          \
+    vec4 volumeInfo; /* x : grilles ; y : 0 ; zw : 1 / taille de l'atlas de visibilité */                                              \
+    vec4 reflection; /* x : sondes de reflet ; y : dernier niveau (rugosité 1) ; z : intensité ; w : 0 */                              \
+    vec4 reflectionPosition[OROSMO_GI_MAX_REFLECTION_PROBES]; /* xyz : point de capture ; w : couche */                                \
+    vec4 reflectionBoxMin[OROSMO_GI_MAX_REFLECTION_PROBES];   /* xyz ; w : fondu (m) */                                                \
+    vec4 reflectionBoxMax[OROSMO_GI_MAX_REFLECTION_PROBES];   /* xyz ; w : 1 une fois capturée ou chargée */                           \
+    GiVolume volumes[OROSMO_GI_MAX_GRIDS];
 
 // Face f d'une capture : avant, haut (captureFaceForward / captureFaceUp).
 vec3 giFaceForward(int f)

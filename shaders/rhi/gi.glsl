@@ -9,16 +9,8 @@
 
 layout(set = 0, binding = 8, std430) readonly buffer GiData
 {
-    vec4 volumeOrigin; // xyz : sonde (0, 0, 0) ; w : intensité (0 : pas de grille)
-    vec4 volumeCell;   // xyz : taille d'une cellule ; w : décalage le long de la normale (m)
-    // x : décalage vers l'observateur (m) ; y : demi-cellule la plus petite (fondu hors de la boîte) ; zw : 1 / taille de l'atlas
-    vec4 volumeBias;
-    ivec4 volumeCounts; // xyz : sondes par axe ; w : nombre de sondes
-    vec4 reflection;   // x : sondes de reflet ; y : dernier niveau (rugosité 1) ; z : intensité ; w : 0
-    vec4 reflectionPosition[OROSMO_GI_MAX_REFLECTION_PROBES]; // xyz : point de capture ; w : couche
-    vec4 reflectionBoxMin[OROSMO_GI_MAX_REFLECTION_PROBES];   // xyz ; w : fondu (m)
-    vec4 reflectionBoxMax[OROSMO_GI_MAX_REFLECTION_PROBES];   // xyz ; w : 1 une fois capturée ou chargée
-    vec4 sh[];         // 9 coefficients (rgb) par sonde ; sh[9 i].w : état (0 vide, 1 valide, -1 dans un objet)
+    OROSMO_GI_DATA_HEADER
+    vec4 sh[]; // 9 coefficients (rgb) par sonde, grilles bout à bout ; sh[9 i].w : état (0 vide, 1 valide, -1 dans un objet)
 } gi;
 
 layout(set = 0, binding = 9) uniform sampler2D giVisibility;
@@ -27,34 +19,31 @@ layout(set = 0, binding = 10) uniform sampler2DArray giReflections;
 vec2 giMoments(int index, vec3 direction)
 {
     vec2 texel = vec2(giVisibilityTile(index)) + 1.0 + octEncode(direction) * float(OROSMO_GI_VISIBILITY_TEXELS);
-    return textureLod(giVisibility, texel * gi.volumeBias.zw, 0.0).rg;
+    return textureLod(giVisibility, texel * gi.volumeInfo.zw, 0.0).rg;
 }
 
-// Poids de la grille : 1 dans la boîte, 0 à une demi-cellule au-delà (IrradianceVolumeLayout::blendWeight).
-float giVolumeWeight(vec3 pos)
+// Poids de la grille v : 1 dans la boîte, 0 à une demi-cellule au-delà (IrradianceVolumeLayout::blendWeight).
+float giVolumeWeight(int v, vec3 pos)
 {
-    if (gi.volumeOrigin.w <= 0.0 || gi.volumeCounts.w <= 0)
+    if (gi.volumes[v].origin.w <= 0.0)
     {
         return 0.0;
     }
-    vec3 boxMax = gi.volumeOrigin.xyz + vec3(gi.volumeCounts.xyz - 1) * gi.volumeCell.xyz;
-    vec3 outside = max(gi.volumeOrigin.xyz - pos, vec3(0.0)) + max(pos - boxMax, vec3(0.0));
-    return saturate(1.0 - length(outside) / gi.volumeBias.y);
+    vec3 boxMax = gi.volumes[v].origin.xyz + vec3(gi.volumes[v].counts.xyz - 1) * gi.volumes[v].cell.xyz;
+    vec3 outside = max(gi.volumes[v].origin.xyz - pos, vec3(0.0)) + max(pos - boxMax, vec3(0.0));
+    return saturate(1.0 - length(outside) / gi.volumes[v].bias.y);
 }
 
-// Irradiance / π au point `pos` de normale `n` (unitaire), vu depuis `toEye` (unitaire) : huit sondes de la cellule, pondérées
-// par la position, l'orientation et la visibilité (Chebyshev). `weight` : part de la grille (0 : repli sur l'ambiante ou l'IBL).
-// Référence CPU : sampleIrradianceVolume (probe_volume.cpp).
-vec3 giIrradiance(vec3 pos, vec3 n, vec3 toEye, out float weight)
+// Irradiance / π de la grille v au point `pos` de normale `n` (unitaire), vu depuis `toEye` (unitaire) : huit sondes de la
+// cellule, pondérées par la position, l'orientation et la visibilité (Chebyshev). `weight` : en entrée le poids de la grille au
+// point (giVolumeWeight, > 0) ; en sortie 0 si aucune sonde n'est utilisable. Référence CPU : sampleIrradianceVolume
+// (probe_volume.cpp). M10 bis L12 : sondes rangées à partir de counts.w, cascades en rangement torique (scroll).
+vec3 giVolumeIrradiance(int v, vec3 pos, vec3 n, vec3 toEye, inout float weight)
 {
-    weight = giVolumeWeight(pos);
-    if (weight <= 0.0)
-    {
-        return vec3(0.0);
-    }
-    vec3 biased = pos + n * gi.volumeCell.w + toEye * gi.volumeBias.x;
-    vec3 local = (biased - gi.volumeOrigin.xyz) / gi.volumeCell.xyz;
-    ivec3 base = clamp(ivec3(floor(local)), ivec3(0), gi.volumeCounts.xyz - 2);
+    vec3 biased = pos + n * gi.volumes[v].cell.w + toEye * gi.volumes[v].bias.x;
+    vec3 local = (biased - gi.volumes[v].origin.xyz) / gi.volumes[v].cell.xyz;
+    ivec3 counts = gi.volumes[v].counts.xyz;
+    ivec3 base = clamp(ivec3(floor(local)), ivec3(0), counts - 2);
     vec3 alpha = saturate(local - vec3(base));
     float y[9];
     iblShBasis(n, y);
@@ -64,12 +53,13 @@ vec3 giIrradiance(vec3 pos, vec3 n, vec3 toEye, out float weight)
     {
         ivec3 offset = ivec3(corner & 1, (corner >> 1) & 1, (corner >> 2) & 1);
         ivec3 c = base + offset;
-        int index = c.x + gi.volumeCounts.x * (c.y + gi.volumeCounts.y * c.z);
+        ivec3 s = (c + gi.volumes[v].scroll.xyz) % counts; // c dans [0, counts - 1] : s = c pour un volume manuel
+        int index = gi.volumes[v].counts.w + s.x + counts.x * (s.y + counts.y * s.z);
         if (gi.sh[index * 9].w != 1.0)
         {
             continue;
         }
-        vec3 probePos = gi.volumeOrigin.xyz + vec3(c) * gi.volumeCell.xyz;
+        vec3 probePos = gi.volumes[v].origin.xyz + vec3(c) * gi.volumes[v].cell.xyz;
         vec3 trilinear = mix(vec3(1.0) - alpha, alpha, vec3(offset));
         // Point confondu avec la sonde : normalize(vec3(0)) est indéfini (NaN) ; repli sur la normale (sonde « devant »).
         vec3 toProbe = probePos - pos;
@@ -99,7 +89,44 @@ vec3 giIrradiance(vec3 pos, vec3 n, vec3 toEye, out float weight)
         weight = 0.0;
         return vec3(0.0);
     }
-    return sum / total * gi.volumeOrigin.w;
+    return sum / total * gi.volumes[v].origin.w;
+}
+
+// Irradiance / π au point, lue dans toutes les grilles (M10 bis L12, A139 Q15) : la plus fine d'abord (ordre de l'en-tête), à
+// égalité l'ordre d'ajout ; chaque grille suivante ne prend que la part laissée par les précédentes (fondu d'une demi-cellule au
+// bord de la grille prioritaire). Une seule grille : exactement le résultat de L6. `weight` : part des grilles (0 : repli sur
+// l'ambiante ou l'IBL). Une boucle autour d'un seul appel de giVolumeIrradiance (G1155 : une grande fonction appelée à un seul
+// endroit). Référence CPU : sampleIrradianceVolumes / accumulateGridSample (probe_volume.cpp).
+vec3 giIrradiance(vec3 pos, vec3 n, vec3 toEye, out float weight)
+{
+    weight = 0.0;
+    vec3 result = vec3(0.0);
+    int count = min(int(gi.volumeInfo.x), OROSMO_GI_MAX_GRIDS);
+    for (int v = 0; v < count && weight < 1.0; ++v)
+    {
+        float w = giVolumeWeight(v, pos);
+        if (w <= 0.0)
+        {
+            continue;
+        }
+        vec3 e = giVolumeIrradiance(v, pos, n, toEye, w);
+        if (w <= 0.0)
+        {
+            continue;
+        }
+        if (weight <= 0.0)
+        {
+            result = e; // première grille : telle quelle
+            weight = w;
+        }
+        else
+        {
+            float add = w * (1.0 - weight);
+            result = mix(result, e, add / (weight + add));
+            weight += add;
+        }
+    }
+    return result;
 }
 
 // Poids d'une sonde de reflet au point (reflectionProbeWeight).
