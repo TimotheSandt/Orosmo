@@ -91,7 +91,8 @@ struct Surface
     vec3 ambientResponse; // ce que renvoie une lumière ambiante : albédo × (1 - métal) × occlusion
 };
 
-// Radiance de la lumière i vers le point, multipliée par π × BRDF ; une ambiante (type 1) éclaire le diffus seul.
+// Radiance de la lumière i vers le point, multipliée par π × BRDF ; une ambiante (type 1) éclaire le diffus seul. Un seul appel à
+// orosmoLightShadow, à la fin : le pilote copie la fonction à chaque appel (G1155, voir mesh.frag).
 vec3 lightContribution(int i, Surface s)
 {
     LightStruct lght = lights.lights[i];
@@ -99,31 +100,33 @@ vec3 lightContribution(int i, Surface s)
     {
         return lght.color * lght.strength * s.ambientResponse;
     }
+    vec3 radiance;
+    vec3 toLight = vec3(0.0); // directionnelle seulement
     if (lght.type == 2)
     {
         vec3 l = normalize(lght.direction);
-        return lght.color * lght.strength * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness) *
-               orosmoLightShadow(i, crntPos, s.n, l, camera.position);
+        radiance = lght.color * lght.strength * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness);
+        toLight = l;
     }
-    if (lght.type == 3 || lght.type == 4)
+    else if (lght.type == 3 || lght.type == 4)
     {
         vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
-        vec3 toLight = (lght.position - offset) - crntPos;
-        float d = length(toLight);
+        vec3 toPoint = (lght.position - offset) - crntPos;
+        float d = length(toPoint);
         float attenuation = lightAttenuation(d, lght.a, lght.b, lightRange(lght.color, lght.strength, lght.a, lght.b));
         if (attenuation <= 0.0)
         {
             return vec3(0.0);
         }
-        vec3 l = d > kEpsilon ? toLight / d : vec3(0.0, 1.0, 0.0);
+        vec3 l = d > kEpsilon ? toPoint / d : vec3(0.0, 1.0, 0.0);
         if (lght.type == 4)
         {
             attenuation *= spotCone(lght.direction, l, lght.outerCone, lght.innerCone);
         }
-        const float shadow = orosmoLightShadow(i, crntPos, s.n, vec3(0.0), camera.position); // REN-08, REN-09 : projecteur ou ponctuelle
-        return lght.color * lght.strength * attenuation * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness) * shadow;
+        // REN-08, REN-09 : ombre du projecteur ou de la ponctuelle, plus bas.
+        radiance = lght.color * lght.strength * attenuation * kPi * brdfGGX(s.n, s.v, l, s.albedo, s.metallic, s.roughness);
     }
-    if (isAreaLight(lght.type))
+    else if (isAreaLight(lght.type))
     {
         // REN-42 : diffus = albédo × (1 - métal) × facteur de forme ; spéculaire GGX par LTC (area_lights.glsl). Ombre : celle du
         // projecteur placé au centre (ShadowFeature), s'il y en a une.
@@ -139,10 +142,14 @@ vec3 lightContribution(int i, Surface s)
         vec2 magnitude;
         areaLightIntegrals(lght, center, crntPos, s.n, s.v, s.roughness, formFactor, specular, magnitude);
         vec3 f0 = baseReflectance(s.albedo, s.metallic);
-        vec3 radiance = s.albedo * (1.0 - s.metallic) * formFactor + specular * (f0 * (magnitude.x - magnitude.y) + magnitude.y);
-        return lght.color * lght.strength * window * radiance * orosmoLightShadow(i, crntPos, s.n, vec3(0.0), camera.position);
+        vec3 surface = s.albedo * (1.0 - s.metallic) * formFactor + specular * (f0 * (magnitude.x - magnitude.y) + magnitude.y);
+        radiance = lght.color * lght.strength * window * surface;
     }
-    return vec3(0.0);
+    else
+    {
+        return vec3(0.0);
+    }
+    return radiance * orosmoLightShadow(i, crntPos, s.n, toLight, camera.position);
 }
 
 vec4 baseColor()
