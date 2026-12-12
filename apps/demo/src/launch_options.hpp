@@ -298,8 +298,8 @@ AntiAliasingDecision resolveAntiAliasing(orosmo::renderer::AntiAliasingMode requ
 // « bilinear », « fsr1 », « taau » (casse indifférente).
 std::optional<UpscaleChoice> parseUpscaleChoice(std::string_view value) noexcept;
 std::string_view upscaleChoiceName(UpscaleChoice choice) noexcept;
-// --upscale taau (M10 bis L13) : le TAAU lit l'AOV de mouvement, que les objets de --instances n'écrivent pas : refusé avec
-// --instances (repli sur la copie bilinéaire). Il remplace l'anticrénelage : --aa demandé en même temps est ignoré (aucun plugin).
+// --upscale taau (M10 bis L13) : le TAAU lit l'AOV de mouvement, écrit aussi par les objets de --instances depuis L10 (G169) :
+// accepté. Il remplace l'anticrénelage : --aa demandé en même temps est ignoré (aucun plugin).
 // Pure, testable sans GPU ; `message` vide si la demande est acceptée telle quelle.
 struct UpscaleDecision
 {

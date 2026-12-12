@@ -255,7 +255,8 @@ l'échelle 1, le TAAU tourne encore et sert alors d'anticrénelage temporel à l
   tonemappée (G1082) ; pas encore d'option dans l'API simple (G1083). Les cibles sont refaites à chaque changement d'échelle
   (G1051).
 - Le TAAU travaille, comme FSR1, sur l'image tonemappée : les effets (bloom, tonemapping, profondeur de champ...) tournent à la
-  résolution de rendu (G1116). Les objets sans vecteurs de mouvement (instances, GPU-driven) traînent ; pas de masque réactif
+  résolution de rendu (G1116). Les objets sans vecteurs de mouvement (rendu GPU-driven) traînent ; les instances écrivent
+  leur mouvement depuis M10 bis L10. Pas de masque réactif
   pour les transparents ou les particules (G1117). Pas d'option dans l'API simple (G1115).
 
 Détail et suivi : [État du projet](/projet/etat/).
