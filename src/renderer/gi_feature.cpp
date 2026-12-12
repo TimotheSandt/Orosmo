@@ -931,12 +931,38 @@ core::Result<std::vector<GiFeature::VolumeId>> GiFeature::setVolumesData(std::sp
     }
     if (same)
     {
-        for (std::size_t i = 0; i < ids.size(); ++i)
+        // Chemin rapide : chaque volume envoyé à sa place.
+        std::optional<core::Error> failed;
+        for (std::size_t i = 0; i < ids.size() && !failed; ++i)
         {
             if (auto r = setVolumeData(ids[i], volumes[i]); !r)
             {
-                return std::unexpected(r.error());
+                failed = r.error();
             }
+        }
+        if (!failed)
+        {
+            return ids;
+        }
+        // Revue de la PR #148 : un envoi refusé en cours de lot laisserait des volumes neufs à côté d'anciens. Tout le lot est
+        // rangé de nouveau d'un coup (ressources neuves, installées seulement si tout passe) ; si cela échoue aussi, les volumes
+        // sont retirés plutôt que de mélanger deux éclairages.
+        LOG_WARNING("GiFeature::setVolumesData: ", failed->message, " (every volume sent again at once)");
+        std::vector<Grid> grids = grids_;
+        std::vector<std::optional<GridContent>> contents(grids.size());
+        std::size_t next = 0;
+        for (std::size_t g = 0; g < grids.size(); ++g)
+        {
+            if (!grids[g].cascade)
+            {
+                grids[g].uid = nextGridUid_++; // sondes reprises à zéro, comme setVolumeData à sa place
+                contents[g] = contentOf(volumes[next++]);
+            }
+        }
+        if (auto r = storeGrids(std::move(grids), std::move(contents)); !r)
+        {
+            dropGrids([](const Grid &g) { return !g.cascade; }, "GiFeature::setVolumesData");
+            return std::unexpected(r.error());
         }
         return ids;
     }
