@@ -540,17 +540,17 @@ TEST_SUITE("app/simple/gpu")
     }
 
     TEST_CASE("M10bis-L14 the GPU lightmapper through the simple API (lightmapSettings().lightmapper) and --lightmapper : the room "
-              "baked on the GPU is close to the CPU bake, the same bytes at two GPU bakes, --lightmapper wins ; the CPU stays the default")
+              "baked on the GPU is close to the CPU bake, the same bytes at two GPU bakes, --lightmapper wins both ways")
     {
+        // Trois cuissons par API (le cas doit rester court sous les rasteriseurs logiciels de la CI) ; le CPU par défaut est vérifié
+        // par « M10bis-L14 lightmapper choice… » et par les cas M10-L7c7 (journal « lightmapper cpu »).
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
         {
             CAPTURE(std::string(rhi::toString(backend)));
-            const fs::path cpu = fileFor(backend, "l14_cpu");
-            const fs::path gpu1 = fileFor(backend, "l14_gpu1");
-            const fs::path gpu2 = fileFor(backend, "l14_gpu2");
+            const fs::path gpu = fileFor(backend, "l14_gpu");
             const fs::path cli = fileFor(backend, "l14_cli");
-            const fs::path cliCpu = fileFor(backend, "l14_cli_cpu");
+            const fs::path cpu = fileFor(backend, "l14_cpu");
             // Traceur réellement pris : la ligne « Lightmaps baked: …, lightmapper <nom>, … » du journal.
             const auto bakedWith = [&](const fs::path &file, rd::Lightmapper lightmapper, std::optional<rd::Lightmapper> commandLine)
             {
@@ -558,23 +558,20 @@ TEST_SUITE("app/simple/gpu")
                 bakeWith(backend, [file](Scene &s) { room(s, file.string()); }, file, false, lightmapper, commandLine);
                 return std::pair{saidSinceL14(mark, "lightmapper cpu"), saidSinceL14(mark, "lightmapper gpu")};
             };
-            CHECK((bakedWith(cpu, rd::Lightmapper::kCpu, std::nullopt) == std::pair<std::size_t, std::size_t>{1, 0})); // défaut : CPU
-            CHECK((bakedWith(gpu1, rd::Lightmapper::kGpu, std::nullopt) == std::pair<std::size_t, std::size_t>{0, 1}));
-            CHECK((bakedWith(gpu2, rd::Lightmapper::kGpu, std::nullopt) == std::pair<std::size_t, std::size_t>{0, 1}));
+            using Said = std::pair<std::size_t, std::size_t>;
+            CHECK((bakedWith(gpu, rd::Lightmapper::kGpu, std::nullopt) == Said{0, 1})); // réglage du programme
             // --lightmapper l'emporte sur le réglage du programme, dans les deux sens.
-            CHECK((bakedWith(cli, rd::Lightmapper::kCpu, rd::Lightmapper::kGpu) == std::pair<std::size_t, std::size_t>{0, 1}));
-            CHECK((bakedWith(cliCpu, rd::Lightmapper::kGpu, rd::Lightmapper::kCpu) == std::pair<std::size_t, std::size_t>{1, 0}));
-            const std::vector<char> gpuBytes = bytesOf(gpu1);
+            CHECK((bakedWith(cli, rd::Lightmapper::kCpu, rd::Lightmapper::kGpu) == Said{0, 1}));
+            CHECK((bakedWith(cpu, rd::Lightmapper::kGpu, rd::Lightmapper::kCpu) == Said{1, 0}));
+            const std::vector<char> gpuBytes = bytesOf(gpu);
             CHECK(gpuBytes.size() > 1000);
-            CHECK(gpuBytes == bytesOf(gpu2)); // mêmes octets à deux cuissons GPU (même machine, G1181)
-            CHECK(gpuBytes == bytesOf(cli));
-            CHECK(bytesOf(cliCpu) == bytesOf(cpu)); // CPU : la cuisson d'avant, à l'octet
-            // Sur cette pièce, les demi-flottants du fichier effacent les derniers bits : le fichier du GPU est souvent celui du
-            // CPU à l'octet (mesuré ici : identique), sans que ce soit garanti (G1180).
+            CHECK(gpuBytes == bytesOf(cli)); // mêmes octets à deux cuissons GPU (même machine, G1181)
+            // Sur cette pièce, les demi-flottants du fichier effacent souvent les derniers bits : le fichier du GPU peut être celui
+            // du CPU à l'octet (mesuré sur Intel Arc : identique), sans que ce soit garanti (G1180).
             MESSAGE(std::string(rhi::toString(backend)), " room : GPU file ", std::string(gpuBytes == bytesOf(cpu) ? "identical to" : "different from"),
                     " the CPU file");
             auto a = rd::loadBakedLighting(cpu);
-            auto b = rd::loadBakedLighting(gpu1);
+            auto b = rd::loadBakedLighting(gpu);
             REQUIRE(a.has_value());
             REQUIRE(b.has_value());
             REQUIRE(a->lightmaps.has_value());

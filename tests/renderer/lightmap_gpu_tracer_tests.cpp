@@ -454,7 +454,8 @@ TEST_SUITE("lightmap/tracer")
 
 TEST_SUITE("renderer/lightmap/gpu-tracer")
 {
-    TEST_CASE("M10bis-L14 GPU lightmapper vs CPU on reference scenes: direct, white furnace, emissive panel, Cornell box, textures, validity")
+    TEST_CASE("M10bis-L14 GPU lightmapper vs CPU on reference scenes (software BVH, OpenGL and Vulkan): direct, white furnace, emissive "
+              "panel, Cornell box, textures, validity, points on an edge")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -462,7 +463,10 @@ TEST_SUITE("renderer/lightmap/gpu-tracer")
             SKIP_TEST_IF_NULL(gpu.device.get(), "GPU device");
             compareReferenceScenes(gpu, std::string(tests::backendName(backend)) + " software");
         }
-        // Ray queries matérielles (Vulkan, si le pilote les a) : même comparaison.
+    }
+
+    TEST_CASE("M10bis-L14 GPU lightmapper vs CPU through hardware ray queries (Vulkan, when the driver has them): same reference scenes")
+    {
         REQUIRE_GPU_ALLOWED();
         std::unique_ptr<Device> hardware = rayQueryDevice();
         if (hardware == nullptr)
