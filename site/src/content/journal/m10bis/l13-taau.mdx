@@ -1,0 +1,108 @@
+---
+title: "M10 bis · L13 : TAAU, mise à l'échelle temporelle maison"
+description: "Lot L13 du jalon M10 bis : une mise à l'échelle temporelle (TAAU) qui rend la scène à échelle réduite puis accumule les images successives dans un historique à la taille de l'écran."
+jalon: M10 bis
+lot: L13
+libelle: "L13 · TAAU maison"
+ordre: 13
+etat: en relecture
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import Mesures from '../../../components/journal/Mesures.astro';
+import bilineaire from '../../../assets/journal/m10bis/l13-taau-bilineaire.webp';
+import fsr1 from '../../../assets/journal/m10bis/l13-taau-fsr1.webp';
+import taau from '../../../assets/journal/m10bis/l13-taau-taau.webp';
+import reference from '../../../assets/journal/m10bis/l13-taau-reference.webp';
+
+Lot en relecture vers `milestone/M10bis`. Suite de la [résolution dynamique (lot L4)](/journal/m10bis/l4-resolution-dynamique/) et de [FSR1 (lot L4b)](/journal/m10bis/l4b-fsr1/).
+
+## Ce qui change
+
+FSR1 agrandit une image à partir de **cette seule image** : il devine les contours, mais il ne peut pas retrouver un détail qui n'a jamais été rendu. Le nouveau mode **`taau`** (*temporal anti-aliasing upsampling*, « agrandissement temporel avec anticrénelage ») va chercher ce détail dans **les images précédentes** :
+
+- la caméra est décalée d'une fraction de pixel à chaque image (*jitter*, suite de Halton). La suite est d'autant plus longue que l'échelle est petite (32 positions à 50 %) : à 50 %, il faut quatre images pour qu'un pixel de l'écran ait été « visité » au moins une fois ;
+- chaque image ajoute ses échantillons dans un **historique à la taille de l'écran**. Un échantillon compte d'autant plus qu'il tombe près du centre d'un pixel de l'écran (poids gaussien, méthode de Brian Karis pour le TAAU d'Unreal) ;
+- l'historique suit le mouvement grâce aux vecteurs de mouvement (*motion vectors*) ; il est écarté là où un objet découvre le fond (*disocclusion*) et ramené dans les couleurs du voisinage courant (*variance clipping* en YCoCg), ce qui évite les traînées ;
+- un renfort de netteté facultatif réutilise RCAS de FSR1.
+
+L'historique étant à la taille de l'écran, **un changement d'échelle ne le remet plus à zéro** : la résolution dynamique peut bouger l'échelle à chaque seconde sans que l'image redevienne crénelée (c'était l'écart G1052 du lot L4).
+
+## Comment s'en servir
+
+Comme FSR1, c'est un choix de l'application, jamais actif par défaut. Il **remplace** le TAA (pas les deux à la fois) :
+
+```cpp
+auto taau = rd::enableTaau(*renderer, *context);  // active « taau », vecteurs de mouvement et profondeur
+renderer->setRenderScale(0.5f);                    // ou la résolution dynamique
+renderer->resetTemporalHistory();                  // à une coupure de caméra
+```
+
+Dans la démo : `--upscale taau --render-scale 0.5` (et `--upscale fsr1` ou `bilinear` pour comparer).
+
+## Avant et après
+
+Images de la démo, sans retouche : `Orosmo --api vulkan --headless --ui off --size 1280x720 --capture-frames 64 --render-scale 0.5 --upscale bilinear --capture captures/bilineaire` (puis `fsr1`, `taau`, et sans `--render-scale` pour la référence, chacun dans son dossier de `--capture`). Même caméra, 64 images à pas fixe ; la scène est rendue en 640 × 360 puis agrandie en 1280 × 720. Les images montrent un extrait de 480 × 270 pixels autour du temple, agrandi deux fois sans lissage pour voir les pixels.
+
+<Comparaison
+  avant={bilineaire}
+  apres={taau}
+  altAvant="Le temple de la démo rendu à 50 % et agrandi en bilinéaire : arêtes des colonnes et du damier en marches d'escalier floues, lignes fines hachées."
+  altApres="La même scène rendue à 50 % puis agrandie par le TAAU : arêtes des colonnes et du damier lisses, sans marches d'escalier ; l'image est un peu plus douce et le cube orange qui tourne laisse une légère traînée."
+  avantNom="Bilinéaire (50 %)"
+  apresNom="TAAU (50 %)"
+>
+  Scène rendue à 50 % : copie bilinéaire à gauche, TAAU à droite (Vulkan).
+</Comparaison>
+
+<Comparaison
+  avant={fsr1}
+  apres={taau}
+  altAvant="La même image agrandie par FSR1 : arêtes plus franches, mais les marches d'escalier du rendu à 50 % restent visibles sur les colonnes et le damier."
+  altApres="La même scène rendue à 50 % puis agrandie par le TAAU : arêtes des colonnes et du damier lisses, sans marches d'escalier ; l'image est un peu plus douce et le cube orange qui tourne laisse une légère traînée."
+  avantNom="FSR1 (50 %)"
+  apresNom="TAAU (50 %)"
+>
+  Même scène à 50 % : FSR1 (spatial, une seule image) à gauche, TAAU (temporel) à droite (Vulkan).
+</Comparaison>
+
+<Comparaison
+  avant={reference}
+  apres={taau}
+  altAvant="Le temple rendu à pleine taille sans anticrénelage : arêtes nettes mais crénelées, pixel par pixel."
+  altApres="La même scène rendue à 50 % puis agrandie par le TAAU : arêtes des colonnes et du damier lisses, sans marches d'escalier ; l'image est un peu plus douce et le cube orange qui tourne laisse une légère traînée."
+  avantNom="Plein écran (100 %)"
+  apresNom="TAAU (50 %)"
+>
+  Référence rendue à pleine taille, sans anticrénelage, à gauche ; TAAU depuis 50 % à droite (Vulkan).
+</Comparaison>
+
+Le TAAU fait disparaître les marches d'escalier que ni le bilinéaire ni FSR1 ne peuvent retirer, au prix d'une image un peu plus douce. Le cube orange tourne : à 50 %, il laisse une légère traînée, et les lignes de débogage (cyan), qui n'écrivent pas de vecteurs de mouvement, en laissent une aussi.
+
+Les tests mesurent l'écart à une image de référence suréchantillonnée 4 × 4 (erreur absolue moyenne sur 0–255, mire fixe de 128 × 96) : **bilinéaire 5,26**, **FSR1 4,05**, rendu plein écran sans anticrénelage 4,10, et **TAAU 2,74** après 64 images, à 50 %. Le TAAU rendu à moitié de la taille fait donc mieux qu'un rendu à pleine taille sans anticrénelage. Vulkan et OpenGL donnent la même image à 0,2 près.
+
+Autres preuves : passer de l'échelle 0,5 à 0,77 puis 1 puis 0,6 garde l'historique (poids accumulé 8,3 → 9,1 → 10,5 → 11,0, aucune remise à zéro) ; un objet qui glisse sur le fond laisse **0** pixel fantôme derrière lui, contre **105** sans le rejet par le mouvement.
+
+## Performances et limites
+
+<Mesures
+  gpu="Intel Arc intégré (Mesa, Xe KMD)"
+  resolution="sortie 1920 × 1080"
+  methode="minuteries GPU du graphe, passe upscale seule, moyenne de 8 images"
+  source="cas « TAAU GPU cost » de renderer/taau/gpu, docs/STATUS.md, M10 bis L13"
+  partage
+>
+
+| Échelle | Bilinéaire | FSR1 | TAAU | TAAU + RCAS |
+| --- | --- | --- | --- | --- |
+| 0,5 (Vulkan / OpenGL) | 0,22 / 0,18 ms | 1,66 / 2,27 ms | 3,25 / 3,65 ms | 3,61 / 3,83 ms |
+| 0,77 (Vulkan / OpenGL) | 0,33 / 0,22 ms | 1,90 / 1,36 ms | 3,76 / 2,72 ms | 3,99 / 2,77 ms |
+| 1,0 (Vulkan / OpenGL) | — | — | 4,14 / 2,93 ms | 4,40 / 3,25 ms |
+
+</Mesures>
+
+- Le TAAU coûte à peu près le double de FSR1 sur ce GPU intégré : il lit neuf pixels de rendu et cinq de l'historique par pixel de l'écran. Il reste bien moins cher que le rendu à pleine taille d'une scène chargée ; la passe de performance (lot L15) le remesurera sur un GPU au repos.
+- Comme FSR1, il s'exécute après le *tonemapping* : bloom et profondeur de champ tournent à la résolution de rendu (G1116). Le placer avant les effets HDR, comme Unreal, est proposé en question A147.
+- Version simplifiée : pas de masque « réactif » pour les particules et les transparents ; les objets sans vecteurs de mouvement (lignes de débogage) laissent des traînées, et à 50 % un objet qui tourne vite en laisse une légère ; à 50 %, les motifs très fins au loin gardent un peu de moiré (G1117).
+- Pas encore d'option dans l'API simple (G1115) ; Metal non vérifié (G1119).

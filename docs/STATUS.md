@@ -32,6 +32,35 @@ Mis à jour pour le site du jalon M15 (vitrine « Argile », 2026-12-04, `feat/M
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
 
+## M10 bis lot L13 : TAAU maison (REN-20c, G1052, A147, G1115 à G1119)
+
+Branche `feat/M10bis-L13-taau` (depuis `milestone/M10bis`), 2026-12-11. Linux x64, g++ 13.3, Mesa, Intel Arc (MTL, Xe KMD), OpenGL
+4.6 et Vulkan 1.3. A139 Q6 (TAAU en fin de M10 bis) ; G1052 fermé (avec le TAAU) ; trois ajouts d'interface proposés et appliqués
+(A147, à confirmer). **REN-20 reste Partiel** (API simple, place avant les post-traitements HDR : G1115 à G1119).
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Mode « taau » | Fait | `include/orosmo/renderer/taau.hpp`, `src/renderer/taau.cpp`, `shaders/rhi/post/taau_resolve.frag` (`TaauUpscaleMode` : `create`, `validate`, `execute`, `shutdown`, `setSettings`, `stats`, `lastFrameReset`, `historySize`, `readHistoryInfo` ; `TaauSettings`, `TaauStats`, `taauJitterSequenceLength`, `taauSampleOffset`, `taauSampleWeight`, `enableTaau`) ; RCAS facultatif réutilisé de FSR1 (`fsr1_rcas.frag`) |
+| Jitter selon l'échelle | Fait | suite `renderer/taau`, cas « jitter sequence length grows as 1/scale^2… » : ceil(8 / s²) dans [8, 64] (1 → 8, 0,77 → 14, 0,67 → 18, 0,5 → 32, 0,25 → 64), décalage de l'échantillon (signe du repère A26), poids exp(−2,29 d²), 7 réglages refusés ; suite `renderer/taau/gpu`, cas « the renderer's Halton jitter follows the scale… » : `jitterSequenceLengthInUse` = 32, 14, 8 aux échelles 0,5, 0,77, 1 ; toutes les phases d'une période distinctes, période exacte, amplitude ≤ ½ pixel de rendu |
+| Échelle 1 et règle 2 | Fait | même cas : à l'échelle 1 le TAAU s'exécute (`runsAtNativeScale`, frameWidth = sortie, jitter non nul) ; TAAU enregistré mais `bilinear-blit` actif : image identique à l'octet à celle d'un renderer sans TAAU, à l'échelle 1 et à 0,5, sans jitter |
+| Historique gardé au changement d'échelle (G1052) | Fait | cas « (G1052): the history at output size is kept when the scale changes… » : 24 images à 0,5 puis 0,77 → 1 → 0,6 : aucune réinitialisation (`historyResets` = 1), une seule allocation, `renderSizeChanges` = 3, poids moyen accumulé **8,34 → 9,14 → 10,51 → 11,00** (jamais reparti de ~1) ; `resetTemporalHistory` : historique ignoré une image (poids < 2) ; sortie redimensionnée : historique refait |
+| Convergence | Fait | cas « TAAU converges… » (mire 128 × 96, damier et deux losanges, scène fixe), erreur absolue moyenne (0–255) face à une référence suréchantillonnée 4 × 4 (rendu 512 × 384 moyenné) : bilinéaire 50 % **5,26**, FSR1 50 % **4,05**, TAAU 50 % première image 5,36, **TAAU 50 % après 64 images 2,74 (OpenGL) / 2,73 (Vulkan)**, rendu plein écran sans anticrénelage 4,10. Seuils du test : TAAU < 0,75 × bilinéaire, < FSR1, < première image, < 3,5 |
+| Vulkan et OpenGL proches | Fait | même cas : écart absolu moyen entre les images TAAU des deux backends **0,06 à 0,19** (seuil 1,5) |
+| Rejet | Fait | cas « TAAU rejects the history… » : 32 images rouges puis vertes : avec l'écrêtage (défaut) vert dès la première image (r ≤ 3, g ≥ 252) ; sans écrêtage l'historique est gardé (r = 254) ; `resetTemporalHistory` : vert. Objet blanc qui glisse sur un fond gris (≈ 4,5 pixels de sortie par image), sans écrêtage : pixels fantômes derrière l'objet **0** avec le rejet par le mouvement contre **105** sans |
+| Validation | Fait | `expectNoValidationErrors` sur chaque cas GPU (couches Vulkan et `GL_KHR_debug`) : 0 |
+| Option de la démo | Fait | `--upscale` (bilinear, fsr1 ou taau), `--render-scale S` (`apps/demo/src/launch_options.cpp`, `resolveUpscale` : le TAAU remplace `--aa`, accepté avec `--instances` depuis la fusion de L10) ; suite « Demo launch options », deux cas |
+| Coût (indicatif, G1119) | Mesuré | cas « TAAU GPU cost… » : passe `upscale` vers 1920 × 1080 (minuteries du graphe, moyenne de 8 images, scène HDR avec bloom et tonemapping, **GPU partagé avec d'autres lots**). OpenGL : échelle 0,5 bilinéaire 0,18 ms, FSR1 2,27, **TAAU 3,65**, TAAU + RCAS 3,83 ; 0,67 : 0,21 / 1,78 / **2,92** / 2,93 ; 0,77 : 0,22 / 1,36 / **2,72** / 2,77 ; échelle 1 : TAAU 2,93, + RCAS 3,25. Vulkan : 0,5 : 0,22 / 1,66 / **3,25** / 3,61 ; 0,67 : 0,21 / 1,95 / **4,01** / 4,29 ; 0,77 : 0,33 / 1,90 / **3,76** / 3,99 ; échelle 1 : TAAU 4,14, + RCAS 4,40 |
+| Règles 4, 10, 11 | Fait | aucun appel graphique hors de `src/rhi/<backend>/` (`make check`) ; erreurs par `core::Result` ; `isSupported` lit `Capabilities::maxColorAttachments` (≥ 2) ; profondeur lue seulement si elle est échantillonnable |
+
+Commandes (Linux) : construction sous le verrou (`make -j14 demo-test TEST_ARGS=--no-run=true`, sans avertissement) ; puis
+`apps/demo/bin/tests/tests -ts='renderer/taau*'` (6 cas, 11 347 assertions, 0 échec), suites voisines
+`-ts='renderer/fsr1*,renderer/dynamic-resolution*,Demo launch options' -tce='*GPU cost*'` (65 cas, 4 024 assertions, 0 échec) ;
+`make check` vert. Suite complète et ASan à la CI. Images : `OROSMO_TEST_DUMP=<dossier> apps/demo/bin/tests/tests -ts='renderer/taau*'`
+(`devlog_taau_*`, `taau_chart_*`) ; démo (`make all-release`) : `apps/demo/bin/release/Orosmo --api vulkan --headless --ui off --size 1280x720 --upscale taau
+--render-scale 0.5 --capture <dossier> --capture-frames 64` (`ui.png` : image mise à l'échelle ; captures du journal, avec
+`bilinear`, `fsr1` et la référence sans `--render-scale`). Autres cas voisins (`-tc='*pscal*,*frame generation*,*REN-19*,*advanced*'`) :
+22 cas, 3 775 assertions, 0 échec.
+
 ## M10 bis lot L10 : instances, AOV, définitions GI et forward+, vues de debug (REN-21, REN-35, REN-41 ; G169, G170, G1140 à G1144)
 
 Branche `feat/M10bis-L10-instances` (depuis `milestone/M10bis` à `061f4cf5`), 2026-12-11. Linux x64, g++ 13.3, Mesa 26.1.6 :

@@ -102,7 +102,9 @@ class SceneRenderer
     int outputHeight() const noexcept { return outputHeight_; }
     void setRenderScale(float scale) noexcept; // dans (0, 1] ; < 1 active la mise à l'échelle
     float renderScale() const noexcept { return renderScale_; }
-    // Mise à l'échelle désactivée : le mode actif n'est pas exécuté, la scène est copiée 1:1 sur la destination.
+    // Mise à l'échelle désactivée : le mode actif n'est pas exécuté, la scène est copiée 1:1 sur la destination. Exception (A147) :
+    // à l'échelle 1, un mode temporel (`IUpscaleMode::runsAtNativeScale`, TAAU) s'exécute quand même (anticrénelage) ; choisir
+    // « bilinear-blit » pour la copie 1:1.
     void setUpscalingEnabled(bool enabled) noexcept { upscalingEnabled_ = enabled; }
     bool upscalingEnabled() const noexcept { return upscalingEnabled_; }
     // A63 : dessiner la scène directement dans la sortie d'endFrame (désactivé par défaut). Appliqué seulement aux images où la copie
@@ -152,6 +154,9 @@ class SceneRenderer
     }
     const glm::vec2 &cameraJitter() const noexcept { return currentJitter_; }
     void setJitterSequenceLength(std::uint32_t length) noexcept;
+    // Longueur de la suite de jitter de la dernière image commencée : celle du mode exécuté s'il en impose une
+    // (`IUpscaleMode::jitterSequenceLength`, TAAU), sinon `setJitterSequenceLength` (16 par défaut).
+    std::uint32_t jitterSequenceLengthInUse() const noexcept { return jitterLengthInUse_; }
     void resetTemporalHistory() noexcept { resetHistoryNextFrame_ = true; }
 
     // REN-02 : rendu relatif à la caméra. La caméra est à l'origine de la matrice envoyée et chaque maillage est placé par rapport
@@ -330,7 +335,11 @@ class SceneRenderer
     {
     }
     bool scaled() const noexcept { return upscalingEnabled_ && renderScale_ < 1.0f && outputWidth_ > 0 && outputHeight_ > 0; }
-    bool modeRuns() const noexcept { return upscalingEnabled_ && activeUpscaleMode_ != nullptr; }
+    // Mode exécuté : mise à l'échelle active, ou mode temporel à l'échelle 1 (`IUpscaleMode::runsAtNativeScale`, A147).
+    bool modeRuns() const noexcept
+    {
+        return activeUpscaleMode_ != nullptr && (upscalingEnabled_ || (renderScale_ >= 1.0f && activeUpscaleMode_->runsAtNativeScale()));
+    }
     bool needsJitter() const noexcept;
     bool needsHistory() const noexcept;
     LightManager &activeLights() noexcept { return lights_ != nullptr ? *lights_ : defaultLights_; }
@@ -461,6 +470,9 @@ class SceneRenderer
     UpscaleTarget passOutput_{};
     rhi::TextureHandle passPreviousHistory_;
     bool passResetHistory_ = false;
+    bool passResetRequested_ = false; // resetTemporalHistory seul (A147 : modes qui gardent leur propre historique)
+    bool advancedRan_ = false;            // A147 : le mode avancé a tourné avec succès...
+    std::uint64_t advancedRunFrame_ = 0; // ...à cette image (frameIndex_) ; sinon son historique est réinitialisé
     std::uint32_t passNextHistory_ = 0;
     std::vector<std::unique_ptr<RenderFeature>> features_;
     std::vector<std::string> pendingRemovals_; // removeFeature pendant une image : appliqués à sa fin
@@ -540,6 +552,8 @@ class SceneRenderer
     TransparencyMode transparencyMode_ = TransparencyMode::kSorted; // REN-40
     std::uint32_t jitterSequenceLength_ = 16;
     std::uint32_t jitterIndex_ = 0;
+    std::uint32_t jitterLengthInUse_ = 16;
+    bool warnedDoubleTemporal_ = false; // avertissement donné une fois : TAA et mode temporel actifs ensemble
 };
 
 // REN-35 : état de pipeline d'un mode d'affichage de debug, appliqué aux dessins de la passe de scène (maillages et, M10 bis L10,

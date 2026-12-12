@@ -64,6 +64,10 @@ struct UpscaleInput
     float sharpness = 0.0f;
     float deltaTimeSeconds = 0.0f;
     UpscaleAlphaMode alphaMode = UpscaleAlphaMode::kOpaque;
+    // Historique à ignorer. Mode qui demande l'historique du renderer (`needsHistory`) : demande de `resetTemporalHistory` ou
+    // historique du renderer absent (première image, changement de taille, image ratée). Mode qui garde le sien (`needsHistory`
+    // faux, TAAU, A147) : la demande de `SceneRenderer::resetTemporalHistory` (coupure de scène, téléportation), ou une image
+    // précédente où le mode n'a pas tourné (mise à l'échelle coupée, image ratée). Un changement d'échelle ne la déclenche pas.
     bool resetHistory = false;
 };
 
@@ -151,6 +155,17 @@ class IUpscaleMode
     virtual void shutdown() {}
     // Vrai pour un IAdvancedUpscaleMode : le renderer lui passe toutes les entrées (`execute`) sans RTTI.
     virtual bool advanced() const noexcept { return false; }
+    // M10 bis L13 (A147) : mode temporel (TAAU) exécuté aussi à l'échelle 1, comme anticrénelage sans agrandissement (son
+    // historique à la taille de sortie traverse ainsi le passage par l'échelle 1 de la résolution dynamique). Faux (défaut) : à
+    // l'échelle 1, `SceneRenderer::setRenderScale(1)` coupe la mise à l'échelle et la scène est copiée 1:1 (règle 2).
+    virtual bool runsAtNativeScale() const noexcept { return false; }
+    // M10 bis L13 (A147) : longueur de la suite de Halton du jitter quand ce mode s'exécute à l'échelle `renderScale` (0 : celle du
+    // renderer, `SceneRenderer::setJitterSequenceLength`). Un upscaler temporel en veut plus quand l'échelle baisse.
+    virtual std::uint32_t jitterSequenceLength(float renderScale) const noexcept
+    {
+        (void)renderScale;
+        return 0;
+    }
 };
 
 class IAdvancedUpscaleMode : public IUpscaleMode

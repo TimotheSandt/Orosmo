@@ -2,6 +2,7 @@
 
 #include "orosmo/renderer/blend_mode.hpp"
 #include "orosmo/renderer/image.hpp"
+#include "orosmo/core/log.hpp"
 
 #include <algorithm>
 #include <array>
@@ -426,6 +427,7 @@ bool SceneRenderer::setActiveUpscaleMode(const std::string &name)
         activeUpscaleMode_->shutdown();
     }
     activeUpscaleMode_ = candidate;
+    advancedRan_ = false; // le nouveau mode part d'un historique vide
     return true;
 }
 
@@ -586,12 +588,24 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
         frameWidth_ = outputWidth_;
         frameHeight_ = outputHeight_;
     }
+    // A147 : un mode temporel exécuté (TAAU) choisit la longueur de la suite selon l'échelle (plus de phases quand elle baisse).
+    const std::uint32_t modeLength = modeRuns() ? activeUpscaleMode_->jitterSequenceLength(scaled() ? renderScale_ : 1.0f) : 0u;
+    jitterLengthInUse_ = modeLength > 0 ? modeLength : jitterSequenceLength_;
+    if (modeRuns() && activeUpscaleMode_->runsAtNativeScale() && !warnedDoubleTemporal_ &&
+        std::any_of(features_.begin(), features_.end(), [](const auto &feature) { return feature->wantsJitter(); }))
+    {
+        warnedDoubleTemporal_ = true;
+        LOG_WARNING("SceneRenderer: the temporal upscale mode '", activeUpscaleMode_->name(),
+                    "' and a temporal plugin (TAA) both accumulate history; disable the TAA (AntiAliasing::select(kNone))");
+    }
     if (jitterMode_ == JitterMode::kAuto)
     {
         if (needsJitter()) // seul un mode exécuté qui demande le jitter le reçoit
         {
-            currentJitter_ = haltonJitter(jitterIndex_, jitterSequenceLength_, frameWidth_, frameHeight_);
-            jitterIndex_ = (jitterIndex_ + 1) % jitterSequenceLength_;
+            // L'indice est ramené dans la période courante : elle change avec l'échelle sous TAAU (32 à 0,5, 14 à 0,77).
+            jitterIndex_ %= jitterLengthInUse_;
+            currentJitter_ = haltonJitter(jitterIndex_, jitterLengthInUse_, frameWidth_, frameHeight_);
+            jitterIndex_ = (jitterIndex_ + 1) % jitterLengthInUse_;
         }
         else
         {
@@ -1203,6 +1217,7 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     // Lus par les passes du renderer à l'exécution (graphe gardé : rien n'est copié à la déclaration).
     passOutput_ = output;
     passResetHistory_ = resetHistoryNextFrame_ || !previousValid;
+    passResetRequested_ = resetHistoryNextFrame_;
     passPreviousHistory_ = previousValid ? history_[lastHistory_].color(0) : rhi::TextureHandle{};
     passNextHistory_ = next;
 
@@ -1435,10 +1450,28 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
                     input.outputResolution = {static_cast<float>(output.size.width), static_cast<float>(output.size.height)};
                     input.jitter = currentJitter_;
                     input.deltaTimeSeconds = deltaTime_;
-                    input.resetHistory = passResetHistory_;
+                    // A147 : un mode qui garde son propre historique (TAAU, à la taille de sortie) reçoit la demande de l'application,
+                    // et une réinitialisation s'il n'a pas tourné à l'image précédente (mise à l'échelle coupée une image, image
+                    // ratée) : les matrices « précédentes » ont avancé sans lui, son historique ne leur correspond plus. Le choix
+                    // se fait sur le mode lui-même : un générateur d'images peut demander l'historique du renderer (revue
+                    // CodeRabbit de #126).
+                    const bool ownHistory = !advanced->requirements().needsHistory;
+                    const bool continuous = advancedRan_ && advancedRunFrame_ + 1 == frameIndex_;
+                    input.resetHistory = ownHistory ? (passResetRequested_ || !continuous) : passResetHistory_;
                     UpscaleOutput out;
                     out.output = output.texture;
-                    return advanced->execute(context, input, out);
+                    advancedRan_ = false; // seule une exécution réussie garde la continuité
+                    if (auto r = advanced->execute(context, input, out); !r)
+                    {
+                        return r;
+                    }
+                    advancedRan_ = true;
+                    advancedRunFrame_ = frameIndex_;
+                    if (ownHistory)
+                    {
+                        resetHistoryNextFrame_ = false; // demande transmise (sans passe « history » pour la consommer)
+                    }
+                    return core::Result<>{};
                 }
                 return activeUpscaleMode_->upscale(context, sceneTarget_, output);
             });
@@ -1671,6 +1704,9 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
     if (auto r = graph_.execute(encoder); !r)
     {
         graphValid_ = false; // une passe a échoué : l'image suivante redéclare tout
+        // Une passe suivante a pu échouer après la mise à l'échelle : l'encodeur abandonne aussi ses commandes, son
+        // historique n'a pas été écrit pour ces matrices (revue CodeRabbit de #126).
+        advancedRan_ = false;
         return r;
     }
     historyValid_ = historyWritten_;

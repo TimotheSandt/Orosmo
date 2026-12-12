@@ -236,6 +236,7 @@ int main(int argc, char **argv)
             game.setShadowSettings(shadowSettings);
             game.setPostMode(launchOptions.post);
             game.setAntiAliasing(launchOptions.antiAliasing);
+            game.setUpscale(launchOptions.upscale, launchOptions.renderScale);
             game.setLighting(launchOptions.lighting, launchOptions.pointLights);
             game.setMixedScene(launchOptions.mixedScene);
             game.setAnimScene(launchOptions.animScene);

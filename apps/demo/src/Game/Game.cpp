@@ -18,7 +18,9 @@
 #include <orosmo/core/system.hpp>
 #include <orosmo/renderer/draw_list.hpp>
 #include <orosmo/renderer/forward_plus.hpp>
+#include <orosmo/renderer/fsr1.hpp>
 #include <orosmo/renderer/image.hpp>
+#include <orosmo/renderer/taau.hpp>
 #include <orosmo/ui/window_input.hpp>
 
 namespace platform = orosmo::platform;
@@ -331,6 +333,39 @@ orosmo::core::Result<> Game::init()
         LOG_WARNING(aa.message);
         std::cerr << aa.message << '\n';
         this->antiAliasingMode = aa.mode;
+    }
+    // M10 bis L13 : --upscale. Le TAAU remplace l'anticrénelage et lit le mouvement (les instances l'écrivent depuis L10) ; activé ici, avant
+    // le chargement des programmes de maillage, pour qu'ils écrivent l'AOV de mouvement.
+    // Le paysage ignore --instances (voir plus bas) : seul le nombre d'instances réellement rendues compte.
+    const std::uint32_t renderedInstances = this->landscape != demo::SceneLandscape::kNone ? 0u : this->instanceCount;
+    if (const demo::UpscaleDecision up = demo::resolveUpscale(this->upscaleChoice, this->antiAliasingMode, renderedInstances); !up.message.empty())
+    {
+        LOG_WARNING(up.message);
+        std::cerr << up.message << '\n';
+        this->upscaleChoice = up.upscale;
+        this->antiAliasingMode = up.antiAliasing;
+    }
+    if (this->upscaleChoice == demo::UpscaleChoice::kFsr1)
+    {
+        if (auto fsr = rd::enableFsr1(*this->sceneRenderer, *this->device, *this->shaders, *this->pipelines, kShaderDirectory); !fsr)
+        {
+            return orosmo::core::makeError(fsr.error().code, "Failed to create the FSR1 upscaling: " + fsr.error().message);
+        }
+    }
+    else if (this->upscaleChoice == demo::UpscaleChoice::kTaau)
+    {
+        if (auto taau = rd::enableTaau(*this->sceneRenderer, *this->device, *this->shaders, *this->pipelines, kShaderDirectory); !taau)
+        {
+            return orosmo::core::makeError(taau.error().code, "Failed to create the TAAU upscaling: " + taau.error().message);
+        }
+    }
+    if (this->startRenderScale)
+    {
+        this->uiState.scene.renderScale = *this->startRenderScale;
+    }
+    if (this->upscaleChoice != demo::UpscaleChoice::kBilinear || this->startRenderScale)
+    {
+        LOG_INFO("Upscaling: ", demo::upscaleChoiceName(this->upscaleChoice), ", render scale ", this->uiState.scene.renderScale);
     }
     // REN-19 : le TAA lit le mouvement et la profondeur linéaire ; demandés ici pour que le programme de maillage les écrive (le
     // plugin, enregistré plus tard après les plugins de la scène, les exige aussi).
@@ -795,7 +830,8 @@ PerformanceSample Game::samplePerformance() const
     s.pacing = this->headless || pacing.mode == rd::FramePacingMode::kVSync
                    ? (this->headless ? "off" : "on")
                    : (pacing.mode == rd::FramePacingMode::kLimited ? "off, limit " + std::to_string(pacing.fpsLimit) + " FPS" : "off, no limit");
-    s.modes = std::string("AA ") + std::string(rd::toString(this->antiAliasingMode)) + "   post " + std::string(demo::postModeName(this->postMode)) +
+    s.modes = std::string("AA ") + std::string(rd::toString(this->antiAliasingMode)) + "   upscale " +
+              std::string(demo::upscaleChoiceName(this->upscaleChoice)) + "   post " + std::string(demo::postModeName(this->postMode)) +
               "   shadows " + (this->shadowFeature != nullptr ? "on " + std::string(demo::shadowQualityLabel(this->shadowSettings.value_or(rd::ShadowSettings{}))) : std::string("off")) + "   lighting " + (this->forwardPlusActive ? "forward+" : "forward");
     s.residentMiB = processResidentMiB();
     return s;
