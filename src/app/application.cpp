@@ -229,8 +229,8 @@ std::string usage(std::string_view program)
            "  --bake-lighting   bake the global illumination of the scene into its baked lighting file, then stop\n"
            "  --bake-quality Q  bounces and capture size of the bake: low (2, 16), medium (4, 32, default), high (8, 64);\n"
            "                    lightmaps: low = Preview, medium = Medium, high = High\n"
-           "  --lightmapper L   lightmap baker: cpu (default, same bytes everywhere), gpu (compute, falls back to the CPU),\n"
-           "                    auto (the GPU if it can)\n";
+           "  --lightmapper L   lightmap baker: cpu (default: same bytes on every platform), gpu (compute shader, close to\n"
+           "                    the CPU result but not the same bytes; falls back to the CPU), auto (the GPU if it can)\n";
     return out.str();
 }
 

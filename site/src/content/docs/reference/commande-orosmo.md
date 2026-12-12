@@ -157,7 +157,7 @@ Lighting » d'Unreal) de toutes les scènes d'un jeu de l'[API simple](/guides/a
 | `scène…` | noms | toutes les scènes | seulement ces scènes ; un nom inconnu est refusé avant toute cuisson |
 | `--quality` | `low`, `medium`, `high` | `medium` | rebonds et taille des captures : 2 et 16², 4 et 32², 8 et 64² |
 | `--api` | `vulkan`, `opengl` | Vulkan, repli OpenGL | API graphique du jeu pendant la cuisson |
-| `--lightmapper` | `cpu`, `gpu`, `auto` | celui du jeu (`cpu` par défaut) | calcul des *lightmaps* : processeur (même fichier partout), GPU (*compute* ; repli sur le processeur, avec un avertissement, sans *compute*), `auto` (le GPU s'il est utilisable) ; voir [Cuire sur le GPU](/guides/rendu-3d/eclairage-precalcule/#cuire-sur-le-gpu-lightmapper) |
+| `--lightmapper` | `cpu`, `gpu`, `auto` | celui du jeu (`cpu` par défaut) | calcul des *lightmaps* : processeur (même fichier sur toutes les plateformes), GPU (*compute* ; proche du résultat du processeur, sans en donner les mêmes octets ; repli sur le processeur, avec un avertissement, sans *compute*), `auto` (le GPU s'il est utilisable) ; voir [Cuire sur le GPU](/guides/rendu-3d/eclairage-precalcule/#cuire-sur-le-gpu-lightmapper) |
 | `-C` | dossier | `.` | dossier du projet (il doit contenir un `Makefile`) |
 
 Étapes :

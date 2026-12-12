@@ -390,10 +390,20 @@ TEST_SUITE("Demo launch options")
         Assert(demo::parseLaunchOptions(5, bakeAuto)->lightmapper == orosmo::renderer::Lightmapper::kAuto, "--lightmapper=auto");
         const char *badLightmapper[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--lightmapper", "cuda"};
         Assert(!demo::parseLaunchOptions(6, badLightmapper).has_value(), "--lightmapper cuda is refused");
+        // Revue de la PR #152 : comme les autres options de la scène lighting, la scène d'abord (message qui la nomme), puis
+        // --bake-lighting.
         const char *lightmapperWithoutBake[] = {"Orosmo", "--scene", "lighting", "--lightmapper", "gpu"};
-        Assert(!demo::parseLaunchOptions(5, lightmapperWithoutBake).has_value(), "--lightmapper requires --bake-lighting");
+        AssertEqual(demo::parseLaunchOptions(5, lightmapperWithoutBake).error().message,
+                    std::string("--lightmapper chooses the lightmap baker: it requires --bake-lighting"), "--lightmapper requires --bake-lighting");
         const char *lightmapperWithoutScene[] = {"Orosmo", "--lightmapper", "cpu"};
-        Assert(!demo::parseLaunchOptions(3, lightmapperWithoutScene).has_value(), "--lightmapper requires --scene lighting");
+        AssertEqual(demo::parseLaunchOptions(3, lightmapperWithoutScene).error().message, std::string("--lightmapper requires --scene lighting"),
+                    "--lightmapper alone requires --scene lighting");
+        const char *bakeLightmapperWithoutScene[] = {"Orosmo", "--bake-lighting", "--lightmapper", "gpu"};
+        AssertEqual(demo::parseLaunchOptions(4, bakeLightmapperWithoutScene).error().message,
+                    std::string("--lightmapper requires --scene lighting"), "--bake-lighting --lightmapper requires --scene lighting");
+        const char *lightmapperOtherScene[] = {"Orosmo", "--scene", "mixed", "--bake-lighting", "--lightmapper", "gpu"};
+        AssertEqual(demo::parseLaunchOptions(6, lightmapperOtherScene).error().message, std::string("--lightmapper requires --scene lighting"),
+                    "--lightmapper refused with another scene");
 
         // Les options de la scène exigent la scène ; --soft-shadows reste une option de la cour (éteinte par défaut).
         const char *withoutScene[] = {"Orosmo", "--ssr", "off"};

@@ -1058,10 +1058,11 @@ void printUsage(std::ostream &out)
     out << "          --gi-volumes on adds a finer volume of probes over the glowing cube and the sphere (the finest volume wins,\n";
     out << "          blended over half a cell); --gi-cascades on adds probes that follow the camera (both off by default).\n";
     out << "          --bake-lighting bakes the scene (probes, lightmaps) to bin/<build>/baked/m10-lighting.oglight and quits;\n";
-    out << "          --baked-lighting on then reads it. --lightmapper cpu|gpu|auto chooses the lightmap baker (cpu by default, same\n";
-    out << "          bytes everywhere; gpu: compute shader, falls back to the CPU without compute). --gpu-timings on prints the GPU\n";
-    out << "          time of each pass, median and 10th\n";
-    out << "          percentile (Perf: pass ...).\n";
+    out << "          --baked-lighting on then reads it. --lightmapper cpu|gpu|auto chooses the lightmap baker (requires --scene\n";
+    out << "          lighting and --bake-lighting): cpu (default) gives the same bytes on every platform; gpu bakes in a compute\n";
+    out << "          shader, close to the CPU result but not the same bytes (same bytes again on the same machine), and falls back\n";
+    out << "          to the CPU without compute; auto takes the GPU when it can. --gpu-timings on prints the GPU time of each pass,\n";
+    out << "          median and 10th percentile (Perf: pass ...).\n";
     out << "          In a window, keys 1 to 7 toggle the effects; Escape quits. At --capture-frames 120 the light probes are still\n";
     out << "          converging (about 3900 frames here; with --gpu-timings on, Perf: gi updating=0 when done). --fps-limit N\n";
     out << "          (N > 0) is refused (vsync on|off only); --fps-limit 0 is accepted.\n";
