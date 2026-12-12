@@ -10,12 +10,18 @@
 #include <orosmo/renderer/probe_scheduler.hpp>
 #include <orosmo/renderer/probe_volume.hpp>
 
+#include "renderer/repo_paths.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <limits>
+#include <regex>
+#include <sstream>
 #include <iterator>
 #include <span>
 #include <set>
@@ -74,6 +80,15 @@ TEST_SUITE("renderer/gi/grids")
         CHECK(rd::kMaxGiVolumes == 8);
         CHECK(rd::kMaxGiCascades == 4);
         CHECK(rd::kMaxGiGrids == 12);
+        // Revue de la PR #148 : la borne des shaders (gi_common.glsl) est celle du C++.
+        std::ifstream glsl(tests::repoRoot(__FILE__) / "shaders" / "rhi" / "gi_common.glsl");
+        REQUIRE(glsl.good());
+        std::stringstream text;
+        text << glsl.rdbuf();
+        const std::string source = text.str();
+        std::smatch match;
+        REQUIRE(std::regex_search(source, match, std::regex(R"(#define\s+OROSMO_GI_MAX_GRIDS\s+(\d+))")));
+        CHECK(std::stoul(match[1].str()) == rd::kMaxGiGrids);
     }
 
     TEST_CASE("M10bis-L12 grid blend (CPU reference of giIrradiance): one grid gives exactly the L6 sample; inside the finer volume "
@@ -272,6 +287,10 @@ TEST_SUITE("renderer/gi/grids")
         CHECK_FALSE(rd::validateCascades({.count = 2, .spacing = 1e20f, .scale = 1e20f}).has_value());
         CHECK_FALSE(rd::validateCascades({.count = 1, .spacing = 1e38f, .probesPerAxis = 16}).has_value());
         CHECK(rd::validateCascades({.count = 1, .spacing = 1e20f, .scale = 1e20f}).has_value()); // un seul niveau : fini
+        // `scale` NaN ou infini refusé d'emblée, même pour une seule cascade (revue de la PR #148).
+        CHECK_FALSE(rd::validateCascades({.count = 1, .scale = std::numeric_limits<float>::quiet_NaN()}).has_value());
+        CHECK_FALSE(rd::validateCascades({.count = 1, .scale = std::numeric_limits<float>::infinity()}).has_value());
+        CHECK_FALSE(rd::validateCascades({.count = 1, .spacing = std::numeric_limits<float>::quiet_NaN()}).has_value());
 
         // Atlas de visibilité : quotient et reste (pas de débordement près de UINT32_MAX).
         CHECK(rd::giVisibilityAtlasSize(0) == glm::uvec2(rd::kGiVisibilityTile));
@@ -425,6 +444,19 @@ TEST_SUITE("renderer/gi/grids")
         CHECK_FALSE(scheduler.active());
         CHECK(scheduler.pendingCount() == 0);
 
+        // Exemple de la revue de la PR #148 : 8 sondes, budget 7, 2 passages : le 3e lot était [6, 7, 0, 2, 5, 1, 0].
+        {
+            rd::ProbeScheduler eight;
+            eight.reset(std::span(positions).first(8), {});
+            const rd::ProbeScheduleSettings seven{.budget = 7, .mode = rd::GiUpdateMode::kOnChange, .convergencePasses = 2,
+                                                  .prioritizeCamera = false};
+            for (int f = 0; f < 3 && eight.active(); ++f)
+            {
+                eight.select(seven, view, batch);
+                CHECK(std::set<std::uint32_t>(batch.begin(), batch.end()).size() == batch.size());
+            }
+        }
+
         // kContinuous (cuisson) : le tour complet, sans regarder les passages.
         settings.mode = rd::GiUpdateMode::kContinuous;
         rd::ProbeScheduler continuous;
@@ -440,6 +472,60 @@ TEST_SUITE("renderer/gi/grids")
                 expected = (expected + 1) % 64;
             }
         }
+    }
+
+    TEST_CASE("M10bis-L12 no probe twice in a batch (review of PR #148): every mode, priority, probe count, budget and number of "
+              "passes, with probes moved during the phase (gi_project.comp writes each probe of a batch without any barrier)")
+    {
+        const rd::ProbeScheduleView view{.position = {0.0f, 0.0f, 0.0f}, .forward = {1.0f, 0.0f, 0.0f}, .unit = 1.0f};
+        std::vector<std::uint32_t> batch;
+        std::uint64_t batches = 0;
+        for (std::uint32_t count = 1; count <= 24; ++count)
+        {
+            std::vector<glm::vec3> positions;
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                positions.emplace_back(static_cast<float>(i), 0.0f, static_cast<float>(i % 3));
+            }
+            for (std::uint32_t budget = 1; budget <= count + 2; ++budget)
+            {
+                for (std::uint32_t passes = 1; passes <= 4; ++passes)
+                {
+                    for (const rd::GiUpdateMode mode : {rd::GiUpdateMode::kOnChange, rd::GiUpdateMode::kContinuous})
+                    {
+                        for (const bool camera : {false, true})
+                        {
+                            CAPTURE(count);
+                            CAPTURE(budget);
+                            CAPTURE(passes);
+                            CAPTURE(camera);
+                            const rd::ProbeScheduleSettings settings{.budget = budget, .mode = mode, .convergencePasses = passes,
+                                                                     .prioritizeCamera = camera};
+                            rd::ProbeScheduler scheduler;
+                            scheduler.reset(positions, {});
+                            for (int frame = 0; frame < 40; ++frame)
+                            {
+                                if (frame == 7 || frame == 19) // sondes déplacées (défilement) au milieu de la phase ou endormi
+                                {
+                                    const std::vector<std::uint32_t> moved = {count / 2, count - 1};
+                                    const std::vector<glm::vec3> where = {positions[count / 2], positions[count - 1]};
+                                    scheduler.relocate(moved, where, frame == 7 ? 0u : passes / 2);
+                                }
+                                scheduler.select(settings, view, batch);
+                                REQUIRE(std::set<std::uint32_t>(batch.begin(), batch.end()).size() == batch.size());
+                                REQUIRE(batch.size() <= std::min(budget, count));
+                                for (const std::uint32_t i : batch)
+                                {
+                                    REQUIRE(i < count);
+                                }
+                                ++batches;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        MESSAGE(batches, " batches checked");
     }
 
     TEST_CASE("M10bis-L12 OGBL v2 with several OGIV: round trip in the order of addition, the same bytes at each write; a file with "

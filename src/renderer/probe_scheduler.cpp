@@ -236,9 +236,11 @@ void ProbeScheduler::selectSequential(std::uint32_t n, std::uint32_t target, std
             next = (i + 1) % count;
         }
     }
+    // Origine du complément figée (revue de la PR #148) : `next` avance à chaque ajout, `(next + k)` revisiterait une sonde.
+    const std::uint32_t fill = next;
     for (std::uint32_t k = 0; k < count && out.size() < n; ++k)
     {
-        const std::uint32_t i = (next + k) % count;
+        const std::uint32_t i = (fill + k) % count;
         if (passes_[i] >= target)
         {
             out.push_back(i);
