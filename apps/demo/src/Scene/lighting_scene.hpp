@@ -57,8 +57,8 @@ struct LightingRun
     LightingSetup setup{};
 };
 
-// Temps GPU d'une passe du graphe de l'image (ms), sur les images mesurées : médiane et 10e centile. Sur un GPU partagé, les
-// autres travaux ne font qu'allonger une image : le 10e centile approche le coût au repos.
+// Temps d'une passe du graphe de l'image (ms, GPU ou CPU : `TimerSource`), sur les images mesurées : médiane et 10e centile.
+// Sur un GPU partagé, les autres travaux ne font qu'allonger une image : le 10e centile approche le coût au repos.
 struct PassTime
 {
     std::string name;
@@ -69,8 +69,15 @@ struct PassTime
 // Centile `fraction` (0 à 1, au plus proche rang inférieur ; vide : 0). `medianOf` : fraction 0,5.
 double percentileOf(std::vector<double> values, double fraction);
 double medianOf(std::vector<double> values);
-// Lignes « Perf: pass <nom> gpuMedianMs=<ms> gpuLowMs=<ms> » (lues par tools/lighting_costs.py), puis les totaux.
-void printPassTimes(std::ostream &out, const std::vector<PassTime> &passes);
+// Source des temps : minuteries GPU, ou CPU (repli sans `Capabilities::timestampQueries`, ou minuteries GPU coupées).
+enum class TimerSource : std::uint8_t
+{
+    kGpu,
+    kCpu,
+};
+// Ligne « Perf: pass timers source=gpu|cpu », puis « Perf: pass <nom> gpuMedianMs=<ms> gpuLowMs=<ms> » (clés `cpu…` pour des
+// temps CPU), puis les totaux. tools/lighting_costs.py ne lit que les temps GPU et refuse une sortie de temps CPU.
+void printPassTimes(std::ostream &out, const std::vector<PassTime> &passes, TimerSource source);
 
 // Lance la scène (fenêtre, ou sans fenêtre : `frames` images), écrit la capture, journalise les temps des passes. Code de sortie.
 int runLightingDemo(const LightingRun &run);

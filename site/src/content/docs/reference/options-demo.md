@@ -98,12 +98,15 @@ La caméra et les objets ne changent pas : deux captures, avec et sans un effet,
 | `--bake-lighting` | (aucune) | non | Cuit l'éclairage précalculé de la scène dans `bin/<build>/baked/m10-lighting.oglight`, puis quitte. |
 
 La scène lit aussi `--api`, `--strict-backend`, `--headless`, `--size`, `--vsync`, `--capture`, `--capture-frames` (capture :
-`scene.png` seule) et `--shadow-quality`. Avec `--gpu-timings on`, elle écrit à la fin le **temps GPU de chaque passe** du
-graphe sur la seconde moitié des images, médiane et 10e centile (`Perf: pass <nom> gpuMedianMs=… gpuLowMs=…`), et l'état de l'éclairage global
+`scene.png` seule) et `--shadow-quality`. Elle refuse `--fps-limit` (au-dessus de 0) : l'API simple qui la joue n'a pas de
+limite de cadence, seulement `--vsync on` ou `off` (G1125). Avec `--gpu-timings on`, elle écrit à la fin le **temps GPU de chaque passe** du
+graphe sur la seconde moitié des images, médiane et 10e centile (`Perf: pass timers source=gpu`, puis `Perf: pass <nom> gpuMedianMs=… gpuLowMs=…` ;
+sans horodatages, temps CPU : `source=cpu` et clés `cpuMedianMs`, `cpuLowMs`), et l'état de l'éclairage global
 (`Perf: gi updating=…` : les sondes travaillent-elles encore) ; `tools/lighting_costs.py` les rassemble en
 tableaux (tout allumé, puis un effet éteint à la fois). En fenêtre, les touches **1 à 7** allument ou éteignent les effets dans
-l'ordre du tableau (sans l'éclairage précalculé), **Échap** quitte. Les sondes convergent en une centaine d'images : capturer
-avec `--capture-frames 120`.
+l'ordre du tableau (sans l'éclairage précalculé), **Échap** quitte. À `--capture-frames 120`, l'éclairage global est déjà
+visible, mais les sondes sont encore en cours de convergence (huit mises à jour par image : environ 3 900 images pour cette
+scène ; `Perf: gi updating=0`, avec `--gpu-timings on`, indique qu'elles ont fini).
 
 ## Debug
 
@@ -135,7 +138,7 @@ Même graine et même nombre de pas : même empreinte à chaque lancement (`test
 | `--seed` ou `--sim-steps` sans `--sim-agents` | `--seed and --sim-steps require --sim-agents` | |
 | `--sim-agents` avec `--headless` ou `--capture` | `--sim-agents runs without window nor graphics device: it cannot be combined with --headless or --capture` | la simulation n'ouvre aucun périphérique |
 | `--point-shadows`, `--area-lights`, `--ssr`, `--emissive-lighting`, `--gi`, `--baked-lighting`, `--dedicated-shadows` ou `--bake-lighting` sans `--scene lighting` | `--ssr requires --scene lighting` (nom de l'option) | options de cette scène seulement |
-| `--scene lighting` avec `--instances`, `--gpu-driven`, `--lights`, `--post`, `--aa`, `--debug-view`, `--transparent-shadow`, `--freeze-frustum`, `--lighting forwardplus`, `--shadows off`, `--hover`, `--click` ou `--focus` | `--post is not read by --scene lighting` (nom de l'option) | options de la cour, que la scène ne lit pas |
+| `--scene lighting` avec `--instances`, `--gpu-driven`, `--lights`, `--post`, `--aa`, `--debug-view`, `--transparent-shadow`, `--freeze-frustum`, `--lighting forwardplus`, `--shadows off`, `--fps-limit` (au-dessus de 0), `--hover`, `--click` ou `--focus` | `--post is not read by --scene lighting` (nom de l'option) | options de la cour, que la scène ne lit pas (`--fps-limit` : l'API simple n'a pas de limite de cadence) |
 | `--bake-lighting` avec `--capture` | `--bake-lighting bakes then quits: it cannot be combined with --capture` | la cuisson ne rend pas d'image |
 | `--bake-lighting` avec `--baked-lighting on` | `--bake-lighting writes the baked file that --baked-lighting on reads: run them in two commands` | on ne lit pas le fichier qu'on est en train d'écrire |
 | `--fps-limit` > 0 avec `--vsync on` explicite | `--fps-limit turns the vertical synchronization off: it cannot be combined with --vsync on` | deux cadences contradictoires |
@@ -155,7 +158,7 @@ apps/demo/bin/debug/main --shadows on --shadow-quality low
 apps/demo/bin/debug/main --scene lighting                                     # touches 1 à 7 : effets, Échap : quitter
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/avec --capture-frames 120
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans-gi --capture-frames 120 --gi off
-apps/demo/bin/release/Orosmo --scene lighting --headless --gpu-timings on --capture-frames 240
+apps/demo/bin/release/Orosmo --scene lighting --headless --gpu-timings on --capture-frames 240   # Orosmo : PROJECT_NAME de apps/demo/config.local.mk
 apps/demo/bin/debug/main --scene lighting --headless --bake-lighting && apps/demo/bin/debug/main --scene lighting --baked-lighting on --gi off
 apps/demo/bin/debug/main --sim-agents 500 --seed 42 --sim-steps 1000
 apps/demo/bin/debug/main --debug-tools --debug-tab entities

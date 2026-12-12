@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -157,6 +158,27 @@ std::size_t changedPixels(const rd::Image &a, const rd::Image &b)
 
 } // namespace
 
+TEST_SUITE("apps/demo-lighting")
+{
+    TEST_CASE("M10-L9 printPassTimes names the timer source: gpu keys for GPU timers, cpu keys for the CPU fallback")
+    {
+        const std::vector<demo::PassTime> passes = {{"scene", 2.0, 1.5}, {"post.ssr.trace", 0.75, 0.5}};
+        std::ostringstream gpu;
+        demo::printPassTimes(gpu, passes, demo::TimerSource::kGpu);
+        CHECK(gpu.str() == "Perf: pass timers source=gpu\n"
+                           "Perf: pass scene gpuMedianMs=2.0000 gpuLowMs=1.5000\n"
+                           "Perf: pass post.ssr.trace gpuMedianMs=0.7500 gpuLowMs=0.5000\n"
+                           "Perf: passes total gpuMedianMs=2.7500 gpuLowMs=2.0000\n");
+        std::ostringstream cpu;
+        demo::printPassTimes(cpu, passes, demo::TimerSource::kCpu);
+        CHECK(cpu.str() == "Perf: pass timers source=cpu\n"
+                           "Perf: pass scene cpuMedianMs=2.0000 cpuLowMs=1.5000\n"
+                           "Perf: pass post.ssr.trace cpuMedianMs=0.7500 cpuLowMs=0.5000\n"
+                           "Perf: passes total cpuMedianMs=2.7500 cpuLowMs=2.0000\n");
+        CHECK(cpu.str().find("gpu") == std::string::npos); // rien de CPU sous une clé GPU
+    }
+}
+
 TEST_SUITE("apps/demo-lighting/gpu")
 {
     TEST_CASE("M10-L9 lighting scene: each effect turned off alone changes the picture; reflections and GI off leave the graph")
@@ -246,6 +268,56 @@ TEST_SUITE("apps/demo-lighting/gpu")
             CHECK(orosmo::core::Profiler::GetGpuTimerFactory() == nullptr); // retiré avec l'application
             const Rendered plain = renderLighting(backend, demo::LightingSetup{}, 2);
             CHECK_FALSE(plain.gpuTimed);
+        }
+    }
+
+    TEST_CASE("M10-L9 ApplicationSettings::gpuTimings: a second application keeps the first one's GPU timers, and "
+              "gpuTimingsActive follows Profiler::GpuTimingsEnabled")
+    {
+        REQUIRE_GPU_ALLOWED();
+        using orosmo::core::Profiler;
+        struct EnabledGuard // le commutateur global est rendu tel quel, même si un CHECK échoue
+        {
+            bool previous = Profiler::GpuTimingsEnabled();
+            ~EnabledGuard() { Profiler::SetGpuTimingsEnabled(previous); }
+        } guard;
+        Profiler::SetGpuTimingsEnabled(true);
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            INFO(std::string(tests::backendName(backend)));
+            orosmo::core::ManualClock clock;
+            REQUIRE(Profiler::GetGpuTimerFactory() == nullptr);
+            auto first = app::Application::create(lightingSettings(backend, &clock, false, true));
+            INFO((first ? std::string() : first.error().message));
+            REQUIRE(first.has_value());
+            const bool timestamps = (*first)->device().capabilities().timestampQueries;
+            CHECK((*first)->gpuTimingsActive() == timestamps);
+            const orosmo::core::IGpuTimerFactory *installed = Profiler::GetGpuTimerFactory();
+            CHECK((installed != nullptr) == timestamps);
+
+            // La seconde ne remplace pas le fournisseur de la première : pas de minuteries GPU pour elle.
+            auto second = app::Application::create(lightingSettings(backend, &clock, false, true));
+            INFO((second ? std::string() : second.error().message));
+            REQUIRE(second.has_value());
+            CHECK(Profiler::GetGpuTimerFactory() == installed);
+            CHECK_FALSE((*second)->gpuTimingsActive());
+            CHECK((*first)->gpuTimingsActive() == timestamps);
+
+            // Commutateur global éteint : mesures CPU, plus de minuteries GPU annoncées ; rallumé : de nouveau.
+            Profiler::SetGpuTimingsEnabled(false);
+            CHECK_FALSE((*first)->gpuTimingsActive());
+            Profiler::SetGpuTimingsEnabled(true);
+            CHECK((*first)->gpuTimingsActive() == timestamps);
+
+            // Pas d'image : deux périphériques OpenGL vivants à la fois ne rendent pas chacun dans son contexte (le dernier créé
+            // est courant) ; la création et la destruction suffisent ici.
+            CHECK((*first)->device().validationErrorCount() == 0);
+            CHECK((*second)->device().validationErrorCount() == 0);
+            second->reset(); // la seconde part sans retirer le fournisseur de la première
+            CHECK(Profiler::GetGpuTimerFactory() == installed);
+            CHECK((*first)->gpuTimingsActive() == timestamps);
+            first->reset();
+            CHECK(Profiler::GetGpuTimerFactory() == nullptr);
         }
     }
 }

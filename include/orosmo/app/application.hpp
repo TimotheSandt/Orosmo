@@ -247,7 +247,9 @@ struct ApplicationSettings
 
     // M10 L9 : temps GPU de chaque passe du graphe de l'image, relevés par le Profiler sous `RenderGraph/<passe>`
     // (`renderer::ProfilerGpuTimerFactory`, installé à la création, retiré à la destruction ; `core::Profiler::Process` après
-    // chaque image). Sans `Capabilities::timestampQueries` : un avertissement, les passes sont mesurées sur le CPU. Faux par défaut.
+    // chaque image). Sans `Capabilities::timestampQueries` : un avertissement, les passes sont mesurées sur le CPU. Le fournisseur
+    // du Profiler est unique : si une autre application l'a déjà installé, celle-ci le lui laisse (avertissement) et n'a pas de
+    // minuteries GPU. Faux par défaut.
     bool gpuTimings = false;
 
     static constexpr std::uint32_t kDefaultHeadlessFrames = 3;
@@ -498,7 +500,9 @@ class Application
     bool fellBack() const noexcept;
     const renderer::RenderContext &renderContext() const noexcept;
     renderer::SceneRenderer &scene() noexcept;
-    // M10 L9 : vrai si les passes sont mesurées par des minuteries GPU (`ApplicationSettings::gpuTimings` et horodatages).
+    // M10 L9 : vrai si les passes sont mesurées par des minuteries GPU : `ApplicationSettings::gpuTimings`, horodatages, le
+    // fournisseur de cette application installé dans le Profiler (pas celui d'une autre) et `core::Profiler::GpuTimingsEnabled()`
+    // (éteint : faux, mesures CPU ; rallumé : vrai de nouveau).
     bool gpuTimingsActive() const noexcept;
     renderer::ShadowFeature *shadows() noexcept; // nul sans `shadows`
     renderer::LightManager &lights() noexcept;

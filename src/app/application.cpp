@@ -921,13 +921,18 @@ core::Result<std::unique_ptr<Application>> Application::create(ApplicationSettin
     // M10 L9 : temps GPU de chaque passe du graphe (`RenderGraph/<passe>` du Profiler).
     if (s.gpuTimings)
     {
-        if (impl->device->capabilities().timestampQueries)
+        // Le fournisseur du Profiler est unique : une autre application qui l'a déjà installé le garde (le remplacer laisserait
+        // ses passes sans encodeur lié, donc sans mesure). Celle-ci n'a alors pas de minuteries GPU (`gpuTimingsActive` faux).
+        if (!impl->device->capabilities().timestampQueries)
+            LOG_WARNING("gpuTimings: the device has no timestamp queries; the passes are timed on the CPU");
+        else if (core::Profiler::GetGpuTimerFactory() != nullptr)
+            LOG_WARNING("gpuTimings: another GPU timer provider is already installed in the Profiler (another application); "
+                        "this application's passes get no GPU timers");
+        else
         {
             impl->gpuTimers = std::make_unique<renderer::ProfilerGpuTimerFactory>(*impl->device);
             core::Profiler::SetGpuTimerFactory(impl->gpuTimers.get());
         }
-        else
-            LOG_WARNING("gpuTimings: the device has no timestamp queries; the passes are timed on the CPU");
     }
 
     impl->simulation = std::make_unique<sim::Simulation>(s.simulation);
@@ -1837,7 +1842,12 @@ rhi::Backend Application::backend() const noexcept { return impl_->backend; }
 bool Application::fellBack() const noexcept { return impl_->fellBack; }
 const renderer::RenderContext &Application::renderContext() const noexcept { return *impl_->context; }
 renderer::SceneRenderer &Application::scene() noexcept { return *impl_->scene; }
-bool Application::gpuTimingsActive() const noexcept { return impl_->gpuTimers != nullptr; }
+bool Application::gpuTimingsActive() const noexcept
+{
+    // Ses minuteries, encore celles du Profiler, et le commutateur global allumé (éteint : `ProfileGPU` mesure sur le CPU).
+    return impl_->gpuTimers != nullptr && core::Profiler::GetGpuTimerFactory() == impl_->gpuTimers.get() &&
+           core::Profiler::GpuTimingsEnabled();
+}
 renderer::ShadowFeature *Application::shadows() noexcept { return impl_->shadows; }
 renderer::LightManager &Application::lights() noexcept { return impl_->system->lights(); }
 SceneRenderSystem &Application::sceneSystem() noexcept { return *impl_->system; }

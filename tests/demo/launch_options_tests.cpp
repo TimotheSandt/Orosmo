@@ -385,6 +385,7 @@ TEST_SUITE("Demo launch options")
             {{"Orosmo", "--scene", "lighting", "--freeze-frustum", "--headless"}, "--freeze-frustum"},
             {{"Orosmo", "--scene", "lighting", "--lighting", "forwardplus"}, "--lighting"},
             {{"Orosmo", "--scene", "lighting", "--shadows", "off"}, "--shadows off"},
+            {{"Orosmo", "--scene", "lighting", "--fps-limit", "30"}, "--fps-limit"},
         };
         for (const auto &[args, flag] : courtyardOnly)
         {
@@ -392,6 +393,10 @@ TEST_SUITE("Demo launch options")
             Assert(!refusedHere.has_value() && refusedHere.error().message == std::string(flag) + " is not read by --scene lighting",
                    std::string(flag) + " is refused with --scene lighting, by the scene's rule");
         }
+        const char *noLimit[] = {"Orosmo", "--scene", "lighting", "--fps-limit", "0"};
+        Assert(demo::parseLaunchOptions(5, noLimit).has_value(), "--fps-limit 0 (no limit) is accepted with --scene lighting");
+        const char *vsyncOff[] = {"Orosmo", "--scene", "lighting", "--vsync", "off"};
+        Assert(demo::parseLaunchOptions(5, vsyncOff).has_value(), "--vsync off is accepted with --scene lighting");
         const char *shadowsOn[] = {"Orosmo", "--scene", "lighting", "--shadows", "on"};
         Assert(demo::parseLaunchOptions(5, shadowsOn).has_value(), "--shadows on is accepted with --scene lighting (its shadows are always on)");
         const char *bakeCapture[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--capture", "out"};
