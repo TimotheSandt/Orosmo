@@ -5,7 +5,7 @@
 Jalon M10 de `docs/05` (plan de l'auteur du 2026-12-06, A119 à A125), développé sur `milestone/M10` un lot par PR (#81 à
 #141), fusionné dans `dev` par la PR #142, puis corrigé par #143 (revues de L9 : options, minuteries GPU, `lighting_costs.py`)
 et #144 (régression du changement de scène préparée, trouvée par la vérification depuis un clone propre) ; version 0.9.0 et notes
-par la PR de cette branche (`docs/M10-release`).
+par la PR #145 (`docs/M10-release`).
 Le moteur gagne les ombres des lumières ponctuelles, les lumières de surface, les réflexions écran, la pénombre variable, les
 objets lumineux qui éclairent, l'éclairage global par sondes, l'éclairage précalculé (sondes cuites, lightmaps, `orosmo bake`)
 et les ombres dédiées. **Chaque effet est éteint par défaut** (règle 2) : un programme qui ne l'active pas garde la même image.
