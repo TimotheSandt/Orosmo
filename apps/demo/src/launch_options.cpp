@@ -990,7 +990,8 @@ void printUsage(std::ostream &out)
     out << "          --baked-lighting on then reads it. --gpu-timings on prints the GPU time of each pass, median and 10th\n";
     out << "          percentile (Perf: pass ...).\n";
     out << "          In a window, keys 1 to 7 toggle the effects; Escape quits. At --capture-frames 120 the light probes are still\n";
-    out << "          converging (about 3900 frames here; Perf: gi updating=0 when done). --fps-limit is refused (vsync on|off only).\n";
+    out << "          converging (about 3900 frames here; with --gpu-timings on, Perf: gi updating=0 when done). --fps-limit N\n";
+    out << "          (N > 0) is refused (vsync on|off only); --fps-limit 0 is accepted.\n";
     out << "Lighting: --lighting forwardplus uses clustered forward+ lighting (depth pre-pass, clusters filled by a compute pass;\n";
     out << "          falls back to forward without compute shaders). --lights N adds N deterministic point lights.\n";
     out << "Simulation: --sim-agents N runs N agents on the fixed-step simulation without window nor graphics device (seed\n";

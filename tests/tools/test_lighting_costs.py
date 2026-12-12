@@ -1,5 +1,5 @@
 """Tests de tools/lighting_costs.py (exécution : python3 -m unittest discover -s tests/tools)."""
-import contextlib, importlib.util, io, os, tempfile, unittest
+import contextlib, importlib.util, io, os, shutil, tempfile, unittest
 from pathlib import Path
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -69,6 +69,8 @@ class LightingCosts(unittest.TestCase):
             lc.require_gpu_times(CPU_LOG, "run")
         with self.assertRaisesRegex(RuntimeError, "aucun temps"):
             lc.require_gpu_times("[INFO] nothing\n", "run")
+        with self.assertRaises(RuntimeError):  # source GPU annoncée mais aucune passe (trop peu d'images) : pas de coût nul
+            lc.require_gpu_times("Perf: pass timers source=gpu\nPerf: passes total gpuMedianMs=0\n", "run")
         passes, total = lc.parse_passes(CPU_LOG)
         self.assertEqual(passes, {})
 
@@ -92,6 +94,35 @@ class LightingCosts(unittest.TestCase):
             with contextlib.redirect_stderr(warned):
                 self.assertEqual(lc.project_name(root, {}), "{{PROJECT_NAME}}")  # valeur calculée par make : ignorée
             self.assertIn("--bin", warned.getvalue())  # ... avec un avertissement
+
+
+class ProjectNameConditionalTest(unittest.TestCase):
+    CONDITIONAL_MK = "ifneq ($(OS),Windows_NT)\nPROJECT_NAME := Orosmo\nelse\nPROJECT_NAME := OrosmoWindows\nendif\n"
+
+    def demo(self, root):
+        demo = Path(root) / "apps" / "demo"
+        demo.mkdir(parents=True)
+        (demo / "config.mk").write_text("PROJECT_NAME ?= Template\n")
+        (demo / "config.local.mk").write_text(self.CONDITIONAL_MK)
+        return demo
+
+    def test_without_make_an_assignment_in_a_conditional_is_ignored_with_a_warning(self):
+        with tempfile.TemporaryDirectory() as root:
+            self.demo(root)  # pas de Makefile : lecture des fichiers
+            warned = io.StringIO()
+            with contextlib.redirect_stderr(warned):
+                self.assertEqual(lc.project_name(root, {}), "Template")  # aucune branche choisie au hasard
+            self.assertIn("condition", warned.getvalue())
+            self.assertIn("--bin", warned.getvalue())
+
+    @unittest.skipUnless(shutil.which("make"), "make absent")
+    def test_make_evaluates_the_conditionals(self):
+        with tempfile.TemporaryDirectory() as root:
+            demo = self.demo(root)
+            (demo / "Makefile").write_text("include config.mk\n-include config.local.mk\nall:\n\t@true\n")
+            environ = {key: value for key, value in os.environ.items() if key not in ("OS", "PROJECT_NAME")}
+            self.assertEqual(lc.project_name(root, environ), "Orosmo")
+            self.assertEqual(lc.project_name(root, dict(environ, OS="Windows_NT")), "OrosmoWindows")
 
 
 if __name__ == "__main__":

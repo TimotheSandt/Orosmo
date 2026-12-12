@@ -24,6 +24,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -38,6 +39,7 @@ STATISTICS = (("low", "10e centile des images"), ("median", "médiane des images
 SOURCE = re.compile(r"Perf: pass timers source=(\w+)")
 CPU_PASS = re.compile(r"Perf: pass \S+ cpuMedianMs=")
 PROJECT_NAME = re.compile(r"\s*(?:export\s+)?PROJECT_NAME\s*(\?=|::=|:=|=)\s*(.*?)\s*(?:#.*)?$")
+CONDITIONAL = re.compile(r"\s*(ifeq|ifneq|ifdef|ifndef|else|endif)\b")
 
 # (nom affiché, options de la démo) ; la première est la référence (tout allumé).
 CONFIGS = [
@@ -66,23 +68,51 @@ def parse_passes(log, statistic="median"):
     return passes, float(value)
 
 
-def project_name(root=ROOT, environ=None):
-    """Nom de l'exécutable release de la démo, lu comme son Makefile le lit : `config.mk` puis `config.local.mk` (inclus après) ;
-    `:=` et `=` remplacent, `?=` ne pose le nom que s'il ne l'est pas encore (l'environnement compte comme déjà posé) ;
-    `export` accepté, guillemets retirés, valeur qui référence une variable de make ignorée avec un avertissement sur stderr."""
+def make_project_name(root=ROOT, environ=None):
+    """`PROJECT_NAME` tel que make l'évalue dans `apps/demo` (conditions et variables comprises) ; None sans make, sans Makefile
+    ou si make échoue."""
     environ = os.environ if environ is None else environ
+    demo = Path(root) / "apps" / "demo"
+    if not (demo / "Makefile").is_file() or shutil.which("make") is None:
+        return None
+    try:
+        proc = subprocess.run(["make", "-s", "--no-print-directory", "-C", str(demo), "--eval",
+                               "__orosmo_project_name: ; @echo $(PROJECT_NAME)", "__orosmo_project_name"],
+                              capture_output=True, text=True, errors="replace", timeout=60, env=dict(environ))
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = proc.stdout.strip().splitlines()
+    return lines[-1].strip() if proc.returncode == 0 and lines and lines[-1].strip() else None
+
+
+def project_name(root=ROOT, environ=None):
+    """Nom de l'exécutable release de la démo. D'abord demandé à make (`make_project_name`) ; sans make, lu comme son Makefile le
+    lit : `config.mk` puis `config.local.mk` (inclus après) ; `:=` et `=` remplacent, `?=` ne pose le nom que s'il ne l'est pas
+    encore (l'environnement compte comme déjà posé) ; `export` accepté, guillemets retirés. Une valeur qui référence une variable
+    de make, ou posée dans une condition (`ifeq`…`endif`), n'est pas évaluée : ignorée avec un avertissement sur stderr."""
+    environ = os.environ if environ is None else environ
+    evaluated = make_project_name(root, environ)
+    if evaluated is not None:
+        return evaluated
     name = environ.get("PROJECT_NAME") or None
     for config in ("config.mk", "config.local.mk"):
         path = Path(root) / "apps" / "demo" / config
         if not path.is_file():
             continue
+        depth = 0
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            conditional = CONDITIONAL.match(line)
+            if conditional:
+                word = conditional.group(1)
+                depth += 1 if word.startswith("if") else -1 if word == "endif" else 0
+                depth = max(depth, 0)
+                continue
             match = PROJECT_NAME.match(line)
-            # Une valeur calculée par make (`$(…)`, `${…}`) n'est pas évaluée ici : ignorée (passer --bin).
             if not match or (match.group(1) == "?=" and name is not None):
                 continue
-            if "$" in match.group(2):
-                print(f"lighting_costs : {path} : PROJECT_NAME calculé par make ({match.group(2)}) non évalué ; "
+            if depth > 0 or "$" in match.group(2):
+                why = "posé dans une condition de make" if depth > 0 else f"calculé par make ({match.group(2)})"
+                print(f"lighting_costs : {path} : PROJECT_NAME {why}, non évalué sans make ; "
                       "binaire par défaut peut-être faux, passer --bin", file=sys.stderr)
                 continue
             name = match.group(2).strip("\"'")
@@ -111,6 +141,8 @@ def require_gpu_times(log, what):
         found = "aucun temps de passe" if source is None else f"temps de passes mesurés sur le {source.upper()}"
         raise RuntimeError(f"{what} : {found} (minuteries GPU absentes : `Capabilities::timestampQueries`, ou "
                            "`--gpu-timings on` manquant) ; refusé, ce rapport ne compare que des temps GPU")
+    if not PASS.search(log):
+        raise RuntimeError(f"{what} : aucune passe mesurée (trop peu d'images : augmenter --frames) ; refusé plutôt qu'un coût nul")
 
 
 def run_once(binary, api, frames, size, extra):
