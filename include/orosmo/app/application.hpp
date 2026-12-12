@@ -69,6 +69,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <string_view>
 #include <vector>
 
@@ -255,12 +256,20 @@ struct ApplicationSettings
     // minuteries GPU. Faux par défaut.
     bool gpuTimings = false;
 
+    // M10 bis L15 : --perf-report FICHIER : rapport de performance (`renderer::PerfReport`, JSON) écrit quand la boucle s'arrête
+    // (limite `frames`, `quit`, fin de `run`) ou par `writePerfReport`. Les `perfWarmupFrames` premières images ne comptent pas.
+    // Force `gpuTimings`. Chemin vérifié par `create` (dossier existant, pas un dossier). Vide : aucun relevé, rien de mesuré en plus.
+    std::filesystem::path perfReport;
+    std::uint32_t perfWarmupFrames = 60;
+    std::string perfScene; // nom de la scène dans le rapport ; vide : `title`
+    std::vector<std::pair<std::string, std::string>> perfOptions; // réglages écrits dans le rapport (nom, valeur)
+
     static constexpr std::uint32_t kDefaultHeadlessFrames = 3;
 };
 
 // Options de la ligne de commande comprises par `parseArguments` : --api vulkan|opengl, --strict-backend, --headless,
 // --size WxH, --frames N, --capture DIR, --capture-frames N, --bake-lighting (M10 L7), --bake-quality low|medium|high (M10 L7b),
-// --lightmapper cpu|gpu|auto (M10 bis L14), --help. Rend faux pour --help (rien d'autre n'est lu après) ;
+// --lightmapper cpu|gpu|auto (M10 bis L14), --perf-report FICHIER (M10 bis L15), --help. Rend faux pour --help (rien d'autre n'est lu après) ;
 // kInvalidArgument (message qui nomme l'option) pour une option inconnue ou une valeur invalide. Un dossier de capture relatif
 // est rendu absolu par rapport au dossier courant (avant le changement de dossier de `main`).
 core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const char *const *argv);
@@ -508,6 +517,9 @@ class Application
     // fournisseur de cette application installé dans le Profiler (pas celui d'une autre) et `core::Profiler::GpuTimingsEnabled()`
     // (éteint : faux, mesures CPU ; rallumé : vrai de nouveau).
     bool gpuTimingsActive() const noexcept;
+    // M10 bis L15 : écrit maintenant le rapport de `ApplicationSettings::perfReport` (images mesurées jusqu'ici). Appelé de
+    // lui-même à l'arrêt de la boucle ; un second appel réécrit le fichier. kUnsupported sans `perfReport` ; kIo si l'écriture échoue.
+    core::Result<> writePerfReport();
     renderer::ShadowFeature *shadows() noexcept; // nul sans `shadows`
     renderer::LightManager &lights() noexcept;
     SceneRenderSystem &sceneSystem() noexcept;
