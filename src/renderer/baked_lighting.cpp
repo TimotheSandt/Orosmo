@@ -128,9 +128,38 @@ float spotFactor(const Light &light, const glm::vec3 &toLight) noexcept
 
 // ── Données ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+std::vector<IrradianceVolumeData> BakedLighting::volumes() const
+{
+    std::vector<IrradianceVolumeData> out;
+    if (volume)
+    {
+        out.push_back(*volume);
+        out.insert(out.end(), additionalVolumes.begin(), additionalVolumes.end());
+    }
+    return out;
+}
+
 bool BakedLighting::consistent() const noexcept
 {
     if (volume && !volume->consistent())
+    {
+        return false;
+    }
+    // M10 bis L12 : grilles suivantes seulement avec la première, kMaxGiVolumes et kMaxIrradianceProbes au plus en tout.
+    if ((!volume && !additionalVolumes.empty()) || additionalVolumes.size() + 1 > kMaxGiVolumes)
+    {
+        return false;
+    }
+    std::uint64_t probes = volume ? volume->layout.probeCount() : 0;
+    for (const IrradianceVolumeData &v : additionalVolumes)
+    {
+        if (!v.consistent())
+        {
+            return false;
+        }
+        probes += v.layout.probeCount();
+    }
+    if (probes > kMaxIrradianceProbes)
     {
         return false;
     }
@@ -154,6 +183,10 @@ std::vector<std::byte> encodeBakedLighting(const BakedLighting &data)
     if (data.volume)
     {
         writer.add(kTagVolume, encodeIrradianceVolume(*data.volume));
+    }
+    for (const IrradianceVolumeData &v : data.additionalVolumes) // M10 bis L12 : grilles suivantes, dans l'ordre
+    {
+        writer.add(kTagVolume, encodeIrradianceVolume(v));
     }
     for (const ReflectionProbeData &r : data.reflections)
     {
@@ -355,16 +388,23 @@ core::Result<BakedLighting> decodeBakedContainer(std::span<const std::byte> byte
     {
         if (section.tag == kTagVolume)
         {
-            if (data.volume)
+            if (data.volumeCount() >= kMaxGiVolumes)
             {
-                return makeError(ErrorCode::kParse, "baked lighting: two irradiance volumes");
+                return makeError(ErrorCode::kParse, "baked lighting: more than " + std::to_string(kMaxGiVolumes) + " irradiance volumes");
             }
             auto volume = decodeIrradianceVolume(section.data);
             if (!volume)
             {
                 return std::unexpected(volume.error());
             }
-            data.volume = std::move(*volume);
+            if (data.volume)
+            {
+                data.additionalVolumes.push_back(std::move(*volume)); // M10 bis L12 : grilles suivantes
+            }
+            else
+            {
+                data.volume = std::move(*volume);
+            }
         }
         else if (section.tag == kTagReflection)
         {
@@ -393,7 +433,7 @@ core::Result<BakedLighting> decodeBakedContainer(std::span<const std::byte> byte
     data.lightmaps = std::move(*lightmaps);
     if (!data.consistent())
     {
-        return makeError(ErrorCode::kParse, "baked lighting: reflection probes of different sizes");
+        return makeError(ErrorCode::kParse, "baked lighting: reflection probes of different sizes, or too many probes in the volumes");
     }
     return data;
 }
@@ -459,7 +499,7 @@ core::Result<BakedLighting> decodeBakedLighting(std::span<const std::byte> bytes
     }
     if (!data.consistent())
     {
-        return makeError(ErrorCode::kParse, "baked lighting: reflection probes of different sizes");
+        return makeError(ErrorCode::kParse, "baked lighting: reflection probes of different sizes, or too many probes in the volumes");
     }
     return data;
 }
@@ -582,9 +622,11 @@ core::Result<GiBake> GiBake::begin(GiFeature &gi, LightManager &lights, const Gi
     {
         return makeError(ErrorCode::kUnsupported, "GiBake: this device cannot capture probes (no compute shaders)");
     }
-    const IrradianceVolumeLayout *volume = gi.volume();
+    // M10 bis L12 : un booléen (le rangement des grilles change quand les cascades sont coupées : pas de pointeur gardé).
+    const bool volume = gi.volume() != nullptr;
     const auto reflections = static_cast<std::uint32_t>(gi.reflectionProbeCount());
-    if (volume == nullptr && reflections == 0)
+    const std::uint32_t volumeProbes = gi.volumeProbeCount(); // M10 bis L12 : tous les volumes manuels, bout à bout
+    if (!volume && reflections == 0)
     {
         return makeError(ErrorCode::kInvalidArgument, "GiBake: nothing to bake (no irradiance volume, no reflection probe)");
     }
@@ -596,6 +638,7 @@ core::Result<GiBake> GiBake::begin(GiFeature &gi, LightManager &lights, const Gi
     }
     GiBake bake(gi, lights);
     bake.saved_ = gi.settings();
+    bake.savedCascades_ = gi.cascades();
     bake.savedEnabled_ = gi.enabled();
     bake.savedState_ = lights.bakedLighting();
     GiSettings s = bake.saved_;
@@ -605,20 +648,35 @@ core::Result<GiBake> GiBake::begin(GiFeature &gi, LightManager &lights, const Gi
     s.prioritizeCamera = false;
     s.captureResolution = settings.captureResolution;
     s.probesPerFrame = settings.probesPerFrame;
-    s.reflectionProbesPerFrame = volume != nullptr ? 0u : 1u; // reflets capturés après la grille (phase 2)
+    s.reflectionProbesPerFrame = volume ? 0u : 1u; // reflets capturés après la grille (phase 2)
     if (auto r = gi.setSettings(s); !r)
     {
         return std::unexpected(r.error());
     }
     gi.setEnabled(true);
-    if (settings.startEmpty && volume != nullptr)
+    if (bake.savedCascades_.count > 0)
     {
-        // M10 L7d : chaque keyframe part d'une grille vide (indépendante de la précédente).
-        if (auto r = gi.setVolumeData(IrradianceVolumeData::empty(*volume)); !r)
+        // M10 bis L12 : les cascades suivent la caméra, elles ne se cuisent pas (et ne prennent pas le budget de la cuisson).
+        GiCascadeSettings off = bake.savedCascades_;
+        off.count = 0;
+        if (auto r = gi.setCascades(off); !r)
         {
             bake.restore();
             bake.phase_ = Phase::kFinished;
             return std::unexpected(r.error());
+        }
+    }
+    if (settings.startEmpty && volume)
+    {
+        // M10 L7d : chaque keyframe part de grilles vides (indépendantes de la précédente).
+        for (const GiFeature::VolumeId id : gi.volumeIds())
+        {
+            if (auto r = gi.setVolumeData(id, IrradianceVolumeData::empty(*gi.volume(id))); !r)
+            {
+                bake.restore();
+                bake.phase_ = Phase::kFinished;
+                return std::unexpected(r.error());
+            }
         }
     }
     gi.invalidate();
@@ -629,9 +687,9 @@ core::Result<GiBake> GiBake::begin(GiFeature &gi, LightManager &lights, const Gi
         bake.phase_ = Phase::kFinished;
         return std::unexpected(r.error());
     }
-    if (volume != nullptr)
+    if (volume)
     {
-        const std::uint32_t count = volume->probeCount();
+        const std::uint32_t count = volumeProbes;
         const std::uint32_t perFrame = std::min(settings.probesPerFrame, count);
         bake.probeTarget_ = gi.stats().probeUpdates + std::uint64_t{settings.bounces} * count;
         bake.plannedFrames_ = settings.bounces * ((count + perFrame - 1) / perFrame) + reflections;
@@ -648,7 +706,7 @@ core::Result<GiBake> GiBake::begin(GiFeature &gi, LightManager &lights, const Gi
 
 GiBake::GiBake(GiBake &&other) noexcept
     : gi_(std::exchange(other.gi_, nullptr)), lights_(std::exchange(other.lights_, nullptr)), saved_(other.saved_),
-      savedEnabled_(other.savedEnabled_), savedState_(other.savedState_), phase_(other.phase_), probeTarget_(other.probeTarget_),
+      savedCascades_(other.savedCascades_), savedEnabled_(other.savedEnabled_), savedState_(other.savedState_), phase_(other.phase_), probeTarget_(other.probeTarget_),
       reflectionTarget_(other.reflectionTarget_), plannedFrames_(other.plannedFrames_)
 {
     other.phase_ = Phase::kFinished;
@@ -671,6 +729,13 @@ void GiBake::restore() noexcept
     if (auto r = gi_->setSettings(saved_); !r)
     {
         LOG_WARNING("GiBake: settings not restored: ", r.error().message);
+    }
+    if (!(gi_->cascades() == savedCascades_))
+    {
+        if (auto r = gi_->setCascades(savedCascades_); !r)
+        {
+            LOG_WARNING("GiBake: cascades not restored: ", r.error().message);
+        }
     }
     gi_->setEnabled(savedEnabled_);
     lights_->setBakedLighting(savedState_);
@@ -723,9 +788,9 @@ core::Result<BakedLighting> GiBake::finish()
         return makeError(ErrorCode::kBusy, "GiBake::finish: the bake is not done (call update after each frame)");
     }
     BakedLighting data;
-    if (gi_->volume() != nullptr)
+    for (const GiFeature::VolumeId id : gi_->volumeIds()) // M10 bis L12 : chaque volume manuel, dans l'ordre d'ajout
     {
-        auto volume = gi_->readVolumeData();
+        auto volume = gi_->readVolumeData(id);
         if (!volume)
         {
             return std::unexpected(volume.error());
@@ -737,7 +802,14 @@ core::Result<BakedLighting> GiBake::finish()
                 addDirectLight(*volume, light);
             }
         }
-        data.volume = std::move(*volume);
+        if (data.volume)
+        {
+            data.additionalVolumes.push_back(std::move(*volume));
+        }
+        else
+        {
+            data.volume = std::move(*volume);
+        }
     }
     for (const GiFeature::ReflectionProbeId id : gi_->reflectionProbeIds())
     {
@@ -779,7 +851,9 @@ core::Result<std::vector<GiFeature::ReflectionProbeId>> applyBakedLighting(GiFea
     }
     if (data.volume)
     {
-        if (auto r = gi.setVolumeData(*data.volume); !r)
+        // M10 bis L12 : toutes les grilles d'un coup, à la place des volumes manuels du plugin.
+        const std::vector<IrradianceVolumeData> volumes = data.volumes();
+        if (auto r = gi.setVolumesData(volumes); !r)
         {
             return std::unexpected(r.error());
         }
@@ -836,6 +910,17 @@ bool compatibleBakedLighting(const BakedLighting &a, const BakedLighting &b) noe
     {
         return false;
     }
+    if (a.additionalVolumes.size() != b.additionalVolumes.size())
+    {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.additionalVolumes.size(); ++i)
+    {
+        if (!(a.additionalVolumes[i].layout == b.additionalVolumes[i].layout))
+        {
+            return false;
+        }
+    }
     for (std::size_t i = 0; i < a.reflections.size(); ++i)
     {
         const ReflectionProbeData &ra = a.reflections[i];
@@ -869,18 +954,14 @@ core::Result<> blendBakedLighting(const BakedLighting &a, const BakedLighting &b
     }
     const BakedLighting &nearest = w < 0.5f ? a : b;
     const float keep = 1.0f - w;
-    if (a.volume)
+    const auto blendVolume = [&](const IrradianceVolumeData &va, const IrradianceVolumeData &vb, const IrradianceVolumeData &vn,
+                                 IrradianceVolumeData &v)
     {
-        if (!out.volume)
-        {
-            out.volume.emplace();
-        }
-        IrradianceVolumeData &v = *out.volume;
-        v.layout = nearest.volume->layout;
-        v.state = nearest.volume->state;
-        v.visibility = nearest.volume->visibility;
-        const std::vector<ShIrradiance> &ia = a.volume->irradiance;
-        const std::vector<ShIrradiance> &ib = b.volume->irradiance;
+        v.layout = vn.layout;
+        v.state = vn.state;
+        v.visibility = vn.visibility;
+        const std::vector<ShIrradiance> &ia = va.irradiance;
+        const std::vector<ShIrradiance> &ib = vb.irradiance;
         v.irradiance.resize(ia.size());
         for (std::size_t p = 0; p < ia.size(); ++p)
         {
@@ -889,10 +970,23 @@ core::Result<> blendBakedLighting(const BakedLighting &a, const BakedLighting &b
                 v.irradiance[p].coefficients[k] = ia[p].coefficients[k] * keep + ib[p].coefficients[k] * w;
             }
         }
+    };
+    if (a.volume)
+    {
+        if (!out.volume)
+        {
+            out.volume.emplace();
+        }
+        blendVolume(*a.volume, *b.volume, *nearest.volume, *out.volume);
     }
     else
     {
         out.volume.reset();
+    }
+    out.additionalVolumes.resize(a.additionalVolumes.size()); // M10 bis L12 : grilles suivantes, une à une
+    for (std::size_t i = 0; i < a.additionalVolumes.size(); ++i)
+    {
+        blendVolume(a.additionalVolumes[i], b.additionalVolumes[i], nearest.additionalVolumes[i], out.additionalVolumes[i]);
     }
     out.reflections.resize(a.reflections.size());
     for (std::size_t i = 0; i < a.reflections.size(); ++i)
@@ -956,9 +1050,21 @@ core::Result<> updateBakedLighting(GiFeature &gi, std::span<const GiFeature::Ref
     }
     if (data.volume)
     {
-        if (auto r = gi.setVolumeData(*data.volume); !r)
+        // M10 bis L12 : mêmes grilles que celles appliquées : chacune envoyée à sa place, sans copie (à chaque image, L7d).
+        const std::vector<GiFeature::VolumeId> ids = gi.volumeIds();
+        if (ids.size() == data.volumeCount())
         {
-            return r;
+            for (std::size_t i = 0; i < ids.size(); ++i)
+            {
+                if (auto r = gi.setVolumeData(ids[i], i == 0 ? *data.volume : data.additionalVolumes[i - 1]); !r)
+                {
+                    return r;
+                }
+            }
+        }
+        else if (auto r = gi.setVolumesData(data.volumes()); !r)
+        {
+            return std::unexpected(r.error());
         }
     }
     for (std::size_t i = 0; i < reflections.size(); ++i)

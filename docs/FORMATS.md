@@ -172,7 +172,7 @@ Sections, dans cet ordre :
 
 | Section | Nombre | Contenu |
 | --- | --- | --- |
-| `OGIV` | 0 ou 1 | la grille de sondes, octets de `encodeIrradianceVolume` (« OGIV » v1, L6) |
+| `OGIV` | 0 à `kMaxGiVolumes` (8) | une grille de sondes par section, octets de `encodeIrradianceVolume` (« OGIV » v1, L6), dans l'ordre d'ajout des volumes (`BakedLighting::volume` puis `additionalVolumes`) ; M10 bis L12 : plusieurs, 32 768 sondes au plus en tout (L7 : 0 ou 1) |
 | `OGIR` | 0 à `kMaxReflectionProbes` | une sonde de reflet par section, octets de `encodeReflectionProbe` (« OGIR » v1), dans l'ordre |
 | `LMPG` | 0 à 255 (`kMaxLightmapPages`) | une page de lightmap par section, dans l'ordre : u32 côté de la page en texels, u32 format (1 = RGBA16F, le seul), puis côté² × 4 demi-flottants (ligne 0 = v nul) |
 | `LMOB` | 0 ou 1 | u32 nombre d'objets, puis par objet : u32 page, 4 × f32 `scaleOffset` (UV de la page = UV2 × xy + zw, comme `unity_LightmapST`) |
@@ -185,15 +185,19 @@ tronqué, tables incohérentes : `kParse` ; version plus récente : `kVersionMis
 octets (aucune date, aucun chemin ; vérifié par un test). Pas de compression (G1063). L'empreinte ne sert pas à refuser le fichier :
 c'est `applyLightmaps` qui la compare à la scène chargée et, si elle diffère, n'utilise pas les lightmaps (avertissement, sondes
 de L7 seules).
+Plusieurs `OGIV` (M10 bis L12) : la structure du conteneur ne change pas (même version 2) ; un moteur d'avant L12 refuse un tel
+fichier (`kParse`, « two irradiance volumes ») sans rien charger, un fichier à un seul volume reste lu par tous (G1177). Les
+cascades qui suivent la caméra ne sont jamais écrites (G1174).
 
 **Version 1** (M10 L7, toujours lue ; écrite seulement par `encodeBakedLightingV1`, pour les tests). En-tête de 16 octets : étiquette
 `OGBL`, u32 version (1), u32 grille présente (0 ou 1), u32 nombre de sondes de reflet (au plus `kMaxReflectionProbes`). Puis la
 grille (si présente) et chaque sonde de reflet, chacune en bloc : u64 taille, puis les octets du format de L6 (« OGIV » v1 pour la
 grille : `encodeIrradianceVolume`, flottants 32 bits ; « OGIR » v1 pour une sonde de reflet : `encodeReflectionProbe`,
 demi-flottants ; `probe_volume.hpp`). Lecture : tout est vérifié (étiquette, version : `kVersionMismatch`, blocs tronqués, octets
-de trop, données de chaque bloc : `kParse`) ; écriture refusée pour des données vides ou incohérentes (`kInvalidArgument`). Pas de
+de trop, données de chaque bloc : `kParse`) ; écriture refusée pour des données vides ou incohérentes (`kInvalidArgument`). Un seul
+volume (le premier, si `additionalVolumes` n'est pas vide). Pas de
 compression ni d'empreinte de la scène, ni lightmaps. Tests : `tests/renderer/baked_lighting_tests.cpp` (cas « OGBL file… » et
-« M10-L7c6 OGBL v2… »).
+« M10-L7c6 OGBL v2… ») ; plusieurs volumes : `tests/renderer/gi_grids_tests.cpp` (« M10bis-L12 OGBL v2 with several OGIV… »).
 
 ## Limites liées
 
