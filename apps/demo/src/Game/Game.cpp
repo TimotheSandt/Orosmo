@@ -681,12 +681,44 @@ void Game::enableCapture(std::string directory, std::uint32_t frames)
     this->captureFrames = frames;
 }
 
+void Game::setPerfReport(std::string path, std::uint32_t frames, std::uint32_t warmupFrames, orosmo::renderer::PerfReportInfo info)
+{
+    this->perfReportPath = std::move(path);
+    this->perfFrames = frames;
+    this->perfInfo = std::move(info);
+    this->perfRecorder = std::make_unique<orosmo::renderer::PerfRecorder>(warmupFrames);
+}
+
+orosmo::core::Result<> Game::writePerfReport()
+{
+    if (!this->perfRecorder)
+    {
+        return orosmo::core::makeError(orosmo::core::ErrorCode::kUnsupported, "writePerfReport: no --perf-report");
+    }
+    const rhi::Capabilities &caps = this->device->capabilities();
+    orosmo::renderer::PerfReportInfo info = this->perfInfo;
+    info.backend = caps.backend;
+    info.device = caps.deviceName;
+    info.driver = caps.driverVersion;
+    info.width = static_cast<std::uint32_t>(std::max(this->pixelWidth, 0));
+    info.height = static_cast<std::uint32_t>(std::max(this->pixelHeight, 0));
+    info.headless = this->headless;
+    info.vsync = !this->headless && this->pacer.current().mode == orosmo::renderer::FramePacingMode::kVSync;
+    if (auto written = orosmo::renderer::writePerfReport(this->perfReportPath, this->perfRecorder->report(std::move(info), *this->device)); !written)
+    {
+        return written;
+    }
+    LOG_INFO("Performance report written to ", this->perfReportPath, " (", this->perfRecorder->measuredFrames(), " measured frames)");
+    return {};
+}
+
 void Game::run()
 {
     if (this->headless)
     {
-        // Sans fenêtre : captureFrames images à pas de temps fixe (déterministe), puis la capture éventuelle.
-        const std::uint32_t totalFrames = std::max(this->captureFrames, 1u);
+        // Sans fenêtre : captureFrames images à pas de temps fixe (déterministe), puis la capture éventuelle ; --perf-report :
+        // perfFrames images.
+        const std::uint32_t totalFrames = this->perfRecorder ? this->perfFrames : std::max(this->captureFrames, 1u);
         for (std::uint32_t frame = 0; frame < totalFrames; ++frame)
         {
             const auto frameStart = std::chrono::steady_clock::now();
@@ -731,6 +763,10 @@ void Game::run()
         Profiler::ProfileGPU(this->keyRender, &Game::render, this);
         this->endFrame();
         this->recordFrameTime(frameStart);
+        if (this->perfRecorder && this->perfRecorder->frames() >= this->perfFrames)
+        {
+            break; // M10 bis L15 : --perf-report, toutes les images relevées
+        }
     }
 }
 
@@ -746,6 +782,16 @@ void Game::recordFrameTime(std::chrono::steady_clock::time_point frameStart)
     this->frameWait = {};
     this->frameTimesMs.push_back(cpuMs);
     this->frameWaitMs.push_back(waitMs);
+    if (this->perfRecorder)
+    {
+        // M10 bis L15 : graphe de l'image qui vient d'être soumise ; minuteries GPU actives si ce fournisseur est installé.
+        orosmo::renderer::PerfFrame measured;
+        measured.frameMs = cpuMs;
+        measured.waitMs = waitMs;
+        measured.gpuTimers = this->device->capabilities().timestampQueries && Profiler::GpuTimingsEnabled() &&
+                             Profiler::GetGpuTimerFactory() == this->gpuTimers.get();
+        this->perfRecorder->recordFrame(measured, &this->sceneRenderer->renderGraph(), *this->device);
+    }
     const float intervalMs = this->lastFrameStart ? std::chrono::duration<float, std::milli>(frameStart - *this->lastFrameStart).count() : 0.0f;
     this->lastFrameStart = frameStart;
     // GPU : dernière mesure résolue de « Render » (requêtes de temps, quelques images de retard) ; 0 sans requêtes de temps.

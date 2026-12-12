@@ -805,6 +805,65 @@ TEST_SUITE("Demo launch options")
         Assert(!demo::parseLaunchOptions(2, missing).has_value(), "--fps-limit needs a value");
     }
 
+    TEST_CASE("M10bis-L15 launch options: --perf-report and --perf-frames, GPU timers on, refused combinations")
+    {
+        using demo::GpuTimingsMode;
+        const char *none[] = {"Orosmo"};
+        const auto defaults = demo::parseLaunchOptions(1, none);
+        Assert(defaults.has_value() && defaults->perfReport.empty() && defaults->perfFrames == demo::kDefaultPerfFrames, "no report by default");
+
+        const char *report[] = {"Orosmo", "--perf-report", "out/perf.json"};
+        const auto parsed = demo::parseLaunchOptions(3, report);
+        Assert(parsed.has_value(), "--perf-report accepted");
+        Assert(parsed->perfReport == "out/perf.json", "file kept as given (resolved against the launch folder by main)");
+        Assert(parsed->perfFrames == 600, "600 frames by default");
+        Assert(demo::perfWarmupFrames(parsed->perfFrames) == 150, "the first quarter is not measured");
+        Assert(parsed->gpuTimings == GpuTimingsMode::kOn, "a report turns the GPU timers on");
+        Assert(demo::perfSceneName(*parsed) == "default", "default scene name");
+
+        const char *frames[] = {"Orosmo", "--perf-report", "p.json", "--perf-frames", "120", "--scene", "valley", "--gpu-timings", "off"};
+        const auto framed = demo::parseLaunchOptions(9, frames);
+        Assert(framed.has_value() && framed->perfFrames == 120, "--perf-frames read");
+        Assert(framed->gpuTimings == GpuTimingsMode::kOff, "an explicit --gpu-timings off wins");
+        Assert(demo::perfSceneName(*framed) == "valley", "scene name of the report");
+
+        const char *lighting[] = {"Orosmo", "--perf-report", "p.json", "--scene", "lighting", "--ssr", "off"};
+        const auto lit = demo::parseLaunchOptions(7, lighting);
+        Assert(lit.has_value() && demo::perfSceneName(*lit) == "lighting", "the lighting scene accepts --perf-report");
+        const auto options = demo::perfReportOptions(*lit);
+        Assert(!options.empty() && options.front().first == "framesInFlight", "options in a fixed order");
+        bool effects = false;
+        for (const auto &[name, value] : options)
+        {
+            effects = effects || (name == "effects" && value.find("ssr off") != std::string::npos);
+        }
+        Assert(effects, "the lighting effects are written in the report");
+        const auto courtyard = demo::perfReportOptions(*parsed);
+        Assert(courtyard.size() == 15, "fifteen courtyard settings");
+
+        const char *missing[] = {"Orosmo", "--perf-report"};
+        Assert(!demo::parseLaunchOptions(2, missing).has_value(), "--perf-report needs a file");
+        const char *empty[] = {"Orosmo", "--perf-report", ""};
+        Assert(!demo::parseLaunchOptions(3, empty).has_value(), "an empty file name is refused");
+        const char *alone[] = {"Orosmo", "--perf-frames", "100"};
+        Assert(!demo::parseLaunchOptions(3, alone).has_value(), "--perf-frames requires --perf-report");
+        for (const char *value : {"0", "7", "100001", "many"})
+        {
+            const char *bad[] = {"Orosmo", "--perf-report", "p.json", "--perf-frames", value};
+            Assert(!demo::parseLaunchOptions(5, bad).has_value(), "invalid --perf-frames refused");
+        }
+        const char *capture[] = {"Orosmo", "--perf-report", "p.json", "--capture", "dir"};
+        Assert(!demo::parseLaunchOptions(5, capture).has_value(), "not with --capture");
+        const char *bake[] = {"Orosmo", "--perf-report", "p.json", "--scene", "lighting", "--bake-lighting"};
+        Assert(!demo::parseLaunchOptions(6, bake).has_value(), "not with --bake-lighting");
+        const char *sim[] = {"Orosmo", "--perf-report", "p.json", "--sim-agents", "10"};
+        Assert(!demo::parseLaunchOptions(5, sim).has_value(), "not with --sim-agents");
+
+        std::ostringstream usage;
+        demo::printUsage(usage);
+        Assert(usage.str().find("--perf-report <file> [--perf-frames N]") != std::string::npos, "usage lists the option");
+    }
+
     TEST_CASE("launch options: --gpu-timings and the automatic decision")
     {
         using demo::GpuTimingsMode;

@@ -28,6 +28,7 @@
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/canvas_renderer.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
+#include <orosmo/renderer/perf_report.hpp>
 #include <orosmo/renderer/pipeline_cache.hpp>
 #include <orosmo/renderer/post_effects.hpp>
 #include <orosmo/renderer/render_target.hpp>
@@ -136,6 +137,10 @@ class Game
     // Durée complète de l'image ; `frameWaitTimes` en est la part bloquée dans Device::beginFrame et Device::present (image
     // précédente encore au GPU, vsync). Le travail du processeur est la différence.
     const std::vector<float> &frameTimes() const noexcept { return frameTimesMs; }
+    // M10 bis L15 : --perf-report : `frames` images (headless : à la place de --capture-frames ; fenêtre : puis arrêt), relevées par
+    // un `renderer::PerfRecorder` (premier quart écarté) ; `writePerfReport` écrit le rapport après `run`.
+    void setPerfReport(std::string path, std::uint32_t frames, std::uint32_t warmupFrames, orosmo::renderer::PerfReportInfo info);
+    orosmo::core::Result<> writePerfReport();
     const std::vector<float> &frameWaitTimes() const noexcept { return frameWaitMs; }
 
   private:
@@ -256,6 +261,10 @@ class Game
     bool headless = false;
     std::uint32_t framesInFlight = orosmo::rhi::kDefaultFramesInFlight;
     std::vector<float> frameTimesMs;
+    std::unique_ptr<orosmo::renderer::PerfRecorder> perfRecorder; // M10 bis L15 : nul sans --perf-report
+    std::string perfReportPath;
+    std::uint32_t perfFrames = 0;
+    orosmo::renderer::PerfReportInfo perfInfo;
     std::vector<float> frameWaitMs;
     std::chrono::steady_clock::duration frameWait{}; // attente de l'image en cours (beginFrame + present du périphérique)
     std::chrono::steady_clock::duration captureTime{}; // écriture des PNG de l'image en cours (exclue de son temps)

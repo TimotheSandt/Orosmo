@@ -280,6 +280,15 @@ int runLightingDemo(const LightingRun &run)
     // Sans fenêtre (ou pour une capture) : `frames` images, puis arrêt. La cuisson s'arrête d'elle-même une fois écrite.
     if (!run.setup.bake && (run.headless || !run.captureDirectory.empty()))
         settings.frames = run.frames;
+    // M10 bis L15 : --perf-report : `perfFrames` images (avec ou sans fenêtre), le premier quart écarté, rapport écrit à l'arrêt.
+    if (!run.perfReport.empty())
+    {
+        settings.frames = run.perfFrames;
+        settings.perfReport = run.perfReport;
+        settings.perfWarmupFrames = perfWarmupFrames(run.perfFrames);
+        settings.perfScene = std::string(kLightingSceneName);
+        settings.perfOptions = run.perfOptions;
+    }
 
     oro::Game game(settings);
     LightingSetup setup = run.setup;
