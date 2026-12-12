@@ -1436,8 +1436,8 @@ centre à la caméra, priorité de matériau d'abord, égalité : ordre de dép�
 opacité, seuil, mode ; `Mask`, `Dithered` par trame de Bayer 4x4, `Premultiplied` prémultiplie dans le shader). Tests :
 `tests/renderer/transparency_tests.cpp` (une image de référence CPU par mode, tri, priorité, profondeur de la scène, OpenGL et Vulkan).
 Limites : `MaskA2C` est **Partiel** (se comporte comme `Mask` : `rhi::GraphicsPipelineDesc` n'a pas de champ `alphaToCoverage` ni de MSAA ;
-proposition : ajouter `bool alphaToCoverage` et un nombre d'échantillons au RHI) ; `Transmission` se compose comme `Blend` (pas de copie de
-la scène, REN-38) ; l'opacité et le seuil sont par objet, pas par texel.
+proposition : ajouter `bool alphaToCoverage` et un nombre d'échantillons au RHI) ; `Transmission` déposé ici se compose comme `Blend` (la réfraction des matériaux PBR transmissifs est faite par la passe
+`transmission` de `SceneRenderer`, M10 bis L9) ; l'opacité et le seuil sont par objet, pas par texel.
 
 ## Transparence indépendante de l'ordre, OIT pondéré (REN-40, M10 bis L5)
 
@@ -1471,7 +1471,7 @@ ses defines, son programme et ses octets). Noms de glTF (`KHR_materials_clearcoa
   matériau sont lues aux UV décalées. Sans ombre propre ni *pixel depth offset* (G1136).
 
 Liaisons du groupe 1 : 0 à 4 cartes de base, 5 bloc `MaterialBlock` (128 octets depuis L8 : trois `vec4` de plus), 6 à 8 ombres,
-**9 à 14** cartes des extensions (`pbrMapBinding`), 15 libre. Bits de variante 10 à 19 (`kPbrClearcoat` … `kPbrSheenRoughnessPacked`) ;
+**9 à 14** cartes des extensions (`pbrMapBinding`), 15 transmission et épaisseur (M10 bis L9). Bits de variante 10 à 19 (`kPbrClearcoat` … `kPbrSheenRoughnessPacked`) ;
 une carte de rugosité qui est la même texture que la carte de vernis (ou de couleur du tissu), comme dans les exemples de Khronos,
 n'est pas liée deux fois (variante « packed »). Les deux couches reçoivent les lumières directes (directionnelle,
 ponctuelle, spot, surface via les LTC : `layerLight`). Le vernis reçoit en plus les réflexions de l'environnement (`coatEnvironment` :
@@ -1483,6 +1483,42 @@ L8, 18 avec tout) ; `fitPbrTextureLimit(features, extraDefines, limit)` retire d
 `PbrShaderCache::program` l'applique avec `rhi::Capabilities::maxSampledTexturesPerStage` (ou `setSampledTextureLimit`, pour les
 tests) et avertit une fois. Les foules (`anim/crowd.cpp`) suivent la même règle. Tests : `tests/renderer/materials_advanced_tests.cpp`
 (suites `renderer/materials-advanced` et `renderer/materials-advanced/gpu`). Limites : G1135 à G1139.
+
+## Transmission et volume (REN-12c, M10 bis L9)
+
+Verre, eau, plastique clair : `KHR_materials_transmission`, `KHR_materials_volume` et `KHR_materials_ior` par **réfraction en espace
+écran** (*screen-space refraction*), comme Filament et le *Khronos glTF Sample Viewer*. Éteint par défaut : sans matériau transmissif,
+les passes, les programmes et les octets sont ceux d'avant (aucune texture allouée).
+
+- **Matériau** (`material.hpp`) : `PbrMaterialDesc::transmission` (vrai si le facteur de l'asset est > 0) ; `PbrParams::transmission`
+  (*transmission factor*, [0, 1]), `ior` (indice de réfraction, ≥ 1, 1,5 par défaut), `thickness` (*thickness factor*, mètres dans
+  l'espace de l'objet), `attenuationDistance` (0 = infinie), `attenuationColor` ; cartes `PbrMap::kTransmission` (canal R) et
+  `kThickness` (canal G), **même liaison 15** du groupe 1 (une seule texture, G1162). Bits `kPbrTransmission`, `kPbrTransmissionMap`,
+  `kPbrThicknessMap` ; defines `OROSMO_PBR_TRANSMISSION`, `OROSMO_PBR_TRANSMISSION_MAP`, `OROSMO_PBR_THICKNESS_MAP` ; bloc
+  `MaterialBlock` de 160 octets (deux `vec4` : facteur, ior, épaisseur, distance ; couleur d'atténuation). `PbrMaterial::blend()` vaut
+  `BlendMode::kTransmission` pour un matériau transmissif. Paramètres vérifiés (`kInvalidArgument`).
+- **Passes** (`SceneRenderer`) : un dessin dont le mode lit la scène (`blendModeState(kTransmission).readsSceneColor`) n'est pas joué
+  par la passe `scene`. Après elle, `transmission.copy` copie la couleur de la scène opaque dans `scene.transmission` (même format,
+  toute la chaîne de mips, `generateMips`), liée à la **liaison 12 du groupe 0** (`kTransmissionColorBinding`, `transmission.hpp`,
+  échantillonneur trilinéaire borné au bord) ; puis `transmission` dessine ces objets de l'arrière vers l'avant (distance du centre à la
+  caméra), mélange `SrcAlpha`, test de profondeur sans écriture, AOV en `Load`. `transmissionDrawCount()`, `transmissionColor()`.
+- **Shader** (`shaders/include/orosmo/transmission.glsl`, appelé à **un seul endroit** de `mesh_pbr.frag`, `transmittedLight`, sous
+  `#ifdef OROSMO_PBR_TRANSMISSION`) : rayon `refract(−v, n, 1/ior)` normalisé × épaisseur × échelle du modèle (`transmissionRay`, échelle
+  passée par `mesh_pbr.vert`) ; point de sortie projeté par la vue-projection (`transmissionUv`) ; niveau de mip
+  `log2(largeur) × rugosité × clamp(2·ior − 2, 0, 1)` (`transmissionLod`) ; Beer-Lambert `couleur^(distance / distance d'atténuation)`
+  (`volumeAttenuation`) ; lumière transmise `t · (1 − metallic) · (1 − envBrdf) · atténuée · baseColor` (`transmissionEnvBrdf`,
+  approximation de Karis) ; la base diffuse est multipliée par `1 − t`. Les ombres (`orosmoLightShadow`) gardent leur appel unique.
+  Références CPU de même nom : `transmission.hpp` (`transmissionRay`, `transmissionLod`, `transmissionUv`, `volumeAttenuation`,
+  `transmissionEnvBrdf`).
+- **OIT** (G1101) : en mode `kWeightedBlended`, un maillage `drawMesh` à matériau PBR `kBlend` / `kPremultiplied` est confié à la
+  première `TransparentFeature` du renderer (variantes `OROSMO_OIT` 1, 2, 3 de `mesh_pbr.frag`, `SceneRenderer::pbrProgram`) ; en mode
+  trié, ou sans `TransparentFeature`, rien ne change. Les verres restent dans la passe `transmission` (G1165).
+- **Assets** : `RenderModel` (`pbrMaterialDesc`) lit transmission, volume et ior du glTF et des fichiers d'objet ; formes de l'API
+  simple (`spawnLayeredShape`). Les foules retirent les bits (G1164).
+
+Tests : `tests/renderer/transmission_tests.cpp` (suites `renderer/transmission` et `renderer/transmission/gpu`), cas
+`M10bis-L9 material.transmission…` de `tests/app/simple_materials_advanced_tests.cpp`. Limites : G1160 à G1169 (pas de réfraction
+entre deux verres, REN-38).
 
 ## Mélange 2D/3D et plusieurs vues (R2D-05, R2D-06)
 
