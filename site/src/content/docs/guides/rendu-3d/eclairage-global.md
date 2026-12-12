@@ -115,7 +115,7 @@ suivante, sans couture ; hors de toutes, l'ambiante comme avant. Une seule grill
 `spacing`, chacune `scale` fois plus large que la précédente. Quand la caméra franchit une cellule, la cascade se décale d'une
 cellule : les sondes déjà capturées restent, seules celles qui entrent sont capturées (deux fois), en priorité puisqu'elles
 entourent la caméra. Elles sont **éteintes par défaut**, ne sont pas cuites et s'arrêtent quand des données précalculées sont
-chargées (sauf `keepWithBakedData`).
+chargées (sauf `keepWithBakedData`) ; coupées, leurs sondes ne comptent plus dans la limite de 32 768.
 
 **Budget** : toutes les grilles partagent le même `probesPerFrame` et la même priorité caméra. Ajouter ou retirer une grille
 relit le GPU (quelques millisecondes) : à faire au chargement d'un niveau, pas à chaque image.

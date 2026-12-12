@@ -404,7 +404,9 @@ rangée en `(c + scroll) mod n`), sont mises à zéro (état vide : poids nul, l
 Budget : **un seul `probesPerFrame`** pour toutes les grilles captées (positions mises bout à bout, priorité caméra en cellules
 de la grille de chaque sonde, `maxProbeAge` commun : G1172, G1175). Données cuites : les cascades ne sont pas cuites
 (`GiBake` les éteint pendant la cuisson) et sont coupées quand `dynamicUpdates` est faux (`applyBakedLighting`), sauf
-`keepWithBakedData` (G1174).
+`keepWithBakedData` (G1174). Coupées, elles ne sont **pas rangées** : leurs sondes ne comptent pas dans les 32 768 (G1171).
+Plugin éteint, le défilement attend. Un rangement remplit des ressources neuves avant de remplacer les anciennes (un échec ne
+change rien) ; un retrait qui échoue retire quand même la grille de la lecture (G1170).
 
 ```cpp
 auto hall = gi->addVolume({.boxMin = {-8, 0, -8}, .boxMax = {8, 4, 8}, .spacing = 1.0f});   // VolumeId
