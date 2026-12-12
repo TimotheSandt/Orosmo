@@ -1945,9 +1945,9 @@ rd::PbrMaterialDesc shapeMaterial(const Shape &shape, std::shared_ptr<rd::Textur
     return material;
 }
 
-// M10 bis L8 : the layers of an object file that change the picture of a shape (transmission, volume and ior : lot L9). A layer
-// without effect (clearcoat factor 0, black sheen, depth 0) keeps the shape on the path of the ordinary shapes, with its surface
-// settings (`setRoughness`, `setMetallic`).
+// M10 bis L8 : the layers of an object file that change the picture of a shape (M10 bis L9 : transmission, with its volume and
+// ior). A layer without effect (clearcoat factor 0, black sheen, depth 0, transmission 0) keeps the shape on the path of the
+// ordinary shapes, with its surface settings (`setRoughness`, `setMetallic`).
 bool drawsClearcoat(const orosmo::assets::MaterialExtras &e) { return e.clearcoat.factor.value_or(0.0f) > 0.0f; }
 bool drawsSheen(const orosmo::assets::MaterialExtras &e)
 {
@@ -1958,7 +1958,11 @@ bool drawsParallax(const orosmo::assets::LoadedObject &o)
 {
     return o.materialExtras.parallax && !o.heightMap.empty() && o.materialExtras.parallax->heightScale > 0.0f;
 }
-bool drawsLayers(const orosmo::assets::LoadedObject &o) { return drawsClearcoat(o.materialExtras) || drawsSheen(o.materialExtras) || drawsParallax(o); }
+bool drawsTransmission(const orosmo::assets::MaterialExtras &e) { return e.transmission.factor.value_or(0.0f) > 0.0f; }
+bool drawsLayers(const orosmo::assets::LoadedObject &o)
+{
+    return drawsClearcoat(o.materialExtras) || drawsSheen(o.materialExtras) || drawsParallax(o) || drawsTransmission(o.materialExtras);
+}
 
 // Key of a height map read with its object file : the content is part of it (two files of the same name, from two asset folders,
 // keep their own map ; the same bytes share the texture), as `RenderModel` does for the images inside a glTF.
@@ -2016,6 +2020,19 @@ Entity Game::spawnLayeredShape(Scene &owner, int kind, const Shape &shape, const
         const orosmo::core::Vec3 color = e.sheen.colorFactor.value_or(orosmo::core::Vec3(0.0f));
         material.params.sheenColor = {color.x, color.y, color.z};
         material.params.sheenRoughness = e.sheen.roughnessFactor.value_or(0.0f);
+    }
+    if (drawsTransmission(e))
+    {
+        // M10 bis L9 : the glass of the shape (Khronos' defaults for what the file does not give : ior 1.5, thin walls, no tint).
+        material.transmission = true;
+        material.params.transmission = std::min(*e.transmission.factor, 1.0f);
+        material.params.ior = std::max(e.ior.value_or(1.5f), 1.0f);
+        material.params.thickness = std::max(e.volume.thicknessFactor.value_or(0.0f), 0.0f);
+        material.params.attenuationDistance = std::max(e.volume.attenuationDistance.value_or(0.0f), 0.0f);
+        const orosmo::core::Vec3 tint = e.volume.attenuationColor.value_or(orosmo::core::Vec3(1.0f));
+        material.params.attenuationColor = glm::clamp(glm::vec3(tint.x, tint.y, tint.z), glm::vec3(0.0f), glm::vec3(1.0f));
+        material.params.roughness = shape.roughness.value_or(0.05f); // a smooth glass unless the shape says otherwise
+        material.params.metallic = shape.metallic.value_or(0.0f);
     }
     if (drawsParallax(object))
     {

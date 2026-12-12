@@ -13,8 +13,13 @@
 // y en a), « transparents.oit.accumulate » (+ « transparents.oit.revealage » sans independentBlend), « transparents.oit.resolve »
 // (composition sur la couleur de la scène), puis « transparents.additive » (groupe 3, s'il y en a). Sans ce réglage, rien ne
 // change (mêmes passes, mêmes pipelines, mêmes octets).
-// Limites : kTransmission se compose comme kBlend (pas de copie de la scène ni de réfraction, REN-38) ; kMaskA2C se comporte comme
-// kMask (le RHI n'a ni MSAA ni alpha-to-coverage) ; le seuil et l'opacité sont par objet, pas par texel.
+// M10 bis L9 (G1101) : un maillage à matériau PBR (`Mesh::material()`) garde son programme PBR (variante de `mesh_pbr.frag`,
+// avec OROSMO_OIT pour l'accumulation) et son groupe 1 ; son opacité est celle de son matériau (alpha de la couleur de base),
+// `TransparentMaterial::alpha` et `cutoff` ne s'appliquent qu'aux maillages de `mesh.frag`. `SceneRenderer::drawMesh` y confie
+// les matériaux PBR mélangés quand l'OIT pondéré est actif.
+// Limites : kTransmission déposé ici se compose comme kBlend (la réfraction est faite par la passe « transmission » de
+// `SceneRenderer`, pour les matériaux PBR transmissifs dessinés par `drawMesh`, REN-38) ; kMaskA2C se comporte comme kMask (le RHI
+// n'a ni MSAA ni alpha-to-coverage) ; le seuil et l'opacité sont par objet, pas par texel.
 #pragma once
 
 #include "orosmo/core/error.hpp"
@@ -119,6 +124,8 @@ class TransparentFeature final : public RenderFeature
         std::uint32_t sequence = 0;
         bool weightedBlended = false;            // REN-40 : accumulé par l'OIT (`pipeline` : accumulation)
         rhi::PipelineHandle revealagePipeline;   // REN-40, repli en deux passes : révélation seule
+        std::uint32_t pushSize = 16;             // M10 bis L9 : octets de constantes du programme (4 pour mesh_pbr.frag)
+        std::shared_ptr<const PbrMaterial> pbr;  // M10 bis L9 : matériau PBR gardé (son groupe 1) jusqu'à la fin de l'image
     };
 
   private:

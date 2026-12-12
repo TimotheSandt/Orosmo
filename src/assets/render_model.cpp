@@ -191,6 +191,28 @@ core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, cons
         if (auto r = map(renderer::PbrMap::kHeight, px.heightMap, TextureRole::kData); !r)
             return std::unexpected(r.error());
     }
+    // M10 bis L9 (REN-12c) : transmission, volume et ior (G1020 résolu). Facteur 0 : pas de transmission, le matériau garde sa
+    // variante et sa passe d'avant (même image). Transmission (R) et épaisseur (G) : la même texture glTF donne la même texture du
+    // moteur (même rôle, même entrée du cache), donc une seule liaison.
+    if (material.transmission && material.transmission->factor > 0.0f && !material.unlit)
+    {
+        const TransmissionData &t = *material.transmission;
+        desc.transmission = true;
+        desc.params.transmission = std::clamp(t.factor, 0.0f, 1.0f);
+        desc.params.ior = std::isfinite(material.ior) ? std::max(material.ior, 1.0f) : kDefaultIor;
+        if (auto r = map(renderer::PbrMap::kTransmission, t.texture, TextureRole::kData); !r)
+            return std::unexpected(r.error());
+        if (material.volume)
+        {
+            const VolumeData &v = *material.volume;
+            desc.params.thickness = std::isfinite(v.thicknessFactor) ? std::max(v.thicknessFactor, 0.0f) : 0.0f;
+            desc.params.attenuationDistance =
+                std::isfinite(v.attenuationDistance) ? std::max(v.attenuationDistance, 0.0f) : 0.0f; // +inf ou 0 : infinie
+            desc.params.attenuationColor = glm::clamp(glm::vec3(v.attenuationColor), glm::vec3(0.0f), glm::vec3(1.0f));
+            if (auto r = map(renderer::PbrMap::kThickness, v.thicknessTexture, TextureRole::kData); !r)
+                return std::unexpected(r.error());
+        }
+    }
     return desc;
 }
 
@@ -392,6 +414,12 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
             return std::unexpected(program.error());
         }
         mesh->setProgram(*program);
+        // M10 bis L9 (G1101) : un matériau mélangé est posé sur le maillage (le renderer en tire la variante OIT ; le programme imposé
+        // reste). Pas les autres : leur groupe reste celui de setMaterialGroup, qu'une instance (`PbrMaterial::instantiate`) peut remplacer.
+        if (material->blend() == renderer::BlendMode::kBlend || material->blend() == renderer::BlendMode::kPremultiplied)
+        {
+            mesh->setMaterial(material);
+        }
         mesh->setMaterialGroup(material->group());
         mesh->setAovMaterial({material->blend(), {}});
         mesh->setCullMode(material->doubleSided() ? rhi::CullMode::kNone : rhi::CullMode::kBack);

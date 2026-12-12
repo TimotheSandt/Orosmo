@@ -75,7 +75,8 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `scene_renderer.hpp` | `SceneRenderer`, `SceneRendererConfig`, `FrameOptions` | [Dessiner une scène](/guides/rendu-3d/scene/) |
 | `camera.hpp`, `mesh.hpp` | `Camera`, `Mesh`, `MeshData`, `TextureBinding` | [Dessiner une scène](/guides/rendu-3d/scene/) |
 | `render_context.hpp`, `mesh_builder.hpp` | `RenderContext`, `MeshBuilder`, `MeshVertex` | [Dessiner une scène](/guides/rendu-3d/scene/#contexte-de-rendu-depuis-m8) |
-| `material.hpp` | `PbrMaterial`, `PbrDefaults`, `PbrShaderCache`, `PbrParams` (M10 bis L8 : vernis, tissu, parallaxe), `pbrSampledTextureCount`, `fitPbrTextureLimit` | [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/) |
+| `material.hpp` | `PbrMaterial`, `PbrDefaults`, `PbrShaderCache`, `PbrParams` (M10 bis L8 : vernis, tissu, parallaxe ; L9 : transmission, ior, épaisseur, atténuation), `pbrSampledTextureCount`, `fitPbrTextureLimit` | [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/) |
+| `transmission.hpp` | Références CPU de la réfraction (`transmissionRay`, `transmissionLod`, `transmissionUv`, `volumeAttenuation`, `transmissionEnvBrdf`), `kTransmissionColorBinding` (M10 bis L9) | [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/#transmission-et-volume-verre) |
 | `light.hpp`, `forward_plus.hpp` | `Light`, `LightManager`, `ForwardPlusLighting`, `enableForwardPlus` | [Lumières](/guides/rendu-3d/lumieres/) |
 | `ibl.hpp` | `IblFeature`, `ProbeSet`, `EquirectImage` | [Environnement et sondes](/guides/rendu-3d/environnement-ibl/) |
 | `lightmap_atlas.hpp` | `buildLightmapAtlas`, `packLightmapAtlas`, `LightmapAtlas`, `rasterizeLightmapGBuffer`, `LightmapGBuffer`, `lightmapTexelDensityImage` | [Renderer](/interne/renderer/#atlas-et-texel-g-buffer-des-lightmaps) |

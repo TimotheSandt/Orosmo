@@ -8,6 +8,11 @@
 // atténuée par facteur × Fresnel), tissu (OROSMO_PBR_SHEEN, KHR_materials_sheen : Charlie, couche de base atténuée par
 // 1 - max(couleur) × albédo analytique), parallaxe (OROSMO_PBR_PARALLAX : parallax occlusion mapping, toutes les cartes lues aux UV
 // décalées). Les deux couches reçoivent les mêmes lumières, ombres, ambiante, grille, lightmap et environnement que la base.
+// M10 bis L9 (REN-12c, REN-38), seulement dans la variante OROSMO_PBR_TRANSMISSION (dessinée par la passe « transmission » de
+// SceneRenderer, après la copie de la scène opaque) : transmission (KHR_materials_transmission), volume (KHR_materials_volume) et
+// ior : le diffus de la base est remplacé, pour la part `transmission`, par la scène lue derrière l'objet dans la copie, au point de
+// sortie du rayon réfracté (épaisseur × échelle du modèle), floue selon la rugosité (niveau de mip) et atténuée par Beer-Lambert
+// (transmission.glsl). OROSMO_OIT (1, 2, 3) : accumulation de l'OIT pondéré (TransparentFeature, M10 bis L9), comme mesh.frag.
 // Push constants : premier entier = fil de fer (1) ou pré-passe (2), convention de SceneRenderer.
 
 #include "../include/orosmo/math.glsl"
@@ -15,6 +20,9 @@
 #include "../include/orosmo/pbr.glsl"
 #ifdef OROSMO_PBR_PARALLAX
 #include "../include/orosmo/parallax.glsl"
+#endif
+#ifdef OROSMO_PBR_TRANSMISSION
+#include "../include/orosmo/transmission.glsl"
 #endif
 #if defined(OROSMO_PBR_CLEARCOAT) || defined(OROSMO_PBR_SHEEN)
 #define OROSMO_PBR_LAYERS
@@ -57,6 +65,14 @@ layout(location = 8) in vec4 vertexColor;
 #endif
 
 layout(location = 0) out vec4 FragColor;
+#ifdef OROSMO_OIT
+// M10 bis L9 (G1101) : accumulation de l'OIT pondéré des matériaux PBR mélangés (TransparentFeature). Mêmes conventions que
+// mesh.frag : 1 = accumulation en 0 et révélation en 1 ; 2 = accumulation seule ; 3 = révélation seule (en 0).
+#include "oit.glsl"
+#if OROSMO_OIT == 1
+layout(location = 1) out vec4 OitRevealage;
+#endif
+#endif
 
 layout(push_constant) uniform Push
 {
@@ -84,6 +100,10 @@ layout(set = 1, binding = 5, std140) uniform MaterialBlock
     vec4 clearcoat; // M10 bis L8 : facteur, rugosité, échelle de la normale du vernis
     vec4 sheen;     // couleur (linéaire), rugosité
     vec4 parallax;  // profondeur (unités d'UV), couches de face, couches en vue rasante
+#ifdef OROSMO_PBR_TRANSMISSION
+    vec4 transmission; // M10 bis L9 : facteur, ior, épaisseur (espace du maillage), distance d'atténuation (0 : infinie)
+    vec4 attenuation;  // couleur d'atténuation (linéaire)
+#endif
 } material;
 // M10 bis L8 : cartes des extensions (liaisons 9 à 14, déclarées seulement par les variantes qui les lisent ; material.hpp).
 #ifdef OROSMO_PBR_CLEARCOAT_MAP
@@ -100,6 +120,14 @@ layout(set = 1, binding = 12) uniform sampler2D sheenColorMap; // RGB (sRGB) ; A
 #endif
 #ifdef OROSMO_PBR_SHEEN_ROUGHNESS_MAP
 layout(set = 1, binding = 13) uniform sampler2D sheenRoughnessMap; // A
+#endif
+#if defined(OROSMO_PBR_TRANSMISSION_MAP) || defined(OROSMO_PBR_THICKNESS_MAP)
+layout(set = 1, binding = 15) uniform sampler2D transmissionMap; // M10 bis L9 : R transmission, G épaisseur
+#endif
+#ifdef OROSMO_PBR_TRANSMISSION
+// Copie de la couleur de la scène opaque, avec mips (SceneRenderer, kTransmissionColorBinding) ; échelle du modèle (mesh_pbr.vert).
+layout(set = 0, binding = 12) uniform sampler2D orosmoTransmissionColor;
+layout(location = 3) flat in vec3 modelScale;
 #endif
 #ifdef OROSMO_PBR_PARALLAX
 layout(set = 1, binding = 14) uniform sampler2D heightMap; // R : hauteur (1 = surface)
@@ -404,6 +432,25 @@ vec3 coatEnvironment(Surface s, float occlusion)
 }
 #endif
 
+#ifdef OROSMO_PBR_TRANSMISSION
+// M10 bis L9 : lumière transmise à travers la surface (part `transmission` du diélectrique) : la scène opaque derrière l'objet, lue
+// au point de sortie du rayon réfracté, floue selon la rugosité, atténuée dans le volume, teintée par la couleur de base, moins ce
+// que la surface réfléchit. `baseColor` : couleur de base d'avant la réduction du diffus.
+vec3 transmittedLight(Surface s, vec3 baseColor, float transmission, float thickness)
+{
+    float ior = material.transmission.y;
+    vec3 ray = transmissionRay(s.n, s.v, thickness, ior, modelScale);
+    // Point de sortie derrière le plan de la caméra (verre épais tout proche) : les UV s'inverseraient ; on lit la scène au fragment.
+    vec4 exitClip = camera.matrix * vec4(crntPos + ray, 1.0);
+    vec2 screenUv = transmissionUv(exitClip.w > 1e-4 ? exitClip : camera.matrix * vec4(crntPos, 1.0));
+    float lod = transmissionLod(s.roughness, ior, float(textureSize(orosmoTransmissionColor, 0).x));
+    vec3 behind = textureLod(orosmoTransmissionColor, screenUv, lod).rgb;
+    behind = volumeAttenuation(behind, length(ray), material.attenuation.rgb, material.transmission.w);
+    vec3 reflected = transmissionEnvBrdf(baseReflectance(baseColor, s.metallic), s.roughness, max(dot(s.n, s.v), 1e-4));
+    return (transmission * (1.0 - s.metallic)) * (vec3(1.0) - reflected) * behind * baseColor;
+}
+#endif
+
 void main()
 {
 #ifdef OROSMO_PBR_PARALLAX
@@ -449,6 +496,20 @@ void main()
         emission = drawGlow.rgb; // API-40 : la lueur du dessin remplace l'émission du matériau (Mesh::setGlow)
     }
     vec3 n = shadingNormal();
+#ifdef OROSMO_PBR_TRANSMISSION
+    float transmission = material.transmission.x;
+    float thickness = material.transmission.z;
+#if defined(OROSMO_PBR_TRANSMISSION_MAP) || defined(OROSMO_PBR_THICKNESS_MAP)
+    vec4 transmissionTexel = texture(transmissionMap, surfaceUv);
+#ifdef OROSMO_PBR_TRANSMISSION_MAP
+    transmission *= transmissionTexel.r;
+#endif
+#ifdef OROSMO_PBR_THICKNESS_MAP
+    thickness *= transmissionTexel.g;
+#endif
+#endif
+    transmission = saturate(transmission);
+#endif
 
 #ifdef OROSMO_PBR_UNLIT
     vec3 color = base.rgb;
@@ -463,8 +524,14 @@ void main()
     s.albedo = base.rgb;
     s.metallic = metallic;
     s.roughness = roughness;
+#ifdef OROSMO_PBR_TRANSMISSION
+    // M10 bis L9 : la part transmise ne diffuse plus (diffus × (1 − transmission) ; le reflet d'un métal s'assombrit aussi, G1161).
+    s.albedo *= 1.0 - transmission;
+    s.ambientResponse = s.albedo * (1.0 - metallic) * occlusion;
+#else
     // Ambiante : diffuse seulement, sans réflexion (l'IBL l'ajoute) ; un métal pur n'y renvoie rien.
     s.ambientResponse = base.rgb * (1.0 - metallic) * occlusion;
+#endif
 #ifdef OROSMO_PBR_SHEEN
     s.sheenColor = material.sheen.rgb;
     s.sheenRoughness = material.sheen.a;
@@ -580,6 +647,9 @@ void main()
         color += lightContribution(i, s);
     }
 #endif
+#ifdef OROSMO_PBR_TRANSMISSION
+    color += transmittedLight(s, base.rgb, transmission, thickness); // partie de la base : sous le tissu et le vernis
+#endif
 #ifdef OROSMO_PBR_LAYERS
     // M10 bis L8 : base × part laissée par le tissu, + tissu ; le tout (émission comprise) sous le vernis, + vernis.
 #ifdef OROSMO_PBR_SHEEN
@@ -594,6 +664,20 @@ void main()
 #endif
 #endif
     FragColor = vec4(color, alpha);
+#ifdef OROSMO_OIT
+    // M10 bis L9 (G1101) : couleur prémultipliée × poids ; la révélation reçoit l'opacité (mélange ZERO, 1 − src), comme mesh.frag.
+    {
+        const float weight = oitWeight((frame.view * vec4(crntPos, 1.0f)).z, alpha);
+#if OROSMO_OIT == 3
+        FragColor = vec4(alpha);
+#else
+        FragColor = vec4(color * alpha, alpha) * weight;
+#endif
+#if OROSMO_OIT == 1
+        OitRevealage = vec4(alpha);
+#endif
+    }
+#endif
 
 #ifdef OROSMO_AOV_MOTION
     aovMotion = aovMotionVector(currentClip, previousClip, frame.jitter);

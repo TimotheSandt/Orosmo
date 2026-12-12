@@ -237,6 +237,29 @@ Budget : `pbrSampledTextureCount` compte les textures du fragment ; `PbrShaderCa
 `maxPerStageDescriptorSampledImages` et `maxPerStageDescriptorSamplers`) : la normale du vernis, puis la parallaxe sont retirées,
 un avertissement par cache. La clé du cache reste la variante demandée.
 
+## Transmission et volume (verre)
+
+M10 bis L9 (REN-12c) : `KHR_materials_transmission`, `volume` et `ior` par réfraction en espace écran. Le matériau ajoute la variante
+`OROSMO_PBR_TRANSMISSION` (bits 20 à 22 : `kPbrTransmission`, `kPbrTransmissionMap`, `kPbrThicknessMap`), un bloc de 160 octets
+(deux `vec4`) et la carte de la liaison 15 du groupe 1 (transmission en R, épaisseur en G). `PbrMaterial::blend()` vaut
+`kTransmission`, dont l'état de pipeline a `readsSceneColor`.
+
+`SceneRenderer::record` marque ces dessins (`SceneDraw::transmission`, distance² à la caméra). La passe `scene` les saute ; s'il y en
+a dans l'image (`GraphKey::transmission`), `declareGraph` ajoute après `scene` : `transmission.copy` (générique : `FullscreenBlit::copy`
+de `scene.color` dans la texture importée `scene.transmission`, même format, chaîne de mips complète, puis `generateMips`) et
+`transmission` (raster : couleur, AOV et profondeur en `Load`, dessins triés de l'arrière vers l'avant). La copie est liée au groupe 0,
+liaison 12 (`kTransmissionColorBinding`), par `featureFrameBindings_`, comme une entrée de plugin. Sans verre : ni texture, ni
+passe, ni liaison (même signature de graphe).
+
+Dans `mesh_pbr.frag`, un seul appel à `transmittedLight` (fonctions de `shaders/include/orosmo/transmission.glsl`) après la boucle
+des lumières : rayon réfracté × épaisseur × échelle du modèle (sortie plate de `mesh_pbr.vert`), projection du point de sortie,
+lecture de la copie au mip `log2(largeur) × rugosité × clamp(2·ior − 2, 0, 1)`, Beer-Lambert, pondération `t (1 − M)(1 − envBrdf)`.
+Références CPU : `transmission.hpp` / `transmission.cpp`, comparées au GLSL par `tests/renderer/transmission_tests.cpp`.
+
+OIT des matériaux PBR (G1101) : en `kWeightedBlended`, `drawMeshWith` confie un maillage PBR `kBlend` / `kPremultiplied` à la
+première `TransparentFeature` (`dynamic_cast` sur les plugins) ; `TransparentFeature::submit` prend alors le programme PBR de la
+variante `OROSMO_OIT` (`SceneRenderer::pbrProgram`) et la taille de constantes poussées du pipeline.
+
 ## Profondeur de champ et flou de mouvement
 
 `DepthOfFieldFeature` (`post.dof`) et `MotionBlurFeature` (`post.motion-blur`), M10 bis L2 (REN-20a), sont deux `PostEffect`
@@ -450,7 +473,7 @@ Tests : `lightmap/bake` (CPU, somme figée), `renderer/lightmap/gpu` (OpenGL et 
 
 ## Limites
 
-Absents : ombres d'horizon, transmission et volume des matériaux (vernis, tissu et parallaxe existent depuis M10 bis L8), GI par voxels ou par rayons (l'éclairage global par sondes existe ; le tracé de rayons est accessible aux plugins, M10 bis L7), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; les lightmaps sont cuites et rendues par le renderer depuis M10 L7c-6, sans branchement à l'API simple, ni instancing, ni compression),
+Absents : ombres d'horizon, réfraction entre deux verres (vernis, tissu et parallaxe existent depuis M10 bis L8 ; transmission et volume par réfraction en espace écran depuis M10 bis L9), GI par voxels ou par rayons (l'éclairage global par sondes existe ; le tracé de rayons est accessible aux plugins, M10 bis L7), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; les lightmaps sont cuites et rendues par le renderer depuis M10 L7c-6, sans branchement à l'API simple, ni instancing, ni compression),
 transparence indépendante de l'ordre exacte (listes chaînées par pixel, moments : seul l'OIT pondéré existe, M10 bis L5) ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.

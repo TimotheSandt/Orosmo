@@ -1,0 +1,113 @@
+---
+title: "M10 bis · L9 : transmission et volume (le verre)"
+description: "Lot L9 du jalon M10 bis : rendu du verre (KHR_materials_transmission, volume et ior) par réfraction en espace écran, avec images avant / après et coûts."
+jalon: M10 bis
+lot: L9
+libelle: "L9 · Transmission et volume"
+ordre: 9
+etat: en relecture
+maj: 2026-12-12
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import verreAvant from '../../../assets/journal/m10bis/l9-verre-avant.webp';
+import verreApres from '../../../assets/journal/m10bis/l9-verre-apres.webp';
+import teinteApres from '../../../assets/journal/m10bis/l9-verre-teinte.webp';
+import depoliApres from '../../../assets/journal/m10bis/l9-verre-depoli.webp';
+
+Lot en relecture vers `milestone/M10bis`. Il dessine les trois derniers matériaux que le [lot L3](/journal/m10bis/l3-materiaux-gltf/) savait lire : la **transmission**, le **volume** et l'**indice de réfraction**. Autrement dit : le verre.
+
+## Ce qui change
+
+Jusqu'ici, un modèle glTF avec du verre (une bouteille, une vitre épaisse, un verre d'eau) s'affichait opaque. Désormais :
+
+- la **transmission** (*transmission*, `KHR_materials_transmission`) laisse passer la lumière : on voit ce qui est derrière l'objet ;
+- l'**indice de réfraction** (*IOR*, `KHR_materials_ior` : 1,33 pour l'eau, 1,5 pour le verre) et l'**épaisseur** (*thickness*, `KHR_materials_volume`) dévient cette image, comme une loupe ou un bloc de verre ;
+- l'**absorption** (*attenuation color* et *distance*) teinte la lumière selon la longueur de verre traversée : un verre vert est plus sombre là où il est épais (loi de Beer-Lambert) ;
+- la **rugosité** du matériau floute l'image : un verre rugueux devient un verre dépoli.
+
+La technique est celle de Filament et du visualiseur glTF de Khronos, la **réfraction en espace écran** (*screen-space refraction*) : après les objets opaques, le moteur copie l'image de la scène (avec des versions de plus en plus floues, les *mips*), puis dessine les verres en lisant cette copie à l'endroit où le rayon réfracté ressort. Rien de tout cela n'existe tant qu'aucun verre n'est à l'écran : ni la copie, ni la passe, ni la mémoire.
+
+Au passage, les matériaux PBR transparents des modèles glTF (`BLEND`) passent maintenant par la transparence indépendante de l'ordre du [lot L5](/journal/m10bis/l5-transparence-oit/) quand elle est allumée.
+
+## Comment s'en servir
+
+Un modèle glTF qui porte ces extensions (Blender les exporte depuis *Transmission* et *IOR* du Principled BSDF) les affiche sans rien faire. Dans un fichier d'objet (`*.object.json`) :
+
+```json
+{
+  "version": 1,
+  "shape": "sphere",
+  "material": {
+    "tint": [1, 1, 1, 1],
+    "transmission": { "factor": 1 },
+    "volume": { "thicknessFactor": 0.5, "attenuationDistance": 0.3, "attenuationColor": [0.2, 0.9, 0.3] },
+    "ior": 1.5
+  }
+}
+```
+
+Et dans le code, par `rd::PbrMaterialDesc` (`transmission`, `params.ior`, `params.thickness`…). Guide : [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/#transmission-et-volume-verre).
+
+## Avant et après
+
+Même caméra, même lumière, image brute du moteur (Vulkan, 384 × 384) : un mur en damier coloré et une sphère devant lui, d'abord opaque, puis en verre.
+
+<Comparaison
+  avant={verreAvant}
+  apres={verreApres}
+  altAvant="Un mur en damier coloré et, devant, une sphère opaque gris bleuté."
+  altApres="La même sphère en verre : on voit le damier à travers elle, agrandi et dévié comme dans une boule de verre, avec un petit reflet de la lumière."
+  avantNom="Sphère opaque"
+  apresNom="Sphère de verre"
+>
+  Sphère de verre (ior 1,5, épaisseur 2 m, rugosité 0,05) : l'image du mur est déviée par la réfraction.
+</Comparaison>
+
+<Comparaison
+  avant={verreApres}
+  apres={teinteApres}
+  altAvant="La sphère de verre clair devant le damier."
+  altApres="La même sphère en verre teinté : le damier vu à travers elle est bleu."
+  avantNom="Verre clair"
+  apresNom="Verre teinté"
+>
+  Même verre avec une absorption bleue (`attenuationColor` 0,35 / 0,75 / 1, distance 1,5 m) : plus le verre est épais, plus la teinte est forte (Beer-Lambert).
+</Comparaison>
+
+<Comparaison
+  avant={verreApres}
+  apres={depoliApres}
+  altAvant="La sphère de verre lisse : damier net à travers elle."
+  altApres="La même sphère en verre dépoli : le damier à travers elle est flou."
+  avantNom="Verre lisse"
+  apresNom="Verre dépoli"
+>
+  Même verre avec une rugosité de 0,45 : la copie de la scène est lue dans un mip plus flou.
+</Comparaison>
+
+## Comment c'est vérifié
+
+- Chaque formule a une référence sur le CPU (direction réfractée par la loi de Snell, niveau de flou, absorption) ; les mêmes fonctions GLSL, exécutées sur le GPU, donnent les mêmes valeurs.
+- Une plaque de verre rendue sur OpenGL et Vulkan est comparée pixel par pixel à l'image que calcule le CPU (fond déplacé, teinté et flouté) : écart moyen 0,24 / 255, au plus 0,51 / 255.
+- Une transmission de 0 donne le même matériau et la même image, à l'octet près ; une scène sans verre n'a ni la copie ni la passe, et les captures de la démo ne changent pas.
+- Un glTF écrit à la main (transmission, volume, ior, une même texture pour les deux cartes) et des fichiers d'objet (forme et modèle, sources et `.asset`) changent l'image comme prévu.
+
+## Coûts
+
+Mesures indicatives sur le GPU intégré (Intel Arc, Mesa), partagé avec d'autres travaux : image 1024 × 1024, une sphère qui couvre une grande part de l'image devant un mur, meilleur temps de six images.
+
+| Image | OpenGL | Vulkan |
+| --- | --- | --- |
+| Sphère opaque | 0,58 ms | 0,64 ms |
+| Sphère de verre (copie, mips, passe) | 1,01 ms | 1,38 ms |
+| Verre dépoli | 0,99 ms | 1,36 ms |
+
+Le surcoût (0,4 à 0,7 ms ici) comprend la copie de l'image, le calcul de ses mips et le shader du verre ; il n'existe que lorsqu'un verre est à l'écran. Ce sont des ordres de grandeur, remesurés au repos lors de la passe de performance (lot L15).
+
+## Limites
+
+- Le verre ne montre que les objets **opaques** derrière lui : deux verres l'un derrière l'autre ne se réfractent pas entre eux, et les transparents dessinés après se posent par-dessus. C'est la limite connue de la technique (REN-38).
+- L'épaisseur est un réglage du matériau, pas l'épaisseur réelle de l'objet ; un rayon qui sort de l'écran lit le bord de l'image.
+- Les lumières vues à travers le verre ne font pas de reflet transmis, et l'ombre d'un verre est celle d'un objet mélangé.
+- Pas encore de réglage dans l'API simple (`Entity::setTransmission`…) : proposé à l'auteur (A153), comme pour le vernis (A150).

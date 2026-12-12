@@ -2,6 +2,7 @@
 
 #include "orosmo/renderer/blend_mode.hpp"
 #include "orosmo/renderer/image.hpp"
+#include "orosmo/renderer/transparent_feature.hpp"
 #include "orosmo/core/log.hpp"
 
 #include <algorithm>
@@ -172,6 +173,11 @@ SceneRenderer::~SceneRenderer()
     }
     graph_.reset(); // les passes retiennent des pointeurs vers ce renderer et ses plugins
     features_.clear();
+    device_.destroy(transmissionColor_); // M10 bis L9 (destruction différée par le RHI)
+    if (!transmissionSampler_.isNull())
+    {
+        device_.destroy(transmissionSampler_);
+    }
     for (SlotGroups &groups : slotGroups_)
     {
         device_.destroy(groups.frame);
@@ -701,6 +707,69 @@ core::Result<> SceneRenderer::setCamera(Camera &camera)
     return {};
 }
 
+core::Result<std::shared_ptr<ShaderProgram>> SceneRenderer::pbrProgram(std::uint32_t features, const std::vector<Define> &extraDefines)
+{
+    if (!frameOpen_)
+    {
+        return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::pbrProgram: no frame is open");
+    }
+    std::vector<Define> defines = resolvedDefines_;
+    defines.insert(defines.end(), extraDefines.begin(), extraDefines.end());
+    return pbrShaders_->program(features, defines);
+}
+
+core::Result<> SceneRenderer::ensureTransmissionColor(rhi::Extent2D size, rhi::Format format)
+{
+    if (transmissionSampler_.isNull())
+    {
+        rhi::SamplerDesc sd;
+        sd.minFilter = rhi::Filter::kLinear;
+        sd.magFilter = rhi::Filter::kLinear;
+        sd.mipFilter = rhi::Filter::kLinear;
+        sd.addressU = rhi::AddressMode::kClampToEdge;
+        sd.addressV = rhi::AddressMode::kClampToEdge;
+        sd.debugName = "scene.transmission";
+        auto sampler = device_.createSampler(sd);
+        if (!sampler)
+        {
+            return std::unexpected(sampler.error());
+        }
+        transmissionSampler_ = *sampler;
+    }
+    if (!transmissionColor_.isNull() && transmissionSize_.width == size.width && transmissionSize_.height == size.height && transmissionFormat_ == format)
+    {
+        return {};
+    }
+    rhi::TextureDesc desc;
+    desc.format = format;
+    desc.size = {size.width, size.height, 1};
+    desc.mipLevels = 0; // chaîne complète : flou selon la rugosité (niveau de mip)
+    desc.usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kRenderTarget;
+    desc.debugName = "scene.transmission";
+    auto texture = device_.createTexture(desc);
+    if (!texture)
+    {
+        return std::unexpected(texture.error());
+    }
+    device_.destroy(transmissionColor_); // destruction différée : une image en vol a pu la lire
+    transmissionColor_ = *texture;
+    transmissionSize_ = size;
+    transmissionFormat_ = format;
+    return {};
+}
+
+core::Result<> SceneRenderer::copyTransmissionColor(RenderPassContext &ctx, RgTexture sceneColor)
+{
+    // Copie 1:1 (texels au centre : échantillonneur au plus proche), puis la chaîne de mips (filtre linéaire du backend).
+    if (auto r = blit_->copy(ctx.encoder(), ctx.texture(sceneColor), blit_->nearestSampler(), transmissionColor_, transmissionFormat_, "transmission.copy");
+        !r)
+    {
+        return r;
+    }
+    ctx.encoder().generateMips(transmissionColor_);
+    return {};
+}
+
 core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgram, bool lines, std::uint32_t modelOffset, bool lightmapped)
 {
     GraphicsState state;
@@ -786,6 +855,13 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
         }
     }
     draw.lights = &activeLights(); // les lumières choisies au moment du dessin, comme avant l'enregistrement différé
+    // M10 bis L9 : un mode qui lit la scène (kTransmission) est joué après la copie de la scène opaque (passe « transmission »).
+    draw.transmission = !lines && blendModeState(mesh.aovMaterial().blend).readsSceneColor;
+    if (draw.transmission)
+    {
+        const glm::vec3 toCamera = mesh.position() - glm::vec3(cameraWorld_);
+        draw.distance2 = glm::dot(toCamera, toCamera);
+    }
     draw.textureGroup = mesh.textureGroup();
     draw.material = mesh.material(); // revue PR #37 : un setMaterial avant endFrame ne détruit pas le groupe de CE dessin
     draw.modelOffset = modelOffset;
@@ -850,6 +926,24 @@ core::Result<> SceneRenderer::drawMeshWith(Mesh &mesh, bool wireframe, bool reso
     if (*program == nullptr || (*program)->isCompute())
     {
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::drawMesh: the mesh is empty or has no graphics program");
+    }
+    // M10 bis L9 (G1101) : en OIT pondéré, un matériau PBR mélangé est accumulé par la TransparentFeature enregistrée (avec ses
+    // dépôts, indépendamment de l'ordre) au lieu d'être dessiné sans tri dans la passe de scène.
+    if (transparencyMode_ == TransparencyMode::kWeightedBlended && !wireframe && mesh.material() != nullptr &&
+        !(replacesMeshProgram() && debugViewProgram_))
+    {
+        const BlendMode blend = mesh.aovMaterial().blend;
+        if (blend == BlendMode::kBlend || blend == BlendMode::kPremultiplied)
+        {
+            for (const auto &feature : features_)
+            {
+                if (auto *transparents = dynamic_cast<TransparentFeature *>(feature.get()); transparents != nullptr)
+                {
+                    auto submitted = transparents->submit(*this, mesh, TransparentMaterial{.mode = blend, .alpha = 1.0f});
+                    return submitted ? core::Result<>{} : core::Result<>{std::unexpected(submitted.error())};
+                }
+            }
+        }
     }
     const TransformHistory history = motionHistory();
     // Bloc calculé côté CPU seulement : la tranche de l'image (anneau) le porte au GPU ; le tampon propre du maillage n'est plus
@@ -1027,13 +1121,32 @@ core::Result<> SceneRenderer::drawDebug(const DebugDraw &debug)
     return {};
 }
 
-core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass)
+core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass, bool transmission)
 {
-    for (const SceneDraw &draw : draws_)
+    // M10 bis L9 : la passe « transmission » joue les dessins transmissifs de l'arrière vers l'avant (égalité : ordre d'enregistrement).
+    std::vector<std::uint32_t> order;
+    if (transmission)
     {
+        for (std::uint32_t i = 0; i < draws_.size(); ++i)
+        {
+            if (draws_[i].transmission)
+            {
+                order.push_back(i);
+            }
+        }
+        std::ranges::stable_sort(order, [this](std::uint32_t a, std::uint32_t b) { return draws_[a].distance2 > draws_[b].distance2; });
+    }
+    const std::size_t count = transmission ? order.size() : draws_.size();
+    for (std::size_t k = 0; k < count; ++k)
+    {
+        const SceneDraw &draw = draws_[transmission ? order[k] : k];
         if (prepass && draw.prepassPipeline.isNull())
         {
             continue; // dessin externe, lignes, fil de fer : seulement dans la passe de scène
+        }
+        if (!prepass && !transmission && draw.transmission)
+        {
+            continue; // M10 bis L9 : joué par la passe « transmission »
         }
         // Les lumières ont pu changer pendant l'image (setLights après beginFrame) : le groupe suit avant chaque dessin.
         if (auto r = rebuildFrameGroup(*draw.lights, true); !r)
@@ -1266,6 +1379,10 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     key.scaledFrame = scaled();
     key.history = history;
     key.previousHistory = previousValid;
+    // M10 bis L9 : passes de transmission seulement pour une image qui a un dessin transmissif.
+    transmissionDraws_ = static_cast<std::uint32_t>(std::ranges::count_if(draws_, [](const SceneDraw &d) { return d.transmission; }));
+    transmissionThisFrame_ = transmissionDraws_ > 0;
+    key.transmission = transmissionThisFrame_;
     key.signatures.clear();
     bool cacheable = graphCaching_;
     for (const auto &feature : features_)
@@ -1401,6 +1518,40 @@ core::Result<> SceneRenderer::declareGraph(const UpscaleTarget &output, bool int
             const bool clear = frameOptions_.clearDepth && !prepass; // après la pré-passe : sa profondeur est gardée
             scene.writeDepth(known.sceneDepth, clear ? rhi::LoadOp::kClear : rhi::LoadOp::kLoad, 0.0f); // reverse-Z : 0 au loin
         }
+    }
+
+    // ── M10 bis L9 (REN-38) : copie de la scène opaque avec mips, puis dessins transmissifs qui la lisent ────────────────
+    // Déclarées après la scène et avant les plugins : les transparents (TransparentFeature, OIT) et les post-traitements passent
+    // après, la copie ne contient que la scène opaque.
+    if (transmissionThisFrame_)
+    {
+        if (auto r = ensureTransmissionColor(renderSize, frameColorFormat()); !r)
+        {
+            return r;
+        }
+        const RgTexture copy = graph_.importTexture("scene.transmission", transmissionColor_,
+                                                    {.format = transmissionFormat_, .size = renderSize,
+                                                     .mipLevels = static_cast<std::uint32_t>(std::bit_width(std::max(renderSize.width, renderSize.height))),
+                                                     .usage = rhi::TextureUsage::kSampled | rhi::TextureUsage::kRenderTarget});
+        const RgTexture sceneColor = known.sceneColor;
+        graph_.addPass("transmission.copy", PassType::kGeneric, [this, sceneColor](RenderPassContext &ctx) { return copyTransmissionColor(ctx, sceneColor); })
+            .read(sceneColor)
+            .write(copy);
+        auto pass = graph_.addPass("transmission", PassType::kRaster, [this](RenderPassContext &ctx) { return playDraws(ctx.encoder(), false, true); });
+        pass.read(copy);
+        pass.writeColor(known.sceneColor, rhi::LoadOp::kLoad);
+        for (const Aov aov : aovLayout_.set().list()) // mêmes attachements que la scène (les pipelines sont construits pour eux)
+        {
+            pass.writeColor(known.aovs[static_cast<std::size_t>(aov)], rhi::LoadOp::kLoad);
+        }
+        if (known.sceneDepth.valid())
+        {
+            pass.writeDepth(known.sceneDepth, rhi::LoadOp::kLoad);
+        }
+        featureFrameBindings_.push_back({.binding = kTransmissionColorBinding,
+                                         .type = rhi::BindingType::kSampledTexture,
+                                         .texture = transmissionColor_,
+                                         .sampler = transmissionSampler_});
     }
 
     // ── Historique (ressources de l'image, voir buildGraph) ──────────────────────────────────────────────────────────
