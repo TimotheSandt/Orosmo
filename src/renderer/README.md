@@ -744,6 +744,49 @@ auto ok = tracer.bake(scene, points, LightmapSettings::fromQuality(LightmapQuali
 
 Tests : `tests/renderer/lightmap_tracer_tests.cpp`, suite `lightmap/tracer` (sans GPU). Limites : G1010 à G1014, G1025 à G1029.
 
+### Lightmaps : traceur GPU (M10 bis L14 : REN-16, EXT-03 ; A155)
+
+Le même tracé que `CpuLightmapTracer` en compute (*Progressive GPU* d'Unity), par le tracé de rayons d'EXT-03
+(`ray_query.glsl` : ray queries du pilote si le périphérique les a, sinon la BVH logicielle sur le GPU). Même interface
+(`LightmapTracer::bake`), mêmes entrées, mêmes sorties (radiance, validité, indirect, variance), mêmes erreurs. Le CPU reste le
+défaut : son fichier est le même à l'octet sur toutes les plateformes (règle 9).
+
+| En-tête | Rôle |
+| --- | --- |
+| `lightmap_settings.hpp` | `Lightmapper` (`kCpu` défaut, `kGpu`, `kAuto`), `lightmapperName`, champ `LightmapSettings::lightmapper` (refusé par `validate` s'il est inconnu) |
+| `lightmap_gpu_tracer.hpp` | `GpuLightmapTracer::create(RenderContext&, GpuLightmapTracerDesc)` (`kUnsupported` sans compute ou avec moins de `kLightmapGpuBindings` = 7 *storage buffers*), `bake`, `stats` (bilan cumulé : voie, appels, lots, temps), `resetStats` ; `GpuLightmapTracerDesc` (`allowHardware`, `raysPerDispatch`) ; `gpuLightmapperSupported(caps)`, `chooseLightmapper(wanted, caps)`, `makeLightmapTracer(settings, context, tasks)` → `LightmapTracerChoice` (`tracer`, `used`, `reason`) |
+
+- **Mêmes chemins que le CPU** : `shaders/rhi/lightmap_trace.comp` porte le hachage PCG, les strates, les polynômes de sinus,
+  cosinus et arc tangente, le décalage d'origine, le facteur de forme des polygones et la texture bilinéaire répétée ; les constantes
+  de chaque lumière (cônes, disques en 16 côtés, soleils) et les grilles de strates sont calculées sur le CPU par les fonctions du
+  traceur CPU. Bornes des rayons du CPU (0 < t < tMax) dans celles, fermées, de `ray_query.glsl` ; en voie matérielle, les touches
+  à moins de 1e-5 × la taille de l'origine sont ignorées (le test de triangle du pilote n'est pas celui du CPU). Écart mesuré au
+  CPU : 8,5e-7 relatif au plus par point (G1180).
+- **Un seul appel de chaque fonction de tracé** (règle de G1155) : une machine à états (lumières, ciel, chemin, segment) fait un
+  tour de boucle par rayon ; boucles à borne constante qui sortent par `break` (lavapipe de Mesa 25.2, G1176).
+- **Liaisons** : un programme à part (groupe 0) : les 4 d'EXT-03 (0 à 3), la scène (4, un tableau de mots : en-tête, ciel,
+  lumières, matériaux, textures, triangles de 64 octets, texels), les points (5) et les sorties (6) ; constantes poussées de 64
+  octets (lot, réglages, graine, strates).
+- **Lots** : au plus `raysPerDispatch` rayons (4 194 304) par envoi, de 64 à 1 048 576 points ; chaque lot est attendu et relu.
+- **Choix** (`makeLightmapTracer`) : `kCpu` → CPU ; `kGpu` → GPU si possible, sinon CPU avec un avertissement (la raison) ;
+  `kAuto` → pareil, message d'information. `Application` (`--bake-lighting`, `orosmo bake`) le prend dans les réglages
+  (`--lightmapper cpu|gpu|auto` l'emporte) et refait sur le CPU une cuisson GPU qui échoue en route (G1185). La ligne
+  « Lightmaps baked: … lightmapper gpu, N ms (GPU: scene and program …, trace …) » donne le traceur pris.
+- **Déterminisme** : mêmes octets d'une cuisson GPU à l'autre sur une machine (lots ou non) ; d'un GPU à l'autre, les derniers bits
+  peuvent changer (G1181).
+
+```cpp
+LightmapSettings settings = LightmapSettings::fromQuality(LightmapQuality::kMedium);
+settings.lightmapper = Lightmapper::kGpu;               // ou kAuto ; kCpu (défaut) : mêmes octets partout
+core::TaskSystem tasks;
+LightmapTracerChoice choice = makeLightmapTracer(settings, &context, &tasks); // context : RenderContext ; nullptr : CPU
+auto data = bakeLightmaps(std::move(input), *choice.tracer, &tasks);           // choice.used : le traceur pris
+```
+
+Tests : `tests/renderer/lightmap_gpu_tracer_tests.cpp` (suites `lightmap/tracer` pour le choix, `renderer/lightmap/gpu-tracer` :
+GPU contre CPU sur les scènes de référence, déterminisme, repli, temps indicatif), `tests/renderer/lightmap_render_tests.cpp`
+(rendu d'une pièce cuite sur GPU), `tests/app/simple_lightmap_tests.cpp` (API simple et `--lightmapper`). Limites : G1180 à G1189.
+
 ### Tracé de rayons : `RayTracingScene` et `ray_query.glsl` (M10 bis L7 : EXT-03, A139 Q10 et Q11)
 
 Accès au tracé de rayons pour les plugins (ombres, occlusion ambiante, voxels, effets de l'auteur) sans toucher au cœur ni aux

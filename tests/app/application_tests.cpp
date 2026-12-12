@@ -429,6 +429,22 @@ TEST_SUITE("app/application")
         CHECK((low.bounces == 2u && low.captureResolution == 16u));
         CHECK((high.bounces == 8u && high.captureResolution == 64u));
         CHECK(app::usage("game").find("--bake-quality") != std::string::npos);
+
+        // M10 bis L14 : --lightmapper cpu|gpu|auto (absent : vide, le réglage du programme garde la main ; défaut kCpu).
+        CHECK_FALSE(s.lightmapper.has_value());
+        const char *lightmappers[][3] = {{"game", "--lightmapper", "cpu"}, {"game", "--lightmapper", "gpu"}, {"game", "--lightmapper", "auto"}};
+        const orosmo::renderer::Lightmapper expected[] = {orosmo::renderer::Lightmapper::kCpu, orosmo::renderer::Lightmapper::kGpu,
+                                                          orosmo::renderer::Lightmapper::kAuto};
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            app::ApplicationSettings l;
+            REQUIRE(app::parseArguments(l, 3, lightmappers[i]).has_value());
+            REQUIRE(l.lightmapper.has_value());
+            CHECK((*l.lightmapper == expected[i]));
+        }
+        refused({"g", "--lightmapper"}, "--lightmapper");
+        refused({"g", "--lightmapper", "cuda"}, "cuda");
+        CHECK(app::usage("game").find("--lightmapper") != std::string::npos);
     }
 
     TEST_CASE("Render components: engine-defined data, registered by name, saved and restored with the simulation state")

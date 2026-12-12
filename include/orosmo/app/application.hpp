@@ -244,6 +244,9 @@ struct ApplicationSettings
     // M10 L7c-7 : vrai si --bake-quality est sur la ligne de commande : la qualité des lightmaps est alors celle de l'option
     // (`lightmapQuality`), à la place des réglages donnés par le programme (`Application::setLightmapSettings`).
     bool bakeQualityGiven = false;
+    // M10 bis L14 : --lightmapper cpu|gpu|auto : traceur des lightmaps (`LightmapSettings::lightmapper`), à la place de celui des
+    // réglages du programme ; vide : celui du programme (CPU par défaut).
+    std::optional<renderer::Lightmapper> lightmapper;
 
     // M10 L9 : temps GPU de chaque passe du graphe de l'image, relevés par le Profiler sous `RenderGraph/<passe>`
     // (`renderer::ProfilerGpuTimerFactory`, installé à la création, retiré à la destruction ; `core::Profiler::Process` après
@@ -257,7 +260,7 @@ struct ApplicationSettings
 
 // Options de la ligne de commande comprises par `parseArguments` : --api vulkan|opengl, --strict-backend, --headless,
 // --size WxH, --frames N, --capture DIR, --capture-frames N, --bake-lighting (M10 L7), --bake-quality low|medium|high (M10 L7b),
-// --help. Rend faux pour --help (rien d'autre n'est lu après) ;
+// --lightmapper cpu|gpu|auto (M10 bis L14), --help. Rend faux pour --help (rien d'autre n'est lu après) ;
 // kInvalidArgument (message qui nomme l'option) pour une option inconnue ou une valeur invalide. Un dossier de capture relatif
 // est rendu absolu par rapport au dossier courant (avant le changement de dossier de `main`).
 core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const char *const *argv);
@@ -424,7 +427,8 @@ class Application
     bool bakingLighting() const noexcept;
     // M10 L7c-7 : réglages des lightmaps des prochaines cuissons. Par défaut le préréglage de `ApplicationSettings::bakeQuality`
     // (Medium, `lightmapQuality`) ; donnés ici, ils servent tels quels, sauf si --bake-quality est sur la ligne de commande
-    // (`ApplicationSettings::bakeQualityGiven`) : le préréglage de l'option l'emporte, sauf `texelsPerUnit` gardé. Hors bornes
+    // (`ApplicationSettings::bakeQualityGiven`) : le préréglage de l'option l'emporte, sauf `texelsPerUnit` et `lightmapper` gardés.
+    // M10 bis L14 : --lightmapper (`ApplicationSettings::lightmapper`) remplace `lightmapper`. Hors bornes
     // (`LightmapSettings::validate`) : refusés, journal.
     void setLightmapSettings(const renderer::LightmapSettings &settings);
     renderer::LightmapSettings lightmapSettings() const;

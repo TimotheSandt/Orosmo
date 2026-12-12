@@ -22,10 +22,12 @@
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/lightmap.hpp>
 #include <orosmo/renderer/lightmap_feature.hpp>
+#include <orosmo/renderer/lightmap_gpu_tracer.hpp>
 #include <orosmo/renderer/material.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
 #include <orosmo/renderer/pipeline_cache.hpp>
+#include <orosmo/renderer/render_context.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 
 #include <algorithm>
@@ -147,8 +149,9 @@ struct Room
     std::vector<rd::LightmapAtlasInstance> instances() const { return {shapes[0].instance(), shapes[1].instance()}; }
 
     // Cuisson des lightmaps du sol et du mur ; `ambient` : ciel uniforme.
+    // M10 bis L14 : `tracer` non nul : ce traceur (GPU) à la place du traceur CPU.
     rd::LightmapData bake(rd::LightBakeRole role, const glm::vec3 &ambient = glm::vec3(0.0f), float texelsPerUnit = 8.0f,
-                          std::uint32_t samples = 32) const
+                          std::uint32_t samples = 32, rd::LightmapTracer *tracer = nullptr) const
     {
         const std::vector<rd::LightmapAtlasInstance> baked = instances();
         rd::LightmapBakeInput input;
@@ -167,8 +170,8 @@ struct Room
         input.settings.indirectSamples = samples;
         input.settings.bounces = 2;
         core::TaskSystem tasks(8);
-        rd::CpuLightmapTracer tracer(&tasks);
-        return tests::valueOf(rd::bakeLightmaps(std::move(input), tracer, &tasks));
+        rd::CpuLightmapTracer cpu(&tasks);
+        return tests::valueOf(rd::bakeLightmaps(std::move(input), tracer != nullptr ? *tracer : cpu, &tasks));
     }
 
     rd::LightmapFeature &addLightmaps()
@@ -604,6 +607,73 @@ TEST_SUITE("renderer/lightmap/gpu")
                         " ms with the same light in real time and no lightmap");
             }
             CHECK(room.gpu.device->validationErrorCount() == 0);
+        }
+    }
+    TEST_CASE("M10bis-L14 lightmaps baked on the GPU (GpuLightmapTracer) render like the CPU bake: same atlas, texels and image within a "
+              "measured gap; Baked and Mixed lights")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            CAPTURE(std::string(tests::backendName(backend)));
+            Room room(backend);
+            REQUIRE(room.gpu.device);
+            rd::RenderContext context(*room.gpu.device, *room.library, *room.pipelines, shaderDir());
+            auto created = rd::GpuLightmapTracer::create(context);
+            REQUIRE(created.has_value());
+            rd::GpuLightmapTracer &tracer = **created;
+            for (const rd::LightBakeRole role : {rd::LightBakeRole::kFull, rd::LightBakeRole::kIndirect})
+            {
+                CAPTURE(static_cast<int>(role));
+                room.setLight(role);
+                const rd::LightmapData cpu = room.bake(role, glm::vec3(0.05f), 8.0f, 64);
+                const rd::LightmapData gpuData = room.bake(role, glm::vec3(0.05f), 8.0f, 64, &tracer);
+                // Même atlas (le traceur ne le change pas) ; texels à un écart près (demi-flottants, après débruitage et dilatation).
+                REQUIRE(gpuData.pageSize == cpu.pageSize);
+                REQUIRE(gpuData.pageCount == cpu.pageCount);
+                REQUIRE(gpuData.texels.size() == cpu.texels.size());
+                CHECK(gpuData.objects.size() == cpu.objects.size());
+                double sumCpu = 0.0, sumGpu = 0.0, sumDiff = 0.0;
+                std::size_t lit = 0, far = 0;
+                for (std::size_t i = 0; i < cpu.texels.size(); ++i)
+                {
+                    const double a = rd::lightmapHalfValue(cpu.texels[i]);
+                    const double b = rd::lightmapHalfValue(gpuData.texels[i]);
+                    sumCpu += a;
+                    sumGpu += b;
+                    sumDiff += std::abs(a - b);
+                    if (a > 0.01)
+                    {
+                        ++lit;
+                        far += std::abs(a - b) > 0.02 * a + 0.002 ? 1u : 0u;
+                    }
+                }
+                MESSAGE(std::string(tests::backendName(backend)), role == rd::LightBakeRole::kFull ? " Baked" : " Mixed", " light: texel sum CPU ", sumCpu, ", GPU ",
+                        sumGpu, ", mean |difference| ", sumDiff / static_cast<double>(cpu.texels.size()), ", ", far, " / ", lit,
+                        " lit channels off by more than 2 %");
+                // Mesuré (Intel Arc, Mesa 26.1.6 ; OpenGL et Vulkan) : mêmes texels à 2e-9 près en moyenne, aucun canal à plus de
+                // 2 %, images identiques. Seuils : un chemin qui diverge sur un autre GPU (G1180) touche quelques texels.
+                CHECK(sumGpu == doctest::Approx(sumCpu).epsilon(1e-3));
+                CHECK(static_cast<double>(far) <= 0.005 * static_cast<double>(lit));
+                // Images : la même pièce, cuite par l'un puis par l'autre.
+                room.load(cpu);
+                const auto cpuImage = room.pixels(room.render("lightmap.cpu"));
+                room.load(gpuData);
+                const auto gpuImage = room.pixels(room.render("lightmap.gpu"));
+                REQUIRE(cpuImage.size() == gpuImage.size());
+                int largest = 0;
+                std::size_t off = 0;
+                for (std::size_t i = 0; i < cpuImage.size(); ++i)
+                {
+                    const int d = std::abs(static_cast<int>(cpuImage[i]) - static_cast<int>(gpuImage[i]));
+                    largest = std::max(largest, d);
+                    off += d > 2 ? 1u : 0u;
+                }
+                MESSAGE(std::string(tests::backendName(backend)), " image CPU bake vs GPU bake: largest difference ", largest, " / 255, ", off, " channels above 2");
+                CHECK(largest <= 4);
+                CHECK(off <= cpuImage.size() / 500);
+            }
+            room.gpu->waitIdle();
+            room.gpu.expectNoValidationErrors();
         }
     }
 }

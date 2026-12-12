@@ -271,6 +271,7 @@ int runLightingDemo(const LightingRun &run)
     settings.ui = false;
     settings.gpuTimings = run.gpuTimings;
     settings.bakeLighting = run.setup.bake;
+    settings.lightmapper = run.setup.lightmapper; // M10 bis L14 : --lightmapper
 #ifdef DEBUG
     settings.validation = true;
 #else

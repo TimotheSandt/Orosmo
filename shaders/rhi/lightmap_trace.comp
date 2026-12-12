@@ -1,0 +1,1034 @@
+#version 460
+#include "../include/orosmo/ray_query.glsl"
+// M10 bis L14 (REN-16, EXT-03) : traceur GPU des lightmaps (GpuLightmapTracer, lightmap_gpu_tracer.hpp). Un fil par point de
+// surface ; même calcul que le traceur CPU (src/renderer/lightmap/lightmap_direct.cpp et lightmap_indirect.cpp), dans le même
+// ordre et avec les mêmes nombres aléatoires (PCG hash sans état) :
+//   - direct : NEE de chaque lumière (ponctuelle, projecteur, soleil, rectangle, disque), ombre par rapport (Σ poids visibles /
+//     Σ poids), puis ciel (ambiante + SH) occulté par des rayons tirés selon le cosinus ;
+//   - indirect : `indirectSamples` chemins, `bounces` rebonds, émission, albédo (constant × texture bilinéaire répétée), NEE d'un
+//     échantillon par lumière à chaque impact, roulette russe dès le 2e rebond, ciel des segments qui s'échappent ;
+//   - texels invalides (« Backface Tolerance ») et variance de la luminance de l'indirect (Welford, en float : le CPU somme en double).
+// Les valeurs propres aux lumières (portée, axe normalisé, repère du soleil, coins du disque…) sont calculées une fois par le CPU
+// (mêmes fonctions que le traceur CPU) et lues dans le tampon de la scène.
+//
+// Règle de G1155 : `rtTraceAny` et `rtTraceClosest` ne sont appelées qu'à un seul endroit. La boucle principale est une machine à
+// états : chaque tour fait un pas (préparer une lumière, tirer un échantillon, ouvrir un chemin…) et au plus un rayon. Boucles à
+// borne constante qui sortent par `break`, sans `continue` (lavapipe de Mesa 25.2, G1176).
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+// Scène en mots de 32 bits (réels par leurs bits) : en-tête, ciel, table et fiches des lumières, matériaux, triangles, textures,
+// texels. Disposition : lightmap_gpu_tracer.cpp (packScene).
+layout(std430, set = 0, binding = 4) readonly buffer LmScene
+{
+    uint lmWords[];
+};
+// Deux vec4 par point : position (xyz), normale (xyz).
+layout(std430, set = 0, binding = 5) readonly buffer LmPoints
+{
+    vec4 lmPoints[];
+};
+// Deux vec4 par point : radiance (xyz) et validité (w) ; indirect (xyz) et variance (w).
+layout(std430, set = 0, binding = 6) writeonly buffer LmOut
+{
+    vec4 lmOut[];
+};
+
+layout(push_constant) uniform LmPush
+{
+    uint pointBase;   // index du premier point du lot (graine du hachage : index global)
+    uint pointCount;  // points du lot
+    uint needIndirect; // 1 : chemins tracés (rebonds, validité, indirect ou variance demandés)
+    uint bounces;
+    uint directSamples;
+    uint indirectSamples;
+    uint environmentSamples;
+    uint seedLo;
+    uint seedHi;
+    float backfaceTolerance;
+    uint directGrid;      // m = ⌊√n⌋ de stratifiedSample, et son inverse 1 / m (calculés sur CPU)
+    float directGridInv;
+    uint indirectGrid;
+    float indirectGridInv;
+    uint environmentGrid;
+    float environmentGridInv;
+} pc;
+
+// ── Lecture de la scène ─────────────────────────────────────────────────────────────────────────────────────────────────
+uint lmU(uint i)
+{
+    return lmWords[i];
+}
+float lmF(uint i)
+{
+    return uintBitsToFloat(lmWords[i]);
+}
+vec3 lmV3(uint i)
+{
+    return vec3(uintBitsToFloat(lmWords[i]), uintBitsToFloat(lmWords[i + 1u]), uintBitsToFloat(lmWords[i + 2u]));
+}
+
+// En-tête (mots 0 à 8).
+#define LM_LIGHT_COUNT lmU(0u)
+#define LM_LIGHT_TABLE lmU(1u)
+#define LM_MATERIALS lmU(3u)
+#define LM_TEXTURE_COUNT lmU(4u)
+#define LM_TEXTURES lmU(5u)
+#define LM_TRIANGLES lmU(7u)
+#define LM_SKY lmU(8u)
+
+// Fiches des lumières (premier mot : genre).
+#define LM_LIGHT_NONE 0u
+#define LM_LIGHT_POINT 1u
+#define LM_LIGHT_SUN 2u
+#define LM_LIGHT_RECT 3u
+#define LM_LIGHT_DISK 4u
+
+#define LM_MATERIAL_WORDS 8u
+#define LM_TRIANGLE_WORDS 16u
+#define LM_TEXTURE_WORDS 3u
+#define LM_NO_TEXTURE 0xFFFFFFFFu
+
+const float kPi = 3.14159265358979323846;
+const float kHalfPi = 1.57079632679489661923;
+const float kQuarterPi = 0.78539816339744830962;
+const float kInvPi = 0.31830988618379067154;
+const float kShadowRayEnd = 0.9999;
+#define LM_INF uintBitsToFloat(0x7F800000u)
+#define LM_ALMOST_ONE uintBitsToFloat(0x3F7FFFFFu) // 0x1.fffffep-1
+#define LM_MAX_POLYGON 20u                       // kAreaLightMaxVertices + 4
+#define LM_MAX_STEPS 0x7FFFFFFFu                 // borne constante de la machine à états (jamais atteinte : sortie par break)
+
+// ── Outils de lightmap_sampling.hpp ─────────────────────────────────────────────────────────────────────────────────────
+float lmSinSmall(float x)
+{
+    const float x2 = x * x;
+    return x * (1.0 + x2 * (-1.0 / 6.0 + x2 * (1.0 / 120.0 + x2 * (-1.0 / 5040.0 + x2 * (1.0 / 362880.0)))));
+}
+
+float lmCosSmall(float x)
+{
+    const float x2 = x * x;
+    return 1.0 + x2 * (-0.5 + x2 * (1.0 / 24.0 + x2 * (-1.0 / 720.0 + x2 * (1.0 / 40320.0 + x2 * (-1.0 / 3628800.0)))));
+}
+
+float lmAtanSmall(float x)
+{
+    const float x2 = x * x;
+    float sum = 1.0 / 17.0;
+    sum = -1.0 / 15.0 + x2 * sum;
+    sum = 1.0 / 13.0 + x2 * sum;
+    sum = -1.0 / 11.0 + x2 * sum;
+    sum = 1.0 / 9.0 + x2 * sum;
+    sum = -1.0 / 7.0 + x2 * sum;
+    sum = 1.0 / 5.0 + x2 * sum;
+    sum = -1.0 / 3.0 + x2 * sum;
+    sum = 1.0 + x2 * sum;
+    return x * sum;
+}
+
+float lmAtanPositive(float x)
+{
+    if (!(x > 0.0))
+    {
+        return 0.0;
+    }
+    const bool inverted = x > 1.0;
+    const float y = inverted ? 1.0 / x : x;
+    const float a = y > 0.41421356 ? kQuarterPi + lmAtanSmall((y - 1.0) / (y + 1.0)) : lmAtanSmall(y);
+    return inverted ? kHalfPi - a : a;
+}
+
+float lmAngleBetween(vec3 a, vec3 b)
+{
+    const float across = length(a + b);
+    const float along = length(a - b);
+    if (!(across > 0.0))
+    {
+        return kPi;
+    }
+    return 2.0 * lmAtanPositive(along / across);
+}
+
+// Repère de Duff et al. (2017), signe tiré d'une comparaison (G1013).
+void lmBasis(vec3 n, out vec3 t, out vec3 b)
+{
+    const float s = n.z < 0.0 ? -1.0 : 1.0;
+    const float a = -1.0 / (s + n.z);
+    const float c = n.x * n.y * a;
+    t = vec3(1.0 + s * n.x * n.x * a, s * c, -s * n.x);
+    b = vec3(c, s + n.y * n.y * a, -n.y);
+}
+
+vec2 lmConcentricDisk(float u, float v)
+{
+    const float a = 2.0 * u - 1.0;
+    const float b = 2.0 * v - 1.0;
+    if (a == 0.0 && b == 0.0)
+    {
+        return vec2(0.0);
+    }
+    if (abs(a) > abs(b))
+    {
+        const float phi = kQuarterPi * (b / a);
+        return vec2(a * lmCosSmall(phi), a * lmSinSmall(phi));
+    }
+    const float phi = kQuarterPi * (a / b);
+    return vec2(b * lmSinSmall(phi), b * lmCosSmall(phi));
+}
+
+vec3 lmCosineHemisphere(vec3 n, vec3 t, vec3 b, float u, float v)
+{
+    const vec2 d = lmConcentricDisk(u, v);
+    const float z = sqrt(max(0.0, 1.0 - d.x * d.x - d.y * d.y));
+    return t * d.x + b * d.y + n * z;
+}
+
+// Échantillon `index` d'une grille m × m (m et 1 / m calculés sur CPU), puis tirages libres.
+vec2 lmStratified(uint index, uint m, float inv, vec2 jitter)
+{
+    if (index < m * m)
+    {
+        const vec2 cell = vec2(float(index % m), float(index / m));
+        return min((cell + jitter) * inv, vec2(LM_ALMOST_ONE));
+    }
+    return jitter;
+}
+
+// Décalage de l'origine des rayons (Wächter et Binder), sur les bits du flottant.
+vec3 lmOffsetOrigin(vec3 p, vec3 n)
+{
+    vec3 o;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const int ulps = int(256.0 * n[axis]);
+        const int bits = floatBitsToInt(p[axis]);
+        const float moved = intBitsToFloat(bits + (p[axis] < 0.0 ? -ulps : ulps));
+        o[axis] = abs(p[axis]) < (1.0 / 32.0) ? p[axis] + (1.0 / 65536.0) * n[axis] : moved;
+    }
+    return o;
+}
+
+uint lmPcg(uint v)
+{
+    const uint state = v * 747796405u + 2891336453u;
+    const uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float lmRandom(uint point, uint bounce, uint sampleIndex, uint dimension)
+{
+    uint h = lmPcg(dimension);
+    h = lmPcg(h ^ sampleIndex);
+    h = lmPcg(h ^ bounce);
+    h = lmPcg(h ^ point);
+    h = lmPcg(h ^ pc.seedLo);
+    h = lmPcg(h ^ pc.seedHi);
+    return float(h >> 8u) * (1.0 / 16777216.0);
+}
+
+// ── Ciel (SH d'ordre 2) ─────────────────────────────────────────────────────────────────────────────────────────────────
+float lmShBasis(vec3 n, uint k)
+{
+    switch (k)
+    {
+    case 0u: return 0.28209479177;
+    case 1u: return 0.48860251190 * n.y;
+    case 2u: return 0.48860251190 * n.z;
+    case 3u: return 0.48860251190 * n.x;
+    case 4u: return 1.09254843059 * n.x * n.y;
+    case 5u: return 1.09254843059 * n.y * n.z;
+    case 6u: return 0.31539156525 * (3.0 * n.z * n.z - 1.0);
+    case 7u: return 1.09254843059 * n.x * n.z;
+    default: return 0.54627421529 * (n.x * n.x - n.y * n.y);
+    }
+}
+
+// Irradiance / π de l'environnement à la normale (inverse = faux) ou radiance dans une direction (inverse = vrai : ÷ bande).
+vec3 lmSkyEnvironment(vec3 d, bool inverse)
+{
+    const uint sky = LM_SKY;
+    vec3 e = vec3(0.0);
+    for (uint k = 0u; k < 9u; ++k)
+    {
+        const float band = k == 0u ? 1.0 : (k < 4u ? 1.5 : 4.0);
+        const float y = lmShBasis(d, k);
+        e += lmV3(sky + 4u + 3u * k) * (inverse ? y * band : y);
+    }
+    return max(e, vec3(0.0));
+}
+
+vec3 lmSkyRadiance(vec3 d)
+{
+    const uint sky = LM_SKY;
+    vec3 value = lmV3(sky);
+    if (lmU(sky + 3u) != 0u)
+    {
+        value += lmSkyEnvironment(d, true);
+    }
+    return value;
+}
+
+// ── Lumières ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+float lmAttenuation(float distance, float a, float b, float range)
+{
+    if (distance >= range)
+    {
+        return 0.0;
+    }
+    const float x = distance / range;
+    const float x2 = x * x;
+    const float window = 1.0 - x2 * x2;
+    return window * window / (a * distance * distance + b * distance + 1.0);
+}
+
+// Facteur de forme lambertien du polygone (sommets relatifs au point) coupé au plan tangent (lightmap_direct.cpp).
+float lmPolygonFormFactor(vec3 polygon[16], uint corners, vec3 normal)
+{
+    vec3 clipped[LM_MAX_POLYGON];
+    uint count = 0u;
+    for (uint i = 0u; i < 16u; ++i)
+    {
+        if (i >= corners)
+        {
+            break;
+        }
+        const vec3 a = polygon[i];
+        const vec3 b = polygon[i + 1u < corners ? i + 1u : 0u];
+        const float da = dot(a, normal);
+        const float db = dot(b, normal);
+        if (da >= 0.0 && count < LM_MAX_POLYGON)
+        {
+            clipped[count] = a;
+            ++count;
+        }
+        if ((da >= 0.0) != (db >= 0.0) && count < LM_MAX_POLYGON)
+        {
+            clipped[count] = a + (b - a) * (da / (da - db));
+            ++count;
+        }
+    }
+    if (count < 3u)
+    {
+        return 0.0;
+    }
+    float sum = 0.0;
+    for (uint i = 0u; i < LM_MAX_POLYGON; ++i)
+    {
+        if (i >= count)
+        {
+            break;
+        }
+        const vec3 a = clipped[i];
+        const vec3 b = clipped[i + 1u < count ? i + 1u : 0u];
+        const float la = length(a);
+        const float lb = length(b);
+        if (la > 0.0 && lb > 0.0)
+        {
+            const vec3 ua = a / la;
+            const vec3 ub = b / lb;
+            const vec3 c = cross(ua, ub);
+            const float s = length(c);
+            const float gamma = lmAngleBetween(ua, ub);
+            sum += (s > 1e-7 ? gamma / s : 1.0) * dot(c, normal);
+        }
+    }
+    return abs(sum) * (0.5 * kInvPi);
+}
+
+// ── Matériaux, triangles, textures ──────────────────────────────────────────────────────────────────────────────────────
+uint lmTriangle(uint primitive)
+{
+    return LM_TRIANGLES + LM_TRIANGLE_WORDS * primitive;
+}
+
+uint lmMaterialOf(uint triangle)
+{
+    return LM_MATERIALS + LM_MATERIAL_WORDS * lmU(triangle + 9u);
+}
+
+int lmWrap(int i, int n)
+{
+    return i < 0 ? i + n : (i >= n ? i - n : i);
+}
+
+vec3 lmTexel(uint texels, int w, int x, int y)
+{
+    return lmV3(texels + 3u * uint(y * w + x));
+}
+
+// Texture linéaire, bilinéaire, répétée (sampleTexture de lightmap_indirect.cpp) ; texture vide ou UV non finies : blanc.
+vec3 lmSampleTexture(uint texture, vec2 uv)
+{
+    const int w = int(lmU(texture));
+    const int h = int(lmU(texture + 1u));
+    if (w == 0 || h == 0 || isinf(uv.x) || isnan(uv.x) || isinf(uv.y) || isnan(uv.y))
+    {
+        return vec3(1.0);
+    }
+    const uint texels = lmU(texture + 2u);
+    const float x = (uv.x - floor(uv.x)) * float(w) - 0.5;
+    const float y = (uv.y - floor(uv.y)) * float(h) - 0.5;
+    const float x0 = floor(x);
+    const float y0 = floor(y);
+    const float fx = x - x0;
+    const float fy = y - y0;
+    const int xa = lmWrap(int(x0), w);
+    const int xb = lmWrap(int(x0) + 1, w);
+    const int ya = lmWrap(int(y0), h);
+    const int yb = lmWrap(int(y0) + 1, h);
+    const vec3 top = lmTexel(texels, w, xa, ya) * (1.0 - fx) + lmTexel(texels, w, xb, ya) * fx;
+    const vec3 bottom = lmTexel(texels, w, xa, yb) * (1.0 - fx) + lmTexel(texels, w, xb, yb) * fx;
+    return top * (1.0 - fy) + bottom * fy;
+}
+
+vec3 lmAlbedo(uint triangle, vec2 uv)
+{
+    const uint material = lmMaterialOf(triangle);
+    const vec3 base = lmV3(material);
+    const uint texture = lmU(material + 6u);
+    if (texture == LM_NO_TEXTURE)
+    {
+        return base;
+    }
+    const vec2 t = vec2(lmF(triangle + 10u), lmF(triangle + 11u)) * (1.0 - uv.x - uv.y) + vec2(lmF(triangle + 12u), lmF(triangle + 13u)) * uv.x +
+                   vec2(lmF(triangle + 14u), lmF(triangle + 15u)) * uv.y;
+    return base * lmSampleTexture(LM_TEXTURES + LM_TEXTURE_WORDS * texture, t);
+}
+
+// ── Machine à états ─────────────────────────────────────────────────────────────────────────────────────────────────────
+#define LM_PHASE_LIGHTS 0u  // NEE des lumières (direct, ou à un impact)
+#define LM_PHASE_SKY 1u     // ciel du direct
+#define LM_PHASE_PATH 2u    // ouvre le chemin suivant
+#define LM_PHASE_SEGMENT 3u // segment d'un chemin (rayon le plus proche)
+#define LM_PHASE_NEXT 4u    // après la NEE d'un impact : roulette et direction suivante
+#define LM_PHASE_FINISH 5u
+#define LM_PHASE_DONE 6u
+
+#define LM_PENDING_NONE 0u
+#define LM_PENDING_SHADOW 1u // ombre nette : vu -> valeur sans ombre
+#define LM_PENDING_SAMPLE 2u // échantillon d'une lumière étendue, poids gPendingWeight.x
+#define LM_PENDING_SKY 3u    // échantillon du ciel, poids gPendingWeight (par canal)
+#define LM_PENDING_SEGMENT 4u
+
+uint gPoint;
+uint gPhase;
+// Point traité.
+vec3 gNormal;
+vec3 gOrigin;
+vec3 gTangent;
+vec3 gBitangent;
+vec3 gDirect;
+// Lumières (sous-machine) : récepteur, échantillons, hachage.
+vec3 gRPosition;
+vec3 gRNormal;
+vec3 gROrigin;
+bool gNee; // vrai : NEE d'un impact (retour en LM_PHASE_NEXT), faux : direct (retour en LM_PHASE_SKY)
+uint gLSamples;
+uint gLGrid;
+float gLGridInv;
+uint gLBounce;
+uint gLSample;
+uint gLDimension; // première dimension
+uint gLk;         // lumière courante
+uint gLi;         // échantillon courant
+bool gLReady;     // lumière courante préparée
+uint gLMode;      // 0 : rien, 1 : un rayon d'ombre nette, 2 : échantillons
+uint gLRecord;    // fiche de la lumière courante
+vec3 gLUnshadowed;
+vec3 gLFrameT;
+vec3 gLFrameB;
+float gLTotal;
+float gLSeen;
+vec3 gLSum;
+// Ciel du direct.
+bool gSReady;
+uint gSi;
+vec3 gSUnshadowed;
+vec3 gSTotal;
+vec3 gSSeen;
+// Chemins.
+uint gPath;
+uint gBounce;
+vec3 gRayOrigin;
+vec3 gRayDirection;
+vec3 gThroughput;
+vec3 gRadiance;
+vec3 gSum;
+float gMean; // Welford sur la luminance des chemins
+float gM2;
+uint gHits;
+uint gUsable;
+// Rayon demandé par le pas en cours.
+uint gPending;
+vec3 gPendingOrigin;
+vec3 gPendingDirection;
+float gPendingEnd;
+vec3 gPendingWeight;
+
+void lmStartLights(vec3 position, vec3 normal, vec3 origin, uint samples, uint grid, float gridInv, uint bounce, uint sampleIndex,
+                   uint dimension, bool nee)
+{
+    gRPosition = position;
+    gRNormal = normal;
+    gROrigin = origin;
+    gLSamples = samples;
+    gLGrid = grid;
+    gLGridInv = gridInv;
+    gLBounce = bounce;
+    gLSample = sampleIndex;
+    gLDimension = dimension;
+    gNee = nee;
+    gLk = 0u;
+    gLReady = false;
+    gLSum = vec3(0.0);
+    gPhase = LM_PHASE_LIGHTS;
+}
+
+vec2 lmJitter(uint i, uint dimension)
+{
+    return vec2(lmRandom(gPoint, gLBounce, gLSample + i, dimension), lmRandom(gPoint, gLBounce, gLSample + i, dimension + 1u));
+}
+
+void lmNextLight()
+{
+    ++gLk;
+    gLReady = false;
+}
+
+// Prépare la lumière gLk au récepteur : valeur sans ombre et mode (pointOrSpot, directional, areaLight de lightmap_direct.cpp).
+void lmSetupLight()
+{
+    const uint record = lmU(LM_LIGHT_TABLE + gLk);
+    gLRecord = record;
+    gLMode = 0u;
+    gLUnshadowed = vec3(0.0);
+    gLTotal = 0.0;
+    gLSeen = 0.0;
+    gLi = 0u;
+    gLReady = true;
+    const uint kind = lmU(record);
+    if (kind == LM_LIGHT_POINT)
+    {
+        const vec3 position = lmV3(record + 1u);
+        const vec3 offset = position - gRPosition;
+        const float distance = length(offset);
+        if (!(distance > 0.0))
+        {
+            return;
+        }
+        const vec3 toLight = offset / distance;
+        const float cosine = dot(gRNormal, toLight);
+        if (!(cosine > 0.0))
+        {
+            return;
+        }
+        float attenuation = lmAttenuation(distance, lmF(record + 8u), lmF(record + 9u), lmF(record + 10u));
+        if (lmU(record + 11u) != 0u) // projecteur : cône de spotCone
+        {
+            float cone = 0.0;
+            if (lmU(record + 15u) != 0u)
+            {
+                const float angle = dot(lmV3(record + 12u), -toLight);
+                const float outer = lmF(record + 17u);
+                const float width = lmF(record + 18u);
+                cone = abs(width) > 1e-6 ? clamp((angle - outer) / width, 0.0, 1.0) : (angle >= outer ? 1.0 : 0.0);
+            }
+            attenuation *= cone;
+        }
+        if (!(attenuation > 0.0))
+        {
+            return;
+        }
+        gLUnshadowed = lmV3(record + 4u) * (lmF(record + 7u) * attenuation * cosine);
+        if (!(lmF(record + 19u) > 0.0))
+        {
+            gLMode = 1u;
+            return;
+        }
+        lmBasis(-toLight, gLFrameT, gLFrameB);
+        gLMode = 2u;
+    }
+    else if (kind == LM_LIGHT_SUN)
+    {
+        if (lmU(record + 16u) == 0u)
+        {
+            return;
+        }
+        const vec3 toSun = lmV3(record + 1u);
+        const float cosine = dot(gRNormal, toSun);
+        if (!(cosine > 0.0))
+        {
+            return;
+        }
+        gLUnshadowed = lmV3(record + 4u) * (lmF(record + 7u) * cosine);
+        gLMode = lmU(record + 8u) != 0u ? 2u : 1u;
+    }
+    else if (kind == LM_LIGHT_RECT || kind == LM_LIGHT_DISK)
+    {
+        const vec3 position = lmV3(record + 1u);
+        const vec3 facing = lmV3(record + 4u);
+        const bool twoSided = lmU(record + 17u) != 0u;
+        const float side = dot(gRPosition - position, facing);
+        if (side == 0.0 || (!twoSided && side < 0.0) || !(lmF(record + 18u) > 0.0) || !(lmF(record + 19u) > 0.0))
+        {
+            return;
+        }
+        // Fenêtre de portée (areaLightWindow).
+        const float range = lmF(record + 20u);
+        const float d = max(length(gRPosition - position) - lmF(record + 21u), 0.0);
+        if (!(d < range))
+        {
+            return;
+        }
+        const float x = d / range;
+        const float x2 = x * x;
+        const float w = 1.0 - x2 * x2;
+        const float window = w * w;
+        if (!(window > 0.0))
+        {
+            return;
+        }
+        vec3 polygon[16];
+        uint corners = 4u;
+        if (kind == LM_LIGHT_DISK)
+        {
+            corners = 16u;
+            for (uint k = 0u; k < 16u; ++k)
+            {
+                polygon[k] = lmV3(record + 28u + 3u * k) - gRPosition;
+            }
+        }
+        else
+        {
+            const vec3 hw = lmV3(record + 22u);
+            const vec3 hh = lmV3(record + 25u);
+            const vec3 c = position - gRPosition;
+            polygon[0] = c - hw - hh;
+            polygon[1] = c + hw - hh;
+            polygon[2] = c + hw + hh;
+            polygon[3] = c - hw + hh;
+            for (uint k = 4u; k < 16u; ++k)
+            {
+                polygon[k] = vec3(0.0);
+            }
+        }
+        const float formFactor = lmPolygonFormFactor(polygon, corners, gRNormal);
+        if (!(formFactor > 0.0))
+        {
+            return;
+        }
+        gLUnshadowed = lmV3(record + 13u) * (lmF(record + 16u) * window * formFactor);
+        gLMode = 2u;
+    }
+}
+
+// Échantillon gLi de la lumière gLk : poids, et rayon d'ombre si le poids est positif.
+void lmSampleLight()
+{
+    const uint record = gLRecord;
+    const uint kind = lmU(record);
+    const uint i = gLi;
+    ++gLi;
+    const vec2 uv = lmStratified(i, gLGrid, gLGridInv, lmJitter(i, gLDimension + 2u * gLk));
+    float w = 0.0;
+    vec3 direction = vec3(0.0);
+    float end = kShadowRayEnd;
+    if (kind == LM_LIGHT_POINT)
+    {
+        const vec2 d = lmConcentricDisk(uv.x, uv.y) * lmF(record + 19u);
+        const vec3 target = lmV3(record + 1u) + gLFrameT * d.x + gLFrameB * d.y;
+        direction = target - gROrigin;
+        const float len = length(direction);
+        w = len > 0.0 ? max(dot(gRNormal, direction) / len, 0.0) : 0.0;
+    }
+    else if (kind == LM_LIGHT_SUN)
+    {
+        const vec2 d = lmConcentricDisk(uv.x, uv.y);
+        const float rho2 = dot(d, d);
+        const float cosTheta = 1.0 - rho2 * lmF(record + 9u);
+        const float sinTheta = sqrt(max(0.0, 1.0 - cosTheta * cosTheta));
+        const float scale = rho2 > 0.0 ? sinTheta / sqrt(rho2) : 0.0;
+        direction = lmV3(record + 10u) * (d.x * scale) + lmV3(record + 13u) * (d.y * scale) + lmV3(record + 1u) * cosTheta;
+        w = max(dot(gRNormal, direction), 0.0);
+        end = LM_INF;
+    }
+    else
+    {
+        const float halfWidth = lmF(record + 18u);
+        const vec2 local = kind == LM_LIGHT_DISK ? lmConcentricDisk(uv.x, uv.y) * halfWidth
+                                                 : vec2((2.0 * uv.x - 1.0) * halfWidth, (2.0 * uv.y - 1.0) * lmF(record + 19u));
+        const vec3 target = lmV3(record + 1u) + lmV3(record + 7u) * local.x + lmV3(record + 10u) * local.y;
+        const vec3 toTarget = target - gRPosition;
+        const float distance2 = dot(toTarget, toTarget);
+        if (distance2 > 0.0)
+        {
+            const float invDistance = 1.0 / sqrt(distance2);
+            const float cosReceiver = dot(gRNormal, toTarget) * invDistance;
+            float cosLight = -dot(lmV3(record + 4u), toTarget) * invDistance;
+            if (lmU(record + 17u) != 0u)
+            {
+                cosLight = abs(cosLight);
+            }
+            w = max(cosReceiver, 0.0) * max(cosLight, 0.0) / distance2;
+            direction = target - gROrigin;
+        }
+    }
+    if (w > 0.0)
+    {
+        gLTotal += w;
+        gPending = LM_PENDING_SAMPLE;
+        gPendingOrigin = gROrigin;
+        gPendingDirection = direction;
+        gPendingEnd = end;
+        gPendingWeight = vec3(w);
+    }
+}
+
+// Un pas de la sous-machine des lumières (lightsAt de lightmap_direct.cpp).
+void lmLightsStep()
+{
+    if (gLk >= LM_LIGHT_COUNT)
+    {
+        if (gNee)
+        {
+            gRadiance += gThroughput * gLSum;
+            gPhase = LM_PHASE_NEXT;
+        }
+        else
+        {
+            gPhase = LM_PHASE_SKY;
+            gSReady = false;
+        }
+        return;
+    }
+    if (!gLReady)
+    {
+        lmSetupLight();
+        if (gLMode == 0u)
+        {
+            gLSum += vec3(0.0);
+            lmNextLight();
+        }
+        return;
+    }
+    if (gLMode == 1u)
+    {
+        gPending = LM_PENDING_SHADOW;
+        gPendingOrigin = gROrigin;
+        const uint record = gLRecord;
+        if (lmU(record) == LM_LIGHT_SUN)
+        {
+            gPendingDirection = lmV3(record + 1u);
+            gPendingEnd = LM_INF;
+        }
+        else
+        {
+            gPendingDirection = lmV3(record + 1u) - gROrigin;
+            gPendingEnd = kShadowRayEnd;
+        }
+        return;
+    }
+    if (gLi >= gLSamples)
+    {
+        gLSum += gLTotal > 0.0 ? gLUnshadowed * (gLSeen / gLTotal) : vec3(0.0);
+        lmNextLight();
+        return;
+    }
+    lmSampleLight();
+}
+
+// Un pas du ciel du direct (skyLight de lightmap_direct.cpp).
+void lmSkyStep()
+{
+    const uint sky = LM_SKY;
+    if (!gSReady)
+    {
+        gSReady = true;
+        gSi = 0u;
+        gSTotal = vec3(0.0);
+        gSSeen = vec3(0.0);
+        gSUnshadowed = lmV3(sky);
+        if (lmU(sky + 3u) != 0u)
+        {
+            gSUnshadowed += lmSkyEnvironment(gNormal, false);
+        }
+        if (!(gSUnshadowed.x > 0.0 || gSUnshadowed.y > 0.0 || gSUnshadowed.z > 0.0))
+        {
+            gDirect = gLSum + vec3(0.0);
+            gPhase = pc.needIndirect != 0u ? LM_PHASE_PATH : LM_PHASE_FINISH;
+        }
+        return;
+    }
+    if (gSi >= pc.environmentSamples)
+    {
+        vec3 ratio = vec3(0.0);
+        for (int c = 0; c < 3; ++c)
+        {
+            ratio[c] = gSTotal[c] > 0.0 ? gSSeen[c] / gSTotal[c] : 0.0;
+        }
+        gDirect = gLSum + gSUnshadowed * ratio;
+        gPhase = pc.needIndirect != 0u ? LM_PHASE_PATH : LM_PHASE_FINISH;
+        return;
+    }
+    const uint i = gSi;
+    ++gSi;
+    const vec2 uv = lmStratified(i, pc.environmentGrid, pc.environmentGridInv, lmJitter(i, 2u * LM_LIGHT_COUNT));
+    const vec3 direction = lmCosineHemisphere(gNormal, gTangent, gBitangent, uv.x, uv.y);
+    const vec3 radiance = lmSkyRadiance(direction);
+    if (radiance.x > 0.0 || radiance.y > 0.0 || radiance.z > 0.0)
+    {
+        gSTotal += radiance;
+        gPending = LM_PENDING_SKY;
+        gPendingOrigin = gOrigin;
+        gPendingDirection = direction;
+        gPendingEnd = LM_INF;
+        gPendingWeight = radiance;
+    }
+}
+
+void lmEndPath()
+{
+    gSum += gRadiance;
+    const float luminance = 0.2126 * gRadiance.x + 0.7152 * gRadiance.y + 0.0722 * gRadiance.z;
+    const float n = float(gPath + 1u);
+    const float delta = luminance - gMean;
+    gMean += delta / n;
+    gM2 += delta * (luminance - gMean);
+    ++gPath;
+    gPhase = LM_PHASE_PATH;
+}
+
+// Ouvre le chemin gPath (premier segment stratifié) ou termine.
+void lmPathStep()
+{
+    if (gPath >= pc.indirectSamples)
+    {
+        gPhase = LM_PHASE_FINISH;
+        return;
+    }
+    const vec2 jitter = vec2(lmRandom(gPoint, 1u, gPath, 0u), lmRandom(gPoint, 1u, gPath, 1u));
+    const vec2 uv = lmStratified(gPath, pc.indirectGrid, pc.indirectGridInv, jitter);
+    gRayOrigin = gOrigin;
+    gRayDirection = lmCosineHemisphere(gNormal, gTangent, gBitangent, uv.x, uv.y);
+    gThroughput = vec3(1.0);
+    gRadiance = vec3(0.0);
+    gBounce = 1u;
+    gPhase = LM_PHASE_SEGMENT;
+}
+
+// Impact d'un segment (lightmapIndirect de lightmap_indirect.cpp), jusqu'à la NEE.
+void lmSegmentResult(bool found, RtHit hit)
+{
+    if (!found)
+    {
+        if (gBounce > 1u)
+        {
+            gRadiance += gThroughput * lmSkyRadiance(gRayDirection);
+        }
+        lmEndPath();
+        return;
+    }
+    const uint triangle = lmTriangle(hit.primitive);
+    const uint material = lmMaterialOf(triangle);
+    const vec3 p0 = lmV3(triangle);
+    const vec3 p1 = lmV3(triangle + 3u);
+    const vec3 p2 = lmV3(triangle + 6u);
+    const vec3 n = cross(p1 - p0, p2 - p0);
+    const float len = length(n);
+    bool front = false;
+    bool usable = false;
+    vec3 normal = vec3(0.0);
+    if (len > 0.0)
+    {
+        const vec3 unit = n / len;
+        front = dot(unit, gRayDirection) < 0.0;
+        usable = front || lmU(material + 7u) != 0u;
+        normal = front ? unit : -unit;
+    }
+    if (gBounce == 1u)
+    {
+        ++gHits;
+        gUsable += usable ? 1u : 0u;
+        if (pc.bounces == 0u)
+        {
+            lmEndPath();
+            return;
+        }
+    }
+    if (!usable)
+    {
+        lmEndPath();
+        return;
+    }
+    gRadiance += gThroughput * lmV3(material + 3u);
+    if (gBounce > pc.bounces)
+    {
+        lmEndPath();
+        return;
+    }
+    const vec2 uv = hit.barycentrics;
+    gThroughput *= lmAlbedo(triangle, uv);
+    if (!(gThroughput.x > 0.0 || gThroughput.y > 0.0 || gThroughput.z > 0.0))
+    {
+        lmEndPath();
+        return;
+    }
+    const vec3 position = p0 * (1.0 - uv.x - uv.y) + p1 * uv.x + p2 * uv.y;
+    lmStartLights(position, normal, lmOffsetOrigin(position, normal), 1u, 1u, 1.0, gBounce, gPath, 3u, true);
+}
+
+// Après la NEE d'un impact : roulette russe, puis segment suivant.
+void lmNextStep()
+{
+    if (gBounce >= 2u)
+    {
+        const float survival = max(gThroughput.x, max(gThroughput.y, gThroughput.z));
+        if (survival < 1.0)
+        {
+            if (!(lmRandom(gPoint, gBounce, gPath, 2u) < survival))
+            {
+                lmEndPath();
+                return;
+            }
+            gThroughput /= survival;
+        }
+    }
+    vec3 t;
+    vec3 b;
+    lmBasis(gRNormal, t, b);
+    gRayDirection = lmCosineHemisphere(gRNormal, t, b, lmRandom(gPoint, gBounce + 1u, gPath, 0u), lmRandom(gPoint, gBounce + 1u, gPath, 1u));
+    gRayOrigin = gROrigin;
+    ++gBounce;
+    gPhase = LM_PHASE_SEGMENT;
+}
+
+void main()
+{
+    const uint local = gl_GlobalInvocationID.x;
+    if (local >= pc.pointCount)
+    {
+        return;
+    }
+    gPoint = pc.pointBase + local;
+    const vec3 position = lmPoints[2u * local].xyz;
+    const vec3 rawNormal = lmPoints[2u * local + 1u].xyz;
+    const float normalLength = length(rawNormal);
+    if (!(normalLength > 0.0) || isinf(normalLength) || isnan(normalLength) || isinf(position.x) || isnan(position.x) || isinf(position.y) ||
+        isnan(position.y) || isinf(position.z) || isnan(position.z))
+    {
+        // Point sans normale ou non fini : 0 et invalide (lightmapDirect, lightmapIndirect).
+        lmOut[2u * local] = vec4(0.0, 0.0, 0.0, 0.0);
+        lmOut[2u * local + 1u] = vec4(0.0);
+        return;
+    }
+    gNormal = rawNormal / normalLength;
+    gOrigin = lmOffsetOrigin(position, gNormal);
+    lmBasis(gNormal, gTangent, gBitangent);
+    gDirect = vec3(0.0);
+    gSum = vec3(0.0);
+    gMean = 0.0;
+    gM2 = 0.0;
+    gHits = 0u;
+    gUsable = 0u;
+    gPath = 0u;
+    gSReady = false;
+    gThroughput = vec3(1.0);
+    gRadiance = vec3(0.0);
+    lmStartLights(position, gNormal, gOrigin, pc.directSamples, pc.directGrid, pc.directGridInv, 0u, 0u, 0u, false);
+
+    for (uint step = 0u; step < LM_MAX_STEPS; ++step)
+    {
+        if (gPhase == LM_PHASE_FINISH || gPhase == LM_PHASE_DONE)
+        {
+            break;
+        }
+        gPending = LM_PENDING_NONE;
+        if (gPhase == LM_PHASE_LIGHTS)
+        {
+            lmLightsStep();
+        }
+        else if (gPhase == LM_PHASE_SKY)
+        {
+            lmSkyStep();
+        }
+        else if (gPhase == LM_PHASE_PATH)
+        {
+            lmPathStep();
+        }
+        else if (gPhase == LM_PHASE_SEGMENT)
+        {
+            gPending = LM_PENDING_SEGMENT;
+            gPendingOrigin = gRayOrigin;
+            gPendingDirection = gRayDirection;
+            gPendingEnd = LM_INF;
+        }
+        else
+        {
+            lmNextStep();
+        }
+
+        // Le seul appel de chaque parcours (G1155). Bornes du CPU (triangle_bvh.hpp : 0 < t < tMax) dans celles, fermées, de
+        // ray_query.glsl (tMin <= t <= tMax) : tMin = plus petit flottant normal, tMax = le flottant juste en dessous. Sans cela,
+        // un point sur une arête (mur posé sur le sol) touche le sol à t = 0 sur le GPU et pas sur le CPU.
+#if defined(OROSMO_RT_HARDWARE)
+        // Ray queries du pilote : son test de triangle n'est pas celui du CPU ; un rayon qui part exactement sur un plan (bas
+        // d'un mur posé sur le sol) y trouve t ≈ ±1e-7 au lieu de 0. Les touches à moins de 1e-5 × la taille de l'origine
+        // sont ignorées, comme le CPU ignore t = 0 (G1186).
+        const vec3 magnitude = abs(gPendingOrigin);
+        const float tMin = 1e-5 * max(1.0, max(magnitude.x, max(magnitude.y, magnitude.z)));
+#else
+        const float tMin = uintBitsToFloat(0x00800000u);
+#endif
+        const float tMax = isinf(gPendingEnd) || gPendingEnd <= tMin ? gPendingEnd : uintBitsToFloat(floatBitsToUint(gPendingEnd) - 1u);
+        bool visible = true;
+        if (gPending == LM_PENDING_SHADOW || gPending == LM_PENDING_SAMPLE || gPending == LM_PENDING_SKY)
+        {
+            visible = !rtTraceAny(gPendingOrigin, tMin, gPendingDirection, tMax, 0xFFu);
+        }
+        RtHit hit = rtNoHit();
+        bool found = false;
+        if (gPending == LM_PENDING_SEGMENT)
+        {
+            found = rtTraceClosest(gPendingOrigin, tMin, gPendingDirection, tMax, 0xFFu, hit);
+        }
+
+        if (gPending == LM_PENDING_SHADOW)
+        {
+            gLSum += visible ? gLUnshadowed : vec3(0.0);
+            lmNextLight();
+        }
+        else if (gPending == LM_PENDING_SAMPLE)
+        {
+            if (visible)
+            {
+                gLSeen += gPendingWeight.x;
+            }
+        }
+        else if (gPending == LM_PENDING_SKY)
+        {
+            if (visible)
+            {
+                gSSeen += gPendingWeight;
+            }
+        }
+        else if (gPending == LM_PENDING_SEGMENT)
+        {
+            lmSegmentResult(found, hit);
+        }
+    }
+
+    // Sorties (CpuLightmapTracer::bake).
+    vec3 indirect = vec3(0.0);
+    float variance = 0.0;
+    if (pc.bounces > 0u && pc.needIndirect != 0u)
+    {
+        const float count = float(pc.indirectSamples);
+        indirect = gSum / count;
+        variance = pc.indirectSamples > 1u ? max(gM2 / (count - 1.0) / count, 0.0) : gMean * gMean;
+    }
+    const bool valid = gHits == 0u || !(float(gUsable) < pc.backfaceTolerance * float(gHits));
+    const vec3 radiance = pc.bounces > 0u && pc.needIndirect != 0u ? gDirect + indirect : gDirect;
+    lmOut[2u * local] = vec4(radiance, valid ? 1.0 : 0.0);
+    lmOut[2u * local + 1u] = vec4(indirect, variance);
+}

@@ -186,6 +186,20 @@ core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const
                 return makeError(ErrorCode::kInvalidArgument,
                                  "invalid value for --bake-quality (low, medium or high): " + std::string(*text));
         }
+        else if (arg == "--lightmapper") // M10 bis L14
+        {
+            auto text = value();
+            if (!text)
+                return std::unexpected(text.error());
+            if (*text == "cpu")
+                settings.lightmapper = renderer::Lightmapper::kCpu;
+            else if (*text == "gpu")
+                settings.lightmapper = renderer::Lightmapper::kGpu;
+            else if (*text == "auto")
+                settings.lightmapper = renderer::Lightmapper::kAuto;
+            else
+                return makeError(ErrorCode::kInvalidArgument, "invalid value for --lightmapper (cpu, gpu or auto): " + std::string(*text));
+        }
         else if (arg == "--capture")
         {
             auto text = value();
@@ -206,7 +220,7 @@ std::string usage(std::string_view program)
     std::ostringstream out;
     out << "Usage: " << program
         << " [--api vulkan|opengl] [--strict-backend] [--headless] [--size WxH] [--frames N] [--capture DIR] [--capture-frames N]"
-           " [--bake-lighting] [--bake-quality low|medium|high] [--help]\n"
+           " [--bake-lighting] [--bake-quality low|medium|high] [--lightmapper cpu|gpu|auto] [--help]\n"
            "  --api             graphics API (default: Vulkan, falling back to OpenGL if it cannot start)\n"
            "  --strict-backend  no fallback: fail if the requested API cannot start\n"
            "  --headless        no window (off-screen rendering; a GPU is still needed)\n"
@@ -214,7 +228,9 @@ std::string usage(std::string_view program)
            "  --capture DIR     after --capture-frames frames (default 3), write DIR/scene.png and DIR/ui.png, then stop\n"
            "  --bake-lighting   bake the global illumination of the scene into its baked lighting file, then stop\n"
            "  --bake-quality Q  bounces and capture size of the bake: low (2, 16), medium (4, 32, default), high (8, 64);\n"
-           "                    lightmaps: low = Preview, medium = Medium, high = High\n";
+           "                    lightmaps: low = Preview, medium = Medium, high = High\n"
+           "  --lightmapper L   lightmap baker: cpu (default, same bytes everywhere), gpu (compute, falls back to the CPU),\n"
+           "                    auto (the GPU if it can)\n";
     return out.str();
 }
 
@@ -668,12 +684,12 @@ struct Application::Impl
         return {};
     }
 
-    // M10 L7c-7 : lightmaps préparées par `bakeLighting` (s'il y en a), cuites sur le CPU et ajoutées à `data`.
+    // M10 L7c-7 : lightmaps préparées par `bakeLighting` (s'il y en a), cuites (CPU, ou GPU : M10 bis L14) et ajoutées à `data`.
     core::Result<> bakeLightmapsInto(renderer::BakedLighting &data)
     {
         if (!lightmapJob)
             return {};
-        auto baked = detail::runLightmapBake(*lightmapJob);
+        auto baked = detail::runLightmapBake(*lightmapJob, context.get());
         lightmapJob.reset();
         if (!baked)
             return makeError(baked.error().code, "bakeLighting: " + baked.error().message);
@@ -1686,11 +1702,19 @@ renderer::LightmapSettings Application::lightmapSettings() const
     if (!impl_->lightmapSettings || cfg.bakeQualityGiven)
     {
         renderer::LightmapSettings preset = renderer::LightmapSettings::fromQuality(lightmapQuality(cfg.bakeQuality));
-        if (impl_->lightmapSettings) // --bake-quality : le préréglage de l'option, la densité du programme
+        if (impl_->lightmapSettings) // --bake-quality : le préréglage de l'option, la densité et le traceur du programme
+        {
             preset.texelsPerUnit = impl_->lightmapSettings->texelsPerUnit;
+            preset.lightmapper = impl_->lightmapSettings->lightmapper;
+        }
+        if (cfg.lightmapper) // M10 bis L14 : --lightmapper
+            preset.lightmapper = *cfg.lightmapper;
         return preset;
     }
-    return *impl_->lightmapSettings;
+    renderer::LightmapSettings settings = *impl_->lightmapSettings;
+    if (cfg.lightmapper)
+        settings.lightmapper = *cfg.lightmapper;
+    return settings;
 }
 
 renderer::LightmapFeature *Application::lightmaps() noexcept { return impl_->lightmaps; }

@@ -10,6 +10,7 @@
 #include "rhi/backends.hpp"
 #include "support/test_support.hpp"
 
+#include <orosmo/core/log.hpp>
 #include <orosmo/core/time.hpp>
 #include <orosmo/orosmo.hpp>
 #include <orosmo/renderer/baked_lighting.hpp>
@@ -24,7 +25,9 @@
 #include <functional>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -63,7 +66,8 @@ struct ProbeLm : Scene
     using Scene::sunLight;
 };
 
-app::ApplicationSettings settingsLm(rhi::Backend backend, const orosmo::core::IClock *clock, bool bake)
+app::ApplicationSettings settingsLm(rhi::Backend backend, const orosmo::core::IClock *clock, bool bake,
+                                    std::optional<rd::Lightmapper> lightmapper = std::nullopt)
 {
     app::ApplicationSettings s;
     s.title = "m10-l7c7 test";
@@ -79,6 +83,7 @@ app::ApplicationSettings settingsLm(rhi::Backend backend, const orosmo::core::IC
     s.clock = clock;
     s.maxFrameDelta = std::chrono::seconds(2);
     s.bakeLighting = bake;
+    s.lightmapper = lightmapper; // M10 bis L14 : --lightmapper
     return s;
 }
 
@@ -88,7 +93,11 @@ struct DrivenLm
     Game game;
     std::unique_ptr<app::Application> application;
 
-    DrivenLm(rhi::Backend backend, bool bake) : game(settingsLm(backend, &clock, bake)) { game.addScene<ProbeLm>("probe"); }
+    DrivenLm(rhi::Backend backend, bool bake, std::optional<rd::Lightmapper> lightmapper = std::nullopt)
+        : game(settingsLm(backend, &clock, bake, lightmapper))
+    {
+        game.addScene<ProbeLm>("probe");
+    }
     ~DrivenLm() { game.detach(); }
     DrivenLm(const DrivenLm &) = delete;
     DrivenLm &operator=(const DrivenLm &) = delete;
@@ -146,16 +155,29 @@ std::vector<char> bytesOf(const fs::path &file)
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
-// Programme lancé avec --bake-lighting : il tourne jusqu'à l'écriture du fichier, puis s'arrête.
-void bakeWith(rhi::Backend backend, const std::function<void(Scene &)> &scene, const fs::path &file, bool shadows = false)
+// Journal (M10 bis L14 : traceur pris par une cuisson) : nombre de messages qui contiennent `text` écrits après `mark`
+// (`Logger::LastSequence()`).
+std::size_t saidSinceL14(std::uint64_t mark, std::string_view text)
+{
+    std::size_t count = 0;
+    for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(mark))
+        count += record.message.find(text) != std::string::npos ? 1 : 0;
+    return count;
+}
+
+// Programme lancé avec --bake-lighting : il tourne jusqu'à l'écriture du fichier, puis s'arrête. M10 bis L14 : `lightmapper` du
+// programme (`lightmapSettings().lightmapper`) et celui de la ligne de commande (`--lightmapper`, vide : absent).
+void bakeWith(rhi::Backend backend, const std::function<void(Scene &)> &scene, const fs::path &file, bool shadows = false,
+              rd::Lightmapper lightmapper = rd::Lightmapper::kCpu, std::optional<rd::Lightmapper> commandLine = std::nullopt)
 {
     std::error_code ec;
     fs::remove(file, ec);
-    DrivenLm d(backend, true);
+    DrivenLm d(backend, true, commandLine);
     d.game.enableBakedLighting();
     if (shadows)
         d.game.enableShadows();
     quickLightmaps(d.game);
+    d.game.lightmapSettings().lightmapper = lightmapper;
     d.steps().start = scene;
     d.start();
     int frames = 0;
@@ -514,6 +536,57 @@ TEST_SUITE("app/simple/gpu")
             CHECK(d.application->device().validationErrorCount() == 0);
             std::error_code ec;
             fs::remove_all(first.parent_path(), ec);
+        }
+    }
+
+    TEST_CASE("M10bis-L14 the GPU lightmapper through the simple API (lightmapSettings().lightmapper) and --lightmapper : the room "
+              "baked on the GPU is close to the CPU bake, the same bytes at two GPU bakes, --lightmapper wins both ways")
+    {
+        // Trois cuissons par API (le cas doit rester court sous les rasteriseurs logiciels de la CI) ; le CPU par défaut est vérifié
+        // par « M10bis-L14 lightmapper choice… » et par les cas M10-L7c7 (journal « lightmapper cpu »).
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(rhi::toString(backend)));
+            const fs::path gpu = fileFor(backend, "l14_gpu");
+            const fs::path cli = fileFor(backend, "l14_cli");
+            const fs::path cpu = fileFor(backend, "l14_cpu");
+            // Traceur réellement pris : la ligne « Lightmaps baked: …, lightmapper <nom>, … » du journal.
+            const auto bakedWith = [&](const fs::path &file, rd::Lightmapper lightmapper, std::optional<rd::Lightmapper> commandLine)
+            {
+                const std::uint64_t mark = orosmo::core::Logger::LastSequence();
+                bakeWith(backend, [file](Scene &s) { room(s, file.string()); }, file, false, lightmapper, commandLine);
+                return std::pair{saidSinceL14(mark, "lightmapper cpu"), saidSinceL14(mark, "lightmapper gpu")};
+            };
+            using Said = std::pair<std::size_t, std::size_t>;
+            CHECK((bakedWith(gpu, rd::Lightmapper::kGpu, std::nullopt) == Said{0, 1})); // réglage du programme
+            // --lightmapper l'emporte sur le réglage du programme, dans les deux sens.
+            CHECK((bakedWith(cli, rd::Lightmapper::kCpu, rd::Lightmapper::kGpu) == Said{0, 1}));
+            CHECK((bakedWith(cpu, rd::Lightmapper::kGpu, rd::Lightmapper::kCpu) == Said{1, 0}));
+            const std::vector<char> gpuBytes = bytesOf(gpu);
+            CHECK(gpuBytes.size() > 1000);
+            CHECK(gpuBytes == bytesOf(cli)); // mêmes octets à deux cuissons GPU (même machine, G1181)
+            // Sur cette pièce, les demi-flottants du fichier effacent souvent les derniers bits : le fichier du GPU peut être celui
+            // du CPU à l'octet (mesuré sur Intel Arc : identique), sans que ce soit garanti (G1180).
+            MESSAGE(std::string(rhi::toString(backend)), " room : GPU file ", std::string(gpuBytes == bytesOf(cpu) ? "identical to" : "different from"),
+                    " the CPU file");
+            auto a = rd::loadBakedLighting(cpu);
+            auto b = rd::loadBakedLighting(gpu);
+            REQUIRE(a.has_value());
+            REQUIRE(b.has_value());
+            REQUIRE(a->lightmaps.has_value());
+            REQUIRE(b->lightmaps.has_value());
+            REQUIRE(a->lightmaps->texels.size() == b->lightmaps->texels.size());
+            double sumA = 0.0, sumB = 0.0;
+            for (std::size_t i = 0; i < a->lightmaps->texels.size(); ++i)
+            {
+                sumA += rd::lightmapHalfValue(a->lightmaps->texels[i]);
+                sumB += rd::lightmapHalfValue(b->lightmaps->texels[i]);
+            }
+            MESSAGE(std::string(rhi::toString(backend)), " room : texel sum CPU ", sumA, ", GPU ", sumB);
+            CHECK(sumB == doctest::Approx(sumA).epsilon(1e-3));
+            std::error_code ec;
+            fs::remove_all(cpu.parent_path(), ec);
         }
     }
 

@@ -773,6 +773,18 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
             }
             options.cascadeBlend = *blend;
         }
+        else if (matchOption("--lightmapper", value)) // M10 bis L14
+        {
+            if (value && equalsIgnoreCase(*value, "cpu"))
+                options.lightmapper = orosmo::renderer::Lightmapper::kCpu;
+            else if (value && equalsIgnoreCase(*value, "gpu"))
+                options.lightmapper = orosmo::renderer::Lightmapper::kGpu;
+            else if (value && equalsIgnoreCase(*value, "auto"))
+                options.lightmapper = orosmo::renderer::Lightmapper::kAuto;
+            else
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for --lightmapper (expected cpu, gpu or auto)");
+            lightingOptionGiven = "--lightmapper";
+        }
         else if (matchOption("--transparent-shadow", value))
         {
             const auto mode = value ? orosmo::renderer::transparentShadowModeFromName(*value) : std::unexpected(makeError(ErrorCode::kInvalidArgument, "").error());
@@ -897,6 +909,10 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
         {
             return makeError(ErrorCode::kInvalidArgument, "--bake-lighting bakes then quits: it cannot be combined with --capture");
         }
+        if (options.lightmapper && !options.bakeLighting)
+        {
+            return makeError(ErrorCode::kInvalidArgument, "--lightmapper chooses the lightmap baker: it requires --bake-lighting");
+        }
         if (options.bakeLighting && options.lightingEffects.bakedLighting)
         {
             return makeError(ErrorCode::kInvalidArgument,
@@ -978,7 +994,7 @@ void printUsage(std::ostream &out)
         << "              [--instances N] [--gpu-driven off|on] [--debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2] [--freeze-frustum]\n"
         << "              [--shadows off|on] [--shadow-quality low|medium|high] [--soft-shadows off|on] [--contact-shadows off|on] [--cascade-blend F] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk|lighting] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
         << "              [--aa none|fxaa|smaa|taa] [--upscale bilinear|fsr1|taau] [--render-scale S]\n"
-        << "              [--point-shadows|--area-lights|--ssr|--emissive-lighting|--gi|--baked-lighting|--dedicated-shadows|--gi-volumes|--gi-cascades on|off] [--bake-lighting]\n"
+        << "              [--point-shadows|--area-lights|--ssr|--emissive-lighting|--gi|--baked-lighting|--dedicated-shadows|--gi-volumes|--gi-cascades on|off] [--bake-lighting [--lightmapper cpu|gpu|auto]]\n"
         << "              [--headless] [--vsync [on|off]] [--fps-limit N] [--direct-present on|off] [--gpu-timings auto|on|off]\n"
         << "              [--frames-in-flight 1|2|3] [--graph-cache on|off]\n"
         << "              [--capture <dir> [--capture-frames N] [--hover <id>] [--click <id>] [--focus <id>]]\n"
@@ -1042,7 +1058,9 @@ void printUsage(std::ostream &out)
     out << "          --gi-volumes on adds a finer volume of probes over the glowing cube and the sphere (the finest volume wins,\n";
     out << "          blended over half a cell); --gi-cascades on adds probes that follow the camera (both off by default).\n";
     out << "          --bake-lighting bakes the scene (probes, lightmaps) to bin/<build>/baked/m10-lighting.oglight and quits;\n";
-    out << "          --baked-lighting on then reads it. --gpu-timings on prints the GPU time of each pass, median and 10th\n";
+    out << "          --baked-lighting on then reads it. --lightmapper cpu|gpu|auto chooses the lightmap baker (cpu by default, same\n";
+    out << "          bytes everywhere; gpu: compute shader, falls back to the CPU without compute). --gpu-timings on prints the GPU\n";
+    out << "          time of each pass, median and 10th\n";
     out << "          percentile (Perf: pass ...).\n";
     out << "          In a window, keys 1 to 7 toggle the effects; Escape quits. At --capture-frames 120 the light probes are still\n";
     out << "          converging (about 3900 frames here; with --gpu-timings on, Perf: gi updating=0 when done). --fps-limit N\n";
