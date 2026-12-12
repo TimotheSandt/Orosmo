@@ -119,8 +119,6 @@ VkBool32 VKAPI_PTR debugMessengerCallback(VkDebugUtilsMessageSeverityFlagBitsEXT
     return VK_FALSE; // ne pas interrompre l'appel qui a provoqué le message
 }
 
-bool loaderAvailable() noexcept { return volkReady(); }
-
 // ── Création ──────────────────────────────────────────────────────────────
 
 Result<std::unique_ptr<Device>> createVulkanDevice(const DeviceDesc &desc)

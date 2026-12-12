@@ -14,14 +14,6 @@ template <typename T> void put(std::string &key, const T &value)
     static_assert(std::is_trivially_copyable_v<T>);
     key.append(reinterpret_cast<const char *>(&value), sizeof(T));
 }
-template <typename T> void putAll(std::string &key, const std::vector<T> &values)
-{
-    put(key, values.size());
-    for (const T &v : values)
-    {
-        put(key, v);
-    }
-}
 // Les structures du RHI ont des octets de remplissage : on sérialise champ par champ, jamais l'objet entier.
 void putBlend(std::string &key, const rhi::BlendState &b)
 {

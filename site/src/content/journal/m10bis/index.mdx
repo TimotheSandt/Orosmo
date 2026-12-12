@@ -69,6 +69,7 @@ Douze lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6,
 | [L11](/journal/m10bis/l11-ombres-restantes/) *(PR #135, fusionné)* | Fondu entre cascades (*cascade blending*), ombres de contact (*contact shadows*) et cache des cascades qui suit la caméra | `ShadowSettings::cascadeBlend`, `contactShadows` ; `--contact-shadows on`, `--cascade-blend 0.1` | fondu et contact éteints ; cache actif (image identique) |
 | [L12](/journal/m10bis/l12-gi-grilles/) *(PR #148, en relecture)* | Éclairage global à plusieurs grilles : jusqu'à 8 volumes de sondes (le plus fin l'emporte, fondu d'une demi-cellule) et 4 cascades qui suivent la caméra, un seul budget de captures, fichier précalculé à plusieurs volumes | `gi->addVolume(...)`, `gi->setCascades({.count = 3})` ; API simple : `irradianceVolume` répété, `probeCascades()` ; `--gi-volumes on`, `--gi-cascades on` | cascades éteintes ; une grille : image identique |
 | [L13](/journal/m10bis/l13-taau/) *(PR #126, fusionné)* | Mise à l'échelle temporelle maison (TAAU) : historique à la taille de l'écran, gardé quand l'échelle change | `rd::enableTaau(renderer, context)` ou `--upscale taau --render-scale 0.5` | copie bilinéaire |
+| [L16](/journal/m10bis/l16-nettoyage/) *(en relecture)* | Nettoyage : avertissements de clang cherchés sous Linux (0 sur 391 unités), 4 fonctions mortes retirées, dernier `TODO` traité, 43 lignes de GAPS vérifiées et marquées | rien à faire : aucun changement d'API ni d'image | image identique à l'octet |
 
 ## Les lots en images
 
@@ -225,4 +226,4 @@ Le mode `taau` rend la scène à échelle réduite et accumule les images succes
 Le jalon M10 bis se poursuit avec les lots suivants :
 
 - **L9 · Transmission et volume** : fusionné (PR #150, voir plus haut).
-- **L12, L14 à L19** : éclairage global à plusieurs grilles et cascades autour de la caméra (L12), traceur GPU optionnel pour les *lightmaps* (L14), passe de performance et budgets mesurés au repos (L15), nettoyage du code (L16), revue de la documentation et schémas (L17), emballage de la démo (L18) et validation finale (L19).
+- **L12, L14 à L19** : éclairage global à plusieurs grilles et cascades autour de la caméra (L12), traceur GPU optionnel pour les *lightmaps* (L14), passe de performance et budgets mesurés au repos (L15), nettoyage du code (L16, en relecture, voir plus haut), revue de la documentation et schémas (L17), emballage de la démo (L18) et validation finale (L19).

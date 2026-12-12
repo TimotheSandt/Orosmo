@@ -1,0 +1,55 @@
+---
+title: "M10 bis · L16 : nettoyage"
+description: "Lot L16 du jalon M10 bis : avertissements de clang cherchés sous Linux, code mort retiré, dernier TODO traité, liste des manques (GAPS) vérifiée contre le code. Aucun changement d'image."
+jalon: M10 bis
+lot: L16
+libelle: "L16 · Nettoyage"
+ordre: 16
+etat: en relecture
+maj: 2026-12-12
+---
+
+import Mesures from '../../../components/journal/Mesures.astro';
+
+Lot de nettoyage (`chore/M10bis-L16-nettoyage`), en relecture vers `milestone/M10bis`. Il ne change ni l'API, ni le
+comportement, ni l'image : les captures de la démo sont **identiques à l'octet** avant et après.
+
+## Ce qui change
+
+- **Avertissements de clang** (*compiler warnings*). La CI macOS compile avec clang et `-Werror`, mais elle ne voit pas le
+  code propre à Linux ; un lot récent l'avait cassée par un champ privé inutilisé (`-Wunused-private-field`). Il n'y a pas
+  de binaire `clang` sur la machine de développement, mais la bibliothèque de clang (libclang 18) y est : elle a analysé les
+  **391 unités** du dépôt (moteur, tests, démo, vues générées) avec les drapeaux du moteur. Résultat : **0 avertissement**.
+  Un job CI clang sous Linux est proposé à l'auteur (A156), pas ajouté.
+- **Code mort** (*dead code*). Les fonctions que rien n'appelle ont été cherchées dans les fichiers objets (symboles et
+  relocations), puis vérifiées une à une. Quatre fonctions internes ou privées sont retirées (**47 lignes**). Sept fonctions
+  publiques jamais appelées sont seulement listées (A156) : on ne retire pas une API sans l'accord de l'auteur.
+- **Dernier `TODO`**. Il restait un seul marqueur, sur le champ `taskbarVisible` des paramètres de fenêtre, qui n'est lu
+  nulle part. Le marqueur devient un renvoi à la liste des manques ; le choix entre retirer le champ et le brancher est
+  proposé à l'auteur.
+- **Liste des manques** (`docs/GAPS.md`). 43 lignes sont marquées après vérification dans le code : **29 « Traité »**
+  (par exemple la capture Vulkan, les minuteries GPU réelles sous Vulkan, le journal borné, les cycles entre modules), 13
+  « En partie traité » et un doublon. Aucune ligne n'est retirée : leurs numéros sont cités ailleurs.
+
+## Mesures
+
+<Mesures gpu="Intel Arc (Mesa 26.1.6), Linux x64, g++ 13.3" resolution="1280 × 720" methode="captures --headless de la démo release, avant et après le lot" source="docs/STATUS.md, « M10 bis lot L16 »">
+
+| Mesure | Avant | Après |
+| --- | --- | --- |
+| Avertissements de clang (libclang 18, 391 unités) | 0 (1 avec `-Wunused-template`) | 0 |
+| Fonctions mortes internes | 4 | 0 (47 lignes retirées) |
+| `TODO` dans `include`, `src`, `shaders`, `apps`, `tests`, `tools` | 1 | 0 |
+| Lignes de GAPS marquées Traité / En partie traité / doublon | — | 29 / 13 / 1 |
+| `scene.png`, scènes `default` et `lighting`, OpenGL et Vulkan | 4 images | les mêmes 4 images, à l'octet |
+
+</Mesures>
+
+## Limites
+
+- libclang analyse sans compiler : les avertissements produits à l'optimisation ou à l'édition de liens ne sont pas vus
+  (G1190).
+- La recherche du code mort ne voit pas une fonction appelée seulement par un test, ni le code mort à l'intérieur d'une
+  fonction (G1193).
+- Les lignes récentes de GAPS (M10, M10 bis) n'ont été relues que pour leurs renvois et pour les coûts mesurés depuis
+  (G1194).

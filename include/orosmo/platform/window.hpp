@@ -53,7 +53,7 @@ struct WindowParameters
     int windowedWidth = 800, windowedHeight = 600;
     int windowedPosX = 100, windowedPosY = 100;
 
-    bool taskbarVisible = true; // TODO
+    bool taskbarVisible = true; // Pas encore lu : la barre des tâches de Windows suit le mode sans bordure (G26, A156).
 };
 
 class Window

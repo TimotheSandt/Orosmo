@@ -614,7 +614,5 @@ class VulkanDevice final : public Device
 Result<std::unique_ptr<Device>> createVulkanDevice(const DeviceDesc &desc);
 // Attributs de fenêtre exigés par le backend (GLFW_CLIENT_API = GLFW_NO_API).
 void applyWindowHints(const DeviceDesc &desc);
-// Vrai si le chargeur Vulkan (volk) est présent sur cette machine (sans créer de périphérique).
-bool loaderAvailable() noexcept;
 
 } // namespace orosmo::rhi::vk

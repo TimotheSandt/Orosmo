@@ -657,16 +657,6 @@ bool GiFeature::cascadesActive() const noexcept
     return cascadeSettings_.count > 0 && compute_ && (settings_.dynamicUpdates || cascadeSettings_.keepWithBakedData);
 }
 
-std::uint32_t GiFeature::totalProbes() const noexcept
-{
-    std::uint32_t total = 0;
-    for (const Grid &grid : grids_)
-    {
-        total += grid.probeCount();
-    }
-    return total;
-}
-
 const GiFeature::Grid *GiFeature::findVolume(VolumeId id) const noexcept
 {
     const auto found = std::ranges::find_if(grids_, [id](const Grid &g) { return !g.cascade && g.id == id; });
