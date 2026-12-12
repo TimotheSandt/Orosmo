@@ -12,8 +12,10 @@
 // (mêmes fonctions que le traceur CPU) et lues dans le tampon de la scène.
 //
 // Règle de G1155 : `rtTraceAny` et `rtTraceClosest` ne sont appelées qu'à un seul endroit. La boucle principale est une machine à
-// états : chaque tour fait un pas (préparer une lumière, tirer un échantillon, ouvrir un chemin…) et au plus un rayon. Boucles à
-// borne constante qui sortent par `break`, sans `continue` (lavapipe de Mesa 25.2, G1176).
+// états : chaque tour fait un pas (préparer une lumière, tirer un échantillon, ouvrir un chemin…) et au plus un rayon. Boucles
+// bornées qui sortent par `break`, sans `continue` (lavapipe de Mesa 25.2, G1176) ; la boucle principale est bornée par
+// `pc.maxSteps`, le nombre exact de tours au pire plus une marge (lightmapGpuStepBound, revue de la PR #152, G1182) : un point
+// qui l'atteint sort invalide, avec une variance de -1 que le CPU compte.
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
@@ -52,6 +54,7 @@ layout(push_constant) uniform LmPush
     float indirectGridInv;
     uint environmentGrid;
     float environmentGridInv;
+    uint maxSteps; // tours au plus de la boucle par point (lightmapGpuStepBound + marge, calculé sur CPU)
 } pc;
 
 // ── Lecture de la scène ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -97,7 +100,6 @@ const float kShadowRayEnd = 0.9999;
 #define LM_INF uintBitsToFloat(0x7F800000u)
 #define LM_ALMOST_ONE uintBitsToFloat(0x3F7FFFFFu) // 0x1.fffffep-1
 #define LM_MAX_POLYGON 20u                       // kAreaLightMaxVertices + 4
-#define LM_MAX_STEPS 0x7FFFFFFFu                 // borne constante de la machine à états (jamais atteinte : sortie par break)
 
 // ── Outils de lightmap_sampling.hpp ─────────────────────────────────────────────────────────────────────────────────────
 float lmSinSmall(float x)
@@ -937,7 +939,9 @@ void main()
     gRadiance = vec3(0.0);
     lmStartLights(position, gNormal, gOrigin, pc.directSamples, pc.directGrid, pc.directGridInv, 0u, 0u, 0u, false);
 
-    for (uint step = 0u; step < LM_MAX_STEPS; ++step)
+    // Borne réaliste (revue de la PR #152) : le nombre exact de tours au pire, plus une marge (lightmapGpuStepBound). Chaque tour
+    // fait avancer un compteur ; si la borne est atteinte malgré tout (scène corrompue, NaN, erreur), le point sort invalide.
+    for (uint step = 0u; step < pc.maxSteps; ++step)
     {
         if (gPhase == LM_PHASE_FINISH || gPhase == LM_PHASE_DONE)
         {
@@ -1016,6 +1020,14 @@ void main()
         {
             lmSegmentResult(found, hit);
         }
+    }
+
+    if (gPhase != LM_PHASE_FINISH && gPhase != LM_PHASE_DONE)
+    {
+        // Borne atteinte : 0, invalide, et variance -1 (jamais négative sinon) pour que le CPU le voie et le compte.
+        lmOut[2u * local] = vec4(0.0);
+        lmOut[2u * local + 1u] = vec4(0.0, 0.0, 0.0, -1.0);
+        return;
     }
 
     // Sorties (CpuLightmapTracer::bake).

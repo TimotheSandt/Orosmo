@@ -49,7 +49,7 @@ constexpr std::uint32_t kKindSun = 2;
 constexpr std::uint32_t kKindRect = 3;
 constexpr std::uint32_t kKindDisk = 4;
 
-// Push constants de lightmap_trace.comp (LmPush), 64 octets.
+// Push constants de lightmap_trace.comp (LmPush), 68 octets.
 struct Push
 {
     std::uint32_t pointBase = 0;
@@ -68,8 +68,9 @@ struct Push
     float indirectGridInv = 1.0f;
     std::uint32_t environmentGrid = 1;
     float environmentGridInv = 1.0f;
+    std::uint32_t maxSteps = 0; // borne de la boucle par point (lightmapGpuStepBound + marge)
 };
-static_assert(sizeof(Push) == 64, "LmPush : 64 octets");
+static_assert(sizeof(Push) == 68, "LmPush : 68 octets");
 
 struct Words
 {
@@ -492,6 +493,12 @@ core::Result<> GpuLightmapTracer::bake(const LightmapScene &scene, std::span<con
     push.indirectGridInv = 1.0f / static_cast<float>(push.indirectGrid);
     push.environmentGrid = gridOf(settings.environmentSamples);
     push.environmentGridInv = 1.0f / static_cast<float>(push.environmentGrid);
+    push.maxSteps = desc_.maxSteps != 0 ? desc_.maxSteps
+                                        : static_cast<std::uint32_t>(std::min<std::uint64_t>(
+                                              lightmapGpuStepBound(lights, settings, needIndirect) + kLightmapGpuStepMargin,
+                                              std::numeric_limits<std::uint32_t>::max()));
+    stats_.maxSteps = push.maxSteps;
+    std::uint64_t limited = 0;
 
     const auto traceStart = std::chrono::steady_clock::now();
     std::vector<glm::vec4> staged(std::size_t{chunk} * 2u);
@@ -530,8 +537,15 @@ core::Result<> GpuLightmapTracer::bake(const LightmapScene &scene, std::span<con
         for (std::uint32_t i = 0; i < count; ++i)
         {
             const std::size_t at = base + i;
-            const glm::vec4 &radiance = staged[2u * i];
-            const glm::vec4 &indirect = staged[2u * i + 1u];
+            glm::vec4 radiance = staged[2u * i];
+            glm::vec4 indirect = staged[2u * i + 1u];
+            if (indirect.w < 0.0f)
+            {
+                // Point arrêté par la borne de la boucle (variance -1 : jamais négative sinon) : 0 et invalide.
+                ++limited;
+                radiance = glm::vec4(0.0f);
+                indirect = glm::vec4(0.0f);
+            }
             targets.radiance[at] = glm::vec3(radiance);
             if (!targets.validity.empty())
             {
@@ -549,7 +563,22 @@ core::Result<> GpuLightmapTracer::bake(const LightmapScene &scene, std::span<con
         ++stats_.dispatches;
     }
     stats_.traceMs += millisecondsSince(traceStart);
+    stats_.stepLimitPoints += limited;
+    if (limited > 0)
+    {
+        LOG_WARNING("lightmaps: GPU lightmapper: ", limited, " point(s) reached the shader step bound (", push.maxSteps,
+                    " steps) and were marked invalid");
+    }
     return {};
+}
+
+std::uint64_t lightmapGpuStepBound(std::uint64_t lights, const LightmapSettings &settings, bool needIndirect) noexcept
+{
+    const std::uint64_t direct = lights * (std::uint64_t{settings.directSamples} + 2u) + 1u;
+    const std::uint64_t sky = std::uint64_t{settings.environmentSamples} + 2u;
+    const std::uint64_t bounces = settings.bounces;
+    const std::uint64_t path = 1u + (bounces + 1u) + bounces * (3u * lights + 2u);
+    return direct + sky + (needIndirect ? std::uint64_t{settings.indirectSamples} * path + 1u : 0u);
 }
 
 LightmapTracerChoice makeLightmapTracer(const LightmapSettings &settings, RenderContext *context, core::TaskSystem *tasks,

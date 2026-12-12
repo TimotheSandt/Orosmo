@@ -13,6 +13,7 @@
 #include "renderer/repo_paths.hpp"
 #include "rhi/gpu_fixture.hpp"
 
+#include <orosmo/core/log.hpp>
 #include <orosmo/core/tasks.hpp>
 #include <orosmo/renderer/lightmap_gpu_tracer.hpp>
 #include <orosmo/renderer/render_context.hpp>
@@ -396,6 +397,8 @@ void compareReferenceScenes(Gpu &gpu, const std::string &label)
         CHECK(gap.fraction() >= kSamePathFraction);
         CHECK(gap.bias <= kSamePathBias);
     }
+    // Borne de la boucle du shader (revue de la PR #152) : jamais atteinte sur les scènes de référence.
+    CHECK(tracer->stats().stepLimitPoints == 0u);
     gpu->waitIdle();
     gpu.expectNoValidationErrors();
 }
@@ -452,8 +455,103 @@ TEST_SUITE("lightmap/tracer")
     }
 }
 
+TEST_SUITE("lightmap/tracer")
+{
+    TEST_CASE("M10bis-L14 GPU lightmapper step bound: exact count of the shader loop turns, by phase")
+    {
+        rd::LightmapSettings settings;
+        settings.directSamples = 16;
+        settings.environmentSamples = 8;
+        settings.indirectSamples = 32;
+        settings.bounces = 3;
+        // Direct 5 × (16 + 2) + 1 = 91 ; ciel 8 + 2 = 10 ; chemins 32 × (1 + 4 + 3 × (3 × 5 + 2)) + 1 = 32 × 56 + 1 = 1793.
+        CHECK(rd::lightmapGpuStepBound(5, settings, true) == 91u + 10u + 1793u);
+        CHECK(rd::lightmapGpuStepBound(5, settings, false) == 91u + 10u);
+        // Sans lumière ni rebond : un tour de fin des lumières, le ciel, et deux tours par chemin (ouverture, segment).
+        settings.bounces = 0;
+        CHECK(rd::lightmapGpuStepBound(0, settings, true) == 1u + 10u + 32u * 2u + 1u);
+        // Réglages maximaux de validate (65 536 échantillons, 16 rebonds) : la borne et sa marge tiennent sur 32 bits pour 64
+        // lumières (au-delà, le traceur pousse 2^32 - 1).
+        settings.directSamples = 65536;
+        settings.environmentSamples = 65536;
+        settings.indirectSamples = 65536;
+        settings.bounces = 16;
+        CHECK(rd::lightmapGpuStepBound(64, settings, true) + rd::kLightmapGpuStepMargin < std::numeric_limits<std::uint32_t>::max());
+    }
+}
+
 TEST_SUITE("renderer/lightmap/gpu-tracer")
 {
+    TEST_CASE("M10bis-L14 GPU lightmapper step bound: exact bound, default and no bound give the same bytes; a short bound stops "
+              "points, marks them invalid and the CPU counts them")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            SKIP_TEST_IF_NULL(gpu.device.get(), "GPU device");
+            auto context = contextOf(*gpu);
+            struct Case
+            {
+                const char *name;
+                rd::LightmapScene scene;
+                std::vector<rd::LightmapSurfacePoint> points;
+                rd::LightmapSettings settings;
+            };
+            rd::LightmapSettings direct = paths(16, 0);
+            direct.directSamples = 32;
+            direct.environmentSamples = 32;
+            std::vector<Case> cases;
+            cases.push_back({"5 lights and sky, direct", checksumScene(), checksumPoints(), direct});
+            cases.push_back({"5 lights and sky, 3 bounces (NEE at each hit)", checksumScene(), checksumPoints(), paths(8, 3)});
+            cases.push_back({"Cornell box, 3 bounces", cornellBox(), cornellPoints(8), paths(64, 3)});
+            for (const Case &c : cases)
+            {
+                CAPTURE(std::string(c.name));
+                const std::uint64_t bound = rd::lightmapGpuStepBound(c.scene.lights.size(), c.settings, true);
+                REQUIRE(bound < std::numeric_limits<std::uint32_t>::max());
+                auto byDefault = gpuTracer(*context);
+                auto exact = gpuTracer(*context, {.maxSteps = static_cast<std::uint32_t>(bound)});
+                auto unbounded = gpuTracer(*context, {.maxSteps = std::numeric_limits<std::uint32_t>::max()});
+                const Outputs a = bakeAll(*byDefault, c.scene, c.points, c.settings);
+                const Outputs b = bakeAll(*exact, c.scene, c.points, c.settings);
+                const Outputs u = bakeAll(*unbounded, c.scene, c.points, c.settings);
+                CHECK(byDefault->stats().maxSteps == bound + rd::kLightmapGpuStepMargin);
+                CHECK(sameBytes(a, b));
+                CHECK(sameBytes(a, u));
+                CHECK(byDefault->stats().stepLimitPoints == 0u);
+                CHECK(exact->stats().stepLimitPoints == 0u);
+                CHECK(unbounded->stats().stepLimitPoints == 0u);
+                MESSAGE(std::string(c.name), ": bound ", bound, " steps per point (pushed ", byDefault->stats().maxSteps, "), same bytes");
+            }
+
+            // Borne trop courte (4 tours) : chaque point s'arrête, sort à 0 et invalide ; le CPU les compte et le dit.
+            const Case &c = cases[2];
+            auto shortBound = gpuTracer(*context, {.maxSteps = 4});
+            // Le journal regroupe les messages identiques (`repetition`) : compter les répétitions, pas les messages nouveaux.
+            const auto timesWarned = []
+            {
+                std::size_t times = 0;
+                for (const core::Logger::Record &record : core::Logger::RecordsSince(0))
+                    times += record.message.find("reached the shader step bound") != std::string::npos ? record.repetition : 0;
+                return times;
+            };
+            const std::size_t warnedBefore = timesWarned();
+            const Outputs s = bakeAll(*shortBound, c.scene, c.points, c.settings);
+            CHECK(shortBound->stats().stepLimitPoints == c.points.size());
+            for (std::size_t i = 0; i < c.points.size(); ++i)
+            {
+                CAPTURE(i);
+                CHECK(s.validity[i] == 0);
+                CHECK((s.radiance[i] == glm::vec3(0.0f)));
+                CHECK((s.indirect[i] == glm::vec3(0.0f)));
+                CHECK(s.variance[i] == 0.0f);
+            }
+            CHECK(timesWarned() == warnedBefore + 1u);
+            gpu->waitIdle();
+            gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("M10bis-L14 GPU lightmapper vs CPU on reference scenes (software BVH, OpenGL and Vulkan): direct, white furnace, emissive "
               "panel, Cornell box, textures, validity, points on an edge")
     {

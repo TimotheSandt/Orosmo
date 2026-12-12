@@ -458,13 +458,18 @@ ce que `tools/check_deterministic_math.py` interdit dans ce dossier.
   (`lightmap_lights.hpp`), pour que le GPU n'ait pas à les refaire autrement.
 - **Shader** : un thread par point (`local_size_x = 64`). Machine à états : phases lumières, ciel, chemin, segment, suivant ;
   chaque tour de boucle prépare au plus un rayon, tracé par **le** seul appel à `rtTraceAny` ou à `rtTraceClosest` (le pilote
-  copierait la fonction de parcours à chaque appel : règle de G1155). Boucles à borne constante qui sortent par `break`, sans
-  `continue` (lavapipe de Mesa 25.2, G1176). Bornes des rayons : celles du CPU (0 < t < tMax) dans l'intervalle fermé de
+  copierait la fonction de parcours à chaque appel : règle de G1155). Boucles bornées qui sortent par `break`, sans
+  `continue` (lavapipe de Mesa 25.2, G1176). La boucle principale s'arrête au plus tard après `maxSteps` tours (constante
+  poussée) : le nombre exact de tours au pire pour un point (`lightmapGpuStepBound` : lumières × (échantillons + 2) + 1 pour
+  le direct, échantillons du ciel + 2, et par chemin 1 + (rebonds + 1) + rebonds × (3 × lumières + 2)), plus 64. Un point qui
+  l'atteint (scène corrompue, NaN, erreur du shader) sort à 0 et invalide au lieu de faire tourner le GPU jusqu'au délai de
+  garde du pilote (*TDR*) ; le CPU le compte (`stepLimitPoints`) et l'écrit au journal. Bornes des rayons : celles du CPU (0 < t < tMax) dans l'intervalle fermé de
   `ray_query.glsl` (plus petit flottant normal, flottant juste sous tMax) ; en voie matérielle, 1e-5 × la taille de l'origine,
   le test de triangle du pilote n'étant pas celui du CPU (sans cela, les texels au pied d'un mur posé sur le sol devenaient
   invalides).
 - **Lots** : au plus `raysPerDispatch` rayons par envoi (rayons d'un point estimés d'après les réglages) ; constantes poussées de
-  64 octets (premier point, nombre, réglages, graine, strates) ; sorties `vec4` (radiance et validité, indirect et variance).
+  68 octets (premier point, nombre, réglages, graine, strates, borne de la boucle) ; sorties `vec4` (radiance et validité,
+  indirect et variance ; variance -1 pour un point arrêté par la borne).
 - **Écart au CPU** : 8,5e-7 relatif au plus par point sur les scènes de référence (Intel Arc ; llvmpipe et lavapipe de Mesa 25.2.8 ;
   OpenGL, Vulkan logiciel et matériel). Seuils des tests : 1e-4 pour 99 % des points.
 

@@ -46,6 +46,18 @@ inline constexpr std::uint32_t kLightmapGpuBindings = kRayTracingBindingCount + 
 // capacités simulées).
 bool gpuLightmapperSupported(const rhi::Capabilities &caps) noexcept;
 
+// Borne de la boucle du shader (revue de la PR #152) : nombre exact de tours de la machine à états de lightmap_trace.comp pour
+// un point, au pire (chaque tour fait avancer un compteur : lumière, échantillon, chemin ou rebond). `lights` lumières :
+//   direct  L × (directSamples + 2) + 1   (préparation, échantillons, somme de chaque lumière ; fin des lumières)
+//   ciel    environmentSamples + 2        (préparation, échantillons, somme)
+//   chemins indirectSamples × (1 + (bounces + 1) + bounces × (3 L + 2)) + 1 si `needIndirect` (ouverture, segments, NEE d'un
+//           échantillon par lumière et roulette à chaque impact ; fin des chemins), sinon 0.
+// Le traceur pousse cette borne plus `kLightmapGpuStepMargin` (au plus 2^32 - 1) : un point qui l'atteint (scène corrompue, NaN
+// qui bloquerait une phase, erreur du shader) s'arrête au lieu de tourner jusqu'au délai de garde du pilote (TDR), et sort
+// invalide ; le CPU le voit (`GpuLightmapTracerStats::stepLimitPoints`, avertissement au journal).
+std::uint64_t lightmapGpuStepBound(std::uint64_t lights, const LightmapSettings &settings, bool needIndirect) noexcept;
+inline constexpr std::uint64_t kLightmapGpuStepMargin = 64;
+
 // Traceur choisi (pur) : kCpu -> kCpu ; kGpu et kAuto -> kGpu si `caps` (non nul) le permet, sinon kCpu.
 Lightmapper chooseLightmapper(Lightmapper wanted, const rhi::Capabilities *caps) noexcept;
 
@@ -55,6 +67,9 @@ struct GpuLightmapTracerDesc
     bool allowHardware = true;
     // Rayons estimés par lot (un envoi au GPU) : borne la durée d'un dispatch. Au moins 64 points par lot.
     std::uint64_t raysPerDispatch = std::uint64_t{1} << 22;
+    // Tours au plus de la boucle du shader par point ; 0 : `lightmapGpuStepBound` + `kLightmapGpuStepMargin` (tests : borne
+    // exacte, borne trop courte, ou 2^32 - 1, l'ancienne boucle sans borne réaliste).
+    std::uint32_t maxSteps = 0;
 };
 
 // Bilan cumulé des appels à `bake` depuis la création ou `resetStats` (journal, tests, mesures). `bakeLightmaps` appelle le
@@ -67,6 +82,8 @@ struct GpuLightmapTracerStats
     std::uint64_t sceneBytes = 0;                    // tampon de la scène (lumières, matériaux, triangles, textures ; dernier appel)
     double buildMs = 0.0;                            // CPU : scène de rayons (BVH ou BLAS), tampon de la scène, programme
     double traceMs = 0.0;                            // envoi, calcul et lecture des lots (horloge du CPU)
+    std::uint32_t maxSteps = 0;                      // borne de la boucle du shader poussée (dernier appel)
+    std::uint64_t stepLimitPoints = 0;               // points arrêtés par cette borne, rendus invalides (0 attendu)
 };
 
 class GpuLightmapTracer final : public LightmapTracer

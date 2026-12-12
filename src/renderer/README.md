@@ -763,10 +763,13 @@ défaut : son fichier est le même à l'octet sur toutes les plateformes (règle
   à moins de 1e-5 × la taille de l'origine sont ignorées (le test de triangle du pilote n'est pas celui du CPU). Écart mesuré au
   CPU : 8,5e-7 relatif au plus par point (G1180).
 - **Un seul appel de chaque fonction de tracé** (règle de G1155) : une machine à états (lumières, ciel, chemin, segment) fait un
-  tour de boucle par rayon ; boucles à borne constante qui sortent par `break` (lavapipe de Mesa 25.2, G1176).
+  tour de boucle par rayon ; boucles bornées qui sortent par `break` (lavapipe de Mesa 25.2, G1176). La boucle principale est
+  bornée par `maxSteps` (constante poussée) : `lightmapGpuStepBound`, le nombre exact de tours au pire pour un point, plus
+  `kLightmapGpuStepMargin` (64). Un point qui l'atteint sort à 0 et invalide (variance -1 dans le tampon) ; le CPU le compte
+  (`GpuLightmapTracerStats::stepLimitPoints`) et l'écrit au journal (revue de la PR #152, G1182).
 - **Liaisons** : un programme à part (groupe 0) : les 4 d'EXT-03 (0 à 3), la scène (4, un tableau de mots : en-tête, ciel,
-  lumières, matériaux, textures, triangles de 64 octets, texels), les points (5) et les sorties (6) ; constantes poussées de 64
-  octets (lot, réglages, graine, strates).
+  lumières, matériaux, textures, triangles de 64 octets, texels), les points (5) et les sorties (6) ; constantes poussées de 68
+  octets (lot, réglages, graine, strates, borne de la boucle).
 - **Lots** : au plus `raysPerDispatch` rayons (4 194 304) par envoi, de 64 à 1 048 576 points ; chaque lot est attendu et relu.
 - **Choix** (`makeLightmapTracer`) : `kCpu` → CPU ; `kGpu` → GPU si possible, sinon CPU avec un avertissement (la raison) ;
   `kAuto` → pareil, message d'information. `Application` (`--bake-lighting`, `orosmo bake`) le prend dans les réglages
