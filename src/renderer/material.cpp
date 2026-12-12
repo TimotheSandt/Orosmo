@@ -29,10 +29,14 @@ struct ParamsBlock
     glm::vec4 clearcoat; // facteur, rugosité, échelle de la normale du vernis
     glm::vec4 sheen;     // couleur, rugosité
     glm::vec4 parallax;  // profondeur, couches de face, couches en vue rasante
+    // M10 bis L9 (après les 128 octets de L8, inchangés ; déclarés par la seule variante transmissive)
+    glm::vec4 transmission; // facteur, ior, épaisseur, distance d'atténuation (0 : infinie)
+    glm::vec4 attenuation;  // couleur d'atténuation (linéaire)
 };
 static_assert(offsetof(ParamsBlock, emissive) == 16 && offsetof(ParamsBlock, params) == 32);
 static_assert(offsetof(ParamsBlock, alpha) == 48 && offsetof(ParamsBlock, flags) == 64);
 static_assert(offsetof(ParamsBlock, clearcoat) == 80 && offsetof(ParamsBlock, sheen) == 96 && offsetof(ParamsBlock, parallax) == 112);
+static_assert(offsetof(ParamsBlock, transmission) == 128 && offsetof(ParamsBlock, attenuation) == 144);
 static_assert(sizeof(ParamsBlock) == PbrMaterial::kParamsBlockSize);
 
 ParamsBlock packParams(const PbrParams &p, std::uint32_t features)
@@ -46,6 +50,8 @@ ParamsBlock packParams(const PbrParams &p, std::uint32_t features)
     block.clearcoat = glm::vec4(p.clearcoat, p.clearcoatRoughness, p.clearcoatNormalScale, 0.0f);
     block.sheen = glm::vec4(p.sheenColor, p.sheenRoughness);
     block.parallax = glm::vec4(p.heightScale, static_cast<float>(p.parallaxMinSteps), static_cast<float>(p.parallaxMaxSteps), 0.0f);
+    block.transmission = glm::vec4(p.transmission, p.ior, p.thickness, p.attenuationDistance);
+    block.attenuation = glm::vec4(p.attenuationColor, 0.0f);
     return block;
 }
 
@@ -57,6 +63,15 @@ core::Result<> checkParams(const PbrParams &p, const std::string &name)
     {
         return makeError(ErrorCode::kInvalidArgument, "PbrMaterial: parallax needs a finite heightScale >= 0 and 1 <= parallaxMinSteps <= "
                                                       "parallaxMaxSteps <= 256 (" + name + ")");
+    }
+    // M10 bis L9 : bornes de Khronos (KHR_materials_transmission, volume, ior).
+    const glm::vec3 &c = p.attenuationColor;
+    const auto unit = [](float x) { return std::isfinite(x) && x >= 0.0f && x <= 1.0f; };
+    if (!unit(p.transmission) || !std::isfinite(p.ior) || p.ior < 1.0f || !std::isfinite(p.thickness) || p.thickness < 0.0f ||
+        !std::isfinite(p.attenuationDistance) || p.attenuationDistance < 0.0f || !unit(c.r) || !unit(c.g) || !unit(c.b))
+    {
+        return makeError(ErrorCode::kInvalidArgument, "PbrMaterial: transmission needs transmission in [0, 1], ior >= 1, thickness >= 0, "
+                                                      "attenuationDistance >= 0 (0: infinite) and attenuationColor in [0, 1] (" + name + ")");
     }
     return {};
 }
@@ -98,6 +113,10 @@ std::vector<Define> pbrDefines(std::uint32_t features)
         {kPbrParallax, "OROSMO_PBR_PARALLAX"},
         {kPbrClearcoatRoughnessPacked, "OROSMO_PBR_CLEARCOAT_ROUGHNESS_PACKED"},
         {kPbrSheenRoughnessPacked, "OROSMO_PBR_SHEEN_ROUGHNESS_PACKED"},
+        // M10 bis L9
+        {kPbrTransmission, "OROSMO_PBR_TRANSMISSION"},
+        {kPbrTransmissionMap, "OROSMO_PBR_TRANSMISSION_MAP"},
+        {kPbrThicknessMap, "OROSMO_PBR_THICKNESS_MAP"},
     };
     std::vector<Define> out;
     for (const auto &[bit, name] : kNames)
@@ -126,7 +145,13 @@ std::uint32_t pbrSampledTextureCount(std::uint32_t f, const std::vector<Define> 
     {
         count += on(kPbrSheenColorMap) + on(kPbrSheenRoughnessMap);
     }
-    return count + on(kPbrParallax);
+    count += on(kPbrParallax);
+    if ((f & kPbrTransmission) != 0)
+    {
+        // M10 bis L9 : la copie de la scène (groupe 0), puis la carte de la liaison 15 (une seule pour la transmission et l'épaisseur).
+        count += 1u + ((f & (kPbrTransmissionMap | kPbrThicknessMap)) != 0 ? 1u : 0u);
+    }
+    return count;
 }
 
 PbrTextureFit fitPbrTextureLimit(std::uint32_t features, const std::vector<Define> &extraDefines, std::uint32_t limit)
@@ -195,6 +220,17 @@ std::uint32_t PbrMaterialDesc::features() const noexcept
         }
     }
     f |= has(PbrMap::kHeight) ? kPbrParallax : 0u;
+    if (transmission && !unlit)
+    {
+        // M10 bis L9 : transmission (R) et épaisseur (G) à la liaison 15 : la même texture, ou une seule des deux. Deux textures
+        // différentes : celle de la transmission est gardée (PbrMaterial::create prévient, G1162).
+        f |= kPbrTransmission;
+        f |= has(PbrMap::kTransmission) ? kPbrTransmissionMap : 0u;
+        if (has(PbrMap::kThickness) && (!has(PbrMap::kTransmission) || same(PbrMap::kTransmission, PbrMap::kThickness)))
+        {
+            f |= kPbrThicknessMap;
+        }
+    }
     if (blend == BlendMode::kMask || blend == BlendMode::kMaskA2C)
     {
         f |= kPbrAlphaMask;
@@ -252,6 +288,16 @@ core::Result<std::shared_ptr<PbrMaterial>> PbrMaterial::create(rhi::Device &devi
     {
         return std::unexpected(r.error());
     }
+    if ((material->features_ & kPbrTransmission) != 0 && (material->features_ & kPbrThicknessMap) == 0)
+    {
+        const auto &maps = material->desc_.maps;
+        const auto &thickness = maps[static_cast<std::size_t>(PbrMap::kThickness)];
+        if (thickness && thickness->valid())
+        {
+            LOG_WARNING("PbrMaterial '", material->desc_.name, "': the thickness map differs from the transmission map, both use binding 15: "
+                        "the thickness map is ignored (thicknessFactor alone ; G1162)");
+        }
+    }
     const ParamsBlock block = packParams(material->desc_.params, material->features_);
     rhi::BufferDesc bd;
     bd.size = sizeof(ParamsBlock);
@@ -283,8 +329,20 @@ core::Result<> PbrMaterial::buildGroup(const ShadowFeature *shadows)
                                 .sampler = texture->sampler()});
     }
     // M10 bis L8 : cartes des extensions, liées seulement si données (aucune entrée de plus pour un matériau sans extension).
+    // M10 bis L9 : la liaison 15 reçoit la carte que la variante lit (transmission, sinon épaisseur), une seule fois.
+    const std::size_t transmissionMap = static_cast<std::size_t>(PbrMap::kTransmission);
+    const std::size_t thicknessMap = static_cast<std::size_t>(PbrMap::kThickness);
     for (std::size_t i = kPbrCoreMapCount; i < kPbrMapCount; ++i)
     {
+        if (i == transmissionMap || i == thicknessMap)
+        {
+            const bool wanted = i == transmissionMap ? (features_ & kPbrTransmissionMap) != 0
+                                                     : (features_ & kPbrThicknessMap) != 0 && (features_ & kPbrTransmissionMap) == 0;
+            if (!wanted)
+            {
+                continue;
+            }
+        }
         if (const auto &texture = desc_.maps[i]; texture && texture->valid())
         {
             desc.entries.push_back({.binding = pbrMapBinding(static_cast<PbrMap>(i)), .type = rhi::BindingType::kSampledTexture,

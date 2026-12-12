@@ -36,6 +36,8 @@ import l6Avant from '../../../assets/journal/m10bis/l6-smaa-avant.webp';
 import l6Apres from '../../../assets/journal/m10bis/l6-smaa-apres.webp';
 import l8Avant from '../../../assets/journal/m10bis/l8-vernis-tissu-avant.webp';
 import l8Apres from '../../../assets/journal/m10bis/l8-vernis-tissu-apres.webp';
+import l9Avant from '../../../assets/journal/m10bis/l9-verre-avant.webp';
+import l9Apres from '../../../assets/journal/m10bis/l9-verre-apres.webp';
 import l10Avant from '../../../assets/journal/m10bis/l10-instances-normales-avant.webp';
 import l10Apres from '../../../assets/journal/m10bis/l10-instances-normales-apres.webp';
 import l11Avant from '../../../assets/journal/m10bis/l11-contact-avant.webp';
@@ -55,13 +57,14 @@ Douze lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6,
 | --- | --- | --- | --- |
 | [L1](/journal/m10bis/l1-ray-queries/) *(PR #96, fusionné)* | Ray tracing matériel (*ray queries*, BLAS et TLAS) depuis un shader de calcul ou de fragment sous Vulkan | `DeviceDesc::enableRayQuery`, puis `Capabilities::rayQuery` ; dans le shader, `#extension GL_EXT_ray_query` | éteint |
 | [L2](/journal/m10bis/l2-profondeur-flou/) *(PR #101, fusionné)* | Profondeur de champ (*depth of field*) physique et flou de mouvement (*motion blur*) par objet | `rd::addCameraEffects(renderer, *post)`, puis `setEnabled(true)` | éteint |
-| [L3](/journal/m10bis/l3-materiaux-gltf/) *(PR #97, fusionné)* | Lecture, export et compilation des matériaux glTF avancés (*clearcoat*, *sheen*, *transmission*, *volume*, *ior*), parallaxe et `emissiveLighting` en fichier d'objet | `as::loadGltf(...)` ou clés `material.*` dans `*.object.json` | données seules (rendu en L8, fusionné, et L9) |
+| [L3](/journal/m10bis/l3-materiaux-gltf/) *(PR #97, fusionné)* | Lecture, export et compilation des matériaux glTF avancés (*clearcoat*, *sheen*, *transmission*, *volume*, *ior*), parallaxe et `emissiveLighting` en fichier d'objet | `as::loadGltf(...)` ou clés `material.*` dans `*.object.json` | données seules (rendu en L8 et L9) |
 | [L4](/journal/m10bis/l4-resolution-dynamique/) *(PR #102, fusionné)* | Résolution dynamique (*dynamic resolution*) pilotée par le temps GPU, sans oscillation | `rd::DynamicResolution::create({...})`, `beginFrame` / `endFrame` | éteint (échelle 1,0) |
 | [L4b](/journal/m10bis/l4b-fsr1/) *(PR #118, fusionné)* | Mise à l'échelle AMD FSR1 (EASU + RCAS) pour des contours nets à échelle réduite | `enableFsr1(renderer, context)` | copie bilinéaire |
 | [L5](/journal/m10bis/l5-transparence-oit/) *(PR #125, fusionné)* | Transparence indépendante de l'ordre (*weighted blended OIT*) : plusieurs vitres qui se croisent donnent la même image quel que soit l'ordre de dessin, pour les objets déposés dans `TransparentFeature` (les modèles glTF `BLEND` dessinés par `drawMesh` y passeront avec L9) | `renderer.setTransparencyMode(rd::TransparencyMode::kWeightedBlended)` ou `game.setTransparencyMode(TransparencyMode::WeightedBlended)` | tri (`kSorted`) |
 | [L6](/journal/m10bis/l6-smaa-cone/) *(PR #100, fusionné)* | SMAA complet (diagonales, coins, seuil guidé par la profondeur) et tri en cône des projecteurs en *forward+* | `aa.select(rd::AntiAliasingMode::kSmaa)` ou `--aa smaa` ; cône automatique | anticrénelage éteint ; cône toujours actif |
 | [L7](/journal/m10bis/l7-trace-logiciel/) *(PR #124, fusionné)* | Tracé de rayons logiciel sur GPU (BVH partagée avec les *lightmaps*), `ray_query.glsl` matériel ou logiciel, `RayTracingScene` | `rd::RayTracingScene::create(device, {.fallback = ...})` avec `kSoftware`, `kDisable` ou `kCustom` ; guide d'addon | rien n'est branché (brique pour les addons) |
 | [L8](/journal/m10bis/l8-vernis-tissu-parallaxe/) *(PR #132, fusionné)* | Rendu du vernis (*clearcoat*), du reflet de tissu (*sheen*) et du relief simulé (*parallax occlusion mapping*) | glTF `KHR_materials_clearcoat` / `sheen`, clés `material.*` des `*.object.json`, `rd::PbrMaterialDesc` | rien ne change sans l'extension |
+| [L9](/journal/m10bis/l9-transmission/) *(en relecture)* | Rendu du verre : transmission, volume et indice de réfraction par réfraction en espace écran (copie de la scène opaque avec mips) ; matériaux PBR transparents dans l'OIT | glTF `KHR_materials_transmission` / `volume` / `ior`, clés `material.transmission`, `volume`, `ior` des `*.object.json`, `rd::PbrMaterialDesc::transmission` | rien ne change sans verre (ni copie ni passe) |
 | [L10](/journal/m10bis/l10-instances/) *(PR #138, fusionné)* | Les objets instanciés (culling CPU ou GPU) écrivent les AOV et leurs vecteurs de mouvement, reçoivent GI et *forward+*, suivent les vues de debug | automatique ; `VisibilityOptions::motionFrame` pour le mouvement propre ; `--aa taa` avec `--instances` | image inchangée sans AOV |
 | [L11](/journal/m10bis/l11-ombres-restantes/) *(PR #135, fusionné)* | Fondu entre cascades (*cascade blending*), ombres de contact (*contact shadows*) et cache des cascades qui suit la caméra | `ShadowSettings::cascadeBlend`, `contactShadows` ; `--contact-shadows on`, `--cascade-blend 0.1` | fondu et contact éteints ; cache actif (image identique) |
 | [L13](/journal/m10bis/l13-taau/) *(PR #126, fusionné)* | Mise à l'échelle temporelle maison (TAAU) : historique à la taille de l'écran, gardé quand l'échelle change | `rd::enableTaau(renderer, context)` ou `--upscale taau --render-scale 0.5` | copie bilinéaire |
@@ -156,6 +159,21 @@ Le vernis ajoute une couche brillante aux reflets nets par-dessus la surface ; l
   Lot L8 : sphère rouge mate, puis vernie et en velours (Vulkan, 384 × 384).
 </Comparaison>
 
+### L9 · Le verre
+
+Un matériau transmissif laisse voir la scène derrière lui, déviée par l'indice de réfraction et l'épaisseur, teintée par l'absorption et floutée par la rugosité. [Lire la page du lot L9](/journal/m10bis/l9-transmission/).
+
+<Comparaison
+  avant={l9Avant}
+  apres={l9Apres}
+  altAvant="Un mur en damier coloré et, devant, une sphère opaque gris bleuté."
+  altApres="La même sphère en verre : le damier est visible à travers elle, agrandi et dévié."
+  avantNom="Sphère opaque"
+  apresNom="Sphère de verre"
+>
+  Lot L9 : sphère opaque, puis en verre (ior 1,5), même caméra (Vulkan, 384 × 384).
+</Comparaison>
+
 ### L10 · Les instances écrivent les AOV
 
 Les objets instanciés sont maintenant dessinés comme des maillages seuls : mêmes sorties auxiliaires, vecteurs de mouvement exacts, GI et *forward+*, vues de debug. Le TAA et le flou de mouvement les prennent donc en compte. [Lire la page du lot L10](/journal/m10bis/l10-instances/).
@@ -205,5 +223,5 @@ Le mode `taau` rend la scène à échelle réduite et accumule les images succes
 
 Le jalon M10 bis se poursuit avec les lots suivants :
 
-- **L9 · Transmission et volume** : rendu du verre et des matériaux translucides avec réfraction en espace écran (*screen-space refraction*) et absorption dans l'épaisseur.
+- **L9 · Transmission et volume** : en relecture (voir plus haut).
 - **L12, L14 à L19** : éclairage global à plusieurs grilles et cascades autour de la caméra (L12), traceur GPU optionnel pour les *lightmaps* (L14), passe de performance et budgets mesurés au repos (L15), nettoyage du code (L16), revue de la documentation et schémas (L17), emballage de la démo (L18) et validation finale (L19).

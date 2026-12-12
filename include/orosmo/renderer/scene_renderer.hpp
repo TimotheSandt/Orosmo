@@ -24,6 +24,7 @@
 #include "orosmo/renderer/render_graph.hpp"
 #include "orosmo/renderer/render_target.hpp"
 #include "orosmo/renderer/shader_library.hpp"
+#include "orosmo/renderer/transmission.hpp"
 #include "orosmo/renderer/upscaling.hpp"
 #include "orosmo/rhi/device.hpp"
 
@@ -178,10 +179,26 @@ class SceneRenderer
 
     // REN-40 (M10 bis L5) : rendu des objets mélangés (oit.hpp). kSorted (défaut) : tri par objet, image inchangée ;
     // kWeightedBlended : OIT pondéré, indépendant de l'ordre. Lu par `TransparentFeature` à chaque dépôt (`submit`), donc pour
-    // l'image en cours si l'appel précède les dépôts. Les maillages mélangés dessinés par `drawMesh` (matériaux PBR, glTF BLEND)
-    // ne sont pas concernés (dessinés dans la passe de scène, sans tri : G1101).
+    // l'image en cours si l'appel précède les dépôts. M10 bis L9 (G1101) : en kWeightedBlended, un maillage à matériau PBR
+    // mélangé (`Mesh::material()` de mode kBlend ou kPremultiplied, glTF BLEND d'un `RenderModel`) dessiné par `drawMesh` est
+    // confié à la `TransparentFeature` enregistrée (accumulé avec ses dépôts) ; sans elle, ou en kSorted, il reste dans la passe de
+    // scène, sans tri, comme avant.
     void setTransparencyMode(TransparencyMode mode) noexcept { transparencyMode_ = mode; }
     TransparencyMode transparencyMode() const noexcept { return transparencyMode_; }
+
+    // M10 bis L9 (REN-12c, REN-38) : transmission. Un dessin dont le mode lit la scène (`BlendModeState::readsSceneColor`,
+    // kTransmission : matériau PBR transmissif, `PbrMaterial::blend()`) n'est pas joué par la passe « scene » : après elle, la passe
+    // « transmission.copy » recopie la couleur de la scène opaque dans une texture gardée avec sa chaîne de mips (liée à la
+    // liaison `kTransmissionColorBinding` du groupe 0), puis la passe « transmission » joue ces dessins (test de profondeur sans
+    // écriture), avant les passes des plugins (transparents, OIT, post-traitements). Sans tel dessin dans l'image, aucune des deux
+    // passes n'existe, la texture n'est pas créée et le groupe 0 ne change pas : image et coût inchangés.
+    // Dessins transmissifs de la dernière image (0 : passes absentes).
+    std::uint32_t transmissionDrawCount() const noexcept { return transmissionDraws_; }
+    // Copie de la scène de la dernière image qui en a eu une (nulle avant) : taille de rendu, format de la couleur, mips complets.
+    rhi::TextureHandle transmissionColor() const noexcept { return transmissionColor_; }
+    // M10 bis L9 : programme PBR du matériau avec les définitions de l'image en cours (celles de `drawMesh`) et `extraDefines` en
+    // plus (ex. OROSMO_OIT pour l'accumulation de TransparentFeature). Entre beginFrame et endFrame.
+    core::Result<std::shared_ptr<ShaderProgram>> pbrProgram(std::uint32_t features, const std::vector<Define> &extraDefines);
 
     // ── Plugins de rendu (REN-01) ───────────────────────────────────────────────────────────────────────────────────
     // Enregistre un plugin : ses passes sont ajoutées au graphe à chaque `endFrame`, dans l'ordre d'enregistrement. Refusé
@@ -327,6 +344,8 @@ class SceneRenderer
         std::uint32_t instanceCount = 1;
         std::uint64_t vertexOffset = 0; // octets, depuis le début des lignes de debug de l'image (dans l'anneau)
         bool debugLines = false;
+        bool transmission = false; // M10 bis L9 : joué par la passe « transmission » (après la copie de la scène), pas par « scene »
+        float distance2 = 0.0f;    // M10 bis L9 : carré de la distance du maillage à la caméra (tri arrière -> avant des transmissifs)
         SceneDrawCallback custom; // dessin externe (drawCustom) : tout le reste est ignoré
     };
 
@@ -355,7 +374,10 @@ class SceneRenderer
     core::Result<> uploadFrameRing();
     // Format de la couleur de la cible de l'image en cours (celui de beginFrame, même si setSceneColorFormat a changé depuis).
     rhi::Format frameColorFormat() const noexcept { return sceneTarget_.valid() ? sceneTarget_.info().colorFormats[0] : sceneColorFormat_; }
-    core::Result<> playDraws(rhi::CommandEncoder &encoder, bool prepass = false);
+    core::Result<> playDraws(rhi::CommandEncoder &encoder, bool prepass = false, bool transmission = false);
+    // M10 bis L9 : copie de la scène (avec mips) à la taille de rendu et au format de la couleur ; recréée si l'un change.
+    core::Result<> ensureTransmissionColor(rhi::Extent2D size, rhi::Format format);
+    core::Result<> copyTransmissionColor(RenderPassContext &ctx, RgTexture sceneColor);
     core::Result<> updateFrameData();
     core::Result<> ensureHistory(RenderTarget &target, bool &fresh);
     core::Result<> buildGraph(const UpscaleTarget &output, bool hadHistory);
@@ -444,6 +466,7 @@ class SceneRenderer
         bool scaledFrame = false;
         bool history = false;
         bool previousHistory = false;
+        bool transmission = false; // M10 bis L9 : passes « transmission.copy » et « transmission »
         std::vector<std::optional<std::uint64_t>> signatures; // une par plugin, dans l'ordre d'enregistrement
         bool operator==(const GraphKey &) const = default;
     };
@@ -550,6 +573,13 @@ class SceneRenderer
     bool resetHistoryNextFrame_ = false;
     JitterMode jitterMode_ = JitterMode::kAuto;
     TransparencyMode transparencyMode_ = TransparencyMode::kSorted; // REN-40
+    // M10 bis L9 : transmission (copie de la scène gardée, son échantillonneur trilinéaire, dessins de la dernière image).
+    rhi::TextureHandle transmissionColor_;
+    rhi::Extent2D transmissionSize_{};
+    rhi::Format transmissionFormat_ = rhi::Format::kRGBA8Unorm;
+    rhi::SamplerHandle transmissionSampler_;
+    std::uint32_t transmissionDraws_ = 0;
+    bool transmissionThisFrame_ = false;
     std::uint32_t jitterSequenceLength_ = 16;
     std::uint32_t jitterIndex_ = 0;
     std::uint32_t jitterLengthInUse_ = 16;

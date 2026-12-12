@@ -1,5 +1,5 @@
-// M10 bis L8 (REN-12b) : les réglages de matériau des fichiers d'objet (`material.clearcoat`, `material.sheen`,
-// `material.parallax`, posés par M10 bis L3) atteignent le rendu, par l'API simple (`Scene::object`) : forme (sphère, plan) et
+// M10 bis L8 (REN-12b) et L9 (REN-12c, transmission et volume) : les réglages de matériau des fichiers d'objet (`material.clearcoat`, `material.sheen`,
+// `material.parallax`, puis `material.transmission`, `volume` et `ior`, posés par M10 bis L3) atteignent le rendu, par l'API simple (`Scene::object`) : forme (sphère, plan) et
 // maillage glTF, depuis les sources (JSON) et depuis le `.asset` compilé. GPU (headless) : OpenGL et Vulkan.
 #include <doctest/doctest.h>
 
@@ -22,7 +22,9 @@
 #include <fstream>
 #include <functional>
 #include <memory>
+#include <algorithm>
 #include <utility>
+#include <vector>
 #include <string>
 
 using namespace oro;
@@ -342,5 +344,95 @@ TEST_SUITE("app/simple/gpu")
             CHECK(ab > 20);
             CHECK(difference(bAfterA, onlyB) <= 1);
         }
+    }
+
+    // M10 bis L9 : `material.transmission`, `volume` et `ior` d'un fichier d'objet atteignent l'image (forme et maillage glTF,
+    // JSON et .asset). Une sphère de verre au-dessus d'un sol rayé montre le sol déplacé ; transmission 0 = l'image d'une sphère
+    // ordinaire, au bit près, sans passe de transmission dans le graphe.
+    TEST_CASE("M10bis-L9 material.transmission, volume and ior of object files reach the picture (shape and mesh, JSON and .asset)")
+    {
+        REQUIRE_GPU_ALLOWED();
+        tests::TempDir dir{"m10bis_l9_gpu"};
+        const std::filesystem::path root = dir.path / "assets";
+        const std::filesystem::path out = dir.path / "bin" / "assets";
+        std::filesystem::create_directories(root / "props");
+        const auto write = [&](const std::string &file, const std::string &text) { std::ofstream(root / file, std::ios::binary) << text; };
+        REQUIRE(orosmo::assets::saveGltf(blueBall(), root / "props" / "ball.glb").has_value());
+        orosmo::renderer::Image stripes;
+        stripes.width = stripes.height = 64;
+        for (std::uint32_t y = 0; y < 64; ++y)
+            for (std::uint32_t x = 0; x < 64; ++x)
+            {
+                const bool on = (x / 4) % 2 == 0;
+                stripes.rgba.insert(stripes.rgba.end(), {std::uint8_t(on ? 240 : 20), std::uint8_t(on ? 200 : 40), std::uint8_t(on ? 40 : 160), 255});
+            }
+        REQUIRE(orosmo::renderer::savePng(stripes, root / "props" / "stripes.png").has_value());
+        write("props/floor.object.json", R"({"version":1,"shape":"plane","scale":[3,3,3],"material":{"texture":"stripes.png"}})");
+        write("props/glass.object.json",
+              R"({"version":1,"shape":"sphere","material":{"tint":[1,1,1,1],"transmission":{"factor":1},"volume":{"thicknessFactor":0.5},"ior":1.5}})");
+        write("props/tinted.object.json",
+              R"({"version":1,"shape":"sphere","material":{"tint":[1,1,1,1],"transmission":{"factor":1},"volume":{"thicknessFactor":0.5,"attenuationDistance":0.3,"attenuationColor":[0.2,0.9,0.3]},"ior":1.3}})");
+        write("props/zero.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1],"transmission":{"factor":0}}})");
+        write("props/plain.object.json", R"({"version":1,"shape":"sphere","material":{"tint":[0.8,0.1,0.1,1]}})");
+        write("props/glassball.object.json", R"({"version":1,"mesh":"ball.glb","material":{"transmission":{"factor":1},"volume":{"thicknessFactor":0.4},"ior":1.5}})");
+        write("props/ball.object.json", R"({"version":1,"mesh":"ball.glb"})");
+        orosmo::assets::BuildOptions options;
+        options.root = root;
+        options.out = out;
+        options.compile.texture.uastcLevel = 0;
+        options.compile.texture.zstd = false;
+        const orosmo::assets::BuildReport report = tests::valueOf(orosmo::assets::buildAssets(options));
+        for (const auto &failure : report.failures)
+            MESSAGE(failure.file, ": ", failure.error.message);
+        REQUIRE(report.ok());
+
+        const auto hasPass = [](const std::vector<std::string> &order, const std::string &name)
+        { return std::find(order.begin(), order.end(), name) != order.end(); };
+        for (const rhi::Backend backend : tests::backendsToRun())
+            for (const AssetFiles files : {AssetFiles::Sources, AssetFiles::Compiled})
+            {
+                CAPTURE(rhi::toString(backend));
+                CAPTURE(static_cast<int>(files));
+                // Une image : le sol rayé et `object` (sphère de rayon 0,25 à 0,35 m au-dessus du sol), vus d'en haut.
+                const auto shoot = [&](const char *object, bool transmissive)
+                {
+                    DrivenL8 h(backend);
+                    h.game.setAssetFiles(files).setAssetDirectory(files == AssetFiles::Sources ? root : out);
+                    Entity made{};
+                    h.game.data<StepsL8>().start = [&](Scene &scene) {
+                        ProbeL8 &s = static_cast<ProbeL8 &>(scene);
+                        s.placeCamera({0.0f, 1.8f, 0.5f}, {0.0f, 0.0f, 0.0f});
+                        s.sunLight({-0.3f, -1.0f, -0.4f});
+                        s.ambientLight(0.3f);
+                        REQUIRE(s.object("props/floor").exists());
+                        made = s.object(object);
+                        made.setPosition({0.0, 0.35, 0.0});
+                        made.setScale(0.5f);
+                    };
+                    h.start();
+                    REQUIRE(h.game.error().empty());
+                    REQUIRE(made.exists());
+                    auto image = h.picture();
+                    dump(image, std::string(rhi::toString(backend)) + "-l9-" + std::string(object).substr(6) + (files == AssetFiles::Sources ? "-src" : "-asset"));
+                    CHECK(h.application->device().validationErrorCount() == 0);
+                    const auto order = h.application->scene().renderGraph().executionOrder();
+                    CHECK(hasPass(order, "transmission") == transmissive);
+                    CHECK(hasPass(order, "transmission.copy") == transmissive);
+                    CHECK(h.application->scene().transmissionDrawCount() == (transmissive ? 1u : 0u));
+                    return image;
+                };
+                const auto plain = shoot("props/plain", false);
+                CHECK(difference(shoot("props/zero", false), plain) == 0);
+                const auto glass = shoot("props/glass", true);
+                const auto tinted = shoot("props/tinted", true);
+                const auto ball = shoot("props/ball", false);
+                const auto glassBall = shoot("props/glassball", true);
+                const int dGlass = difference(glass, plain), dTint = difference(tinted, glass), dBall = difference(glassBall, ball);
+                MESSAGE(std::string(rhi::toString(backend)), std::string(files == AssetFiles::Sources ? " (JSON)" : " (.asset)"), ": glass vs plain ", dGlass,
+                        "/255, tinted vs glass ", dTint, "/255, glass ball vs ball ", dBall, "/255");
+                CHECK(dGlass > 20);
+                CHECK(dTint > 20);
+                CHECK(dBall > 20);
+            }
     }
 }

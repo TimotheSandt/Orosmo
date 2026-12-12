@@ -1,6 +1,6 @@
 ---
 title: "Matériaux PBR"
-description: "Créer un PbrMaterial (couleur, métal, rugosité, normale, occlusion, émission), vernis, tissu et parallaxe, ses variantes de shader et ses instances."
+description: "Créer un PbrMaterial (couleur, métal, rugosité, normale, occlusion, émission), vernis, tissu, parallaxe, transmission et volume (verre), ses variantes de shader et ses instances."
 sidebar:
   order: 2
   label: Matériaux PBR
@@ -69,18 +69,22 @@ position, normale, uv, tangente (w = signe de la bitangente), couleur. Si vous p
 | `kSheenColor` | 12 | couleur du tissu | `TextureRole::kColor` (sRGB) |
 | `kSheenRoughness` | 13 | A = rugosité du tissu | `TextureRole::kData` |
 | `kHeight` | 14 | R = hauteur (1 surface, 0 fond) | `TextureRole::kData` |
+| `kTransmission` | 15 | R = part transmise | `TextureRole::kData` |
+| `kThickness` | 15 | G = épaisseur (même texture que `kTransmission`) | `TextureRole::kData` |
 
-La liaison 5 porte le bloc de paramètres ; 6 à 8 sont réservées aux ombres. Les six dernières cartes ne sont liées que si
-l'extension est active (voir [Vernis, tissu et parallaxe](#vernis-tissu-et-parallaxe)). Une texture de couleur chargée en linéaire
+La liaison 5 porte le bloc de paramètres ; 6 à 8 sont réservées aux ombres. Les huit dernières cartes ne sont liées que si
+l'extension est active (voir [Vernis, tissu et parallaxe](#vernis-tissu-et-parallaxe) et
+[Transmission et volume](#transmission-et-volume-verre)) ; transmission et épaisseur partagent la liaison 15. Une texture de couleur chargée en linéaire
 (ou une carte de données en sRGB) ne provoque aucune erreur : l'image est seulement fausse.
 
 | Option (`PbrMaterialDesc`) | Type | Défaut | Effet |
 |---|---|---|---|
 | `name` | `std::string` | `"material"` | Nom (journal, debug). |
 | `params` | `PbrParams` | voir ci-dessous | Facteurs du matériau. |
-| `maps` | `array<shared_ptr<const Texture>, 11>` | vides | Cartes ; vide = texture neutre (cartes de base) ou pas de carte (extensions). |
+| `maps` | `array<shared_ptr<const Texture>, 13>` | vides | Cartes ; vide = texture neutre (cartes de base) ou pas de carte (extensions). |
 | `clearcoat` | `bool` | `false` | Active le vernis (variante `OROSMO_PBR_CLEARCOAT`). |
 | `sheen` | `bool` | `false` | Active le tissu (variante `OROSMO_PBR_SHEEN`). |
+| `transmission` | `bool` | `false` | Active la transmission (verre, variante `OROSMO_PBR_TRANSMISSION`, mode `kTransmission`). |
 | `blend` | `BlendMode` | `kOpaque` | `kOpaque`, `kMask` ou `kBlend` (modes alpha de glTF). |
 | `doubleSided` | `bool` | `false` | Normale retournée sur les faces arrière. Pensez à `mesh.setCullMode(rhi::CullMode::kNone)`. |
 | `unlit` | `bool` | `false` | Couleur de base seule, sans éclairage. |
@@ -101,6 +105,11 @@ l'extension est active (voir [Vernis, tissu et parallaxe](#vernis-tissu-et-paral
 | `sheenRoughness` | `float` | `0` | Rugosité du tissu (0,05 au moins dans le shader). |
 | `heightScale` | `float` | `0.02` | Profondeur de la parallaxe, en unités de texture. |
 | `parallaxMinSteps`, `parallaxMaxSteps` | `uint32_t` | `8`, `32` | Pas de la recherche, de face et en vue rasante (1 à 256). |
+| `transmission` | `float` | `0` | Part de lumière qui traverse la surface (`transmissionFactor`, 0 à 1). |
+| `ior` | `float` | `1.5` | Indice de réfraction (*IOR*, 1 au moins ; eau 1,33, verre 1,5, diamant 2,4). |
+| `thickness` | `float` | `0` | Épaisseur traversée, en mètres de l'objet (`thicknessFactor` ; 0 = paroi mince, sans déviation). |
+| `attenuationDistance` | `float` | `0` | Distance où la lumière garde `attenuationColor` (0 = pas d'absorption). |
+| `attenuationColor` | `glm::vec3` | `(1, 1, 1)` | Couleur du verre dans la masse (Beer-Lambert). |
 
 Les valeurs par défaut sont celles de glTF (métal 1, rugosité 1) : un matériau créé sans réglage ressemble à du métal brut.
 
@@ -218,6 +227,61 @@ la parallaxe, et l'écrit une fois dans le journal ; `rd::fitPbrTextureLimit` do
 rugosité qui est la même texture que la carte de vernis (ou de couleur du tissu), comme dans les exemples de Khronos,
 n'est comptée et liée qu'une fois.
 
+## Transmission et volume (verre)
+
+Verre, eau, plastique clair : la lumière **traverse** la surface. Noms de glTF : `KHR_materials_transmission`
+(*transmission*), `KHR_materials_volume` (*thickness*, *attenuation*) et `KHR_materials_ior` (*IOR*) ; dans Blender,
+*Transmission* et *IOR* du Principled BSDF. Un modèle glTF qui les porte les reçoit tout seul ; un fichier d'objet les
+règle par `material.transmission`, `material.volume` et `material.ior` ([Objets et groupes](/guides/contenus/objets-et-groupes/)).
+
+![Une sphère devant un mur en damier : opaque, puis en verre (le damier vu à travers est agrandi et dévié), en verre teinté bleu, en verre dépoli (flou).](../../../../assets/captures/materiaux-transmission.webp)
+
+```cpp
+rd::PbrMaterialDesc desc;
+desc.name = "verre";
+desc.transmission = true;                        // variante OROSMO_PBR_TRANSMISSION, mode kTransmission
+desc.params.baseColorFactor = {1, 1, 1, 1};
+desc.params.metallic = 0.0f;
+desc.params.roughness = 0.05f;                   // 0 = net ; plus rugueux = verre dépoli (image floue)
+desc.params.transmission = 1.0f;                 // toute la lumière non réfléchie traverse
+desc.params.ior = 1.5f;                          // verre
+desc.params.thickness = 0.3f;                    // 30 cm de verre dans l'axe de la vue : décale l'image
+desc.params.attenuationColor = {0.3f, 0.9f, 0.4f};
+desc.params.attenuationDistance = 0.5f;          // vert après 50 cm de verre
+auto glass = rd::PbrMaterial::create(device, desc, *defaults);
+mesh.setMaterial(*glass);                        // le renderer lit blend() == kTransmission
+```
+
+Adapté de [`tests/renderer/transmission_tests.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/tests/renderer/transmission_tests.cpp).
+
+**Comment ça marche** (*screen-space refraction*, comme Filament et le visualiseur de Khronos) : après les objets opaques,
+le renderer copie l'image de la scène dans une texture avec ses mips (passe `transmission.copy`), puis dessine les verres,
+du plus loin au plus proche (passe `transmission`). Pour chaque pixel du verre, le shader suit le rayon réfracté
+(`refract`, loi de Snell) sur l'épaisseur donnée, projette son point de sortie à l'écran et lit la copie à cet endroit ; plus
+le verre est rugueux, plus le mip lu est flou. La couleur du volume suit la loi de Beer-Lambert : `couleur^(distance /
+attenuationDistance)`. La réflexion de la surface reste celle d'un diélectrique (F0 = 0,04).
+
+Sans matériau transmissif dans l'image, ni la copie ni la passe n'existent : l'image et son coût sont ceux d'avant.
+Une transmission de 0 donne exactement l'image d'un matériau ordinaire.
+
+Mesures indicatives (Intel Arc intégré, Mesa, GPU partagé ; 1024 × 1024, une plaque de verre qui couvre l'image ; image
+entière, le plus court de plusieurs images) :
+
+| Image | OpenGL | Vulkan |
+|---|---|---|
+| sphère opaque | 0,58 ms | 0,64 ms |
+| sphère de verre (copie, mips, passe) | 1,01 ms | 1,38 ms |
+| verre dépoli | 0,99 ms | 1,36 ms |
+
+Sans verre à l'écran, rien de tout cela n'est payé. La copie avec ses mips coûte une texture de la taille de l'image (plus
+un tiers), gardée tant que la taille ne change pas.
+
+**Limites** (le verre de l'écran n'est pas un tracé de rayons) : le verre ne montre que les objets **opaques** derrière lui,
+pas un autre verre ni les transparents ; un rayon qui sort de l'image lit le bord ; l'épaisseur est un réglage, pas celle de
+l'objet ; les lumières vues à travers le verre ne font pas de reflet transmis ; l'ombre d'un verre est celle d'un objet
+mélangé (pleine si son alpha vaut 1). Les cartes `kTransmission` (R) et `kThickness` (G) doivent être la même texture,
+comme dans les exemples de Khronos : sinon l'épaisseur vient du seul facteur (avertissement dans le journal).
+
 ## Métal sans environnement
 
 Une lumière ambiante n'éclaire que la part diffuse : `couleur × (1 − métal) × occlusion`. Un métal pur (`metallic = 1`,
@@ -265,8 +329,8 @@ avant son prochain dessin. `RenderModel::rebuildMaterials` le fait pour un modè
 ## Limites
 
 - Les variantes sont des macros de préprocesseur compilées une par une : le RHI n'a pas de constantes de spécialisation.
-- Pas encore de transmission ni de volume (verre : M10 bis L9). Le reflet de tissu utilise une approximation de son albédo (écart ≤ 0,04 avec l'intégrale, 0,032 mesuré) ; la parallaxe n'a ni ombre propre ni silhouette.
-- Pas de réglage de vernis, de tissu ni de parallaxe dans l'API simple (`Entity`) : seulement par fichier d'objet ou glTF.
+- Le verre ne réfracte que la scène opaque : pas de réfraction entre deux verres, ni des transparents dessinés après lui ; l'épaisseur est un réglage, pas l'épaisseur réelle de l'objet ; les lumières vues à travers le verre ne font pas de reflet transmis. Le reflet de tissu utilise une approximation de son albédo (écart ≤ 0,04 avec l'intégrale, 0,032 mesuré) ; la parallaxe n'a ni ombre propre ni silhouette.
+- Pas de réglage de vernis, de tissu, de parallaxe ni de transmission dans l'API simple (`Entity`) : seulement par fichier d'objet ou glTF.
 - Les objets instanciés (`InstanceRenderer`, `ObjectSet`) et le rendu piloté par le GPU n'utilisent pas `PbrMaterial`.
 - Un seul jeu d'UV ; tangentes calculées par triangle ; les primitives glTF transparentes ne sont pas triées.
 - Le `Mesh` ne garde pas son matériau : détruire le matériau rend le dessin invalide sans erreur à l'appel.

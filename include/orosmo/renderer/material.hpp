@@ -13,6 +13,12 @@
 // déclarées seulement par les variantes qui les lisent : un matériau sans ces extensions a la même variante, les mêmes liaisons et
 // la même image qu'avant. Canaux partagés comme glTF : rugosité du vernis dans G de sa carte, rugosité du tissu dans A de sa
 // couleur (une seule liaison quand c'est la même texture). Budget de textures (A139 Q4) : `fitPbrTextureLimit`.
+//
+// M10 bis L9 (REN-12c, REN-38) : transmission (KHR_materials_transmission), volume (KHR_materials_volume) et indice de réfraction
+// (KHR_materials_ior). La carte de transmission (R) et celle d'épaisseur (G) partagent la liaison 15 (A150 a) : la même texture
+// (comme les exemples de Khronos) ou une seule des deux. Un matériau transmissif est dessiné après la copie de la scène opaque
+// (`blend()` vaut kTransmission ; passe « transmission » de SceneRenderer) ; il lit la copie à la liaison 12 du groupe 0
+// (`kTransmissionColorBinding`, transmission.hpp). Sans `transmission`, rien ne change (mêmes bits, même variante, même image).
 #pragma once
 
 #include "orosmo/core/error.hpp"
@@ -53,15 +59,20 @@ enum class PbrMap : std::uint8_t
     kSheenColor,         // sheenColorTexture : RGB, sRGB (A = rugosité si c'est aussi kSheenRoughness)
     kSheenRoughness,     // sheenRoughnessTexture : A
     kHeight,             // carte de hauteur de la parallaxe : R (1 = surface) ; fichiers d'objet et API seulement (A139 Q3)
+    // M10 bis L9 : liaison 15 pour les deux (même texture, ou une seule des deux ; deux textures différentes : l'épaisseur est
+    // ignorée avec un avertissement, G1162).
+    kTransmission, // transmissionTexture : R
+    kThickness,    // thicknessTexture : G
 };
-inline constexpr std::size_t kPbrMapCount = 11;
+inline constexpr std::size_t kPbrMapCount = 13;
 inline constexpr std::size_t kPbrCoreMapCount = 5; // cartes 0 à 4 : toujours liées (texture neutre si absente)
 inline constexpr std::uint32_t kPbrParamsBinding = 5;
-// Liaison d'une carte dans le groupe 1 : 0 à 4 pour les cartes de base, 9 à 14 pour celles des extensions (6 à 8 : ombres).
+// Liaison d'une carte dans le groupe 1 : 0 à 4 pour les cartes de base, 9 à 14 pour celles des extensions (6 à 8 : ombres), 15
+// pour la transmission et l'épaisseur.
 constexpr std::uint32_t pbrMapBinding(PbrMap map) noexcept
 {
     const auto i = static_cast<std::uint32_t>(map);
-    return i < kPbrCoreMapCount ? i : i + 4u;
+    return i < kPbrCoreMapCount ? i : i >= static_cast<std::uint32_t>(PbrMap::kTransmission) ? 15u : i + 4u;
 }
 
 // Combinaison de variante : un bit par carte présente, puis les modes.
@@ -88,6 +99,10 @@ enum PbrFeature : std::uint32_t
     kPbrParallax = 1u << 17,                 // carte de hauteur (liaison 14) : parallax occlusion mapping
     kPbrClearcoatRoughnessPacked = 1u << 18, // rugosité du vernis lue dans G de la carte du facteur (même texture)
     kPbrSheenRoughnessPacked = 1u << 19,     // rugosité du tissu lue dans A de la carte de couleur (même texture)
+    // M10 bis L9 (REN-12c). Aucun avec kPbrUnlit.
+    kPbrTransmission = 1u << 20,    // transmission et volume (bloc : facteur, ior, épaisseur, atténuation) ; lit la copie de la scène
+    kPbrTransmissionMap = 1u << 21, // liaison 15, R : facteur de transmission
+    kPbrThicknessMap = 1u << 22,    // liaison 15, G : épaisseur (même texture que la transmission, ou seule)
 };
 
 // Définitions de préprocesseur d'une combinaison (OROSMO_PBR_*), dans un ordre stable.
@@ -129,6 +144,13 @@ struct PbrParams
     float heightScale = 0.02f;         // profondeur du relief en unités d'UV (>= 0)
     std::uint32_t parallaxMinSteps = 8;  // couches de la recherche vue de face, 1 à 256
     std::uint32_t parallaxMaxSteps = 32; // couches en vue rasante, minSteps à 256
+    // M10 bis L9 : lus seulement avec `PbrMaterialDesc::transmission`. Noms et défauts de Khronos (KHR_materials_transmission,
+    // KHR_materials_volume, KHR_materials_ior). Vérifiés : `kInvalidArgument` hors bornes.
+    float transmission = 0.0f;              // transmissionFactor, [0, 1]
+    float ior = 1.5f;                       // indice de réfraction, >= 1 (ne change que la réfraction : le reflet garde F0 0,04, G1161)
+    float thickness = 0.0f;                 // thicknessFactor, espace du maillage, >= 0 (0 : paroi fine, pas de décalage)
+    float attenuationDistance = 0.0f;       // attenuationDistance, >= 0 ; 0 = infinie (pas d'atténuation)
+    glm::vec3 attenuationColor{1.0f};       // attenuationColor, linéaire, composantes dans [0, 1]
 };
 
 struct PbrMaterialDesc
@@ -141,6 +163,9 @@ struct PbrMaterialDesc
     bool unlit = false;
     bool clearcoat = false; // M10 bis L8 : KHR_materials_clearcoat présent (variante kPbrClearcoat ; sans effet avec `unlit`)
     bool sheen = false;     // KHR_materials_sheen présent (variante kPbrSheen ; sans effet avec `unlit`)
+    // M10 bis L9 : KHR_materials_transmission présent (variante kPbrTransmission, `blend()` kTransmission ; sans effet avec
+    // `unlit`). Le volume et l'ior n'ont d'effet qu'avec elle (un verre épais sans transmission n'existe pas dans glTF).
+    bool transmission = false;
     // La parallaxe est active quand `maps[kHeight]` est donnée.
 
     std::uint32_t features() const noexcept; // sans kPbrShadows (décidé par `PbrMaterial::create`)
@@ -193,13 +218,14 @@ class PbrMaterial
     std::uint32_t features() const noexcept { return features_; }
     const PbrParams &params() const noexcept { return desc_.params; }
     const PbrMaterialDesc &desc() const noexcept { return desc_; }
-    BlendMode blend() const noexcept { return desc_.blend; }
+    // M10 bis L9 : kTransmission pour un matériau transmissif (dessiné après la copie de la scène), sinon le mode donné.
+    BlendMode blend() const noexcept { return (features_ & kPbrTransmission) != 0 ? BlendMode::kTransmission : desc_.blend; }
     bool doubleSided() const noexcept { return desc_.doubleSided; }
     const std::string &name() const noexcept { return desc_.name; }
 
-    // Bloc std140 de mesh_pbr.frag (128 octets : les 80 d'avant M10 bis L8, puis vernis, tissu et parallaxe), vérifié par
-    // static_assert dans material.cpp.
-    static constexpr std::size_t kParamsBlockSize = 128;
+    // Bloc std140 de mesh_pbr.frag (160 octets : les 80 d'avant M10 bis L8, puis vernis, tissu et parallaxe, puis transmission et
+    // atténuation de M10 bis L9, déclarées seulement par la variante transmissive), vérifié par static_assert dans material.cpp.
+    static constexpr std::size_t kParamsBlockSize = 160;
 
   private:
     PbrMaterial() = default;
