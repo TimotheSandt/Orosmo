@@ -905,7 +905,7 @@ TEST_SUITE("Demo launch options")
         CHECK_FALSE(demo::parseLaunchOptions(2, missing).has_value());
     }
 
-    TEST_CASE("--upscale taau replaces --aa and is refused with --instances (M10 bis L13)")
+    TEST_CASE("--upscale taau replaces --aa and is accepted with --instances since M10 bis L10 (M10 bis L13)")
     {
         using orosmo::renderer::AntiAliasingMode;
         const demo::UpscaleDecision plain = demo::resolveUpscale(demo::UpscaleChoice::kTaau, AntiAliasingMode::kNone, 0);
@@ -916,9 +916,9 @@ TEST_SUITE("Demo launch options")
         CHECK((withTaa.antiAliasing == AntiAliasingMode::kNone));
         CHECK(withTaa.message.find("--aa taa") != std::string::npos);
         const demo::UpscaleDecision instanced = demo::resolveUpscale(demo::UpscaleChoice::kTaau, AntiAliasingMode::kFxaa, 10);
-        CHECK((instanced.upscale == demo::UpscaleChoice::kBilinear));
-        CHECK((instanced.antiAliasing == AntiAliasingMode::kFxaa));
-        CHECK(instanced.message.find("--instances") != std::string::npos);
+        CHECK((instanced.upscale == demo::UpscaleChoice::kTaau)); // les instances écrivent le mouvement (L10, G169)
+        CHECK((instanced.antiAliasing == AntiAliasingMode::kNone));
+        CHECK(instanced.message.find("--aa fxaa") != std::string::npos);
         const demo::UpscaleDecision fsr = demo::resolveUpscale(demo::UpscaleChoice::kFsr1, AntiAliasingMode::kTaa, 10);
         CHECK((fsr.upscale == demo::UpscaleChoice::kFsr1));
         CHECK((fsr.antiAliasing == AntiAliasingMode::kTaa));

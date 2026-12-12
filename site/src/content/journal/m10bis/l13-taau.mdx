@@ -104,5 +104,5 @@ Autres preuves : passer de l'échelle 0,5 à 0,77 puis 1 puis 0,6 garde l'histor
 
 - Le TAAU coûte à peu près le double de FSR1 sur ce GPU intégré : il lit neuf pixels de rendu et cinq de l'historique par pixel de l'écran. Il reste bien moins cher que le rendu à pleine taille d'une scène chargée ; la passe de performance (lot L15) le remesurera sur un GPU au repos.
 - Comme FSR1, il s'exécute après le *tonemapping* : bloom et profondeur de champ tournent à la résolution de rendu (G1116). Le placer avant les effets HDR, comme Unreal, est proposé en question A147.
-- Version simplifiée : pas de masque « réactif » pour les particules et les transparents ; les objets sans vecteurs de mouvement (instances, lignes de débogage) laissent des traînées, et à 50 % un objet qui tourne vite en laisse une légère ; à 50 %, les motifs très fins au loin gardent un peu de moiré (G1117).
+- Version simplifiée : pas de masque « réactif » pour les particules et les transparents ; les objets sans vecteurs de mouvement (lignes de débogage) laissent des traînées, et à 50 % un objet qui tourne vite en laisse une légère ; à 50 %, les motifs très fins au loin gardent un peu de moiré (G1117).
 - Pas encore d'option dans l'API simple (G1115) ; Metal non vérifié (G1119).
