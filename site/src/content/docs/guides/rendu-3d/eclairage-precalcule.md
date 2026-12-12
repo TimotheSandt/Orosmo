@@ -121,6 +121,33 @@ noire : la lumière rebondie du sol l'éclaire maintenant, et la couleur du mur 
 Les cubes, sphères et plans contribuent, avec ou sans texture ; un groupe le fait pour tous ses objets :
 `group("decor").setContributeGI()`. Chaque forme qui contribue est dessinée seule, avec son propre maillage (et ses UV2).
 
+### Cuire sur le GPU (*lightmapper*)
+
+Par défaut, les lightmaps sont calculées par le **processeur** : le fichier est le même, à l'octet, sur toutes les machines. On
+peut demander au **GPU** de faire le même calcul (le *Lightmapper* d'Unity : *Progressive CPU* ou *Progressive GPU* ; dans
+Blender, *Device : GPU Compute*) :
+
+```cpp
+game.enableBakedLighting();
+game.lightmapSettings().lightmapper = orosmo::renderer::Lightmapper::kGpu;   // kCpu (défaut), kGpu ou kAuto
+```
+
+ou, sans toucher au code, à la cuisson : `orosmo bake --lightmapper gpu` (ou `--bake-lighting --lightmapper gpu` donné au jeu ;
+l'option l'emporte sur le réglage du programme).
+
+- Le GPU suit **les mêmes chemins** que le processeur (mêmes nombres aléatoires, mêmes échantillons) : seuls les derniers chiffres
+  des calculs diffèrent, un millionième au plus. Sur la pièce des tests, le fichier cuit sur GPU est même identique à celui du
+  processeur ; dans la démo, il diffère de 16 octets sur 2,5 Mo.
+- Deux cuissons sur GPU, sur la même machine, donnent le même fichier. D'une carte graphique à l'autre, les derniers bits peuvent
+  changer : pour un fichier identique partout (un dépôt partagé, une version publiée), gardez le processeur.
+- `kGpu` sur une machine sans *compute shaders* (ou sans assez de tampons) : la cuisson se fait sur le processeur, avec un
+  avertissement qui dit pourquoi. `kAuto` fait de même, avec un simple message. Une cuisson GPU qui échoue en route est refaite sur
+  le processeur.
+- Le journal dit quel calcul a servi : `Lightmaps baked: … lightmapper gpu, 730 ms (GPU: scene and program 135 ms, trace 537 ms…)`.
+- Le GPU n'est pas toujours plus rapide : sur un portable à GPU intégré (Intel Arc), la scène de la démo cuit en 0,7 à 1,3 s sur
+  le GPU, contre 0,6 à 2,3 s sur 8 threads du processeur selon ce qui tourne à côté. Il aide surtout quand le processeur est
+  occupé ou qu'une carte graphique dédiée est là.
+
 ### Un modèle glTF qui contribue
 
 Un modèle fixe (un bâtiment, une caisse, un meuble) contribue comme une forme. Il lui faut des UV2 : celles de son fichier
@@ -259,8 +286,8 @@ Avec la façade : `app.bakeLighting(fichier)` pendant que l'application tourne, 
 
 Une *lightmap* (Unity : « Baked Lightmaps », Unreal : « Lightmass ») range la lumière cuite dans une texture dépliée sur chaque
 objet fixe, par son second jeu d'UV (UV2, `TEXCOORD_1`). Elle garde ce que les sondes perdent : l'ombre nette d'une lumière
-`Baked`, le dégradé au pied d'un mur. Le calcul se fait sur le CPU, par *path tracing*, et donne les mêmes octets sur toutes les
-machines.
+`Baked`, le dégradé au pied d'un mur. Le calcul se fait par *path tracing*, sur le CPU par défaut (mêmes octets sur toutes les
+machines) ou sur le GPU (`GpuLightmapTracer`, voir plus bas).
 
 | Mode de la lumière | Dans la lightmap | En temps réel |
 | --- | --- | --- |
@@ -300,6 +327,21 @@ if (used && *used)
 - **Sans lightmap**, rien ne change : mêmes shaders, même image au pixel près.
 - **Réglages** : `LightmapSettings` (`texelsPerUnit`, `indirectSamples`, `bounces`, `denoise`…), trois qualités `kPreview`, `kMedium`
   (défaut), `kHigh`.
+- **Sur le GPU** : `GpuLightmapTracer` (`orosmo/renderer/lightmap_gpu_tracer.hpp`) a la même interface que `CpuLightmapTracer`.
+  `makeLightmapTracer(settings, &context, &tasks)` choisit d'après `settings.lightmapper` et se replie sur le CPU quand le
+  périphérique n'a pas le *compute* (`choice.used` dit lequel a servi, `choice.reason` pourquoi) :
+
+  ```cpp
+  #include <orosmo/renderer/lightmap_gpu_tracer.hpp>
+
+  rd::LightmapSettings settings = rd::LightmapSettings::fromQuality(rd::LightmapQuality::kMedium);
+  settings.lightmapper = rd::Lightmapper::kGpu;
+  rd::LightmapTracerChoice choice = rd::makeLightmapTracer(settings, &context, &tasks);
+  auto lightmaps = rd::bakeLightmaps(std::move(input), *choice.tracer, &tasks);
+  ```
+
+  Le tracé passe par le [tracé de rayons](/guides/avance/trace-de-rayons/) du moteur : ray queries du pilote quand le périphérique
+  Vulkan les a (`DeviceDesc::enableRayQuery`), sinon la même BVH parcourue par un shader, en OpenGL comme en Vulkan.
 
 Avec la façade `Application`, rien à écrire de plus : `bakeLighting` cuit aussi les lightmaps des entités dont le
 `MeshRenderer` a `contributeGI` (maillages ajoutés par `addMesh(constructeur)` avec des UV2, `MeshBuilder::enableLightmapUvs`), et
@@ -321,6 +363,10 @@ Avec la façade `Application`, rien à écrire de plus : `bakeLighting` cuit aus
   possibles.
 - **Temps** : boîte de Cornell (125 sondes, 8 rebonds) en 16 images, environ 0,6 s en Vulkan et 1 s en OpenGL sur un Intel Arc
   partagé (indicatif).
+- **Lightmaps sur GPU** : un *compute shader* refait le calcul du processeur, un point de lightmap par thread, par lots d'environ
+  4 millions de rayons (pour ne pas bloquer la carte trop longtemps). Les constantes de chaque lumière sont préparées par le
+  processeur avec les mêmes fonctions, et le shader reprend les mêmes formules (y compris sinus et cosinus en polynômes) : c'est ce
+  qui garde l'écart au millionième.
 
 ## Limites
 
@@ -342,6 +388,9 @@ Avec la façade `Application`, rien à écrire de plus : `bakeLighting` cuit aus
 - Le fichier vérifie les objets des lightmaps (géométrie, position), pas les lumières, les matériaux ni les sondes : après un
   changement de lumière, il faut recuire.
 - Avec l'éclairage global (cuit compris), l'API simple dessine chaque forme seule.
+- Lightmaps sur GPU : seul le tracé passe sur le GPU (l'atlas, le débruitage et l'écriture restent sur le processeur) ; pas de
+  barre d'avancement ni d'annulation ; la taille maximale d'un tampon du pilote n'est pas vérifiée avant (une très grande scène
+  peut échouer, puis être cuite sur le processeur) ; essayé seulement sous Linux.
 - Metal non vérifié.
 
 Détail et suivi : [État du projet](/projet/etat/).

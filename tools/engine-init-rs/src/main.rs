@@ -1266,9 +1266,10 @@ fn print_usage() {
     eprintln!("  orosmo build --game [--json] [-C dir]        rebuild only the game library (reloaded by the running program)");
     eprintln!("  orosmo build-assets [-C dir]      compile assets/ (*.object.json, *.group.json) into bin/release/assets/*.asset (release only)");
     eprintln!("  orosmo run [--release] [-C dir] [-- args...] build, then run the program with args");
-    eprintln!("  orosmo bake [scene...] [--quality low|medium|high] [--api vulkan|opengl] [-C dir]");
+    eprintln!("  orosmo bake [scene...] [--quality low|medium|high] [--api vulkan|opengl] [--lightmapper cpu|gpu|auto] [-C dir]");
     eprintln!("                                    build (debug), then bake the lighting of each scene that declares a file");
-    eprintln!("                                    (Scene::bakedLighting), one run of the game each; exit code 1 if one fails");
+    eprintln!("                                    (Scene::bakedLighting), one run of the game each; exit code 1 if one fails;");
+    eprintln!("                                    --lightmapper: lightmaps on the CPU (default) or the GPU (falls back to the CPU)");
     eprintln!("  orosmo clean [-C dir]             make clean");
     eprintln!();
     eprintln!("Tool:");

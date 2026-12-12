@@ -6,7 +6,7 @@
 // Lots qui lisent chaque champ : `texelsPerUnit`, `maxAtlasSize`, `padding` : atlas (L7c-2) ; `directSamples`,
 // `environmentSamples`, `seed` : lumière directe et ciel (L7c-3, lightmap_tracer.hpp) ; `indirectSamples`, `bounces`,
 // `backfaceTolerance` : rebonds et texels invalides (L7c-4) ; `denoise` et `denoise*` : débruitage à-trous, `padding` : passes de
-// la dilatation (L7c-5, lightmap_denoise.hpp).
+// la dilatation (L7c-5, lightmap_denoise.hpp) ; `lightmapper` : traceur CPU ou GPU (M10 bis L14, lightmap_gpu_tracer.hpp).
 #pragma once
 
 #include "orosmo/core/error.hpp"
@@ -22,6 +22,32 @@ enum class LightmapQuality : std::uint8_t
     kMedium,  // 10 texels/m, 64 échantillons, 2 rebonds (défaut)
     kHigh,    // 20 texels/m, 256 échantillons, 3 rebonds
 };
+
+// M10 bis L14 : traceur de la cuisson, nom de Unity (`LightingSettings.lightmapper` : Progressive CPU, Progressive GPU).
+//   - kCpu (défaut) : `CpuLightmapTracer`, mêmes octets sur toutes les plateformes (règle 9) ;
+//   - kGpu : `GpuLightmapTracer` (compute, tracé de rayons d'EXT-03) ; mêmes données que le CPU à une tolérance près, mêmes octets
+//     d'une cuisson à l'autre sur une même machine ; sans compute ni assez de storage buffers : repli sur le CPU, avertissement ;
+//   - kAuto : le GPU s'il le peut, sinon le CPU (message d'information).
+// Le choix est fait par l'appelant de `bakeLightmaps` (`makeLightmapTracer`, lightmap_gpu_tracer.hpp) : le traceur reçu ne lit
+// pas ce champ.
+enum class Lightmapper : std::uint8_t
+{
+    kCpu,
+    kGpu,
+    kAuto,
+};
+
+// "cpu", "gpu", "auto" (journal, ligne de commande).
+constexpr const char *lightmapperName(Lightmapper lightmapper) noexcept
+{
+    switch (lightmapper)
+    {
+        case Lightmapper::kCpu: return "cpu";
+        case Lightmapper::kGpu: return "gpu";
+        case Lightmapper::kAuto: return "auto";
+    }
+    return "?";
+}
 
 struct LightmapSettings
 {
@@ -40,6 +66,7 @@ struct LightmapSettings
     float denoisePositionSigma = 0.2f;      // poids de position exp(-|n·(x' - x)| / (σ |x' - x|)) : écart au plan du texel
     float denoiseLuminanceSigma = 2.0f;     // poids de luminance exp(-|l - l'| / (σ √variance)) (SVGF : σl = 4)
     std::uint64_t seed = 0;                 // graine du hasard haché (lightmapRandom) : même graine, mêmes octets
+    Lightmapper lightmapper = Lightmapper::kCpu; // traceur de la cuisson (M10 bis L14) ; CPU par défaut (mêmes octets partout)
 
     // Préréglage : mêmes échantillons pour le direct, l'indirect et le ciel ; passes du débruitage selon le bruit (moins de
     // chemins, plus de passes : 3, 2, 1, les meilleures erreurs mesurées sur la boîte de Cornell, L7c-5) ; les autres champs
@@ -68,7 +95,7 @@ struct LightmapSettings
 
     // kInvalidArgument hors des bornes : `texelsPerUnit` fini dans (0, 1000] ; `maxAtlasSize` dans [16, 16384] ; `padding` au plus
     // 64 ; échantillons de 1 à 65536 ; `bounces` au plus 16 ; `backfaceTolerance` dans [0, 1] ; `denoiseIterations` de 1 à 10 ;
-    // `denoiseNormalPower` de 1 à 1024 ; `denoisePositionSigma` et `denoiseLuminanceSigma` finis et > 0.
+    // `denoiseNormalPower` de 1 à 1024 ; `denoisePositionSigma` et `denoiseLuminanceSigma` finis et > 0 ; `lightmapper` connu.
     core::Result<> validate() const;
 };
 

@@ -158,6 +158,7 @@ int main(int argc, char **argv)
             run.gpuTimings = launchOptions.gpuTimings == demo::GpuTimingsMode::kOn;
             run.setup.effects = demo::lightingEffectsFor(launchOptions);
             run.setup.bake = launchOptions.bakeLighting;
+            run.setup.lightmapper = launchOptions.lightmapper;
             run.setup.bakedFile = std::filesystem::current_path() / "baked" / "m10-lighting.oglight"; // dossier de l'exécutable
             run.setup.shadowQuality = launchOptions.shadowQuality == demo::ShadowQuality::kLow      ? oro::ShadowQuality::Low
                                       : launchOptions.shadowQuality == demo::ShadowQuality::kMedium ? oro::ShadowQuality::Medium

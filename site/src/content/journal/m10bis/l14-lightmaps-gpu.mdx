@@ -1,0 +1,103 @@
+---
+title: "M10 bis · L14 : lightmaps cuites sur le GPU"
+description: "Lot L14 du jalon M10 bis : le tracé des lightmaps passe aussi sur le GPU, par le tracé de rayons du moteur, avec les mêmes chemins que le processeur ; le processeur reste le défaut, pour un fichier identique partout."
+jalon: M10 bis
+lot: L14
+libelle: "L14 · Lightmaps sur GPU"
+ordre: 14
+etat: en relecture
+maj: 2026-12-12
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import cpu from '../../../assets/journal/m10bis/l14-lightmaps-cpu.webp';
+import gpu from '../../../assets/journal/m10bis/l14-lightmaps-gpu.webp';
+
+Lot en relecture vers `milestone/M10bis` (branche `feat/M10bis-L14-lightmap-gpu`). Il branche le [tracé de rayons du
+moteur](/journal/m10bis/l7-trace-logiciel/) (EXT-03) sur la cuisson des *lightmaps* de [M10](/journal/m10/).
+
+## Ce qui change
+
+Jusqu'ici, les lightmaps (la lumière cuite dans une texture collée sur chaque objet fixe) étaient calculées par le **processeur**,
+par *path tracing* : des milliers de rayons par texel, répartis sur tous les cœurs. Maintenant, le même calcul peut se faire sur
+le **GPU**, dans un *compute shader* (le *Lightmapper* d'Unity : *Progressive CPU* ou *Progressive GPU*).
+
+- **Mêmes chemins** : le GPU tire les mêmes nombres aléatoires, suit les mêmes rayons et fait les mêmes calculs que le processeur
+  (jusqu'aux sinus et cosinus, écrits en polynômes des deux côtés). Seuls les derniers chiffres des calculs changent : un
+  millionième au plus. Dans la démo, le fichier cuit sur GPU diffère de **16 octets sur 2,5 Mo** de celui du processeur.
+- **Le processeur reste le défaut** : son fichier est le même, à l'octet, sur toutes les machines (Linux, Windows, macOS). Le GPU
+  donne le même fichier d'une cuisson à l'autre sur une machine, mais une autre carte graphique peut changer les derniers bits.
+- **Repli propre** : demander le GPU sur une machine sans *compute shaders* cuit sur le processeur, avec un message qui dit
+  pourquoi. Une cuisson GPU qui échoue en route est refaite sur le processeur.
+- **Matériel ou logiciel** : le tracé passe par les *ray queries* du pilote quand le périphérique Vulkan les a, sinon par la BVH
+  du moteur parcourue par le shader (OpenGL comme Vulkan).
+
+## Comment s'en servir
+
+```cpp
+game.enableBakedLighting();
+game.lightmapSettings().lightmapper = orosmo::renderer::Lightmapper::kGpu;   // kCpu (défaut), kGpu ou kAuto
+```
+
+Sans toucher au code : `orosmo bake --lightmapper gpu`, ou `--bake-lighting --lightmapper gpu` donné au jeu (l'option l'emporte
+sur le réglage du programme). Dans la démo : `--scene lighting --bake-lighting --lightmapper gpu`. Le journal dit quel calcul a
+servi : `Lightmaps baked: 11 object(s), … lightmapper gpu, 728 ms (GPU: scene and program 135 ms, trace 537 ms in 6 batch(es))`.
+Guide : [Cuire sur le GPU](/guides/rendu-3d/eclairage-precalcule/#cuire-sur-le-gpu-lightmapper).
+
+## Avant et après
+
+La scène de la démo relue avec ses lightmaps (Vulkan, 1280 × 720, 120 images), cuites à gauche par le processeur, à droite par le
+GPU. Les deux images diffèrent de 1 / 255 sur 8 pixels : à l'œil, rien.
+
+<Comparaison
+  avant={cpu}
+  apres={gpu}
+  altAvant="Une pièce à murs rouge et vert, sol blanc brillant, une sphère bleue, une petite table et un cube jaune lumineux ; ombres et rebonds colorés cuits."
+  altApres="La même pièce, lightmaps cuites sur le GPU : la même image."
+  avantNom="Cuit sur le processeur"
+  apresNom="Cuit sur le GPU"
+>
+  Rendu du moteur sans retouche (Vulkan, démo `--scene lighting --baked-lighting on`, fichier cuit par `--bake-lighting --lightmapper cpu` puis `gpu`).
+</Comparaison>
+
+## Comment c'est fait
+
+Un thread du GPU calcule un texel. Le shader ne contient **qu'un seul appel** à chacune des deux fonctions de tracé : une machine
+à états prépare le prochain rayon (vers une lumière, vers le ciel, ou le segment suivant d'un chemin), le trace, puis range le
+résultat. Le pilote recopie une fonction à chaque endroit où on l'appelle : avec une dizaine d'appels, le programme serait des
+dizaines de fois plus long à compiler (la leçon de G1155). Toutes les boucles ont une borne fixe et sortent par `break` : c'est ce
+qui les fait terminer sous les rasteriseurs logiciels de la CI.
+
+Les constantes de chaque lumière (le polygone d'un disque, les angles d'un projecteur, le diamètre apparent du soleil) sont
+calculées par le processeur, avec les fonctions de son propre traceur, puis envoyées au GPU : le shader n'a pas à les refaire
+d'une autre façon. Les texels sont traités par lots d'environ 4 millions de rayons, pour ne jamais bloquer la carte trop longtemps.
+
+Un détail a demandé une correction : le processeur ignore une surface touchée exactement à la distance 0, les *ray queries* la
+comptent. Pour un texel posé au pied d'un mur, le rayon qui part au ras du sol touchait le sol sur le GPU et pas sur le
+processeur : ces texels devenaient deux fois plus sombres. Le shader reprend maintenant les bornes du processeur, et un test de
+plus place des points sur cette arête.
+
+## Performances
+
+Mesures indicatives (Intel Arc intégré, Mesa 26.1.6, processeur et GPU partagés avec d'autres travaux ; dix cuissons de chaque, entrelacées) :
+
+| Cuisson des lightmaps | Processeur (8 threads) | GPU |
+| --- | --- | --- |
+| Démo `--scene lighting`, 14 459 texels, Vulkan | 0,58 à 2,3 s | 0,70 à 0,93 s (tracé 0,54 s) |
+| Démo `--scene lighting`, OpenGL | 0,69 à 2,3 s | 0,83 à 1,27 s (tracé 0,54 s) |
+| Boîte de Cornell, 2 880 points, qualité Medium | 70 à 98 ms | 46 à 52 ms |
+
+Sur ce portable, le GPU intégré n'est pas plus rapide qu'un processeur au repos ; il est **stable**, là où le processeur va du
+simple au quadruple quand d'autres programmes tournent. Le gain viendra d'une carte dédiée, et d'un shader optimisé plus tard (un
+thread par texel, sans tri des rayons). Le temps du GPU comprend sa mise en route : scène et programme, de 0,13 à 0,27 s.
+
+## Limites
+
+- **Pas le même fichier que le processeur (G1180, G1181)** : les derniers bits changent ; le processeur reste le défaut.
+- **Seul le tracé passe sur le GPU (G1184)** : atlas, débruitage et écriture restent sur le processeur.
+- **Pas d'avancement ni d'annulation (G1182)** ; la taille maximale d'un tampon du pilote n'est pas vérifiée avant (G1183).
+- **Essayé seulement sous Linux (G1188)**.
+- **API simple (G1189)** : rien d'ajouté, le réglage passe par `lightmapSettings()` ; un `Game::setLightmapper` est proposé à
+  l'auteur (A155).
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).

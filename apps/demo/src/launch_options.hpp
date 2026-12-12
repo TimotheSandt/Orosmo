@@ -6,6 +6,7 @@
 #include <orosmo/renderer/antialiasing.hpp>
 #include <orosmo/renderer/debug_view.hpp>
 #include <orosmo/renderer/frame_pacing.hpp>
+#include <orosmo/renderer/lightmap_settings.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
 #include <orosmo/renderer/transparent_shadow.hpp>
 #include <orosmo/rhi/device.hpp>
@@ -213,6 +214,9 @@ struct LaunchOptions
     // --bake-lighting (avec --scene lighting) : cuit l'éclairage précalculé de la scène (sondes et lightmaps) dans
     // bin/<type>/baked/m10-lighting.oglight, puis quitte ; --baked-lighting on le lit ensuite.
     bool bakeLighting = false;
+    // --lightmapper cpu|gpu|auto (M10 bis L14, avec --bake-lighting) : le traceur des lightmaps (Unity : Lightmapper, Progressive CPU
+    // ou GPU). Absent : celui de l'API simple (kCpu, mêmes octets partout).
+    std::optional<orosmo::renderer::Lightmapper> lightmapper;
     // --transparent-shadow none|full|masked|dithered (REN-39) : ombre des vitres de --scene mixed avec --shadows on. Absent (défaut) :
     // les vitres ne sont pas des casters (comportement d'avant REN-39, captures de référence inchangées).
     std::optional<orosmo::renderer::TransparentShadowMode> transparentShadow;
