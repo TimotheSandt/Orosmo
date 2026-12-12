@@ -1412,8 +1412,11 @@ GpuGiHeader GiFeature::gpuHeader() const noexcept
     GpuGiHeader header{};
     // M10 bis L12 : grilles dans l'ordre de lecture (la plus fine d'abord, puis l'ordre d'ajout). Un volume manuel : mêmes valeurs
     // qu'en L6 (origine relative à celle des shaders en simple précision depuis la boîte, décalages en part de la plus petite cellule).
+    // Au plus kMaxGiGrids grilles (8 volumes, 4 cascades : addVolume et validateCascades le garantissent) ; bornée ici aussi pour
+    // ne jamais écrire hors du tableau (revue de la PR #148).
     const std::vector<std::uint32_t> order = readOrder();
-    for (std::size_t k = 0; k < order.size(); ++k)
+    const std::size_t used = std::min(order.size(), header.volumes.size());
+    for (std::size_t k = 0; k < used; ++k)
     {
         const Grid &grid = grids_[order[k]];
         GpuGiVolume &v = header.volumes[k];
@@ -1425,7 +1428,7 @@ GpuGiHeader GiFeature::gpuHeader() const noexcept
         v.counts = glm::ivec4(glm::ivec3(grid.counts()), static_cast<int>(grid.first));
         v.scroll = grid.cascade ? glm::ivec4(grid.grid.scroll(), 0) : glm::ivec4(0);
     }
-    header.volumeInfo = glm::vec4(static_cast<float>(order.size()), 0.0f, 1.0f / static_cast<float>(visibilitySize_.x),
+    header.volumeInfo = glm::vec4(static_cast<float>(used), 0.0f, 1.0f / static_cast<float>(visibilitySize_.x),
                                   1.0f / static_cast<float>(visibilitySize_.y));
     std::uint32_t count = 0;
     for (std::uint32_t i = 0; i < kMaxReflectionProbes; ++i)

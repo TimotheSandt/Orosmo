@@ -109,11 +109,13 @@ class LightingScene final : public oro::Scene
             reflectionProbe({0.0f, 1.3f, 0.0f}, {4.0f, 3.0f, 4.6f});
             // M10 bis L12 : un second volume, deux fois plus fin, sur le cube qui luit et la sphère (il l'emporte dans sa boîte,
             // fondu d'une demi-cellule au bord) ; et, en option, les cascades autour de la caméra.
-            if (setup.effects.giVolumes)
+            if (effects_.giVolumes)
                 irradianceVolume({-1.2f, 0.0f, -0.4f}, {1.8f, 1.4f, 1.8f}, 0.3f);
-            if (setup.effects.giCascades)
+            if (effects_.giCascades)
                 probeCascades();
         }
+        else if (effects_.giVolumes || effects_.giCascades)
+            LOG_WARNING("--gi-volumes and --gi-cascades need the global illumination (--gi on) : ignored");
 
         // L7 : avec l'éclairage précalculé, les lumières sont Mixed (directes en temps réel, rebonds cuits) et chaque forme
         // contribue (elle a sa lightmap). Mêmes réglages pour cuire et pour lire : l'empreinte de la scène doit être la même.
