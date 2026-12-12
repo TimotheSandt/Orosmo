@@ -885,9 +885,10 @@ void Game::applyGlobalIllumination(Scene &scene)
         if (auto r = gi->setCascades(off); !r)
             LOG_WARNING("probeCascades: ", r.error().message);
     }
+    // Compared when applied : cascades removed below to make room for the volumes are set again.
     const auto applyCascades = [&]
     {
-        if (cascadesChange)
+        if (!(cascades == gi->cascades()))
             if (auto r = gi->setCascades(cascades); !r)
                 LOG_WARNING("probeCascades: ", r.error().message);
     };
@@ -935,8 +936,21 @@ void Game::applyGlobalIllumination(Scene &scene)
         for (std::size_t i = 0; same && i < ids.size(); ++i)
             same = *gi->volume(ids[i]) == volumes[i].layout;
         if (!same)
-            if (auto r = gi->setVolumesData(volumes); !r)
+        {
+            auto r = gi->setVolumesData(volumes);
+            // Review of PR #148 : the same rule as a first load whatever changed : the volumes first, then the cascades (refused,
+            // with one warning, if they no longer fit).
+            if (!r && r.error().code == orosmo::core::ErrorCode::kOutOfRange && gi->cascades().count > 0)
+            {
+                rd::GiCascadeSettings off = gi->cascades();
+                off.count = 0;
+                if (auto cut = gi->setCascades(off); !cut)
+                    LOG_WARNING("probeCascades: ", cut.error().message);
+                r = gi->setVolumesData(volumes);
+            }
+            if (!r)
                 LOG_WARNING("irradianceVolume: ", r.error().message);
+        }
     }
     else
         gi->clearVolume();

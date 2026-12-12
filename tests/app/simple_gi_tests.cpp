@@ -392,6 +392,17 @@ TEST_SUITE("app/simple/gpu")
             CHECK(gi->cascades().count == 3); // Medium : 3 cascades de 8 sondes par axe
             CHECK(gi->cascadesActive());
             CHECK(gi->stats().grids == 3);
+
+            // Même règle quand seul le volume change (revue de la PR #148) : volume sans cascades, puis plus dense jusqu'à la limite ;
+            // le volume est posé et les cascades refusées, comme au premier chargement.
+            static_cast<ProbeL6 *>(d.game.scene())->irradianceVolume({-3.1f, 0.0f, -3.1f}, {3.1f, 6.2f, 3.1f}, 1.0f);
+            (void)d.picture(1);
+            CHECK(gi->volumeCount() == 1);
+            CHECK(gi->cascades().count == 3); // 8³ sondes et 3 cascades : dans la limite
+            static_cast<ProbeL6 *>(d.game.scene())->irradianceVolume({-3.1f, 0.0f, -3.1f}, {3.1f, 6.2f, 3.1f}, 0.2f);
+            (void)d.picture(1);
+            CHECK(gi->volumeProbeCount() == orosmo::renderer::kMaxIrradianceProbes);
+            CHECK(gi->cascades().count == 0);
             CHECK(d.application->device().validationErrorCount() == 0);
         }
     }
