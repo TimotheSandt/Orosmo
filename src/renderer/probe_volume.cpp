@@ -463,6 +463,65 @@ VolumeSample sampleIrradianceVolume(const IrradianceVolumeData &data, const glm:
     return out;
 }
 
+// ── M10 bis L12 : plusieurs grilles ─────────────────────────────────────────────────────────────────────────────────
+
+std::vector<std::uint32_t> giGridPriority(std::span<const float> minCellSizes)
+{
+    std::vector<std::uint32_t> order(minCellSizes.size());
+    for (std::uint32_t i = 0; i < order.size(); ++i)
+    {
+        order[i] = i;
+    }
+    std::ranges::stable_sort(order, [&](std::uint32_t a, std::uint32_t b) { return minCellSizes[a] < minCellSizes[b]; });
+    return order;
+}
+
+void accumulateGridSample(VolumeSample &accumulated, const VolumeSample &next) noexcept
+{
+    if (next.weight <= 0.0f)
+    {
+        return;
+    }
+    if (accumulated.weight <= 0.0f)
+    {
+        accumulated = next; // première grille : telle quelle (une seule grille = L6, octet pour octet)
+        return;
+    }
+    const float add = next.weight * (1.0f - accumulated.weight);
+    const float t = add / (accumulated.weight + add);
+    accumulated.irradiance = accumulated.irradiance + (next.irradiance - accumulated.irradiance) * t; // mix() de GLSL
+    accumulated.weight += add;
+}
+
+VolumeSample sampleIrradianceVolumes(std::span<const IrradianceVolumeData> volumes, const glm::vec3 &position, const glm::vec3 &normal,
+                                     const glm::vec3 &toEye, float normalBias, float viewBias)
+{
+    std::vector<float> cells;
+    cells.reserve(volumes.size());
+    for (const IrradianceVolumeData &v : volumes)
+    {
+        cells.push_back(v.layout.minCellSize());
+    }
+    VolumeSample out;
+    for (const std::uint32_t i : giGridPriority(cells))
+    {
+        if (out.weight >= 1.0f)
+        {
+            break;
+        }
+        const float cell = cells[i];
+        accumulateGridSample(out, sampleIrradianceVolume(volumes[i], position, normal, toEye, normalBias * cell, viewBias * cell));
+    }
+    return out;
+}
+
+glm::uvec2 giVisibilityAtlasSize(std::uint32_t probeCount) noexcept
+{
+    const std::uint32_t columns = std::min(probeCount, kGiVisibilityTilesPerRow);
+    const std::uint32_t rows = (probeCount + kGiVisibilityTilesPerRow - 1) / kGiVisibilityTilesPerRow;
+    return {std::max(columns, 1u) * kGiVisibilityTile, std::max(rows, 1u) * kGiVisibilityTile};
+}
+
 ProbeProjection projectProbeCapture(const ProbeCapture &capture, const SkyRadiance &sky, float maxDistance, float sharpness)
 {
     ProbeProjection result;
