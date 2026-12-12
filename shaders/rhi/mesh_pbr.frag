@@ -440,7 +440,9 @@ vec3 transmittedLight(Surface s, vec3 baseColor, float transmission, float thick
 {
     float ior = material.transmission.y;
     vec3 ray = transmissionRay(s.n, s.v, thickness, ior, modelScale);
-    vec2 screenUv = transmissionUv(camera.matrix * vec4(crntPos + ray, 1.0));
+    // Point de sortie derrière le plan de la caméra (verre épais tout proche) : les UV s'inverseraient ; on lit la scène au fragment.
+    vec4 exitClip = camera.matrix * vec4(crntPos + ray, 1.0);
+    vec2 screenUv = transmissionUv(exitClip.w > 1e-4 ? exitClip : camera.matrix * vec4(crntPos, 1.0));
     float lod = transmissionLod(s.roughness, ior, float(textureSize(orosmoTransmissionColor, 0).x));
     vec3 behind = textureLod(orosmoTransmissionColor, screenUv, lod).rgb;
     behind = volumeAttenuation(behind, length(ray), material.attenuation.rgb, material.transmission.w);

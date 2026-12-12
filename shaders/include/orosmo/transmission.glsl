@@ -25,7 +25,7 @@ float transmissionLod(float roughness, float ior, float width)
 vec3 transmissionRay(vec3 n, vec3 v, float thickness, float ior, vec3 modelScale)
 {
     vec3 refracted = refract(-v, normalize(n), 1.0 / max(ior, 1.0));
-    if (dot(refracted, refracted) <= 0.0)
+    if (!(dot(refracted, refracted) > 0.0)) // aussi NaN (normale nulle après interpolation)
     {
         refracted = -v; // réflexion totale impossible depuis l'air ; garde-fou numérique
     }

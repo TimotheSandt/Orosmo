@@ -352,6 +352,10 @@ TEST_SUITE("renderer/transmission")
         CHECK(rd::volumeAttenuation(white, 0.0f, c, 1.0f).z == approx(1.0));
         CHECK(rd::volumeAttenuation(white, 5.0f, c, 0.0f).z == approx(1.0));
         CHECK(rd::volumeAttenuation(glm::vec3(0.8f), 0.5f, c, 0.25f).y == approx(0.8 * 0.25));
+        // Normale nulle (interpolation dégénérée) : pas de NaN, le rayon garde la direction de vue.
+        const glm::vec3 flatRay = rd::transmissionRay(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 1.0f), 0.5f, 1.5f, glm::vec3(1.0f));
+        CHECK(flatRay.x == approx(0.0));
+        CHECK(flatRay.z == approx(-0.5));
         // Écran : centre du découpage au centre, coin (+1, +1) en haut à droite (ligne 0 en haut).
         glm::vec2 uv = rd::transmissionUv({0.0f, 0.0f, 0.5f, 2.0f});
         CHECK(uv.x == approx(0.5));

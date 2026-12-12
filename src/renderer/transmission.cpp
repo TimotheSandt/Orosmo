@@ -16,7 +16,7 @@ float transmissionLod(float roughness, float ior, float width) noexcept
 glm::vec3 transmissionRay(const glm::vec3 &n, const glm::vec3 &v, float thickness, float ior, const glm::vec3 &modelScale) noexcept
 {
     glm::vec3 refracted = glm::refract(-v, glm::normalize(n), 1.0f / std::max(ior, 1.0f));
-    if (glm::dot(refracted, refracted) <= 0.0f)
+    if (!(glm::dot(refracted, refracted) > 0.0f)) // aussi NaN (normale nulle après interpolation)
     {
         refracted = -v;
     }
