@@ -45,6 +45,7 @@ struct ProbeL6 : Scene
     using Scene::irradianceVolume;
     using Scene::placeCamera;
     using Scene::plane;
+    using Scene::probeCascades;
     using Scene::reflectionProbe;
     using Scene::sunLight;
 };
@@ -262,6 +263,68 @@ TEST_SUITE("app/simple/gpu")
             CHECK(largestDifferenceL6(still, d.picture(1)) == 0);
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
+        }
+    }
+    TEST_CASE("M10bis-L12 irradianceVolume called with another box adds a volume (the same box changes its spacing, a ninth is "
+              "refused) ; probeCascades turns on the cascades of the quality ; spacing 0 removes every volume")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(rhi::toString(backend)));
+            {
+                DrivenL6 d(backend);
+                d.game.enableGlobalIllumination(GlobalIlluminationQuality::High);
+                d.steps().start = [](Scene &scene)
+                {
+                    wallScene(scene, true, false); // la pièce : boîte de -3 à 3, écart 1,5
+                    ProbeL6 &s = static_cast<ProbeL6 &>(scene);
+                    s.irradianceVolume({-1.0f, 0.0f, -1.0f}, {1.0f, 1.5f, 1.0f}, 0.5f); // une autre boîte : ajoutée
+                    s.irradianceVolume({-3.0f, 0.0f, -3.0f}, {3.0f, 3.0f, 3.0f}, 1.0f); // la même boîte : son écart
+                    for (int i = 0; i < 7; ++i) // six de plus (8 en tout), la septième refusée
+                    {
+                        const float x = static_cast<float>(i) * 0.5f - 2.0f;
+                        s.irradianceVolume({x, 0.0f, 1.5f}, {x + 0.4f, 0.4f, 1.9f}, 0.4f);
+                    }
+                    s.probeCascades();
+                };
+                d.start();
+                (void)d.picture(3);
+                orosmo::renderer::GiFeature *gi = d.application->globalIllumination();
+                REQUIRE(gi != nullptr);
+                CHECK(gi->volumeCount() == 8);
+                REQUIRE(gi->volume() != nullptr);
+                CHECK(gi->volume()->desc().spacing == 1.0f); // le premier volume, écart changé en place
+                CHECK(gi->cascades().count == 4);            // High : 4 cascades de 8 sondes par axe
+                CHECK(gi->cascades().probesPerAxis == 8);
+                CHECK(gi->cascadesActive());
+                CHECK(gi->stats().grids == 12);
+                CHECK(d.application->device().validationErrorCount() == 0);
+                CHECK(d.game.error().empty());
+            }
+            {
+                DrivenL6 d(backend);
+                d.game.enableGlobalIllumination(GlobalIlluminationQuality::Low);
+                d.steps().start = [](Scene &scene)
+                {
+                    wallScene(scene, true, false);
+                    ProbeL6 &s = static_cast<ProbeL6 &>(scene);
+                    s.irradianceVolume({-1.0f, 0.0f, -1.0f}, {1.0f, 1.5f, 1.0f}, 0.5f);
+                    s.irradianceVolume({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.0f); // écart 0 : tous retirés
+                    s.irradianceVolume({-1.0f, 0.0f, -1.0f}, {1.0f, 1.5f, 1.0f}, 0.5f);
+                    s.probeCascades();
+                };
+                d.start();
+                (void)d.picture(3);
+                orosmo::renderer::GiFeature *gi = d.application->globalIllumination();
+                REQUIRE(gi != nullptr);
+                CHECK(gi->volumeCount() == 1);
+                CHECK(gi->cascades().count == 2); // Low : 2 cascades de 6 sondes par axe
+                CHECK(gi->cascades().probesPerAxis == 6);
+                CHECK(gi->stats().grids == 3);
+                CHECK(d.application->device().validationErrorCount() == 0);
+                CHECK(d.game.error().empty());
+            }
         }
     }
 }

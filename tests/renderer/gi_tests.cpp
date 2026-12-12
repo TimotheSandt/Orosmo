@@ -36,6 +36,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <span>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -1424,6 +1425,310 @@ TEST_SUITE("renderer/baked-lighting/gpu")
                      got[1], " ", got[2]);
                 CHECK(diff(got, expected[i]) <= 2);
             }
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+}
+
+// ── M10 bis L12 : éclairage global à plusieurs grilles (REN-15, REN-16) ──────────────────────────────────────────────────
+namespace
+{
+
+// Grille dont toutes les sondes sont valides, d'irradiance uniforme `color`, rien ne cache rien.
+rd::IrradianceVolumeData uniformVolume(const rd::IrradianceVolumeDesc &desc, const glm::vec3 &color)
+{
+    auto layout = rd::IrradianceVolumeLayout::create(desc);
+    REQUIRE(layout.has_value());
+    rd::IrradianceVolumeData data = rd::IrradianceVolumeData::empty(*layout);
+    for (std::uint32_t p = 0; p < layout->probeCount(); ++p)
+    {
+        data.irradiance[p] = rd::ShIrradiance::uniform(color);
+        data.state[p] = rd::kProbeValid;
+    }
+    for (glm::vec2 &m : data.visibility)
+    {
+        m = glm::vec2(1000.0f, 1000.0f * 1000.0f);
+    }
+    return data;
+}
+
+// Sol blanc vu de dessus, sans lumière ni ambiante : seule la lumière des grilles l'éclaire.
+void buildFloor(GiScene &scene)
+{
+    scene.add(box({0.0f, -0.1f, 0.0f}, {2.5f, 0.1f, 2.5f}, glm::vec3(0.75f), "l12.floor"));
+    scene.camera.setPosition({0.0f, 2.4f, 0.001f});
+    scene.camera.lookAt({0.0f, 0.0f, 0.0f});
+}
+
+constexpr rd::IrradianceVolumeDesc kCoarse{.boxMin = {-2.0f, -0.5f, -2.0f}, .boxMax = {2.0f, 1.0f, 2.0f}, .spacing = 1.0f};
+constexpr rd::IrradianceVolumeDesc kFine{.boxMin = {-0.6f, -0.3f, -0.6f}, .boxMax = {0.6f, 0.3f, 0.6f}, .spacing = 0.3f};
+// Loin de tout (aucun pixel) et plus fin : premier dans l'ordre de lecture, poids nul partout.
+constexpr rd::IrradianceVolumeDesc kFar{.boxMin = {40.0f, 0.0f, 40.0f}, .boxMax = {42.0f, 1.0f, 42.0f}, .spacing = 0.25f};
+
+} // namespace
+
+TEST_SUITE("renderer/gi/gpu")
+{
+    TEST_CASE("M10bis-L12 several volumes (loaded data, no capture): one volume gives the same image byte for byte through every "
+              "API (setVolumeData, setVolumesData, addVolumeData, with a far finer volume); two overlapping volumes: the finer wins "
+              "inside its box, the coarser outside, blended over half a cell; equal spacings: the first added wins")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildFloor(scene);
+            const rd::IrradianceVolumeData coarse = uniformVolume(kCoarse, {0.1f, 0.8f, 0.1f});
+            const rd::IrradianceVolumeData fine = uniformVolume(kFine, {0.9f, 0.1f, 0.1f});
+            const rd::IrradianceVolumeData blue = uniformVolume(kFine, {0.1f, 0.1f, 0.9f});
+            const rd::IrradianceVolumeData far = uniformVolume(kFar, {1.0f, 1.0f, 1.0f});
+
+            // Une grille, par l'API de L6.
+            rd::GiFeature &gi = scene.addGi(frozenSettings());
+            REQUIRE(gi.setVolumeData(coarse).has_value());
+            CHECK(gi.volumeCount() == 1);
+            const std::vector<std::uint8_t> single = readImage(scene, scene.render());
+            CHECK(gi.stats().grids == 1);
+            CHECK(gi.stats().probesCaptured == 0);
+            // Par setVolumesData, par addVolumeData, puis avec une grille de plus, loin : la même image, octet pour octet.
+            REQUIRE(gi.setVolumesData(std::span(&coarse, 1)).has_value());
+            CHECK(maxImageDifference(readImage(scene, scene.render()), single) == 0);
+            gi.clearVolume();
+            CHECK(gi.volumeCount() == 0);
+            auto first = gi.addVolumeData(coarse);
+            REQUIRE(first.has_value());
+            CHECK(maxImageDifference(readImage(scene, scene.render()), single) == 0);
+            auto farId = gi.addVolumeData(far);
+            REQUIRE(farId.has_value());
+            const std::vector<std::uint8_t> withFar = readImage(scene, scene.render());
+            CHECK(gi.stats().grids == 2);
+            CHECK(gi.readOrder().front() == 1); // la grille lointaine, plus fine, est lue d'abord (poids nul ici)
+            CHECK(maxImageDifference(withFar, single) == 0);
+            gi.removeVolume(*farId);
+            CHECK(gi.volumeIds() == std::vector<rd::GiFeature::VolumeId>{*first});
+
+            // Deux grilles qui se chevauchent : le centre (dans la fine) rouge, le bord (hors de la fine) vert.
+            auto fineId = gi.addVolumeData(fine);
+            REQUIRE(fineId.has_value());
+            const TextureHandle both = scene.render();
+            const auto center = scene.at(both, scene.pixelOf({0.0f, 0.0f, 0.0f}));
+            const auto outer = scene.at(both, scene.pixelOf({1.4f, 0.0f, 0.0f}));
+            const auto border = scene.at(both, scene.pixelOf({0.675f, 0.0f, 0.0f})); // un quart de cellule fine hors de sa boîte
+            const auto plain = scene.at(scene.render(), scene.pixelOf({1.4f, 0.0f, 0.0f}));
+            INFO("center ", center[0], " ", center[1], " ", center[2], ", border ", border[0], " ", border[1], " ", border[2], ", outer ",
+                 outer[0], " ", outer[1], " ", outer[2]);
+            CHECK(center[0] > center[1] + 60); // la fine l'emporte
+            CHECK(outer[1] > outer[0] + 60);   // la grossière dehors
+            CHECK(diff(outer, plain) == 0);
+            CHECK(border[0] > outer[0] + 20); // fondu : entre les deux
+            CHECK(border[1] > center[1] + 20);
+            CHECK(border[0] < center[0] - 10);
+            CHECK(border[1] < outer[1] - 10);
+            // Dans la grille grossière, hors de la fine : la même image qu'avec la grossière seule.
+            CHECK(diff(outer, scene.at(scene.render(), scene.pixelOf({1.4f, 0.0f, 0.0f}))) == 0);
+            {
+                const auto alone = single;
+                const std::vector<std::uint8_t> now = readImage(scene, scene.render());
+                const auto [ox, oy] = scene.pixelOf({1.4f, 0.0f, 0.0f});
+                const std::size_t at = (static_cast<std::size_t>(oy) * kSize + static_cast<std::size_t>(ox)) * 4;
+                CHECK(now[at] == alone[at]);
+                CHECK(now[at + 1] == alone[at + 1]);
+            }
+
+            // Même espacement : la première ajoutée l'emporte (rouge), puis, la rouge retirée, la bleue.
+            auto blueId = gi.addVolumeData(blue);
+            REQUIRE(blueId.has_value());
+            CHECK(diff(scene.at(scene.render(), scene.pixelOf({0.0f, 0.0f, 0.0f})), center) == 0);
+            gi.removeVolume(*fineId);
+            const auto blueCenter = scene.at(scene.render(), scene.pixelOf({0.0f, 0.0f, 0.0f}));
+            CHECK(blueCenter[2] > blueCenter[0] + 60);
+            // Huit volumes au plus.
+            for (int i = 0; gi.volumeCount() < rd::kMaxGiVolumes; ++i)
+            {
+                REQUIRE(gi.addVolumeData(uniformVolume({.boxMin = glm::vec3(100.0f + 3.0f * static_cast<float>(i)),
+                                                        .boxMax = glm::vec3(101.0f + 3.0f * static_cast<float>(i)),
+                                                        .spacing = 1.0f},
+                                                       glm::vec3(1.0f)))
+                            .has_value());
+            }
+            auto ninth = gi.addVolumeData(far);
+            REQUIRE_FALSE(ninth.has_value());
+            CHECK((ninth.error().code == core::ErrorCode::kOutOfRange));
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("M10bis-L12 dynamic: two volumes share one capture budget and both converge; a cascade around the camera converges, "
+              "then a step of one cell captures only the slice that came in; cascades off once the volumes are no longer captured "
+              "(baked data), unless keepWithBakedData")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            rd::GiSettings settings = fastSettings();
+            settings.probesPerFrame = 16;
+            rd::GiFeature &gi = scene.addGi(settings);
+            auto big = gi.addVolume(kSmallCornellVolume); // 27 sondes
+            REQUIRE(big.has_value());
+            auto small = gi.addVolume({.boxMin = {-1.5f, 0.2f, -1.5f}, .boxMax = {-0.5f, 1.2f, -0.5f}, .spacing = 0.5f}); // 27 sondes
+            REQUIRE(small.has_value());
+            CHECK(gi.volumeProbeCount() == 54);
+            CHECK(gi.scheduler().probeCount() == 54);
+            int frames = 0;
+            std::uint64_t captured = 0;
+            do
+            {
+                scene.render();
+                CHECK(gi.stats().probesCaptured <= 16); // un seul budget pour les deux grilles
+                captured += gi.stats().probesCaptured;
+                ++frames;
+            } while (gi.stats().updating && frames < 400);
+            REQUIRE_FALSE(gi.stats().updating);
+            const std::uint32_t passes = gi.stats().convergencePasses;
+            CHECK(captured >= std::uint64_t{54} * passes);
+            for (const rd::GiFeature::VolumeId id : {*big, *small})
+            {
+                auto data = gi.readVolumeData(id);
+                REQUIRE(data.has_value());
+                CHECK(std::ranges::count(data->state, rd::kProbeEmpty) == 0); // chaque sonde des deux grilles capturée
+            }
+            CHECK(gi.stats().grids == 2);
+
+            // Une cascade de 4 × 4 × 4 sondes à 0,5 m : premier placement, convergée comme une grille neuve.
+            REQUIRE(gi.setCascades({.count = 1, .spacing = 0.5f, .scale = 2.0f, .probesPerAxis = 4}).has_value());
+            CHECK(gi.cascadesActive());
+            CHECK(gi.scheduler().probeCount() == 118);
+            renderUntilAsleep(scene, gi);
+            CHECK(gi.stats().grids == 3);
+            REQUIRE(gi.cascade(0) != nullptr);
+            CHECK(gi.cascade(0)->placed());
+            // Les volumes gardent leurs données (rien recapturé à zéro) : leurs sondes sont toujours valides.
+            {
+                auto data = gi.readVolumeData(*big);
+                REQUIRE(data.has_value());
+                CHECK(std::ranges::count(data->state, rd::kProbeEmpty) == 0);
+            }
+            const std::uint64_t before = gi.stats().probeUpdates;
+            const glm::ivec3 origin = gi.cascade(0)->origin();
+            // Un pas d'une cellule de la cascade en x : une tranche de 16 sondes entre, elle seule est capturée (2 passages).
+            scene.camera.setPosition({0.5f, 2.2f, 1.8f});
+            scene.camera.lookAt({0.5f, 0.0f, -0.2f});
+            scene.render();
+            CHECK(gi.stats().probesScrolled == 16);
+            CHECK(gi.cascade(0)->origin() == origin + glm::ivec3(1, 0, 0));
+            CHECK(gi.stats().pendingProbes == 16);
+            const int after = renderUntilAsleep(scene, gi);
+            CHECK(after == 1); // 16 sondes, budget 16, 2 passages : cette image et la précédente
+            CHECK(gi.stats().probeUpdates - before == 32);
+            CHECK(gi.stats().scrolledProbeTotal == 64 + 16);
+
+            // Données cuites (plus de capture des grilles) : cascades coupées (A139 Q16), sauf keepWithBakedData.
+            rd::GiSettings frozen = gi.settings();
+            frozen.dynamicUpdates = false;
+            REQUIRE(gi.setSettings(frozen).has_value());
+            CHECK_FALSE(gi.cascadesActive());
+            scene.render();
+            CHECK(gi.stats().grids == 2);
+            CHECK(gi.scheduler().probeCount() == 0);
+            CHECK_FALSE(gi.wantsSceneGeometry());
+            rd::GiCascadeSettings keep = gi.cascades();
+            keep.keepWithBakedData = true;
+            REQUIRE(gi.setCascades(keep).has_value());
+            CHECK(gi.cascadesActive());
+            CHECK(gi.scheduler().probeCount() == 64); // seules les cascades sont capturées
+            scene.render();
+            CHECK(gi.stats().grids == 3);
+            CHECK(gi.stats().probesScrolled == 64); // reprise complète (données d'avant la coupure)
+            renderUntilAsleep(scene, gi);
+            CHECK(scene.gpu.device->validationErrorCount() == 0);
+        }
+    }
+}
+
+TEST_SUITE("renderer/baked-lighting/gpu")
+{
+    TEST_CASE("M10bis-L12 bake of two volumes: both baked together (the same data at two bakes), written as one OGBL v2 file with "
+              "two OGIV, read back without any capture (the same image as the data applied, cascades off); a one-volume file is "
+              "still read")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            GiScene scene(backend);
+            REQUIRE(scene.gpu.device);
+            buildCornell(scene);
+            setCornellLight(scene, rd::LightMobility::kStatic, rd::ShadowMode::kNone);
+            const rd::IrradianceVolumeDesc corner{.boxMin = {-1.8f, 0.2f, -1.8f}, .boxMax = {-0.6f, 1.4f, -0.6f}, .spacing = 0.6f};
+            const auto bakeTwice = [&]()
+            {
+                rd::GiFeature &gi = scene.addGi(fastSettings());
+                REQUIRE(gi.addVolume(kSmallCornellVolume).has_value());
+                REQUIRE(gi.addVolume(corner).has_value());
+                REQUIRE(gi.setCascades({.count = 1, .probesPerAxis = 4}).has_value()); // coupées pendant la cuisson
+                BakeRun run = bake(scene, {.bounces = 4, .captureResolution = 16});
+                CHECK(gi.cascades().count == 1); // rendues après
+                CHECK(run.frames == static_cast<int>(run.planned));
+                scene.removeGi();
+                return run;
+            };
+            const BakeRun first = bakeTwice();
+            REQUIRE(first.data.volume.has_value());
+            REQUIRE(first.data.additionalVolumes.size() == 1);
+            CHECK(first.data.volume->layout.probeCount() == 27);
+            CHECK(first.data.additionalVolumes[0].layout.probeCount() == 27);
+            CHECK(std::ranges::count(first.data.additionalVolumes[0].state, rd::kProbeEmpty) == 0);
+            const BakeRun second = bakeTwice();
+            REQUIRE(second.data.additionalVolumes.size() == 1);
+            const float largest = std::max(largestVolumeDifference(*first.data.volume, *second.data.volume),
+                                           largestVolumeDifference(first.data.additionalVolumes[0], second.data.additionalVolumes[0]));
+            const bool identical = rd::encodeBakedLighting(first.data) == rd::encodeBakedLighting(second.data);
+            MESSAGE(std::string(tests::backendName(backend)), " two bakes of two volumes: largest difference ", largest,
+                    identical ? " (identical bytes)" : " (not bit for bit)");
+            CHECK(largest <= 1e-4f);
+
+            // Fichier : deux OGIV, relu tel quel.
+            const fs::path file = fs::temp_directory_path() / ("orosmo_l12_two_volumes_" + std::string(tests::backendName(backend)) + ".oglight");
+            REQUIRE(rd::saveBakedLighting(file, first.data).has_value());
+            auto loaded = rd::loadBakedLighting(file);
+            REQUIRE(loaded.has_value());
+            CHECK(rd::encodeBakedLighting(*loaded) == rd::encodeBakedLighting(first.data));
+            std::error_code ec;
+            fs::remove(file, ec);
+
+            // Relu sans capture (même avec des cascades demandées : coupées) : l'image des données appliquées.
+            rd::GiFeature &frozen = scene.addGi(frozenSettings());
+            REQUIRE(frozen.setCascades({.count = 2, .probesPerAxis = 4}).has_value());
+            auto applied = rd::applyBakedLighting(frozen, &*scene.lights, *loaded);
+            REQUIRE(applied.has_value());
+            REQUIRE(scene.lights->upload().has_value());
+            CHECK(frozen.volumeCount() == 2);
+            CHECK_FALSE(frozen.cascadesActive());
+            const std::vector<std::uint8_t> reloaded = readImage(scene, scene.render(3));
+            CHECK(frozen.stats().probeUpdates == 0);
+            CHECK(frozen.stats().grids == 2);
+            CHECK_FALSE(frozen.wantsSceneGeometry());
+            REQUIRE(frozen.setVolumesData(first.data.volumes()).has_value());
+            CHECK(maxImageDifference(readImage(scene, scene.render()), reloaded) == 0);
+            // Lu sur le GPU : les mêmes grilles.
+            const std::vector<rd::GiFeature::VolumeId> ids = frozen.volumeIds();
+            REQUIRE(ids.size() == 2);
+            auto back = frozen.readVolumeData(ids[1]);
+            REQUIRE(back.has_value());
+            CHECK(largestVolumeDifference(*back, first.data.additionalVolumes[0]) <= 1e-3f);
+
+            // Un fichier à un seul volume (comme avant L12) : toujours lu, une grille.
+            rd::BakedLighting one = first.data;
+            one.additionalVolumes.clear();
+            auto oneBack = rd::decodeBakedLighting(rd::encodeBakedLighting(one));
+            REQUIRE(oneBack.has_value());
+            scene.lights->setBakedLighting(rd::BakedLightingState::kNone);
+            scene.removeGi();
+            rd::GiFeature &single = scene.addGi(frozenSettings());
+            REQUIRE(rd::applyBakedLighting(single, &*scene.lights, *oneBack).has_value());
+            CHECK(single.volumeCount() == 1);
+            scene.render();
+            CHECK(single.stats().grids == 1);
             CHECK(scene.gpu.device->validationErrorCount() == 0);
         }
     }
