@@ -310,6 +310,8 @@ int runLightingDemo(const LightingRun &run)
         const std::string prefix = application.scene().renderGraph().profilePrefix();
         std::map<std::string, std::vector<double>> samples;
         std::vector<std::string> order;
+        // Source des temps relevée à chaque image mesurée : une seule image sans minuteries GPU étiquette le tout `cpu`.
+        bool gpuEveryMeasuredFrame = true;
         for (std::uint64_t frame = 0;; ++frame)
         {
             auto continued = application.frame();
@@ -324,6 +326,7 @@ int runLightingDemo(const LightingRun &run)
                 break;
             if (!run.gpuTimings || frame < firstMeasured)
                 continue;
+            gpuEveryMeasuredFrame = gpuEveryMeasuredFrame && application.gpuTimingsActive();
             for (const std::string &pass : application.scene().renderGraph().executionOrder())
             {
                 const auto time = orosmo::core::Profiler::GetLastTime(prefix + pass);
@@ -358,7 +361,8 @@ int runLightingDemo(const LightingRun &run)
             std::vector<PassTime> passes;
             for (const std::string &name : order)
                 passes.push_back({name, medianOf(samples[name]), percentileOf(samples[name], 0.1)});
-            if (!application.gpuTimingsActive())
+            const bool gpuTimes = gpuEveryMeasuredFrame && application.gpuTimingsActive();
+            if (!gpuTimes)
                 std::cout << "Perf: GPU timers unavailable (no timestamp queries): CPU times of the passes\n";
             // L'éclairage global travaille-t-il encore (M10 L6b : les sondes se rendorment une fois la lumière stable) ?
             if (const orosmo::renderer::GiFeature *gi = application.globalIllumination())
@@ -368,7 +372,7 @@ int runLightingDemo(const LightingRun &run)
                           << " probeUpdates=" << stats.probeUpdates << " probesCaptured=" << stats.probesCaptured
                           << " reflectionsCaptured=" << stats.reflectionsCaptured << '\n';
             }
-            printPassTimes(std::cout, passes, application.gpuTimingsActive() ? TimerSource::kGpu : TimerSource::kCpu);
+            printPassTimes(std::cout, passes, gpuTimes ? TimerSource::kGpu : TimerSource::kCpu);
             std::cout.flush();
         }
     }

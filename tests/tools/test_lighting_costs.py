@@ -1,5 +1,5 @@
 """Tests de tools/lighting_costs.py (exécution : python3 -m unittest discover -s tests/tools)."""
-import importlib.util, os, tempfile, unittest
+import contextlib, importlib.util, io, os, tempfile, unittest
 from pathlib import Path
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -88,7 +88,10 @@ class LightingCosts(unittest.TestCase):
             (demo / "config.local.mk").write_text('export PROJECT_NAME = "Demo"\n')
             self.assertEqual(lc.project_name(root, {}), "Demo")  # `export`, guillemets retirés
             (demo / "config.local.mk").write_text("PROJECT_NAME := $(NAME)\n")
-            self.assertEqual(lc.project_name(root, {}), "{{PROJECT_NAME}}")  # valeur calculée par make : ignorée
+            warned = io.StringIO()
+            with contextlib.redirect_stderr(warned):
+                self.assertEqual(lc.project_name(root, {}), "{{PROJECT_NAME}}")  # valeur calculée par make : ignorée
+            self.assertIn("--bin", warned.getvalue())  # ... avec un avertissement
 
 
 if __name__ == "__main__":

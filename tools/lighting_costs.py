@@ -69,7 +69,7 @@ def parse_passes(log, statistic="median"):
 def project_name(root=ROOT, environ=None):
     """Nom de l'exécutable release de la démo, lu comme son Makefile le lit : `config.mk` puis `config.local.mk` (inclus après) ;
     `:=` et `=` remplacent, `?=` ne pose le nom que s'il ne l'est pas encore (l'environnement compte comme déjà posé) ;
-    `export` accepté, guillemets retirés, valeur qui référence une variable de make ignorée."""
+    `export` accepté, guillemets retirés, valeur qui référence une variable de make ignorée avec un avertissement sur stderr."""
     environ = os.environ if environ is None else environ
     name = environ.get("PROJECT_NAME") or None
     for config in ("config.mk", "config.local.mk"):
@@ -79,8 +79,13 @@ def project_name(root=ROOT, environ=None):
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             match = PROJECT_NAME.match(line)
             # Une valeur calculée par make (`$(…)`, `${…}`) n'est pas évaluée ici : ignorée (passer --bin).
-            if match and "$" not in match.group(2) and not (match.group(1) == "?=" and name is not None):
-                name = match.group(2).strip("\"'")
+            if not match or (match.group(1) == "?=" and name is not None):
+                continue
+            if "$" in match.group(2):
+                print(f"lighting_costs : {path} : PROJECT_NAME calculé par make ({match.group(2)}) non évalué ; "
+                      "binaire par défaut peut-être faux, passer --bin", file=sys.stderr)
+                continue
+            name = match.group(2).strip("\"'")
     return name or "Orosmo"
 
 
