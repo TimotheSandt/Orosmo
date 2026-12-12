@@ -65,7 +65,8 @@ struct GpuLightmapTracerDesc
 {
     // Faux : jamais les ray queries matérielles (BVH logicielle sur GPU), même disponibles (mesures, pilote à éviter : G1095).
     bool allowHardware = true;
-    // Rayons estimés par lot (un envoi au GPU) : borne la durée d'un dispatch. Au moins 64 points par lot.
+    // Rayons estimés par lot (un envoi au GPU) : borne la durée d'un dispatch. Au moins un point par lot (un point qui demande
+    // plus de rayons que cela fait un lot à lui seul).
     std::uint64_t raysPerDispatch = std::uint64_t{1} << 22;
     // Tours au plus de la boucle du shader par point ; 0 : `lightmapGpuStepBound` + `kLightmapGpuStepMargin` (tests : borne
     // exacte, borne trop courte, ou 2^32 - 1, l'ancienne boucle sans borne réaliste).

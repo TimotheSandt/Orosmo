@@ -770,7 +770,8 @@ défaut : son fichier est le même à l'octet sur toutes les plateformes (règle
 - **Liaisons** : un programme à part (groupe 0) : les 4 d'EXT-03 (0 à 3), la scène (4, un tableau de mots : en-tête, ciel,
   lumières, matériaux, textures, triangles de 64 octets, texels), les points (5) et les sorties (6) ; constantes poussées de 68
   octets (lot, réglages, graine, strates, borne de la boucle).
-- **Lots** : au plus `raysPerDispatch` rayons (4 194 304) par envoi, de 64 à 1 048 576 points ; chaque lot est attendu et relu.
+- **Lots** : au plus `raysPerDispatch` rayons (4 194 304) par envoi, de 1 à 1 048 576 points (un point qui demande plus de rayons
+  que `raysPerDispatch` fait un lot à lui seul) ; chaque lot est attendu et relu.
 - **Choix** (`makeLightmapTracer`) : `kCpu` → CPU ; `kGpu` → GPU si possible, sinon CPU avec un avertissement (la raison) ;
   `kAuto` → pareil, message d'information. `Application` (`--bake-lighting`, `orosmo bake`) le prend dans les réglages
   (`--lightmapper cpu|gpu|auto` l'emporte) et refait sur le CPU une cuisson GPU qui échoue en route (G1185). La ligne

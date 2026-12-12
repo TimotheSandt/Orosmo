@@ -110,11 +110,10 @@ Gap gapOf(const std::vector<glm::vec3> &cpu, const std::vector<glm::vec3> &gpu, 
         {
             const double reference = cpu[i][c];
             const double value = gpu[i][c];
-            worst = std::max(worst, std::abs(value - reference) / std::max(std::abs(reference), floor));
-        }
-        if (!std::isfinite(worst))
-        {
-            worst = std::numeric_limits<double>::infinity();
+            // Un canal non fini compte comme un écart infini (std::max garderait 0 devant un NaN ; revue de la PR #152).
+            const double gap = std::abs(value - reference) / std::max(std::abs(reference), floor);
+            worst = std::isfinite(reference) && std::isfinite(value) && std::isfinite(gap) ? std::max(worst, gap)
+                                                                                           : std::numeric_limits<double>::infinity();
         }
         ++gap.points;
         gap.within += worst <= tolerance ? 1u : 0u;
@@ -153,6 +152,19 @@ std::vector<rd::LightmapSurfacePoint> cornellPoints(int n)
         points.insert(points.end(), grid.begin(), grid.end());
     }
     return points;
+}
+
+// Règle 11 (revue de la PR #152) : le traceur GPU n'est attendu que si `Capabilities` le permet (compute, 7 storage buffers) ;
+// sinon le repli sur le CPU est vérifié, et les comparaisons GPU du périphérique sont sautées.
+bool lightmapperOn(Device &device)
+{
+    const Capabilities &caps = device.capabilities();
+    if (rd::gpuLightmapperSupported(caps))
+        return true;
+    CHECK(rd::chooseLightmapper(rd::Lightmapper::kGpu, &caps) == rd::Lightmapper::kCpu);
+    const std::string said = "GPU lightmapper not supported by " + caps.deviceName + ": CPU fallback checked, GPU comparisons skipped";
+    MESSAGE(said);
+    return false;
 }
 
 // Contexte de rendu d'un périphérique (bibliothèque de shaders du dépôt).
@@ -489,6 +501,8 @@ TEST_SUITE("renderer/lightmap/gpu-tracer")
         {
             Gpu gpu(backend);
             SKIP_TEST_IF_NULL(gpu.device.get(), "GPU device");
+            if (!lightmapperOn(*gpu))
+                continue;
             auto context = contextOf(*gpu);
             struct Case
             {
@@ -559,6 +573,8 @@ TEST_SUITE("renderer/lightmap/gpu-tracer")
         {
             Gpu gpu(backend);
             SKIP_TEST_IF_NULL(gpu.device.get(), "GPU device");
+            if (!lightmapperOn(*gpu))
+                continue;
             compareReferenceScenes(gpu, std::string(tests::backendName(backend)) + " software");
         }
     }
@@ -573,6 +589,8 @@ TEST_SUITE("renderer/lightmap/gpu-tracer")
             return;
         }
         Gpu gpu(std::move(hardware));
+        if (!lightmapperOn(*gpu))
+            return;
         auto context = contextOf(*gpu);
         auto tracer = gpuTracer(*context);
         std::vector<glm::vec3> radiance(furnacePoints().size());
@@ -587,6 +605,8 @@ TEST_SUITE("renderer/lightmap/gpu-tracer")
         {
             Gpu gpu(backend);
             SKIP_TEST_IF_NULL(gpu.device.get(), "GPU device");
+            if (!lightmapperOn(*gpu))
+                continue;
             auto context = contextOf(*gpu);
             const rd::LightmapScene scene = cornellBox();
             const std::vector<rd::LightmapSurfacePoint> points = cornellPoints(10);
@@ -596,14 +616,24 @@ TEST_SUITE("renderer/lightmap/gpu-tracer")
             const Outputs a = bakeAll(*tracer, scene, points, settings);
             const Outputs b = bakeAll(*tracer, scene, points, settings);
             CHECK(sameBytes(a, b));
-            auto other = gpuTracer(*context, {.raysPerDispatch = 1}); // lots de 64 points
-            const Outputs c = bakeAll(*other, scene, points, settings);
-            CHECK(other->stats().dispatches == (points.size() + 63) / 64);
+            // Un point par lot (raysPerDispatch = 1, plus petit que les rayons d'un point ; revue de la PR #152) : les 100 premiers
+            // points (la graine d'un point est son index global) donnent les octets de la cuisson d'un lot.
+            auto other = gpuTracer(*context, {.raysPerDispatch = 1});
+            const std::vector<rd::LightmapSurfacePoint> first(points.begin(), points.begin() + 100);
+            const Outputs c = bakeAll(*other, scene, first, settings);
+            CHECK(other->stats().dispatches == first.size());
+            const auto prefix = [](const Outputs &o, std::size_t n)
+            {
+                return Outputs{{o.radiance.begin(), o.radiance.begin() + static_cast<std::ptrdiff_t>(n)},
+                               {o.validity.begin(), o.validity.begin() + static_cast<std::ptrdiff_t>(n)},
+                               {o.indirect.begin(), o.indirect.begin() + static_cast<std::ptrdiff_t>(n)},
+                               {o.variance.begin(), o.variance.begin() + static_cast<std::ptrdiff_t>(n)}};
+            };
             CHECK(tracer->stats().dispatches == 2u); // bilan cumulé : deux cuissons d'un lot
             CHECK(tracer->stats().bakes == 2u);
             tracer->resetStats();
             CHECK(tracer->stats().bakes == 0u);
-            CHECK(sameBytes(a, c));
+            CHECK(sameBytes(prefix(a, first.size()), c));
             // Graine : une autre graine change les octets (le hachage la lit), comme sur CPU.
             settings.seed = 1;
             const Outputs d = bakeAll(*tracer, scene, points, settings);
@@ -619,7 +649,8 @@ TEST_SUITE("renderer/lightmap/gpu-tracer")
         {
             Gpu gpu(backend);
             SKIP_TEST_IF_NULL(gpu.device.get(), "GPU device");
-            // Périphérique réel : kGpu et kAuto donnent le GPU, kCpu le CPU.
+            // Périphérique réel : kGpu et kAuto donnent le GPU s'il le permet (règle 11 ; sinon le CPU, avec la raison), kCpu le CPU.
+            const bool supported = rd::gpuLightmapperSupported(gpu->capabilities());
             {
                 auto context = contextOf(*gpu);
                 for (const rd::Lightmapper wanted : {rd::Lightmapper::kCpu, rd::Lightmapper::kGpu, rd::Lightmapper::kAuto})
@@ -628,10 +659,10 @@ TEST_SUITE("renderer/lightmap/gpu-tracer")
                     settings.lightmapper = wanted;
                     const rd::LightmapTracerChoice choice = rd::makeLightmapTracer(settings, context.get(), nullptr);
                     REQUIRE(choice.tracer != nullptr);
-                    const bool onGpu = wanted != rd::Lightmapper::kCpu;
+                    const bool onGpu = wanted != rd::Lightmapper::kCpu && supported;
                     CHECK(choice.used == (onGpu ? rd::Lightmapper::kGpu : rd::Lightmapper::kCpu));
                     CHECK((dynamic_cast<rd::GpuLightmapTracer *>(choice.tracer.get()) != nullptr) == onGpu);
-                    CHECK(choice.reason.empty());
+                    CHECK(choice.reason.empty() == (wanted == rd::Lightmapper::kCpu || supported));
                 }
             }
             // Même périphérique annoncé sans compute (CountingDevice) : repli sur le CPU, raison donnée ; création refusée.
@@ -652,6 +683,8 @@ TEST_SUITE("renderer/lightmap/gpu-tracer")
                 }
                 CHECK((rd::GpuLightmapTracer::create(*context).error().code == core::ErrorCode::kUnsupported));
             }
+            if (!lightmapperOn(*gpu))
+                continue;
             // Erreurs de CpuLightmapTracer::bake : tailles, réglages, sommet non fini ; sans point ni triangle : rien à faire.
             auto context = contextOf(*gpu);
             auto tracer = gpuTracer(*context);
@@ -688,6 +721,8 @@ TEST_SUITE("renderer/lightmap/gpu-tracer")
         {
             Gpu gpu(backend);
             SKIP_TEST_IF_NULL(gpu.device.get(), "GPU device");
+            if (!lightmapperOn(*gpu))
+                continue;
             auto context = contextOf(*gpu);
             auto tracer = gpuTracer(*context);
             const rd::LightmapScene scene = cornellBox();

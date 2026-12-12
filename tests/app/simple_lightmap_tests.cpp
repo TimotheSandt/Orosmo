@@ -16,6 +16,7 @@
 #include <orosmo/renderer/baked_lighting.hpp>
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/lightmap_feature.hpp>
+#include <orosmo/renderer/lightmap_gpu_tracer.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -155,19 +156,21 @@ std::vector<char> bytesOf(const fs::path &file)
     return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
 }
 
-// Journal (M10 bis L14 : traceur pris par une cuisson) : nombre de messages qui contiennent `text` écrits après `mark`
-// (`Logger::LastSequence()`).
-std::size_t saidSinceL14(std::uint64_t mark, std::string_view text)
+// Journal (M10 bis L14 : traceur pris par une cuisson) : nombre de fois que des messages qui contiennent `text` ont été écrits.
+// Le journal regroupe un message identique à un message récent (`repetition`, sans nouveau numéro d'ordre) : les répétitions
+// sont comptées, pour qu'une deuxième cuisson au même message compte aussi (revue de la PR #152).
+std::size_t timesSaidL14(std::string_view text)
 {
     std::size_t count = 0;
-    for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(mark))
-        count += record.message.find(text) != std::string::npos ? 1 : 0;
+    for (const orosmo::core::Logger::Record &record : orosmo::core::Logger::RecordsSince(0))
+        count += record.message.find(text) != std::string::npos ? record.repetition : 0;
     return count;
 }
 
 // Programme lancé avec --bake-lighting : il tourne jusqu'à l'écriture du fichier, puis s'arrête. M10 bis L14 : `lightmapper` du
 // programme (`lightmapSettings().lightmapper`) et celui de la ligne de commande (`--lightmapper`, vide : absent).
-void bakeWith(rhi::Backend backend, const std::function<void(Scene &)> &scene, const fs::path &file, bool shadows = false,
+// Rend vrai si le périphérique de l'application peut cuire sur le GPU (`gpuLightmapperSupported`, règle 11).
+bool bakeWith(rhi::Backend backend, const std::function<void(Scene &)> &scene, const fs::path &file, bool shadows = false,
               rd::Lightmapper lightmapper = rd::Lightmapper::kCpu, std::optional<rd::Lightmapper> commandLine = std::nullopt)
 {
     std::error_code ec;
@@ -189,6 +192,7 @@ void bakeWith(rhi::Backend backend, const std::function<void(Scene &)> &scene, c
     CHECK(fs::is_regular_file(file));
     CHECK(d.application->device().validationErrorCount() == 0);
     CHECK(d.game.error().empty());
+    return rd::gpuLightmapperSupported(d.application->device().capabilities());
 }
 
 // Un sol gris (0,5) qui remplit l'image vue d'en haut, qui contribue ; un soleil Baked tombant droit (n·l = 1) ; sans ambiante.
@@ -213,8 +217,9 @@ void ambientFloor(Scene &scene)
     s.placeCamera({0.0f, 6.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
 }
 
-// Une pièce : sol blanc, mur rouge, bloc ; tous contribuent ; soleil Baked oblique ; grille de sondes (pour les objets dynamiques).
-void room(Scene &scene, const std::string &file, float blockX = 0.6f)
+// Une pièce : sol blanc, mur rouge, bloc ; tous contribuent ; soleil Baked oblique ; grille de sondes (pour les objets dynamiques),
+// sauf avec `probes` faux (lightmaps seules : cuisson plus courte, M10 bis L14).
+void room(Scene &scene, const std::string &file, float blockX = 0.6f, bool probes = true)
 {
     ProbeLm &s = static_cast<ProbeLm &>(scene);
     StepsLm &steps = s.data<StepsLm>();
@@ -224,7 +229,8 @@ void room(Scene &scene, const std::string &file, float blockX = 0.6f)
     s.sunLight({0.6f, -1.0f, -0.2f}, Color::white, 1.0f).setLightMode(LightMode::Baked);
     s.ambientLight(0.1f);
     s.placeCamera({1.5f, 4.0f, 3.0f}, {0.0f, 0.0f, 0.0f});
-    s.irradianceVolume({-3.0f, 0.0f, -3.0f}, {3.0f, 3.0f, 3.0f}, 1.5f);
+    if (probes)
+        s.irradianceVolume({-3.0f, 0.0f, -3.0f}, {3.0f, 3.0f, 3.0f}, 1.5f);
     s.bakedLighting(file);
 }
 
@@ -551,15 +557,24 @@ TEST_SUITE("app/simple/gpu")
             const fs::path gpu = fileFor(backend, "l14_gpu");
             const fs::path cli = fileFor(backend, "l14_cli");
             const fs::path cpu = fileFor(backend, "l14_cpu");
-            // Traceur réellement pris : la ligne « Lightmaps baked: …, lightmapper <nom>, … » du journal.
+            // Traceur réellement pris : la ligne « Lightmaps baked: …, lightmapper <nom>, … » du journal, comptée avec ses
+            // répétitions. Pièce sans grille de sondes : seules les lightmaps sont cuites (cas plus court sous Mesa).
+            using Said = std::pair<std::size_t, std::size_t>;
+            bool supported = true;
             const auto bakedWith = [&](const fs::path &file, rd::Lightmapper lightmapper, std::optional<rd::Lightmapper> commandLine)
             {
-                const std::uint64_t mark = orosmo::core::Logger::LastSequence();
-                bakeWith(backend, [file](Scene &s) { room(s, file.string()); }, file, false, lightmapper, commandLine);
-                return std::pair{saidSinceL14(mark, "lightmapper cpu"), saidSinceL14(mark, "lightmapper gpu")};
+                const Said before{timesSaidL14("lightmapper cpu"), timesSaidL14("lightmapper gpu")};
+                supported = bakeWith(backend, [file](Scene &s) { room(s, file.string(), 0.6f, false); }, file, false, lightmapper, commandLine);
+                return Said{timesSaidL14("lightmapper cpu") - before.first, timesSaidL14("lightmapper gpu") - before.second};
             };
-            using Said = std::pair<std::size_t, std::size_t>;
-            CHECK((bakedWith(gpu, rd::Lightmapper::kGpu, std::nullopt) == Said{0, 1})); // réglage du programme
+            // Règle 11 (revue de la PR #152) : le GPU n'est attendu que si `Capabilities` le permet ; sinon le CPU.
+            const Said onGpu = bakedWith(gpu, rd::Lightmapper::kGpu, std::nullopt); // réglage du programme
+            CHECK((onGpu == (supported ? Said{0, 1} : Said{1, 0})));
+            if (!supported)
+            {
+                MESSAGE(std::string(rhi::toString(backend)), ": GPU lightmapper not supported by this device, CPU fallback checked");
+                continue;
+            }
             // --lightmapper l'emporte sur le réglage du programme, dans les deux sens.
             CHECK((bakedWith(cli, rd::Lightmapper::kCpu, rd::Lightmapper::kGpu) == Said{0, 1}));
             CHECK((bakedWith(cpu, rd::Lightmapper::kGpu, rd::Lightmapper::kCpu) == Said{1, 0}));

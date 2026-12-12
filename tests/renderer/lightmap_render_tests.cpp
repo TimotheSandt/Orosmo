@@ -617,6 +617,13 @@ TEST_SUITE("renderer/lightmap/gpu")
             CAPTURE(std::string(tests::backendName(backend)));
             Room room(backend);
             REQUIRE(room.gpu.device);
+            // Règle 11 (revue de la PR #152) : le traceur GPU n'est attendu que si `Capabilities` le permet.
+            if (!rd::gpuLightmapperSupported(room.gpu.device->capabilities()))
+            {
+                CHECK(rd::chooseLightmapper(rd::Lightmapper::kGpu, &room.gpu.device->capabilities()) == rd::Lightmapper::kCpu);
+                MESSAGE("GPU lightmapper not supported by this device: GPU bake not compared");
+                continue;
+            }
             rd::RenderContext context(*room.gpu.device, *room.library, *room.pipelines, shaderDir());
             auto created = rd::GpuLightmapTracer::create(context);
             REQUIRE(created.has_value());

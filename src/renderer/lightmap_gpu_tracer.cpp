@@ -427,7 +427,9 @@ core::Result<> GpuLightmapTracer::bake(const LightmapScene &scene, std::span<con
     const std::uint64_t raysPerPoint = std::max<std::uint64_t>(
         1, lights * settings.directSamples + settings.environmentSamples +
                (needIndirect ? std::uint64_t{settings.indirectSamples} * (settings.bounces + 1u) * (lights + 1u) : 0u));
-    const std::uint64_t perDispatch = std::clamp<std::uint64_t>(desc_.raysPerDispatch / raysPerPoint, kGroupSize, std::uint64_t{1} << 20);
+    // Au moins un point par lot (les fils au-delà de `pointCount` sortent tout de suite) : `raysPerDispatch` reste une vraie borne
+    // même quand un point demande beaucoup de rayons (revue de la PR #152).
+    const std::uint64_t perDispatch = std::clamp<std::uint64_t>(desc_.raysPerDispatch / raysPerPoint, 1, std::uint64_t{1} << 20);
     const auto chunk = static_cast<std::uint32_t>(std::min<std::uint64_t>(perDispatch, points.size()));
 
     auto sceneBuffer = GpuBuffer::create(device,
