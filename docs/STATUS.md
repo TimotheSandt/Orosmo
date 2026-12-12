@@ -81,6 +81,14 @@ deux jobs de build ; « Restore vcpkg archives » : le premier run d'une PR vers
 `ccache --show-stats` > 80 % de hits, vcpkg < 1 min. Chemin critique attendu (PR vers `dev` ou `main`) : Linux arm64 (~35-38 min, d'un seul tenant, G1087) ; PR vers un jalon (sans arm64) :
 ASan (~18-20 min : compilation 3-5 min avec ccache + partie la plus longue ~12 min), Windows (~20 min), Linux x64 (~15 min).
 
+## Correction de M10 : changement de scène préparé plus lent (G1155)
+
+Branche `fix/M10-api27-changement-prepare` (depuis `dev`), 2026-12-11. `orosmoLightShadow` n'est plus appelée qu'une fois par
+lumière dans `mesh.frag`, `mesh_pbr.frag` et `gi_capture.frag` (le pilote la copiait trois fois) : liaison OpenGL d'un pipeline
+PBR récepteur 108-137 ms → 31-54 ms (`v0.8.0` : 8-13 ms, reste : G1156) ; image du changement préparé du test `API-27 a heavy
+scene` 272-488 ms → 177-300 ms sous OpenGL, 158-205 ms → 112-172 ms sous Vulkan. Images inchangées (14 captures du journal M10,
+OpenGL et Vulkan, identiques à l'octet). Cas lancés : `*API-27*` 9 / 9 ; reste : G1156, G1157.
+
 ## M10 lot L9 : démo comparée de chaque effet et coût GPU par passe
 
 Branche `feat/M10-L9-demo-couts` (depuis `milestone/M10`), 2026-12-11. Linux x64, g++ 13.3, Mesa 26.1.6, Intel Arc (MTL, Xe KMD),

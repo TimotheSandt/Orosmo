@@ -77,6 +77,8 @@ def make_project_name(root=ROOT, environ=None):
         return None
     try:
         # BUILD_TYPE=release : le nom que donne `make all-release` (un nom qui en dépend suit la release, pas l'environnement).
+        # Passée en argument, elle l'emporte aussi sur un `BUILD_TYPE :=` de config*.mk, comme le but `release` de
+        # apps/demo/Makefile (`BUILD_TYPE := release` quand le but contient « release »).
         # `--eval` demande GNU make 3.82 ou plus : un make plus ancien échoue, et la lecture des fichiers prend le relais.
         proc = subprocess.run(["make", "-s", "--no-print-directory", "-C", str(demo), "BUILD_TYPE=release", "--eval",
                                "__orosmo_project_name: ; @echo $(PROJECT_NAME)", "__orosmo_project_name"],
