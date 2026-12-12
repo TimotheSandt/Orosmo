@@ -56,7 +56,9 @@ void ProbeScheduler::rebuild(std::span<const glm::vec3> positions, std::span<con
     active_ = n > 0 && (wasActive || anyNew);
     fresh_ = wasFresh && wasActive;
     restartPasses_ = wasRestarting;
-    pending_ = static_cast<std::uint32_t>(n); // recalculé à la prochaine sélection
+    // Recalculé à la prochaine sélection d'une phase ouverte ; endormi (sondes gardées toutes convergées) : aucune en attente (revue de
+    // la PR #148).
+    pending_ = active_ ? static_cast<std::uint32_t>(n) : 0u;
 }
 
 void ProbeScheduler::relocate(std::span<const std::uint32_t> probes, std::span<const glm::vec3> positions, std::uint32_t passesDone)
@@ -184,7 +186,7 @@ void ProbeScheduler::select(const ProbeScheduleSettings &settings, const ProbeSc
     }
     else
     {
-        selectSequential(n, converging, out);
+        selectSequential(n, converging ? target : 0u, out);
     }
 
     std::ranges::fill(chosen_, std::uint8_t{0});
@@ -207,15 +209,43 @@ void ProbeScheduler::select(const ProbeScheduleSettings &settings, const ProbeSc
     }
 }
 
-void ProbeScheduler::selectSequential(std::uint32_t n, bool converging, std::vector<std::uint32_t> &out)
+void ProbeScheduler::selectSequential(std::uint32_t n, std::uint32_t target, std::vector<std::uint32_t> &out)
 {
-    (void)converging; // tour à tour : chaque sonde reçoit autant de passages que les autres (à un près), toutes finissent ensemble
+    // Tour à tour : chaque sonde reçoit autant de passages que les autres (à un près), toutes finissent ensemble.
     const auto count = static_cast<std::uint32_t>(positions_.size());
-    for (std::uint32_t k = 0; k < n; ++k)
+    if (target == 0)
     {
-        out.push_back((cursor_ + k) % count);
+        // kContinuous (cuisson comprise) : le tour complet, sans regarder les passages.
+        for (std::uint32_t k = 0; k < n; ++k)
+        {
+            out.push_back((cursor_ + k) % count);
+        }
+        cursor_ = (cursor_ + n) % count;
+        return;
     }
-    cursor_ = (cursor_ + n) % count;
+    // kOnChange (revue de la PR #148) : d'abord les sondes en attente dans l'ordre du tour, puis le lot complété par les suivantes.
+    // Pendant une convergence ordinaire, les sondes en attente sont celles qui suivent le curseur : même lot que le tour complet ;
+    // après un défilement (relocate), les sondes entrées passent avant les convergées.
+    std::uint32_t next = cursor_;
+    for (std::uint32_t k = 0; k < count && out.size() < n; ++k)
+    {
+        const std::uint32_t i = (cursor_ + k) % count;
+        if (passes_[i] < target)
+        {
+            out.push_back(i);
+            next = (i + 1) % count;
+        }
+    }
+    for (std::uint32_t k = 0; k < count && out.size() < n; ++k)
+    {
+        const std::uint32_t i = (next + k) % count;
+        if (passes_[i] >= target)
+        {
+            out.push_back(i);
+            next = (i + 1) % count;
+        }
+    }
+    cursor_ = next;
 }
 
 void ProbeScheduler::selectByCamera(const ProbeScheduleSettings &settings, std::uint32_t n, bool converging, const ProbeScheduleView &view,

@@ -518,7 +518,8 @@ VolumeSample sampleIrradianceVolumes(std::span<const IrradianceVolumeData> volum
 glm::uvec2 giVisibilityAtlasSize(std::uint32_t probeCount) noexcept
 {
     const std::uint32_t columns = std::min(probeCount, kGiVisibilityTilesPerRow);
-    const std::uint32_t rows = (probeCount + kGiVisibilityTilesPerRow - 1) / kGiVisibilityTilesPerRow;
+    // Quotient et reste : (probeCount + 63) / 64 déborderait près de UINT32_MAX.
+    const std::uint32_t rows = probeCount / kGiVisibilityTilesPerRow + (probeCount % kGiVisibilityTilesPerRow != 0 ? 1u : 0u);
     return {std::max(columns, 1u) * kGiVisibilityTile, std::max(rows, 1u) * kGiVisibilityTile};
 }
 

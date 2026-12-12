@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <string>
 
 namespace orosmo::renderer
@@ -37,10 +38,24 @@ core::Result<> validateCascades(const GiCascadeSettings &settings)
     {
         return bad("probesPerAxis must be in [kMinCascadeProbesPerAxis (4), kMaxCascadeProbesPerAxis (16)]");
     }
+    // Espacement de chaque niveau (spacing × scale^k, calculé comme GiFeature) et taille de sa boîte : finis en simple précision.
+    float spacing = settings.spacing;
+    for (std::uint32_t k = 0; k < settings.count; ++k)
+    {
+        if (!std::isfinite(spacing) || !std::isfinite(spacing * static_cast<float>(settings.probesPerAxis)))
+        {
+            return bad("spacing × scale^(count − 1) × probesPerAxis must stay finite (lower the spacing, the scale or the count)");
+        }
+        spacing *= settings.scale;
+    }
     return {};
 }
 
-glm::ivec3 GiCascadeGrid::scroll() const noexcept { return positiveMod(origin_, static_cast<int>(counts_)); }
+// Grille vide (GiCascadeGrid{}) : aucun décalage (pas de modulo par zéro).
+glm::ivec3 GiCascadeGrid::scroll() const noexcept
+{
+    return counts_ == 0 ? glm::ivec3(0) : positiveMod(origin_, static_cast<int>(counts_));
+}
 
 glm::ivec3 GiCascadeGrid::originFor(const glm::dvec3 &camera) const noexcept
 {
@@ -65,8 +80,11 @@ bool GiCascadeGrid::recenter(const glm::dvec3 &camera, std::vector<std::uint32_t
         return false;
     }
     const auto n = static_cast<int>(counts_);
-    const glm::ivec3 delta = target - origin_;
-    const bool jump = !placed_ || std::abs(delta.x) >= n || std::abs(delta.y) >= n || std::abs(delta.z) >= n;
+    // Écart en 64 bits : de −2^30 à +2^30 cellules, il atteint 2^31 et déborderait en int. Ramené en ivec3 seulement sans saut
+    // (|écart| < n alors).
+    const auto far = [&](int axis) { return std::abs(std::int64_t{target[axis]} - std::int64_t{origin_[axis]}) >= n; };
+    const bool jump = !placed_ || far(0) || far(1) || far(2);
+    const glm::ivec3 delta = jump ? glm::ivec3(0) : target - origin_;
     origin_ = target;
     placed_ = true;
     if (jump)

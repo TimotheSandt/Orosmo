@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <iterator>
@@ -233,6 +234,52 @@ TEST_SUITE("renderer/gi/grids")
         CHECK(rd::validateCascades({.count = 4, .spacing = 0.25f, .scale = 3.0f, .probesPerAxis = 16}).has_value());
     }
 
+    TEST_CASE("M10bis-L12 cascade limits (review of PR #148): an empty grid has no scroll; the scroll stays in [0, n) with negative "
+              "origins; a move of 2^31 cells is a jump (no int overflow); spacings that overflow at a coarser level are refused; the "
+              "visibility atlas of UINT32_MAX probes")
+    {
+        // Grille vide (GiCascadeGrid{}) : pas de modulo par zéro.
+        const rd::GiCascadeGrid none;
+        CHECK(none.scroll() == glm::ivec3(0));
+        std::vector<std::uint32_t> entered;
+        rd::GiCascadeGrid empty;
+        CHECK_FALSE(empty.recenter({1.0, 2.0, 3.0}, entered));
+        CHECK(empty.scroll() == glm::ivec3(0));
+
+        // Origines négatives : décalage torique dans [0, n) sur chaque axe (le modulo GLSL ne voit jamais d'indice négatif).
+        rd::GiCascadeGrid cascade(0.5f, 6);
+        for (const glm::dvec3 camera : {glm::dvec3(-0.1, -7.3, -1000.2), glm::dvec3(-3.0, 4.0, -0.01), glm::dvec3(-1e6, -2.5e5, 3.3)})
+        {
+            (void)cascade.recenter(camera, entered);
+            REQUIRE(cascade.origin().x < 0);
+            const glm::ivec3 scroll = cascade.scroll();
+            CHECK(glm::all(glm::greaterThanEqual(scroll, glm::ivec3(0))));
+            CHECK(glm::all(glm::lessThan(scroll, glm::ivec3(6))));
+        }
+
+        // De −2^30 à +2^30 cellules (bornes de originFor) : écart de 2^31, un saut (toute la cascade), sans débordement d'int.
+        rd::GiCascadeGrid wide(1.0f, 8);
+        REQUIRE(wide.recenter({-1e12, 0.0, 0.0}, entered));
+        const int low = wide.origin().x;
+        REQUIRE(wide.recenter({1e12, 0.0, 0.0}, entered));
+        CHECK(std::int64_t{wide.origin().x} - std::int64_t{low} == std::int64_t{1} << 31);
+        CHECK(entered.size() == 512);
+        // Et le retour : un saut aussi.
+        REQUIRE(wide.recenter({-1e12, 0.0, 0.0}, entered));
+        CHECK(entered.size() == 512);
+
+        // Espacement du niveau k = spacing × scale^k : fini pour chaque niveau, boîte comprise.
+        CHECK_FALSE(rd::validateCascades({.count = 2, .spacing = 1e20f, .scale = 1e20f}).has_value());
+        CHECK_FALSE(rd::validateCascades({.count = 1, .spacing = 1e38f, .probesPerAxis = 16}).has_value());
+        CHECK(rd::validateCascades({.count = 1, .spacing = 1e20f, .scale = 1e20f}).has_value()); // un seul niveau : fini
+
+        // Atlas de visibilité : quotient et reste (pas de débordement près de UINT32_MAX).
+        CHECK(rd::giVisibilityAtlasSize(0) == glm::uvec2(rd::kGiVisibilityTile));
+        CHECK(rd::giVisibilityAtlasSize(64) == glm::uvec2(64 * rd::kGiVisibilityTile, rd::kGiVisibilityTile));
+        CHECK(rd::giVisibilityAtlasSize(65) == glm::uvec2(64 * rd::kGiVisibilityTile, 2 * rd::kGiVisibilityTile));
+        CHECK(rd::giVisibilityAtlasSize(UINT32_MAX) == glm::uvec2(64 * rd::kGiVisibilityTile, 67108864u * rd::kGiVisibilityTile));
+    }
+
     TEST_CASE("M10bis-L12 shared scheduler: one budget for all the grids; distance counted in cells of each grid; rebuild keeps the "
               "state of the grids that stay; relocate asks captures only for the moved probes")
     {
@@ -319,6 +366,80 @@ TEST_SUITE("renderer/gi/grids")
             CHECK(scheduler.passes(i) == 2);
         }
         CHECK_FALSE(scheduler.active()); // tout de suite rendormi : les autres sondes n'ont rien demandé
+
+        // Revue de la PR #148 : reconstruit endormi (sondes gardées, toutes convergées) : aucune sonde en attente.
+        std::vector<std::int64_t> same(from.size());
+        for (std::size_t i = 0; i < same.size(); ++i)
+        {
+            same[i] = static_cast<std::int64_t>(i);
+        }
+        scheduler.rebuild(more, moreUnits, same);
+        CHECK_FALSE(scheduler.active());
+        CHECK(scheduler.pendingCount() == 0);
+    }
+
+    TEST_CASE("M10bis-L12 sequential selection (prioritizeCamera false, review of PR #148): kOnChange takes the waiting probes first "
+              "(moved probes do not wait for a full round of converged ones), then completes the batch; a plain convergence keeps the "
+              "round order; kContinuous keeps the full round")
+    {
+        std::vector<glm::vec3> positions;
+        for (int i = 0; i < 64; ++i)
+        {
+            positions.emplace_back(static_cast<float>(i), 0.0f, 0.0f);
+        }
+        const rd::ProbeScheduleView view{.position = {0.0f, 0.0f, 0.0f}, .forward = {1.0f, 0.0f, 0.0f}, .unit = 1.0f};
+        rd::ProbeScheduleSettings settings{.budget = 3, .mode = rd::GiUpdateMode::kOnChange, .convergencePasses = 2,
+                                           .prioritizeCamera = false};
+        rd::ProbeScheduler scheduler;
+        scheduler.reset(positions, {});
+        std::vector<std::uint32_t> batch;
+        // Convergence ordinaire : le tour 0, 1, 2… dans l'ordre, lot complet jusqu'au bout (64 × 2 / 3 : 43 images, la dernière
+        // complétée par des sondes déjà convergées, comme le tour complet d'avant).
+        std::uint32_t expected = 0;
+        int frames = 0;
+        while (scheduler.active() && frames < 100)
+        {
+            scheduler.select(settings, view, batch);
+            REQUIRE(batch.size() == 3);
+            for (const std::uint32_t i : batch)
+            {
+                CHECK(i == expected);
+                expected = (expected + 1) % 64;
+            }
+            ++frames;
+        }
+        CHECK(frames == 43);
+        // Deux sondes déplacées loin du curseur : prises à l'image suivante, pas après un tour des 62 convergées.
+        const std::vector<std::uint32_t> moved = {10, 50};
+        const std::vector<glm::vec3> where = {{10.0f, 0.0f, 8.0f}, {50.0f, 0.0f, 8.0f}};
+        scheduler.relocate(moved, where, 0);
+        scheduler.select(settings, view, batch);
+        REQUIRE(batch.size() == 3);
+        CHECK(batch[0] == 10);
+        CHECK(batch[1] == 50);
+        CHECK(scheduler.passes(10) == 1);
+        CHECK(scheduler.passes(50) == 1);
+        scheduler.select(settings, view, batch);
+        CHECK(std::ranges::find(batch, 10u) != batch.end());
+        CHECK(std::ranges::find(batch, 50u) != batch.end());
+        CHECK_FALSE(scheduler.active());
+        CHECK(scheduler.pendingCount() == 0);
+
+        // kContinuous (cuisson) : le tour complet, sans regarder les passages.
+        settings.mode = rd::GiUpdateMode::kContinuous;
+        rd::ProbeScheduler continuous;
+        continuous.reset(positions, {});
+        expected = 0;
+        for (int f = 0; f < 50; ++f)
+        {
+            continuous.select(settings, view, batch);
+            REQUIRE(batch.size() == 3);
+            for (const std::uint32_t i : batch)
+            {
+                CHECK(i == expected);
+                expected = (expected + 1) % 64;
+            }
+        }
     }
 
     TEST_CASE("M10bis-L12 OGBL v2 with several OGIV: round trip in the order of addition, the same bytes at each write; a file with "

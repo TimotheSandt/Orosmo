@@ -102,7 +102,8 @@ class ProbeScheduler
     static std::uint32_t convergencePassesFor(std::uint32_t convergencePasses, float hysteresis) noexcept;
 
   private:
-    void selectSequential(std::uint32_t n, bool converging, std::vector<std::uint32_t> &out);
+    // target : passages visés en kOnChange (sondes en attente d'abord), 0 en kContinuous (tour complet).
+    void selectSequential(std::uint32_t n, std::uint32_t target, std::vector<std::uint32_t> &out);
     void selectByCamera(const ProbeScheduleSettings &settings, std::uint32_t n, bool converging, const ProbeScheduleView &view,
                         std::vector<std::uint32_t> &out);
 
