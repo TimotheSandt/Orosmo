@@ -21,11 +21,13 @@ pub struct BakeOptions {
     pub quality: Option<String>,
     /// `vulkan`, `opengl` ou `metal` (`--api` du jeu) ; None : celle du jeu (Vulkan, repli OpenGL).
     pub api: Option<String>,
+    /// M10 bis L14 : `cpu`, `gpu` ou `auto` (`--lightmapper` du jeu) ; None : celui du jeu (CPU par défaut).
+    pub lightmapper: Option<String>,
     pub dir: PathBuf,
 }
 
 pub fn parse_options(args: &[String]) -> Result<BakeOptions, String> {
-    let mut o = BakeOptions { scenes: Vec::new(), quality: None, api: None, dir: PathBuf::from(".") };
+    let mut o = BakeOptions { scenes: Vec::new(), quality: None, api: None, lightmapper: None, dir: PathBuf::from(".") };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -42,6 +44,13 @@ pub fn parse_options(args: &[String]) -> Result<BakeOptions, String> {
                     return Err(format!("invalid value for --api (vulkan or opengl): {api}"));
                 }
                 o.api = Some(api.clone());
+            }
+            "--lightmapper" => {
+                let l = it.next().ok_or("--lightmapper expects cpu, gpu or auto")?;
+                if !matches!(l.as_str(), "cpu" | "gpu" | "auto") {
+                    return Err(format!("invalid value for --lightmapper (cpu, gpu or auto): {l}"));
+                }
+                o.lightmapper = Some(l.clone());
             }
             "-C" => o.dir = PathBuf::from(it.next().ok_or("-C expects a project directory")?),
             other if other.starts_with('-') => return Err(format!("unknown argument for bake: {other}")),
@@ -155,7 +164,7 @@ fn tail(text: &[String], lines: usize) -> String {
     text[text.len().saturating_sub(lines)..].iter().map(|l| format!("      | {l}\n")).collect()
 }
 
-/// `orosmo bake [scène…] [--quality low|medium|high] [--api vulkan|opengl] [-C dir]`. Code 0 : tout est cuit, ou rien à cuire ;
+/// `orosmo bake [scène…] [--quality low|medium|high] [--api vulkan|opengl] [--lightmapper cpu|gpu|auto] [-C dir]`. Code 0 : tout est cuit, ou rien à cuire ;
 /// code de make si le jeu ne se construit pas ; 1 si une scène échoue.
 pub fn cmd_bake(args: &[String], program: &dyn Fn(&Path) -> PathBuf) -> Result<i32, String> {
     let o = parse_options(args)?;
@@ -195,13 +204,21 @@ pub fn cmd_bake(args: &[String], program: &dyn Fn(&Path) -> PathBuf) -> Result<i
     let targets = if named { o.scenes.clone() } else { all.clone() };
     let width = targets.iter().map(String::len).max().unwrap_or(0);
 
-    println!("bake: {} scene(s) to look at{}", targets.len(), o.quality.as_deref().map(|q| format!(", quality {q}")).unwrap_or_default());
+    println!(
+        "bake: {} scene(s) to look at{}{}",
+        targets.len(),
+        o.quality.as_deref().map(|q| format!(", quality {q}")).unwrap_or_default(),
+        o.lightmapper.as_deref().map(|l| format!(", lightmapper {l}")).unwrap_or_default()
+    );
     let (mut baked, mut failed) = (0usize, 0usize);
     let mut without = Vec::new();
     for scene in &targets {
         let mut args = game_args(&o, &["--bake-scene", scene]);
         if let Some(q) = &o.quality {
             args.extend(["--bake-quality".to_string(), q.clone()]);
+        }
+        if let Some(l) = &o.lightmapper {
+            args.extend(["--lightmapper".to_string(), l.clone()]);
         }
         let run_started = Instant::now();
         let run = run_game(&bin, &o.dir, &args)?;
@@ -260,8 +277,13 @@ mod tests {
         assert_eq!(o.scenes, ["salle", "couloir"]); // ordre gardé, doublon retiré
         assert_eq!((o.quality.as_deref(), o.api.as_deref()), (Some("high"), Some("opengl")));
         let none = parse_options(&args(&dir, &[])).unwrap();
-        assert!(none.scenes.is_empty() && none.quality.is_none() && none.api.is_none());
-        for bad in [&["--quality", "ultra"][..], &["--quality"], &["--api", "dx12"], &["--api"], &["--release"], &["--bake-scene"]] {
+        assert!(none.scenes.is_empty() && none.quality.is_none() && none.api.is_none() && none.lightmapper.is_none());
+        // M10 bis L14 : --lightmapper cpu|gpu|auto.
+        for l in ["cpu", "gpu", "auto"] {
+            assert_eq!(parse_options(&args(&dir, &["--lightmapper", l])).unwrap().lightmapper.as_deref(), Some(l));
+        }
+        for bad in [&["--quality", "ultra"][..], &["--quality"], &["--api", "dx12"], &["--api"], &["--release"], &["--bake-scene"],
+                    &["--lightmapper", "cuda"], &["--lightmapper"]] {
             assert!(parse_options(&args(&dir, bad)).is_err(), "{bad:?}");
         }
         assert!(parse_options(&["-C".to_string(), "/nonexistent-orosmo-dir".to_string()]).is_err());
@@ -332,6 +354,10 @@ mod tests {
         assert_eq!(salle, "--bake-scene salle --headless --api opengl --bake-quality low");
         assert!(dir.join("assets/lighting/couloir.oglight").is_file());
         assert!(!dir.join("assets/lighting/menu.oglight").exists());
+        // M10 bis L14 : --lightmapper passe au jeu après la qualité.
+        assert_eq!(cmd_bake(&args(&dir, &["salle", "--lightmapper", "gpu"]), &program), Ok(0));
+        let gpu = fs::read_to_string(dir.join("assets/lighting/salle.oglight")).unwrap();
+        assert_eq!(gpu, "--bake-scene salle --headless --lightmapper gpu");
         let _ = fs::remove_dir_all(&dir);
     }
 
