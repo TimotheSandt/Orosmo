@@ -107,7 +107,9 @@ vec4 wireframeRender()
     return vec4(0.0f);
 }
 
-// Apport de la lumière i (même fonction en forward et en forward+ : même image).
+// Apport de la lumière i (même fonction en forward et en forward+ : même image). Un seul appel à orosmoLightShadow, à la fin : le
+// compilateur du pilote copie la fonction (grande avec les ombres douces, ponctuelles et dédiées) à chaque appel, et un programme
+// récepteur se compilait trois fois plus longtemps (G1155).
 vec4 lightContribution(int i)
 {
     LightStruct lght = lights.lights[i];
@@ -115,24 +117,25 @@ vec4 lightContribution(int i)
     {
         return vec4(lght.color * lght.strength, 1.0f);
     }
+    vec4 radiance;
+    vec3 toLight = vec3(0.0f); // directionnelle seulement
+    vec3 n = normalize(normal);
     if (lght.type == 2)
     {
-        return directLight(lght.direction, lght.color, lght.strength) *
-               orosmoLightShadow(i, crntPos, normalize(normal), normalize(lght.direction), camera.position);
+        radiance = directLight(lght.direction, lght.color, lght.strength);
+        toLight = normalize(lght.direction);
     }
-    if (lght.type == 3 || lght.type == 4)
+    else if (lght.type == 3 || lght.type == 4)
     {
         // Positions des lumières en coordonnées monde, ramenées dans l'espace des shaders (rendu relatif à la caméra, REN-02).
         vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
         const bool spot = lght.type == 4;
         // REN-08, REN-09 : ombre du projecteur ou de la ponctuelle (1 sans OROSMO_SHADOWS ou sans vue d'ombre pour cette lumière).
-        const float shadow = orosmoLightShadow(i, crntPos, normalize(normal), vec3(0.0f), camera.position);
-        return vec4(localLightRadiance(lght.position - offset, lght.color, lght.strength, lght.a, lght.b, crntPos, normal, camera.position,
-                                       spot ? 64.0f : 16.0f, lght.direction, lght.outerCone, lght.innerCone, spot) *
-                        shadow,
-                    0.0f);
+        radiance = vec4(localLightRadiance(lght.position - offset, lght.color, lght.strength, lght.a, lght.b, crntPos, normal, camera.position,
+                                           spot ? 64.0f : 16.0f, lght.direction, lght.outerCone, lght.innerCone, spot),
+                        0.0f);
     }
-    if (isAreaLight(lght.type))
+    else if (isAreaLight(lght.type))
     {
         // REN-42 : diffus exact (facteur de forme) + spéculaire de Phong 0,5 cos^16 intégré sur la surface, approché par le lobe GGX
         // de même largeur (rugosité 0,58) : 1 / 17 de l'intégrale LTC normalisée. Ombre : projecteur au centre (ShadowFeature).
@@ -143,15 +146,17 @@ vec4 lightContribution(int i)
         {
             return vec4(0.0f);
         }
-        vec3 n = normalize(normal);
         float formFactor;
         float specular;
         vec2 magnitude;
         areaLightIntegrals(lght, center, crntPos, n, normalize(camera.position - crntPos), 0.58f, formFactor, specular, magnitude);
-        const float shadow = orosmoLightShadow(i, crntPos, n, vec3(0.0f), camera.position);
-        return vec4(lght.color * lght.strength * window * (formFactor + specular / 17.0f) * shadow, 0.0f);
+        radiance = vec4(lght.color * lght.strength * window * (formFactor + specular / 17.0f), 0.0f);
     }
-    return vec4(0.0f);
+    else
+    {
+        return vec4(0.0f);
+    }
+    return radiance * orosmoLightShadow(i, crntPos, n, toLight, camera.position);
 }
 
 #ifdef OROSMO_GI
