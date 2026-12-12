@@ -85,6 +85,10 @@ class LightingCosts(unittest.TestCase):
             binary = lc.default_binary(root, {})
             self.assertEqual(binary.parent, Path(root) / "apps" / "demo" / "bin" / "release")
             self.assertTrue(binary.name.startswith("Orosmo"))
+            (demo / "config.local.mk").write_text('export PROJECT_NAME = "Demo"\n')
+            self.assertEqual(lc.project_name(root, {}), "Demo")  # `export`, guillemets retirés
+            (demo / "config.local.mk").write_text("PROJECT_NAME := $(NAME)\n")
+            self.assertEqual(lc.project_name(root, {}), "{{PROJECT_NAME}}")  # valeur calculée par make : ignorée
 
 
 if __name__ == "__main__":

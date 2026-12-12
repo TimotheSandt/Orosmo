@@ -37,7 +37,7 @@ TOTAL = re.compile(r"Perf: passes total gpuMedianMs=" + NUMBER + r"(?: gpuLowMs=
 STATISTICS = (("low", "10e centile des images"), ("median", "médiane des images"))
 SOURCE = re.compile(r"Perf: pass timers source=(\w+)")
 CPU_PASS = re.compile(r"Perf: pass \S+ cpuMedianMs=")
-PROJECT_NAME = re.compile(r"\s*PROJECT_NAME\s*(\?=|::=|:=|=)\s*(.*?)\s*(?:#.*)?$")
+PROJECT_NAME = re.compile(r"\s*(?:export\s+)?PROJECT_NAME\s*(\?=|::=|:=|=)\s*(.*?)\s*(?:#.*)?$")
 
 # (nom affiché, options de la démo) ; la première est la référence (tout allumé).
 CONFIGS = [
@@ -68,7 +68,8 @@ def parse_passes(log, statistic="median"):
 
 def project_name(root=ROOT, environ=None):
     """Nom de l'exécutable release de la démo, lu comme son Makefile le lit : `config.mk` puis `config.local.mk` (inclus après) ;
-    `:=` et `=` remplacent, `?=` ne pose le nom que s'il ne l'est pas encore (l'environnement compte comme déjà posé)."""
+    `:=` et `=` remplacent, `?=` ne pose le nom que s'il ne l'est pas encore (l'environnement compte comme déjà posé) ;
+    `export` accepté, guillemets retirés, valeur qui référence une variable de make ignorée."""
     environ = os.environ if environ is None else environ
     name = environ.get("PROJECT_NAME") or None
     for config in ("config.mk", "config.local.mk"):
@@ -77,8 +78,9 @@ def project_name(root=ROOT, environ=None):
             continue
         for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
             match = PROJECT_NAME.match(line)
-            if match and not (match.group(1) == "?=" and name is not None):
-                name = match.group(2)
+            # Une valeur calculée par make (`$(…)`, `${…}`) n'est pas évaluée ici : ignorée (passer --bin).
+            if match and "$" not in match.group(2) and not (match.group(1) == "?=" and name is not None):
+                name = match.group(2).strip("\"'")
     return name or "Orosmo"
 
 
