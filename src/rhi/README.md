@@ -8,9 +8,10 @@ API publique : `include/orosmo/rhi/` (aucun type d'API graphique). Backends priv
 | --- | --- |
 | `include/orosmo/rhi/handle.hpp` | `Handle<Tag>` (indice + génération) et `HandlePool<Tag, T>` : un handle périmé est refusé, jamais déréférencé |
 | `include/orosmo/rhi/types.hpp` | formats, usages, descriptions (buffer, texture, échantillonneur, shader, pipeline, groupe de liaison, passe) |
-| `include/orosmo/rhi/capabilities.hpp` | `Capabilities` : limites, fonctions, capacités optionnelles (`rayQuery` et `accelerationStructure` réelles sur Vulkan depuis M10 bis L1 ; `independentBlend`, mélange par cible de couleur, depuis M10 bis L5 : vrai sur OpenGL, lu dans `VkPhysicalDeviceFeatures` sur Vulkan ; `maxSampledTexturesPerStage`, textures échantillonnées par étage, depuis M10 bis L8 : `GL_MAX_TEXTURE_IMAGE_UNITS` sur OpenGL, plus petit de `maxPerStageDescriptorSampledImages` et `maxPerStageDescriptorSamplers` sur Vulkan, 0 si inconnue ; les autres réservées, `false`, RHI-18) |
-| `include/orosmo/rhi/device.hpp` | `Device`, `CommandEncoder` (`id()` : identifiant unique dans le processus, jamais réutilisé, pour reconnaître un nouvel encodeur), `DeviceStats`, `createDevice` |
-| `src/rhi/format.cpp`, `src/rhi/device.cpp` | `formatInfo`, choix du backend |
+| `include/orosmo/rhi/capabilities.hpp` | `Capabilities` : limites, fonctions, capacités optionnelles (`rayQuery` et `accelerationStructure` réelles sur Vulkan depuis M10 bis L1 ; `independentBlend`, mélange par cible de couleur, depuis M10 bis L5 : vrai sur OpenGL, lu dans `VkPhysicalDeviceFeatures` sur Vulkan ; `maxSampledTexturesPerStage`, textures échantillonnées par étage, depuis M10 bis L8 : `GL_MAX_TEXTURE_IMAGE_UNITS` sur OpenGL, plus petit de `maxPerStageDescriptorSampledImages` et `maxPerStageDescriptorSamplers` sur Vulkan, 0 si inconnue ; `memoryBudget`, budgets de mémoire lus du pilote, depuis M10 bis L15 : vrai sur Vulkan quand `VK_EXT_memory_budget` est présent, faux sur OpenGL ; les autres réservées, `false`, RHI-18) |
+| `include/orosmo/rhi/device.hpp` | `Device`, `CommandEncoder` (`id()` : identifiant unique dans le processus, jamais réutilisé, pour reconnaître un nouvel encodeur ; `counters()` : draw calls et dispatches enregistrés), `DeviceStats` (dont `drawCalls`, `dispatches`), `MemoryStats` et `Device::memoryStats()` (M10 bis L15), `createDevice` |
+| `src/rhi/memory_ledger.hpp` | interne : `detail::MemoryLedger`, compteurs atomiques par catégorie de mémoire tenus par les backends (M10 bis L15) |
+| `src/rhi/format.cpp`, `src/rhi/device.cpp` | `formatInfo`, `textureBytes` (octets d'une texture, toute sa chaîne de mips), choix du backend |
 | `src/rhi/acceleration_structure.cpp` | EXT-03 : `validateAccelerationStructureDesc`, `validateAccelerationStructureInstance`, refus par défaut (`kUnsupported`) des backends sans ray tracing |
 | `include/orosmo/rhi/shader_compiler.hpp`, `src/rhi/shader_compiler.cpp` | pipeline de shaders (RHI-12) : `compileGlsl`, `translateToGlsl430`, `ShaderCache`, `createShaderFromGlsl`, `ShaderHotReloader` |
 | `src/rhi/opengl/` | backend OpenGL 4.3 (`gl_device.cpp` ressources, `gl_encoder.cpp` commandes, `gl_translate.hpp` tables) |
@@ -174,6 +175,37 @@ encoder->buildAccelerationStructure(*tlas);           // puis kUpdate après un 
   fragment contre une référence CPU, kUpdate, refus ; OpenGL : refus). Sans le support (CI au Mesa trop ancien) les cas Vulkan sont
   sautés avec « Skipped (no hardware ray query …) », d'après `Capabilities`. Manques : `docs/GAPS.md`, G1015 à G1019.
 
+## Mémoire et compteurs de commandes (M10 bis L15)
+
+`Device::memoryStats()` rend la mémoire tenue par le périphérique, par catégorie (`MemoryCategory`, noms de `toString`) :
+`buffer` (tampons du moteur), `texture` (textures échantillonnées ou de stockage), `renderTarget` (textures `kRenderTarget` ou
+`kDepthStencil`, backbuffer hors écran compris), `staging` (tampons de transfert internes du backend : anneau de 4 Mio de Vulkan,
+copies d'envoi), `accelerationStructure` (BLAS, TLAS, leurs scratch et tampons d'instances ; Vulkan seulement). Pour chacune :
+`bytes`, `allocations` et `peakBytes` (le plus haut atteint depuis la création), plus `totalBytes()` et `totalAllocations()`.
+
+```cpp
+const rhi::MemoryStats mem = device.memoryStats();
+LOG_INFO("textures : ", mem[rhi::MemoryCategory::kTexture].bytes, " octets en ", mem[rhi::MemoryCategory::kTexture].allocations, " allocations");
+for (const rhi::MemoryHeapBudget &heap : mem.heaps)   // vide sans Capabilities::memoryBudget
+    LOG_INFO("tas ", heap.deviceLocal ? "GPU" : "CPU", " : ", heap.usage, " / ", heap.budget, " octets");
+```
+
+- **Ce qui est compté** : Vulkan compte la taille réservée par VMA (`VmaAllocationInfo::size` : alignement et remplissage
+  compris) ; OpenGL compte la taille demandée (`BufferDesc::size`, `textureBytes(desc)` : le pilote ne dit pas ce qu'il réserve).
+  Un même objet peut donc peser un peu plus sous Vulkan. Le compte suit la libération réelle, pas `destroy` : une ressource
+  détruite reste comptée jusqu'à sa libération différée (`DeviceStats::pendingDestruction`). Une fois tout détruit et libéré,
+  chaque catégorie revient à 0, hors backbuffer hors écran et staging interne du backend (tests « M10bis-L15 memory accounting… »).
+- **Budgets du pilote** (règle 11) : `Capabilities::memoryBudget` vrai sur Vulkan quand `VK_EXT_memory_budget` est présent (activé
+  alors à la création ; VMA le lit, `vmaGetHeapBudgets`) ; `MemoryStats::heaps` donne pour chaque tas sa taille, le budget du
+  système et l'usage de tout le processus. Faux sur OpenGL (`GL_NVX_gpu_memory_info` et `GL_ATI_meminfo` non lus, G1203) :
+  `heaps` est vide.
+- **Coût** : un ajout atomique (ordre relâché) par création et par libération ; rien par image. Mesuré sans différence au-delà du
+  bruit (`docs/PERF_BUDGETS.md`, « Coût des compteurs »).
+- **Compteurs de commandes** : chaque encodeur compte ses `draw`, `drawIndexed` et dessins indirects (un indirect compte ses
+  `drawCount` commandes, même celles que le culling GPU a vidées, `instanceCount` à 0 : G1202) et ses `dispatch` / `dispatchIndirect`
+  (`CommandEncoder::counters()`). `Device::submit` les ajoute à `DeviceStats::drawCalls` et `dispatches` : sous OpenGL même
+  quand `submit` renvoie une erreur (les commandes valides ont déjà agi), sous Vulkan seulement après un envoi réussi.
+
 ## Limites connues (lot A et B2)
 
 - Le contexte hors écran est une fenêtre GLFW invisible 1×1 ; GLFW n'est jamais initialisé ni terminé par une fenêtre adoptée
@@ -190,4 +222,5 @@ encoder->buildAccelerationStructure(*tlas);           // puis kUpdate après un 
 ## Tests
 
 `tests/rhi/handle_tests.cpp` (CPU), `tests/rhi/opengl_device_tests.cpp` (GPU, contexte hors écran ; sans pilote OpenGL 4.3 chaque
-test s'arrête avec un avertissement). Sous Linux sans affichage : `xvfb-run -a make demo-test` (Mesa llvmpipe fournit GL 4.5).
+test s'arrête avec un avertissement), `tests/rhi/memory_stats_tests.cpp` (M10 bis L15 : `textureBytes`, catégories sans GPU ;
+mémoire, budgets et compteurs de commandes sur chaque backend). Sous Linux sans affichage : `xvfb-run -a make demo-test` (Mesa llvmpipe fournit GL 4.5).

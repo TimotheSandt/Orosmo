@@ -252,6 +252,7 @@ les messages d'**erreur** et d'**avertissement**. La cible est **0 message**, su
 - [ ] Repère A26 : lignes 0 en haut, viewport / ciseau depuis le haut, y = +1 en haut, profondeur [0, 1], sens des faces.
 - [ ] 3 groupes x 16 liaisons (`kBindingsPerGroup`) ; décalages dynamiques dans l'ordre des entrées ; push constants jusqu'à 128 octets.
 - [ ] Handles périmés refusés ; libération différée correcte (aucune fuite : `DeviceStats` revient à 0 à l'arrêt).
+- [ ] `memoryStats()` (M10 bis L15) : chaque allocation ajoutée à sa catégorie (`detail::MemoryLedger`, `src/rhi/memory_ledger.hpp`) et retirée à sa libération réelle ; `countDraws` / `countDispatch` appelés par l'encodeur et ajoutés à `DeviceStats` par `submit` ; `Capabilities::memoryBudget` vrai seulement si le pilote donne ses budgets. Cas `M10bis-L15 memory…` et `M10bis-L15 command counters…` verts.
 - [ ] Surface hors écran ET fenêtre ; `beginFrame` renvoie `kBusy` pour une taille nulle ; `resize` et `setVSync`.
 - [ ] Validation native à 0 message sur toute la suite ; `validationErrorCount()` fonctionne.
 - [ ] Tests de backend écrits, sautés proprement sans pilote, ajoutés à `GPU_TEST_SUITES` ; `make demo-test` vert.
