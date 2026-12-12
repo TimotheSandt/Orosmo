@@ -230,18 +230,22 @@ double medianOf(std::vector<double> values)
     return *middle;
 }
 
-void printPassTimes(std::ostream &out, const std::vector<PassTime> &passes)
+void printPassTimes(std::ostream &out, const std::vector<PassTime> &passes, TimerSource source)
 {
+    // Les clés portent la source : des temps CPU (repli sans horodatages) ne se lisent jamais comme des temps GPU.
+    const char *prefix = source == TimerSource::kGpu ? "gpu" : "cpu";
     double total = 0.0;
     double low = 0.0;
+    out << "Perf: pass timers source=" << prefix << '\n';
     out << std::fixed << std::setprecision(4);
     for (const PassTime &pass : passes)
     {
-        out << "Perf: pass " << pass.name << " gpuMedianMs=" << pass.medianMs << " gpuLowMs=" << pass.lowMs << '\n';
+        out << "Perf: pass " << pass.name << ' ' << prefix << "MedianMs=" << pass.medianMs << ' ' << prefix << "LowMs=" << pass.lowMs
+            << '\n';
         total += pass.medianMs;
         low += pass.lowMs;
     }
-    out << "Perf: passes total gpuMedianMs=" << total << " gpuLowMs=" << low << '\n';
+    out << "Perf: passes total " << prefix << "MedianMs=" << total << ' ' << prefix << "LowMs=" << low << '\n';
     out.unsetf(std::ios::floatfield);
 }
 
@@ -306,6 +310,8 @@ int runLightingDemo(const LightingRun &run)
         const std::string prefix = application.scene().renderGraph().profilePrefix();
         std::map<std::string, std::vector<double>> samples;
         std::vector<std::string> order;
+        // Source des temps relevée à chaque image mesurée : une seule image sans minuteries GPU étiquette le tout `cpu`.
+        bool gpuEveryMeasuredFrame = true;
         for (std::uint64_t frame = 0;; ++frame)
         {
             auto continued = application.frame();
@@ -320,6 +326,7 @@ int runLightingDemo(const LightingRun &run)
                 break;
             if (!run.gpuTimings || frame < firstMeasured)
                 continue;
+            gpuEveryMeasuredFrame = gpuEveryMeasuredFrame && application.gpuTimingsActive();
             for (const std::string &pass : application.scene().renderGraph().executionOrder())
             {
                 const auto time = orosmo::core::Profiler::GetLastTime(prefix + pass);
@@ -354,7 +361,8 @@ int runLightingDemo(const LightingRun &run)
             std::vector<PassTime> passes;
             for (const std::string &name : order)
                 passes.push_back({name, medianOf(samples[name]), percentileOf(samples[name], 0.1)});
-            if (!application.gpuTimingsActive())
+            const bool gpuTimes = gpuEveryMeasuredFrame && application.gpuTimingsActive();
+            if (!gpuTimes)
                 std::cout << "Perf: GPU timers unavailable (no timestamp queries): CPU times of the passes\n";
             // L'éclairage global travaille-t-il encore (M10 L6b : les sondes se rendorment une fois la lumière stable) ?
             if (const orosmo::renderer::GiFeature *gi = application.globalIllumination())
@@ -364,7 +372,7 @@ int runLightingDemo(const LightingRun &run)
                           << " probeUpdates=" << stats.probeUpdates << " probesCaptured=" << stats.probesCaptured
                           << " reflectionsCaptured=" << stats.reflectionsCaptured << '\n';
             }
-            printPassTimes(std::cout, passes);
+            printPassTimes(std::cout, passes, gpuTimes ? TimerSource::kGpu : TimerSource::kCpu);
             std::cout.flush();
         }
     }
