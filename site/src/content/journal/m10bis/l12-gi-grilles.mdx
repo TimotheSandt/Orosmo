@@ -1,0 +1,79 @@
+---
+title: "M10 bis · L12 : éclairage global à plusieurs grilles"
+description: "Lot L12 du jalon M10 bis : plusieurs volumes de sondes placés à la main, des cascades de sondes qui suivent la caméra, un seul budget de captures pour toutes, et un fichier précalculé qui garde chaque volume."
+jalon: M10 bis
+lot: L12
+libelle: "L12 · GI à plusieurs grilles"
+ordre: 12
+etat: en relecture
+maj: 2026-12-12
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avant from '../../../assets/journal/m10bis/l12-volumes-avant.webp';
+import apres from '../../../assets/journal/m10bis/l12-volumes-apres.webp';
+
+Lot en relecture vers `milestone/M10bis` (branche `feat/M10bis-L12-gi-grilles`). Il fait la partie « plusieurs grilles » de l'éclairage global par sondes (REN-15), décidée par l'auteur en A136 et A139.
+
+## Ce qui change
+
+Jusqu'ici, une scène n'avait **qu'une grille** de sondes d'irradiance : une boîte, un écart entre sondes. Une grande salle demandait soit beaucoup de sondes partout, soit des rebonds grossiers partout. Maintenant :
+
+- **Jusqu'à 8 volumes** placés à la main (*Light Probe Group* d'Unity, plusieurs *Irradiance Volume* dans Blender). Une grande boîte peu dense pour la salle, une petite boîte serrée autour d'un endroit qui compte. Là où ils se chevauchent, **le plus fin l'emporte** (à écart égal, le premier ajouté), avec un **fondu d'une demi-cellule** à son bord : pas de couture.
+- **Jusqu'à 4 cascades** qui suivent la caméra (comme les cascades de SDFGI dans Godot ou les volumes qui « défilent » de DDGI) : des boîtes de sondes centrées sur la caméra, plus fines près d'elle. Quand la caméra franchit une cellule, la cascade se décale d'une cellule : les sondes déjà capturées restent en place (rangement en tore, aucune copie), seules celles qui entrent sont capturées. Éteintes par défaut.
+- **Un seul budget** de captures par image pour toutes les grilles, avec la même priorité aux sondes proches de la caméra.
+- **Fichier précalculé** : chaque volume est cuit et écrit (un bloc « OGIV » par volume dans le fichier « OGBL » v2). Les cascades ne sont pas cuites : elles s'arrêtent quand des données cuites sont chargées, sauf demande.
+
+Rien ne change pour une scène à une grille : l'image de la démo est **identique octet pour octet** à celle d'avant le lot (OpenGL et Vulkan, en temps réel comme avec l'éclairage cuit), et la cuisson écrit le même fichier, au même octet.
+
+## Comment s'en servir
+
+```cpp
+auto hall = gi->addVolume({.boxMin = {-8, 0, -8}, .boxMax = {8, 4, 8}, .spacing = 1.0f});    // la salle
+auto desk = gi->addVolume({.boxMin = {-1, 0, -1}, .boxMax = {1, 1.5f, 1}, .spacing = 0.25f}); // plus fin : l'emporte dedans
+gi->setCascades({.count = 3, .spacing = 0.5f, .scale = 2.0f, .probesPerAxis = 8});          // autour de la caméra
+```
+
+Avec l'API simple, `irradianceVolume` appelé avec une autre boîte **ajoute** un volume, et `probeCascades()` allume les cascades. Dans la démo : `--scene lighting --gi-volumes on --gi-cascades on`. Guide : [Éclairage global par sondes](/guides/rendu-3d/eclairage-global/#plusieurs-grilles).
+
+## Avant et après
+
+Même caméra, même scène, 900 images (Vulkan, détail de l'image en 1280 × 720) : à gauche, la grille de la pièce seule (une sonde tous les 0,6 m au plus) ; à droite, un second volume de 0,3 m posé sur le cube lumineux et la sphère. La lueur du cube sur le sol est plus serrée autour de lui, et le dessous de la sphère reçoit la lumière du sol plus finement.
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Une sphère bleue, une petite table et un cube jaune lumineux posés sur un sol blanc brillant, entre un mur vert à droite : la lueur jaune du cube s'étale largement sur le sol."
+  altApres="La même scène avec un second volume de sondes plus fin : la lueur du cube sur le sol est plus resserrée autour de sa base."
+  avantNom="Une grille"
+  apresNom="Deux volumes"
+>
+  Rendu du moteur sans retouche (Vulkan, démo `--scene lighting`, puis `--gi-volumes on`, `--capture-frames 900`).
+</Comparaison>
+
+## Comment c'est rangé
+
+Les programmes de rendu n'ont pas de place pour une ressource de plus (le groupe de liaisons 0 est plein, 16 liaisons). Toutes les grilles sont donc **mises bout à bout** dans le tampon et l'atlas de visibilité qui existaient déjà ; un petit en-tête décrit chaque grille (origine, cellule, tailles, premier indice, décalage du tore). Le shader parcourt les grilles dans l'ordre (la plus fine d'abord) avec **une seule** fonction de lecture appelée dans une boucle : le compilateur du pilote n'en fait qu'une copie (la leçon de G1155), et la boucle s'arrête dès qu'une grille couvre entièrement le point.
+
+## Performances
+
+Mesures indicatives (Intel Arc intégré, Mesa 26.1.6, 1280 × 720, démo `--scene lighting`, médianes de trois lancers entrelacés avec la version d'avant le lot, GPU partagé avec d'autres travaux) :
+
+| Passe `scene` | Vulkan | OpenGL |
+| --- | --- | --- |
+| Avant le lot (une grille) | 10,4 à 10,7 ms | 11,4 à 11,6 ms |
+| Après, une grille | 10,8 ms | 11,8 à 12,0 ms |
+| Après, avec le volume fin | 10,9 ms | 11,8 à 12,0 ms |
+| Après, avec 3 cascades | 11,4 ms | 12,4 à 12,7 ms |
+
+La boucle sur les grilles coûte de 0,1 à 0,4 ms à une scène qui n'a qu'une grille ; chaque grille de plus ne coûte que là où elle couvre l'image. Les captures gardent le même budget de sondes par image, quel que soit le nombre de grilles. Les programmes sans éclairage global ne changent pas d'un caractère.
+
+## Limites
+
+- **Ajouter ou retirer une grille relit le GPU (G1170)** : à faire au chargement d'un niveau, pas à chaque image.
+- **Un seul réglage pour toutes les grilles (G1172, G1175)** : même budget, même âge maximum ; pas de part réservée par grille.
+- **Sondes entrées dans une cascade (G1173)** : vides jusqu'à leur première capture (la grille suivante prend le relais) ; une caméra qui bouge sans cesse garde les cascades en mise à jour.
+- **Cascades non cuites (G1174)** et **anciens moteurs (G1177)** : un moteur d'avant ce lot refuse un fichier à plusieurs volumes ; un fichier à un seul volume reste lu partout.
+- **Changement de l'API simple (G1179)** : `irradianceVolume` ajoute au lieu de remplacer ; noms et choix proposés à l'auteur (A154).
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).

@@ -178,7 +178,8 @@ struct Scene::Owned
     std::map<std::uint64_t, Details> details;
     float shadowMaxDistance = -1.0f; // negative : the one of the game
     // M10 L6 : `irradianceVolume` and `reflectionProbe`, given to the renderer by `Game::applyGlobalIllumination` at each change.
-    std::optional<rd::IrradianceVolumeDesc> giVolume;
+    std::vector<rd::IrradianceVolumeDesc> giVolumes; // M10 bis L12 : up to kMaxGiVolumes, in the order given
+    bool giCascades = false;                          // M10 bis L12 : `probeCascades`
     std::vector<rd::ReflectionProbeDesc> giReflections;
     std::uint64_t giRevision = 1;
     std::string bakedFile; // M10 L7 : `bakedLighting`, as given (empty : none)
@@ -861,10 +862,36 @@ std::filesystem::path bakedLightingPath(const Game &game, const std::string &fil
 void Game::applyGlobalIllumination(Scene &scene)
 {
     rd::GiFeature *gi = app_->globalIllumination();
-    if (gi == nullptr || (giScene_ == scene.owned_.get() && giRevision_ == scene.owned_->giRevision))
+    const bool sameScene = giScene_ == scene.owned_.get();
+    if (gi == nullptr || (sameScene && giRevision_ == scene.owned_->giRevision))
         return;
     giScene_ = scene.owned_.get();
+    // Kept even if a setting below is refused (too many probes...) : the warning is written once, not at every frame.
     giRevision_ = scene.owned_->giRevision;
+    // M10 bis L12 : the cascades around the camera (`probeCascades`) ; cut by the renderer once baked lighting is loaded (A139 Q16).
+    rd::GiCascadeSettings cascades = gi->cascades();
+    cascades.count = scene.owned_->giCascades ? (giQuality_ == GlobalIlluminationQuality::Low ? 2u
+                                                 : giQuality_ == GlobalIlluminationQuality::High ? 4u
+                                                                                                 : 3u)
+                                              : 0u;
+    cascades.probesPerAxis = giQuality_ == GlobalIlluminationQuality::Low ? 6u : 8u;
+    // Review of PR #148 : cascades that change are removed first and set last, once the volumes of this scene are in place (the
+    // volumes of the scene before do not count against the probe limit).
+    const bool cascadesChange = !(cascades == gi->cascades());
+    if (cascadesChange && gi->cascades().count > 0)
+    {
+        rd::GiCascadeSettings off = gi->cascades();
+        off.count = 0;
+        if (auto r = gi->setCascades(off); !r)
+            LOG_WARNING("probeCascades: ", r.error().message);
+    }
+    // Compared when applied : cascades removed below to make room for the volumes are set again.
+    const auto applyCascades = [&]
+    {
+        if (!(cascades == gi->cascades()))
+            if (auto r = gi->setCascades(cascades); !r)
+                LOG_WARNING("probeCascades: ", r.error().message);
+    };
     for (const std::uint32_t id : giReflections_)
         gi->removeReflectionProbe(id);
     giReflections_.clear();
@@ -882,24 +909,52 @@ void Game::applyGlobalIllumination(Scene &scene)
         {
             giReflections_ = std::move(*ids);
             giBakedFile_ = file;
+            applyCascades(); // kept with the baked data only with `keepWithBakedData`
             return;
         }
         else
             LOG_WARNING("bakedLighting: ", ids.error().message,
                         " (run the program with --bake-lighting to make it) ; the lights and the probes work as without it");
     }
-    if (!giBakedFile_.empty()) // the baked lighting of the scene before : back to real time
+    const bool wasBaked = !giBakedFile_.empty();
+    if (wasBaked) // the baked lighting of the scene before : back to real time
     {
         app_->clearBakedLighting();
         giBakedFile_.clear();
     }
-    if (scene.owned_->giVolume)
+    if (!scene.owned_->giVolumes.empty())
     {
-        if (auto r = gi->setVolume(*scene.owned_->giVolume); !r)
-            LOG_WARNING("irradianceVolume: ", r.error().message);
+        // M10 bis L12 : every volume of the scene at once (empty : the probes capture them).
+        std::vector<rd::IrradianceVolumeData> volumes;
+        for (const rd::IrradianceVolumeDesc &desc : scene.owned_->giVolumes)
+            if (auto layout = rd::IrradianceVolumeLayout::create(desc))
+                volumes.push_back(rd::IrradianceVolumeData::empty(*layout));
+        // Review of PR #148 : same scene, same volumes (only the cascades or the reflection probes changed) : kept with their
+        // captures.
+        const std::vector<rd::GiFeature::VolumeId> ids = gi->volumeIds();
+        bool same = sameScene && !wasBaked && ids.size() == volumes.size();
+        for (std::size_t i = 0; same && i < ids.size(); ++i)
+            same = *gi->volume(ids[i]) == volumes[i].layout;
+        if (!same)
+        {
+            auto r = gi->setVolumesData(volumes);
+            // Review of PR #148 : the same rule as a first load whatever changed : the volumes first, then the cascades (refused,
+            // with one warning, if they no longer fit).
+            if (!r && r.error().code == orosmo::core::ErrorCode::kOutOfRange && gi->cascades().count > 0)
+            {
+                rd::GiCascadeSettings off = gi->cascades();
+                off.count = 0;
+                if (auto cut = gi->setCascades(off); !cut)
+                    LOG_WARNING("probeCascades: ", cut.error().message);
+                r = gi->setVolumesData(volumes);
+            }
+            if (!r)
+                LOG_WARNING("irradianceVolume: ", r.error().message);
+        }
     }
     else
         gi->clearVolume();
+    applyCascades();
     for (const rd::ReflectionProbeDesc &desc : scene.owned_->giReflections)
     {
         if (auto id = gi->addReflectionProbe(desc); id)
@@ -3690,19 +3745,55 @@ void Scene::irradianceVolume(Vec3 from, Vec3 to, float spacing)
         return;
     if (spacing == 0.0f)
     {
-        owned_->giVolume.reset();
+        owned_->giVolumes.clear();
         ++owned_->giRevision;
         return;
     }
     const rd::IrradianceVolumeDesc desc{.boxMin = glm::min(from, to), .boxMax = glm::max(from, to), .spacing = spacing};
-    if (auto layout = rd::IrradianceVolumeLayout::create(desc); !layout)
+    auto layout = rd::IrradianceVolumeLayout::create(desc);
+    if (!layout)
     {
         LOG_WARNING("irradianceVolume: ", layout.error().message, " (nothing changed)");
         return;
     }
     if (!game_->giAsked_ && !game_->bakedAsked_)
         LOG_WARNING("irradianceVolume: call game.enableGlobalIllumination() first (before run) : no light bounces");
-    owned_->giVolume = desc;
+    // M10 bis L12 : the same box again changes its spacing ; another box adds a volume (up to 8, all the probes up to 32768).
+    std::vector<rd::IrradianceVolumeDesc> volumes = owned_->giVolumes;
+    const auto same = std::ranges::find_if(volumes, [&](const rd::IrradianceVolumeDesc &v)
+                                           { return v.boxMin == desc.boxMin && v.boxMax == desc.boxMax; });
+    if (same != volumes.end())
+        *same = desc;
+    else if (volumes.size() >= rd::kMaxGiVolumes)
+    {
+        LOG_WARNING("irradianceVolume: at most ", rd::kMaxGiVolumes, " per scene (nothing changed)");
+        return;
+    }
+    else
+        volumes.push_back(desc);
+    std::uint64_t probes = 0;
+    for (const rd::IrradianceVolumeDesc &v : volumes)
+        if (auto l = rd::IrradianceVolumeLayout::create(v))
+            probes += l->probeCount();
+    if (probes > rd::kMaxIrradianceProbes)
+    {
+        LOG_WARNING("irradianceVolume: ", probes, " probes in the volumes of the scene, at most ", rd::kMaxIrradianceProbes,
+                    " (nothing changed ; increase the spacing)");
+        return;
+    }
+    owned_->giVolumes = std::move(volumes);
+    ++owned_->giRevision;
+}
+
+void Scene::probeCascades(bool on)
+{
+    if (!allowedHere("probeCascades"))
+        return;
+    if (on && !game_->giAsked_)
+        LOG_WARNING("probeCascades: call game.enableGlobalIllumination() first (before run) : no light bounces");
+    if (owned_->giCascades == on)
+        return;
+    owned_->giCascades = on;
     ++owned_->giRevision;
 }
 

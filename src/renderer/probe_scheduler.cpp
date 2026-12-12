@@ -8,9 +8,14 @@
 namespace orosmo::renderer
 {
 
-void ProbeScheduler::reset(std::span<const glm::vec3> positions)
+void ProbeScheduler::reset(std::span<const glm::vec3> positions, std::span<const float> units)
 {
     positions_.assign(positions.begin(), positions.end());
+    units_.assign(units.begin(), units.end());
+    if (units_.size() != positions_.size())
+    {
+        units_.clear();
+    }
     const std::size_t n = positions_.size();
     ages_.assign(n, 0);
     passes_.assign(n, 0);
@@ -24,9 +29,64 @@ void ProbeScheduler::reset(std::span<const glm::vec3> positions)
     fresh_ = false;
 }
 
+void ProbeScheduler::rebuild(std::span<const glm::vec3> positions, std::span<const float> units, std::span<const std::int64_t> from)
+{
+    const std::vector<std::uint32_t> oldAges = std::move(ages_);
+    const std::vector<std::uint32_t> oldPasses = std::move(passes_);
+    const bool wasActive = active_;
+    const bool wasFresh = fresh_;
+    const bool wasRestarting = restartPasses_;
+    reset(positions, units);
+    const std::size_t n = positions_.size();
+    bool anyNew = false;
+    for (std::size_t i = 0; i < n; ++i)
+    {
+        const std::int64_t old = i < from.size() ? from[i] : -1;
+        if (old >= 0 && static_cast<std::size_t>(old) < oldAges.size())
+        {
+            ages_[i] = oldAges[static_cast<std::size_t>(old)];
+            passes_[i] = oldPasses[static_cast<std::size_t>(old)];
+        }
+        else
+        {
+            anyNew = true; // passes_ à 0 : attend ses captures
+        }
+    }
+    // Les sondes gardées convergées le restent (kOnChange) ; une phase s'ouvre s'il y a des sondes nouvelles ou si elle l'était.
+    active_ = n > 0 && (wasActive || anyNew);
+    fresh_ = wasFresh && wasActive;
+    restartPasses_ = wasRestarting;
+    // Recalculé à la prochaine sélection d'une phase ouverte ; endormi (sondes gardées toutes convergées) : aucune en attente (revue de
+    // la PR #148).
+    pending_ = active_ ? static_cast<std::uint32_t>(n) : 0u;
+}
+
+void ProbeScheduler::relocate(std::span<const std::uint32_t> probes, std::span<const glm::vec3> positions, std::uint32_t passesDone)
+{
+    bool any = false;
+    for (std::size_t k = 0; k < probes.size() && k < positions.size(); ++k)
+    {
+        const std::uint32_t i = probes[k];
+        if (i >= positions_.size())
+        {
+            continue;
+        }
+        positions_[i] = positions[k];
+        ages_[i] = 0;
+        passes_[i] = passesDone;
+        any = true;
+    }
+    if (any && !active_)
+    {
+        // Phase ouverte pour ces sondes seulement : pas de `fresh_` (il remettrait à zéro les passages de toutes les sondes).
+        active_ = true;
+    }
+}
+
 void ProbeScheduler::clear() noexcept
 {
     positions_.clear();
+    units_.clear();
     ages_.clear();
     passes_.clear();
     chosen_.clear();
@@ -126,7 +186,7 @@ void ProbeScheduler::select(const ProbeScheduleSettings &settings, const ProbeSc
     }
     else
     {
-        selectSequential(n, converging, out);
+        selectSequential(n, converging ? target : 0u, out);
     }
 
     std::ranges::fill(chosen_, std::uint8_t{0});
@@ -149,15 +209,45 @@ void ProbeScheduler::select(const ProbeScheduleSettings &settings, const ProbeSc
     }
 }
 
-void ProbeScheduler::selectSequential(std::uint32_t n, bool converging, std::vector<std::uint32_t> &out)
+void ProbeScheduler::selectSequential(std::uint32_t n, std::uint32_t target, std::vector<std::uint32_t> &out)
 {
-    (void)converging; // tour à tour : chaque sonde reçoit autant de passages que les autres (à un près), toutes finissent ensemble
+    // Tour à tour : chaque sonde reçoit autant de passages que les autres (à un près), toutes finissent ensemble.
     const auto count = static_cast<std::uint32_t>(positions_.size());
-    for (std::uint32_t k = 0; k < n; ++k)
+    if (target == 0)
     {
-        out.push_back((cursor_ + k) % count);
+        // kContinuous (cuisson comprise) : le tour complet, sans regarder les passages.
+        for (std::uint32_t k = 0; k < n; ++k)
+        {
+            out.push_back((cursor_ + k) % count);
+        }
+        cursor_ = (cursor_ + n) % count;
+        return;
     }
-    cursor_ = (cursor_ + n) % count;
+    // kOnChange (revue de la PR #148) : d'abord les sondes en attente dans l'ordre du tour, puis le lot complété par les suivantes.
+    // Pendant une convergence ordinaire, les sondes en attente sont celles qui suivent le curseur : même lot que le tour complet ;
+    // après un défilement (relocate), les sondes entrées passent avant les convergées.
+    std::uint32_t next = cursor_;
+    for (std::uint32_t k = 0; k < count && out.size() < n; ++k)
+    {
+        const std::uint32_t i = (cursor_ + k) % count;
+        if (passes_[i] < target)
+        {
+            out.push_back(i);
+            next = (i + 1) % count;
+        }
+    }
+    // Origine du complément figée (revue de la PR #148) : `next` avance à chaque ajout, `(next + k)` revisiterait une sonde.
+    const std::uint32_t fill = next;
+    for (std::uint32_t k = 0; k < count && out.size() < n; ++k)
+    {
+        const std::uint32_t i = (fill + k) % count;
+        if (passes_[i] >= target)
+        {
+            out.push_back(i);
+            next = (i + 1) % count;
+        }
+    }
+    cursor_ = next;
 }
 
 void ProbeScheduler::selectByCamera(const ProbeScheduleSettings &settings, std::uint32_t n, bool converging, const ProbeScheduleView &view,
@@ -169,10 +259,12 @@ void ProbeScheduler::selectByCamera(const ProbeScheduleSettings &settings, std::
     const auto pending = [&](std::uint32_t i) { return !converging || passes_[i] < target; };
 
     // Score : (âge + 1) / (1 + distance en cellules)², distance doublée derrière la caméra.
-    const float unit = view.unit > 0.0f ? view.unit : 1.0f;
+    const float viewUnit = view.unit > 0.0f ? view.unit : 1.0f;
+    const bool perProbe = units_.size() == count;
     for (std::uint32_t i = 0; i < count; ++i)
     {
         const glm::vec3 toProbe = positions_[i] - view.position;
+        const float unit = perProbe && units_[i] > 0.0f ? units_[i] : viewUnit;
         float distance = glm::length(toProbe) / unit;
         if (glm::dot(toProbe, view.forward) < 0.0f)
         {

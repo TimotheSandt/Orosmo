@@ -89,6 +89,9 @@ struct LightingEffects
     bool globalIllumination = true; // L6 --gi : éclairage global par sondes et sonde de reflet (off : plugin non créé)
     bool bakedLighting = false;     // L7 --baked-lighting : éclairage précalculé et lightmaps (cuits avant par --bake-lighting)
     bool dedicatedShadows = true;   // L8 --dedicated-shadows : chaque pièce du tabouret a son image d'ombre
+    // M10 bis L12 (désactivés par défaut : l'image de la démo reste celle d'avant).
+    bool giVolumes = false;  // --gi-volumes : un second volume de sondes, plus fin, chevauche le premier (le plus fin l'emporte)
+    bool giCascades = false; // --gi-cascades : cascades de sondes qui suivent la caméra (Scene::probeCascades)
 };
 
 // --gpu-timings auto|on|off : minuteries GPU du Profiler. auto (défaut) : actives seulement quand un panneau de performances affiche

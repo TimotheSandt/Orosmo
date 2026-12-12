@@ -82,8 +82,7 @@ elle avant celles derrière, sans que les autres attendent trop : aucune sonde n
 2 s à 60 images/s) sans capture. L'ordre suit la caméra mais reste reproductible : même trajet, même résultat.
 
 Le moteur ne voit pas tout : une texture ou un maillage réécrits sur place, l'ombre d'une foule d'instances. Après un tel
-changement, appelez `gi->invalidate()`. Plusieurs grilles (des volumes placés à la main plus des cascades fines autour de la
-caméra) sont prévues pour plus tard.
+changement, appelez `gi->invalidate()`.
 
 ```cpp
 rd::GiSettings settings;                        // kOnChange, priorité caméra, maxProbeAge 120
@@ -93,6 +92,49 @@ gi->setSettings(settings);
 if (!gi->stats().updating) { /* rien n'est capturé */ }
 ```
 
+## Plusieurs grilles
+
+Depuis M10 bis, une scène peut avoir **jusqu'à 8 volumes** placés à la main (*Light Probe Group* d'Unity, plusieurs
+*Irradiance Volume* dans Blender) et, en option, **jusqu'à 4 cascades** de sondes qui suivent la caméra (les cascades de
+SDFGI dans Godot, les volumes qui « défilent » de DDGI). Les volumes couvrent la scène fixe : une grande boîte peu dense pour
+la salle, une petite boîte serrée autour d'un endroit qui compte (un bureau, un couloir étroit). Les cascades donnent des
+rebonds fins près du joueur partout où il va, même hors des boîtes.
+
+```cpp
+auto hall = gi->addVolume({.boxMin = {-8, 0, -8}, .boxMax = {8, 4, 8}, .spacing = 1.0f});    // la salle
+auto desk = gi->addVolume({.boxMin = {-1, 0, -1}, .boxMax = {1, 1.5f, 1}, .spacing = 0.25f}); // le bureau, plus fin
+gi->setCascades({.count = 3, .spacing = 0.5f, .scale = 2.0f, .probesPerAxis = 8});          // autour de la caméra
+// plus tard : gi->removeVolume(*desk); gi->setCascades({});  (count 0 : éteintes)
+```
+
+**Qui l'emporte** là où les grilles se chevauchent : la **plus fine** (le plus petit écart entre sondes), puis la première
+ajoutée à écart égal (les volumes avant les cascades). Au bord d'une grille, un **fondu sur une demi-cellule** passe à la
+suivante, sans couture ; hors de toutes, l'ambiante comme avant. Une seule grille donne exactement l'image d'avant.
+
+**Les cascades** : `count` boîtes cubiques de `probesPerAxis` sondes (4 à 16) centrées sur la caméra, la plus fine espacée de
+`spacing`, chacune `scale` fois plus large que la précédente. Quand la caméra franchit une cellule, la cascade se décale d'une
+cellule : les sondes déjà capturées restent, seules celles qui entrent sont capturées (deux fois), en priorité puisqu'elles
+entourent la caméra. Elles sont **éteintes par défaut**, ne sont pas cuites et s'arrêtent quand des données précalculées sont
+chargées (sauf `keepWithBakedData`) ; coupées, leurs sondes ne comptent plus dans la limite de 32 768.
+
+**Budget** : toutes les grilles partagent le même `probesPerFrame` et la même priorité caméra. Ajouter ou retirer une grille
+relit le GPU (quelques millisecondes) : à faire au chargement d'un niveau, pas à chaque image.
+
+Avec l'API simple, `irradianceVolume` appelé avec **une autre boîte ajoute un volume** (la même boîte change son écart,
+`spacing` 0 retire tout), et `probeCascades()` allume les cascades (leur nombre suit la qualité de
+`enableGlobalIllumination` : 2, 3 ou 4) :
+
+```cpp
+void start() override
+{
+    irradianceVolume({-8, 0, -8}, {8, 4, 8}, 1.0f);     // la salle
+    irradianceVolume({-1, 0, -1}, {1, 1.5f, 1}, 0.25f); // le bureau : un second volume, plus fin
+    probeCascades();                                    // des sondes qui suivent la caméra
+}
+```
+
+La démo les montre (après `make all-debug`) : `apps/demo/bin/debug/main --scene lighting --gi-volumes on --gi-cascades on`.
+
 ## Réglages
 
 `rd::GiSettings` (par `create` ou `setSettings`) : `intensity`, `probesPerFrame` (1 à 64), `captureResolution` (4 à 64),
@@ -101,7 +143,9 @@ if (!gi->stats().updating) { /* rien n'est capturé */ }
 `prioritizeCamera`, `maxProbeAge` (1 à 65 535 images) ; pour les reflets : `reflectionSize`,
 `reflectionMipLevels`, `reflectionCaptureResolution`, `reflectionSamples`, `reflectionProbesPerFrame` (0 ou 1).
 `setEnabled(false)` éteint tout (image d'avant) ; `invalidate()` recapture tout ; `stats()` dit ce qui a été capturé
-(`probesCaptured`, `updating`, `pendingProbes`, `largestProbeGap`, `wakeups`…).
+(`probesCaptured`, `updating`, `pendingProbes`, `largestProbeGap`, `wakeups`, `grids`, `probesScrolled`…).
+`rd::GiCascadeSettings` (par `setCascades`) : `count` (0 à 4, 0 par défaut), `spacing`, `scale`, `probesPerAxis`,
+`keepWithBakedData`.
 
 ## Sauvegarder et charger
 
@@ -109,7 +153,7 @@ Les données d'une grille ou d'une sonde de reflet, une à une (pour tout cuire 
 [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/)) :
 
 ```cpp
-auto volume = gi->readVolumeData();                    // attend le GPU
+auto volume = gi->readVolumeData();                    // attend le GPU (le premier volume ; readVolumeData(id) pour un autre)
 rd::saveIrradianceVolume("piece.ogiv", *volume);       // format « OGIV » v1
 auto probe = gi->readReflectionProbe(probeId);
 rd::saveReflectionProbe("piece-reflet.ogir", *probe);  // format « OGIR » v1
@@ -134,7 +178,8 @@ une mise à jour : scène immobile, **0 ms** (aucune passe de capture) en mode h
   complète dure longtemps (72 captures par sonde : environ 19 s pour 125 sondes à 8 par image et 60 images/s) avant de se
   rendormir.
 - Les sondes gardent les ombres vues de la caméra de leur dernière mise à jour (cascades du soleil).
-- Une grille à la fois (plusieurs : plus tard) ; 8 sondes de reflet au plus, une capturée par image, coutures légères entre les faces.
+- 8 volumes et 4 cascades au plus, 32 768 sondes en tout ; les cascades ne sont pas cuites ; une caméra qui bouge sans cesse
+  garde les cascades en mise à jour. 8 sondes de reflet au plus, une capturée par image, coutures légères entre les faces.
 - Compute shaders exigés pour capturer (des données cuites se lisent sans eux) ; Metal non vérifié.
 
 Détail et suivi : [État du projet](/projet/etat/).

@@ -233,14 +233,14 @@ void update(float dt) override
 ```cpp
 #include <orosmo/renderer/baked_lighting.hpp>
 
-// Cuisson : un GiFeature avec sa grille (setVolume) et ses sondes de reflet, enregistré dans le renderer.
+// Cuisson : un GiFeature avec ses grilles (setVolume, ou addVolume jusqu'à 8) et ses sondes de reflet, enregistré dans le renderer.
 auto bake = rd::GiBake::begin(*gi, lights, {.bounces = 4});
 while (!bake->done())
 {
     bake->update();
     // ... une image du renderer
 }
-auto data = bake->finish();                             // rd::BakedLighting : grille et sondes de reflet
+auto data = bake->finish();                             // rd::BakedLighting : grilles et sondes de reflet
 (void)rd::saveBakedLighting("piece.oglight", *data);   // format « OGBL » v2
 
 // Chargement, même sans compute shaders : GiFeature créé avec dynamicUpdates = false.
@@ -311,7 +311,11 @@ Avec la façade `Application`, rien à écrire de plus : `bakeLighting` cuit aus
   la passe d'avant, donc ajoute un rebond. Puis chaque sonde de reflet est capturée une fois sous la grille finale.
 - **Lumières** : pendant la cuisson, les lumières `Realtime` n'éclairent pas les captures. À la fin, le direct de chaque lumière
   `Baked` est ajouté aux sondes qui la voient (moments de distance des sondes, comme à la lecture).
-- **Relecture** : la grille et les sondes de reflet sont envoyées au GPU telles quelles ; les lumières `Baked` sont envoyées
+- **Plusieurs volumes** (M10 bis) : chaque volume placé à la main est cuit et écrit dans le fichier, dans l'ordre d'ajout
+  (`BakedLighting::volume` puis `additionalVolumes`) ; un moteur plus ancien refuse un fichier à plusieurs volumes, un fichier à
+  un seul volume reste lu partout. Les cascades qui suivent la caméra ne sont pas cuites : la cuisson les éteint, et elles
+  s'arrêtent quand les données sont chargées (sauf `GiCascadeSettings::keepWithBakedData`).
+- **Relecture** : les grilles et les sondes de reflet sont envoyées au GPU telles quelles ; les lumières `Baked` sont envoyées
   vides (aucun calcul dans les shaders) et n'ont plus d'ombre.
 - **Déterminisme** : même scène, même machine, même pilote : mêmes octets. Entre deux GPU, de petits écarts d'arrondi sont
   possibles.

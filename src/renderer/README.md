@@ -367,7 +367,7 @@ convergée dans les deux modes (même point fixe). Contrat des setters (revue de
 `IblFeature::setProbes`, `ShadowFeature::setSettings` (réglages comparés après leurs bornes) et `ShadowFeature::setLightParams`
 n'avancent `lightingRevision` que si une valeur change vraiment (comparaison exacte, flottants compris : `operator==` de
 `ShadowSettings`, `LightShadowParams`, `ProbeSet`, `LightProbe`, `ShIrradiance`) ; les réappliquer tels quels à chaque image ne
-réveille pas les sondes. `IblFeature::setEnvironment` refait l'environnement : il compte toujours. Plusieurs grilles (volumes manuels et cascades autour de la caméra) : M10 bis, G966.
+réveille pas les sondes. `IblFeature::setEnvironment` refait l'environnement : il compte toujours. Plusieurs grilles (volumes manuels et cascades autour de la caméra) : M10 bis L12, ci-dessous.
 
 ```cpp
 GiSettings s;                                 // kOnChange, prioritizeCamera, maxProbeAge 120, convergencePasses déduit
@@ -376,9 +376,48 @@ gi->setSettings(s);
 gi->invalidate();                             // après un changement que le résumé ne voit pas (texture réécrite en place, G995)
 ```
 
-Limites (G960 à G968, G995 à G999) : sondes fixes (murs minces : fuites possibles, pas de déplacement automatique des sondes) ; seuls les
+**Plusieurs grilles (M10 bis L12, design d'A136 point 6, réponses d'A139 Q14 à Q16).** Noms d'Unity (« Light Probe Group »,
+« Adaptive Probe Volumes »), de Godot (cascades de SDFGI) et de DDGI (volumes qui défilent, *scrolling*).
+
+| En-tête | Rôle |
+| --- | --- |
+| `probe_volume.hpp` | `kMaxGiVolumes` (8), `kMaxGiCascades` (4), `kMaxGiGrids` (12) ; `giGridPriority` (ordre de lecture : la plus petite cellule d'abord, l'ordre d'ajout pour une égalité), `accumulateGridSample` et `sampleIrradianceVolumes` (références CPU de la boucle de `giIrradiance`), `giVisibilityAtlasSize` |
+| `gi_cascade.hpp` | `GiCascadeSettings` (`count` 0 : éteintes, `spacing` de la plus fine, `scale` entre deux cascades, `probesPerAxis` de 4 à 16, `keepWithBakedData`), `validateCascades`, `GiCascadeGrid` (placement autour d'un point en double précision, `recenter` par pas d'une cellule, rangement torique `storageIndex` / `scroll`, sondes entrées) |
+| `gi_feature.hpp` | `VolumeId`, `addVolume`, `addVolumeData`, `setVolumeData(id, data)`, `setVolumesData`, `removeVolume`, `volumeIds`, `volumeCount`, `volume(id)`, `readVolumeData(id)`, `volumeProbeCount`, `setCascades`, `cascades`, `cascadesActive`, `cascade(k)`, `readOrder` ; `GiStats::grids`, `probesScrolled`, `scrolledProbeTotal`. L'API d'une grille de L6 reste : `volume()` et `readVolumeData()` lisent le premier volume manuel ; `setVolume`, `setVolumeData(data)` remplacent tous les volumes manuels par un seul, `clearVolume` les retire tous (les cascades restent) |
+| `probe_scheduler.hpp` | `reset(positions, units)` (unité de distance par sonde : la cellule de sa grille), `rebuild` (garde l'âge et les passes des sondes qui restent), `relocate` (sondes déplacées : à recapturer, sans réveiller tout le reste) |
+| `baked_lighting.hpp` | `BakedLighting::additionalVolumes`, `volumes()`, `volumeCount()` : un « OGIV » par volume dans le fichier « OGBL » v2 (docs/FORMATS.md) |
+
+Rangement : toutes les grilles sont **mises bout à bout** dans le tampon de la liaison 8 (en-tête `GpuGiHeader` : un `GpuGiVolume`
+de 80 octets par grille, origine, cellule, décalages, tailles, premier indice, décalage torique) et dans l'atlas de visibilité de
+la liaison 9 (tuile i de la sonde i, toutes grilles confondues) : aucune liaison ajoutée (le groupe 0 est plein, 16 liaisons).
+Lecture (`giIrradiance`, `gi.glsl`) : **une boucle** sur les grilles dans l'ordre de `readOrder()` (volumes manuels puis cascades
+à cellule égale), autour d'**un seul appel** à `giVolumeIrradiance` (G1155 : pas de copie de la fonction par grille) ; la
+première grille qui contribue est prise telle quelle (une seule grille : image identique à L6 à l'octet près), chaque suivante
+ajoute `poids × (1 − poids déjà pris)` ; la boucle s'arrête au premier poids plein. La plus fine l'emporte donc là où elle a un
+poids plein, avec un fondu d'une demi-cellule à ses bords. Un programme sans GI ne change pas (`OROSMO_GI` absent).
+
+Cascades (`setCascades`, éteintes par défaut) : `count` boîtes cubiques de `probesPerAxis` sondes centrées sur la caméra
+principale, la cascade k espacée de `spacing × scale^k`. Chaque image, l'origine (en cellules entières, double précision) suit
+la caméra ; quand elle change, les sondes sortantes deviennent les entrantes **sans copie** (rangement torique : la cellule c est
+rangée en `(c + scroll) mod n`), sont mises à zéro (état vide : poids nul, la grille suivante prend le relais) et données à
+`ProbeScheduler::relocate` pour deux captures (`kScrolledProbePasses`). Un saut de plus d'une largeur refait toute la cascade.
+Budget : **un seul `probesPerFrame`** pour toutes les grilles captées (positions mises bout à bout, priorité caméra en cellules
+de la grille de chaque sonde, `maxProbeAge` commun : G1172, G1175). Données cuites : les cascades ne sont pas cuites
+(`GiBake` les éteint pendant la cuisson) et sont coupées quand `dynamicUpdates` est faux (`applyBakedLighting`), sauf
+`keepWithBakedData` (G1174). Coupées, elles ne sont **pas rangées** : leurs sondes ne comptent pas dans les 32 768 (G1171).
+Plugin éteint, le défilement attend. Un rangement remplit des ressources neuves avant de remplacer les anciennes (un échec ne
+change rien) ; un retrait qui échoue retire quand même la grille de la lecture (G1170).
+
+```cpp
+auto hall = gi->addVolume({.boxMin = {-8, 0, -8}, .boxMax = {8, 4, 8}, .spacing = 1.0f});   // VolumeId
+auto desk = gi->addVolume({.boxMin = {-1, 0, -1}, .boxMax = {1, 1.5f, 1}, .spacing = 0.25f}); // plus fin : l'emporte dedans
+gi->setCascades({.count = 3, .spacing = 0.5f, .scale = 2.0f, .probesPerAxis = 8});          // autour de la caméra
+gi->removeVolume(*desk);
+```
+
+Limites (G960 à G968, G995 à G999, G1170 à G1179) : sondes fixes (murs minces : fuites possibles, pas de déplacement automatique des sondes) ; seuls les
 dessins seuls sont captés (pas les instances, le GPU-driven, les terrains) ; captures diffuses seulement, rebonds progressifs ;
-une grille par scène ; sondes de reflet sans bordure (coutures légères) et une par image ; Metal et macOS non vérifiés.
+ajout ou retrait d'une grille : relecture GPU synchrone (G1170) ; sondes de reflet sans bordure (coutures légères) et une par image ; Metal et macOS non vérifiés.
 
 ### Éclairage précalculé (M10 L7 : REN-16, sondes cuites)
 
@@ -391,7 +430,7 @@ d'Unreal (« Static » / « Stationary » / « Movable », « Build Lighting »)
 | --- | --- |
 | `shadows.hpp` | `LightBakeRole lightBakeRole(mobility, shadowMode)` : `kNone` (Realtime, mobilité `Dynamic` : jamais cuite), `kIndirect` (Mixed : direct en temps réel, rebonds cuits), `kFull` (Baked : `Static` ou `Stationary` en `ShadowMode::kBaked`, tout cuit) ; `BakedLightingState` (`kNone`, `kBaking`, `kLoaded`) ; `resolveShadowBehavior(mobility, mode, state)` : `ShadowBehavior::lights` faux pour une lumière Baked quand les données sont chargées (statut `kBaked`) et pour une lumière Realtime pendant la cuisson |
 | `light.hpp` | `LightManager::setBakedLighting(state)` / `bakedLighting()` : une lumière qui n'éclaire pas est envoyée vide (type 0), sans coût dans les shaders |
-| `baked_lighting.hpp` | `BakedLighting` (grille `IrradianceVolumeData` + sondes de reflet `ReflectionProbeData`), `lightmaps` facultatives depuis L7c-6, fichier « OGBL » v2 écrit, v1 et v2 lus (`encode` / `decode` / `save` / `loadBakedLighting`, `std::expected`, docs/FORMATS.md), `addDirectLight` (direct d'une lumière Baked ajouté aux SH de chaque sonde visible), `GiBakeSettings`, `GiBake` (cuisson), `applyBakedLighting` (chargement) ; **L7d** keyframed bake : `kMaxBakedKeyframes`, `KeyframeBlend`, `keyframeBlend`, `bakedKeyframePath`, `compatibleBakedLighting`, `blendBakedLighting`, `loadBakedLightingKeyframes`, `updateBakedLighting` |
+| `baked_lighting.hpp` | `BakedLighting` (grille `IrradianceVolumeData`, M10 bis L12 : plus `additionalVolumes`, jusqu'à 8 en tout, + sondes de reflet `ReflectionProbeData`), `lightmaps` facultatives depuis L7c-6, fichier « OGBL » v2 écrit, v1 et v2 lus (`encode` / `decode` / `save` / `loadBakedLighting`, `std::expected`, docs/FORMATS.md), `addDirectLight` (direct d'une lumière Baked ajouté aux SH de chaque sonde visible), `GiBakeSettings`, `GiBake` (cuisson), `applyBakedLighting` (chargement) ; **L7d** keyframed bake : `kMaxBakedKeyframes`, `KeyframeBlend`, `keyframeBlend`, `bakedKeyframePath`, `compatibleBakedLighting`, `blendBakedLighting`, `loadBakedLightingKeyframes`, `updateBakedLighting` |
 | `gi_feature.hpp` | `GiFeature::create` accepte `dynamicUpdates = false` sans compute (G965) : rien n'est capturé, seules les données chargées sont lues ; `canCapture`, `reflectionProbeIds`, `GiStats::reflectionUpdates` |
 
 **Cuisson** (`GiBake::begin(gi, lights, settings)`, puis `update()` à chaque image jusqu'à `done()`, puis `finish()`) : hystérésis 0
@@ -409,7 +448,7 @@ Chebyshev (distance testée min(d, 0,98 × portée de la carte)) : pas de fuite 
 basse fréquence sans ombre nette (G971). Directionnelle, ponctuelle, projecteur (cône), rectangle et disque (fenêtre × facteur de
 forme) ; rien pour l'ambiante (déjà dans le ciel des captures).
 
-**Chargement** (`applyBakedLighting(gi, lights, data)`) : `dynamicUpdates = false`, `setVolumeData`, sondes de reflet ajoutées avec
+**Chargement** (`applyBakedLighting(gi, lights, data)`) : `dynamicUpdates = false`, `setVolumesData` (tous les volumes du fichier, M10 bis L12 ; les cascades sont coupées), sondes de reflet ajoutées avec
 leurs données (taille et niveaux réglés sur le fichier), lumières en `kLoaded`. Aucune capture, compute non exigé.
 
 ```cpp

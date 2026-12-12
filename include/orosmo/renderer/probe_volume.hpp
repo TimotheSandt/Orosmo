@@ -142,6 +142,35 @@ struct VolumeSample
 VolumeSample sampleIrradianceVolume(const IrradianceVolumeData &data, const glm::vec3 &position, const glm::vec3 &normal,
                                     const glm::vec3 &toEye, float normalBias, float viewBias) noexcept;
 
+// ── M10 bis L12 : plusieurs grilles (A139 Q14 et Q15, réponses de l'auteur du 2026-12-11) ─────────────────────────────
+// Jusqu'à kMaxGiVolumes volumes manuels (« Light Probe Group » d'Unity, « Irradiance Volume » de Blender) et kMaxGiCascades
+// cascades qui suivent la caméra (« clipmap » / « cascades » de SDFGI de Godot, « scrolling volume » de DDGI) ; leurs sondes
+// partagent le tampon et l'atlas de visibilité, kMaxIrradianceProbes au plus en tout.
+inline constexpr std::uint32_t kMaxGiVolumes = 8;
+inline constexpr std::uint32_t kMaxGiCascades = 4;
+inline constexpr std::uint32_t kMaxGiGrids = kMaxGiVolumes + kMaxGiCascades;
+
+// Ordre de lecture de plusieurs grilles (Q15) : la plus fine d'abord (plus petite cellule), à égalité l'ordre d'ajout (l'ordre de
+// `minCellSizes`). Rend les indices de `minCellSizes` dans cet ordre (tri stable ; mêmes valeurs, même ordre sur toutes les
+// machines).
+std::vector<std::uint32_t> giGridPriority(std::span<const float> minCellSizes);
+
+// Mélange d'une grille de plus dans le résultat des grilles plus prioritaires (`accumulated`, poids dans [0, 1]) : la suivante ne
+// prend que la part laissée, `next.weight × (1 − accumulated.weight)`. La première grille lue (poids encore nul) est prise telle
+// quelle, sans calcul : une seule grille donne exactement le résultat d'avant (L6). Le volume prioritaire couvre seul sa boîte
+// (poids 1) ; son fondu d'une demi-cellule hors de la boîte se mélange à la grille suivante. Référence CPU de giIrradiance
+// (gi.glsl), même ordre d'opérations.
+void accumulateGridSample(VolumeSample &accumulated, const VolumeSample &next) noexcept;
+
+// Irradiance au point lue dans plusieurs grilles (`volumes` dans l'ordre d'ajout ; ordre de lecture `giGridPriority`), décalages
+// `normalBias` et `viewBias` en part de la plus petite cellule de chaque grille (comme GiSettings). Référence CPU de giIrradiance.
+VolumeSample sampleIrradianceVolumes(std::span<const IrradianceVolumeData> volumes, const glm::vec3 &position, const glm::vec3 &normal,
+                                     const glm::vec3 &toEye, float normalBias, float viewBias);
+
+// Atlas de visibilité de `probeCount` sondes mises bout à bout (même règle que IrradianceVolumeLayout::visibilityAtlasSize ; la
+// tuile de la sonde i est au même endroit, quel que soit le nombre de sondes).
+glm::uvec2 giVisibilityAtlasSize(std::uint32_t probeCount) noexcept;
+
 // Capture d'une sonde : six faces de `size` × `size` texels, rgb radiance, a distance à la sonde (0 : rien touché ; < 0 : face
 // arrière, à cette distance).
 struct ProbeCapture

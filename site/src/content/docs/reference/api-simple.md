@@ -967,7 +967,8 @@ caillou.setShadow(Shadow::Minor);
 | `void setEmissiveLighting(Entity object, bool lights = true)` / `bool emissiveLightingOf(Entity object) const` | M10 L5 : `Entity::setEmissiveLighting`, `Entity::emissiveLighting`. |
 | `void setRoughness(Entity shape, float roughness)` | M10 L3 : `Entity::setRoughness`. |
 | `void setMetallic(Entity shape, float metallic)` | M10 L3 : `Entity::setMetallic`. |
-| `void irradianceVolume(Vec3 from, Vec3 to, float spacing = 1.0f)` | M10 L6. Grille d'irradiance (*Irradiance Volume*, *Light Probe Group*) : la boîte de `from` à `to` remplie de sondes à `spacing` m au plus l'une de l'autre (même grille sur toutes les machines) ; dedans, la lumière rebondit (un sol blanc près d'un mur rouge rosit), dehors l'ambiante comme avant. Une par scène (un autre appel la remplace ; `spacing` 0 la retire), 32 768 sondes au plus (sinon avertissement). Avec `game.enableGlobalIllumination()`. |
+| `void irradianceVolume(Vec3 from, Vec3 to, float spacing = 1.0f)` | M10 L6. Grille d'irradiance (*Irradiance Volume*, *Light Probe Group*) : la boîte de `from` à `to` remplie de sondes à `spacing` m au plus l'une de l'autre (même grille sur toutes les machines) ; dedans, la lumière rebondit (un sol blanc près d'un mur rouge rosit), dehors l'ambiante comme avant. M10 bis L12 : jusqu'à 8 par scène, un appel avec une autre boîte **en ajoute une** (la même boîte change son écart ; `spacing` 0 les retire toutes) ; où elles se chevauchent, la plus fine l'emporte (la première donnée à écart égal), avec un fondu d'une demi-cellule. 32 768 sondes au plus en tout (sinon avertissement, rien ne change). Avec `game.enableGlobalIllumination()`. |
+| `void probeCascades(bool on = true)` | M10 bis L12. Sondes qui suivent la caméra (cascades de SDFGI dans Godot, volumes qui défilent de DDGI) : 2, 3 ou 4 boîtes de sondes centrées sur la caméra (selon la qualité de `enableGlobalIllumination`), plus fines près d'elle, qui se décalent d'une cellule à la fois et ne capturent que les sondes qui entrent. La lumière rebondit autour de la caméra même hors des `irradianceVolume` ; dans un volume plus fin, le volume l'emporte. Éteint par défaut ; avec `game.enableGlobalIllumination()` (compute shaders). Pas cuites : coupées quand `bakedLighting` est chargé. |
 | `void reflectionProbe(Vec3 position, Vec3 size)` | M10 L6. Sonde de reflet (*Reflection Probe*) en `position`, boîte de `size` m centrée sur elle : ce qui brille dedans (`roughness` bas) reflète la scène vue de là, même hors de l'écran. 8 par scène au plus ; une rafraîchie par image pendant une mise à jour, aucune quand rien ne change. Avec `game.enableGlobalIllumination()`. |
 | `void bakedLighting(std::string file)` | M10 L7. Fichier de l'éclairage précalculé de la scène (*Lighting Data Asset* d'Unity), relatif au dossier des assets (`game.assetDirectory()`) ou absolu. Avec `game.enableBakedLighting()`, lu au démarrage de la scène : la lumière de `irradianceVolume` et `reflectionProbe` en vient, sans capture. Fichier absent : message, et la scène comme sans lui. Vide : aucun. |
 | `void setLightMode(Entity light, LightMode mode)` | M10 L7 : `Entity::setLightMode`. |
@@ -980,9 +981,9 @@ Réflexions (M10 L3) : `game.enableReflections()` avant `run`, puis `roughness` 
 est reflété (rien de ce qui est hors du cadre, derrière la caméra ou caché), et la réflexion s'éteint près des bords (G916 à G921) ;
 avec une `reflectionProbe` et `game.enableGlobalIllumination()`, un rayon perdu prend le reflet de la sonde.
 
-Éclairage global (M10 L6) : `game.enableGlobalIllumination()` avant `run`, puis `irradianceVolume` et `reflectionProbe` dans la
-scène ; les objets lumineux (`setGlow`) éclairent leurs voisins par la grille. Voir [Éclairage global](/guides/rendu-3d/eclairage-global/)
-(limites : G960 à G968).
+Éclairage global (M10 L6) : `game.enableGlobalIllumination()` avant `run`, puis `irradianceVolume` (plusieurs, M10 bis L12),
+`probeCascades` et `reflectionProbe` dans la scène ; les objets lumineux (`setGlow`) éclairent leurs voisins par la grille. Voir [Éclairage global](/guides/rendu-3d/eclairage-global/)
+(limites : G960 à G968, G1170 à G1179).
 
 Éclairage précalculé (M10 L7) : `game.enableBakedLighting()` avant `run`, `bakedLighting("lighting/scene.oglight")` et
 `setLightMode(LightMode::Baked)` dans la scène ; `orosmo bake` (M10 L7b) cuit toutes les scènes qui déclarent un fichier, ou le

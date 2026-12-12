@@ -82,7 +82,7 @@ La version 2 est un conteneur à sections, avec un CRC-32 par section :
 
 | Section | Contenu |
 |---|---|
-| `OGIV` | la grille de sondes (0 ou 1) |
+| `OGIV` | une grille de sondes par section (0 à 8, dans l'ordre d'ajout ; un moteur d'avant M10 bis L12 refuse un fichier qui en a plusieurs) |
 | `OGIR` | une sonde de reflet par section |
 | `LMPG` | une page de lightmap par section : côté, format (1 = RGBA16F), texels en demi-flottants |
 | `LMOB` | par objet cuit : sa page et son `scaleOffset` (UV de la page = UV2 × xy + zw) |
