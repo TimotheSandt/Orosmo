@@ -380,6 +380,20 @@ TEST_SUITE("Demo launch options")
         const auto baking = demo::parseLaunchOptions(5, bake);
         REQUIRE(baking.has_value());
         Assert(baking->bakeLighting && baking->headless, "--bake-lighting --headless");
+        Assert(!baking->lightmapper.has_value(), "no --lightmapper: the simple API's (CPU)");
+        // M10 bis L14 : --lightmapper cpu|gpu|auto, avec --bake-lighting seulement.
+        const char *bakeGpu[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--lightmapper", "GPU"};
+        const auto bakingGpu = demo::parseLaunchOptions(6, bakeGpu);
+        REQUIRE(bakingGpu.has_value());
+        Assert(bakingGpu->lightmapper == orosmo::renderer::Lightmapper::kGpu, "--lightmapper GPU");
+        const char *bakeAuto[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--lightmapper=auto"};
+        Assert(demo::parseLaunchOptions(5, bakeAuto)->lightmapper == orosmo::renderer::Lightmapper::kAuto, "--lightmapper=auto");
+        const char *badLightmapper[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--lightmapper", "cuda"};
+        Assert(!demo::parseLaunchOptions(6, badLightmapper).has_value(), "--lightmapper cuda is refused");
+        const char *lightmapperWithoutBake[] = {"Orosmo", "--scene", "lighting", "--lightmapper", "gpu"};
+        Assert(!demo::parseLaunchOptions(5, lightmapperWithoutBake).has_value(), "--lightmapper requires --bake-lighting");
+        const char *lightmapperWithoutScene[] = {"Orosmo", "--lightmapper", "cpu"};
+        Assert(!demo::parseLaunchOptions(3, lightmapperWithoutScene).has_value(), "--lightmapper requires --scene lighting");
 
         // Les options de la scène exigent la scène ; --soft-shadows reste une option de la cour (éteinte par défaut).
         const char *withoutScene[] = {"Orosmo", "--ssr", "off"};
