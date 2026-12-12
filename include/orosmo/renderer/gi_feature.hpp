@@ -360,7 +360,6 @@ class GiFeature final : public RenderFeature
     GiCascadeSettings cascadeSettings_{};
     std::vector<ScheduledRange> scheduled_;  // grilles dans l'ordonnanceur, dans l'ordre de ses sondes
     std::vector<std::uint32_t> scheduledProbes_; // sonde de l'ordonnanceur → indice de rangement (grilles bout à bout)
-    std::uint64_t scheduleKey_ = 0;          // grilles capturées au dernier `rebuildSchedule`
     std::vector<std::uint32_t> entered_;     // tampon : sondes entrées par défilement
     GpuBuffer data_;                // en-tête + harmoniques des sondes
     rhi::TextureHandle visibility_; // atlas RGBA16F
