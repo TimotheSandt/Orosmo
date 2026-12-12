@@ -1,11 +1,11 @@
 ---
 title: État du moteur
-description: Ce qui est livré, partiel ou absent dans la version 0.8.0, par section de la checklist, avec où trouver les preuves.
+description: Ce qui est livré, partiel ou absent dans la version 0.9.0, par section de la checklist, avec où trouver les preuves.
 sidebar:
   order: 3
 ---
 
-Cette page résume l'état à la version 0.8.0 (jalon API simple, fusionné dans `main` le 2026-12-08, après M8 et la `v0.7.0`). La référence est le dépôt :
+Cette page résume l'état à la version 0.9.0 (jalon M10, éclairage avancé, après l'API simple et la `v0.8.0`). La référence est le dépôt :
 
 - [`docs/02-CHECKLIST_FONCTIONNALITES.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/02-CHECKLIST_FONCTIONNALITES.md) : un identifiant par fonction, avec son critère d'acceptation ;
 - [`docs/STATUS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/STATUS.md) : l'état de chaque identifiant et sa preuve (fichier, symbole, test) ;
@@ -30,7 +30,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | A. Noyau (`core`) | 13 | 10 | 3 | 0 | |
 | B. Plateforme et entrées | 5 | 0 | 5 | 0 | |
 | C. Couche graphique (RHI) | 19 | 7 | 10 | 2 | |
-| D. Rendu 3D | 43 | 17 | 14 | 12 | |
+| D. Rendu 3D | 43 | 18 | 14 | 11 | |
 | E. Rendu 2D et mélange 2D/3D | 7 | 5 | 0 | 2 | |
 | F. Contenu et animation | 12 | 8 | 1 | 3 | |
 | G. Terrain et monde | 14 | 0 | 0 | 0 | 9 archivés, 5 hors moteur |
@@ -41,7 +41,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | L. Outils, qualité, construction | 11 | 1 | 8 | 0 | 2 archivés |
 | M. Modules et addons | 9 | 0 | 0 | 9 | |
 | N. Site et déploiement | 5 | 1 | 3 | 1 | |
-| Total | 169 | 69 | 48 | 33 | 11 archivés, 7 hors moteur, 1 incompatible |
+| Total | 169 | 70 | 48 | 32 | 11 archivés, 7 hors moteur, 1 incompatible |
 
 ## Jalons livrés
 
@@ -58,6 +58,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | SDK | installeur, outil `orosmo` (install, build, run, migrate…), moteur précompilé avec ses dépendances (`deps/`), installé une fois par machine (A76) | `v0.6.2` |
 | M8 | scène (entités, sauvegarde), simulation à pas fixe rejouable et son thread, logique de jeu et vues rechargées à chaud, navigation au clavier et à la manette, outils de debug, façade `app::Application`, API de rendu et de contenus simplifiées | `v0.7.0` |
 | API simple | jeux écrits en scènes avec `oro::Game` et `oro::Scene` : formes, lumières et lueur, ombres, actions, son, objets et groupes en fichiers, préparation et chargement en arrière-plan, scènes modifiées en direct, animations, calcul sur le GPU (lots API-01 à API-42) | `v0.8.0` |
+| M10 | éclairage avancé : ombres des lumières ponctuelles et des projecteurs larges, pénombre variable, ombres dédiées sous toutes les lumières et ombres des foules, lumières de surface, objets lumineux qui éclairent, réflexions écran, éclairage global par sondes et sondes de reflet, éclairage précalculé (sondes cuites, lightmaps, `orosmo bake`), démo `--scene lighting` et coût GPU par passe | `v0.9.0` |
 
 Notes détaillées de chaque jalon : `docs/releases/`. Le jalon M7 a été supprimé (le moteur reste générique) et son numéro
 n'est pas réattribué.
@@ -69,7 +70,7 @@ Chaque ligne cite l'identifiant de la checklist.
 - Noyau : journal avec pile d'appels, tâches, allocateurs, configuration, temps à pas fixe, événements, réflexion et
   sérialisation (CORE, 10 sur 13).
 - RHI : Vulkan 1.3 et OpenGL 4.3 derrière une interface commune, compute, rendu vers plusieurs cibles, dessin indirect.
-- Rendu 3D : graphe de passes et plugins, forward+, ombres en cascade avec cache, HDR et bloom, instancing, culling CPU et GPU, LOD, transparents triés, matériaux PBR, éclairage par environnement (REN-10, REN-13).
+- Rendu 3D : graphe de passes et plugins, forward+, ombres en cascade avec cache, HDR et bloom, instancing, culling CPU et GPU, LOD, transparents triés, matériaux PBR, éclairage par environnement (REN-10, REN-13) ; lumières de surface (REN-42) et objets lumineux qui éclairent (REN-43, M10).
 - Rendu 2D : sprites en lots, caméra 2D, formes, texte, mélange 2D/3D.
 - Contenu : glTF 2.0 en lecture et en écriture (ASSET-01), textures sRGB ou linéaires (ASSET-02), KTX2 (ASSET-03), cuisson de
   maillages (ASSET-04).
@@ -87,18 +88,18 @@ Chaque ligne cite l'identifiant de la checklist.
 - Plateformes (PLAT-01 à 05) : manettes limitées à la navigation de l'interface (PLAT-03, G223) ; Windows et macOS sont compilés par la CI mais pas vérifiés pour le code récent ;
   `--headless` n'est vérifié que sous Linux ; pas de composition IME (G107).
 - RHI : Vulkan n'est vérifié que sous Linux avec un GPU (G142) ; Metal est reconnu mais refusé.
-- Rendu : anticrénelage FXAA, SMAA 1x et TAA livrés, MSAA absent (REN-19) ; lumières de surface (REN-05), ombres de contact (REN-08), variantes de matériaux sans constantes de
+- Rendu : anticrénelage FXAA, SMAA 1x et TAA livrés, MSAA absent (REN-19) ; projecteurs testés comme des sphères dans les grappes du forward+ (REN-05, G166) ; ombres de contact (REN-08), variantes de matériaux sans constantes de
   spécialisation (REN-11, A71), imposteurs (REN-31) ; réflexions et éclairage global (REN-15 : réflexions écran et éclairage global par sondes du jalon M10, à valider ; limites G960 à G968) ;
-  objets lumineux qui éclairent les autres par des lumières de surface ou des ponctuelles, sans ombre (REN-43, M10 L5 ; leur émission est aussi
-  captée par la grille de sondes, M10 L6).
+  ombres avancées (REN-09 : ponctuelles, projecteurs larges et pénombre variable faits en M10, ombres d'horizon du terrain absentes) ; éclairage
+  précalculé (REN-16 : sondes cuites, lightmaps et `orosmo bake` du jalon M10, à valider ; limites G970 à G1094).
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
 - Interface : thèmes avec des tailles encore en dur dans certains widgets (UI-07), rendu économe sans cache par couche (UI-13).
 - Outils (TOOL-03, TEST, DOC-01, BLD-01, BLD-02) : le parcours est vérifié sous Linux seulement.
 
 ## Absent
 
-- Rendu : occlusion ambiante, réflexions par sondes et GI, éclairage précalculé, ciel, brouillard, nuages, eau, particules, décalques,
-  réfraction, transparence indépendante de l'ordre (REN-14 à REN-16, REN-24 à REN-27, REN-33, REN-38, REN-40). Plusieurs sont prévus
+- Rendu : occlusion ambiante, ciel, brouillard, nuages, eau, particules, décalques, réfraction, transparence indépendante de
+  l'ordre (REN-14, REN-24 à REN-27, REN-33, REN-38, REN-40). Plusieurs sont prévus
   comme modules préinstallés (M13).
 - 2D : cartes de tuiles, éclairage 2D (R2D-04, R2D-07).
 - Contenu : import OBJ, cinématique inverse, morph targets, retargeting (ASSET-06, ANIM-05, ANIM-06).
