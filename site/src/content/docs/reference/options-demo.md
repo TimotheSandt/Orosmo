@@ -102,8 +102,9 @@ La scène lit aussi `--api`, `--strict-backend`, `--headless`, `--size`, `--vsyn
 graphe sur la seconde moitié des images, médiane et 10e centile (`Perf: pass <nom> gpuMedianMs=… gpuLowMs=…`), et l'état de l'éclairage global
 (`Perf: gi updating=…` : les sondes travaillent-elles encore) ; `tools/lighting_costs.py` les rassemble en
 tableaux (tout allumé, puis un effet éteint à la fois). En fenêtre, les touches **1 à 7** allument ou éteignent les effets dans
-l'ordre du tableau (sans l'éclairage précalculé), **Échap** quitte. Les sondes convergent en une centaine d'images : capturer
-avec `--capture-frames 120`.
+l'ordre du tableau (sans l'éclairage précalculé), **Échap** quitte. À `--capture-frames 120`, l'éclairage global est déjà
+visible, mais les sondes sont encore en cours de convergence (huit mises à jour par image : environ 3 900 images pour cette
+scène ; `Perf: gi updating=0`, avec `--gpu-timings on`, indique qu'elles ont fini).
 
 ## Debug
 
