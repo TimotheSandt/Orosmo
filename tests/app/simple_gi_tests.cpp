@@ -41,6 +41,7 @@ struct ProbeL6 : Scene
             data<StepsL6>().start(*this);
     }
     using Scene::ambientLight;
+    using Scene::changeScene;
     using Scene::cube;
     using Scene::irradianceVolume;
     using Scene::placeCamera;
@@ -48,6 +49,18 @@ struct ProbeL6 : Scene
     using Scene::probeCascades;
     using Scene::reflectionProbe;
     using Scene::sunLight;
+};
+
+// M10 bis L12 (revue de la PR #148) : une scène de cascades seules, après une scène qui remplit la limite de sondes.
+struct CascadesL6 : ProbeL6
+{
+    void start() override
+    {
+        plane({.size = {8.0f, 1.0f, 8.0f}, .color = Color::white});
+        sunLight({-0.6f, -1.0f, -0.2f}, Color::white, 1.0f);
+        placeCamera({1.5f, 2.0f, 3.0f}, {-0.6f, 0.3f, 0.0f});
+        probeCascades();
+    }
 };
 
 app::ApplicationSettings settingsL6(rhi::Backend backend, const orosmo::core::IClock *clock)
@@ -322,9 +335,64 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(gi->cascades().count == 2); // Low : 2 cascades de 6 sondes par axe
                 CHECK(gi->cascades().probesPerAxis == 6);
                 CHECK(gi->stats().grids == 3);
+
+                // Revue de la PR #148 : cascades coupées, le volume (même scène, même boîte) garde ses captures.
+                const auto capturedProbes = [&]
+                {
+                    auto data = gi->readVolumeData();
+                    REQUIRE(data.has_value());
+                    return std::ranges::count_if(data->state, [](float state) { return state != orosmo::renderer::kProbeEmpty; });
+                };
+                int frames = 0;
+                while (capturedProbes() <= static_cast<std::ptrdiff_t>(gi->settings().probesPerFrame) && frames < 60)
+                {
+                    (void)d.picture(1);
+                    ++frames;
+                }
+                const auto before = capturedProbes();
+                INFO("probes of the volume captured after " << frames << " more pictures: " << before);
+                REQUIRE(before > static_cast<std::ptrdiff_t>(gi->settings().probesPerFrame));
+                static_cast<ProbeL6 *>(d.game.scene())->probeCascades(false);
+                (void)d.picture(1);
+                CHECK(gi->cascades().count == 0);
+                CHECK(gi->volumeCount() == 1);
+                CHECK(capturedProbes() >= before); // pas renvoyé vide (au plus probesPerFrame capturées de nouveau)
                 CHECK(d.application->device().validationErrorCount() == 0);
                 CHECK(d.game.error().empty());
             }
+        }
+    }
+
+    TEST_CASE("M10bis-L12 probeCascades after a scene that fills the probe limit (review of PR #148): the volume of the scene before "
+              "no longer counts, the cascades of the new scene are on")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(rhi::toString(backend)));
+            DrivenL6 d(backend);
+            d.game.addScene<CascadesL6>("cascades");
+            d.game.enableGlobalIllumination(GlobalIlluminationQuality::Medium);
+            d.steps().start = [](Scene &scene)
+            {
+                wallScene(scene, false, false);
+                ProbeL6 &s = static_cast<ProbeL6 &>(scene);
+                s.irradianceVolume({-3.1f, 0.0f, -3.1f}, {3.1f, 6.2f, 3.1f}, 0.2f); // 32 × 32 × 32 : la limite
+                s.probeCascades();
+            };
+            d.start();
+            (void)d.picture(1);
+            orosmo::renderer::GiFeature *gi = d.application->globalIllumination();
+            REQUIRE(gi != nullptr);
+            CHECK(gi->volumeProbeCount() == orosmo::renderer::kMaxIrradianceProbes);
+            CHECK(gi->cascades().count == 0); // refusées avec ce volume (averti)
+            static_cast<ProbeL6 *>(d.game.scene())->changeScene("cascades");
+            (void)d.picture(2);
+            CHECK(gi->volumeCount() == 0);
+            CHECK(gi->cascades().count == 3); // Medium : 3 cascades de 8 sondes par axe
+            CHECK(gi->cascadesActive());
+            CHECK(gi->stats().grids == 3);
+            CHECK(d.application->device().validationErrorCount() == 0);
         }
     }
 }

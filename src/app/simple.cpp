@@ -862,21 +862,35 @@ std::filesystem::path bakedLightingPath(const Game &game, const std::string &fil
 void Game::applyGlobalIllumination(Scene &scene)
 {
     rd::GiFeature *gi = app_->globalIllumination();
-    if (gi == nullptr || (giScene_ == scene.owned_.get() && giRevision_ == scene.owned_->giRevision))
+    const bool sameScene = giScene_ == scene.owned_.get();
+    if (gi == nullptr || (sameScene && giRevision_ == scene.owned_->giRevision))
         return;
     giScene_ = scene.owned_.get();
+    // Kept even if a setting below is refused (too many probes...) : the warning is written once, not at every frame.
     giRevision_ = scene.owned_->giRevision;
     // M10 bis L12 : the cascades around the camera (`probeCascades`) ; cut by the renderer once baked lighting is loaded (A139 Q16).
+    rd::GiCascadeSettings cascades = gi->cascades();
+    cascades.count = scene.owned_->giCascades ? (giQuality_ == GlobalIlluminationQuality::Low ? 2u
+                                                 : giQuality_ == GlobalIlluminationQuality::High ? 4u
+                                                                                                 : 3u)
+                                              : 0u;
+    cascades.probesPerAxis = giQuality_ == GlobalIlluminationQuality::Low ? 6u : 8u;
+    // Review of PR #148 : cascades that change are removed first and set last, once the volumes of this scene are in place (the
+    // volumes of the scene before do not count against the probe limit).
+    const bool cascadesChange = !(cascades == gi->cascades());
+    if (cascadesChange && gi->cascades().count > 0)
     {
-        rd::GiCascadeSettings cascades = gi->cascades();
-        cascades.count = scene.owned_->giCascades ? (giQuality_ == GlobalIlluminationQuality::Low ? 2u
-                                                     : giQuality_ == GlobalIlluminationQuality::High ? 4u
-                                                                                                     : 3u)
-                                                  : 0u;
-        cascades.probesPerAxis = giQuality_ == GlobalIlluminationQuality::Low ? 6u : 8u;
-        if (auto r = gi->setCascades(cascades); !r)
+        rd::GiCascadeSettings off = gi->cascades();
+        off.count = 0;
+        if (auto r = gi->setCascades(off); !r)
             LOG_WARNING("probeCascades: ", r.error().message);
     }
+    const auto applyCascades = [&]
+    {
+        if (cascadesChange)
+            if (auto r = gi->setCascades(cascades); !r)
+                LOG_WARNING("probeCascades: ", r.error().message);
+    };
     for (const std::uint32_t id : giReflections_)
         gi->removeReflectionProbe(id);
     giReflections_.clear();
@@ -894,13 +908,15 @@ void Game::applyGlobalIllumination(Scene &scene)
         {
             giReflections_ = std::move(*ids);
             giBakedFile_ = file;
+            applyCascades(); // kept with the baked data only with `keepWithBakedData`
             return;
         }
         else
             LOG_WARNING("bakedLighting: ", ids.error().message,
                         " (run the program with --bake-lighting to make it) ; the lights and the probes work as without it");
     }
-    if (!giBakedFile_.empty()) // the baked lighting of the scene before : back to real time
+    const bool wasBaked = !giBakedFile_.empty();
+    if (wasBaked) // the baked lighting of the scene before : back to real time
     {
         app_->clearBakedLighting();
         giBakedFile_.clear();
@@ -912,11 +928,19 @@ void Game::applyGlobalIllumination(Scene &scene)
         for (const rd::IrradianceVolumeDesc &desc : scene.owned_->giVolumes)
             if (auto layout = rd::IrradianceVolumeLayout::create(desc))
                 volumes.push_back(rd::IrradianceVolumeData::empty(*layout));
-        if (auto r = gi->setVolumesData(volumes); !r)
-            LOG_WARNING("irradianceVolume: ", r.error().message);
+        // Review of PR #148 : same scene, same volumes (only the cascades or the reflection probes changed) : kept with their
+        // captures.
+        const std::vector<rd::GiFeature::VolumeId> ids = gi->volumeIds();
+        bool same = sameScene && !wasBaked && ids.size() == volumes.size();
+        for (std::size_t i = 0; same && i < ids.size(); ++i)
+            same = *gi->volume(ids[i]) == volumes[i].layout;
+        if (!same)
+            if (auto r = gi->setVolumesData(volumes); !r)
+                LOG_WARNING("irradianceVolume: ", r.error().message);
     }
     else
         gi->clearVolume();
+    applyCascades();
     for (const rd::ReflectionProbeDesc &desc : scene.owned_->giReflections)
     {
         if (auto id = gi->addReflectionProbe(desc); id)
