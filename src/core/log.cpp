@@ -260,7 +260,8 @@ void Logger::TrimLocked()
     lastFlushedIndex = lastFlushedIndex > drop ? lastFlushedIndex - drop : 0;
 }
 
-size_t getTerminalWidth() { return orosmo::core::system::terminalWidth(); } // OS : src/platform/system.cpp
+// Interne à ce fichier (aucun en-tête ne la déclare).
+static size_t getTerminalWidth() { return orosmo::core::system::terminalWidth(); } // OS : src/platform/system.cpp
 
 size_t Logger::CalculateNumberOfLines(const LogMessage &log, size_t terminalWidth)
 {
