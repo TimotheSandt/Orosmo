@@ -167,10 +167,21 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
         frameOitPasses_ = oitPassesFor(device_->capabilities(), oitPassesRequested_);
     }
     const BlendModeState state = blendModeState(material.mode);
+    // M10 bis L9 (G1101) : un matériau PBR garde son programme (variante de mesh_pbr.frag aux définitions de l'image).
+    const std::shared_ptr<PbrMaterial> pbr = mesh.material();
+    const auto pbrVariant = [&](const char *oit) -> core::Result<std::shared_ptr<ShaderProgram>>
+    {
+        std::vector<Define> extra;
+        if (oit != nullptr)
+        {
+            extra.emplace_back("OROSMO_OIT", oit);
+        }
+        return scene.pbrProgram(pbr->features(), extra);
+    };
     GraphicsState gs;
     gs.vertexBuffers = mesh.vertexBuffers();
     gs.vertexAttributes = mesh.vertexAttributes();
-    gs.raster.cull = rhi::CullMode::kNone;
+    gs.raster.cull = pbr != nullptr ? mesh.cullMode() : rhi::CullMode::kNone; // PBR : face arrière éliminée sauf double face
     gs.raster.frontFace = mesh.frontFace(); // gl_FrontFacing juste sous un miroir (matériaux double face)
     gs.depth = {true, state.depthWrite, rhi::CompareOp::kGreater}; // reverse-Z
     gs.depthFormat = info->depthFormat;
@@ -192,7 +203,7 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
         const rhi::ColorTargetState accumulationTarget{.format = kOitAccumulationFormat, .blend = accumulate};
         const rhi::ColorTargetState revealageTarget{.format = kOitRevealageFormat, .blend = reveal};
         const bool single = frameOitPasses_ == OitPasses::kSinglePass;
-        auto program = oitProgram(single ? 1 : 2);
+        auto program = pbr != nullptr ? pbrVariant(single ? "1" : "2") : oitProgram(single ? 1 : 2);
         if (!program)
         {
             return std::unexpected(program.error());
@@ -211,7 +222,7 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
         e.pipeline = *pipeline;
         if (!single)
         {
-            auto revealProgram = oitProgram(3);
+            auto revealProgram = pbr != nullptr ? pbrVariant("3") : oitProgram(3);
             if (!revealProgram)
             {
                 return std::unexpected(revealProgram.error());
@@ -241,13 +252,21 @@ core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mes
             gs.colorTargets.push_back(t);
         }
         gs.debugName = "transparent." + std::string(blendModeName(material.mode));
-        auto pipeline = pipelines_->graphics(*program_, gs);
+        auto program = pbr != nullptr ? pbrVariant(nullptr) : core::Result<std::shared_ptr<ShaderProgram>>(program_);
+        if (!program)
+        {
+            return std::unexpected(program.error());
+        }
+        auto pipeline = pipelines_->graphics(**program, gs);
         if (!pipeline)
         {
             return std::unexpected(pipeline.error());
         }
         e.pipeline = *pipeline;
     }
+    e.pushSize = pbr != nullptr ? std::min<std::uint32_t>(static_cast<std::uint32_t>(sizeof(Push)), pipelines_->pushConstantSize(e.pipeline))
+                                : static_cast<std::uint32_t>(sizeof(Push));
+    e.pbr = pbr;
     e.modelOffset = *slice;
     e.textureGroup = mesh.textureGroup();
     e.vertexBuffer = mesh.vertexBuffer();
@@ -402,7 +421,10 @@ core::Result<> TransparentFeature::play(RenderPassContext &ctx, Draws draws)
         }
         const std::uint32_t modelOffset = entry.modelOffset;
         e.setBindGroup(2, ctx.frame()->modelGroup, std::span(&modelOffset, 1));
-        e.setPushConstants(std::as_bytes(std::span(&push, 1)));
+        if (entry.pushSize > 0)
+        {
+            e.setPushConstants(std::as_bytes(std::span(&push, 1)).first(entry.pushSize));
+        }
         e.setVertexBuffer(0, entry.vertexBuffer);
         e.setIndexBuffer(entry.indexBuffer, rhi::IndexType::kUint32);
         e.drawIndexed(entry.indexCount, 1);

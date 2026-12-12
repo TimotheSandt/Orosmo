@@ -136,7 +136,9 @@ core::Result<std::unique_ptr<CrowdRenderer>> CrowdRenderer::create(rhi::Device &
                         (fit.removed & renderer::kPbrParallax) != 0 ? "; drawn without parallax" : "",
                         fit.fits ? "" : "; still over the limit", " (warned once)");
         }
-        const std::uint32_t features = fit.features;
+        // M10 bis L9 : une foule est dessinée dans la passe de scène, avant la copie de la scène : sans transmission (G1164).
+        const std::uint32_t features =
+            fit.features & ~(renderer::kPbrTransmission | renderer::kPbrTransmissionMap | renderer::kPbrThicknessMap);
         std::vector<renderer::Define> defines = renderer::pbrDefines(features);
         defines.insert(defines.end(), options.extraDefines.begin(), options.extraDefines.end());
         auto program = library.loadGraphics(shaderDirectory / "mesh_pbr_crowd.vert", shaderDirectory / "mesh_pbr.frag", defines);
