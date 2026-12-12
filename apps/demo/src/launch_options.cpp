@@ -103,6 +103,8 @@ constexpr LightingEffectFlag kLightingEffectFlags[] = {
     {"--gi", &LightingEffects::globalIllumination},
     {"--baked-lighting", &LightingEffects::bakedLighting},
     {"--dedicated-shadows", &LightingEffects::dedicatedShadows},
+    {"--gi-volumes", &LightingEffects::giVolumes},
+    {"--gi-cascades", &LightingEffects::giCascades},
 };
 
 // L'option de `argument` (« --gi », « --gi=off »), sinon un membre nul.
@@ -956,7 +958,7 @@ std::string describeLightingEffects(const LightingEffects &effects)
         {"point-shadows", effects.pointShadows},         {"area-lights", effects.areaLights}, {"ssr", effects.reflections},
         {"soft-shadows", effects.softShadows},           {"emissive-lighting", effects.emissiveLighting},
         {"gi", effects.globalIllumination},              {"baked-lighting", effects.bakedLighting},
-        {"dedicated-shadows", effects.dedicatedShadows},
+        {"dedicated-shadows", effects.dedicatedShadows}, {"gi-volumes", effects.giVolumes}, {"gi-cascades", effects.giCascades},
     };
     std::string text;
     for (const auto &[name, on] : states)
@@ -976,7 +978,7 @@ void printUsage(std::ostream &out)
         << "              [--instances N] [--gpu-driven off|on] [--debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2] [--freeze-frustum]\n"
         << "              [--shadows off|on] [--shadow-quality low|medium|high] [--soft-shadows off|on] [--contact-shadows off|on] [--cascade-blend F] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk|lighting] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
         << "              [--aa none|fxaa|smaa|taa] [--upscale bilinear|fsr1|taau] [--render-scale S]\n"
-        << "              [--point-shadows|--area-lights|--ssr|--emissive-lighting|--gi|--baked-lighting|--dedicated-shadows on|off] [--bake-lighting]\n"
+        << "              [--point-shadows|--area-lights|--ssr|--emissive-lighting|--gi|--baked-lighting|--dedicated-shadows|--gi-volumes|--gi-cascades on|off] [--bake-lighting]\n"
         << "              [--headless] [--vsync [on|off]] [--fps-limit N] [--direct-present on|off] [--gpu-timings auto|on|off]\n"
         << "              [--frames-in-flight 1|2|3] [--graph-cache on|off]\n"
         << "              [--capture <dir> [--capture-frames N] [--hover <id>] [--click <id>] [--focus <id>]]\n"
@@ -1037,6 +1039,8 @@ void printUsage(std::ostream &out)
     out << "          sun (soft shadows), a glowing cube that lights, light probes and a reflection probe, screen-space reflections, a\n";
     out << "          stool with dedicated shadows. Each effect is on; --point-shadows, --area-lights (point lights instead), --ssr,\n";
     out << "          --soft-shadows, --emissive-lighting, --gi, --dedicated-shadows off turn one off (same camera: compare captures).\n";
+    out << "          --gi-volumes on adds a finer volume of probes over the glowing cube and the sphere (the finest volume wins,\n";
+    out << "          blended over half a cell); --gi-cascades on adds probes that follow the camera (both off by default).\n";
     out << "          --bake-lighting bakes the scene (probes, lightmaps) to bin/<build>/baked/m10-lighting.oglight and quits;\n";
     out << "          --baked-lighting on then reads it. --gpu-timings on prints the GPU time of each pass, median and 10th\n";
     out << "          percentile (Perf: pass ...).\n";

@@ -344,7 +344,7 @@ TEST_SUITE("Demo launch options")
         Assert(!all.bakedLighting, "Baked lighting off by default (it needs a bake)");
         AssertEqual(demo::describeLightingEffects(all),
                     std::string("point-shadows on, area-lights on, ssr on, soft-shadows on, emissive-lighting on, gi on, baked-lighting off, "
-                                "dedicated-shadows on"),
+                                "dedicated-shadows on, gi-volumes off, gi-cascades off"),
                     "describeLightingEffects");
 
         // Chaque option éteint son effet seul ; la forme « = » et la casse sont acceptées.

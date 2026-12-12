@@ -107,6 +107,12 @@ class LightingScene final : public oro::Scene
         {
             irradianceVolume({-2.0f, 0.0f, -2.0f}, {2.0f, 3.0f, 2.3f}, 0.6f);
             reflectionProbe({0.0f, 1.3f, 0.0f}, {4.0f, 3.0f, 4.6f});
+            // M10 bis L12 : un second volume, deux fois plus fin, sur le cube qui luit et la sphère (il l'emporte dans sa boîte,
+            // fondu d'une demi-cellule au bord) ; et, en option, les cascades autour de la caméra.
+            if (setup.effects.giVolumes)
+                irradianceVolume({-1.2f, 0.0f, -0.4f}, {1.8f, 1.4f, 1.8f}, 0.3f);
+            if (setup.effects.giCascades)
+                probeCascades();
         }
 
         // L7 : avec l'éclairage précalculé, les lumières sont Mixed (directes en temps réel, rebonds cuits) et chaque forme
@@ -370,7 +376,7 @@ int runLightingDemo(const LightingRun &run)
                 const orosmo::renderer::GiStats &stats = gi->stats();
                 std::cout << "Perf: gi updating=" << (stats.updating ? 1 : 0) << " wakeups=" << stats.wakeups
                           << " probeUpdates=" << stats.probeUpdates << " probesCaptured=" << stats.probesCaptured
-                          << " reflectionsCaptured=" << stats.reflectionsCaptured << '\n';
+                          << " reflectionsCaptured=" << stats.reflectionsCaptured << " grids=" << stats.grids << '\n';
             }
             printPassTimes(std::cout, passes, gpuTimes ? TimerSource::kGpu : TimerSource::kCpu);
             std::cout.flush();
