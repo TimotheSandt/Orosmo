@@ -58,7 +58,7 @@ seule image : on redépose chaque image. Un même maillage peut être déposé p
 | `kBlend` | `src × a + dst × (1 − a)` | non | oui |
 | `kAdditive` | `src × a + dst`, dessiné après les mélangés | non | à part, après les mélangés |
 | `kPremultiplied` | `src + dst × (1 − a)` | non | oui |
-| `kTransmission` | composé comme `kBlend` (pas de réfraction) | non | oui |
+| `kTransmission` | verre : réfracte la scène opaque avec un `PbrMaterial` transmissif ([Transmission et volume](/guides/rendu-3d/materiaux-pbr/#transmission-et-volume-verre)) ; sinon composé comme `kBlend` | non | oui |
 
 `rd::blendModeState(mode)` donne l'état de pipeline d'un mode ; `rd::blendModeName` et `rd::blendModeFromName` font la
 conversion avec les noms `"opaque"`, `"mask"`, `"mask_a2c"`, `"dithered"`, `"blend"`, `"additive"`, `"premultiplied"`,
@@ -146,6 +146,12 @@ Un maillage dessiné par `SceneRenderer::drawMesh` peut aussi être mélangé : 
 pose le mode de fusion de son pipeline. Il n'est alors pas trié (ordre des `drawMesh`) et son shader doit écrire l'alpha
 (variante PBR `kPbrAlphaBlend`). C'est ce que fait `assets::RenderModel` pour les matériaux glTF `BLEND`.
 
+Avec l'OIT pondéré (`setTransparencyMode(kWeightedBlended)`) et une `TransparentFeature` ajoutée au renderer, un tel maillage
+(matériau PBR posé par `mesh.setMaterial`, mode `kBlend` ou `kPremultiplied`) n'est plus dessiné dans la passe de scène :
+`drawMesh` le confie à la première `TransparentFeature`, qui l'accumule avec ses propres dépôts (variante `OROSMO_OIT` du
+shader PBR). En mode trié, ou sans `TransparentFeature`, rien ne change. Les verres (matériaux transmissifs) restent dans
+leur passe à eux, triés de l'arrière vers l'avant.
+
 Par défaut un transparent n'écrit aucune sortie auxiliaire (AOV : normales, identifiant, mouvement). Le deuxième champ de
 `AovMaterial` les demande explicitement, par exemple pour la sélection à la souris :
 
@@ -155,10 +161,10 @@ mesh.setAovMaterial({rd::BlendMode::kBlend, rd::AovSet{rd::Aov::kObjectId}});
 
 ## Limites
 
-- `kMaskA2C` se comporte comme `kMask` (le RHI n'a ni MSAA ni alpha-to-coverage) et `kTransmission` se compose comme
-  `kBlend`, sans réfraction.
+- `kMaskA2C` se comporte comme `kMask` (le RHI n'a ni MSAA ni alpha-to-coverage). `kTransmission` ne réfracte qu'avec un
+  `PbrMaterial` transmissif, et seulement la scène opaque : pas de réfraction entre deux verres ni à travers les transparents.
 - OIT : seule la version pondérée existe (approchée : moyenne pondérée de plusieurs couches) ; pas de listes chaînées par
-  pixel ni de version à moments. Les transparents de `drawMesh` (matériaux PBR, glTF `BLEND`) n'y passent pas encore.
+  pixel ni de version à moments. Les transparents de `drawMesh` n'y passent qu'avec une `TransparentFeature` ajoutée au renderer.
 - Les objets instanciés n'écrivent pas de sorties auxiliaires.
 - L'opacité et le seuil sont par objet, pas par texel ; les primitives glTF transparentes ne sont pas triées.
 
