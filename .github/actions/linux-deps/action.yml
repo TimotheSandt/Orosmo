@@ -66,7 +66,7 @@ runs:
         path: .vcpkg-archives
         key: vcpkg-archives-${{ inputs.cache-id }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json', 'tools/vcpkg-ports/**') }}
         restore-keys: vcpkg-archives-${{ inputs.cache-id }}-
-    # Mode manifeste : vcpkg.json (glad v1, msdfgen, GLFW, ...) ; vcpkg-configuration.json ajoute les overlay ports
+    # Mode manifeste : vcpkg.json (glad v1, glm, msdfgen, GLFW, ...) ; vcpkg-configuration.json ajoute les overlay ports
     # de tools/vcpkg-ports (xatlas). Le reste vient d'apt sous Linux.
     - name: Install vcpkg packages (vcpkg.json)
       if: inputs.vcpkg == 'true'

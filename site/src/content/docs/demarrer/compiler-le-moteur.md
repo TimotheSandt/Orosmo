@@ -28,10 +28,10 @@ doctest…) sont listées dans `vcpkg.json`.
 ## Linux
 
 Les paquets apt fournissent ce qu'Ubuntu et Debian ont ; une seule commande vcpkg, qui lit `vcpkg.json`, ajoute glad v1,
-msdfgen, nlohmann-json et GLFW 3.4+ (Wayland natif, X11 sinon).
+glm (1.0.3, la même version que sous Windows et macOS), msdfgen, nlohmann-json et GLFW 3.4+ (Wayland natif, X11 sinon).
 
 ```bash
-sudo apt install build-essential cmake cargo python3 libglm-dev libstb-dev libshaderc-dev glslc \
+sudo apt install build-essential cmake cargo python3 libstb-dev libshaderc-dev glslc \
     doctest-dev libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
     autoconf autoconf-archive automake libtool pkg-config libwayland-dev libxkbcommon-dev wayland-protocols \
     libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
@@ -41,6 +41,8 @@ sh tools/vcpkg-bootstrap.sh ~/vcpkg     # vcpkg au commit épinglé par vcpkg.js
 
 Au premier `make`, le script `tools/setup-linux-deps.sh` relie les paquets apt au dossier `vcpkg_installed/` ; il n'y a rien
 d'autre à lancer. Si le dépôt est sur un disque monté sans bit exécutable, lancez les scripts avec `sh`.
+
+Installation faite avant le 2026-12-11 : glm vient maintenant de vcpkg (version 1.0.3, la même que Windows et macOS) au lieu de `libglm-dev` ; le premier `make` retire l'ancien lien `vcpkg_installed/<triplet>/include/glm` vers apt et demande de relancer `~/vcpkg/vcpkg install` (`libglm-dev` peut rester installé, il n'est plus lu).
 
 ## Windows et macOS
 

@@ -147,8 +147,9 @@ jobs:
             tar
 
       # ── Linux: system packages ─────────────────────────────────────────────────
-      # On Linux vcpkg.json only provides glad, msdfgen and nlohmann-json: glfw, glm, stb, shaderc, freetype, vulkan and
-      # doctest come from apt (same list as ci.yml, minus the test-only packages xvfb / mesa drivers / validation layers).
+      # On Linux stb, shaderc, freetype, vulkan and doctest come from apt (vcpkg.json: "platform": "!linux"; same list as
+      # .github/apt-packages.txt, minus the test-only packages xvfb / mesa drivers / validation layers) ; glfw, glm (since
+      # 2026-12-11, G892), glad, msdfgen and the rest from vcpkg.
       - name: Setup Linux tools
         if: runner.os == 'Linux'
         run: |
@@ -157,7 +158,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build python3 pkg-config curl zip unzip tar git \
             autoconf autoconf-archive automake libtool \
-            libwayland-dev libxkbcommon-dev wayland-protocols libglm-dev libstb-dev libshaderc-dev glslc doctest-dev \
+            libwayland-dev libxkbcommon-dev wayland-protocols libstb-dev libshaderc-dev glslc doctest-dev \
             libfreetype-dev libvulkan-dev libgl-dev libx11-dev \
             libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
 

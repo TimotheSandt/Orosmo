@@ -10,6 +10,7 @@
       "features": []
     },
     "glad",
+    "glm",
     "nlohmann-json",
     "spirv-cross",
     "meshoptimizer",
@@ -30,10 +31,6 @@
           "platform": "linux"
         }
       ]
-    },
-    {
-      "name": "glm",
-      "platform": "!linux"
     },
     {
       "name": "stb",
