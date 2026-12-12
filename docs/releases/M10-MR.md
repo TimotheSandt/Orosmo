@@ -51,6 +51,7 @@ apps/demo/bin/debug/main --scene lighting                     # touches 1 à 7 :
 apps/demo/bin/debug/main --scene lighting --gi off            # un effet éteint seul
 apps/demo/bin/debug/main --scene lighting --headless --bake-lighting \
   && apps/demo/bin/debug/main --scene lighting --baked-lighting on --gi off
+make all-release                                              # binaire release, lu par lighting_costs.py
 python3 tools/lighting_costs.py --runs 3 --baked --out costs.json
 ```
 

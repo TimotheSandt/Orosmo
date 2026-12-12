@@ -1,6 +1,7 @@
 // Page « Fonctionnalités » de la vitrine. Une fonction n'est marquée « Fait » que si elle l'est dans docs/02 avec sa
-// preuve dans docs/STATUS.md ; « Partiel » de même. « Nouveau en 0.9.0 » : l'éclairage avancé de M10 (REN-09, REN-15, REN-16,
-// REN-42, REN-43 ; docs/STATUS.md, « M10 lot … »), publié en 0.9.0. L'API simple (lots API-01 à API-42, publiée en 0.8.0,
+// preuve dans docs/STATUS.md ; « Partiel » de même. « Nouveau en 0.9.0 » : l'éclairage avancé de M10 fait (REN-42, REN-43 ;
+// docs/STATUS.md, « M10 lot … ») ; les fonctions M10 encore « Partiel » (REN-09, REN-15, REN-16) sont marquées « Partiel »,
+// « nouveau en 0.9.0 » dans leur texte. L'API simple (lots API-01 à API-42, publiée en 0.8.0,
 // sans ligne à elle dans docs/02) est marquée « Fait » : développée et testée (docs/STATUS.md, « API simple »). Contenu repris de la maquette Argile v3 et
 // de la page de documentation qui listait les mêmes fonctions (site/src/content/docs/projet/fonctionnalites.md, avant M15),
 // avec le lien de chaque guide.
@@ -66,10 +67,10 @@ export const DOMAINES: Domaine[] = [
       { html: 'Instancing et culling sur le CPU ; culling et dessin indirect sur le GPU', etat: 'fait', guide: '/guides/rendu-3d/instancing-culling/' },
       { html: 'Tri des objets transparents et ombres des transparents', etat: 'fait', guide: '/guides/rendu-3d/transparence/' },
       { html: 'Dessin de debug : lignes, boîtes, sphères, repères', etat: 'fait', guide: '/guides/rendu-3d/debug-visuel/' },
-      { html: 'Ombres des lumières ponctuelles et des projecteurs larges, pénombre variable (ombres douces), ombres dédiées sous toutes les lumières, ombres des foules', etat: 'nouveau', guide: '/guides/rendu-3d/ombres/' },
+      { html: 'Ombres des lumières ponctuelles et des projecteurs larges, pénombre variable (ombres douces), ombres dédiées sous toutes les lumières, ombres des foules (nouveau en 0.9.0 ; ombres d’horizon du terrain absentes)', etat: 'partiel', guide: '/guides/rendu-3d/ombres/' },
       { html: 'Lumières de surface (rectangle, disque) et objets lumineux qui éclairent leurs voisins', etat: 'nouveau', guide: '/guides/rendu-3d/lumieres/' },
-      { html: 'Réflexions écran ; éclairage global par sondes, mises à jour au changement, et sondes de reflet', etat: 'nouveau', guide: '/guides/rendu-3d/eclairage-global/' },
-      { html: 'Éclairage précalculé : sondes cuites, lightmaps (UV2, traceur de rayons, rebonds, débruitage), <code>orosmo bake</code>, lumière cuite le long d’un chemin', etat: 'nouveau', guide: '/guides/rendu-3d/eclairage-precalcule/' },
+      { html: 'Réflexions écran ; éclairage global par sondes, mises à jour au changement, et sondes de reflet (nouveau en 0.9.0)', etat: 'partiel', guide: '/guides/rendu-3d/eclairage-global/' },
+      { html: 'Éclairage précalculé : sondes cuites, lightmaps (UV2, traceur de rayons, rebonds, débruitage), <code>orosmo bake</code>, lumière cuite le long d’un chemin (nouveau en 0.9.0, à valider par l’auteur)', etat: 'partiel', guide: '/guides/rendu-3d/eclairage-precalcule/' },
     ],
   },
   {
