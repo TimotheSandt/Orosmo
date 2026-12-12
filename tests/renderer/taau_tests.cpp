@@ -550,6 +550,45 @@ TEST_SUITE("renderer/taau/gpu")
             s.frame({&chart});
             CHECK_FALSE(s.taau->lastFrameReset());
             CHECK(s.taau->stats().historyResets == 3);
+            // Passe suivante en échec après le TAAU (générateur d'images) : l'encodeur abandonne aussi les commandes du TAAU, son
+            // historique n'est pas écrit pour ces matrices ; l'image suivante le réinitialise (revue CodeRabbit de #126).
+            struct Flaky final : rd::IFrameGenerationMode
+            {
+                rd::FrameGenerationModeDesc desc{.name = "taau.flaky"};
+                bool fail = false;
+                const rd::FrameGenerationModeDesc &description() const noexcept override { return desc; }
+                bool isSupported(const orosmo::rhi::Capabilities &) const noexcept override { return true; }
+                bool initialize(orosmo::rhi::Device &) override { return true; }
+                void shutdown() override {}
+                core::Result<> generateFrame(rd::FrameContext &, const rd::FrameGenerationInput &, rd::FrameGenerationOutput &) override
+                {
+                    return fail ? core::Result<>(core::makeError(core::ErrorCode::kUnknown, "flaky")) : core::Result<>{};
+                }
+            };
+            auto generator = std::make_unique<Flaky>();
+            Flaky *flaky = generator.get();
+            REQUIRE(s.renderer->setFrameGenerationMode(std::move(generator)).has_value());
+            s.frame({&chart});
+            s.frame({&chart});
+            CHECK_FALSE(s.taau->lastFrameReset());
+            const auto order = s.renderer->renderGraph().executionOrder();
+            CHECK(std::find(order.begin(), order.end(), "upscale") < std::find(order.begin(), order.end(), "frame-generation"));
+            flaky->fail = true;
+            {
+                REQUIRE(s.post.sync(*s.renderer).has_value());
+                auto e = s.gpu->createCommandEncoder();
+                REQUIRE(s.renderer->beginFrame(*e, {.clearColor = s.clear}).has_value());
+                REQUIRE(s.renderer->setCamera(s.camera).has_value());
+                REQUIRE(s.renderer->drawMesh(chart, s.camera).has_value());
+                CHECK_FALSE(s.renderer->endFrame({s.out, Format::kRGBA8Unorm, s.size}).has_value());
+                (void)s.gpu->submit(std::move(e));
+            }
+            flaky->fail = false;
+            const std::uint64_t resetsBefore = s.taau->stats().historyResets;
+            s.frame({&chart});
+            CHECK(s.taau->lastFrameReset());
+            CHECK(s.taau->stats().historyResets == resetsBefore + 1);
+            REQUIRE(s.renderer->setFrameGenerationMode(nullptr).has_value());
             // Sortie redimensionnée : historique refait.
             s.gpu->destroy(s.out);
             s.size = {64, 48};

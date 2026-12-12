@@ -1704,6 +1704,9 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
     if (auto r = graph_.execute(encoder); !r)
     {
         graphValid_ = false; // une passe a échoué : l'image suivante redéclare tout
+        // Une passe suivante a pu échouer après la mise à l'échelle : l'encodeur abandonne aussi ses commandes, son
+        // historique n'a pas été écrit pour ces matrices (revue CodeRabbit de #126).
+        advancedRan_ = false;
         return r;
     }
     historyValid_ = historyWritten_;
