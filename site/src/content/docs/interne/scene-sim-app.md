@@ -75,7 +75,10 @@ Les *lightmaps* (M10 L7c-7) passent par le même chemin, sans rien changer à l'
 avec UV2), leur matériau une couleur moyenne, leurs lumières celles qui sont `Mixed` ou `Baked`. Les objets sont triés par leur
 empreinte (géométrie, transformation, échelle) : l'ordre est le même à la cuisson et au chargement, quel que soit l'ordre de
 l'ECS. À la fin de la cuisson des sondes (ou tout de suite, s'il n'y a ni grille ni sonde de reflet), `bakeLightmaps` tourne sur
-le CPU et ses pages rejoignent le fichier (« OGBL » v2). Au chargement, `applyLightmaps` compare l'empreinte ; si elle correspond,
+le CPU et ses pages rejoignent le fichier (« OGBL » v2). M10 bis L14 : `runLightmapBake(job, context)` prend le traceur de
+`renderer::makeLightmapTracer` d'après `LightmapSettings::lightmapper` (CPU par défaut ; GPU, `GpuLightmapTracer`, sur le contexte
+de rendu de l'application) ; `--lightmapper cpu|gpu|auto` (`ApplicationSettings::lightmapper`, transmis par `orosmo bake`)
+l'emporte ; une cuisson GPU qui échoue est refaite sur le CPU. Au chargement, `applyLightmaps` compare l'empreinte ; si elle correspond,
 chaque objet reçoit son indice (`MeshRenderer::lightmapIndex`) et `SceneRenderSystem` l'attache à son maillage au dessin
 (`LightmapFeature::assign`), sinon un avertissement et repli sur les sondes. Dans l'API simple, `setContributeGI` donne à la
 forme son propre maillage avec UV2 (`Game::setShapeLightmapped`), dessiné seul.

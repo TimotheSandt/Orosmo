@@ -24,7 +24,7 @@ Projets
   orosmo build --game [--json] [-C dossier]      ne reconstruit que la bibliothèque de jeu (make game)
   orosmo build-assets [-C dossier]               compile assets/ en bin/release/assets/*.asset (toujours en release)
   orosmo run [--release] [-C dossier] [-- args]  compile, puis lance le programme
-  orosmo bake [scène…] [--quality q] [--api a] [-C dossier]
+  orosmo bake [scène…] [--quality q] [--api a] [--lightmapper l] [-C dossier]
                                                  compile (debug), puis cuit l'éclairage de chaque scène qui déclare un fichier
   orosmo clean [-C dossier]                      make clean
 Outil
@@ -157,14 +157,15 @@ Lighting » d'Unreal) de toutes les scènes d'un jeu de l'[API simple](/guides/a
 | `scène…` | noms | toutes les scènes | seulement ces scènes ; un nom inconnu est refusé avant toute cuisson |
 | `--quality` | `low`, `medium`, `high` | `medium` | rebonds et taille des captures : 2 et 16², 4 et 32², 8 et 64² |
 | `--api` | `vulkan`, `opengl` | Vulkan, repli OpenGL | API graphique du jeu pendant la cuisson |
+| `--lightmapper` | `cpu`, `gpu`, `auto` | celui du jeu (`cpu` par défaut) | calcul des *lightmaps* : processeur (même fichier partout), GPU (*compute* ; repli sur le processeur, avec un avertissement, sans *compute*), `auto` (le GPU s'il est utilisable) ; voir [Cuire sur le GPU](/guides/rendu-3d/eclairage-precalcule/#cuire-sur-le-gpu-lightmapper) |
 | `-C` | dossier | `.` | dossier du projet (il doit contenir un `Makefile`) |
 
 Étapes :
 
 1. comme `build`, `make -jN debug` ; si le jeu ne se construit pas, rien n'est cuit et le code est celui de `make` ;
 2. le jeu nomme ses scènes : `bin/debug/main --list-scenes --headless` ;
-3. pour chaque scène, une exécution du jeu : `bin/debug/main --bake-scene <scène> --headless` (avec `--api` et
-   `--bake-quality`). La scène démarre à la place de la première, sa grille et ses sondes de reflet sont cuites, le fichier
+3. pour chaque scène, une exécution du jeu : `bin/debug/main --bake-scene <scène> --headless` (avec `--api`,
+   `--bake-quality` et `--lightmapper`). La scène démarre à la place de la première, sa grille et ses sondes de reflet sont cuites, le fichier
    est écrit dans le dossier `assets/` du projet, puis le jeu s'arrête. Une scène qui ne déclare aucun fichier s'arrête à sa
    première image. Une scène avec une lumière sur un chemin (`setBakedPath`, *keyframed bake*, M10 L7d) écrit un fichier par
    keyframe (`salle.k0.oglight`, `salle.k1.oglight`…), chacun annoncé et montré sur sa ligne `baked`.

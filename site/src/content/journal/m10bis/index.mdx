@@ -49,7 +49,7 @@ import l13Apres from '../../../assets/journal/m10bis/l13-taau-taau.webp';
 
 Le jalon **M10 bis** finit le rendu 3D dans le prolongement de [M10](/journal/m10/) (branche `milestone/M10bis`, commencée le 10 décembre 2026). Il apporte le ray tracing matériel, les matériaux glTF avancés, la profondeur de champ, le flou de mouvement, la résolution dynamique, la mise à l'échelle FSR1 et le SMAA complet.
 
-Douze lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6, L7, L8, L10, L11 et L13). Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
+Quatorze lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6, L7, L8, L9, L10, L11, L12 et L13) ; L14 est en relecture. Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
 
 ## Les lots en cours et fusionnés
 
@@ -67,8 +67,9 @@ Douze lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6,
 | [L9](/journal/m10bis/l9-transmission/) *(PR #150, fusionné)* | Rendu du verre : transmission, volume et indice de réfraction par réfraction en espace écran (copie de la scène opaque avec mips) ; matériaux PBR transparents dans l'OIT | glTF `KHR_materials_transmission` / `volume` / `ior`, clés `material.transmission`, `volume`, `ior` des `*.object.json`, `rd::PbrMaterialDesc::transmission` | rien ne change sans verre (ni copie ni passe) |
 | [L10](/journal/m10bis/l10-instances/) *(PR #138, fusionné)* | Les objets instanciés (culling CPU ou GPU) écrivent les AOV et leurs vecteurs de mouvement, reçoivent GI et *forward+*, suivent les vues de debug | automatique ; `VisibilityOptions::motionFrame` pour le mouvement propre ; `--aa taa` avec `--instances` | image inchangée sans AOV |
 | [L11](/journal/m10bis/l11-ombres-restantes/) *(PR #135, fusionné)* | Fondu entre cascades (*cascade blending*), ombres de contact (*contact shadows*) et cache des cascades qui suit la caméra | `ShadowSettings::cascadeBlend`, `contactShadows` ; `--contact-shadows on`, `--cascade-blend 0.1` | fondu et contact éteints ; cache actif (image identique) |
-| [L12](/journal/m10bis/l12-gi-grilles/) *(PR #148, en relecture)* | Éclairage global à plusieurs grilles : jusqu'à 8 volumes de sondes (le plus fin l'emporte, fondu d'une demi-cellule) et 4 cascades qui suivent la caméra, un seul budget de captures, fichier précalculé à plusieurs volumes | `gi->addVolume(...)`, `gi->setCascades({.count = 3})` ; API simple : `irradianceVolume` répété, `probeCascades()` ; `--gi-volumes on`, `--gi-cascades on` | cascades éteintes ; une grille : image identique |
+| [L12](/journal/m10bis/l12-gi-grilles/) *(PR #148, fusionné)* | Éclairage global à plusieurs grilles : jusqu'à 8 volumes de sondes (le plus fin l'emporte, fondu d'une demi-cellule) et 4 cascades qui suivent la caméra, un seul budget de captures, fichier précalculé à plusieurs volumes | `gi->addVolume(...)`, `gi->setCascades({.count = 3})` ; API simple : `irradianceVolume` répété, `probeCascades()` ; `--gi-volumes on`, `--gi-cascades on` | cascades éteintes ; une grille : image identique |
 | [L13](/journal/m10bis/l13-taau/) *(PR #126, fusionné)* | Mise à l'échelle temporelle maison (TAAU) : historique à la taille de l'écran, gardé quand l'échelle change | `rd::enableTaau(renderer, context)` ou `--upscale taau --render-scale 0.5` | copie bilinéaire |
+| [L14](/journal/m10bis/l14-lightmaps-gpu/) *(en relecture)* | Tracé des *lightmaps* sur le GPU (*Progressive GPU* d'Unity), par le tracé de rayons du moteur (matériel ou logiciel) : mêmes chemins que le processeur, écart d'un millionième au plus ; repli sur le processeur sans *compute* | `game.lightmapSettings().lightmapper = rd::Lightmapper::kGpu`, `orosmo bake --lightmapper gpu`, `--bake-lighting --lightmapper gpu` | processeur (même fichier partout) |
 
 ## Les lots en images
 
@@ -225,4 +226,6 @@ Le mode `taau` rend la scène à échelle réduite et accumule les images succes
 Le jalon M10 bis se poursuit avec les lots suivants :
 
 - **L9 · Transmission et volume** : fusionné (PR #150, voir plus haut).
-- **L12, L14 à L19** : éclairage global à plusieurs grilles et cascades autour de la caméra (L12), traceur GPU optionnel pour les *lightmaps* (L14), passe de performance et budgets mesurés au repos (L15), nettoyage du code (L16), revue de la documentation et schémas (L17), emballage de la démo (L18) et validation finale (L19).
+- **L12 · Éclairage global à plusieurs grilles** : fusionné (PR #148, voir plus haut).
+- **L14 · Lightmaps sur GPU** : en relecture (voir plus haut).
+- **L15 à L19** : passe de performance et budgets mesurés au repos (L15), nettoyage du code (L16), revue de la documentation et schémas (L17), emballage de la démo (L18) et validation finale (L19).

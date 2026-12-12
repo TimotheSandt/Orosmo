@@ -441,6 +441,33 @@ plugins et addons qui tracent des rayons. Rien n'est créé sans eux (règle 2).
 (référence des tests). Même résultat dans les deux voies aux arrondis près ; mêmes octets de BVH pour les mêmes entrées
 (somme figée). Guide : [Tracé de rayons dans un plugin](/guides/avance/trace-de-rayons/).
 
+## Lightmaps sur GPU
+
+M10 bis L14 (EXT-03 branché sur les lightmaps, A155) : `GpuLightmapTracer` (`lightmap_gpu_tracer.hpp`,
+`src/renderer/lightmap_gpu_tracer.cpp`, `shaders/rhi/lightmap_trace.comp`) est un second `LightmapTracer`, à côté de
+`CpuLightmapTracer` ; `bakeLightmaps` ne change pas. Le fichier source est hors de `src/renderer/lightmap/` : il mesure son temps,
+ce que `tools/check_deterministic_math.py` interdit dans ce dossier.
+
+- **Choix** : `LightmapSettings::lightmapper` (`kCpu` par défaut, `kGpu`, `kAuto`) ; `makeLightmapTracer` lit `Capabilities`
+  (`compute`, `maxStorageBufferBindings` ≥ 7) et rend `LightmapTracerChoice` (traceur, `used`, `reason`) ; sans ce qu'il faut, le
+  CPU, avec un avertissement (`kGpu`) ou une information (`kAuto`). `Application` refait sur le CPU une cuisson GPU qui échoue.
+- **Données** : la scène est un seul tableau de mots (en-tête, ciel, lumières, matériaux + un matériau par défaut, textures,
+  triangles de 64 octets avec matériau résolu et UV, texels) : 6 *storage buffers* en tout (4 d'EXT-03, scène, points ; plus les
+  sorties), sans liaison ajoutée à un groupe plein. Les constantes de chaque lumière (polygone d'un disque, cônes, angle d'un
+  soleil, fenêtre de portée) et les grilles de strates (m, 1/m) sont calculées par le CPU avec les fonctions du traceur CPU
+  (`lightmap_lights.hpp`), pour que le GPU n'ait pas à les refaire autrement.
+- **Shader** : un thread par point (`local_size_x = 64`). Machine à états : phases lumières, ciel, chemin, segment, suivant ;
+  chaque tour de boucle prépare au plus un rayon, tracé par **le** seul appel à `rtTraceAny` ou à `rtTraceClosest` (le pilote
+  copierait la fonction de parcours à chaque appel : règle de G1155). Boucles à borne constante qui sortent par `break`, sans
+  `continue` (lavapipe de Mesa 25.2, G1176). Bornes des rayons : celles du CPU (0 < t < tMax) dans l'intervalle fermé de
+  `ray_query.glsl` (plus petit flottant normal, flottant juste sous tMax) ; en voie matérielle, 1e-5 × la taille de l'origine,
+  le test de triangle du pilote n'étant pas celui du CPU (sans cela, les texels au pied d'un mur posé sur le sol devenaient
+  invalides).
+- **Lots** : au plus `raysPerDispatch` rayons par envoi (rayons d'un point estimés d'après les réglages) ; constantes poussées de
+  64 octets (premier point, nombre, réglages, graine, strates) ; sorties `vec4` (radiance et validité, indirect et variance).
+- **Écart au CPU** : 8,5e-7 relatif au plus par point sur les scènes de référence (Intel Arc ; llvmpipe et lavapipe de Mesa 25.2.8 ;
+  OpenGL, Vulkan logiciel et matériel). Seuils des tests : 1e-4 pour 99 % des points.
+
 ## Lightmaps : cuisson, fichier et rendu
 
 M10 L7c-6 (sixième sous-lot, A138) relie les morceaux, dans le renderer seulement (`lightmap.hpp`, `lightmap_feature.hpp`,
