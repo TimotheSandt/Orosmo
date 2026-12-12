@@ -337,6 +337,7 @@ int renderUntilAsleep(GiScene &scene, const rd::GiFeature &gi)
         scene.render();
         ++frames;
     } while (gi.stats().updating && frames < 400);
+    INFO("the probes still update after ", frames, " frames (bound of renderUntilAsleep)");
     REQUIRE_FALSE(gi.stats().updating);
     return frames;
 }
@@ -1569,6 +1570,7 @@ TEST_SUITE("renderer/gi/gpu")
             buildCornell(scene);
             rd::GiSettings settings = fastSettings();
             settings.probesPerFrame = 16;
+            settings.convergencePasses = 3; // peu d'images (rendu logiciel de la CI) : le cas vérifie le partage, pas la convergence
             rd::GiFeature &gi = scene.addGi(settings);
             auto big = gi.addVolume(kSmallCornellVolume); // 27 sondes
             REQUIRE(big.has_value());
@@ -1584,9 +1586,11 @@ TEST_SUITE("renderer/gi/gpu")
                 CHECK(gi.stats().probesCaptured <= 16); // un seul budget pour les deux grilles
                 captured += gi.stats().probesCaptured;
                 ++frames;
-            } while (gi.stats().updating && frames < 400);
+            } while (gi.stats().updating && frames < 100);
+            INFO("two volumes still update after ", frames, " frames (54 probes, 16 per frame, 3 passes: 11 expected)");
             REQUIRE_FALSE(gi.stats().updating);
             const std::uint32_t passes = gi.stats().convergencePasses;
+            CHECK(passes == 3);
             CHECK(captured >= std::uint64_t{54} * passes);
             for (const rd::GiFeature::VolumeId id : {*big, *small})
             {
