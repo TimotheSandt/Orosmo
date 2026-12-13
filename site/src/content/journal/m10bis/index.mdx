@@ -49,7 +49,7 @@ import l13Apres from '../../../assets/journal/m10bis/l13-taau-taau.webp';
 
 Le jalon **M10 bis** finit le rendu 3D dans le prolongement de [M10](/journal/m10/) (branche `milestone/M10bis`, commencée le 10 décembre 2026). Il apporte le ray tracing matériel, les matériaux glTF avancés, la profondeur de champ, le flou de mouvement, la résolution dynamique, la mise à l'échelle FSR1 et le SMAA complet.
 
-Seize lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6, L7, L8, L9, L10, L11, L12, L13, L14 et L16) ; L15 est en relecture. Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
+Dix-sept lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6, L7, L8, L9, L10, L11, L12, L13, L14, L15 et L16) ; L17 est en relecture. Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
 
 ## Les lots en cours et fusionnés
 
@@ -70,9 +70,10 @@ Seize lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6,
 | [L12](/journal/m10bis/l12-gi-grilles/) *(PR #148, fusionné)* | Éclairage global à plusieurs grilles : jusqu'à 8 volumes de sondes (le plus fin l'emporte, fondu d'une demi-cellule) et 4 cascades qui suivent la caméra, un seul budget de captures, fichier précalculé à plusieurs volumes | `gi->addVolume(...)`, `gi->setCascades({.count = 3})` ; API simple : `irradianceVolume` répété, `probeCascades()` ; `--gi-volumes on`, `--gi-cascades on` | cascades éteintes ; une grille : image identique |
 | [L13](/journal/m10bis/l13-taau/) *(PR #126, fusionné)* | Mise à l'échelle temporelle maison (TAAU) : historique à la taille de l'écran, gardé quand l'échelle change | `rd::enableTaau(renderer, context)` ou `--upscale taau --render-scale 0.5` | copie bilinéaire |
 | [L14](/journal/m10bis/l14-lightmaps-gpu/) *(PR #152, fusionné)* | Tracé des *lightmaps* sur le GPU (*Progressive GPU* d'Unity), par le tracé de rayons du moteur (matériel ou logiciel) : mêmes chemins que le processeur, écart d'un millionième au plus ; repli sur le processeur sans *compute* | `game.lightmapSettings().lightmapper = rd::Lightmapper::kGpu`, `orosmo bake --lightmapper gpu`, `--bake-lighting --lightmapper gpu` | processeur (même fichier partout) |
-| [L15](/journal/m10bis/l15-performance/) *(en relecture)* | Passe de performance : mémoire du GPU comptée par catégorie (Vulkan et OpenGL), draw calls comptés, rapport JSON `--perf-report` (temps CPU et GPU de chaque passe, médiane et 95e centile), budgets mesurés à 1080p au repos | `--perf-report perf.json`, `device.memoryStats()`, `docs/PERF_BUDGETS.md` | rien ne change sans l'option ; image identique à l'octet |
+| [L15](/journal/m10bis/l15-performance/) *(PR #153, fusionné)* | Passe de performance : mémoire du GPU comptée par catégorie (Vulkan et OpenGL), draw calls comptés, rapport JSON `--perf-report` (temps CPU et GPU de chaque passe, médiane et 95e centile), budgets mesurés à 1080p au repos | `--perf-report perf.json`, `device.memoryStats()`, `docs/PERF_BUDGETS.md` | rien ne change sans l'option ; image identique à l'octet |
 | [L16](/journal/m10bis/l16-nettoyage/) *(PR #151, fusionné)* | Nettoyage : avertissements de clang cherchés sous Linux (0 sur 391 unités), 4 fonctions mortes retirées, dernier `TODO` traité, 43 lignes de GAPS vérifiées et marquées | rien à faire : aucun changement d'API ni d'image | image identique à l'octet |
-| [L21](/journal/m10bis/l21-ci-clang-perf/) *(en cours)* | CI : compilation avec clang 19 sous Linux (push `dev`), rapports de performance de la démo sous Mesa à chaque push sur `dev` et `main`, en artefact, sans seuil | page du run « Performance reports », artefact `perf-reports-linux-x64-mesa` | aucun changement du moteur |
+| [L17](/journal/m10bis/l17-documentation/) *(PR #154, fusionné)* | Documentation relue contre le code, quatre schémas faits à la main (couches, chemin d'une image, cuisson de l'éclairage, RHI), page [Démarrage rapide](/demarrer/demarrage-rapide/) vérifiée commande par commande, limites justifiées (MSAA, ombres d'horizon, imposteurs, écritures non latines) | lire la doc : rien à activer | aucun changement de code ni d'image |
+| [L21](/journal/m10bis/l21-ci-clang-perf/) *(PR #155, fusionné)* | CI : compilation avec clang 19 sous Linux (push `dev`), rapports de performance de la démo sous Mesa à chaque push sur `dev` et `main`, en artefact, sans seuil | page du run « Performance reports », artefact `perf-reports-linux-x64-mesa` | aucun changement du moteur |
 
 ## Les lots en images
 
@@ -231,7 +232,6 @@ Le jalon M10 bis se poursuit avec les lots suivants :
 - **L9 · Transmission et volume** : fusionné (PR #150, voir plus haut).
 - **L12 · Éclairage global à plusieurs grilles** : fusionné (PR #148, voir plus haut).
 - **L14 · Lightmaps sur GPU** : fusionné (PR #152, voir plus haut).
-- **L15 · Passe de performance** : en relecture (voir plus haut).
+- **L15 · Passe de performance** : fusionné (PR #153, voir plus haut).
 - **L16 · Nettoyage** : fusionné (PR #151, voir plus haut).
-- **L21 · CI clang et rapports de performance** : en cours (voir plus haut).
-- **L17 à L19** : revue de la documentation et schémas (L17), emballage de la démo (L18) et validation finale (L19).
+- **L18 et L19** : emballage de la démo (L18) et validation finale (L19).

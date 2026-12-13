@@ -161,11 +161,12 @@ mesh.setAovMaterial({rd::BlendMode::kBlend, rd::AovSet{rd::Aov::kObjectId}});
 
 ## Limites
 
-- `kMaskA2C` se comporte comme `kMask` (le RHI n'a ni MSAA ni alpha-to-coverage). `kTransmission` ne réfracte qu'avec un
+- `kMaskA2C` se comporte comme `kMask` : l'alpha-to-coverage demande le MSAA, que le moteur n'a pas (limite justifiée, G171). `kTransmission` ne réfracte qu'avec un
   `PbrMaterial` transmissif, et seulement la scène opaque : pas de réfraction entre deux verres ni à travers les transparents.
 - OIT : seule la version pondérée existe (approchée : moyenne pondérée de plusieurs couches) ; pas de listes chaînées par
   pixel ni de version à moments. Les transparents de `drawMesh` n'y passent qu'avec une `TransparentFeature` ajoutée au renderer.
-- Les objets instanciés n'écrivent pas de sorties auxiliaires.
+- Les foules (`CrowdRenderer`) n'écrivent pas de sorties auxiliaires (G1140) ; les objets instanciés en écrivent depuis
+  M10 bis L10, comme un maillage seul.
 - L'opacité et le seuil sont par objet, pas par texel ; les primitives glTF transparentes ne sont pas triées.
 
 Détail et suivi : [État du projet](/projet/etat/).

@@ -39,7 +39,8 @@ render->draw(renderer, camera);
 
 `GET_RESOURCE_PATH` (`orosmo/core/paths.hpp`) donne le chemin d'une ressource : `res/...` en debug, à côté de l'exécutable en release. Le modèle va dans `res/models/` de votre projet, les shaders dans `res/shader/rhi/` (voir [Make, engine.mk et CMake](/reference/construction/)). Le `device` doit survivre à tous ces objets, et le `RenderModel` doit rester vivant jusqu'à la fin des images qui le dessinent.
 
-Source : `apps/demo/src/Scene/anim_scene.cpp` (`AnimScene::buildModels`) et `tests/assets/render_model_tests.cpp`.
+Source : `tests/assets/render_model_tests.cpp`. La démo passe par le chargeur de la section suivante (`as::ModelLoader`,
+`AnimScene::init` dans `apps/demo/src/Scene/anim_scene.cpp`).
 
 ### Plus court : ModelLoader (depuis M8)
 

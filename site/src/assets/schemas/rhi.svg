@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="sch" viewBox="0 0 760 590" role="img" aria-labelledby="sch-rhi-t sch-rhi-d">
+<title id="sch-rhi-t">Le RHI et ses backends</title>
+<desc id="sch-rhi-d">Le renderer et l'application appellent le RHI : Device, CommandEncoder, Capabilities, handles avec destruction différée, barrières calculées, erreurs en Result. Les shaders sont écrits en GLSL 450, compilés en SPIR-V par shaderc et réfléchis par SPIRV-Cross ; Vulkan reçoit le SPIR-V, OpenGL du GLSL 430 traduit. Deux backends existent : Vulkan 1.3 et OpenGL 4.3+ ; Metal est reconnu et refusé. Seuls les backends appellent l'API graphique.</desc>
+<style>
+svg.sch{--k-bg:#FFFDF9;--k-surface:#F3EADD;--k-text:#2B2118;--k-muted:#66533F;--k-line:#8F7A64;--k-filet:#E3D5C3;--k-accent:#A8401F;--k-second:#3F6B4F;--k-partiel:#7A5200;--k-cote:#3E5A8C}
+@media (prefers-color-scheme:dark){svg.sch{--k-bg:#24211F;--k-surface:#2B2825;--k-text:#EFE8E0;--k-muted:#BDB2A6;--k-line:#8A8075;--k-filet:#3A3632;--k-accent:#EE9A68;--k-second:#9CCBA9;--k-partiel:#E8C07C;--k-cote:#A9BEEA}}
+.sch .fond{fill:var(--k-bg);stroke:var(--k-filet)}
+.sch .bande{fill:none;stroke:var(--k-filet);stroke-width:1}
+.sch .boite{fill:var(--k-surface);stroke:var(--k-line);stroke-width:1}
+.sch .vide{fill:none;stroke:var(--k-line);stroke-width:1;stroke-dasharray:4 3}
+.sch text{fill:var(--k-text);font-family:'Atkinson Hyperlegible Next','Atkinson Hyperlegible',system-ui,sans-serif;font-size:13px}
+.sch .b{font-weight:700}
+.sch .m{fill:var(--k-muted)}
+.sch .p{font-size:12px}
+.sch .c{font-family:'JetBrains Mono',ui-monospace,'DejaVu Sans Mono',monospace;font-size:12px}
+.sch .fl{stroke:var(--k-line);stroke-width:1.5;fill:none}
+.sch .pointe{fill:var(--k-line)}
+.sch .g-jeu{fill:var(--k-accent)}
+.sch .g-moteur{fill:var(--k-second)}
+.sch .g-gpu{fill:var(--k-cote)}
+.sch .g-sys{fill:var(--k-partiel)}
+</style>
+<defs><marker id="sch-rhi-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="pointe" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<rect class="fond" x="0.5" y="0.5" width="759" height="589" rx="8"/>
+<text class="b" x="20" y="28">Du renderer au pilote</text>
+<text class="m p" x="744" y="28" text-anchor="end">appels d'API graphique : seulement dans <tspan class="c">src/rhi/&lt;backend&gt;/</tspan></text>
+
+<!-- Au-dessus -->
+<rect class="boite" x="12" y="44" width="736" height="36" rx="4"/><rect class="g-moteur" x="12" y="44" width="6" height="36" rx="2"/>
+<text x="28" y="67"><tspan class="b">renderer et application</tspan> : <tspan class="c">SceneRenderer</tspan>, plugins (<tspan class="c">RenderFeature</tspan>), <tspan class="c">app::Application</tspan></text>
+<path class="fl" d="M380 80 V96" marker-end="url(#sch-rhi-f)"/>
+
+<!-- RHI -->
+<rect class="bande" x="12" y="98" width="736" height="140" rx="6"/><rect class="g-gpu" x="12" y="98" width="6" height="140" rx="2"/>
+<text x="28" y="120"><tspan class="b">rhi</tspan> · <tspan class="c">include/orosmo/rhi/</tspan> · aucun type d'API graphique, un seul thread</text>
+<rect class="boite" x="28" y="132" width="230" height="44" rx="4"/><text class="c" x="40" y="150">Device</text><text class="m p" x="40" y="167">ressources, submit, present</text>
+<rect class="boite" x="268" y="132" width="230" height="44" rx="4"/><text class="c" x="280" y="150">CommandEncoder</text><text class="m p" x="280" y="167">passes, dessins, calcul, copies</text>
+<rect class="boite" x="508" y="132" width="228" height="44" rx="4"/><text class="c" x="520" y="150">Capabilities</text><text class="m p" x="520" y="167">options lues, jamais supposées</text>
+<rect class="boite" x="28" y="184" width="230" height="44" rx="4"/><text class="c" x="40" y="202">Handle&lt;Tag&gt;</text><text class="m p" x="40" y="219">destruction différée</text>
+<rect class="boite" x="268" y="184" width="230" height="44" rx="4"/><text class="c" x="280" y="202">barrières</text><text class="m p" x="280" y="219">calculées par le RHI</text>
+<rect class="boite" x="508" y="184" width="228" height="44" rx="4"/><text class="c" x="520" y="202">Result&lt;T&gt;</text><text class="m p" x="520" y="219">refus avant tout appel au pilote</text>
+
+<!-- Shaders -->
+<rect class="bande" x="12" y="256" width="736" height="64" rx="6"/>
+<text class="b" x="24" y="278">Shaders</text>
+<rect class="boite" x="100" y="266" width="170" height="44" rx="4"/><text class="c" x="112" y="284">GLSL 450</text><text class="m p" x="112" y="301">avec #include</text>
+<path class="fl" d="M270 288 H286" marker-end="url(#sch-rhi-f)"/>
+<rect class="boite" x="288" y="266" width="210" height="44" rx="4"/><text class="c" x="300" y="284">shaderc → SPIR-V</text><text class="m p" x="300" y="301">1.3 ; 1.4 pour les ray queries</text>
+<path class="fl" d="M498 288 H514" marker-end="url(#sch-rhi-f)"/>
+<rect class="boite" x="516" y="266" width="220" height="44" rx="4"/><text class="c" x="528" y="284">SPIRV-Cross</text><text class="m p" x="528" y="301">réflexion, GLSL 430 pour OpenGL</text>
+<path class="fl" d="M380 238 V254" marker-end="url(#sch-rhi-f)"/>
+
+<!-- Backends -->
+<path class="fl" d="M393 310 V330 H160 V348" marker-end="url(#sch-rhi-f)"/>
+<text class="m p" x="170" y="344">SPIR-V</text>
+<path class="fl" d="M560 310 V348" marker-end="url(#sch-rhi-f)"/>
+<text class="m p" x="568" y="342">GLSL 430</text>
+<rect class="boite" x="12" y="350" width="284" height="150" rx="4"/><rect class="g-gpu" x="12" y="350" width="6" height="150" rx="2"/>
+<text class="b" x="28" y="372">Vulkan 1.3</text><text class="m c" x="28" y="390">src/rhi/vulkan/</text>
+<text class="p" x="28" y="412">chargé par volk, mémoire par VMA</text>
+<text class="p" x="28" y="430">rendu dynamique, synchronization2</text>
+<text class="p" x="28" y="448">couches de validation (<tspan class="c">validation</tspan>)</text>
+<text class="p" x="28" y="466">ray queries si demandées</text>
+<text class="p" x="28" y="484">(<tspan class="c">DeviceDesc::enableRayQuery</tspan>)</text>
+<rect class="boite" x="308" y="350" width="284" height="150" rx="4"/><rect class="g-gpu" x="308" y="350" width="6" height="150" rx="2"/>
+<text class="b" x="324" y="372">OpenGL 4.3+</text><text class="m c" x="324" y="390">src/rhi/opengl/</text>
+<text class="p" x="324" y="412">référence du comportement observable</text>
+<text class="p" x="324" y="430">contexte de debug GL_KHR_debug</text>
+<text class="p" x="324" y="448">repère commun par glClipControl</text>
+<text class="p" x="324" y="466">liaisons aplaties (<tspan class="c">flatBinding</tspan>)</text>
+<text class="p" x="324" y="484">push constants : un tampon uniforme</text>
+<rect class="vide" x="604" y="350" width="144" height="150" rx="4"/>
+<text class="b m" x="620" y="372">Metal</text>
+<text class="m p" x="620" y="394">absent (jalon M9) :</text><text class="m p" x="620" y="410">reconnu, refusé</text><text class="m p" x="620" y="426">avec un message</text>
+
+<!-- Pilote -->
+<path class="fl" d="M154 500 V518" marker-end="url(#sch-rhi-f)"/><path class="fl" d="M450 500 V518" marker-end="url(#sch-rhi-f)"/>
+<rect class="boite" x="12" y="520" width="580" height="32" rx="4"/><rect class="g-sys" x="12" y="520" width="6" height="32" rx="2"/>
+<text x="28" y="541">pilote graphique et GPU</text>
+<text class="m p" x="20" y="576">La fenêtre vient de <tspan class="c">platform</tspan> : sa seule rencontre avec le RHI est <tspan class="c">SurfaceDesc::nativeWindow</tspan>, à la création de la surface.</text>
+</svg>

@@ -3,6 +3,9 @@
 Couche 3 de `docs/03` : ce qui se construit **sur** le RHI. Archive : `librenderer.a` (`src/renderer/`), API publique
 `include/orosmo/renderer/`. Dépend de `rhi`, `platform` et `core` seulement. Namespace `orosmo::renderer`.
 
+Schémas (M10 bis L17) : [le chemin d'une image](../../site/src/assets/schemas/image.svg) (passes de `SceneRenderer`) et
+[la cuisson de l'éclairage](../../site/src/assets/schemas/cuisson.svg) (sondes et lightmaps, processeur ou GPU).
+
 Sous-lots B3, B4 et B5 de M2 : la **couche de ressources** qui remplace, objet par objet, les anciennes façades à état global (`Buffer`,
 `Texture`, `RenderTarget`, `ShaderProgram`, `ShaderLibrary`, `Screenshot`, `GPUTimestampQuery`). Elles **coexistent** avec les anciennes
 jusqu'à B4/B5 (les consommateurs `Mesh`, `Sprite`, `Light`, `Renderer*`, texte et interface migrent) ; les anciennes sont supprimées
