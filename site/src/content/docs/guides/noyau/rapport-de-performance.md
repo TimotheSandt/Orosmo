@@ -35,11 +35,13 @@ settings.perfReport = "perf.json";        // chemin vérifié par Application::c
 settings.perfWarmupFrames = 60;            // défaut : 60 images non mesurées
 settings.perfScene = "niveau-2";           // nom écrit dans le rapport (défaut : le titre)
 settings.perfOptions = {{"ombres", "on"}}; // réglages à recopier dans le rapport
+settings.perfGpuTimings = true;            // défaut : minuteries GPU allumées ; false : temps CPU seuls si gpuTimings est faux
 ```
 
 Le rapport est écrit à l'arrêt de la boucle (limite d'images, `quit`, fenêtre fermée, sortie de `run()`), ou plus tôt par
-`Application::writePerfReport()` ; un rapport écrit pendant la boucle est réécrit à l'arrêt avec les images suivantes. Dans la
-démo, une image refusée (soumission en échec) interrompt la mesure : aucun rapport n'est écrit et le code de sortie le dit.
+`Application::writePerfReport()` ; un rapport écrit pendant la boucle est réécrit à l'arrêt avec les images suivantes. L'écriture
+attend la fin du GPU, pour lire les mesures des dernières images. Une image en erreur (soumission refusée, scène en échec,
+image non commencée sans fenêtre) interrompt la mesure : aucun rapport n'est écrit et le code de sortie le dit.
 
 ## Ce que contient le rapport
 
