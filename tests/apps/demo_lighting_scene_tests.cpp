@@ -87,6 +87,9 @@ Rendered renderLighting(rhi::Backend backend, const demo::LightingSetup &setup, 
     orosmo::core::ManualClock clock;
     oro::Game game(lightingSettings(backend, &clock, setup.bake, gpuTimings));
     demo::prepareLightingGame(game, setup);
+    // M10 bis L18 : la boule de verre de la scène est un fichier d'objet de la démo, lu tel quel (le binaire des tests est
+    // compilé en release, qui lirait sinon les `.asset` de `make release`).
+    game.setAssetFiles(oro::AssetFiles::Sources).setAssetDirectory(tests::repoRoot(__FILE__) / "apps" / "demo" / "assets");
     quickLightmaps(game);
     auto created = app::Application::create(game.settings());
     INFO((created ? std::string() : created.error().message));
@@ -191,6 +194,8 @@ TEST_SUITE("apps/demo-lighting/gpu")
             const Rendered reference = renderLighting(backend, all);
             CHECK(hasPass(reference, "post.ssr"));
             CHECK(hasPass(reference, "gi."));
+            CHECK(hasPass(reference, "transmission.copy")); // M10 bis L18 : la boule de verre (A153 point 6)
+            CHECK(hasPass(reference, "transmission"));
             // Seuils : le quart environ de ce que chaque effet change à 480 × 270 (mesuré : docs/STATUS.md, « M10 lot L9 »).
             struct Effect
             {
