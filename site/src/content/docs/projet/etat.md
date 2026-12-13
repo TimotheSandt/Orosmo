@@ -6,7 +6,8 @@ sidebar:
 ---
 
 Cette page résume l'état du moteur après la version 0.9.0 (jalon M10, éclairage avancé), avec les lots du jalon M10 bis
-(finition du rendu, en cours). La référence est le dépôt :
+(finition du rendu, en cours). La passe de confirmation du lot L19 (2026-12-13) a relu chaque ligne contre le code : aucune
+ligne « Fait » sans preuve ; les changements d'état qu'elle propose attendent l'auteur (A162). La référence est le dépôt :
 
 - [`docs/02-CHECKLIST_FONCTIONNALITES.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/02-CHECKLIST_FONCTIONNALITES.md) : un identifiant par fonction, avec son critère d'acceptation ;
 - [`docs/STATUS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/STATUS.md) : l'état de chaque identifiant et sa preuve (fichier, symbole, test) ;

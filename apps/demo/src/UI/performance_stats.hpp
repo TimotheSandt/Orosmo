@@ -59,7 +59,7 @@ struct PerformanceSample
     std::string pacing = "off"; // cadence : « on » (vsync), « off », « off, limit N FPS », « off, no limit »
     std::string modes; // anticrénelage, post-traitements, ombres, éclairage
     std::optional<double> residentMiB;  // mémoire résidente du processus
-    std::optional<double> gpuMemoryMiB; // le RHI ne l'expose pas encore : toujours absente
+    std::optional<double> gpuMemoryMiB; // toujours absente : la démo n'appelle pas rhi::Device::memoryStats() (G1249)
 };
 
 // Textes du panneau, refaits au rafraîchissement seulement.

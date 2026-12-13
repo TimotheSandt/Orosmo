@@ -8,8 +8,8 @@
 # <dossier>/<scène>-<api>.log (sortie de la démo), puis <dossier>/summary.md (tableaux de tools/perf_report.py).
 # Échoue seulement si un lancement de la démo échoue (code de sortie non nul ou rapport absent) : aucun seuil de temps.
 #
-# Binaire : sans 2e argument, apps/demo/bin/release/Orosmo s'il existe (config.local.mk de l'auteur), sinon
-# apps/demo/bin/release/{{PROJECT_NAME}} : c'est le nom dans un clone propre (G1213, A158 point 3, pas encore tranché).
+# Binaire : sans 2e argument, apps/demo/bin/release/Orosmo s'il existe (nom donné par le Makefile racine depuis M10 bis L18,
+# G1213 fermé), sinon apps/demo/bin/release/{{PROJECT_NAME}} (démo construite sans le Makefile racine, ou avant L18).
 #
 # Variables (défauts entre parenthèses) :
 #   PERF_APIS      APIs mesurées ("opengl vulkan")
