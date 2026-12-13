@@ -5,7 +5,7 @@ jalon: M10 bis
 lot: L19
 libelle: "L19 · Passe de confirmation"
 ordre: 19
-etat: en cours
+etat: en relecture
 maj: 2026-12-13
 ---
 
@@ -54,7 +54,7 @@ change ni l'API, ni le comportement, ni l'image (trois commentaires de code seul
 
 - ASan et UBSan ne sont pas relancés ici : ils demandent un arbre de construction propre. La CI les a passés sur la PR
   du lot L20, le dernier état du code.
-- Les comparaisons d'images de référence restent en partie manuelles : seule une image est comparée par la CI, sans
-  bloquer (G1248).
+- Les comparaisons d'images de référence restent partielles : la CI vérifie de façon bloquante les six références OpenGL
+  de `make demo-capture`, mais la comparaison séparée de `scene-opengl-demo` ne bloque pas et la parité Vulkan reste hors CI (G1248).
 - Un seul GPU (Intel Arc, Mesa) ; Windows et macOS par la CI seulement.
 - Les changements d'état proposés (A162) attendent l'auteur : tant qu'il n'a pas répondu, la checklist garde ses états.
