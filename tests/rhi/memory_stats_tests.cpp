@@ -1,6 +1,6 @@
 // M10 bis L15 : mémoire comptée par le RHI (Device::memoryStats) et commandes comptées (DeviceStats::drawCalls, dispatches), sur
 // chaque backend disponible. Les octets d'une ressource entrent à sa création et sortent à sa libération réelle (après les images
-// en vol) ; tout détruit, le compte revient à celui du périphérique vide.
+// en vol) ; tout détruit, le compte revient à celui du périphérique vide. M10 bis L20 : pic du total (`MemoryStats::peakTotalBytes`).
 #include <doctest/doctest.h>
 
 #include "rhi/gpu_fixture.hpp"
@@ -193,6 +193,56 @@ TEST_SUITE("rhi/backend/memory")
             CHECK(bytesOf(after, MemoryCategory::kRenderTarget) == bytesOf(empty, MemoryCategory::kRenderTarget));
             CHECK(after[MemoryCategory::kRenderTarget].allocations == 1);
             CHECK(after[MemoryCategory::kBuffer].peakBytes >= bufferBytes); // le plus haut niveau reste
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("M10bis-L20 peak of the total: the highest total reached, not the sum of the category peaks; it stays after the release")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend, {32, 32});
+            REQUIRE(gpu.device);
+            const MemoryStats empty = gpu->memoryStats();
+            CHECK(empty.peakTotalBytes >= empty.totalBytes());
+
+            // Un tampon, libéré, puis une texture : les deux n'ont jamais existé ensemble.
+            const BufferHandle buffer = gpu.buffer(BufferUsage::kVertex | BufferUsage::kCopyDst, {}, 64u * 1024u);
+            const MemoryStats withBuffer = gpu->memoryStats();
+            CHECK(withBuffer.peakTotalBytes >= withBuffer.totalBytes());
+            CHECK(withBuffer.totalBytes() > empty.totalBytes());
+            REQUIRE(gpu->beginFrame().has_value());
+            gpu->destroy(buffer);
+            REQUIRE(gpu->present().has_value());
+            drainReleases(gpu);
+            const MemoryStats released = gpu->memoryStats();
+            CHECK(bytesOf(released, MemoryCategory::kBuffer) == 0);
+            CHECK(released.peakTotalBytes >= withBuffer.totalBytes()); // le plus haut total reste
+            CHECK(released.peakTotalBytes > released.totalBytes());
+
+            TextureDesc desc;
+            desc.format = Format::kRGBA8Unorm;
+            desc.size = {64, 64, 1};
+            desc.usage = TextureUsage::kSampled | TextureUsage::kCopyDst;
+            desc.debugName = "l20.texture";
+            auto texture = gpu->createTexture(desc);
+            REQUIRE(texture.has_value());
+            const MemoryStats withTexture = gpu->memoryStats();
+            CHECK(withTexture.peakTotalBytes >= withTexture.totalBytes());
+            CHECK(withTexture.peakTotalBytes >= withBuffer.totalBytes());
+            std::uint64_t sumOfPeaks = 0;
+            for (const MemoryCategoryStats &category : withTexture.categories)
+            {
+                sumOfPeaks += category.peakBytes;
+            }
+            // Le pic du tampon et celui de la texture ne tombent pas au même moment : leur somme dépasse le plus haut total atteint.
+            CHECK(withTexture[MemoryCategory::kBuffer].peakBytes >= 64u * 1024u);
+            CHECK(withTexture[MemoryCategory::kTexture].peakBytes >= textureBytes(desc));
+            CHECK(sumOfPeaks > withTexture.peakTotalBytes);
+            MESSAGE(std::string(toString(backend)), ": total ", withTexture.totalBytes(), " B, peak of the total ",
+                    withTexture.peakTotalBytes, " B, sum of the category peaks ", sumOfPeaks, " B");
+            gpu->destroy(*texture);
+            drainReleases(gpu);
             gpu.expectNoValidationErrors();
         }
     }

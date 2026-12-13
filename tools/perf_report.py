@@ -5,7 +5,8 @@
 
 Chaque rapport (JSON, `renderer::PerfReport`, écrit par `apps/demo/bin/<type>/<PROJECT_NAME> --perf-report FICHIER`) donne une
 ligne du tableau principal : scène, API, résolution, image (médiane et 95e centile), travail du processeur, somme des passes sur le
-GPU, dessins par image et mémoire comptée par le RHI. Plusieurs rapports d'une même configuration (même scène, même API, mêmes
+GPU, dessins par image et mémoire comptée par le RHI (total à la fin, et son pic depuis la création du périphérique, `peakTotalBytes`,
+M10 bis L20 ; « — » pour un rapport plus ancien qui ne l'a pas). Plusieurs rapports d'une même configuration (même scène, même API, mêmes
 options, même GPU et même pilote, même mode avec ou sans fenêtre et vsync) sont réunis : la médiane de leurs médianes. `--passes` ajoute, par rapport, le tableau des passes (temps CPU et GPU,
 médiane et 95e centile), les `--top` plus chères sur le GPU (toutes par défaut). Utilisé pour écrire `docs/PERF_BUDGETS.md`.
 """
@@ -62,6 +63,7 @@ def summary(reports):
         "gpu": med(gpu),
         "draws": med([r["drawCalls"]["median"] for r in reports]),
         "memory": med([r["memory"]["totalBytes"] / MIB for r in reports]),
+        "peak": med([r["memory"]["peakTotalBytes"] / MIB if "peakTotalBytes" in r["memory"] else None for r in reports]),
         "targets": med([category_mib(r, "renderTarget") for r in reports]),
     }
 
@@ -71,11 +73,11 @@ def fmt(value, digits=2):
 
 
 def main_table(rows):
-    lines = ["| Scène | API | Résolution | Image médiane (ms) | Image p95 (ms) | Travail CPU (ms) | Passes GPU (ms) | Dessins | Mémoire (Mio) | dont cibles (Mio) | Exécutions |",
-             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+    lines = ["| Scène | API | Résolution | Image médiane (ms) | Image p95 (ms) | Travail CPU (ms) | Passes GPU (ms) | Dessins | Mémoire (Mio) | Pic (Mio) | dont cibles (Mio) | Exécutions |",
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for row in rows:
         lines.append(f'| {row["scene"]} | {row["api"]} | {row["resolution"]} | {fmt(row["frame"])} | {fmt(row["frame95"])} | {fmt(row["cpu"])} | '
-                     f'{fmt(row["gpu"])} | {fmt(row["draws"], 0)} | {fmt(row["memory"], 1)} | {fmt(row["targets"], 1)} | {row["runs"]} |')
+                     f'{fmt(row["gpu"])} | {fmt(row["draws"], 0)} | {fmt(row["memory"], 1)} | {fmt(row["peak"], 1)} | {fmt(row["targets"], 1)} | {row["runs"]} |')
     return "\n".join(lines)
 
 

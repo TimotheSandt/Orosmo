@@ -21,10 +21,11 @@ class MemoryLedger
         Slot &slot = slots_[static_cast<std::size_t>(category)];
         const std::uint64_t now = slot.bytes.fetch_add(bytes, std::memory_order_relaxed) + bytes;
         slot.allocations.fetch_add(1, std::memory_order_relaxed);
-        std::uint64_t peak = slot.peak.load(std::memory_order_relaxed);
-        while (now > peak && !slot.peak.compare_exchange_weak(peak, now, std::memory_order_relaxed))
-        {
-        }
+        raise(slot.peak, now);
+        // M10 bis L20 : total de toutes les catégories et son pic (`MemoryStats::peakTotalBytes`), au même endroit que les pics des
+        // catégories. Deux créations simultanées sur deux fils voient chacune le total après leur ajout : le pic est le plus haut
+        // total réellement atteint.
+        raise(totalPeak_, total_.fetch_add(bytes, std::memory_order_relaxed) + bytes);
     }
 
     void remove(MemoryCategory category, std::uint64_t bytes) noexcept
@@ -32,6 +33,7 @@ class MemoryLedger
         Slot &slot = slots_[static_cast<std::size_t>(category)];
         slot.bytes.fetch_sub(bytes, std::memory_order_relaxed);
         slot.allocations.fetch_sub(1, std::memory_order_relaxed);
+        total_.fetch_sub(bytes, std::memory_order_relaxed);
     }
 
     void fill(MemoryStats &stats) const noexcept
@@ -42,9 +44,18 @@ class MemoryLedger
             stats.categories[i].allocations = slots_[i].allocations.load(std::memory_order_relaxed);
             stats.categories[i].peakBytes = slots_[i].peak.load(std::memory_order_relaxed);
         }
+        stats.peakTotalBytes = totalPeak_.load(std::memory_order_relaxed);
     }
 
   private:
+    static void raise(std::atomic<std::uint64_t> &peak, std::uint64_t now) noexcept
+    {
+        std::uint64_t seen = peak.load(std::memory_order_relaxed);
+        while (now > seen && !peak.compare_exchange_weak(seen, now, std::memory_order_relaxed))
+        {
+        }
+    }
+
     struct Slot
     {
         std::atomic<std::uint64_t> bytes{0};
@@ -52,6 +63,8 @@ class MemoryLedger
         std::atomic<std::uint64_t> peak{0};
     };
     std::array<Slot, kMemoryCategoryCount> slots_{};
+    std::atomic<std::uint64_t> total_{0};
+    std::atomic<std::uint64_t> totalPeak_{0};
 };
 
 // Catégorie d'une texture selon son usage.

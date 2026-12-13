@@ -245,6 +245,7 @@ std::string toJson(const PerfReport &report)
     Json memory = Json::object();
     memory["totalBytes"] = report.memory.totalBytes();
     memory["allocations"] = report.memory.totalAllocations();
+    memory["peakTotalBytes"] = report.memory.peakTotalBytes; // M10 bis L20 : ajout compatible (version 1 gardée)
     Json categories = Json::array();
     for (std::size_t i = 0; i < rhi::kMemoryCategoryCount; ++i)
     {

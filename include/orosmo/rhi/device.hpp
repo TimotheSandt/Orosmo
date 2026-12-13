@@ -190,6 +190,10 @@ struct MemoryStats
     std::array<MemoryCategoryStats, kMemoryCategoryCount> categories{};
     // Vide sans `Capabilities::memoryBudget` (jamais supposé : OpenGL, Vulkan sans l'extension).
     std::vector<MemoryHeapBudget> heaps;
+    // M10 bis L20 (A157 point 1) : pic du total (peak total), le plus haut niveau de `totalBytes()` atteint depuis la création du
+    // périphérique, suivi à chaque création par le backend (Vulkan, OpenGL). Ce n'est pas la somme des `peakBytes` des catégories
+    // (leurs pics ne tombent pas au même moment) : sum(peakBytes) >= peakTotalBytes >= totalBytes().
+    std::uint64_t peakTotalBytes = 0;
 
     const MemoryCategoryStats &operator[](MemoryCategory category) const noexcept { return categories[static_cast<std::size_t>(category)]; }
     std::uint64_t totalBytes() const noexcept;

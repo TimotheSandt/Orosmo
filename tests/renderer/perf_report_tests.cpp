@@ -166,6 +166,20 @@ TEST_SUITE("renderer/perf-report")
         CHECK(replaced["driver"].get<std::string>().starts_with("driver "));
     }
 
+    TEST_CASE("M10bis-L20 perf report JSON: the peak of the total memory is written after the total, the format version stays 1")
+    {
+        rd::PerfReport report = sampleReport(1.0);
+        report.memory.peakTotalBytes = 4321;
+        const nlohmann::ordered_json json = nlohmann::ordered_json::parse(rd::toJson(report));
+        CHECK(json["version"] == 1); // ajout d'une clé : compatible (perf_report.py lit les rapports avec ou sans elle)
+        std::vector<std::string> keys;
+        for (const auto &[key, value] : json["memory"].items())
+            keys.push_back(key);
+        CHECK(keys == std::vector<std::string>{"totalBytes", "allocations", "peakTotalBytes", "categories", "heaps"});
+        CHECK(json["memory"]["peakTotalBytes"] == 4321);
+        CHECK(json["memory"]["totalBytes"] == 1000);
+    }
+
     TEST_CASE("M10bis-L15 perf report file: an invalid path is refused before anything is measured, a valid one is written")
     {
         const fs::path dir = fs::temp_directory_path() / "orosmo_m10bis_l15_perf_report";

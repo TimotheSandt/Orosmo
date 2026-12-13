@@ -38,6 +38,19 @@ class PerfReport(unittest.TestCase):
         table = pr.main_table(rows)
         self.assertIn("| default | vulkan | 1920x1080 | 12.00 |", table)
 
+    def test_peak_of_the_total_is_shown_and_older_reports_show_a_dash(self):
+        # M10 bis L20 (A157 point 1) : `memory.peakTotalBytes`, colonne « Pic (Mio) » ; un rapport sans la clé (L15) : « — ».
+        with_peak = report(10.0)
+        with_peak["memory"]["peakTotalBytes"] = 5 * 1024 * 1024
+        row = pr.summary([with_peak])
+        self.assertEqual(row["peak"], 5.0)
+        table = pr.main_table([row])
+        self.assertIn("| Mémoire (Mio) | Pic (Mio) | dont cibles (Mio) |", table)
+        self.assertIn("| 3.0 | 5.0 | 2.0 | 1 |", table)
+        older = pr.summary([report(10.0)])
+        self.assertIsNone(older["peak"])
+        self.assertIn("| 3.0 | — | 2.0 | 1 |", pr.main_table([older]))
+
     def test_measurement_conditions_are_part_of_the_configuration(self):
         # Revue de la PR #153 : vsync, mode sans fenêtre, GPU et pilote séparent les rapports ; les répétitions restent réunies.
         base = report(10.0)
