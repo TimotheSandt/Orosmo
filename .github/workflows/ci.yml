@@ -737,10 +737,13 @@ jobs:
           echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.gpg] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-$LLVM_VERSION main" \
             | sudo tee /etc/apt/sources.list.d/apt.llvm.org.list
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends "clang-$LLVM_VERSION"
+          sudo apt-get install -y --no-install-recommends "clang-$LLVM_VERSION" libstdc++-14-dev
           "clang++-$LLVM_VERSION" --version
           # GCC installation (libstdc++) that clang picked: its <stacktrace> library is chosen by tools/engine-sdk/engine.mk.
           "clang++-$LLVM_VERSION" -v -E -x c++ /dev/null -o /dev/null 2>&1 | grep -i 'gcc installation' || true
+          # engine.mk links -lstdc++exp (clang -dumpversion = 19): that library needs libstdc++ 14, so clang must pick GCC 14.
+          "clang++-$LLVM_VERSION" -v -E -x c++ /dev/null -o /dev/null 2>&1 | grep -qiE 'selected gcc installation: .*/14$' \
+            || { echo "::error::clang $LLVM_VERSION did not select GCC 14 (libstdc++ 14 needed for -lstdc++exp)"; exit 1; }
 
       - name: Restore ccache
         id: ccache-restore

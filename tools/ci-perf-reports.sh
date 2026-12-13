@@ -26,6 +26,8 @@ fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
+# Le dossier est à ce script : les rapports d'un lancement précédent (autres scènes ou API) n'entrent pas dans le résumé.
+rm -f "$out"/*.json "$out"/*.log "$out"/summary.md
 
 if [ $# -eq 2 ]; then
     bin=$2
@@ -76,10 +78,10 @@ for scene in $scenes; do
         rm -f "$report"
         start=$(date +%s)
         status=0
-        # $runner et $options sont découpés sur les espaces exprès (plusieurs mots, aucun nom de fichier avec espace).
-        # shellcheck disable=SC2086
-        eval "$runner" '"$bin"' --headless --size "$size" --api "$api" --strict-backend \
-            --perf-report '"$report"' --perf-frames "$n" $options > "$log" 2>&1 || status=$?
+        # eval ne découpe que $runner (préfixe voulu en plusieurs mots) et $options (table fixe de scene_options) ; les autres
+        # valeurs, dont celles des variables d'environnement, restent entre guillemets à l'évaluation.
+        eval "$runner" '"$bin" --headless --size "$size" --api "$api" --strict-backend --perf-report "$report" --perf-frames "$n"' \
+            "$options" > "$log" 2>&1 || status=$?
         seconds=$(( $(date +%s) - start ))
         if [ "$status" -ne 0 ] || [ ! -s "$report" ]; then
             echo "FAILED $scene $api (exit $status, ${seconds}s); last lines of $log:"
