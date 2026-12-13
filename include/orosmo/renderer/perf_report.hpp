@@ -100,8 +100,9 @@ struct PerfPassTiming
 class PerfRecorder
 {
   public:
-    // Relève les compteurs du Profiler : à créer avant la première image relevée.
-    explicit PerfRecorder(std::uint64_t warmupFrames);
+    // Relève les compteurs du Profiler et, si `device` est donné, ses compteurs de commandes (sinon partis de 0 : les commandes
+    // d'avant le recorder comptent dans la première image) : à créer avant la première image relevée.
+    explicit PerfRecorder(std::uint64_t warmupFrames, const rhi::Device *device = nullptr);
 
     // `graph` : graphe exécuté pour cette image (nul : pas de passes) ; `device` : compteurs de commandes.
     void recordFrame(const PerfFrame &frame, const RenderGraph *graph, const rhi::Device &device);

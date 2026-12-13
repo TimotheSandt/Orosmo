@@ -15,9 +15,9 @@
 
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace rd = orosmo::renderer;
@@ -155,6 +155,15 @@ TEST_SUITE("renderer/perf-report")
         const nlohmann::ordered_json cpu = nlohmann::ordered_json::parse(rd::toJson(cpuOnly));
         CHECK(cpu["passes"][0]["gpuMs"].is_null());
         CHECK(cpu["passesTotal"]["gpuMedianMs"].is_null());
+
+        // Nom de pilote qui n'est pas de l'UTF-8 valide : remplacé, sans exception (revue de la PR #153).
+        rd::PerfReport badText = sampleReport(1.0);
+        badText.info.driver = "driver \xff\xfe";
+        std::string text;
+        CHECK_NOTHROW(text = rd::toJson(badText));
+        const nlohmann::ordered_json replaced = nlohmann::ordered_json::parse(text, nullptr, false);
+        REQUIRE_FALSE(replaced.is_discarded());
+        CHECK(replaced["driver"].get<std::string>().starts_with("driver "));
     }
 
     TEST_CASE("M10bis-L15 perf report file: an invalid path is refused before anything is measured, a valid one is written")
@@ -269,56 +278,95 @@ TEST_SUITE("renderer/perf-report/gpu")
 
     TEST_CASE("M10bis-L15 PerfRecorder GPU samples: each one is tied to the frame that produced it, warm-up ones are left out, late ones are read by report")
     {
-        // Revue de la PR #153. Modèle sans minuterie GPU réelle : les mesures sont données au Profiler à la main (Profiler::Profile,
-        // durée tenue par une attente), avec le retard voulu ; la durée d'une mesure dit l'image qui l'a produite.
+        // Revue de la PR #153. Modèle déterministe, sans horloge : un fournisseur de minuteries factice donne à la mesure de l'image f
+        // la durée (f + 1) ms et ne la rend prête que `delay` images plus tard ; la durée dit l'image qui l'a produite.
+        struct FakeClock
+        {
+            int now = 0;
+        };
+        class FakeTimer final : public core::IGpuTimer
+        {
+          public:
+            FakeTimer(const FakeClock &clock, int frame, int delay) : clock_(clock), frame_(frame), delay_(delay) {}
+            void Begin() override {}
+            void End() override {}
+            bool IsReady() const override { return clock_.now >= frame_ + delay_; }
+            std::chrono::nanoseconds GetElapsedTime() const override { return std::chrono::milliseconds(frame_ + 1); }
+
+          private:
+            const FakeClock &clock_;
+            int frame_;
+            int delay_;
+        };
+        class FakeFactory final : public core::IGpuTimerFactory
+        {
+          public:
+            FakeFactory(const FakeClock &clock, int delay) : clock_(clock), delay_(delay) {}
+            std::unique_ptr<core::IGpuTimer> CreateTimer(const std::string &) const override
+            {
+                return std::make_unique<FakeTimer>(clock_, clock_.now, delay_);
+            }
+
+          private:
+            const FakeClock &clock_;
+            int delay_;
+        };
+        struct FactoryGuard
+        {
+            ~FactoryGuard()
+            {
+                core::Profiler::ClearGpuQueries();
+                core::Profiler::SetGpuTimerFactory(nullptr);
+            }
+        };
+
         FOR_EACH_BACKEND(backend)
         {
-            Gpu gpu(backend, {8, 8});
+            Gpu gpu(backend, {8, 8}); // compteurs de commandes et images en vol seulement
             REQUIRE(gpu.device);
             const std::string api = tests::backendName(backend);
-            const auto sample = [](const core::Profiler::Key &key, int milliseconds)
-            { core::Profiler::Profile(key, [milliseconds]() { std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds)); }); };
             rd::PerfReportInfo info;
             info.backend = backend;
+            // `frames` images, mesure de chaque image prête `delay` images plus tard, `warmup` images de mise en route.
+            const auto run = [&](const std::string &name, int frames, int delay, std::uint64_t warmup)
+            {
+                FakeClock clock;
+                const FakeFactory factory(clock, delay);
+                const FactoryGuard guard;
+                core::Profiler::SetGpuTimerFactory(&factory);
+                const std::string prefix = "l15.model." + name + "." + api + "/";
+                const core::Profiler::Key key = core::Profiler::MakeKey(prefix + "pass");
+                const rd::PerfPassTiming timing{key, std::chrono::milliseconds(1)};
+                rd::PerfRecorder recorder(warmup);
+                for (int frame = 0; frame < frames; ++frame)
+                {
+                    clock.now = frame;
+                    core::Profiler::ProfileGPU(key, []() {}); // exécution de la passe : sa mesure attend `delay` images
+                    core::Profiler::Process();
+                    recorder.recordFrame({.frameMs = 1.0, .gpuTimers = true}, std::span(&timing, 1), prefix, *gpu.device);
+                }
+                clock.now = frames + delay; // le GPU a fini : les dernières mesures arrivent après la dernière image
+                core::Profiler::Process();
+                return recorder.report(info, *gpu.device);
+            };
 
             // Deux images de retard, deux de mise en route, huit images : les mesures des images 0 et 1 arrivent pendant les images
             // 2 et 3 et ne comptent pas ; celles des images 6 et 7 arrivent après la dernière et sont lues par `report`.
-            {
-                const std::string prefix = "l15.model.delayed." + api + "/";
-                const core::Profiler::Key key = core::Profiler::MakeKey(prefix + "pass");
-                const rd::PerfPassTiming timing{key, std::chrono::milliseconds(1)};
-                rd::PerfRecorder recorder(2);
-                for (int frame = 0; frame < 8; ++frame)
-                {
-                    if (frame >= 2)
-                        sample(key, frame - 1); // mesure de l'image frame - 2 : (frame - 2 + 1) ms
-                    recorder.recordFrame({.frameMs = 1.0, .gpuTimers = true}, std::span(&timing, 1), prefix, *gpu.device);
-                }
-                sample(key, 7); // image 6
-                sample(key, 8); // image 7
-                const rd::PerfReport report = recorder.report(info, *gpu.device);
-                REQUIRE(report.passes.size() == 1);
-                CHECK(report.passes[0].name == "pass");
-                CHECK(report.gpuTimers);
-                CHECK(report.passes[0].gpuMs.samples == 6); // images 2 à 7
-                CHECK(report.passes[0].gpuMs.min >= 3.0);   // la plus courte est celle de l'image 2 (3 ms), pas celle de l'image 0
-            }
+            const rd::PerfReport delayed = run("delayed", 8, 2, 2);
+            REQUIRE(delayed.passes.size() == 1);
+            CHECK(delayed.passes[0].name == "pass");
+            CHECK(delayed.gpuTimers);
+            CHECK(delayed.passes[0].gpuMs.samples == 6); // images 2 à 7
+            CHECK(delayed.passes[0].gpuMs.min == 3.0);   // image 2, pas l'image 0 (1 ms)
+            CHECK(delayed.passes[0].gpuMs.max == 8.0);   // image 7, lue par `report`
+            CHECK(delayed.passes[0].gpuMs.mean == 5.5);
 
-            // Mesure déjà là quand l'image est relevée (sans retard), sans mise en route : la première n'est pas perdue.
-            {
-                const std::string prefix = "l15.model.immediate." + api + "/";
-                const core::Profiler::Key key = core::Profiler::MakeKey(prefix + "pass");
-                const rd::PerfPassTiming timing{key, std::chrono::milliseconds(1)};
-                rd::PerfRecorder recorder(0);
-                for (int frame = 0; frame < 4; ++frame)
-                {
-                    sample(key, 1);
-                    recorder.recordFrame({.frameMs = 1.0, .gpuTimers = true}, std::span(&timing, 1), prefix, *gpu.device);
-                }
-                const rd::PerfReport report = recorder.report(info, *gpu.device);
-                REQUIRE(report.passes.size() == 1);
-                CHECK(report.passes[0].gpuMs.samples == 4);
-            }
+            // Mesure déjà prête quand l'image est relevée (sans retard), sans mise en route : la première n'est pas perdue.
+            const rd::PerfReport immediate = run("immediate", 4, 0, 0);
+            REQUIRE(immediate.passes.size() == 1);
+            CHECK(immediate.passes[0].gpuMs.samples == 4);
+            CHECK(immediate.passes[0].gpuMs.min == 1.0);
+            CHECK(immediate.passes[0].gpuMs.max == 4.0);
         }
     }
 }

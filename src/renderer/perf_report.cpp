@@ -46,7 +46,16 @@ PerfStatistic perfStatistic(std::vector<double> samples)
     return out;
 }
 
-PerfRecorder::PerfRecorder(std::uint64_t warmupFrames) : warmupFrames_(warmupFrames), countsBefore_(core::Profiler::SampleCounts()) {}
+PerfRecorder::PerfRecorder(std::uint64_t warmupFrames, const rhi::Device *device)
+    : warmupFrames_(warmupFrames), countsBefore_(core::Profiler::SampleCounts())
+{
+    if (device != nullptr)
+    {
+        const rhi::DeviceStats stats = device->stats();
+        lastDrawCalls_ = stats.drawCalls;
+        lastDispatches_ = stats.dispatches;
+    }
+}
 
 PerfRecorder::PassSamples &PerfRecorder::pass(const core::Profiler::Key &key, std::size_t prefixLength)
 {
@@ -121,8 +130,9 @@ void PerfRecorder::recordFrame(const PerfFrame &frame, std::span<const PerfPassT
     const std::uint64_t index = frames_;
     const bool measured = index >= warmupFrames_;
     ++frames_;
-    const std::uint64_t draws = stats.drawCalls - lastDrawCalls_;
-    const std::uint64_t dispatches = stats.dispatches - lastDispatches_;
+    // Compteurs remis à zéro (périphérique recréé) : l'image compte depuis zéro, sans dépassement non signé.
+    const std::uint64_t draws = stats.drawCalls >= lastDrawCalls_ ? stats.drawCalls - lastDrawCalls_ : stats.drawCalls;
+    const std::uint64_t dispatches = stats.dispatches >= lastDispatches_ ? stats.dispatches - lastDispatches_ : stats.dispatches;
     lastDrawCalls_ = stats.drawCalls;
     lastDispatches_ = stats.dispatches;
     for (const PerfPassTiming &timing : passes)
@@ -252,7 +262,8 @@ std::string toJson(const PerfReport &report)
     }
     memory["heaps"] = std::move(heaps); // vide sans Capabilities::memoryBudget
     root["memory"] = std::move(memory);
-    return root.dump(2) + "\n";
+    // Texte d'un nom de GPU, de pilote ou d'option qui ne serait pas de l'UTF-8 valide : remplacé (U+FFFD), sans exception.
+    return root.dump(2, ' ', false, Json::error_handler_t::replace) + "\n";
 }
 
 core::Result<> checkPerfReportPath(const std::filesystem::path &path)
