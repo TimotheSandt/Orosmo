@@ -3562,6 +3562,10 @@ bool Scene::applyGlass(Entity object, const Glass &glass, const char *call)
                     if (t.factor <= 0.0f)
                         t.factor = 1.0f; // the mask alone decides
                     t.texture = texture >= 0 ? as::TextureRef{.texture = texture} : as::TextureRef{};
+                    if (t.texture.valid() && material.volume && material.volume->thicknessTexture.valid() &&
+                        material.volume->thicknessTexture.texture != t.texture.texture)
+                        LOG_WARNING(call, ": material ", i, " of this model has a thickness map in another image : with the mask it is no "
+                                    "longer read (one binding for both, G1162)");
                     material.transmission = t;
                 }
                 if (auto set = model->setMaterial(i, std::move(material)); !set)
