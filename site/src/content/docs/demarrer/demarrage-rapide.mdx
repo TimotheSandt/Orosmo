@@ -1,0 +1,138 @@
+---
+title: Démarrage rapide
+description: "Le chemin le plus court, vérifié commande par commande sous Linux : dépendances, compilation du moteur, démo, projet orosmo init et une première scène avec l'API simple."
+sidebar:
+  order: 0
+  label: Démarrage rapide
+---
+
+import { Image } from 'astro:assets';
+import hello from '../../../assets/captures/demarrage-hello.webp';
+
+Cette page va du dépôt à une première scène à vous : un cube qui tourne sur un sol, éclairé par le soleil. Chaque commande a
+été lancée telle quelle le 2026-12-12 sous Linux (Pop!_OS 24.04, sur la base d'Ubuntu 24.04 ; g++ 13.3), dans un dossier vide ; les durées sont celles de
+cette machine. Windows et macOS ne sont pas vérifiés.
+
+Pour écrire un jeu sans compiler le moteur, l'[installeur](/demarrer/installation/) suffit : une commande installe l'outil
+`orosmo` et le moteur précompilé, puis reprenez à l'étape 4.
+
+## 1. Installer les dépendances
+
+```bash
+sudo apt install build-essential cmake cargo python3 libglm-dev libstb-dev libshaderc-dev glslc \
+    doctest-dev libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
+    autoconf autoconf-archive automake libtool pkg-config libwayland-dev libxkbcommon-dev wayland-protocols \
+    libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+git clone https://github.com/TimotheSandt/Orosmo.git && cd Orosmo
+sh tools/vcpkg-bootstrap.sh ~/vcpkg     # vcpkg au commit épinglé par vcpkg.json
+~/vcpkg/vcpkg install                   # ce qu'apt n'a pas (glad, GLFW 3.4…)
+```
+
+Les 26 paquets apt sont ceux d'Ubuntu 24.04 (noble). `vcpkg install` lit `vcpkg.json` et ne prend sous Linux que ce qu'apt
+n'a pas, dans la bonne version. Le dépôt est sur un disque sans bit exécutable ? Lancez les scripts avec `sh`, comme ici.
+
+## 2. Compiler le moteur et lancer la démo
+
+```bash
+make -j$(nproc) all-debug               # moteur, puis démo (4 min 30 avec 14 cœurs)
+make run                                # la démo dans une fenêtre
+```
+
+La démo est `apps/demo/bin/debug/main` ; dans sa fenêtre, Échap ouvre l'interface et le bouton Quit la ferme. Sans écran
+(serveur, CI), elle rend 10 images et les écrit en PNG :
+
+```bash
+apps/demo/bin/debug/main --api opengl --headless --capture /tmp/demo     # scene.png et ui.png
+apps/demo/bin/debug/main --api vulkan --strict-backend --headless --ui off --capture /tmp/demo-vk
+```
+
+La seconde se termine par `Vulkan validation: 0 error/warning message(s) during the run`. Les autres options sont dans
+[Explorer la démo](/demarrer/demo/).
+
+## 3. Installer l'outil et le moteur compilés
+
+```bash
+make -j$(nproc) engine-tool             # l'outil et le paquet du moteur, dans dist/ (3 min)
+mkdir -p ~/.orosmo/bin && cp dist/orosmo-linux-x64 ~/.orosmo/bin/orosmo
+export PATH="$HOME/.orosmo/bin:$PATH"   # à mettre aussi dans ~/.bashrc
+orosmo install --package dist/orosmo-pkg-linux-x64.zip
+orosmo doctor
+```
+
+`orosmo install` affiche `Engine 0.9.0 installed in …/engines/0.9.0` ; `orosmo doctor` finit par
+`Summary: 10 ok, 0 warning(s), 0 error(s)`. Le moteur installé est indépendant du dépôt : vos projets ne s'en servent pas.
+
+## 4. Créer un projet
+
+```bash
+cd ~ && orosmo init monjeu --simple     # un jeu en scènes (API simple)
+cd monjeu
+orosmo run                              # compile (8 s), puis lance la scène « level »
+```
+
+Sans écran : `orosmo run -- --api opengl --headless --capture /tmp/level --capture-frames 5`. Le projet ne demande ni vcpkg
+ni le dépôt : les bibliothèques tierces viennent du moteur installé. Les fichiers créés sont décrits dans
+[Créer un projet](/demarrer/premier-projet/).
+
+## 5. Une première scène
+
+Une scène est une classe : `start` crée les objets, `update` les fait vivre. Créez `src/scenes/hello.hpp` :
+
+```cpp
+// Une scène minimale : un cube qui tourne sur un sol, éclairé par le soleil.
+#pragma once
+#include <orosmo/orosmo.hpp>
+
+struct Hello : oro::Scene
+{
+    oro::Entity box{};
+    OROSMO_KEEP(box) // gardé quand le code est rechargé (F5)
+
+    void start() override
+    {
+        using namespace oro;
+        box = cube({.position = {0.0f, 1.0f, 0.0f}, .color = Color::orange});
+        plane({.size = {10.0f, 1.0f, 10.0f}, .color = Color::green});
+        sunLight({-0.5f, -0.8f, -0.4f});
+        ambientLight(0.3f);
+        placeCamera({0.0f, 3.0f, 6.0f}, {0.0f, 1.0f, 0.0f});
+    }
+
+    void update(float dt) override
+    {
+        rotate(box, {0.0f, 45.0f * dt, 0.0f}); // 45 degrés par seconde autour de l'axe vertical
+        if (pressed("quit"))
+            quit();
+    }
+};
+```
+
+Déclarez-la dans `src/game/scenes.cpp`, à côté de `level` :
+
+```cpp
+#include "scenes/hello.hpp"
+#include "scenes/level.hpp"
+
+OROSMO_SCENES(scenes)
+{
+    scenes.addScene<Level>("level");
+    scenes.addScene<Hello>("hello");
+}
+```
+
+Puis, dans `src/main.cpp`, démarrez sur elle : `return game.run("hello");`. Relancez `orosmo run`.
+
+<figure>
+  <Image src={hello} alt="Un cube orange au-dessus d'un sol vert, légèrement tourné, avec son ombre portée par le soleil" />
+  <figcaption>La scène <code>hello</code> après 30 images : <code>orosmo run -- --api opengl --headless --capture /tmp/hello --capture-frames 30</code>.</figcaption>
+</figure>
+
+L'action `quit` (Échap ou Start à la manette) est déclarée dans `main.cpp` ; les ombres y sont allumées par
+`game.enableShadows()`. En debug, modifiez `hello.hpp` pendant que le jeu tourne et appuyez sur F5 : la scène est recompilée
+et rechargée sans fermer la fenêtre, et `box` garde sa valeur grâce à `OROSMO_KEEP`.
+
+## Ensuite
+
+- [L'API simple](/guides/application/api-simple/) : formes, modèles, lumières, sons, entrées, scènes, outils de debug (F12).
+- [Tutoriel : un petit jeu 3D](/demarrer/tutoriel-jeu-3d/) : un personnage glTF animé, une caméra au clavier, un menu.
+- [Compiler le moteur](/demarrer/compiler-le-moteur/) : les tests, les contrôles et les options de build du dépôt.

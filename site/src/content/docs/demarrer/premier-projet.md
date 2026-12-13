@@ -6,7 +6,8 @@ sidebar:
   label: Créer un projet
 ---
 
-Cette page suppose qu'Orosmo est installé (voir [Installer Orosmo](/demarrer/installation/)). Ordre de lecture : cette
+Cette page suppose qu'Orosmo est installé (voir [Installer Orosmo](/demarrer/installation/) ; le parcours le plus court, du
+dépôt à une première scène, est le [Démarrage rapide](/demarrer/demarrage-rapide/)). Ordre de lecture : cette
 page, puis [Lire la boucle d'une application](/demarrer/premiere-application/) (le code du projet créé, et les conventions
 des exemples du wiki), puis [Explorer la démo](/demarrer/demo/) pour voir chaque fonction, puis les guides.
 
