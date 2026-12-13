@@ -122,7 +122,14 @@ endif
 
 # In-repo layout: demo resources, shaders and tests live at the repository root; the engine is the SDK synced into
 # apps/demo/orosmo/ (sync-demo), never an installed version.
-DEMO_ARGS  := ENGINE_DIR=orosmo RES_DIR=../../res SHADER_DIR=../../shaders TEST_DIR=../../tests ICON_NAME=../../res/public/icon.ico
+# DEMO_NAME : name of the demo's release binary (apps/demo/bin/release/$(DEMO_NAME)). apps/demo/config.mk stays the template
+# copied by `orosmo init` (PROJECT_NAME ?= {{PROJECT_NAME}}): the name comes from here, so a clean clone builds
+# bin/release/Orosmo (A158 point 3 ; tools/perf_compare.py and tools/lighting_costs.py use the same name).
+# SIMPLE_GAME= : the demo is not a game of the simple API (only its `lighting` scene uses it, started by its own options) :
+# `make release` neither plays its scenes nor runs `--check-preload`, which the demo does not know (G1219).
+DEMO_NAME  := Orosmo
+DEMO_ARGS  := ENGINE_DIR=orosmo RES_DIR=../../res SHADER_DIR=../../shaders TEST_DIR=../../tests ICON_NAME=../../res/public/icon.ico \
+              PROJECT_NAME=$(DEMO_NAME) SIMPLE_GAME=
 
 # ── vcpkg ─────────────────────────────────────────────────────────────────────
 .PHONY: install-deps install-deps-demo install-deps-all
