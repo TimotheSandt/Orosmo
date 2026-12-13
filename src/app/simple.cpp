@@ -837,12 +837,32 @@ Game &Game::setGlobalIllumination(bool on)
 Game &Game::enableBakedLighting(BakedLightingQuality quality)
 {
     bakedAsked_ = true;
+    const rd::Lightmapper chosen = lightmap_.lightmapper;
     lightmap_ = rd::LightmapSettings::fromQuality(quality == BakedLightingQuality::Preview ? rd::LightmapQuality::kPreview
                                                   : quality == BakedLightingQuality::High  ? rd::LightmapQuality::kHigh
                                                                                             : rd::LightmapQuality::kMedium);
+    if (lightmapperChosen_) // M10 bis L20 : `setLightmapper` before, kept
+        lightmap_.lightmapper = chosen;
     if (app_ != nullptr)
         LOG_WARNING("enableBakedLighting: call it before run / attach (the shapes made so far do not read the baked lighting)");
     return *this;
+}
+
+// M10 bis L20 (A155 point 6) : the simple API's names for `renderer::Lightmapper`, as `ShadowQuality`.
+Game &Game::setLightmapper(Lightmapper lightmapper)
+{
+    lightmap_.lightmapper = lightmapper == Lightmapper::Gpu    ? rd::Lightmapper::kGpu
+                            : lightmapper == Lightmapper::Auto ? rd::Lightmapper::kAuto
+                                                               : rd::Lightmapper::kCpu;
+    lightmapperChosen_ = true;
+    return *this;
+}
+
+Lightmapper Game::lightmapper() const noexcept
+{
+    return lightmap_.lightmapper == rd::Lightmapper::kGpu    ? Lightmapper::Gpu
+           : lightmap_.lightmapper == rd::Lightmapper::kAuto ? Lightmapper::Auto
+                                                             : Lightmapper::Cpu;
 }
 
 // M10 L7 : with the baked lighting too, the shapes are drawn alone : the default instanced program does not read the probes (G975).

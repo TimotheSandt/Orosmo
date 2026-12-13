@@ -429,6 +429,15 @@ enum class BakedLightingQuality : std::uint8_t
     High,    // 20 texels per metre, 256 samples, 3 bounces : the final version
 };
 
+// M10 bis L20 (A155 point 6) : what bakes the lightmaps (`Game::setLightmapper`), Unity's Lighting Settings › Lightmapper (Progressive
+// CPU, Progressive GPU) ; Blender says Device : CPU / GPU Compute. The same pictures within a small difference, faster on the GPU.
+enum class Lightmapper : std::uint8_t
+{
+    Cpu,  // the default : on the processor (all its cores), the reference
+    Gpu,  // on the graphics card (compute, or its ray tracing when it has it) ; without what it needs : on the CPU, with a warning
+    Auto, // the GPU when it can, else the CPU (a message says which)
+};
+
 // M10 L7c-7 : what an object that contributes to the baked lighting (`Entity::setContributeGI`) reads (Unity's Receive Global
 // Illumination).
 enum class ReceiveGI : std::uint8_t
@@ -2363,6 +2372,11 @@ class Game
     // any field before the bake (out of bounds : refused at the bake, logged). `Scene::lightmapResolution` wins for its scene's
     // texels per metre ; `--bake-quality` on the command line wins over all of them but the texels per metre.
     orosmo::renderer::LightmapSettings &lightmapSettings() noexcept { return lightmap_; }
+    // M10 bis L20 (A155 point 6) : what bakes the lightmaps (see `Lightmapper`) : sets `lightmapSettings().lightmapper`, kept through a
+    // later `enableBakedLighting`. `--lightmapper cpu|gpu|auto` on the command line (and `orosmo bake --lightmapper`) wins. Any time
+    // before the bake.
+    Game &setLightmapper(Lightmapper lightmapper);
+    Lightmapper lightmapper() const noexcept;
     bool reflections() const noexcept { return reflectionsAsked_ && reflectionsOn_; }
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
     // Smooth display of what `fixedUpdate` moves (default : on). At most one step of delay on the picture.
@@ -2904,6 +2918,7 @@ class Game
     bool giAsked_ = false; // M10 L6 : `enableGlobalIllumination`
     bool bakedAsked_ = false; // M10 L7 : `enableBakedLighting`
     orosmo::renderer::LightmapSettings lightmap_{}; // M10 L7c-7 : `lightmapSettings`, from the quality of `enableBakedLighting`
+    bool lightmapperChosen_ = false;                // M10 bis L20 : `setLightmapper` called : `enableBakedLighting` keeps it
     std::string giBakedFile_; // M10 L7 : the baked lighting loaded (or baked) for the scene shown, empty : none
     bool giOn_ = true;
     bool giAdded_ = false; // added to the application by `attach` (removed at `detach`)
