@@ -241,6 +241,18 @@ class Profiler
         return out;
     }
 
+    // M10 bis L15 : `SampleCount` de toutes les clés connues (relevé avant l'exécution d'un graphe : une passe vue pour la première
+    // fois compte ses mesures à partir de ce relevé, même si la première est déjà arrivée).
+    static std::unordered_map<std::string, std::uint64_t> SampleCounts()
+    {
+        std::unordered_map<std::string, std::uint64_t> out;
+        std::lock_guard<std::mutex> lock(getProfilerMutex());
+        out.reserve(getProfilerData().size());
+        for (const auto &[name, data] : getProfilerData())
+            out.emplace(name, data.count);
+        return out;
+    }
+
     // Noms des mesures connues, triés (panneau du profileur des outils de debug, UI-04).
     static std::vector<std::string> Names()
     {

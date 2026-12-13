@@ -46,6 +46,8 @@ PerfStatistic perfStatistic(std::vector<double> samples)
     return out;
 }
 
+PerfRecorder::PerfRecorder(std::uint64_t warmupFrames) : warmupFrames_(warmupFrames), countsBefore_(core::Profiler::SampleCounts()) {}
+
 PerfRecorder::PassSamples &PerfRecorder::pass(const core::Profiler::Key &key, std::size_t prefixLength)
 {
     for (PassSamples &p : passes_)
@@ -59,42 +61,92 @@ PerfRecorder::PassSamples &PerfRecorder::pass(const core::Profiler::Key &key, st
     created.key = key;
     const std::string &full = key.name();
     created.name = prefixLength <= full.size() ? full.substr(prefixLength) : full;
-    created.gpuCount = core::Profiler::SampleCount(key);
+    // Compte relevé avant cette image : la mesure de cette exécution, si elle est déjà arrivée, reste à lire (revue de la PR #153).
+    const auto before = countsBefore_.find(full);
+    created.gpuCount = before != countsBefore_.end() ? before->second : 0;
     passes_.push_back(std::move(created));
     return passes_.back();
 }
 
+void PerfRecorder::collectGpu(PassSamples &p) const
+{
+    const std::uint64_t count = core::Profiler::SampleCount(p.key);
+    if (count <= p.gpuCount)
+    {
+        return;
+    }
+    const std::uint64_t arrived = count - p.gpuCount;
+    p.gpuCount = count;
+    const std::vector<std::chrono::nanoseconds> samples = core::Profiler::RecentSamples(p.key, static_cast<std::size_t>(arrived));
+    // Mesures sorties de l'anneau du Profiler avant d'être lues : leurs images sont perdues.
+    for (std::uint64_t lost = arrived - samples.size(); lost > 0 && !p.pendingFrames.empty(); --lost)
+    {
+        p.pendingFrames.pop_front();
+    }
+    for (const std::chrono::nanoseconds sample : samples)
+    {
+        if (p.pendingFrames.empty())
+        {
+            break; // mesure sans exécution relevée (d'avant le recorder) : origine inconnue, écartée
+        }
+        const std::uint64_t origin = p.pendingFrames.front();
+        p.pendingFrames.pop_front();
+        if (origin >= warmupFrames_)
+        {
+            p.gpuMs.push_back(std::chrono::duration<double, std::milli>(sample).count());
+        }
+    }
+}
+
 void PerfRecorder::recordFrame(const PerfFrame &frame, const RenderGraph *graph, const rhi::Device &device)
 {
+    std::vector<PerfPassTiming> passes;
+    std::string_view prefix;
+    if (graph != nullptr)
+    {
+        passes.reserve(graph->lastPassTimings().size());
+        for (const RenderGraph::PassTiming &timing : graph->lastPassTimings())
+        {
+            passes.push_back({timing.key, timing.cpu});
+        }
+        prefix = graph->profilePrefix();
+    }
+    recordFrame(frame, passes, prefix, device);
+}
+
+void PerfRecorder::recordFrame(const PerfFrame &frame, std::span<const PerfPassTiming> passes, std::string_view profilePrefix,
+                               const rhi::Device &device)
+{
     const rhi::DeviceStats stats = device.stats();
-    const bool measured = frames_ >= warmupFrames_;
+    const std::uint64_t index = frames_;
+    const bool measured = index >= warmupFrames_;
     ++frames_;
     const std::uint64_t draws = stats.drawCalls - lastDrawCalls_;
     const std::uint64_t dispatches = stats.dispatches - lastDispatches_;
     lastDrawCalls_ = stats.drawCalls;
     lastDispatches_ = stats.dispatches;
-    if (graph != nullptr)
+    for (const PerfPassTiming &timing : passes)
     {
-        const std::size_t prefixLength = graph->profilePrefix().size();
-        for (const RenderGraph::PassTiming &timing : graph->lastPassTimings())
+        PassSamples &p = pass(timing.key, profilePrefix.size());
+        if (measured)
         {
-            PassSamples &p = pass(timing.key, prefixLength);
-            const std::uint64_t count = core::Profiler::SampleCount(p.key);
-            if (measured)
-            {
-                p.cpuMs.push_back(std::chrono::duration<double, std::milli>(timing.cpu).count());
-                if (frame.gpuTimers && count > p.gpuCount)
-                {
-                    // Mesures GPU arrivées depuis l'image précédente (celles d'images plus anciennes : le GPU a quelques images de retard).
-                    for (const std::chrono::nanoseconds sample : core::Profiler::RecentSamples(p.key, static_cast<std::size_t>(count - p.gpuCount)))
-                    {
-                        p.gpuMs.push_back(std::chrono::duration<double, std::milli>(sample).count());
-                    }
-                }
-            }
-            p.gpuCount = count;
+            p.cpuMs.push_back(std::chrono::duration<double, std::milli>(timing.cpu).count());
+        }
+        if (frame.gpuTimers)
+        {
+            // Mesures GPU arrivées depuis l'image précédente, rattachées dans l'ordre aux exécutions relevées (le GPU a quelques
+            // images de retard).
+            p.pendingFrames.push_back(index);
+            collectGpu(p);
+        }
+        else
+        {
+            // Sans minuteries GPU, la clé reçoit des temps CPU : rien à rattacher.
+            p.pendingFrames.clear();
+            p.gpuCount = core::Profiler::SampleCount(p.key);
         }
     }
+    countsBefore_ = core::Profiler::SampleCounts();
     if (!measured)
     {
         return;
@@ -110,6 +162,9 @@ PerfReport PerfRecorder::report(PerfReportInfo info, const rhi::Device &device) 
 {
     PerfReport out;
     out.info = std::move(info);
+    // Images en vol du périphérique, pas de la ligne de commande : la valeur effective (revue de la PR #153).
+    std::erase_if(out.info.options, [](const auto &option) { return option.first == "framesInFlight"; });
+    out.info.options.insert(out.info.options.begin(), {"framesInFlight", std::to_string(device.framesInFlight())});
     out.totalFrames = frames_;
     out.warmupFrames = std::min(warmupFrames_, frames_);
     out.measuredFrames = measuredFrames();
@@ -118,8 +173,12 @@ PerfReport PerfRecorder::report(PerfReportInfo info, const rhi::Device &device) 
     out.cpuMs = perfStatistic(cpuMs_);
     out.drawCalls = perfStatistic(drawCalls_);
     out.dispatches = perfStatistic(dispatches_);
-    for (const PassSamples &p : passes_)
+    for (PassSamples p : passes_) // copie : les mesures arrivées après la dernière image sont lues sans changer le recorder
     {
+        if (out.gpuTimers)
+        {
+            collectGpu(p);
+        }
         PerfPassReport pass;
         pass.name = p.name;
         pass.cpuMs = perfStatistic(p.cpuMs);

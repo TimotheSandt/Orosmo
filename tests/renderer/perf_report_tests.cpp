@@ -17,6 +17,7 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace rd = orosmo::renderer;
@@ -252,14 +253,72 @@ TEST_SUITE("renderer/perf-report/gpu")
             {
                 // Les mesures GPU arrivent quelques images après leur passe : au moins la moitié des images mesurées.
                 CHECK(report.passes[1].gpuMs.samples >= (kFrames - kWarmup) / 2);
-                CHECK(report.passes[1].gpuMs.samples <= kFrames - kWarmup + 2);
+                CHECK(report.passes[1].gpuMs.samples <= kFrames - kWarmup); // une mesure par image mesurée au plus
                 CHECK(report.passes[1].gpuMs.median > 0.0);
             }
             CHECK(report.memory[MemoryCategory::kRenderTarget].bytes >= 2u * 32u * 32u * 4u); // image de fond et cible
             const nlohmann::ordered_json json = nlohmann::ordered_json::parse(rd::toJson(report));
             CHECK(json["api"] == tests::backendName(backend));
             CHECK(json["passes"][1]["name"] == "draw");
+            // Images en vol : celles du périphérique, en tête des options.
+            REQUIRE_FALSE(report.info.options.empty());
+            CHECK(report.info.options.front() == std::pair<std::string, std::string>{"framesInFlight", std::to_string(gpu->framesInFlight())});
             gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("M10bis-L15 PerfRecorder GPU samples: each one is tied to the frame that produced it, warm-up ones are left out, late ones are read by report")
+    {
+        // Revue de la PR #153. Modèle sans minuterie GPU réelle : les mesures sont données au Profiler à la main (Profiler::Profile,
+        // durée tenue par une attente), avec le retard voulu ; la durée d'une mesure dit l'image qui l'a produite.
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend, {8, 8});
+            REQUIRE(gpu.device);
+            const std::string api = tests::backendName(backend);
+            const auto sample = [](const core::Profiler::Key &key, int milliseconds)
+            { core::Profiler::Profile(key, [milliseconds]() { std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds)); }); };
+            rd::PerfReportInfo info;
+            info.backend = backend;
+
+            // Deux images de retard, deux de mise en route, huit images : les mesures des images 0 et 1 arrivent pendant les images
+            // 2 et 3 et ne comptent pas ; celles des images 6 et 7 arrivent après la dernière et sont lues par `report`.
+            {
+                const std::string prefix = "l15.model.delayed." + api + "/";
+                const core::Profiler::Key key = core::Profiler::MakeKey(prefix + "pass");
+                const rd::PerfPassTiming timing{key, std::chrono::milliseconds(1)};
+                rd::PerfRecorder recorder(2);
+                for (int frame = 0; frame < 8; ++frame)
+                {
+                    if (frame >= 2)
+                        sample(key, frame - 1); // mesure de l'image frame - 2 : (frame - 2 + 1) ms
+                    recorder.recordFrame({.frameMs = 1.0, .gpuTimers = true}, std::span(&timing, 1), prefix, *gpu.device);
+                }
+                sample(key, 7); // image 6
+                sample(key, 8); // image 7
+                const rd::PerfReport report = recorder.report(info, *gpu.device);
+                REQUIRE(report.passes.size() == 1);
+                CHECK(report.passes[0].name == "pass");
+                CHECK(report.gpuTimers);
+                CHECK(report.passes[0].gpuMs.samples == 6); // images 2 à 7
+                CHECK(report.passes[0].gpuMs.min >= 3.0);   // la plus courte est celle de l'image 2 (3 ms), pas celle de l'image 0
+            }
+
+            // Mesure déjà là quand l'image est relevée (sans retard), sans mise en route : la première n'est pas perdue.
+            {
+                const std::string prefix = "l15.model.immediate." + api + "/";
+                const core::Profiler::Key key = core::Profiler::MakeKey(prefix + "pass");
+                const rd::PerfPassTiming timing{key, std::chrono::milliseconds(1)};
+                rd::PerfRecorder recorder(0);
+                for (int frame = 0; frame < 4; ++frame)
+                {
+                    sample(key, 1);
+                    recorder.recordFrame({.frameMs = 1.0, .gpuTimers = true}, std::span(&timing, 1), prefix, *gpu.device);
+                }
+                const rd::PerfReport report = recorder.report(info, *gpu.device);
+                REQUIRE(report.passes.size() == 1);
+                CHECK(report.passes[0].gpuMs.samples == 4);
+            }
         }
     }
 }

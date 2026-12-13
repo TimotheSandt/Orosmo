@@ -9,10 +9,15 @@
 #include "orosmo/core/profiler.hpp"
 #include "orosmo/rhi/device.hpp"
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <filesystem>
+#include <span>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -52,7 +57,8 @@ struct PerfReportInfo
     std::uint32_t height = 0;
     bool headless = false;
     bool vsync = false;
-    // Réglages du lancement (nom, valeur), dans l'ordre donné par le programme.
+    // Réglages du lancement (nom, valeur), dans l'ordre donné par le programme ; `report` met en tête `framesInFlight`, lu sur le
+    // périphérique.
     std::vector<std::pair<std::string, std::string>> options;
 };
 
@@ -79,16 +85,28 @@ struct PerfFrame
     bool gpuTimers = false; // minuteries GPU actives pendant cette image (Profiler)
 };
 
+// Une passe exécutée pendant l'image (forme de `RenderGraph::PassTiming`) : clé du Profiler et temps d'enregistrement CPU.
+struct PerfPassTiming
+{
+    core::Profiler::Key key;
+    std::chrono::nanoseconds cpu{0};
+};
+
 // Relevé image après image. Les `warmupFrames` premières images ne comptent pas (compilation des pipelines, premiers envois) ;
 // les mesures GPU des passes sont prises au Profiler (`Profiler::SampleCount` / `RecentSamples`) dès qu'elles arrivent, quelques
-// images après leur passe. Coût : quelques lectures de compteurs par passe et par image, seulement quand un rapport est demandé.
+// images après leur passe, et rattachées à l'image qui les a produites (les mesures arrivent dans l'ordre des exécutions) : celle
+// d'une image de mise en route ne compte pas, même arrivée pendant une image mesurée ; `report` reprend celles arrivées après la
+// dernière image. Coût : quelques lectures de compteurs par passe et par image, seulement quand un rapport est demandé.
 class PerfRecorder
 {
   public:
-    explicit PerfRecorder(std::uint64_t warmupFrames) : warmupFrames_(warmupFrames) {}
+    // Relève les compteurs du Profiler : à créer avant la première image relevée.
+    explicit PerfRecorder(std::uint64_t warmupFrames);
 
     // `graph` : graphe exécuté pour cette image (nul : pas de passes) ; `device` : compteurs de commandes.
     void recordFrame(const PerfFrame &frame, const RenderGraph *graph, const rhi::Device &device);
+    // Même chose avec les passes données une à une ; `profilePrefix` est retiré de leurs noms.
+    void recordFrame(const PerfFrame &frame, std::span<const PerfPassTiming> passes, std::string_view profilePrefix, const rhi::Device &device);
     std::uint64_t frames() const noexcept { return frames_; }
     std::uint64_t measuredFrames() const noexcept { return frames_ > warmupFrames_ ? frames_ - warmupFrames_ : 0; }
     std::uint64_t warmupFrames() const noexcept { return warmupFrames_; }
@@ -102,9 +120,12 @@ class PerfRecorder
         std::string name;
         std::vector<double> cpuMs;
         std::vector<double> gpuMs;
-        std::uint64_t gpuCount = 0; // `Profiler::SampleCount` déjà pris
+        std::uint64_t gpuCount = 0;              // `Profiler::SampleCount` déjà pris
+        std::deque<std::uint64_t> pendingFrames; // images dont la mesure GPU n'est pas encore arrivée, dans l'ordre
     };
     PassSamples &pass(const core::Profiler::Key &key, std::size_t prefixLength);
+    // Lit les mesures arrivées pour `p` et garde celles des images mesurées.
+    void collectGpu(PassSamples &p) const;
 
     std::uint64_t warmupFrames_ = 0;
     std::uint64_t frames_ = 0;
@@ -116,6 +137,7 @@ class PerfRecorder
     std::uint64_t lastDrawCalls_ = 0;
     std::uint64_t lastDispatches_ = 0;
     std::vector<PassSamples> passes_;
+    std::unordered_map<std::string, std::uint64_t> countsBefore_; // `Profiler::SampleCounts` avant l'image en cours
 };
 
 // Texte JSON du rapport (UTF-8, clés et ordre fixes, nombres arrondis au dix-millième).
