@@ -35,7 +35,7 @@ la seule image de référence qui change est celle de la scène `lighting` de la
 | L16 | #151 | Nettoyage | avertissements de clang, code mort, dernier `TODO`, tri de `docs/GAPS.md` |
 | L17 | #154 | Documentation | pages relues contre le code, quatre schémas SVG, démarrage rapide vérifié, limites justifiées (A139 Q17 à Q20) |
 | L18 | #157 | Emballage de la démo, suites d'A153 et A158 | **démo à télécharger** (Linux x64, Windows x64, non signée) produite par la CI de release (`make demo-package`) ; `orosmo build --name` (nom du jeu resté au modèle) ; binaire `apps/demo/bin/release/Orosmo` dans tout clone ; boule de verre dans la scène `lighting` ; site publié par Cloudflare Pages (WEB-04 Fait) |
-| L19 | #158 | Passe de confirmation (`docs/04`) | checklist relue contre le code (aucune ligne Fait sans preuve ; états RHI périmés réaudités, A139 Q24), suite complète et démo relancées (validation à 0), preuves périmées corrigées, 30 changements d'état proposés (A162) ; restent le clone propre et la PR `milestone/M10bis` → `dev` |
+| L19 | #158 | Passe de confirmation (`docs/04`) | checklist relue contre le code (aucune ligne Fait sans preuve ; états RHI périmés réaudités, A139 Q24), suite complète et démo relancées (validation à 0), preuves périmées corrigées, 30 changements d'état proposés (A162) |
 | L20 | #156 | Suites des réponses de l'auteur | « receveur de transparents » dans `RenderFeature` (A153 point 4), `Entity::setTransmission` / `setVolume` et texture de transmission dans l'API simple (A153 point 5), `Game::setLightmapper`, pic du total de la mémoire (A157) |
 | L21 | #155 | CI | job `linux-clang` sur les pushes vers `dev` (A156) et suites de CI |
 
