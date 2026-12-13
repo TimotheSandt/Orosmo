@@ -1,0 +1,67 @@
+---
+title: "M10 bis · L21 : CI clang et rapports de performance"
+description: "Lot L21 du jalon M10 bis : un job de CI compile le moteur avec clang 19 sous Linux, et un workflow écrit les rapports de performance de la démo sous Mesa à chaque push sur dev et main, sans seuil. Aucun changement du moteur."
+jalon: M10 bis
+lot: L21
+libelle: "L21 · CI clang et rapports de performance"
+ordre: 21
+etat: fusionné
+maj: 2026-12-12
+---
+
+import Mesures from '../../../components/journal/Mesures.astro';
+
+Lot de CI (`feat/M10bis-L21-ci-clang-perf`), fusionné dans `milestone/M10bis` (PR #155) ; deux décisions de l'auteur du
+2026-12-12 (A156 point 1, A157 point 9). Aucun code du moteur ne change ; les deux jobs tourneront au premier push vers `dev`.
+
+## Ce qui change
+
+- **Compilation avec clang sous Linux** (*clang build*). La CI macOS compile déjà avec clang et `-Werror` ; elle a
+  attrapé récemment un champ privé inutilisé que GCC ne signale pas. Mais elle ne voit pas le code propre à Linux, où la même
+  erreur passerait. Le nouveau job
+  « Linux x64 clang 19 » compile la démo (debug) et les tests (release, sans les lancer) avec **clang 19**, pris sur le dépôt
+  officiel d'LLVM (apt.llvm.org) : sa clé de signature est vérifiée contre une empreinte écrite dans le job avant qu'apt lui
+  fasse confiance. Le clang 18 d'Ubuntu 24.04 ne suffit pas : avec la bibliothèque standard de GCC 13, il ne voit pas
+  `std::expected`. Le job tourne seulement après un push sur `dev` (et à la demande), jamais sur une pull request : il
+  n'allonge pas les PR et n'est pas un contrôle requis. Il reste non bloquant (*continue-on-error*) jusqu'à son premier
+  passage vert.
+- **Rapports de performance en CI** (*performance reports*). Le lot L15 a ajouté `--perf-report` à la démo : un rapport JSON
+  avec le temps de chaque passe, les dessins et la mémoire du GPU. Un nouveau workflow, `perf.yml`, l'utilise à chaque push
+  sur `dev` et sur `main` : il construit la démo en release, mesure six configurations (la cour sans interface et avec le
+  HUD, `mixed`, `valley`, `anim`, `lighting`) sous OpenGL et sous Vulkan, avec les pilotes logiciels de Mesa (llvmpipe et
+  lavapipe) comme les tests GPU, sans fenêtre. Les tableaux s'affichent sur la page du run ; les JSON sont gardés 90 jours en
+  artefact. **Aucun seuil** : le job n'échoue que si la démo plante. Le but est de voir une dérive d'un commit à l'autre, pas
+  de juger un temps.
+- **Un workflow à part, pas un job de plus dans `ci.yml`.** `ci.yml` ne tourne pas sur `main` ; l'y ajouter aurait relancé
+  tous ses jobs. Le petit workflow a son propre déclencheur et ne change rien aux autres.
+- **Tableaux plus lisibles.** `tools/perf_report.py` nomme les configurations d'une même scène par ce qui les distingue :
+  « default (ui=hud) » et « default (ui=off) » au lieu de deux lignes « default ».
+
+## Mesures
+
+Le script du workflow, lancé ici avec le Mesa de la CI (25.2.8) et quatre fils de rendu, comme un runner GitHub. Ces temps
+viennent du **processeur** (rendu logiciel) : ils servent à comparer deux runs de la CI entre eux, jamais aux budgets mesurés
+sur un vrai GPU.
+
+<Mesures gpu="llvmpipe et lavapipe de Mesa 25.2.8 sur Intel Core Ultra 7 155H, LP_NUM_THREADS=4" resolution="1280 × 720" methode="tools/ci-perf-reports.sh, image médiane, 120 images (24 pour lighting), le premier quart non mesuré" source="docs/STATUS.md, « M10 bis lot L21 »" partage>
+
+| Configuration | OpenGL (ms) | Vulkan (ms) | Dessins |
+| --- | ---: | ---: | ---: |
+| `default` sans interface | 13,0 | 14,8 | 7 |
+| `default` avec le HUD | 16,7 | 16,3 | 12 |
+| `mixed` | 16,2 | 15,1 | 13 |
+| `valley` | 65,1 | 63,4 | 5 |
+| `anim` | 123,1 | 82,7 | 11 |
+| `lighting` | 1 615,8 | 1 560,0 | 710 |
+| Les douze rapports | 3 min 13 s au total | | |
+
+</Mesures>
+
+## Limites
+
+- Aucun des deux jobs n'a tourné sur GitHub : clang 19 n'est pas installé sur la machine du lot, et le lot ne pousse pas
+  (G1230, G1231). Le premier push sur `dev` dira s'ils passent.
+- Les temps des rapports dépendent du processeur du runner, qui change d'un run à l'autre ; le résumé l'affiche pour
+  comparer à processeur égal (G1232).
+- Dans un clone propre, le binaire release de la démo s'appelle encore `{{PROJECT_NAME}}` ; le script le trouve sous ce nom
+  ou sous `Orosmo` (G1233).
