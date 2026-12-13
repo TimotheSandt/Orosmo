@@ -1,70 +1,72 @@
-# Déploiement du site vitrine et du wiki (M14)
+# Déploiement du site vitrine et du wiki
 
-Jalon M14 (`WEB-01` à `WEB-05`, `docs/05-PLAN_PAR_JALONS.md`). Spécifications d'hébergement : `docs/QUESTIONS.md`, **A74**
-(proposées, appliquées par défaut, à confirmer par l'auteur). Code : `site/` (voir `site/README.md`), CI :
-`.github/workflows/site.yml`.
-
-> **Mise à jour (M10 bis L17, G1214).** Le site public est maintenant déployé par **Cloudflare Pages** depuis la branche
-> `main` (`.github/workflows/site.yml`, commit `ccf66b33` ; adresse par défaut dans `site/astro.config.mjs`). Le workflow ne
-> publie plus d'image sur GHCR : la suite de cette page décrit la voie d'origine (A74), gardée pour l'image Docker, qui se
-> construit toujours en CI comme contrôle. La mise à jour de A74, G203, G204 et WEB-04 est proposée en A158.
+Jalons M14 et M15 (`WEB-01` à `WEB-05`, `docs/05-PLAN_PAR_JALONS.md`). Code : `site/` (voir `site/README.md`), CI :
+`.github/workflows/site.yml`. Choix d'hébergement : **Cloudflare Pages** depuis la branche `main`, confirmé par l'auteur le
+2026-12-12 (A158 point 4) ; il remplace la publication d'une image Docker sur GHCR à chaque tag (A74, remplacée).
 
 ## Vue d'ensemble
 
 ```
 site/ (Astro + Starlight)
-  │  PR qui touche site/ ──▶ CI « Site » : npm ci, astro build, liens internes, docker build   (rien n'est publié)
-  │  tag v* sur main     ──▶ CI « Site » : docker build + push ──▶ ghcr.io/<propriétaire>/orosmo-site:<version>, :latest
+  │  PR qui touche site/ (ou ce que le build lit) ──▶ CI « Site » (site.yml) : npm ci, astro build, liens, ancres, état,
+  │                                                    extraits, shellcheck des installeurs, image Docker construite  (rien n'est publié)
+  │  fusion dans main ──────────────────────────────▶ Cloudflare Pages (intégration Git, côté Cloudflare) : build et publication
   ▼
-serveur de l'auteur : docker pull + docker run (manuel)
+https://orosmo.gasshog.fr/  (adresse par défaut de site/astro.config.mjs)
 ```
 
-- **Registre** : GitHub Container Registry (GHCR), `ghcr.io/<propriétaire du dépôt>/orosmo-site` (en minuscules).
-- **Image** : `site/Dockerfile`, deux étapes épinglées : `node:24.20.0-alpine3.23` construit le site (`npm ci`,
-  `astro build`, vérification des liens), `nginx:1.30.4-alpine` sert `dist/` sur le port 80 (`site/nginx.conf` ; environ
-  100 Mo ; `HEALTHCHECK` intégré).
-- **Déploiement** : manuel (aucun accès au serveur dans les secrets de la CI).
-- **Staging sur PR (WEB-05)** : non retenu pour l'instant (A74 point 4, G205).
+- **Publication** : à chaque fusion dans `main`. Cloudflare Pages suit la branche `main` du dépôt par son intégration Git :
+  il construit `site/` et publie le résultat. Ses réglages (commande de build, dossier de sortie, version de Node, variable
+  `SITE_URL`, domaine) sont dans le tableau de bord Cloudflare de l'auteur, **pas dans le dépôt** : aucun workflow GitHub ne
+  publie le site, et aucun secret Cloudflare n'est dans la CI.
+- **Ce que fait `.github/workflows/site.yml`** (depuis le commit `ccf66b33`) : seulement sur une pull request qui touche
+  `site/**`, le workflow lui-même, `docs/02-CHECKLIST_FONCTIONNALITES.md`, l'exemple complet ou les en-têtes de l'API simple :
+  `npm ci`, `astro build`, liens et ancres internes (`check-links`, `check-anchors`), barre d'avancement de l'accueil contre
+  `docs/02` (`check-etat`), extraits de code de l'accueil contre l'exemple complet (`check-extraits`), `shellcheck` de
+  `site/public/install.sh`, puis l'image Docker construite comme contrôle (`push: false`). Pas de déclencheur sur `main` ni
+  sur un tag.
+- **Fichiers propres à Cloudflare Pages** : `site/public/_redirects` (redirection de `/sitemap.xml`). Les en-têtes et le
+  domaine sont réglés côté Cloudflare.
+- **Image Docker** (`site/Dockerfile`, `node:24.20.0-alpine3.23` puis `nginx:1.30.4-alpine`, `site/nginx.conf`) : gardée
+  pour l'hébergement sur un serveur à soi et construite en CI à chaque PR ; plus publiée sur un registre (WEB-03).
+- **Prévisualisation sur PR (WEB-05)** : non retenue (G205). Cloudflare Pages sait publier une prévisualisation par branche ;
+  l'activer est un réglage de l'auteur côté Cloudflare.
 
 ## Coûts
 
 | Poste | Coût | Remarque |
 | --- | --- | --- |
 | GitHub Actions (CI « Site ») | 0 € | minutes gratuites des dépôts publics |
-| GHCR | 0 € | stockage et transfert gratuits pour un paquet **public** ; vérifier la visibilité du paquet après la première publication (G203) |
-| Serveur, nom de domaine, certificat | à la charge de l'auteur | n'importe quel hôte qui fait tourner Docker (une petite machine virtuelle suffit : site statique, aucun état) ; certificat gratuit possible (Let's Encrypt, par un proxy inverse) |
+| Cloudflare Pages | 0 € | offre gratuite (nombre de builds par mois limité, largement au-dessus d'une fusion par lot) |
+| Nom de domaine | à la charge de l'auteur | `gasshog.fr` ; certificat fourni par Cloudflare |
 
-## Publier une version (CI)
+## Publier
 
-1. L'auteur fusionne le jalon dans `main` et pose le tag de version sur `main` : `git tag v0.6.0 && git push origin v0.6.0`
-   (le même tag déclenche aussi `build-engine.yml`, les releases du moteur).
-2. Le job `publish` de `site.yml` vérifie que le commit du tag est dans `main` (sinon il échoue), construit l'image et la
-   pousse avec les étiquettes `0.6.0`, `0.6` et `latest`. Authentification par `GITHUB_TOKEN` (`packages: write`), aucun
-   secret à créer.
-3. Facultatif : la variable de dépôt `SITE_URL` (Settings → Secrets and variables → Actions → Variables) donne l'adresse
-   publique au build (URL canoniques, plan du site `sitemap-index.xml`).
-4. Relance manuelle possible : Actions → Site → *Run workflow* sur `main` (étiquettes `latest` et `sha-<commit>`).
+1. L'auteur fusionne la PR `dev` → `main` (fin de jalon). Rien d'autre : Cloudflare Pages construit et publie `main`.
+2. Vérifier la page d'accueil et une page du wiki (par exemple `/docs/`) ; en cas d'échec, le journal du build est dans le
+   tableau de bord Cloudflare (seul l'auteur y a accès).
+3. Retour arrière : depuis le tableau de bord Cloudflare (publier à nouveau un déploiement précédent), ou par un commit qui
+   annule le changement sur `main`.
 
-## Déployer sur le serveur (manuel)
+Les releases du moteur (`build-engine.yml`, tag `v*` posé par l'auteur) sont indépendantes du site : les installeurs que le
+site sert (`site/public/install.sh`, `install.ps1`) et les liens de la démo à télécharger visent les fichiers de la dernière
+release GitHub.
+
+## Construire et tester en local
 
 ```bash
-docker pull ghcr.io/<propriétaire>/orosmo-site:latest          # ou :0.6.0 pour une version précise
-docker rm -f orosmo-site 2>/dev/null                           # ancienne instance
-docker run -d --name orosmo-site --restart unless-stopped -p 80:80 ghcr.io/<propriétaire>/orosmo-site:latest
-curl -sf http://localhost/ >/dev/null && echo OK
-docker inspect -f '{{.State.Health.Status}}' orosmo-site       # healthy après quelques secondes
+cd site && npm ci                                              # une fois
+npx astro build && npm run -s check-links && npm run -s check-anchors && npm run -s check-etat && npm run -s check-extraits
+npm run dev                                                    # édition : http://localhost:4321
+SITE_URL=http://localhost:4321 npx astro build                 # autre adresse publique (URL canoniques, plan du site)
 ```
 
-Pour HTTPS, placer un proxy inverse devant (Caddy, Traefik ou nginx avec Let's Encrypt) et publier le conteneur sur un port
-local (`-p 127.0.0.1:8080:80`). Retour arrière : relancer avec l'étiquette de la version précédente (`:0.5.0`).
-
-## Construire et tester en local (sans registre)
+Image Docker (facultatif, hébergement sur un serveur à soi) :
 
 ```bash
-(cd site && npm ci && npm run build && npm run check-links)    # dist/ ; npm run dev pour l'édition (http://localhost:4321)
-docker build -t orosmo-site:test site/                          # depuis la racine du dépôt
+docker build -t orosmo-site:test site/                         # depuis la racine du dépôt
 docker run -d --name orosmo-site-test -p 8089:80 orosmo-site:test
-curl -sf localhost:8089/ && curl -sf localhost:8089/architecture/rhi/
+curl -sf localhost:8089/ && curl -sf localhost:8089/docs/
 docker rm -f orosmo-site-test && docker rmi orosmo-site:test
 ```
 
@@ -77,13 +79,12 @@ puis les renommer : `docker pull mirror.gcr.io/library/node:24.20.0-alpine3.23 &
 À chaque fin de jalon, avec `docs/releases/<jalon>.md` :
 
 1. **Contenu** : relire `site/src/content/docs/` contre `docs/STATUS.md` et `docs/02` : la page d'accueil (`index.mdx`)
-   ne liste que des fonctions **Fait** ; `etat.md` (tableau des jalons, partiels et absents) ; les pages du wiki touchées
-   par le jalon (nouveau module : une page dans `architecture/`, nouvel usage : une page dans `utiliser/`). Chaque page cite
-   ses sources dans le dépôt.
+   ne liste que des fonctions **Fait** ; la page « État du moteur » ; les pages du wiki touchées par le jalon ; le journal
+   (`site/src/content/journal/<jalon>/`). Chaque page cite ses sources dans le dépôt.
 2. **Captures** : au besoin, régénérer les images de référence (`make demo-capture`) et les convertir en WebP dans
-   `site/src/assets/captures/` (quelques dizaines de Ko chacune ; pas de gros binaires).
+   `site/src/assets/` (quelques dizaines de Ko chacune ; pas de gros binaires).
 3. **Version** : `site/package.json` suit `ENGINE_VERSION` (`mk/config.mk`).
 4. **Dépendances** : mettre à jour les versions épinglées (npm, images de base) seulement dans une branche dédiée, en
    vérifiant `npm ci && npm run build` et `docker build`.
-5. **Vérifier** : `npm run build && npm run check-links`, `docker build`, puis la PR (job `build` de `site.yml`).
-6. **Publier** : le tag de version posé par l'auteur sur `main` publie l'image ; redéployer sur le serveur (ci-dessus).
+5. **Vérifier** : les commandes ci-dessus, puis la PR (job `build` de `site.yml`).
+6. **Publier** : la fusion dans `main` par l'auteur publie le site (Cloudflare Pages).

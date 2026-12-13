@@ -23,7 +23,7 @@ rechargeable (livré en `v0.7.0`) ; M9, macOS et Metal ; M10, l'éclairage avanc
 
 ## Décompte par section
 
-169 identifiants. Les états sont Fait, Partiel et Absent, plus trois cas : Archivé (retiré du dépôt principal et conservé
+174 identifiants. Les états sont Fait, Partiel et Absent, plus trois cas : Archivé (retiré du dépôt principal et conservé
 sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (existe mais viole l'architecture). Une ligne
 « Fait, limite justifiée » compte comme Fait : une partie du critère est écartée exprès, avec sa raison et son renvoi à
 `docs/GAPS.md` (voir [Limites justifiées](#limites-justifiées)).
@@ -33,7 +33,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | A. Noyau (`core`) | 13 | 10 | 3 | 0 | |
 | B. Plateforme et entrées | 5 | 0 | 5 | 0 | |
 | C. Couche graphique (RHI) | 19 | 7 | 10 | 2 | |
-| D. Rendu 3D | 43 | 29 | 7 | 7 | |
+| D. Rendu 3D | 48 | 30 | 6 | 12 | |
 | E. Rendu 2D et mélange 2D/3D | 7 | 5 | 0 | 2 | |
 | F. Contenu et animation | 12 | 8 | 1 | 3 | |
 | G. Terrain et monde | 14 | 0 | 0 | 0 | 9 archivés, 5 hors moteur |
@@ -43,8 +43,8 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | K. Voxels et ray tracing | 5 | 1 | 0 | 4 | |
 | L. Outils, qualité, construction | 11 | 1 | 8 | 0 | 2 archivés |
 | M. Modules et addons | 9 | 0 | 0 | 9 | |
-| N. Site et déploiement | 5 | 1 | 3 | 1 | |
-| Total | 169 | 82 | 41 | 28 | 11 archivés, 7 hors moteur |
+| N. Site et déploiement | 5 | 2 | 2 | 1 | |
+| Total | 174 | 84 | 39 | 33 | 11 archivés, 7 hors moteur |
 
 ## Jalons livrés
 
@@ -136,6 +136,7 @@ Deux critères sont amendés : REN-11 accepte les définitions de préprocesseur
 
 ## Ce site
 
-Le site est le jalon M14 (WEB-01 Fait ; WEB-02 à WEB-04 Partiel). Il est construit en CI à chaque PR qui touche `site/`,
-sans rien publier ; la branche `main` est publiée par Cloudflare Pages, côté Cloudflare (`.github/workflows/site.yml`,
-`site/astro.config.mjs`). L'ancienne voie, une image Docker poussée sur GHCR à chaque tag, n'est plus utilisée (G1214).
+Le site est le jalon M14 (WEB-01 et WEB-04 Fait ; WEB-02 et WEB-03 Partiel). Il est construit en CI à chaque PR qui touche
+`site/`, sans rien publier ; chaque fusion dans `main` est publiée par Cloudflare Pages, côté Cloudflare
+(`.github/workflows/site.yml`, `site/astro.config.mjs`, [procédure](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/DEPLOIEMENT_SITE.md)).
+L'ancienne voie, une image Docker poussée sur GHCR à chaque tag, n'est plus utilisée (A74 remplacée, G203 et G204 fermés).
