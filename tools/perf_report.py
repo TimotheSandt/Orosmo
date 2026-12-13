@@ -22,7 +22,7 @@ def load(path):
     """Rapport lu et vérifié (format et version) ; ValueError sinon."""
     with open(path, encoding="utf-8") as stream:
         report = json.load(stream)
-    if report.get("format") != "orosmo-perf-report" or report.get("version") != 1:
+    if not isinstance(report, dict) or report.get("format") != "orosmo-perf-report" or report.get("version") != 1:
         raise ValueError(f"{path}: not an orosmo-perf-report version 1")
     return report
 
@@ -93,11 +93,19 @@ def passes_table(report, top=None):
     return "\n".join(lines)
 
 
+def positive(text):
+    """Entier strictement positif (`--top`)."""
+    value = int(text)
+    if value <= 0:
+        raise argparse.ArgumentTypeError(f"{text}: expected a positive integer")
+    return value
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("reports", nargs="+", type=Path)
     parser.add_argument("--passes", action="store_true", help="tableau des passes de chaque configuration")
-    parser.add_argument("--top", type=int, default=None, help="seulement les N passes les plus chères sur le GPU")
+    parser.add_argument("--top", type=positive, default=None, help="seulement les N passes les plus chères sur le GPU")
     args = parser.parse_args(argv)
     groups = {}
     try:

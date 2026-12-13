@@ -71,6 +71,12 @@ class PerfReport(unittest.TestCase):
             with contextlib.redirect_stderr(err):
                 self.assertEqual(pr.main([bad]), 1)
             self.assertIn("not an orosmo-perf-report", err.getvalue())
+            # JSON valide qui n'est pas un objet, et --top qui n'est pas positif : refusés proprement.
+            listed = self.write(directory, "list.json", [1, 2])
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(pr.main([listed]), 1)
+                with self.assertRaises(SystemExit):
+                    pr.main([a, "--top", "0"])
 
 
 if __name__ == "__main__":
