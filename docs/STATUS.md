@@ -33,6 +33,21 @@ Mis à jour pour la fin du jalon M10 (éclairage avancé, `milestone/M10` fusion
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
 
+## M10 bis lot L21 : CI, job clang et rapports de performance (G1230 à G1234, A160)
+
+Branche `feat/M10bis-L21-ci-clang-perf` (depuis `milestone/M10bis` à `5efab4fe`), 2026-12-12. Linux x64, g++ 13.3, Mesa 25.2.8
+de la CI (llvmpipe, lavapipe) pour les rapports. Décisions de l'auteur du 2026-12-12 : A156 point 1, A157 point 9 ; choix de
+mise en place en A160 (à confirmer). Aucun job existant ne change ; rien n'est poussé ni exécuté sur GitHub depuis le lot.
+Identifiants de `docs/02` : aucun ne change d'état.
+
+| Fonction | État | Preuve |
+| --- | --- | --- |
+| Job `linux-clang` (clang 19, `-Werror`) | Partiel (jamais exécuté : G1230) | `.github/workflows/ci.yml`, job `linux-clang` (« Linux x64 clang 19 (build, tests build) ») : clang 19 d'apt.llvm.org (clé vérifiée contre l'empreinte épinglée `6084F3CF…AF4F7421`, vue ici en téléchargeant la clé : une seule clé, même empreinte), `make all-debug` puis `make demo-test TEST_ARGS=--no-run=true` avec `CXX=clang++-19 CC=clang-19`, ccache `ccache-linux-clang` par liens en tête du PATH ; `if: github.event_name != 'pull_request'` (push `dev`, manuel) plus `skip` et docs seules, `continue-on-error: true`, absent de `linux-ok` et des rulesets. Vérifié : `yaml.safe_load`, `bash -n` de chaque bloc `run`, chaque `steps.<id>` cité existe (`actionlint` absent ici). clang 19 non installé ici (pas de droits d'administrateur) |
+| Rapports de performance en CI | Fait en local, jamais exécuté sur GitHub (G1231) | `.github/workflows/perf.yml` (push `dev` et `main`, manuel ; `paths-ignore` du site et du Markdown) : `make all-release`, `tools/ci-perf-reports.sh perf-reports` sous `xvfb-run` et `LIBGL_ALWAYS_SOFTWARE=1`, résumé dans `$GITHUB_STEP_SUMMARY`, artefact `perf-reports-linux-x64-mesa` (90 jours), ccache `ccache-linux-x64-perf` (repli sur `ccache-linux-x64-tests`). Local, même script, Mesa 25.2.8, `LP_NUM_THREADS=4`, `make all-release` d'un arbre sans `config.local.mk` (binaire `apps/demo/bin/release/{{PROJECT_NAME}}`, G1233) : **12 / 12 rapports** (six configurations × OpenGL et Vulkan, 1280 × 720, 120 images, 24 pour `lighting`) en 3 min 13 s, pilotes lus dans les rapports « 4.5 (Core Profile) Mesa 25.2.8 » et « Vulkan 1.4.318 (driver 104865800) » (25.2.8), `summary.md` écrit ; API inconnue : code 1, les autres mesurées ; scène inconnue : code 2 ; binaire absent : message et code 1 |
+| Résumé : configurations nommées | Fait | `tools/perf_report.py` `labels` : « default (ui=hud) » et « default (ui=off) » au lieu de deux « default » ; cas `test_configurations_of_one_scene_are_named_by_their_differing_options` ; `python3 -m unittest tests/tools/test_perf_report.py` 6 tests OK |
+| Documentation | Fait | `docs/PERF_BUDGETS.md` « Rapports de la CI » (où trouver l'artefact, lecture, commande locale) ; site : page interne de la CI et journal `site/src/content/journal/m10bis/l21-ci-clang-perf.mdx` ; GAPS G1190 complété, G1230 à G1234 ; A160 |
+| Tests et contrôles | Fait | `make check` vert (dépôt, 0 violation de couche, 0 infraction d'isolation, 188 en-têtes autonomes, maths déterministes, jeu sans état) ; `python3 -m unittest discover -s tests/tools` 69 / 69 ; `make -j14 all-release` sans avertissement (`-Werror`) ; aucun code C++ changé |
+
 ## M10 bis lot L15 : passe de performance (mémoire du RHI, rapport `--perf-report`, budgets ; G962, G1200 à G1209, A157)
 
 Branche `feat/M10bis-L15-performance` (depuis `milestone/M10bis` à `ef54593a`), 2026-12-12. Linux x64, g++ 13.3, Mesa 26.1.6,

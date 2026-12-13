@@ -5,7 +5,8 @@ des **repères**, pas des seuils : aucun test n'échoue sur un temps (A139 Q21).
 changement mérite un regard ; un écart de 10 à 20 % entre deux lancements est du bruit sur ce GPU intégré.
 
 Outil : `--perf-report` de la démo (rapport JSON, `renderer::PerfReport`), mis en tableaux par `tools/perf_report.py`. Guide :
-site, « Noyau › Rapport de performance et mémoire du GPU ».
+site, « Noyau › Rapport de performance et mémoire du GPU ». La CI écrit aussi ces rapports sous Mesa à chaque push sur `dev` et
+`main` (section « Rapports de la CI » en fin de page), pour suivre les dérives d'un commit à l'autre.
 
 ## Machine et méthode
 
@@ -213,3 +214,39 @@ CPU médian (`workMedianMs`) est bimodal sur les deux binaires (0,12 ou 0,30 ms 
 la machine n'a que quelques cœurs en ligne, de fréquences différentes) : il ne sert pas à comparer. Un second passage épinglé
 sur un cœur (`taskset`) n'a pas pu tourner : à 19 h 14, seuls les cœurs 0, 20 et 21 étaient en ligne (G1204).
 
+## Rapports de la CI (M10 bis L21)
+
+Le workflow `.github/workflows/perf.yml` (A157 point 9, décision de l'auteur du 2026-12-12 ; choix de mise en place : A160)
+écrit les rapports `--perf-report` des scènes de la démo **à chaque push sur `dev` et sur `main`** et sur lancement manuel
+(*Actions › Performance reports › Run workflow*), jamais sur une pull request ; un push qui ne change que `site/` ou des
+fichiers Markdown ne le lance pas.
+
+- **Où les trouver** : onglet *Actions* du dépôt, workflow « Performance reports », un run par push ; en bas de la page du
+  run, artefact **`perf-reports-linux-x64-mesa`** (gardé 90 jours, ou la limite du dépôt si elle est plus courte) : un
+  `<configuration>-<api>.json` par scène et par API, la sortie de la démo (`.log`) et `summary.md`. Le même résumé
+  (tableaux de `tools/perf_report.py --passes --top 5`, pilotes, modèle du processeur) est affiché sur la page du run
+  (*Summary*). En ligne de commande : `gh run list --workflow perf.yml --branch dev`, puis
+  `gh run download <id> -n perf-reports-linux-x64-mesa`.
+- **Ce qui est mesuré** : binaire release (`make all-release`), `tools/ci-perf-reports.sh` : six configurations (`default`
+  avec `--ui off` et `--ui hud`, `mixed`, `valley`, `anim`, `lighting`), OpenGL (llvmpipe) et Vulkan (lavapipe) de Mesa
+  25.2.8, comme les tests GPU de la CI, `--headless --size 1280x720 --strict-backend`, 120 images par rapport (24 pour
+  `lighting`, qui en fait une à deux par seconde sous llvmpipe), le premier quart non mesuré.
+- **Pas de seuil** : le job n'échoue que si la démo échoue (code de sortie non nul ou rapport absent), jamais sur un temps.
+- **Lecture** : le rendu se fait sur le processeur du runner, dont le modèle change d'un run à l'autre (ligne « CPU » du
+  résumé) ; ces chiffres se comparent **entre runs de ce workflow, à processeur égal**, jamais avec les tableaux ci-dessus
+  (autre GPU). Ce qui ne dépend pas du processeur se compare directement : dessins, passes, mémoire comptée par le RHI. Deux
+  runs se comparent en mettant côte à côte `python3 tools/perf_report.py A/*.json` et `python3 tools/perf_report.py B/*.json`
+  (donnés ensemble, les rapports d'une même configuration et d'un même pilote sont réunis en une médiane), ou par `diff` des
+  JSON (clés dans un ordre fixe).
+- **En local**, même commande que la CI (Mesa 25.2.8 ou le pilote de la machine) :
+
+  ```bash
+  make all-release
+  sh tools/ci-perf-reports.sh build/perf-reports        # PERF_SCENES, PERF_APIS, PERF_SIZE, PERF_FRAMES : voir l'en-tête du script
+  ```
+
+  Binaire : `apps/demo/bin/release/Orosmo` s'il existe, sinon `apps/demo/bin/release/{{PROJECT_NAME}}` (nom dans un clone
+  propre, G1213) ; un second argument donne un autre chemin.
+- **Mesure locale du lot** (2026-12-12, Mesa 25.2.8, `LP_NUM_THREADS=4`, Intel Core Ultra 7 155H chargé par d'autres
+  compilations) : les douze rapports en 3 min 13 s (5 à 20 s par configuration de la cour, de `valley` et d'`anim`, 51 et 54 s
+  pour `lighting`) ; sur le runner, plus lent, compter 6 à 10 minutes, plus la construction (G1231).
