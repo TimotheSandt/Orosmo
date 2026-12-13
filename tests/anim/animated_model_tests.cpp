@@ -574,6 +574,19 @@ TEST_SUITE("anim/animated-model")
             auto reloaded = model.reloadChanged();
             REQUIRE(reloaded.has_value());
             CHECK_FALSE(model.texturesStale());
+
+            // (b2) Une texture recréée (taille changée : nouveau handle) entre `prepareMaterial` et `applyMaterial` : le groupe
+            // préparé lie celle de la préparation, les poignées notées sont donc celles de la préparation et le modèle reste à
+            // refaire (revue de #156 : avant, les poignées relues à l'application cachaient la reconstruction).
+            auto prepared = model.prepareMaterial(1, model.model().materials[1]);
+            REQUIRE(prepared.has_value());
+            writeTexture(texture, 16);
+            fs::last_write_time(texture, fs::last_write_time(texture) + std::chrono::seconds(2));
+            CHECK(loader->reloadChanged() == 1);
+            model.applyMaterial(std::move(*prepared));
+            CHECK(model.texturesStale());
+            REQUIRE(model.reloadChanged().has_value());
+            CHECK_FALSE(model.texturesStale());
             // Le matériau 1 lui-même changé : ses textures sont à jour.
             writeTexture(texture, 4);
             fs::last_write_time(texture, fs::last_write_time(texture) + std::chrono::seconds(4));

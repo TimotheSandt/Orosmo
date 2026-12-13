@@ -178,6 +178,9 @@ class AnimatedModel
     {
         assets::MaterialData data;
         assets::RenderModel::MaterialChange render;
+        // Les textures liées par le groupe préparé, relues à `prepareMaterial` (revue de #156) : `applyMaterial` les note telles
+        // quelles, une texture rechargée entre les deux laisse donc `texturesStale()` vrai.
+        std::vector<rhi::TextureHandle> textures;
     };
     core::Result<MaterialChange> prepareMaterial(std::size_t index, assets::MaterialData material) const;
     void applyMaterial(MaterialChange change);

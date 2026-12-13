@@ -225,7 +225,13 @@ core::Result<AnimatedModel::MaterialChange> AnimatedModel::prepareMaterial(std::
     {
         return makeError(render.error().code, "AnimatedModel::setMaterial: " + render.error().message);
     }
-    return MaterialChange{.data = std::move(material), .render = std::move(*render)};
+    // Les textures que le groupe préparé lie, notées maintenant : `applyMaterial` ne relit pas les poignées (revue de #156).
+    std::vector<rhi::TextureHandle> textures;
+    for (const auto &map : render->material->desc().maps)
+    {
+        textures.push_back(map ? map->handle() : rhi::TextureHandle{});
+    }
+    return MaterialChange{.data = std::move(material), .render = std::move(*render), .textures = std::move(textures)};
 }
 
 void AnimatedModel::applyMaterial(MaterialChange change)
@@ -237,15 +243,16 @@ void AnimatedModel::applyMaterial(MaterialChange change)
     }
     // Seules les textures de ce matériau sont notées à jour (revue de #156) : un instantané de tout le modèle cacherait une
     // texture rechargée d'un autre matériau, dont le groupe lie encore l'ancienne, et `reloadChanged` ne le referait pas.
-    const auto &maps = change.render.material->desc().maps;
-    const std::size_t first = index * maps.size();
+    // Ce sont les poignées relevées à `prepareMaterial` (celles que lie le groupe préparé), pas celles d'aujourd'hui.
+    const std::size_t count = change.textures.size();
+    const std::size_t first = index * count;
     render_->applyMaterial(std::move(change.render));
     model_.materials[index] = std::move(change.data);
-    if (installedTextures_.size() == render_->materials().size() * maps.size())
+    if (installedTextures_.size() == render_->materials().size() * count)
     {
-        for (std::size_t m = 0; m < maps.size(); ++m)
+        for (std::size_t m = 0; m < count; ++m)
         {
-            installedTextures_[first + m] = maps[m] ? maps[m]->handle() : rhi::TextureHandle{};
+            installedTextures_[first + m] = change.textures[m];
         }
     }
 }
