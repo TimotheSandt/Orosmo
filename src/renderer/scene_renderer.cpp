@@ -2,7 +2,6 @@
 
 #include "orosmo/renderer/blend_mode.hpp"
 #include "orosmo/renderer/image.hpp"
-#include "orosmo/renderer/transparent_feature.hpp"
 #include "orosmo/core/log.hpp"
 
 #include <algorithm>
@@ -927,8 +926,9 @@ core::Result<> SceneRenderer::drawMeshWith(Mesh &mesh, bool wireframe, bool reso
     {
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::drawMesh: the mesh is empty or has no graphics program");
     }
-    // M10 bis L9 (G1101) : en OIT pondéré, un matériau PBR mélangé est accumulé par la TransparentFeature enregistrée (avec ses
-    // dépôts, indépendamment de l'ordre) au lieu d'être dessiné sans tri dans la passe de scène.
+    // M10 bis L9 (G1101) : en OIT pondéré, un matériau PBR mélangé est accumulé par le premier plugin « receveur de transparents »
+    // enregistré (M10 bis L20, `RenderFeature::receivesTransparents` : `TransparentFeature`, avec ses dépôts, indépendamment de
+    // l'ordre) au lieu d'être dessiné sans tri dans la passe de scène.
     if (transparencyMode_ == TransparencyMode::kWeightedBlended && !wireframe && mesh.material() != nullptr &&
         !(replacesMeshProgram() && debugViewProgram_))
     {
@@ -937,10 +937,9 @@ core::Result<> SceneRenderer::drawMeshWith(Mesh &mesh, bool wireframe, bool reso
         {
             for (const auto &feature : features_)
             {
-                if (auto *transparents = dynamic_cast<TransparentFeature *>(feature.get()); transparents != nullptr)
+                if (feature->receivesTransparents())
                 {
-                    auto submitted = transparents->submit(*this, mesh, TransparentMaterial{.mode = blend, .alpha = 1.0f});
-                    return submitted ? core::Result<>{} : core::Result<>{std::unexpected(submitted.error())};
+                    return feature->receiveTransparent(*this, mesh, blend);
                 }
             }
         }

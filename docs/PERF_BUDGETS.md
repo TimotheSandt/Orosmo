@@ -55,7 +55,8 @@ site, « Noyau › Rapport de performance et mémoire du GPU ». La CI écrit au
 | | Vulkan | 28,93 | 39,60 | 28,32 | 710 | 249,2 | scene 22,7, post.ssr.trace 0,9, post.ssr.hiz 0,7 |
 
 « Mémoire RHI » :
-`Device::memoryStats().totalBytes()` à la fin (Vulkan : allocations VMA, alignement compris, plus l'anneau de transfert de
+`Device::memoryStats().totalBytes()` à la fin (depuis M10 bis L20, le rapport donne aussi le pic du total, `memory.peakTotalBytes`,
+non remesuré ici ; Vulkan : allocations VMA, alignement compris, plus l'anneau de transfert de
 4 Mio ; OpenGL : tailles demandées). Répartition : la cible de rendu 1080p et sa profondeur font 23,7 Mio (OpenGL) ou 24,5 Mio
 (Vulkan) dans chaque scène ; `valley` a 11,3 Mio de tampons (terrain) ; `lighting` a 217 à 227 Mio de cibles (atlas d'ombres,
 captures des sondes, réflexions écran, post-traitements) et 12 à 14 Mio de textures. Sous Vulkan, l'usage de tout le

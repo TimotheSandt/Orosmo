@@ -162,6 +162,32 @@ class AnimatedModel
     bool texturesStale() const;
     // Recrée le modèle dessinable et le skinning (même pose, même lecteur), ex. après un changement de textures ou d'ombres.
     core::Result<> rebuild();
+    // M10 bis L20 : matériaux changés sur un modèle déjà fait (verre de l'API simple, `oro::Entity::setTransmission`). `setMaterial`
+    // remplace le matériau `index` du fichier (`model().materials`) : le modèle dessinable reçoit tout de suite le nouveau
+    // (`RenderModel::setMaterial` : mêmes maillages, casters et lightmaps gardés) et une reconstruction (`rebuild`,
+    // `reloadChanged`) le garde, puisqu'il est dans `model()`. Erreurs : indice hors bornes, texture citée inconnue, texture
+    // illisible, variante non compilée ; rien n'a changé. Les maillages sans matériau gardent celui par défaut ; une foule
+    // (`CrowdRenderer`) faite avant garde les anciens (G402).
+    core::Result<> setMaterial(std::size_t index, assets::MaterialData material);
+    // `setMaterial` en deux temps (plusieurs matériaux, ou plusieurs modèles, changés ensemble ou pas du tout) : `prepareMaterial`
+    // vérifie, lit les textures, crée le matériau et compile ses variantes sans rien changer (mêmes erreurs) ; `applyMaterial`
+    // pose ce qui est préparé et ne peut pas échouer. Un `MaterialChange` sert une fois, sur ce modèle, avant un autre
+    // `rebuild`, `reloadChanged` ou `addTexture`. Seules les textures du matériau posé sont notées à jour : une texture rechargée
+    // d'un autre matériau laisse `texturesStale()` vrai.
+    struct MaterialChange
+    {
+        assets::MaterialData data;
+        assets::RenderModel::MaterialChange render;
+        // Les textures liées par le groupe préparé, relues à `prepareMaterial` (revue de #156) : `applyMaterial` les note telles
+        // quelles, une texture rechargée entre les deux laisse donc `texturesStale()` vrai.
+        std::vector<rhi::TextureHandle> textures;
+    };
+    core::Result<MaterialChange> prepareMaterial(std::size_t index, assets::MaterialData material) const;
+    void applyMaterial(MaterialChange change);
+    // Ajoute une image (fichier ou octets encodés) et sa texture au modèle, pour un `TextureRef` d'un matériau donné ensuite à
+    // `setMaterial` ; rend l'indice de la texture. Un fichier déjà ajouté ainsi (même chemin, sans octets) rend sa texture
+    // d'avant : changer de masque plusieurs fois ne fait pas grandir le modèle. Rien n'est lu avant `setMaterial`.
+    int addTexture(assets::ImageData image);
 
     SkinningPath skinningPath() const noexcept { return skinned_ ? SkinningPath::kGpu : SkinningPath::kCpu; }
     const assets::Model &model() const noexcept { return model_; }

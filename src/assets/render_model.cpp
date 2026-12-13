@@ -572,6 +572,75 @@ core::Result<> RenderModel::rebuildMaterials(const renderer::ShadowFeature *shad
     return lightmapDefines_.empty() ? core::Result<>{} : setLightmapDefines(shaders, lightmapDefines_);
 }
 
+core::Result<> RenderModel::setMaterial(std::size_t index, std::shared_ptr<renderer::PbrMaterial> material,
+                                        renderer::PbrShaderCache &shaders)
+{
+    auto change = prepareMaterial(index, std::move(material), shaders);
+    if (!change)
+    {
+        return std::unexpected(change.error());
+    }
+    applyMaterial(std::move(*change));
+    return {};
+}
+
+core::Result<RenderModel::MaterialChange> RenderModel::prepareMaterial(std::size_t index, std::shared_ptr<renderer::PbrMaterial> material,
+                                                                       renderer::PbrShaderCache &shaders) const
+{
+    if (index >= materials_.size() || material == nullptr)
+    {
+        return makeError(ErrorCode::kInvalidArgument,
+                         "RenderModel::setMaterial: no material " + std::to_string(index) + " (or a null one)");
+    }
+    // Variantes d'abord : si l'une ne se compile pas, rien ne change.
+    auto program = shaders.program(material->features(), extraDefines_);
+    if (!program)
+    {
+        return std::unexpected(program.error());
+    }
+    MaterialChange change{.index = index, .material = std::move(material), .program = *program, .lightmapProgram = nullptr};
+    if (!lightmapDefines_.empty())
+    {
+        std::vector<renderer::Define> all = extraDefines_;
+        all.insert(all.end(), lightmapDefines_.begin(), lightmapDefines_.end());
+        auto withLightmap = shaders.program(change.material->features(), all);
+        if (!withLightmap)
+        {
+            return std::unexpected(withLightmap.error());
+        }
+        change.lightmapProgram = *withLightmap;
+    }
+    return change;
+}
+
+void RenderModel::applyMaterial(MaterialChange change)
+{
+    if (change.index >= materials_.size() || change.material == nullptr || change.program == nullptr)
+    {
+        return; // pas préparé par `prepareMaterial`
+    }
+    const renderer::BlendMode blend = change.material->blend();
+    const bool blended = blend == renderer::BlendMode::kBlend || blend == renderer::BlendMode::kPremultiplied;
+    for (std::size_t m = 0; m < meshes_.size(); ++m)
+    {
+        if (meshMaterials_[m] != change.index)
+        {
+            continue;
+        }
+        renderer::Mesh &mesh = *meshes_[m];
+        mesh.setProgram(change.program);
+        mesh.setMaterial(blended ? change.material : nullptr); // comme `create` : posé pour un mélangé seulement (G1101, G1165)
+        mesh.setMaterialGroup(change.material->group());
+        mesh.setAovMaterial({blend, mesh.aovMaterial().request});
+        mesh.setCullMode(change.material->doubleSided() ? rhi::CullMode::kNone : rhi::CullMode::kBack);
+        if (change.lightmapProgram != nullptr && mesh.hasLightmapUvs())
+        {
+            mesh.setLightmapProgram(change.lightmapProgram);
+        }
+    }
+    materials_[change.index] = std::move(change.material);
+}
+
 core::Result<> RenderModel::setLightmapDefines(renderer::PbrShaderCache &shaders, std::vector<renderer::Define> defines)
 {
     lightmapDefines_ = std::move(defines);

@@ -131,7 +131,8 @@ Blender, *Device : GPU Compute*) :
 
 ```cpp
 game.enableBakedLighting();
-game.lightmapSettings().lightmapper = orosmo::renderer::Lightmapper::kGpu;   // kCpu (défaut), kGpu ou kAuto
+game.setLightmapper(Lightmapper::Gpu);   // Cpu (défaut), Gpu ou Auto : API simple, depuis M10 bis L20
+// ou, à la main : game.lightmapSettings().lightmapper = orosmo::renderer::Lightmapper::kGpu;
 ```
 
 ou, sans toucher au code, à la cuisson : `orosmo bake --lightmapper gpu` (ou `--bake-lighting --lightmapper gpu` donné au jeu ;

@@ -148,9 +148,38 @@ pose le mode de fusion de son pipeline. Il n'est alors pas trié (ordre des `dra
 
 Avec l'OIT pondéré (`setTransparencyMode(kWeightedBlended)`) et une `TransparentFeature` ajoutée au renderer, un tel maillage
 (matériau PBR posé par `mesh.setMaterial`, mode `kBlend` ou `kPremultiplied`) n'est plus dessiné dans la passe de scène :
-`drawMesh` le confie à la première `TransparentFeature`, qui l'accumule avec ses propres dépôts (variante `OROSMO_OIT` du
-shader PBR). En mode trié, ou sans `TransparentFeature`, rien ne change. Les verres (matériaux transmissifs) restent dans
-leur passe à eux, triés de l'arrière vers l'avant.
+`drawMesh` le confie au premier plugin **receveur de transparents** (*transparent receiver*, depuis M10 bis L20) :
+`TransparentFeature` en est un, et l'accumule avec ses propres dépôts (variante `OROSMO_OIT` du shader PBR). En mode trié, ou
+sans receveur, rien ne change. Les verres (matériaux transmissifs) restent dans leur passe à eux, triés de l'arrière vers
+l'avant.
+
+Un plugin à soi devient receveur en répondant vrai à `receivesTransparents()` et en écrivant `receiveTransparent` ; le
+renderer ne connaît pas sa classe. Attention : `drawMesh` appelle le receveur **avant** le `prepareTransform` habituel du
+maillage. Le receveur lit donc lui-même `scene.sceneDrawInfo()`, appelle `mesh.prepareTransform(info->cameraOrigin)` puis
+`scene.recordModelSlice(mesh)`, et vérifie chaque résultat (comme `TransparentFeature::submit`) :
+
+```cpp
+struct MesTransparents final : rd::RenderFeature
+{
+    std::string name() const override { return "mes-transparents"; }
+    orosmo::core::Result<> declarePasses(rd::RenderGraphBuilder &builder) override;
+    bool receivesTransparents() const noexcept override { return true; }
+    orosmo::core::Result<> receiveTransparent(rd::SceneRenderer &scene, rd::Mesh &mesh, rd::BlendMode mode) override
+    {
+        auto info = scene.sceneDrawInfo();
+        if (!info)
+            return std::unexpected(info.error());
+        // la tranche de l'image porte le bloc de transformation au GPU : à préparer avant de l'enregistrer
+        if (auto prepared = mesh.prepareTransform(info->cameraOrigin); !prepared)
+            return std::unexpected(prepared.error());
+        auto slice = scene.recordModelSlice(mesh);
+        if (!slice)
+            return std::unexpected(slice.error());
+        // garder `mesh` (sa géométrie, son matériau) et `*slice` (sa transformation) pour ses passes
+        return {};
+    }
+};
+```
 
 Par défaut un transparent n'écrit aucune sortie auxiliaire (AOV : normales, identifiant, mouvement). Le deuxième champ de
 `AovMaterial` les demande explicitement, par exemple pour la sélection à la souris :

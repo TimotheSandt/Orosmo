@@ -16,7 +16,8 @@
 // M10 bis L9 (G1101) : un maillage à matériau PBR (`Mesh::material()`) garde son programme PBR (variante de `mesh_pbr.frag`,
 // avec OROSMO_OIT pour l'accumulation) et son groupe 1 ; son opacité est celle de son matériau (alpha de la couleur de base),
 // `TransparentMaterial::alpha` et `cutoff` ne s'appliquent qu'aux maillages de `mesh.frag`. `SceneRenderer::drawMesh` y confie
-// les matériaux PBR mélangés quand l'OIT pondéré est actif.
+// les matériaux PBR mélangés quand l'OIT pondéré est actif (M10 bis L20 : par `receiveTransparent`, le plugin étant un « receveur
+// de transparents », `RenderFeature::receivesTransparents`).
 // Limites : kTransmission déposé ici se compose comme kBlend (la réfraction est faite par la passe « transmission » de
 // `SceneRenderer`, pour les matériaux PBR transmissifs dessinés par `drawMesh`, REN-38) ; kMaskA2C se comporte comme kMask (le RHI
 // n'a ni MSAA ni alpha-to-coverage) ; le seuil et l'opacité sont par objet, pas par texel.
@@ -93,6 +94,10 @@ class TransparentFeature final : public RenderFeature
     // A61 C : la passe n'existe que si des objets sont déposés ; elle lit les dépôts de l'image à l'exécution.
     std::optional<std::uint64_t> passSignature() const override;
     void frameEnded() noexcept override;
+    // M10 bis L20 (A153 point 4) : receveur de transparents (`RenderFeature::receivesTransparents`) : `receiveTransparent` dépose le
+    // maillage (`submit`) avec `TransparentMaterial{.mode = mode, .alpha = 1}` (l'opacité d'un matériau PBR est la sienne).
+    bool receivesTransparents() const noexcept override { return true; }
+    core::Result<> receiveTransparent(SceneRenderer &scene, Mesh &mesh, BlendMode mode) override;
 
     // REN-40 : organisation de l'accumulation de l'OIT. kAuto (défaut) : une passe avec `Capabilities::independentBlend`, deux
     // sinon ; kTwoPasses : toujours deux (test du repli, mesure) ; kSinglePass sans independentBlend : deux (oitPassesFor). Lu au

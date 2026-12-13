@@ -302,6 +302,42 @@ TEST_SUITE("app/simple")
     }
 }
 
+TEST_SUITE("app/simple")
+{
+    TEST_CASE("M10bis-L20 Game::setLightmapper (A155 point 6) : oro::Lightmapper Cpu, Gpu, Auto set lightmapSettings().lightmapper, "
+              "kept by a later enableBakedLighting, also when written by hand (review of #156) ; the CPU stays the default")
+    {
+        Game game(app::ApplicationSettings{});
+        CHECK((game.lightmapper() == Lightmapper::Cpu)); // le défaut (A155 point 1)
+        CHECK((game.lightmapSettings().lightmapper == rd::Lightmapper::kCpu));
+        CHECK(&game.setLightmapper(Lightmapper::Gpu) == &game); // s'enchaîne, comme les autres réglages du jeu
+        CHECK((game.lightmapSettings().lightmapper == rd::Lightmapper::kGpu));
+        CHECK((game.lightmapper() == Lightmapper::Gpu));
+        game.enableBakedLighting(BakedLightingQuality::High); // la qualité refait les réglages, pas le traceur choisi
+        CHECK((game.lightmapSettings().lightmapper == rd::Lightmapper::kGpu));
+        CHECK(game.lightmapSettings().bounces == 3);
+        game.setLightmapper(Lightmapper::Auto);
+        CHECK((game.lightmapSettings().lightmapper == rd::Lightmapper::kAuto));
+        CHECK((game.lightmapper() == Lightmapper::Auto));
+        game.setLightmapper(Lightmapper::Cpu);
+        CHECK((game.lightmapSettings().lightmapper == rd::Lightmapper::kCpu));
+        // Le champ réglé à la main (l'autre façon documentée) se lit aussi par `lightmapper()` et n'est pas écrasé par un
+        // `enableBakedLighting` appelé après (revue de #156) ; sans réglage, `enableBakedLighting` laisse le CPU.
+        Game other(app::ApplicationSettings{});
+        other.lightmapSettings().lightmapper = rd::Lightmapper::kGpu;
+        CHECK((other.lightmapper() == Lightmapper::Gpu));
+        other.enableBakedLighting(BakedLightingQuality::High);
+        CHECK((other.lightmapSettings().lightmapper == rd::Lightmapper::kGpu));
+        CHECK(other.lightmapSettings().bounces == 3);
+        other.lightmapSettings().lightmapper = rd::Lightmapper::kAuto;
+        other.enableBakedLighting();
+        CHECK((other.lightmapSettings().lightmapper == rd::Lightmapper::kAuto));
+        Game plain(app::ApplicationSettings{});
+        plain.enableBakedLighting();
+        CHECK((plain.lightmapSettings().lightmapper == rd::Lightmapper::kCpu));
+    }
+}
+
 TEST_SUITE("app/simple/gpu")
 {
     TEST_CASE("M10-L7c7 setContributeGI : a mesh of its own with lightmap UVs, drawn alone, Shadow::Static implied unless the object or "
