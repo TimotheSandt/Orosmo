@@ -11,6 +11,7 @@
 #include "support/temp_dir.hpp"
 #include "support/test_support.hpp"
 
+#include <orosmo/anim/animated_model.hpp>
 #include <orosmo/assets/asset_build.hpp>
 #include <orosmo/assets/model.hpp>
 #include <orosmo/core/log.hpp>
@@ -593,6 +594,163 @@ TEST_SUITE("app/simple/gpu")
                 },
                 0);
             CHECK(warnings("only the shapes and models") + warnings("finite numbers") + warnings("setTransmissionTexture: ") == before + 4);
+        }
+    }
+
+    // Revue de la PR #156 : le masque retiré ne change ni le facteur ni le volume ; après `setTransmission(0)`, un masque garde le 0 ;
+    // le même masque n'est ajouté qu'une fois au modèle ; une image illisible est refusée avant tout changement, sur tous les
+    // matériaux (modèle à deux matériaux).
+    TEST_CASE("M10bis-L20 glass of the simple API (review of #156): taking the mask off keeps the factor, a mask after "
+              "setTransmission(0) keeps 0, one texture per mask file, a refused mask changes no material")
+    {
+        REQUIRE_GPU_ALLOWED();
+        tests::TempDir dir{"m10bis_l20_review"};
+        const std::filesystem::path root = dir.path / "assets";
+        std::filesystem::create_directories(root / "props");
+        REQUIRE(orosmo::assets::saveGltf(blueBall(), root / "props" / "ball.glb").has_value());
+        // La même boule en deux matériaux : l'hémisphère du haut (0) et celui du bas (1, la même couleur).
+        orosmo::assets::Model halves = blueBall();
+        {
+            orosmo::assets::MeshPrimitive bottom = halves.meshes[0].primitives[0];
+            const std::size_t half = (halves.meshes[0].primitives[0].indices.size() / 6 / 2) * 6;
+            auto &top = halves.meshes[0].primitives[0].indices;
+            bottom.indices.assign(top.begin() + static_cast<std::ptrdiff_t>(half), top.end());
+            top.resize(half);
+            bottom.material = 1;
+            halves.meshes[0].primitives.push_back(std::move(bottom));
+            halves.materials.push_back(halves.materials[0]);
+        }
+        REQUIRE(orosmo::assets::saveGltf(halves, root / "props" / "halves.glb").has_value());
+        orosmo::renderer::Image stripes;
+        stripes.width = stripes.height = 64;
+        for (std::uint32_t y = 0; y < 64; ++y)
+            for (std::uint32_t x = 0; x < 64; ++x)
+            {
+                const bool on = (x / 4) % 2 == 0;
+                stripes.rgba.insert(stripes.rgba.end(),
+                                    {std::uint8_t(on ? 240 : 20), std::uint8_t(on ? 200 : 40), std::uint8_t(on ? 40 : 160), 255});
+            }
+        REQUIRE(orosmo::renderer::savePng(stripes, root / "props" / "stripes.png").has_value());
+        const auto flat = [](std::uint8_t v) {
+            orosmo::renderer::Image image;
+            image.width = image.height = 4;
+            for (int i = 0; i < 16; ++i)
+                image.rgba.insert(image.rgba.end(), {v, v, v, 255});
+            return image;
+        };
+        REQUIRE(orosmo::renderer::savePng(flat(255), root / "props" / "white.png").has_value());
+        REQUIRE(orosmo::renderer::savePng(flat(0), root / "props" / "black.png").has_value());
+        const std::string white = (root / "props" / "white.png").string(), black = (root / "props" / "black.png").string();
+        const std::string ballFile = (root / "props" / "ball.glb").string(), halvesFile = (root / "props" / "halves.glb").string();
+        std::ofstream(root / "props" / "floor.object.json", std::ios::binary)
+            << R"({"version":1,"shape":"plane","scale":[3,3,3],"material":{"texture":"stripes.png"}})";
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            const std::string api(rhi::toString(backend));
+            CAPTURE(api);
+            // `check` lit le modèle fait (nul pour une forme) après la première image.
+            const auto shoot = [&](const std::string &name, const std::function<Entity(ProbeL8 &)> &make, std::uint32_t transmissive,
+                                   const std::function<void(const orosmo::anim::AnimatedModel &)> &check = {}) {
+                DrivenL8 h(backend);
+                h.game.setAssetFiles(AssetFiles::Sources).setAssetDirectory(root);
+                Entity made{};
+                h.game.data<StepsL8>().start = [&](Scene &scene) {
+                    ProbeL8 &s = static_cast<ProbeL8 &>(scene);
+                    s.placeCamera({0.0f, 1.8f, 0.5f}, {0.0f, 0.0f, 0.0f});
+                    s.sunLight({-0.3f, -1.0f, -0.4f});
+                    s.ambientLight(0.3f);
+                    REQUIRE(s.object("props/floor").exists());
+                    made = make(s);
+                    made.setPosition({0.0, 0.35, 0.0});
+                    made.setScale(0.5f);
+                };
+                h.start();
+                REQUIRE(h.game.error().empty());
+                REQUIRE(made.exists());
+                auto image = h.picture();
+                dump(image, api + "-l20-review-" + name);
+                CHECK(h.application->device().validationErrorCount() == 0);
+                CHECK(h.application->scene().transmissionDrawCount() == transmissive);
+                if (check)
+                {
+                    const auto *component = std::as_const(h.application->world()).get(made, h.application->components().animatedModel);
+                    REQUIRE(component != nullptr);
+                    const orosmo::anim::AnimatedModel *model = h.application->animatedModel(component->model);
+                    REQUIRE(model != nullptr);
+                    check(*model);
+                }
+                return image;
+            };
+            const auto sphere = [](ProbeL8 &s) { return s.sphere({.color = Color::white}); };
+            // (d) Forme : après `setTransmission(0)`, un masque (puis son retrait) garde le 0 : pas de verre.
+            const auto zero = shoot("zero", [&](ProbeL8 &s) { return sphere(s).setTransmission(0.0f); }, 0);
+            const auto zeroMask =
+                shoot("zero-mask", [&](ProbeL8 &s) { return sphere(s).setTransmission(0.0f).setTransmissionTexture(white); }, 0);
+            const auto zeroOff = shoot(
+                "zero-mask-off",
+                [&](ProbeL8 &s) { return sphere(s).setTransmission(0.0f).setTransmissionTexture(white).setTransmissionTexture(""); }, 0);
+            CHECK(difference(zeroMask, zero) == 0);
+            CHECK(difference(zeroOff, zero) == 0);
+            // Retirer un masque jamais posé d'une forme ordinaire : rien ne change.
+            const auto plain = shoot("plain", sphere, 0);
+            CHECK(difference(shoot("plain-off", [&](ProbeL8 &s) { return sphere(s).setTransmissionTexture(""); }, 0), plain) == 0);
+            // (d) Modèle : un volume puis le retrait d'un masque ne font pas de verre (avant la revue : facteur 1) ; un masque après
+            // `setTransmission(0)` non plus.
+            const std::size_t ownTextures = blueBall().textures.size();
+            const auto ball = shoot("ball", [&](ProbeL8 &s) { return s.model(ballFile); }, 0);
+            const auto ballOff = shoot(
+                "ball-volume-off", [&](ProbeL8 &s) { return s.model(ballFile).setVolume(0.4f).setTransmissionTexture(""); }, 0,
+                [&](const orosmo::anim::AnimatedModel &model) {
+                    REQUIRE(model.model().materials[0].transmission.has_value() == false);
+                    CHECK(model.model().textures.size() == ownTextures);
+                });
+            CHECK(difference(ballOff, ball) == 0);
+            const auto ballZero = shoot(
+                "ball-zero-mask", [&](ProbeL8 &s) { return s.model(ballFile).setTransmission(0.0f).setTransmissionTexture(white); }, 0,
+                [](const orosmo::anim::AnimatedModel &model) {
+                    REQUIRE(model.model().materials[0].transmission.has_value());
+                    CHECK(model.model().materials[0].transmission->factor == 0.0f);
+                    CHECK(model.model().materials[0].transmission->texture.valid());
+                });
+            CHECK(difference(ballZero, ball) == 0);
+            // (c) Masques alternés : une texture par fichier, pas plus.
+            const auto glassBall =
+                shoot("ball-glass", [&](ProbeL8 &s) { return s.model(ballFile).setTransmission(1.0f).setVolume(0.4f); }, 1);
+            const auto alternated = shoot(
+                "ball-alternated",
+                [&](ProbeL8 &s) {
+                    Entity e = s.model(ballFile).setTransmission(1.0f).setVolume(0.4f);
+                    for (int i = 0; i < 3; ++i)
+                        e.setTransmissionTexture(black).setTransmissionTexture(white);
+                    return e;
+                },
+                1, [&](const orosmo::anim::AnimatedModel &model) { CHECK(model.model().textures.size() == ownTextures + 2); });
+            CHECK(difference(alternated, glassBall) <= 1); // le dernier masque, blanc : le verre sans masque
+            // (e) Deux matériaux en verre, puis une image illisible : refusée avant tout changement (les deux matériaux, aucune
+            // texture ajoutée), l'image est celle du verre.
+            const auto halvesGlass =
+                shoot("halves-glass", [&](ProbeL8 &s) { return s.model(halvesFile).setTransmission(1.0f).setVolume(0.4f); }, 2);
+            const auto halvesRefused = shoot(
+                "halves-refused",
+                [&](ProbeL8 &s) {
+                    return s.model(halvesFile)
+                        .setTransmission(1.0f)
+                        .setVolume(0.4f)
+                        .setTransmissionTexture((root / "missing.png").string());
+                },
+                2,
+                [&](const orosmo::anim::AnimatedModel &model) {
+                    REQUIRE(model.model().materials.size() == 2);
+                    for (const auto &material : model.model().materials)
+                    {
+                        REQUIRE(material.transmission.has_value());
+                        CHECK(material.transmission->factor == 1.0f);
+                        CHECK_FALSE(material.transmission->texture.valid());
+                    }
+                    CHECK(model.model().textures.size() == ownTextures);
+                });
+            CHECK(difference(halvesRefused, halvesGlass) == 0);
+            CHECK(difference(halvesGlass, ball) > 20);
         }
     }
 

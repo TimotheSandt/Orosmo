@@ -609,8 +609,10 @@ class Entity : public orosmo::scene::Entity
     Entity setVolume(float thickness, Color attenuationColor = {1.0f, 1.0f, 1.0f}, float attenuationDistance = 0.0f) const;
     // A mask laid over the transmission (glTF's transmissionTexture, its red channel, multiplied by the factor) : black, opaque ;
     // white, as `setTransmission` says. An image of the project (PNG, JPEG, KTX2 ; relative paths : from the program, then its
-    // resources), read as data (not sRGB), on the object's UV. Without `setTransmission` before, the factor becomes 1 (the mask alone
-    // decides). Empty path : the mask is taken off. A model's own transmission map (glTF) is replaced ; its thickness map, in the
+    // resources), read as data (not sRGB), on the object's UV. Without `setTransmission` before, a factor of 0 becomes 1 (the mask
+    // alone decides) ; after it, even `setTransmission(0)`, the factor stays. Empty path : the mask is taken off (factor and volume
+    // unchanged). The same file twice is read once. A file that cannot be read, or a material that cannot be made : refused, nothing
+    // changed on any material. A model's own transmission map (glTF) is replaced ; its thickness map, in the
     // green channel of the same file, is no longer read (one binding for both, G1162).
     Entity setTransmissionTexture(const std::string &path) const;
 

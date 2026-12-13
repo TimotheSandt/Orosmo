@@ -202,6 +202,7 @@ struct Scene::Owned
     std::map<std::uint64_t, bool> inactive;
     std::map<std::uint64_t, bool> activeAsked; // API-34 : `setActive` on an object that waits (API-32), until it arrives
     std::set<std::uint64_t> glowAlone;          // API-40 : shapes drawn alone because they glow (back with the others after)
+    std::set<std::uint64_t> transmissionSet;    // M10 bis L20 : `setTransmission` called (a mask then keeps its factor, even 0)
     // M10 L7c-7 : shapes that contribute to the baked lighting (`setContributeGI`) : a mesh of their own, with lightmap UVs, and
     // whether they were drawn instanced before (given back when they no longer contribute).
     struct Lightmapped
@@ -3087,6 +3088,7 @@ void Scene::forget(Entity entity)
     owned_->inactive.erase(keyOf(entity)); // API-34
     owned_->activeAsked.erase(keyOf(entity));
     owned_->glowAlone.erase(keyOf(entity)); // API-40
+    owned_->transmissionSet.erase(keyOf(entity)); // M10 bis L20
     owned_->plays.forget(keyOf(entity)); // API-39 : its `onEnd` is told `Stopped`
     dropDetails(entity);
     owned_->shadows.erase(keyOf(entity));
@@ -3516,25 +3518,51 @@ bool Scene::applyGlass(Entity object, const Glass &glass, const char *call)
     scn::World &world = app().world();
     const std::uint64_t key = keyOf(object);
     const std::filesystem::path maskFile = glass.mask && !glass.mask->empty() ? assetPath(app(), *glass.mask) : std::filesystem::path{};
-    // A model : each material of its file (and of its levels), changed in the model itself, so that a rebuild keeps it.
-    if (std::as_const(world).get(object, app().components().animatedModel) != nullptr)
+    // A mask (not an empty path) without `setTransmission` before : the factor becomes 1 where it was 0, the mask alone decides.
+    // After `setTransmission`, even 0, the factor stays ; taking the mask off changes neither the factor nor the volume.
+    const bool maskAloneDecides = !maskFile.empty() && !owned_->transmissionSet.contains(key);
+    const bool isModel = std::as_const(world).get(object, app().components().animatedModel) != nullptr;
+    if (isModel && !owned_->models.contains(key))
     {
-        const auto base = owned_->models.find(key);
-        if (base == owned_->models.end())
+        LOG_WARNING(call, ": this model was not made by this scene (nothing changed)");
+        return false;
+    }
+    // The mask file read first (cache of the textures, role « data », as glTF's transmissionTexture) : a file that cannot be read
+    // is refused before anything changes.
+    std::shared_ptr<const rd::Texture> mask;
+    if (!maskFile.empty())
+    {
+        auto loader = app().modelLoader();
+        if (!loader)
         {
-            LOG_WARNING(call, ": this model was not made by this scene (nothing changed)");
+            LOG_WARNING(call, ": ", loader.error().message, " (nothing changed)");
             return false;
         }
-        std::vector<Owned::ModelHandle> handles{base->second};
+        as::TextureRequest request;
+        request.role = as::TextureRole::kData;
+        auto loaded = (*loader)->textures().load(maskFile, request);
+        if (!loaded)
+        {
+            LOG_WARNING(call, ": ", *glass.mask, ": ", loaded.error().message, " (nothing changed)");
+            return false;
+        }
+        mask = *loaded;
+    }
+    // A model : each material of its file (and of its levels), changed in the model itself, so that a rebuild keeps it. Every
+    // change is prepared first (textures read, materials made, variants compiled), then all are applied : refused, nothing changed.
+    if (isModel)
+    {
+        std::vector<Owned::ModelHandle> handles{owned_->models.at(key)};
         if (const auto details = owned_->details.find(key); details != owned_->details.end())
             for (const Owned::Level &level : details->second.drawn)
                 handles.push_back(level.model);
-        bool any = false;
+        std::vector<std::pair<orosmo::anim::AnimatedModel *, orosmo::anim::AnimatedModel::MaterialChange>> changes;
         for (const Owned::ModelHandle handle : handles)
         {
             orosmo::anim::AnimatedModel *model = app().animatedModel(handle);
             if (model == nullptr || model->model().materials.empty())
                 continue;
+            // The same file gives the texture added before (`addTexture`) : changing masks does not make the model grow.
             const int texture =
                 maskFile.empty() ? -1 : model->addTexture({.name = *glass.mask, .path = maskFile, .encoded = {}, .mimeType = {}});
             for (std::size_t i = 0; i < model->model().materials.size(); ++i)
@@ -3556,10 +3584,10 @@ bool Scene::applyGlass(Entity object, const Glass &glass, const char *call)
                     v.attenuationDistance = glass.volume->distance;
                     material.volume = v;
                 }
-                if (glass.mask)
+                if (glass.mask && (texture >= 0 || material.transmission))
                 {
                     as::TransmissionData t = material.transmission.value_or(as::TransmissionData{});
-                    if (t.factor <= 0.0f)
+                    if (maskAloneDecides && t.factor <= 0.0f)
                         t.factor = 1.0f; // the mask alone decides
                     t.texture = texture >= 0 ? as::TextureRef{.texture = texture} : as::TextureRef{};
                     if (t.texture.valid() && material.volume && material.volume->thicknessTexture.valid() &&
@@ -3568,17 +3596,23 @@ bool Scene::applyGlass(Entity object, const Glass &glass, const char *call)
                                     "longer read (one binding for both, G1162)");
                     material.transmission = t;
                 }
-                if (auto set = model->setMaterial(i, std::move(material)); !set)
+                auto prepared = model->prepareMaterial(i, std::move(material));
+                if (!prepared)
                 {
-                    LOG_WARNING(call, ": ", set.error().message);
+                    LOG_WARNING(call, ": ", prepared.error().message, " (nothing changed)");
                     return false;
                 }
-                any = true;
+                changes.emplace_back(model, std::move(*prepared));
             }
         }
-        if (!any)
+        if (changes.empty())
+        {
             LOG_WARNING(call, ": this model has no material of its own (nothing changed)");
-        return any;
+            return false;
+        }
+        for (auto &[model, change] : changes)
+            model->applyMaterial(std::move(change));
+        return true;
     }
     app::MeshRenderer *renderer = world.get(object, app().components().mesh);
     Owned &o = *owned_;
@@ -3594,26 +3628,7 @@ bool Scene::applyGlass(Entity object, const Glass &glass, const char *call)
         LOG_WARNING(call, ": a shape that contributes to the lightmaps (setContributeGI) : refused, call it before (nothing changed)");
         return false;
     }
-    std::shared_ptr<const rd::Texture> mask;
-    if (!maskFile.empty())
-    {
-        auto loader = app().modelLoader();
-        if (!loader)
-        {
-            LOG_WARNING(call, ": ", loader.error().message);
-            return false;
-        }
-        as::TextureRequest request;
-        request.role = as::TextureRole::kData; // as glTF's transmissionTexture : the same entry of the cache
-        auto loaded = (*loader)->textures().load(maskFile, request);
-        if (!loaded)
-        {
-            LOG_WARNING(call, ": ", *glass.mask, ": ", loaded.error().message, " (nothing changed)");
-            return false;
-        }
-        mask = *loaded;
-    }
-    const auto glassy = [&glass, &mask](rd::PbrMaterialDesc desc) {
+    const auto glassy = [&glass, &mask, maskAloneDecides](rd::PbrMaterialDesc desc) {
         if (glass.factor)
             desc.params.transmission = *glass.factor;
         if (glass.ior)
@@ -3626,7 +3641,7 @@ bool Scene::applyGlass(Entity object, const Glass &glass, const char *call)
         }
         if (glass.mask)
         {
-            if (desc.params.transmission <= 0.0f)
+            if (maskAloneDecides && desc.params.transmission <= 0.0f)
                 desc.params.transmission = 1.0f; // the mask alone decides
             desc.maps[static_cast<std::size_t>(rd::PbrMap::kTransmission)] = mask;
         }
@@ -3653,6 +3668,9 @@ bool Scene::applyGlass(Entity object, const Glass &glass, const char *call)
         return true;
     }
     // A plain cube, sphere or plane (instanced or alone) : a PBR mesh of its own, at its size and colour, as a textured shape.
+    // Taking off a mask it never had changes nothing.
+    if (glass.mask && glass.mask->empty() && !glass.factor && !glass.ior && !glass.volume)
+        return true;
     const Owned::Key plainKey = plain->second;
     const int kind = std::get<0>(plainKey);
     const Vec3 size{std::get<1>(plainKey), std::get<2>(plainKey), std::get<3>(plainKey)};
@@ -3703,7 +3721,8 @@ void Scene::setTransmission(Entity object, float factor, float ior)
     Glass glass;
     glass.factor = std::clamp(factor, 0.0f, 1.0f);
     glass.ior = std::max(ior, 1.0f);
-    (void)applyGlass(object, glass, "setTransmission");
+    if (applyGlass(object, glass, "setTransmission"))
+        owned_->transmissionSet.insert(keyOf(object)); // a mask set after keeps this factor, even 0
 }
 
 void Scene::setVolume(Entity object, float thickness, Color attenuationColor, float attenuationDistance)
