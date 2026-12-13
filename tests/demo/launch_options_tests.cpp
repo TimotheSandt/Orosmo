@@ -303,6 +303,27 @@ TEST_SUITE("Demo launch options")
         Assert(!demo::parseLaunchOptions(3, bad).has_value(), "An unknown --soft-shadows value is refused");
     }
 
+    TEST_CASE("launch options parse --contact-shadows and --cascade-blend; both off by default (M10 bis L11)")
+    {
+        const char *none[] = {"Orosmo"};
+        Assert(!demo::parseLaunchOptions(1, none)->contactShadows, "No contact shadows by default");
+        AssertEqual(demo::parseLaunchOptions(1, none)->cascadeBlend, 0.0f, "No cascade blending by default");
+        const char *on[] = {"Orosmo", "--contact-shadows", "on", "--cascade-blend", "0.1"};
+        const auto parsed = demo::parseLaunchOptions(5, on);
+        Assert(parsed.has_value() && parsed->contactShadows, "--contact-shadows on");
+        Assert(parsed.has_value() && parsed->cascadeBlend == 0.1f, "--cascade-blend 0.1");
+        const char *off[] = {"Orosmo", "--contact-shadows=OFF", "--cascade-blend=0.5"};
+        Assert(!demo::parseLaunchOptions(3, off)->contactShadows, "--contact-shadows=OFF (case ignored)");
+        AssertEqual(demo::parseLaunchOptions(3, off)->cascadeBlend, 0.5f, "--cascade-blend=0.5 (upper bound)");
+        for (const char *value : {"maybe", "0.6", "-0.1", "0.1x", "nan", " 0.1", "0x1p-3", "+0.1"})
+        {
+            const char *bad[] = {"Orosmo", "--cascade-blend", value};
+            Assert(!demo::parseLaunchOptions(3, bad).has_value(), std::string("--cascade-blend ") + value + " is refused");
+        }
+        const char *badContact[] = {"Orosmo", "--contact-shadows", "maybe"};
+        Assert(!demo::parseLaunchOptions(3, badContact).has_value(), "An unknown --contact-shadows value is refused");
+    }
+
     TEST_CASE("launch options parse --scene lighting and its effects on|off; each one on by default (M10 L9)")
     {
         const char *none[] = {"Orosmo"};
@@ -323,7 +344,7 @@ TEST_SUITE("Demo launch options")
         Assert(!all.bakedLighting, "Baked lighting off by default (it needs a bake)");
         AssertEqual(demo::describeLightingEffects(all),
                     std::string("point-shadows on, area-lights on, ssr on, soft-shadows on, emissive-lighting on, gi on, baked-lighting off, "
-                                "dedicated-shadows on"),
+                                "dedicated-shadows on, gi-volumes off, gi-cascades off"),
                     "describeLightingEffects");
 
         // Chaque option éteint son effet seul ; la forme « = » et la casse sont acceptées.
@@ -359,6 +380,30 @@ TEST_SUITE("Demo launch options")
         const auto baking = demo::parseLaunchOptions(5, bake);
         REQUIRE(baking.has_value());
         Assert(baking->bakeLighting && baking->headless, "--bake-lighting --headless");
+        Assert(!baking->lightmapper.has_value(), "no --lightmapper: the simple API's (CPU)");
+        // M10 bis L14 : --lightmapper cpu|gpu|auto, avec --bake-lighting seulement.
+        const char *bakeGpu[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--lightmapper", "GPU"};
+        const auto bakingGpu = demo::parseLaunchOptions(6, bakeGpu);
+        REQUIRE(bakingGpu.has_value());
+        Assert(bakingGpu->lightmapper == orosmo::renderer::Lightmapper::kGpu, "--lightmapper GPU");
+        const char *bakeAuto[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--lightmapper=auto"};
+        Assert(demo::parseLaunchOptions(5, bakeAuto)->lightmapper == orosmo::renderer::Lightmapper::kAuto, "--lightmapper=auto");
+        const char *badLightmapper[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--lightmapper", "cuda"};
+        Assert(!demo::parseLaunchOptions(6, badLightmapper).has_value(), "--lightmapper cuda is refused");
+        // Revue de la PR #152 : comme les autres options de la scène lighting, la scène d'abord (message qui la nomme), puis
+        // --bake-lighting.
+        const char *lightmapperWithoutBake[] = {"Orosmo", "--scene", "lighting", "--lightmapper", "gpu"};
+        AssertEqual(demo::parseLaunchOptions(5, lightmapperWithoutBake).error().message,
+                    std::string("--lightmapper chooses the lightmap baker: it requires --bake-lighting"), "--lightmapper requires --bake-lighting");
+        const char *lightmapperWithoutScene[] = {"Orosmo", "--lightmapper", "cpu"};
+        AssertEqual(demo::parseLaunchOptions(3, lightmapperWithoutScene).error().message, std::string("--lightmapper requires --scene lighting"),
+                    "--lightmapper alone requires --scene lighting");
+        const char *bakeLightmapperWithoutScene[] = {"Orosmo", "--bake-lighting", "--lightmapper", "gpu"};
+        AssertEqual(demo::parseLaunchOptions(4, bakeLightmapperWithoutScene).error().message,
+                    std::string("--lightmapper requires --scene lighting"), "--bake-lighting --lightmapper requires --scene lighting");
+        const char *lightmapperOtherScene[] = {"Orosmo", "--scene", "mixed", "--bake-lighting", "--lightmapper", "gpu"};
+        AssertEqual(demo::parseLaunchOptions(6, lightmapperOtherScene).error().message, std::string("--lightmapper requires --scene lighting"),
+                    "--lightmapper refused with another scene");
 
         // Les options de la scène exigent la scène ; --soft-shadows reste une option de la cour (éteinte par défaut).
         const char *withoutScene[] = {"Orosmo", "--ssr", "off"};
@@ -385,6 +430,10 @@ TEST_SUITE("Demo launch options")
             {{"Orosmo", "--scene", "lighting", "--freeze-frustum", "--headless"}, "--freeze-frustum"},
             {{"Orosmo", "--scene", "lighting", "--lighting", "forwardplus"}, "--lighting"},
             {{"Orosmo", "--scene", "lighting", "--shadows", "off"}, "--shadows off"},
+            {{"Orosmo", "--scene", "lighting", "--contact-shadows", "on"}, "--contact-shadows"},
+            {{"Orosmo", "--scene", "lighting", "--cascade-blend", "0.1"}, "--cascade-blend"},
+            {{"Orosmo", "--scene", "lighting", "--upscale", "fsr1"}, "--upscale"},
+            {{"Orosmo", "--scene", "lighting", "--render-scale", "0.5"}, "--render-scale"},
             {{"Orosmo", "--scene", "lighting", "--fps-limit", "30"}, "--fps-limit"},
         };
         for (const auto &[args, flag] : courtyardOnly)
@@ -756,6 +805,73 @@ TEST_SUITE("Demo launch options")
         Assert(!demo::parseLaunchOptions(2, missing).has_value(), "--fps-limit needs a value");
     }
 
+    TEST_CASE("M10bis-L15 launch options: --perf-report and --perf-frames, GPU timers on, refused combinations")
+    {
+        using demo::GpuTimingsMode;
+        const char *none[] = {"Orosmo"};
+        const auto defaults = demo::parseLaunchOptions(1, none);
+        Assert(defaults.has_value() && defaults->perfReport.empty() && defaults->perfFrames == demo::kDefaultPerfFrames, "no report by default");
+
+        const char *report[] = {"Orosmo", "--perf-report", "out/perf.json"};
+        const auto parsed = demo::parseLaunchOptions(3, report);
+        Assert(parsed.has_value(), "--perf-report accepted");
+        Assert(parsed->perfReport == "out/perf.json", "file kept as given (resolved against the launch folder by main)");
+        Assert(parsed->perfFrames == 600, "600 frames by default");
+        Assert(demo::perfWarmupFrames(parsed->perfFrames) == 150, "the first quarter is not measured");
+        Assert(parsed->gpuTimings == GpuTimingsMode::kOn, "a report turns the GPU timers on");
+        Assert(demo::perfSceneName(*parsed) == "default", "default scene name");
+
+        const char *frames[] = {"Orosmo", "--perf-report", "p.json", "--perf-frames", "120", "--scene", "valley", "--gpu-timings", "off"};
+        const auto framed = demo::parseLaunchOptions(9, frames);
+        Assert(framed.has_value() && framed->perfFrames == 120, "--perf-frames read");
+        Assert(framed->gpuTimings == GpuTimingsMode::kOff, "an explicit --gpu-timings off wins");
+        Assert(demo::perfSceneName(*framed) == "valley", "scene name of the report");
+
+        const char *lighting[] = {"Orosmo", "--perf-report", "p.json", "--scene", "lighting", "--ssr", "off"};
+        const auto lit = demo::parseLaunchOptions(7, lighting);
+        Assert(lit.has_value() && demo::perfSceneName(*lit) == "lighting", "the lighting scene accepts --perf-report");
+        const auto options = demo::perfReportOptions(*lit);
+        Assert(!options.empty() && options.front().first == "gpuTimings", "options in a fixed order (framesInFlight comes from the device)");
+        bool effects = false;
+        for (const auto &[name, value] : options)
+        {
+            effects = effects || (name == "effects" && value.find("ssr off") != std::string::npos);
+        }
+        Assert(effects, "the lighting effects are written in the report");
+        const auto courtyard = demo::perfReportOptions(*parsed);
+        Assert(courtyard.size() == 22, "twenty-two courtyard settings");
+        // Revue de la PR #153 : deux lancements qui ne diffèrent que par un réglage passé au renderer ont des options différentes.
+        const char *uncached[] = {"Orosmo", "--perf-report", "p.json", "--graph-cache", "off"};
+        const auto noCache = demo::parseLaunchOptions(5, uncached);
+        Assert(noCache.has_value() && demo::perfReportOptions(*noCache) != courtyard, "--graph-cache off is written in the report");
+        for (const auto &[name, value] : courtyard)
+        {
+            Assert(name != "framesInFlight", "framesInFlight is not taken from the command line");
+        }
+
+        const char *missing[] = {"Orosmo", "--perf-report"};
+        Assert(!demo::parseLaunchOptions(2, missing).has_value(), "--perf-report needs a file");
+        const char *empty[] = {"Orosmo", "--perf-report", ""};
+        Assert(!demo::parseLaunchOptions(3, empty).has_value(), "an empty file name is refused");
+        const char *alone[] = {"Orosmo", "--perf-frames", "100"};
+        Assert(!demo::parseLaunchOptions(3, alone).has_value(), "--perf-frames requires --perf-report");
+        for (const char *value : {"0", "7", "100001", "many"})
+        {
+            const char *bad[] = {"Orosmo", "--perf-report", "p.json", "--perf-frames", value};
+            Assert(!demo::parseLaunchOptions(5, bad).has_value(), "invalid --perf-frames refused");
+        }
+        const char *capture[] = {"Orosmo", "--perf-report", "p.json", "--capture", "dir"};
+        Assert(!demo::parseLaunchOptions(5, capture).has_value(), "not with --capture");
+        const char *bake[] = {"Orosmo", "--perf-report", "p.json", "--scene", "lighting", "--bake-lighting"};
+        Assert(!demo::parseLaunchOptions(6, bake).has_value(), "not with --bake-lighting");
+        const char *sim[] = {"Orosmo", "--perf-report", "p.json", "--sim-agents", "10"};
+        Assert(!demo::parseLaunchOptions(5, sim).has_value(), "not with --sim-agents");
+
+        std::ostringstream usage;
+        demo::printUsage(usage);
+        Assert(usage.str().find("--perf-report <file> [--perf-frames N]") != std::string::npos, "usage lists the option");
+    }
+
     TEST_CASE("launch options: --gpu-timings and the automatic decision")
     {
         using demo::GpuTimingsMode;
@@ -837,12 +953,12 @@ TEST_SUITE("Demo launch options")
         Assert(!demo::backendAvailabilityMessage(Backend::kMetal).empty(), "refusing Metal should say why");
     }
 
-    TEST_CASE("--aa taa with --instances is refused: TAA disabled, with a reason (the instances write no motion vectors)")
+    TEST_CASE("--aa taa with --instances is accepted since M10 bis L10 (the instances write motion vectors)")
     {
         using orosmo::renderer::AntiAliasingMode;
-        const demo::AntiAliasingDecision refused = demo::resolveAntiAliasing(AntiAliasingMode::kTaa, 100);
-        CHECK((refused.mode == AntiAliasingMode::kNone));
-        CHECK(refused.message.find("--instances") != std::string::npos);
+        const demo::AntiAliasingDecision accepted = demo::resolveAntiAliasing(AntiAliasingMode::kTaa, 100);
+        CHECK((accepted.mode == AntiAliasingMode::kTaa));
+        CHECK(accepted.message.empty());
         for (const AntiAliasingMode mode : {AntiAliasingMode::kNone, AntiAliasingMode::kFxaa, AntiAliasingMode::kSmaa})
         {
             const demo::AntiAliasingDecision kept = demo::resolveAntiAliasing(mode, 100);
@@ -852,6 +968,57 @@ TEST_SUITE("Demo launch options")
         const demo::AntiAliasingDecision taa = demo::resolveAntiAliasing(AntiAliasingMode::kTaa, 0);
         CHECK((taa.mode == AntiAliasingMode::kTaa));
         CHECK(taa.message.empty());
+    }
+
+    TEST_CASE("launch options parse --upscale and --render-scale; bilinear and no scale by default (M10 bis L13)")
+    {
+        const char *none[] = {"Orosmo"};
+        const auto defaults = demo::parseLaunchOptions(1, none);
+        REQUIRE(defaults.has_value());
+        CHECK((defaults->upscale == demo::UpscaleChoice::kBilinear));
+        CHECK_FALSE(defaults->renderScale.has_value());
+        const char *taau[] = {"Orosmo", "--upscale", "TAAU", "--render-scale=0.5"};
+        const auto parsed = demo::parseLaunchOptions(4, taau);
+        REQUIRE(parsed.has_value());
+        CHECK((parsed->upscale == demo::UpscaleChoice::kTaau));
+        REQUIRE(parsed->renderScale.has_value());
+        CHECK(*parsed->renderScale == 0.5f);
+        const char *fsr[] = {"Orosmo", "--upscale=fsr1", "--render-scale", "0.77"};
+        const auto fsrParsed = demo::parseLaunchOptions(4, fsr);
+        REQUIRE(fsrParsed.has_value());
+        CHECK((fsrParsed->upscale == demo::UpscaleChoice::kFsr1));
+        CHECK(*fsrParsed->renderScale == doctest::Approx(0.77f));
+        CHECK(demo::upscaleChoiceName(demo::UpscaleChoice::kFsr1) == "fsr1");
+        for (const char *bad : {"0.2", "1.5", "abc", "0.5x", ""})
+        {
+            const char *args[] = {"Orosmo", "--render-scale", bad};
+            INFO(bad);
+            CHECK_FALSE(demo::parseLaunchOptions(3, args).has_value());
+        }
+        const char *badMode[] = {"Orosmo", "--upscale", "dlss"};
+        CHECK_FALSE(demo::parseLaunchOptions(3, badMode).has_value());
+        const char *missing[] = {"Orosmo", "--upscale"};
+        CHECK_FALSE(demo::parseLaunchOptions(2, missing).has_value());
+    }
+
+    TEST_CASE("--upscale taau replaces --aa and is accepted with --instances since M10 bis L10 (M10 bis L13)")
+    {
+        using orosmo::renderer::AntiAliasingMode;
+        const demo::UpscaleDecision plain = demo::resolveUpscale(demo::UpscaleChoice::kTaau, AntiAliasingMode::kNone, 0);
+        CHECK((plain.upscale == demo::UpscaleChoice::kTaau));
+        CHECK(plain.message.empty());
+        const demo::UpscaleDecision withTaa = demo::resolveUpscale(demo::UpscaleChoice::kTaau, AntiAliasingMode::kTaa, 0);
+        CHECK((withTaa.upscale == demo::UpscaleChoice::kTaau));
+        CHECK((withTaa.antiAliasing == AntiAliasingMode::kNone));
+        CHECK(withTaa.message.find("--aa taa") != std::string::npos);
+        const demo::UpscaleDecision instanced = demo::resolveUpscale(demo::UpscaleChoice::kTaau, AntiAliasingMode::kFxaa, 10);
+        CHECK((instanced.upscale == demo::UpscaleChoice::kTaau)); // les instances écrivent le mouvement (L10, G169)
+        CHECK((instanced.antiAliasing == AntiAliasingMode::kNone));
+        CHECK(instanced.message.find("--aa fxaa") != std::string::npos);
+        const demo::UpscaleDecision fsr = demo::resolveUpscale(demo::UpscaleChoice::kFsr1, AntiAliasingMode::kTaa, 10);
+        CHECK((fsr.upscale == demo::UpscaleChoice::kFsr1));
+        CHECK((fsr.antiAliasing == AntiAliasingMode::kTaa));
+        CHECK(fsr.message.empty());
     }
 
     TEST_CASE("other backend messages are non-empty")

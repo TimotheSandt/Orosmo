@@ -28,11 +28,16 @@ Le RHI public est dans `include/orosmo/rhi/` (aucun type d'API graphique). Un ba
 `createShader` / `createGraphicsPipeline` / `createComputePipeline` / `createBindGroup` / `createQueryPool`, les sept `destroy(...)`,
 `textureDesc`, `updateBuffer`, `updateTexture`, `readBuffer`, `readTexture`, `timestampsReady`, `readTimestamps`,
 `createCommandEncoder`, `submit`, `beginFrame`, `present`, `resize`, `setVSync`, `waitIdle`, `validationErrorCount`, `stats`.
+Facultatives (EXT-03, M10 bis L1) : `createAccelerationStructure`, `destroy(AccelerationStructureHandle)`, `setTopLevelInstances`.
+Elles refusent par défaut avec `kUnsupported` : un backend sans ray tracing (OpenGL, Metal pour l'instant) n'a rien à écrire, à
+condition de laisser `Capabilities::rayQuery` et `accelerationStructure` à faux et de refuser `BufferUsage::kAccelerationStructureInput`
+et `BindingType::kAccelerationStructure` (`kUnsupported`). Un backend qui les implémente suit `src/rhi/vulkan/vk_acceleration.cpp`.
 
 **Fonctions de `CommandEncoder`** : `beginRenderPass` / `endRenderPass`, `setPipeline`, `setBindGroup`, `setVertexBuffer`,
 `setIndexBuffer`, `setPushConstants`, `setViewport`, `setScissor`, `draw`, `drawIndexed`, `drawIndirect`, `drawIndexedIndirect`,
 `bindComputePipeline`, `dispatch`, `dispatchIndirect`, `copyBuffer`, `copyBufferToTexture`, `copyTextureToBuffer`, `generateMips`,
-`beginDebugGroup` / `endDebugGroup`, `writeTimestamp`, `error`.
+`beginDebugGroup` / `endDebugGroup`, `writeTimestamp`, `buildAccelerationStructure` (EXT-03 : sans ray tracing, une erreur d'usage
+`kUnsupported`, comme `GlEncoder`), `error`.
 
 ### 1.2 Contrat observable (celui du backend OpenGL)
 
@@ -110,7 +115,9 @@ Remplis `Capabilities` honnêtement dans le constructeur du périphérique : `ba
 `minUniformAlignment`, `minStorageAlignment`, `maxUniformBufferSize`, `maxPushConstantSize`, `maxStorageBufferBindings`), fonctions
 courantes (`compute`, `indirectDraw`, `multiDrawIndirect`, `timestampQueries`, `anisotropy`, `bc7Textures`, `wireframe`,
 `spirvShaders`, `shaderFloat64`) et capacités optionnelles réservées (`rayQuery`, `accelerationStructure`, `bindless`, `meshShader`,
-`bufferDeviceAddress`, `sparseResources`). Ces dernières sont **toutes `false`** aujourd'hui. Règle 11 de `CLAUDE.md` : le moteur les
+`bufferDeviceAddress`, `sparseResources`). Ces dernières sont `false`, sauf `rayQuery` et `accelerationStructure` (avec
+`maxAccelerationStructureInstances`, `…Primitives`, `…Geometries`) que Vulkan remplit depuis M10 bis L1 quand
+`DeviceDesc::enableRayQuery` les demande et que le pilote les a (`tests/rhi/raytracing_gpu_tests.cpp`). Règle 11 de `CLAUDE.md` : le moteur les
 lit, ne les suppose jamais ; un drapeau à `true` doit être couvert par un test. Ne fais jamais mentir un drapeau (l'ancien backend
 Vulkan annonçait de fausses capacités, `docs/AUDIT_REPORT.md`, RHI-18).
 
@@ -245,6 +252,7 @@ les messages d'**erreur** et d'**avertissement**. La cible est **0 message**, su
 - [ ] Repère A26 : lignes 0 en haut, viewport / ciseau depuis le haut, y = +1 en haut, profondeur [0, 1], sens des faces.
 - [ ] 3 groupes x 16 liaisons (`kBindingsPerGroup`) ; décalages dynamiques dans l'ordre des entrées ; push constants jusqu'à 128 octets.
 - [ ] Handles périmés refusés ; libération différée correcte (aucune fuite : `DeviceStats` revient à 0 à l'arrêt).
+- [ ] `memoryStats()` (M10 bis L15) : chaque allocation ajoutée à sa catégorie (`detail::MemoryLedger`, `src/rhi/memory_ledger.hpp`, qui suit aussi le pic du total, `MemoryStats::peakTotalBytes`, M10 bis L20) et retirée à sa libération réelle ; `countDraws` / `countDispatch` appelés par l'encodeur et ajoutés à `DeviceStats` par `submit` ; `Capabilities::memoryBudget` vrai seulement si le pilote donne ses budgets. Cas `M10bis-L15 memory…` et `M10bis-L15 command counters…` verts.
 - [ ] Surface hors écran ET fenêtre ; `beginFrame` renvoie `kBusy` pour une taille nulle ; `resize` et `setVSync`.
 - [ ] Validation native à 0 message sur toute la suite ; `validationErrorCount()` fonctionne.
 - [ ] Tests de backend écrits, sautés proprement sans pilote, ajoutés à `GPU_TEST_SUITES` ; `make demo-test` vert.

@@ -7,6 +7,7 @@
 
 #include "orosmo/core/error.hpp"
 #include "orosmo/renderer/aov.hpp"
+#include "orosmo/renderer/blend_mode.hpp"
 #include "orosmo/renderer/frame_data.hpp"
 #include "orosmo/renderer/render_graph.hpp"
 #include "orosmo/renderer/shader_library.hpp"
@@ -21,6 +22,9 @@
 
 namespace orosmo::renderer
 {
+
+class Mesh;
+class SceneRenderer;
 
 // Vue du graphe de l'image donnée aux plugins : le graphe lui-même et les ressources connues du renderer.
 class RenderGraphBuilder
@@ -206,6 +210,24 @@ class RenderFeature
     // groupe : dans `prepare` ou dans la passe). `std::nullopt` (défaut, plugins d'avant M8) : pas de cache, le graphe entier est
     // reconstruit à chaque image. Voir `mixPassSignature`.
     virtual std::optional<std::uint64_t> passSignature() const { return std::nullopt; }
+    // M10 bis L20 (A153 point 4) : « receveur de transparents » (transparent receiver ; la file « Transparent » d'Unity, la passe
+    // « Translucency » d'Unreal). Vrai : le renderer peut confier à ce plugin, par `receiveTransparent`, un maillage mélangé qu'il ne
+    // dessine pas lui-même dans la passe de scène : aujourd'hui, en `TransparencyMode::kWeightedBlended`, un maillage à matériau PBR
+    // `kBlend` ou `kPremultiplied` de `SceneRenderer::drawMesh` (G1101). Le PREMIER plugin enregistré qui répond vrai le reçoit ;
+    // aucun : le maillage reste dans la passe de scène (comportement d'avant). Faux par défaut. `TransparentFeature` en est un.
+    virtual bool receivesTransparents() const noexcept { return false; }
+    // Reçoit `mesh` (sa géométrie, son matériau, sa transformation copiée au dépôt) pour l'image ouverte de `scene`, à composer avec le
+    // mode `mode`. Appelée seulement si `receivesTransparents()` est vrai ; par défaut, refusée (kUnsupported). Une erreur renvoyée
+    // remonte telle quelle à `drawMesh` : ni autre plugin ni passe de scène en repli (G1225), le maillage n'est pas dessiné dans
+    // cette image. Un receveur ne refuse donc un maillage que sur une vraie erreur, pas pour un budget plein.
+    virtual core::Result<> receiveTransparent(SceneRenderer &scene, Mesh &mesh, BlendMode mode)
+    {
+        (void)scene;
+        (void)mesh;
+        (void)mode;
+        return core::makeError(core::ErrorCode::kUnsupported,
+                               "RenderFeature::receiveTransparent: " + name() + " receives no transparent mesh");
+    }
     // Fin de chaque `SceneRenderer::endFrame`, réussi ou non (après l'exécution du graphe, ou après l'échec qui l'a empêchée) : le
     // plugin oublie ce qui ne valait que pour cette image (dépôts, placements), pour que rien ne survive à l'image. Rien par défaut.
     virtual void frameEnded() noexcept {}

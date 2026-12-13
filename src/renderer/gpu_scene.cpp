@@ -91,8 +91,9 @@ void GpuScene::writeRecord(std::uint32_t slot, const ObjectSet &objects, GpuScen
                 record.normal[i] = glm::vec4(glm::vec3(instance.normal[i]), 0.0f);
             }
             record.color = object->color;
-            record.boundsMin = glm::vec4(object->worldBounds.min, 0.0f);
-            record.boundsMax = glm::vec4(object->worldBounds.max, 0.0f);
+            // M10 bis L10 : identifiant et génération voyagent dans les w (bits, lus par floatBitsToUint dans gpu_cull.comp).
+            record.boundsMin = glm::vec4(object->worldBounds.min, std::bit_cast<float>(object->objectId));
+            record.boundsMax = glm::vec4(object->worldBounds.max, std::bit_cast<float>(object->generation));
             record.info[0] = kGpuSceneAlive;
             record.info[1] = static_cast<std::uint32_t>(object->lodMeshes.size());
             record.info[2] = object->lodSettings;

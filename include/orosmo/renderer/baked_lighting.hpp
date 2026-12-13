@@ -39,23 +39,31 @@ namespace orosmo::renderer
 {
 
 // Données cuites d'une scène : la grille (si la scène en a une), ses sondes de reflet (kMaxReflectionProbes au plus, même taille)
-// et, depuis M10 L7c-6, ses lightmaps (lightmap.hpp : pages RGBA16F, place de chaque objet, empreinte de la scène).
+// et, depuis M10 L7c-6, ses lightmaps (lightmap.hpp : pages RGBA16F, place de chaque objet, empreinte de la scène). M10 bis L12 :
+// les volumes manuels suivants (`additionalVolumes`, dans l'ordre d'ajout, kMaxGiVolumes − 1 au plus, seulement avec `volume`).
 struct BakedLighting
 {
-    std::optional<IrradianceVolumeData> volume;
+    std::optional<IrradianceVolumeData> volume; // premier volume manuel
     std::vector<ReflectionProbeData> reflections;
     std::optional<LightmapData> lightmaps;
+    std::vector<IrradianceVolumeData> additionalVolumes; // M10 bis L12 : volumes manuels suivants
 
     bool empty() const noexcept { return !volume && reflections.empty() && !lightmaps; }
-    // Grille cohérente, au plus kMaxReflectionProbes sondes de reflet, cohérentes et de même taille et mêmes niveaux, lightmaps
-    // cohérentes (`LightmapData::consistent`).
+    // M10 bis L12 : tous les volumes, dans l'ordre (le premier, puis les suivants).
+    std::vector<IrradianceVolumeData> volumes() const;
+    std::size_t volumeCount() const noexcept { return (volume ? 1u : 0u) + additionalVolumes.size(); }
+    // Grilles cohérentes (au plus kMaxGiVolumes, les suivantes seulement avec la première, kMaxIrradianceProbes sondes en tout), au
+    // plus kMaxReflectionProbes sondes de reflet, cohérentes et de même taille et mêmes niveaux, lightmaps cohérentes
+    // (`LightmapData::consistent`).
     bool consistent() const noexcept;
 };
 
 // Format « OGBL » version 2 (M10 L7c-6, petit-boutiste) : conteneur à sections de core/container.hpp (CRC-32 de l'en-tête, de la
 // table et de chaque section, taille du fichier, `minReader` = 2), magic « OGBL » suivi de l'entier 2 (là où la version 1 écrit
 // sa version : un lecteur de la version 1 répond kVersionMismatch). Sections, dans cet ordre :
-//   - « OGIV » (0 ou 1) : la grille, au format « OGIV » v1 de probe_volume.hpp (inchangé) ;
+//   - « OGIV » (0 à kMaxGiVolumes, M10 bis L12) : les grilles dans l'ordre d'ajout (`volume` puis `additionalVolumes`), chacune au
+//     format « OGIV » v1 de probe_volume.hpp (inchangé). Un fichier à une grille est le même qu'avant L12 (mêmes octets) ; un
+//     moteur d'avant L12 refuse un fichier à plusieurs grilles (kParse, « two irradiance volumes ») ;
 //   - « OGIR » (0 à kMaxReflectionProbes) : une sonde de reflet chacune, au format « OGIR » v1 (inchangé) ;
 //   - « LMPG » (une par page de lightmap) : u32 côté, u32 format (1 = RGBA16F), puis côté² × 4 demi-flottants, ligne 0 = v nul ;
 //   - « LMOB » (avec les pages) : u32 nombre d'objets, puis par objet u32 page et 4 f32 `scaleOffset` ;
@@ -70,7 +78,8 @@ struct BakedLighting
 // Décodage : kParse pour un fichier tronqué, abîmé (CRC) ou incohérent, kVersionMismatch pour une version plus récente,
 // kUnsupported pour une section obligatoire inconnue ou un format de page inconnu.
 std::vector<std::byte> encodeBakedLighting(const BakedLighting &data);
-// Ancien format (version 1), sans les lightmaps : pour relire avec un moteur d'avant L7c-6 et pour les tests de compatibilité.
+// Ancien format (version 1), sans les lightmaps ni les grilles suivantes (M10 bis L12 : seulement `volume`) : pour relire avec un
+// moteur d'avant L7c-6 et pour les tests de compatibilité.
 std::vector<std::byte> encodeBakedLightingV1(const BakedLighting &data);
 core::Result<BakedLighting> decodeBakedLighting(std::span<const std::byte> bytes);
 // kInvalidArgument pour des données incohérentes ou vides ; kIo si le fichier ne s'écrit pas. Lecture : kNotFound sans fichier.
@@ -102,8 +111,8 @@ struct GiBakeSettings
 //     auto data = bake->finish();                              // lu sur le GPU, direct des lumières Baked ajouté
 //     saveBakedLighting("scene.oglight", *data);
 //
-// `begin` règle le plugin (captures à chaque image, sans hystérésis, `captureResolution`, sondes de reflet coupées), recapture
-// tout et met les lumières en cuisson (`BakedLightingState::kBaking` : seules les Static et Stationary éclairent les captures).
+// `begin` règle le plugin (captures à chaque image, sans hystérésis, `captureResolution`, sondes de reflet coupées, M10 bis L12 :
+// cascades coupées, tous les volumes manuels cuits ensemble, tour à tour), recapture tout et met les lumières en cuisson (`BakedLightingState::kBaking` : seules les Static et Stationary éclairent les captures).
 // Phase 1 : `bounces` passes de la grille ; phase 2 : chaque sonde de reflet capturée une fois, la grille convergée. `finish` (ou
 // la destruction) rend au plugin ses réglages et aux lumières leur état d'avant.
 class GiBake
@@ -140,6 +149,7 @@ class GiBake
     GiFeature *gi_ = nullptr;
     LightManager *lights_ = nullptr;
     GiSettings saved_{};
+    GiCascadeSettings savedCascades_{}; // M10 bis L12 : cascades coupées pendant la cuisson
     bool savedEnabled_ = true;
     BakedLightingState savedState_ = BakedLightingState::kNone;
     Phase phase_ = Phase::kVolume;
@@ -148,7 +158,8 @@ class GiBake
     std::uint32_t plannedFrames_ = 0;
 };
 
-// Chargement : grille et sondes de reflet renvoyées au plugin sans capture (`dynamicUpdates` faux ; pas de compute nécessaire),
+// Chargement : grilles (M10 bis L12 : toutes, à la place des volumes manuels du plugin) et sondes de reflet renvoyées au plugin sans
+// capture (`dynamicUpdates` faux ; pas de compute nécessaire),
 // sondes de reflet de `data` ajoutées (celles déjà posées sont gardées : à retirer avant si besoin), taille des reflets du plugin
 // réglée sur celle des données. `lights` (facultatif) passe en `BakedLightingState::kLoaded` : les lumières Baked n'éclairent plus
 // en temps réel. Rend les identifiants des sondes de reflet ajoutées. kInvalidArgument : données incohérentes ; kOutOfRange : plus
@@ -185,7 +196,8 @@ KeyframeBlend keyframeBlend(float t, std::uint32_t keyframes) noexcept;
 // Fichier de la keyframe k : « salle.oglight » → « salle.k0.oglight » (sans extension : « salle.k0 »).
 std::filesystem::path bakedKeyframePath(const std::filesystem::path &file, std::uint32_t keyframe);
 
-// Deux données cuites de la même scène : même grille (boîte, pas) ou aucune, mêmes sondes de reflet (description, taille, niveaux).
+// Deux données cuites de la même scène : mêmes grilles (boîte, pas ; M10 bis L12 : toutes) ou aucune, mêmes sondes de reflet
+// (description, taille, niveaux).
 bool compatibleBakedLighting(const BakedLighting &a, const BakedLighting &b) noexcept;
 
 // `out` = a × (1 − weight) + b × weight : harmoniques sphériques des sondes et texels des sondes de reflet (demi-flottants) ;

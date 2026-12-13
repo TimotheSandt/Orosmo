@@ -96,13 +96,39 @@ class Includer final : public shaderc::CompileOptions::IncluderInterface
     std::vector<std::string> &mIncluded;
 };
 
-shaderc::CompileOptions baseOptions(const CompileOptions &options, std::vector<std::string> &included)
+// EXT-03 : vrai si le source prétraité active GL_EXT_ray_query (une directive `#extension`, conservée par le prétraitement).
+bool usesRayQuery(std::string_view preprocessed)
+{
+    while (!preprocessed.empty())
+    {
+        const std::size_t end = preprocessed.find('\n');
+        std::string_view line = preprocessed.substr(0, end);
+        preprocessed = end == std::string_view::npos ? std::string_view{} : preprocessed.substr(end + 1);
+        line.remove_prefix(std::min(line.size(), line.find_first_not_of(" \t")));
+        if (line.starts_with("#") && line.find("extension") != std::string_view::npos && line.find("GL_EXT_ray_query") != std::string_view::npos)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+shaderc::CompileOptions baseOptions(const CompileOptions &options, std::vector<std::string> &included, bool rayQuery = false)
 {
     shaderc::CompileOptions o;
     o.SetSourceLanguage(shaderc_source_language_glsl);
     // Cible « Vulkan » : `set`/`binding`, `push_constant` et `gl_VertexIndex` sont ceux du GLSL commun ; SPIRV-Cross les
     // retraduit pour OpenGL. Pas d'optimisation : SPIR-V stable, noms conservés pour le débogage.
-    o.SetTargetEnvironment(shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_1);
+    // EXT-03 : les ray queries exigent SPIR-V 1.4 ; seuls les shaders qui les activent changent de cible (Vulkan 1.2, SPIR-V 1.4).
+    if (rayQuery)
+    {
+        o.SetTargetEnvironment(shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_2);
+        o.SetTargetSpirv(shaderc_spirv_version_1_4);
+    }
+    else
+    {
+        o.SetTargetEnvironment(shaderc_target_env_vulkan, shaderc_env_version_vulkan_1_1);
+    }
     o.SetOptimizationLevel(shaderc_optimization_level_zero);
     for (const auto &[key, value] : options.defines)
     {
@@ -129,7 +155,7 @@ core::Result<std::vector<std::uint32_t>> toSpirv(ShaderStage stage, const std::s
     std::vector<std::string> unused;
     CompileOptions noInclude = options;
     noInclude.includeResolver = {}; // déjà développé par le prétraitement
-    auto result = compiler.CompileGlslToSpv(preprocessed, kindOf(stage), options.name.c_str(), baseOptions(noInclude, unused));
+    auto result = compiler.CompileGlslToSpv(preprocessed, kindOf(stage), options.name.c_str(), baseOptions(noInclude, unused, usesRayQuery(preprocessed)));
     if (result.GetCompilationStatus() != shaderc_compilation_status_success)
     {
         return makeError(ErrorCode::kParse, result.GetErrorMessage());
@@ -188,6 +214,11 @@ core::Result<ShaderReflection> reflect(const std::vector<std::uint32_t> &spirv, 
         add(resources.storage_buffers, BindingType::kStorageBuffer);
         add(resources.sampled_images, BindingType::kSampledTexture);
         add(resources.storage_images, BindingType::kStorageImage);
+        add(resources.acceleration_structures, BindingType::kAccelerationStructure);
+        for (const spv::Capability capability : compiler.get_declared_capabilities())
+        {
+            out.rayQuery = out.rayQuery || capability == spv::CapabilityRayQueryKHR;
+        }
         if (!resources.separate_images.empty() || !resources.separate_samplers.empty())
         {
             problem = "separate textures and samplers are not supported: declare a combined 'sampler2D' (RHI binding model)";
@@ -462,6 +493,11 @@ core::Result<CompiledShader> ShaderCache::compile(ShaderStage stage, std::string
 
 core::Result<ShaderHandle> createShaderFromCompiled(Device &device, const CompiledShader &compiled, const std::string &name)
 {
+    if (compiled.reflection.rayQuery && !device.capabilities().rayQuery)
+    {
+        return makeError(ErrorCode::kUnsupported, name + ": ray queries (GL_EXT_ray_query) need Capabilities::rayQuery (" +
+                                                      toString(device.capabilities().backend) + ")");
+    }
     ShaderDesc desc;
     desc.stage = compiled.stage;
     desc.debugName = name;

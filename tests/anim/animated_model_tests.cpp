@@ -518,6 +518,96 @@ TEST_SUITE("anim/animated-model")
         }
     }
 
+    // M10 bis L20, revue de la PR #156 : `setMaterial` et ses deux temps (`prepareMaterial`, `applyMaterial`).
+    TEST_CASE("M10bis-L20 AnimatedModel::setMaterial (review of #156): indices below -1 refused; prepareMaterial changes nothing; "
+              "only the material set is marked up to date; addTexture gives the same texture for the same file")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            tests::TempDir dir("animated_model");
+            const fs::path texture = dir.path / "arm_albedo.png";
+            const fs::path other = dir.path / "other.png";
+            writeTexture(texture, 4);
+            writeTexture(other, 4);
+            // Deux matériaux : le 0 (sans texture) dessine le bras, le 1 prend sa couleur d'une image du disque.
+            as::Model m = makeArm();
+            m.images.push_back({.name = "arm_albedo", .path = texture, .encoded = {}, .mimeType = "image/png"});
+            m.textures.push_back({.image = 0, .sampler = -1});
+            m.materials.push_back(m.materials[0]);
+            m.materials[1].baseColor.texture = 0;
+            Stage s(backend);
+            auto loader = as::ModelLoader::create(*s.context);
+            REQUIRE(loader.has_value());
+            auto made = an::AnimatedModel::create(*s.context, *loader, m);
+            REQUIRE(made.has_value());
+            an::AnimatedModel &model = **made;
+            REQUIRE(model.model().materials.size() == 2);
+            CHECK_FALSE(model.texturesStale());
+
+            // (a) Un indice de texture sous -1 est refusé avant tout changement ; le modèle se reconstruit encore.
+            as::MaterialData bad = model.model().materials[0];
+            bad.baseColor.texture = -5;
+            CHECK((errorOf(model.setMaterial(0, bad)) == ErrorCode::kInvalidArgument));
+            CHECK(model.model().materials[0].baseColor.texture == -1);
+            CHECK(model.rebuild().has_value());
+
+            // `prepareMaterial` seul ne change rien ; `applyMaterial` pose le matériau préparé.
+            const auto before = model.renderModel().materials()[0];
+            as::MaterialData red = model.model().materials[0];
+            red.baseColorFactor = {1.0f, 0.0f, 0.0f, 1.0f};
+            auto change = model.prepareMaterial(0, red);
+            REQUIRE(change.has_value());
+            CHECK(model.renderModel().materials()[0] == before);
+            CHECK(model.model().materials[0].baseColorFactor.y == doctest::Approx(1.0f));
+            model.applyMaterial(std::move(*change));
+            CHECK(model.renderModel().materials()[0] != before);
+            CHECK(model.model().materials[0].baseColorFactor.y == doctest::Approx(0.0f));
+
+            // (b) La texture du matériau 1 recréée par le cache (taille changée) : changer le matériau 0 ne la note pas à jour ;
+            // `reloadChanged` refait donc le modèle.
+            writeTexture(texture, 8);
+            fs::last_write_time(texture, fs::last_write_time(texture) + std::chrono::seconds(2));
+            CHECK(loader->reloadChanged() == 1);
+            CHECK(model.texturesStale());
+            REQUIRE(model.setMaterial(0, model.model().materials[0]).has_value());
+            CHECK(model.texturesStale()); // avant la revue : faux, et le matériau 1 gardait l'ancienne texture
+            auto reloaded = model.reloadChanged();
+            REQUIRE(reloaded.has_value());
+            CHECK_FALSE(model.texturesStale());
+
+            // (b2) Une texture recréée (taille changée : nouveau handle) entre `prepareMaterial` et `applyMaterial` : le groupe
+            // préparé lie celle de la préparation, les poignées notées sont donc celles de la préparation et le modèle reste à
+            // refaire (revue de #156 : avant, les poignées relues à l'application cachaient la reconstruction).
+            auto prepared = model.prepareMaterial(1, model.model().materials[1]);
+            REQUIRE(prepared.has_value());
+            writeTexture(texture, 16);
+            fs::last_write_time(texture, fs::last_write_time(texture) + std::chrono::seconds(2));
+            CHECK(loader->reloadChanged() == 1);
+            model.applyMaterial(std::move(*prepared));
+            CHECK(model.texturesStale());
+            REQUIRE(model.reloadChanged().has_value());
+            CHECK_FALSE(model.texturesStale());
+            // Le matériau 1 lui-même changé : ses textures sont à jour.
+            writeTexture(texture, 4);
+            fs::last_write_time(texture, fs::last_write_time(texture) + std::chrono::seconds(4));
+            CHECK(loader->reloadChanged() == 1);
+            CHECK(model.texturesStale());
+            REQUIRE(model.setMaterial(1, model.model().materials[1]).has_value());
+            CHECK_FALSE(model.texturesStale());
+
+            // (c) `addTexture` : le même fichier rend sa texture d'avant (et la texture du fichier du modèle) ; un autre en ajoute une.
+            const std::size_t textures = model.model().textures.size();
+            const int first = model.addTexture({.name = "mask", .path = other, .encoded = {}, .mimeType = {}});
+            CHECK(model.model().textures.size() == textures + 1);
+            CHECK(model.addTexture({.name = "mask again", .path = other, .encoded = {}, .mimeType = {}}) == first);
+            CHECK(model.addTexture({.name = "albedo", .path = texture, .encoded = {}, .mimeType = {}}) == 0);
+            CHECK(model.model().textures.size() == textures + 1);
+            CHECK(model.model().images.size() == textures + 1);
+            CHECK(model.rebuild().has_value());
+            CHECK(s.gpu->validationErrorCount() == 0);
+        }
+    }
+
     TEST_CASE("followPlayer: a shorter looped clip resumes at the same phase, a clip played once holds its last pose")
     {
         FOR_EACH_BACKEND(backend)

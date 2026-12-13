@@ -2,11 +2,13 @@
 #pragma once
 
 #include "orosmo/rhi/device.hpp"
+#include "../memory_ledger.hpp"
 
 #include <glad/glad.h>
 
 #include <array>
 #include <string>
+#include <string_view>
 #include <cstdint>
 #include <atomic>
 #include <deque>
@@ -59,12 +61,20 @@ struct ShaderRes
 {
     GLuint id = 0;
     ShaderStage stage = ShaderStage::kVertex;
+    bool mayWriteStorage = true; // M10 bis L15 : glslMayWriteStorage du source (vrai dans le doute)
 };
+
+// M10 bis L15 : vrai si le source GLSL peut écrire dans le stockage : un bloc `buffer` sans `readonly`, une image `uniform` sans
+// `readonly`, ou un `atomic_uint`. Lecture du texte (commentaires retirés), sans préprocesseur : un qualificatif venu d'une macro
+// ou un bloc écrit dans une branche `#if` inactive compte comme une écriture. Faux seulement quand chaque bloc de stockage et
+// chaque image sont déclarés `readonly` en toutes lettres (le GLSL 430 de `translateToGlsl430` le fait).
+bool glslMayWriteStorage(std::string_view source);
 
 struct PipelineRes
 {
     bool compute = false;
     bool usesStorage = false; // le programme déclare un bloc de stockage ou une image (lu à l'édition de liens)
+    bool writesStorage = true; // M10 bis L15 : un de ses shaders peut écrire dans le stockage (glslMayWriteStorage)
     GLuint program = 0;
     GLuint vao = 0;
     GLenum topology = GL_TRIANGLES;
@@ -135,6 +145,8 @@ class GlDevice final : public Device
     void destroy(PipelineHandle handle) override;
     void destroy(BindGroupHandle handle) override;
     void destroy(QueryPoolHandle handle) override;
+    // EXT-03 : pas de structures d'accélération sur OpenGL : les fonctions de `Device` refusent (kUnsupported) ; destroy est sans effet.
+    using Device::destroy;
 
     Result<TextureDesc> textureDesc(TextureHandle texture) const override;
     Result<> updateBuffer(BufferHandle buffer, std::uint64_t offset, std::span<const std::byte> data) override;
@@ -156,6 +168,7 @@ class GlDevice final : public Device
 
     std::uint64_t validationErrorCount() const noexcept override { return validationErrors_.load(); }
     DeviceStats stats() const noexcept override;
+    MemoryStats memoryStats() const override; // M10 bis L15
 
     // ── Usage interne (GlEncoder) ────────────────────────────────────────────────────────────────────────────────
     // Un tampon mappé obtenu ici par l'encodeur est « utilisé » par le lot en cours (voir BufferRes::lastUse) : marquage prudent,
@@ -277,6 +290,11 @@ class GlDevice final : public Device
     std::deque<UseFence> useFences_;
     std::uint64_t mappedWrites_ = 0;
     std::uint64_t orderedWrites_ = 0;
+    // M10 bis L15 : octets par catégorie (données des tampons et des textures ; le framebuffer d'une fenêtre ne compte pas) et
+    // commandes soumises.
+    detail::MemoryLedger memory_;
+    std::uint64_t drawCalls_ = 0;
+    std::uint64_t dispatches_ = 0;
     std::vector<std::pair<FboKey, GLuint>> framebuffers_;
     GLuint scratchFbo_ = 0;
     GLuint pushBuffer_ = 0;

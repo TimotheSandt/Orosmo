@@ -76,7 +76,7 @@ make all-debug                          # moteur (debug, -Wpedantic -Werror) -> 
 make run                                # lance la démo unique (Vulkan par défaut, repli sur OpenGL s'il ne démarre pas ; --api opengl pour forcer OpenGL ; Escape ouvre/ferme l'UI, Quit pour quitter)
 
 # 3. Tests et contrôles
-make demo-test                          # doctest : 413 cas (construit les archives release d'abord)
+make demo-test                          # doctest, tous les cas (1631 le 2026-12-12 ; compte : apps/demo/bin/tests/tests -ltc | tail -1) ; construit les archives release d'abord
 make demo-test SANITIZE=address,undefined   # ASan + UBSan (partir d'un arbre propre : make fclean)
 make check                              # dépôt, couches, isolation des API, en-têtes autonomes (bloquant depuis M2)
 make demo-test-unit                     # tests sans GPU ni fenêtre ; make demo-test-gpu : seulement l'intégration graphique

@@ -149,11 +149,16 @@ Result<BufferHandle> VulkanDevice::createBuffer(const BufferDesc &desc, std::spa
         return makeError(ErrorCode::kInvalidArgument, "createBuffer: no usage flag (" + desc.debugName + ")");
     if (initial.size() > desc.size)
         return makeError(ErrorCode::kInvalidArgument, "createBuffer: initial data larger than the buffer (" + desc.debugName + ")");
+    if (hasFlag(desc.usage, BufferUsage::kAccelerationStructureInput) && !rayQueryEnabled_)
+        return makeError(ErrorCode::kUnsupported, "createBuffer: kAccelerationStructureInput needs Capabilities::accelerationStructure (" + desc.debugName + ")");
     collectReleases();
 
     auto info = makeStruct<VkBufferCreateInfo>(VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO);
     info.size = desc.size;
     info.usage = bufferUsageFlags(desc.usage);
+    // EXT-03 : entrée de construction d'une BLAS, lue par son adresse de tampon.
+    if (hasFlag(desc.usage, BufferUsage::kAccelerationStructureInput))
+        info.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VmaAllocationCreateInfo alloc{};
     switch (desc.memory)
@@ -176,6 +181,7 @@ Result<BufferHandle> VulkanDevice::createBuffer(const BufferDesc &desc, std::spa
         !r)
         return std::unexpected(r.error());
     res.mapped = allocInfo.pMappedData;
+    trackAllocation(MemoryCategory::kBuffer, res.allocation); // M10 bis L15
     setObjectName(VK_OBJECT_TYPE_BUFFER, reinterpret_cast<std::uint64_t>(res.buffer), desc.debugName);
 
     const BufferHandle handle = buffers_.add(res);
@@ -384,6 +390,7 @@ Result<TextureHandle> VulkanDevice::createTexture(const TextureDesc &requested)
                         ("createTexture: cannot allocate the image (" + name + ")").c_str());
         !r)
         return std::unexpected(r.error());
+    trackAllocation(detail::textureCategory(desc.usage), res.allocation); // M10 bis L15
     setObjectName(VK_OBJECT_TYPE_IMAGE, reinterpret_cast<std::uint64_t>(res.image), name);
     const TextureHandle handle = textures_.add(std::move(res));
     markPendingInitialization(handle);

@@ -18,7 +18,9 @@
 #include <orosmo/core/system.hpp>
 #include <orosmo/renderer/draw_list.hpp>
 #include <orosmo/renderer/forward_plus.hpp>
+#include <orosmo/renderer/fsr1.hpp>
 #include <orosmo/renderer/image.hpp>
+#include <orosmo/renderer/taau.hpp>
 #include <orosmo/ui/window_input.hpp>
 
 namespace platform = orosmo::platform;
@@ -324,13 +326,46 @@ orosmo::core::Result<> Game::init()
     {
         return orosmo::core::makeError(set.error().code, "Failed to set the debug view: " + set.error().message);
     }
-    // Le TAA lit l'AOV de mouvement, que les objets instanciés n'écrivent pas : combinaison refusée (TAA désactivé), avant
-    // la déclaration des AOV et DemoScene::initInstances.
+    // Le TAA lit l'AOV de mouvement, que les objets instanciés écrivent depuis M10 bis L10 : la demande est gardée (le message
+    // reste prévu pour un refus futur), avant la déclaration des AOV et DemoScene::initInstances.
     if (const demo::AntiAliasingDecision aa = demo::resolveAntiAliasing(this->antiAliasingMode, this->instanceCount); !aa.message.empty())
     {
         LOG_WARNING(aa.message);
         std::cerr << aa.message << '\n';
         this->antiAliasingMode = aa.mode;
+    }
+    // M10 bis L13 : --upscale. Le TAAU remplace l'anticrénelage et lit le mouvement (les instances l'écrivent depuis L10) ; activé ici, avant
+    // le chargement des programmes de maillage, pour qu'ils écrivent l'AOV de mouvement.
+    // Le paysage ignore --instances (voir plus bas) : seul le nombre d'instances réellement rendues compte.
+    const std::uint32_t renderedInstances = this->landscape != demo::SceneLandscape::kNone ? 0u : this->instanceCount;
+    if (const demo::UpscaleDecision up = demo::resolveUpscale(this->upscaleChoice, this->antiAliasingMode, renderedInstances); !up.message.empty())
+    {
+        LOG_WARNING(up.message);
+        std::cerr << up.message << '\n';
+        this->upscaleChoice = up.upscale;
+        this->antiAliasingMode = up.antiAliasing;
+    }
+    if (this->upscaleChoice == demo::UpscaleChoice::kFsr1)
+    {
+        if (auto fsr = rd::enableFsr1(*this->sceneRenderer, *this->device, *this->shaders, *this->pipelines, kShaderDirectory); !fsr)
+        {
+            return orosmo::core::makeError(fsr.error().code, "Failed to create the FSR1 upscaling: " + fsr.error().message);
+        }
+    }
+    else if (this->upscaleChoice == demo::UpscaleChoice::kTaau)
+    {
+        if (auto taau = rd::enableTaau(*this->sceneRenderer, *this->device, *this->shaders, *this->pipelines, kShaderDirectory); !taau)
+        {
+            return orosmo::core::makeError(taau.error().code, "Failed to create the TAAU upscaling: " + taau.error().message);
+        }
+    }
+    if (this->startRenderScale)
+    {
+        this->uiState.scene.renderScale = *this->startRenderScale;
+    }
+    if (this->upscaleChoice != demo::UpscaleChoice::kBilinear || this->startRenderScale)
+    {
+        LOG_INFO("Upscaling: ", demo::upscaleChoiceName(this->upscaleChoice), ", render scale ", this->uiState.scene.renderScale);
     }
     // REN-19 : le TAA lit le mouvement et la profondeur linéaire ; demandés ici pour que le programme de maillage les écrive (le
     // plugin, enregistré plus tard après les plugins de la scène, les exige aussi).
@@ -381,6 +416,10 @@ orosmo::core::Result<> Game::init()
         }
         shadowFeature = static_cast<rd::ShadowFeature *>(*added);
         this->shadowFeature = shadowFeature;
+        if (shadowFeature->settings().contactShadows)
+        {
+            this->sceneRenderer->setDepthAsTextureEnabled(true); // M10 bis L11 : les ombres de contact relisent la profondeur de la scène
+        }
     }
     if (valleyScene)
     {
@@ -642,12 +681,55 @@ void Game::enableCapture(std::string directory, std::uint32_t frames)
     this->captureFrames = frames;
 }
 
+void Game::setPerfReport(std::string path, std::uint32_t frames, std::uint32_t warmupFrames, orosmo::renderer::PerfReportInfo info)
+{
+    this->perfReportPath = std::move(path);
+    this->perfFrames = frames;
+    this->perfInfo = std::move(info);
+    this->perfRecorder = std::make_unique<orosmo::renderer::PerfRecorder>(warmupFrames, this->device.get());
+}
+
+orosmo::core::Result<> Game::writePerfReport()
+{
+    if (!this->perfRecorder)
+    {
+        return orosmo::core::makeError(orosmo::core::ErrorCode::kUnsupported, "writePerfReport: no --perf-report");
+    }
+    // Sans fenêtre, toute sortie avant `perfFrames` images est un échec (image non commencée ou refusée) : pas de rapport partiel.
+    if (this->perfInterrupted || this->headlessFrameFailed)
+    {
+        return orosmo::core::makeError(orosmo::core::ErrorCode::kCancelled,
+                                       "writePerfReport: a frame could not be started or was refused (submit or scene failed), measurement interrupted after " +
+                                           std::to_string(this->perfRecorder->frames()) + " frames: no report written");
+    }
+    // Mesures GPU des dernières images : le GPU fini, publiées par le Profiler avant d'être lues par `report` (revue de la PR #153).
+    this->device->waitIdle();
+    Profiler::Process();
+    const rhi::Capabilities &caps = this->device->capabilities();
+    orosmo::renderer::PerfReportInfo info = this->perfInfo;
+    info.backend = caps.backend;
+    info.device = caps.deviceName;
+    info.driver = caps.driverVersion;
+    // Taille de la dernière image mesurée ; sans image mesurée, la taille demandée (revue de la PR #153).
+    info.width = static_cast<std::uint32_t>(std::max(this->perfWidth > 0 ? this->perfWidth : this->requestedWidth, 0));
+    info.height = static_cast<std::uint32_t>(std::max(this->perfHeight > 0 ? this->perfHeight : this->requestedHeight, 0));
+    info.headless = this->headless;
+    info.vsync = !this->headless && this->pacer.current().mode == orosmo::renderer::FramePacingMode::kVSync;
+    if (auto written = orosmo::renderer::writePerfReport(this->perfReportPath, this->perfRecorder->report(std::move(info), *this->device)); !written)
+    {
+        return written;
+    }
+    LOG_INFO("Performance report written to ", this->perfReportPath, " (", this->perfRecorder->measuredFrames(), " measured frames)");
+    return {};
+}
+
 void Game::run()
 {
     if (this->headless)
     {
-        // Sans fenêtre : captureFrames images à pas de temps fixe (déterministe), puis la capture éventuelle.
-        const std::uint32_t totalFrames = std::max(this->captureFrames, 1u);
+        // Sans fenêtre : captureFrames images à pas de temps fixe (déterministe), puis la capture éventuelle ; --perf-report :
+        // perfFrames images.
+        const std::uint32_t totalFrames = this->perfRecorder ? this->perfFrames : std::max(this->captureFrames, 1u);
         for (std::uint32_t frame = 0; frame < totalFrames; ++frame)
         {
             const auto frameStart = std::chrono::steady_clock::now();
@@ -660,6 +742,7 @@ void Game::run()
             {
                 LOG_ERROR(1, "Headless: the frame could not be started");
                 this->headlessFrameFailed = true;
+                this->perfInterrupted = true; // revue de la PR #153 : pas de rapport partiel
                 return;
             }
             Profiler::ProfileGPU(this->keyRender, &Game::render, this);
@@ -692,6 +775,10 @@ void Game::run()
         Profiler::ProfileGPU(this->keyRender, &Game::render, this);
         this->endFrame();
         this->recordFrameTime(frameStart);
+        if (this->perfRecorder && (this->perfInterrupted || this->perfRecorder->frames() >= this->perfFrames))
+        {
+            break; // M10 bis L15 : --perf-report, toutes les images relevées (préchauffage compris, comme sans fenêtre) ou image refusée
+        }
     }
 }
 
@@ -707,6 +794,23 @@ void Game::recordFrameTime(std::chrono::steady_clock::time_point frameStart)
     this->frameWait = {};
     this->frameTimesMs.push_back(cpuMs);
     this->frameWaitMs.push_back(waitMs);
+    if (this->perfRecorder && !this->lastFrameSubmitted)
+    {
+        // Revue de la PR #153 : une image refusée (soumission ou scène en échec) n'est pas une mesure ; la mesure est interrompue.
+        this->perfInterrupted = true;
+    }
+    else if (this->perfRecorder)
+    {
+        // M10 bis L15 : graphe de l'image qui vient d'être soumise ; minuteries GPU actives si ce fournisseur est installé.
+        orosmo::renderer::PerfFrame measured;
+        measured.frameMs = cpuMs;
+        measured.waitMs = waitMs;
+        measured.gpuTimers = this->device->capabilities().timestampQueries && Profiler::GpuTimingsEnabled() &&
+                             Profiler::GetGpuTimerFactory() == this->gpuTimers.get();
+        this->perfRecorder->recordFrame(measured, &this->sceneRenderer->renderGraph(), *this->device);
+        this->perfWidth = this->pixelWidth; // taille de cette image (une fenêtre agrandie ensuite ne change pas le rapport)
+        this->perfHeight = this->pixelHeight;
+    }
     const float intervalMs = this->lastFrameStart ? std::chrono::duration<float, std::milli>(frameStart - *this->lastFrameStart).count() : 0.0f;
     this->lastFrameStart = frameStart;
     // GPU : dernière mesure résolue de « Render » (requêtes de temps, quelques images de retard) ; 0 sans requêtes de temps.
@@ -791,7 +895,8 @@ PerformanceSample Game::samplePerformance() const
     s.pacing = this->headless || pacing.mode == rd::FramePacingMode::kVSync
                    ? (this->headless ? "off" : "on")
                    : (pacing.mode == rd::FramePacingMode::kLimited ? "off, limit " + std::to_string(pacing.fpsLimit) + " FPS" : "off, no limit");
-    s.modes = std::string("AA ") + std::string(rd::toString(this->antiAliasingMode)) + "   post " + std::string(demo::postModeName(this->postMode)) +
+    s.modes = std::string("AA ") + std::string(rd::toString(this->antiAliasingMode)) + "   upscale " +
+              std::string(demo::upscaleChoiceName(this->upscaleChoice)) + "   post " + std::string(demo::postModeName(this->postMode)) +
               "   shadows " + (this->shadowFeature != nullptr ? "on " + std::string(demo::shadowQualityLabel(this->shadowSettings.value_or(rd::ShadowSettings{}))) : std::string("off")) + "   lighting " + (this->forwardPlusActive ? "forward+" : "forward");
     s.residentMiB = processResidentMiB();
     return s;
@@ -1498,6 +1603,7 @@ void Game::endFrame()
     this->sceneError.reset();
     this->uiFailed = false;
 
+    this->lastFrameSubmitted = submitted;
     if (!submitted)
     {
         if (this->headless)

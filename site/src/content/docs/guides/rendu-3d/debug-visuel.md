@@ -110,8 +110,8 @@ La démo affiche un panneau de performances avec `--hud off|fps|full|graph`, et 
 ## Limites
 
 - Pas de vue des cascades d'ombres ni des clusters forward+.
-- Les objets instanciés ignorent `albedo`, `overdraw` et `normals` ; seule `lod` les concerne.
-- Les objets instanciés et GPU n'écrivent aucun AOV.
+- Les objets instanciés et GPU suivent toutes les vues depuis M10 bis L10 ; les foules (`CrowdRenderer`) n'écrivent toujours
+  aucun AOV (G1140).
 - Pas d'outils de debug dans l'interface (profileur, console).
 - Détail : [État du moteur](/projet/etat/).
 

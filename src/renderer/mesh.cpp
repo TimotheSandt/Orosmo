@@ -281,19 +281,13 @@ core::Result<> Mesh::prepareTransform(const glm::vec3 &origin, const TransformHi
     bool tracked = false;
     glm::mat4 world = modelMatrix();
     mirrored_ = glm::determinant(glm::mat3(world)) < 0.0f;
-    MotionHistory &slot = history_[historySlot_];
+    TransformTrack &slot = history_[historySlot_];
     if (history.frame != 0)
     {
-        if (history.frame != slot.lastFrame)
-        {
-            // Le modèle suivi n'est « précédent » que pour l'image qui suit directement : après une interruption du suivi (maillage
-            // non dessiné, AOV de mouvement retiré), le dernier vu est périmé et le modèle courant sert de repli (aucun mouvement).
-            slot.previousWorld = slot.hasLastWorld && history.frame == slot.lastFrame + 1 ? slot.lastWorld : world;
-            slot.lastFrame = history.frame;
-            tracked = true; // nouvelle image : le « précédent » change même si l'objet est immobile
-        }
-        slot.lastWorld = world;
-        slot.hasLastWorld = true;
+        // Le modèle suivi n'est « précédent » que pour l'image qui suit directement : après une interruption du suivi (maillage
+        // non dessiné, AOV de mouvement retiré), le dernier vu est périmé et le modèle courant sert de repli (aucun mouvement).
+        // Nouvelle image : le « précédent » change même si l'objet est immobile.
+        tracked = slot.advance(world, history.frame);
         tracked = tracked || slot.previousWorld != uploadedPreviousWorld_ || history.previousOrigin != uploadedPreviousOrigin_;
     }
     const bool withHistory = history.frame != 0; // le bloc écrit avec historique a un prevModel distinct : à réécrire sans

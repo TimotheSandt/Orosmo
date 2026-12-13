@@ -70,6 +70,13 @@ class LightingScene final : public oro::Scene
                       .color = Color::grey,
                       .glow = {Color{1.0f, 0.45f, 0.12f, 1.0f}, 1.6f, effects_.emissiveLighting}});
         statics.push_back(glow_);
+        // M10 bis L18 (A153 point 6) : une boule de verre sur un socle, entre la sphère bleue et le cube qui luit : la caméra
+        // la voit à hauteur de la pièce, qu'elle réfracte (transmission 1, ior 1,5, volume légèrement teinté) ; posée au sol,
+        // elle ne montrerait que le sol. Passes `transmission.copy` et `transmission` du renderer. Décrite par un fichier
+        // d'objet (assets/verre.object.json, lu tel quel en debug, compilé en `.asset` par `make release`). Socle et verre
+        // hors de `statics` : ils ne cuisent pas de lightmap (la cuisson et ses tests restent ceux de L7c).
+        cube({.position = {0.3f, 0.3f, 1.75f}, .size = {0.36f, 0.6f, 0.36f}, .color = kWall});
+        object("verre", {.position = {0.3f, 0.95f, 1.75f}});
         // L8 : un tabouret (assise, trois pieds fins) dont chaque pièce a son image d'ombre, cadrée sur elle.
         stool_ = {
             cube({.position = {0.95f, 0.75f, -0.85f}, .size = {0.7f, 0.06f, 0.7f}, .color = kWood}),
@@ -107,7 +114,15 @@ class LightingScene final : public oro::Scene
         {
             irradianceVolume({-2.0f, 0.0f, -2.0f}, {2.0f, 3.0f, 2.3f}, 0.6f);
             reflectionProbe({0.0f, 1.3f, 0.0f}, {4.0f, 3.0f, 4.6f});
+            // M10 bis L12 : un second volume, deux fois plus fin, sur le cube qui luit et la sphère (il l'emporte dans sa boîte,
+            // fondu d'une demi-cellule au bord) ; et, en option, les cascades autour de la caméra.
+            if (effects_.giVolumes)
+                irradianceVolume({-1.2f, 0.0f, -0.4f}, {1.8f, 1.4f, 1.8f}, 0.3f);
+            if (effects_.giCascades)
+                probeCascades();
         }
+        else if (effects_.giVolumes || effects_.giCascades)
+            LOG_WARNING("--gi-volumes and --gi-cascades need the global illumination (--gi on) : ignored");
 
         // L7 : avec l'éclairage précalculé, les lumières sont Mixed (directes en temps réel, rebonds cuits) et chaque forme
         // contribue (elle a sa lightmap). Mêmes réglages pour cuire et pour lire : l'empreinte de la scène doit être la même.
@@ -196,6 +211,9 @@ class LightingScene final : public oro::Scene
 void prepareLightingGame(oro::Game &game, const LightingSetup &setup)
 {
     game.addScene<LightingScene>(kLightingSceneName);
+    // La démo n'apprend pas de préchargement (API-33) : la scène charge un seul fichier d'objet, la boule de verre, et la démo
+    // n'est pas un projet de l'API simple (pas de `make release` qui joue ses scènes, G1219).
+    game.setLearnPreload(false);
     LightingSetup &stored = game.data<LightingSetup>();
     stored = setup;
     stored.game = &game;
@@ -263,6 +281,7 @@ int runLightingDemo(const LightingRun &run)
     settings.ui = false;
     settings.gpuTimings = run.gpuTimings;
     settings.bakeLighting = run.setup.bake;
+    settings.lightmapper = run.setup.lightmapper; // M10 bis L14 : --lightmapper
 #ifdef DEBUG
     settings.validation = true;
 #else
@@ -271,6 +290,16 @@ int runLightingDemo(const LightingRun &run)
     // Sans fenêtre (ou pour une capture) : `frames` images, puis arrêt. La cuisson s'arrête d'elle-même une fois écrite.
     if (!run.setup.bake && (run.headless || !run.captureDirectory.empty()))
         settings.frames = run.frames;
+    // M10 bis L15 : --perf-report : `perfFrames` images (avec ou sans fenêtre), le premier quart écarté, rapport écrit à l'arrêt.
+    if (!run.perfReport.empty())
+    {
+        settings.frames = run.perfFrames;
+        settings.perfReport = run.perfReport;
+        settings.perfWarmupFrames = perfWarmupFrames(run.perfFrames);
+        settings.perfScene = std::string(kLightingSceneName);
+        settings.perfOptions = run.perfOptions;
+        settings.perfGpuTimings = run.gpuTimings; // --gpu-timings off explicite respecté (on par défaut avec --perf-report)
+    }
 
     oro::Game game(settings);
     LightingSetup setup = run.setup;
@@ -370,7 +399,7 @@ int runLightingDemo(const LightingRun &run)
                 const orosmo::renderer::GiStats &stats = gi->stats();
                 std::cout << "Perf: gi updating=" << (stats.updating ? 1 : 0) << " wakeups=" << stats.wakeups
                           << " probeUpdates=" << stats.probeUpdates << " probesCaptured=" << stats.probesCaptured
-                          << " reflectionsCaptured=" << stats.reflectionsCaptured << '\n';
+                          << " reflectionsCaptured=" << stats.reflectionsCaptured << " grids=" << stats.grids << '\n';
             }
             printPassTimes(std::cout, passes, gpuTimes ? TimerSource::kGpu : TimerSource::kCpu);
             std::cout.flush();

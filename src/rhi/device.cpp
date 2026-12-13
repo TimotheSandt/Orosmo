@@ -15,6 +15,39 @@ std::atomic<std::uint64_t> nextEncoderId{1};
 
 CommandEncoder::CommandEncoder() noexcept : id_(nextEncoderId.fetch_add(1, std::memory_order_relaxed)) {}
 
+const char *toString(MemoryCategory category) noexcept
+{
+    switch (category)
+    {
+        case MemoryCategory::kBuffer: return "buffer";
+        case MemoryCategory::kTexture: return "texture";
+        case MemoryCategory::kRenderTarget: return "renderTarget";
+        case MemoryCategory::kStaging: return "staging";
+        case MemoryCategory::kAccelerationStructure: return "accelerationStructure";
+    }
+    return "unknown";
+}
+
+std::uint64_t MemoryStats::totalBytes() const noexcept
+{
+    std::uint64_t total = 0;
+    for (const MemoryCategoryStats &category : categories)
+    {
+        total += category.bytes;
+    }
+    return total;
+}
+
+std::uint32_t MemoryStats::totalAllocations() const noexcept
+{
+    std::uint32_t total = 0;
+    for (const MemoryCategoryStats &category : categories)
+    {
+        total += category.allocations;
+    }
+    return total;
+}
+
 bool isBackendCompiled(Backend backend) noexcept { return backend == Backend::kOpenGL || backend == Backend::kVulkan; }
 
 Result<> prepareWindowHints(const DeviceDesc &desc)

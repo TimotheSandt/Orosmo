@@ -701,6 +701,104 @@ jobs:
         with:
           key: ccache-linux-tsan
 
+  # ── Linux clang (M10 bis L21 ; A156 point 1, decision of the author of 2026-12-12) ──────────────────────────────────────
+  # Builds with clang under Linux, -Werror like the other jobs: the macOS jobs already compile with clang, but never the code
+  # that only exists on Linux. clang 19 from apt.llvm.org (key checked against its pinned fingerprint): clang 18 of Ubuntu
+  # 24.04 does not see std::expected of libstdc++ (__cpp_concepts 201907). Compiles the demo (debug) and the tests (release,
+  # TEST_ARGS=--no-run=true: nothing is run). Pushes to dev and manual runs only, like macOS x64 (never pull requests: it
+  # must not lengthen them) ; not a required check, and continue-on-error until its first green run (then remove that line).
+  linux-clang:
+    name: Linux x64 clang 19 (build, tests build)
+    needs: plan
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: write   # replace this branch's ccache entry
+    env:
+      LLVM_VERSION: "19"
+      # apt.llvm.org signing key (Sylvestre Ledru, Debian LLVM packages), checked before apt trusts it.
+      LLVM_KEY_FINGERPRINT: 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # branch stable, pinned: the branch moves
+        with:
+          toolchain: stable
+      - name: Cache Cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/cargo-tools
+          key: cargo-linux-${{ hashFiles('tools/Cargo.lock') }}
+          restore-keys: cargo-linux-
+      - uses: ./.github/actions/linux-deps
+
+      - name: Install clang ${{ env.LLVM_VERSION }} (apt.llvm.org, pinned key)
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.key"
+          keys=$(gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.key" | grep -c '^pub:')
+          fpr=$(gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.key" | awk -F: '/^fpr:/ { print $10; exit }')
+          if [ "$keys" != 1 ] || [ "$fpr" != "$LLVM_KEY_FINGERPRINT" ]; then
+            echo "::error::apt.llvm.org key: $keys key(s), fingerprint $fpr, expected one key $LLVM_KEY_FINGERPRINT"
+            exit 1
+          fi
+          sudo install -d -m 0755 /etc/apt/keyrings
+          gpg --dearmor < "$RUNNER_TEMP/llvm.key" | sudo tee /etc/apt/keyrings/apt.llvm.org.gpg > /dev/null
+          codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+          echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.gpg] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-$LLVM_VERSION main" \
+            | sudo tee /etc/apt/sources.list.d/apt.llvm.org.list
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends "clang-$LLVM_VERSION" libstdc++-14-dev
+          "clang++-$LLVM_VERSION" --version
+          # GCC installation (libstdc++) that clang picked: its <stacktrace> library is chosen by tools/engine-sdk/engine.mk.
+          "clang++-$LLVM_VERSION" -v -E -x c++ /dev/null -o /dev/null 2>&1 | grep -i 'gcc installation' || true
+          # engine.mk links -lstdc++exp (clang -dumpversion = 19): that library needs libstdc++ 14, so clang must pick GCC 14.
+          "clang++-$LLVM_VERSION" -v -E -x c++ /dev/null -o /dev/null 2>&1 | grep -qiE 'selected gcc installation: .*/14$' \
+            || { echo "::error::clang $LLVM_VERSION did not select GCC 14 (libstdc++ 14 needed for -lstdc++exp)"; exit 1; }
+
+      - name: Restore ccache
+        id: ccache-restore
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-linux-clang
+
+      # Masquerade links named like the compilers (ccache finds the real clang further in the PATH): /usr/lib/ccache only
+      # holds the compilers present when the ccache package was set up.
+      - name: Enable ccache
+        run: |
+          d="$RUNNER_TEMP/ccache-clang"
+          mkdir -p "$d"
+          ln -sf "$(command -v ccache)" "$d/clang-$LLVM_VERSION"
+          ln -sf "$(command -v ccache)" "$d/clang++-$LLVM_VERSION"
+          echo "$d" >> "$GITHUB_PATH"
+          ccache --zero-stats
+
+      # CXX and CC given on the command line reach every sub-make (engine, demo, tests) and the link commands.
+      - name: Build (debug, -Werror, clang)
+        id: build
+        run: make -j"$(nproc)" all-debug CXX="clang++-$LLVM_VERSION" CC="clang-$LLVM_VERSION"
+
+      - name: Build the tests (release, -Werror, clang; no test is run)
+        id: build-tests
+        run: |
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" \
+            make -j"$(nproc)" demo-test CXX="clang++-$LLVM_VERSION" CC="clang-$LLVM_VERSION" TEST_ARGS=--no-run=true
+
+      - name: ccache statistics
+        if: always()
+        run: ccache --show-stats
+
+      - name: Save ccache
+        if: ${{ !cancelled() && steps.ccache-restore.outcome == 'success' && steps.build.outcome == 'success' && steps.build-tests.outcome == 'success' }}
+        uses: ./.github/actions/ccache-save
+        with:
+          key: ccache-linux-clang
+
   # ── Windows and macOS: same entry points through vcpkg manifest mode. ─────────────────────
   # Bloquants depuis le 2026-11-21 (plusieurs runs verts sur les deux systèmes, e2e du paquet compris), avertissements en erreur.
   # Platforms from `plan` : Windows x64 (MinGW) and macOS arm64 always ; macOS x64 (Intel) on pushes to dev and manual runs

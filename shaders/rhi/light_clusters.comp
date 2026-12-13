@@ -4,6 +4,8 @@
 // l'ordre du tampon (même ordre de sommation que le forward : même image). Ambiantes et directionnelles touchent tous les clusters.
 // Lumières de surface (REN-42) : sphère (portée + demi-diagonale) contre boîte, puis, à une face, demi-espace devant la surface
 // (référence CPU : areaLightTouchesBox, area_light.hpp).
+// Projecteurs (REN-05, M10 bis L6) : sphère contre boîte, puis cône contre la sphère englobante de la boîte (référence CPU :
+// spotLightTouchesBox, forward_plus.hpp ; même calcul, même marge).
 // Groupe 0 : celui de l'image (lumières 1, FrameData 2, grille 3, listes 4).
 
 #define OROSMO_CLUSTER_ACCESS
@@ -20,6 +22,31 @@ vec3 unprojectView(vec2 ndc, float depth)
 }
 
 // Point du rayon de vue de `ndc` à la profondeur de vue `viewDepth` (perspective ou orthographique : droite par deux points).
+// Cône du projecteur (sommet `p`, axe `axisIn`, cosinus du demi-angle extérieur `outerCone`) contre la sphère englobante de la boîte
+// [lo, hi], en espace de vue. Vrai si la sphère peut toucher le cône (conservatif). Cône inversé ou axe nul : vrai.
+bool spotConeTouchesBox(vec3 p, vec3 axisIn, float outerCone, float innerCone, vec3 lo, vec3 hi)
+{
+    float axisLength = length(axisIn);
+    if (innerCone < outerCone || !(axisLength > 1.0e-6))
+    {
+        return true;
+    }
+    vec3 axis = axisIn / axisLength;
+    vec3 center = 0.5 * (lo + hi);
+    float radius = 0.5 * length(hi - lo);
+    vec3 v = center - p;
+    float along = dot(v, axis);
+    float across = sqrt(max(dot(v, v) - along * along, 0.0));
+    float cosine = clamp(outerCone, -1.0, 1.0);
+    float sine = sqrt(max(1.0 - cosine * cosine, 0.0));
+    float margin = radius + 1.0e-4 * (sqrt(dot(v, v)) + radius);
+    if (cosine * across - along * sine > margin)
+    {
+        return false;
+    }
+    return !(cosine > 0.0 && along < -margin);
+}
+
 vec3 pointAtViewDepth(vec2 ndc, float viewDepth)
 {
     vec3 p0 = unprojectView(ndc, 1.0); // plan proche (reverse-Z)
@@ -72,6 +99,10 @@ void main()
             vec3 p = (frame.view * vec4(l.position - offset, 1.0)).xyz;
             vec3 d = p - clamp(p, lo, hi);
             touches = range > 0.0 && dot(d, d) <= range * range;
+            if (touches && type == 4)
+            {
+                touches = spotConeTouchesBox(p, mat3(frame.view) * l.direction, l.outerCone, l.innerCone, lo, hi);
+            }
         }
         else if (type == 5 || type == 6)
         {

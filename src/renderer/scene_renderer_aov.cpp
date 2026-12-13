@@ -238,19 +238,28 @@ core::Result<> SceneRenderer::setDebugView(DebugView view)
     return {};
 }
 
+bool applyDebugViewState(GraphicsState &state, DebugView view, bool lines)
+{
+    if (view != DebugView::kOverdraw || lines)
+    {
+        return false;
+    }
+    // Chaque fragment s'additionne, sans test de profondeur : ce qu'on compte, c'est ce qui serait dessiné.
+    state.depth = {false, false, rhi::CompareOp::kAlways};
+    state.colorTargets[0].blend = {true,
+                                   rhi::BlendFactor::kOne,
+                                   rhi::BlendFactor::kOne,
+                                   rhi::BlendOp::kAdd,
+                                   rhi::BlendFactor::kOne,
+                                   rhi::BlendFactor::kOne,
+                                   rhi::BlendOp::kAdd};
+    return true;
+}
+
 void SceneRenderer::configureMaterialState(GraphicsState &state, BlendMode blend, bool lines) const
 {
-    if (debugView_ == DebugView::kOverdraw && !lines)
+    if (applyDebugViewState(state, debugView_, lines))
     {
-        // Chaque fragment s'additionne, sans test de profondeur : ce qu'on compte, c'est ce qui serait dessiné.
-        state.depth = {false, false, rhi::CompareOp::kAlways};
-        state.colorTargets[0].blend = {true,
-                                       rhi::BlendFactor::kOne,
-                                       rhi::BlendFactor::kOne,
-                                       rhi::BlendOp::kAdd,
-                                       rhi::BlendFactor::kOne,
-                                       rhi::BlendFactor::kOne,
-                                       rhi::BlendOp::kAdd};
         return;
     }
     if (blend != BlendMode::kOpaque)

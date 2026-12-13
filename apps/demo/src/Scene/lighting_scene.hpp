@@ -15,6 +15,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <iosfwd>
+#include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -31,6 +33,7 @@ struct LightingSetup
     std::filesystem::path bakedFile;
     // --bake-lighting : la scène est cuite dans `bakedFile` (sondes et lightmaps), puis le programme s'arrête.
     bool bake = false;
+    std::optional<orosmo::renderer::Lightmapper> lightmapper; // --lightmapper (M10 bis L14) : traceur de la cuisson ; vide : kCpu
     // Touches 1 à 7 (fenêtre) : chaque effet s'allume ou s'éteint pendant le jeu ; réflexions et éclairage global sont alors
     // créés même éteints (leurs passes restent dans le graphe : pas pour mesurer leur coût).
     bool liveToggles = false;
@@ -54,6 +57,10 @@ struct LightingRun
     std::uint32_t frames = 10;         // sans fenêtre : images rendues (capture : la dernière)
     std::string captureDirectory;      // non vide : <dossier>/scene.png après `frames` images
     bool gpuTimings = false;           // temps GPU de chaque passe, médiane de la seconde moitié des images
+    // M10 bis L15 : --perf-report : rapport écrit par l'application (`ApplicationSettings::perfReport`) après `perfFrames` images.
+    std::string perfReport;
+    std::uint32_t perfFrames = 0;
+    std::vector<std::pair<std::string, std::string>> perfOptions;
     LightingSetup setup{};
 };
 

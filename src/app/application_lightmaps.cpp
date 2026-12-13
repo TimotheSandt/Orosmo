@@ -4,6 +4,7 @@
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/tasks.hpp>
 #include <orosmo/renderer/lightmap_feature.hpp>
+#include <orosmo/renderer/lightmap_gpu_tracer.hpp>
 #include <orosmo/renderer/material.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
@@ -15,7 +16,10 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <utility>
@@ -320,7 +324,7 @@ std::unique_ptr<LightmapBakeJob> prepareLightmapBake(SceneRenderSystem &system, 
     return job;
 }
 
-core::Result<renderer::LightmapData> runLightmapBake(const LightmapBakeJob &job)
+core::Result<renderer::LightmapData> runLightmapBake(const LightmapBakeJob &job, renderer::RenderContext *context)
 {
     std::vector<renderer::LightmapAtlasInstance> instances;
     renderer::LightmapBakeInput input;
@@ -339,13 +343,37 @@ core::Result<renderer::LightmapData> runLightmapBake(const LightmapBakeJob &job)
     input.lightRoles = job.roles;
     input.settings = job.settings;
     core::TaskSystem tasks;
-    renderer::CpuLightmapTracer tracer(&tasks);
+    // M10 bis L14 : CPU par défaut, GPU sur demande (`LightmapSettings::lightmapper`), repli sur le CPU avec un message.
+    renderer::LightmapTracerChoice tracer = renderer::makeLightmapTracer(job.settings, context, &tasks);
     renderer::LightmapBakeReport report;
-    auto data = renderer::bakeLightmaps(std::move(input), tracer, &tasks, &report);
+    const auto start = std::chrono::steady_clock::now();
+    // Une cuisson GPU qui échoue en route (scène trop grande pour le traceur, périphérique perdu) est refaite sur le CPU : le
+    // GPU n'est qu'un accélérateur, il ne doit pas empêcher la cuisson (G1185). Copie de l'entrée gardée pour cela.
+    std::optional<renderer::LightmapBakeInput> retry;
+    if (tracer.used != renderer::Lightmapper::kCpu)
+        retry = input;
+    auto data = renderer::bakeLightmaps(std::move(input), *tracer.tracer, &tasks, &report);
+    if (!data && retry)
+    {
+        LOG_WARNING("lightmaps: the GPU bake failed (", data.error().message, "): baking on the CPU");
+        tracer = {std::make_unique<renderer::CpuLightmapTracer>(&tasks), renderer::Lightmapper::kCpu, data.error().message};
+        report = {};
+        data = renderer::bakeLightmaps(std::move(*retry), *tracer.tracer, &tasks, &report);
+    }
     if (!data)
         return core::makeError(data.error().code, "lightmaps: " + data.error().message);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    std::string detail;
+    if (const auto *gpu = dynamic_cast<const renderer::GpuLightmapTracer *>(tracer.tracer.get()))
+    {
+        // Part du GPU : scène et programme (compilé à la première cuisson), puis tracé des lots (G1187).
+        detail = " (GPU: scene and program " + std::to_string(static_cast<long long>(gpu->stats().buildMs)) + " ms, trace " +
+                 std::to_string(static_cast<long long>(gpu->stats().traceMs)) + " ms in " + std::to_string(gpu->stats().dispatches) +
+                 " batch(es))";
+    }
     LOG_INFO("Lightmaps baked: ", instances.size(), " object(s), ", report.pageCount, " page(s) of ", report.pageSize, " texels, ",
-             report.texels, " texels traced");
+             report.texels, " texels traced, lightmapper ", renderer::lightmapperName(tracer.used), ", ", static_cast<long long>(ms),
+             " ms", detail);
     return data;
 }
 

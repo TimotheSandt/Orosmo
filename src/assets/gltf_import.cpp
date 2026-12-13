@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <string>
 
@@ -49,8 +50,11 @@ const char *resultName(cgltf_result r) noexcept
 }
 
 // Extensions comprises par l'import. Une extension *requise* hors de cette liste refuse le fichier (le rendu serait faux).
-constexpr std::array<std::string_view, 4> kSupportedExtensions{"KHR_lights_punctual", "KHR_materials_unlit",
-                                                               "KHR_materials_emissive_strength", "KHR_mesh_quantization"};
+// M10 bis L3 : clearcoat, sheen, transmission, volume et ior sont lus en données (le rendu vient en M10 bis L8 et L9, G1020).
+constexpr std::array<std::string_view, 9> kSupportedExtensions{
+    "KHR_lights_punctual",          "KHR_materials_unlit",  "KHR_materials_emissive_strength", "KHR_mesh_quantization",
+    "KHR_materials_clearcoat",      "KHR_materials_sheen",  "KHR_materials_transmission",      "KHR_materials_volume",
+    "KHR_materials_ior"};
 
 void appendUtf8(std::string &out, std::uint32_t cp)
 {
@@ -485,6 +489,45 @@ core::Result<Model> convert(const cgltf_data *data, const std::filesystem::path 
         out.alphaCutoff = m.alpha_cutoff;
         out.doubleSided = m.double_sided;
         out.unlit = m.unlit;
+        // M10 bis L3 (REN-12a) : extensions de matériau, défauts de Khronos posés par cgltf.
+        if (m.has_clearcoat)
+        {
+            const cgltf_clearcoat &c = m.clearcoat;
+            ClearcoatData cc;
+            cc.factor = c.clearcoat_factor;
+            cc.texture = textureRef(data, c.clearcoat_texture, 1.0f);
+            cc.roughnessFactor = c.clearcoat_roughness_factor;
+            cc.roughnessTexture = textureRef(data, c.clearcoat_roughness_texture, 1.0f);
+            // cgltf ne pose l'échelle par défaut (1) que si la carte est écrite.
+            cc.normalTexture = textureRef(data, c.clearcoat_normal_texture, c.clearcoat_normal_texture.texture != nullptr ? c.clearcoat_normal_texture.scale : 1.0f);
+            out.clearcoat = cc;
+        }
+        if (m.has_sheen)
+        {
+            const cgltf_sheen &sh = m.sheen;
+            SheenData sd;
+            sd.colorFactor = core::Vec3(sh.sheen_color_factor[0], sh.sheen_color_factor[1], sh.sheen_color_factor[2]);
+            sd.colorTexture = textureRef(data, sh.sheen_color_texture, 1.0f);
+            sd.roughnessFactor = sh.sheen_roughness_factor;
+            sd.roughnessTexture = textureRef(data, sh.sheen_roughness_texture, 1.0f);
+            out.sheen = sd;
+        }
+        if (m.has_transmission)
+        {
+            out.transmission = TransmissionData{m.transmission.transmission_factor, textureRef(data, m.transmission.transmission_texture, 1.0f)};
+        }
+        if (m.has_volume)
+        {
+            const cgltf_volume &v = m.volume;
+            VolumeData vd;
+            vd.thicknessFactor = v.thickness_factor;
+            vd.thicknessTexture = textureRef(data, v.thickness_texture, 1.0f);
+            // cgltf : FLT_MAX quand la distance manque (infinie) ; ici 0 = infinie.
+            vd.attenuationDistance = v.attenuation_distance > 0.0f && v.attenuation_distance < std::numeric_limits<float>::max() ? v.attenuation_distance : 0.0f;
+            vd.attenuationColor = core::Vec3(v.attenuation_color[0], v.attenuation_color[1], v.attenuation_color[2]);
+            out.volume = vd;
+        }
+        out.ior = m.has_ior ? m.ior.ior : kDefaultIor;
         model.materials.push_back(std::move(out));
     }
 

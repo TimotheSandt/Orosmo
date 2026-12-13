@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-La démo est le binaire `apps/demo/bin/debug/main` (ou `bin/release/<nom>`), construit par `make all-debug`. Syntaxe : `--option valeur`
+La démo est le binaire `apps/demo/bin/debug/main` (ou `apps/demo/bin/release/Orosmo`, `make all-release`), construit par `make all-debug` ; la même démo se [télécharge toute prête](/demarrer/demo/#télécharger-la-démo). Syntaxe : `--option valeur`
 ou `--option=valeur` ; `-h` équivaut à `--help`. Une option inconnue arrête la démo avec `Unknown argument: …` et rappelle
 l'usage. Pour passer des options, lancez le binaire (voir [Explorer la démo](/demarrer/demo/)). Source :
 [`apps/demo/src/launch_options.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/launch_options.cpp).
@@ -47,6 +47,15 @@ Les valeurs de `--api`, `--ui`, `--hud`, `--theme`, `--tab`, `--post`, `--aa`, `
 | `--focus` | identifiant | aucun | Donne le focus clavier à cet élément ; l'anneau de focus est dessiné (au moins 2 images). |
 | `--size` | `WxH` | `1280x720` | Taille de la vue. Minimum 640x400, maximum 16384 par côté. |
 
+## Rapport de performance (M10 bis L15)
+
+| Option | Valeurs | Défaut | Effet |
+|---|---|---|---|
+| `--perf-report` | fichier | aucun | Rend `--perf-frames` images, puis écrit un rapport JSON et quitte : temps CPU et GPU de chaque passe (médiane, 95e centile), temps d'image, draw calls, dispatches, mémoire par catégorie, résolution, API, GPU, pilote et réglages. Allume les minuteries GPU, sauf `--gpu-timings off` explicite. Un chemin relatif part du dossier de lancement ; un dossier absent arrête la démo avant la première image. Avec une fenêtre, utiliser `--vsync off` pour mesurer plus que la cadence de l'écran. |
+| `--perf-frames` | 8 à 100000 | `600` | Images rendues pour le rapport ; le premier quart (préchauffage) n'est pas mesuré. Demande `--perf-report`. |
+
+Le format du fichier et sa lecture : [Rapport de performance](/guides/noyau/rapport-de-performance/).
+
 ## Interface
 
 | Option | Valeurs | Défaut | Effet |
@@ -63,6 +72,8 @@ Les valeurs de `--api`, `--ui`, `--hud`, `--theme`, `--tab`, `--post`, `--aa`, `
 | `--shadows` | `on`, `off` | `off` | Ombres en cascade avec cache. |
 | `--shadow-quality` | `low`, `medium`, `high` | `high` | Préréglage des ombres (résolution et nombre des cascades, taille de l'atlas, résolution des projecteurs, rayon du PCF, portée, cadence de mise à jour). `high` est égal aux réglages du moteur (`ShadowSettings{}`). Demande `--shadows on`. |
 | `--soft-shadows` | `on`, `off` | `off` (cour), `on` (`--scene lighting`) | Pénombre variable (PCSS, M10) : le bord de l'ombre s'élargit avec la distance entre l'objet et l'ombre. Demande `--shadows on` dans la cour. |
+| `--contact-shadows` | `on`, `off` | `off` | Ombres de contact du soleil (courte marche en espace écran vers la lumière, M10 bis L11) ; active la profondeur de la scène en texture. Scène par défaut seulement (pas `valley`). Demande `--shadows on`. |
+| `--cascade-blend` | `0` à `0.5` | `0` | Fondu entre cascades : fraction du demi-côté de la tuile où une cascade se mélange à la suivante (M10 bis L11). Demande `--shadows on`. |
 | `--transparent-shadow` | `none`, `full`, `masked`, `dithered` | absent | Ombre des vitres de `--scene mixed`. Demande `--shadows on`. Absent : les vitres ne projettent pas d'ombre. |
 | `--post` | `none`, `hdr`, `bloom`, `full` | `none` | `hdr` : scène HDR et tonemapping ACES. `bloom` : + bloom. `full` : + exposition automatique, étalonnage par LUT, vignettage. |
 | `--aa` | `none`, `fxaa`, `smaa`, `taa` | `none` | Anticrénelage. |
@@ -95,7 +106,10 @@ La caméra et les objets ne changent pas : deux captures, avec et sans un effet,
 | `--gi` | `on`, `off` | `on` | Pas d'éclairage global par sondes (L6) : plugin non créé, la lumière ne rebondit pas. |
 | `--baked-lighting` | `on`, `off` | `off` | `on` : l'éclairage précalculé (sondes et lightmaps, L7) est lu dans `bin/<build>/baked/m10-lighting.oglight` au lieu des captures en temps réel ; les lumières passent en `Mixed`. |
 | `--dedicated-shadows` | `on`, `off` | `on` | Les pièces du tabouret ont l'ombre ordinaire au lieu de leur image dédiée (L8). |
+| `--gi-volumes` | `on`, `off` | `off` | `on` : un second volume de sondes, plus fin (0,3 m), sur le cube lumineux et la sphère ; il l'emporte dans sa boîte, avec un fondu d'une demi-cellule (M10 bis L12). |
+| `--gi-cascades` | `on`, `off` | `off` | `on` : des sondes qui suivent la caméra (`probeCascades`, M10 bis L12). |
 | `--bake-lighting` | (aucune) | non | Cuit l'éclairage précalculé de la scène dans `bin/<build>/baked/m10-lighting.oglight`, puis quitte. |
+| `--lightmapper` | `cpu`, `gpu`, `auto` | non | M10 bis L14, avec `--scene lighting` et `--bake-lighting` : calcul des lightmaps sur le processeur (défaut : même fichier sur toutes les plateformes) ou le GPU (proche du résultat du processeur sans en donner les mêmes octets ; mêmes octets d'une cuisson à l'autre sur une même machine ; repli sur le processeur sans *compute*) ; `auto` prend le GPU s'il le peut. Le journal dit lequel a servi (`Lightmaps baked: … lightmapper gpu, … ms`). Sans `--scene lighting` ou sans `--bake-lighting` : refusé. |
 
 La scène lit aussi `--api`, `--strict-backend`, `--headless`, `--size`, `--vsync`, `--capture`, `--capture-frames` (capture :
 `scene.png` seule) et `--shadow-quality`. Elle refuse `--fps-limit` (au-dessus de 0) : l'API simple qui la joue n'a pas de
@@ -137,14 +151,20 @@ Même graine et même nombre de pas : même empreinte à chaque lancement (`test
 | `--focus` avec `--capture-frames` < 2 | `--focus requires --capture-frames 2 or more` | idem |
 | `--seed` ou `--sim-steps` sans `--sim-agents` | `--seed and --sim-steps require --sim-agents` | |
 | `--sim-agents` avec `--headless` ou `--capture` | `--sim-agents runs without window nor graphics device: it cannot be combined with --headless or --capture` | la simulation n'ouvre aucun périphérique |
-| `--point-shadows`, `--area-lights`, `--ssr`, `--emissive-lighting`, `--gi`, `--baked-lighting`, `--dedicated-shadows` ou `--bake-lighting` sans `--scene lighting` | `--ssr requires --scene lighting` (nom de l'option) | options de cette scène seulement |
-| `--scene lighting` avec `--instances`, `--gpu-driven`, `--lights`, `--post`, `--aa`, `--debug-view`, `--transparent-shadow`, `--freeze-frustum`, `--lighting forwardplus`, `--shadows off`, `--fps-limit` (au-dessus de 0), `--hover`, `--click` ou `--focus` | `--post is not read by --scene lighting` (nom de l'option) | options de la cour, que la scène ne lit pas (`--fps-limit` : l'API simple n'a pas de limite de cadence) |
+| `--point-shadows`, `--area-lights`, `--ssr`, `--emissive-lighting`, `--gi`, `--baked-lighting`, `--dedicated-shadows`, `--gi-volumes`, `--gi-cascades`, `--lightmapper` ou `--bake-lighting` sans `--scene lighting` | `--ssr requires --scene lighting` (nom de l'option) | options de cette scène seulement |
+| `--scene lighting` avec `--instances`, `--gpu-driven`, `--lights`, `--post`, `--aa`, `--debug-view`, `--transparent-shadow`, `--freeze-frustum`, `--lighting forwardplus`, `--shadows off`, `--contact-shadows on`, `--cascade-blend` non nul, `--upscale` autre que `bilinear`, `--render-scale`, `--fps-limit` (au-dessus de 0), `--hover`, `--click` ou `--focus` | `--post is not read by --scene lighting` (nom de l'option) | options de la cour, que la scène ne lit pas (`--fps-limit` : l'API simple n'a pas de limite de cadence) |
+| `--lightmapper` sans `--bake-lighting` | `--lightmapper chooses the lightmap baker: it requires --bake-lighting` | rien à cuire |
+| `--lightmapper` d'une autre valeur | `Invalid value for --lightmapper (expected cpu, gpu or auto)` | |
 | `--bake-lighting` avec `--capture` | `--bake-lighting bakes then quits: it cannot be combined with --capture` | la cuisson ne rend pas d'image |
 | `--bake-lighting` avec `--baked-lighting on` | `--bake-lighting writes the baked file that --baked-lighting on reads: run them in two commands` | on ne lit pas le fichier qu'on est en train d'écrire |
 | `--fps-limit` > 0 avec `--vsync on` explicite | `--fps-limit turns the vertical synchronization off: it cannot be combined with --vsync on` | deux cadences contradictoires |
-| `--aa taa` avec `--instances` > 0 | `--aa taa is not supported with --instances: the instanced objects write no motion vectors; anti-aliasing disabled` | pas une erreur : la démo continue sans anticrénelage |
 | `--api metal` | refus avec message du backend | Metal n'existe pas encore |
 | `--size` sous 640x400 | `Invalid value for --size (expected WxH, at least 640x400): …` | taille minimale |
+| `--perf-frames` sans `--perf-report` | `--perf-frames requires --perf-report` | le nombre d'images n'a de sens que pour le rapport |
+| `--perf-report` avec `--capture` | `--perf-report renders --perf-frames frames then quits: it cannot be combined with --capture` | deux nombres d'images contradictoires |
+| `--perf-report` avec `--bake-lighting` | `--perf-report measures frames: it cannot be combined with --bake-lighting` | la cuisson ne rend pas d'image |
+| `--perf-report` avec `--sim-agents` | `--perf-report measures the rendering: it cannot be combined with --sim-agents` | la simulation ne rend rien |
+| `--perf-frames` hors bornes | `Invalid frame count for --perf-frames (8 to 100000): …` | |
 | `--gpu-driven`, `--shadows` autre que `on` ou `off` | `Invalid value for --gpu-driven (expected on or off)` | |
 
 Les messages sont ceux du code, en anglais.
@@ -158,9 +178,12 @@ apps/demo/bin/debug/main --shadows on --shadow-quality low
 apps/demo/bin/debug/main --scene lighting                                     # touches 1 à 7 : effets, Échap : quitter
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/avec --capture-frames 120
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans-gi --capture-frames 120 --gi off
-apps/demo/bin/release/Orosmo --scene lighting --headless --gpu-timings on --capture-frames 240   # Orosmo : PROJECT_NAME de apps/demo/config.local.mk
+apps/demo/bin/release/Orosmo --scene lighting --headless --gpu-timings on --capture-frames 240   # make all-release
 apps/demo/bin/debug/main --scene lighting --headless --bake-lighting && apps/demo/bin/debug/main --scene lighting --baked-lighting on --gi off
+apps/demo/bin/debug/main --shadows on --contact-shadows on --cascade-blend 0.1
 apps/demo/bin/debug/main --sim-agents 500 --seed 42 --sim-steps 1000
+apps/demo/bin/release/Orosmo --headless --size 1920x1080 --shadows on --perf-report /tmp/perf.json   # rapport JSON, 600 images
+python3 tools/perf_report.py /tmp/perf.json                                                         # le même en tableaux Markdown
 apps/demo/bin/debug/main --debug-tools --debug-tab entities
 apps/demo/bin/debug/main --instances 10000 --gpu-driven on --hud graph
 apps/demo/bin/debug/main --ui full --theme light --tab widgets --headless --click fruit --capture /tmp/dropdown --capture-frames 5

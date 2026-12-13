@@ -24,7 +24,7 @@ Projets
   orosmo build --game [--json] [-C dossier]      ne reconstruit que la bibliothèque de jeu (make game)
   orosmo build-assets [-C dossier]               compile assets/ en bin/release/assets/*.asset (toujours en release)
   orosmo run [--release] [-C dossier] [-- args]  compile, puis lance le programme
-  orosmo bake [scène…] [--quality q] [--api a] [-C dossier]
+  orosmo bake [scène…] [--quality q] [--api a] [--lightmapper l] [-C dossier]
                                                  compile (debug), puis cuit l'éclairage de chaque scène qui déclare un fichier
   orosmo clean [-C dossier]                      make clean
 Outil
@@ -135,6 +135,7 @@ La commande refuse un projet sans `orosmo/`, ou qui a déjà un `orosmo.old/`.
 | `--release` | drapeau | absent (debug) | `make release` au lieu de `make debug` ; `--debug` revient au défaut |
 | `--json` | drapeau | absent | (`build` seulement) une ligne JSON par événement, voir plus bas |
 | `-C` | dossier | `.` | dossier du projet (il doit contenir un `Makefile`) |
+| `--name` | texte | aucun | (`build`, `run`) nom du jeu, quand `config.mk` garde celui du modèle (voir plus bas) ; ignoré, avec une note, si le projet a déjà un nom |
 | `--` | arguments | aucun | (`run` seulement) tout ce qui suit est passé au programme |
 
 `build` lance `make -jN debug` (ou `release`), avec N le nombre de cœurs, et affiche une ligne par fichier compilé, puis les
@@ -145,6 +146,21 @@ du projet. `clean` lance `make clean`. Le programme `make` est `$MAKE` s'il est 
 ```bash
 orosmo run --release -- --headless --capture out
 ```
+
+**Nom du jeu resté au modèle.** Un projet dont `config.mk` dit encore `PROJECT_NAME ?= {{PROJECT_NAME}}` (copié à la main
+depuis le modèle, par exemple `apps/demo/config.mk`, au lieu de passer par `orosmo init`) donnerait un programme
+`bin/release/{{PROJECT_NAME}}`. Avant de lancer `make`, `build` et `run` le voient (le nom tel que make le lit :
+environnement, `config.mk`, puis `config.local.mk`) et :
+
+- dans un terminal, demandent le nom du jeu (`Game name [<dossier>]:` ; Entrée seule garde le nom du dossier) ;
+- hors terminal (CI, script), s'arrêtent avec une erreur qui donne l'option : `orosmo build --name MonJeu` ;
+- remplacent alors, comme `orosmo init`, `{{PROJECT_NAME}}`, `{{PROJECT_NAME_LOWER}}` et `{{GUARD}}` dans `config.mk`,
+  `config.local.mk` et les fichiers texte de `src/` (`.cpp`, `.hpp`, `.h`, `.cui`, `.md`…), et listent les fichiers
+  réécrits. `{{OROSMO_VERSION}}` n'est pas touché (`orosmo update` le pose).
+
+La démo du dépôt du moteur (`apps/demo`, dont le `config.mk` est ce modèle) n'est jamais renommée : son nom vient du
+`Makefile` racine (`make all-release` → `apps/demo/bin/release/Orosmo`) ; `orosmo build -C apps/demo` le rappelle et
+s'arrête.
 
 ## bake
 
@@ -157,14 +173,15 @@ Lighting » d'Unreal) de toutes les scènes d'un jeu de l'[API simple](/guides/a
 | `scène…` | noms | toutes les scènes | seulement ces scènes ; un nom inconnu est refusé avant toute cuisson |
 | `--quality` | `low`, `medium`, `high` | `medium` | rebonds et taille des captures : 2 et 16², 4 et 32², 8 et 64² |
 | `--api` | `vulkan`, `opengl` | Vulkan, repli OpenGL | API graphique du jeu pendant la cuisson |
+| `--lightmapper` | `cpu`, `gpu`, `auto` | celui du jeu (`cpu` par défaut) | calcul des *lightmaps* : processeur (même fichier sur toutes les plateformes), GPU (*compute* ; proche du résultat du processeur, sans en donner les mêmes octets ; repli sur le processeur, avec un avertissement, sans *compute*), `auto` (le GPU s'il est utilisable) ; voir [Cuire sur le GPU](/guides/rendu-3d/eclairage-precalcule/#cuire-sur-le-gpu-lightmapper) |
 | `-C` | dossier | `.` | dossier du projet (il doit contenir un `Makefile`) |
 
 Étapes :
 
 1. comme `build`, `make -jN debug` ; si le jeu ne se construit pas, rien n'est cuit et le code est celui de `make` ;
 2. le jeu nomme ses scènes : `bin/debug/main --list-scenes --headless` ;
-3. pour chaque scène, une exécution du jeu : `bin/debug/main --bake-scene <scène> --headless` (avec `--api` et
-   `--bake-quality`). La scène démarre à la place de la première, sa grille et ses sondes de reflet sont cuites, le fichier
+3. pour chaque scène, une exécution du jeu : `bin/debug/main --bake-scene <scène> --headless` (avec `--api`,
+   `--bake-quality` et `--lightmapper`). La scène démarre à la place de la première, sa grille et ses sondes de reflet sont cuites, le fichier
    est écrit dans le dossier `assets/` du projet, puis le jeu s'arrête. Une scène qui ne déclare aucun fichier s'arrête à sa
    première image. Une scène avec une lumière sur un chemin (`setBakedPath`, *keyframed bake*, M10 L7d) écrit un fichier par
    keyframe (`salle.k0.oglight`, `salle.k1.oglight`…), chacun annoncé et montré sur sa ligne `baked`.

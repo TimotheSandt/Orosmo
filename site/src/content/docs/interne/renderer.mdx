@@ -5,6 +5,8 @@ sidebar:
   order: 3
 ---
 
+import Schema from '../../../components/doc/Schema.astro';
+
 `orosmo::renderer` (couche 3) se construit sur le RHI : ressources RAII, scène, graphe de passes et plugins. Il dépend de
 `rhi`, `platform` et `core` seulement. Sources : [`src/renderer/README.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/src/renderer/README.md),
 `docs/03` §10 et §11.
@@ -42,6 +44,11 @@ Noms et types comme dans les [conventions des exemples](/demarrer/premiere-appli
 `endFrame`. Les tampons du maillage doivent donc rester valides jusque-là. Chaque dessin copie sa transformation dans sa
 propre tranche de l'image (`recordModelSlice`, bloc de 208 octets, groupe 2 avec décalage dynamique) : un maillage dessiné
 plusieurs fois dans l'image garde chaque pose.
+
+<Schema nom="image">
+  Le chemin d'une image, avec les noms de passes du graphe, ceux que donne `--perf-report`. Une passe n'existe
+  que si son effet est activé ; les effets d'écran s'exécutent dans l'ordre où ils ont été ajoutés.
+</Schema>
 
 `endFrame` déclare, dans cet ordre :
 
@@ -119,13 +126,13 @@ Le renderer ne connaît que l'interface `RenderFeature` : `name`, `supports(Capa
 
 | Plugin | Rôle |
 | --- | --- |
-| `ForwardPlusLighting` | éclairage forward+ en clusters (grille 16 × 9 × 24 par défaut, calcul), avec pré-passe de profondeur |
-| `ShadowFeature` | ombres en cascade (PCF), atlas, budget, cache, projecteurs, lumières ponctuelles (six vues dans l'atlas), pénombre variable (PCSS, `softShadows` : moyenne des bloqueurs lue dans l'atlas, lié deux fois au groupe 1 des matériaux, liaison 6 avec comparaison et liaison 8 sans, M10 L4b), ombres dédiées par objet sous chaque lumière ombrée (M10 L8), ombres des transparents |
+| `ForwardPlusLighting` | éclairage forward+ en clusters (grille 16 × 9 × 24 par défaut, calcul), avec pré-passe de profondeur ; un projecteur n'entre que dans les clusters que son cône peut toucher (`spotLightTouchesBox`, test conservatif) |
+| `ShadowFeature` | ombres en cascade (PCF), atlas, budget, cache, projecteurs, lumières ponctuelles (six vues dans l'atlas), pénombre variable (PCSS, `softShadows` : moyenne des bloqueurs lue dans l'atlas, lié deux fois au groupe 1 des matériaux, liaison 6 avec comparaison et liaison 8 sans, M10 L4b), ombres dédiées par objet sous chaque lumière ombrée (M10 L8), ombres des transparents ; M10 bis L11 : cache des cascades qui suit la caméra par recopie décalée (`cascadeCacheTexels`), fondu entre cascades (`cascadeBlend`), ombres de contact (`contactShadows` : profondeur de l'image précédente recopiée par la passe `shadow.contact.depth`, liaison 15 du groupe 0, définition `OROSMO_CONTACT_SHADOWS`) |
 | `IblFeature` | éclairage par l'environnement et sondes |
 | `TonemapFeature`, `BloomFeature`, `AutoExposureFeature`, `ColorGradingFeature`, `VignetteFeature` | HDR et post-traitements |
-| `FxaaFeature`, `SmaaFeature`, `TaaFeature` | anticrénelage : FXAA, SMAA 1x, TAA (jitter de Halton) |
+| `FxaaFeature`, `SmaaFeature`, `TaaFeature` | anticrénelage : FXAA, SMAA 1x complet (diagonales, coins arrondis, seuil prédiqué par la profondeur ; aires calculées dans le shader, sans les tables de la référence), TAA (jitter de Halton) |
 | `GpuDrivenFeature` | rendu piloté par le GPU : scène GPU persistante, culling en calcul, occlusion Hi-Z, multi-draw indirect |
-| `TransparentFeature` | transparents triés, 8 modes de fusion (`BlendMode`) |
+| `TransparentFeature` | transparents triés, 8 modes de fusion (`BlendMode`) ; OIT pondéré en option (`SceneRenderer::setTransparencyMode`, `oit.hpp`, M10 bis L5) : accumulation RGBA16F + révélation R16F, composition plein écran (`oit_resolve.frag`), repli en deux passes sans `Capabilities::independentBlend` |
 | `Layer2DFeature`, `ViewsFeature` | 2D du monde (superposition ou texture), plusieurs vues |
 
 ### Enregistrement et ordre
@@ -184,7 +191,11 @@ Sur Vulkan, `updateBuffer` est un transfert soumis avant les commandes de l'enco
 
 `InstanceRenderer` et `ObjectSet` dessinent par instances (10 000 instances en 2 draw calls dans la démo), avec culling CPU
 par frustum et BVH et choix du LOD avec fondu tramé. `GpuDrivenFeature` produit le même ensemble visible et la même image
-sur le GPU (vérifié par les tests sur OpenGL et Vulkan). En 2D : `Renderer2D` (lots de sprites, formes, lignes),
+sur le GPU (vérifié par les tests sur OpenGL et Vulkan). Depuis M10 bis L10, une instance écrit aussi les AOV (mouvement par sa
+matrice de l'image précédente, `TransformTrack`), reçoit les définitions de la scène (GI, forward+) par `SceneDrawInfo::defines`
+et suit les vues de debug : `InstanceRenderer::resolveProgram` choisit le programme de chaque lot, le vertex shader lit
+l'historique dans un tampon de stockage du groupe 2 (indice dans `normal[2].w` de `GpuInstance`) et le culling GPU tient cet
+historique par emplacement (`gpu_cull.comp`, liaison 7). En 2D : `Renderer2D` (lots de sprites, formes, lignes),
 `Camera2D`, `CanvasRenderer` (listes de dessin de l'interface).
 
 ## Réflexions écran
@@ -196,6 +207,130 @@ la profondeur la plus proche, en compute, seulement en Hi-Z), `post.ssr.trace` (
 linéaire, composition dans `post.ssr.out`) et `post.ssr.copy` (retour dans la scène). Les marches ont une référence CPU
 (`ssrTraceLinear`, `ssrTraceHiZ`) testée sans GPU. Les maillages sans matériau PBR donnent leur rugosité et leur métal par
 `Mesh::setSurface` (bits libres du bloc du modèle, lus par `mesh.frag` pour l'AOV matériau).
+
+## Transparence indépendante de l'ordre
+
+`TransparentFeature` lit `SceneRenderer::transparencyMode()` au premier `submit` de l'image (M10 bis L5, REN-40). En
+`TransparencyMode::kSorted` (défaut), rien ne change : une passe `transparents`, mêmes pipelines, même signature de passes. En
+`kWeightedBlended`, les objets `kBlend`, `kPremultiplied` et `kTransmission` prennent un pipeline d'accumulation (`mesh.frag` compilé
+avec `OROSMO_TRANSPARENT` et `OROSMO_OIT` : 1 deux sorties, 2 accumulation seule, 3 révélation seule) et l'image déclare
+`transparents` (objets qui écrivent la profondeur, s'il y en a), `transparents.oit.accumulate` (transitoires
+`transparents.oit.accumulation` en RGBA16F, mélange ONE/ONE, et `transparents.oit.revealage` en R16F, mélange
+ZERO/ONE_MINUS_SRC_COLOR ; profondeur testée, pas écrite), `transparents.oit.revealage` (repli), `transparents.oit.resolve`
+(`blit.vert` + `oit_resolve.frag` : moyenne pondérée posée avec l'opacité 1 − révélation, pixels sans transparent rejetés) et
+`transparents.additive`. Le poids est l'équation (7) de McGuire et Bavoil (2013), écrit deux fois : `oitWeight` (`oit.cpp`) et
+`shaders/rhi/oit.glsl`, comparés par `tests/renderer/oit_tests.cpp`. Une organisation en une passe demande
+`Capabilities::independentBlend` (deux cibles au mélange différent) ; sinon `oitPassesFor` choisit deux passes d'une cible
+chacune (même image, géométrie dessinée deux fois). `TransparentFeature::setOitPasses(OitPasses::kTwoPasses)` force ce repli.
+
+## Vernis, tissu et parallaxe du matériau PBR
+
+M10 bis L8 (REN-12b) étend `PbrMaterial` sans nouveau plugin ni passe : trois variantes de `mesh_pbr.frag` par defines
+(`OROSMO_PBR_CLEARCOAT`, `OROSMO_PBR_SHEEN`, `OROSMO_PBR_PARALLAX` et leurs cartes), bits `kPbrClearcoat` à
+`kPbrSheenRoughnessPacked` (10 à 19). Sans ces bits, le texte du shader après préprocesseur est celui d'avant : le programme et les
+octets de l'image ne changent pas (cas « no regression », démo comparée à l'octet). Groupe 1 : cartes de base 0 à 4, bloc 5
+(128 octets : `clearcoat`, `sheen`, `parallax` en trois `vec4`), ombres 6 à 8, extensions 9 à 14 (`pbrMapBinding`), 15 libre.
+
+Dans le fragment, `parallaxUv` décale d'abord les UV (toutes les cartes sont lues aux UV décalées ; dérivées prises avant toute
+branche, `textureGrad` dans la boucle). Chaque lumière passe par `layerLight` (lobes de vernis et de tissu en plus du lobe de base),
+les lumières diffuses (ambiante, GI, lightmap, irradiance IBL) par `layerDiffuse` (tissu × albédo). Composition finale :
+`(base × (1 − max(sheenColor) × E) + tissu + émission) × (1 − vernis × F) + vernis direct + vernis d'environnement` ;
+`coatEnvironment` lit l'IBL (cube préfiltré + table BRDF, mêlé aux sondes de GI) ou la GI seule. Fonctions dans la boîte à outils :
+`pbr.glsl` (`brdfClearcoat`, `brdfSheen`, `sheenAlbedo`) et `parallax.glsl` (`parallaxOcclusionUv`), comparées à des références CPU
+par `tests/renderer/materials_advanced_tests.cpp`.
+
+Budget : `pbrSampledTextureCount` compte les textures du fragment ; `PbrShaderCache::program` applique `fitPbrTextureLimit` avec
+`rhi::Capabilities::maxSampledTexturesPerStage` (OpenGL : `GL_MAX_TEXTURE_IMAGE_UNITS` ; Vulkan : le plus petit de
+`maxPerStageDescriptorSampledImages` et `maxPerStageDescriptorSamplers`) : la normale du vernis, puis la parallaxe sont retirées,
+un avertissement par cache. La clé du cache reste la variante demandée.
+
+## Transmission et volume (verre)
+
+M10 bis L9 (REN-12c) : `KHR_materials_transmission`, `volume` et `ior` par réfraction en espace écran. Le matériau ajoute la variante
+`OROSMO_PBR_TRANSMISSION` (bits 20 à 22 : `kPbrTransmission`, `kPbrTransmissionMap`, `kPbrThicknessMap`), un bloc de 160 octets
+(deux `vec4`) et la carte de la liaison 15 du groupe 1 (transmission en R, épaisseur en G). `PbrMaterial::blend()` vaut
+`kTransmission`, dont l'état de pipeline a `readsSceneColor`.
+
+`SceneRenderer::record` marque ces dessins (`SceneDraw::transmission`, distance² à la caméra). La passe `scene` les saute ; s'il y en
+a dans l'image (`GraphKey::transmission`), `declareGraph` ajoute après `scene` : `transmission.copy` (générique : `FullscreenBlit::copy`
+de `scene.color` dans la texture importée `scene.transmission`, même format, chaîne de mips complète, puis `generateMips`) et
+`transmission` (raster : couleur, AOV et profondeur en `Load`, dessins triés de l'arrière vers l'avant). La copie est liée au groupe 0,
+liaison 12 (`kTransmissionColorBinding`), par `featureFrameBindings_`, comme une entrée de plugin. Sans verre : ni texture, ni
+passe, ni liaison (même signature de graphe).
+
+Dans `mesh_pbr.frag`, un seul appel à `transmittedLight` (fonctions de `shaders/include/orosmo/transmission.glsl`) après la boucle
+des lumières : rayon réfracté × épaisseur × échelle du modèle (sortie plate de `mesh_pbr.vert`), projection du point de sortie,
+lecture de la copie au mip `log2(largeur) × rugosité × clamp(2·ior − 2, 0, 1)`, Beer-Lambert, pondération `t (1 − M)(1 − envBrdf)`.
+Références CPU : `transmission.hpp` / `transmission.cpp`, comparées au GLSL par `tests/renderer/transmission_tests.cpp`.
+
+OIT des matériaux PBR (G1101) : en `kWeightedBlended`, `drawMeshWith` confie un maillage PBR `kBlend` / `kPremultiplied` à la
+première `TransparentFeature` (`dynamic_cast` sur les plugins) ; `TransparentFeature::submit` prend alors le programme PBR de la
+variante `OROSMO_OIT` (`SceneRenderer::pbrProgram`) et la taille de constantes poussées du pipeline.
+
+## Profondeur de champ et flou de mouvement
+
+`DepthOfFieldFeature` (`post.dof`) et `MotionBlurFeature` (`post.motion-blur`), M10 bis L2 (REN-20a), sont deux `PostEffect`
+enregistrés par `addCameraEffects` entre le TAA et `addPostEffects`, éteints par défaut. Ils lisent la **profondeur de la scène**
+(D32F reverse-Z, linéarisée avec `FrameData::proj` dans `camera_effects_common.glsl`) plutôt que l'AOV de profondeur linéaire :
+elle couvre tout ce qui écrit la profondeur de la scène. `addCameraEffects` rend donc la profondeur échantillonnable
+(`SceneRenderer::setDepthAsTextureEnabled(true)`).
+
+- **Profondeur de champ** : `post.dof.setup` (demi-résolution : couleur et cercle de confusion signé du plus proche des 2×2),
+  `post.dof.tiles` et `post.dof.dilate` (cercle proche maximal par tuile de 16 pixels, étendu aux voisines), `post.dof.gather`
+  (deux sorties : champ proche des échantillons nettement devant le pixel, en scatter-as-gather avec couverture ; champ du
+  pixel, un fond plus loin borné), `post.dof.composite` (agrandissement bilatéral selon le cercle de confusion) et `post.dof.copy`. Le cercle de confusion vient d'une lentille mince ; `depthOfFieldCoc` est le seul endroit qui transforme les
+  réglages physiques en paramètres de shader, ce qui laisse la place à un modèle simplifié.
+- **Flou de mouvement** : `post.motion-blur.tiles-x` et `post.motion-blur.tiles` (TileMax séparable sur l'AOV `motion`),
+  `post.motion-blur.neighbor` (NeighborMax 3×3), `post.motion-blur.reconstruct` (échantillons le long du vecteur du voisinage,
+  parts tout ou rien selon la profondeur douce et les vitesses) et `post.motion-blur.copy`. Un voisinage immobile garde la couleur
+  exacte du pixel.
+
+Les références CPU (`thinLensCocDiameter`, `dofCocRadius`, `motionBlurVector`, `motionBlurTileMax`, `motionBlurNeighborMax`) sont
+testées sans GPU ; `tests/renderer/camera_effects_tests.cpp` vérifie aussi sur OpenGL et Vulkan la netteté du plan au point, le
+débordement du premier plan, l'image inchangée effets éteints ou scène immobile et la longueur de la traînée.
+
+## Résolution dynamique
+
+`DynamicResolution` (M10 bis L4, REN-20b) n'est pas un plugin : il reste hors du graphe et passe par `setRenderScale`, que
+`beginFrame` lit pour dimensionner la cible de scène (sortie × échelle). Le reste existait : la passe `upscale` lit la scène à la
+taille de rendu et écrit la sortie par le mode actif (`BilinearBlitUpscaleMode` par défaut, FSR1 ou TAAU) ; à l'échelle 1, la
+mise à l'échelle est coupée et la passe fait une copie 1:1, d'où une image identique à l'octet, sauf pour un mode qui
+tourne aussi à l'échelle native (`runsAtNativeScale()`, le TAAU : il continue d'accumuler son historique).
+
+- **Filtre** : un niveau entier sur une grille (0 = `maxScale`, pas `scaleStep`, dernier = `minScale`), une moyenne glissante,
+  une bande d'hystérésis [budget × (1 − `headroom`), budget], un niveau visé d'après un coût en échelle², des pas bornés
+  (`maxStepsDown`, `maxStepsUp`) et un refroidissement. Aucune horloge ni hasard : testé sans GPU avec des temps simulés.
+- **Mesure** : un anneau de `GpuTimer` (framesInFlight + 1) écrit deux horodatages autour de l'image, lus sans bloquer quelques
+  images plus tard ; chaque mesure garde le niveau de son image et est écartée si le niveau a changé depuis.
+- **Cibles** : refaites seulement au changement d'échelle (`RenderTarget::reconfigure`, graphe reconstruit car `renderSize` est
+  dans sa clé, transitoires de la nouvelle taille ; la réserve garde les anciennes quelques images). Un viewport réduit dans une
+  cible à `maxScale` éviterait ces allocations, mais chaque passe qui lit la scène devrait borner ses coordonnées (A140, G1051).
+
+### FSR1
+
+`Fsr1UpscaleMode` (`fsr1.hpp`, M10 bis L4b) est un `IUpscaleMode` simple, nommé « fsr1 » : la passe `upscale` lui donne la cible
+de scène et la destination, il enregistre lui-même deux passes de rendu dans l'encodeur. EASU (`post/fsr1_easu.frag`) écrit une
+texture intermédiaire à la taille de sortie, gardée par le mode et refaite seulement si la taille ou le format de sortie change ;
+RCAS (`post/fsr1_rcas.frag`) écrit la destination. Les shaders sont le port GLSL 450 de la version 32 bits de `ffx_fsr1.h` et
+des fonctions de `ffx_a.h` qu'elle appelle (`post/fsr1_common.glsl`), avec l'en-tête MIT d'AMD ; le C++ ne fait que calculer les
+constantes (`fsr1EasuConstants`, formules de `FsrEasuCon`, recalculées quand une taille change ; `fsr1RcasSharpness`) et les
+passer en push constants. Écarts du port (fragments au lieu du compute, position du pixel tirée de `uv`, lectures de RCAS bornées,
+dénominateurs des limiteurs écartés de 0) : en tête des shaders. La passe `upscale` lit la scène avec `readFinal`, donc après
+tonemapping et anticrénelage : l'ordre recommandé par AMD sans rien changer au graphe.
+
+### TAAU
+
+`TaauUpscaleMode` (`taau.hpp`, M10 bis L13) est un `IAdvancedUpscaleMode` nommé « taau » : la passe `upscale` lui donne la
+couleur, la profondeur (si elle est échantillonnable), les vecteurs de mouvement et le jitter de l'image. Il garde son historique
+(couleur RGBA16F et information RGBA16F : poids accumulé, mouvement), en double tampon **à la taille de sortie**, et enregistre
+deux passes : `post/taau_resolve.frag` (une invocation par pixel de sortie, deux cibles) puis RCAS (`post/fsr1_rcas.frag`,
+réutilisé) ou une copie vers la destination. La résolution prend les 3 × 3 pixels de rendu autour du pixel de sortie ; chaque
+échantillon, au centre de son pixel décalé du jitter (`taauSampleOffset`), pèse exp(−2,29 d²) avec d en pixels de sortie
+(`taauSampleWeight`) ; l'historique est reprojeté par le mouvement du pixel le plus proche de la caméra, lu en Catmull-Rom,
+écarté si le mouvement diffère du sien, puis écrêté dans la boîte de variance YCoCg du voisinage ; le résultat est la moyenne
+pondérée (poids d'historique borné). Trois ajouts à l'interface des modes (A147) : `IUpscaleMode::runsAtNativeScale` (le mode
+tourne aussi à l'échelle 1), `IUpscaleMode::jitterSequenceLength(scale)` (ceil(`baseJitterPhases` / s²) phases, bornées par `maxJitterPhases` ; défauts 8 et 64, donc 64 à l'échelle 0,25 ; lue par `beginFrame`) et, pour un
+mode qui garde son historique, `UpscaleInput::resetHistory` réduit à la demande `resetTemporalHistory` ou à une image précédente où le mode n'a pas tourné.
 
 ## Éclairage global par sondes
 
@@ -225,6 +360,18 @@ compte la taille du lot, toujours pleine pendant une phase pour ne pas reconstru
 distance en cellules)², distance doublée derrière la caméra ; égalités départagées par l'indice. `GiBake` impose `kContinuous` et
 l'ordre tour à tour.
 
+M10 bis L12 : **plusieurs grilles** (8 volumes manuels, 4 cascades autour de la caméra). Toutes sont mises bout à bout dans le
+tampon de la liaison 8 et l'atlas de la liaison 9 (le groupe 0 est plein) ; l'en-tête du tampon décrit chaque grille
+(`GpuGiVolume` : origine, cellule, décalages, tailles, premier indice, décalage torique), dans l'ordre de lecture
+(`readOrder` : la plus petite cellule d'abord, puis l'ordre d'ajout). `giIrradiance` boucle sur les grilles autour d'un seul
+appel à `giVolumeIrradiance` (une copie de la fonction, G1155) et s'arrête au premier poids plein ; la première grille qui
+contribue est prise telle quelle, ce qui garde l'image d'une grille unique identique à l'octet. Les cascades (`GiCascadeGrid`,
+`gi_cascade.hpp`) suivent la caméra en double précision ; leurs sondes sont rangées en tore (`(c + scroll) mod n`), si bien
+qu'un décalage d'une cellule ne copie rien : les sondes entrées sont mises à zéro sur le GPU et passées à
+`ProbeScheduler::relocate`. Un seul ordonnanceur pour toutes les grilles captées (`rebuild` garde l'âge et les passes des sondes
+qui restent quand une grille arrive ou part ; distance en cellules de la grille de chaque sonde). Ajouter ou retirer une grille
+refait les deux ressources, en relisant le contenu déjà capté (G1170).
+
 ## Éclairage précalculé
 
 M10 L7 (REN-16) réutilise `GiFeature` sans nouveau plugin (`baked_lighting.hpp`). `GiBake` règle le plugin pour cuire
@@ -234,7 +381,7 @@ réglages. L'état des lumières est dans `LightManager` (`BakedLightingState`) 
 une lumière éclaire (`ShadowBehavior::lights`) ; une lumière qui n'éclaire pas est écrite vide (type 0) dans le tampon des
 lumières, et `ShadowFeature` ne lui donne aucune vue (statut `kBaked`). Le direct des lumières `Baked` est ajouté sur le CPU
 (`addDirectLight` : lobe en harmoniques sphériques, visibilité par les moments de chaque sonde). Le chargement
-(`applyBakedLighting`) passe par `setVolumeData` et `setReflectionProbeData` ; sans compute, `GiFeature` se crée en lecture seule
+(`applyBakedLighting`) passe par `setVolumesData` (tous les volumes du fichier, M10 bis L12) et `setReflectionProbeData` ; sans compute, `GiFeature` se crée en lecture seule
 (`dynamicUpdates = false` : pas de programme de capture, textures sans `kStorage`). Fichier « OGBL » : `docs/FORMATS.md`.
 
 ## UV2 des lightmaps
@@ -277,6 +424,62 @@ Après le traceur, `lightmapTexels` range les sorties par point (`LightmapBakeTa
 Le débruitage passe avant la dilatation (les bords reçoivent des valeurs déjà débruitées). Mêmes octets avec 1 ou N threads ; ni
 `exp` ni autre fonction de la libm (e^-x écrit en polynôme et carrés successifs), somme de contrôle figée.
 
+## Tracé de rayons
+
+M10 bis L7 (EXT-03, A139 Q10) : `RayTracingScene` (`ray_tracing_scene.hpp`) et `RayTracingBvh` (`ray_tracing_bvh.hpp`), pour les
+plugins et addons qui tracent des rayons. Rien n'est créé sans eux (règle 2). Voie choisie une fois par
+`chooseRayTracingMode(caps, fallback, allowHardware)` :
+
+- **matérielle** (`rayQuery` et `accelerationStructure`, Vulkan avec `enableRayQuery`) : une BLAS par maillage (sommets et
+  indices dans des tampons `kAccelerationStructureInput`), une TLAS recréée deux fois plus grande quand elle déborde,
+  construite au `commit` ou mise à jour en place (`kUpdate`) si seules des transformations ont changé ;
+- **logicielle** (repli `kSoftware`, `compute` et 4 emplacements de storage buffers) : BVH à deux niveaux. Niveau bas : la
+  `TriangleBvh` des lightmaps (SAH binnée, déterministe) de chaque maillage, dans son repère ; niveau haut : `buildBoxBvh`
+  (même construction, sur les boîtes monde des instances). Nœuds des deux niveaux dans un seul tableau (maillages, puis TLAS à
+  `header.tlasRoot`), triangles dans l'ordre des feuilles, instances dans l'ordre des feuilles de la TLAS avec leurs matrices
+  objet → monde et inverse (lignes 3 × 4). Le shader transforme le rayon dans le repère du maillage (même t) et partage le
+  meilleur t entre les niveaux ;
+- **aucune** : `kDisable` (effet retiré, `supported()` faux, avertissement) ou `kCustom` (repli du développeur).
+
+`shaders/include/orosmo/ray_query.glsl` donne la même interface aux deux voies (`rtTraceClosest`, `rtTraceAny`, `rtHitTriangle`,
+`rtHitNormal`, `rtHitPosition`), choisie par `OROSMO_RT_HARDWARE` ou `OROSMO_RT_SOFTWARE` (`shaderDefines()`). Liaisons :
++0 TLAS ou nœuds, +1 triangles (logiciel : ordre des feuilles ; matériel : ordre des primitives), +2 en-tête et instances, +3
+(matériel) premier triangle de chaque géométrie. `RayTracingBvh::closestHit` / `anyHit` refont le parcours GLSL sur le CPU
+(référence des tests). Même résultat dans les deux voies aux arrondis près ; mêmes octets de BVH pour les mêmes entrées
+(somme figée). Guide : [Tracé de rayons dans un plugin](/guides/avance/trace-de-rayons/).
+
+## Lightmaps sur GPU
+
+M10 bis L14 (EXT-03 branché sur les lightmaps, A155) : `GpuLightmapTracer` (`lightmap_gpu_tracer.hpp`,
+`src/renderer/lightmap_gpu_tracer.cpp`, `shaders/rhi/lightmap_trace.comp`) est un second `LightmapTracer`, à côté de
+`CpuLightmapTracer` ; `bakeLightmaps` ne change pas. Le fichier source est hors de `src/renderer/lightmap/` : il mesure son temps,
+ce que `tools/check_deterministic_math.py` interdit dans ce dossier.
+
+- **Choix** : `LightmapSettings::lightmapper` (`kCpu` par défaut, `kGpu`, `kAuto`) ; `makeLightmapTracer` lit `Capabilities`
+  (`compute`, `maxStorageBufferBindings` ≥ 7) et rend `LightmapTracerChoice` (traceur, `used`, `reason`) ; sans ce qu'il faut, le
+  CPU, avec un avertissement (`kGpu`) ou une information (`kAuto`). `Application` refait sur le CPU une cuisson GPU qui échoue.
+- **Données** : la scène est un seul tableau de mots (en-tête, ciel, lumières, matériaux + un matériau par défaut, textures,
+  triangles de 64 octets avec matériau résolu et UV, texels) : 6 *storage buffers* en tout (4 d'EXT-03, scène, points ; plus les
+  sorties), sans liaison ajoutée à un groupe plein. Les constantes de chaque lumière (polygone d'un disque, cônes, angle d'un
+  soleil, fenêtre de portée) et les grilles de strates (m, 1/m) sont calculées par le CPU avec les fonctions du traceur CPU
+  (`lightmap_lights.hpp`), pour que le GPU n'ait pas à les refaire autrement.
+- **Shader** : un thread par point (`local_size_x = 64`). Machine à états : phases lumières, ciel, chemin, segment, suivant ;
+  chaque tour de boucle prépare au plus un rayon, tracé par **le** seul appel à `rtTraceAny` ou à `rtTraceClosest` (le pilote
+  copierait la fonction de parcours à chaque appel : règle de G1155). Boucles bornées qui sortent par `break`, sans
+  `continue` (lavapipe de Mesa 25.2, G1176). La boucle principale s'arrête au plus tard après `maxSteps` tours (constante
+  poussée) : le nombre exact de tours au pire pour un point (`lightmapGpuStepBound` : lumières × (échantillons + 2) + 1 pour
+  le direct, échantillons du ciel + 2, et par chemin 1 + (rebonds + 1) + rebonds × (3 × lumières + 2)), plus 64. Un point qui
+  l'atteint (scène corrompue, NaN, erreur du shader) sort à 0 et invalide au lieu de faire tourner le GPU jusqu'au délai de
+  garde du pilote (*TDR*) ; le CPU le compte (`stepLimitPoints`) et l'écrit au journal. Bornes des rayons : celles du CPU (0 < t < tMax) dans l'intervalle fermé de
+  `ray_query.glsl` (plus petit flottant normal, flottant juste sous tMax) ; en voie matérielle, 1e-5 × la taille de l'origine,
+  le test de triangle du pilote n'étant pas celui du CPU (sans cela, les texels au pied d'un mur posé sur le sol devenaient
+  invalides).
+- **Lots** : au plus `raysPerDispatch` rayons par envoi (rayons d'un point estimés d'après les réglages) ; constantes poussées de
+  68 octets (premier point, nombre, réglages, graine, strates, borne de la boucle) ; sorties `vec4` (radiance et validité,
+  indirect et variance ; variance -1 pour un point arrêté par la borne).
+- **Écart au CPU** : 8,5e-7 relatif au plus par point sur les scènes de référence (Intel Arc ; llvmpipe et lavapipe de Mesa 25.2.8 ;
+  OpenGL, Vulkan logiciel et matériel). Seuils des tests : 1e-4 pour 99 % des points.
+
 ## Lightmaps : cuisson, fichier et rendu
 
 M10 L7c-6 (sixième sous-lot, A138) relie les morceaux, dans le renderer seulement (`lightmap.hpp`, `lightmap_feature.hpp`,
@@ -309,13 +512,14 @@ Tests : `lightmap/bake` (CPU, somme figée), `renderer/lightmap/gpu` (OpenGL et 
 
 ## Limites
 
-Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; les lightmaps sont cuites et rendues par le renderer depuis M10 L7c-6, sans branchement à l'API simple, ni instancing, ni compression),
-transparence indépendante de l'ordre ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
+Absents : ombres d'horizon, réfraction entre deux verres (vernis, tissu et parallaxe existent depuis M10 bis L8 ; transmission et volume par réfraction en espace écran depuis M10 bis L9), GI par voxels ou par rayons (l'éclairage global par sondes existe ; le tracé de rayons est accessible aux plugins, M10 bis L7), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; les lightmaps sont cuites et rendues par le renderer depuis M10 L7c-6, sans branchement à l'API simple, ni instancing, ni compression),
+transparence indépendante de l'ordre exacte (listes chaînées par pixel, moments : seul l'OIT pondéré existe, M10 bis L5) ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.
 
 ## Voir aussi
 
 - [Écrire un plugin de rendu](/guides/avance/plugin-de-rendu/)
+- [Tracé de rayons dans un plugin](/guides/avance/trace-de-rayons/)
 - [RHI](/interne/rhi/)
 - [Dessiner une scène](/guides/rendu-3d/scene/)

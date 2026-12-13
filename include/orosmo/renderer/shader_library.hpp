@@ -102,6 +102,7 @@ class ShaderLibrary
     const std::optional<core::Error> &lastError() const noexcept { return lastError_; }
 
     const rhi::ShaderCache &cache() const noexcept { return cache_; }
+    rhi::Device &device() const noexcept { return device_; } // M10 bis L8 : capacités lues par PbrShaderCache
     std::size_t programCount() const;
 
   private:

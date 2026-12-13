@@ -1,0 +1,114 @@
+---
+title: "M10 bis · L15 : passe de performance"
+description: "Lot L15 du jalon M10 bis : la mémoire du GPU comptée par catégorie, un rapport de performance JSON par passe, des budgets mesurés au repos en 1080p, et l'éclairage global sous OpenGL 24 fois moins cher à capter."
+jalon: M10 bis
+lot: L15
+libelle: "L15 · Passe de performance"
+ordre: 15
+etat: fusionné
+maj: 2026-12-12
+---
+
+import Mesures from '../../../components/journal/Mesures.astro';
+import Figure from '../../../components/journal/Figure.astro';
+import scenes from '../../../assets/journal/m10bis/l15-scenes-mesurees.webp';
+import gain from '../../../assets/journal/m10bis/l15-gain-opengl.webp';
+
+Lot fusionné dans `milestone/M10bis` (PR #153, branche `feat/M10bis-L15-performance`). Il ne change aucune image : les 30 captures
+de la démo comparées (cinq scènes, effets, deux API) sont **identiques à l'octet** avant et après.
+
+## Ce qui change
+
+Jusqu'ici, chaque lot mesurait ses coûts à sa façon, souvent pendant que d'autres compilations occupaient la machine. Ce lot
+donne au moteur de quoi mesurer pareil à chaque fois, puis mesure tout **au repos**.
+
+- **Mémoire du GPU par catégorie.** `device.memoryStats()` dit combien d'octets le moteur tient sur le GPU, rangés en tampons
+  (*buffers*), textures, cibles de rendu (*render targets*), tampons de transfert (*staging*) et structures de ray tracing.
+  Vulkan compte ce que l'allocateur a vraiment réservé ; OpenGL, ce qui a été demandé. Quand le pilote le permet
+  (`VK_EXT_memory_budget`), le moteur lit aussi le **budget** que le système lui accorde.
+- **Draw calls comptés.** Le RHI compte les dessins et les *dispatches* de chaque image.
+- **Rapport de performance.** `--perf-report perf.json` rend 600 images, puis écrit un fichier JSON : temps CPU et GPU de
+  **chaque passe** (médiane et 95e centile), temps d'image, draw calls, mémoire, résolution, API, GPU et pilote. Les clés sont
+  toujours dans le même ordre : deux rapports se comparent par un simple `diff`, et `tools/perf_report.py` en fait des tableaux.
+- **Budgets.** `docs/PERF_BUDGETS.md` donne, pour chaque scène de la démo et chaque effet, le temps mesuré en 1080p sur l'Intel
+  Arc intégré de la machine de développement, avec la commande, la date, le commit et la charge de la machine.
+
+<Figure src={scenes} alt="Cinq vignettes côte à côte : la cour avec ses ombres, la cour avec vitres et tuiles 2D, la vallée low poly au soleil bas, le personnage animé et sa foule, la pièce de l'éclairage avancé.">
+Les cinq scènes mesurées, de gauche à droite : `default` (la cour), `mixed`, `valley`, `anim`, `lighting`. Captures directes
+du moteur (Vulkan, 1280 × 720).
+</Figure>
+
+## Le gain : l'éclairage global sous OpenGL
+
+Les mesures au repos ont fait ressortir un écart connu depuis M10 et jamais expliqué : sous OpenGL, capter les sondes de
+l'éclairage global (*light probes*) prenait **16 ms** par image, contre 0,4 ms sous Vulkan pour le même travail.
+
+La cause était une **barrière mémoire** (*memory barrier*) de trop. Sous OpenGL, quand deux dessins de suite lisent un tampon de
+stockage (*shader storage buffer*), le backend posait une barrière entre eux, au cas où le premier aurait écrit ce que le
+second lit. Or une barrière force le GPU à finir le dessin précédent avant d'attaquer le suivant. Les captures de sondes, ce
+sont des centaines de tout petits dessins (six faces par sonde, chaque objet) : le GPU passait son temps à attendre.
+
+Le backend sait maintenant si un programme **peut écrire** dans le stockage : il lit les qualificatifs `readonly` du shader. Des
+dessins qui ne font que lire n'ont plus de barrière entre eux ; dès qu'un dessin peut écrire, elle revient. Le bloc des
+lumières, que personne n'écrit, est déclaré `readonly`. Vulkan n'est pas touché : ses barrières sont déjà calculées par passe.
+
+<Figure src={gain} alt="Diagramme en barres horizontales du temps d'image de la scène lighting en 1080p : OpenGL avant 50 ms, OpenGL après 30,5 ms, Vulkan 28,9 ms.">
+Temps d'image médian de la scène `lighting` (tous les effets) en 1920 × 1080, avant et après le lot. La même image, à l'octet.
+</Figure>
+
+<Mesures gpu="Intel Arc intégré (Mesa 26.1.6), Linux" resolution="1920 × 1080" methode="--perf-report, 600 images dont 150 de préchauffage, médiane de trois lancements entrelacés, au repos" source="docs/PERF_BUDGETS.md, docs/STATUS.md « M10 bis lot L15 »">
+
+| Scène `lighting`, OpenGL | Avant | Après |
+| --- | --- | --- |
+| Capture des sondes (`gi.capture`) | 16,2 ms | 0,67 ms |
+| Capture de la sonde de reflet (`gi.reflection.capture`) | 3,7 ms | 0,53 ms |
+| Image entière | 50,0 ms (20 images/s) | 30,5 ms (33 images/s) |
+| Vulkan, image entière (inchangé) | 29,0 ms | 28,9 ms |
+
+</Mesures>
+
+## Les budgets en un coup d'œil
+
+Temps d'image médian en 1920 × 1080 (sans fenêtre, sans vsync), mesuré au repos sur l'Intel Arc intégré ; le détail par
+passe, la mémoire et le coût de chaque effet sont dans `docs/PERF_BUDGETS.md`.
+
+<Mesures gpu="Intel Arc intégré (Mesa 26.1.6), Linux" resolution="1920 × 1080" methode="--perf-report, 600 images dont 150 de préchauffage, médiane de trois lancements entrelacés, charge 3,5 à 6,7" source="docs/PERF_BUDGETS.md">
+
+| Scène | OpenGL | Vulkan | Draw calls | Budget proposé |
+| --- | --- | --- | --- | --- |
+| `default` (la cour, sans interface) | 0,49 ms | 0,38 ms | 7 | ≤ 1 ms |
+| `mixed` (vitres et tuiles 2D) | 0,81 ms | 0,47 ms | 13 | ≤ 1 ms |
+| `valley` (terrain low poly) | 1,75 ms | 1,54 ms | 5 | ≤ 2 ms |
+| `anim` (personnage et foule de 1 000) | 1,28 ms | 1,10 ms | 11 | ≤ 1,5 ms |
+| `lighting` (tous les effets avancés) | 30,5 ms | 28,9 ms | 710 | ≤ 33 ms |
+
+</Mesures>
+
+Dans la scène `lighting`, les effets les plus chers sont les objets lumineux qui éclairent (environ 9 à 10 ms) et les lumières de
+surface (*area lights*, 7,5 à 8 ms) ; l'éclairage global coûte 4 à 6 ms pendant qu'il converge, les réflexions écran (SSR)
+2,6 ms.
+
+## Ce que les mesures au repos ont corrigé
+
+Plusieurs lots avaient mesuré leurs coûts pendant que la machine compilait autre chose. Au repos, beaucoup de chiffres
+tombent :
+
+| Mesure (cas de test) | Sous charge (lot d'origine) | Au repos |
+| --- | --- | --- |
+| Ombres de contact, 12 pas, 1280 × 720 (L11) | +3 à +11 ms | +1,1 ms |
+| PCSS haut, passe de scène 1280 × 720 (M10) | 12,3 à 17 ms | 3,8 à 4,5 ms |
+| FSR1 EASU + RCAS vers 1080p (L4b) | 5,4 à 9,2 ms | 1,55 à 1,74 ms |
+| SMAA complet, 1080 × 1080 (L6) | 1,9 à 5,0 ms | 1,4 ms |
+| Changement de scène préparé, OpenGL (API-27) | environ 1 000 ms | 361 à 497 ms |
+
+Le dernier chiffre corrige aussi l'autre sens : le changement de scène préparé n'est pas revenu aux 177 à 300 ms annoncés après
+la correction G1155 ; au repos, il est de 361 à 497 ms sous OpenGL et 223 à 245 ms sous Vulkan (G1208).
+
+## Limites
+
+- Budgets mesurés sur une seule machine : GPU intégré Intel Arc, Linux ; ni GPU dédié, ni Windows, ni macOS (G1205).
+- La mémoire comptée est celle du moteur : la part vide des blocs de l'allocateur, les pipelines et la mémoire du pilote n'y
+  sont pas (G1201) ; OpenGL ne donne pas ses budgets (G1203).
+- La scène `lighting` reste au-dessus de 16 ms en 1080p sur ce GPU : sa passe de scène seule en fait 23 (G1209).
+- Aucun test n'échoue sur un temps : les budgets sont des repères (A139).
+- Noms de l'API et format du rapport proposés à l'auteur : A157.

@@ -788,8 +788,9 @@ TEST_SUITE("renderer/shadows-gpu")
             CHECK(scene.red(4.0f, -6.0f) > kLit);
             CHECK(near(static_cast<std::uint8_t>(scene.red(4.0f, 4.0f)), 26, 2));
 
-            // La caméra bouge de plus d'un texel : la vue change, tout est redessiné ; puis plus rien.
-            scene.camera.setPosition({1.0f, 10.0f, 0.0f});
+            // La caméra bouge de plus d'une cellule du cache des cascades (M10 bis L11, G156 : 32 texels ; en deçà, le cache est recopié
+            // décalé) : la vue change, tout est redessiné ; puis plus rien.
+            scene.camera.setPosition({8.0f, 10.0f, 0.0f});
             s = scene.frame();
             CHECK(s.staticRedraws >= 1);
             s = scene.frame();

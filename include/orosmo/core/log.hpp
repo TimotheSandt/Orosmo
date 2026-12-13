@@ -116,7 +116,6 @@ class Logger
 
   private:
     static void AddLog(LogMessage &&msg);
-    static size_t CalculateLogLength(const LogMessage &log);
     static size_t CalculateNumberOfLines(const LogMessage &log, size_t terminalWidth);
     static void FlushLocked(bool announce);
     static void TrimLocked();

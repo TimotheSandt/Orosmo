@@ -34,6 +34,8 @@
 #include <orosmo/sim/simulation.hpp>
 #include <orosmo/ui/ui.hpp>
 
+#include <nlohmann/json.hpp>
+
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -43,6 +45,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <fstream>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -429,6 +432,22 @@ TEST_SUITE("app/application")
         CHECK((low.bounces == 2u && low.captureResolution == 16u));
         CHECK((high.bounces == 8u && high.captureResolution == 64u));
         CHECK(app::usage("game").find("--bake-quality") != std::string::npos);
+
+        // M10 bis L14 : --lightmapper cpu|gpu|auto (absent : vide, le réglage du programme garde la main ; défaut kCpu).
+        CHECK_FALSE(s.lightmapper.has_value());
+        const char *lightmappers[][3] = {{"game", "--lightmapper", "cpu"}, {"game", "--lightmapper", "gpu"}, {"game", "--lightmapper", "auto"}};
+        const orosmo::renderer::Lightmapper expected[] = {orosmo::renderer::Lightmapper::kCpu, orosmo::renderer::Lightmapper::kGpu,
+                                                          orosmo::renderer::Lightmapper::kAuto};
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            app::ApplicationSettings l;
+            REQUIRE(app::parseArguments(l, 3, lightmappers[i]).has_value());
+            REQUIRE(l.lightmapper.has_value());
+            CHECK((*l.lightmapper == expected[i]));
+        }
+        refused({"g", "--lightmapper"}, "--lightmapper");
+        refused({"g", "--lightmapper", "cuda"}, "cuda");
+        CHECK(app::usage("game").find("--lightmapper") != std::string::npos);
     }
 
     TEST_CASE("Render components: engine-defined data, registered by name, saved and restored with the simulation state")
@@ -479,6 +498,34 @@ TEST_SUITE("app/application")
 
 TEST_SUITE("app/application-gpu")
 {
+    TEST_CASE("M10bis-L15 Application perf report: a report written during the loop is written again at the stop with the later frames")
+    {
+        // Revue de la PR #153 : un `writePerfReport` pendant la boucle n'empêche plus l'écriture des images suivantes à l'arrêt.
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            tests::TempDir dir("l15_app_perf");
+            auto settings = headlessSettings(backend);
+            settings.frames = 6;
+            settings.perfReport = dir.path / "perf.json";
+            settings.perfWarmupFrames = 1;
+            auto application = createApp(settings);
+            const auto measured = [&]()
+            {
+                std::ifstream in(settings.perfReport);
+                const nlohmann::json json = nlohmann::json::parse(in, nullptr, false);
+                REQUIRE_FALSE(json.is_discarded());
+                return json["frames"]["measured"].get<int>();
+            };
+            for (int i = 0; i < 3; ++i)
+                REQUIRE(application->frame().has_value());
+            REQUIRE(application->writePerfReport().has_value());
+            CHECK(measured() == 2); // trois images, la première écartée
+            CHECK(application->run());
+            CHECK(measured() == 5); // six images au total : réécrit à l'arrêt
+        }
+    }
+
     TEST_CASE("a callback keeps its own state from picture to picture and may replace itself while running")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -695,6 +742,39 @@ TEST_SUITE("app/application-gpu")
             auto again = a.frame();
             INFO((again ? std::string() : again.error().message));
             CHECK(again.has_value());
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("M10bis-L20 readers of two settings (A156 point 2): simulationPaused follows pauseSimulation, emissiveLightBudget follows "
+              "setEmissiveLightBudget")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            auto settings = headlessSettings(backend);
+            settings.frames = 0;
+            auto application = createApp(settings);
+            app::Application &a = *application;
+            // Pause de la simulation : lue telle que réglée ; en pause, une image ne fait aucun pas fixe.
+            CHECK_FALSE(a.simulationPaused());
+            a.pauseSimulation(true);
+            CHECK(a.simulationPaused());
+            const auto steps = a.simulation().stepIndex();
+            REQUIRE(a.frame().has_value());
+            CHECK(a.simulation().stepIndex() == steps);
+            a.pauseSimulation(false);
+            CHECK_FALSE(a.simulationPaused());
+            REQUIRE(a.frame().has_value());
+            CHECK(a.simulation().stepIndex() > steps);
+            // Budget des lumières des objets lumineux (M10 L5) : 32 par défaut, puis ce qui est réglé (0 compris : aucune lumière).
+            CHECK(a.sceneSystem().emissiveLightBudget() == orosmo::renderer::kDefaultGlowLightBudget);
+            a.sceneSystem().setEmissiveLightBudget(3);
+            CHECK(a.sceneSystem().emissiveLightBudget() == 3u);
+            a.sceneSystem().setEmissiveLightBudget(0);
+            CHECK(a.sceneSystem().emissiveLightBudget() == 0u);
+            a.sceneSystem().setEmissiveLightBudget(orosmo::renderer::kDefaultGlowLightBudget);
+            CHECK(a.sceneSystem().emissiveLightBudget() == orosmo::renderer::kDefaultGlowLightBudget);
             CHECK(a.device().validationErrorCount() == 0);
         }
     }

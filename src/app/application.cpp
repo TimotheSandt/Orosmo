@@ -16,6 +16,7 @@
 #include <orosmo/renderer/draw_list.hpp>
 #include <orosmo/renderer/gi_feature.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
+#include <orosmo/renderer/perf_report.hpp>
 #include <orosmo/renderer/lightmap_feature.hpp>
 #include <orosmo/renderer/post_effects.hpp>
 #include <orosmo/renderer/render_target.hpp>
@@ -186,6 +187,31 @@ core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const
                 return makeError(ErrorCode::kInvalidArgument,
                                  "invalid value for --bake-quality (low, medium or high): " + std::string(*text));
         }
+        else if (arg == "--lightmapper") // M10 bis L14
+        {
+            auto text = value();
+            if (!text)
+                return std::unexpected(text.error());
+            if (*text == "cpu")
+                settings.lightmapper = renderer::Lightmapper::kCpu;
+            else if (*text == "gpu")
+                settings.lightmapper = renderer::Lightmapper::kGpu;
+            else if (*text == "auto")
+                settings.lightmapper = renderer::Lightmapper::kAuto;
+            else
+                return makeError(ErrorCode::kInvalidArgument, "invalid value for --lightmapper (cpu, gpu or auto): " + std::string(*text));
+        }
+        else if (arg == "--perf-report") // M10 bis L15
+        {
+            auto text = value();
+            if (!text)
+                return std::unexpected(text.error());
+            if (text->empty())
+                return makeError(ErrorCode::kInvalidArgument, "invalid value for --perf-report: empty file name");
+            std::error_code ec;
+            const fs::path absolute = fs::absolute(fs::path(*text), ec);
+            settings.perfReport = ec ? fs::path(*text) : absolute;
+        }
         else if (arg == "--capture")
         {
             auto text = value();
@@ -206,7 +232,7 @@ std::string usage(std::string_view program)
     std::ostringstream out;
     out << "Usage: " << program
         << " [--api vulkan|opengl] [--strict-backend] [--headless] [--size WxH] [--frames N] [--capture DIR] [--capture-frames N]"
-           " [--bake-lighting] [--bake-quality low|medium|high] [--help]\n"
+           " [--bake-lighting] [--bake-quality low|medium|high] [--lightmapper cpu|gpu|auto] [--perf-report FILE] [--help]\n"
            "  --api             graphics API (default: Vulkan, falling back to OpenGL if it cannot start)\n"
            "  --strict-backend  no fallback: fail if the requested API cannot start\n"
            "  --headless        no window (off-screen rendering; a GPU is still needed)\n"
@@ -214,7 +240,11 @@ std::string usage(std::string_view program)
            "  --capture DIR     after --capture-frames frames (default 3), write DIR/scene.png and DIR/ui.png, then stop\n"
            "  --bake-lighting   bake the global illumination of the scene into its baked lighting file, then stop\n"
            "  --bake-quality Q  bounces and capture size of the bake: low (2, 16), medium (4, 32, default), high (8, 64);\n"
-           "                    lightmaps: low = Preview, medium = Medium, high = High\n";
+           "                    lightmaps: low = Preview, medium = Medium, high = High\n"
+           "  --lightmapper L   lightmap baker: cpu (default: same bytes on every platform), gpu (compute shader, close to\n"
+           "                    the CPU result but not the same bytes; falls back to the CPU), auto (the GPU if it can)\n"
+           "  --perf-report F   when the loop stops, write a JSON performance report to F (CPU and GPU time of each pass,\n"
+           "                    frame time, draw calls, memory by category); the first 60 frames are not measured; GPU timers on\n";
     return out.str();
 }
 
@@ -343,6 +373,9 @@ struct Application::Impl
     bool giDynamic = true; // l'éclairage global a été demandé avec des captures (sinon : données cuites seulement)
     // M10 L9 : minuteries GPU des passes (`settings.gpuTimings`), installées dans le Profiler ; nulles sans horodatages.
     std::unique_ptr<renderer::ProfilerGpuTimerFactory> gpuTimers;
+    // M10 bis L15 : relevé de --perf-report (nul sans rapport demandé) ; écrit à l'arrêt s'il a changé depuis la dernière écriture.
+    std::unique_ptr<renderer::PerfRecorder> perf;
+    bool perfPending = true; // mesures pas encore écrites (vrai au départ : un arrêt avant la première image écrit un rapport vide)
 
     std::unique_ptr<ui::TextRenderer> text;
     std::unique_ptr<ui::TextRendererFont> font;
@@ -668,12 +701,12 @@ struct Application::Impl
         return {};
     }
 
-    // M10 L7c-7 : lightmaps préparées par `bakeLighting` (s'il y en a), cuites sur le CPU et ajoutées à `data`.
+    // M10 L7c-7 : lightmaps préparées par `bakeLighting` (s'il y en a), cuites (CPU, ou GPU : M10 bis L14) et ajoutées à `data`.
     core::Result<> bakeLightmapsInto(renderer::BakedLighting &data)
     {
         if (!lightmapJob)
             return {};
-        auto baked = detail::runLightmapBake(*lightmapJob);
+        auto baked = detail::runLightmapBake(*lightmapJob, context.get());
         lightmapJob.reset();
         if (!baked)
             return makeError(baked.error().code, "bakeLighting: " + baked.error().message);
@@ -915,8 +948,20 @@ core::Result<std::unique_ptr<Application>> Application::create(ApplicationSettin
     impl->gamepadNavigation = s.gamepadNavigation;
     impl->resourceDirectory = s.resourceDirectory.empty() ? defaultResourceDirectory() : s.resourceDirectory;
 
+    // M10 bis L15 : chemin du rapport vérifié avant toute image ; le rapport veut les temps GPU des passes, sauf refus explicite
+    // (`perfGpuTimings` faux : temps CPU seuls, comme `--gpu-timings off` de la démo ; revue de la PR #153).
+    if (!s.perfReport.empty())
+    {
+        if (auto checked = renderer::checkPerfReportPath(s.perfReport); !checked)
+            return std::unexpected(checked.error());
+        if (s.perfGpuTimings)
+            s.gpuTimings = true;
+    }
+
     if (auto graphics = impl->createGraphics(); !graphics)
         return std::unexpected(graphics.error());
+    if (!s.perfReport.empty()) // après le périphérique : ses compteurs de commandes partent d'ici
+        impl->perf = std::make_unique<renderer::PerfRecorder>(s.perfWarmupFrames, impl->device.get());
 
     // M10 L9 : temps GPU de chaque passe du graphe (`RenderGraph/<passe>` du Profiler).
     if (s.gpuTimings)
@@ -1027,6 +1072,22 @@ bool Application::run()
     }
     if (const auto callback = impl_->onExit)
         (*callback)(*this);
+    // M10 bis L15 : boucle arrêtée sans passer par la limite d'images (fenêtre fermée) : rapport des images mesurées. Arrêtée
+    // sur une erreur : mesure interrompue, pas de rapport (comme la démo ; revue de la PR #153).
+    if (impl_->perf && impl_->perfPending && !ok)
+    {
+        LOG_WARNING("Performance report not written: the loop stopped on an error after ", impl_->perf->frames(), " frames");
+        impl_->perfPending = false;
+    }
+    if (impl_->perf && impl_->perfPending)
+    {
+        if (auto written = writePerfReport(); !written)
+        {
+            LOG_ERROR(1, written.error().message);
+            std::cerr << written.error().message << '\n';
+            ok = false;
+        }
+    }
     impl_->device->waitIdle();
     // Boucle arrêtée (fenêtre fermée) avant l'image de la capture demandée : échec, comme une limite d'images trop basse.
     if (ok && impl_->captureOk && !impl_->settings.captureDirectory.empty() && !impl_->captureAttempted)
@@ -1060,8 +1121,20 @@ core::Result<bool> Application::frame()
     if (s.window)
     {
         if (s.window->shouldClose() || !s.window->newFrame())
-            return false; // fermée, ou inutilisable (A75.16)
+        {
+            // Fermée, ou inutilisable (A75.16). M10 bis L15 : une boucle du programme (sans `run`) s'arrête ici : rapport écrit
+            // (revue de la PR #153).
+            if (s.perf && s.perfPending)
+            {
+                if (auto written = writePerfReport(); !written)
+                    return std::unexpected(written.error());
+            }
+            return false;
+        }
     }
+    // M10 bis L15 : durée de l'image et part bloquée (début d'image du périphérique, présentation), seulement pour --perf-report.
+    const auto perfStart = std::chrono::steady_clock::now();
+    std::chrono::steady_clock::duration perfWait{0};
 
     if (s.window)
         s.gamepads.poll();
@@ -1161,7 +1234,9 @@ core::Result<bool> Application::frame()
 
     // 5. Rendu.
     s.applyBlend(); // M10 L7d : keyframes de l'éclairage cuit, si t a changé
+    const auto beginStart = std::chrono::steady_clock::now();
     auto backbuffer = s.device->beginFrame();
+    perfWait += std::chrono::steady_clock::now() - beginStart;
     if (!backbuffer)
     {
         if (backbuffer.error().code == ErrorCode::kBusy)
@@ -1314,9 +1389,57 @@ core::Result<bool> Application::frame()
         s.quit = true;
     }
 
+    const auto presentStart = std::chrono::steady_clock::now();
     if (auto presented = s.device->present(); !presented && presented.error().code != ErrorCode::kBusy)
         return std::unexpected(presented.error());
+    if (s.perf)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        perfWait += now - presentStart;
+        renderer::PerfFrame measured;
+        measured.frameMs = std::chrono::duration<double, std::milli>(now - perfStart).count();
+        measured.waitMs = std::chrono::duration<double, std::milli>(perfWait).count();
+        measured.gpuTimers = gpuTimingsActive();
+        s.perf->recordFrame(measured, &s.scene->renderGraph(), *s.device);
+        s.perfPending = true; // une mesure de plus : un rapport écrit avant (writePerfReport) est à refaire
+        if (s.quit)
+        {
+            if (auto written = writePerfReport(); !written)
+                return std::unexpected(written.error());
+        }
+    }
     return !s.quit;
+}
+
+core::Result<> Application::writePerfReport()
+{
+    Impl &s = *impl_;
+    if (!s.perf)
+        return makeError(ErrorCode::kUnsupported, "writePerfReport: no --perf-report file (ApplicationSettings::perfReport)");
+    // Mesures GPU des dernières images : le GPU fini, publiées par le Profiler avant d'être lues par `report` (revue de la PR #153).
+    s.device->waitIdle();
+    if (s.gpuTimers)
+        core::Profiler::Process();
+    const rhi::Capabilities &caps = s.device->capabilities();
+    renderer::PerfReportInfo info;
+    info.program = "application";
+    info.scene = s.settings.perfScene.empty() ? s.settings.title : s.settings.perfScene;
+    info.backend = caps.backend;
+    info.device = caps.deviceName;
+    info.driver = caps.driverVersion;
+    // Taille de la dernière image réussie (toutes sont relevées) ; sans image, la taille demandée.
+    info.width = s.outputSize.width > 0 ? s.outputSize.width : static_cast<std::uint32_t>(std::max(s.settings.width, 0));
+    info.height = s.outputSize.height > 0 ? s.outputSize.height : static_cast<std::uint32_t>(std::max(s.settings.height, 0));
+    info.headless = s.settings.headless;
+    info.vsync = s.settings.vsync && !s.settings.headless;
+    info.options = s.settings.perfOptions;
+    // Tentative faite : pas de seconde écriture automatique des mêmes mesures (une erreur d'écriture est rendue une fois, à
+    // l'appelant) ; une nouvelle image relevée la redemande.
+    s.perfPending = false;
+    if (auto written = renderer::writePerfReport(s.settings.perfReport, s.perf->report(std::move(info), *s.device)); !written)
+        return written;
+    LOG_INFO("Performance report written to ", s.settings.perfReport.string(), " (", s.perf->measuredFrames(), " measured frames)");
+    return {};
 }
 
 core::Result<ViewHost *> Application::addOverlay()
@@ -1686,11 +1809,19 @@ renderer::LightmapSettings Application::lightmapSettings() const
     if (!impl_->lightmapSettings || cfg.bakeQualityGiven)
     {
         renderer::LightmapSettings preset = renderer::LightmapSettings::fromQuality(lightmapQuality(cfg.bakeQuality));
-        if (impl_->lightmapSettings) // --bake-quality : le préréglage de l'option, la densité du programme
+        if (impl_->lightmapSettings) // --bake-quality : le préréglage de l'option, la densité et le traceur du programme
+        {
             preset.texelsPerUnit = impl_->lightmapSettings->texelsPerUnit;
+            preset.lightmapper = impl_->lightmapSettings->lightmapper;
+        }
+        if (cfg.lightmapper) // M10 bis L14 : --lightmapper
+            preset.lightmapper = *cfg.lightmapper;
         return preset;
     }
-    return *impl_->lightmapSettings;
+    renderer::LightmapSettings settings = *impl_->lightmapSettings;
+    if (cfg.lightmapper)
+        settings.lightmapper = *cfg.lightmapper;
+    return settings;
 }
 
 renderer::LightmapFeature *Application::lightmaps() noexcept { return impl_->lightmaps; }

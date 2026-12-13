@@ -265,6 +265,44 @@ qualité basse (8 échantillons de filtre, 4 de recherche) et +20 à +70 % en qu
 profondeur par échantillon (cinq comparaisons avant M10 L4b), sans écart mesurable au-delà du bruit de la mesure. La pénombre se
 règle donc par jeu ; elle est éteinte par défaut. Détail : `docs/STATUS.md` (« M10 lot L4b »).
 
+## Fondu entre cascades, ombres de contact et cache qui suit la caméra
+
+Trois réglages de M10 bis (lot L11) finissent les ombres du soleil. Le fondu et les ombres de contact sont éteints par défaut :
+sans eux, l'image est exactement celle d'avant.
+
+```cpp
+rd::ShadowSettings settings;
+settings.cascadeBlend = 0.1f;      // fondu entre cascades (cascade blend) : 10 % du demi-côté de la tuile, 0 à 0,5
+settings.contactShadows = true;    // ombres de contact (contact shadows)
+settings.contactLength = 0.25f;    // longueur de la marche vers la lumière (m)
+settings.contactSteps = 12;        // pas de la marche (2 à 64)
+settings.contactThickness = 0.15f; // épaisseur supposée d'un objet vu à l'écran (m)
+shadows->setSettings(settings);
+renderer.setDepthAsTextureEnabled(true); // les ombres de contact relisent la profondeur de la scène
+```
+
+**Fondu entre cascades.** Une cascade proche est plus fine que la suivante : à la frontière, l'ombre change brusquement de netteté
+et une couture peut se voir sur un grand sol. Avec `cascadeBlend`, au bord de sa tuile, une cascade se mélange progressivement à la
+suivante. Sur un sol plat, le plus grand saut d'une rangée de pixels à l'autre à la frontière passe de 127 à 29 (sur 255) avec
+`0.2`, en PCF comme en PCSS. Coût : deux cascades lues dans la zone de fondu seulement.
+
+**Ombres de contact.** Une carte d'ombre a des texels de quelques centimètres et un biais : un petit objet posé au sol (un caillou,
+le pied d'une chaise) peut sembler flotter. Les ombres de contact complètent l'ombre du soleil par une courte marche **à
+l'écran** vers la lumière : si un pas passe derrière un objet dessiné, le point est à l'ombre. Elles ne demandent pas de caster : tout
+ce qui est dans la profondeur de la scène compte. Le moteur relit la profondeur de l'image précédente (une image de retard pour un
+objet rapide) ; il faut `setDepthAsTextureEnabled(true)`, sinon le journal reçoit un avertissement et rien ne change. Seuls les
+programmes compilés avec les définitions de la scène (`renderer.shaderDefines()`, ce que fait `drawMesh` sans programme ou
+`shadows->receiverProgramWith(renderer.shaderDefines())`) les reçoivent. `stats().contactShadows` dit si elles étaient actives.
+
+**Cache qui suit la caméra.** Avant, le cache d'une cascade était redessiné dès que la caméra bougeait d'un texel. Maintenant, pour une
+lumière en mode `kCached`, le cache est recopié avec un décalage entier tant que la caméra reste dans une cellule de
+`cascadeCacheTexels` texels (32 par défaut ; `0` : comportement d'avant) ; seules les bandes qui entrent dans l'image sont dessinées.
+L'image est la même, octet pour octet, qu'un dessin complet ; sur dix images de glissement, la géométrie fixe n'est plus redessinée
+du tout (`staticRedraws` à 0, `cacheShifts` et `stripRedraws` comptent les recopies et les bandes).
+
+Démo : `--shadows on --contact-shadows on --cascade-blend 0.1`. Coût mesuré (indicatif, GPU partagé) : `docs/STATUS.md`,
+« M10 bis lot L11 ».
+
 ## Ombres des composants de la façade
 
 Avec la façade (`ApplicationSettings::shadows`), les composants qui ont `castShadows` inscrivent leurs casters eux-mêmes, **un
@@ -301,6 +339,10 @@ identiques, le mode `kInstanced` les réunit en un appel instancié par vue
 | `softSamples`, `softSearchSamples` | `uint32_t` | `16`, `8` | Échantillons du filtre et de la recherche des bloqueurs. |
 | `softMaxRadius` | `float` | `8` | Rayon maximal du flou (texels de l'atlas). |
 | `softRotate` | `bool` | `true` | Motif tourné par pixel (bruit) ; `false` : le même partout. |
+| `cascadeBlend` | `float` | `0` | Fondu entre cascades : fraction du demi-côté de la tuile (0 à 0,5). |
+| `cascadeCacheTexels` | `uint32_t` | `32` | Cellule du cache des cascades (texels) ; `0` : redessiné à chaque texel. |
+| `contactShadows` | `bool` | `false` | Ombres de contact du soleil (demande la profondeur en texture). |
+| `contactLength`, `contactSteps`, `contactThickness` | `float`, `uint32_t`, `float` | `0.25`, `12`, `0.15` | Longueur (m), pas et épaisseur (m) de la marche. |
 
 Les réglages se passent à `ShadowFeature::create(..., settings)` ou à `setSettings`. Un changement de `atlasSize` recrée
 l'atlas : `receiverGroup()` change, et chaque maillage ou matériau doit être remis à jour (`PbrMaterial::rebuild`,
@@ -314,7 +356,8 @@ Par lumière, `setLightParams(index, params)` règle `LightShadowParams` : `prio
 
 `shadows->stats()` rend un `ShadowStats` de la dernière image : `views`, `viewsUpdated`, `staticRedraws`,
 `movableRedraws`, `cacheCopies`, `cacheHits`, `deferred`, `dropped`, `renderPasses`, `drawCalls`, `dedicatedViews`,
-`dedicatedUpdated` (images dédiées redessinées), `shrunkViews` (vues plus petites que demandé)… Sur une image où rien ne
+`dedicatedUpdated` (images dédiées redessinées), `shrunkViews` (vues plus petites que demandé), `cacheShifts` et `stripRedraws`
+(cache des cascades recopié avec décalage, bandes dessinées), `contactShadows` (ombres de contact actives)… Sur une image où rien ne
 bouge en mode `kCached`, `viewsUpdated`, `renderPasses` et `drawCalls` valent 0. La démo les journalise.
 
 Quand l'atlas est trop petit pour les tailles demandées, les vues ordinaires sont réduites et le journal reçoit **un**
@@ -340,8 +383,9 @@ seul. Un caster dont l'opacité s'anime doit être `kMovable`, sinon tout le cac
 
 ## Limites
 
-- Pas d'ombres de contact ni de fondu entre cascades ; le cache d'une cascade est redessiné dès que la caméra bouge d'un
-  texel.
+- Ombres de contact : profondeur de l'image précédente (une image de retard, rien dans une zone qui vient d'apparaître),
+  soleil seulement, rien pour un objet hors de l'écran ou transparent ; fondu entre cascades : deux lectures dans la zone ; cache
+  des cascades : redessiné quand la caméra sort de sa cellule (G1145 à G1148).
 - Une seule lumière directionnelle ombrée ; pas d'ombres d'horizon (aucun terrain du moteur ne les utilise).
 - Pénombre variable : flou borné à `softMaxRadius` texels ; toute source est vue comme un disque ; comme tout PCSS, des
   bloqueurs à des hauteurs différentes sous le même point donnent une seule pénombre, celle de leur profondeur moyenne.

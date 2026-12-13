@@ -125,11 +125,11 @@ core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, cons
     desc.blend = blendModeForAlpha(material.alphaMode);
     desc.doubleSided = material.doubleSided;
     desc.unlit = material.unlit;
-    const std::pair<const TextureRef *, TextureRole> maps[renderer::kPbrMapCount] = {
+    const std::pair<const TextureRef *, TextureRole> maps[renderer::kPbrCoreMapCount] = {
         {&material.baseColor, TextureRole::kColor}, {&material.metallicRoughness, TextureRole::kData}, {&material.normal, TextureRole::kNormal},
         {&material.occlusion, TextureRole::kData},  {&material.emissive, TextureRole::kColor},
     };
-    for (std::size_t i = 0; i < renderer::kPbrMapCount; ++i)
+    for (std::size_t i = 0; i < renderer::kPbrCoreMapCount; ++i)
     {
         auto texture = textureFor(model, *maps[i].first, maps[i].second, textures, sourceKey);
         if (!texture)
@@ -137,6 +137,81 @@ core::Result<renderer::PbrMaterialDesc> pbrMaterialDesc(const Model &model, cons
             return std::unexpected(texture.error());
         }
         desc.maps[i] = std::move(*texture);
+    }
+    // M10 bis L8 (REN-12b) : vernis, tissu et parallaxe (G1020 résolu pour eux ; transmission et volume : L9).
+    const auto map = [&](renderer::PbrMap slot, const TextureRef &ref, TextureRole role) -> core::Result<> {
+        auto texture = textureFor(model, ref, role, textures, sourceKey);
+        if (!texture)
+        {
+            return std::unexpected(texture.error());
+        }
+        desc.maps[static_cast<std::size_t>(slot)] = std::move(*texture);
+        return {};
+    };
+    // Même texture glTF pour deux réglages (canaux partagés : facteur R et rugosité G du vernis, couleur RGB et rugosité A du
+    // tissu) : la même texture du moteur, donc une seule liaison.
+    const auto sameTexture = [](const TextureRef &a, const TextureRef &b) { return a.valid() && a.texture == b.texture && a.texCoord == b.texCoord; };
+    if (material.clearcoat && !material.unlit)
+    {
+        const ClearcoatData &c = *material.clearcoat;
+        desc.clearcoat = true;
+        desc.params.clearcoat = c.factor;
+        desc.params.clearcoatRoughness = c.roughnessFactor;
+        desc.params.clearcoatNormalScale = c.normalTexture.scale;
+        if (auto r = map(renderer::PbrMap::kClearcoat, c.texture, TextureRole::kData); !r)
+            return std::unexpected(r.error());
+        if (auto r = map(renderer::PbrMap::kClearcoatRoughness, c.roughnessTexture, TextureRole::kData); !r) // même rôle : même entrée du cache
+            return std::unexpected(r.error());
+        if (auto r = map(renderer::PbrMap::kClearcoatNormal, c.normalTexture, TextureRole::kNormal); !r)
+            return std::unexpected(r.error());
+    }
+    if (material.sheen && !material.unlit)
+    {
+        const SheenData &sh = *material.sheen;
+        desc.sheen = true;
+        desc.params.sheenColor = sh.colorFactor;
+        desc.params.sheenRoughness = sh.roughnessFactor;
+        if (auto r = map(renderer::PbrMap::kSheenColor, sh.colorTexture, TextureRole::kColor); !r)
+            return std::unexpected(r.error());
+        if (sameTexture(sh.roughnessTexture, sh.colorTexture))
+        {
+            // L'alpha d'une texture sRGB est linéaire : la rugosité se lit dans la texture de couleur.
+            desc.maps[static_cast<std::size_t>(renderer::PbrMap::kSheenRoughness)] = desc.maps[static_cast<std::size_t>(renderer::PbrMap::kSheenColor)];
+        }
+        else if (auto r = map(renderer::PbrMap::kSheenRoughness, sh.roughnessTexture, TextureRole::kData); !r)
+            return std::unexpected(r.error());
+    }
+    if (material.parallax && material.parallax->heightMap.valid())
+    {
+        const ParallaxData &px = *material.parallax;
+        desc.params.heightScale = px.heightScale;
+        const int minSteps = std::clamp(px.minSteps, 1, 256);
+        desc.params.parallaxMinSteps = static_cast<std::uint32_t>(minSteps);
+        desc.params.parallaxMaxSteps = static_cast<std::uint32_t>(std::clamp(px.maxSteps, minSteps, 256));
+        if (auto r = map(renderer::PbrMap::kHeight, px.heightMap, TextureRole::kData); !r)
+            return std::unexpected(r.error());
+    }
+    // M10 bis L9 (REN-12c) : transmission, volume et ior (G1020 résolu). Facteur 0 : pas de transmission, le matériau garde sa
+    // variante et sa passe d'avant (même image). Transmission (R) et épaisseur (G) : la même texture glTF donne la même texture du
+    // moteur (même rôle, même entrée du cache), donc une seule liaison.
+    if (material.transmission && material.transmission->factor > 0.0f && !material.unlit)
+    {
+        const TransmissionData &t = *material.transmission;
+        desc.transmission = true;
+        desc.params.transmission = std::clamp(t.factor, 0.0f, 1.0f);
+        desc.params.ior = std::isfinite(material.ior) ? std::max(material.ior, 1.0f) : kDefaultIor;
+        if (auto r = map(renderer::PbrMap::kTransmission, t.texture, TextureRole::kData); !r)
+            return std::unexpected(r.error());
+        if (material.volume)
+        {
+            const VolumeData &v = *material.volume;
+            desc.params.thickness = std::isfinite(v.thicknessFactor) ? std::max(v.thicknessFactor, 0.0f) : 0.0f;
+            desc.params.attenuationDistance =
+                std::isfinite(v.attenuationDistance) ? std::max(v.attenuationDistance, 0.0f) : 0.0f; // +inf ou 0 : infinie
+            desc.params.attenuationColor = glm::clamp(glm::vec3(v.attenuationColor), glm::vec3(0.0f), glm::vec3(1.0f));
+            if (auto r = map(renderer::PbrMap::kThickness, v.thicknessTexture, TextureRole::kData); !r)
+                return std::unexpected(r.error());
+        }
     }
     return desc;
 }
@@ -339,6 +414,12 @@ core::Result<RenderModel> RenderModel::create(rhi::Device &device, const Model &
             return std::unexpected(program.error());
         }
         mesh->setProgram(*program);
+        // M10 bis L9 (G1101) : un matériau mélangé est posé sur le maillage (le renderer en tire la variante OIT ; le programme imposé
+        // reste). Pas les autres : leur groupe reste celui de setMaterialGroup, qu'une instance (`PbrMaterial::instantiate`) peut remplacer.
+        if (material->blend() == renderer::BlendMode::kBlend || material->blend() == renderer::BlendMode::kPremultiplied)
+        {
+            mesh->setMaterial(material);
+        }
         mesh->setMaterialGroup(material->group());
         mesh->setAovMaterial({material->blend(), {}});
         mesh->setCullMode(material->doubleSided() ? rhi::CullMode::kNone : rhi::CullMode::kBack);
@@ -489,6 +570,75 @@ core::Result<> RenderModel::rebuildMaterials(const renderer::ShadowFeature *shad
     }
     // M10 L7c-8 : les variantes avec lightmap suivent celles des matériaux (réception d'ombres ajoutée ou retirée).
     return lightmapDefines_.empty() ? core::Result<>{} : setLightmapDefines(shaders, lightmapDefines_);
+}
+
+core::Result<> RenderModel::setMaterial(std::size_t index, std::shared_ptr<renderer::PbrMaterial> material,
+                                        renderer::PbrShaderCache &shaders)
+{
+    auto change = prepareMaterial(index, std::move(material), shaders);
+    if (!change)
+    {
+        return std::unexpected(change.error());
+    }
+    applyMaterial(std::move(*change));
+    return {};
+}
+
+core::Result<RenderModel::MaterialChange> RenderModel::prepareMaterial(std::size_t index, std::shared_ptr<renderer::PbrMaterial> material,
+                                                                       renderer::PbrShaderCache &shaders) const
+{
+    if (index >= materials_.size() || material == nullptr)
+    {
+        return makeError(ErrorCode::kInvalidArgument,
+                         "RenderModel::setMaterial: no material " + std::to_string(index) + " (or a null one)");
+    }
+    // Variantes d'abord : si l'une ne se compile pas, rien ne change.
+    auto program = shaders.program(material->features(), extraDefines_);
+    if (!program)
+    {
+        return std::unexpected(program.error());
+    }
+    MaterialChange change{.index = index, .material = std::move(material), .program = *program, .lightmapProgram = nullptr};
+    if (!lightmapDefines_.empty())
+    {
+        std::vector<renderer::Define> all = extraDefines_;
+        all.insert(all.end(), lightmapDefines_.begin(), lightmapDefines_.end());
+        auto withLightmap = shaders.program(change.material->features(), all);
+        if (!withLightmap)
+        {
+            return std::unexpected(withLightmap.error());
+        }
+        change.lightmapProgram = *withLightmap;
+    }
+    return change;
+}
+
+void RenderModel::applyMaterial(MaterialChange change)
+{
+    if (change.index >= materials_.size() || change.material == nullptr || change.program == nullptr)
+    {
+        return; // pas préparé par `prepareMaterial`
+    }
+    const renderer::BlendMode blend = change.material->blend();
+    const bool blended = blend == renderer::BlendMode::kBlend || blend == renderer::BlendMode::kPremultiplied;
+    for (std::size_t m = 0; m < meshes_.size(); ++m)
+    {
+        if (meshMaterials_[m] != change.index)
+        {
+            continue;
+        }
+        renderer::Mesh &mesh = *meshes_[m];
+        mesh.setProgram(change.program);
+        mesh.setMaterial(blended ? change.material : nullptr); // comme `create` : posé pour un mélangé seulement (G1101, G1165)
+        mesh.setMaterialGroup(change.material->group());
+        mesh.setAovMaterial({blend, mesh.aovMaterial().request});
+        mesh.setCullMode(change.material->doubleSided() ? rhi::CullMode::kNone : rhi::CullMode::kBack);
+        if (change.lightmapProgram != nullptr && mesh.hasLightmapUvs())
+        {
+            mesh.setLightmapProgram(change.lightmapProgram);
+        }
+    }
+    materials_[change.index] = std::move(change.material);
 }
 
 core::Result<> RenderModel::setLightmapDefines(renderer::PbrShaderCache &shaders, std::vector<renderer::Define> defines)

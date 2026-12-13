@@ -57,6 +57,11 @@ class GlEncoder final : public CommandEncoder
     void copyBufferToTexture(BufferHandle src, TextureHandle dst, const TextureCopy &region) override;
     void copyTextureToBuffer(TextureHandle src, BufferHandle dst, const TextureCopy &region) override;
     void generateMips(TextureHandle texture) override;
+    // EXT-03 : OpenGL n'a pas de structures d'accélération (refus propre, rendu par submit).
+    void buildAccelerationStructure(AccelerationStructureHandle, AccelerationStructureBuildMode) override
+    {
+        check(false, ErrorCode::kUnsupported, "buildAccelerationStructure: acceleration structures are not supported on OpenGL");
+    }
     void beginDebugGroup(const char *name) override;
     void endDebugGroup() override;
     void writeTimestamp(QueryPoolHandle pool, std::uint32_t index) override;
@@ -107,6 +112,7 @@ class GlEncoder final : public CommandEncoder
     std::uint64_t indexOffset_ = 0;
     bool storageTouched_ = false;
     bool storageDrawInPass_ = false; // un dessin de la passe a utilisé un programme qui accède au stockage
+    bool storageWriteInPass_ = false; // M10 bis L15 : un dessin depuis la dernière barrière peut avoir écrit dans le stockage
     bool passToWindow_ = false;      // passe sur le framebuffer de la fenêtre (origine basse : rectangles retournés)
 };
 
@@ -124,6 +130,9 @@ Result<> GlDevice::submit(std::unique_ptr<CommandEncoder> encoder)
     {
         error = makeError(ErrorCode::kInvalidArgument, "submit: a render pass or a debug group is still open").error();
     }
+    // M10 bis L15 : commandes déjà exécutées par le contexte (OpenGL), comptées même si la soumission est refusée.
+    drawCalls_ += glEncoder->counters().drawCalls;
+    dispatches_ += glEncoder->counters().dispatches;
     encoder.reset(); // referme quand même la passe ou le groupe laissé ouvert, pour ne rien laisser dans le contexte
     // Fin du lot : ses commandes sont dans le flux GL. Une clôture seulement s'il a utilisé un tampon kUpload mappé (updateBuffer
     // saura quand le GPU a fini de le lire).
@@ -351,6 +360,7 @@ void GlEncoder::beginRenderPass(const RenderPassDesc &desc)
     pipeline_ = {};
     storageTouched_ = false;
     storageDrawInPass_ = false;
+    storageWriteInPass_ = false;
 }
 
 void GlEncoder::endRenderPass()
@@ -563,6 +573,9 @@ void GlEncoder::setBindGroup(std::uint32_t slot, BindGroupHandle handle, std::sp
                 storageTouched_ = true;
                 break;
             }
+            case BindingType::kAccelerationStructure:
+                check(false, ErrorCode::kUnsupported, "setBindGroup: acceleration structures are not supported on OpenGL");
+                return;
         }
     }
 }
@@ -671,15 +684,21 @@ bool GlEncoder::beforeDraw(bool indexed)
         }
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ib->id);
     }
-    // Un dessin précédent de la passe dont le programme accède au stockage (SSBO, images) a pu écrire ce que celui-ci lit : sans
-    // barrière, OpenGL n'en garantit pas l'ordre. Le critère est le PROGRAMME (réflexion à l'édition de liens), pas l'historique
-    // des liaisons : une liaison faite avant la passe est couverte, et les passes sans stockage (interface) n'en paient rien.
-    if (p->usesStorage && storageDrawInPass_)
+    // Un dessin précédent de la passe dont le programme écrit dans le stockage (SSBO, images) a pu écrire ce que celui-ci lit, ou
+    // celui-ci écrit ce qu'un dessin précédent lisait : sans barrière, OpenGL n'en garantit pas l'ordre. Le critère est le
+    // PROGRAMME (réflexion à l'édition de liens, qualificatifs `readonly` du source : PipelineRes::writesStorage), pas
+    // l'historique des liaisons : une liaison faite avant la passe est couverte, et les passes sans stockage (interface) n'en
+    // paient rien. Des dessins qui ne font que lire le stockage n'ont pas besoin de barrière entre eux (M10 bis L15 : avant, une
+    // barrière précédait chacun, ce qui sérialisait les captures de sondes de l'éclairage global).
+    if (p->usesStorage && (storageWriteInPass_ || (p->writesStorage && storageDrawInPass_)))
     {
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT |
-                        GL_ELEMENT_ARRAY_BARRIER_BIT | GL_COMMAND_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+                        GL_ELEMENT_ARRAY_BARRIER_BIT | GL_COMMAND_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT |
+                        GL_ATOMIC_COUNTER_BARRIER_BIT);
+        storageWriteInPass_ = false; // écritures précédentes rendues visibles
     }
     storageDrawInPass_ = storageDrawInPass_ || p->usesStorage;
+    storageWriteInPass_ = storageWriteInPass_ || (p->usesStorage && p->writesStorage);
     return true;
 }
 
@@ -692,6 +711,7 @@ void GlEncoder::draw(std::uint32_t vertexCount, std::uint32_t instanceCount, std
     const GLenum topology = device_.get(pipeline_)->topology;
     glDrawArraysInstancedBaseInstance(topology, static_cast<GLint>(firstVertex), static_cast<GLsizei>(vertexCount),
                                       static_cast<GLsizei>(instanceCount), firstInstance);
+    countDraws(1);
 }
 
 void GlEncoder::drawIndexed(std::uint32_t indexCount, std::uint32_t instanceCount, std::uint32_t firstIndex, std::int32_t vertexOffset,
@@ -706,6 +726,7 @@ void GlEncoder::drawIndexed(std::uint32_t indexCount, std::uint32_t instanceCoun
     glDrawElementsInstancedBaseVertexBaseInstance(device_.get(pipeline_)->topology, static_cast<GLsizei>(indexCount),
                                                   wide ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, reinterpret_cast<const void *>(offset),
                                                   static_cast<GLsizei>(instanceCount), vertexOffset, firstInstance);
+    countDraws(1);
 }
 
 void GlEncoder::drawIndirect(BufferHandle args, std::uint64_t offset, std::uint32_t drawCount, std::uint32_t stride)
@@ -725,6 +746,7 @@ void GlEncoder::drawIndirect(BufferHandle args, std::uint64_t offset, std::uint3
     glBindBuffer(GL_DRAW_INDIRECT_BUFFER, b->id);
     glMultiDrawArraysIndirect(device_.get(pipeline_)->topology, reinterpret_cast<const void *>(offset), static_cast<GLsizei>(drawCount),
                               static_cast<GLsizei>(stride));
+    countDraws(drawCount);
 }
 
 void GlEncoder::drawIndexedIndirect(BufferHandle args, std::uint64_t offset, std::uint32_t drawCount, std::uint32_t stride)
@@ -746,6 +768,7 @@ void GlEncoder::drawIndexedIndirect(BufferHandle args, std::uint64_t offset, std
     glBindBuffer(GL_DRAW_INDIRECT_BUFFER, b->id);
     glMultiDrawElementsIndirect(device_.get(pipeline_)->topology, indexType_ == IndexType::kUint32 ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT,
                                 reinterpret_cast<const void *>(offset), static_cast<GLsizei>(drawCount), static_cast<GLsizei>(stride));
+    countDraws(drawCount);
 }
 
 // ── Calcul ─────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -772,6 +795,7 @@ void GlEncoder::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z)
         glUseProgram(device_.get(computePipeline_)->program); // une passe graphique a pu changer le programme courant
         glDispatchCompute(x, y, z);
         glMemoryBarrier(GL_ALL_BARRIER_BITS);
+        countDispatch();
     }
 }
 
@@ -789,6 +813,7 @@ void GlEncoder::dispatchIndirect(BufferHandle args, std::uint64_t offset)
         glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, b->id);
         glDispatchComputeIndirect(static_cast<GLintptr>(offset));
         glMemoryBarrier(GL_ALL_BARRIER_BITS);
+        countDispatch();
     }
 }
 

@@ -1,0 +1,60 @@
+---
+title: "M10 bis · L19 : passe de confirmation"
+description: "Lot L19 du jalon M10 bis : toute la checklist relue contre le code, tous les tests et la démo relancés, couches de validation silencieuses, preuves périmées corrigées et changements d'état proposés à l'auteur. Aucun changement de code ni d'image."
+jalon: M10 bis
+lot: L19
+libelle: "L19 · Passe de confirmation"
+ordre: 19
+etat: fusionné
+maj: 2026-12-13
+---
+
+import Mesures from '../../../components/journal/Mesures.astro';
+
+Lot de documentation (`docs/M10bis-L19-confirmation`), le dernier du jalon. Il fait la « passe de confirmation » que le
+protocole d'audit demande après chaque jalon : relancer les tests et la démo, retrouver la preuve de chaque ligne
+« Fait » de la checklist, chercher les marqueurs oubliés dans le code, et vérifier les contrôles automatiques. Il ne
+change ni l'API, ni le comportement, ni l'image (trois commentaires de code seulement).
+
+## Ce qui change
+
+- **Aucune ligne « Fait » sans preuve.** Les 156 lignes suivies de la checklist ont été relues contre le code, fichier par
+  fichier et test par test. Aucune n'est à rétrograder. Les totaux ne bougent pas : **84 Fait, 39 Partiel, 33 Absent**.
+- **Des preuves remises à jour** (*stale evidence*). Une vingtaine de lignes citaient des fichiers renommés ou supprimés
+  depuis (l'ancien logger, des tests du terrain archivé, une cible `make` retirée), des tests déplacés, ou des manques
+  déjà faits. Elles citent maintenant le fichier, le symbole et le test actuels. Sept lignes de la liste des manques, qui
+  décrivaient encore le premier jalon, sont rafraîchies : la CI tourne sur GitHub et passe sous Linux, Windows et macOS.
+- **Des changements d'état proposés, pas appliqués.** La checklist ne change d'état qu'avec l'accord de l'auteur. La
+  passe en propose trente dans une seule question (A162) : des lignes de la couche graphique restées « Partiel » alors
+  qu'elles sont faites depuis le backend Vulkan, des limites justifiées pour le rendu (profondeur de champ et
+  résolution dynamique sans API simple, par exemple), deux critères de l'interface à amender, et deux règles de
+  vérification de l'architecture à reformuler.
+- **Sept manques nouveaux** dans la liste (G1245 à G1251) : une image de référence oubliée et périmée, aucune image de
+  référence pour les scènes de M10 et M10 bis, deux règles de vérification tenues autrement qu'écrit, la mémoire GPU
+  jamais affichée par la démo, pas de copie de texture à texture dans le RHI, deux formats d'image de stockage jamais
+  testés.
+
+## Mesures
+
+<Mesures gpu="Intel Arc (Mesa 26.1.6), Linux x64, g++ 13.3" resolution="1280 × 720" methode="suite doctest complète, démo debug sans fenêtre sur chaque scène et chaque API, make demo-capture, make check" source="docs/STATUS.md, « M10 bis lot L19 »">
+
+| Mesure | Résultat |
+| --- | --- |
+| Tests doctest, suite complète (avant L20) | 1631 / 1631 cas, 2 932 866 assertions, 0 échec |
+| Cas ajoutés par L20, relancés sur l'état final | 9 / 9 (1640 cas en tout) |
+| Démo, OpenGL et Vulkan, six scènes, et 17 cas de parité | 0 message de validation Vulkan, 0 erreur `GL_KHR_debug` |
+| Images de référence comparées par `make demo-capture` | 6 / 6 dans la tolérance |
+| `make check` (couches, isolation des API, en-têtes, déterminisme, jeu sans état) | 6 / 6 |
+| `TODO`, `FIXME`, `stub` dans le code | 0 |
+| Lignes Fait / Partiel / Absent | 84 / 39 / 33 (inchangé) |
+
+</Mesures>
+
+## Limites
+
+- ASan et UBSan ne sont pas relancés ici : ils demandent un arbre de construction propre. La CI les a passés sur la PR
+  du lot L20, le dernier état du code.
+- Les comparaisons d'images de référence restent partielles : la CI vérifie de façon bloquante les six références OpenGL
+  de `make demo-capture`, mais la comparaison séparée de `scene-opengl-demo` ne bloque pas et la parité Vulkan reste hors CI (G1248).
+- Un seul GPU (Intel Arc, Mesa) ; Windows et macOS par la CI seulement.
+- Les changements d'état proposés (A162) attendent l'auteur : tant qu'il n'a pas répondu, la checklist garde ses états.

@@ -202,14 +202,16 @@ les objets se sont beaucoup déplacés. `ObjectSet` fait ce choix seul. La coupu
 - `InstanceRenderer::draw` ne s'appelle qu'une fois par image : le tampon d'instances est réécrit à chaque appel.
 - Les maillages enregistrés ne sont pas possédés : ils vivent jusqu'à `endFrame` et plus longtemps que l'`InstanceRenderer`.
 - Une `localBounds` trop petite fait disparaître des objets encore visibles.
-- Les instances n'écrivent que la couleur : pas d'AOV, donc pas de vecteurs de mouvement. La démo désactive `--aa taa` avec
-  `--instances`.
+- Pour le mouvement des instances, donnez `VisibilityOptions::motionFrame = renderer.motionHistory().frame` à
+  `ObjectSet::prepare` : sans lui, une instance n'a que le mouvement de la caméra. `ObjectDesc::objectId` remplit l'AOV d'identifiant.
 - Le tramage du LOD désactive l'early-Z pour les fragments concernés.
 
 ## Limites
 
-- Les objets instanciés n'écrivent aucun AOV (sorties auxiliaires) ; les vues de debug `albedo`, `overdraw` et `normals` les
-  ignorent.
+- Une instance n'a ni lightmap ni place dans la capture des sondes de GI (G1141) ; un programme imposé
+  (`InstanceMaterial::program`) garde les définitions de sa compilation (G1143).
+- L'historique du mouvement demande un tampon de stockage de plus (OpenGL : plus de 16 liaisons) ; sans lui, seul le mouvement de la
+  caméra est écrit (G1142).
 - `CrowdRenderer` n'a ni culling par agent ni LOD.
 - Le détail de ce qui est fait et de ce qui manque est dans [État du moteur](/projet/etat/).
 

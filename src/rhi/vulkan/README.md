@@ -142,6 +142,26 @@ Trois groupes (`kGroupCount`), liaisons < `kBindingsPerGroup` (docs/03 §4) ; gr
   requête ne peut pas y être écrite deux fois par le même encodeur (`kUnsupported`).
 - Une ressource utilisée par un encodeur doit vivre jusqu'à son `submit` (la libération différée compte depuis la destruction).
 
+## Structures d'accélération (vk_acceleration.cpp, EXT-03, M10 bis L1)
+
+- **Activation** : seulement avec `DeviceDesc::enableRayQuery`, et seulement si `VK_KHR_acceleration_structure`, `VK_KHR_ray_query`,
+  `VK_KHR_deferred_host_operations` et les fonctions `accelerationStructure`, `rayQuery`, `bufferDeviceAddress` (Vulkan 1.2) sont
+  tous là ; VMA reçoit alors `VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT`. Sinon : mêmes extensions et même allocateur qu'avant
+  (un message d'information dit ce qui manque) et `Capabilities::rayQuery` reste faux.
+- **Mémoire par structure** (créée à `createAccelerationStructure`, tailles de `vkGetAccelerationStructureBuildSizesKHR`) : un tampon
+  de stockage (`ACCELERATION_STRUCTURE_STORAGE`), un **scratch buffer** propre aligné sur
+  `minAccelerationStructureScratchOffsetAlignment` (taille de construction, ou max(construction, mise à jour) avec `kAllowUpdate`)
+  et, pour une TLAS, un tampon d'instances (`VkAccelerationStructureInstanceKHR` × `maxInstances`, aligné sur 16). Tout est libéré
+  ensemble, en différé.
+- **Instances** : `setTopLevelInstances` convertit les instances (adresse de la BLAS, transform, id 24 bits, mask) et les copie par
+  le lot de transferts, comme `updateBuffer` (ordonné avec les soumissions).
+- **Construction** : `vkCmdBuildAccelerationStructuresKHR`, entouré de deux `memoryBarrierAll` (comme dispatch et copies) : couvre
+  écriture des entrées -> build, build BLAS -> build TLAS, build -> ray query d'un shader (compute ou fragment). Mise à jour en place
+  (`src = dst`). L'état « construit » est posé à l'ENREGISTREMENT (un encodeur jamais soumis le fausse, G1017).
+- **Descripteurs** : `VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR` (écriture par `VkWriteDescriptorSetAccelerationStructureKHR`) ;
+  les réserves de descripteurs n'en prévoient que si l'extension est active. Un shader qui déclare `RayQueryKHR` est refusé
+  (`kUnsupported`) sans la capacité.
+
 ## Repère (A26)
 
 Origine en haut à gauche, y = +1 en haut en NDC, profondeur [0, 1], reverse-Z côté caméra. Vulkan : viewport à **hauteur
@@ -174,4 +194,5 @@ Barrières conservatrices ; une seule file ; états de dispositions par texture 
 échantillonneurs : noir transparent, noir opaque ou blanc opaque ; D24S8 remplacé par D32S8 quand le pilote n'a pas D24S8 ;
 écritures de stockage dans une passe de rendu non prises en charge ; une ressource détruite entre l'enregistrement et le `submit`
 d'un encodeur qui l'utilise n'est pas protégée ; pas de cache mémoire « même description -> même pipeline » ; `drawIndexedIndirect`
-refuse un décalage d'indices non nul (contrat d'OpenGL).
+refuse un décalage d'indices non nul (contrat d'OpenGL) ; structures d'accélération : un scratch buffer par structure, pas de
+compaction, état « construit » posé à l'enregistrement (G1015 à G1019).

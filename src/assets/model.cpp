@@ -99,7 +99,28 @@ core::Result<> Model::validate() const
     }
     for (const auto &mat : materials)
     {
-        for (const TextureRef *ref : {&mat.baseColor, &mat.metallicRoughness, &mat.normal, &mat.occlusion, &mat.emissive})
+        std::vector<const TextureRef *> refs{&mat.baseColor, &mat.metallicRoughness, &mat.normal, &mat.occlusion, &mat.emissive};
+        if (mat.clearcoat)
+        {
+            refs.insert(refs.end(), {&mat.clearcoat->texture, &mat.clearcoat->roughnessTexture, &mat.clearcoat->normalTexture});
+        }
+        if (mat.sheen)
+        {
+            refs.insert(refs.end(), {&mat.sheen->colorTexture, &mat.sheen->roughnessTexture});
+        }
+        if (mat.transmission)
+        {
+            refs.push_back(&mat.transmission->texture);
+        }
+        if (mat.volume)
+        {
+            refs.push_back(&mat.volume->thicknessTexture);
+        }
+        if (mat.parallax)
+        {
+            refs.push_back(&mat.parallax->heightMap);
+        }
+        for (const TextureRef *ref : refs)
         {
             if (!inRange(ref->texture, textures.size()))
             {

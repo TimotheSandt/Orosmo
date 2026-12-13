@@ -2,8 +2,9 @@
 // `post_effects.hpp`, dont il réutilise `PostContext` et `PostEffect`), activable à l'exécution (`setEnabled`) :
 //
 //   - FXAA (`FxaaFeature`, « aa.fxaa ») : une passe, sur les valeurs affichées (après le tonemapping) ;
-//   - SMAA 1x (`SmaaFeature`, « aa.smaa ») : détection des contours, poids de mélange, mélange du voisinage ; variante sans les
-//     tables d'aire et de recherche précalculées (voir la classe) ;
+//   - SMAA 1x (`SmaaFeature`, « aa.smaa ») : détection des contours (seuil prédiqué par la profondeur en option), poids de mélange
+//     (diagonales, coins arrondis), mélange du voisinage ; variante sans les tables d'aire et de recherche précalculées (voir la
+//     classe) ;
 //   - TAA (`TaaFeature`, « aa.taa ») : jitter de Halton du renderer, reprojection par les vecteurs de mouvement (AOV), écrêtage
 //     du voisinage dans l'espace YCoCg, rejet de l'historique (profondeur, mouvement), accumulation en HDR.
 //
@@ -16,6 +17,8 @@
 
 #include "orosmo/core/error.hpp"
 #include "orosmo/renderer/post_effects.hpp"
+
+#include <glm/glm.hpp>
 
 #include <array>
 #include <cstdint>
@@ -68,18 +71,28 @@ class FxaaFeature final : public PostEffect
 
 // ── SMAA 1x (Jimenez et al., 2012), variante analytique ─────────────────────────────────────────────────────────────
 // Trois passes : `aa.smaa.edges` (contours de luminance, seuil + adaptation au contraste local, RG8 : r = contour à gauche du
-// pixel, g = contour au-dessus), `aa.smaa.weights` (pour chaque contour : longueur de la ligne de part et d'autre, formes des
-// extrémités, aire couverte par la ligne de reconstruction, RGBA8) et `aa.smaa.blend` (mélange du voisinage selon les poids).
-// Différences avec la référence (d'où l'état « Partiel ») : la recherche le long des contours lit les texels un par un (pas de
-// SearchTex ni d'astuce bilinéaire) et l'aire est calculée dans le shader par la même construction géométrique que celle qui
-// produit AreaTex (formes L, Z, U ; hauteur ±1/2 aux extrémités, 0 au milieu de la ligne) : aucune table précalculée n'est
-// embarquée, il n'y a donc ni provenance ni licence de données à suivre. Absents : détection des diagonales, arrondi des coins,
-// seuil prédiqué par la profondeur, modes T2x/S2x/4x.
+// pixel, g = contour au-dessus), `aa.smaa.weights` (diagonales, puis pour chaque contour horizontal ou vertical : longueur de la
+// ligne de part et d'autre, formes des extrémités, aire couverte par la ligne de reconstruction, arrondi des coins ; RGBA8) et
+// `aa.smaa.blend` (mélange du voisinage selon les poids). M10 bis L6 : détection des diagonales (SMAACalculateDiagWeights),
+// arrondi des coins (SMAADetect*CornerPattern) et seuil prédiqué par la profondeur (SMAACalculatePredicatedThreshold), réglages
+// par défaut du préréglage « High » de la référence (seuil prédiqué désactivé, comme dans la référence).
+// Variante : aucune table précalculée n'est embarquée (ni AreaTex ni SearchTex, donc ni provenance ni licence de données à
+// suivre) ; la recherche le long des contours lit les texels un par un, et les aires sont calculées dans le shader par la même
+// construction géométrique que celle qui produit AreaTex (formes L, Z, U ; pour les diagonales, les 16 formes d'extrémités de
+// AreaTex.py, aire exacte de chaque cellule au lieu de son échantillonnage). Absents : modes T2x, S2x et 4x (G1040).
 struct SmaaSettings
 {
-    float threshold = 0.1f;             // contraste de luminance minimal d'un contour
-    float localContrastFactor = 2.0f;   // un contour plus faible que (contraste voisin maximal / facteur) est ignoré
-    std::uint32_t maxSearchSteps = 16;  // texels cherchés de chaque côté d'un pixel le long d'un contour (1 à 64)
+    float threshold = 0.1f;                   // contraste de luminance minimal d'un contour
+    float localContrastFactor = 2.0f;         // un contour plus faible que (contraste voisin maximal / facteur) est ignoré
+    std::uint32_t maxSearchSteps = 16;        // texels cherchés de chaque côté d'un pixel le long d'un contour (1 à 64)
+    std::uint32_t maxDiagonalSearchSteps = 8; // pixels cherchés de chaque côté le long d'une diagonale (0 : pas de diagonales, au plus 20)
+    float cornerRounding = 0.25f;             // SMAA_CORNER_ROUNDING / 100 : part du lissage gardée sur un vrai coin (1 : aucun traitement)
+    // Seuil prédiqué par la profondeur : la profondeur de la scène doit être échantillonnable (`SceneRenderer::
+    // setDepthAsTextureEnabled(true)`) ; sinon, ou sans profondeur, le seuil reste `threshold` (pas d'erreur).
+    bool predication = false;
+    float predicationThreshold = 0.01f; // écart relatif de profondeur de vue qui fait un contour géométrique
+    float predicationScale = 2.0f;      // seuil hors contour géométrique : threshold × scale
+    float predicationStrength = 0.4f;   // sur un contour géométrique : threshold × scale × (1 - strength)
 };
 
 class SmaaFeature final : public PostEffect
@@ -91,14 +104,21 @@ class SmaaFeature final : public PostEffect
     static core::Result<std::unique_ptr<SmaaFeature>> create(std::shared_ptr<PostContext> context);
     std::string name() const override { return kName; }
     bool needsHdr() const noexcept override { return false; }
+    // Projection inverse de la caméra (seuil prédiqué).
+    core::Result<> prepare(const FrameData &frame) override;
     SmaaSettings &settings() noexcept { return settings_; }
+    // Vrai si la dernière image exécutée a détecté ses contours avec le seuil prédiqué (réglage actif et profondeur échantillonnable).
+    bool lastFramePredicated() const noexcept { return lastFramePredicated_; }
 
   private:
     explicit SmaaFeature(std::shared_ptr<PostContext> context) : PostEffect(std::move(context)) {}
     core::Result<> declare(RenderGraphBuilder &builder) override;
 
     SmaaSettings settings_;
+    glm::mat4 invProj_{1.0f};
+    bool lastFramePredicated_ = false;
     std::shared_ptr<ShaderProgram> edges_;
+    std::shared_ptr<ShaderProgram> edgesPredicated_;
     std::shared_ptr<ShaderProgram> weights_;
     std::shared_ptr<ShaderProgram> blend_;
 };

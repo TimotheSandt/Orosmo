@@ -28,6 +28,7 @@
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/canvas_renderer.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
+#include <orosmo/renderer/perf_report.hpp>
 #include <orosmo/renderer/pipeline_cache.hpp>
 #include <orosmo/renderer/post_effects.hpp>
 #include <orosmo/renderer/render_target.hpp>
@@ -75,6 +76,13 @@ class Game
     void setPostMode(demo::PostMode mode) noexcept { postMode = mode; }
     // --aa (REN-19) : technique activée par init() ; kNone (défaut) : aucun plugin enregistré, image inchangée.
     void setAntiAliasing(orosmo::renderer::AntiAliasingMode mode) noexcept { antiAliasingMode = mode; }
+    // --upscale / --render-scale (M10 bis L13) : mode de mise à l'échelle activé par init() et échelle de départ (sans valeur :
+    // celle du menu). kBilinear et pas d'échelle (défaut) : rien ne change.
+    void setUpscale(demo::UpscaleChoice choice, std::optional<float> renderScale) noexcept
+    {
+        this->upscaleChoice = choice;
+        this->startRenderScale = renderScale;
+    }
     // --lighting / --lights (REN-04) : mode d'éclairage demandé (forward+ : repli sur forward sans compute) et lumières ponctuelles.
     void setLighting(demo::LightingMode mode, std::uint32_t pointLights) noexcept
     {
@@ -129,6 +137,10 @@ class Game
     // Durée complète de l'image ; `frameWaitTimes` en est la part bloquée dans Device::beginFrame et Device::present (image
     // précédente encore au GPU, vsync). Le travail du processeur est la différence.
     const std::vector<float> &frameTimes() const noexcept { return frameTimesMs; }
+    // M10 bis L15 : --perf-report : `frames` images (headless : à la place de --capture-frames ; fenêtre : puis arrêt), relevées par
+    // un `renderer::PerfRecorder` (premier quart écarté) ; `writePerfReport` écrit le rapport après `run`.
+    void setPerfReport(std::string path, std::uint32_t frames, std::uint32_t warmupFrames, orosmo::renderer::PerfReportInfo info);
+    orosmo::core::Result<> writePerfReport();
     const std::vector<float> &frameWaitTimes() const noexcept { return frameWaitMs; }
 
   private:
@@ -225,6 +237,8 @@ class Game
     demo::PostMode postMode = demo::PostMode::kNone;
     orosmo::renderer::PostEffects post; // effets possédés par sceneRenderer
     orosmo::renderer::AntiAliasingMode antiAliasingMode = orosmo::renderer::AntiAliasingMode::kNone;
+    demo::UpscaleChoice upscaleChoice = demo::UpscaleChoice::kBilinear;
+    std::optional<float> startRenderScale;
     orosmo::renderer::AntiAliasing antiAliasing; // plugins possédés par sceneRenderer
     demo::LightingMode lightingMode = demo::LightingMode::kForward;
     std::uint32_t pointLightCount = 0;
@@ -247,6 +261,14 @@ class Game
     bool headless = false;
     std::uint32_t framesInFlight = orosmo::rhi::kDefaultFramesInFlight;
     std::vector<float> frameTimesMs;
+    std::unique_ptr<orosmo::renderer::PerfRecorder> perfRecorder; // M10 bis L15 : nul sans --perf-report
+    bool perfInterrupted = false;    // une image refusée pendant la mesure : pas de rapport
+    bool lastFrameSubmitted = true;  // dernière image soumise et dessinée sans erreur (endFrame)
+    int perfWidth = 0;               // taille de la dernière image relevée par le rapport
+    int perfHeight = 0;
+    std::string perfReportPath;
+    std::uint32_t perfFrames = 0;
+    orosmo::renderer::PerfReportInfo perfInfo;
     std::vector<float> frameWaitMs;
     std::chrono::steady_clock::duration frameWait{}; // attente de l'image en cours (beginFrame + present du périphérique)
     std::chrono::steady_clock::duration captureTime{}; // écriture des PNG de l'image en cours (exclue de son temps)

@@ -41,6 +41,8 @@ class VkEncoder final : public CommandEncoder
     void copyBufferToTexture(BufferHandle src, TextureHandle dst, const TextureCopy &region) override;
     void copyTextureToBuffer(TextureHandle src, BufferHandle dst, const TextureCopy &region) override;
     void generateMips(TextureHandle texture) override;
+    // EXT-03 (vk_acceleration.cpp)
+    void buildAccelerationStructure(AccelerationStructureHandle handle, AccelerationStructureBuildMode mode) override;
     void beginDebugGroup(const char *name) override;
     void endDebugGroup() override;
     void writeTimestamp(QueryPoolHandle pool, std::uint32_t index) override;

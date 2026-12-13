@@ -75,7 +75,8 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `scene_renderer.hpp` | `SceneRenderer`, `SceneRendererConfig`, `FrameOptions` | [Dessiner une scène](/guides/rendu-3d/scene/) |
 | `camera.hpp`, `mesh.hpp` | `Camera`, `Mesh`, `MeshData`, `TextureBinding` | [Dessiner une scène](/guides/rendu-3d/scene/) |
 | `render_context.hpp`, `mesh_builder.hpp` | `RenderContext`, `MeshBuilder`, `MeshVertex` | [Dessiner une scène](/guides/rendu-3d/scene/#contexte-de-rendu-depuis-m8) |
-| `material.hpp` | `PbrMaterial`, `PbrDefaults`, `PbrShaderCache`, `PbrParams` | [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/) |
+| `material.hpp` | `PbrMaterial`, `PbrDefaults`, `PbrShaderCache`, `PbrParams` (M10 bis L8 : vernis, tissu, parallaxe ; L9 : transmission, ior, épaisseur, atténuation), `pbrSampledTextureCount`, `fitPbrTextureLimit` | [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/) |
+| `transmission.hpp` | Références CPU de la réfraction (`transmissionRay`, `transmissionLod`, `transmissionUv`, `volumeAttenuation`, `transmissionEnvBrdf`), `kTransmissionColorBinding` (M10 bis L9) | [Matériaux PBR](/guides/rendu-3d/materiaux-pbr/#transmission-et-volume-verre) |
 | `light.hpp`, `forward_plus.hpp` | `Light`, `LightManager`, `ForwardPlusLighting`, `enableForwardPlus` | [Lumières](/guides/rendu-3d/lumieres/) |
 | `ibl.hpp` | `IblFeature`, `ProbeSet`, `EquirectImage` | [Environnement et sondes](/guides/rendu-3d/environnement-ibl/) |
 | `lightmap_atlas.hpp` | `buildLightmapAtlas`, `packLightmapAtlas`, `LightmapAtlas`, `rasterizeLightmapGBuffer`, `LightmapGBuffer`, `lightmapTexelDensityImage` | [Renderer](/interne/renderer/#atlas-et-texel-g-buffer-des-lightmaps) |
@@ -86,7 +87,9 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `transparent_feature.hpp`, `blend_mode.hpp` | `TransparentFeature`, `BlendMode` | [Transparence](/guides/rendu-3d/transparence/) |
 | `post_effects.hpp`, `tonemap.hpp` | `TonemapFeature`, `BloomFeature`, `AutoExposureFeature`, `ColorGradingFeature`, `VignetteFeature` | [Post-traitement](/guides/rendu-3d/post-traitement/) |
 | `antialiasing.hpp`, `upscaling.hpp` | `FxaaFeature`, `SmaaFeature`, `TaaFeature`, `IUpscaleMode`, `IPostProcessPass` | [Anticrénelage](/guides/rendu-3d/anticrenelage/) |
-| `instance_renderer.hpp`, `instance_batch.hpp`, `object_set.hpp`, `culling.hpp` | `InstanceRenderer`, `ObjectSet`, `Frustum`, `Bvh`, `Aabb` | [Instancing et culling](/guides/rendu-3d/instancing-culling/) |
+| `fsr1.hpp`, `dynamic_resolution.hpp` | `Fsr1UpscaleMode`, `Fsr1Settings`, `enableFsr1`, `DynamicResolution` | [Anticrénelage](/guides/rendu-3d/anticrenelage/#fsr1--agrandissement-plus-net) |
+| `taau.hpp` | `TaauUpscaleMode`, `TaauSettings`, `TaauStats`, `enableTaau`, `taauJitterSequenceLength` | [Anticrénelage](/guides/rendu-3d/anticrenelage/#taau--agrandissement-temporel) |
+| `instance_renderer.hpp`, `instance_batch.hpp`, `object_set.hpp`, `culling.hpp`, `transform_history.hpp` | `InstanceRenderer`, `ObjectSet`, `InstanceAovData`, `GpuInstanceHistory`, `TransformTrack`, `Frustum`, `Bvh`, `Aabb` | [Instancing et culling](/guides/rendu-3d/instancing-culling/) |
 | `lod.hpp` | `LodSettings`, `LodSelection` | [LOD](/guides/rendu-3d/lod/) |
 | `gpu_driven.hpp`, `gpu_scene.hpp` | `GpuDrivenFeature`, `GpuScene` | [Culling sur le GPU](/guides/rendu-3d/rendu-gpu/) |
 | `debug_draw.hpp`, `debug_view.hpp`, `aov.hpp` | `DebugDraw`, `DebugView`, `Aov`, `AovSet` | [Debug visuel](/guides/rendu-3d/debug-visuel/) |
@@ -94,6 +97,7 @@ Espaces de noms : `orosmo::core`, `orosmo::platform`, `orosmo::rhi`, `orosmo::re
 | `canvas_renderer.hpp`, `draw_list.hpp` | `CanvasRenderer`, `DrawList` | [Texte et polices](/guides/rendu-2d/texte/) |
 | `layer2d_feature.hpp`, `scene_view.hpp` | `Layer2DFeature`, `SceneView`, `ViewsFeature` | [Mélanger 2D et 3D](/guides/rendu-2d/melange-2d-3d/) |
 | `render_graph.hpp`, `render_feature.hpp`, `frame_data.hpp` | `RenderGraph`, `RenderFeature`, `RenderGraphBuilder`, `FrameData` | [Plugin de rendu](/guides/avance/plugin-de-rendu/), [Renderer](/interne/renderer/) |
+| `ray_tracing_scene.hpp`, `ray_tracing_bvh.hpp` | `RayTracingScene`, `RayTracingFallback`, `RayTracingMode`, `chooseRayTracingMode`, `RayTracingGeometry`, `RayTracingInstanceDesc`, `RayTracingBvh`, `buildBoxBvh` (`triangle_bvh.hpp`) | [Tracé de rayons](/guides/avance/trace-de-rayons/), [Renderer](/interne/renderer/#tracé-de-rayons) |
 | `shader_library.hpp`, `pipeline_cache.hpp` | `ShaderLibrary`, `ShaderProgram`, `PipelineCache` | [Shaders](/guides/avance/shaders/) |
 | `gpu_buffer.hpp`, `texture.hpp`, `render_target.hpp`, `fullscreen_blit.hpp` | `GpuBuffer`, `Texture`, `RenderTarget`, `FullscreenBlit` | [Renderer](/interne/renderer/) |
 | `frame_ring.hpp`, `batch_arena.hpp` | `FrameRing`, `BatchArena` | [Renderer](/interne/renderer/) |

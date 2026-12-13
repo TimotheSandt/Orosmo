@@ -31,26 +31,6 @@ namespace
 constexpr float kShadowRayEnd = 0.9999f;
 constexpr std::size_t kMaxPolygon = kAreaLightMaxVertices + 4;
 constexpr float kInfinity = std::numeric_limits<float>::infinity();
-// Polygone régulier à kDiskLightSides côtés (cos, sin de k π / 8), comme `areaLightPolygon` : constantes écrites ici (pas de cos
-// de la libm).
-constexpr std::array<glm::vec2, kDiskLightSides> kUnitPolygon = {{
-    {1.0f, 0.0f},
-    {0.92387953f, 0.38268343f},
-    {0.70710678f, 0.70710678f},
-    {0.38268343f, 0.92387953f},
-    {0.0f, 1.0f},
-    {-0.38268343f, 0.92387953f},
-    {-0.70710678f, 0.70710678f},
-    {-0.92387953f, 0.38268343f},
-    {-1.0f, 0.0f},
-    {-0.92387953f, -0.38268343f},
-    {-0.70710678f, -0.70710678f},
-    {-0.38268343f, -0.92387953f},
-    {0.0f, -1.0f},
-    {0.38268343f, -0.92387953f},
-    {0.70710678f, -0.70710678f},
-    {0.92387953f, -0.38268343f},
-}};
 // Convolution par le cosinus / π des bandes SH (1, 2/3, 1/4) : radiance = coefficient d'irradiance / bande.
 constexpr std::array<float, 9> kInverseBands = {1.0f, 1.5f, 1.5f, 1.5f, 4.0f, 4.0f, 4.0f, 4.0f, 4.0f};
 
@@ -458,6 +438,10 @@ core::Result<> LightmapSettings::validate() const
     if (!sigmaOk(denoisePositionSigma) || !sigmaOk(denoiseLuminanceSigma))
     {
         return makeError(ErrorCode::kInvalidArgument, "LightmapSettings: denoise sigmas must be finite and > 0");
+    }
+    if (lightmapper != Lightmapper::kCpu && lightmapper != Lightmapper::kGpu && lightmapper != Lightmapper::kAuto)
+    {
+        return makeError(ErrorCode::kInvalidArgument, "LightmapSettings: lightmapper must be kCpu, kGpu or kAuto");
     }
     return {};
 }

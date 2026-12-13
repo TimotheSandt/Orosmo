@@ -3,7 +3,9 @@
 //   - ordre dans le graphe : scène → TAA → post HDR → tonemapping → SMAA/FXAA → mise à l'échelle ;
 //   - TAA : jitter seulement quand il est actif, une image fixe converge (écart entre images successives qui baisse) et son arête
 //     est lissée, l'historique est rejeté sur un changement de scène brusque (profondeur), un objet en mouvement ne laisse pas de
-//     traînée (borne ci-dessous).
+//     traînée (borne ci-dessous) ;
+//   - SMAA complet (M10 bis L6) : diagonales (arête à 40° plus proche d'une référence suréchantillonnée, arête à 45° au dégradé plus
+//     doux), arrondi des coins (carré), seuil prédiqué par la profondeur, SMAA éteint sans effet, coûts (horodatages GPU, indicatifs).
 #include <doctest/doctest.h>
 
 #include "renderer/repo_paths.hpp"
@@ -11,6 +13,7 @@
 
 #include <orosmo/renderer/antialiasing.hpp>
 #include <orosmo/renderer/camera.hpp>
+#include <orosmo/renderer/gpu_timer.hpp>
 #include <orosmo/renderer/layer2d_feature.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/mesh.hpp>
@@ -21,6 +24,7 @@
 #include <orosmo/renderer/transparent_feature.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -74,8 +78,9 @@ int countBetween(const std::vector<float> &image, float lo, float hi)
     return static_cast<int>(std::count_if(image.begin(), image.end(), [&](float v) { return v > lo && v < hi; }));
 }
 
-// Exécute `effect` dans un graphe dont la « scène » est `texture` (comme SceneRenderer après sa passe de scène).
-void runEffect(Gpu &gpu, rd::PostEffect &effect, TextureHandle texture, Extent2D size)
+// Exécute `effect` dans un graphe dont la « scène » est `texture` (comme SceneRenderer après sa passe de scène) ; `timer` : mesure
+// de l'exécution du graphe (horodatages GPU).
+void runEffect(Gpu &gpu, rd::PostEffect &effect, TextureHandle texture, Extent2D size, rd::GpuTimer *timer = nullptr)
 {
     rd::RenderGraph graph(*gpu.device);
     rd::RenderGraphBuilder::Resources res;
@@ -91,10 +96,118 @@ void runEffect(Gpu &gpu, rd::PostEffect &effect, TextureHandle texture, Extent2D
     gpu.run(
         [&](CommandEncoder &e)
         {
+            if (timer != nullptr)
+            {
+                timer->begin(e);
+            }
             auto r = graph.execute(e);
             INFO((r ? std::string() : r.error().message));
             REQUIRE(r.has_value());
+            if (timer != nullptr)
+            {
+                timer->end(e);
+            }
         });
+}
+
+// Image en niveaux de gris (valeurs dans [0, 1], lignes de haut en bas) passée dans `effect` ; rend l'image traitée.
+std::vector<float> applyEffect(Gpu &gpu, rd::PostEffect &effect, const std::vector<float> &gray, std::uint32_t size, rd::GpuTimer *timer = nullptr)
+{
+    std::vector<std::uint8_t> bytes(gray.size());
+    std::transform(gray.begin(), gray.end(), bytes.begin(), [](float v) { return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f)); });
+    const auto pixels = toRgba(bytes);
+    TextureDesc desc;
+    desc.format = Format::kRGBA8Unorm;
+    desc.size = {size, size, 1};
+    desc.usage = TextureUsage::kSampled | TextureUsage::kRenderTarget | TextureUsage::kCopySrc | TextureUsage::kCopyDst;
+    auto texture = gpu->createTexture(desc);
+    REQUIRE(texture.has_value());
+    REQUIRE(gpu->updateTexture(*texture, {}, std::as_bytes(std::span(pixels))).has_value());
+    runEffect(gpu, effect, *texture, {size, size}, timer);
+    auto result = readGray(gpu, *texture);
+    gpu->destroy(*texture);
+    return result;
+}
+
+// Demi-plan blanc n·p > c (n à `normalDegrees` de l'axe x, c passe par le centre décalé de `offset` pixels) : image crénelée
+// (centre des pixels) et référence suréchantillonnée 8 × 8 (couverture de chaque pixel).
+struct HalfPlane
+{
+    std::vector<float> aliased;
+    std::vector<float> reference;
+};
+HalfPlane halfPlane(std::uint32_t size, float normalDegrees, float offset)
+{
+    const float nx = std::cos(normalDegrees * 3.14159265f / 180.0f);
+    const float ny = std::sin(normalDegrees * 3.14159265f / 180.0f);
+    const float c = (nx + ny) * static_cast<float>(size) * 0.5f + offset;
+    auto inside = [&](float x, float y) { return nx * x + ny * y > c; };
+    HalfPlane out;
+    for (std::uint32_t y = 0; y < size; ++y)
+    {
+        for (std::uint32_t x = 0; x < size; ++x)
+        {
+            const float fx = static_cast<float>(x);
+            const float fy = static_cast<float>(y);
+            out.aliased.push_back(inside(fx + 0.5f, fy + 0.5f) ? 1.0f : 0.0f);
+            int covered = 0;
+            for (int j = 0; j < 8; ++j)
+            {
+                for (int i = 0; i < 8; ++i)
+                {
+                    covered += inside(fx + (static_cast<float>(i) + 0.5f) / 8.0f, fy + (static_cast<float>(j) + 0.5f) / 8.0f) ? 1 : 0;
+                }
+            }
+            out.reference.push_back(static_cast<float>(covered) / 64.0f);
+        }
+    }
+    return out;
+}
+
+// Écart absolu moyen à la référence, sur les pixels du contour (loin du bord de 2 pixels).
+float edgeError(const std::vector<float> &image, const std::vector<float> &reference, std::uint32_t size)
+{
+    double sum = 0.0;
+    int count = 0;
+    for (std::uint32_t y = 2; y + 2 < size; ++y)
+    {
+        for (std::uint32_t x = 2; x + 2 < size; ++x)
+        {
+            const std::size_t i = std::size_t{y} * size + x;
+            const bool edge = (reference[i] > 0.0f && reference[i] < 1.0f) || (image[i] > 0.01f && image[i] < 0.99f);
+            if (edge)
+            {
+                sum += std::abs(image[i] - reference[i]);
+                ++count;
+            }
+        }
+    }
+    return count == 0 ? 0.0f : static_cast<float>(sum / count);
+}
+
+// Plus grand saut entre deux pixels voisins d'une ligne, moyenné sur les lignes du milieu : plus petit = dégradé plus doux.
+float meanLargestStep(const std::vector<float> &image, std::uint32_t size)
+{
+    double sum = 0.0;
+    for (std::uint32_t y = size / 4; y < 3 * size / 4; ++y)
+    {
+        float largest = 0.0f;
+        for (std::uint32_t x = 1; x < size; ++x)
+        {
+            largest = std::max(largest, std::abs(image[std::size_t{y} * size + x] - image[std::size_t{y} * size + x - 1]));
+        }
+        sum += largest;
+    }
+    return static_cast<float>(sum / static_cast<double>(size / 2));
+}
+
+// Réglages du SMAA d'avant M10 bis L6 (ni diagonales ni coins) : la comparaison « avant / après » sur le même GPU.
+rd::SmaaSettings smaaBeforeL6()
+{
+    rd::SmaaSettings before;
+    before.maxDiagonalSearchSteps = 0;
+    before.cornerRounding = 1.0f;
+    return before;
 }
 
 // Quadrilatère de couleur unie dans le plan z, centré en (cx, cy), demi-côté `half`, normale +Z.
@@ -113,11 +226,15 @@ rd::MeshData quad(float cx, float cy, float z, float half, const glm::vec3 &colo
     return d;
 }
 
-// Triangle incliné (arêtes non alignées sur la grille).
-rd::MeshData slantedTriangle()
+// Triangle incliné (arêtes non alignées sur la grille), à la profondeur `distance` (même place à l'écran quelle qu'elle soit).
+rd::MeshData slantedTriangle(float distance = 1.0f, const glm::vec3 &color = {1, 1, 1})
 {
     rd::MeshData d;
-    d.vertices = {-0.9f, -0.6f, -1.0f, 0, 0, 1, 1, 1, 1, 0.8f, -0.3f, -1.0f, 0, 0, 1, 1, 1, 1, -0.2f, 0.7f, -1.0f, 0, 0, 1, 1, 1, 1};
+    const float xy[6] = {-0.9f, -0.6f, 0.8f, -0.3f, -0.2f, 0.7f};
+    for (int i = 0; i < 3; ++i)
+    {
+        d.vertices.insert(d.vertices.end(), {xy[2 * i] * distance, xy[2 * i + 1] * distance, -distance, 0, 0, 1, color.r, color.g, color.b});
+    }
     d.indices = {0, 1, 2};
     d.attributeSizes = {3, 3, 3};
     d.name = "aa.triangle";
@@ -617,6 +734,218 @@ TEST_SUITE("renderer/aa")
                 CHECK(s.gpu->validationErrorCount() == 0);
             }
             s.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("REN-19 (M10 bis L6): SMAA diagonal detection: a 40 degree edge is closer to a supersampled reference, a 45 degree edge has a softer gradient")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            constexpr std::uint32_t kSize = 64;
+            Gpu gpu(backend, {kSize, kSize});
+            REQUIRE(gpu.device);
+            rd::ShaderLibrary library(*gpu.device);
+            rd::PipelineCache pipelines(*gpu.device);
+            auto context = rd::PostContext::create(*gpu.device, library, pipelines, shaderDir());
+            REQUIRE(context.has_value());
+            auto smaa = rd::SmaaFeature::create(*context);
+            REQUIRE(smaa.has_value());
+            rd::SmaaFeature &effect = **smaa;
+            for (const float degrees : {40.0f, 50.0f, 45.0f, 135.0f})
+            {
+                float errorBefore = 0.0f;
+                float errorAfter = 0.0f;
+                float stepBefore = 0.0f;
+                float stepAfter = 0.0f;
+                for (const float offset : {0.13f, 0.38f, 0.63f, 0.88f})
+                {
+                    const HalfPlane plane = halfPlane(kSize, degrees, offset);
+                    effect.settings() = smaaBeforeL6();
+                    const auto before = applyEffect(gpu, effect, plane.aliased, kSize);
+                    effect.settings() = {};
+                    const auto after = applyEffect(gpu, effect, plane.aliased, kSize);
+                    errorBefore += edgeError(before, plane.reference, kSize) / 4.0f;
+                    errorAfter += edgeError(after, plane.reference, kSize) / 4.0f;
+                    stepBefore += meanLargestStep(before, kSize) / 4.0f;
+                    stepAfter += meanLargestStep(after, kSize) / 4.0f;
+                }
+                MESSAGE(std::string(tests::backendName(backend)), " edge at ", degrees, " deg: mean error to the 8x8 reference ", errorBefore, " before L6, ",
+                        errorAfter, " after; largest step along a row ", stepBefore, " before, ", stepAfter, " after");
+                if (degrees == 45.0f || degrees == 135.0f)
+                {
+                    // Ligne « nulle » de la référence (AreaTex, forme 0) : moyenne des deux droites possibles, 25 % de mélange au lieu
+                    // de 12,5 % : le dégradé est plus doux (saut de 0,5 au lieu de 0,75 entre deux pixels).
+                    CHECK(stepAfter < stepBefore - 0.2f);
+                }
+                else
+                {
+                    CHECK(errorAfter < errorBefore * 0.5f); // marches de 1 et 2 pixels lues comme une seule droite
+                }
+            }
+            smaa->reset();
+            context->reset();
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("REN-19 (M10 bis L6): SMAA corner rounding keeps the corners of an axis-aligned square")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            constexpr std::uint32_t kSize = 32;
+            Gpu gpu(backend, {kSize, kSize});
+            REQUIRE(gpu.device);
+            rd::ShaderLibrary library(*gpu.device);
+            rd::PipelineCache pipelines(*gpu.device);
+            auto context = rd::PostContext::create(*gpu.device, library, pipelines, shaderDir());
+            REQUIRE(context.has_value());
+            auto smaa = rd::SmaaFeature::create(*context);
+            REQUIRE(smaa.has_value());
+            std::vector<float> square(kSize * kSize, 0.0f);
+            for (std::uint32_t y = 8; y < 24; ++y)
+            {
+                for (std::uint32_t x = 8; x < 24; ++x)
+                {
+                    square[y * kSize + x] = 1.0f;
+                }
+            }
+            auto change = [&](const std::vector<float> &image)
+            {
+                float sum = 0.0f;
+                for (std::size_t i = 0; i < image.size(); ++i)
+                {
+                    sum += std::abs(image[i] - square[i]);
+                }
+                return sum;
+            };
+            (*smaa)->settings() = smaaBeforeL6();
+            const float before = change(applyEffect(gpu, **smaa, square, kSize));
+            (*smaa)->settings() = {};
+            const auto after = applyEffect(gpu, **smaa, square, kSize);
+            MESSAGE(std::string(tests::backendName(backend)), ": square changed by ", before, " before L6, ", change(after), " with corner rounding 25");
+            CHECK(change(after) < before * 0.4f);
+            CHECK(after[8 * kSize + 8] > 0.8f); // le coin reste presque blanc
+            CHECK(after[2 * kSize + 2] == 0.0f);
+            CHECK(after[16 * kSize + 16] == 1.0f);
+            smaa->reset();
+            context->reset();
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("REN-19 (M10 bis L6): SMAA predicated threshold: a weak edge is kept on a depth edge, ignored on a flat surface; SMAA off changes nothing")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            constexpr std::uint32_t kSize = 48;
+            AaScene s(backend, {kSize, kSize});
+            REQUIRE(s.gpu.device);
+            constexpr float kBack = 0.5f;
+            constexpr float kFront = 0.64f; // contraste 0,14 : au-dessus du seuil 0,1, sous 2 × 0,1 (prédiqué hors contour de profondeur)
+            rd::Mesh background = s.mesh(quad(0, 0, -3.0f, 10.0f, {kBack, kBack, kBack}));
+            rd::Mesh near = s.mesh(slantedTriangle(1.0f, {kFront, kFront, kFront}));
+            rd::Mesh flat = s.mesh(slantedTriangle(2.99f, {kFront, kFront, kFront})); // 0,3 % devant le fond : pas de contour de profondeur
+            auto intermediate = [&](const std::vector<float> &image)
+            {
+                const float lo = std::min(image[2 * kSize + 2], image[24 * kSize + 22]);
+                const float hi = std::max(image[2 * kSize + 2], image[24 * kSize + 22]);
+                REQUIRE(hi - lo > 0.1f);
+                return countBetween(image, lo + 0.01f, hi - 0.01f);
+            };
+            s.renderer->setDepthAsTextureEnabled(true);
+            s.frame({&background, &near});
+            const auto none = s.image();
+            CHECK(intermediate(none) == 0);
+
+            REQUIRE(s.aa.select(rd::AntiAliasingMode::kSmaa).has_value());
+            s.frame({&background, &near});
+            const int nearPlain = intermediate(s.image());
+            s.frame({&background, &flat});
+            const int flatPlain = intermediate(s.image());
+            CHECK_FALSE(s.aa.smaa->lastFramePredicated());
+
+            s.aa.smaa->settings().predication = true;
+            s.frame({&background, &near});
+            CHECK(s.aa.smaa->lastFramePredicated());
+            const int nearPredicated = intermediate(s.image());
+            s.frame({&background, &flat});
+            const int flatPredicated = intermediate(s.image());
+            MESSAGE(std::string(tests::backendName(backend)), ": intermediate pixels, depth edge ", nearPlain, " -> ", nearPredicated, " predicated; flat ", flatPlain,
+                    " -> ", flatPredicated);
+            CHECK(nearPlain > 10);
+            CHECK(flatPlain > 10);
+            CHECK(nearPredicated > 10);
+            CHECK(flatPredicated == 0);
+
+            // Profondeur non échantillonnable : seuil simple, sans erreur.
+            s.renderer->setDepthAsTextureEnabled(false);
+            s.frame({&background, &flat});
+            CHECK_FALSE(s.aa.smaa->lastFramePredicated());
+            CHECK(intermediate(s.image()) == flatPlain);
+
+            // SMAA éteint : exactement l'image sans anticrénelage.
+            REQUIRE(s.aa.select(rd::AntiAliasingMode::kNone).has_value());
+            s.renderer->setDepthAsTextureEnabled(true);
+            s.frame({&background, &near});
+            CHECK(s.image() == none);
+            s.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("REN-19 (M10 bis L6): SMAA cost on a 1080x1080 image full of edges, before and after L6 (GPU timestamps, indicative)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            constexpr std::uint32_t kSize = 1080; // carré 1080 × 1080 : ~1,17 Mpx (56 % de 1920 × 1080, rapporté ci-dessous)
+            Gpu gpu(backend, {64, 64});
+            REQUIRE(gpu.device);
+            if (!gpu->capabilities().timestampQueries)
+            {
+                MESSAGE("Skipped: no timestamp queries on ", tests::backendName(backend));
+                continue;
+            }
+            rd::ShaderLibrary library(*gpu.device);
+            rd::PipelineCache pipelines(*gpu.device);
+            auto context = rd::PostContext::create(*gpu.device, library, pipelines, shaderDir());
+            REQUIRE(context.has_value());
+            auto smaa = rd::SmaaFeature::create(*context);
+            REQUIRE(smaa.has_value());
+            // Soleil de 96 rayons alternés et anneaux : des contours dans toutes les directions.
+            std::vector<float> image(std::size_t{kSize} * kSize);
+            for (std::uint32_t y = 0; y < kSize; ++y)
+            {
+                for (std::uint32_t x = 0; x < kSize; ++x)
+                {
+                    const float dx = static_cast<float>(x) - kSize * 0.5f;
+                    const float dy = static_cast<float>(y) - kSize * 0.5f;
+                    const int ray = static_cast<int>(std::floor((std::atan2(dy, dx) + 3.14159265f) / (2.0f * 3.14159265f) * 96.0f));
+                    const int ring = static_cast<int>(std::sqrt(dx * dx + dy * dy) / 40.0f);
+                    image[std::size_t{y} * kSize + x] = ((ray + ring) % 2) != 0 ? 0.9f : 0.1f;
+                }
+            }
+            auto measure = [&](const rd::SmaaSettings &settings)
+            {
+                (*smaa)->settings() = settings;
+                double best = 1.0e9;
+                for (int i = 0; i < 3; ++i)
+                {
+                    rd::GpuTimer timer(*gpu.device, "smaa");
+                    (void)applyEffect(gpu, **smaa, image, kSize, &timer);
+                    gpu->waitIdle();
+                    const auto elapsed = timer.elapsed();
+                    REQUIRE(elapsed.has_value());
+                    best = std::min(best, std::chrono::duration<double, std::milli>(*elapsed).count());
+                }
+                return best;
+            };
+            const double before = measure(smaaBeforeL6());
+            const double after = measure({});
+            MESSAGE(std::string(tests::backendName(backend)), ": SMAA (edges + weights + blend + copy) on ", kSize, "x", kSize, ": ", before, " ms before L6, ", after,
+                    " ms after (x 1.78 for 1920x1080, indicative)");
+            CHECK(after >= 0.0);
+            smaa->reset();
+            context->reset();
+            gpu.expectNoValidationErrors();
         }
     }
 }

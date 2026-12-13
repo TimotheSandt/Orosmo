@@ -230,6 +230,8 @@ struct SceneRenderSystem::Impl
     std::unique_ptr<renderer::InstanceRenderer> instancer;
     std::unordered_map<std::uint64_t, Instanced> instanced;
     renderer::InstanceBatchBuilder batches;
+    // M10 bis L10 (G169) : modèle de l'image précédente de chaque entité instanciée (vecteurs de mouvement), par entité (entityKey).
+    std::unordered_map<std::uint64_t, renderer::TransformTrack> instanceTracks;
 
     // Réglages d'ombre d'une lumière : résolution, priorité, deux résolutions, résolution des mobiles.
     using LightShadow = std::tuple<std::uint32_t, std::int32_t, bool, std::uint32_t, float, float>;
@@ -983,6 +985,7 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
     core::Result<> failure;
     std::unordered_map<const renderer::Mesh *, std::uint32_t> drawsOfMesh; // emplacements d'historique (vecteurs de mouvement)
     s.batches.clear();
+    const renderer::TransformHistory motion = scene.motionHistory(); // M10 bis L10 : suivi des entités instanciées
 
     // ── Maillages ─────────────────────────────────────────────────────────────
     s.world->view(s.world->transformType(), s.types.mesh)
@@ -1059,7 +1062,18 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                 {
                     renderer::GpuInstance instance = renderer::makeGpuInstance(model, glm::vec4(c.color));
                     renderer::setReceivesShadows(instance, c.receiveShadows);
-                    s.batches.add({instancedAs->mesh, instancedAs->material}, instance);
+                    if (motion.frame != 0)
+                    {
+                        // Comme le maillage dessiné seul (Mesh::prepareTransform) : modèle de l'image précédente de CETTE entité.
+                        renderer::TransformTrack &track = s.instanceTracks[entityKey(entity)];
+                        track.advance(model, motion.frame);
+                        s.batches.add({instancedAs->mesh, instancedAs->material}, instance,
+                                      renderer::InstanceAovData{.previousModel = track.previousWorld, .hasPrevious = true});
+                    }
+                    else
+                    {
+                        s.batches.add({instancedAs->mesh, instancedAs->material}, instance);
+                    }
                     return;
                 }
                 if (s.lightmaps != nullptr) // M10 L7c-7 : par dessin, comme la lueur (le maillage peut être partagé)
@@ -1087,6 +1101,11 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
         return std::unexpected(failure.error());
     if (auto synced = s.syncInstanceCasters(); !synced)
         return std::unexpected(synced.error());
+    if (motion.frame != 0 && s.instanceTracks.size() > 2 * s.batches.size() + 64)
+    {
+        // Entités disparues : leur suivi est périmé (repli sur le modèle courant), il est oublié.
+        std::erase_if(s.instanceTracks, [&](const auto &entry) { return entry.second.lastFrame + 1 < motion.frame; });
+    }
     if (s.batches.size() > 0)
     {
         s.batches.build();

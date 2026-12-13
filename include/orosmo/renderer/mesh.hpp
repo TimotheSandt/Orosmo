@@ -7,6 +7,7 @@
 #include "orosmo/renderer/culling.hpp"
 #include "orosmo/renderer/gpu_buffer.hpp"
 #include "orosmo/renderer/shader_library.hpp"
+#include "orosmo/renderer/transform_history.hpp"
 #include "orosmo/rhi/device.hpp"
 
 #include <glm/glm.hpp>
@@ -49,13 +50,7 @@ struct TextureBinding
     rhi::SamplerHandle sampler;
 };
 
-// Historique pour les vecteurs de mouvement (REN-21) : `frame` = numéro de l'image (0 : pas d'historique, le modèle précédent
-// est le courant), `previousOrigin` = origine du rendu relatif à la caméra de l'image précédente.
-struct TransformHistory
-{
-    std::uint64_t frame = 0;
-    glm::vec3 previousOrigin{0.0f};
-};
+// Historique pour les vecteurs de mouvement (REN-21) : `TransformHistory`, `TransformTrack` (transform_history.hpp).
 
 class Mesh
 {
@@ -272,14 +267,7 @@ class Mesh
     glm::mat4 uploadedPreviousWorld_{1.0f};
     glm::vec3 uploadedPreviousOrigin_{0.0f};
     // Historique de mouvement d'un dessin logique (emplacement `setHistorySlot`).
-    struct MotionHistory
-    {
-        glm::mat4 previousWorld{1.0f}; // modèle (monde) de l'image précédente
-        glm::mat4 lastWorld{1.0f};     // modèle (monde) vu par le dernier prepareTransform de cet emplacement
-        bool hasLastWorld = false;
-        std::uint64_t lastFrame = 0;
-    };
-    std::vector<MotionHistory> history_ = std::vector<MotionHistory>(1);
+    std::vector<TransformTrack> history_ = std::vector<TransformTrack>(1); // un suivi par emplacement d'historique
     std::uint32_t historySlot_ = 0;
     std::uint32_t objectId_ = 0;
     bool receivesShadows_ = true;

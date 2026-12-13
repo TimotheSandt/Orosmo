@@ -19,8 +19,10 @@
 //
 // Invariant de `gi_project.comp` : une sonde n'apparaît jamais deux fois dans un lot (vérifié par les tests).
 //
-// Plusieurs grilles (M10 bis, G966) : les positions de toutes les grilles mises bout à bout partagent un budget, la priorité caméra et
-// l'âge maximum ; un âge maximum par grille demanderait une échéance par sonde (prévu, non codé).
+// Plusieurs grilles (M10 bis L12, G966) : les positions de toutes les grilles mises bout à bout partagent un budget, la priorité caméra
+// et l'âge maximum ; la distance de chaque sonde se compte en cellules de sa grille (`units`). `rebuild` garde l'état des sondes qui
+// restent quand une grille est ajoutée ou retirée ; `relocate` déplace les sondes d'une cascade qui défile et ne redemande des
+// captures que pour elles. Un âge maximum par grille demanderait une échéance par sonde (non codé, G1175).
 #pragma once
 
 #include <glm/glm.hpp>
@@ -62,8 +64,16 @@ struct ProbeScheduleView
 class ProbeScheduler
 {
   public:
-    // Nouvelle grille (positions copiées) : phase ouverte, tout est à capturer.
-    void reset(std::span<const glm::vec3> positions);
+    // Nouvelle grille (positions copiées) : phase ouverte, tout est à capturer. M10 bis L12 : `units` (vide, ou une par sonde) donne
+    // l'unité de distance de chaque sonde (la plus petite cellule de sa grille) ; vide : celle de la vue (`ProbeScheduleView::unit`).
+    void reset(std::span<const glm::vec3> positions, std::span<const float> units = {});
+    // M10 bis L12 : nouvelles positions (et unités) ; la sonde i reprend l'état (âge, passages) de l'ancienne sonde `from[i]`, ou
+    // attend des captures si `from[i]` est négatif (sonde nouvelle : une phase s'ouvre). L'ordre tour à tour repart de 0.
+    void rebuild(std::span<const glm::vec3> positions, std::span<const float> units, std::span<const std::int64_t> from);
+    // M10 bis L12 : sondes déplacées (cascade qui défile) : nouvelle position, âge remis à zéro, `passesDone` passages comptés comme
+    // faits (kOnChange : elles attendent convergencePasses − passesDone captures ; les autres sondes ne bougent pas). Ouvre une phase
+    // si l'ordonnanceur dormait, sans réveiller les autres sondes.
+    void relocate(std::span<const std::uint32_t> probes, std::span<const glm::vec3> positions, std::uint32_t passesDone);
     void clear() noexcept;
     // Un changement : ouvre une phase (endormi) ou la relance (chaque sonde redemande `convergencePasses` captures ; l'âge des
     // sondes encore en attente est gardé, pour que la garantie d'âge tienne sous des changements continus).
@@ -92,11 +102,13 @@ class ProbeScheduler
     static std::uint32_t convergencePassesFor(std::uint32_t convergencePasses, float hysteresis) noexcept;
 
   private:
-    void selectSequential(std::uint32_t n, bool converging, std::vector<std::uint32_t> &out);
+    // target : passages visés en kOnChange (sondes en attente d'abord), 0 en kContinuous (tour complet).
+    void selectSequential(std::uint32_t n, std::uint32_t target, std::vector<std::uint32_t> &out);
     void selectByCamera(const ProbeScheduleSettings &settings, std::uint32_t n, bool converging, const ProbeScheduleView &view,
                         std::vector<std::uint32_t> &out);
 
     std::vector<glm::vec3> positions_;
+    std::vector<float> units_; // M10 bis L12 : unité de distance par sonde (vide : celle de la vue)
     std::vector<std::uint32_t> ages_;
     std::vector<std::uint32_t> passes_; // captures depuis le dernier changement (kOnChange)
     std::uint32_t cursor_ = 0;          // ordre tour à tour

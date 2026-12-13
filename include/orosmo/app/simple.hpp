@@ -95,6 +95,8 @@ struct Clip;
 namespace orosmo::renderer
 {
 class Texture;
+struct PbrMaterialDesc;
+class PbrMaterial;
 }
 namespace orosmo::core
 {
@@ -391,6 +393,14 @@ enum class ReflectionQuality : std::uint8_t
     High,   // 64
 };
 
+// M10 bis L5 (REN-40) : how what lets light through is drawn (`Game::setTransparencyMode`). The names of Unreal's
+// « Order Independent Transparency » and Unity's sorting of transparent objects.
+enum class TransparencyMode : std::uint8_t
+{
+    Sorted,          // the default : each transparent object drawn from the back to the front (by its centre)
+    WeightedBlended, // order-independent transparency, weighted blended : crossing objects mix right whatever the order, approached
+};
+
 // M10 L6 : light that bounces (`Game::enableGlobalIllumination`). The probes of the volume see the scene a few at a time, each
 // picture : the more probes per picture and the finer their views, the faster the light follows what moves, and the dearer.
 enum class GlobalIlluminationQuality : std::uint8_t
@@ -418,6 +428,15 @@ enum class BakedLightingQuality : std::uint8_t
     Preview, // 5 texels per metre, 16 samples, 1 bounce : a quick look
     Medium,  // 10 texels per metre, 64 samples, 2 bounces (the default)
     High,    // 20 texels per metre, 256 samples, 3 bounces : the final version
+};
+
+// M10 bis L20 (A155 point 6) : what bakes the lightmaps (`Game::setLightmapper`), Unity's Lighting Settings › Lightmapper (Progressive
+// CPU, Progressive GPU) ; Blender says Device : CPU / GPU Compute. The same pictures within a small difference, faster on the GPU.
+enum class Lightmapper : std::uint8_t
+{
+    Cpu,  // the default : on the processor (all its cores), the reference
+    Gpu,  // on the graphics card (compute, or its ray tracing when it has it) ; without what it needs : on the CPU, with a warning
+    Auto, // the GPU when it can, else the CPU (a message says which)
 };
 
 // M10 L7c-7 : what an object that contributes to the baked lighting (`Entity::setContributeGI`) reads (Unity's Receive Global
@@ -574,6 +593,28 @@ class Entity : public orosmo::scene::Entity
     // finite number : refused (logged). A model or a textured shape keeps its material's (logged).
     Entity setRoughness(float roughness) const;
     Entity setMetallic(float metallic) const;
+    // M10 bis L20 (A153 point 5) : glass. Names of glTF (KHR_materials_transmission, KHR_materials_volume, KHR_materials_ior) and
+    // of Blender's Principled BSDF (Transmission, IOR) ; Unity HDRP and Unreal say Refraction. Set on every PBR material of the object
+    // (all those of a model, of its levels of `setLod` too), as `setGlow` : what is behind it is seen through it, bent.
+    //   `factor` : how much light goes through, 0 (opaque) to 1 (clear glass) ; `ior` : index of refraction (1.5 : glass, 1.33 :
+    //   water, 1 : no bending), 1 or more. Its colour (the shape's, the material's base colour) tints what is seen.
+    // A cube, sphere or plane that is not textured gets a PBR material of its own, drawn alone, smooth (roughness 0.05, metallic 0,
+    // or those of `setRoughness` / `setMetallic` given before) : it then keeps it, `setTransmission(0)` included, and refuses
+    // `setRoughness` / `setMetallic` (as a shape of an object file with layers). A shape that contributes to the lightmaps
+    // (`setContributeGI`) : refused, as a crowd. Out of bounds : bounded ([0, 1], 1 or more) ; not finite : refused (logged).
+    Entity setTransmission(float factor, float ior = 1.5f) const;
+    // Thick glass : `thickness` (metres, in the object's own frame : 0 thin walls, no shift), and what the light loses on its way
+    // through (Beer-Lambert) : `attenuationColor` is what is left after `attenuationDistance` metres (0 : nothing lost, whatever the
+    // length). glTF's thicknessFactor, attenuationColor, attenuationDistance (KHR_materials_volume). Seen only with `setTransmission`.
+    Entity setVolume(float thickness, Color attenuationColor = {1.0f, 1.0f, 1.0f}, float attenuationDistance = 0.0f) const;
+    // A mask laid over the transmission (glTF's transmissionTexture, its red channel, multiplied by the factor) : black, opaque ;
+    // white, as `setTransmission` says. An image of the project (PNG, JPEG, KTX2 ; relative paths : from the program, then its
+    // resources), read as data (not sRGB), on the object's UV. Without `setTransmission` before, a factor of 0 becomes 1 (the mask
+    // alone decides) ; after it, even `setTransmission(0)`, the factor stays. Empty path : the mask is taken off (factor and volume
+    // unchanged). The same file twice is read once. A file that cannot be read, or a material that cannot be made : refused, nothing
+    // changed on any material. A model's own transmission map (glTF) is replaced ; its thickness map, in the
+    // green channel of the same file, is no longer read (one binding for both, G1162).
+    Entity setTransmissionTexture(const std::string &path) const;
 
     // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
     // Flags : see `Shadow`. Replaces `setCastShadows`, `setStatic`, `setShadowCached` and the older `setShadow`.
@@ -1762,6 +1803,10 @@ class Scene
     // M10 L3 : see `Entity::setRoughness`.
     void setRoughness(Entity shape, float roughness);
     void setMetallic(Entity shape, float metallic);
+    // M10 bis L20 : see `Entity::setTransmission`, `setVolume`, `setTransmissionTexture`.
+    void setTransmission(Entity object, float factor, float ior = 1.5f);
+    void setVolume(Entity object, float thickness, Color attenuationColor = {1.0f, 1.0f, 1.0f}, float attenuationDistance = 0.0f);
+    void setTransmissionTexture(Entity object, const std::string &path);
 
     // ── Compute shaders (API-42, orosmo/app/simple_compute.hpp) ──
     // A compute program from the game's assets (`assets/shaders/erosion.comp` : `compute("shaders/erosion.comp")`), GLSL 450 as the
@@ -1832,9 +1877,16 @@ class Scene
     // with light probes `spacing` metres apart (the same grid on every machine) ; inside it, what the lights, the glowing objects
     // and the sky give to the walls around is given back to the objects near them : a white floor beside a red wall turns pink,
     // the light of a lamp reaches the corners it does not see. Thick walls (as thick as a fifth of the spacing at least) keep the
-    // light on their side. Outside the box, the ambient light, as before. One per scene : another call replaces it ; spacing 0
-    // removes it. Up to 32768 probes.
+    // light on their side. Outside the box, the ambient light, as before. M10 bis L12 : up to 8 per scene, each call with another box
+    // adds one (the same box again changes its spacing) ; spacing 0 removes them all. Where they overlap, the finest spacing wins
+    // (the first given for the same spacing), blended over half a cell at its edges. Up to 32768 probes in all.
     void irradianceVolume(Vec3 from, Vec3 to, float spacing = 1.0f);
+    // M10 bis L12 : probes that follow the camera (Godot's SDFGI cascades, DDGI's scrolling volumes) : boxes of probes centred on
+    // the camera, finer near it (2 to 4 of them, from the quality of `enableGlobalIllumination`), that move with it a cell at a
+    // time and capture only the probes that come in. Light bounces around the camera even outside the `irradianceVolume` boxes ;
+    // inside a finer volume, the volume wins. Off by default ; with `game.enableGlobalIllumination()` (compute shaders). Not
+    // baked : once the scene's `bakedLighting` is loaded, they are off.
+    void probeCascades(bool on = true);
     // M10 L6 : a reflection probe (Unity's Reflection Probe, Blender's Reflection Cubemap, Godot's ReflectionProbe) : at
     // `position`, it sees the whole scene around it, and the shiny objects (`Shape::roughness`) inside the box of `size` metres
     // centred on it reflect that instead of nothing (or the sky) : what is not on the screen too. Up to 8 per scene ; refreshed
@@ -2109,6 +2161,10 @@ class Scene
     bool applyActive(Entity object, bool active); // API-34 : false for what is not a shape, a model or (API-40) a light
     // API-40 : `glow` (rgb : emission, w : 1 to replace a model's own) or none ; false for what is not a shape or a model.
     bool applyGlow(Entity object, std::optional<orosmo::core::Vec4> glow);
+    // M10 bis L20 : the glass asked for an object (`setTransmission`, `setVolume`, `setTransmissionTexture`), laid on its materials ;
+    // `call` names the setter in the messages. False : refused (logged), nothing changed.
+    struct Glass;
+    bool applyGlass(Entity object, const Glass &glass, const char *call);
     bool applyCast(Entity object, bool casts);
     bool applyStatic(Entity object, bool fixed);
     bool applyReceive(Entity object, bool receives);
@@ -2320,6 +2376,13 @@ class Game
     // Shown or not (after `enableReflections` ; any time, from the main thread). Strength : 1 by default, 0 none, more : stronger.
     Game &setReflections(bool on);
     Game &setReflectionStrength(float strength);
+    // M10 bis L5 (REN-40) : how the transparent objects of the renderer's transparent pass (`renderer::TransparentFeature`) are
+    // mixed. `Sorted` (default) : nothing changes. `WeightedBlended` : order-independent transparency, weighted blended
+    // (McGuire and Bavoil 2013) : objects that cross each other mix the same whatever the order they are drawn in ; several
+    // layers become a mean weighted by the distance (an approximation). Any time, from the main thread. The transparent
+    // materials of models (glTF `BLEND`) are not concerned yet : they are drawn with the opaque ones, unsorted (G1101).
+    Game &setTransparencyMode(TransparencyMode mode);
+    TransparencyMode transparencyMode() const noexcept { return transparencyMode_; }
     // M10 L6 : light that bounces off what it lights (global illumination), in the boxes of `Scene::irradianceVolume`, and the
     // reflection probes of `Scene::reflectionProbe`. Before `run` / `attach` (each shape is then drawn alone : one draw call per
     // shape ; what the scene draws itself, such as `heightPlane`, is not seen by the probes). Off by default ; nothing changes
@@ -2340,6 +2403,11 @@ class Game
     // any field before the bake (out of bounds : refused at the bake, logged). `Scene::lightmapResolution` wins for its scene's
     // texels per metre ; `--bake-quality` on the command line wins over all of them but the texels per metre.
     orosmo::renderer::LightmapSettings &lightmapSettings() noexcept { return lightmap_; }
+    // M10 bis L20 (A155 point 6) : what bakes the lightmaps (see `Lightmapper`) : sets `lightmapSettings().lightmapper`.
+    // `enableBakedLighting` never changes the lightmapper (set by this or by hand, before or after it). `--lightmapper cpu|gpu|auto`
+    // on the command line (and `orosmo bake --lightmapper`) wins. Any time before the bake.
+    Game &setLightmapper(Lightmapper lightmapper);
+    Lightmapper lightmapper() const noexcept;
     bool reflections() const noexcept { return reflectionsAsked_ && reflectionsOn_; }
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
     // Smooth display of what `fixedUpdate` moves (default : on). At most one step of delay on the picture.
@@ -2727,6 +2795,9 @@ class Game
     friend class detail::ComputeHub;
     std::shared_ptr<detail::ComputeHub> compute_;
     detail::ComputeHub *computeHub(const char *call); // made at the first use ; null (logged once) without compute on the device
+    // M10 bis L20 : a shape that shows an image of the GPU got a new material (`setTransmission`...) : the swaps of the image
+    // rebuild the new one (simple_compute.cpp).
+    void followShownMaterial(const orosmo::renderer::PbrMaterial *before, const std::shared_ptr<orosmo::renderer::PbrMaterial> &after);
     void startCompute();                         // attach : the commands of the pictures run before the scene is drawn
     void stopCompute();                          // detach : everything freed
     void releaseCompute(std::uint64_t owner);    // a scene or a monitor is left : what it made is freed
@@ -2736,6 +2807,11 @@ class Game
     Entity spawnImageShape(Scene &owner, int kind, const Shape &shape);
     // A shape drawn with `texture` (a file's, or an image of the GPU), a material of its own (simple.cpp).
     Entity spawnWithTexture(Scene &owner, int kind, const Shape &shape, std::shared_ptr<orosmo::renderer::Texture> texture);
+    // A shape drawn with a PBR material of its own (`material`) : what `spawnWithTexture` makes.
+    Entity spawnPbrShape(Scene &owner, int kind, const Shape &shape, const orosmo::renderer::PbrMaterialDesc &material);
+    // M10 bis L8 : a shape of an object file whose `material` has a clearcoat, a sheen or a parallax (with its height map) : drawn
+    // with a PBR material that has them (its texture, if any, as its base colour), not as a plain shape. `name` : the file's.
+    Entity spawnLayeredShape(Scene &owner, int kind, const Shape &shape, const orosmo::assets::LoadedObject &object, const std::string &name);
     // API-33 (simple_learn.cpp) : learning what the scenes load.
     std::shared_ptr<detail::Learning> learning_;
     detail::Learning &learning();
@@ -2871,6 +2947,8 @@ class Game
     ReflectionQuality reflectionQuality_ = ReflectionQuality::Medium;
     float reflectionStrength_ = 1.0f;
     void applyReflections();
+    TransparencyMode transparencyMode_ = TransparencyMode::Sorted; // M10 bis L5 : `setTransparencyMode`
+    void applyTransparencyMode();
     bool giAsked_ = false; // M10 L6 : `enableGlobalIllumination`
     bool bakedAsked_ = false; // M10 L7 : `enableBakedLighting`
     orosmo::renderer::LightmapSettings lightmap_{}; // M10 L7c-7 : `lightmapSettings`, from the quality of `enableBakedLighting`

@@ -532,6 +532,45 @@ class Writer
             out.alpha_cutoff = m.alphaCutoff;
             out.double_sided = m.doubleSided;
             out.unlit = m.unlit;
+            // M10 bis L3 (REN-12a) : extensions de matériau ; cgltf_write remplit extensionsUsed. La parallaxe n'a pas d'extension
+            // glTF : elle n'est pas écrite (fichiers d'objet seulement, Q3).
+            if (m.clearcoat)
+            {
+                out.has_clearcoat = true;
+                out.clearcoat.clearcoat_factor = m.clearcoat->factor;
+                out.clearcoat.clearcoat_texture = textureView(m.clearcoat->texture);
+                out.clearcoat.clearcoat_roughness_factor = m.clearcoat->roughnessFactor;
+                out.clearcoat.clearcoat_roughness_texture = textureView(m.clearcoat->roughnessTexture);
+                out.clearcoat.clearcoat_normal_texture = textureView(m.clearcoat->normalTexture);
+            }
+            if (m.sheen)
+            {
+                out.has_sheen = true;
+                std::memcpy(out.sheen.sheen_color_factor, &m.sheen->colorFactor[0], sizeof(float) * 3);
+                out.sheen.sheen_color_texture = textureView(m.sheen->colorTexture);
+                out.sheen.sheen_roughness_factor = m.sheen->roughnessFactor;
+                out.sheen.sheen_roughness_texture = textureView(m.sheen->roughnessTexture);
+            }
+            if (m.transmission)
+            {
+                out.has_transmission = true;
+                out.transmission.transmission_factor = m.transmission->factor;
+                out.transmission.transmission_texture = textureView(m.transmission->texture);
+            }
+            if (m.volume)
+            {
+                out.has_volume = true;
+                out.volume.thickness_factor = m.volume->thicknessFactor;
+                out.volume.thickness_texture = textureView(m.volume->thicknessTexture);
+                // 0 = infinie : cgltf_write omet la clé quand la distance vaut FLT_MAX.
+                out.volume.attenuation_distance = m.volume->attenuationDistance > 0.0f ? m.volume->attenuationDistance : std::numeric_limits<float>::max();
+                std::memcpy(out.volume.attenuation_color, &m.volume->attenuationColor[0], sizeof(float) * 3);
+            }
+            if (m.ior != kDefaultIor)
+            {
+                out.has_ior = true;
+                out.ior.ior = m.ior;
+            }
         }
 
         meshes_.resize(model_.meshes.size());

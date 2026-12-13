@@ -46,6 +46,11 @@ layout(location = 9) flat out uint shadowFlags;
 // couleur, a > 0 : remplace l'émission du matériau PBR. Toujours écrite.
 layout(location = 10) flat out vec4 drawGlow;
 
+#ifdef OROSMO_PBR_TRANSMISSION
+// M10 bis L9 : échelle du modèle (longueur des colonnes de la matrice) : l'épaisseur du volume est donnée dans l'espace du maillage.
+layout(location = 3) flat out vec3 modelScale;
+#endif
+
 #ifdef OROSMO_LIGHTMAP
 // M10 L7c-1 : UV2 des lightmaps (TEXCOORD_1), second flux de sommets (liaison 2, Mesh::kLightmapUvLocation), passée au fragment
 // shader ; sans OROSMO_LIGHTMAP, rien ne change. M10 L7c-6 : placée dans la page de l'objet (`lightmapScaleOffset`), sauf pour la
@@ -67,6 +72,9 @@ void main()
     shadowFlags = model.info.y;
     drawGlow = vec4(unpackHalf2x16(model.info.z), unpackHalf2x16(model.info.w));
     gl_Position = camera.matrix * vec4(crntPos, 1.0f);
+#ifdef OROSMO_PBR_TRANSMISSION
+    modelScale = vec3(length(model.model[0].xyz), length(model.model[1].xyz), length(model.model[2].xyz));
+#endif
 #ifdef OROSMO_LIGHTMAP
 #ifdef OROSMO_DEBUG_VIEW
     lightmapUv = aLightmapUv;

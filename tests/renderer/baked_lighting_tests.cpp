@@ -490,9 +490,9 @@ TEST_SUITE("renderer/baked-lighting")
     TEST_CASE("M10-L7d blend of two keyframes: exact keyframe at 0 and 1, the mean at 0.5, geometry of the nearest; other scenes "
               "refused; keyframe files loaded together, a missing one named")
     {
-        rd::BakedLighting a, b;
+        rd::BakedLighting a;
         a.volume = validVolume({.boxMin = {-1, 0, -1}, .boxMax = {1, 2, 1}, .spacing = 1.0f});
-        b.volume = a.volume;
+        rd::BakedLighting b = a; // copie entière (GCC 13 voyait un faux « maybe-uninitialized » sur b.volume = a.volume)
         for (std::size_t p = 0; p < a.volume->irradiance.size(); ++p)
         {
             a.volume->irradiance[p].coefficients[0] = glm::vec3(0.2f, 0.4f, 0.6f) * static_cast<float>(p + 1);

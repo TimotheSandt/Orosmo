@@ -17,12 +17,14 @@
 #include "orosmo/renderer/light.hpp"
 #include "orosmo/renderer/material.hpp"
 #include "orosmo/renderer/mesh.hpp"
+#include "orosmo/renderer/oit.hpp"
 #include "orosmo/renderer/pipeline_cache.hpp"
 #include "orosmo/renderer/render_feature.hpp"
 #include "orosmo/renderer/render_context.hpp"
 #include "orosmo/renderer/render_graph.hpp"
 #include "orosmo/renderer/render_target.hpp"
 #include "orosmo/renderer/shader_library.hpp"
+#include "orosmo/renderer/transmission.hpp"
 #include "orosmo/renderer/upscaling.hpp"
 #include "orosmo/rhi/device.hpp"
 
@@ -62,6 +64,13 @@ struct SceneDrawInfo
     std::vector<rhi::Format> colorFormats;
     rhi::Format depthFormat = rhi::Format::kD32Float;
     glm::vec3 cameraOrigin{0.0f};
+    // M10 bis L10 (G169, G170) : de quoi dessiner comme `drawMesh`. AOV de la cible (couleur 0 puis `AovLayout(aovs)`), définitions
+    // de l'image (`shaderDefines()` résolues à beginFrame : GI, forward+, AOV), historique de mouvement (`motionHistory()`) et mode
+    // d'affichage de debug.
+    AovSet aovs;
+    std::vector<Define> defines;
+    TransformHistory history;
+    DebugView debugView = DebugView::kNone;
 };
 using SceneDrawCallback = std::function<core::Result<>(rhi::CommandEncoder &encoder, rhi::BindGroupHandle frameGroup)>;
 
@@ -94,7 +103,9 @@ class SceneRenderer
     int outputHeight() const noexcept { return outputHeight_; }
     void setRenderScale(float scale) noexcept; // dans (0, 1] ; < 1 active la mise à l'échelle
     float renderScale() const noexcept { return renderScale_; }
-    // Mise à l'échelle désactivée : le mode actif n'est pas exécuté, la scène est copiée 1:1 sur la destination.
+    // Mise à l'échelle désactivée : le mode actif n'est pas exécuté, la scène est copiée 1:1 sur la destination. Exception (A147) :
+    // à l'échelle 1, un mode temporel (`IUpscaleMode::runsAtNativeScale`, TAAU) s'exécute quand même (anticrénelage) ; choisir
+    // « bilinear-blit » pour la copie 1:1.
     void setUpscalingEnabled(bool enabled) noexcept { upscalingEnabled_ = enabled; }
     bool upscalingEnabled() const noexcept { return upscalingEnabled_; }
     // A63 : dessiner la scène directement dans la sortie d'endFrame (désactivé par défaut). Appliqué seulement aux images où la copie
@@ -144,6 +155,9 @@ class SceneRenderer
     }
     const glm::vec2 &cameraJitter() const noexcept { return currentJitter_; }
     void setJitterSequenceLength(std::uint32_t length) noexcept;
+    // Longueur de la suite de jitter de la dernière image commencée : celle du mode exécuté s'il en impose une
+    // (`IUpscaleMode::jitterSequenceLength`, TAAU), sinon `setJitterSequenceLength` (16 par défaut).
+    std::uint32_t jitterSequenceLengthInUse() const noexcept { return jitterLengthInUse_; }
     void resetTemporalHistory() noexcept { resetHistoryNextFrame_ = true; }
 
     // REN-02 : rendu relatif à la caméra. La caméra est à l'origine de la matrice envoyée et chaque maillage est placé par rapport
@@ -162,6 +176,29 @@ class SceneRenderer
     // en compte au `beginFrame` suivant. Désactivée par défaut (image et coût inchangés).
     void setDepthPrepass(bool enabled) noexcept { depthPrepass_ = enabled; }
     bool depthPrepass() const noexcept { return depthPrepass_; }
+
+    // REN-40 (M10 bis L5) : rendu des objets mélangés (oit.hpp). kSorted (défaut) : tri par objet, image inchangée ;
+    // kWeightedBlended : OIT pondéré, indépendant de l'ordre. Lu par `TransparentFeature` à chaque dépôt (`submit`), donc pour
+    // l'image en cours si l'appel précède les dépôts. M10 bis L9 (G1101) : en kWeightedBlended, un maillage à matériau PBR
+    // mélangé (`Mesh::material()` de mode kBlend ou kPremultiplied, glTF BLEND d'un `RenderModel`) dessiné par `drawMesh` est
+    // confié à la `TransparentFeature` enregistrée (accumulé avec ses dépôts) ; sans elle, ou en kSorted, il reste dans la passe de
+    // scène, sans tri, comme avant.
+    void setTransparencyMode(TransparencyMode mode) noexcept { transparencyMode_ = mode; }
+    TransparencyMode transparencyMode() const noexcept { return transparencyMode_; }
+
+    // M10 bis L9 (REN-12c, REN-38) : transmission. Un dessin dont le mode lit la scène (`BlendModeState::readsSceneColor`,
+    // kTransmission : matériau PBR transmissif, `PbrMaterial::blend()`) n'est pas joué par la passe « scene » : après elle, la passe
+    // « transmission.copy » recopie la couleur de la scène opaque dans une texture gardée avec sa chaîne de mips (liée à la
+    // liaison `kTransmissionColorBinding` du groupe 0), puis la passe « transmission » joue ces dessins (test de profondeur sans
+    // écriture), avant les passes des plugins (transparents, OIT, post-traitements). Sans tel dessin dans l'image, aucune des deux
+    // passes n'existe, la texture n'est pas créée et le groupe 0 ne change pas : image et coût inchangés.
+    // Dessins transmissifs de la dernière image (0 : passes absentes).
+    std::uint32_t transmissionDrawCount() const noexcept { return transmissionDraws_; }
+    // Copie de la scène de la dernière image qui en a eu une (nulle avant) : taille de rendu, format de la couleur, mips complets.
+    rhi::TextureHandle transmissionColor() const noexcept { return transmissionColor_; }
+    // M10 bis L9 : programme PBR du matériau avec les définitions de l'image en cours (celles de `drawMesh`) et `extraDefines` en
+    // plus (ex. OROSMO_OIT pour l'accumulation de TransparentFeature). Entre beginFrame et endFrame.
+    core::Result<std::shared_ptr<ShaderProgram>> pbrProgram(std::uint32_t features, const std::vector<Define> &extraDefines);
 
     // ── Plugins de rendu (REN-01) ───────────────────────────────────────────────────────────────────────────────────
     // Enregistre un plugin : ses passes sont ajoutées au graphe à chaque `endFrame`, dans l'ordre d'enregistrement. Refusé
@@ -258,6 +295,9 @@ class SceneRenderer
     // REN-28 : dessin externe (InstanceRenderer), enregistré à sa place parmi les dessins et joué dans la passe « scene ». Après
     // setCamera ; `info` donne les formats de la cible (pipelines) et l'origine du rendu relatif à la caméra.
     core::Result<SceneDrawInfo> sceneDrawInfo() const;
+    // M10 bis L10 : historique de mouvement de l'image ouverte, celui que `drawMesh` donne à `Mesh::prepareTransform` : numéro
+    // d'image non nul seulement si l'AOV de mouvement est actif (à donner à `VisibilityOptions::motionFrame` ou `TransformTrack`).
+    TransformHistory motionHistory() const noexcept;
     core::Result<> drawCustom(SceneDrawCallback draw);
     // Copie le bloc du modèle de `mesh` (celui de son dernier `prepareTransform` / `uploadTransform`) dans une tranche propre à un dessin de l'image et
     // rend son décalage dynamique dans `FrameResources::modelGroup` (groupe 2). Chaque dessin garde ainsi SA transformation jusqu'à
@@ -304,6 +344,8 @@ class SceneRenderer
         std::uint32_t instanceCount = 1;
         std::uint64_t vertexOffset = 0; // octets, depuis le début des lignes de debug de l'image (dans l'anneau)
         bool debugLines = false;
+        bool transmission = false; // M10 bis L9 : joué par la passe « transmission » (après la copie de la scène), pas par « scene »
+        float distance2 = 0.0f;    // M10 bis L9 : carré de la distance du maillage à la caméra (tri arrière -> avant des transmissifs)
         SceneDrawCallback custom; // dessin externe (drawCustom) : tout le reste est ignoré
     };
 
@@ -312,7 +354,11 @@ class SceneRenderer
     {
     }
     bool scaled() const noexcept { return upscalingEnabled_ && renderScale_ < 1.0f && outputWidth_ > 0 && outputHeight_ > 0; }
-    bool modeRuns() const noexcept { return upscalingEnabled_ && activeUpscaleMode_ != nullptr; }
+    // Mode exécuté : mise à l'échelle active, ou mode temporel à l'échelle 1 (`IUpscaleMode::runsAtNativeScale`, A147).
+    bool modeRuns() const noexcept
+    {
+        return activeUpscaleMode_ != nullptr && (upscalingEnabled_ || (renderScale_ >= 1.0f && activeUpscaleMode_->runsAtNativeScale()));
+    }
     bool needsJitter() const noexcept;
     bool needsHistory() const noexcept;
     LightManager &activeLights() noexcept { return lights_ != nullptr ? *lights_ : defaultLights_; }
@@ -328,7 +374,10 @@ class SceneRenderer
     core::Result<> uploadFrameRing();
     // Format de la couleur de la cible de l'image en cours (celui de beginFrame, même si setSceneColorFormat a changé depuis).
     rhi::Format frameColorFormat() const noexcept { return sceneTarget_.valid() ? sceneTarget_.info().colorFormats[0] : sceneColorFormat_; }
-    core::Result<> playDraws(rhi::CommandEncoder &encoder, bool prepass = false);
+    core::Result<> playDraws(rhi::CommandEncoder &encoder, bool prepass = false, bool transmission = false);
+    // M10 bis L9 : copie de la scène (avec mips) à la taille de rendu et au format de la couleur ; recréée si l'un change.
+    core::Result<> ensureTransmissionColor(rhi::Extent2D size, rhi::Format format);
+    core::Result<> copyTransmissionColor(RenderPassContext &ctx, RgTexture sceneColor);
     core::Result<> updateFrameData();
     core::Result<> ensureHistory(RenderTarget &target, bool &fresh);
     core::Result<> buildGraph(const UpscaleTarget &output, bool hadHistory);
@@ -338,8 +387,7 @@ class SceneRenderer
     void configureMaterialState(GraphicsState &state, BlendMode blend, bool lines) const;
     bool replacesMeshProgram() const noexcept
     {
-        return debugView_ == DebugView::kAlbedo || debugView_ == DebugView::kOverdraw || debugView_ == DebugView::kWireframe ||
-               debugView_ == DebugView::kLightmapUv;
+        return debugViewReplacesProgram(debugView_);
     }
     // M10 L7c-1 : le programme lit-il l'UV2 (emplacement 11, `OROSMO_LIGHTMAP`) ? Aujourd'hui : les programmes de la vue kLightmapUv.
     bool readsLightmapUv(const ShaderProgram &program) const noexcept
@@ -418,6 +466,7 @@ class SceneRenderer
         bool scaledFrame = false;
         bool history = false;
         bool previousHistory = false;
+        bool transmission = false; // M10 bis L9 : passes « transmission.copy » et « transmission »
         std::vector<std::optional<std::uint64_t>> signatures; // une par plugin, dans l'ordre d'enregistrement
         bool operator==(const GraphKey &) const = default;
     };
@@ -444,6 +493,9 @@ class SceneRenderer
     UpscaleTarget passOutput_{};
     rhi::TextureHandle passPreviousHistory_;
     bool passResetHistory_ = false;
+    bool passResetRequested_ = false; // resetTemporalHistory seul (A147 : modes qui gardent leur propre historique)
+    bool advancedRan_ = false;            // A147 : le mode avancé a tourné avec succès...
+    std::uint64_t advancedRunFrame_ = 0; // ...à cette image (frameIndex_) ; sinon son historique est réinitialisé
     std::uint32_t passNextHistory_ = 0;
     std::vector<std::unique_ptr<RenderFeature>> features_;
     std::vector<std::string> pendingRemovals_; // removeFeature pendant une image : appliqués à sa fin
@@ -520,8 +572,23 @@ class SceneRenderer
     glm::vec2 currentJitter_{0.0f};
     bool resetHistoryNextFrame_ = false;
     JitterMode jitterMode_ = JitterMode::kAuto;
+    TransparencyMode transparencyMode_ = TransparencyMode::kSorted; // REN-40
+    // M10 bis L9 : transmission (copie de la scène gardée, son échantillonneur trilinéaire, dessins de la dernière image).
+    rhi::TextureHandle transmissionColor_;
+    rhi::Extent2D transmissionSize_{};
+    rhi::Format transmissionFormat_ = rhi::Format::kRGBA8Unorm;
+    rhi::SamplerHandle transmissionSampler_;
+    std::uint32_t transmissionDraws_ = 0;
+    bool transmissionThisFrame_ = false;
     std::uint32_t jitterSequenceLength_ = 16;
     std::uint32_t jitterIndex_ = 0;
+    std::uint32_t jitterLengthInUse_ = 16;
+    bool warnedDoubleTemporal_ = false; // avertissement donné une fois : TAA et mode temporel actifs ensemble
 };
+
+// REN-35 : état de pipeline d'un mode d'affichage de debug, appliqué aux dessins de la passe de scène (maillages et, M10 bis L10,
+// objets instanciés) : kOverdraw additionne chaque fragment sans test de profondeur (sauf le passage filaire) ; sinon rien. Vrai si
+// l'état a été changé.
+bool applyDebugViewState(GraphicsState &state, DebugView view, bool lines);
 
 } // namespace orosmo::renderer
