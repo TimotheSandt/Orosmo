@@ -44,6 +44,8 @@ import l11Avant from '../../../assets/journal/m10bis/l11-contact-avant.webp';
 import l11Apres from '../../../assets/journal/m10bis/l11-contact-apres.webp';
 import l13Avant from '../../../assets/journal/m10bis/l13-taau-bilineaire.webp';
 import l13Apres from '../../../assets/journal/m10bis/l13-taau-taau.webp';
+import l18Avant from '../../../assets/journal/m10bis/l18-verre-avant.webp';
+import l18Apres from '../../../assets/journal/m10bis/l18-verre-apres.webp';
 
 ## Où en est le jalon
 
@@ -73,6 +75,7 @@ Dix-sept lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, 
 | [L15](/journal/m10bis/l15-performance/) *(PR #153, fusionné)* | Passe de performance : mémoire du GPU comptée par catégorie (Vulkan et OpenGL), draw calls comptés, rapport JSON `--perf-report` (temps CPU et GPU de chaque passe, médiane et 95e centile), budgets mesurés à 1080p au repos | `--perf-report perf.json`, `device.memoryStats()`, `docs/PERF_BUDGETS.md` | rien ne change sans l'option ; image identique à l'octet |
 | [L16](/journal/m10bis/l16-nettoyage/) *(PR #151, fusionné)* | Nettoyage : avertissements de clang cherchés sous Linux (0 sur 391 unités), 4 fonctions mortes retirées, dernier `TODO` traité, 43 lignes de GAPS vérifiées et marquées | rien à faire : aucun changement d'API ni d'image | image identique à l'octet |
 | [L17](/journal/m10bis/l17-documentation/) *(en relecture)* | Documentation relue contre le code, quatre schémas faits à la main (couches, chemin d'une image, cuisson de l'éclairage, RHI), page [Démarrage rapide](/demarrer/demarrage-rapide/) vérifiée commande par commande, limites justifiées (MSAA, ombres d'horizon, imposteurs, écritures non latines) | lire la doc : rien à activer | aucun changement de code ni d'image |
+| [L18](/journal/m10bis/l18-emballage-demo/) *(en cours)* | La démo à télécharger (Linux x64, Windows x64) construite par la CI de release, binaire `apps/demo/bin/release/Orosmo` dans tout clone, `orosmo build --name` pour un jeu resté au modèle, boule de verre dans la scène `lighting`, site publié par Cloudflare Pages | télécharger la démo ; `make demo-package` | scène `lighting` : une boule de verre en plus ; rien d'autre ne change |
 
 ## Les lots en images
 
@@ -224,6 +227,21 @@ Le mode `taau` rend la scène à échelle réduite et accumule les images succes
   Lot L13 : extrait agrandi deux fois de la démo rendue à 50 % puis agrandie en 1280 × 720, bilinéaire contre TAAU (Vulkan).
 </Comparaison>
 
+### L18 · Une boule de verre dans la démo
+
+Le verre du lot L9 entre dans la scène `lighting` de la démo : une boule posée sur un socle, entre la sphère bleue et le cube qui luit, qui réfracte la pièce derrière elle (ici un pied du tabouret). Elle est décrite par un fichier d'objet de l'API simple. [Lire la page du lot L18](/journal/m10bis/l18-emballage-demo/).
+
+<Comparaison
+  avant={l18Avant}
+  apres={l18Apres}
+  altAvant="La scène lighting : une pièce aux murs rouge et vert, une sphère bleue, un cube qui luit en jaune et un tabouret."
+  altApres="La même pièce avec une boule de verre sur un socle gris, entre la sphère bleue et le cube : un pied du tabouret apparaît courbé à travers elle."
+  avantNom="Sans verre"
+  apresNom="Boule de verre"
+>
+  Lot L18 : scène `lighting` de la démo, 1280 × 720 (Vulkan).
+</Comparaison>
+
 ## Ce qui reste
 
 Le jalon M10 bis se poursuit avec les lots suivants :
@@ -234,4 +252,5 @@ Le jalon M10 bis se poursuit avec les lots suivants :
 - **L15 · Passe de performance** : fusionné (PR #153, voir plus haut).
 - **L16 · Nettoyage** : fusionné (PR #151, voir plus haut).
 - **L17 · Documentation et schémas** : en relecture (voir plus haut).
-- **L18 et L19** : emballage de la démo (L18) et validation finale (L19).
+- **L18 · La démo à télécharger** : en cours (voir plus haut).
+- **L19** : validation finale.
