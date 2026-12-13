@@ -30,6 +30,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# Nom du binaire release de la démo : `DEMO_NAME` du Makefile racine (A158 point 3 ; vérifié par tests/tools/test_lighting_costs.py).
+DEMO_NAME = "Orosmo"
 PERF = re.compile(r"Perf: (?:([\w/.-]+) avgMs|(loop|frameMedian|workMedian|waitMedian|firstFrame|frameMax)Ms)=([0-9.eE+-]+)")
 GRAPH = re.compile(r"Perf: framesInFlight=(\d+) graphBuilds=(\d+)")
 DEVICE = re.compile(r"Graphics device: (.*?)(?:\x1b\[[0-9;]*m)*$", re.M)
@@ -74,7 +76,7 @@ def quartiles(xs):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--bin", default=str(ROOT / "apps/demo/bin/release/Orosmo"))
+    ap.add_argument("--bin", default=str(ROOT / "apps/demo/bin/release" / DEMO_NAME))
     ap.add_argument("--runs", type=int, default=7)
     ap.add_argument("--frames", type=int, default=600)
     ap.add_argument("--ui", default="off", choices=["off", "hud", "full"])

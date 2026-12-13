@@ -1108,8 +1108,9 @@ void printUsage(std::ostream &out)
     out << "          --scene valley-dusk is the same valley at dusk, lit windows and lanterns (bloom with --post bloom|full).\n";
     out << "M10     : --scene lighting shows the advanced lighting (simple API scene): area lights, a shadowed point light, a wide\n";
     out << "          sun (soft shadows), a glowing cube that lights, light probes and a reflection probe, screen-space reflections, a\n";
-    out << "          stool with dedicated shadows. Each effect is on; --point-shadows, --area-lights (point lights instead), --ssr,\n";
-    out << "          --soft-shadows, --emissive-lighting, --gi, --dedicated-shadows off turn one off (same camera: compare captures).\n";
+    out << "          stool with dedicated shadows, a glass ball that refracts what is behind it. Each effect is on; --point-shadows,\n";
+    out << "          --area-lights (point lights instead), --ssr, --soft-shadows, --emissive-lighting, --gi, --dedicated-shadows off\n";
+    out << "          turn one off (same camera: compare captures).\n";
     out << "          --gi-volumes on adds a finer volume of probes over the glowing cube and the sphere (the finest volume wins,\n";
     out << "          blended over half a cell); --gi-cascades on adds probes that follow the camera (both off by default).\n";
     out << "          --bake-lighting bakes the scene (probes, lightmaps) to bin/<build>/baked/m10-lighting.oglight and quits;\n";

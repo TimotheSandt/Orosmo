@@ -5,7 +5,7 @@ sidebar:
   order: 1
 ---
 
-La démo est le binaire `apps/demo/bin/debug/main` (ou `bin/release/<nom>`), construit par `make all-debug`. Syntaxe : `--option valeur`
+La démo est le binaire `apps/demo/bin/debug/main` (ou `apps/demo/bin/release/Orosmo`, `make all-release`), construit par `make all-debug` ; la même démo se [télécharge toute prête](/demarrer/demo/#télécharger-la-démo). Syntaxe : `--option valeur`
 ou `--option=valeur` ; `-h` équivaut à `--help`. Une option inconnue arrête la démo avec `Unknown argument: …` et rappelle
 l'usage. Pour passer des options, lancez le binaire (voir [Explorer la démo](/demarrer/demo/)). Source :
 [`apps/demo/src/launch_options.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/launch_options.cpp).
@@ -178,7 +178,7 @@ apps/demo/bin/debug/main --shadows on --shadow-quality low
 apps/demo/bin/debug/main --scene lighting                                     # touches 1 à 7 : effets, Échap : quitter
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/avec --capture-frames 120
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans-gi --capture-frames 120 --gi off
-apps/demo/bin/release/Orosmo --scene lighting --headless --gpu-timings on --capture-frames 240   # Orosmo : PROJECT_NAME de apps/demo/config.local.mk ; clone propre : {{PROJECT_NAME}}
+apps/demo/bin/release/Orosmo --scene lighting --headless --gpu-timings on --capture-frames 240   # make all-release
 apps/demo/bin/debug/main --scene lighting --headless --bake-lighting && apps/demo/bin/debug/main --scene lighting --baked-lighting on --gi off
 apps/demo/bin/debug/main --shadows on --contact-shadows on --cascade-blend 0.1
 apps/demo/bin/debug/main --sim-agents 500 --seed 42 --sim-steps 1000

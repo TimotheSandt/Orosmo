@@ -686,6 +686,8 @@ impl ProjectBackup {
 
 struct BuildOptions {
     release: bool,
+    /// `--name <nom>` (build, run) : nom du jeu quand config.mk garde `{{PROJECT_NAME}}` (A158 point 3, A161).
+    name: Option<String>,
     /// `build --game` : seulement la bibliothèque de jeu rechargeable (`make game`, GAME-06).
     game: bool,
     json: bool,
@@ -694,7 +696,7 @@ struct BuildOptions {
 }
 
 fn parse_build_options(args: &[String], cmd: &str, allow_json: bool) -> Result<BuildOptions, String> {
-    let mut o = BuildOptions { release: false, game: false, json: false, dir: PathBuf::from("."), program_args: Vec::new() };
+    let mut o = BuildOptions { release: false, name: None, game: false, json: false, dir: PathBuf::from("."), program_args: Vec::new() };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -702,6 +704,9 @@ fn parse_build_options(args: &[String], cmd: &str, allow_json: bool) -> Result<B
             "--debug" => o.release = false,
             "--json" if allow_json => o.json = true,
             "--game" if cmd == "build" => o.game = true,
+            "--name" if cmd == "build" || cmd == "run" => {
+                o.name = Some(it.next().ok_or("--name expects the game's name")?.clone());
+            }
             "-C" => o.dir = PathBuf::from(it.next().ok_or("-C expects a project directory")?),
             "--" => {
                 o.program_args = it.by_ref().cloned().collect();
@@ -732,6 +737,7 @@ fn cmd_build(args: &[String]) -> Result<i32, String> {
     if !o.program_args.is_empty() {
         return Err("build takes no program arguments (see `orosmo run -- …`)".to_string());
     }
+    ensure_project_name(&o.dir, o.name.as_deref())?;
     let goals = if o.game { make_goals("game") } else { build_goals(o.release) };
     makerun::run_make(&o.dir, &goals, if o.json { Output::Json } else { Output::Human })
 }
@@ -748,6 +754,7 @@ fn cmd_build_assets(args: &[String]) -> Result<i32, String> {
 
 fn cmd_run(args: &[String]) -> Result<i32, String> {
     let o = parse_build_options(args, "run", false)?;
+    ensure_project_name(&o.dir, o.name.as_deref())?;
     let code = makerun::run_make(&o.dir, &build_goals(o.release), Output::Human)?;
     if code != 0 {
         return Ok(code);
@@ -764,6 +771,127 @@ fn cmd_run(args: &[String]) -> Result<i32, String> {
         .status()
         .map_err(|e| format!("failed to start {}: {e}", bin.display()))?;
     Ok(status.code().unwrap_or(1))
+}
+
+// ── Nom du jeu resté au modèle (A158 point 3, A161) ───────────────────────────
+// Un projet dont config.mk garde `PROJECT_NAME ?= {{PROJECT_NAME}}` (copié à la main depuis apps/demo, ou depuis le modèle
+// d'`orosmo init`) construirait bin/release/{{PROJECT_NAME}}. `orosmo build` et `orosmo run` demandent alors le nom du jeu
+// (invite sur le terminal, ou `--name <nom>`) et remplacent les variables du modèle dans les fichiers du projet, comme
+// `orosmo init` (même fonction `render`).
+
+/// Variables de modèle remplacées par `render` (`{{OROSMO_VERSION}}` ne dépend pas du nom : `orosmo update` la pose).
+const NAME_PLACEHOLDERS: [&str; 3] = ["{{PROJECT_NAME}}", "{{PROJECT_NAME_LOWER}}", "{{GUARD}}"];
+
+/// `PROJECT_NAME` tel que make le verrait (environnement, puis config.mk, puis config.local.mk) contient encore une variable du
+/// modèle. Sans config.mk : false (rien à nommer).
+fn name_still_template(dir: &Path, env_name: Option<String>) -> bool {
+    let Ok(config) = fs::read_to_string(dir.join("config.mk")) else { return false };
+    let local = fs::read_to_string(dir.join("config.local.mk")).unwrap_or_default();
+    let initial = env_name.filter(|v| !v.is_empty()).map(|v| (v, "environment"));
+    project::eval_var(initial, &[("config.mk", &config), ("config.local.mk", &local)], "PROJECT_NAME")
+        .is_some_and(|(v, _)| v.contains("{{"))
+}
+
+/// Fichiers du projet où `orosmo init` remplace les variables : config.mk, config.local.mk et les fichiers texte de src/
+/// (mêmes extensions que le modèle, `is_text_file`). Ni bin/, ni obj/, ni Generated/, ni le moteur.
+fn named_template_files(dir: &Path) -> Vec<PathBuf> {
+    fn walk(d: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = fs::read_dir(d) else { return };
+        let mut entries: Vec<_> = entries.flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for p in entries {
+            if p.is_dir() {
+                walk(&p, out);
+            } else if p.file_name().and_then(|n| n.to_str()).is_some_and(is_text_file) {
+                out.push(p);
+            }
+        }
+    }
+    let mut files: Vec<PathBuf> = ["config.mk", "config.local.mk"].iter().map(|n| dir.join(n)).filter(|p| p.is_file()).collect();
+    walk(&dir.join("src"), &mut files);
+    files
+}
+
+/// Remplace les variables du modèle par `name` dans les fichiers de `named_template_files` qui en contiennent ; renvoie les
+/// fichiers réécrits.
+fn apply_project_name(dir: &Path, name: &str) -> Result<Vec<PathBuf>, String> {
+    let mut changed = Vec::new();
+    for path in named_template_files(dir) {
+        let Ok(content) = fs::read_to_string(&path) else { continue }; // fichier non UTF-8 : pas un fichier du modèle
+        if !NAME_PLACEHOLDERS.iter().any(|p| content.contains(p)) {
+            continue;
+        }
+        fs::write(&path, render(&content, name)).map_err(|e| format!("failed to write {}: {e}", path.display()))?;
+        changed.push(path);
+    }
+    Ok(changed)
+}
+
+/// Nom proposé à l'invite : le nom du dossier du projet (comme `orosmo init` sans argument).
+fn default_game_name(dir: &Path) -> String {
+    std::path::absolute(dir).ok()
+        .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+        .filter(|n| validate_name(n).is_ok())
+        .unwrap_or_else(|| "game".to_string())
+}
+
+/// Nom du jeu : `--name`, sinon l'invite (`ask`, seulement si l'entrée est un terminal ; réponse vide : `suggested`), sinon une
+/// erreur qui donne l'option à passer.
+fn choose_game_name(given: Option<&str>, interactive: bool, suggested: &str,
+                    ask: impl FnOnce(&str) -> Option<String>) -> Result<String, String> {
+    let name = match given {
+        Some(n) => n.trim().to_string(),
+        None if interactive => {
+            let answer = ask(suggested).ok_or("no answer: pass the game's name with --name <name>")?;
+            let answer = answer.trim();
+            if answer.is_empty() { suggested.to_string() } else { answer.to_string() }
+        }
+        None => {
+            return Err("config.mk still holds the template's name (PROJECT_NAME ?= {{PROJECT_NAME}}) and the input is not a \
+                        terminal: pass the game's name, for example `orosmo build --name MyGame`, or set PROJECT_NAME in \
+                        config.mk".to_string());
+        }
+    };
+    validate_name(&name)?;
+    if name.contains("{{") || name.contains("$(") {
+        return Err(format!("invalid project name: '{name}'"));
+    }
+    Ok(name)
+}
+
+fn ask_game_name(suggested: &str) -> Option<String> {
+    use std::io::Write;
+    eprint!("config.mk still holds the template's name ({{{{PROJECT_NAME}}}}). Game name [{suggested}]: ");
+    io::stderr().flush().ok();
+    let mut line = String::new();
+    match io::stdin().read_line(&mut line) {
+        Ok(0) | Err(_) => None,
+        Ok(_) => Some(line),
+    }
+}
+
+/// Avant `make` (build, run) : si le nom du jeu est resté au modèle, le demander et l'écrire dans les fichiers du projet.
+fn ensure_project_name(dir: &Path, given: Option<&str>) -> Result<(), String> {
+    use std::io::IsTerminal;
+    if !name_still_template(dir, std::env::var("PROJECT_NAME").ok()) {
+        if let Some(n) = given {
+            println!("note: the project already has a name ({}): --name {n} ignored (edit PROJECT_NAME in config.mk to rename)",
+                     project_name(dir));
+        }
+        return Ok(());
+    }
+    // La démo du dépôt du moteur garde le config.mk du modèle d'`orosmo init` : son nom vient du Makefile racine.
+    if dir.join("..").join("..").join("mk").join("engine.mk").is_file() && dir.join("..").join("..").join("tools").join("engine-init-rs").is_dir() {
+        return Err("this is the engine repository's demo: its config.mk is the template of `orosmo init`; build it from the \
+                    repository root (make all-debug, make all-release)".to_string());
+    }
+    let name = choose_game_name(given, io::stdin().is_terminal(), &default_game_name(dir), ask_game_name)?;
+    let changed = apply_project_name(dir, &name)?;
+    println!("Project named '{name}' ({} file(s) updated):", changed.len());
+    for p in &changed {
+        println!("  [named] {}", p.display());
+    }
+    Ok(())
 }
 
 /// Mêmes chemins que le Makefile du gabarit : bin/debug/main, bin/release/$(PROJECT_NAME).
@@ -1262,10 +1390,11 @@ fn print_usage() {
     eprintln!("  orosmo init [name] [--vendor] [--simple]   create a project (--simple: scenes with the simple API)");
     eprintln!("  orosmo update [path]              move the project to the latest engine, refresh Makefile and .gitignore");
     eprintln!("  orosmo migrate [path]             old project with orosmo/ -> shared engine (orosmo/ removed after a successful build)");
-    eprintln!("  orosmo build [--release] [--json] [-C dir]   build with make (debug by default)");
+    eprintln!("  orosmo build [--release] [--json] [--name name] [-C dir]   build with make (debug by default); a config.mk still");
+    eprintln!("                                    holding {{{{PROJECT_NAME}}}} gets the game's name first (asked on a terminal, or --name)");
     eprintln!("  orosmo build --game [--json] [-C dir]        rebuild only the game library (reloaded by the running program)");
     eprintln!("  orosmo build-assets [-C dir]      compile assets/ (*.object.json, *.group.json) into bin/release/assets/*.asset (release only)");
-    eprintln!("  orosmo run [--release] [-C dir] [-- args...] build, then run the program with args");
+    eprintln!("  orosmo run [--release] [--name name] [-C dir] [-- args...] build, then run the program with args");
     eprintln!("  orosmo bake [scene...] [--quality low|medium|high] [--api vulkan|opengl] [--lightmapper cpu|gpu|auto] [-C dir]");
     eprintln!("                                    build (debug), then bake the lighting of each scene that declares a file");
     eprintln!("                                    (Scene::bakedLighting), one run of the game each; exit code 1 if one fails;");
@@ -1307,6 +1436,70 @@ mod tests {
         assert!(parse_build_options(&args(&["--game"]), "run", false).is_err()); // build seulement
         assert_eq!(make_goals("game").last().map(String::as_str), Some("game"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn build_asks_the_game_name_when_config_mk_keeps_the_template() {
+        // A158 point 3 : config.mk copié du modèle (apps/demo/config.mk) ; build et run acceptent --name.
+        let root = home::tests::temp_dir("name");
+        let dir = root.join("Mon Jeu");
+        fs::create_dir_all(dir.join("src").join("ui")).unwrap();
+        fs::write(dir.join("Makefile"), "all:\n").unwrap();
+        let config = "PROJECT_NAME        ?= {{PROJECT_NAME}}\nPACKAGE            ?= {{PROJECT_NAME_LOWER}}\nOROSMO_VERSION := {{OROSMO_VERSION}}\n";
+        fs::write(dir.join("config.mk"), config).unwrap();
+        fs::write(dir.join("src").join("main.cpp"), "// {{PROJECT_NAME}}\n#define G {{GUARD}}\n").unwrap();
+        fs::write(dir.join("src").join("ui").join("hud.cui"), "title \"{{PROJECT_NAME}}\"\n").unwrap();
+        fs::write(dir.join("src").join("logo.png"), b"{{PROJECT_NAME}}").unwrap(); // pas un fichier texte du modèle
+        let args = |a: &[&str]| -> Vec<String> {
+            a.iter().map(|s| s.to_string()).chain(["-C".to_string(), dir.display().to_string()]).collect()
+        };
+        assert_eq!(parse_build_options(&args(&["--name", "Jeu"]), "build", true).unwrap().name.as_deref(), Some("Jeu"));
+        assert_eq!(parse_build_options(&args(&["--name", "Jeu"]), "run", false).unwrap().name.as_deref(), Some("Jeu"));
+        assert!(parse_build_options(&["--name".to_string()], "build", true).is_err());
+        assert!(parse_build_options(&args(&["--name", "Jeu"]), "clean", false).is_err());
+
+        assert!(name_still_template(&dir, None));
+        assert!(!name_still_template(&dir, Some("FromEnv".to_string()))); // l'environnement compte pour `?=`, comme make
+        fs::write(dir.join("config.local.mk"), "PROJECT_NAME := Local\n").unwrap();
+        assert!(!name_still_template(&dir, None)); // nom posé ailleurs (cas de la démo du dépôt avec config.local.mk)
+        fs::remove_file(dir.join("config.local.mk")).unwrap();
+
+        // Hors terminal, sans --name : erreur qui donne l'option ; au terminal, réponse vide : le nom du dossier.
+        let err = choose_game_name(None, false, "Mon Jeu", |_| panic!("no prompt outside a terminal")).unwrap_err();
+        assert!(err.contains("--name"), "{err}");
+        assert_eq!(choose_game_name(None, true, "Mon Jeu", |_| Some("\n".to_string())).unwrap(), "Mon Jeu");
+        assert_eq!(choose_game_name(None, true, "x", |s| { assert_eq!(s, "x"); Some(" Robot\n".to_string()) }).unwrap(), "Robot");
+        assert!(choose_game_name(None, true, "x", |_| None).is_err()); // fin de l'entrée
+        assert!(choose_game_name(Some("a/b"), false, "x", |_| None).is_err());
+        assert!(choose_game_name(Some("{{PROJECT_NAME}}"), false, "x", |_| None).is_err());
+        assert_eq!(default_game_name(&dir), "Mon Jeu");
+
+        let changed = apply_project_name(&dir, "Mon Jeu").unwrap();
+        assert_eq!(changed.len(), 3, "{changed:?}");
+        let cfg = fs::read_to_string(dir.join("config.mk")).unwrap();
+        assert!(cfg.contains("PROJECT_NAME        ?= Mon Jeu\n") && cfg.contains("PACKAGE            ?= mon-jeu\n"), "{cfg}");
+        assert!(cfg.contains("{{OROSMO_VERSION}}"), "the engine version is not the name: left to orosmo update");
+        assert_eq!(fs::read_to_string(dir.join("src").join("main.cpp")).unwrap(), "// Mon Jeu\n#define G MON_JEU\n");
+        assert_eq!(fs::read_to_string(dir.join("src").join("ui").join("hud.cui")).unwrap(), "title \"Mon Jeu\"\n");
+        assert_eq!(fs::read(dir.join("src").join("logo.png")).unwrap(), b"{{PROJECT_NAME}}");
+        assert!(!name_still_template(&dir, None));
+        assert_eq!(project_name(&dir), "Mon Jeu");
+        assert!(apply_project_name(&dir, "Autre").unwrap().is_empty(), "nothing left to replace");
+        ensure_project_name(&dir, Some("Autre")).unwrap(); // déjà nommé : --name ignoré, rien d'écrit
+        assert_eq!(project_name(&dir), "Mon Jeu");
+
+        // Démo du dépôt du moteur (apps/demo, config.mk du modèle) : jamais réécrite, construite depuis la racine.
+        let repo = root.join("repo");
+        let demo = repo.join("apps").join("demo");
+        fs::create_dir_all(&demo).unwrap();
+        fs::create_dir_all(repo.join("mk")).unwrap();
+        fs::create_dir_all(repo.join("tools").join("engine-init-rs")).unwrap();
+        fs::write(repo.join("mk").join("engine.mk"), "").unwrap();
+        fs::write(demo.join("config.mk"), config).unwrap();
+        let err = ensure_project_name(&demo, Some("Demo")).unwrap_err();
+        assert!(err.contains("repository root"), "{err}");
+        assert_eq!(fs::read_to_string(demo.join("config.mk")).unwrap(), config);
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
