@@ -11,7 +11,7 @@ svg.sch{--k-bg:#FFFDF9;--k-surface:#F3EADD;--k-text:#2B2118;--k-muted:#66533F;--
 .sch .b{font-weight:700}
 .sch .m{fill:var(--k-muted)}
 .sch .p{font-size:12px}
-.sch .c{font-family:'JetBrains Mono',ui-monospace,'DejaVu Sans Mono',monospace;font-size:12.5px}
+.sch .c{font-family:'JetBrains Mono',ui-monospace,'DejaVu Sans Mono',monospace;font-size:12px}
 .sch .fl{stroke:var(--k-line);stroke-width:1.5;fill:none}
 .sch .pointe{fill:var(--k-line)}
 .sch .g-jeu{fill:var(--k-accent)}

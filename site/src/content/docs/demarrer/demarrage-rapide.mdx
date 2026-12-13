@@ -19,7 +19,7 @@ Pour écrire un jeu sans compiler le moteur, l'[installeur](/demarrer/installati
 ## 1. Installer les dépendances
 
 ```bash
-sudo apt install build-essential cmake cargo python3 libglm-dev libstb-dev libshaderc-dev glslc \
+sudo apt install build-essential git cmake cargo python3 libglm-dev libstb-dev libshaderc-dev glslc \
     doctest-dev libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
     autoconf autoconf-archive automake libtool pkg-config libwayland-dev libxkbcommon-dev wayland-protocols \
     libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
@@ -28,7 +28,7 @@ sh tools/vcpkg-bootstrap.sh ~/vcpkg     # vcpkg au commit épinglé par vcpkg.js
 ~/vcpkg/vcpkg install                   # ce qu'apt n'a pas (glad, GLFW 3.4…)
 ```
 
-Les 26 paquets apt sont ceux d'Ubuntu 24.04 (noble). `vcpkg install` lit `vcpkg.json` et ne prend sous Linux que ce qu'apt
+Les 27 paquets apt sont ceux d'Ubuntu 24.04 (noble). Le compilateur du langage d'interface (`tools/cui-rs`) demande **Rust 1.85 ou plus** (édition 2024) : vérifiez `cargo --version`. Le paquet `cargo` d'Ubuntu 24.04 est en 1.75 (celui de Pop!_OS 24.04, utilisé ici, en 1.95) ; s'il est trop ancien, installez Rust par [rustup](https://rustup.rs) (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`, comme la CI qui prend la version stable), puis vérifiez que `which cargo` donne `~/.cargo/bin/cargo`. `vcpkg install` lit `vcpkg.json` et ne prend sous Linux que ce qu'apt
 n'a pas, dans la bonne version. Le dépôt est sur un disque sans bit exécutable ? Lancez les scripts avec `sh`, comme ici.
 
 ## 2. Compiler le moteur et lancer la démo

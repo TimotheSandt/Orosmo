@@ -119,6 +119,8 @@ sudo apt install build-essential cmake cargo python3 \
     libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
     autoconf autoconf-archive automake libtool \
     pkg-config libwayland-dev libxkbcommon-dev wayland-protocols libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+# Rust 1.85 ou plus (édition 2024 de tools/cui-rs) : cargo --version. Le paquet cargo d'Ubuntu 24.04 est en 1.75 :
+# dans ce cas, Rust par rustup (https://rustup.rs), comme la CI.
 
 # glad (v1), msdfgen, nlohmann-json (JSON) et GLFW (3.4 et plus : Wayland natif, X11 sinon ; le paquet apt d'Ubuntu 24.04
 # est en 3.3, X11 seulement, donc XWayland sous Wayland) viennent de vcpkg, en UNE commande qui lit vcpkg.json (et
