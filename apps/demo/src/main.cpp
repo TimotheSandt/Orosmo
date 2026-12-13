@@ -7,6 +7,7 @@
 #include <orosmo/core/paths.hpp>
 #include <orosmo/core/profiler.hpp>
 #include <orosmo/platform/window.hpp>
+#include <orosmo/renderer/perf_report.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -112,6 +113,19 @@ int main(int argc, char **argv)
         // The working directory is the executable's: resolve a relative capture directory against the launch directory.
         const std::string captureDirectory =
             launchOptions.captureDirectory.empty() ? std::string() : (launchDirectory / launchOptions.captureDirectory).string();
+        // M10 bis L15 : --perf-report, relatif au dossier de lancement ; chemin refusé avant de créer la moindre fenêtre.
+        const std::string perfReport =
+            launchOptions.perfReport.empty() ? std::string() : (launchDirectory / launchOptions.perfReport).string();
+        if (!perfReport.empty())
+        {
+            if (auto checked = orosmo::renderer::checkPerfReportPath(perfReport); !checked)
+            {
+                LOG_ERROR(1, checked.error().message);
+                std::cerr << checked.error().message << '\n';
+                FLUSH_LOG_TO_FILE;
+                return EXIT_FAILURE;
+            }
+        }
 
         orosmo::rhi::Backend selectedApi = launchOptions.api;
         if (launchOptions.chooseApiInteractively && !demo::promptForBackend(std::cin, std::cout, selectedApi))
@@ -160,6 +174,9 @@ int main(int argc, char **argv)
             run.setup.bake = launchOptions.bakeLighting;
             run.setup.lightmapper = launchOptions.lightmapper;
             run.setup.bakedFile = std::filesystem::current_path() / "baked" / "m10-lighting.oglight"; // dossier de l'exécutable
+            run.perfReport = perfReport; // M10 bis L15
+            run.perfFrames = launchOptions.perfFrames;
+            run.perfOptions = demo::perfReportOptions(launchOptions);
             run.setup.shadowQuality = launchOptions.shadowQuality == demo::ShadowQuality::kLow      ? oro::ShadowQuality::Low
                                       : launchOptions.shadowQuality == demo::ShadowQuality::kMedium ? oro::ShadowQuality::Medium
                                                                                                     : oro::ShadowQuality::High;
@@ -243,6 +260,14 @@ int main(int argc, char **argv)
             game.setAnimScene(launchOptions.animScene);
             game.setLandscape(launchOptions.landscape);
             game.setTransparentShadow(launchOptions.transparentShadow);
+            if (!perfReport.empty())
+            {
+                orosmo::renderer::PerfReportInfo info;
+                info.program = "demo";
+                info.scene = demo::perfSceneName(launchOptions);
+                info.options = demo::perfReportOptions(launchOptions);
+                game.setPerfReport(perfReport, launchOptions.perfFrames, demo::perfWarmupFrames(launchOptions.perfFrames), std::move(info));
+            }
             LOG_TRACE("Game created");
             if (auto ready = game.init(); !ready)
             {
@@ -259,6 +284,15 @@ int main(int argc, char **argv)
                 // A61 G et C : réglages mesurés par tools/perf_compare.py (images en vol, reconstructions du graphe de passes).
                 LOG_INFO("Perf: framesInFlight=", game.framesInFlightCount(), " graphBuilds=", game.graphBuildCount(),
                          " frames=", game.frameTimes().size());
+                if (!perfReport.empty())
+                {
+                    if (auto written = game.writePerfReport(); !written)
+                    {
+                        LOG_ERROR(1, written.error().message);
+                        std::cerr << written.error().message << '\n';
+                        exitCode = EXIT_FAILURE;
+                    }
+                }
                 LOG_INFO("Game stopped");
                 if (!game.headlessSucceeded())
                 {

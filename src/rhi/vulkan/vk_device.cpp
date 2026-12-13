@@ -473,6 +473,11 @@ Result<> VulkanDevice::createLogicalDevice()
         extensions.push_back(VK_KHR_SWAPCHAIN_EXTENSION_NAME);
     if (hasExtension(exts, "VK_KHR_portability_subset"))
         extensions.push_back("VK_KHR_portability_subset"); // exigé par MoltenVK quand il est présent
+    // M10 bis L15 : budgets des tas de mémoire (Device::memoryStats), activés dès que le pilote les propose : l'extension ne fait que
+    // lire des compteurs, elle ne change ni le rendu ni les allocations (A157).
+    memoryBudgetEnabled_ = hasExtension(exts, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+    if (memoryBudgetEnabled_)
+        extensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
 
     // EXT-03 : structures d'accélération et ray queries, SEULEMENT si DeviceDesc::enableRayQuery les demande : sans demande, mêmes
     // extensions, mêmes fonctions et même allocateur qu'avant. Les trois extensions et les trois fonctions doivent être là ;
@@ -561,6 +566,9 @@ Result<> VulkanDevice::createAllocator()
     // EXT-03 : adresses de tampons (entrées et mémoire des structures d'accélération), seulement quand les ray queries sont actives.
     if (rayQueryEnabled_)
         info.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+    // M10 bis L15 : budgets lus par VMA auprès du pilote (vmaGetHeapBudgets) au lieu de son estimation.
+    if (memoryBudgetEnabled_)
+        info.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
     return fromVk(vmaCreateAllocator(&info, &allocator_), "vmaCreateAllocator");
 }
 
@@ -603,6 +611,7 @@ void VulkanDevice::fillCapabilities()
     caps_.spirvShaders = true;
     caps_.shaderFloat64 = features_.shaderFloat64 != VK_FALSE;
     caps_.independentBlend = features_.independentBlend != VK_FALSE; // REN-40 : vérifié par createGraphicsPipeline
+    caps_.memoryBudget = memoryBudgetEnabled_;                        // M10 bis L15 : VK_EXT_memory_budget activée
     // EXT-03 : structures d'accélération et ray queries (activées à la création si demandées et présentes).
     if (rayQueryEnabled_)
     {
@@ -1097,13 +1106,17 @@ Result<VulkanDevice::Staging> VulkanDevice::makeStaging(std::uint64_t size, bool
     if (auto r = fromVk(vmaCreateBuffer(allocator_, &info, &alloc, &staging.buffer, &staging.allocation, &allocInfo), "vmaCreateBuffer (staging)"); !r)
         return std::unexpected(r.error());
     staging.mapped = allocInfo.pMappedData;
+    trackAllocation(MemoryCategory::kStaging, staging.allocation);
     return staging;
 }
 
 void VulkanDevice::destroyStaging(const Staging &staging) noexcept
 {
     if (staging.buffer != VK_NULL_HANDLE)
+    {
+        untrackAllocation(MemoryCategory::kStaging, staging.allocation);
         vmaDestroyBuffer(allocator_, staging.buffer, staging.allocation);
+    }
 }
 
 Result<VulkanDevice::UploadSpace> VulkanDevice::ringAllocate(std::uint64_t size, std::uint64_t requested)
@@ -1213,7 +1226,12 @@ void VulkanDevice::destroy(BufferHandle handle)
     auto buffer = buffers_.remove(handle);
     if (!buffer)
         return;
-    queueRelease([this, b = *buffer]() { vmaDestroyBuffer(allocator_, b.buffer, b.allocation); });
+    queueRelease(
+        [this, b = *buffer]()
+        {
+            untrackAllocation(MemoryCategory::kBuffer, b.allocation);
+            vmaDestroyBuffer(allocator_, b.buffer, b.allocation);
+        });
 }
 
 void VulkanDevice::destroyTextureNow(TextureRes &texture) noexcept
@@ -1222,7 +1240,10 @@ void VulkanDevice::destroyTextureNow(TextureRes &texture) noexcept
         vkDestroyImageView(device_, view, nullptr);
     texture.views.clear();
     if (texture.allocation != nullptr)
+    {
+        untrackAllocation(detail::textureCategory(texture.desc.usage), texture.allocation);
         vmaDestroyImage(allocator_, texture.image, texture.allocation);
+    }
 }
 
 void VulkanDevice::destroy(TextureHandle handle)
@@ -1302,7 +1323,54 @@ DeviceStats VulkanDevice::stats() const noexcept
     s.accelerationStructures = static_cast<std::uint32_t>(accelerationStructures_.size());
     // Ressources de l'utilisateur seulement (pas les tampons de transfert internes).
     s.pendingDestruction = static_cast<std::uint32_t>(std::count_if(pending_.begin(), pending_.end(), [](const Pending &p) { return p.waitFrames; }));
+    s.drawCalls = drawCalls_;
+    s.dispatches = dispatches_;
     return s;
+}
+
+std::uint64_t VulkanDevice::allocationBytes(VmaAllocation allocation) const noexcept
+{
+    if (allocation == nullptr || allocator_ == nullptr)
+        return 0;
+    VmaAllocationInfo info{};
+    vmaGetAllocationInfo(allocator_, allocation, &info);
+    return info.size;
+}
+
+void VulkanDevice::trackAllocation(MemoryCategory category, VmaAllocation allocation) noexcept
+{
+    if (allocation != nullptr)
+        memory_.add(category, allocationBytes(allocation));
+}
+
+void VulkanDevice::untrackAllocation(MemoryCategory category, VmaAllocation allocation) noexcept
+{
+    if (allocation != nullptr)
+        memory_.remove(category, allocationBytes(allocation));
+}
+
+MemoryStats VulkanDevice::memoryStats() const
+{
+    MemoryStats stats;
+    memory_.fill(stats);
+    if (memoryBudgetEnabled_ && allocator_ != nullptr)
+    {
+        // Règle 11 : seulement avec l'extension (sans elle, VMA estimerait le budget à 80 % du tas : jamais présenté comme mesuré).
+        const VkPhysicalDeviceMemoryProperties *properties = nullptr;
+        vmaGetMemoryProperties(allocator_, &properties);
+        std::array<VmaBudget, VK_MAX_MEMORY_HEAPS> budgets{};
+        vmaGetHeapBudgets(allocator_, budgets.data());
+        for (std::uint32_t heap = 0; heap < properties->memoryHeapCount; ++heap)
+        {
+            MemoryHeapBudget out;
+            out.size = properties->memoryHeaps[heap].size;
+            out.budget = budgets[heap].budget;
+            out.usage = budgets[heap].usage;
+            out.deviceLocal = (properties->memoryHeaps[heap].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) != 0;
+            stats.heaps.push_back(out);
+        }
+    }
+    return stats;
 }
 
 Result<> VulkanDevice::waitIdleChecked()

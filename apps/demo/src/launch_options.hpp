@@ -16,6 +16,8 @@
 #include <iosfwd>
 #include <optional>
 #include <string>
+#include <vector>
+#include <utility>
 #include <string_view>
 
 namespace demo
@@ -112,6 +114,11 @@ enum class GpuTimingsMode : std::uint8_t
     kOff,
 };
 
+// M10 bis L15 : images d'un --perf-report sans --perf-frames, et part écartée au début (compilation des pipelines, premiers envois).
+inline constexpr std::uint32_t kDefaultPerfFrames = 600;
+inline constexpr std::uint32_t kMinPerfFrames = 8;
+inline constexpr std::uint32_t perfWarmupFrames(std::uint32_t frames) noexcept { return frames / 4; }
+
 struct LaunchOptions
 {
     orosmo::rhi::Backend api = orosmo::rhi::Backend::kVulkan; // défaut : Vulkan, repli sur OpenGL s'il ne démarre pas
@@ -142,6 +149,13 @@ struct LaunchOptions
     bool graphCache = true;
     // --gpu-timings auto|on|off (défaut : auto).
     GpuTimingsMode gpuTimings = GpuTimingsMode::kAuto;
+    bool gpuTimingsGiven = false;
+    // --perf-report <fichier> [--perf-frames N] (M10 bis L15) : après N images (600 par défaut ; le premier quart ne compte pas), le
+    // rapport de performance (JSON, renderer::PerfReport) est écrit dans ce fichier, puis la démo quitte. Chemin relatif : par
+    // rapport au dossier de lancement. Minuteries GPU forcées (--gpu-timings on) sauf --gpu-timings off explicite. Refusé avec
+    // --capture (deux limites d'images) et avec --bake-lighting.
+    std::string perfReport;
+    std::uint32_t perfFrames = kDefaultPerfFrames;
     // --ui off|hud|full (défaut : hud).
     UiMode uiMode = UiMode::kHud;
     // --hud off|fps|full|graph (défaut : full, le panneau complet comme avant ; Ctrl+F fait défiler les niveaux).
@@ -241,6 +255,10 @@ HudLevel nextHudLevel(HudLevel level) noexcept;
 std::string_view hudLevelName(HudLevel level) noexcept;
 // « auto », « on », « off » (casse indifférente).
 std::optional<GpuTimingsMode> parseGpuTimingsMode(std::string_view value) noexcept;
+// M10 bis L15 : nom de la scène écrit dans le rapport de --perf-report (default, mixed, anim, valley, valley-dusk, lighting) et
+// réglages du lancement qui changent le coût d'une image (nom, valeur ; ordre fixe).
+std::string perfSceneName(const LaunchOptions &options);
+std::vector<std::pair<std::string, std::string>> perfReportOptions(const LaunchOptions &options);
 std::string_view gpuTimingsModeName(GpuTimingsMode mode) noexcept;
 // Minuteries GPU voulues : forcées par on / off ; en auto, seulement si le panneau de performances (HUD ou interface complète)
 // affiche des temps GPU, c'est-à-dire pour les niveaux full et graph. Pure, testable sans GPU.

@@ -10,6 +10,7 @@
 #pragma once
 
 #include "orosmo/rhi/device.hpp"
+#include "../memory_ledger.hpp"
 
 #include <volk.h>
 
@@ -306,6 +307,7 @@ class VulkanDevice final : public Device
 
     std::uint64_t validationErrorCount() const noexcept override { return validationErrors_.load(); }
     DeviceStats stats() const noexcept override;
+    MemoryStats memoryStats() const override; // M10 bis L15 (vk_device.cpp)
 
     // ── Usage interne : recherche des ressources (handle périmé : nul) ───────────
     BufferRes *get(BufferHandle h) { return buffers_.get(h); }
@@ -318,6 +320,11 @@ class VulkanDevice final : public Device
     AccelerationStructureRes *get(AccelerationStructureHandle h) { return accelerationStructures_.get(h); }
     // EXT-03 : extensions des structures d'accélération et des ray queries activées (DeviceDesc::enableRayQuery et support).
     bool rayQueryEnabled() const noexcept { return rayQueryEnabled_; }
+    // M10 bis L15 : compte de la mémoire. Taille réelle d'une allocation (0 pour une allocation nulle : image de la chaîne
+    // d'échange) ; `track` à la création, `untrack` juste avant la libération (vk_device.cpp).
+    std::uint64_t allocationBytes(VmaAllocation allocation) const noexcept;
+    void trackAllocation(MemoryCategory category, VmaAllocation allocation) noexcept;
+    void untrackAllocation(MemoryCategory category, VmaAllocation allocation) noexcept;
 
     // ── Usage interne : objets Vulkan du périphérique ─────────────────────────────
     VkInstance instance() const noexcept { return instance_; }
@@ -505,6 +512,7 @@ class VulkanDevice final : public Device
     bool windowed_ = false;
     bool rayQueryRequested_ = false; // DeviceDesc::enableRayQuery
     bool rayQueryEnabled_ = false;   // demandé ET pris en charge : extensions et fonctions activées
+    bool memoryBudgetEnabled_ = false; // M10 bis L15 : VK_EXT_memory_budget activée (proposée par le pilote)
     std::uint32_t asScratchAlignment_ = 1; // minAccelerationStructureScratchOffsetAlignment
     Capabilities caps_;
     VkFormat d24s8Replacement_ = VK_FORMAT_D24_UNORM_S8_UINT;
@@ -568,6 +576,10 @@ class VulkanDevice final : public Device
     std::vector<VkSemaphoreSubmitInfo> submitSignals_;
 
     TransferCounters counters_;
+    // M10 bis L15 : octets des allocations VMA par catégorie (taille de l'allocation, alignement compris), commandes soumises.
+    detail::MemoryLedger memory_;
+    std::uint64_t drawCalls_ = 0;
+    std::uint64_t dispatches_ = 0;
 
     std::vector<VkDescriptorPool> descriptorPools_;
     std::vector<std::unique_ptr<SetLayout>> setLayouts_;

@@ -23,6 +23,7 @@
 #include "orosmo/rhi/device.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <limits>
@@ -202,6 +203,15 @@ class RenderGraph
         passKeys_.clear();
     }
     const std::string &profilePrefix() const noexcept { return profilePrefix_; }
+    // M10 bis L15 : passes exécutées par le dernier `execute`, dans l'ordre, avec leur clé du Profiler (nom complet, préfixe
+    // compris : `key.name()`) et le temps du processeur passé à enregistrer leurs commandes (rappel de la passe, ouverture et
+    // fermeture de sa passe de rendu). Lu par `PerfRecorder` ; valable jusqu'au prochain `execute`.
+    struct PassTiming
+    {
+        core::Profiler::Key key;
+        std::chrono::nanoseconds cpu{0};
+    };
+    const std::vector<PassTiming> &lastPassTimings() const noexcept { return passTimings_; }
 
     // ── Compilation et exécution ───────────────────────────────────────────────────────────────────────────────────
     // Vérifie les déclarations (noms en double, handles invalides, attachements de tailles différentes, passe raster sans
@@ -311,6 +321,7 @@ class RenderGraph
         core::Profiler::Key key;
     };
     std::vector<PassKey> passKeys_;
+    std::vector<PassTiming> passTimings_; // M10 bis L15 : dernier `execute` (capacité gardée : rien n'est alloué par image)
 
     bool compiled_ = false;
     std::uint64_t compileCount_ = 0;

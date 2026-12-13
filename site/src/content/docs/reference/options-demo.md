@@ -47,6 +47,15 @@ Les valeurs de `--api`, `--ui`, `--hud`, `--theme`, `--tab`, `--post`, `--aa`, `
 | `--focus` | identifiant | aucun | Donne le focus clavier à cet élément ; l'anneau de focus est dessiné (au moins 2 images). |
 | `--size` | `WxH` | `1280x720` | Taille de la vue. Minimum 640x400, maximum 16384 par côté. |
 
+## Rapport de performance (M10 bis L15)
+
+| Option | Valeurs | Défaut | Effet |
+|---|---|---|---|
+| `--perf-report` | fichier | aucun | Rend `--perf-frames` images, puis écrit un rapport JSON et quitte : temps CPU et GPU de chaque passe (médiane, 95e centile), temps d'image, draw calls, dispatches, mémoire par catégorie, résolution, API, GPU, pilote et réglages. Allume les minuteries GPU, sauf `--gpu-timings off` explicite. Un chemin relatif part du dossier de lancement ; un dossier absent arrête la démo avant la première image. Avec une fenêtre, utiliser `--vsync off` pour mesurer plus que la cadence de l'écran. |
+| `--perf-frames` | 8 à 100000 | `600` | Images rendues pour le rapport ; le premier quart (préchauffage) n'est pas mesuré. Demande `--perf-report`. |
+
+Le format du fichier et sa lecture : [Rapport de performance](/guides/noyau/rapport-de-performance/).
+
 ## Interface
 
 | Option | Valeurs | Défaut | Effet |
@@ -151,6 +160,11 @@ Même graine et même nombre de pas : même empreinte à chaque lancement (`test
 | `--fps-limit` > 0 avec `--vsync on` explicite | `--fps-limit turns the vertical synchronization off: it cannot be combined with --vsync on` | deux cadences contradictoires |
 | `--api metal` | refus avec message du backend | Metal n'existe pas encore |
 | `--size` sous 640x400 | `Invalid value for --size (expected WxH, at least 640x400): …` | taille minimale |
+| `--perf-frames` sans `--perf-report` | `--perf-frames requires --perf-report` | le nombre d'images n'a de sens que pour le rapport |
+| `--perf-report` avec `--capture` | `--perf-report renders --perf-frames frames then quits: it cannot be combined with --capture` | deux nombres d'images contradictoires |
+| `--perf-report` avec `--bake-lighting` | `--perf-report measures frames: it cannot be combined with --bake-lighting` | la cuisson ne rend pas d'image |
+| `--perf-report` avec `--sim-agents` | `--perf-report measures the rendering: it cannot be combined with --sim-agents` | la simulation ne rend rien |
+| `--perf-frames` hors bornes | `Invalid frame count for --perf-frames (8 to 100000): …` | |
 | `--gpu-driven`, `--shadows` autre que `on` ou `off` | `Invalid value for --gpu-driven (expected on or off)` | |
 
 Les messages sont ceux du code, en anglais.
@@ -168,6 +182,8 @@ apps/demo/bin/release/Orosmo --scene lighting --headless --gpu-timings on --capt
 apps/demo/bin/debug/main --scene lighting --headless --bake-lighting && apps/demo/bin/debug/main --scene lighting --baked-lighting on --gi off
 apps/demo/bin/debug/main --shadows on --contact-shadows on --cascade-blend 0.1
 apps/demo/bin/debug/main --sim-agents 500 --seed 42 --sim-steps 1000
+apps/demo/bin/release/Orosmo --headless --size 1920x1080 --shadows on --perf-report /tmp/perf.json   # rapport JSON, 600 images
+python3 tools/perf_report.py /tmp/perf.json                                                         # le même en tableaux Markdown
 apps/demo/bin/debug/main --debug-tools --debug-tab entities
 apps/demo/bin/debug/main --instances 10000 --gpu-driven on --hud graph
 apps/demo/bin/debug/main --ui full --theme light --tab widgets --headless --click fruit --capture /tmp/dropdown --capture-frames 5

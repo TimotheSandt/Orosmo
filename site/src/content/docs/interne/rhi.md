@@ -100,6 +100,29 @@ Un handle périmé n'est pas un plantage. Utilisé dans un encodeur, la commande
 la première erreur (`CommandEncoder::error()`), et `Device::submit` la renvoie. L'erreur arrive donc au `submit`, loin de
 l'appel fautif : en cas d'image incomplète, lire l'erreur de `submit` et le journal, qui nomment la commande refusée.
 
+## Mémoire et compteurs (M10 bis L15)
+
+Chaque backend tient un `detail::MemoryLedger` (`src/rhi/memory_ledger.hpp`, interne) : par catégorie de `MemoryCategory`
+(`buffer`, `texture`, `renderTarget`, `staging`, `accelerationStructure`), des octets, un nombre d'allocations et un pic,
+en compteurs atomiques (ordre relâché, pic par comparaison-échange). `Device::memoryStats()` en fait une copie.
+
+- **Où on compte.** On ajoute à la création, on retire à la **libération réelle** (fin de la destruction différée), pas à
+  `destroy` : le compte dit ce que le GPU tient encore. Vulkan compte la taille de l'allocation VMA (`vmaGetAllocationInfo`) :
+  tampons, images, tampons de transfert (`makeStaging`, `destroyStaging`), structures d'accélération et leurs tampons
+  internes. OpenGL compte la taille demandée (`BufferDesc::size`, `textureBytes(desc)` pour la chaîne de mips entière) ; le
+  backbuffer hors écran est retiré et rajouté à chaque `resize`.
+- **Catégorie d'une texture** : `kRenderTarget` ou `kDepthStencil` dans son usage la range dans `renderTarget`, sinon `texture`
+  (`detail::textureCategory`).
+- **Budgets.** Avec `VK_EXT_memory_budget`, activé à la création quand le pilote l'a, VMA reçoit
+  `VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT` et `memoryStats()` lit `vmaGetHeapBudgets` ; `Capabilities::memoryBudget` le dit
+  au moteur (règle 11). OpenGL : `heaps` vide.
+- **Commandes.** La classe de base `CommandEncoder` compte (`countDraws(n)`, `countDispatch()`, appelés par chaque backend après
+  l'appel natif) ; `Device::submit` ajoute ces compteurs à `DeviceStats::drawCalls` et `dispatches`. OpenGL les ajoute même quand
+  `submit` renvoie une erreur (les commandes ont déjà agi), Vulkan seulement après un envoi réussi.
+
+Un nouveau backend doit tenir ce compte (`docs/ADD_A_BACKEND.md`, liste finale). Tests :
+`tests/rhi/memory_stats_tests.cpp` (retour à zéro après destruction et libération, `resize`, budgets, compteurs).
+
 ## Durées de vie et ordre de destruction
 
 Trois régimes coexistent dans le moteur et les noms ne les distinguent pas :
@@ -154,7 +177,8 @@ le GPU, retirer son fournisseur avant de détruire le périphérique ([Mesurer](
 `Device::capabilities()` rend une `Capabilities` remplie par le backend : nom du GPU et du pilote, limites
 (`maxTextureSize`, `maxColorAttachments`, `maxComputeWorkGroupSize`, `maxStorageBufferBindings`, `maxSampledTexturesPerStage`, `minUniformAlignment`...)
 et fonctions qui peuvent manquer : `compute`, `indirectDraw`, `multiDrawIndirect`, `drawIndirectFirstInstance`,
-`timestampQueries`, `anisotropy`, `bc7Textures`, `astcTextures`, `wireframe`, `spirvShaders`, `shaderFloat64`. Les capacités
+`timestampQueries`, `anisotropy`, `bc7Textures`, `astcTextures`, `wireframe`, `spirvShaders`, `shaderFloat64`, `memoryBudget`
+(budgets de mémoire du pilote, M10 bis L15). Les capacités
 réservées (`bindless`, `meshShader`, `bufferDeviceAddress`, `sparseResources`) valent `false` : rien ne les implémente
 encore. `rayQuery` et `accelerationStructure` sont vraies sur Vulkan quand on les demande et que le pilote les a (section suivante).
 

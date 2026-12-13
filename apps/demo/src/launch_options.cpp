@@ -384,6 +384,7 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
 {
     LaunchOptions options;
     bool simSeedGiven = false;
+    bool perfFramesGiven = false; // M10 bis L15
     bool simStepsGiven = false;
     std::string_view lightingOptionGiven; // M10 L9 : dernière option propre à --scene lighting (exige la scène)
     for (int index = 1; index < argc; ++index)
@@ -491,6 +492,7 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
                 return makeError(ErrorCode::kInvalidArgument, "Unknown --gpu-timings value (expected auto|on|off): " + *value);
             }
             options.gpuTimings = *mode;
+            options.gpuTimingsGiven = true;
         }
         else if (argument == "--headless")
         {
@@ -854,6 +856,29 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
             options.animScene = *value == "anim";
             options.landscape = *value == "valley" ? SceneLandscape::kValley : *value == "valley-dusk" ? SceneLandscape::kValleyDusk : SceneLandscape::kNone;
         }
+        else if (matchOption("--perf-report", value)) // M10 bis L15
+        {
+            if (!value || value->empty())
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Missing file after --perf-report");
+            }
+            options.perfReport = *value;
+        }
+        else if (matchOption("--perf-frames", value))
+        {
+            if (!value)
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Missing value after --perf-frames");
+            }
+            const auto frames = parseUnsigned(*value, 100000U);
+            if (!frames || *frames < kMinPerfFrames)
+            {
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "Invalid frame count for --perf-frames (" + std::to_string(kMinPerfFrames) + " to 100000): " + *value);
+            }
+            options.perfFrames = *frames;
+            perfFramesGiven = true;
+        }
         else if (matchOption("--capture-frames", value))
         {
             if (!value)
@@ -917,6 +942,31 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
         {
             return makeError(ErrorCode::kInvalidArgument,
                              "--bake-lighting writes the baked file that --baked-lighting on reads: run them in two commands");
+        }
+    }
+
+    // M10 bis L15 : --perf-report fixe lui-même le nombre d'images.
+    if (perfFramesGiven && options.perfReport.empty())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "--perf-frames requires --perf-report");
+    }
+    if (!options.perfReport.empty())
+    {
+        if (!options.captureDirectory.empty())
+        {
+            return makeError(ErrorCode::kInvalidArgument, "--perf-report renders --perf-frames frames then quits: it cannot be combined with --capture");
+        }
+        if (options.bakeLighting)
+        {
+            return makeError(ErrorCode::kInvalidArgument, "--perf-report measures frames: it cannot be combined with --bake-lighting");
+        }
+        if (options.simAgents > 0)
+        {
+            return makeError(ErrorCode::kInvalidArgument, "--perf-report measures the rendering: it cannot be combined with --sim-agents");
+        }
+        if (!options.gpuTimingsGiven)
+        {
+            options.gpuTimings = GpuTimingsMode::kOn; // temps GPU des passes dans le rapport
         }
     }
 
@@ -996,6 +1046,7 @@ void printUsage(std::ostream &out)
         << "              [--aa none|fxaa|smaa|taa] [--upscale bilinear|fsr1|taau] [--render-scale S]\n"
         << "              [--point-shadows|--area-lights|--ssr|--emissive-lighting|--gi|--baked-lighting|--dedicated-shadows|--gi-volumes|--gi-cascades on|off] [--bake-lighting [--lightmapper cpu|gpu|auto]]\n"
         << "              [--headless] [--vsync [on|off]] [--fps-limit N] [--direct-present on|off] [--gpu-timings auto|on|off]\n"
+        << "              [--perf-report <file> [--perf-frames N]]\n"
         << "              [--frames-in-flight 1|2|3] [--graph-cache on|off]\n"
         << "              [--capture <dir> [--capture-frames N] [--hover <id>] [--click <id>] [--focus <id>]]\n"
         << "              [--debug-tools] [--debug-tab console|widgets|entities|profiler]\n"
@@ -1016,6 +1067,10 @@ void printUsage(std::ostream &out)
     out << "          without vsync on some compositors (UI missing, black areas). No effect with OpenGL or --headless.\n";
     out << "GPU timers: --gpu-timings auto (default) only measures GPU times while the HUD shows them (levels full and graph);\n";
     out << "          on / off force them (tools that read the 'Perf: RenderGraph/...' lines use on).\n";
+    out << "Perf    : --perf-report <file> renders --perf-frames N frames (default 600; the first quarter is not measured), writes a\n";
+    out << "          JSON report (CPU and GPU time of each pass, median and 95th percentile, frame time, draw calls, memory by\n";
+    out << "          category, resolution, API and driver), then quits. Turns the GPU timers on (unless --gpu-timings off). Not with\n";
+    out << "          --capture or --bake-lighting. Use --vsync off (or --headless) to measure more than the display rate.\n";
     out << "Frames  : --frames-in-flight 1|2|3 (default 2) sets how many frames the CPU may prepare ahead of the GPU; --graph-cache\n";
     out << "          on (default) keeps the render graph between frames while plugins, targets and sizes stay the same, off rebuilds it.\n";
     out << "HUD     : --hud sets the performance panel shown with --ui hud: off (nothing), fps (FPS only), full (default: every\n";
@@ -1211,6 +1266,74 @@ AntiAliasingDecision resolveAntiAliasing(orosmo::renderer::AntiAliasingMode requ
     // M10 bis L10 (G169) : les objets instanciés écrivent l'AOV de mouvement (culling CPU et GPU) : le TAA est accepté avec eux.
     (void)instances;
     return {requested, {}};
+}
+
+// M10 bis L15 : scène et réglages écrits dans le rapport de --perf-report.
+std::string perfSceneName(const LaunchOptions &options)
+{
+    if (options.lightingScene)
+    {
+        return "lighting";
+    }
+    if (options.landscape == SceneLandscape::kValley)
+    {
+        return "valley";
+    }
+    if (options.landscape == SceneLandscape::kValleyDusk)
+    {
+        return "valley-dusk";
+    }
+    if (options.animScene)
+    {
+        return "anim";
+    }
+    return options.mixedScene ? "mixed" : "default";
+}
+
+std::vector<std::pair<std::string, std::string>> perfReportOptions(const LaunchOptions &options)
+{
+    const auto onOff = [](bool on) { return std::string(on ? "on" : "off"); };
+    std::vector<std::pair<std::string, std::string>> out;
+    // `framesInFlight` n'est pas ici : PerfRecorder::report écrit celui du périphérique (la scène lighting ne lit pas
+    // --frames-in-flight ; revue de la PR #153).
+    out.emplace_back("gpuTimings", std::string(gpuTimingsModeName(options.gpuTimings)));
+    if (options.lightingScene)
+    {
+        out.emplace_back("effects", describeLightingEffects(lightingEffectsFor(options)));
+        out.emplace_back("shadowQuality", options.shadowQuality == ShadowQuality::kLow      ? "low"
+                                          : options.shadowQuality == ShadowQuality::kMedium ? "medium"
+                                                                                             : "high");
+        return out;
+    }
+    out.emplace_back("ui", options.uiMode == UiMode::kOff ? "off" : options.uiMode == UiMode::kHud ? "hud" : "full");
+    out.emplace_back("shadows", onOff(options.shadows));
+    out.emplace_back("shadowQuality", options.shadowQuality == ShadowQuality::kLow      ? "low"
+                                      : options.shadowQuality == ShadowQuality::kMedium ? "medium"
+                                                                                         : "high");
+    out.emplace_back("softShadows", onOff(options.softShadows));
+    out.emplace_back("contactShadows", onOff(options.contactShadows));
+    out.emplace_back("post", options.post == PostMode::kNone    ? "none"
+                             : options.post == PostMode::kHdr   ? "hdr"
+                             : options.post == PostMode::kBloom ? "bloom"
+                                                                : "full");
+    out.emplace_back("aa", orosmo::renderer::toString(options.antiAliasing));
+    out.emplace_back("upscale", std::string(upscaleChoiceName(options.upscale)));
+    out.emplace_back("renderScale", options.renderScale ? std::to_string(*options.renderScale) : std::string("1"));
+    out.emplace_back("lighting", options.lighting == LightingMode::kForwardPlus ? "forwardplus" : "forward");
+    out.emplace_back("lights", std::to_string(options.pointLights));
+    out.emplace_back("instances", std::to_string(options.instances));
+    out.emplace_back("gpuDriven", onOff(options.gpuDriven));
+    // Revue de la PR #153 : les autres réglages passés au renderer, pour que deux lancements différents ne se confondent pas.
+    out.emplace_back("cascadeBlend", std::to_string(options.cascadeBlend));
+    out.emplace_back("graphCache", onOff(options.graphCache));
+    out.emplace_back("fpsLimit", std::to_string(options.fpsLimit));
+    out.emplace_back("directPresentation", onOff(options.directPresentation));
+    out.emplace_back("hudLevel", std::string(hudLevelName(options.hudLevel)));
+    out.emplace_back("debugView", std::string(orosmo::renderer::debugViewName(options.debugView)));
+    out.emplace_back("freezeFrustum", onOff(options.freezeFrustum));
+    out.emplace_back("transparentShadow", options.transparentShadow ? std::string(orosmo::renderer::transparentShadowModeName(*options.transparentShadow))
+                                                                    : std::string("default"));
+    return out;
 }
 
 } // namespace demo

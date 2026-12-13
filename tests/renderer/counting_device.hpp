@@ -155,6 +155,7 @@ class CountingDevice final : public orosmo::rhi::Device
     void waitIdle() override { inner_.waitIdle(); }
     std::uint64_t validationErrorCount() const noexcept override { return inner_.validationErrorCount(); }
     orosmo::rhi::DeviceStats stats() const noexcept override { return inner_.stats(); }
+    orosmo::rhi::MemoryStats memoryStats() const override { return inner_.memoryStats(); }
 
   private:
     std::unique_ptr<orosmo::rhi::Device> owned_; // avant inner_ : construit en premier

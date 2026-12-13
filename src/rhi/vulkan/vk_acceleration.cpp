@@ -84,6 +84,7 @@ Result<> VulkanDevice::createInternalBuffer(VkDeviceSize size, VkBufferUsageFlag
         allocation = nullptr;
         return r;
     }
+    trackAllocation(MemoryCategory::kAccelerationStructure, allocation); // M10 bis L15
     setObjectName(VK_OBJECT_TYPE_BUFFER, reinterpret_cast<std::uint64_t>(buffer), name);
     if (address != nullptr)
     {
@@ -102,7 +103,10 @@ void VulkanDevice::destroyAccelerationStructureNow(AccelerationStructureRes &as)
                                       std::pair{as.instances, as.instancesAllocation}})
     {
         if (buffer != VK_NULL_HANDLE)
+        {
+            untrackAllocation(MemoryCategory::kAccelerationStructure, allocation);
             vmaDestroyBuffer(allocator_, buffer, allocation);
+        }
     }
     as = AccelerationStructureRes{};
 }

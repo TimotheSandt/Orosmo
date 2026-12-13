@@ -207,6 +207,11 @@ struct TextureDesc
     std::string debugName{};
 };
 
+// M10 bis L15 : octets occupés par les texels d'une texture, tous niveaux et toutes couches (lignes serrées ; formats compressés par
+// blocs entiers). `mipLevels` 0 : chaîne complète ; un cube compte 6 couches, une texture 3D ses tranches à chaque niveau. C'est la
+// taille que compte OpenGL (`Device::memoryStats`) : le pilote peut réserver plus (alignement, compression des cibles).
+std::uint64_t textureBytes(const TextureDesc &desc) noexcept;
+
 enum class Filter : std::uint8_t
 {
     kNearest,

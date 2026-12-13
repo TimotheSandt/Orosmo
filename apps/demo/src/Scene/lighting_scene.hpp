@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <iosfwd>
 #include <optional>
+#include <utility>
 #include <string>
 #include <vector>
 
@@ -56,6 +57,10 @@ struct LightingRun
     std::uint32_t frames = 10;         // sans fenêtre : images rendues (capture : la dernière)
     std::string captureDirectory;      // non vide : <dossier>/scene.png après `frames` images
     bool gpuTimings = false;           // temps GPU de chaque passe, médiane de la seconde moitié des images
+    // M10 bis L15 : --perf-report : rapport écrit par l'application (`ApplicationSettings::perfReport`) après `perfFrames` images.
+    std::string perfReport;
+    std::uint32_t perfFrames = 0;
+    std::vector<std::pair<std::string, std::string>> perfOptions;
     LightingSetup setup{};
 };
 

@@ -894,6 +894,7 @@ core::Result<> RenderGraph::execute(rhi::CommandEncoder &encoder)
     {
         return r;
     }
+    passTimings_.clear();
     for (const std::uint32_t p : order_)
     {
         const Pass &pass = passes_[p];
@@ -910,7 +911,16 @@ core::Result<> RenderGraph::execute(rhi::CommandEncoder &encoder)
         }
         // Copie : un callback qui appelle setProfilePrefix vide passKeys_ pendant la mesure.
         const core::Profiler::Key key = passKey.key;
-        auto result = core::Profiler::ProfileGPU(key, [&]() { return runPass(encoder, pass); });
+        std::chrono::nanoseconds cpu{0};
+        auto result = core::Profiler::ProfileGPU(key,
+                                                 [&]()
+                                                 {
+                                                     const auto start = std::chrono::steady_clock::now();
+                                                     auto ran = runPass(encoder, pass);
+                                                     cpu = std::chrono::steady_clock::now() - start;
+                                                     return ran;
+                                                 });
+        passTimings_.push_back({key, cpu});
         if (!result)
         {
             return result;

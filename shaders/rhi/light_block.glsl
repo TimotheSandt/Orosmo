@@ -30,7 +30,8 @@ struct LightStruct
 // REN-42 : table LTC (kLtcTable, area_light.hpp), OROSMO_LTC_TABLE_SIZE² cases de deux vec4.
 #define OROSMO_LTC_TABLE_SIZE 32
 
-layout(set = 0, binding = 1, std430) buffer LightBlock
+// readonly (M10 bis L15) : aucun shader ne l'écrit ; le backend OpenGL n'ajoute alors pas de barrière entre des dessins qui le lisent.
+layout(set = 0, binding = 1, std430) readonly buffer LightBlock
 {
     int size;
 

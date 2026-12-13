@@ -8,6 +8,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -403,7 +404,16 @@ DeviceStats GlDevice::stats() const noexcept
     s.bindGroups = static_cast<std::uint32_t>(bindGroups_.size());
     s.queryPools = static_cast<std::uint32_t>(queryPools_.size());
     s.pendingDestruction = static_cast<std::uint32_t>(pending_.size());
+    s.drawCalls = drawCalls_;
+    s.dispatches = dispatches_;
     return s;
+}
+
+MemoryStats GlDevice::memoryStats() const
+{
+    MemoryStats stats;
+    memory_.fill(stats); // pas de budget : Capabilities::memoryBudget reste faux sur OpenGL (G1203)
+    return stats;
 }
 
 // ── Destruction différée ───────────────────────────────────────────────────────────────────────────────────────────
@@ -615,6 +625,7 @@ Result<BufferHandle> GlDevice::createBuffer(const BufferDesc &desc, std::span<co
         }
     }
     label(GL_BUFFER, id, desc.debugName);
+    memory_.add(MemoryCategory::kBuffer, desc.size); // M10 bis L15
     BufferRes res{id, desc};
     res.mapped = static_cast<std::byte *>(mapped);
     return buffers_.add(std::move(res));
@@ -816,11 +827,16 @@ Result<TextureHandle> GlDevice::createTextureImpl(const TextureDesc &requested)
         return makeError(ErrorCode::kOutOfRange, "createTexture: the driver could not create or allocate the texture (" + desc.debugName + ")");
     }
     label(GL_TEXTURE, res.id, desc.debugName);
+    memory_.add(detail::textureCategory(desc.usage), textureBytes(desc)); // M10 bis L15
     return textures_.add(std::move(res));
 }
 
 void GlDevice::releaseTexture(const TextureRes &texture)
 {
+    if (!texture.defaultFramebuffer)
+    {
+        memory_.remove(detail::textureCategory(texture.desc.usage), textureBytes(texture.desc)); // M10 bis L15
+    }
     eraseFramebuffersUsing(texture.id);
     GLuint id = texture.id;
     glDeleteTextures(1, &id);
@@ -1127,7 +1143,137 @@ Result<ShaderHandle> GlDevice::createShader(const ShaderDesc &desc)
         return makeError(ErrorCode::kParse, "createShader (" + desc.debugName + "): " + log);
     }
     label(GL_SHADER, id, desc.debugName);
-    return shaders_.add({id, desc.stage});
+    const std::string_view text(reinterpret_cast<const char *>(desc.code.data()), desc.code.size());
+    return shaders_.add({id, desc.stage, glslMayWriteStorage(text)});
+}
+
+namespace
+{
+bool identifierChar(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
+
+// Source sans suites de ligne : GLSL retire chaque `\` suivi d'un saut de ligne (LF ou CRLF) avant les commentaires et le
+// préprocesseur ; un mot coupé ainsi (`buf\` puis `fer`) redevient un seul mot (revue de la PR #153).
+std::string withoutContinuations(std::string_view source)
+{
+    std::string out;
+    out.reserve(source.size());
+    for (std::size_t i = 0; i < source.size(); ++i)
+    {
+        if (source[i] == '\\' && i + 1 < source.size() && source[i + 1] == '\n')
+            ++i;
+        else if (source[i] == '\\' && i + 2 < source.size() && source[i + 1] == '\r' && source[i + 2] == '\n')
+            i += 2;
+        else
+            out += source[i];
+    }
+    return out;
+}
+
+// Source sans commentaires (remplacés par une espace).
+std::string withoutComments(std::string_view source)
+{
+    std::string out;
+    out.reserve(source.size());
+    for (std::size_t i = 0; i < source.size(); ++i)
+    {
+        if (source[i] == '/' && i + 1 < source.size() && source[i + 1] == '/')
+        {
+            while (i < source.size() && source[i] != '\n')
+                ++i;
+            out += '\n';
+        }
+        else if (source[i] == '/' && i + 1 < source.size() && source[i + 1] == '*')
+        {
+            i += 2;
+            while (i + 1 < source.size() && !(source[i] == '*' && source[i + 1] == '/'))
+                ++i;
+            ++i;
+            out += ' ';
+        }
+        else
+        {
+            out += source[i];
+        }
+    }
+    return out;
+}
+
+// Le mot `word` apparaît-il dans `text` (limites d'identifiant) ?
+bool hasWord(std::string_view text, std::string_view word)
+{
+    for (std::size_t at = text.find(word); at != std::string_view::npos; at = text.find(word, at + 1))
+    {
+        const bool startOk = at == 0 || !identifierChar(text[at - 1]);
+        const bool endOk = at + word.size() >= text.size() || !identifierChar(text[at + word.size()]);
+        if (startOk && endOk)
+            return true;
+    }
+    return false;
+}
+
+// Mots qui, apportés par une macro, peuvent changer le sens d'une déclaration de stockage.
+constexpr std::array<std::string_view, 10> kStorageWords{"buffer", "atomic_uint", "uniform", "readonly", "writeonly",
+                                                         "coherent", "volatile", "restrict", "layout", "shared"};
+
+// imageND, imageCube, imageBuffer… et leurs formes entières (iimage…, uimage…).
+bool imageType(std::string_view word)
+{
+    if (word.starts_with("iimage") || word.starts_with("uimage"))
+        word.remove_prefix(1);
+    if (!word.starts_with("image") || word.size() == 5)
+        return false;
+    const std::string_view rest = word.substr(5);
+    return (rest[0] >= '1' && rest[0] <= '3') || rest.starts_with("Cube") || rest == "Buffer";
+}
+} // namespace
+
+bool glslMayWriteStorage(std::string_view source)
+{
+    const std::string text = withoutComments(withoutContinuations(source));
+    std::size_t declarationStart = 0; // début de la déclaration en cours (après le dernier ';', '{' ou '}')
+    for (std::size_t i = 0; i < text.size();)
+    {
+        const char c = text[i];
+        if (c == ';' || c == '{' || c == '}' || c == '#')
+        {
+            if (c == '#') // directive : jusqu'à la fin de la ligne (suites déjà jointes), hors déclaration
+            {
+                const std::size_t lineStart = i;
+                while (i < text.size() && text[i] != '\n')
+                    ++i;
+                const std::string_view line(text.data() + lineStart, i - lineStart);
+                // Une macro peut apporter un mot de stockage que la déclaration ne montre pas (`#define U uniform`, `a ## b`) et un
+                // `#include` laissé au pilote, un texte qu'on ne lit pas : dans le doute, écriture. Les sources du moteur passent
+                // par SPIRV-Cross (macros déjà développées) : seules les constantes de spécialisation y restent en `#define`.
+                if (hasWord(line, "include"))
+                    return true;
+                if (hasWord(line, "define") &&
+                    (line.find("##") != std::string_view::npos || line.find("image") != std::string_view::npos ||
+                     std::ranges::any_of(kStorageWords, [&](std::string_view w) { return hasWord(line, w); })))
+                    return true;
+            }
+            declarationStart = ++i;
+            continue;
+        }
+        if (!identifierChar(c) || (i > 0 && identifierChar(text[i - 1])))
+        {
+            ++i;
+            continue;
+        }
+        std::size_t end = i;
+        while (end < text.size() && identifierChar(text[end]))
+            ++end;
+        const std::string_view word(text.data() + i, end - i);
+        const std::string_view qualifiers(text.data() + declarationStart, i - declarationStart);
+        if (word == "atomic_uint")
+            return true;
+        if (word == "buffer" && !hasWord(qualifiers, "readonly"))
+            return true; // bloc de stockage écrivable
+        if (imageType(word) && hasWord(qualifiers, "uniform") && !hasWord(qualifiers, "readonly"))
+            return true; // image écrivable
+        i = end;
+    }
+    return false;
 }
 
 namespace
@@ -1166,6 +1312,14 @@ bool programUsesStorage(GLuint program)
     GLint blocks = 0;
     glGetProgramInterfaceiv(program, GL_SHADER_STORAGE_BLOCK, GL_ACTIVE_RESOURCES, &blocks);
     if (blocks > 0)
+    {
+        return true;
+    }
+    // Compteurs atomiques (`atomic_uint`) : écrits par le shader comme un SSBO (revue de la PR #153 : `glslMayWriteStorage` les
+    // compte comme écriture, la barrière doit donc pouvoir les voir).
+    GLint counters = 0;
+    glGetProgramInterfaceiv(program, GL_ATOMIC_COUNTER_BUFFER, GL_ACTIVE_RESOURCES, &counters);
+    if (counters > 0)
     {
         return true;
     }
@@ -1234,6 +1388,7 @@ Result<PipelineHandle> GlDevice::createGraphicsPipeline(const GraphicsPipelineDe
     }
     res.program = *program;
     res.usesStorage = programUsesStorage(res.program);
+    res.writesStorage = vs->mayWriteStorage || fs->mayWriteStorage; // M10 bis L15
     glGenVertexArrays(1, &res.vao);
     glBindVertexArray(res.vao);
     for (const VertexAttribute &a : desc.vertexAttributes)
@@ -1430,7 +1585,12 @@ void GlDevice::destroy(BufferHandle handle)
 {
     if (auto res = buffers_.remove(handle))
     {
-        queueRelease([id = res->id]() mutable { glDeleteBuffers(1, &id); });
+        queueRelease(
+            [this, id = res->id, size = res->desc.size]() mutable
+            {
+                glDeleteBuffers(1, &id);
+                memory_.remove(MemoryCategory::kBuffer, size); // M10 bis L15
+            });
     }
 }
 
@@ -1587,6 +1747,7 @@ Result<> GlDevice::resize(Extent2D size)
         return makeError(ErrorCode::kOutOfRange, "resize: the driver could not allocate the new backbuffer"); // l'ancien reste intact
     }
     label(GL_TEXTURE, fresh.id, fresh.desc.debugName);
+    memory_.add(detail::textureCategory(fresh.desc.usage), textureBytes(fresh.desc)); // M10 bis L15 ; l'ancien part avec releaseTexture
     queueRelease([this, old]() { releaseTexture(old); }); // seulement après le succès
     *bb = fresh; // le handle reste valide
     backbufferSize_ = size;

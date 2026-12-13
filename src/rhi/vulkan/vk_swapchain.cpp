@@ -218,6 +218,10 @@ Result<TextureHandle> VulkanDevice::beginFrame()
     if (auto r = waitSerial(frameSerials_[frame_ % framesInFlight_]); !r)
         return std::unexpected(r.error());
     collectReleases();
+    // M10 bis L15 (revue de la PR #153) : VMA ne relit le budget du pilote qu'au changement d'image ou après 30 allocations ;
+    // sans cet appel, `memoryStats().heaps` garderait un relevé ancien une fois les allocations stabilisées.
+    if (memoryBudgetEnabled_ && allocator_ != nullptr)
+        vmaSetCurrentFrameIndex(allocator_, static_cast<std::uint32_t>(frame_));
     // Image de la chaîne déjà acquise par un beginFrame sans present (image sautée par l'application) : c'est encore l'image
     // courante (une seconde acquisition épuiserait la chaîne) ; un changement de taille attendra la présentation.
     if (windowed_ && acquiredImage_)
