@@ -1,6 +1,8 @@
-// M10 bis L8 (REN-12b) et L9 (REN-12c, transmission et volume) : les réglages de matériau des fichiers d'objet (`material.clearcoat`, `material.sheen`,
-// `material.parallax`, puis `material.transmission`, `volume` et `ior`, posés par M10 bis L3) atteignent le rendu, par l'API simple (`Scene::object`) : forme (sphère, plan) et
-// maillage glTF, depuis les sources (JSON) et depuis le `.asset` compilé. GPU (headless) : OpenGL et Vulkan.
+// M10 bis L8 (REN-12b) et L9 (REN-12c, transmission et volume) : les réglages de matériau des fichiers d'objet (`material.clearcoat`,
+// `material.sheen`, `material.parallax`, puis `material.transmission`, `volume` et `ior`, posés par M10 bis L3) atteignent le rendu, par
+// l'API simple (`Scene::object`) : forme (sphère, plan) et maillage glTF, depuis les sources (JSON) et depuis le `.asset` compilé. GPU
+// (headless) : OpenGL et Vulkan. M10 bis L20 (A153 point 5) : le verre par l'API simple (`Entity::setTransmission`, `setVolume`,
+// `setTransmissionTexture`) donne les images des mêmes réglages écrits dans un fichier d'objet.
 #include <doctest/doctest.h>
 
 #include "renderer/repo_paths.hpp"
@@ -21,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <algorithm>
 #include <utility>
@@ -47,17 +50,20 @@ struct ProbeL8 : Scene
             data<StepsL8>().start(*this);
     }
     using Scene::ambientLight;
+    using Scene::model;
     using Scene::object;
     using Scene::placeCamera;
+    using Scene::pointLight;
+    using Scene::sphere;
     using Scene::sunLight;
 };
 
-app::ApplicationSettings settingsL8(rhi::Backend backend, const orosmo::core::IClock *clock)
+app::ApplicationSettings settingsL8(rhi::Backend backend, const orosmo::core::IClock *clock, int side = 96)
 {
     app::ApplicationSettings s;
     s.title = "m10bis-l8 test";
-    s.width = 96;
-    s.height = 96;
+    s.width = side;
+    s.height = side;
     s.backend = backend;
     s.backendFallback = false;
     s.headless = true;
@@ -76,7 +82,7 @@ struct DrivenL8
     Game game;
     std::unique_ptr<app::Application> application;
 
-    explicit DrivenL8(rhi::Backend backend) : game(settingsL8(backend, &clock)) { game.addScene<ProbeL8>("probe"); }
+    explicit DrivenL8(rhi::Backend backend, int side = 96) : game(settingsL8(backend, &clock, side)) { game.addScene<ProbeL8>("probe"); }
     ~DrivenL8() { game.detach(); }
     DrivenL8(const DrivenL8 &) = delete;
     DrivenL8 &operator=(const DrivenL8 &) = delete;
@@ -434,5 +440,211 @@ TEST_SUITE("app/simple/gpu")
                 CHECK(dTint > 20);
                 CHECK(dBall > 20);
             }
+    }
+
+    TEST_CASE("M10bis-L20 Entity::setTransmission, setVolume and setTransmissionTexture: a shape and a model become glass as the same "
+              "settings of an object file; a mask over the transmission; 0 and refusals")
+    {
+        REQUIRE_GPU_ALLOWED();
+        tests::TempDir dir{"m10bis_l20_gpu"};
+        const std::filesystem::path root = dir.path / "assets";
+        std::filesystem::create_directories(root / "props");
+        const auto write = [&](const std::string &file, const std::string &text) { std::ofstream(root / file, std::ios::binary) << text; };
+        REQUIRE(orosmo::assets::saveGltf(blueBall(), root / "props" / "ball.glb").has_value());
+        orosmo::renderer::Image stripes;
+        stripes.width = stripes.height = 64;
+        for (std::uint32_t y = 0; y < 64; ++y)
+            for (std::uint32_t x = 0; x < 64; ++x)
+            {
+                const bool on = (x / 4) % 2 == 0;
+                stripes.rgba.insert(stripes.rgba.end(),
+                                    {std::uint8_t(on ? 240 : 20), std::uint8_t(on ? 200 : 40), std::uint8_t(on ? 40 : 160), 255});
+            }
+        REQUIRE(orosmo::renderer::savePng(stripes, root / "props" / "stripes.png").has_value());
+        // Masques de transmission : tout blanc (transmissif) et tout noir (opaque).
+        const auto flat = [](std::uint8_t v) {
+            orosmo::renderer::Image image;
+            image.width = image.height = 4;
+            for (int i = 0; i < 16; ++i)
+                image.rgba.insert(image.rgba.end(), {v, v, v, 255});
+            return image;
+        };
+        REQUIRE(orosmo::renderer::savePng(flat(255), root / "props" / "white.png").has_value());
+        REQUIRE(orosmo::renderer::savePng(flat(0), root / "props" / "black.png").has_value());
+        const std::string white = (root / "props" / "white.png").string(), black = (root / "props" / "black.png").string();
+        write("props/floor.object.json", R"({"version":1,"shape":"plane","scale":[3,3,3],"material":{"texture":"stripes.png"}})");
+        // Les références : les mêmes réglages écrits dans des fichiers d'objet (M10 bis L9).
+        write(
+            "props/glass.object.json",
+            R"({"version":1,"shape":"sphere","material":{"tint":[1,1,1,1],"transmission":{"factor":1},"volume":{"thicknessFactor":0.5},"ior":1.5}})");
+        write(
+            "props/tinted.object.json",
+            R"({"version":1,"shape":"sphere","material":{"tint":[1,1,1,1],"transmission":{"factor":1},"volume":{"thicknessFactor":0.5,"attenuationDistance":0.3,"attenuationColor":[0.2,0.9,0.3]},"ior":1.3}})");
+        write("props/glassball.object.json",
+              R"({"version":1,"mesh":"ball.glb","material":{"transmission":{"factor":1},"volume":{"thicknessFactor":0.4},"ior":1.5}})");
+        const auto hasPass = [](const std::vector<std::string> &order, const std::string &name) {
+            return std::find(order.begin(), order.end(), name) != order.end();
+        };
+        const auto warnings = [](const char *text) {
+            std::size_t count = 0;
+            for (const auto &r : orosmo::core::Logger::RecordsSince(0))
+                if (r.level == orosmo::core::LogLevel::L_WARNING && r.message.find(text) != std::string::npos)
+                    count += r.repetition;
+            return count;
+        };
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            const std::string api(rhi::toString(backend));
+            CAPTURE(api);
+            // Une image : le sol rayé et l'objet fait par `make` (rayon 0,25 m, à 0,35 m au-dessus du sol), vus d'en haut.
+            const auto shoot = [&](const std::string &name, const std::function<Entity(ProbeL8 &)> &make, std::uint32_t transmissive) {
+                DrivenL8 h(backend);
+                h.game.setAssetFiles(AssetFiles::Sources).setAssetDirectory(root);
+                Entity made{};
+                h.game.data<StepsL8>().start = [&](Scene &scene) {
+                    ProbeL8 &s = static_cast<ProbeL8 &>(scene);
+                    s.placeCamera({0.0f, 1.8f, 0.5f}, {0.0f, 0.0f, 0.0f});
+                    s.sunLight({-0.3f, -1.0f, -0.4f});
+                    s.ambientLight(0.3f);
+                    REQUIRE(s.object("props/floor").exists());
+                    made = make(s);
+                    made.setPosition({0.0, 0.35, 0.0});
+                    made.setScale(0.5f);
+                };
+                h.start();
+                REQUIRE(h.game.error().empty());
+                REQUIRE(made.exists());
+                auto image = h.picture();
+                dump(image, api + "-l20-" + name);
+                CHECK(h.application->device().validationErrorCount() == 0);
+                const auto order = h.application->scene().renderGraph().executionOrder();
+                CHECK(hasPass(order, "transmission") == (transmissive > 0));
+                CHECK(h.application->scene().transmissionDrawCount() == transmissive);
+                return image;
+            };
+            const auto sphere = [](ProbeL8 &s) { return s.sphere({.color = Color::white}); };
+            const auto plain = shoot("plain", sphere, 0);
+            // Une sphère ordinaire (instanciée) devient du verre : les images du fichier d'objet, à l'octet près.
+            const auto glassFile = shoot("glass-file", [](ProbeL8 &s) { return s.object("props/glass"); }, 1);
+            const auto glass = shoot("glass", [&](ProbeL8 &s) { return sphere(s).setTransmission(1.0f).setVolume(0.5f); }, 1);
+            const auto tintedFile = shoot("tinted-file", [](ProbeL8 &s) { return s.object("props/tinted"); }, 1);
+            const auto tinted = shoot(
+                "tinted", [&](ProbeL8 &s) { return sphere(s).setVolume(0.5f, {0.2f, 0.9f, 0.3f}, 0.3f).setTransmission(1.0f, 1.3f); }, 1);
+            const int dGlass = difference(glass, plain), dFile = difference(glass, glassFile), dTint = difference(tinted, glass),
+                      dTintFile = difference(tinted, tintedFile);
+            CHECK(dGlass > 20);
+            CHECK(dFile <= 1);
+            CHECK(dTint > 20);
+            CHECK(dTintFile <= 1);
+            // Une forme du fichier d'objet (déjà PBR) se règle de même : le verre teinté du fichier, rendu clair par l'API.
+            const auto cleared =
+                shoot("cleared", [](ProbeL8 &s) { return s.object("props/tinted").setTransmission(1.0f, 1.5f).setVolume(0.5f); }, 1);
+            CHECK(difference(cleared, glassFile) <= 1);
+            // Masque : blanc, le verre ; noir, opaque (le verre reste dans la passe « transmission », sans rien laisser passer). Sans
+            // `setTransmission` avant, le facteur devient 1.
+            const auto whiteMask =
+                shoot("white-mask", [&](ProbeL8 &s) { return sphere(s).setVolume(0.5f).setTransmissionTexture(white); }, 1);
+            const auto blackMask = shoot(
+                "black-mask", [&](ProbeL8 &s) { return sphere(s).setTransmission(1.0f).setVolume(0.5f).setTransmissionTexture(black); }, 1);
+            const auto unmasked = shoot(
+                "unmasked",
+                [&](ProbeL8 &s) {
+                    return sphere(s).setTransmission(1.0f).setVolume(0.5f).setTransmissionTexture(black).setTransmissionTexture("");
+                },
+                1);
+            const int dWhite = difference(whiteMask, glass), dBlack = difference(blackMask, glass), dUnmasked = difference(unmasked, glass);
+            CHECK(dWhite <= 1);
+            CHECK(dBlack > 20);
+            CHECK(dUnmasked <= 1);
+            // Transmission 0 : la forme garde son matériau PBR à elle, sans passe de transmission.
+            (void)shoot("zero", [&](ProbeL8 &s) { return sphere(s).setTransmission(1.0f).setTransmission(0.0f); }, 0);
+            // Un modèle glTF : tous ses matériaux, comme le fichier d'objet qui le rend verre.
+            const auto ball = shoot("ball", [&](ProbeL8 &s) { return s.model((root / "props" / "ball.glb").string()); }, 0);
+            const auto ballFile = shoot("glassball-file", [](ProbeL8 &s) { return s.object("props/glassball"); }, 1);
+            const auto glassBall = shoot(
+                "glassball",
+                [&](ProbeL8 &s) { return s.model((root / "props" / "ball.glb").string()).setTransmission(1.0f).setVolume(0.4f); }, 1);
+            const int dBall = difference(glassBall, ball), dBallFile = difference(glassBall, ballFile);
+            CHECK(dBall > 20);
+            CHECK(dBallFile <= 1);
+            const auto ballBlack = shoot(
+                "glassball-black",
+                [&](ProbeL8 &s) {
+                    return s.model((root / "props" / "ball.glb").string())
+                        .setTransmission(1.0f)
+                        .setVolume(0.4f)
+                        .setTransmissionTexture(black);
+                },
+                1);
+            CHECK(difference(ballBlack, glassBall) > 20);
+            MESSAGE(api, ": glass vs plain ", dGlass, "/255, vs file ", dFile, ", tinted vs glass ", dTint, ", vs file ", dTintFile,
+                    "; masks white ", dWhite, ", black ", dBlack, ", taken off ", dUnmasked, "; ball glass vs ball ", dBall, ", vs file ",
+                    dBallFile);
+
+            // Refus : une lumière, des nombres non finis, une image absente (journal, rien ne change).
+            const std::size_t before =
+                warnings("only the shapes and models") + warnings("finite numbers") + warnings("setTransmissionTexture: ");
+            (void)shoot(
+                "refused",
+                [&](ProbeL8 &s) {
+                    s.pointLight({0.0f, 2.0f, 0.0f}).setTransmission(1.0f);
+                    const float nan = std::numeric_limits<float>::quiet_NaN();
+                    return sphere(s).setTransmission(nan).setVolume(nan).setTransmissionTexture((root / "missing.png").string());
+                },
+                0);
+            CHECK(warnings("only the shapes and models") + warnings("finite numbers") + warnings("setTransmissionTexture: ") == before + 4);
+        }
+    }
+
+    TEST_CASE("M10bis-L20 pictures of the glass of the simple API for the devlog (OROSMO_TEST_DUMP=<folder> ; skipped without it)")
+    {
+        REQUIRE_GPU_ALLOWED();
+        const char *folder = std::getenv("OROSMO_TEST_DUMP");
+        if (folder == nullptr || *folder == '\0')
+            return;
+        tests::TempDir dir{"m10bis_l20_pictures"};
+        const std::filesystem::path root = dir.path / "assets";
+        std::filesystem::create_directories(root / "props");
+        orosmo::renderer::Image stripes, mask;
+        stripes.width = stripes.height = mask.width = mask.height = 64;
+        for (std::uint32_t y = 0; y < 64; ++y)
+            for (std::uint32_t x = 0; x < 64; ++x)
+            {
+                const bool on = (x / 4) % 2 == 0;
+                stripes.rgba.insert(stripes.rgba.end(),
+                                    {std::uint8_t(on ? 240 : 20), std::uint8_t(on ? 200 : 40), std::uint8_t(on ? 40 : 160), 255});
+                const std::uint8_t m = (y / 16) % 2 == 0 ? 255 : 0; // bandes horizontales : verre, opaque
+                mask.rgba.insert(mask.rgba.end(), {m, m, m, 255});
+            }
+        REQUIRE(orosmo::renderer::savePng(stripes, root / "props" / "stripes.png").has_value());
+        REQUIRE(orosmo::renderer::savePng(mask, root / "props" / "bands.png").has_value());
+        std::ofstream(root / "props" / "floor.object.json", std::ios::binary)
+            << R"({"version":1,"shape":"plane","scale":[3,3,3],"material":{"texture":"stripes.png"}})";
+        const std::string bands = (root / "props" / "bands.png").string();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            const std::string api(rhi::toString(backend));
+            const auto shoot = [&](const std::string &name, const std::function<void(Entity)> &glass) {
+                DrivenL8 h(backend, 384);
+                h.game.setAssetFiles(AssetFiles::Sources).setAssetDirectory(root);
+                h.game.data<StepsL8>().start = [&](Scene &scene) {
+                    ProbeL8 &s = static_cast<ProbeL8 &>(scene);
+                    s.placeCamera({0.0f, 1.4f, 1.2f}, {0.0f, 0.2f, 0.0f});
+                    s.sunLight({-0.3f, -1.0f, -0.4f});
+                    s.ambientLight(0.3f);
+                    REQUIRE(s.object("props/floor").exists());
+                    Entity ball = s.sphere({.position = {0.0f, 0.4f, 0.0f}, .size = Vec3{0.7f}, .color = Color::white});
+                    glass(ball);
+                };
+                h.start();
+                REQUIRE(h.game.error().empty());
+                dump(h.picture(), api + "-l20-picture-" + name);
+                CHECK(h.application->device().validationErrorCount() == 0);
+            };
+            shoot("plain", [](Entity) {});
+            shoot("glass", [](Entity e) { e.setTransmission(1.0f).setVolume(0.6f); });
+            shoot("tinted", [](Entity e) { e.setTransmission(1.0f, 1.3f).setVolume(0.6f, {0.2f, 0.9f, 0.3f}, 0.3f); });
+            shoot("mask", [&](Entity e) { e.setTransmission(1.0f).setVolume(0.6f).setTransmissionTexture(bands); });
+        }
     }
 }

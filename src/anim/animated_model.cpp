@@ -176,6 +176,53 @@ core::Result<> AnimatedModel::buildRender()
 
 core::Result<> AnimatedModel::rebuild() { return buildRender(); }
 
+core::Result<> AnimatedModel::setMaterial(std::size_t index, assets::MaterialData material)
+{
+    if (index >= model_.materials.size() || render_ == nullptr || index >= render_->materials().size())
+    {
+        return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::setMaterial: the model has no material " + std::to_string(index));
+    }
+    // Les textures citées, comme `Model::validate` les vérifie.
+    const auto known = [this](const assets::TextureRef &ref) { return ref.texture < static_cast<int>(model_.textures.size()); };
+    const bool texturesKnown =
+        known(material.baseColor) && known(material.metallicRoughness) && known(material.normal) && known(material.occlusion) &&
+        known(material.emissive) &&
+        (!material.clearcoat ||
+         (known(material.clearcoat->texture) && known(material.clearcoat->roughnessTexture) && known(material.clearcoat->normalTexture))) &&
+        (!material.sheen || (known(material.sheen->colorTexture) && known(material.sheen->roughnessTexture))) &&
+        (!material.transmission || known(material.transmission->texture)) &&
+        (!material.volume || known(material.volume->thicknessTexture)) && (!material.parallax || known(material.parallax->heightMap));
+    if (!texturesKnown)
+    {
+        return makeError(ErrorCode::kInvalidArgument,
+                         "AnimatedModel::setMaterial: a texture of material " + std::to_string(index) + " is not in the model");
+    }
+    auto desc = assets::pbrMaterialDesc(model_, material, loader_->textures(), options_.render.sourceKey);
+    if (!desc)
+    {
+        return makeError(desc.error().code, "AnimatedModel::setMaterial: " + desc.error().message);
+    }
+    auto made = renderer::PbrMaterial::create(context_->device(), std::move(*desc), loader_->defaults(), options_.render.shadows);
+    if (!made)
+    {
+        return makeError(made.error().code, "AnimatedModel::setMaterial: " + made.error().message);
+    }
+    if (auto set = render_->setMaterial(index, std::move(*made), loader_->shaders()); !set)
+    {
+        return makeError(set.error().code, "AnimatedModel::setMaterial: " + set.error().message);
+    }
+    model_.materials[index] = std::move(material);
+    installedTextures_ = textureHandles(*render_); // la texture ajoutée est celle du modèle installé (pas un rechargement)
+    return {};
+}
+
+int AnimatedModel::addTexture(assets::ImageData image)
+{
+    model_.images.push_back(std::move(image));
+    model_.textures.push_back({.image = static_cast<int>(model_.images.size() - 1), .sampler = -1});
+    return static_cast<int>(model_.textures.size() - 1);
+}
+
 core::Result<std::size_t> AnimatedModel::reloadChanged()
 {
     const std::size_t reloaded = loader_->reloadChanged();

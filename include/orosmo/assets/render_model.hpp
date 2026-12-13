@@ -81,6 +81,12 @@ class RenderModel
     // matériaux suivants ne sont pas traités). Limite : un groupe posé à la main (`mesh(i).setMaterialGroup(instance->group())`)
     // est remplacé par celui du matériau du fichier, et les lots de `anim::CrowdRenderer` gardent l'ancien handle (à recréer).
     core::Result<> rebuildMaterials(const renderer::ShadowFeature *shadows, renderer::PbrShaderCache &shaders);
+    // M10 bis L20 : remplace le matériau `index` (`materials()`) par `material` sur chaque maillage qui l'utilise, comme `create` le
+    // pose : variante (`shaders`, avec les `extraDefines` des options ; celle avec lightmap aussi), groupe 1, mode de fusion vu des
+    // AOV et du renderer (kTransmission : passe « transmission »), faces, et le matériau lui-même pour un mélangé (OIT, G1101). Les
+    // maillages, leurs tampons et leurs places ne changent pas (casters d'ombre, lightmaps et historique gardés). À appeler entre
+    // deux images. Erreurs : indice hors bornes, matériau nul, variante non compilée (rien n'a changé).
+    core::Result<> setMaterial(std::size_t index, std::shared_ptr<renderer::PbrMaterial> material, renderer::PbrShaderCache &shaders);
 
     // M10 L7c-8 : place d'un dessin dans les lightmaps (`renderer::LightmapObject`) ; `lit` faux : ce dessin n'en a pas.
     struct ItemLightmap

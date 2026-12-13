@@ -548,6 +548,13 @@ class ComputeHub
     void flushLeftovers(); // the commands of a picture that was not drawn (window reduced) : their own submission
     bool deliver();        // start of a picture : due reads, hot reload
     void refreshShapes();
+    // M10 bis L20 : the shape that showed an image with `before` shows it with `after` (its glass, `setTransmission`...).
+    void followMaterial(const rd::PbrMaterial *before, const std::shared_ptr<rd::PbrMaterial> &after)
+    {
+        for (Shown &s : shown_)
+            if (const std::shared_ptr<rd::PbrMaterial> material = s.material.lock(); material != nullptr && material.get() == before)
+                s.material = after;
+    }
     void dropCallbacks();
     void release(std::uint64_t owner);
     void releaseAll();
@@ -1493,6 +1500,12 @@ Entity Scene::heightPlane(const GpuImage &heights, const HeightPlane &plane)
 }
 
 // ── Game ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+void Game::followShownMaterial(const rd::PbrMaterial *before, const std::shared_ptr<rd::PbrMaterial> &after)
+{
+    if (compute_)
+        compute_->followMaterial(before, after);
+}
 
 detail::ComputeHub *Game::computeHub(const char *call)
 {

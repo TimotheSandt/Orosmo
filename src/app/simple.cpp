@@ -3495,6 +3495,242 @@ void Scene::setMetallic(Entity shape, float metallic)
     mesh->metallic = std::clamp(metallic, 0.0f, 1.0f);
 }
 
+// M10 bis L20 (A153 point 5) : what one call of `setTransmission`, `setVolume` or `setTransmissionTexture` changes ; the rest of
+// each material stays (a model's own glass from its glTF too).
+struct Scene::Glass
+{
+    std::optional<float> factor;
+    std::optional<float> ior;
+    struct Volume
+    {
+        float thickness = 0.0f;
+        Color color{1.0f, 1.0f, 1.0f};
+        float distance = 0.0f;
+    };
+    std::optional<Volume> volume;
+    std::optional<std::string> mask; // empty : taken off
+};
+
+bool Scene::applyGlass(Entity object, const Glass &glass, const char *call)
+{
+    scn::World &world = app().world();
+    const std::uint64_t key = keyOf(object);
+    const std::filesystem::path maskFile = glass.mask && !glass.mask->empty() ? assetPath(app(), *glass.mask) : std::filesystem::path{};
+    // A model : each material of its file (and of its levels), changed in the model itself, so that a rebuild keeps it.
+    if (std::as_const(world).get(object, app().components().animatedModel) != nullptr)
+    {
+        const auto base = owned_->models.find(key);
+        if (base == owned_->models.end())
+        {
+            LOG_WARNING(call, ": this model was not made by this scene (nothing changed)");
+            return false;
+        }
+        std::vector<Owned::ModelHandle> handles{base->second};
+        if (const auto details = owned_->details.find(key); details != owned_->details.end())
+            for (const Owned::Level &level : details->second.drawn)
+                handles.push_back(level.model);
+        bool any = false;
+        for (const Owned::ModelHandle handle : handles)
+        {
+            orosmo::anim::AnimatedModel *model = app().animatedModel(handle);
+            if (model == nullptr || model->model().materials.empty())
+                continue;
+            const int texture =
+                maskFile.empty() ? -1 : model->addTexture({.name = *glass.mask, .path = maskFile, .encoded = {}, .mimeType = {}});
+            for (std::size_t i = 0; i < model->model().materials.size(); ++i)
+            {
+                as::MaterialData material = model->model().materials[i];
+                if (glass.factor)
+                {
+                    as::TransmissionData t = material.transmission.value_or(as::TransmissionData{});
+                    t.factor = *glass.factor;
+                    material.transmission = t;
+                }
+                if (glass.ior)
+                    material.ior = *glass.ior;
+                if (glass.volume)
+                {
+                    as::VolumeData v = material.volume.value_or(as::VolumeData{});
+                    v.thicknessFactor = glass.volume->thickness;
+                    v.attenuationColor = {glass.volume->color.r, glass.volume->color.g, glass.volume->color.b};
+                    v.attenuationDistance = glass.volume->distance;
+                    material.volume = v;
+                }
+                if (glass.mask)
+                {
+                    as::TransmissionData t = material.transmission.value_or(as::TransmissionData{});
+                    if (t.factor <= 0.0f)
+                        t.factor = 1.0f; // the mask alone decides
+                    t.texture = texture >= 0 ? as::TextureRef{.texture = texture} : as::TextureRef{};
+                    material.transmission = t;
+                }
+                if (auto set = model->setMaterial(i, std::move(material)); !set)
+                {
+                    LOG_WARNING(call, ": ", set.error().message);
+                    return false;
+                }
+                any = true;
+            }
+        }
+        if (!any)
+            LOG_WARNING(call, ": this model has no material of its own (nothing changed)");
+        return any;
+    }
+    app::MeshRenderer *renderer = world.get(object, app().components().mesh);
+    Owned &o = *owned_;
+    const auto textured = o.textured.find(key);
+    const auto plain = o.shapes.find(key);
+    if (renderer == nullptr || (textured == o.textured.end() && plain == o.shapes.end()))
+    {
+        LOG_WARNING(call, ": only the shapes and models of this scene (nothing changed)");
+        return false;
+    }
+    if (plain != o.shapes.end() && o.lightmapped.contains(key))
+    {
+        LOG_WARNING(call, ": a shape that contributes to the lightmaps (setContributeGI) : refused, call it before (nothing changed)");
+        return false;
+    }
+    std::shared_ptr<const rd::Texture> mask;
+    if (!maskFile.empty())
+    {
+        auto loader = app().modelLoader();
+        if (!loader)
+        {
+            LOG_WARNING(call, ": ", loader.error().message);
+            return false;
+        }
+        as::TextureRequest request;
+        request.role = as::TextureRole::kData; // as glTF's transmissionTexture : the same entry of the cache
+        auto loaded = (*loader)->textures().load(maskFile, request);
+        if (!loaded)
+        {
+            LOG_WARNING(call, ": ", *glass.mask, ": ", loaded.error().message, " (nothing changed)");
+            return false;
+        }
+        mask = *loaded;
+    }
+    const auto glassy = [&glass, &mask](rd::PbrMaterialDesc desc) {
+        if (glass.factor)
+            desc.params.transmission = *glass.factor;
+        if (glass.ior)
+            desc.params.ior = *glass.ior;
+        if (glass.volume)
+        {
+            desc.params.thickness = glass.volume->thickness;
+            desc.params.attenuationColor = {glass.volume->color.r, glass.volume->color.g, glass.volume->color.b};
+            desc.params.attenuationDistance = glass.volume->distance;
+        }
+        if (glass.mask)
+        {
+            if (desc.params.transmission <= 0.0f)
+                desc.params.transmission = 1.0f; // the mask alone decides
+            desc.maps[static_cast<std::size_t>(rd::PbrMap::kTransmission)] = mask;
+        }
+        desc.transmission = desc.params.transmission > 0.0f; // 0 : the variant and the pass of before
+        return desc;
+    };
+    // A textured shape, or one of an object file with layers, or one made glass before : its material, changed.
+    if (textured != o.textured.end())
+    {
+        rd::Mesh *mesh = app().mesh(textured->second);
+        if (mesh == nullptr || mesh->material() == nullptr)
+            return false;
+        auto made = app().createMaterial(glassy(mesh->material()->desc()));
+        if (!made)
+        {
+            LOG_WARNING(call, ": ", made.error().message, " (nothing changed)");
+            return false;
+        }
+        game_->followShownMaterial(mesh->material().get(), *made); // API-42 : an image of the GPU shown, followed
+        mesh->setMaterial(*made);
+        if (const auto lit = o.lightmapped.find(key); lit != o.lightmapped.end()) // M10 L7c-7 : drawn with its lightmap mesh
+            if (rd::Mesh *withUv2 = app().mesh(lit->second.mesh))
+                withUv2->setMaterial(*made);
+        return true;
+    }
+    // A plain cube, sphere or plane (instanced or alone) : a PBR mesh of its own, at its size and colour, as a textured shape.
+    const Owned::Key plainKey = plain->second;
+    const int kind = std::get<0>(plainKey);
+    const Vec3 size{std::get<1>(plainKey), std::get<2>(plainKey), std::get<3>(plainKey)};
+    rd::PbrMaterialDesc material;
+    material.name = "glass";
+    material.params.baseColorFactor = {std::get<4>(plainKey), std::get<5>(plainKey), std::get<6>(plainKey), std::get<7>(plainKey)};
+    material.params.roughness = renderer->roughness >= 0.0f ? renderer->roughness : 0.05f; // a smooth glass unless `setRoughness` said
+    material.params.metallic = renderer->metallic;
+    rd::MeshBuilder builder(rd::MeshLayout::kPbr);
+    if (kind == kCube)
+        builder.addBox(size * 0.5f);
+    else if (kind == kSphere)
+        builder.addSphere(size * 0.5f);
+    else
+        builder.addPlane({size.x, size.z});
+    auto made = app().addMesh(builder, glassy(material));
+    if (!made)
+    {
+        LOG_WARNING(call, ": ", made.error().message, " (nothing changed)");
+        return false;
+    }
+    renderer = world.get(object, app().components().mesh); // read again once the mesh is made
+    if (const auto own = o.own.find(key); own != o.own.end())
+    {
+        o.spare[own->second.first].push_back(own->second.second); // for the next identical one
+        o.own.erase(own);
+    }
+    renderer->mesh = *made;
+    renderer->mode = app::DrawMode::kSingle;
+    renderer->size = Vec3{1.0f}; // the size and colour are in its own mesh
+    renderer->color = glm::vec4(1.0f);
+    o.shapes.erase(key);
+    o.glowAlone.erase(key);
+    o.textured.emplace(key, *made);
+    o.texturedShapes.emplace(key, std::pair{kind, size});
+    return true;
+}
+
+void Scene::setTransmission(Entity object, float factor, float ior)
+{
+    if (!allowedHere("setTransmission") || later(object, [object, factor, ior](Scene &s) { s.setTransmission(object, factor, ior); }))
+        return;
+    if (!std::isfinite(factor) || !std::isfinite(ior))
+    {
+        LOG_WARNING("setTransmission: the factor and the ior are finite numbers (nothing changed)");
+        return;
+    }
+    Glass glass;
+    glass.factor = std::clamp(factor, 0.0f, 1.0f);
+    glass.ior = std::max(ior, 1.0f);
+    (void)applyGlass(object, glass, "setTransmission");
+}
+
+void Scene::setVolume(Entity object, float thickness, Color attenuationColor, float attenuationDistance)
+{
+    if (!allowedHere("setVolume") || later(object, [object, thickness, attenuationColor, attenuationDistance](Scene &s) {
+            s.setVolume(object, thickness, attenuationColor, attenuationDistance);
+        }))
+        return;
+    if (!std::isfinite(thickness) || !std::isfinite(attenuationDistance) || !std::isfinite(attenuationColor.r) ||
+        !std::isfinite(attenuationColor.g) || !std::isfinite(attenuationColor.b))
+    {
+        LOG_WARNING("setVolume: the thickness, the colour and the distance are finite numbers (nothing changed)");
+        return;
+    }
+    Glass glass;
+    glass.volume = Glass::Volume{.thickness = std::max(thickness, 0.0f),
+                                 .color = {std::clamp(attenuationColor.r, 0.0f, 1.0f), std::clamp(attenuationColor.g, 0.0f, 1.0f),
+                                           std::clamp(attenuationColor.b, 0.0f, 1.0f)},
+                                 .distance = std::max(attenuationDistance, 0.0f)};
+    (void)applyGlass(object, glass, "setVolume");
+}
+
+void Scene::setTransmissionTexture(Entity object, const std::string &path)
+{
+    if (!allowedHere("setTransmissionTexture") || later(object, [object, path](Scene &s) { s.setTransmissionTexture(object, path); }))
+        return;
+    Glass glass;
+    glass.mask = path;
+    (void)applyGlass(object, glass, "setTransmissionTexture");
+}
+
 void Scene::removeGlow(Entity object)
 {
     if (!allowedHere("removeGlow") || later(object, [object](Scene &s) { s.removeGlow(object); }))
@@ -4976,6 +5212,24 @@ Entity Entity::setMetallic(float metallic) const
 {
     if (Scene *s = scene("setMetallic"))
         s->setMetallic(*this, metallic);
+    return *this;
+}
+Entity Entity::setTransmission(float factor, float ior) const
+{
+    if (Scene *s = scene("setTransmission"))
+        s->setTransmission(*this, factor, ior);
+    return *this;
+}
+Entity Entity::setVolume(float thickness, Color attenuationColor, float attenuationDistance) const
+{
+    if (Scene *s = scene("setVolume"))
+        s->setVolume(*this, thickness, attenuationColor, attenuationDistance);
+    return *this;
+}
+Entity Entity::setTransmissionTexture(const std::string &path) const
+{
+    if (Scene *s = scene("setTransmissionTexture"))
+        s->setTransmissionTexture(*this, path);
     return *this;
 }
 Entity Entity::setEmissiveLighting(bool lights) const

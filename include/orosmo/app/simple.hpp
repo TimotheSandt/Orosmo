@@ -96,6 +96,7 @@ namespace orosmo::renderer
 {
 class Texture;
 struct PbrMaterialDesc;
+class PbrMaterial;
 }
 namespace orosmo::core
 {
@@ -592,6 +593,26 @@ class Entity : public orosmo::scene::Entity
     // finite number : refused (logged). A model or a textured shape keeps its material's (logged).
     Entity setRoughness(float roughness) const;
     Entity setMetallic(float metallic) const;
+    // M10 bis L20 (A153 point 5) : glass. Names of glTF (KHR_materials_transmission, KHR_materials_volume, KHR_materials_ior) and
+    // of Blender's Principled BSDF (Transmission, IOR) ; Unity HDRP and Unreal say Refraction. Set on every PBR material of the object
+    // (all those of a model, of its levels of `setLod` too), as `setGlow` : what is behind it is seen through it, bent.
+    //   `factor` : how much light goes through, 0 (opaque) to 1 (clear glass) ; `ior` : index of refraction (1.5 : glass, 1.33 :
+    //   water, 1 : no bending), 1 or more. Its colour (the shape's, the material's base colour) tints what is seen.
+    // A cube, sphere or plane that is not textured gets a PBR material of its own, drawn alone, smooth (roughness 0.05, metallic 0,
+    // or those of `setRoughness` / `setMetallic` given before) : it then keeps it, `setTransmission(0)` included, and refuses
+    // `setRoughness` / `setMetallic` (as a shape of an object file with layers). A shape that contributes to the lightmaps
+    // (`setContributeGI`) : refused, as a crowd. Out of bounds : bounded ([0, 1], 1 or more) ; not finite : refused (logged).
+    Entity setTransmission(float factor, float ior = 1.5f) const;
+    // Thick glass : `thickness` (metres, in the object's own frame : 0 thin walls, no shift), and what the light loses on its way
+    // through (Beer-Lambert) : `attenuationColor` is what is left after `attenuationDistance` metres (0 : nothing lost, whatever the
+    // length). glTF's thicknessFactor, attenuationColor, attenuationDistance (KHR_materials_volume). Seen only with `setTransmission`.
+    Entity setVolume(float thickness, Color attenuationColor = {1.0f, 1.0f, 1.0f}, float attenuationDistance = 0.0f) const;
+    // A mask laid over the transmission (glTF's transmissionTexture, its red channel, multiplied by the factor) : black, opaque ;
+    // white, as `setTransmission` says. An image of the project (PNG, JPEG, KTX2 ; relative paths : from the program, then its
+    // resources), read as data (not sRGB), on the object's UV. Without `setTransmission` before, the factor becomes 1 (the mask alone
+    // decides). Empty path : the mask is taken off. A model's own transmission map (glTF) is replaced ; its thickness map, in the
+    // green channel of the same file, is no longer read (one binding for both, G1162).
+    Entity setTransmissionTexture(const std::string &path) const;
 
     // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
     // Flags : see `Shadow`. Replaces `setCastShadows`, `setStatic`, `setShadowCached` and the older `setShadow`.
@@ -1780,6 +1801,10 @@ class Scene
     // M10 L3 : see `Entity::setRoughness`.
     void setRoughness(Entity shape, float roughness);
     void setMetallic(Entity shape, float metallic);
+    // M10 bis L20 : see `Entity::setTransmission`, `setVolume`, `setTransmissionTexture`.
+    void setTransmission(Entity object, float factor, float ior = 1.5f);
+    void setVolume(Entity object, float thickness, Color attenuationColor = {1.0f, 1.0f, 1.0f}, float attenuationDistance = 0.0f);
+    void setTransmissionTexture(Entity object, const std::string &path);
 
     // ── Compute shaders (API-42, orosmo/app/simple_compute.hpp) ──
     // A compute program from the game's assets (`assets/shaders/erosion.comp` : `compute("shaders/erosion.comp")`), GLSL 450 as the
@@ -2134,6 +2159,10 @@ class Scene
     bool applyActive(Entity object, bool active); // API-34 : false for what is not a shape, a model or (API-40) a light
     // API-40 : `glow` (rgb : emission, w : 1 to replace a model's own) or none ; false for what is not a shape or a model.
     bool applyGlow(Entity object, std::optional<orosmo::core::Vec4> glow);
+    // M10 bis L20 : the glass asked for an object (`setTransmission`, `setVolume`, `setTransmissionTexture`), laid on its materials ;
+    // `call` names the setter in the messages. False : refused (logged), nothing changed.
+    struct Glass;
+    bool applyGlass(Entity object, const Glass &glass, const char *call);
     bool applyCast(Entity object, bool casts);
     bool applyStatic(Entity object, bool fixed);
     bool applyReceive(Entity object, bool receives);
@@ -2764,6 +2793,9 @@ class Game
     friend class detail::ComputeHub;
     std::shared_ptr<detail::ComputeHub> compute_;
     detail::ComputeHub *computeHub(const char *call); // made at the first use ; null (logged once) without compute on the device
+    // M10 bis L20 : a shape that shows an image of the GPU got a new material (`setTransmission`...) : the swaps of the image
+    // rebuild the new one (simple_compute.cpp).
+    void followShownMaterial(const orosmo::renderer::PbrMaterial *before, const std::shared_ptr<orosmo::renderer::PbrMaterial> &after);
     void startCompute();                         // attach : the commands of the pictures run before the scene is drawn
     void stopCompute();                          // detach : everything freed
     void releaseCompute(std::uint64_t owner);    // a scene or a monitor is left : what it made is freed

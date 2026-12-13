@@ -162,6 +162,16 @@ class AnimatedModel
     bool texturesStale() const;
     // Recrée le modèle dessinable et le skinning (même pose, même lecteur), ex. après un changement de textures ou d'ombres.
     core::Result<> rebuild();
+    // M10 bis L20 : matériaux changés sur un modèle déjà fait (verre de l'API simple, `oro::Entity::setTransmission`). `setMaterial`
+    // remplace le matériau `index` du fichier (`model().materials`) : le modèle dessinable reçoit tout de suite le nouveau
+    // (`RenderModel::setMaterial` : mêmes maillages, casters et lightmaps gardés) et une reconstruction (`rebuild`,
+    // `reloadChanged`) le garde, puisqu'il est dans `model()`. Erreurs : indice hors bornes, texture citée inconnue, texture
+    // illisible, variante non compilée ; rien n'a changé. Les maillages sans matériau gardent celui par défaut ; une foule
+    // (`CrowdRenderer`) faite avant garde les anciens (G402).
+    core::Result<> setMaterial(std::size_t index, assets::MaterialData material);
+    // Ajoute une image (fichier ou octets encodés) et sa texture au modèle, pour un `TextureRef` d'un matériau donné ensuite à
+    // `setMaterial` ; rend l'indice de la texture. Rien n'est lu avant `setMaterial`.
+    int addTexture(assets::ImageData image);
 
     SkinningPath skinningPath() const noexcept { return skinned_ ? SkinningPath::kGpu : SkinningPath::kCpu; }
     const assets::Model &model() const noexcept { return model_; }
