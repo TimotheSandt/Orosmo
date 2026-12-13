@@ -6,7 +6,7 @@
 Chaque rapport (JSON, `renderer::PerfReport`, écrit par `apps/demo/bin/<type>/<PROJECT_NAME> --perf-report FICHIER`) donne une
 ligne du tableau principal : scène, API, résolution, image (médiane et 95e centile), travail du processeur, somme des passes sur le
 GPU, dessins par image et mémoire comptée par le RHI. Plusieurs rapports d'une même configuration (même scène, même API, mêmes
-options) sont réunis : la médiane de leurs médianes. `--passes` ajoute, par rapport, le tableau des passes (temps CPU et GPU,
+options, même GPU et même pilote, même mode avec ou sans fenêtre et vsync) sont réunis : la médiane de leurs médianes. `--passes` ajoute, par rapport, le tableau des passes (temps CPU et GPU,
 médiane et 95e centile), les `--top` plus chères sur le GPU (toutes par défaut). Utilisé pour écrire `docs/PERF_BUDGETS.md`.
 """
 import argparse
@@ -31,7 +31,8 @@ def key(report):
     """Configuration d'un rapport : ce qui ne se mesure pas."""
     options = tuple(sorted(report.get("options", {}).items()))
     resolution = report["resolution"]
-    return (report["scene"], report["api"], resolution["width"], resolution["height"], options)
+    return (report["scene"], report["api"], resolution["width"], resolution["height"], report.get("headless"),
+            report.get("vsync"), report.get("device"), report.get("driver"), options)
 
 
 def category_mib(report, name):

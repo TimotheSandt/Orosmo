@@ -38,6 +38,15 @@ class PerfReport(unittest.TestCase):
         table = pr.main_table(rows)
         self.assertIn("| default | vulkan | 1920x1080 | 12.00 |", table)
 
+    def test_measurement_conditions_are_part_of_the_configuration(self):
+        # Revue de la PR #153 : vsync, mode sans fenêtre, GPU et pilote séparent les rapports ; les répétitions restent réunies.
+        base = report(10.0)
+        self.assertEqual(pr.key(base), pr.key(report(12.0)))
+        for field, value in (("vsync", True), ("headless", False), ("device", "Other GPU"), ("driver", "2")):
+            other = report(10.0)
+            other[field] = value
+            self.assertNotEqual(pr.key(base), pr.key(other), field)
+
     def test_cpu_only_reports_show_no_gpu_time(self):
         row = pr.summary([report(10.0, gpu=False)])
         self.assertIsNone(row["gpu"])
