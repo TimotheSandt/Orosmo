@@ -4,6 +4,11 @@ Jalon M14 (`WEB-01` à `WEB-05`, `docs/05-PLAN_PAR_JALONS.md`). Spécifications 
 (proposées, appliquées par défaut, à confirmer par l'auteur). Code : `site/` (voir `site/README.md`), CI :
 `.github/workflows/site.yml`.
 
+> **Mise à jour (M10 bis L17, G1214).** Le site public est maintenant déployé par **Cloudflare Pages** depuis la branche
+> `main` (`.github/workflows/site.yml`, commit `ccf66b33` ; adresse par défaut dans `site/astro.config.mjs`). Le workflow ne
+> publie plus d'image sur GHCR : la suite de cette page décrit la voie d'origine (A74), gardée pour l'image Docker, qui se
+> construit toujours en CI comme contrôle. La mise à jour de A74, G203, G204 et WEB-04 est proposée en A158.
+
 ## Vue d'ensemble
 
 ```

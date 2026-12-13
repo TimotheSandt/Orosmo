@@ -5,6 +5,8 @@ sidebar:
   order: 3
 ---
 
+import Schema from '../../../components/doc/Schema.astro';
+
 `orosmo::renderer` (couche 3) se construit sur le RHI : ressources RAII, scène, graphe de passes et plugins. Il dépend de
 `rhi`, `platform` et `core` seulement. Sources : [`src/renderer/README.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/src/renderer/README.md),
 `docs/03` §10 et §11.
@@ -42,6 +44,11 @@ Noms et types comme dans les [conventions des exemples](/demarrer/premiere-appli
 `endFrame`. Les tampons du maillage doivent donc rester valides jusque-là. Chaque dessin copie sa transformation dans sa
 propre tranche de l'image (`recordModelSlice`, bloc de 208 octets, groupe 2 avec décalage dynamique) : un maillage dessiné
 plusieurs fois dans l'image garde chaque pose.
+
+<Schema nom="image">
+  Le chemin d'une image, avec les noms de passes du graphe, ceux que donne `--perf-report`. Une passe n'existe
+  que si son effet est activé ; les effets d'écran s'exécutent dans l'ordre où ils ont été ajoutés.
+</Schema>
 
 `endFrame` déclare, dans cet ordre :
 

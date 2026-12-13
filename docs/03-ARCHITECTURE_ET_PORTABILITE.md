@@ -26,6 +26,10 @@ Un module ne dépend que des modules **du dessous**. Jamais l'inverse. Une CI le
  core         logger, erreurs, mémoire, tâches, maths, ressources, sérialisation
 ```
 
+Schéma de l'état actuel (M10 bis L17 : `audio` au niveau 1, `world` archivé, `apps/` réduit à la démo) : [`site/src/assets/schemas/couches.svg`](../site/src/assets/schemas/couches.svg), aussi sur la page « Couches et modules » du site.
+
+![Couches et modules d'Orosmo](../site/src/assets/schemas/couches.svg)
+
 Notes :
 - `world` ne dépend **pas** de `renderer` : la génération fonctionne sans GPU (mode ligne de commande, simulation). Les calculs sur GPU passent par `rhi` (compute) et sont isolés dans `world/gpu/`.
 - `ui` produit des listes de dessin ; le plugin `renderer2d` les affiche.

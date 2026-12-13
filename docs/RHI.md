@@ -2,6 +2,10 @@
 
 Guide d'ensemble (état de fin de M2). Détails : [`src/rhi/README.md`](../src/rhi/README.md), [`src/renderer/README.md`](../src/renderer/README.md), architecture : [`03-ARCHITECTURE_ET_PORTABILITE.md`](03-ARCHITECTURE_ET_PORTABILITE.md).
 
+![Le RHI et ses backends : du renderer au pilote](../site/src/assets/schemas/rhi.svg)
+
+Schéma à jour (M10 bis L17) ; le bloc ci-dessous décrit la fin de M2.
+
 ## Les couches
 
 ```

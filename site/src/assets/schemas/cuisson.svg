@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="sch" viewBox="0 0 760 640" role="img" aria-labelledby="sch-cuisson-t sch-cuisson-d">
+<title id="sch-cuisson-t">La cuisson de l'éclairage : sondes et lightmaps</title>
+<desc id="sch-cuisson-d">Le programme lancé avec --bake-lighting, ou orosmo bake, cuit chaque scène qui déclare un fichier. Entrées : les lumières Baked et Mixed, les objets qui contribuent avec leurs UV2. Deux chemins : les sondes (GiBake capte la grille sur le GPU en plusieurs rebonds, puis addDirectLight ajoute le direct sur le processeur) et les lightmaps (atlas, G-buffer de texels, traceur de rayons sur le processeur par défaut ou sur le GPU, débruitage et dilatation sur le processeur). Les deux vont dans un seul fichier .oglight. Au chargement, les sondes sont lues sans capture et les lightmaps par LightmapFeature ; une scène qui a changé retombe sur les sondes.</desc>
+<style>
+svg.sch{--k-bg:#FFFDF9;--k-surface:#F3EADD;--k-text:#2B2118;--k-muted:#66533F;--k-line:#8F7A64;--k-filet:#E3D5C3;--k-accent:#A8401F;--k-second:#3F6B4F;--k-partiel:#7A5200;--k-cote:#3E5A8C}
+@media (prefers-color-scheme:dark){svg.sch{--k-bg:#24211F;--k-surface:#2B2825;--k-text:#EFE8E0;--k-muted:#BDB2A6;--k-line:#8A8075;--k-filet:#3A3632;--k-accent:#EE9A68;--k-second:#9CCBA9;--k-partiel:#E8C07C;--k-cote:#A9BEEA}}
+.sch .fond{fill:var(--k-bg);stroke:var(--k-filet)}
+.sch .bande{fill:none;stroke:var(--k-filet);stroke-width:1}
+.sch .boite{fill:var(--k-surface);stroke:var(--k-line);stroke-width:1}
+.sch .vide{fill:none;stroke:var(--k-line);stroke-width:1;stroke-dasharray:4 3}
+.sch text{fill:var(--k-text);font-family:'Atkinson Hyperlegible Next','Atkinson Hyperlegible',system-ui,sans-serif;font-size:13px}
+.sch .b{font-weight:700}
+.sch .m{fill:var(--k-muted)}
+.sch .p{font-size:12px}
+.sch .c{font-family:'JetBrains Mono',ui-monospace,'DejaVu Sans Mono',monospace;font-size:12px}
+.sch .fl{stroke:var(--k-line);stroke-width:1.5;fill:none}
+.sch .pointe{fill:var(--k-line)}
+.sch .g-jeu{fill:var(--k-accent)}
+.sch .g-moteur{fill:var(--k-second)}
+.sch .g-gpu{fill:var(--k-cote)}
+.sch .g-sys{fill:var(--k-partiel)}
+</style>
+<defs><marker id="sch-cuisson-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="pointe" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<rect class="fond" x="0.5" y="0.5" width="759" height="639" rx="8"/>
+<text class="b" x="20" y="28">Cuire l'éclairage d'une scène, puis le relire</text>
+<text class="m p" x="744" y="28" text-anchor="end">bord vert : processeur · bord terre cuite : GPU</text>
+
+<!-- Lancer -->
+<text class="b" x="20" y="62">Lancer</text>
+<rect class="boite" x="120" y="44" width="300" height="28" rx="4"/><text x="132" y="63"><tspan class="c">--bake-lighting</tspan> (ou <tspan class="c">--bake-scene NOM</tspan>)</text>
+<rect class="boite" x="432" y="44" width="148" height="28" rx="4"/><text class="c" x="444" y="63">orosmo bake</text>
+<text class="m p" x="592" y="56">une scène par lancement,</text><text class="m p" x="592" y="70">puis le programme quitte</text>
+
+<!-- Entrées -->
+<text class="b" x="20" y="104">Entrées</text>
+<rect class="boite" x="120" y="86" width="300" height="44" rx="4"/><text x="132" y="104">lumières <tspan class="c">Baked</tspan> (tout) et <tspan class="c">Mixed</tspan></text><text class="m p" x="132" y="121">(rebonds seuls) ; <tspan class="c">Realtime</tspan> ne cuit rien</text>
+<rect class="boite" x="432" y="86" width="316" height="44" rx="4"/><text x="444" y="104">objets qui contribuent (<tspan class="c">setContributeGI</tspan>)</text><text class="m p" x="444" y="121">fixes, avec leurs UV2 (xatlas, glTF, MeshBuilder)</text>
+<path class="fl" d="M156 130 V158" marker-end="url(#sch-cuisson-f)"/><path class="fl" d="M530 130 V158" marker-end="url(#sch-cuisson-f)"/>
+
+<!-- Chemin des sondes -->
+<rect class="bande" x="12" y="160" width="300" height="244" rx="6"/>
+<text class="b" x="24" y="182">Sondes (grille d'irradiance)</text>
+<rect class="boite" x="24" y="194" width="276" height="56" rx="4"/><rect class="g-jeu" x="24" y="194" width="6" height="56" rx="2"/>
+<text class="c" x="40" y="213">GiBake</text><text class="m p" x="40" y="229">captures sur le GPU, une passe</text><text class="m p" x="40" y="243">par rebond (<tspan class="c">bounces</tspan>)</text>
+<path class="fl" d="M162 250 V266" marker-end="url(#sch-cuisson-f)"/>
+<rect class="boite" x="24" y="268" width="276" height="56" rx="4"/><rect class="g-moteur" x="24" y="268" width="6" height="56" rx="2"/>
+<text class="c" x="40" y="287">addDirectLight</text><text class="m p" x="40" y="303">direct des lumières Baked, en</text><text class="m p" x="40" y="317">harmoniques sphériques</text>
+<path class="fl" d="M162 324 V340" marker-end="url(#sch-cuisson-f)"/>
+<rect class="vide" x="24" y="342" width="276" height="48" rx="4"/>
+<text x="40" y="361">sections <tspan class="c">OGIV</tspan> (volumes)</text><text x="40" y="379">et <tspan class="c">OGIR</tspan> (sondes de reflet)</text>
+
+<!-- Chemin des lightmaps -->
+<rect class="bande" x="324" y="160" width="424" height="324" rx="6"/>
+<text class="b" x="336" y="182">Lightmaps (<tspan class="c">bakeLightmaps</tspan>)</text>
+<rect class="boite" x="336" y="194" width="196" height="56" rx="4"/><rect class="g-moteur" x="336" y="194" width="6" height="56" rx="2"/>
+<text class="c" x="352" y="213">buildLightmapAtlas</text><text class="m p" x="352" y="229">un carré par objet,</text><text class="m p" x="352" y="243">rangé dans des pages</text>
+<path class="fl" d="M532 222 H546" marker-end="url(#sch-cuisson-f)"/>
+<rect class="boite" x="548" y="194" width="188" height="56" rx="4"/><rect class="g-moteur" x="548" y="194" width="6" height="56" rx="2"/>
+<text class="c" x="564" y="213">rasterize…GBuffer</text><text class="m p" x="564" y="229">un point par texel :</text><text class="m p" x="564" y="243">position, normale</text>
+<path class="fl" d="M642 250 V258 H536 V270" marker-end="url(#sch-cuisson-f)"/>
+<text class="m p" x="336" y="266">traceur (<tspan class="c">lightmapper</tspan>) :</text>
+<rect class="boite" x="336" y="272" width="196" height="64" rx="4"/><rect class="g-moteur" x="336" y="272" width="6" height="64" rx="2"/>
+<text class="c" x="352" y="291">CpuLightmapTracer</text><text class="m p" x="352" y="307">par défaut (<tspan class="c">kCpu</tspan>), mêmes</text><text class="m p" x="352" y="321">octets sur toute machine</text>
+<rect class="boite" x="560" y="272" width="176" height="64" rx="4"/><rect class="g-jeu" x="560" y="272" width="6" height="64" rx="2"/>
+<text class="c" x="576" y="291">GpuLightmapTracer</text><text class="m p" x="576" y="307">ray queries ou BVH</text><text class="m p" x="576" y="321">logicielle (<tspan class="c">kGpu</tspan>)</text>
+<text class="m p" x="546" y="308" text-anchor="middle">ou</text>
+<path class="fl" d="M434 336 V352" marker-end="url(#sch-cuisson-f)"/><path class="fl" d="M648 336 V344 H440 V352" marker-end="url(#sch-cuisson-f)"/>
+<rect class="boite" x="336" y="354" width="400" height="44" rx="4"/><rect class="g-moteur" x="336" y="354" width="6" height="44" rx="2"/>
+<text class="c" x="352" y="372">finishLightmap</text><text class="m p" x="352" y="389">débruite l'indirect (le direct reste net), puis dilate les bords</text>
+<path class="fl" d="M536 398 V414" marker-end="url(#sch-cuisson-f)"/>
+<rect class="vide" x="336" y="416" width="400" height="56" rx="4"/>
+<text x="352" y="436">pages RGBA16F : sections <tspan class="c">LMPG</tspan>, <tspan class="c">LMOB</tspan></text><text x="352" y="455">et <tspan class="c">SCNH</tspan> (empreinte de la scène cuite)</text>
+
+<!-- Fichier -->
+<path class="fl" d="M162 390 V506" marker-end="url(#sch-cuisson-f)"/><path class="fl" d="M536 472 V506" marker-end="url(#sch-cuisson-f)"/>
+<rect class="boite" x="12" y="508" width="736" height="36" rx="4"/><rect class="g-sys" x="12" y="508" width="6" height="36" rx="2"/>
+<text x="28" y="531">un fichier par scène : <tspan class="c">Scene::bakedLighting("salle.oglight")</tspan>, format « OGBL » (docs/FORMATS.md)</text>
+
+<!-- Chargement -->
+<path class="fl" d="M162 544 V562" marker-end="url(#sch-cuisson-f)"/><path class="fl" d="M536 544 V562" marker-end="url(#sch-cuisson-f)"/>
+<rect class="boite" x="12" y="564" width="300" height="60" rx="4"/>
+<text class="c" x="24" y="583">applyBakedLighting</text><text class="m p" x="24" y="599">les sondes sont lues telles quelles : ni</text><text class="m p" x="24" y="613">capture, ni shader de calcul nécessaire</text>
+<rect class="boite" x="324" y="564" width="424" height="60" rx="4"/>
+<text class="c" x="336" y="583">applyLightmaps → LightmapFeature</text><text class="m p" x="336" y="599">variante OROSMO_LIGHTMAP par dessin ; si la scène a changé</text><text class="m p" x="336" y="613">(empreinte SCNH), un avertissement et les objets lisent les sondes</text>
+</svg>

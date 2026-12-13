@@ -20,7 +20,8 @@ apps/demo/bin/release/Orosmo --headless --size 1920x1080 --api vulkan --shadows 
 python3 tools/perf_report.py /tmp/perf.json --passes      # le même en tableaux Markdown
 ```
 
-`Orosmo` est le `PROJECT_NAME` de `apps/demo/config.local.mk`. La démo rend 600 images (`--perf-frames N` pour un autre nombre),
+`Orosmo` est le `PROJECT_NAME` de `apps/demo/config.local.mk`, un fichier local que git ignore ; dans un clone propre, sans lui,
+le binaire release porte le nom du modèle de projet : `apps/demo/bin/release/{{PROJECT_NAME}}` (G1213). La démo rend 600 images (`--perf-frames N` pour un autre nombre),
 ne compte pas le premier quart (préchauffage : compilation des pipelines, premiers envois), écrit le fichier et quitte.
 
 Dans un jeu qui passe par `app::Application` (ou l'API simple), l'option est la même :

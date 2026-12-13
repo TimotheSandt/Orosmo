@@ -6,6 +6,8 @@ sidebar:
   label: Éclairage précalculé
 ---
 
+import Schema from '../../../../components/doc/Schema.astro';
+
 Les noms des variables (`device`, `renderer`…) et les chemins de ressources des extraits sont expliqués dans les [conventions des exemples](/demarrer/premiere-application/#conventions-des-exemples).
 
 L'[éclairage global par sondes](/guides/rendu-3d/eclairage-global/) recalcule la lumière en continu. Quand la scène et ses
@@ -349,6 +351,11 @@ Avec la façade `Application`, rien à écrire de plus : `bakeLighting` cuit aus
 `loadBakedLighting` les applique ; `app.setLightmapSettings(réglages)` choisit la qualité.
 
 ## Comment ça marche
+
+<Schema nom="cuisson">
+  Les deux chemins de la cuisson, sondes et lightmaps, vers un seul fichier `.oglight` par scène, puis la relecture. Le traceur
+  des lightmaps tourne sur le processeur par défaut ; `lightmapper = kGpu` le fait tourner sur la carte graphique.
+</Schema>
 
 - **Rebonds** : la grille est capturée `bounces` fois en entier (4 par défaut), sans hystérésis ; chaque passe voit la grille de
   la passe d'avant, donc ajoute un rebond. Puis chaque sonde de reflet est capturée une fois sous la grille finale.

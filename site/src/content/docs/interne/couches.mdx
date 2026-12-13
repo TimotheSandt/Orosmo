@@ -5,11 +5,18 @@ sidebar:
   order: 1
 ---
 
+import Schema from '../../../components/doc/Schema.astro';
+
 Le moteur est découpé en modules rangés en couches. Un module ne dépend que des modules de couche inférieure ; un
 contrôle automatique (`make check`) refuse le reste. Sources : `docs/03-ARCHITECTURE_ET_PORTABILITE.md` §1, §2, §7, §8 et
 [`tools/layers.json`](https://github.com/TimotheSandt/Orosmo/blob/dev/tools/layers.json).
 
 ## La règle de dépendance
+
+<Schema nom="couches">
+  Les niveaux de `tools/layers.json`, du haut vers le bas. Une flèche ne descend jamais vers le haut : `make check` refuse
+  une inclusion vers un niveau supérieur.
+</Schema>
 
 Niveaux de `tools/layers.json`, du bas vers le haut. Un fichier n'inclut que des fichiers de son niveau ou d'un niveau
 inférieur.

@@ -248,7 +248,8 @@ l'échelle 1, le TAAU tourne encore et sert alors d'anticrénelage temporel à l
 - Le SMAA est le SMAA 1x complet de Jimenez et al. (diagonales, coins, seuil guidé par la profondeur), calculé sans les tables
   précalculées de la référence ; les modes T2x, S2x et 4x n'existent pas. Une arête exactement à 45° est mélangée à 25 %
   (dégradé plus doux) comme dans la référence ; une arête proche de 45° (40°, 50°) est nettement plus juste qu'avant.
-- Pas de MSAA : le RHI n'a pas encore de cibles multi-échantillons.
+- Pas de MSAA (*multisample anti-aliasing*), et il n'est pas prévu : le RHI n'a pas de cibles multi-échantillons, et le TAA
+  et le SMAA couvrent l'anticrénelage (limite justifiée, G159).
 - Le TAA n'utilise pas de filtre Catmull-Rom et ne retire pas le jitter de l'image courante ; les objets sans vecteurs de
   mouvement peuvent laisser une traînée.
 - FSR1 est porté en version 32 bits, en shaders de fragments (pas de variante 16 bits ni compute, G1080) ; il attend une image
