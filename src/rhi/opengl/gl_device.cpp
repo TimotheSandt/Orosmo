@@ -8,6 +8,7 @@
 #include <GLFW/glfw3.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdlib>
 #include <cstring>
 #include <limits>
@@ -1192,6 +1193,10 @@ bool hasWord(std::string_view text, std::string_view word)
     return false;
 }
 
+// Mots qui, apportés par une macro, peuvent changer le sens d'une déclaration de stockage.
+constexpr std::array<std::string_view, 10> kStorageWords{"buffer", "atomic_uint", "uniform", "readonly", "writeonly",
+                                                         "coherent", "volatile", "restrict", "layout", "shared"};
+
 // imageND, imageCube, imageBuffer… et leurs formes entières (iimage…, uimage…).
 bool imageType(std::string_view word)
 {
@@ -1213,13 +1218,20 @@ bool glslMayWriteStorage(std::string_view source)
         const char c = text[i];
         if (c == ';' || c == '{' || c == '}' || c == '#')
         {
-            if (c == '#') // directive : jusqu'à la fin de la ligne, hors déclaration ; une macro qui déclare du stockage : écriture
+            if (c == '#') // directive : jusqu'à la fin de la ligne (suites `\` comprises), hors déclaration
             {
                 const std::size_t lineStart = i;
-                while (i < text.size() && text[i] != '\n')
+                while (i < text.size() && (text[i] != '\n' || text[i - 1] == '\\' || (text[i - 1] == '\r' && i >= 2 && text[i - 2] == '\\')))
                     ++i;
                 const std::string_view line(text.data() + lineStart, i - lineStart);
-                if (hasWord(line, "define") && (hasWord(line, "buffer") || hasWord(line, "atomic_uint") || line.find("image") != std::string_view::npos))
+                // Une macro peut apporter un mot de stockage que la déclaration ne montre pas (`#define U uniform`, `a ## b`) et un
+                // `#include` laissé au pilote, un texte qu'on ne lit pas : dans le doute, écriture. Les sources du moteur passent
+                // par SPIRV-Cross (macros déjà développées) : seules les constantes de spécialisation y restent en `#define`.
+                if (hasWord(line, "include"))
+                    return true;
+                if (hasWord(line, "define") &&
+                    (line.find("##") != std::string_view::npos || line.find("image") != std::string_view::npos ||
+                     std::ranges::any_of(kStorageWords, [&](std::string_view w) { return hasWord(line, w); })))
                     return true;
             }
             declarationStart = ++i;
