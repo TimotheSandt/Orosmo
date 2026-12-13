@@ -64,7 +64,7 @@ valeurs mesurées (un `diff` montre ce qui a bougé). Extrait :
     {"name": "scene",        "cpuMs": {"median": 0.14, "...": "..."}, "gpuMs": {"median": 0.65, "...": "..."}}
   ],
   "passesTotal": {"cpuMedianMs": 0.25, "gpuMedianMs": 1.09},
-  "memory": {"totalBytes": 166000000, "allocations": 41,
+  "memory": {"totalBytes": 166000000, "allocations": 41, "peakTotalBytes": 171000000,
              "categories": [{"name": "buffer", "bytes": 0, "allocations": 0, "peakBytes": 0}, "..."],
              "heaps": [{"size": 0, "budget": 0, "usage": 0, "deviceLocal": true}]}
 }
@@ -78,7 +78,7 @@ valeurs mesurées (un `diff` montre ce qui a bougé). Extrait :
 | `passes[].cpuMs` | Temps processeur d'enregistrement de la passe (`RenderGraph::lastPassTimings`). |
 | `options` | Réglages du lancement qui changent le coût d'une image ; `framesInFlight` en tête, lu sur le périphérique (la valeur effective). |
 | `passes[].gpuMs` | Temps GPU de la passe, par horodatages (*timestamp queries*) ; `null` sans minuteries GPU. Chaque mesure arrive quelques images après sa passe et reste rattachée à l'image qui l'a produite : celles des images de mise en route ne comptent pas, celles des dernières images sont lues à l'écriture. |
-| `memory` | Mémoire tenue par le RHI à la fin, par catégorie, et budgets du pilote quand il les donne (voir plus bas). |
+| `memory` | Mémoire tenue par le RHI à la fin, par catégorie, et budgets du pilote quand il les donne (voir plus bas). `peakTotalBytes` : le plus haut total atteint pendant le lancement (*peak total*, depuis M10 bis L20 ; un rapport plus ancien ne l'a pas, le format reste en version 1). |
 
 Chaque statistique donne la **médiane** (le cas typique) et le **95e centile** (*p95* : les à-coups), plus min, max et moyenne.
 
@@ -91,7 +91,12 @@ for (std::size_t i = 0; i < rhi::kMemoryCategoryCount; ++i)
     const auto category = static_cast<rhi::MemoryCategory>(i);
     LOG_INFO(rhi::toString(category), " : ", mem[category].bytes, " octets, pic ", mem[category].peakBytes);
 }
+LOG_INFO("total : ", mem.totalBytes(), " octets, pic du total ", mem.peakTotalBytes);
 ```
+
+Le **pic du total** (`peakTotalBytes`) n'est pas la somme des pics des catégories : les textures peuvent culminer au
+chargement et les cibles de rendu plus tard, au changement de résolution. Pour savoir combien de mémoire il faut au plus,
+c'est lui qu'on lit.
 
 | Catégorie | Ce qui y entre |
 | --- | --- |

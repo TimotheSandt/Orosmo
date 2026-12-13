@@ -182,6 +182,10 @@ encoder->buildAccelerationStructure(*tlas);           // puis kUpdate après un 
 `kDepthStencil`, backbuffer hors écran compris), `staging` (tampons de transfert internes du backend : anneau de 4 Mio de Vulkan,
 copies d'envoi), `accelerationStructure` (BLAS, TLAS, leurs scratch et tampons d'instances ; Vulkan seulement). Pour chacune :
 `bytes`, `allocations` et `peakBytes` (le plus haut atteint depuis la création), plus `totalBytes()` et `totalAllocations()`.
+**M10 bis L20** : `peakTotalBytes`, le pic du total (*peak total*) : le plus haut `totalBytes()` atteint depuis la création,
+suivi par `detail::MemoryLedger` à chaque création (Vulkan, OpenGL ; un nouveau backend passe par le même compte). Ce n'est pas
+la somme des `peakBytes` (les pics des catégories ne tombent pas au même moment) : `somme des peakBytes >= peakTotalBytes >=
+totalBytes()`. Le rapport `--perf-report` l'écrit (`memory.peakTotalBytes`).
 
 ```cpp
 const rhi::MemoryStats mem = device.memoryStats();

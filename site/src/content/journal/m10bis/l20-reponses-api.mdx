@@ -1,0 +1,123 @@
+---
+title: "M10 bis · L20 : réponses de l'auteur sur l'API"
+description: "Lot L20 du jalon M10 bis : le verre dans l'API simple (transmission, volume, masque), le choix du lightmapper sans renderer::, le pic du total de la mémoire dans --perf-report, un receveur de transparents à la place d'une recherche de classe."
+jalon: M10 bis
+lot: L20
+libelle: "L20 · Réponses sur l'API"
+ordre: 20
+etat: en cours
+maj: 2026-12-12
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import verreAvant from '../../../assets/journal/m10bis/l20-api-avant.webp';
+import verreApres from '../../../assets/journal/m10bis/l20-api-verre.webp';
+import teinteApres from '../../../assets/journal/m10bis/l20-api-teinte.webp';
+import masqueApres from '../../../assets/journal/m10bis/l20-api-masque.webp';
+
+Lot en cours (`feat/M10bis-L20-reponses-api`, depuis `milestone/M10bis`). L'auteur a répondu le 2026-12-12 aux questions
+des lots L9, L14, L15 et L16 (A153, A155, A156, A157) ; ce lot applique ses réponses. Rien ne change sans les nouveaux
+appels ; le seul changement interne qui touche toutes les images, le receveur de transparents, donne les mêmes octets
+que le code d'avant.
+
+## Ce qui change
+
+- **Le verre dans l'API simple.** Le [lot L9](/journal/m10bis/l9-transmission/) savait dessiner le verre, mais seulement
+  depuis un glTF ou un fichier d'objet. Trois appels le donnent maintenant à n'importe quelle forme ou modèle :
+  `setTransmission(facteur, ior)` (*transmission*, *IOR*), `setVolume(épaisseur, couleur, distance)` (*thickness*,
+  *attenuation color*, *attenuation distance* ; 0 = pas d'absorption) et `setTransmissionTexture(chemin)`, un **masque**
+  (*transmission texture*) dont le canal rouge dit où l'objet est transparent (blanc) ou opaque (noir). Les noms sont ceux
+  de glTF et de Blender. Le réglage vaut pour tous les matériaux PBR de l'objet : toutes les pièces d'un modèle, ses niveaux
+  de détail déjà donnés.
+- **Le choix du lightmapper sans `renderer::`.** `game.setLightmapper(oro::Lightmapper::Gpu)` choisit le traceur des
+  lightmaps (*lightmapper*, comme dans Unity) : `Cpu`, `Gpu` (le traceur du [lot L14](/journal/m10bis/l14-lightmaps-gpu/))
+  ou `Auto`. Le choix tient même si `enableBakedLighting` est appelé après.
+- **Le pic du total de la mémoire** (*peak total*). Le [lot L15](/journal/m10bis/l15-performance/) suivait un pic par
+  catégorie (tampons, textures, cibles…) ; leur somme surestime le vrai pic, car ces pics n'arrivent pas au même moment.
+  Le RHI suit maintenant le plus haut total atteint (`MemoryStats::peakTotalBytes`, Vulkan et OpenGL), écrit dans le
+  rapport `--perf-report` (clé `memory.peakTotalBytes`, format inchangé) et affiché par `tools/perf_report.py` (colonne
+  « Pic »).
+- **Un receveur de transparents** (*transparent receiver*). `SceneRenderer` cherchait le plugin de transparence par
+  `dynamic_cast<TransparentFeature*>`. Il demande maintenant à chaque plugin s'il reçoit les transparents
+  (`RenderFeature::receivesTransparents()`, faux par défaut) et confie le maillage au premier qui répond oui
+  (`receiveTransparent`). Un plugin écrit hors du moteur peut ainsi prendre cette place ; l'image est la même, à l'octet (comparée dans le même binaire).
+- **Deux réglages lus par un test** : `SceneRenderSystem::emissiveLightBudget` et `Application::simulationPaused`, que le
+  lot L16 avait trouvés sans appelant, sont gardés et testés.
+
+## Comment s'en servir
+
+```cpp
+// dans Scene::start()
+sphere({.position = {0, 0.5f, 0}, .color = Color::white})
+    .setTransmission(1.0f)                         // verre clair, ior 1,5
+    .setVolume(0.6f, {0.2f, 0.9f, 0.3f}, 0.3f);    // teinté vert, plus sombre là où il est épais
+model("bouteille.glb").setTransmission(1.0f).setTransmissionTexture("etiquette_masque.png"); // l'étiquette reste opaque
+
+// dans main, avant game.run()
+game.setLightmapper(Lightmapper::Gpu);
+```
+
+Guides : [API simple](/guides/application/api-simple/#verre--transmission-et-volume-m10-bis-l20),
+[Matériaux PBR](/guides/rendu-3d/materiaux-pbr/#transmission-et-volume-verre),
+[Rapport de performance](/guides/noyau/rapport-de-performance/).
+
+## Avant et après
+
+Image brute du moteur (Vulkan, 384 × 384), écrite par le test « M10bis-L20 pictures of the glass of the simple API… » :
+un sol rayé (fichier d'objet texturé), une sphère blanche de l'API simple posée au-dessus, un soleil et une lumière
+ambiante. Seul l'appel sur la sphère change d'une image à l'autre.
+
+<Comparaison
+  avant={verreAvant}
+  apres={verreApres}
+  altAvant="Un sol à rayures orange et bleu nuit et, au-dessus, une sphère blanche opaque."
+  altApres="La même sphère après setTransmission(1) : on voit les rayures du sol à travers elle, agrandies et déviées, avec un petit reflet du soleil."
+  avantNom="sphere(...)"
+  apresNom="setTransmission(1)"
+>
+  Une ligne de code : la sphère ordinaire devient une sphère de verre (ior 1,5, rugosité 0,05).
+</Comparaison>
+
+<Comparaison
+  avant={verreApres}
+  apres={teinteApres}
+  altAvant="La sphère de verre clair au-dessus du sol rayé."
+  altApres="La même sphère avec un volume teinté : les rayures vues à travers elle sont vertes et sombres."
+  avantNom="Verre clair"
+  apresNom="setVolume(0.6, vert, 0.3)"
+>
+  `setTransmission(1.0f, 1.3f).setVolume(0.6f, {0.2f, 0.9f, 0.3f}, 0.3f)` : épaisseur et absorption ; la lumière qui
+  traverse le verre se teinte de vert, d'autant plus que le verre est épais.
+</Comparaison>
+
+<Comparaison
+  avant={verreApres}
+  apres={masqueApres}
+  altAvant="La sphère de verre clair au-dessus du sol rayé."
+  altApres="La même sphère avec un masque à bandes : une large bande blanche opaque fait le tour de la sphère, le haut et le bas restent en verre."
+  avantNom="Verre clair"
+  apresNom="setTransmissionTexture"
+>
+  Un masque à bandes horizontales (canal rouge blanc ou noir, sur les UV de la sphère) : le verre ne laisse passer la
+  lumière que là où le masque est blanc ; ailleurs la sphère reste blanche et opaque.
+</Comparaison>
+
+## Comment c'est vérifié
+
+- Une sphère réglée par l'API simple et la même sphère réglée par un fichier d'objet (`transmission`, `volume`, `ior`)
+  donnent la même image, à 1 / 255 près ; de même pour un modèle glTF et son fichier d'objet de verre.
+- Un masque blanc donne l'image du verre sans masque, un masque noir celle de l'objet opaque ; une transmission de 0 et
+  un masque retiré reviennent en arrière ; les valeurs non finies et les objets d'une autre scène sont refusés (journal).
+- Le receveur de transparents : dans le même binaire, le dépôt par l'interface et le dépôt direct d'avant donnent les
+  mêmes octets ; un plugin écrit dans le test reçoit les maillages à la place de `TransparentFeature` quand il est
+  enregistré avant lui.
+- Le pic du total est comparé à la somme des pics des catégories sur une séquence d'allocations où elles diffèrent
+  (OpenGL et Vulkan).
+
+## Limites
+
+- Une forme ordinaire qui devient verre passe en matériau PBR pour de bon, et une forme qui contribue aux lightmaps
+  (`setContributeGI(true)`) refuse le verre (G1220, G1221).
+- Un niveau de détail donné après `setTransmission` reste opaque ; le masque d'un modèle remplace sa carte de
+  transmission glTF (G1222, G1224).
+- Les noms et ces choix sont proposés à l'auteur (A159) ; le reste des limites du verre est celui du lot L9.

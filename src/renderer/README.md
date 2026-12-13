@@ -1597,9 +1597,21 @@ les passes, les programmes et les octets sont ceux d'avant (aucune texture allou
   approximation de Karis) ; la base diffuse est multipliée par `1 − t`. Les ombres (`orosmoLightShadow`) gardent leur appel unique.
   Références CPU de même nom : `transmission.hpp` (`transmissionRay`, `transmissionLod`, `transmissionUv`, `volumeAttenuation`,
   `transmissionEnvBrdf`).
-- **OIT** (G1101) : en mode `kWeightedBlended`, un maillage `drawMesh` à matériau PBR `kBlend` / `kPremultiplied` est confié à la
-  première `TransparentFeature` du renderer (variantes `OROSMO_OIT` 1, 2, 3 de `mesh_pbr.frag`, `SceneRenderer::pbrProgram`) ; en mode
-  trié, ou sans `TransparentFeature`, rien ne change. Les verres restent dans la passe `transmission` (G1165).
+- **OIT** (G1101) : en mode `kWeightedBlended`, un maillage `drawMesh` à matériau PBR `kBlend` / `kPremultiplied` est confié au
+  premier plugin enregistré qui est un **receveur de transparents** (*transparent receiver*, M10 bis L20, A153 point 4 :
+  `RenderFeature::receivesTransparents()` vrai, puis `RenderFeature::receiveTransparent(scene, mesh, mode)`), aujourd'hui
+  `TransparentFeature` (variantes `OROSMO_OIT` 1, 2, 3 de `mesh_pbr.frag`, `SceneRenderer::pbrProgram`) ; le renderer ne connaît
+  plus la classe du plugin (plus de `dynamic_cast`). En mode trié, ou sans receveur, rien ne change. Les verres restent dans la
+  passe `transmission` (G1165). Un plugin à soi peut recevoir ces maillages :
+
+  ```cpp
+  struct MyTransparents final : renderer::RenderFeature
+  {
+      bool receivesTransparents() const noexcept override { return true; }
+      core::Result<> receiveTransparent(renderer::SceneRenderer &scene, renderer::Mesh &mesh, renderer::BlendMode mode) override;
+      // name(), declarePasses()...
+  };
+  ```
 - **Assets** : `RenderModel` (`pbrMaterialDesc`) lit transmission, volume et ior du glTF et des fichiers d'objet ; formes de l'API
   simple (`spawnLayeredShape`). Les foules retirent les bits (G1164).
 

@@ -1040,6 +1040,33 @@ void start() override
 - Ce sont des réflexions **écran** : seul ce qui est à l'image est reflété. Ce qui est hors du cadre, derrière la caméra ou caché
   derrière un autre objet n'apparaît pas, et le reflet s'efface près des bords de l'image.
 
+## Verre : transmission et volume (M10 bis L20)
+
+```cpp
+void start() override
+{
+    plane({.size = {6, 1, 6}, .texture = "carrelage.png"});
+    sphere({.position = {0, 0.5f, 0}, .color = Color::white}).setTransmission(1.0f);   // une bille de verre clair
+    sphere({.position = {1.5f, 0.5f, 0}, .color = Color::white})
+        .setTransmission(1.0f, 1.33f)                       // de l'eau : indice de réfraction 1,33
+        .setVolume(0.8f, {0.2f, 0.9f, 0.3f}, 0.3f);         // épaisse, et verte après 30 cm de traversée
+    model("bouteille.glb").setTransmission(0.9f).setTransmissionTexture("etiquette_masque.png");
+}
+```
+
+- `setTransmission(facteur, ior = 1.5)` (*transmission*, *IOR* : les mots de glTF et de Blender) : la part de lumière qui
+  **traverse** l'objet, de 0 (opaque) à 1 (verre clair), et son **indice de réfraction** (1,5 le verre, 1,33 l'eau, 1 : rien ne
+  se tord). Ce qui est derrière se voit à travers, décalé et teinté par la couleur de l'objet ; plus la surface est rugueuse,
+  plus c'est flou (verre dépoli : `setRoughness` avant).
+- `setVolume(épaisseur, couleur, distance)` (*thickness*, *attenuation color*, *attenuation distance*) : un verre **épais**
+  décale davantage l'image ; la lumière garde `couleur` après `distance` mètres de traversée (0 : elle ne perd rien).
+- `setTransmissionTexture("masque.png")` pose un **masque** par-dessus (*transmissionTexture* de glTF, son canal rouge) : noir,
+  opaque ; blanc, transmissif. Sans `setTransmission` avant, le facteur devient 1 ; `setTransmissionTexture("")` le retire.
+- Valable pour les cubes, sphères, plans et modèles (tous leurs matériaux). Une forme sans texture devient une forme PBR dessinée
+  seule (un appel de dessin de plus), lisse sauf `setRoughness` donné avant, et le reste. Le verre est dessiné après les objets
+  opaques : un verre derrière un autre verre ne se voit pas à travers lui. Détail :
+  [Transmission et volume](/guides/rendu-3d/materiaux-pbr/#transmission-et-volume-verre).
+
 ## Éclairage global (M10 L6)
 
 ```cpp
@@ -1095,6 +1122,9 @@ void start() override
 - Une lumière `Baked` ou `Mixed` qui suit toujours le même chemin (M10 L7d) : `lampe.setBakedPath({p0, p1, p2}, 5)` la cuit
   à 5 endroits (un fichier par keyframe), puis `lampe.setPathPosition(t)` (t de 0 à 1, aller et retour) la pose et mélange
   les deux cuissons voisines.
+- Qui cuit les lightmaps (M10 bis L20) : `game.setLightmapper(Lightmapper::Gpu)` (*Lightmapper* d'Unity) cuit sur la carte
+  graphique, plus vite, `Lightmapper::Auto` prend le GPU s'il peut ; `Lightmapper::Cpu` (le défaut) sur le processeur. Sans ce
+  qu'il faut sur le GPU, la cuisson se fait sur le CPU avec un message. `--lightmapper cpu|gpu|auto` l'emporte.
 - Fichier absent : un message, et la scène comme sans lui. Sans `enableBakedLighting`, rien ne change. Détail :
   [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/).
 
