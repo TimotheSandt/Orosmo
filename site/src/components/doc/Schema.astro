@@ -29,6 +29,8 @@ if (!svg) throw new Error(`Schéma inconnu : ${nom} (src/assets/schemas/${nom}.s
     --k-bg: #fffdf9; --k-surface: #f3eadd; --k-text: #2b2118; --k-muted: #66533f; --k-line: #8f7a64; --k-filet: #e3d5c3;
     --k-accent: #a8401f; --k-second: #3f6b4f; --k-partiel: #7a5200; --k-cote: #3e5a8c;
   }
+  /* Valeurs de data-theme : Starlight pose 'light' ou 'dark' (script en tête, jamais 'auto') ; la vitrine pose 'clair' ou
+     'chaude' (Vitrine.astro). Toute autre valeur garde le clair ; sans JavaScript l'attribut manque et le système décide. */
   :root[data-theme='dark'] .schema svg.sch,
   :root[data-theme='chaude'] .schema svg.sch {
     --k-bg: #24211f; --k-surface: #2b2825; --k-text: #efe8e0; --k-muted: #bdb2a6; --k-line: #8a8075; --k-filet: #3a3632;
