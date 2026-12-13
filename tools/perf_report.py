@@ -43,8 +43,26 @@ def category_mib(report, name):
     return 0.0
 
 
-def summary(reports):
-    """Une ligne (dictionnaire) pour des rapports d'une même configuration : médiane des valeurs de chaque rapport."""
+def labels(configurations):
+    """Nom de chaque configuration ({clé: rapports} → {clé: nom}) : la scène, suivie des options qui la distinguent des autres
+    configurations de la même scène, par exemple « default (ui=hud) » et « default (ui=off) » (M10 bis L21 : sans cela, la cour
+    avec et sans HUD donnait deux lignes « default » indiscernables dans le résumé de la CI)."""
+    by_scene = {}
+    for config, reports in configurations.items():
+        by_scene.setdefault(reports[0]["scene"], []).append(config)
+    names = {}
+    for scene, configs in by_scene.items():
+        options = [dict(config[-1]) for config in configs]  # options : dernier élément de la clé (`key`)
+        differing = sorted({name for o in options for name in o if any(other.get(name) != o.get(name) for other in options)})
+        for config, o in zip(configs, options):
+            extra = ", ".join(f"{name}={o.get(name, '—')}" for name in differing)
+            names[config] = f"{scene} ({extra})" if extra else scene
+    return names
+
+
+def summary(reports, label=None):
+    """Une ligne (dictionnaire) pour des rapports d'une même configuration : médiane des valeurs de chaque rapport. `label`
+    remplace le nom de la scène (voir `labels`)."""
     first = reports[0]
 
     def med(values):
@@ -53,7 +71,7 @@ def summary(reports):
 
     gpu = [r["passesTotal"]["gpuMedianMs"] for r in reports]
     return {
-        "scene": first["scene"],
+        "scene": label or first["scene"],
         "api": first["api"],
         "resolution": f'{first["resolution"]["width"]}x{first["resolution"]["height"]}',
         "runs": len(reports),
@@ -81,13 +99,13 @@ def main_table(rows):
     return "\n".join(lines)
 
 
-def passes_table(report, top=None):
+def passes_table(report, top=None, label=None):
     passes = list(report["passes"])
     if report["gpuTimers"]:
         passes.sort(key=lambda p: -(p["gpuMs"] or {}).get("median", 0.0))
     if top:
         passes = passes[:top]
-    lines = [f'{report["scene"]} · {report["api"]} · {report["resolution"]["width"]}x{report["resolution"]["height"]}', "",
+    lines = [f'{label or report["scene"]} · {report["api"]} · {report["resolution"]["width"]}x{report["resolution"]["height"]}', "",
              "| Passe | GPU médiane (ms) | GPU p95 (ms) | CPU médiane (ms) | CPU p95 (ms) |", "| --- | --- | --- | --- | --- |"]
     for p in passes:
         gpu = p["gpuMs"] or {}
@@ -117,11 +135,12 @@ def main(argv=None):
     except (OSError, ValueError, KeyError) as error:
         print(f"perf_report.py: {error}", file=sys.stderr)
         return 1
-    print(main_table([summary(reports) for reports in groups.values()]))
+    names = labels(groups)
+    print(main_table([summary(reports, names[config]) for config, reports in groups.items()]))
     if args.passes:
-        for reports in groups.values():
+        for config, reports in groups.items():
             print()
-            print(passes_table(reports[0], args.top))
+            print(passes_table(reports[0], args.top, names[config]))
     return 0
 
 

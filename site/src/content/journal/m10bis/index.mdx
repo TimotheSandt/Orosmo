@@ -73,6 +73,7 @@ Seize lots sont fusionnés dans `milestone/M10bis` (L1, L2, L3, L4, L4b, L5, L6,
 | [L15](/journal/m10bis/l15-performance/) *(en relecture)* | Passe de performance : mémoire du GPU comptée par catégorie (Vulkan et OpenGL), draw calls comptés, rapport JSON `--perf-report` (temps CPU et GPU de chaque passe, médiane et 95e centile), budgets mesurés à 1080p au repos | `--perf-report perf.json`, `device.memoryStats()`, `docs/PERF_BUDGETS.md` | rien ne change sans l'option ; image identique à l'octet |
 | [L16](/journal/m10bis/l16-nettoyage/) *(PR #151, fusionné)* | Nettoyage : avertissements de clang cherchés sous Linux (0 sur 391 unités), 4 fonctions mortes retirées, dernier `TODO` traité, 43 lignes de GAPS vérifiées et marquées | rien à faire : aucun changement d'API ni d'image | image identique à l'octet |
 | [L20](/journal/m10bis/l20-reponses-api/) *(en cours)* | Réponses de l'auteur sur l'API : le verre dans l'API simple (transmission, volume, masque), le choix du *lightmapper* sans `renderer::`, le pic du total de la mémoire dans `--perf-report`, un « receveur de transparents » à la place d'une recherche de classe | `sphere(...).setTransmission(1.0f).setVolume(0.5f)`, `setTransmissionTexture("masque.png")`, `game.setLightmapper(Lightmapper::Gpu)`, `memory.peakTotalBytes` | rien ne change sans ces appels ; transparents confiés par l'interface : mêmes octets qu'avant |
+| [L21](/journal/m10bis/l21-ci-clang-perf/) *(en cours)* | CI : compilation avec clang 19 sous Linux (push `dev`), rapports de performance de la démo sous Mesa à chaque push sur `dev` et `main`, en artefact, sans seuil | page du run « Performance reports », artefact `perf-reports-linux-x64-mesa` | aucun changement du moteur |
 
 ## Les lots en images
 
@@ -233,4 +234,5 @@ Le jalon M10 bis se poursuit avec les lots suivants :
 - **L14 · Lightmaps sur GPU** : fusionné (PR #152, voir plus haut).
 - **L15 · Passe de performance** : en relecture (voir plus haut).
 - **L16 · Nettoyage** : fusionné (PR #151, voir plus haut).
+- **L21 · CI clang et rapports de performance** : en cours (voir plus haut).
 - **L17 à L19** : revue de la documentation et schémas (L17), emballage de la démo (L18) et validation finale (L19).
