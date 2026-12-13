@@ -17,7 +17,8 @@ import masqueApres from '../../../assets/journal/m10bis/l20-api-masque.webp';
 
 Lot en cours (`feat/M10bis-L20-reponses-api`, depuis `milestone/M10bis`). L'auteur a répondu le 2026-12-12 aux questions
 des lots L9, L14, L15 et L16 (A153, A155, A156, A157) ; ce lot applique ses réponses. Rien ne change sans les nouveaux
-appels ; le seul changement interne qui touche toutes les images, le receveur de transparents, donne les mêmes octets
+appels, sauf le rapport `--perf-report`, qui reçoit la clé `memory.peakTotalBytes` dès que l'option est utilisée ; le seul
+changement interne qui touche toutes les images, le receveur de transparents, donne les mêmes octets
 que le code d'avant.
 
 ## Ce qui change
@@ -35,7 +36,7 @@ que le code d'avant.
 - **Le pic du total de la mémoire** (*peak total*). Le [lot L15](/journal/m10bis/l15-performance/) suivait un pic par
   catégorie (tampons, textures, cibles…) ; leur somme surestime le vrai pic, car ces pics n'arrivent pas au même moment.
   Le RHI suit maintenant le plus haut total atteint (`MemoryStats::peakTotalBytes`, Vulkan et OpenGL), écrit dans le
-  rapport `--perf-report` (clé `memory.peakTotalBytes`, format inchangé) et affiché par `tools/perf_report.py` (colonne
+  rapport `--perf-report` (clé `memory.peakTotalBytes`, une clé de plus, ajoutée dès que l'option est utilisée, le reste du format inchangé) et affiché par `tools/perf_report.py` (colonne
   « Pic »).
 - **Un receveur de transparents** (*transparent receiver*). `SceneRenderer` cherchait le plugin de transparence par
   `dynamic_cast<TransparentFeature*>`. Il demande maintenant à chaque plugin s'il reçoit les transparents
@@ -71,11 +72,12 @@ ambiante. Seul l'appel sur la sphère change d'une image à l'autre.
   avant={verreAvant}
   apres={verreApres}
   altAvant="Un sol à rayures orange et bleu nuit et, au-dessus, une sphère blanche opaque."
-  altApres="La même sphère après setTransmission(1) : on voit les rayures du sol à travers elle, agrandies et déviées, avec un petit reflet du soleil."
+  altApres="La même sphère après setTransmission(1).setVolume(0.6) : on voit les rayures du sol à travers elle, agrandies et déviées, avec un petit reflet du soleil."
   avantNom="sphere(...)"
-  apresNom="setTransmission(1)"
+  apresNom="setTransmission(1).setVolume(0.6)"
 >
-  Une ligne de code : la sphère ordinaire devient une sphère de verre (ior 1,5, rugosité 0,05).
+  Une ligne de code, `setTransmission(1.0f).setVolume(0.6f)` : la sphère ordinaire devient une sphère de verre (ior 1,5,
+  rugosité 0,05, épaisseur 0,6 sans absorption).
 </Comparaison>
 
 <Comparaison

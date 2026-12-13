@@ -154,7 +154,9 @@ sans receveur, rien ne change. Les verres (matériaux transmissifs) restent dans
 l'avant.
 
 Un plugin à soi devient receveur en répondant vrai à `receivesTransparents()` et en écrivant `receiveTransparent` ; le
-renderer ne connaît pas sa classe :
+renderer ne connaît pas sa classe. Attention : `drawMesh` appelle le receveur **avant** le `prepareTransform` habituel du
+maillage. Le receveur lit donc lui-même `scene.sceneDrawInfo()`, appelle `mesh.prepareTransform(info->cameraOrigin)` puis
+`scene.recordModelSlice(mesh)`, et vérifie chaque résultat (comme `TransparentFeature::submit`) :
 
 ```cpp
 struct MesTransparents final : rd::RenderFeature
@@ -164,7 +166,16 @@ struct MesTransparents final : rd::RenderFeature
     bool receivesTransparents() const noexcept override { return true; }
     orosmo::core::Result<> receiveTransparent(rd::SceneRenderer &scene, rd::Mesh &mesh, rd::BlendMode mode) override
     {
-        // garder `mesh` (sa géométrie, son matériau ; sa transformation par scene.recordModelSlice) pour ses passes
+        auto info = scene.sceneDrawInfo();
+        if (!info)
+            return std::unexpected(info.error());
+        // la tranche de l'image porte le bloc de transformation au GPU : à préparer avant de l'enregistrer
+        if (auto prepared = mesh.prepareTransform(info->cameraOrigin); !prepared)
+            return std::unexpected(prepared.error());
+        auto slice = scene.recordModelSlice(mesh);
+        if (!slice)
+            return std::unexpected(slice.error());
+        // garder `mesh` (sa géométrie, son matériau) et `*slice` (sa transformation) pour ses passes
         return {};
     }
 };
