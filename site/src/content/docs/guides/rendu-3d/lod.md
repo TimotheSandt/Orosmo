@@ -83,7 +83,8 @@ niveau) est prévu avec la future scène à entités (le jalon M8 : scène et co
 
 ## Limites
 
-- LOD par distance et fondu tramé : faits. Imposteurs automatiques (végétation lointaine) : absents.
+- Le moteur ne génère pas d'imposteurs (*impostors*) : ils servent la végétation lointaine, que le moteur ne place pas.
+  C'est une limite justifiée (G167) ; un quad fait à la main peut servir de dernier niveau.
 - Un fondu croisé qui chevauche la bande de `cullDistance` n'est pas combiné : seul le dernier niveau s'efface.
 - Pas de LOD pour les modèles animés (voir ci-dessus).
 
