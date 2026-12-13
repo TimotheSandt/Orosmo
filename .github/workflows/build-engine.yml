@@ -168,7 +168,7 @@ jobs:
       # ── macOS: ensure tools ────────────────────────────────────────────────────
       - name: Setup macOS tools
         if: runner.os == 'macOS'
-        run: brew install ninja cmake zip
+        run: sh tools/ci-macos-tools.sh   # Intel : plus de bouteilles Homebrew (G1252)
 
       # vcpkg has no prebuilt tools for arm64 Linux: use the system cmake and ninja installed above.
       - name: vcpkg on arm64 Linux

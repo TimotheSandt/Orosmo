@@ -138,7 +138,7 @@ jobs:
             mingw-w64-x86_64-python mingw-w64-x86_64-ccache git zip unzip tar
       - name: Setup macOS tools
         if: steps.mode.outputs.run == 'true' && runner.os == 'macOS'
-        run: brew install ninja cmake zip ccache
+        run: sh tools/ci-macos-tools.sh --ccache   # Intel : plus de bouteilles Homebrew (G1252)
       - name: Bootstrap vcpkg (macOS)
         if: steps.mode.outputs.run == 'true' && runner.os == 'macOS'
         run: sh tools/vcpkg-bootstrap.sh "$VCPKG_ROOT"

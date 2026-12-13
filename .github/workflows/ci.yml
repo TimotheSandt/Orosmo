@@ -836,7 +836,7 @@ jobs:
 
       - name: Setup macOS tools
         if: runner.os == 'macOS'
-        run: brew install ninja cmake zip ccache
+        run: sh tools/ci-macos-tools.sh --ccache   # Intel : plus de bouteilles Homebrew (G1252)
 
       - name: Bootstrap vcpkg (Unix)
         if: runner.os != 'Windows'
