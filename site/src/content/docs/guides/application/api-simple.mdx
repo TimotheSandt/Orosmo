@@ -1061,7 +1061,9 @@ void start() override
 - `setVolume(épaisseur, couleur, distance)` (*thickness*, *attenuation color*, *attenuation distance*) : un verre **épais**
   décale davantage l'image ; la lumière garde `couleur` après `distance` mètres de traversée (0 : elle ne perd rien).
 - `setTransmissionTexture("masque.png")` pose un **masque** par-dessus (*transmissionTexture* de glTF, son canal rouge) : noir,
-  opaque ; blanc, transmissif. Sans `setTransmission` avant, le facteur devient 1 ; `setTransmissionTexture("")` le retire.
+  opaque ; blanc, transmissif. Sans `setTransmission` avant, un facteur nul devient 1 (après `setTransmission`, même 0, il reste) ;
+  `setTransmissionTexture("")` retire le masque sans toucher au facteur ni au volume. Une image illisible est refusée et ne change
+  rien.
 - Valable pour les cubes, sphères, plans et modèles (tous leurs matériaux). Une forme sans texture devient une forme PBR dessinée
   seule (un appel de dessin de plus), lisse sauf `setRoughness` donné avant, et le reste. Le verre est dessiné après les objets
   opaques : un verre derrière un autre verre ne se voit pas à travers lui. Détail :
