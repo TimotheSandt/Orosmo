@@ -3,7 +3,7 @@
 // chaque pixel où les DEUX niveaux produisent un fragment est couvert par exactement un des deux : ni trou ni double couverture
 // pendant le fondu pour ces pixels seulement. Là où un seul niveau a de la géométrie (silhouettes différentes), il n'y a pas de
 // garantie ; c'est le cas d'un imposteur, dont la silhouette n'est pas celle du maillage. Le dernier niveau peut être un imposteur
-// (n'importe quel maillage, par exemple un quad) ; sa génération automatique n'existe pas encore.
+// (n'importe quel maillage, par exemple un quad) ; pas de génération automatique (limite justifiée de REN-31, G167 ; REN-46).
 #pragma once
 
 #include <array>
