@@ -39,7 +39,7 @@ sh tools/vcpkg-bootstrap.sh ~/vcpkg     # vcpkg au commit épinglé par vcpkg.js
 ~/vcpkg/vcpkg install                   # à la racine du dépôt
 ```
 
-Le compilateur du langage d'interface (`tools/cui-rs`) demande **Rust 1.85 ou plus** (édition 2024) : vérifiez `cargo --version`. Le paquet `cargo` d'Ubuntu 24.04 est en 1.75 (celui de Pop!_OS 24.04, utilisé ici, en 1.95) ; s'il est trop ancien, installez Rust par [rustup](https://rustup.rs) (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`, comme la CI qui prend la version stable), puis vérifiez que `which cargo` donne `~/.cargo/bin/cargo`.
+Le compilateur du langage d'interface (`tools/cui-rs`) demande **Rust 1.85 ou plus** (édition 2024), et l'outil `orosmo` (`make engine-tool`) **Rust 1.86 ou plus** (dépendance verrouillée `idna_adapter` 1.2.2) : vérifiez `cargo --version`. Le paquet `cargo` d'Ubuntu 24.04 est en 1.75 (celui de Pop!_OS 24.04, utilisé ici, en 1.95) ; s'il est trop ancien, installez Rust par [rustup](https://rustup.rs) (`curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh`, comme la CI qui prend la version stable), puis vérifiez que `which cargo` donne `~/.cargo/bin/cargo`.
 
 Au premier `make`, le script `tools/setup-linux-deps.sh` relie les paquets apt au dossier `vcpkg_installed/` ; il n'y a rien
 d'autre à lancer. Si le dépôt est sur un disque monté sans bit exécutable, lancez les scripts avec `sh`.

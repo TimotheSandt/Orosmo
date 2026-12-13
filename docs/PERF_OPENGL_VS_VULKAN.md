@@ -24,7 +24,7 @@ Reproduire (affichage requis pour le mode `windowed`) :
 
 ```bash
 make all-release                               # moteur + démo release
-BIN=apps/demo/bin/release/Orosmo                # clone propre : BIN='apps/demo/bin/release/{{PROJECT_NAME}}' (G1213)
+BIN='apps/demo/bin/release/{{PROJECT_NAME}}'   # clone propre (G1213) ; avec PROJECT_NAME=<nom> dans apps/demo/config.local.mk : apps/demo/bin/release/<nom>
 python3 tools/perf_compare.py --bin "$BIN" --runs 7 --frames 600 --ui off  --out /tmp/perf-off.json
 python3 tools/perf_compare.py --bin "$BIN" --runs 7 --frames 600 --ui full --out /tmp/perf-full.json
 # sans affichage : --modes headless ; GPU logiciel Vulkan : ENGINE_VULKAN_DEVICE=llvmpipe (OpenGL reste sur son pilote)
