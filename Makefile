@@ -299,7 +299,11 @@ DEMO_PKG_EXE      = $(if $(filter Windows_NT,$(OS)),.exe)
 DEMO_PKG_LDLIBS   = $(if $(filter Windows_NT,$(OS)),-static,-static-libstdc++ -static-libgcc)
 .PHONY: demo-package
 demo-package:
-	@p=$(DEMO_PKG_PLATFORM); test -f dist/orosmo-pkg-$$p.zip || $(MAKE) -f $(ENGINE_MK) dist/orosmo-pkg-$$p.zip
+	@# Un paquet déjà dans dist/ est repris tel quel (la CI le construit juste avant) : en local, supprimer dist/orosmo-pkg-*.zip
+	@# pour construire la démo contre le moteur des sources actuelles.
+	@p=$(DEMO_PKG_PLATFORM); if test -f dist/orosmo-pkg-$$p.zip; then \
+	    echo "demo-package : paquet existant repris : dist/orosmo-pkg-$$p.zip (le supprimer pour le refaire)"; \
+	    else $(MAKE) -f $(ENGINE_MK) dist/orosmo-pkg-$$p.zip; fi
 	rm -rf $(DEMO_PKG_ROOT)
 	mkdir -p $(DEMO_PKG_ROOT)/engine $(DEMO_PKG_ROOT)/projet
 	cd $(DEMO_PKG_ROOT)/engine && unzip -q "$(abspath dist)/orosmo-pkg-$(DEMO_PKG_PLATFORM).zip"
@@ -324,6 +328,11 @@ demo-package:
 	    ldd $(DEMO_PKG_OUT)/$(DEMO_NAME) | tee $(DEMO_PKG_ROOT)/ldd.txt; \
 	    ! grep -E 'libstdc\+\+|libgcc_s|libshaderc|libfreetype|libpng|libbrotli|libglfw|not found' $(DEMO_PKG_ROOT)/ldd.txt \
 	    || { echo "demo-package : bibliothèque partagée inattendue (ci-dessus)"; exit 1; }; fi
+	@# Windows (MinGW) : les DLL importées sont affichées ; échec si une DLL de MinGW ou d'une dépendance tierce reste (-static).
+	@if [ "$(OS)" = Windows_NT ] && command -v objdump >/dev/null 2>&1; then \
+	    objdump -p $(DEMO_PKG_OUT)/$(DEMO_NAME).exe | grep 'DLL Name' | tee $(DEMO_PKG_ROOT)/dlls.txt; \
+	    ! grep -iE 'libstdc\+\+|libgcc_s|libwinpthread|libfreetype|libpng|libbrotli|libbz2|zlib1|glfw3|libshaderc' $(DEMO_PKG_ROOT)/dlls.txt \
+	    || { echo "demo-package : DLL inattendue (ci-dessus)"; exit 1; }; fi
 	mkdir -p dist
 	@if [ "$(OS)" = Windows_NT ]; then \
 	    rm -f dist/$(DEMO_PKG_NAME).zip && cd $(DEMO_PKG_ROOT) && zip -qr "$(abspath dist)/$(DEMO_PKG_NAME).zip" $(DEMO_PKG_NAME); \

@@ -525,7 +525,8 @@ jobs:
       - name: List the release files
         run: |
           ls -l dist/
-          test "$(ls dist/ | wc -l)" -eq 12   # 5 platforms x (orosmo tool + package) + 2 demo archives
+          n=$(ls dist/ | wc -l)   # 5 platforms x (orosmo tool + package) + 2 demo archives (names checked below)
+          if [ "$n" -ne 12 ]; then echo "::error::expected 12 release files, found $n (listed above)"; exit 1; fi
           test -f dist/orosmo-demo-linux-x64.tar.gz && test -f dist/orosmo-demo-windows-x64.zip
 
       # The installers (site/public/, also served by the site) and the engine's LICENSE (Apache-2.0, next to the tools) are
