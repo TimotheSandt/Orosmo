@@ -1,0 +1,75 @@
+---
+title: "API simple · Jeux écrits en scènes"
+description: "Une couche simple au-dessus de la façade : un jeu fait de scènes avec oro::Game et oro::Scene et un seul en-tête, en 42 lots ; avec le son, les objets en fichiers et les scènes modifiées pendant que le jeu tourne."
+jalon: API
+nom: API simple
+libelle: Synthèse
+ordre: 0
+etat: terminé
+debut: "2026-11-29T00:09:21-05:00"
+fin: "2026-12-08T04:49:10+01:00"
+version: v0.8.0
+maj: 2026-12-10
+enBref:
+  - "Écrire un jeu demande beaucoup moins de code : un jeu est une suite de scènes."
+  - "Le moteur joue du son, placé dans l'espace et assourdi par les obstacles."
+  - "On peut modifier une scène pendant que le jeu tourne et la voir changer."
+  - "Une scène peut se préparer en arrière-plan, sans figer le jeu."
+---
+
+import Figure from '../../../components/journal/Figure.astro';
+import instances from '../../../assets/rendus/orosmo-instances-clair-1600x900.webp';
+
+## Dates et version
+
+Jalon demandé par l'auteur le 28 novembre 2026 (A100), hors des jalons numérotés du plan. Premier lot le 29 novembre, entré
+dans `main` le 8 décembre par la PR #74, en 42 lots. Version `v0.8.0`, publiée le lendemain avec M15.
+
+## Ce que le jalon a apporté
+
+Une couche au-dessus de la façade `app::Application` : l'espace de noms `oro`, un seul en-tête `<orosmo/orosmo.hpp>`, un jeu
+fait de scènes, une classe chacune.
+
+- **Scènes et boucle** : `oro::Game`, `oro::Scene`, physique à rythme fixe avec lissage de l'affichage, actions (`pressed`,
+  `held`, `released`), minuteries (`after`, `repeat`, `every`), hasard.
+- **Objets** : formes, textures, modèles glTF, réglages chaînés (`Entity`), groupes, objets et groupes décrits dans des
+  fichiers (`*.object.json`, compilés en `.asset` pour la version finale), `setActive`.
+- **Rendu** : réglages d'ombres par objet et par scène, ombres dédiées ; une forme de même genre = un seul appel de dessin
+  (instancing automatique) ; projecteurs, lueur et bloom automatique ; calcul sur le GPU (*compute*).
+- **Animation** : `play` avec fondu, couches, animation par défaut, `playWhile` avec priorité.
+- **Chargement** : préparer une scène sans figer le jeu, `desyncStart`, préchargement appris en debug, travail en arrière-plan.
+- **Son** : nouveau module `audio` (WAV, MP3, FLAC, OGG, son 3D, obstacles), sur miniaudio.
+- **Outils** : un exemple complet, `orosmo init --simple`, outils de debug (F12), scènes rechargées à chaud.
+- **Le plan revu** : M10 devient « Éclairage avancé », puis M10 bis « Finition » et M16 « Éditeur » ; voxels et ray tracing
+  complet seront des addons de l'auteur.
+
+<Figure
+  src={instances}
+  alt="Un terrain ondulé fait de 48 × 48 cubes orangés et quelques sphères vertes ; en haut à gauche, le compteur : 3 appels de dessin pour 2 305 objets instanciés, 5 appels d'ombre."
+>
+  Rendu fait pendant M15 (4 décembre 2026) pour la vitrine, par un projet de l'API simple, avec le paquet Orosmo 0.7.0 de la
+  branche d'intégration `feat/API-28-29-integration` (commit `919a43cd`) : Vulkan, Intel Arc, Mesa 26.1.6, 1600 × 900. Le compteur `frameStats()` montre
+  les 2 305 objets dessinés en 3 appels.
+</Figure>
+
+## En chiffres
+
+- Ajouter une balle ombrée pendant le jeu : de 120 à 270 ms de gel avant, moins de 7 ms après (lot 26).
+- 100 balles et un sol : de 101 appels de dessin et 400 appels d'ombre à 2 et 4.
+- Tests (clone propre, Linux) : 711 cas sans GPU, 560 cas GPU sous OpenGL et Vulkan, 47 tests Python ; CI verte avec ASan +
+  UBSan, TSan, Linux x64 et arm64, Windows (MinGW) et macOS.
+
+## Limites à la fin du jalon
+
+- **Aucun son écouté** et **aucun essai visuel dans une fenêtre** ; clavier, souris et manette réels pas essayés (G604).
+- Windows et macOS par la CI seulement ; un seul GPU essayé (Intel, Mesa).
+- Plusieurs ruptures de noms au fil des lots (actions, sons, animation) ; la version reste avant la 1.0.
+- Liste complète des limites : G600 à G889 de `docs/GAPS.md`.
+
+## Pour aller plus loin
+
+- Notes du jalon : [`docs/releases/API.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/API.md) (un tableau
+  par lot) et [`API-MR.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/API-MR.md).
+- Documentation : [l'API simple](/guides/application/api-simple/), [sa référence](/reference/api-simple/),
+  [objets et groupes en fichiers](/guides/contenus/objets-et-groupes/), [calcul sur le GPU](/guides/application/calcul-gpu/),
+  [premier projet](/demarrer/premier-projet/).

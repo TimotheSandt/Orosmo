@@ -117,6 +117,28 @@ Tailles refusées avec `kInvalidArgument`. Les calculs sont déterministes.
 | `batchCount()` | Nombre de lots, donc de draw calls. |
 | `draw(scene, wireframe = false)` | Rend un `CrowdDrawStats` : `drawCalls`, `instances` (agents × lots), `paletteBytes`. |
 
+## Ombres (depuis M10 L8c)
+
+La foule projette ses ombres elle-même, avec les palettes de `setAgents` : chaque agent inscrit dans le plugin d'ombres est
+dessiné dans les vues d'ombre (cascades du soleil, projecteurs, lumières ponctuelles) par une variante « profondeur seule » du
+même shader, en un appel instancié par lot et par vue. Rien n'est copié : un agent peut même avoir son ombre dédiée, cadrée
+sur sa pose.
+
+| Appel | Effet |
+|---|---|
+| `shadows->addSourceCaster(crowd, rd::CasterMobility::kMovable)` | Inscrit la foule comme source de casters (une fois). |
+| `crowd.agentBounds(i)` | Boîte monde de l'agent `i` posé (os des primitives dessinées) : rejet par vue, cadre d'une ombre dédiée. |
+| `crowd.agentRevision(i)` | Empreinte de l'agent (matrice, clip et temps, ou pose) : une autre valeur redessine ses vues. |
+| `shadows->setSourceItems(id, items)` | Chaque image, après `setAgents` : un `rd::ShadowSourceItem` par agent qui projette. |
+
+Exemple et détail : [Ombres](/guides/rendu-3d/ombres/#une-foule-depuis-m10-l8c). Avec `app::Application`, `castShadows = true`
+sur les entités `kCrowd` suffit (faux par défaut : une foule ne projette rien tant qu'on ne le demande pas), et
+`dedicatedRadius > 0` donne à un membre son ombre dédiée.
+
+Limites : ombre pleine (les matériaux masqués ou tramés projettent une ombre pleine) ; boîtes calculées sur le CPU à chaque
+image pour chaque agent qui projette ; les instances d'ombre sont réécrites pour chaque vue. Coût mesuré : [État du
+projet](/projet/etat/).
+
 La démo `--scene anim` dessine 1000 agents avec 2 primitives skinnées : 2 draw calls, 2000 instances. Pour la voir : `make all-debug` puis `apps/demo/bin/debug/main --scene anim`.
 
 ## Coût

@@ -4,6 +4,9 @@
 #define OROSMO_IBL_GLSL
 
 #include "ibl_common.glsl"
+#ifdef OROSMO_GI
+#include "gi.glsl" // M10 L6 : sondes de reflet de GiFeature (iblShadeWeighted)
+#endif
 
 #define OROSMO_MAX_LIGHT_PROBES 16
 
@@ -72,5 +75,36 @@ vec3 iblShade(vec3 pos, vec3 n, vec3 v, vec3 albedo, float metallic, float rough
     vec3 diffuse = (vec3(1.0) - specularColor) * albedo * (1.0 - metallic) * iblIrradiance(pos, n);
     return (diffuse * ibl.params.x + specularColor * prefiltered * ibl.params.y) * occlusion;
 }
+
+// M10 L7c-6 : part spéculaire seule d'iblShade, pour un dessin dont le diffus vient d'une lightmap (lightmap.glsl).
+vec3 iblShadeSpecular(vec3 pos, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, float occlusion)
+{
+    float nDotV = max(dot(n, v), 1e-4);
+    vec3 f0 = baseReflectance(albedo, metallic);
+    vec2 ab = textureLod(iblBrdfLut, vec2(nDotV, roughness), 0.0).rg;
+    vec3 specularColor = f0 * ab.x + ab.y;
+    vec3 prefiltered = textureLod(iblEnvironment, reflect(-v, n), roughness * ibl.params.z).rgb;
+    return specularColor * prefiltered * ibl.params.y * occlusion;
+}
+
+#ifdef OROSMO_GI
+// M10 L6 (REN-15) : iblShade avec l'éclairage global par sondes. Le diffus de l'environnement est pondéré par `diffuseWeight`
+// (1 - part de la grille d'irradiance, qui le remplace) ; le spéculaire préfiltré est remplacé par les sondes de reflet là où
+// elles couvrent le point (repli sur le cube de l'IBL ailleurs).
+vec3 iblShadeWeighted(vec3 pos, vec3 n, vec3 v, vec3 albedo, float metallic, float roughness, float occlusion, float diffuseWeight)
+{
+    float nDotV = max(dot(n, v), 1e-4);
+    vec3 f0 = baseReflectance(albedo, metallic);
+    vec2 ab = textureLod(iblBrdfLut, vec2(nDotV, roughness), 0.0).rg;
+    vec3 specularColor = f0 * ab.x + ab.y;
+    vec3 r = reflect(-v, n);
+    vec3 specularLight = textureLod(iblEnvironment, r, roughness * ibl.params.z).rgb * ibl.params.y;
+    float cover;
+    vec3 probe = giReflection(pos, r, roughness, cover);
+    specularLight = mix(specularLight, probe, cover);
+    vec3 diffuse = (vec3(1.0) - specularColor) * albedo * (1.0 - metallic) * iblIrradiance(pos, n);
+    return (diffuse * ibl.params.x * diffuseWeight + specularColor * specularLight) * occlusion;
+}
+#endif
 
 #endif

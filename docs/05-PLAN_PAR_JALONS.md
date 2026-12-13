@@ -240,8 +240,19 @@ Le jalon ne contient que l'éclairage et la qualité des ombres. **Voxels et ray
 - **REN-15 — Réflexions et éclairage global** : réflexions écran (SSR) ; éclairage global par sondes, sans matériel de ray tracing. Les variantes par voxels ou par rayons (P3) relèvent des addons de l'auteur.
 - **REN-16 — Éclairage précalculé** : lightmaps ou sondes cuites par un outil hors ligne, consommées par les lumières `Baked`.
 - **REN-09 — Ombres avancées** : ombres des lumières ponctuelles (cubemap), pénombre variable (PCSS), ombres d'horizon (si un terrain les utilise).
-- Qualité d'ombre selon l'importance des objets (A80, G290 ; demandé par l'auteur le 2026-11-26, **fonctionnement à confirmer par l'auteur avant d'être validé**) : ombre dédiée aux objets importants, maillage simplifié pour l'ombre des objets secondaires, distance d'ombre par caster.
+- Qualité d'ombre selon l'importance des objets (A80, G290 ; demandé par l'auteur le 2026-11-26, périmètre confirmé le 2026-12-09 : lot L8) : ombre dédiée aux objets importants, maillage simplifié pour l'ombre des objets secondaires, distance d'ombre par caster.
 - Capacités optionnelles lues dans `Capabilities`, avec un chemin de repli (règle 11).
+
+**Lots** (branche `milestone/M10`, une PR par lot ; découpage de l'IA, 2026-12-09) :
+- **L1** ombres des lumières ponctuelles (cubemap) et des projecteurs à cône large (REN-09, G174).
+- **L2** lumières de surface rectangle et disque (REN-42) : LTC dans le forward+ clusterisé, ombres approchées, API simple.
+- **L3** réflexions écran (SSR, première moitié de REN-15).
+- **L4** pénombre variable (PCSS, REN-09) et ombres d'horizon si un terrain les utilise.
+- **L5** objets lumineux qui éclairent (REN-43) : un seul choix oui ou non par objet, formes simples approchées par L2.
+- **L6** éclairage global par sondes (seconde moitié de REN-15) ; la méthode est proposée à l'auteur avant le code (règle 7).
+- **L7** éclairage précalculé (REN-16) : outil de cuisson hors ligne, lumières `Baked`.
+- **L8** qualité d'ombre selon l'importance (restes G620 à G623 ; périmètre confirmé par l'auteur le 2026-12-09, réponse à A80) : ombres dédiées sous toutes les lumières ombrées, pour les foules, les `ObjectSet` et les maillages partagés (réglage par entité) ; cadre qui suit la pose ; cache et budget, coût GPU mesuré ; avertissement quand une taille est réduite pour tenir dans l'atlas.
+- **L9** démo comparée avec et sans chaque effet, coût GPU par passe, API simple et site documentés.
 
 **Démo** : une scène éclairée par des lumières de surface et des objets lumineux, avec éclairage global et réflexions, comparée avec et sans chaque effet.
 **Terminé** : tests d'image par backend dans la tolérance, coût GPU mesuré par passe, API simple et site documentés.

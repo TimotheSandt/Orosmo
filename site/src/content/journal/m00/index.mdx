@@ -1,0 +1,57 @@
+---
+title: "M00 · Nettoyage du projet et du dépôt"
+description: "Le dépôt rangé avant tout autre travail : sauvegarde, arborescence claire, construction sous Linux, et les mêmes 102 tests verts qu'avant."
+jalon: M00
+nom: Nettoyage du projet et du dépôt
+libelle: Synthèse
+ordre: 0
+etat: terminé
+debut: "2026-11-16T23:02:48-05:00"
+fin: "2026-11-17T00:09:29-05:00"
+maj: 2026-12-10
+enBref:
+  - "Avant de toucher au moteur, le dépôt a été rangé : chaque dossier a maintenant un rôle clair."
+  - "Le projet, commencé sous Windows, se construit maintenant sous Linux."
+  - "Rien n'a changé à l'usage : les mêmes tests passent et la démo démarre de la même façon."
+---
+
+## Dates et version
+
+Premier travail de la reprise du projet, sur la branche `chore/cleanup-m00`, fusionnée dans `dev` le 17 novembre 2026.
+Pas de version publiée ; l'historique Git d'avant est gardé tel quel, sans réécriture.
+
+## Ce que le jalon a apporté
+
+- **Une sauvegarde d'abord** : l'étiquette `pre-cleanup`, des branches de sauvegarde et une archive, avant tout changement.
+- **Une arborescence claire** : `include/`, `src/`, `apps/demo/`, `tests/`, `shaders/`, `res/`, `tools/`, `docs/` à la racine ;
+  181 fichiers déplacés, chaque déplacement dans un commit `git mv` à part, pour que Git garde leur histoire.
+- **La construction sous Linux** : casse d'un nom de fichier (`utilities.h`), liaison de msdfgen, bibliothèque de
+  `<stacktrace>` qui change selon la version de GCC.
+- **Des fichiers de base** : `.gitattributes` (fins de ligne LF), `.editorconfig`, `.gitignore` réécrit, un `README.md` à la
+  racine et un par module.
+- **Des outils** : installation des dépendances (`tools/setup-linux-deps.sh`), contrôle du dépôt (`tools/check-repo.sh` : aucun
+  binaire suivi, pas de collision de casse, pas de CRLF), formatage (`tools/format_sources.sh`).
+- **Les documents de suivi** : `docs/STATUS.md`, `docs/GAPS.md` (ce qui manque), `docs/QUESTIONS.md`, `docs/BASELINE/`
+  (l'état de référence).
+
+## En chiffres
+
+| Contrôle | Avant | Après |
+| --- | --- | --- |
+| Tests (`make demo-test`) | 102 / 102 | 102 / 102 |
+| Journal de démarrage OpenGL (40 lignes) | référence | identique |
+| Ressources copiées | référence | identiques (MD5) |
+
+Vérifié sous Linux, g++ 13.3, depuis un clone propre de la branche.
+
+## Limites à la fin du jalon
+
+- Windows et macOS non vérifiés ; les chemins des installeurs ont été adaptés sans test.
+- Pas encore d'image de référence, Vulkan pas lancé.
+- Des dépendances circulaires entre modules (`Graphics`, `UI`, `Profiler`) constatées, pas encore corrigées (G5).
+- Pas encore de licence : la décision est venue plus tard (Apache-2.0, en `v0.6.2`).
+
+## Pour aller plus loin
+
+- Note du jalon : [`docs/releases/M00.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M00.md).
+- Documentation : [compiler le moteur](/demarrer/compiler-le-moteur/).

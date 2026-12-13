@@ -822,7 +822,7 @@ void main() { vec4 c = vec4(0.0); for (int i = 0; i < 2000; ++i) c += sin(gl_Fra
 
 TEST_SUITE("renderer/gpu_timer/profiler")
 {
-    TEST_CASE("the Profiler timer provider writes into the current encoder and reports a GPU duration; without an encoder it measures nothing")
+    TEST_CASE("the Profiler timer provider writes into the current encoder and reports a GPU duration; without an encoder it gives no GPU timer (CPU measure)")
     {
         FOR_EACH_BACKEND(backend)
         {
@@ -834,18 +834,15 @@ TEST_SUITE("renderer/gpu_timer/profiler")
                 continue;
             }
             rd::ProfilerGpuTimerFactory factory(*gpu.device);
-            auto idle = factory.CreateTimer("idle");
-            REQUIRE(idle != nullptr);
-            idle->Begin(); // aucun encodeur : sans effet
-            idle->End();
-            CHECK_FALSE(idle->IsReady());
+            // Aucun encodeur lié (hors image) : pas de minuterie GPU, qui ne commencerait jamais ; le Profiler mesure sur le CPU.
+            CHECK(factory.CreateTimer("idle") == nullptr);
 
             const TextureHandle color = gpu.target(Format::kRGBA8Unorm, {64, 64});
             const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, kRedFsGlsl450));
-            auto timer = factory.CreateTimer("pass");
-            REQUIRE(timer != nullptr);
             auto encoder = gpu->createCommandEncoder();
             factory.setEncoder(encoder.get());
+            auto timer = factory.CreateTimer("pass");
+            REQUIRE(timer != nullptr);
             timer->Begin();
             encoder->beginRenderPass(passOn(color));
             encoder->setPipeline(pipe);
@@ -879,10 +876,10 @@ TEST_SUITE("renderer/gpu-timer-recycling")
             const auto poolsBefore = gpu->stats().queryPools;
             for (int frame = 0; frame < 5; ++frame)
             {
-                auto timer = factory.CreateTimer("frame");
-                REQUIRE(timer != nullptr);
                 auto encoder = gpu->createCommandEncoder();
                 factory.setEncoder(encoder.get());
+                auto timer = factory.CreateTimer("frame");
+                REQUIRE(timer != nullptr);
                 timer->Begin();
                 timer->End();
                 factory.setEncoder(nullptr);
@@ -893,10 +890,15 @@ TEST_SUITE("renderer/gpu-timer-recycling")
             CHECK(factory.recycledCount() == 1);
             CHECK(gpu->stats().queryPools == poolsBefore + 1); // une seule pool pour les cinq mesures
 
+            auto encoder = gpu->createCommandEncoder();
+            factory.setEncoder(encoder.get());
             auto abandoned = factory.CreateTimer("never ended"); // reprend la minuterie recyclée
+            factory.setEncoder(nullptr);
+            REQUIRE(abandoned != nullptr);
             CHECK(factory.recycledCount() == 0);
             abandoned.reset(); // jamais mesurée : détruite, pas recyclée
             CHECK(factory.recycledCount() == 0);
+            REQUIRE(gpu->submit(std::move(encoder)).has_value());
             gpu.expectNoValidationErrors();
         }
     }

@@ -11,6 +11,7 @@ const liens = [
   { href: '/fonctionnalites/', nom: 'Fonctionnalités' },
   { href: '/#exemples', nom: 'Exemples' },
   { href: DOCS, nom: 'Docs' },
+  { href: '/journal/', nom: 'Journal' },
   { href: '/histoire/', nom: 'Histoire' },
 ];
 const courant = (href: string): 'page' | undefined => (href !== '/#exemples' && chemin.startsWith(href) ? 'page' : undefined);

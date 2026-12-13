@@ -35,6 +35,18 @@ inline bool gpuForbidden()
     return value != nullptr && std::string(value) != "0" && !std::string(value).empty();
 }
 
+// Vrai si OROSMO_TEST_FAST est posée (différente de "0" ; la CI la pose) : les cas qui MESURENT un coût (temps GPU ou par image,
+// affichés par MESSAGE, jamais comparés à un seuil) prennent moins d'images. Ce qu'ils vérifient ne change pas, seules les mesures
+// affichées sont plus bruitées. Liste des cas allégés : docs/STATUS.md, section « CI : vitesse ».
+inline bool fastTests()
+{
+    const char *value = std::getenv("OROSMO_TEST_FAST");
+    return value != nullptr && std::string(value) != "0" && !std::string(value).empty();
+}
+
+// Nombre d'images d'une mesure : `normal` en local, `fast` sous OROSMO_TEST_FAST.
+inline int measuredFrames(int normal, int fast) { return fastTests() ? fast : normal; }
+
 // Échec explicite si un test sans GPU s'apprête à créer un périphérique (voir gpuForbidden).
 #define REQUIRE_GPU_ALLOWED()                                                                                                      \
     do                                                                                                                             \

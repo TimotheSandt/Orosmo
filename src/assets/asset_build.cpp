@@ -44,9 +44,11 @@ core::Result<bool> writeIfChanged(const fs::path &path, const std::vector<std::b
 }
 
 // API-42 : sources GLSL des programmes de calcul (`Scene::compute`, `addEffect`), compilées par le jeu à leur chargement (cache SPIR-V).
-bool isShaderSource(const std::string &rel)
+// M10 L7b : l'éclairage précalculé (`*.oglight`, écrit par `orosmo bake` dans assets/), lu tel quel par le jeu final.
+bool isCopiedAsIs(const std::string &rel)
 {
-    return endsWith(rel, ".comp") || endsWith(rel, ".glsl") || endsWith(rel, ".vert") || endsWith(rel, ".frag");
+    return endsWith(rel, ".comp") || endsWith(rel, ".glsl") || endsWith(rel, ".vert") || endsWith(rel, ".frag") ||
+           endsWith(rel, ".oglight");
 }
 
 } // namespace
@@ -57,7 +59,7 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
     if (!fs::is_directory(o.root, ec))
         return core::makeError(ErrorCode::kNotFound, "assets folder not found: " + o.root.string());
     std::vector<std::string> sources;
-    std::vector<std::string> shaders; // API-42 : copiés tels quels
+    std::vector<std::string> shaders; // API-42 : copiés tels quels (M10 L7b : et `*.oglight`)
     std::vector<std::string> preloads; // API-36 : `preload/<scène>.preload.json`
     std::vector<std::string> strayPreloads;
     const std::string preloadSuffix(kPreloadSourceSuffix);
@@ -75,7 +77,7 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
         }
         else if (!o.preloadOnly && (endsWith(rel, ".object.json") || endsWith(rel, ".group.json")))
             sources.push_back(rel);
-        else if (!o.preloadOnly && isShaderSource(rel))
+        else if (!o.preloadOnly && isCopiedAsIs(rel))
             shaders.push_back(rel);
     }
     if (ec)
@@ -132,7 +134,8 @@ core::Result<BuildReport> buildAssets(const BuildOptions &o)
                 store(f.path, f.bytes, src);
         }
     }
-    // API-42 : les sources des shaders, copiées en miroir (le jeu final les compile à leur chargement, puis les lit du cache).
+    // API-42 : les sources des shaders, copiées en miroir (le jeu final les compile à leur chargement, puis les lit du cache) ;
+    // M10 L7b : l'éclairage précalculé (`*.oglight`) aussi.
     for (const std::string &src : shaders)
     {
         std::ifstream in(o.root / fs::path(src), std::ios::binary);

@@ -1,0 +1,53 @@
+---
+title: "M0 · Audit et base solide"
+description: "L'existant inventorié avec une preuve par ligne, puis une base de travail : tests doctest, avertissements en erreur, sanitizers, contrôles d'architecture, capture de référence et CI."
+jalon: M0
+nom: Audit et base solide
+libelle: Synthèse
+ordre: 0
+etat: terminé
+debut: "2026-11-17T01:01:49-05:00"
+fin: "2026-11-17T19:21:09+01:00"
+maj: 2026-12-10
+enBref:
+  - "Chaque fonction du moteur a été inventoriée avec sa preuve : faite, partielle ou absente."
+  - "Les tests ont un vrai cadre, et le moindre avertissement du compilateur bloque la construction."
+  - "Le moteur sait enregistrer son image pour vérifier qu'elle ne change pas d'une version à l'autre."
+---
+
+## Dates et version
+
+Commencé par l'audit le 17 novembre 2026, entré dans `main` le même jour (PR #4). Pas de version publiée.
+
+## Ce que le jalon a apporté
+
+- **L'audit** : `docs/AUDIT_REPORT.md`, 152 identifiants de la liste des fonctions, chacun avec sa preuve ; plus un rapport de
+  portabilité et un audit du langage d'interface.
+- **Des tests sur doctest** : le petit cadre de test maison est remplacé ; 8 tests qui n'étaient jamais enregistrés sont
+  retrouvés.
+- **Zéro avertissement** : `-Wall -Wextra -Wpedantic -Werror` partout (il y en avait 46).
+- **Les sanitizers** (ASan et UBSan, qui traquent les erreurs de mémoire et les comportements indéfinis) : ils ont trouvé un vrai
+  bug dans le générateur aléatoire, corrigé sans changer les séquences produites.
+- **Des contrôles d'architecture** (`make check`) : couches, appels graphiques hors du RHI, en-têtes autonomes. Les écarts
+  existants sont listés ; tout nouvel écart fait échouer la CI.
+- **La capture d'écran** (`--capture`), un outil de comparaison d'images (`tools/compare_png.py`) et une première image de
+  référence, en OpenGL.
+- **La CI sur GitHub** : Linux, ASan + UBSan et Windows verts.
+
+## En chiffres
+
+- 118 cas de test, 647 assertions, 0 échec ; aucun rapport d'ASan ni d'UBSan.
+- Image recalculée après M0 contre la référence : 0 pixel d'écart.
+- Contrôles : 5 dépendances entre couches dans le mauvais sens, 13 fichiers qui appellent une API graphique hors du RHI,
+  1 en-tête non autonome (corrigés en M1 bis et M2).
+
+## Limites à la fin du jalon
+
+- macOS rouge dans la CI (liens manquants, correctif pas encore vérifié) ; Windows et macOS jamais essayés sur une machine.
+- Vulkan pas touché : la capture le refuse encore (erreurs de validation, image différente d'OpenGL).
+- clang-tidy et clang-format pas lancés ; fuites mémoire d'ASan pas encore triées.
+
+## Pour aller plus loin
+
+- Note du jalon : [`docs/releases/M0.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M0.md).
+- Documentation : [tests et contrôles](/interne/tests-controles/), [couches du moteur](/interne/couches/).

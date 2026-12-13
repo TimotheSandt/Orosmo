@@ -202,6 +202,11 @@ class SceneRenderer
     // Les maillages sans programme imposé (`Mesh::setProgram`) sont compilés avec elles au dessin ; un programme chargé à la main
     // les passe à `ShaderLibrary::loadGraphics` (ou à `ShadowFeature::receiverProgramWith`).
     std::vector<Define> shaderDefines() const;
+    // M10 L7c-6 : définitions d'un programme de maillage dessiné AVEC une lightmap (`Mesh::setLightmap`, UV2, plugin de lightmaps
+    // chargé) : `shaderDefines()` puis celles que les plugins demandent pour ces dessins (`RenderFeature::lightmapShaderDefines`,
+    // ex. OROSMO_LIGHTMAP). Vide : aucun plugin n'en demande, aucun dessin ne lit de lightmap. Les maillages sans programme imposé
+    // sont compilés avec elles au dessin ; un programme chargé à la main les reçoit et se donne par `Mesh::setLightmapProgram`.
+    std::vector<Define> lightmapShaderDefines() const;
     // Compteur qui change chaque fois que `shaderDefines()` change (plugin ajouté ou retiré, AOV déclaré ou relâché, mode de
     // debug...) : un programme compilé avec une révision plus ancienne est à recharger. Les programmes résolus au dessin le sont
     // automatiquement.
@@ -211,6 +216,7 @@ class SceneRenderer
     // Mode d'affichage de debug (REN-35) ; kNone (défaut) : aucun effet, aucune allocation. kNormals et kMotion demandent leur AOV
     // (le programme de maillage doit être compilé avec `aovShaderDefines()` APRÈS cet appel) ; kAlbedo, kOverdraw et kWireframe
     // remplacent le programme des maillages par un programme de debug ; kLod n'a d'effet que via `VisibilityOptions::lodColors`.
+    // kLightmapUv (M10 L7c-1) aussi : il lit le second flux des UV2 (`Mesh::hasLightmapUvs`) ; un maillage sans UV2 est gris violet.
     // kBusy pendant une image (entre beginFrame et la fin d'endFrame) : rien n'est changé.
     core::Result<> setDebugView(DebugView view);
     DebugView debugView() const noexcept { return debugView_; }
@@ -292,6 +298,7 @@ class SceneRenderer
         std::uint32_t modelOffset = 0; // tranche du modèle de CE dessin (recordModelSlice), décalage dynamique du groupe 2
         rhi::BufferHandle vertexBuffer;
         rhi::BufferHandle instanceBuffer;
+        rhi::BufferHandle lightmapUvBuffer; // M10 L7c-1 : liaison 2, seulement si le programme lit l'UV2
         rhi::BufferHandle indexBuffer;
         std::uint32_t count = 0; // index (maillage) ou sommets (lignes de debug)
         std::uint32_t instanceCount = 1;
@@ -311,10 +318,12 @@ class SceneRenderer
     LightManager &activeLights() noexcept { return lights_ != nullptr ? *lights_ : defaultLights_; }
     core::Result<> rebuildFrameGroup(LightManager &lights, bool featuresDeclared);
     bool outputSampled(rhi::TextureHandle texture) const;
-    core::Result<> record(Mesh &mesh, const ShaderProgram &meshProgram, bool lines, std::uint32_t modelOffset);
+    // `lightmapped` (M10 L7c-6) : `meshProgram` lit l'UV2 (variante OROSMO_LIGHTMAP) : le second flux de sommets est ajouté.
+    core::Result<> record(Mesh &mesh, const ShaderProgram &meshProgram, bool lines, std::uint32_t modelOffset, bool lightmapped);
     core::Result<> drawMeshWith(Mesh &mesh, bool wireframe, bool resolve);
     // A75.3 : programme du dessin (imposé, du matériau, ou par défaut), compilé avec `shaderDefines()` de la révision courante.
-    core::Result<std::shared_ptr<ShaderProgram>> resolveProgram(const Mesh &mesh);
+    // `lightmapped` (M10 L7c-6) : en entrée, le dessin veut la variante avec lightmap ; en sortie, le programme rendu la lit.
+    core::Result<std::shared_ptr<ShaderProgram>> resolveProgram(const Mesh &mesh, bool &lightmapped);
     // Écrit les données de l'image dans sa zone de l'anneau (FrameData, caméra, tranches, lignes de debug) : un seul updateBuffer.
     core::Result<> uploadFrameRing();
     // Format de la couleur de la cible de l'image en cours (celui de beginFrame, même si setSceneColorFormat a changé depuis).
@@ -329,7 +338,14 @@ class SceneRenderer
     void configureMaterialState(GraphicsState &state, BlendMode blend, bool lines) const;
     bool replacesMeshProgram() const noexcept
     {
-        return debugView_ == DebugView::kAlbedo || debugView_ == DebugView::kOverdraw || debugView_ == DebugView::kWireframe;
+        return debugView_ == DebugView::kAlbedo || debugView_ == DebugView::kOverdraw || debugView_ == DebugView::kWireframe ||
+               debugView_ == DebugView::kLightmapUv;
+    }
+    // M10 L7c-1 : le programme lit-il l'UV2 (emplacement 11, `OROSMO_LIGHTMAP`) ? Aujourd'hui : les programmes de la vue kLightmapUv.
+    bool readsLightmapUv(const ShaderProgram &program) const noexcept
+    {
+        return (debugViewLightmapProgram_ && &program == debugViewLightmapProgram_.get()) ||
+               (debugViewLightmapTexturedProgram_ && &program == debugViewLightmapTexturedProgram_.get());
     }
 
     rhi::Device &device_;
@@ -344,6 +360,11 @@ class SceneRenderer
     std::map<std::vector<Define>, std::shared_ptr<ShaderProgram>> defaultPrograms_; // gardés : les images en vol les référencent
     std::uint64_t resolvedRevision_ = 0;
     std::vector<Define> resolvedDefines_; // définitions de la révision résolue (beginFrame)
+    // M10 L7c-6 : variantes des dessins avec lightmap (mêmes règles ; vides tant qu'aucun plugin n'en demande).
+    std::vector<Define> resolvedLightmapDefines_; // `lightmapShaderDefines()` de la révision résolue ; vide : pas de variante
+    std::map<std::uint32_t, std::shared_ptr<ShaderProgram>> pbrLightmapPrograms_;
+    std::shared_ptr<ShaderProgram> defaultLightmapProgram_;
+    mutable std::vector<Define> lastLightmapDefines_;
     mutable std::vector<Define> lastDefines_;
     mutable std::uint64_t revision_ = 0;
     bool wireframe_ = false;
@@ -428,6 +449,9 @@ class SceneRenderer
     std::vector<std::string> pendingRemovals_; // removeFeature pendant une image : appliqués à sa fin
     std::vector<std::string> pendingPostRemovals_; // removePostProcessPass pendant endFrame : appliqués à sa fin
     std::vector<SceneDraw> draws_;
+    std::vector<SceneGeometryDraw> geometry_; // M10 L6 : dessins opaques rejouables (si un plugin les demande)
+    bool geometryWanted_ = false;             // un plugin demande la géométrie (lu au beginFrame)
+    std::uint64_t geometrySignature_ = 0;     // M10 L6b : résumé des dessins de geometry_ (SceneSignature::geometry)
     FrameOptions frameOptions_;
 
     RenderTarget sceneTarget_;
@@ -480,6 +504,9 @@ class SceneRenderer
     DebugView debugView_ = DebugView::kNone;
     std::shared_ptr<ShaderProgram> debugViewProgram_;
     std::shared_ptr<ShaderProgram> debugViewTexturedProgram_; // même mode pour les maillages texturés (mesh_textured.vert, uv)
+    // M10 L7c-1 : vue kLightmapUv des maillages AVEC UV2 (OROSMO_LIGHTMAP) ; les deux programmes ci-dessus servent aux autres.
+    std::shared_ptr<ShaderProgram> debugViewLightmapProgram_;
+    std::shared_ptr<ShaderProgram> debugViewLightmapTexturedProgram_;
     glm::vec3 previousCameraOrigin_{0.0f};
 
     bool motionVectorsEnabled_ = false;

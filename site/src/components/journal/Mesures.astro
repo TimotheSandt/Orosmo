@@ -1,0 +1,34 @@
+---
+// Tableau de performances du journal de développement (site/README.md, « Journal de développement »). Le tableau est écrit en
+// Markdown dans le composant ; la légende dit toujours où et comment la mesure a été faite, et si elle est indicative.
+// Colonnes conseillées : Passe ou cas | Vulkan | OpenGL | Remarque ; temps en ms, avec la virgule française.
+interface Props {
+  /** GPU et pilote : « Intel Arc (Mesa 26.1.6) ». */
+  gpu: string;
+  /** Taille de l'image rendue : « 1280 × 720 ». */
+  resolution: string;
+  /** Comment le temps est lu : « minuteries GPU du profileur, médiane de 10 images ». */
+  methode: string;
+  /** Source de la mesure : « docs/STATUS.md, M10 lot L3 ». */
+  source: string;
+  /** Vrai si d'autres travaux utilisaient le GPU pendant la mesure : les valeurs sont alors indicatives. */
+  partage?: boolean;
+}
+
+const { gpu, resolution, methode, source, partage = false } = Astro.props;
+---
+
+<figure class="mesures">
+  <slot />
+  <figcaption>
+    {gpu}, {resolution} ; {methode}. Source : {source}.
+    {partage && <span class="mesures__partage">GPU partagé avec d’autres travaux pendant la mesure : valeurs indicatives.</span>}
+  </figcaption>
+</figure>
+
+<style>
+  .mesures { margin: var(--s-5, 1.5rem) 0; }
+  .mesures :global(table) { margin: 0; }
+  .mesures figcaption { font-size: var(--t-xs, 0.875rem); color: var(--muted); margin-top: 0.5rem; }
+  .mesures__partage { display: block; color: var(--text); }
+</style>

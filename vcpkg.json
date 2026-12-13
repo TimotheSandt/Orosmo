@@ -1,6 +1,7 @@
 {
   "name": "orosmo",
-  "version": "0.8.0",
+  "version": "0.9.0",
+  "builtin-baseline": "ef452ad5f59c10e9b3873bc2dd9654c3dccad365",
   "dependencies": [
     "cgltf",
     {
@@ -12,6 +13,7 @@
     "nlohmann-json",
     "spirv-cross",
     "meshoptimizer",
+    "xatlas",
     "miniaudio",
     "volk",
     "vulkan-memory-allocator",

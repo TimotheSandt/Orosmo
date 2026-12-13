@@ -1,0 +1,32 @@
+---
+title: "M10 · L7c-1 : les UV2 des lightmaps"
+description: "Sous-lot 1 des lightmaps du jalon M10 : chaque objet statique reçoit un second jeu d'UV sans recouvrement, généré par xatlas, stocké dans les assets et envoyé au GPU."
+jalon: M10
+lot: L7c-1
+libelle: "L7c-1 · UV2 des lightmaps"
+ordre: 7.31
+etat: fusionné
+maj: 2026-12-10
+---
+
+Lot fusionné dans `milestone/M10` le 2026-12-10 (PR #98). C'est le premier des sept sous-lots des lightmaps (décision de
+l'auteur, A138).
+
+## Ce qui change
+
+Une *lightmap* range l'éclairage cuit dans une texture. Pour cela, chaque objet a besoin d'un second jeu de coordonnées de
+texture, les **UV2** (*TEXCOORD_1* dans glTF), où aucun triangle n'en recouvre un autre et où une marge sépare les îlots (*charts*).
+
+Orosmo fabrique maintenant ces UV2 avec [xatlas](https://github.com/jpcy/xatlas), ajouté par vcpkg (un *overlay port*) sans
+copier son code. Elles sont générées une seule fois, à la compilation des assets des objets statiques. Les formes de
+`MeshBuilder` (cube, plan, sphère) reçoivent des UV2 calculées directement, sans xatlas.
+
+Les UV2 sont stockées en *unorm16* dans les fichiers `.omesh` et `.asset` version 2 ; les anciens fichiers restent lisibles.
+Elles arrivent jusqu'au GPU dans un flux de sommets à part, qui ne coûte rien aux dessins qui ne le lisent pas. Une nouvelle vue
+de debug, `--debug-view uv2`, les affiche en couleur sur un damier.
+
+## Vérifications
+
+Les tests rastérisent les charts sur le processeur : aucun recouvrement, marge respectée. Un autre test lit la vue `uv2` dans
+l'image rendue : mêmes couleurs sous Vulkan et sous OpenGL. Deux générations donnent les mêmes octets sur une même plateforme ; entre plateformes, ce n'est pas encore garanti
+(G1006).

@@ -8,6 +8,12 @@
 //
 // Capacité (règle 11) : tampons de stockage lus par le vertex shader, au groupe 2 (emplacement plat 16 sur OpenGL) ; sinon
 // `create` refuse (kUnsupported). Pas de culling par agent, pas d'AOV ni de vecteurs de mouvement (docs/GAPS.md, G199).
+//
+// M10 L8c (G199, G940) : ombres. La foule est une source de casters d'ombre (`renderer::ShadowCasterSource`) : inscrite par
+// `ShadowFeature::addSourceCaster(crowd, …)`, avec un élément par agent qui projette (`ShadowSourceItem::index` = numéro de l'agent,
+// boîte `agentBounds`, révision `agentRevision`, ombre dédiée éventuelle). Les vues d'ombre dessinent ces agents avec LEURS palettes
+// (même tampon que la passe de scène) par une variante profondeur seule de mesh_pbr_crowd.vert : un appel instancié par lot et par vue,
+// aucune copie du modèle. Pièces rigides : pas dans la foule, pas d'ombre ; matériaux masqués : ombre pleine.
 #pragma once
 
 #include "orosmo/anim/animated_model.hpp"
@@ -21,6 +27,7 @@
 #include "orosmo/renderer/pipeline_cache.hpp"
 #include "orosmo/renderer/render_context.hpp"
 #include "orosmo/renderer/scene_renderer.hpp"
+#include "orosmo/renderer/shadow_caster_source.hpp"
 #include "orosmo/renderer/shader_library.hpp"
 #include "orosmo/rhi/device.hpp"
 
@@ -53,7 +60,7 @@ struct CrowdGpuInstance
 };
 static_assert(sizeof(CrowdGpuInstance) == 80);
 
-class CrowdRenderer
+class CrowdRenderer : public renderer::ShadowCasterSource
 {
   public:
     static bool supportedBy(const rhi::Capabilities &capabilities) noexcept;
@@ -76,7 +83,7 @@ class CrowdRenderer
     // le chargeur de `model` doivent survivre à l'objet ; `model` peut être détruit ensuite.
     static core::Result<std::unique_ptr<CrowdRenderer>> create(const renderer::RenderContext &context, const AnimatedModel &model,
                                                                const CrowdOptions &options = {});
-    ~CrowdRenderer();
+    ~CrowdRenderer() override;
     CrowdRenderer(const CrowdRenderer &) = delete;
     CrowdRenderer &operator=(const CrowdRenderer &) = delete;
 
@@ -102,8 +109,25 @@ class CrowdRenderer
     // tampons sont réécrits par le `setAgents` suivant.
     core::Result<CrowdDrawStats> draw(renderer::SceneRenderer &scene, bool wireframe = false);
 
+    // M10 L8c : boîte MONDE de l'agent `agent` du dernier `setAgents` (vide hors limites) : chaque os pose la boîte, au repos, des
+    // sommets qu'il influence dans les lots dessinés, par sa matrice de palette, puis la matrice de l'agent ; des poids dont la somme
+    // n'est pas 1 sont suivis comme `poseBounds`. Contient tout sommet dessiné : rejet par vue d'ombre et cadre d'une ombre dédiée.
+    renderer::Aabb agentBounds(std::size_t agent) const;
+    // M10 L8c : empreinte de l'agent `agent` du dernier `setAgents` (matrice et clip ramené dans sa durée, ou pose, ou palette) : même
+    // valeur tant qu'il ne bouge pas. 0 hors limites.
+    std::uint64_t agentRevision(std::size_t agent) const noexcept { return agent < revisions_.size() ? revisions_[agent] : 0; }
+
+    // renderer::ShadowCasterSource (M10 L8c) : appelés par ShadowFeature. `items` : numéros d'agents du dernier `setAgents`
+    // (kOutOfRange au-delà) ; instances en monde dans un tampon propre aux ombres ; la variante profondeur seule est compilée au
+    // premier appel.
+    core::Result<> prepareShadowDraws(std::span<const std::uint32_t> items) override;
+    core::Result<std::uint32_t> recordShadowDraws(rhi::CommandEncoder &encoder, const glm::mat4 &viewProjection, std::uint32_t first,
+                                                  std::uint32_t count) override;
+
   private:
     CrowdRenderer(rhi::Device &device, renderer::PipelineCache &pipelines) : device_(device), pipelines_(pipelines) {}
+    core::Result<> setPoses(std::span<const core::Mat4> worlds, std::span<const Pose> poses);
+    core::Result<> upload(std::span<const core::Mat4> worlds);
     core::Result<> ensureBuffer(renderer::GpuBuffer &buffer, std::uint64_t bytes, rhi::BufferUsage usage, const char *name, bool &recreated);
 
     struct Batch
@@ -116,6 +140,9 @@ class CrowdRenderer
     };
     rhi::Device &device_;
     renderer::PipelineCache &pipelines_;
+    renderer::ShaderLibrary *library_ = nullptr; // M10 L8c : variante d'ombre, compilée au premier besoin
+    std::filesystem::path shaderDirectory_;
+    std::shared_ptr<renderer::ShaderProgram> shadowProgram_;
     std::unique_ptr<assets::RenderModel> ownedRender_; // A75.11 : modèle au repos propre à la foule (détruit après les lots)
     std::vector<Clip> clips_;                          // A75.11 : clips du modèle animé
     Pose rest_;
@@ -127,10 +154,17 @@ class CrowdRenderer
     std::vector<Batch> batches_;
     std::size_t agents_ = 0;
     std::vector<core::Mat4> worlds_;   // matrices des agents (envoyées au draw, relatives à la caméra)
-    std::vector<core::Mat4> palettes_; // travail
+    std::vector<core::Mat4> palettes_; // palettes du dernier setAgents (agent par agent)
     std::vector<CrowdGpuInstance> scratch_;
     renderer::GpuBuffer paletteBuffer_;
     renderer::GpuBuffer instanceBuffer_;
+    // M10 L8c : boîte au repos des sommets dessinés influencés par chaque os de la palette ; bornes de la somme des poids.
+    std::vector<renderer::Aabb> jointBoxes_;
+    float minWeightSum_ = 1.0f;
+    float maxWeightSum_ = 1.0f;
+    std::vector<std::uint64_t> revisions_;
+    std::vector<CrowdGpuInstance> shadowScratch_;
+    renderer::GpuBuffer shadowInstanceBuffer_;
     rhi::BindGroupHandle paletteGroup_;
 };
 

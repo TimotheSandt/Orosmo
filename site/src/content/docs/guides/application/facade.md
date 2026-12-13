@@ -57,6 +57,7 @@ l'application, appelle la fonction de préparation, puis tourne jusqu'à la ferm
 | `logFile` | vide | journal de `main` ; vide : fichier horodaté du dossier de données de l'application |
 | `maxFrameDelta`, `clock` | 250 ms, horloge système | borne du delta d'image ; horloge (`ManualClock` dans un test) |
 | `frames`, `captureDirectory`, `captureFrames` | 0, vide, 3 | arrêt après N images ; capture de `scene.png` et `ui.png` puis arrêt |
+| `gpuTimings` | non | temps GPU de chaque passe du graphe dans le profileur, sous `RenderGraph/<passe>` ([Mesurer](/guides/noyau/profilage/#minuteries-gpu)) ; `gpuTimingsActive()` dit s'il est installé |
 
 Options lues par `main` (`usage()`) : `--api vulkan|opengl`, `--strict-backend`, `--headless`, `--size WxH`, `--frames N`,
 `--capture <dossier>`, `--capture-frames N`, `--help`.
@@ -92,6 +93,11 @@ moteur :
 | `LightComponent` | `type`, `color`, `intensity`, `direction` (tournée par l'entité), `range`, angles du projecteur, `castShadows` |
 | `CameraComponent` | `fovDegrees`, `nearPlane`, `farPlane`, `forward`, `up`, `active` ; la première caméra active remplace `camera()` |
 | `AnimatedModelComponent` | `model` (poignée), `mode` (`kSingle` : lecteur du modèle ; `kCrowd` : foule, `clip` et `time` par entité), `visible`, `castShadows` |
+
+Avec `shadows`, chaque entité qui a `castShadows` projette **sa** propre ombre, à sa place, même quand plusieurs entités
+partagent un maillage ou un modèle animé (M10 L8b) : un caster par entité en `kSingle` (rejeté des vues d'ombre qu'il ne
+touche pas, d'après la boîte du maillage), un lot instancié par maillage en `kInstanced`. Pour des centaines d'objets
+identiques, `kInstanced` reste bien moins cher (un appel par vue d'ombre au lieu d'un par entité).
 
 Les ressources sont tenues par la façade et désignées par des poignées `core::Handle<T>` : `addMesh(MeshBuilder)`,
 `addMesh(MeshData)`, `addMesh(constructeur, matériau PBR)`, `createMaterial`, `loadAnimatedModel(chemin)`,

@@ -73,7 +73,7 @@ Le moteur n'a pas de moteur physique : la gravité et les collisions sont les v�
   Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace. Chaque objet créé se règle aussi
   en chaîne (`cube({...}).setShadow(...)`, voir [Objets chaînés](#objets-chaînés--entity)) et peut entrer dans un groupe
   (`group("decor")`).
-- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`).
+- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `areaLight`, `diskLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`) ; réflexions (`Game::enableReflections`, `shine`, `setShine`) ; éclairage global (`Game::enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe`) ; éclairage précalculé (`Game::enableBakedLighting`, `bakedLighting`, `Entity::setLightMode`, option `--bake-lighting`).
 - **Entrées** : `keyDown` / `keyPressed` / `keyReleased`, `mouseDown`, `mousePosition`, `padDown` / `padPressed`,
   `leftStick`, `rightStick`. Un appui lu dans `fixedUpdate` n'est vu que par un seul pas.
 
@@ -530,6 +530,20 @@ caillou.setShadowMaxDistance(25.0f);         // au-delà de 25 m de la caméra, 
 setShadowMaxDistance(80.0f);                 // tous les objets de la scène (game.setShadowMaxDistance : du jeu)
 ```
 
+**Ombres douces** (M10 L4). `game.setSoftShadows(true)` (après `enableShadows`, à tout moment) donne aux ombres un bord net
+là où l'objet touche le sol et flou en s'en éloignant, d'autant plus que la lumière est grande (comme « Soft Shadows » d'Unity).
+La taille de la lumière porte les noms d'Unreal : `setSourceAngle` pour le soleil (diamètre apparent en degrés, 0,5357 par
+défaut), `setSourceRadius` pour les autres (mètres, 0,1 par défaut ; une lumière de surface prend sa vraie taille). La taille
+se règle **par lumière** : chaque entité garde la sienne, même entre deux lumières du même type. Éteintes par défaut : elles
+coûtent plus cher au GPU (voir le guide des ombres).
+
+```cpp
+game.enableShadows().setSoftShadows(true);
+soleil.setSourceAngle(3.0f);                 // soleil voilé : ombres plus floues
+lampe.setSourceRadius(0.3f);                 // grosse ampoule...
+veilleuse.setSourceRadius(0.02f);            // ...et petite ampoule à côté : chacune sa pénombre
+```
+
 ### Drapeaux d'ombre
 
 `setShadow` prend des drapeaux que l'on combine avec `|`. **Seul ce qui est nommé change** : une sphère projette déjà son
@@ -572,8 +586,9 @@ Deux drapeaux contraires dans un appel (`Cast | NoCast`), un drapeau qui ne conv
   il bouge. Aucun avertissement n'est écrit. C'est donc correct mais cher : un objet fixe qui bouge souvent annule le bénéfice
   du cache (et, avec deux résolutions, redessine l'image fine). Pour un objet qui bouge, gardez `Dynamic` (preuve :
   `tests/renderer/shadow_tests.cpp`, « ShadowFeature cache », où un objet fixe déplacé fait redessiner les deux vues).
-- `Dedicated` : l'ombre du soleil de cet objet a sa propre image (voir plus bas) : une vue d'ombre de plus à dessiner, chaque
-  fois que l'objet ou la lumière bouge.
+- `Dedicated` : l'ombre de cet objet a sa propre image sous chaque lumière ombrée qui l'atteint (voir plus bas) : une vue
+  d'ombre de plus par lumière, redessinée seulement quand l'objet, sa pose, la lumière ou le cadre change (un objet immobile ne
+  coûte plus que la lecture de son image).
 - `Hero` / `Normal` / `Minor` : des raccourcis (ombre dédiée, ordinaire, ordinaire jusqu'à 15 m) ; `Minor` fait économiser
   au loin.
 
@@ -637,14 +652,22 @@ caisse.setShadow(Shadow::Normal);          // ombre ordinaire, sans distance à 
 caillou.setShadow(Shadow::Minor);          // ombre ordinaire, plus d'ombre au-delà de 15 m
 ```
 
-- Pour les formes et les modèles, avec l'ombre du soleil (`sunLight`). Les projecteurs gardent l'ombre ordinaire.
+- Pour les formes et les modèles, sous le soleil (`sunLight`), les projecteurs (`spotLight`) et les lumières ponctuelles qui
+  projettent (`pointLight(...).setShadow(Shadow::Cast)`) : une image par lumière qui atteint l'objet (dans sa portée, et dans le
+  cône d'un projecteur). Une lumière placée dans l'objet lui-même lui garde l'ombre ordinaire.
+- Chaque objet garde son propre réglage, même s'il partage son maillage avec d'autres.
 - Pas de limite de nombre, mais chaque ombre dédiée est une image de plus à dessiner : un avertissement est noté au-delà
   de 8. Quand la place manque (environ 12 en qualité `High`, 13 en `Medium`, 14 en `Low`, moins avec des projecteurs ombrés), les objets les plus loin de la
   caméra gardent l'ombre ordinaire (un objet qui s'approche reprend l'image du plus loin).
 - `Hero`, `Normal` et `Minor` (ou `setShadowImportance(e, ShadowImportance::Hero)`) sont des raccourcis : `setShadow` ou `setShadowMaxDistance` appelés ensuite l'emportent (dans un même appel, `Minor | Dedicated` est dédiée, avec la distance de `Minor`). Il ne choisit
   pas de maillage simplifié (`setShadowLod`).
-- La sphère qui cadre l'image est calculée sur l'objet au repos (agrandie de moitié pour un modèle animé) : une animation
-  qui en sort voit son ombre coupée.
+- Le cadre de l'image suit la pose d'un modèle animé (ou du modèle d'ombre de `setShadowLod`) à chaque image : un bras qui
+  s'étend loin du corps garde son ombre.
+- Une image dédiée n'est redessinée que si l'objet, la lumière ou la pose changent ; ses mises à jour passent dans le budget
+  d'images par image de la qualité (la première exceptée). Coût mesuré (GPU intégré Intel Arc, 1280 × 720) : huit images de
+  1024 redessinées à chaque image ajoutent de 1,4 à 4,7 ms à la passe des
+  ombres et de 0,5 à 3 ms à la passe de scène (mesures sur un GPU partagé, à refaire au calme) ; immobiles, elles ne coûtent plus que leur lecture (voir
+  [l'état du projet](/projet/etat/)).
 
 ### Deux résolutions pour une lumière
 
@@ -932,12 +955,148 @@ void update(float) override
 
 - `spotLight` : `angleDegrees` est la **demi-ouverture**, de l'axe au bord (30 par défaut) ; `setSpotAngle` la change,
   `setSpotSoftness` adoucit le bord (0 net, 1 fondu depuis l'axe, 0,2 par défaut). Avec `game.enableShadows()`, il projette
-  une ombre comme le soleil (`setShadow`, `setShadowResolution`, `setShadowPriority`), jusqu'à 85°.
+  une ombre comme le soleil (`setShadow`, `setShadowResolution`, `setShadowPriority`), à tout angle (au-delà de 85°, elle
+  est dessinée comme celle d'une lumière ponctuelle).
+- `pointLight` : avec `game.enableShadows()`, elle projette une ombre dans toutes les directions **quand on le demande** :
+  `pointLight({0, 2, 0}).setShadow(Shadow::Cast)` (pas par défaut : six images par lumière, au plus quatre lumières, les
+  plus proches d'abord). `Shadow::Cached`, `setShadowResolution` (chacune des six) et `setShadowPriority` marchent comme pour
+  le soleil.
 - `setGlow(couleur, force)` : l'objet luit. Une forme luit par-dessus sa couleur (dessinée seule tant qu'elle luit) ; un modèle
-  : la lueur **remplace** celle de ses matériaux (`setGlow(Color::black, 0)` éteint une lanterne), `removeGlow()` la rend. Ce
-  qui luit n'éclaire pas les autres objets (il faudrait l'éclairage global) : posez une `pointLight` à côté si besoin.
+  : la lueur **remplace** celle de ses matériaux (`setGlow(Color::black, 0)` éteint une lanterne), `removeGlow()` la rend. Par
+  défaut, ce qui luit n'éclaire pas les autres objets ; `setEmissiveLighting(true)` le demande (voir la section suivante).
 - Bloom (le halo autour de ce qui luit) : `game.setBloom(Bloom::Auto)` par défaut, seulement quand quelque chose de visible
   luit ; une scène où rien ne luit donne exactement la même image qu'avec `Bloom::Off`. `Bloom::On` : toujours.
+
+## Objets lumineux qui éclairent (M10)
+
+```cpp
+void start() override
+{
+    plane({.size = {20, 1, 20}});                                       // le sol
+    // Un panneau lumineux au plafond qui éclaire la pièce : un seul choix, `true` à la fin de la lueur.
+    plane({.position = {0, 2.8f, 0}, .size = {2, 1, 1}, .glow = {Color::white, 3.0f, true}});
+    Entity braise = sphere({.position = {2, 0.2f, 0}, .size = {0.4f, 0.4f, 0.4f}, .glow = {Color::orange, 6.0f}});
+    braise.setEmissiveLighting(true);                                  // la même chose après coup
+    Entity lanterne = model("lanterne.glb", {.position = {-2, 1, 0}});
+    lanterne.setEmissiveLighting(true);                                // l'émission de ses matériaux éclaire aussi
+}
+```
+
+- Un seul réglage, oui ou non : `setEmissiveLighting(true)` (ou `Glow::emissiveLighting`), `false` par défaut. La couleur et la force sont
+  celles de la lueur (`setGlow`, ou l'émission des matériaux d'un modèle) ; plus l'objet est grand, plus il éclaire.
+- Le moteur pose à chaque image des lumières qui imitent la forme : un plan éclaire de ses faces, un cube de chacune de ses
+  six faces, une sphère depuis son centre, un modèle depuis là où sont ses parties qui luisent. Elles suivent l'objet quand il
+  bouge, change de lueur, est caché ou inactif (`setVisible(false)`, `setActive(false)` : il n'éclaire plus).
+- L'objet ne s'éclaire pas lui-même. Ces lumières **ne projettent pas d'ombre** : elles traversent les murs. Pour une vraie
+  lampe qui fait des ombres, ajoutez une lumière ponctuelle ou de surface.
+- Au plus 32 de ces lumières en tout (un cube en prend 6, un plan 2) : au-delà, les objets les moins lumineux sont ramenés à
+  une lumière ponctuelle, puis n'éclairent plus. Limites : un modèle complexe n'est qu'approché (le vrai rendu viendra avec
+  l'éclairage global) ; une texture d'émission compte par sa couleur moyenne.
+
+## Lumières de surface : rectangle et disque (M10)
+
+```cpp
+void start() override
+{
+    // Un plafonnier de 2 × 0,6 m à 2,8 m de haut, tourné vers le bas : position, direction, largeur, hauteur, couleur, force, portée.
+    Entity plafonnier = areaLight({0, 2.8f, 0}, {0, -1, 0}, 2.0f, 0.6f, Color::white, 3.0f, 12.0f);
+    diskLight({3, 2.5f, 0}, {0, -1, 0}, 0.4f, Color::yellow, 4.0f);   // un disque de 40 cm de rayon
+    plafonnier.setTwoSided(true);                                     // éclaire aussi au-dessus
+}
+```
+
+- La lumière vient de toute la surface : plus elle est grande ou proche, plus elle éclaire, et les objets brillants en
+  reflètent la forme. **Force** : une telle lumière qui remplirait tout le ciel éclairerait comme un `sunLight` de même force.
+- Une face par défaut (là où va `direction`) ; `setTwoSided(true)` : les deux. `setLightSize(largeur, hauteur)` la
+  redimensionne (disque : `largeur` est le diamètre). La largeur est horizontale ; tourner l'objet (`setRotation`) tourne la
+  lumière.
+- Avec `game.enableShadows()`, elle projette l'ombre d'un projecteur placé en son centre (75° autour de l'axe) : un bord net,
+  rien derrière une lumière double face. `setShadow`, `setShadowResolution`, `setShadowPriority` et `setActive` marchent
+  comme pour les autres lumières.
+
+## Réflexions (M10 L3)
+
+```cpp
+int main(int argc, char **argv)
+{
+    Game game("Miroir", argc, argv);
+    game.enableReflections(ReflectionQuality::Medium);   // avant run : Low, Medium (défaut) ou High
+    // ...
+}
+
+void start() override
+{
+    plane({.size = {20, 1, 20}, .color = Color::grey, .roughness = 0.1f, .metallic = 1.0f});   // un sol miroir
+    cube({.position = {0, 0.5f, 0}, .color = Color::red}).setRoughness(0.4f);      // un cube un peu brillant
+}
+```
+
+- `game.enableReflections(qualité)` se demande **avant** `run` : chaque forme est ensuite dessinée seule (un appel de dessin par
+  forme). `game.setReflections(bool)` et `game.setReflectionStrength(force)` (1 par défaut) marchent à tout moment,
+  depuis le fil principal.
+- `roughness` va de 0 (miroir) à 1 (mat) ; non réglée, c'est celle du matériau par défaut (presque mat : rien n'est reflété) ; `metallic` à 1 donne un métal, qui reflète dans sa propre
+  couleur (un non-métal reflète surtout en rasant). Seuls les cubes, sphères et plans sans texture le prennent ; un modèle glTF
+  reflète selon son matériau.
+- Ce sont des réflexions **écran** : seul ce qui est à l'image est reflété. Ce qui est hors du cadre, derrière la caméra ou caché
+  derrière un autre objet n'apparaît pas, et le reflet s'efface près des bords de l'image.
+
+## Éclairage global (M10 L6)
+
+```cpp
+int main(int argc, char **argv)
+{
+    Game game("Pièce", argc, argv);
+    game.enableGlobalIllumination(GlobalIlluminationQuality::Medium);   // avant run : Low, Medium (défaut) ou High
+    // ...
+}
+
+void start() override
+{
+    plane({.size = {8, 1, 8}, .color = Color::white});
+    cube({.position = {-1.5f, 1.5f, 0}, .size = {0.6f, 3, 6}, .color = Color::red});   // le sol rosit à son pied
+    irradianceVolume({-4, 0, -4}, {4, 3, 4}, 1.0f);   // une sonde par mètre dans la pièce
+    reflectionProbe({0, 1.5f, 0}, {8, 3, 8});          // ce qui brille reflète la pièce
+}
+```
+
+- La lumière **rebondit** dans la boîte de `irradianceVolume` : ce qu'un objet reçoit (soleil, lampes, ciel, objets lumineux)
+  éclaire ses voisins dans sa couleur. Dehors, l'ambiante comme avant. Les sondes regardent la scène quelques-unes par image
+  (`Low` 4, `Medium` 8, `High` 16) : un changement se voit en quelques images.
+- Les murs épais (au moins un cinquième de l'écart des sondes) gardent la lumière de leur côté.
+- `reflectionProbe` : les formes brillantes (`roughness` bas) de sa boîte reflètent la pièce vue depuis la sonde, même ce qui est hors
+  de l'écran.
+- `game.setGlobalIllumination(bool)` à tout moment. Comme pour les réflexions, chaque forme est ensuite dessinée seule. Sans
+  `enableGlobalIllumination`, `irradianceVolume` et `reflectionProbe` ne changent rien. Détail :
+  [Éclairage global](/guides/rendu-3d/eclairage-global/).
+
+## Éclairage précalculé (M10 L7)
+
+```cpp
+int main(int argc, char **argv)
+{
+    Game game("Pièce", argc, argv);
+    game.enableBakedLighting();   // avant run
+    // ...
+}
+
+void start() override
+{
+    sunLight({-0.6f, -1, -0.2f}).setLightMode(LightMode::Baked);   // ni lumière ni ombre en temps réel une fois cuit
+    irradianceVolume({-4, 0, -4}, {4, 3, 4}, 1.0f);
+    bakedLighting("lighting/piece.oglight");                     // dans le dossier des assets
+}
+```
+
+- Dans le projet, `orosmo bake` **cuit** toutes les scènes qui déclarent un fichier (plusieurs rebonds ; une exécution du jeu
+  par scène, `--bake-scene <scène>`). Le jeu seul, lancé avec `--bake-lighting`, cuit la première scène, écrit le fichier et
+  s'arrête. Lancé normalement, il le **relit** sans rien capturer (compute shaders non exigés).
+- Modes des lumières (noms d'Unity) : `Realtime` (défaut, rien de cuit), `Mixed` (direct en temps réel, rebonds cuits),
+  `Baked` (tout cuit : plus aucun coût en jeu, lumière douce sans ombre nette).
+- Une lumière `Baked` ou `Mixed` qui suit toujours le même chemin (M10 L7d) : `lampe.setBakedPath({p0, p1, p2}, 5)` la cuit
+  à 5 endroits (un fichier par keyframe), puis `lampe.setPathPosition(t)` (t de 0 à 1, aller et retour) la pose et mélange
+  les deux cuissons voisines.
+- Fichier absent : un message, et la scène comme sans lui. Sans `enableBakedLighting`, rien ne change. Détail :
+  [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/).
 
 ## Textures et modèles 3D
 

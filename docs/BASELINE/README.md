@@ -164,3 +164,20 @@ controls --focus detailMedium --capture <dir> --capture-frames 5` (`ui.png`), In
 l'anneau du style `focusRing` de `base.json`. `make demo-capture` la compare avec la tolérance des références GPU (8, 2 %) et
 vérifie que la capture sans focus en diffère. Les captures sans `--focus` sont inchangées par UI-09 (0 pixel d'écart : onglets
 `controls`, `widgets`, `windows`, liste déroulante ouverte ; l'anneau n'apparaît qu'après une navigation au clavier ou à la manette).
+
+## Coûts de M10 (M10 lot L9, 2026-12-11)
+
+`lighting-costs-M10-L9.json` : sortie de `tools/lighting_costs.py --runs 3 --baked --out …` (binaire release
+`apps/demo/bin/release/Orosmo`, `--scene lighting`, 1280 × 720, 240 images par exécution, mesure sur les 120 dernières ;
+exécutions entrelacées, médiane des trois ; pour chaque backend, chaque configuration et chaque passe : 10e centile des images
+(`low`) et médiane des images (`median`)). Tableaux lus : `docs/STATUS.md`, « M10 lot L9 ».
+
+| Élément | Valeur |
+| --- | --- |
+| OS | Linux 7.2.15, Pop!_OS 24.04 LTS, x86_64 |
+| CPU | Intel Core Ultra 7 155H |
+| GPU / pilote | Intel Arc Graphics (Meteor Lake, MTL), intégré, mémoire partagée ; Mesa 26.1.6 (KMD Xe, support « expérimental ») |
+| Vulkan | appareil 1.4.354, pilote Intel open-source Mesa |
+| OpenGL | 4.6 profil core, Mesa 26.1.6 |
+| Compilateur | g++ 13.3.0, `-O3 -DNDEBUG` |
+| Charge pendant la mesure | **GPU et CPU partagés** : d'autres agents compilaient (charge moyenne 20 à 26 sur 6 cœurs visibles) et lançaient leurs tests GPU ; valeurs indicatives (G1127) |

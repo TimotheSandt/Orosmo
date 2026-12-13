@@ -5,8 +5,11 @@
 #include "orosmo/core/error.hpp"
 #include "orosmo/rhi/device.hpp"
 
+#include <glm/glm.hpp>
+
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -78,6 +81,11 @@ class Texture
     rhi::Format format() const noexcept { return info_.format; }
     std::uint32_t mipLevels() const noexcept { return mips_; }
     std::size_t byteSize() const noexcept;
+    // M10 L5 (REN-43) : couleur moyenne (linéaire, RGBA) du niveau 0 envoyé par `create`, `upload` ou `uploadLevels`, sur au plus
+    // 64 × 64 texels pris en grille, pour les formats RGBA8, BGRA8 et RGBA8 sRGB (sRGB décodé) ; vide pour les autres formats
+    // (compressés, flottants), les textures créées sans texels ou redimensionnées ; une écriture du GPU (cible, compute) ne la
+    // change pas. Lue par la lumière d'un objet lumineux dont l'émission vient d'une carte (glow_light.hpp).
+    const std::optional<glm::vec4> &average() const noexcept { return average_; }
 
   private:
     core::Result<> allocate(std::uint32_t mipLevels = 0); // 0 : selon le filtre (chaîne complète ou un niveau)
@@ -89,6 +97,7 @@ class Texture
         std::swap(sampler_, other.sampler_);
         std::swap(info_, other.info_);
         std::swap(mips_, other.mips_);
+        std::swap(average_, other.average_);
     }
 
     rhi::Device *device_ = nullptr;
@@ -96,6 +105,7 @@ class Texture
     rhi::SamplerHandle sampler_;
     TextureInfo info_;
     std::uint32_t mips_ = 1;
+    std::optional<glm::vec4> average_; // M10 L5
 };
 
 } // namespace orosmo::renderer

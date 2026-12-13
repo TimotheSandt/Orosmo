@@ -54,6 +54,8 @@ struct VisibilityOptions
     bool frustumCulling = true;
     bool lod = true;        // faux : toujours le niveau 0
     bool lodColors = false; // REN-35 : une couleur par niveau de détail (debug_view.hpp : lodDebugColor)
+    // M10 L8 : emplacements (ObjectId::index), triés, des objets à ne pas produire (ombre dédiée : dessinés dans leur propre vue).
+    std::span<const std::uint32_t> skipSlots{};
 };
 
 struct VisibilityStats

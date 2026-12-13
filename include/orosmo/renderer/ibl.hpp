@@ -70,7 +70,12 @@ struct ShIrradiance
     // Irradiance / π dans la direction `normal` (unitaire), bornée à 0.
     glm::vec3 evaluate(const glm::vec3 &normal) const noexcept;
     static ShIrradiance uniform(const glm::vec3 &radiance) noexcept;
+
+    friend bool operator==(const ShIrradiance &, const ShIrradiance &) noexcept = default; // exacte (M10 L6b)
 };
+// Base réelle des harmoniques sphériques d'ordre 2 dans la direction `n` (unitaire), même ordre que les coefficients (M10 L6 :
+// publique pour la projection des captures des sondes, probe_volume.hpp).
+std::array<float, 9> shBasis(const glm::vec3 &n) noexcept;
 // Projection d'un environnement, pondérée par l'angle solide de chaque texel. kInvalidArgument pour une image vide, ET pour une
 // image non vide trop petite pour résoudre les neuf coefficients (ex. 1 × 1). Pour un environnement uniforme,
 // `uniformEquirect(radiance)` (8 × 4 par défaut) convient.
@@ -85,6 +90,8 @@ struct LightProbe
     glm::vec3 position{0.0f}; // monde
     float radius = 1.0f;      // influence : poids 1 au centre, 0 à `radius`
     ShIrradiance irradiance{};
+
+    friend bool operator==(const LightProbe &, const LightProbe &) noexcept = default; // exacte (M10 L6b)
 };
 
 // Sondes placées dans le monde (kMaxLightProbes au plus) et mélange par position.
@@ -99,6 +106,9 @@ class ProbeSet
     // Irradiance au point `position` : poids w = (1 - d / rayon)² par sonde ; si leur somme dépasse 1, moyenne pondérée des
     // sondes ; sinon complétée par `environment` avec le poids restant. Référence CPU de `iblIrradiance` (ibl.glsl).
     ShIrradiance sample(const glm::vec3 &position, const ShIrradiance &environment) const noexcept;
+
+    // M10 L6b : mêmes sondes, dans le même ordre, valeurs exactes.
+    friend bool operator==(const ProbeSet &, const ProbeSet &) = default;
 
   private:
     std::vector<LightProbe> probes_;
@@ -149,6 +159,10 @@ class IblFeature final : public RenderFeature
     core::Result<> declarePasses(RenderGraphBuilder &builder) override;
     // A61 C : textures, échantillonneurs et bloc liés au groupe 0 (le graphe est reconstruit quand l'un d'eux change).
     std::optional<std::uint64_t> passSignature() const override;
+    // M10 L6b : change à chaque `setEnvironment` (l'environnement est refait), et quand `setIntensity` ou `setProbes` change vraiment
+    // une valeur (comparaison exacte) : réappliquer les mêmes à chaque image le laisse tel quel (les captures de l'éclairage global
+    // voient le ciel : un compteur qui avance réveille les sondes).
+    std::uint64_t lightingRevision() const noexcept override { return revision_; }
 
     // Remplace l'environnement : envoi de l'image, préfiltrage en compute (soumis tout de suite), irradiance SH. kInvalidArgument
     // (propagé de `projectEquirect`) pour une image vide ou trop petite pour les neuf coefficients SH (ex. 1 × 1) ; un
@@ -189,6 +203,7 @@ class IblFeature final : public RenderFeature
     ProbeSet probes_;
     glm::dvec3 shaderOrigin_{0.0};
     bool paramsDirty_ = true;
+    std::uint64_t revision_ = 0; // M10 L6b : lightingRevision
 };
 
 // Définitions des matériaux PBR qui lisent l'IBL (à passer en `extraDefines`, comme forwardPlusDefines).

@@ -271,7 +271,7 @@ Result<> GlDevice::init(const DeviceDesc &desc)
     // Tampons de stockage : OpenGL 4.3 n'en garantit que 8 ; la limite est exposée et vérifiée à la liaison (setBindGroup), un
     // périphérique qui n'en offre que 8 reste utilisable pour tout ce qui n'en lie pas au-delà.
     caps_.maxStorageBufferBindings = static_cast<std::uint32_t>(getInt(GL_MAX_SHADER_STORAGE_BUFFER_BINDINGS));
-    if (getInt(GL_MAX_UNIFORM_BUFFER_BINDINGS) < static_cast<GLint>(kPushConstantBinding + 1) ||
+    if (getInt(GL_MAX_UNIFORM_BUFFER_BINDINGS) < static_cast<GLint>(kFlatBindingCount) ||
         getInt(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS) < static_cast<GLint>(kScratchTextureUnit + 1))
     {
         return makeError(ErrorCode::kUnsupported, "OpenGL RHI: the driver offers too few uniform buffer or texture binding points");

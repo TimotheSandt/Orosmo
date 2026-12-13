@@ -1,0 +1,47 @@
+---
+title: "M10 · Correctif : changement de scène de nouveau rapide"
+description: "Fin du jalon M10 : la vérification depuis un clone propre trouve un changement de scène préparé deux fois plus lent ; la fonction d'ombre, recopiée trois fois par shader, n'est plus appelée qu'une fois."
+jalon: M10
+lot: Correctif
+libelle: "Correctif · Changement de scène"
+ordre: 9.95
+etat: fusionné
+maj: 2026-12-12
+---
+
+Correctif de fin de jalon (PR #144, `fix/M10-api27-changement-prepare`), trouvé en vérifiant `dev` depuis un clone propre avant
+la version 0.9.0. Aucune image ne change.
+
+## Le problème
+
+Une scène préparée à l'avance (`prepareScene`, API simple) doit s'afficher vite : le test `API-27 a heavy scene` exige que la
+première image d'une scène préparée coûte moins de la moitié de celle d'une scène qui ne l'est pas. Après M10, ce test échouait
+sous OpenGL, alors qu'aucun effet de M10 n'y est allumé. Mesuré sur la même machine, en alternant les deux versions :
+
+| Première image d'une scène préparée | OpenGL | Vulkan |
+| --- | --- | --- |
+| `v0.8.0` (avant M10) | 131 à 175 ms | 113 à 158 ms |
+| `dev` avant le correctif | 272 à 488 ms | 158 à 205 ms |
+| `dev` après le correctif | 177 à 269 ms | 118 à 205 ms |
+
+## La cause
+
+Les shaders d'éclairage appellent `orosmoLightShadow` pour savoir si un point est à l'ombre. M10 l'a fait grandir de 195 à 522
+lignes (ombres des ponctuelles, pénombre variable, ombres dédiées), et elle était appelée à trois endroits de chaque shader :
+une fois par type de lumière. Le pilote recopie une fonction à chaque appel (« inlining ») : le shader compilé avec ombres passait
+de 42 Ko à 220 Ko, et sa préparation par le pilote OpenGL de 8–13 ms à 108–137 ms. Comme c'est le même shader que l'effet soit
+allumé ou non (le choix se fait par des valeurs, pas par une autre version du shader), tout programme le payait.
+
+## Le correctif
+
+Chaque type de lumière calcule d'abord sa lumière, puis l'ombre est appliquée une seule fois, à la fin. Le calcul est le même,
+dans le même ordre : les 14 images du journal M10 sont identiques à l'octet avant et après, sous OpenGL et Vulkan. Le shader
+retombe à 87 Ko. Une règle est ajoutée à la [page interne des shaders](/interne/shaders/) : une grande fonction partagée n'est
+appelée qu'à un endroit par shader.
+
+## Ce qui reste
+
+Le changement préparé reste un peu plus lent qu'en `v0.8.0` sous OpenGL : le shader avec ombres se prépare en environ 33 ms
+contre 10 (G1156), et le programme d'un matériau est compilé deux fois, à la préparation puis à la première image (G1157, déjà
+le cas en `v0.8.0`). Le compiler une seule fois, pendant la préparation, ramènerait la première image sous celle de `v0.8.0` :
+c'est une fonction à planifier.

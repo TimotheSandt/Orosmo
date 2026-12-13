@@ -4,6 +4,9 @@
 #include "orosmo/renderer/image.hpp"
 
 #include <algorithm>
+#include <array>
+#include <bit>
+#include <span>
 #include <string>
 #include <utility>
 #include <cstring>
@@ -36,6 +39,73 @@ glm::vec2 haltonJitter(std::uint32_t index, std::uint32_t sequenceLength, int re
     const std::uint32_t sampleIndex = (index % sequenceLength) + 1;
     return {(halton(sampleIndex, 2) - 0.5f) * 2.0f / static_cast<float>(renderWidth),
             (halton(sampleIndex, 3) - 0.5f) * 2.0f / static_cast<float>(renderHeight)};
+}
+
+// M10 L6b : résumé de ce que les captures voient d'un dessin (SceneSignature::geometry) : ce que lisent gi_capture.vert et
+// gi_capture.frag, rien d'autre. Repère monde (Mesh::modelMatrix, pas la tranche du bloc, relative à la caméra en rendu relatif) ;
+// ni les push constants du dessin (les captures poussent les leurs ; un programme qui y met une position relative à la caméra
+// réveillerait les sondes à chaque mouvement), ni `lightmapScaleOffset` (non lu par les captures) : une caméra qui bouge ne
+// change rien (revue revuo de la PR #94).
+std::uint64_t mixFloats(std::uint64_t seed, std::span<const float> values) noexcept
+{
+    for (const float v : values)
+    {
+        seed = mixPassSignature(seed, std::uint64_t{std::bit_cast<std::uint32_t>(v)});
+    }
+    return seed;
+}
+
+std::uint64_t captureSignature(const Mesh &mesh, rhi::BindGroupHandle group) noexcept
+{
+    std::uint64_t s = mixPassSignature(0, mesh.vertexBuffer());
+    s = mixPassSignature(s, mesh.indexBuffer());
+    s = mixPassSignature(s, std::uint64_t{mesh.indexCount()});
+    s = mixPassSignature(s, group);
+    s = mixPassSignature(s, static_cast<std::uint64_t>(mesh.frontFace()));
+    const glm::mat4 world = mesh.modelMatrix();
+    s = mixFloats(s, std::span<const float>(&world[0][0], 16));
+    // Mot d'information du bloc du modèle (objet, réception des ombres, surface, lueur : `info`, lu par gi_capture.vert).
+    const std::span<const std::byte> block = mesh.modelBlock();
+    const std::size_t infoEnd = Mesh::kModelBlockInfoOffset + 16;
+    for (std::size_t offset = Mesh::kModelBlockInfoOffset; offset < infoEnd && offset + 4 <= block.size(); offset += 4)
+    {
+        std::uint32_t word = 0;
+        std::memcpy(&word, block.data() + offset, sizeof word);
+        s = mixPassSignature(s, std::uint64_t{word});
+    }
+    if (const auto &material = mesh.material(); material != nullptr)
+    {
+        const PbrParams &p = material->params();
+        const std::array<float, 12> values{p.baseColorFactor.r, p.baseColorFactor.g, p.baseColorFactor.b, p.baseColorFactor.a,
+                                           p.emissive.r,        p.emissive.g,        p.emissive.b,        p.metallic,
+                                           p.roughness,         p.normalScale,       p.occlusionStrength, p.alphaCutoff};
+        s = mixFloats(s, values);
+        s = mixPassSignature(s, material->group());
+        s = mixPassSignature(s, std::uint64_t{material->features()});
+    }
+    return s;
+}
+
+// M10 L6b : lumières, ambiante et état de l'éclairage précalculé (SceneSignature::lights).
+std::uint64_t lightsSignature(const LightManager &lights) noexcept
+{
+    const auto mixLight = [](std::uint64_t s, const Light &l)
+    {
+        s = mixPassSignature(s, static_cast<std::uint64_t>(l.type));
+        const std::array<float, 20> values{l.position.x, l.position.y, l.position.z, l.direction.x, l.direction.y,
+                                           l.direction.z, l.color.r,    l.color.g,    l.color.b,     l.strength,
+                                           l.outerCone,  l.innerCone,  l.a,          l.b,           l.axis.x,
+                                           l.axis.y,     l.axis.z,     l.halfWidth,  l.halfHeight,  l.twoSided ? 1.0f : 0.0f};
+        s = mixFloats(s, values);
+        s = mixPassSignature(s, static_cast<std::uint64_t>(l.mobility));
+        return mixPassSignature(s, static_cast<std::uint64_t>(l.shadowMode));
+    };
+    std::uint64_t s = mixLight(mixPassSignature(0, static_cast<std::uint64_t>(lights.bakedLighting())), lights.ambient());
+    for (const Light &light : lights.lights())
+    {
+        s = mixLight(s, light);
+    }
+    return mixPassSignature(s, std::uint64_t{lights.lights().size()});
 }
 } // namespace
 
@@ -130,37 +200,59 @@ std::vector<Define> SceneRenderer::shaderDefines() const
     return defines;
 }
 
+std::vector<Define> SceneRenderer::lightmapShaderDefines() const
+{
+    std::vector<Define> extra;
+    for (const std::unique_ptr<RenderFeature> &feature : features_)
+    {
+        const std::vector<Define> wanted = feature->lightmapShaderDefines();
+        extra.insert(extra.end(), wanted.begin(), wanted.end());
+    }
+    if (extra.empty())
+    {
+        return {}; // aucun plugin de lightmaps chargé : pas de variante
+    }
+    std::vector<Define> defines = shaderDefines();
+    defines.insert(defines.end(), extra.begin(), extra.end());
+    return defines;
+}
+
 std::uint64_t SceneRenderer::revision() const
 {
     std::vector<Define> defines = shaderDefines();
-    if (revision_ == 0 || defines != lastDefines_)
+    std::vector<Define> lightmapDefines = lightmapShaderDefines();
+    if (revision_ == 0 || defines != lastDefines_ || lightmapDefines != lastLightmapDefines_)
     {
         lastDefines_ = std::move(defines);
+        lastLightmapDefines_ = std::move(lightmapDefines);
         ++revision_;
     }
     return revision_;
 }
 
-core::Result<std::shared_ptr<ShaderProgram>> SceneRenderer::resolveProgram(const Mesh &mesh)
+core::Result<std::shared_ptr<ShaderProgram>> SceneRenderer::resolveProgram(const Mesh &mesh, bool &lightmapped)
 {
     if (mesh.program() != nullptr)
     {
-        return mesh.program(); // programme imposé (ancien chemin)
+        // Programme imposé (ancien chemin) ; sa variante avec lightmap, si le maillage en donne une (M10 L7c-6).
+        lightmapped = lightmapped && mesh.lightmapProgram() != nullptr;
+        return lightmapped ? mesh.lightmapProgram() : mesh.program();
     }
     // Révision lue une fois par image (beginFrame) : tous les dessins de l'image ont les mêmes définitions.
     if (mesh.material() != nullptr)
     {
         const std::uint32_t features = mesh.material()->features();
-        if (auto found = pbrPrograms_.find(features); found != pbrPrograms_.end())
+        auto &programs = lightmapped ? pbrLightmapPrograms_ : pbrPrograms_;
+        if (auto found = programs.find(features); found != programs.end())
         {
             return found->second;
         }
-        auto program = pbrShaders_->program(features, resolvedDefines_);
+        auto program = pbrShaders_->program(features, lightmapped ? resolvedLightmapDefines_ : resolvedDefines_);
         if (!program)
         {
             return std::unexpected(program.error());
         }
-        pbrPrograms_.emplace(features, *program);
+        programs.emplace(features, *program);
         return *program;
     }
     // Disposition kColored (MeshBuilder) : position, normale, couleur (trois vec3), sans instance : mesh.vert / mesh.frag.
@@ -173,28 +265,30 @@ core::Result<std::shared_ptr<ShaderProgram>> SceneRenderer::resolveProgram(const
         return makeError(ErrorCode::kInvalidArgument,
                          "SceneRenderer::drawMesh: the mesh has no program, no material and not the default (colored) vertex layout");
     }
-    if (defaultProgram_ == nullptr)
+    std::shared_ptr<ShaderProgram> &resolved = lightmapped ? defaultLightmapProgram_ : defaultProgram_;
+    const std::vector<Define> &defines = lightmapped ? resolvedLightmapDefines_ : resolvedDefines_;
+    if (resolved == nullptr)
     {
-        if (resolvedDefines_.empty())
+        if (defines.empty())
         {
-            defaultProgram_ = meshProgram_;
+            resolved = meshProgram_;
         }
-        else if (auto found = defaultPrograms_.find(resolvedDefines_); found != defaultPrograms_.end())
+        else if (auto found = defaultPrograms_.find(defines); found != defaultPrograms_.end())
         {
-            defaultProgram_ = found->second;
+            resolved = found->second;
         }
         else
         {
-            auto program = library_.loadGraphics(shaderDirectory_ / "mesh.vert", shaderDirectory_ / "mesh.frag", resolvedDefines_);
+            auto program = library_.loadGraphics(shaderDirectory_ / "mesh.vert", shaderDirectory_ / "mesh.frag", defines);
             if (!program)
             {
                 return std::unexpected(program.error());
             }
-            defaultPrograms_.emplace(resolvedDefines_, *program); // gardé : les pipelines des images en vol le référencent
-            defaultProgram_ = *program;
+            defaultPrograms_.emplace(defines, *program); // gardé : les pipelines des images en vol le référencent
+            resolved = *program;
         }
     }
-    return defaultProgram_;
+    return resolved;
 }
 
 core::Result<RenderFeature *> SceneRenderer::addFeature(std::unique_ptr<RenderFeature> feature)
@@ -553,6 +647,10 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     frameOptions_ = options;
     prepassThisFrame_ = depthPrepass_;
     draws_.clear();
+    geometry_.clear();
+    geometrySignature_ = 0;
+    geometryWanted_ = std::any_of(features_.begin(), features_.end(), [](const auto &feature) { return feature->wantsSceneGeometry(); });
+    frameResources_.geometry = geometryWanted_ ? &geometry_ : nullptr;
     debugVertices_.clear();
     ringBytes_.assign(modelBase_, std::byte{0}); // en-tête (FrameData, caméra), rempli à endFrame
     encoder_ = &encoder;
@@ -563,8 +661,11 @@ core::Result<> SceneRenderer::beginFrame(rhi::CommandEncoder &encoder, const Fra
     {
         resolvedRevision_ = current;
         resolvedDefines_ = lastDefines_;
+        resolvedLightmapDefines_ = lastLightmapDefines_;
         pbrPrograms_.clear(); // les programmes restent dans pbrShaders_ (images en vol)
+        pbrLightmapPrograms_.clear();
         defaultProgram_.reset();
+        defaultLightmapProgram_.reset();
     }
     return {};
 }
@@ -586,7 +687,7 @@ core::Result<> SceneRenderer::setCamera(Camera &camera)
     return {};
 }
 
-core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgram, bool lines, std::uint32_t modelOffset)
+core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgram, bool lines, std::uint32_t modelOffset, bool lightmapped)
 {
     GraphicsState state;
     state.vertexBuffers = mesh.vertexBuffers();
@@ -610,9 +711,21 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     const bool textured = !mesh.textureGroup().isNull() &&
                           std::ranges::any_of(mesh.vertexAttributes(), [](const rhi::VertexAttribute &a)
                                               { return a.location == 2 && a.binding == 0 && a.format == rhi::VertexFormat::kFloat2; });
+    // M10 L7c-1 : vue des UV2, variante qui lit le second flux pour un maillage qui en a un.
+    const bool lightmapView = debugView_ == DebugView::kLightmapUv && mesh.hasLightmapUvs() && debugViewLightmapProgram_;
     const ShaderProgram &program = !replacesMeshProgram() || !debugViewProgram_ ? drawProgram
+                                   : lightmapView && textured                  ? *debugViewLightmapTexturedProgram_
+                                   : lightmapView                              ? *debugViewLightmapProgram_
                                    : textured && debugViewTexturedProgram_     ? *debugViewTexturedProgram_
                                                                                : *debugViewProgram_;
+    // Second flux des UV2 (liaison 2, emplacement 11) : seulement pour un programme qui le lit ; les autres dessins ne changent pas.
+    // M10 L7c-6 : la variante avec lightmap du dessin (`lightmapped`) le lit aussi.
+    const bool lightmapStream = mesh.hasLightmapUvs() && (readsLightmapUv(program) || (lightmapped && &program == &drawProgram));
+    if (lightmapStream)
+    {
+        state.vertexBuffers.push_back(Mesh::lightmapUvLayout());
+        state.vertexAttributes.push_back(Mesh::lightmapUvAttribute());
+    }
     // REN-21 / REN-41 : un AOV n'est écrit que s'il est actif, si le matériau le veut (un transparent n'en écrit aucun par défaut) et
     // si le programme a la sortie ; le passage filaire n'en écrit jamais. Sans AOV, c'est la couleur seule, comme avant.
     aovColorTargets(state.colorTargets, aovLayout_, frameColorFormat(), lines ? AovSet{} : aovWrites(mesh.aovMaterial(), aovActive_),
@@ -664,9 +777,34 @@ core::Result<> SceneRenderer::record(Mesh &mesh, const ShaderProgram &drawProgra
     draw.modelOffset = modelOffset;
     draw.vertexBuffer = mesh.vertexBuffer();
     draw.instanceBuffer = mesh.instanced() ? mesh.instanceBuffer() : rhi::BufferHandle{};
+    draw.lightmapUvBuffer = lightmapStream ? mesh.lightmapUvBuffer() : rhi::BufferHandle{};
     draw.indexBuffer = mesh.indexBuffer();
     draw.count = mesh.indexCount();
     draw.instanceCount = mesh.instanceCount();
+    // M10 L6 : géométrie opaque gardée pour les plugins qui la rejouent (captures des sondes), avec ce que son groupe 1 contient.
+    if (geometryWanted_ && !lines && draw.instanceBuffer.isNull() && blendModeState(mesh.aovMaterial().blend).depthWrite)
+    {
+        SceneGeometryDraw geometry;
+        geometry.mesh = &mesh;
+        geometry.modelOffset = modelOffset;
+        geometry.materialGroup = draw.textureGroup;
+        geometry.frontFace = mesh.frontFace();
+        if (!geometry.materialGroup.isNull())
+        {
+            for (const rhi::ReflectedBinding &b : drawProgram.reflection().bindings)
+            {
+                if (b.set != 1)
+                {
+                    continue;
+                }
+                geometry.albedoMap = geometry.albedoMap || (b.binding == 0 && b.type == rhi::BindingType::kSampledTexture);
+                geometry.pbrMaterial = geometry.pbrMaterial || (b.binding == 5 && b.type == rhi::BindingType::kUniformBuffer);
+                geometry.shadows = geometry.shadows || (b.binding == 6 && b.type == rhi::BindingType::kSampledTexture);
+            }
+        }
+        geometry_.push_back(geometry);
+        geometrySignature_ = mixPassSignature(geometrySignature_, captureSignature(mesh, draw.textureGroup));
+    }
     draws_.push_back(std::move(draw));
     return {};
 }
@@ -686,7 +824,11 @@ core::Result<> SceneRenderer::drawMeshWith(Mesh &mesh, bool wireframe, bool reso
     {
         return makeError(ErrorCode::kInvalidArgument, "SceneRenderer::drawMesh: the mesh is empty or has no graphics program");
     }
-    auto program = resolveProgram(mesh);
+    // M10 L7c-6 : variante avec lightmap, pour un dessin qui en porte une (page, UV2) quand un plugin de lightmaps est chargé. Un
+    // mode de debug qui remplace le programme des maillages garde la variante ordinaire (pré-passe comprise).
+    bool lightmapped = !resolvedLightmapDefines_.empty() && mesh.hasLightmap() && mesh.hasLightmapUvs() && !mesh.instanced() &&
+                       !(replacesMeshProgram() && debugViewProgram_);
+    auto program = resolveProgram(mesh, lightmapped);
     if (!program)
     {
         return std::unexpected(program.error());
@@ -711,11 +853,11 @@ core::Result<> SceneRenderer::drawMeshWith(Mesh &mesh, bool wireframe, bool reso
     {
         return std::unexpected(slice.error());
     }
-    if (auto r = record(mesh, **program, false, *slice); !r)
+    if (auto r = record(mesh, **program, false, *slice, lightmapped); !r)
     {
         return r;
     }
-    return wireframe || debugView_ == DebugView::kWireframe ? record(mesh, **program, true, *slice) : core::Result<>{};
+    return wireframe || debugView_ == DebugView::kWireframe ? record(mesh, **program, true, *slice, lightmapped) : core::Result<>{};
 }
 
 core::Result<std::uint32_t> SceneRenderer::recordModelSlice(const Mesh &mesh)
@@ -919,6 +1061,10 @@ core::Result<> SceneRenderer::playDraws(rhi::CommandEncoder &e, bool prepass)
         {
             e.setVertexBuffer(1, draw.instanceBuffer);
         }
+        if (!draw.lightmapUvBuffer.isNull())
+        {
+            e.setVertexBuffer(Mesh::kLightmapUvBinding, draw.lightmapUvBuffer);
+        }
         e.setIndexBuffer(draw.indexBuffer, rhi::IndexType::kUint32);
         e.drawIndexed(draw.count, draw.instanceCount);
     }
@@ -1055,6 +1201,22 @@ core::Result<> SceneRenderer::buildGraph(const UpscaleTarget &output, bool hadHi
     passResetHistory_ = resetHistoryNextFrame_ || !previousValid;
     passPreviousHistory_ = previousValid ? history_[lastHistory_].color(0) : rhi::TextureHandle{};
     passNextHistory_ = next;
+
+    // ── M10 L6b : résumé de la scène captée, pour les plugins qui rejouent la géométrie (détection des changements) ─────────
+    if (geometryWanted_)
+    {
+        SceneSignature signature;
+        signature.geometry = mixPassSignature(geometrySignature_, std::uint64_t{geometry_.size()});
+        signature.lights = lightsSignature(activeLights());
+        for (std::size_t i = 0; i < features_.size(); ++i)
+        {
+            signature.lighting = mixPassSignature(mixPassSignature(signature.lighting, std::uint64_t{i}), features_[i]->lightingRevision());
+        }
+        for (const auto &feature : features_)
+        {
+            feature->observeScene(signature);
+        }
+    }
 
     // ── Plugins : préparation de l'image (toujours), avant de décider si le graphe resert ─────────────────────────────
     for (const auto &feature : features_)
@@ -1439,6 +1601,7 @@ core::Result<> SceneRenderer::endFrame(const UpscaleTarget &output)
         ~EndOfFrame()
         {
             self.draws_.clear();
+            self.geometry_.clear();
             self.debugVertices_.clear();
             self.ringBytes_.clear();
             for (const auto &feature : self.features_)

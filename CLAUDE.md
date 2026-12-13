@@ -67,8 +67,9 @@ sudo apt install build-essential cmake cargo python3 libglm-dev libstb-dev libsh
     doctest-dev libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
     autoconf autoconf-archive automake libtool pkg-config libwayland-dev libxkbcommon-dev wayland-protocols \
     libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
-git clone https://github.com/microsoft/vcpkg ~/vcpkg && ~/vcpkg/bootstrap-vcpkg.sh
+sh tools/vcpkg-bootstrap.sh ~/vcpkg     # à la racine du dépôt : clone vcpkg au commit épinglé (builtin-baseline de vcpkg.json), comme la CI
 ~/vcpkg/vcpkg install                   # à la racine du dépôt ; make relie ensuite les paquets apt tout seul
+                                        # (xatlas vient de l'overlay port tools/vcpkg-ports, lu par vcpkg-configuration.json)
 
 # 2. Build et démo
 make all-debug                          # moteur (debug, -Wpedantic -Werror) -> apps/demo/orosmo -> démo unique

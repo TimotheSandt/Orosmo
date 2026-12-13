@@ -1,0 +1,54 @@
+---
+title: "M10 · L7c-5 : débruitage des lightmaps"
+description: "Sous-lot 5 des lightmaps du jalon M10 : un filtre à-trous retire le bruit de la lumière indirecte sans flouter les ombres, et la dilatation remplit les texels cachés."
+jalon: M10
+lot: L7c-5
+libelle: "L7c-5 · Débruitage"
+ordre: 7.35
+etat: fusionné
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avant from '../../../assets/journal/m10/l7c5-indirect-avant.webp';
+import apres from '../../../assets/journal/m10/l7c5-indirect-apres.webp';
+
+Lot fusionné dans `milestone/M10` le 2026-12-10 (PR #110). Suite des [rebonds de L7c-4](/journal/m10/l7c4-rebonds/).
+
+## Ce qui change
+
+Avec peu d'échantillons, la lumière qui rebondit est **bruitée** : des texels voisins, qui devraient être presque égaux,
+varient au hasard. Doubler la précision demande quatre fois plus de rayons. Ce lot retire ce bruit après coup.
+
+**Débruitage** (*denoiser*). Un filtre *à-trous*, de la famille de SVGF, fait la moyenne de chaque texel avec ses voisins, de
+plus en plus loin à chaque passe (1, 2, puis 4 texels). Un voisin compte moins s'il est sur une autre surface (position et
+normale différentes) ou si sa luminosité s'écarte trop de celle du texel. Le filtre ne traverse donc ni les objets ni les
+charts, et ne lisse que l'**indirect** : la lumière directe, déjà exacte, garde ses ombres nettes.
+
+**Dilatation**. Certains texels sont cachés dans un objet (marqués invalides par L7c-4), et le filtrage bilinéaire du GPU lit
+aussi des texels juste au bord des charts. La dilatation remplit ces texels avec leurs voisins valides, pour éviter les points
+noirs et les liserés.
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Cinq carrés de lightmap côte à côte, rosés, verdâtres et gris clair, couverts d'un grain fin."
+  altApres="Les mêmes cinq carrés, mêmes couleurs, le grain a disparu ; les dégradés vers le rouge et le vert restent."
+  avantNom="Indirect brut"
+  apresNom="Indirect débruité"
+>
+  Lumière indirecte des faces d'une boîte de Cornell, page de lightmap du test, exposition × 8 pour voir le bruit. Même cuisson,
+  avant et après le filtre.
+</Comparaison>
+
+## Vérifications
+
+- **Boîte de Cornell** : face à une cuisson de référence 16 fois plus longue, l'erreur est divisée par deux.
+- **Sol uniforme** : l'écart entre texels voisins est divisé par 3,4.
+- **Coût** : moins d'une microseconde par texel et par passe ; mêmes octets avec 1 ou 8 threads.
+
+## Limites
+
+Le filtre n'a pas de voisin au bord d'une chart, et une couture entre deux charts peut rester visible (G1056). Les « lucioles »,
+des texels isolés très clairs, ne sont pas coupées (G1057). Liste complète : G1055 à G1059 dans
+[`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).

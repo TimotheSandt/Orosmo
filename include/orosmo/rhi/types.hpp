@@ -418,11 +418,24 @@ struct ComputePipelineDesc
 };
 
 // ── Liaison des ressources (docs/03 §4) ─────────────────────────────────────────────────────────────────────────
-// Trois groupes fixes. Un backend OpenGL convertit (groupe, binding) en emplacement plat : voir kBindingsPerGroup.
+// Trois groupes fixes. Un backend OpenGL convertit (groupe, binding) en emplacement plat : voir `flatBinding`.
 inline constexpr std::uint32_t kGroupCount = 3;
-inline constexpr std::uint32_t kBindingsPerGroup = 8;
-// Emplacement plat de l'UBO qui émule les push constants sur OpenGL (juste après les liaisons des trois groupes).
-inline constexpr std::uint32_t kPushConstantBinding = kGroupCount * kBindingsPerGroup;
+// M10 L6 : 16 liaisons par groupe (8 avant) ; le groupe 0 de l'image était plein (forward+ 3 et 4, IBL 5 à 7), l'éclairage global
+// par sondes y ajoute les siennes (8 à 10). Les liaisons 0 à 7 (« basses ») gardent leurs emplacements OpenGL d'avant.
+inline constexpr std::uint32_t kBindingsPerGroup = 16;
+inline constexpr std::uint32_t kLowBindingsPerGroup = 8;
+// Emplacement plat de l'UBO qui émule les push constants sur OpenGL (juste après les liaisons basses des trois groupes).
+inline constexpr std::uint32_t kPushConstantBinding = kGroupCount * kLowBindingsPerGroup;
+// Emplacement plat OpenGL (UBO, SSBO, unité de texture, unité d'image) : liaisons basses groupe × 8 + binding (0 à 23, comme avant
+// M10 L6), puis l'UBO des push constants (24), puis les liaisons hautes (8 à 15) de chaque groupe : 25 + groupe × 8 + (binding − 8).
+constexpr std::uint32_t flatBinding(std::uint32_t group, std::uint32_t binding) noexcept
+{
+    return binding < kLowBindingsPerGroup
+               ? group * kLowBindingsPerGroup + binding
+               : kPushConstantBinding + 1 + group * (kBindingsPerGroup - kLowBindingsPerGroup) + (binding - kLowBindingsPerGroup);
+}
+// Nombre d'emplacements plats utilisés (le dernier + 1).
+inline constexpr std::uint32_t kFlatBindingCount = flatBinding(kGroupCount - 1, kBindingsPerGroup - 1) + 1;
 
 enum class BindingType : std::uint8_t
 {

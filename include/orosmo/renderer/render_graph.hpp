@@ -35,6 +35,22 @@ namespace orosmo::renderer
 {
 
 struct FrameData;
+class Mesh;
+
+// M10 L6 : dessin opaque de la scène, rejouable par un plugin dans ses propres vues (captures des sondes d'éclairage global). Le
+// plugin y lit la géométrie (tampons, disposition des sommets) et les groupes du dessin ; il choisit ses propres programmes et sa
+// caméra. Seuls les maillages dessinés seuls (`drawMesh`, sans données d'instance), opaques et pleins y sont (pas les dessins
+// externes, les lignes ni le fil de fer).
+struct SceneGeometryDraw
+{
+    const Mesh *mesh = nullptr;         // tampons et sommets ; vivant jusqu'à la fin de l'image (comme pour drawMesh)
+    std::uint32_t modelOffset = 0;      // tranche du modèle de CE dessin (décalage dynamique de FrameResources::modelGroup)
+    rhi::BindGroupHandle materialGroup; // groupe 1 du dessin (nul : aucun)
+    bool albedoMap = false;             // le groupe 1 a une texture de couleur en 0 (mesh.frag texturé, matériau PBR)
+    bool pbrMaterial = false;           // le groupe 1 a le bloc du matériau PBR en 5 (mesh_pbr.frag)
+    bool shadows = false;               // le groupe 1 a l'atlas et le bloc des ombres en 6 à 8 (récepteur, shadow_receiver.glsl)
+    rhi::FrontFace frontFace = rhi::FrontFace::kCounterClockwise;
+};
 
 // Handles locaux au graphe (valables jusqu'au prochain `reset`).
 struct RgTexture
@@ -86,6 +102,9 @@ struct FrameResources
     // Groupe 2 des tranches de modèle de l'image (SceneRenderer::recordModelSlice) : un bloc ModelBlock par dessin, choisi par
     // décalage dynamique à `setBindGroup(2, modelGroup, {décalage})`. Nul tant qu'aucune tranche n'a été enregistrée.
     rhi::BindGroupHandle modelGroup;
+    // M10 L6 : dessins opaques de l'image (voir SceneGeometryDraw) ; nul si aucun plugin ne les demande
+    // (`RenderFeature::wantsSceneGeometry`). Lu pendant l'exécution du graphe.
+    const std::vector<SceneGeometryDraw> *geometry = nullptr;
 };
 
 class RenderGraph;

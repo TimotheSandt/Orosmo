@@ -99,7 +99,8 @@ Unités : une surface blanche mate dans un environnement uniforme de radiance L 
   `setEnvironment`.
 - L'IBL n'atteint que les matériaux PBR dessinés par `drawMesh`, pas les objets instanciés ni `mesh.frag`.
 - Pas de chargement d'image HDR dans `assets` (images 8 bits seulement).
-- Pas d'occlusion ambiante écran, de réflexions écran ni d'éclairage global.
+- Pas d'occlusion ambiante écran. Réflexions écran : [post-traitement](/guides/rendu-3d/post-traitement/) ; éclairage global et
+  sondes capturées depuis la scène : [Éclairage global](/guides/rendu-3d/eclairage-global/) (M10).
 
 Détail et suivi : [État du projet](/projet/etat/).
 

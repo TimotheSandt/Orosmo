@@ -1,0 +1,98 @@
+---
+title: "M10 · L5 : objets lumineux qui éclairent"
+description: "Lot L5 du jalon M10 : un objet qui luit éclaire réellement les autres, sur un seul choix oui ou non, par des lumières de surface ou ponctuelles posées à chaque image."
+jalon: M10
+lot: L5
+libelle: "L5 · Objets lumineux"
+ordre: 5
+etat: fusionné
+maj: 2026-12-10
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avant from '../../../assets/journal/m10/l5-lueur-avant.webp';
+import apres from '../../../assets/journal/m10/l5-lueur-apres.webp';
+
+Lot fusionné dans `milestone/M10` le 2026-12-09 (PR #87). Identifiant : REN-43 (Partiel : formes simples exactes, maillages
+quelconques approchés).
+
+## Ce qui change
+
+Avant ce lot, un objet qui luit (`setGlow`, émission d'un matériau glTF) brillait, avec un halo (bloom), mais n'éclairait rien
+autour de lui. Il peut maintenant éclairer les autres objets, sur un seul choix oui ou non (décision de l'auteur) :
+
+```cpp
+// À la création : `true` à la fin de la lueur.
+plane({.position = {0, 2.8f, 0}, .size = {2, 1, 1}, .glow = {Color::white, 3.0f, true}});
+// Après coup, pour une forme ou un modèle glTF qui émet :
+Entity braise = sphere({.position = {2, 0.2f, 0}, .glow = {Color::orange, 6.0f}});
+braise.setEmissiveLighting(true);
+```
+
+- La couleur et la force sont celles de la lueur ; plus l'objet est grand, plus il éclaire. La lumière suit l'objet quand il
+  bouge, change de lueur, est caché ou inactif.
+- `false` par défaut : aucune lumière ajoutée, l'image d'avant.
+- Côté renderer : `renderer::glowLights` (`orosmo/renderer/glow_light.hpp`) ; côté scène :
+  `MeshRenderer::emissiveLighting`, `SceneRenderSystem::setEmissiveLightBudget`.
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Un cube rouge et un panneau bleuté qui luisent dans une pièce sombre : ils brillent, mais le sol et les objets voisins restent noirs."
+  altApres="La même scène : le cube rougit le sol autour de lui, le panneau éclaire la sphère et le sol en dessous."
+  avantNom="Lueur seule"
+  apresNom="setEmissiveLighting(true)"
+>
+  Un cube rouge et un panneau bleuté qui luisent, une sphère et un poteau gris, ambiante très faible, bloom éteint pour ne
+  pas confondre halo et lumière. À gauche, la lueur seule (avant le lot) ; à droite, `emissiveLighting` demandé. Vulkan,
+  960 × 540.
+</Comparaison>
+
+{/* Capture (images réelles du moteur, sans retouche ; site/README.md, « Journal de développement ») :
+    OROSMO_JOURNAL_DIR=<dossier> ENGINE_TEST_BACKENDS=vulkan apps/demo/bin/tests/tests --no-skip --test-suite=journal/gpu
+    --test-case='*M10-L5*' (scène : tests/journal/m10_captures_tests.cpp), puis, dans site/ :
+    node scripts/journal-images.mjs <dossier> src/assets/journal/m10 --prefixe m10- */}
+
+## Comment ça marche
+
+À chaque image, le moteur remplace chaque objet lumineux par des lumières qui imitent sa forme, avec les lumières de surface du
+lot L2 :
+
+| Forme | Lumières posées |
+| --- | --- |
+| Plan, disque | une lumière de surface par face qui émet (deux dos à dos si l'objet est double face) |
+| Cube | une lumière de surface par face (six) |
+| Sphère | une ponctuelle au centre, de même aire |
+| Maillage plat | un rectangle à deux faces |
+| Autre maillage | une ponctuelle au centre de sa boîte, de rayon équivalent à son aire |
+
+- L'intensité est l'émission (couleur × force) : un point sous un panneau reçoit émission × facteur de forme.
+- **Pas d'auto-éclairage** : chaque lumière est posée juste devant sa face et tournée vers l'extérieur. Le test le vérifie en
+  54 points des six faces d'un cube tourné et étiré (apport nul).
+- **Budget** : 32 lumières par image pour tous les objets lumineux. Au-delà, les plus faibles sont ramenés à une ponctuelle,
+  puis n'éclairent plus (ordre stable : même entrée, mêmes lumières).
+- L'émission d'une carte compte par sa couleur moyenne.
+
+## Performances
+
+Non mesurées dans ce lot (G933) : le lot L9 mesurera le coût sur un GPU au repos. Chaque lumière de surface ajoutée coûte deux
+intégrales LTC par fragment ; un cube lumineux en ajoute six.
+
+## Limites
+
+- Ces lumières ne projettent pas d'ombre : elles traversent les murs (G930). L'éclairage global du lot L6 donne une lumière
+  qui ne fuit pas, à la résolution de la grille.
+- Une carte d'émission compte par sa moyenne : le motif est perdu (G931).
+- Formes approchées : sphère par une ponctuelle, maillage quelconque par une ponctuelle ou un rectangle ; foules et formes
+  instanciées sans lueur (G932).
+- Budget de 32 lumières, réglable seulement hors de l'API simple ; coût non mesuré (G933).
+- Linux seulement ; pas encore de scène dans la démo (G934).
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md). Guide :
+[Lumières, objets lumineux qui éclairent](/guides/rendu-3d/lumieres/).
+
+## Preuves
+
+Suite `renderer/glow-light` (taille, orientation, aire, intensité à 3 % des références, pas d'auto-éclairage, budget) ;
+`tests/app/simple_glow_light_tests.cpp` (OpenGL et Vulkan : sol noir sans le choix, éclairé avec ; déplacé, caché, inactif ;
+cube qui rougit le sol ; panneau glTF ; budget ; validation à 0). Détail : `docs/STATUS.md`, « M10 lot L5 ».

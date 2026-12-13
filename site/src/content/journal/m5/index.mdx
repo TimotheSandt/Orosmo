@@ -1,0 +1,82 @@
+---
+title: "M5 · Cœur du rendu"
+description: "Le rendu moderne bâti sur le RHI : graphe de passes et plugins, forward+, ombres en cascade, HDR et post-traitements, anticrénelage, instancing et culling sur GPU, batch 2D."
+jalon: M5
+nom: Cœur du rendu
+libelle: Synthèse
+ordre: 0
+etat: terminé
+debut: "2026-11-21T15:40:58-05:00"
+fin: "2026-11-24T20:01:00-05:00"
+version: v0.5.0
+maj: 2026-12-10
+enBref:
+  - "Le moteur fait des ombres, éclaire avec des milliers de lumières et ajoute des effets d'image comme le bloom."
+  - "Il dessine 100 000 objets en laissant le GPU choisir ceux qui sont visibles."
+  - "L'interface se dessine en 18 appels au GPU au lieu de 143."
+  - "Sans option, l'image reste exactement celle d'avant."
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avant from '../../../assets/journal/m4/demo-reference.webp';
+import apres from '../../../assets/journal/m5/demo-ombres.webp';
+
+## Dates et version
+
+Du 21 au 24 novembre 2026, sur la branche `milestone/M5`, entré dans `main` par la PR #12. Version `v0.5.0`. Le RHI et les
+backends n'ont presque pas changé : deux petits ajouts.
+
+## Ce que le jalon a apporté
+
+- **Un graphe de passes** (*render graph*) avec des plugins (`RenderFeature`), et un bloc de données par image (`FrameData`)
+  partagé entre le C++ et les shaders.
+- **Le forward+ clusterisé** : des milliers de lumières ; les ponctuelles et les projecteurs sont enfin dessinés.
+- **Les ombres** : cascades stables pour le soleil, projecteurs, atlas, cache de la géométrie immobile ; ombres des objets
+  transparents.
+- **Le HDR et les post-traitements** : exposition automatique, bloom, tonemapping (ACES, AgX, Reinhard), LUT, vignettage.
+- **L'anticrénelage** (*anti-aliasing*) : FXAA, SMAA 1x, TAA.
+- **Beaucoup d'objets** : instancing, élimination de ce qui est hors champ ou caché (*culling*, sur le processeur et sur le GPU
+  avec Hi-Z et multi-draw indirect), niveaux de détail (LOD).
+- **Les transparents triés**, huit modes de fusion, le **batch 2D** et le mélange 2D / 3D.
+- **Des vues de debug** et des sorties auxiliaires (AOV) à la demande.
+- **Vulkan et la synchronisation verticale par défaut** (décision A61).
+
+Chaque fonction s'active par une option de la démo ; sans option, l'image est la même qu'avant, à la tolérance 0, sous
+OpenGL comme sous Vulkan.
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Le pavillon de la démo sur son sol en damier, sans ombres."
+  altApres="Le même pavillon avec les ombres : colonnes et poutres projettent leur ombre sur le damier."
+  avantNom="Sans ombres (défaut)"
+  apresNom="Avec ombres"
+>
+  Deux images de référence de la démo (`docs/BASELINE/reference/`), faites le 21 novembre 2026 : à gauche celle de M4, à
+  droite celle des ombres de M5 (option `--shadows on`). OpenGL, 1280 × 720, même caméra ; la première vient du pilote logiciel llvmpipe, la seconde
+  de l'Intel Arc. La silhouette des objets est la même ; 1,3 % des pixels diffèrent de plus de 8 / 255, ombres comprises.
+</Comparaison>
+
+## En chiffres
+
+- 545 cas de test à la livraison, 611 après la revue et les optimisations ; suites GPU sous Vulkan 265 sur 265.
+- 17 identifiants passent à « Fait ».
+- Interface : de 143 à 18 appels de dessin ; 10 000 instances en 2 appels.
+- Passe de scène, build debug (`-O1`), Intel Arc : 1 000 lumières avec le forward+, 93,6 → 5,7 ms (OpenGL) et 37,5 → 2,9 ms
+  (Vulkan) ; 100 000 objets avec le culling sur GPU, 9,2 → 5,2 ms (OpenGL) et 6,0 → 4,7 ms (Vulkan).
+- Image entière de la démo, sans interface ni fenêtre, release : 0,49 → 0,26 ms sous Vulkan grâce aux optimisations de fin de jalon.
+
+## Limites à la fin du jalon
+
+- Windows, macOS et Linux arm64 par la CI seulement ; un seul GPU essayé (Intel Arc, Mesa).
+- Le cache par couche de l'interface est reporté (A54) ; plusieurs fonctions restent « Partiel », leur manque écrit dans
+  `docs/02` (G151 à G188).
+
+## Pour aller plus loin
+
+- Notes du jalon : [`docs/releases/M5.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M5.md) et
+  [`M5-MR.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M5-MR.md).
+- Documentation : [ombres](/guides/rendu-3d/ombres/), [lumières](/guides/rendu-3d/lumieres/),
+  [post-traitement](/guides/rendu-3d/post-traitement/), [anticrénelage](/guides/rendu-3d/anticrenelage/),
+  [instancing et culling](/guides/rendu-3d/instancing-culling/), [rendu piloté par le GPU](/guides/rendu-3d/rendu-gpu/),
+  [mélange 2D et 3D](/guides/rendu-2d/melange-2d-3d/), [plugin de rendu](/guides/avance/plugin-de-rendu/).

@@ -1,0 +1,57 @@
+---
+title: "M1 · Noyau"
+description: "Le module core, première couche du moteur, sans aucun appel graphique : erreurs, tâches, temps, maths en double précision, ressources, fichiers virtuels, sérialisation et configuration."
+jalon: M1
+nom: Noyau
+libelle: Synthèse
+ordre: 0
+etat: terminé
+debut: "2026-11-17T16:27:01-05:00"
+fin: "2026-11-18T03:06:48+01:00"
+version: v0.1.0
+maj: 2026-12-10
+enBref:
+  - "Le moteur a des fondations communes, utilisées par toutes ses autres parties."
+  - "Il sait répartir le travail sur tous les cœurs du processeur."
+  - "Il enregistre et relit ses données, et reprend un fichier modifié pendant qu'il tourne."
+---
+
+## Dates et version
+
+Du 17 au 18 novembre 2026, entré dans `main` par la PR #5. La version `v0.1.0` est posée après M1 bis et couvre les deux
+jalons.
+
+## Ce que le jalon a apporté
+
+- **Les erreurs** : `Error`, `Result<T>` et `ENGINE_ASSERT`, sans exception pour le déroulement normal.
+- **Les tâches** (`TaskSystem`) : dépendances, `parallelFor`, arrêt propre ; plus des allocateurs (arène, pool).
+- **Le temps** : horloge, pas variable et pas fixe ; un bus d'événements typé, sans allocation.
+- **Les maths en double précision** : `WorldPosition` et origine flottante (*floating origin*), pour les grands mondes.
+- **Les ressources** : poignées (*handles*) à génération, chargement asynchrone, rechargement à chaud ; profilage avec export
+  vers Perfetto.
+- **Les fichiers** : système de fichiers virtuel (`res://`, `user://`), observateur de fichiers, configuration en couches
+  (défauts, fichier, ligne de commande).
+- **La sérialisation** avec réflexion, en JSON et en MessagePack versionnés.
+- **Le logger d'origine gardé**, figé par des tests ; plus de graine tirée de l'horloge : le hasard est le même à chaque
+  lancement.
+
+## En chiffres
+
+- 208 cas de test (90 de plus qu'en M0), 3 076 assertions ; ASan + UBSan propres.
+- Démo du noyau : 10 000 tâches sur 21 fils, somme exacte ; fichier de configuration modifié pendant l'exécution et repris.
+- La revue automatique (CodeRabbit) a relevé 35 points ; chaque défaut corrigé a reçu un test (19 tests ajoutés).
+- Image de la démo identique à la référence (écart 0/255).
+
+## Limites à la fin du jalon
+
+- Windows et macOS jamais lancés à la main ; la CI Windows a trouvé un défaut, corrigé.
+- Rien du moteur n'utilise encore la configuration, le système de fichiers virtuel, les ressources ni `WorldPosition` :
+  branchement prévu ensuite (G52, G53).
+- `core` appelle encore le système directement : réglé par M1 bis (G59).
+
+## Pour aller plus loin
+
+- Note du jalon : [`docs/releases/M1.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M1.md).
+- Documentation : [erreurs et journal](/guides/noyau/erreurs-journal/), [tâches](/guides/noyau/taches/),
+  [temps et événements](/guides/noyau/temps-evenements/), [fichiers et ressources](/guides/noyau/fichiers-ressources/),
+  [configuration](/guides/noyau/configuration/), [profilage](/guides/noyau/profilage/).

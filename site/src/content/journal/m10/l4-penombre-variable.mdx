@@ -1,0 +1,107 @@
+---
+title: "M10 · L4 : pénombre variable"
+description: "Lot L4 du jalon M10 : ombres douces dont le bord s'élargit avec la distance à l'objet et la taille de la lumière (PCSS), pour toutes les lumières."
+jalon: M10
+lot: L4
+libelle: "L4 · Pénombre variable"
+ordre: 4
+etat: fusionné
+maj: 2026-12-10
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import Mesures from '../../../components/journal/Mesures.astro';
+import avant from '../../../assets/journal/m10/l4-pcss-avant.webp';
+import apres from '../../../assets/journal/m10/l4-pcss-apres.webp';
+
+Lot fusionné dans `milestone/M10` le 2026-12-09 (PR #88). Identifiant : REN-09 (reste Partiel : ombres d'horizon non faites).
+
+## Ce qui change
+
+Avant ce lot, le bord d'une ombre avait la même largeur partout (filtre PCF fixe). Une vraie lumière a une taille : l'ombre est
+nette là où l'objet touche le sol et devient floue en s'en éloignant. C'est la **pénombre variable** (*soft shadows*) :
+
+```cpp
+game.enableShadows();
+game.setSoftShadows(true);                         // éteint par défaut
+sunLight({0.45f, -1, -0.55f}).setSourceAngle(6.0f); // soleil voilé : 6° de diamètre apparent (0,5357° par défaut)
+lampe.setSourceRadius(0.3f);                       // ampoule de 30 cm de rayon (0,1 m par défaut)
+```
+
+- Pour toutes les lumières ombrées : soleil (taille angulaire), projecteurs, ponctuelles (rayon), lumières de surface (leur
+  vraie taille). `0` donne une ombre nette.
+- Le nombre d'échantillons suit `ShadowQuality` (Low 8 / 4, Medium 12 / 6, High 16 / 8).
+- Noms repris d'Unreal (« Source Radius », « Source Angle ») et d'Unity (« Soft Shadows »). Démo : `--soft-shadows on`.
+- Éteint, l'image est exactement celle d'avant.
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Un poteau, un cube suspendu et un muret sous le soleil : toutes les ombres ont le même bord net."
+  altApres="La même scène : l'ombre du poteau est nette à son pied et floue à son sommet ; celle du cube suspendu est floue."
+  avantNom="Bord fixe (PCF)"
+  apresNom="setSoftShadows(true)"
+>
+  Un poteau de 3,5 m, un cube suspendu à 2,6 m et un muret posé au sol, sous un soleil de 6° (`setSourceAngle(6)`). À gauche,
+  le filtre fixe ; à droite, la pénombre variable. Vulkan, 960 × 540.
+</Comparaison>
+
+{/* Capture (images réelles du moteur, sans retouche ; site/README.md, « Journal de développement ») :
+    OROSMO_JOURNAL_DIR=<dossier> ENGINE_TEST_BACKENDS=vulkan apps/demo/bin/tests/tests --no-skip --test-suite=journal/gpu
+    --test-case='*M10-L4*' (scène : tests/journal/m10_captures_tests.cpp), puis, dans site/ :
+    node scripts/journal-images.mjs <dossier> src/assets/journal/m10 --prefixe m10- */}
+
+## Comment ça marche
+
+La technique est le **PCSS** (*percentage-closer soft shadows*), en trois temps pour chaque point de l'écran :
+
+1. **Recherche des bloqueurs** : quelques échantillons de l'image d'ombre autour du point disent si quelque chose le cache et à
+   quelle distance de la lumière. S'il n'y a rien, le point est éclairé et le calcul s'arrête.
+2. **Largeur de la pénombre** : par les triangles semblables, (distance du récepteur − distance du bloqueur) / distance du
+   bloqueur × taille de la source. Plus l'objet est loin du sol, ou la lumière grande, plus le bord est large.
+3. **Filtre** : l'ombre est floutée de cette largeur (disque de Vogel, tourné d'un pixel à l'autre), au moins celle du PCF et
+   au plus `softMaxRadius`.
+
+Les shaders de matériau n'ont plus de liaison libre : l'atlas n'est lu que par l'échantillonneur de comparaison. La profondeur
+des bloqueurs est donc trouvée par dichotomie (la médiane, en 4 pas) au lieu d'être lue. Sur les faces d'une lumière ponctuelle
+(lot L1), la bande de garde s'élargit pour que le flou reste dans la face.
+
+## Performances
+
+<Mesures
+  gpu="Intel Arc (Mesa 26.1.6), release"
+  resolution="1280 × 720"
+  methode="minuteries GPU du profileur, passe de scène, un soleil, un projecteur et une ponctuelle ombrés, médiane de 20 images attendues une à une"
+  source="docs/STATUS.md, M10 lot L4 (cas « PCSS GPU cost… »)"
+  partage
+>
+
+| Passe de scène | Vulkan | OpenGL |
+| --- | --- | --- |
+| PCF (sans pénombre variable) | 7,5 à 7,9 ms | 7,2 à 7,6 ms |
+| PCSS bas (8 + 5 × 5 échantillons) | 13,1 ms | 10,5 ms |
+| PCSS haut (16 + 9 × 5 échantillons) | 13,0 à 17,0 ms | 12,3 à 13,0 ms |
+
+</Mesures>
+
+Soit +40 à +120 % sur la passe de scène. L'attente de chaque image fait baisser la fréquence du GPU : les valeurs absolues sont
+plus hautes qu'en jeu, le rapport est le chiffre utile. Le lot a été mené en même temps que trois autres, qui testaient sur
+le même GPU : valeurs indicatives, à refaire au repos (lot L9). Le réglage est donc par jeu, éteint par défaut.
+
+## Limites
+
+- Médiane des bloqueurs au lieu de leur moyenne, recherche par comparaisons seulement (G950).
+- Flou borné par `softMaxRadius` et par la bande de garde des faces ; pas de fondu entre cascades ; les ombres dédiées des
+  lumières locales gardent le PCF (G951).
+- Toute source est un disque : un long néon donne la même pénombre dans les deux sens (G952).
+- Ombres d'horizon non faites : aucun terrain du dépôt ne les utilise (G953).
+- Même nombre d'échantillons partout, sans niveau de détail (G954).
+
+Numéros G : [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md). Guide :
+[Ombres](/guides/rendu-3d/ombres/).
+
+## Preuves
+
+Suites `shadows-pcss` (formules, dichotomie, disque de Vogel, sans GPU) et `renderer/pcss` (OpenGL et Vulkan : largeur de la
+pénombre mesurée pour un projecteur, le soleil et un rectangle ; arêtes des faces ponctuelles ; éteint = image d'avant), cas
+« M10-L4 soft shadows… » de l'API simple. Détail : `docs/STATUS.md`, « M10 lot L4 ».

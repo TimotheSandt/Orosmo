@@ -1,0 +1,69 @@
+---
+title: "M4 · Backend Vulkan"
+description: "Vulkan 1.3, second backend du RHI, qui donne la même image qu'OpenGL ; dans le même jalon, le moteur recentré sur un cœur générique et une démo unique."
+jalon: M4
+nom: Backend Vulkan
+libelle: Synthèse
+ordre: 0
+etat: terminé
+debut: "2026-11-21T01:20:43-05:00"
+fin: "2026-11-21T16:38:41-05:00"
+version: v0.4.0
+maj: 2026-12-10
+enBref:
+  - "Le moteur dessine aussi avec Vulkan, et l'image est la même qu'avec OpenGL."
+  - "Si Vulkan ne démarre pas, la démo repasse d'elle-même sur OpenGL."
+  - "Il ne reste qu'une démo : une petite scène 3D et la vitrine de l'interface."
+---
+
+import Figure from '../../../components/journal/Figure.astro';
+import demo from '../../../assets/journal/m4/demo-reference.webp';
+
+## Dates et version
+
+Le 21 novembre 2026, entré dans `main` par la PR #10. Version `v0.4.0`. Juste après, la `v0.4.1` (PR #11) a ajouté des outils
+pour qui développe avec le moteur : `orosmo doctor`, `compile_commands.json` pour les éditeurs, CMake en option.
+
+## Ce que le jalon a apporté
+
+- **Le backend Vulkan 1.3** (`src/rhi/vulkan/`) : chargé à l'exécution (volk), mémoire gérée par VMA, rendu dynamique
+  (*dynamic rendering*), barrières déduites, cache de pipelines sur disque.
+- **Les mêmes tests pour les deux backends**, avec les couches de validation de Vulkan exigées à 0 message.
+- **Le choix du backend** : `--backend opengl` ou `vulkan` ; repli sur OpenGL si Vulkan ne démarre pas, sauf avec
+  `--strict-backend`.
+- **La parité vérifiée** (`make demo-vulkan-check`) et un guide pour ajouter un backend (`docs/ADD_A_BACKEND.md`).
+- **L'API de `platform` renommée** selon les conventions du projet (décision A31).
+- **Un cœur générique** : le code procédural (terrain, visualiseur) quitte le dépôt pour la branche `archive/procedural-world`,
+  et il ne reste qu'une démo, `apps/demo` : une scène 3D statique et la vitrine de l'interface (7 onglets, thèmes) (A37).
+- **Le plan réorganisé** : M7 supprimé, M12 (registre d'addons) et M13 (effets en modules préinstallés) ajoutés (A38, A39).
+
+<Figure
+  src={demo}
+  alt="La démo unique : un pavillon à quatre colonnes sur un sol en damier, vu de trois quarts, sur un fond bleu nuit, avec quelques repères de debug."
+>
+  Image de référence de la démo unique, faite pendant M4 (21 novembre 2026) : `docs/BASELINE/reference/scene-opengl-demo-1280x720.png`,
+  OpenGL sur le pilote logiciel llvmpipe (celui de la CI), 1280 × 720, convertie en WebP pour le site, sans autre retouche.
+</Figure>
+
+## En chiffres
+
+- 413 cas de test sur 413 (13 521 assertions), 125 sur 125 en Vulkan, ASan + UBSan propres.
+- Sur 15 captures de la démo, l'image de la scène est **identique bit à bit** entre OpenGL et Vulkan ; l'interface ne diffère
+  que par le nom du pilote qu'elle affiche.
+- Vulkan plus rapide de 12 à 20 % sans fenêtre (par exemple 10,26 contre 8,21 ms par image avec l'interface complète) ; en
+  fenêtre et sans interface, 7 % plus lent (4,59 contre 4,90 ms). Binaire release, médiane de 7 exécutions de 600 images,
+  Intel Arc, Mesa 26.1.6. La démo est limitée par le processeur : ces mesures ne montrent pas l'avantage de Vulkan sur de grandes
+  scènes.
+
+## Limites à la fin du jalon
+
+- Vulkan jamais lancé sous Windows, macOS ni Linux arm64 (G142) ; un seul GPU essayé, Intel Arc (G138).
+- Fenêtre Vulkan vérifiée par deux captures seulement : redimensionnement et synchronisation verticale non vérifiés (G136).
+- Barrières prudentes (G129), une seule file de commandes (G130) ; `make demo-vulkan-check` hors de la CI (G143).
+
+## Pour aller plus loin
+
+- Notes du jalon : [`docs/releases/M4.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M4.md), et pour la
+  `v0.4.1` : [`M4-1.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M4-1.md).
+- Documentation : [le RHI](/interne/rhi/), [ajouter un backend](/interne/ajouter-un-backend/), [la démo](/demarrer/demo/),
+  [options de la démo](/reference/options-demo/).

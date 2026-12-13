@@ -1,0 +1,52 @@
+---
+title: "M10 · L7d : une lumière cuite qui bouge"
+description: "Lot L7d du jalon M10 : une lumière qui suit un chemin connu est cuite à plusieurs positions (keyframed bake), et le jeu mélange les deux cuissons voisines."
+jalon: M10
+lot: L7d
+libelle: "L7d · Lumière cuite sur un chemin"
+ordre: 7.4
+etat: fusionné
+maj: 2026-12-11
+---
+
+import Figure from '../../../components/journal/Figure.astro';
+import serie from '../../../assets/journal/m10/l7d-serie.webp';
+
+Lot fusionné dans `milestone/M10` le 2026-12-11 (PR #104). Suite de l'[éclairage précalculé de L7](/journal/m10/l7-eclairage-precalcule/)
+et d'[`orosmo bake` (L7b)](/journal/m10/l7b-orosmo-bake/).
+
+## Ce qui change
+
+Une lumière `Baked` devait jusqu'ici rester immobile : sa lumière est cuite une fois pour toutes. Ce lot permet de cuire une
+lumière qui suit un **chemin connu** (un ascenseur, une lanterne sur un rail). C'est un *keyframed bake* : la lumière est cuite
+à plusieurs positions du chemin, et le jeu mélange les deux cuissons voisines de sa position.
+
+```cpp
+auto lampe = pointLight({0, 2, -3}).setLightMode(LightMode::Baked);
+lampe.setBakedPath({{0, 2, -3}, {0, 2, 3}}, 5);   // 5 keyframes le long du chemin
+
+// pendant le jeu, t entre 0 (début) et 1 (fin du chemin)
+lampe.setPathPosition(t);
+```
+
+`orosmo bake` écrit un fichier par keyframe (`salle.k0.oglight`, `salle.k1.oglight`…, 47 Ko chacun ici).
+
+## Comment c'est fait
+
+Entre deux keyframes, la lumière cuite est la moyenne pondérée des deux (*lerp* des harmoniques sphériques des sondes). La
+cuisson est linéaire : la lumière d'une scène est la somme des lumières de chaque lampe. Le mélange est donc exact aux keyframes,
+et une bonne approximation entre elles. Il prend 1 à 2 µs pour 75 sondes, sur le processeur, et aucun shader n'a changé.
+
+<Figure
+  src={serie}
+  alt="Trois vues d'un coin de pièce, mur rouge à gauche, sol beige : la tache de lumière sur le sol se déplace de gauche à droite d'une vue à l'autre."
+>
+  La même lampe cuite, à t = 0, 0,5 et 1 sur son chemin (Vulkan, test `M10-L7d`). Aux positions cuites, l'image est identique au
+  pixel près à une cuisson faite à cette position.
+</Figure>
+
+## Limites
+
+Une seule lumière sur un chemin par scène (G1045) ; entre deux keyframes, une lampe qui passe derrière un obstacle donne un
+fondu, pas une ombre qui glisse (G1046) ; la position vient du jeu, pas de la position de la lumière (G1048). Liste complète :
+G1045 à G1049 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).

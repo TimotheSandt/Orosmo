@@ -1,0 +1,56 @@
+---
+title: "M6 · Contenu importé et animation"
+description: "Les contenus : import et export glTF 2.0, textures KTX2, cuisson des maillages, matériaux PBR, éclairage par l'environnement (IBL), skinning sur GPU, animations et foules."
+jalon: M6
+nom: Contenu importé et animation
+libelle: Synthèse
+ordre: 0
+etat: terminé
+debut: "2026-11-24T01:46:29-05:00"
+fin: "2026-11-25T02:11:03-05:00"
+version: v0.6.0
+maj: 2026-12-10
+enBref:
+  - "Le moteur lit des modèles 3D au format glTF, avec leurs textures et leurs animations."
+  - "Les matériaux réagissent à la lumière de façon réaliste : métal, surface plus ou moins rugueuse."
+  - "Un personnage animé peut être répété 1 000 fois en foule, sans 1 000 appels au GPU."
+---
+
+## Dates et version
+
+Du 24 au 25 novembre 2026, sur la branche `milestone/M6`, entré dans `main` par la PR #13. Version `v0.6.0`.
+
+## Ce que le jalon a apporté
+
+- **Deux modules neufs**, `assets` et `anim`, et trois dépendances : cgltf, ktx, meshoptimizer.
+- **glTF 2.0** en import et en export.
+- **Les textures** sRGB ou linéaires selon l'usage ; **KTX2** compressé en BC7 ou ASTC selon ce que le GPU sait lire
+  (`Capabilities`), avec repli en RGBA8 ; rechargement à chaud.
+- **La cuisson des maillages** (*mesh baking*) : optimisation, niveaux de détail, quantification, fichier `.omesh`.
+- **Les matériaux PBR** métal / rugosité (*metallic / roughness*), avec variantes et instances.
+- **L'IBL** (*image-based lighting*, éclairage par l'environnement) : harmoniques sphériques, cube préfiltré par un shader de
+  calcul, table BRDF, sondes.
+- **L'animation** : skinning sur GPU, clips, mélange, machine à états, animation de propriétés ; **foules** instanciées.
+- **Une scène de démo** : `--scene anim` (personnage glTF animé, foule de 1 000 agents, texture rechargée à chaud). Sans
+  elle, l'image par défaut ne change pas.
+
+## En chiffres
+
+- 680 cas de test sur 680 (1 ignoré) ; 10 identifiants passent à « Fait ».
+- Skinning d'un personnage de 10 147 sommets : 0,054 ms sous Vulkan.
+- 1 000 agents animés (10,1 millions de sommets) en 2 appels de dessin : 14,7 à 17,8 ms par image sous OpenGL, 15,1 à 18,5 ms
+  sous Vulkan. Release, Intel Arc, médiane de 30 images.
+
+## Limites à la fin du jalon
+
+- Windows, macOS et Linux arm64 par la CI seulement ; un seul GPU essayé.
+- Replis ASTC et RGBA8 de KTX2 vérifiés sur le processeur seulement (le GPU de test lit le BC7).
+- Pas d'exécutable de cuisson ; rechargement à chaud des textures, pas des modèles glTF (G195 à G201).
+
+## Pour aller plus loin
+
+- Notes du jalon : [`docs/releases/M6.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M6.md) et
+  [`M6-MR.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M6-MR.md).
+- Documentation : [glTF](/guides/contenus/gltf/), [textures](/guides/contenus/textures/), [cuisson](/guides/contenus/cuisson/),
+  [matériaux PBR](/guides/rendu-3d/materiaux-pbr/), [environnement et IBL](/guides/rendu-3d/environnement-ibl/),
+  [squelettes](/guides/animation/squelettes/), [foules](/guides/animation/foules/).

@@ -1,0 +1,48 @@
+---
+title: "M9 · macOS et Metal"
+description: "Vulkan sur macOS par MoltenVK, vérifié par la CI sur une machine virtuelle ; gardé hors de dev et de main tant qu'il n'a pas été essayé sur un vrai Mac."
+jalon: M9
+nom: macOS et Metal
+libelle: Synthèse
+ordre: 0
+etat: en attente
+debut: "2026-11-27T19:19:33-05:00"
+maj: 2026-12-10
+enBref:
+  - "Sur macOS, le moteur dessine avec Vulkan grâce à MoltenVK, qui traduit vers Metal."
+  - "Tout a été vérifié par la CI, sur une machine virtuelle, jamais sur un vrai Mac."
+  - "Le jalon attend un essai sur un vrai Mac avant d'entrer dans le moteur publié."
+---
+
+## Où en est le jalon
+
+Travail fait du 27 au 28 novembre 2026, en six lots fusionnés dans la branche `milestone/M9`. Le jalon n'est **ni dans `dev`
+ni dans `main`**, et n'a ni version ni release : l'auteur n'a pas de Mac pour le valider. La démo prévue, le moteur lancé sur
+un Mac, est absente.
+
+## Ce que le jalon apporte
+
+- **Avant lui**, la CI macOS était verte sans rien dessiner : aucun périphérique Vulkan, tests GPU sautés.
+- **MoltenVK dans la CI** : les tests GPU Vulkan et de fenêtre y sont exigés ; un test sauté compte comme un échec.
+- **La démo dessinée sur macOS** : six captures comparées aux références dans la CI. Sur le GPU de la machine virtuelle, les
+  dessins indexés ne traçaient rien ; ils passent par un dessin indirect, sur ce GPU seulement (G510).
+- **Un lancement sans réglage** : le chargeur Vulkan est trouvé sans variable d'environnement ; `orosmo doctor` le vérifie.
+- **Plus de repli sur OpenGL sous macOS**, dont l'OpenGL s'arrête à 4.1 : si Vulkan ne démarre pas, le programme le dit et
+  donne la commande d'installation.
+- **Le backend Metal natif reporté** (proposition A92), à remesurer sur un vrai Mac.
+
+## En chiffres
+
+- CI macOS arm64 : 955 cas de test sur 955 (1 ignoré) ; six captures à 0,1 % au plus des références.
+- Aucun identifiant ne passe à « Fait ».
+
+## Limites
+
+- Rien n'a été essayé sur un vrai Mac : ni fenêtre vue par quelqu'un, ni clavier, ni écran Retina, ni GPU physique, ni
+  performances (G521).
+- macOS sur processeur Intel : pas de rendu (G523).
+- Un joueur doit installer MoltenVK et le chargeur Vulkan lui-même (A91).
+
+## Pour aller plus loin
+
+- Note du jalon, sur sa branche : [`docs/releases/M9.md`](https://github.com/TimotheSandt/Orosmo/blob/milestone/M9/docs/releases/M9.md).

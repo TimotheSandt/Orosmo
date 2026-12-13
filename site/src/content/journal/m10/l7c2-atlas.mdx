@@ -1,0 +1,50 @@
+---
+title: "M10 · L7c-2 : atlas et texels"
+description: "Sous-lot 2 des lightmaps du jalon M10 : chaque objet reçoit une place dans l'atlas, chaque texel un point de surface ; vue de debug « texel density »."
+jalon: M10
+lot: L7c-2
+libelle: "L7c-2 · Atlas et texels"
+ordre: 7.32
+etat: fusionné
+maj: 2026-12-10
+---
+
+import Figure from '../../../components/journal/Figure.astro';
+import densite from '../../../assets/journal/m10/l7c2-texel-density.webp';
+
+Lot fusionné dans `milestone/M10` le 2026-12-10 (PR #109). Entre les [UV2 de L7c-1](/journal/m10/l7c1-uv2/) et le
+[traceur de L7c-3](/journal/m10/l7c3-traceur-cpu/).
+
+## Ce qui change
+
+**Une place pour chaque objet.** Chaque objet reçoit un carré dans une page de l'atlas, à la densité demandée (10 texels par
+mètre par défaut, `texelsPerUnit`). Le calcul tient compte de la part de l'UV2 vraiment couverte par ses charts : un cube de
+1 m a bien 10 texels par mètre, et pas 7 à cause des marges.
+
+Les carrés sont rangés par un algorithme « skyline » : le plus grand d'abord, au plus bas puis au plus à gauche, avec 2 texels
+libres entre deux voisins (`padding`). Quand une page est pleine (`maxAtlasSize`), une autre s'ouvre.
+
+**Un point pour chaque texel.** Chaque triangle est rastérisé dans l'espace de la lightmap, de façon « conservative » : même un
+triangle cent fois plus petit qu'un texel marque son texel. Chaque texel garde la position et la normale du point de surface
+le plus proche de son centre, et la part du texel couverte, mesurée sur 16 sous-échantillons. C'est ce G-buffer de texels
+que le traceur éclaire ensuite.
+
+Tout est déterministe : 1 ou 8 threads donnent les mêmes octets.
+
+## Vue « texel density »
+
+<Figure
+  src={densite}
+  alt="Une page d'atlas de 256 texels : six grands carrés rouges en haut à gauche, deux petits carrés verts à côté, un point magenta, le reste vide en gris foncé."
+>
+  Une page de l'atlas d'une scène de test (`OROSMO_TEST_DUMP`, agrandie trois fois). Vert : la densité demandée ; rouge :
+  trop dense ; bleu : pas assez ; magenta : un texel partagé par deux charts.
+</Figure>
+
+La vue n'existe pour l'instant qu'en image calculée sur le processeur (G1037) ; la montrer dans la scène viendra avec le rendu
+des lightmaps (L7c-6).
+
+## Limites
+
+Carrés seulement, sans rotation ni regroupement (G1038) ; une marge d'UV2 plus petite qu'un texel est détectée, pas corrigée
+(G1036). Liste complète : G1035 à G1039 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).

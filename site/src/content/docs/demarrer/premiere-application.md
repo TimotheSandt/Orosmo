@@ -128,11 +128,11 @@ const char *model  = GET_RESOURCE_PATH("models/casque.glb");   // un asset de vo
 Arborescence d'un projet créé par `orosmo init`, puis du dossier de l'exécutable après `make debug` :
 
 ```text
-~/.orosmo/engines/0.8.0/  le moteur installé (orosmo path 0.8.0) ; ne le modifiez pas, il sert à tous vos projets
+~/.orosmo/engines/0.9.0/  le moteur installé (orosmo path 0.9.0) ; ne le modifiez pas, il sert à tous vos projets
   res/fonts, res/themes     police et thèmes par défaut
   shaders/                  shaders du RHI (shaders/rhi/…)
 mygame/
-  config.mk               OROSMO_VERSION := 0.8.0
+  config.mk               OROSMO_VERSION := 0.9.0
   src/                    votre code et vos .cui
   res/                    (facultatif) vos ressources : voir ci-dessous
   Generated/              code C++ produit à partir des .cui

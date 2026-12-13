@@ -1,0 +1,196 @@
+#version 450
+// M10 L6 (REN-15) : projection des captures des sondes de la grille (GiFeature). Groupes de travail (sonde capturée, tâche) :
+// tâches 0 à 99 = un texel de la tuile de visibilité (bordure comprise), tâche 100 = harmoniques et état ; 64 fils chacun, qui se
+// partagent les texels de la capture puis réduisent en mémoire partagée. Lit les six faces de la sonde (une ligne de l'atlas de
+// capture : rgb radiance, ciel compris ; a distance, négative sur une face arrière, 0 pour le ciel) et mélange dans la grille avec
+// l'hystérésis :
+//   - irradiance / π en harmoniques sphériques d'ordre 2 (texels pondérés par leur angle solide, normalisés à 4π, convolution
+//     par le cosinus) ;
+//   - moments de distance (moyenne, moyenne du carré) des 10 × 10 texels de la tuile de visibilité (bordure octaédrique
+//     comprise), lobe max(0, cos)^netteté ;
+//   - état : dans un objet si plus d'un quart de l'angle solide est vu sur des faces arrière.
+// Référence CPU : projectProbeCapture + blendProbe (probe_volume.cpp).
+
+#include "gi_common.glsl"
+
+#define OROSMO_GI_PROJECT_THREADS 64
+#define OROSMO_GI_MAX_BATCH 64
+#define OROSMO_GI_SH_TASK (OROSMO_GI_VISIBILITY_TILE * OROSMO_GI_VISIBILITY_TILE)
+
+layout(local_size_x = OROSMO_GI_PROJECT_THREADS, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D captureAtlas;
+layout(set = 0, binding = 1, std430) buffer GiData
+{
+    vec4 volumeOrigin;
+    vec4 volumeCell;
+    vec4 volumeBias;
+    ivec4 volumeCounts;
+    vec4 reflection;
+    vec4 reflectionPosition[OROSMO_GI_MAX_REFLECTION_PROBES];
+    vec4 reflectionBoxMin[OROSMO_GI_MAX_REFLECTION_PROBES];
+    vec4 reflectionBoxMax[OROSMO_GI_MAX_REFLECTION_PROBES];
+    vec4 sh[];
+} gi;
+layout(set = 0, binding = 2, rgba16f) uniform image2D visibility;
+layout(set = 0, binding = 3, std140) uniform ProjectBlock
+{
+    vec4 params; // x : côté d'une face de capture, y : hystérésis, z : netteté des moments, w : distance maximale
+    uvec4 info;  // x : sondes capturées à cette image ; y, z : bits « première capture » des rangs 0 à 31 et 32 à 63 (sans hystérésis)
+    uvec4 probes[OROSMO_GI_MAX_BATCH / 4]; // indices des sondes, ligne par ligne de l'atlas
+} pj;
+
+shared vec3 shSum[OROSMO_GI_PROJECT_THREADS][9];
+shared vec3 partial[OROSMO_GI_PROJECT_THREADS]; // harmoniques : (angle solide, faces arrière, -) ; moments : (d, d², poids)
+
+uint batchProbe(uint i) { return pj.probes[i / 4u][i % 4u]; }
+
+bool firstCapture(uint slot) { return ((slot < 32u ? pj.info.y >> slot : pj.info.z >> (slot - 32u)) & 1u) != 0u; }
+
+// Texel intérieur (0 à 7) recopié par un texel de tuile (0 à 9) : visibilityBorderSource.
+ivec2 borderSource(ivec2 t)
+{
+    const int last = OROSMO_GI_VISIBILITY_TILE - 1;
+    const int inner = OROSMO_GI_VISIBILITY_TEXELS - 1;
+    bool left = t.x == 0;
+    bool right = t.x == last;
+    bool top = t.y == 0;
+    bool bottom = t.y == last;
+    if ((left || right) && (top || bottom))
+    {
+        return ivec2(left ? inner : 0, top ? inner : 0);
+    }
+    if (top || bottom)
+    {
+        return ivec2(OROSMO_GI_VISIBILITY_TEXELS - t.x, top ? 0 : inner);
+    }
+    if (left || right)
+    {
+        return ivec2(left ? 0 : inner, OROSMO_GI_VISIBILITY_TEXELS - t.y);
+    }
+    return t - 1;
+}
+
+void reducePartial(uint thread)
+{
+    for (uint stride = OROSMO_GI_PROJECT_THREADS / 2u; stride > 0u; stride >>= 1u)
+    {
+        if (thread < stride)
+        {
+            partial[thread] += partial[thread + stride];
+        }
+        barrier();
+    }
+}
+
+void main()
+{
+    const uint slot = gl_WorkGroupID.x;
+    const uint task = gl_WorkGroupID.y; // uniforme dans le groupe : les barrières sont permises dans les deux branches
+    const uint thread = gl_LocalInvocationID.x;
+    if (slot >= pj.info.x)
+    {
+        return;
+    }
+    const uint probe = batchProbe(slot);
+    const int size = int(pj.params.x);
+    const float fsize = pj.params.x;
+    const float maxDistance = pj.params.w;
+    const int faceTexels = size * size;
+    const int total = 6 * faceTexels;
+    const int row = int(slot) * size;
+    const float h = firstCapture(slot) ? 0.0 : pj.params.y;
+
+    if (task == uint(OROSMO_GI_SH_TASK))
+    {
+        // ── Harmoniques sphériques et faces arrière ──────────────────────────────────────────────────────────────
+        vec3 sums[9];
+        for (int k = 0; k < 9; ++k)
+        {
+            sums[k] = vec3(0.0);
+        }
+        vec2 weights = vec2(0.0);
+        for (int i = int(thread); i < total; i += OROSMO_GI_PROJECT_THREADS)
+        {
+            int face = i / faceTexels;
+            int local = i - face * faceTexels;
+            ivec2 texel = ivec2(local % size, local / size);
+            vec4 c = texelFetch(captureAtlas, ivec2(face * size + texel.x, row + texel.y), 0);
+            vec3 d = giCaptureDirection(face, vec2(texel), fsize);
+            float dw = giTexelSolidAngle(vec2(texel), fsize);
+            vec3 radiance = c.a < 0.0 ? vec3(0.0) : c.rgb; // ciel (a = 0) : déjà dessiné dans la capture
+            float y[9];
+            iblShBasis(d, y);
+            for (int k = 0; k < 9; ++k)
+            {
+                sums[k] += radiance * (y[k] * dw);
+            }
+            weights += vec2(dw, c.a < 0.0 ? dw : 0.0);
+        }
+        for (int k = 0; k < 9; ++k)
+        {
+            shSum[thread][k] = sums[k];
+        }
+        partial[thread] = vec3(weights, 0.0);
+        barrier();
+        for (uint stride = OROSMO_GI_PROJECT_THREADS / 2u; stride > 0u; stride >>= 1u)
+        {
+            if (thread < stride)
+            {
+                for (int k = 0; k < 9; ++k)
+                {
+                    shSum[thread][k] += shSum[thread + stride][k];
+                }
+                partial[thread] += partial[thread + stride];
+            }
+            barrier();
+        }
+        if (thread < 9u)
+        {
+            const float kBand[9] = float[9](1.0, 2.0 / 3.0, 2.0 / 3.0, 2.0 / 3.0, 0.25, 0.25, 0.25, 0.25, 0.25);
+            const float norm = partial[0].x > 0.0 ? 4.0 * kPi / partial[0].x : 0.0;
+            const uint at = probe * 9u + thread;
+            vec3 projected = shSum[0][thread] * (norm * kBand[thread]);
+            vec3 blended = mix(projected, gi.sh[at].rgb, h);
+            float state = gi.sh[at].w;
+            if (thread == 0u)
+            {
+                state = partial[0].x > 0.0 && partial[0].y / partial[0].x > 0.25 ? -1.0 : 1.0;
+            }
+            gi.sh[at] = vec4(blended, state);
+        }
+        return;
+    }
+
+    // ── Moments de distance d'un texel de la tuile (bordure comprise) ──────────────────────────────────────────────
+    ivec2 tileTexel = ivec2(int(task) % OROSMO_GI_VISIBILITY_TILE, int(task) / OROSMO_GI_VISIBILITY_TILE);
+    ivec2 src = borderSource(tileTexel);
+    vec3 dir = octDecode((vec2(src) + 0.5) / float(OROSMO_GI_VISIBILITY_TEXELS));
+    vec3 sum = vec3(0.0);
+    for (int i = int(thread); i < total; i += OROSMO_GI_PROJECT_THREADS)
+    {
+        int face = i / faceTexels;
+        int local = i - face * faceTexels;
+        ivec2 texel = ivec2(local % size, local / size);
+        vec3 d = giCaptureDirection(face, vec2(texel), fsize);
+        float c = max(dot(dir, d), 0.0);
+        if (c <= 0.0)
+        {
+            continue;
+        }
+        float a = texelFetch(captureAtlas, ivec2(face * size + texel.x, row + texel.y), 0).a;
+        float distance = a == 0.0 ? maxDistance : min(abs(a), maxDistance);
+        float w = pow(c, pj.params.z) * giTexelSolidAngle(vec2(texel), fsize);
+        sum += vec3(w * distance, w * distance * distance, w);
+    }
+    partial[thread] = sum;
+    barrier();
+    reducePartial(thread);
+    if (thread == 0u)
+    {
+        vec2 moments = partial[0].z > 0.0 ? partial[0].xy / partial[0].z : vec2(maxDistance, maxDistance * maxDistance);
+        ivec2 coord = giVisibilityTile(int(probe)) + tileTexel;
+        vec2 old = imageLoad(visibility, coord).rg;
+        imageStore(visibility, coord, vec4(mix(moments, old, h), 0.0, 1.0));
+    }
+}

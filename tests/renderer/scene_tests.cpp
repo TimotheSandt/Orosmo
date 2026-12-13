@@ -185,7 +185,7 @@ TEST_SUITE("renderer/light")
         CHECK_FALSE(sun == rd::ambientLight({1, 1, 1}, 0.2f));
         CHECK(rd::pointLight({0, 1, 0}, {1, 1, 1}, 1.0f, 0.1f, 0.2f).a == 0.1f);
         CHECK(rd::spotLight({0, 1, 0}, {0, -1, 0}, {1, 1, 1}, 1.0f, 0.9f, 0.95f, 0.1f, 0.2f).innerCone == 0.95f);
-        CHECK(sizeof(rd::GpuLight) == 96);
+        CHECK(sizeof(rd::GpuLight) == 112); // REN-42 : 96 + la forme des lumières de surface
         CHECK(sizeof(rd::GpuLightHeader) == 48);
     }
 
@@ -202,7 +202,7 @@ TEST_SUITE("renderer/light")
             lights.addLight(rd::directionalLight({2, -3, 0.5f}, {0.99f, 0.76f, 0.81f}, 1.0f));
             REQUIRE(lights.upload().has_value());
             CHECK_FALSE(lights.dirty());
-            auto bytes = lights.buffer().read(0, 48 + 96);
+            auto bytes = lights.buffer().read(0, rd::kLightArrayOffset + sizeof(rd::GpuLight)); // REN-42 : table LTC entre les deux
             REQUIRE(bytes.has_value());
             std::int32_t size;
             float ambient[5];
@@ -216,9 +216,9 @@ TEST_SUITE("renderer/light")
             std::int32_t type;
             float direction[3];
             float strength;
-            std::memcpy(&type, bytes->data() + 48, 4);
-            std::memcpy(direction, bytes->data() + 48 + 32, 12);
-            std::memcpy(&strength, bytes->data() + 48 + 60, 4);
+            std::memcpy(&type, bytes->data() + rd::kLightArrayOffset, 4);
+            std::memcpy(direction, bytes->data() + rd::kLightArrayOffset + 32, 12);
+            std::memcpy(&strength, bytes->data() + rd::kLightArrayOffset + 60, 4);
             CHECK(type == 2);
             CHECK(direction[1] == -3.0f);
             CHECK(strength == 1.0f);
@@ -230,7 +230,7 @@ TEST_SUITE("renderer/light")
             }
             REQUIRE(lights.upload().has_value()); // 11 lumières > capacité 2 : le tampon grandit
             CHECK(lights.buffer().handle() != before);
-            CHECK(lights.buffer().size() >= 48 + 11 * 96);
+            CHECK(lights.buffer().size() >= rd::kLightArrayOffset + 11 * sizeof(rd::GpuLight));
             lights.removeLight(0);
             lights.removeLight(rd::ambientLight({1, 1, 1}, 0.1f * 3.0f));
             CHECK(lights.lights().size() == 9);

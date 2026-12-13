@@ -1,0 +1,58 @@
+---
+title: "M3 · Premier générateur de terrain et interface de base"
+description: "Un terrain déterministe en tuiles, chargé en arrière-plan, et le module d'interface orosmo::ui piloté par le langage .cui ; le terrain a été retiré du moteur en M4, l'interface est restée."
+jalon: M3
+nom: Premier générateur de terrain et interface de base
+libelle: Synthèse
+ordre: 0
+etat: terminé
+debut: "2026-11-18T14:29:18-05:00"
+fin: "2026-11-20T22:04:27-05:00"
+maj: 2026-12-10
+enBref:
+  - "Le moteur générait un terrain, toujours le même pour la même graine, découpé en tuiles chargées en arrière-plan."
+  - "L'interface a eu son propre module, avec des thèmes JSON rechargés à chaud et un langage compilé en C++."
+  - "Depuis M4, le terrain n'est plus dans le moteur : il est archivé à part. L'interface, elle, est restée."
+---
+
+## Dates et version
+
+Du 18 au 20 novembre 2026, entré dans `main` par la PR #8. Une version `v0.3.0` était proposée, mais l'auteur n'a pas publié
+de release : la première est M3 bis (`v0.3.1`).
+
+## Ce que le jalon a apporté
+
+- **Le terrain** (`orosmo::world`) : bruit déterministe (Perlin, Simplex, Worley, fBm), le même sur le processeur et sur le
+  GPU ; tuiles à niveaux de détail sans fissure ; chargement en tâche de fond sous un budget mémoire ; export (PNG 16 bits, EXR,
+  OBJ, glTF, STL imprimable).
+- **Le repère de Vulkan pour tout le RHI** (origine en haut, profondeur de 0 à 1) et une caméra *reverse-Z* à plan lointain
+  infini ; un dessin de debug (`DebugDraw`).
+- **Le module d'interface `orosmo::ui`** : widgets, mise en page, thèmes JSON à jetons rechargés à chaud, paramètres réfléchis
+  affichés tout seuls, saisie de texte.
+- **Le langage d'interface `.cui`** compilé vers `orosmo::ui` : événements nommés, liaisons dans les deux sens, erreurs au
+  format `fichier:ligne:colonne`.
+- **Deux outils** : `terrain-gen` (sans fenêtre) et un visualiseur, retirés depuis avec le terrain.
+- **Le paquet de release complet** et `orosmo init` vérifiés de bout en bout (`make e2e-init`).
+
+Après la revue du jalon, un nettoyage a retiré les anciens modules (`Utilities`, `Profiler`, `Benchmark`, `Noise`, `Graphics`, `UI`) ou
+les a rangés dans `orosmo::core` et la démo.
+
+## En chiffres
+
+- 386 cas de test, 24 117 assertions ; ASan + UBSan propres.
+- Terrain : mêmes octets avec 1 et 4 fils de calcul.
+- 15 identifiants passent à « Fait » ; totaux : Fait 31, Partiel 43, Absent 77.
+
+## Limites à la fin du jalon
+
+- Windows et macOS jamais observés ; macOS ne peut rien dessiner avant M4, son OpenGL s'arrête à 4.1 (G110).
+- Visualiseur (caméra, export) vérifié à la main seulement (G109) ; texte en alphabet latin seulement (G106).
+- La 3e passe de revue de M2 relevée mais pas traitée (G104).
+- Le terrain a ensuite quitté le moteur (M4, décision A37) : il est dans la branche `archive/procedural-world`.
+
+## Pour aller plus loin
+
+- Notes du jalon : [`docs/releases/M3.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M3.md) et
+  [`M3-MR.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M3-MR.md).
+- Documentation : [langage `.cui`](/guides/interface/langage-cui/), [thèmes](/guides/interface/themes/),
+  [widgets](/guides/interface/widgets/), [compilateur `.cui`](/interne/compilateur-cui/).

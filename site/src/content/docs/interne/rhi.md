@@ -185,16 +185,17 @@ Adapté de [`apps/demo/src/Game/Game.cpp`](https://github.com/TimotheSandt/Orosm
 
 ## Modèle de liaison
 
-Trois groupes fixes pour tout le projet, de 8 liaisons chacun (`kGroupCount = 3`, `kBindingsPerGroup = 8`) :
+Trois groupes fixes pour tout le projet, de 16 liaisons chacun (`kGroupCount = 3`, `kBindingsPerGroup = 16`, 8 avant M10 L6) :
 
 | Groupe | Contenu | Fréquence |
 | --- | --- | --- |
-| 0 | données par image : caméra (0), lumières (1), `FrameData` (2), liaisons 3 à 7 des plugins | une fois par image |
+| 0 | données par image : caméra (0), lumières (1), `FrameData` (2), liaisons 3 à 15 des plugins | une fois par image |
 | 1 | matériau ou passe : textures, échantillonneurs, constantes | par matériau ou par passe |
 | 2 | données par objet | par objet |
 
 Dans le GLSL 450, groupe = `set` et liaison = `binding`. Vulkan utilise un ensemble de descripteurs par groupe ; OpenGL
-aplatit en emplacement = groupe × 8 + liaison. Les push constants (128 octets au plus) sont émulés par un tampon uniforme
+aplatit avec `rhi::flatBinding` : emplacement = groupe × 8 + liaison pour les liaisons 0 à 7, 25 + groupe × 8 + (liaison − 8)
+pour 8 à 15 (après le tampon 24 des push constants). Les push constants (128 octets au plus) sont émulés par un tampon uniforme
 sous OpenGL. Les décalages dynamiques de `setBindGroup` se consomment dans l'ordre des entrées du groupe.
 
 ## Les backends

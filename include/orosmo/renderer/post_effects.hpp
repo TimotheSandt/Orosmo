@@ -54,6 +54,8 @@ class PostContext
     FullscreenBlit &blit() const noexcept { return *blit_; }
     rhi::SamplerHandle linearSampler() const noexcept { return linear_; }
     rhi::SamplerHandle nearestSampler() const noexcept { return nearest_; }
+    // Dossier des shaders (`blit.vert`, `post/`) : pour un effet qui compile ses propres variantes (ex. `SsrFeature`).
+    const std::filesystem::path &shaderDirectory() const noexcept { return shaderDirectory_; }
     // Programme plein écran : `blit.vert` + `<shaderDirectory>/post/<fragment>`.
     core::Result<std::shared_ptr<ShaderProgram>> fullscreenProgram(const std::string &fragment) const;
     core::Result<std::shared_ptr<ShaderProgram>> computeProgram(const std::string &file) const;

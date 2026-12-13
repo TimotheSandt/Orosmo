@@ -99,7 +99,7 @@ struct ComputeState
 namespace
 {
 
-constexpr std::uint32_t kSlots = rhi::kBindingsPerGroup; // set 0 only
+constexpr std::uint32_t kSlots = rhi::kLowBindingsPerGroup; // set 0 only, slots 0 to 7
 constexpr std::uint32_t kMaxPlaneResolution = 1024;
 constexpr std::size_t kMaxCachedGroups = 512;
 

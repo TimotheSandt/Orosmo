@@ -120,7 +120,7 @@ Le renderer ne connaît que l'interface `RenderFeature` : `name`, `supports(Capa
 | Plugin | Rôle |
 | --- | --- |
 | `ForwardPlusLighting` | éclairage forward+ en clusters (grille 16 × 9 × 24 par défaut, calcul), avec pré-passe de profondeur |
-| `ShadowFeature` | ombres en cascade (PCF), atlas, budget, cache, projecteurs, ombres des transparents |
+| `ShadowFeature` | ombres en cascade (PCF), atlas, budget, cache, projecteurs, lumières ponctuelles (six vues dans l'atlas), pénombre variable (PCSS, `softShadows` : moyenne des bloqueurs lue dans l'atlas, lié deux fois au groupe 1 des matériaux, liaison 6 avec comparaison et liaison 8 sans, M10 L4b), ombres dédiées par objet sous chaque lumière ombrée (M10 L8), ombres des transparents |
 | `IblFeature` | éclairage par l'environnement et sondes |
 | `TonemapFeature`, `BloomFeature`, `AutoExposureFeature`, `ColorGradingFeature`, `VignetteFeature` | HDR et post-traitements |
 | `FxaaFeature`, `SmaaFeature`, `TaaFeature` | anticrénelage : FXAA, SMAA 1x, TAA (jitter de Halton) |
@@ -187,9 +187,129 @@ par frustum et BVH et choix du LOD avec fondu tramé. `GpuDrivenFeature` produit
 sur le GPU (vérifié par les tests sur OpenGL et Vulkan). En 2D : `Renderer2D` (lots de sprites, formes, lignes),
 `Camera2D`, `CanvasRenderer` (listes de dessin de l'interface).
 
+## Réflexions écran
+
+`SsrFeature` (`post.ssr`, M10 L3) est un effet de post-traitement comme le bloom : il demande les AOV normales, matériau,
+profondeur linéaire et albédo (`requiredAovs`, tant qu'il est enregistré), lie le groupe 0 de l'image (FrameData, et l'IBL si un
+plugin déclaré avant lui l'y a mis : `RenderGraphBuilder::hasFrameBinding`) et déclare trois passes : `post.ssr.hiz` (pyramide de
+la profondeur la plus proche, en compute, seulement en Hi-Z), `post.ssr.trace` (plein écran : rayon réfléchi, marche Hi-Z ou
+linéaire, composition dans `post.ssr.out`) et `post.ssr.copy` (retour dans la scène). Les marches ont une référence CPU
+(`ssrTraceLinear`, `ssrTraceHiZ`) testée sans GPU. Les maillages sans matériau PBR donnent leur rugosité et leur métal par
+`Mesh::setSurface` (bits libres du bloc du modèle, lus par `mesh.frag` pour l'AOV matériau).
+
+## Éclairage global par sondes
+
+`GiFeature` (`gi`, M10 L6) est un plugin du graphe. Il demande au renderer de garder les dessins opaques de l'image
+(`RenderFeature::wantsSceneGeometry`, `FrameResources::geometry` : maillage, programme, matériau, décalage du modèle) et les rejoue
+dans ses propres vues : `gi.capture` (six faces basse résolution par sonde du budget, ciel puis géométrie avec
+`gi_capture.vert/frag`, éclairage direct, ombres, grille précédente, émission), `gi.project` (compute : un groupe de travail par
+sonde et par tâche, harmoniques sphériques d'ordre 2 et moments de distance octaédriques mélangés avec l'hystérésis),
+`gi.reflection.capture` et `gi.reflection.filter` (carte octaédrique par sonde de reflet, un niveau par rugosité). Les données
+sont des entrées de scène (`addSceneInput`) liées au groupe 0 (liaisons 8 à 10, d'où les 16 liaisons par groupe du RHI depuis
+L6) ; les programmes de maillage les lisent avec `giDefines()` (`shaders/rhi/gi.glsl`). Les captures ne lisent pas la grille
+qu'elles écrivent dans le graphe (lecture sans écrivain = contenu final, ce qui ferait un cycle) : la grille de l'image d'avant
+est lue telle quelle. La référence CPU (`probe_volume.hpp` : placement, projection, hystérésis, interpolation, visibilité,
+sérialisation) est testée sans GPU.
+
+M10 L6b : les sondes du lot sont choisies par `ProbeScheduler` (`probe_scheduler.hpp`, sans GPU). Quand un plugin demande la
+géométrie, le renderer résume chaque image dans une `SceneSignature` (un hachage par dessin capté avec ce que lisent les captures
+seulement : transformation en repère monde pour qu'une caméra qui bouge ne compte pas, même en rendu relatif à la caméra, matériau,
+mot `info` du bloc du modèle avec la lueur, pas les push constants du dessin ; un par lumière, et les compteurs
+`RenderFeature::lightingRevision` de l'IBL et des ombres, qui n'avancent que si un réglage change vraiment : `setIntensity`,
+`setProbes`, `setSettings`, `setLightParams` comparent avant et après, exactement ; `setEnvironment` compte toujours) et la donne
+à `RenderFeature::observeScene` avant `prepare`. Un appelant qui réapplique les mêmes réglages à chaque image laisse donc les sondes endormies, et la caméra qui bouge aussi (testé).
+En `kOnChange`, un résumé différent ouvre une phase ; elle se
+ferme quand chaque sonde a eu ses `convergencePasses` captures, et les passes `gi.*` disparaissent du graphe (la signature de passes
+compte la taille du lot, toujours pleine pendant une phase pour ne pas reconstruire le graphe). Choix du lot : d'abord les échéances
+(EDF : le nombre minimal de sondes qui garde tenables toutes les échéances de `maxProbeAge`), puis le score (âge + 1) / (1 +
+distance en cellules)², distance doublée derrière la caméra ; égalités départagées par l'indice. `GiBake` impose `kContinuous` et
+l'ordre tour à tour.
+
+## Éclairage précalculé
+
+M10 L7 (REN-16) réutilise `GiFeature` sans nouveau plugin (`baked_lighting.hpp`). `GiBake` règle le plugin pour cuire
+(hystérésis 0, `dynamicUpdates`, sondes de reflet coupées pendant la grille), compte les sondes capturées (`GiStats::probeUpdates`,
+`reflectionUpdates`) jusqu'aux `bounces` passes, puis relit le GPU (`readVolumeData`, `readReflectionProbe`) et rend au plugin ses
+réglages. L'état des lumières est dans `LightManager` (`BakedLightingState`) : `resolveShadowBehavior(mobilité, mode, état)` dit si
+une lumière éclaire (`ShadowBehavior::lights`) ; une lumière qui n'éclaire pas est écrite vide (type 0) dans le tampon des
+lumières, et `ShadowFeature` ne lui donne aucune vue (statut `kBaked`). Le direct des lumières `Baked` est ajouté sur le CPU
+(`addDirectLight` : lobe en harmoniques sphériques, visibilité par les moments de chaque sonde). Le chargement
+(`applyBakedLighting`) passe par `setVolumeData` et `setReflectionProbeData` ; sans compute, `GiFeature` se crée en lecture seule
+(`dynamicUpdates = false` : pas de programme de capture, textures sans `kStorage`). Fichier « OGBL » : `docs/FORMATS.md`.
+
+## UV2 des lightmaps
+
+M10 L7c-1 (premier sous-lot des lightmaps, A138) fait aller l'UV2 (`TEXCOORD_1`) jusqu'au GPU dans un **second flux de sommets** :
+`MeshData::lightmapUvs`, un tampon à part (`Mesh::lightmapUvBuffer`), liaison 2, emplacement 11. Il n'est pas dans
+`Mesh::vertexBuffers()` : ombres, captures, instances et transparents rejouent le maillage comme avant. `SceneRenderer::record`
+ajoute la disposition et lie le tampon seulement pour un programme qui lit l'UV2 (`readsLightmapUv`), aujourd'hui ceux de la vue
+de debug `uv2` et, depuis L7c-6, les variantes `OROSMO_LIGHTMAP`. Les shaders `mesh.vert`, `mesh_textured.vert` et `mesh_pbr.vert`
+passent l'UV2 au fragment shader sous `OROSMO_LIGHTMAP`. Les UV2 viennent de `assets::generateLightmapUvs` (xatlas, overlay port
+vcpkg `tools/vcpkg-ports/xatlas`), du glTF, ou de `MeshBuilder::enableLightmapUvs` (charts analytiques rangées sur des étagères).
+
+## Atlas et texel G-buffer des lightmaps
+
+M10 L7c-2 (deuxième sous-lot, A138), code CPU sans GPU (`lightmap_atlas.hpp`, `src/renderer/lightmap/`). `buildLightmapAtlas` donne
+à chaque instance statique un carré de ⌈`texelsPerUnit` × `lightmapScale` × √(aire monde / aire UV2)⌉ texels (ou sa `resolution`),
+rangé par un packing **skyline** bottom-left (taille décroissante, tri stable, `padding` texels entre deux carrés, plusieurs pages de
+même taille, au plus `maxAtlasSize`) ; sortie : page et `scaleOffset` (comme `unity_LightmapST`). `rasterizeLightmapGBuffer`
+rastérise les triangles en espace UV2, de façon **conservative** (tout texel touché, même par un triangle plus petit qu'un texel) et
+**sur-échantillonnée** (couverture) : chaque texel reçoit la position et la normale du point du triangle le plus proche de son
+centre, l'objet, la couverture ; `points` est l'entrée du traceur (`LightmapTracer::bake`). Mêmes octets avec 1 ou N threads.
+`lightmapTexelDensityImage` dessine la vue « texel density » d'une page (damier teinté par la densité, magenta pour un texel partagé
+entre deux charts).
+
+## Dilatation et débruitage des lightmaps
+
+M10 L7c-5 (cinquième sous-lot, A138), code CPU sans GPU (`lightmap_denoise.hpp`, `src/renderer/lightmap/lightmap_denoise.cpp`).
+Après le traceur, `lightmapTexels` range les sorties par point (`LightmapBakeTargets` : `radiance`, `validity`, `indirect`,
+`indirectVariance`) dans les pages de l'atlas, puis `finishLightmap` débruite et dilate :
+
+- **frontière** : le couple (objet, chart) de chaque texel (`LightmapGBuffer::objects` et `charts`) ; ni le filtre ni la dilatation
+  ne lisent un autre couple, même collé dans la page : rien ne traverse une couture ;
+- **débruitage** (`denoiseLightmap`, filtre maison, pas d'OIDN) : ondelettes à trous comme SVGF (Schied 2017), noyau B3-spline 5 × 5
+  aux pas 1, 2, 4…, poids de normale, d'écart au plan du texel et de luminance (variance des chemins du texel). Seul l'**indirect**
+  est filtré : le direct est exact hors de la pénombre, le filtrer flouterait les ombres nettes. Réglages `denoise`,
+  `denoiseIterations` (Preview 3, Medium 2, High 1), `denoiseNormalPower`, `denoisePositionSigma`, `denoiseLuminanceSigma` ;
+- **dilatation** (`dilateLightmap`, « dilation » d'Unity) : un texel invalide (`backfaceTolerance`) prend la moyenne de ses voisins
+  sûrs de sa chart ; un texel vide (bord, `padding`) celle d'une seule chart voisine, pendant `padding` passes au plus.
+
+Le débruitage passe avant la dilatation (les bords reçoivent des valeurs déjà débruitées). Mêmes octets avec 1 ou N threads ; ni
+`exp` ni autre fonction de la libm (e^-x écrit en polynôme et carrés successifs), somme de contrôle figée.
+
+## Lightmaps : cuisson, fichier et rendu
+
+M10 L7c-6 (sixième sous-lot, A138) relie les morceaux, dans le renderer seulement (`lightmap.hpp`, `lightmap_feature.hpp`,
+`baked_lighting.hpp`, `shaders/rhi/lightmap.glsl`) ; l'API simple et `orosmo bake` suivent en L7c-7.
+
+- **Cuisson** : `bakeLightmaps` chaîne `buildLightmapAtlas` → `rasterizeLightmapGBuffer` → `LightmapTracer::bake` →
+  `finishLightmap`, puis convertit en demi-flottants (`lightmapHalf`, arrondi au plus proche pair, écrit à la main). Résultat :
+  `LightmapData` (pages RGBA16F de même côté, au plus 255 ; par objet, page et `scaleOffset` ; empreinte). Un texel vaut
+  irradiance / π. Lumière `Baked` : direct et rebonds ; `Mixed` : rebonds seuls, par deux passes du traceur (toutes les lumières
+  cuites pour les rebonds, les `Baked` sans rebond pour le direct) ; `Realtime` : rien.
+- **Fichier** : « OGBL » v2, sur le conteneur à sections de `core/container.hpp` (CRC par section, `minReader`). Sections `OGIV`,
+  `OGIR`, `LMPG` (une par page), `LMOB`, `SCNH` ; `LMDR` réservée. La version 1 reste lue ; `encodeBakedLightingV1` l'écrit pour les
+  tests. Détail : `docs/FORMATS.md`.
+- **Rendu** : `LightmapFeature` est un plugin (`RenderFeature`). Avec des données, il ajoute au groupe 0 la liaison 11
+  (`sampler2DArray`, une couche par page, filtre bilinéaire, sans mip) et donne `OROSMO_LIGHTMAP` par
+  `RenderFeature::lightmapShaderDefines`. `SceneRenderer` compile cette variante **par dessin** : seulement pour un `Mesh` qui a
+  une lightmap (`Mesh::setLightmap`) et un flux UV2, parce qu'un programme qui lit l'emplacement 11 l'exige de chaque maillage.
+  Les autres dessins gardent leur programme, octet pour octet.
+- **Bloc du modèle** : `ModelBlock` passe de 208 à 224 octets (`vec4 lightmapScaleOffset`) ; la page + 1 est dans les bits 24 à
+  31 de `info.y`, que le fragment shader reçoit déjà (`shadowFlags`). 0 : pas de lightmap.
+- **Shaders** : `orosmoLightmap()` remplace l'ambiante, la grille de sondes et le diffus de l'IBL (le reflet de l'IBL reste,
+  `iblShadeSpecular`). Un fragment lit la lightmap ou la grille, jamais les deux.
+- **Empreinte et repli** : `SCNH` garde par objet un hachage FNV-1a de la géométrie en espace objet, la transformation, l'échelle
+  et la résolution. La transformation est comparée à 1e-4 près et non hachée : une rotation passe par `sin` et `cos` de la libm,
+  qui diffèrent d'un ulp entre plateformes. `applyLightmaps` refuse une scène différente : un avertissement, une fois par plugin,
+  et les objets lisent les sondes.
+
+Tests : `lightmap/bake` (CPU, somme figée), `renderer/lightmap/gpu` (OpenGL et Vulkan, contre la référence CPU `sampleLightmap`,
+écart de 0 à 1/255). Limites : G1060 à G1069.
+
 ## Limites
 
-Absents : ombres avancées, extensions de matériaux, réflexions et illumination globale, éclairage précalculé,
+Absents : ombres d'horizon, extensions de matériaux, GI par voxels ou par rayons (l'éclairage global par sondes existe), lightmaps (l'éclairage précalculé par sondes existe ; les UV2 vont déjà au GPU, M10 L7c-1 ; les lightmaps sont cuites et rendues par le renderer depuis M10 L7c-6, sans branchement à l'API simple, ni instancing, ni compression),
 transparence indépendante de l'ordre ; ciel, brouillard, eau, particules et occlusion ambiante sont prévus comme modules
 installables (M13). Le graphe n'a que des transitoires 2D (pas de tableau, cube, 3D ni MSAA) et tout s'exécute sur
 un seul encodeur (pas de file asynchrone). Détail : [État du projet](/projet/etat/) et `docs/GAPS.md`.

@@ -341,7 +341,8 @@ TEST_SUITE("assets/bake")
     TEST_CASE("un ratio de LOD non fini est refusé avant toute conversion")
     {
         as::BakeOptions nan;
-        nan.lodRatios = {std::numeric_limits<float>::quiet_NaN()};
+        // assign(1, x) et non {x} : g++ 13 (ASan, release) voit à tort un débordement de la liste d'un élément (-Warray-bounds)
+        nan.lodRatios.assign(1, std::numeric_limits<float>::quiet_NaN());
         auto a = as::bakePrimitive(grid(4), nan);
         REQUIRE_FALSE(a.has_value());
         CHECK((a.error().code == ErrorCode::kInvalidArgument));

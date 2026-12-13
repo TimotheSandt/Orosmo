@@ -26,9 +26,12 @@ enum class DebugView : std::uint8_t
     kLod,       // une couleur par niveau de détail : voir `lodDebugColor` et `VisibilityOptions::lodColors` (objets instanciés)
     kWireframe, // arêtes blanches sur fond sombre
     kMotion,    // vecteurs de mouvement (AOV kMotion) en couleur : 0 = gris, direction = teinte
+    // M10 L7c-1 : UV2 des lightmaps en couleur (rouge = u, vert = v, damier de 8 x 8 cases) ; sans UV2 : gris violet (0,25 ; 0,1 ; 0,25)
+    kLightmapUv,
 };
 
-std::string_view debugViewName(DebugView view) noexcept; // "none", "normals", "albedo", "overdraw", "lod", "wireframe", "motion"
+// "none", "normals", "albedo", "overdraw", "lod", "wireframe", "motion", "uv2"
+std::string_view debugViewName(DebugView view) noexcept;
 std::optional<DebugView> debugViewFromName(std::string_view name) noexcept;
 
 // Couleur du niveau de détail `level` (0 = le plus détaillé) : rouge, orange, jaune, vert, cyan, bleu, violet, puis cycle.

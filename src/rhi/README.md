@@ -69,12 +69,14 @@ auto done = (*device)->submit(std::move(encoder));   // renvoie la première err
 
 ## Modèle de liaison (docs/03 §4, RHI-07)
 
-Trois groupes (0 image, 1 matériau/passe, 2 objet), `kBindingsPerGroup` = 8 liaisons chacun. OpenGL les aplatit :
-**emplacement = groupe × 8 + binding**, pour les UBO, SSBO, unités de texture et unités d'image. Les shaders OpenGL écrits à la main
+Trois groupes (0 image, 1 matériau/passe, 2 objet), `kBindingsPerGroup` = 16 liaisons chacun (8 jusqu'à M10 L6, qui a ajouté les
+liaisons 8 à 15 pour l'éclairage global). OpenGL les aplatit avec `rhi::flatBinding` : **emplacement = groupe × 8 + binding** pour les
+liaisons 0 à 7 (inchangé), **25 + groupe × 8 + (binding − 8)** pour les liaisons 8 à 15 (au-delà de l'UBO 24 des push constants), pour
+les UBO, SSBO, unités de texture et unités d'image ; `kFlatBindingCount` = 49 emplacements. Un tableau de ressources ne peut donc pas passer de la liaison 7 à la 8 (refusé par la réflexion). Les shaders OpenGL écrits à la main
 utilisent ces numéros (`layout(binding = 8) uniform sampler2D tex;` = groupe 1, binding 0) ; le pipeline de shaders du lot B
 convertira `set`/`binding` du GLSL 450 commun vers cet emplacement. L'**UBO 24** (`kGroupCount * kBindingsPerGroup`) porte les push
-constants (128 octets, émulés). Une image de stockage est refusée par `setBindGroup` si son emplacement plat (groupe × 8 + binding)
-atteint `GL_MAX_IMAGE_UNITS`. Ce minimum vaut 8 sur certains pilotes : le groupe 0 est donc le choix **portable** pour les images
+constants (128 octets, émulés), `kPushConstantBinding`, inchangé. Une image de stockage est refusée par `setBindGroup` si son
+emplacement plat atteint `GL_MAX_IMAGE_UNITS`. Ce minimum vaut 8 sur certains pilotes : le groupe 0 est donc le choix **portable** pour les images
 (il marche partout), pas une obligation là où le pilote en offre plus. Même règle pour les tampons de stockage :
 OpenGL 4.3 n'en garantit que 8 emplacements, la limite réelle est `Capabilities::maxStorageBufferBindings` (le périphérique se
 crée même si elle est inférieure à 24).
@@ -84,9 +86,9 @@ crée même si elle est inférieure à 24).
 Source unique en **GLSL 450** « style Vulkan » : `layout(set = N, binding = M)`, `layout(push_constant)`, `gl_VertexIndex`,
 `#include` (`#extension GL_GOOGLE_include_directive : enable`), textures **combinées** (`sampler2D`). Chaîne :
 shaderc → SPIR-V (sans optimisation : stable, noms conservés) → réflexion SPIRV-Cross (liaisons par `(set, binding)`, taille des push
-constants, taille de groupe de calcul, sorties couleur ; refus d'une liaison hors des 3 groupes × 8, de textures et échantillonneurs
+constants, taille de groupe de calcul, sorties couleur ; refus d'une liaison hors des 3 groupes × 16, de textures et échantillonneurs
 séparés, de ressources qui se chevauchent : un tableau `sampler2D t[N]` occupe N liaisons consécutives, qui doivent tenir dans
-son groupe ; `ReflectedBinding::count` donne N) → pour OpenGL, GLSL 430 avec **liaison = set × 8 + binding** et push constants en UBO 24.
+son groupe ; `ReflectedBinding::count` donne N) → pour OpenGL, GLSL 430 avec **liaison = `flatBinding(set, binding)`** et push constants en UBO 24.
 Pas de correction d'espace de clipping : le repère du RHI (A26) est le même pour tous les backends. Le choix « SPIRV-Cross plutôt que `GL_ARB_gl_spirv` » vient du minimum OpenGL 4.3 ;
 `GL_ARB_gl_spirv` (4.6) pourra être ajouté derrière `Capabilities::spirvShaders`.
 

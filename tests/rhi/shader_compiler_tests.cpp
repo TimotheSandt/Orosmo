@@ -142,10 +142,27 @@ void main() { c = u.v; })";
         CHECK(r1.error().message.find("set 3") != std::string::npos);
 
         const char *highBinding = R"(#version 450
-layout(set = 0, binding = 8, std140) uniform U { vec4 v; } u;
+layout(set = 0, binding = 16, std140) uniform U { vec4 v; } u;
 layout(location = 0) out vec4 c;
 void main() { c = u.v; })";
         CHECK_FALSE(compileGlsl(ShaderStage::kFragment, highBinding, {.name = "binding"}).has_value());
+
+        // M10 L6 : liaisons hautes (8 à 15) acceptées ; OpenGL les range après l'UBO des push constants (24), les basses gardent
+        // leurs emplacements d'avant.
+        const char *upperBinding = R"(#version 450
+layout(set = 1, binding = 9, std140) uniform U { vec4 v; } u;
+layout(set = 1, binding = 2) uniform sampler2D t;
+layout(location = 0) out vec4 c;
+void main() { c = u.v + texture(t, vec2(0.5)); })";
+        auto upper = compileGlsl(ShaderStage::kFragment, upperBinding, {.name = "upper"});
+        REQUIRE(upper.has_value());
+        auto upperGlsl = translateToGlsl430(*upper);
+        REQUIRE(upperGlsl.has_value());
+        CHECK(upperGlsl->find("binding = 34") != std::string::npos); // 25 + 1 * 8 + (9 - 8)
+        CHECK(upperGlsl->find("binding = 10") != std::string::npos); // 1 * 8 + 2, comme avant
+        static_assert(orosmo::rhi::flatBinding(0, 7) == 7 && orosmo::rhi::flatBinding(2, 7) == 23 && orosmo::rhi::flatBinding(0, 8) == 25 &&
+                      orosmo::rhi::flatBinding(2, 15) == 48 && orosmo::rhi::kFlatBindingCount == 49 &&
+                      orosmo::rhi::kPushConstantBinding == 24);
 
         const char *separate = R"(#version 450
 layout(set = 0, binding = 0) uniform texture2D t;
@@ -253,11 +270,19 @@ void main() { c = texture(sampler2D(t, s), vec2(0.5)); })";
     TEST_CASE("reflection: an array of resources spans one binding per element; overflow and overlap are refused (G98 d)")
     {
         const std::string head = "#version 450\nlayout(location = 0) out vec4 c;\n";
-        // Tableau qui dépasse le groupe : bindings 7 et 8, or un groupe n'en a que 8 (0 à 7).
-        auto overflow = compileGlsl(ShaderStage::kFragment, head + "layout(set = 0, binding = 7) uniform sampler2D t[2];\n"
-                                                                   "void main() { c = texture(t[0], vec2(0)) + texture(t[1], vec2(0)); }\n");
+        // Tableau qui dépasse le groupe : bindings 15 et 16, or un groupe n'en a que 16 (0 à 15).
+        auto overflow =
+            compileGlsl(ShaderStage::kFragment, head + "layout(set = 0, binding = 15) uniform sampler2D t[2];\n"
+                                                       "void main() { c = texture(t[0], vec2(0)) + texture(t[1], vec2(0)); }\n");
         REQUIRE_FALSE(overflow.has_value());
         CHECK((tests::errorOf(overflow) == ErrorCode::kInvalidArgument));
+        // M10 L6 : ni de 7 à 8 (OpenGL range 8 à 15 après l'UBO des push constants : les emplacements ne se suivent pas).
+        auto straddle =
+            compileGlsl(ShaderStage::kFragment, head + "layout(set = 0, binding = 7) uniform sampler2D t[2];\n"
+                                                       "void main() { c = texture(t[0], vec2(0)) + texture(t[1], vec2(0)); }\n");
+        REQUIRE_FALSE(straddle.has_value());
+        CHECK((tests::errorOf(straddle) == ErrorCode::kInvalidArgument));
+        CHECK(straddle.error().message.find("cannot cross") != std::string::npos);
         // Chevauchement : t[2] occupe 0 et 1, u est en 1.
         auto overlap = compileGlsl(ShaderStage::kFragment, head + "layout(set = 0, binding = 0) uniform sampler2D t[2];\n"
                                                                   "layout(set = 0, binding = 1) uniform sampler2D u;\n"

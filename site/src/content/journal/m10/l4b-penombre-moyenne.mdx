@@ -1,0 +1,33 @@
+---
+title: "M10 · L4b : une pénombre calculée sur la profondeur moyenne"
+description: "Lot L4b du jalon M10 : la pénombre variable (PCSS) mesure maintenant la profondeur moyenne des bloqueurs, comme le PCSS classique, et chaque lumière règle la taille de sa source."
+jalon: M10
+lot: L4b
+libelle: "L4b · Pénombre par la moyenne"
+ordre: 4.5
+etat: fusionné
+maj: 2026-12-10
+---
+
+Lot fusionné dans `milestone/M10` le 2026-12-10 (PR #91).
+
+Suite du [lot L4](/journal/m10/l4-penombre-variable/) : décision de l'auteur sur A135 (G950).
+
+## Ce qui change
+
+La pénombre variable (*PCSS*, *percentage-closer soft shadows*) donne une ombre nette près de l'objet qui la projette et floue plus loin. Pour savoir combien flouter, elle cherche les bloqueurs (*blockers*) autour du point, puis estime leur distance.
+
+L4 prenait une valeur médiane, obtenue par cinq comparaisons par échantillon. L4b lit directement la profondeur de chaque bloqueur et en fait la **moyenne**, comme le PCSS d'origine (Fernando, 2005). Pour cela, l'atlas des ombres est lié une seconde fois, sans comparaison.
+
+Résultat : les largeurs de pénombre suivent maintenant la formule attendue. Pour un soleil de 4°, une ombre mesurait 0,125 m de pénombre ; elle en mesure 0,1875 m, pour 0,19 m attendu.
+
+Chaque lumière règle aussi la taille de sa source (*source size*). Deux lampes du même type peuvent donc donner deux ombres plus ou moins douces dans la même image.
+
+## Ce qui ne change pas
+
+- La pénombre reste éteinte par défaut. Éteinte, l'image de la démo est identique au pixel près.
+- Le coût ne change pas de façon mesurable : la recherche fait une lecture par échantillon au lieu de cinq comparaisons.
+
+## Limite
+
+C'est la limite connue de la moyenne (G980) : un bloqueur épais près d'une grosse source éclaircit un peu le centre de son ombre.

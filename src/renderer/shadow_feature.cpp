@@ -1,5 +1,6 @@
 #include "orosmo/renderer/shadow_feature.hpp"
 
+#include "orosmo/renderer/area_light.hpp"
 #include "orosmo/renderer/frame_data.hpp"
 #include "orosmo/renderer/instance_renderer.hpp"
 #include "orosmo/renderer/mesh.hpp"
@@ -15,6 +16,7 @@
 #include <cmath>
 #include <cstring>
 #include <span>
+#include <tuple>
 
 namespace orosmo::renderer
 {
@@ -39,6 +41,17 @@ glm::vec4 tileRect(const AtlasTile &tile, std::uint32_t atlasSize) noexcept
             static_cast<float>(tile.y + tile.size) / s};
 }
 } // namespace
+
+GraphicsState shadowCasterState()
+{
+    GraphicsState state;
+    state.vertexBuffers.clear();
+    state.raster.cull = rhi::CullMode::kNone; // casters fines et faces des deux côtés
+    state.depth = {true, true, rhi::CompareOp::kLess};
+    state.depthFormat = kShadowFormat;
+    state.colorTargets.clear();
+    return state;
+}
 
 core::Result<std::unique_ptr<ShadowFeature>> ShadowFeature::create(rhi::Device &device, ShaderLibrary &library, PipelineCache &pipelines,
                                                                    const std::filesystem::path &shaderDirectory, const ShadowSettings &settings)
@@ -145,8 +158,13 @@ core::Result<> ShadowFeature::setSettings(const ShadowSettings &settings)
     s.cascadeResolution = std::clamp(nextPowerOfTwo(s.cascadeResolution), s.minTileSize, s.atlasSize);
     s.spotResolution = std::clamp(nextPowerOfTwo(s.spotResolution), s.minTileSize, s.atlasSize);
     s.maxSpotShadows = std::min(s.maxSpotShadows, kMaxSpotShadows);
+    s.pointResolution = std::clamp(nextPowerOfTwo(s.pointResolution), s.minTileSize, s.atlasSize);
+    s.maxPointShadows = std::min(s.maxPointShadows, kMaxPointShadows);
     s.dedicatedResolution = std::clamp(nextPowerOfTwo(s.dedicatedResolution), s.minTileSize, s.atlasSize);
     s.pcfRadius = std::clamp(s.pcfRadius, 0, 3);
+    s.softSamples = std::clamp(s.softSamples, 4u, 64u);
+    s.softSearchSamples = std::clamp(s.softSearchSamples, 4u, 32u);
+    s.softMaxRadius = std::isfinite(s.softMaxRadius) ? std::clamp(s.softMaxRadius, 1.0f, 32.0f) : 8.0f;
     for (std::uint32_t &interval : s.cascadeUpdateInterval)
     {
         interval = std::max(interval, 1u);
@@ -159,6 +177,11 @@ core::Result<> ShadowFeature::setSettings(const ShadowSettings &settings)
         {
             return r;
         }
+    }
+    // M10 L6b : révision avancée seulement si les réglages retenus (bornés) changent ; un échec plus haut n'a rien changé.
+    if (recreate || s != settings_)
+    {
+        ++revision_;
     }
     settings_ = s;
     invalidate();
@@ -232,6 +255,9 @@ void ShadowFeature::appendReceiverBindings(rhi::BindGroupDesc &desc, rhi::Textur
 {
     desc.entries.push_back({.binding = kShadowAtlasBinding, .type = rhi::BindingType::kSampledTexture, .texture = atlas, .sampler = compareSampler_});
     desc.entries.push_back({.binding = kShadowDataBinding, .type = rhi::BindingType::kUniformBuffer, .buffer = dataBuffer_.handle(), .size = sizeof(ShadowGpuData)});
+    // M10 L4b : même atlas, lu sans comparaison (échantillonneur au plus proche, celui de la recopie du cache).
+    desc.entries.push_back(
+        {.binding = kShadowDepthBinding, .type = rhi::BindingType::kSampledTexture, .texture = atlas, .sampler = pointSampler_});
 }
 
 core::Result<std::shared_ptr<ShaderProgram>> ShadowFeature::receiverProgramWith(const std::vector<Define> &extraDefines, bool instanced) const
@@ -255,7 +281,14 @@ core::Result<std::shared_ptr<ShaderProgram>> ShadowFeature::receiverProgramWith(
     return program;
 }
 
-void ShadowFeature::setLightParams(std::size_t lightIndex, const LightShadowParams &params) { params_[lightIndex] = params; }
+void ShadowFeature::setLightParams(std::size_t lightIndex, const LightShadowParams &params)
+{
+    if (paramsFor(lightIndex) != params) // M10 L6b : les mêmes réglages ne changent pas la révision
+    {
+        ++revision_;
+    }
+    params_[lightIndex] = params;
+}
 
 LightShadowParams ShadowFeature::paramsFor(std::size_t light) const
 {
@@ -299,22 +332,25 @@ ShadowFeature::CasterId ShadowFeature::addObjectCasters(ObjectSet &objects, cons
     Caster c;
     c.id = nextCaster_++;
     c.object = true;
-    c.objects = {&objects, &meshes, mobility};
+    c.objects = {&objects, &meshes, mobility, {}};
     casters_.push_back(c);
     return c.id;
 }
 
+ShadowFeature::Caster *ShadowFeature::findCaster(CasterId id) noexcept
+{
+    const auto it = std::lower_bound(casters_.begin(), casters_.end(), id, [](const Caster &c, CasterId value) { return c.id < value; });
+    return it != casters_.end() && it->id == id ? &*it : nullptr;
+}
+
 core::Result<> ShadowFeature::setCasterTransparency(CasterId id, const TransparentShadow &shadow)
 {
-    for (Caster &c : casters_)
+    if (Caster *found = findCaster(id))
     {
-        if (c.id != id)
+        Caster &c = *found;
+        if (c.object || c.sourced)
         {
-            continue;
-        }
-        if (c.object)
-        {
-            return makeError(ErrorCode::kUnsupported, "ShadowFeature::setCasterTransparency: ObjectSet casters only cast full shadows");
+            return makeError(ErrorCode::kUnsupported, "ShadowFeature::setCasterTransparency: ObjectSet and source casters only cast full shadows");
         }
         if (!std::isfinite(shadow.alpha) || !std::isfinite(shadow.cutoff))
         {
@@ -328,28 +364,23 @@ core::Result<> ShadowFeature::setCasterTransparency(CasterId id, const Transpare
 
 core::Result<> ShadowFeature::setCasterPlacement(CasterId id, const glm::mat4 &model)
 {
-    for (Caster &c : casters_)
+    if (Caster *c = findCaster(id); c != nullptr && !c->object && !c->sourced)
     {
-        if (c.id == id && !c.object)
-        {
-            c.mesh.placement = model;
-            return {};
-        }
+        c->mesh.placement = model;
+        return {};
     }
     return makeError(ErrorCode::kNotFound, "ShadowFeature::setCasterPlacement: unknown mesh caster");
 }
 
 core::Result<> ShadowFeature::setCasterDedicated(CasterId id, std::uint64_t group, const glm::vec3 &center, float radius)
 {
-    for (Caster &c : casters_)
+    if (Caster *found = findCaster(id))
     {
-        if (c.id != id)
+        Caster &c = *found;
+        if (c.object || c.sourced)
         {
-            continue;
-        }
-        if (c.object)
-        {
-            return makeError(ErrorCode::kUnsupported, "ShadowFeature::setCasterDedicated: ObjectSet casters have no dedicated shadow");
+            return makeError(ErrorCode::kUnsupported, "ShadowFeature::setCasterDedicated: the objects of an ObjectSet (setObjectDedicated) and the "
+                                                      "items of a source (setSourceItems) are set one by one");
         }
         if (group != 0 && (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z) || !std::isfinite(radius) || !(radius > 0.0f)))
         {
@@ -363,9 +394,93 @@ core::Result<> ShadowFeature::setCasterDedicated(CasterId id, std::uint64_t grou
     return makeError(ErrorCode::kNotFound, "ShadowFeature::setCasterDedicated: unknown caster");
 }
 
+core::Result<> ShadowFeature::setObjectDedicated(CasterId id, ObjectId object, std::uint64_t group, const glm::vec3 &center, float radius)
+{
+    if (Caster *found = findCaster(id))
+    {
+        Caster &c = *found;
+        if (!c.object)
+        {
+            return makeError(ErrorCode::kInvalidArgument,
+                             "ShadowFeature::setObjectDedicated: not the casters of an ObjectSet (use setCasterDedicated)");
+        }
+        if (c.objects.objects == nullptr || !c.objects.objects->contains(object))
+        {
+            return makeError(ErrorCode::kNotFound, "ShadowFeature::setObjectDedicated: unknown object");
+        }
+        if (group != 0 && (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z) || !std::isfinite(radius) ||
+                           !(radius > 0.0f)))
+        {
+            return makeError(ErrorCode::kInvalidArgument, "ShadowFeature::setObjectDedicated: the sphere must be finite and not empty");
+        }
+        std::vector<DedicatedObject> &list = c.objects.dedicated;
+        const auto it = std::find_if(list.begin(), list.end(), [&](const DedicatedObject &d) { return d.object == object; });
+        if (group == 0)
+        {
+            if (it != list.end())
+            {
+                list.erase(it);
+            }
+        }
+        else if (it == list.end())
+        {
+            list.push_back({object, group, center, radius});
+        }
+        else
+        {
+            *it = {object, group, center, radius};
+        }
+        return {};
+    }
+    return makeError(ErrorCode::kNotFound, "ShadowFeature::setObjectDedicated: unknown caster");
+}
+
+core::Result<> ShadowFeature::setCasterRevision(CasterId id, std::uint64_t revision)
+{
+    if (Caster *c = findCaster(id); c != nullptr && !c->object && !c->sourced)
+    {
+        c->mesh.revision = revision;
+        return {};
+    }
+    return makeError(ErrorCode::kNotFound, "ShadowFeature::setCasterRevision: unknown mesh caster");
+}
+
+ShadowFeature::CasterId ShadowFeature::addSourceCaster(ShadowCasterSource &source, CasterMobility mobility)
+{
+    Caster c;
+    c.id = nextCaster_++;
+    c.sourced = true;
+    c.source.source = &source;
+    c.source.mobility = mobility;
+    casters_.push_back(std::move(c));
+    return casters_.back().id;
+}
+
+core::Result<> ShadowFeature::setSourceItems(CasterId id, std::span<const ShadowSourceItem> items)
+{
+    if (Caster *found = findCaster(id); found != nullptr && found->sourced)
+    {
+        Caster &c = *found;
+        for (const ShadowSourceItem &item : items)
+        {
+            if (item.group != 0 && (!std::isfinite(item.center.x) || !std::isfinite(item.center.y) || !std::isfinite(item.center.z) ||
+                                    !std::isfinite(item.radius) || !(item.radius > 0.0f)))
+            {
+                return makeError(ErrorCode::kInvalidArgument, "ShadowFeature::setSourceItems: a dedicated item's sphere must be finite and not empty");
+            }
+        }
+        c.source.items.assign(items.begin(), items.end());
+        return {};
+    }
+    return makeError(ErrorCode::kNotFound, "ShadowFeature::setSourceItems: unknown source caster");
+}
+
 void ShadowFeature::removeCaster(CasterId id)
 {
-    std::erase_if(casters_, [&](const Caster &c) { return c.id == id; });
+    if (Caster *c = findCaster(id))
+    {
+        casters_.erase(casters_.begin() + (c - casters_.data())); // l'ordre des identifiants est gardé
+    }
 }
 
 core::Result<> ShadowFeature::prepareCasterPipelines(const Mesh &mesh)
@@ -390,7 +505,15 @@ ShadowViewFit ShadowFeature::fitFor(const Request &request, std::uint32_t resolu
 {
     if (request.key.group != 0)
     {
-        return fitSphere(request.center, request.radius, request.light.direction, resolution);
+        // M10 L8 (G620) : sous un projecteur ou une ponctuelle, perspective depuis la lumière cadrée sur la sphère.
+        return request.spot ? fitSphereFromPoint(request.light.position, request.center, request.radius, request.lightParams.spotNear,
+                                                 request.lightParams.spotRange, resolution)
+                            : fitSphere(request.center, request.radius, request.light.direction, resolution);
+    }
+    if (request.cube)
+    {
+        return fitPointFace(request.light.position, request.key.cascade, request.lightParams.spotNear, request.lightParams.spotRange,
+                            resolution, pointGuardTexels());
     }
     if (request.spot)
     {
@@ -424,13 +547,34 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
     bool split = false;
     std::optional<Request> sun; // la directionnelle ombrée : les ombres dédiées sont les siennes
     std::vector<Request> spots;
+    std::vector<Request> cubes; // REN-09 : une demande (face 0) par lumière, ses faces sont ajoutées après le tri
+    std::vector<Request> locals; // M10 L8 : projecteurs et ombres omnidirectionnelles servis (leurs ombres dédiées)
+    const auto localResolution = [this](const LightShadowParams &p, std::uint32_t fallback, float distance)
+    {
+        std::uint32_t resolution =
+            p.maxResolution > 0 ? std::clamp(nextPowerOfTwo(p.maxResolution), settings_.minTileSize, settings_.atlasSize) : fallback;
+        // Importance à l'écran : la résolution est divisée par deux à chaque doublement de la distance au-delà de la portée.
+        for (float d = std::max(p.spotRange, 1.0f); distance > d && resolution > settings_.minTileSize; d *= 2.0f)
+        {
+            resolution /= 2;
+        }
+        return resolution;
+    };
     const auto movingSize = [this](const LightShadowParams &p, std::uint32_t fallback)
     { return p.movingResolution > 0 ? std::clamp(nextPowerOfTwo(p.movingResolution), settings_.minTileSize, settings_.atlasSize) : fallback; };
     for (std::size_t i = 0; i < lights.size(); ++i)
     {
         const Light &light = lights[i];
-        const ShadowBehavior behavior = resolveShadowBehavior(light.mobility, light.shadowMode);
+        const ShadowBehavior behavior = resolveShadowBehavior(light.mobility, light.shadowMode, lights_->bakedLighting());
         statuses_[i] = behavior.status;
+        if (behavior.status == ShadowStatus::kBakedFallback && lights_->bakedLighting() == BakedLightingState::kNone &&
+            !bakedFallbackWarned_)
+        {
+            // M10 L7 : une seule fois par plugin (le statut reste lisible à chaque image : `status`).
+            bakedFallbackWarned_ = true;
+            LOG_WARNING("ShadowFeature: light ", i, " is Baked but no baked lighting is loaded; it is lit and shadowed in real time "
+                        "(bake the scene, then load its baked lighting)");
+        }
         if (!behavior.realtime)
         {
             continue;
@@ -479,7 +623,8 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
                 previous = splits[c];
             }
         }
-        else if (light.type == LightType::kSpot)
+        else if (light.type == LightType::kSpot || light.type == LightType::kPoint ||
+                 isAreaLight(light.type)) // REN-42 : surface = projecteur au centre (approché)
         {
             const float distance = glm::length(light.position - camera.position);
             if (distance >= params.fadeEnd)
@@ -487,39 +632,31 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
                 statuses_[i] = ShadowStatus::kFaded;
                 continue;
             }
-            std::uint32_t resolution =
-                params.maxResolution > 0 ? std::clamp(nextPowerOfTwo(params.maxResolution), settings_.minTileSize, settings_.atlasSize) : settings_.spotResolution;
-            // Importance à l'écran : la résolution est divisée par deux à chaque doublement de la distance au-delà de la portée.
-            for (float d = std::max(params.spotRange, 1.0f); distance > d && resolution > settings_.minTileSize; d *= 2.0f)
-            {
-                resolution /= 2;
-            }
-            // `outerCone` : cosinus du demi-angle extérieur (convention de spotLight) ; -1 : 180° (refusé par fitSpot, REN-08) ;
-            // autres valeurs hors de (-1, 1) : 45°.
-            const float halfAngle = light.outerCone == -1.0f ? glm::pi<float>()
+            // `outerCone` : cosinus du demi-angle extérieur (convention de spotLight) ; -1 : 180° ; autres valeurs hors de (-1, 1) : 45°.
+            const float halfAngle = light.type == LightType::kPoint ? glm::pi<float>()
+                                    : isAreaLight(light.type)        ? kAreaShadowHalfAngle
+                                    : light.outerCone == -1.0f       ? glm::pi<float>()
                                     : light.outerCone > -1.0f && light.outerCone < 1.0f ? std::acos(light.outerCone)
                                                                                          : glm::radians(45.0f);
             Request r;
             r.key = {i, 0};
-            r.size = resolution;
             r.priority = params.priority;
             r.spot = true;
             r.distance = distance;
             r.light = light;
             r.halfAngle = halfAngle;
             r.lightParams = params;
-            r.fit = fitFor(r, resolution);
-            if (!r.fit.valid)
-            {
-                statuses_[i] = ShadowStatus::kUnsupportedType; // cône trop large pour une seule perspective : refusé, jamais tronqué
-                continue;
-            }
             r.behavior = behavior;
-            spots.push_back(r);
+            // REN-09 : une ponctuelle, ou un cône trop large pour une seule perspective (au-delà de 85 degrés, jamais tronqué), est
+            // ombrée par les faces d'un cube.
+            r.cube = light.type == LightType::kPoint || !(halfAngle <= kMaxSpotShadowHalfAngle);
+            r.size = localResolution(params, r.cube ? settings_.pointResolution : settings_.spotResolution, distance);
+            r.fit = fitFor(r, r.size);
+            (r.cube ? cubes : spots).push_back(r);
         }
         else
         {
-            statuses_[i] = ShadowStatus::kUnsupportedType; // ponctuelle (cubemaps, REN-09) ou ambiante
+            statuses_[i] = ShadowStatus::kUnsupportedType; // ambiante
         }
     }
     // Projecteurs : les plus prioritaires puis les plus proches, au plus maxSpotShadows.
@@ -529,6 +666,7 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
     {
         if (s < settings_.maxSpotShadows)
         {
+            locals.push_back(spots[s]);
             Request r = spots[s];
             r.split = r.lightParams.splitMoving;
             if (r.split)
@@ -548,6 +686,35 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
             statuses_[spots[s].key.light] = ShadowStatus::kAtlasFull;
         }
     }
+    // REN-09 : de même pour les ombres omnidirectionnelles, au plus maxPointShadows ; une demande par face utile (une seule image :
+    // les deux résolutions ne s'appliquent pas, G922).
+    std::stable_sort(cubes.begin(), cubes.end(), [](const Request &a, const Request &b)
+                     { return a.priority != b.priority ? a.priority > b.priority : a.distance < b.distance; });
+    for (std::size_t c = 0; c < cubes.size(); ++c)
+    {
+        if (c >= settings_.maxPointShadows)
+        {
+            statuses_[cubes[c].key.light] = ShadowStatus::kAtlasFull;
+            continue;
+        }
+        const Request &base = cubes[c];
+        locals.push_back(base);
+        const std::uint32_t faces =
+            base.light.type == LightType::kPoint ? kAllPointShadowFaces : pointShadowFacesForCone(base.light.direction, base.halfAngle);
+        for (std::uint32_t face = 0; face < kPointShadowFaces; ++face)
+        {
+            if ((faces & (1u << face)) == 0)
+            {
+                continue;
+            }
+            Request r = base;
+            r.key.cascade = face;
+            r.key.layer = kCubeLayer; // jamais la clé d'un projecteur : passer d'un cône à l'autre rend les tuiles de l'ancien
+            r.fit = fitFor(r, r.size);
+            requests.push_back(r);
+            ++stats_.pointFaces;
+        }
+    }
     // Ordre de service (atlas, budget) : priorité de la lumière, directionnelle avant projecteurs, cascades proches d'abord.
     std::stable_sort(requests.begin(), requests.end(),
                      [](const Request &a, const Request &b)
@@ -562,14 +729,16 @@ void ShadowFeature::collectRequests(const FrameData &frame, std::vector<Request>
                          }
                          return a.distance < b.distance;
                      });
-    if (split)
+    for (Request &r : requests)
+    {
+        r.asked = r.size; // G623 : comparée à la tuile allouée (réduite ici ou faute de place)
+    }
+    // Deux résolutions ou faces de cubes (REN-09 : six tuiles par lumière) : les tailles sont réduites d'avance pour que tout tienne.
+    if (split || stats_.pointFaces > 0)
     {
         fitRequestsInAtlas(requests);
     }
-    if (sun)
-    {
-        collectDedicated(*sun, requests); // après tout le reste : elles ne prennent la place de personne
-    }
+    collectDedicated(camera.position, sun, locals, requests); // après tout le reste : elles ne prennent la place de personne
 }
 
 void ShadowFeature::fitRequestsInAtlas(std::vector<Request> &requests) const
@@ -603,36 +772,96 @@ void ShadowFeature::fitRequestsInAtlas(std::vector<Request> &requests) const
                      { return a.priority != b.priority ? a.priority > b.priority : a.size > b.size; });
 }
 
-void ShadowFeature::collectDedicated(const Request &directional, std::vector<Request> &requests) const
+void ShadowFeature::collectDedicated(const glm::vec3 &eye, const std::optional<Request> &sun, const std::vector<Request> &locals,
+                                    std::vector<Request> &requests) const
 {
     std::map<std::uint64_t, std::pair<glm::vec3, float>> groups;
+    const auto addSphere = [&](std::uint64_t group, const glm::vec3 &center, float radius)
+    {
+        const auto [it, first] = groups.try_emplace(group, center, radius);
+        if (!first)
+        {
+            it->second.second = std::max(it->second.second, glm::length(center - it->second.first) + radius);
+        }
+    };
     for (const Caster &c : casters_)
     {
-        if (c.object || c.mesh.group == 0 || c.mesh.transparency.mode == TransparentShadowMode::kNone)
+        if (c.sourced)
+        {
+            for (const ShadowSourceItem &item : c.source.items) // M10 L8c : éléments d'une source (membres d'une foule)
+            {
+                if (item.group != 0)
+                {
+                    addSphere(item.group, item.center, item.radius);
+                }
+            }
+            continue;
+        }
+        if (c.object)
+        {
+            for (const DedicatedObject &d : c.objects.dedicated) // M10 L8 : objets d'un ObjectSet
+            {
+                if (c.objects.objects != nullptr && c.objects.objects->contains(d.object))
+                {
+                    addSphere(d.group, d.center, d.radius);
+                }
+            }
+            continue;
+        }
+        if (c.mesh.group == 0 || c.mesh.transparency.mode == TransparentShadowMode::kNone)
         {
             continue;
         }
-        const auto [it, first] = groups.try_emplace(c.mesh.group, c.mesh.center, c.mesh.radius);
-        if (!first)
-        {
-            it->second.second = std::max(it->second.second, glm::length(c.mesh.center - it->second.first) + c.mesh.radius);
-        }
+        addSphere(c.mesh.group, c.mesh.center, c.mesh.radius);
     }
     std::vector<Request> dedicated;
-    for (const auto &[group, sphere] : groups)
+    const auto add = [&](const Request &light, std::uint64_t group, const std::pair<glm::vec3, float> &sphere, bool local)
     {
-        Request r = directional;
-        r.key = {directional.key.light, 0, 0, group};
+        Request r = light;
+        r.key = {light.key.light, 0, 0, group};
         r.size = settings_.dedicatedResolution;
+        r.asked = r.size;
+        r.spot = local;
+        r.cube = false;
         r.center = sphere.first;
         r.radius = sphere.second;
-        r.distance = glm::length(sphere.first - directional.camera.position);
+        r.distance = glm::length(sphere.first - eye);
         r.interval = 1;
         r.split = false;
-        r.behavior.cacheStatic = false; // un modèle déformé ne change pas de matrice : redessinée à chaque image
+        r.behavior.cacheStatic = false; // gardée par ses empreintes (G622), pas par le cache des vues ordinaires
         r.fit = fitFor(r, r.size);
-        dedicated.push_back(r);
+        if (r.fit.valid)
+        {
+            dedicated.push_back(r);
+        }
+    };
+    for (const auto &[group, sphere] : groups)
+    {
+        if (sun)
+        {
+            add(*sun, group, sphere, false);
+        }
+        // M10 L8 (G620) : chaque projecteur ou ponctuelle ombré qui atteint l'objet (portée ; cône d'un projecteur).
+        for (const Request &light : locals)
+        {
+            const glm::vec3 toObject = sphere.first - light.light.position;
+            const float distance = glm::length(toObject);
+            if (!(distance - sphere.second < light.lightParams.spotRange))
+            {
+                continue;
+            }
+            if (light.halfAngle < glm::pi<float>() && distance > sphere.second && glm::length(light.light.direction) > 0.0f)
+            {
+                const float axis = glm::dot(toObject / distance, glm::normalize(light.light.direction));
+                if (std::acos(std::clamp(axis, -1.0f, 1.0f)) - std::asin(sphere.second / distance) > light.halfAngle)
+                {
+                    continue; // hors du cône
+                }
+            }
+            add(light, group, sphere, true);
+        }
     }
+    // De la plus proche de la caméra à la plus lointaine ; à distance égale (même objet), la directionnelle d'abord.
     std::stable_sort(dedicated.begin(), dedicated.end(), [](const Request &a, const Request &b) { return a.distance < b.distance; });
     requests.insert(requests.end(), dedicated.begin(), dedicated.end());
 }
@@ -670,10 +899,20 @@ void ShadowFeature::allocateTiles(std::vector<Request> &requests)
             ++it;
         }
     }
+    // États des vues, une recherche par demande (jamais dans la boucle d'éviction : des milliers d'ombres dédiées possibles).
+    std::vector<ViewState *> states(requests.size());
     for (std::size_t i = 0; i < requests.size(); ++i)
     {
-        ViewState &state = views_[requests[i].key];
-        if (state.tile)
+        states[i] = &views_[requests[i].key];
+    }
+    // Ombres dédiées (toutes à la fin, même taille) : dès que l'une n'a ni place libre ni plus lointaine à qui prendre, aucune
+    // suivante n'en trouvera (plus rien n'est rendu à l'atlas) : elles gardent l'ombre ordinaire sans autre recherche. Le travail
+    // reste linéaire en nombre de demandes quand l'atlas est plein.
+    bool dedicatedFull = false;
+    for (std::size_t i = 0; i < requests.size(); ++i)
+    {
+        ViewState &state = *states[i];
+        if (state.tile || (dedicatedFull && requests[i].key.group != 0))
         {
             continue;
         }
@@ -692,7 +931,7 @@ void ShadowFeature::allocateTiles(std::vector<Request> &requests)
             bool evicted = false;
             for (std::size_t j = requests.size(); j-- > i + 1;)
             {
-                ViewState &other = views_[requests[j].key];
+                ViewState &other = *states[j];
                 if (other.tile && (requests[i].key.group == 0 || (requests[j].key.group != 0 && other.tile->size >= size)))
                 {
                     allocator_.release(*other.tile);
@@ -709,6 +948,7 @@ void ShadowFeature::allocateTiles(std::vector<Request> &requests)
             }
             if (requests[i].key.group != 0)
             {
+                dedicatedFull = true;
                 break; // aucune plus lointaine à qui prendre : l'objet garde l'ombre ordinaire
             }
             if (size > settings_.minTileSize)
@@ -734,7 +974,7 @@ void ShadowFeature::allocateTiles(std::vector<Request> &requests)
         }
         if (views_[r.key].tile && served_.size() < capacity)
         {
-            served_.push_back(r.key.group);
+            served_.emplace_back(r.key.light, r.key.group);
         }
         else
         {
@@ -748,6 +988,7 @@ void ShadowFeature::allocateTiles(std::vector<Request> &requests)
         dedicatedWarned_ = true;
         LOG_WARNING("ShadowFeature: no room in the shadow atlas for every dedicated shadow; the others keep the ordinary one");
     }
+    warnShrunk(requests);
     for (const Request &r : requests)
     {
         if (r.key.group != 0)
@@ -769,23 +1010,106 @@ void ShadowFeature::allocateTiles(std::vector<Request> &requests)
     }
 }
 
+bool ShadowFeature::servedFor(std::size_t light, std::uint64_t group) const noexcept
+{
+    return group != 0 && std::binary_search(served_.begin(), served_.end(), std::pair{light, group});
+}
+
+void ShadowFeature::warnShrunk(const std::vector<Request> &requests)
+{
+    // G623 : une vue plus petite que demandée (réduite par fitRequestsInAtlas, ou faute de place) ; signalée une fois par changement.
+    // Signature indépendante de l'ordre des demandes (il suit la distance des lumières à la caméra) : (vue, taille demandée, taille
+    // allouée) triés.
+    std::vector<std::tuple<std::size_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t>> shrunk;
+    std::string detail;
+    for (const Request &r : requests)
+    {
+        const auto it = views_.find(r.key);
+        if (r.key.group != 0 || it == views_.end() || !it->second.tile || it->second.tile->size >= r.asked)
+        {
+            continue;
+        }
+        if (stats_.shrunkViews++ < 6)
+        {
+            const char *kind = r.cube ? " face " : r.spot ? " spot" : " cascade ";
+            detail += std::string(detail.empty() ? "" : ", ") + "light " + std::to_string(r.key.light) + kind +
+                      (r.spot && !r.cube ? std::string() : std::to_string(r.key.cascade)) + (r.key.layer == 1 ? " (moving)" : "") + " " +
+                      std::to_string(r.asked) + " -> " + std::to_string(it->second.tile->size);
+        }
+        shrunk.emplace_back(r.key.light, r.key.cascade, r.key.layer, r.asked, it->second.tile->size);
+    }
+    std::sort(shrunk.begin(), shrunk.end());
+    ShadowHash signature;
+    for (const auto &[light, cascade, layer, asked, size] : shrunk)
+    {
+        signature.value(static_cast<std::uint64_t>(light));
+        signature.value(cascade);
+        signature.value(layer);
+        signature.value(asked);
+        signature.value(size);
+    }
+    const std::uint64_t now = stats_.shrunkViews > 0 ? signature.digest() : 0;
+    if (now != shrinkSignature_ && stats_.shrunkViews > 0)
+    {
+        LOG_WARNING("ShadowFeature: the shadow atlas (", settings_.atlasSize, " pixels a side) is too small for the shadow sizes asked; ",
+                    stats_.shrunkViews, " view(s) reduced to fit: ", detail, stats_.shrunkViews > 6 ? ", ..." : "",
+                    " (ask smaller sizes or a larger ShadowSettings::atlasSize)");
+    }
+    shrinkSignature_ = now;
+}
+
 std::uint64_t ShadowFeature::gatherCasters(const ShadowViewFit &fit, const glm::vec3 &eye, CasterMobility mobility, std::vector<CasterDraw> &draws,
-                                           std::uint64_t group, bool skipServed)
+                                           std::uint64_t group, std::size_t light)
 {
     ShadowHash hash;
     const Frustum frustum = Frustum::fromMatrix(fit.viewProjection);
     for (const Caster &caster : casters_)
     {
+        if (caster.sourced)
+        {
+            // M10 L8c : éléments d'une source, rejetés par vue ; ceux d'une ombre dédiée dans sa vue seulement (pour cette lumière).
+            // Un dessin (instancié) par vue : une tranche de la liste des éléments de l'image.
+            if (caster.source.mobility != mobility || caster.source.source == nullptr)
+            {
+                continue;
+            }
+            const auto first = static_cast<std::uint32_t>(frameSourceItems_.size());
+            for (const ShadowSourceItem &item : caster.source.items)
+            {
+                if (group != 0 ? item.group != group : servedFor(light, item.group))
+                {
+                    continue;
+                }
+                if (item.worldBounds.valid() && frustum.test(item.worldBounds) == CullResult::kOutside)
+                {
+                    continue;
+                }
+                frameSourceItems_.push_back(item.index);
+                hash.value(caster.id);
+                hash.value(item.index);
+                hash.value(item.revision); // pose et place : une foule qui s'anime redessine les vues qu'elle touche
+            }
+            const auto count = static_cast<std::uint32_t>(frameSourceItems_.size()) - first;
+            if (count > 0)
+            {
+                CasterDraw draw;
+                draw.matrix = fit.viewProjection;
+                draw.firstInstance = first;
+                draw.instanceCount = count;
+                draw.source = caster.source.source;
+                draws.push_back(draw);
+            }
+            continue;
+        }
         if (!caster.object)
         {
             if (caster.mesh.mobility != mobility || caster.mesh.mesh == nullptr || !caster.mesh.mesh->valid())
             {
                 continue;
             }
-            if (group != 0 ? caster.mesh.group != group
-                           : skipServed && caster.mesh.group != 0 && std::binary_search(served_.begin(), served_.end(), caster.mesh.group))
+            if (group != 0 ? caster.mesh.group != group : servedFor(light, caster.mesh.group))
             {
-                continue;
+                continue; // ombre dédiée : dans sa vue seulement (pour cette lumière)
             }
             const TransparentShadow &transparency = caster.mesh.transparency;
             if (transparency.mode == TransparentShadowMode::kNone)
@@ -800,6 +1124,7 @@ std::uint64_t ShadowFeature::gatherCasters(const ShadowViewFit &fit, const glm::
             draws.push_back({caster.mesh.mesh, false, fit.viewProjection * model, 0, 1, transparency});
             hash.value(caster.id);
             hash.value(model);
+            hash.value(caster.mesh.revision); // G622 : sommets déformés sans changement de matrice
             if (transparency.mode == TransparentShadowMode::kMasked || transparency.mode == TransparentShadowMode::kDithered)
             {
                 // REN-39 : l'opacité animée d'un caster fait changer l'empreinte, donc invalide le cache (fixe) ou la recopie (mobile).
@@ -809,14 +1134,52 @@ std::uint64_t ShadowFeature::gatherCasters(const ShadowViewFit &fit, const glm::
             }
             continue;
         }
-        if (group != 0 || caster.objects.mobility != mobility || caster.objects.objects == nullptr || caster.objects.meshes == nullptr)
+        if (caster.objects.mobility != mobility || caster.objects.objects == nullptr || caster.objects.meshes == nullptr)
         {
             continue;
         }
+        if (group != 0)
+        {
+            // M10 L8 (G620) : les objets de cette ombre dédiée, dessinés seuls (niveau 0).
+            for (const DedicatedObject &d : caster.objects.dedicated)
+            {
+                if (d.group != group || !caster.objects.objects->contains(d.object))
+                {
+                    continue;
+                }
+                const std::optional<ObjectView> object = caster.objects.objects->objectAtSlot(d.object.index);
+                const Mesh *mesh = object && !object->lodMeshes.empty() ? caster.objects.meshes->mesh(object->lodMeshes[0]) : nullptr;
+                if (mesh == nullptr || !mesh->valid() || mesh->instanced() ||
+                    (object->worldBounds.valid() && frustum.test(object->worldBounds) == CullResult::kOutside))
+                {
+                    continue;
+                }
+                draws.push_back({mesh, false, fit.viewProjection * object->transform, 0, 1, {}});
+                hash.value(caster.id);
+                hash.value(d.object.index);
+                hash.value(d.object.generation); // un autre objet dans le même emplacement : autre empreinte
+                hash.value(object->lodMeshes[0]); // maillage dessiné (niveau 0) : changé, l'image est refaite
+                hash.value(object->transform);
+            }
+            continue;
+        }
+        // Objets qui ont leur ombre dédiée pour cette lumière : écartés de la vue ordinaire.
+        std::vector<std::uint32_t> skip;
+        for (const DedicatedObject &d : caster.objects.dedicated)
+        {
+            // Emplacement repris par un autre objet (autre génération) : celui-ci n'est pas dédié, il reste dans la vue ordinaire.
+            if (servedFor(light, d.group) && caster.objects.objects->contains(d.object))
+            {
+                skip.push_back(d.object.index);
+            }
+        }
+        std::sort(skip.begin(), skip.end());
         CullView view;
         view.frustum = frustum;
         view.eye = eye; // LOD choisi depuis la caméra, comme la vue principale
-        caster.objects.objects->prepare(view, scratchBatches_);
+        VisibilityOptions options;
+        options.skipSlots = skip;
+        caster.objects.objects->prepare(view, scratchBatches_, options);
         const std::span<const GpuInstance> instances = scratchBatches_.instances();
         for (const InstanceBatch &batch : scratchBatches_.batches())
         {
@@ -847,8 +1210,18 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     invalidatePending(); // l'image précédente n'a pas validé ses mises à jour (échec avant la fin de l'enregistrement) : à redessiner
     planned_.clear();
     frameInstances_.clear();
-    const std::vector<std::uint64_t> servedBefore = std::move(served_);
+    frameSourceItems_.clear();
+    const std::vector<std::pair<std::size_t, std::uint64_t>> servedBefore = std::move(served_);
     served_.clear();
+    // Inscriptions dédiées d'objets retirés de leur ObjectSet (emplacement libre ou repris, autre génération) : oubliées.
+    for (Caster &c : casters_)
+    {
+        if (c.object)
+        {
+            std::erase_if(c.objects.dedicated,
+                          [&](const DedicatedObject &d) { return c.objects.objects == nullptr || !c.objects.objects->contains(d.object); });
+        }
+    }
     const glm::dvec3 world = glm::dvec3(frame.cameraWorldHigh) + glm::dvec3(frame.cameraWorldLow);
     const glm::vec3 origin = glm::vec3(world - glm::dvec3(frame.cameraRelativeOrigin));
     const glm::vec3 eye = glm::vec3(world);
@@ -865,10 +1238,11 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         {
             const Light &now = lights[i];
             const Light &before = previousLights_[i];
-            const ShadowBehavior behavior = resolveShadowBehavior(now.mobility, now.shadowMode);
+            const ShadowBehavior behavior = resolveShadowBehavior(now.mobility, now.shadowMode, lights_->bakedLighting());
             const bool moved = !sameShape(now, before);
             const bool recolored = !sameColor(now, before);
-            if (now.type == before.type && ((moved && !behavior.mayMove) || (recolored && !behavior.mayRecolor)))
+            // M10 L7d : une lumière sur un chemin cuit bouge par construction (pas de violation).
+            if (now.type == before.type && ((moved && !behavior.mayMove && !now.bakedPath) || (recolored && !behavior.mayRecolor)))
             {
                 ++mobilityViolations_;
                 LOG_WARNING("ShadowFeature: light ", i, " is ", now.mobility == LightMobility::kStatic ? "Static" : "Stationary",
@@ -902,9 +1276,28 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         collectRequests(frame, requests);
     }
     allocateTiles(requests);
-    // Une ombre dédiée perdue : son objet revient dans les cascades, redessinées dès cette image (ni amortissement, ni budget),
-    // sinon il n'aurait aucune ombre directionnelle jusqu'à leur échéance.
-    const bool dedicatedLost = !std::includes(served_.begin(), served_.end(), servedBefore.begin(), servedBefore.end());
+    // Une ombre dédiée perdue : son objet revient dans les vues ordinaires de la lumière, redessinées dès cette image (ni
+    // amortissement, ni budget), sinon il n'aurait aucune ombre de cette lumière jusqu'à leur échéance. Une ombre dédiée gagnée :
+    // l'objet quitte celles de ces vues déjà dessinées la même image que sa vue dédiée est dessinée (hors budget elle aussi),
+    // sinon une vue ordinaire différée garderait son ancienne silhouette en plus de la nouvelle (ombre double s'il a bougé).
+    std::vector<std::size_t> lostLights;
+    std::vector<std::size_t> gainedLights;
+    for (const auto &pair : servedBefore)
+    {
+        if (!std::binary_search(served_.begin(), served_.end(), pair))
+        {
+            lostLights.push_back(pair.first);
+        }
+    }
+    for (const auto &pair : served_)
+    {
+        if (!std::binary_search(servedBefore.begin(), servedBefore.end(), pair))
+        {
+            gainedLights.push_back(pair.first);
+        }
+    }
+    const auto listed = [](const std::vector<std::size_t> &lights, std::size_t light)
+    { return std::find(lights.begin(), lights.end(), light) != lights.end(); };
 
     // Vues à mettre à jour (et dues) : jamais dessinées d'abord, puis par priorité de la lumière, puis la plus ancienne (pas de
     // famine sous un budget serré) ; le budget coupe le reste, reporté à l'image suivante.
@@ -925,7 +1318,7 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         ViewState &state = views_[r.key];
         ++stats_.views;
         const std::uint64_t group = r.key.group;
-        if (!state.tile || (group != 0 && !std::binary_search(served_.begin(), served_.end(), group)))
+        if (!state.tile || (group != 0 && !servedFor(r.key.light, group)))
         {
             continue;
         }
@@ -937,19 +1330,24 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         ShadowHash staticHash;
         staticHash.value(c.fit.viewProjection);
         staticHash.value(*state.tile);
-        const bool skipServed = !r.spot; // les cascades laissent les objets qui ont leur ombre ; les projecteurs les gardent
         const bool movingOnly = r.split && r.key.layer == 1;
         if (!movingOnly)
         {
-            staticHash.value(gatherCasters(c.fit, eye, CasterMobility::kStatic, c.staticDraws, group, skipServed));
+            staticHash.value(gatherCasters(c.fit, eye, CasterMobility::kStatic, c.staticDraws, group, r.key.light));
         }
         c.staticHash = staticHash.digest();
         if (!r.split || movingOnly)
         {
-            c.movableHash = gatherCasters(c.fit, eye, CasterMobility::kMovable, c.movableDraws, group, skipServed);
+            c.movableHash = gatherCasters(c.fit, eye, CasterMobility::kMovable, c.movableDraws, group, r.key.light);
         }
         const bool matrixChanged = !state.rendered || c.fit.viewProjection != state.renderedFit.viewProjection;
-        if (!r.behavior.cacheStatic)
+        if (group != 0)
+        {
+            // G622 : une ombre dédiée n'est redessinée que si son cadre, la lumière (dans la matrice) ou ses casters ont changé.
+            const bool same = !matrixChanged && c.staticHash == state.staticHash && c.movableHash == state.movableHash;
+            c.action = same ? Action::kNone : Action::kFull;
+        }
+        else if (!r.behavior.cacheStatic)
         {
             // Dynamic : redessinée à chaque mise à jour ; l'image des casters mobiles restée vide n'a rien à refaire.
             const bool stillEmpty = movingOnly && c.movableDraws.empty() && !matrixChanged && c.movableHash == state.movableHash;
@@ -969,8 +1367,9 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
             frameInstances_.resize(mark);
             continue;
         }
-        // Les ombres dédiées (un objet chacune) sont hors budget : différées, leur objet n'aurait aucune ombre.
-        c.forced = group != 0 || (dedicatedLost && !r.spot);
+        // Une ombre dédiée jamais dessinée est hors budget (différée, son objet n'aurait aucune ombre de cette lumière) ; ses mises à
+        // jour suivantes entrent dans le budget (G622 : elle garde l'image précédente en attendant).
+        c.forced = group != 0 ? !state.rendered : listed(lostLights, r.key.light) || (state.rendered && listed(gainedLights, r.key.light));
         if (state.rendered && !c.forced && frame_ - state.lastUpdate < r.interval)
         {
             ++stats_.deferred; // amortissement : la vue garde son contenu et sa matrice précédents
@@ -987,18 +1386,26 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     std::stable_sort(candidates.begin(), candidates.end(),
                      [&](const Candidate &a, const Candidate &b) { return shadowServiceBefore(serviceKey(a), serviceKey(b)); });
     std::uint32_t budget = settings_.maxViewUpdatesPerFrame;
+    // REN-09 : les faces d'une ombre omnidirectionnelle à mettre à jour le sont toutes la même image (une seule pose par lumière pour le
+    // récepteur) : la première prend sur le budget, les suivantes aussi tant qu'il en reste, puis le dépassent.
+    std::vector<std::size_t> cubesServed;
     for (Candidate &c : candidates)
     {
         const Request &r = *c.request;
         ViewState &state = views_[r.key];
+        const bool cubeServed = r.cube && std::find(cubesServed.begin(), cubesServed.end(), r.key.light) != cubesServed.end();
         if (!c.forced)
         {
-            if (budget == 0)
+            if (budget == 0 && !cubeServed)
             {
                 ++stats_.deferred; // budget épuisé (ses instances restent dans le tampon de l'image, inutilisées)
                 continue;
             }
-            --budget;
+            budget -= budget > 0 ? 1 : 0;
+            if (r.cube && !cubeServed)
+            {
+                cubesServed.push_back(r.key.light);
+            }
         }
         PlannedView planned;
         planned.key = r.key;
@@ -1025,6 +1432,7 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
             ++stats_.cacheCopies;
         }
         ++stats_.viewsUpdated;
+        stats_.dedicatedUpdated += r.key.group != 0 ? 1u : 0u;
         planned_.push_back(std::move(planned));
         // Provisoire : validé à la fin de l'enregistrement de la passe de l'atlas (recordAtlas), invalidé sinon (invalidatePending).
         pending_.push_back(r.key);
@@ -1035,16 +1443,32 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
         state.movableHash = c.movableHash;
         state.lastUpdate = frame_;
         state.spot = r.spot;
+        state.cube = r.cube;
         state.params = paramsFor(r.key.light);
     }
     // Seules les instances des dessins retenus sont envoyées (budget, amortissement, instances fixes des vues recopiées exclus).
     std::vector<GpuInstance> compact;
+    std::vector<std::pair<ShadowCasterSource *, std::vector<std::uint32_t>>> sourceItems; // M10 L8c : éléments retenus, par source
     for (PlannedView &view : planned_)
     {
         for (std::vector<CasterDraw> *draws : {&view.staticDraws, &view.movableDraws})
         {
             for (CasterDraw &d : *draws)
             {
+                if (d.source != nullptr)
+                {
+                    auto it = std::find_if(sourceItems.begin(), sourceItems.end(), [&](const auto &s) { return s.first == d.source; });
+                    if (it == sourceItems.end())
+                    {
+                        sourceItems.emplace_back(d.source, std::vector<std::uint32_t>{});
+                        it = std::prev(sourceItems.end());
+                    }
+                    const auto first = static_cast<std::uint32_t>(it->second.size());
+                    it->second.insert(it->second.end(), frameSourceItems_.begin() + d.firstInstance,
+                                      frameSourceItems_.begin() + d.firstInstance + d.instanceCount);
+                    d.firstInstance = first;
+                    continue;
+                }
                 if (!d.instanced)
                 {
                     continue;
@@ -1058,8 +1482,40 @@ core::Result<> ShadowFeature::prepare(const FrameData &frame)
     frameInstances_ = std::move(compact);
     stats_.uploadedInstances = static_cast<std::uint32_t>(frameInstances_.size());
     stats_.mobilityViolations = mobilityViolations_;
+    for (const auto &[source, items] : sourceItems)
+    {
+        if (auto r = source->prepareShadowDraws(items); !r)
+        {
+            planned_.clear(); // rien de cette image n'est dessiné : les vues seront refaites à la suivante
+            invalidatePending();
+            return r;
+        }
+    }
     writeGpuData(origin);
     return uploadFrame();
+}
+
+float pcssSourceRadius(const Light &light, float sourceRadius, float sourceAngle) noexcept
+{
+    const auto automatic = [](float v) { return !(v >= 0.0f) || !std::isfinite(v); };
+    if (light.type == LightType::kDirectional)
+    {
+        const float degrees = automatic(sourceAngle) ? kDefaultSourceAngleDegrees : std::min(sourceAngle, 30.0f);
+        return std::tan(glm::radians(0.5f * degrees));
+    }
+    if (!automatic(sourceRadius))
+    {
+        return sourceRadius;
+    }
+    if (light.type == LightType::kRect)
+    {
+        return std::sqrt(4.0f * light.halfWidth * light.halfHeight / glm::pi<float>()); // disque de même aire
+    }
+    if (light.type == LightType::kDisk)
+    {
+        return light.halfWidth;
+    }
+    return kDefaultSourceRadius;
 }
 
 void ShadowFeature::writeGpuData(const glm::vec3 &origin)
@@ -1069,8 +1525,25 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
     g.directional = {-1.0f, 0.0f, 0.0f, 0.0f};
     g.filter = {static_cast<float>(settings_.pcfRadius), settings_.constantBias, settings_.slopeBias, settings_.normalOffset};
     g.atlas = {1.0f / static_cast<float>(settings_.atlasSize), static_cast<float>(settings_.atlasSize), 0.0f, 0.0f};
+    if (settings_.softShadows)
+    {
+        g.soft = {static_cast<float>(settings_.softSamples), static_cast<float>(settings_.softSearchSamples), settings_.softMaxRadius,
+                  settings_.softRotate ? 1.0f : 0.0f};
+    }
+    // M10 L4 : rayon de la source de la lumière `index` (PCSS), lu dans la lumière actuelle et ses réglages.
+    const auto sourceOf = [this](std::size_t index)
+    {
+        if (!settings_.softShadows || lights_ == nullptr || index >= lights_->lights().size())
+        {
+            return 0.0f;
+        }
+        const LightShadowParams params = paramsFor(index);
+        return pcssSourceRadius(lights_->lights()[index], params.sourceRadius, params.sourceAngle);
+    };
     std::uint32_t spots = 0;
     std::uint32_t dedicated = 0;
+    std::vector<std::pair<std::size_t, ShadowTileData>> localDedicated; // M10 L8 : (lumière, tuile), écrites après celles du soleil
+    std::map<std::size_t, std::uint32_t> pointOfLight; // REN-09 : rang des ombres omnidirectionnelles (faces consécutives dans views_)
     std::map<std::size_t, std::uint32_t> spotOfLight; // rang d'un projecteur (sa seconde image vient après dans views_)
     for (const auto &[key, state] : views_)
     {
@@ -1084,16 +1557,49 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
         const float inverseDepth = 1.0f / std::max(drawn.depthRange, 1e-6f);
         if (key.group != 0)
         {
-            if (dedicated < kMaxDedicatedShadows && std::binary_search(served_.begin(), served_.end(), key.group))
+            if (!servedFor(key.light, key.group))
+            {
+                continue;
+            }
+            if (state.spot)
+            {
+                localDedicated.push_back({key.light,
+                                          {toAtlas * drawn.viewProjection * toWorld, rect,
+                                           {drawn.texelWorld, drawn.nearPlane, drawn.farPlane, static_cast<float>(key.light)}}});
+            }
+            else if (dedicated < kMaxDedicatedShadows)
             {
                 g.dedicated[dedicated++] = {toAtlas * drawn.viewProjection * toWorld, rect, {drawn.texelWorld, inverseDepth, 1.0f, 0.0f}};
             }
+        }
+        else if (state.cube)
+        {
+            auto [slot, added] = pointOfLight.try_emplace(key.light, static_cast<std::uint32_t>(pointOfLight.size()));
+            if (slot->second >= kMaxPointShadows || key.cascade >= kPointShadowFaces)
+            {
+                if (added)
+                {
+                    pointOfLight.erase(slot);
+                }
+                continue;
+            }
+            const std::uint32_t rank = slot->second;
+            if (added)
+            {
+                g.pointPosition[rank] = glm::vec4(drawn.center - origin, state.params.fadeStart);
+                g.pointParams[rank] = {static_cast<float>(key.light), drawn.nearPlane, drawn.farPlane, state.params.fadeEnd};
+            }
+            const std::uint32_t face = rank * kPointShadowFaces + key.cascade;
+            g.pointFaceRect[face] = rect;
+            // Tangente du demi-angle relue dans la projection dessinée (1 / P[1][1]) : le récepteur projette exactement comme elle.
+            g.pointFaceParams[face] = {1.0f / drawn.projection[1][1], drawn.texelWorld, 1.0f, sourceOf(key.light)};
         }
         else if (key.layer == 1)
         {
             if (!state.spot && key.cascade < kMaxShadowCascades)
             {
                 g.cascadeMoving[key.cascade] = {toAtlas * drawn.viewProjection * toWorld, rect, {drawn.texelWorld, inverseDepth, 1.0f, 0.0f}};
+                g.softSun.x = sourceOf(key.light); // revue #88 : aussi sans vue de cascade ordinaire dans views_
             }
             else if (const auto spot = spotOfLight.find(key.light); state.spot && spot != spotOfLight.end())
             {
@@ -1110,6 +1616,7 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
             g.cascadeMatrix[key.cascade] = toAtlas * state.renderedFit.viewProjection * toWorld;
             g.cascadeRect[key.cascade] = rect;
             g.cascadeParams[key.cascade] = {state.renderedFit.texelWorld, 1.0f / std::max(state.renderedFit.depthRange, 1e-6f), 1.0f, 0.0f};
+            g.softSun.x = sourceOf(key.light);
         }
         else if (state.spot && spots < kMaxSpotShadows)
         {
@@ -1122,18 +1629,32 @@ void ShadowFeature::writeGpuData(const glm::vec3 &origin)
             g.spotParams[spots] = {static_cast<float>(key.light), fit.nearPlane, fit.farPlane, fit.texelWorld}; // plans de la vue réellement dessinée
             g.spotPosition[spots] = glm::vec4(position - origin, state.params.fadeStart);
             g.spotDirection[spots] = glm::vec4(direction, state.params.fadeEnd);
+            g.spotSource[spots / 4][spots % 4] = sourceOf(key.light);
             spotOfLight[key.light] = spots;
             ++spots;
         }
     }
+    // Ombres dédiées des lumières locales : seulement celles d'une lumière dont la vue ordinaire est publiée (le récepteur les lit
+    // depuis la branche de cette lumière, avec son fondu).
+    std::uint32_t local = 0;
+    for (const auto &[light, tile] : localDedicated)
+    {
+        if (dedicated + local < kMaxDedicatedShadows && (spotOfLight.contains(light) || pointOfLight.contains(light)))
+        {
+            g.dedicated[dedicated + local++] = tile;
+        }
+    }
     g.atlas.z = static_cast<float>(spots);
     g.atlas.w = static_cast<float>(dedicated);
+    g.points.x = static_cast<float>(pointOfLight.size());
+    g.points.y = static_cast<float>(local);
     gpu_ = g;
 }
 
 core::Result<> ShadowFeature::uploadFrame()
 {
-    const std::size_t used = offsetof(ShadowGpuData, dedicated) + static_cast<std::size_t>(gpu_.atlas.w) * sizeof(ShadowTileData);
+    const std::size_t used =
+        offsetof(ShadowGpuData, dedicated) + static_cast<std::size_t>(gpu_.atlas.w + gpu_.points.y) * sizeof(ShadowTileData);
     if (auto r = dataBuffer_.update(0, std::as_bytes(std::span(&gpu_, 1)).first(used)); !r)
     {
         return r;
@@ -1231,8 +1752,7 @@ core::Result<> ShadowFeature::declarePasses(RenderGraphBuilder &builder)
 
 core::Result<rhi::PipelineHandle> ShadowFeature::casterPipeline(const Mesh &mesh, bool instanced, bool alphaTest)
 {
-    GraphicsState state;
-    state.vertexBuffers.clear();
+    GraphicsState state = shadowCasterState();
     for (const rhi::VertexBufferLayout &layout : mesh.vertexBuffers())
     {
         if (layout.stepRate == rhi::VertexStepRate::kVertex)
@@ -1255,10 +1775,6 @@ core::Result<rhi::PipelineHandle> ShadowFeature::casterPipeline(const Mesh &mesh
             state.vertexAttributes.push_back({.location = kInstanceFirstLocation + i, .binding = 1, .format = rhi::VertexFormat::kFloat4, .offset = i * 16});
         }
     }
-    state.raster.cull = rhi::CullMode::kNone; // casters fines et faces des deux côtés
-    state.depth = {true, true, rhi::CompareOp::kLess};
-    state.depthFormat = kShadowFormat;
-    state.colorTargets.clear();
     state.debugName = instanced ? "shadow.caster.instanced" : (alphaTest ? "shadow.caster.alpha" : "shadow.caster");
     return pipelines_.graphics(instanced ? *instancedCasterProgram_ : (alphaTest ? *alphaCasterProgram_ : *casterProgram_), state);
 }
@@ -1268,6 +1784,19 @@ core::Result<> ShadowFeature::drawCasters(rhi::CommandEncoder &e, const std::vec
     rhi::PipelineHandle current;
     for (const CasterDraw &d : draws)
     {
+        if (d.source != nullptr)
+        {
+            // M10 L8c : la source lie son pipeline, ses groupes et ses tampons ; le suivant est relié ensuite.
+            auto drawn = d.source->recordShadowDraws(e, d.matrix, d.firstInstance, d.instanceCount);
+            if (!drawn)
+            {
+                return std::unexpected(drawn.error());
+            }
+            current = {};
+            stats_.drawCalls += *drawn;
+            stats_.casterInstances += d.instanceCount * *drawn;
+            continue;
+        }
         const bool alphaTest = !d.instanced && (d.transparency.mode == TransparentShadowMode::kMasked || d.transparency.mode == TransparentShadowMode::kDithered);
         auto pipeline = casterPipeline(*d.mesh, d.instanced, alphaTest);
         if (!pipeline)

@@ -1,5 +1,7 @@
 #include "orosmo/anim/animated_model.hpp"
 
+#include "orosmo/core/hash.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -663,6 +665,34 @@ core::Result<> AnimatedModel::applyPose()
         }
     }
     return render_->setNodeMatrices(std::move(*world));
+}
+
+renderer::Aabb AnimatedModel::poseBounds()
+{
+    if (!boundsParts_)
+    {
+        boundsParts_ = poseBoundsParts(model_);
+    }
+    const auto world = worldMatrices(parents_, pose_);
+    return world ? anim::poseBounds(*boundsParts_, *world) : renderer::Aabb::empty();
+}
+
+std::uint64_t AnimatedModel::poseHash() const noexcept
+{
+    core::Fnv1a hash;
+    for (const Transform &t : pose_.nodes)
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            hash.f32(t.translation[i]);
+            hash.f32(t.scale[i]);
+        }
+        for (int i = 0; i < 4; ++i)
+        {
+            hash.f32(t.rotation[i]);
+        }
+    }
+    return hash.value();
 }
 
 core::Result<> AnimatedModel::dispatch(rhi::CommandEncoder &encoder) { return skinned_ ? skinned_->dispatch(encoder) : core::Result<>{}; }

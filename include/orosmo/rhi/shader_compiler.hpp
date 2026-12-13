@@ -91,7 +91,7 @@ struct CompileOptions
 // (liaison hors des trois groupes, textures et échantillonneurs séparés non pris en charge).
 core::Result<CompiledShader> compileGlsl(ShaderStage stage, std::string_view source, const CompileOptions &options = {});
 
-// SPIR-V -> GLSL 430 pour OpenGL : (set, binding) -> set * kBindingsPerGroup + binding ; push constants -> UBO
+// SPIR-V -> GLSL 430 pour OpenGL : (set, binding) -> flatBinding(set, binding) (types.hpp) ; push constants -> UBO
 // kPushConstantBinding. Pas de correction d'espace de clipping : le backend applique le repère du RHI (A26).
 core::Result<std::string> translateToGlsl430(const CompiledShader &shader);
 

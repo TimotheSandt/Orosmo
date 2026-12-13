@@ -35,7 +35,7 @@ sudo apt install build-essential cmake cargo python3 libglm-dev libstb-dev libsh
     doctest-dev libfreetype-dev libvulkan-dev vulkan-validationlayers libgl-dev libx11-dev \
     autoconf autoconf-archive automake libtool pkg-config libwayland-dev libxkbcommon-dev wayland-protocols \
     libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
-git clone https://github.com/microsoft/vcpkg ~/vcpkg && ~/vcpkg/bootstrap-vcpkg.sh
+sh tools/vcpkg-bootstrap.sh ~/vcpkg     # vcpkg au commit épinglé par vcpkg.json, comme la CI
 ~/vcpkg/vcpkg install                   # à la racine du dépôt
 ```
 

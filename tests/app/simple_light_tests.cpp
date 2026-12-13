@@ -1,3 +1,4 @@
+// M10 L1 : ombre d'une ponctuelle (sur demande) et d'un projecteur de plus de 85 degrés.
 // API-40 : lumières inactives (`setActive(false)` : plus de lumière ni d'ombre, réglages gardés), projecteur (`spotLight`, angle,
 // bord), lueur (`setGlow`, `Shape::glow`, émission des matériaux glTF par défaut) et bloom (`Game::setBloom` : Auto, On, Off ; une
 // image sans rien qui luise est exactement celle sans bloom). GPU (headless) : OpenGL et Vulkan.
@@ -16,6 +17,7 @@
 #include <orosmo/ui/debug_tools.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
@@ -84,6 +86,8 @@ struct Probe40 : Scene
     using Scene::sphere;
     using Scene::spotLight;
     using Scene::sunLight;
+    using Scene::areaLight;
+    using Scene::diskLight;
 };
 
 app::ApplicationSettings settings40(rhi::Backend backend, const orosmo::core::IClock *clock, bool ui = false)
@@ -380,6 +384,159 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("M10-L1 a point light casts a shadow when asked ; a spot wider than 85 degrees casts one too (REN-09, G174)")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity lamp{}, spot{};
+            d.steps().start = [&](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {20.0f, 1.0f, 20.0f}});
+                s.cube({.position = {0.0f, 1.0f, 0.0f}, .color = Color::grey});
+                lamp = s.pointLight({2.5f, 3.0f, 0.0f}, Color::white, 1.0f, 100.0f);
+                spot = s.spotLight({2.5f, 3.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 120.0f, Color::white, 1.0f, 100.0f).setActive(false);
+                s.ambientLight(0.0f);
+                s.placeCamera({0.0f, 12.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto unshadowed = d.picture();
+            CHECK_FALSE(d.light(lamp).castShadows); // not by default : six pictures each (G925, A129)
+            CHECK(d.shadowViews() == 0);
+            lamp.setShadow(Shadow::Cast);
+            const auto shadowed = d.picture();
+            CHECK(d.light(lamp).castShadows);
+            CHECK(d.shadowViews() == 6); // the six faces of a cube
+            CHECK(darkerPixels(shadowed, unshadowed) > 100); // the cube's shadow on the ground, away from the lamp
+            dump(shadowed, "point-shadow");
+
+            lamp.setActive(false);
+            spot.setActive(true);
+            CHECK(d.light(spot).castShadows); // as the sun
+            const auto wide = d.picture();
+            CHECK(d.shadowViews() == 5); // the faces its cone reaches (not the one above it)
+            spot.setShadow(Shadow::NoCast);
+            const auto wideUnshadowed = d.picture();
+            CHECK(d.shadowViews() == 0);
+            CHECK(darkerPixels(wide, wideUnshadowed) > 100);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("M10-L4 soft shadows : off by default ; setSoftShadows widens the edge ; setSourceAngle 0 is the sharp picture ; refused values")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity sun{}, lamp{};
+            d.steps().start = [&](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {20.0f, 1.0f, 20.0f}});
+                s.cube({.position = {0.0f, 3.0f, 0.0f}, .color = Color::grey}); // floating : a wide penumbra on the ground
+                sun = s.sunLight({-0.2f, -1.0f, -0.1f});
+                lamp = s.pointLight({4.0f, 2.0f, 0.0f}, Color::white, 0.5f, 10.0f);
+                s.ambientLight(0.2f);
+                s.placeCamera({0.0f, 12.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            orosmo::renderer::ShadowFeature *shadows = d.application->shadows();
+            REQUIRE(shadows != nullptr);
+            CHECK_FALSE(d.game.softShadows());
+            CHECK_FALSE(shadows->settings().softShadows); // off by default : the shadows of `enableShadows` as before
+            const auto hard = d.picture();
+            d.game.setSoftShadows(true);
+            CHECK(d.game.softShadows());
+            CHECK(shadows->settings().softShadows);
+            CHECK(shadows->settings().softSamples == 16); // the samples of ShadowQuality::High
+            CHECK(shadows->settings().softSearchSamples == 8);
+            sun.setSourceAngle(10.0f);
+            lamp.setSourceRadius(0.3f);
+            CHECK(d.light(sun).sourceAngle == 10.0f);
+            CHECK(d.light(lamp).sourceRadius == 0.3f);
+            const auto soft = d.picture();
+            CHECK(shadows->lightParams(0).sourceAngle == 10.0f);
+            std::size_t changed = 0;
+            for (std::size_t i = 0; i < soft.rgba.size(); i += 4)
+                changed += std::abs(static_cast<int>(soft.rgba[i]) - static_cast<int>(hard.rgba[i])) > 10 ? 1u : 0u;
+            CHECK(changed >= 20); // the edge of the cube's shadow, wider (Mesa llvmpipe : 30 ; a sharp sun gives 0, checked below)
+            dump(hard, "pcss-hard");
+            dump(soft, "pcss-soft");
+            sun.setSourceAngle(0.0f); // a point-like sun : the ordinary filter, exactly
+            CHECK(largestDifference(d.picture(), hard) == 0);
+            sun.setSourceAngle(std::nanf("")); // refused, logged
+            CHECK(d.light(sun).sourceAngle == 0.0f);
+            sun.setSourceAngle(-3.0f); // back to the default
+            CHECK(d.light(sun).sourceAngle == -1.0f);
+            d.game.setSoftShadows(false);
+            CHECK_FALSE(shadows->settings().softShadows);
+            CHECK(largestDifference(d.picture(), hard) == 0);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("M10-L4b source size per light : two point lights and two spots keep their own setSourceRadius, down to the shadow data")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity small{}, large{}, narrow{}, wide{};
+            d.steps().start = [&](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {20.0f, 1.0f, 20.0f}});
+                s.cube({.position = {0.0f, 1.0f, 0.0f}, .color = Color::grey});
+                small = s.pointLight({-4.0f, 3.0f, 0.0f}, Color::white, 0.5f, 10.0f);
+                large = s.pointLight({4.0f, 3.0f, 0.0f}, Color::white, 0.5f, 10.0f);
+                narrow = s.spotLight({-2.0f, 5.0f, 2.0f}, {0.0f, -1.0f, 0.0f}, 40.0f);
+                wide = s.spotLight({2.0f, 5.0f, 2.0f}, {0.0f, -1.0f, 0.0f}, 40.0f);
+                s.ambientLight(0.2f);
+                s.placeCamera({0.0f, 12.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            orosmo::renderer::ShadowFeature *shadows = d.application->shadows();
+            REQUIRE(shadows != nullptr);
+            d.game.setSoftShadows(true);
+            small.setShadow(Shadow::Cast); // a point light casts no shadow unless asked (a spot light does)
+            large.setShadow(Shadow::Cast);
+            // Une taille par entité : deux lumières du même type, deux tailles ; une lumière sans réglage garde la taille par défaut.
+            small.setSourceRadius(0.05f);
+            large.setSourceRadius(0.6f);
+            wide.setSourceRadius(0.4f);
+            CHECK(d.light(small).sourceRadius == 0.05f);
+            CHECK(d.light(large).sourceRadius == 0.6f);
+            CHECK(d.light(narrow).sourceRadius == -1.0f); // défaut : 0,1 m (kDefaultSourceRadius)
+            CHECK(d.light(wide).sourceRadius == 0.4f);
+            (void)d.picture();
+            // Jusqu'au renderer : chaque lumière a son propre LightShadowParams, puis sa propre taille dans le bloc des ombres.
+            std::vector<float> radii;
+            for (std::size_t i = 0; i < 5; ++i)
+                radii.push_back(shadows->lightParams(i).sourceRadius);
+            for (const float wanted : {0.05f, 0.6f, 0.4f})
+                CHECK(std::ranges::count(radii, wanted) == 1);
+            const orosmo::renderer::ShadowGpuData &data = shadows->gpuData();
+            REQUIRE(data.points.x == 2.0f);
+            const std::array<float, 2> points{data.pointFaceParams[0].w, data.pointFaceParams[6].w};
+            CHECK(std::ranges::count(points, 0.05f) == 1);
+            CHECK(std::ranges::count(points, 0.6f) == 1);
+            REQUIRE(data.atlas.z == 2.0f);
+            const std::array<float, 2> spots{data.spotSource[0].x, data.spotSource[0].y};
+            CHECK(std::ranges::count(spots, 0.4f) == 1);
+            CHECK(std::ranges::count(spots, orosmo::renderer::kDefaultSourceRadius) == 1);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
     TEST_CASE("API-40 a shape glows with setGlow or Shape::glow, drawn alone while it glows ; removeGlow gives the same picture back")
     {
         REQUIRE_GPU_ALLOWED();
@@ -510,6 +667,79 @@ TEST_SUITE("app/simple/gpu")
             d.game.detach();
             CHECK(d.application->bloom() == app::BloomMode::kOff); // the application's own again
             (void)on;
+        }
+    }
+    TEST_CASE("REN-42 areaLight and diskLight : light from a surface, one side ; size and sides ; refused values ; a shadow")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.enableShadows();
+            Entity panel{}, disk{};
+            d.steps().start = [&](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {20.0f, 1.0f, 20.0f}});
+                panel = s.areaLight({0.0f, 2.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 3.0f, 1.0f, Color::white, 2.0f, 100.0f).setName("panel");
+                disk = s.diskLight({5.0f, 2.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 0.5f, Color::white, 1.0f, 100.0f).setActive(false);
+                s.ambientLight(0.0f);
+                s.placeCamera({0.0f, 12.0f, 0.01f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto lit = d.picture();
+            dump(lit, "rect-light");
+            CHECK(channel(lit, 64, 64, 1) > 60); // under the panel
+            CHECK(channel(lit, 64, 64, 1) > channel(lit, 4, 4, 1) + 30);
+            const std::vector<ObjectInfo> list = d.scene().objects();
+            REQUIRE(list.size() == 4); // the plane, the two lights, the ambient light
+            CHECK(list[1].kind == ObjectKind::AreaLight);
+            CHECK(list[2].kind == ObjectKind::DiskLight);
+            CHECK(kindName(ObjectKind::AreaLight) == "area light");
+            CHECK(kindName(ObjectKind::DiskLight) == "disk light");
+
+            const app::LightComponent &c = d.light(panel);
+            CHECK(c.type == orosmo::renderer::LightType::kRect);
+            CHECK(c.width == doctest::Approx(3.0));
+            CHECK(c.height == doctest::Approx(1.0));
+            CHECK(c.widthAxis.x == doctest::Approx(1.0)); // facing straight down : its width along x
+            CHECK_FALSE(c.twoSided);
+            CHECK(c.castShadows);
+            CHECK(d.light(disk).type == orosmo::renderer::LightType::kDisk);
+            CHECK(d.light(disk).width == doctest::Approx(1.0)); // the diameter
+
+            // Turned up : the floor is behind it, dark ; both sides : lit again.
+            panel.setRotation({180.0f, 0.0f, 0.0f});
+            const auto behind = d.picture();
+            CHECK(channel(behind, 64, 64, 1) < 10);
+            panel.setTwoSided(true);
+            CHECK(d.light(panel).twoSided);
+            CHECK(channel(d.picture(), 64, 64, 1) > 60);
+            panel.setRotation({0.0f, 0.0f, 0.0f}).setTwoSided(false);
+
+            panel.setLightSize(6.0f, 2.0f);
+            CHECK(d.light(panel).width == doctest::Approx(6.0));
+            CHECK(d.light(panel).height == doctest::Approx(2.0));
+            const auto bigger = d.picture();
+            CHECK(channel(bigger, 64, 64, 1) > channel(lit, 64, 64, 1) + 10); // more of the sky : brighter
+            panel.setLightSize(0.0f, 1.0f).setLightSize(2.0f, std::nanf("")); // refused, logged
+            CHECK(d.light(panel).width == doctest::Approx(6.0));
+            disk.setLightSize(2.0f, 0.0f); // a disk : its diameter, the height is not read
+            CHECK(d.light(disk).width == doctest::Approx(2.0));
+            Entity sun = d.scene().sunLight({0.0f, -1.0f, 0.0f}).setActive(false);
+            sun.setLightSize(1.0f, 1.0f).setTwoSided(true); // not an area light : refused
+            CHECK(d.light(sun).width == doctest::Approx(1.0));
+            CHECK_FALSE(d.light(sun).twoSided);
+
+            // A shadow : the one of a spot light at its centre.
+            d.scene().cube({.position = {0.0f, 1.0f, 0.0f}, .size = {1.0f, 0.2f, 1.0f}, .color = Color::grey});
+            d.frames(3);
+            CHECK(d.shadowViews() >= 1);
+            panel.setActive(false);
+            d.frames(3);
+            CHECK(d.shadowViews() == 0);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
         }
     }
 }

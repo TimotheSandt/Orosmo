@@ -1,0 +1,85 @@
+name: Cache cleanup
+
+# Keeps the Actions cache well under its 10 GB (beyond it GitHub evicts the least recently used entries, which used to be
+# the vcpkg archives: 11.0 GB in 69 entries on 2026-12-11). Deletes:
+#   - when a pull request is closed or merged: every entry of its ref (refs/pull/<n>/merge) ; nothing can read them any more;
+#   - every day and on demand: the entries of closed pull requests and of deleted branches, and the entries of the former
+#     naming (ccache-* and vcpkg-archives-* keys ending with a run id, before chore/ci-vitesse), then prints the budget.
+# The entries of main, dev, the milestones and the open pull requests stay (one per key and per branch, ci.yml).
+on:
+  pull_request:
+    types: [closed]
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cache-cleanup-${{ github.event.pull_request.number || 'all' }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    name: Delete unreachable cache entries
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write          # delete caches
+      contents: read          # list branches
+      pull-requests: read     # state of the pull requests
+    steps:
+      - name: Entries of the closed pull request
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/pull/$PR/merge&per_page=100" \
+            --jq '.actions_caches[] | "\(.id) \(.size_in_bytes) \(.key)"' > entries.txt
+          while read -r id size key; do
+            echo "delete $key ($((size / 1048576)) MiB)"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id" || echo "::warning::could not delete $key"
+          done < entries.txt
+          echo "$(wc -l < entries.txt) entries of refs/pull/$PR/merge deleted"
+
+      - name: Closed pull requests, deleted branches, former keys
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | "\(.id)\t\(.size_in_bytes)\t\(.ref)\t\(.key)"' > entries.tsv
+          gh api --paginate "repos/$GITHUB_REPOSITORY/branches?per_page=100" --jq '.[].name' > branches.txt
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls?state=open&per_page=100" --jq '.[].number' > open-prs.txt
+          deleted=0; freed=0
+          while IFS="$(printf '\t')" read -r id size ref key; do
+            why=""
+            case "$ref" in
+              refs/pull/*/merge)
+                n=${ref#refs/pull/}; n=${n%/merge}
+                grep -qx "$n" open-prs.txt || why="pull request #$n closed" ;;
+              refs/heads/*)
+                grep -qxF "${ref#refs/heads/}" branches.txt || why="branch deleted" ;;
+            esac
+            if [ -z "$why" ] && echo "$key" | grep -Eq '^(ccache-.*|vcpkg-archives-.*-[0-9a-f]{64})-[0-9]{9,}$'; then why="former key (run id)"; fi
+            if [ -n "$why" ]; then
+              echo "delete $key on $ref ($((size / 1048576)) MiB): $why"
+              if gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/caches/$id"; then
+                deleted=$((deleted + 1)); freed=$((freed + size))
+              else
+                echo "::warning::could not delete $key on $ref"
+              fi
+            fi
+          done < entries.tsv
+          echo "$deleted entries deleted, $((freed / 1048576)) MiB freed"
+
+      - name: Budget (entries left, by ref)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | "\(.ref)\t\(.size_in_bytes)"' \
+            | awk -F'\t' '{s[$1]+=$2; n[$1]++; t+=$2} END {for (r in s) printf "%8.0f MiB %3d  %s\n", s[r]/1048576, n[r], r; printf "%8.0f MiB in total (limit 10240)\n", t/1048576}' \
+            | sort -rn

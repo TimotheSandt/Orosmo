@@ -22,3 +22,11 @@ picture.vu-clair img, picture.vu-chaude img { display: block; width: 100%; heigh
 @media (max-width: 900px) { .install-page { grid-template-columns: minmax(0, 1fr); } }
 .install-page h2 { font-size: var(--t-xl); margin-top: var(--s-6); }
 .install-page ul { padding-left: 1.2rem; }
+
+/* Accueil : aperçu du dernier jalon du journal de développement (JournalApercu.astro, absent de la maquette : texte à gauche,
+   comparaison avant / après à droite ; une colonne sur écran étroit). */
+.apercu-journal { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: var(--s-6) var(--s-7); align-items: center; }
+@media (max-width: 860px) { .apercu-journal { grid-template-columns: minmax(0, 1fr); } }
+.apercu-journal__liste { padding-left: 1.2rem; margin: 0 0 var(--s-4); }
+.apercu-journal__liste li + li { margin-top: .4rem; }
+.apercu-journal__image .comparaison { margin: 0; }

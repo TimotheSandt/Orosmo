@@ -1,0 +1,48 @@
+---
+title: "M3 bis · Release générique et confort de build"
+description: "La première release publiée, v0.3.1 : un paquet qui ne contient que le moteur générique, sans le terrain, et une construction plus agréable."
+jalon: M3 bis
+nom: Release générique et confort de build
+libelle: Synthèse
+ordre: 0
+etat: terminé
+debut: "2026-11-20T21:43:44-05:00"
+fin: "2026-11-21T00:36:01-05:00"
+version: v0.3.1
+maj: 2026-12-10
+enBref:
+  - "Première version publiée d'Orosmo."
+  - "Le paquet ne contient que le moteur générique : le terrain reste à part."
+  - "La compilation affiche une barre de progression et ne refait pas ce qui n'a pas changé."
+---
+
+## Dates et version
+
+Un petit jalon entre M3 et M4, du 20 au 21 novembre 2026, entré dans `main` par la PR #9. Version `v0.3.1`, la première
+release publiée (décision A35).
+
+## Ce que le jalon a apporté
+
+- **Un paquet générique** : `orosmo-pkg-<plateforme>.zip` ne contient plus le terrain (`world`, `TerrainRenderer`, leurs
+  shaders et leurs exemples), gardé dans le dépôt pour les démos internes (décision A34) ; `make e2e-init` le vérifie.
+- **Un projet de départ générique** : `orosmo init` crée une fenêtre, le RHI, un cube éclairé et une interface `.cui` ;
+  l'exemple `minimal` n'utilise plus que `orosmo::core`.
+- **Un nouveau jalon au plan** : M11, système de modules et d'addons (MOD-01 à MOD-04).
+- **Une construction plus agréable** : barre de progression de `make` dans un terminal ; la démo n'est plus recompilée pour
+  rien.
+- **Une CI plus rapide** : plus de double exécution pour une PR, compilations gardées (ccache), tests compilés en parallèle.
+
+## En chiffres
+
+- 421 cas de test sur 421, et autant sous ASan + UBSan, sans signalement.
+- 11 tests Python ; image de la démo identique à la référence.
+
+## Limites à la fin du jalon
+
+- Windows et macOS : la partie PowerShell de `make dist` n'a jamais tourné (G126).
+- Barre de progression vérifiée sous Linux seulement (G127).
+
+## Pour aller plus loin
+
+- Notes du jalon : [`docs/releases/M3bis.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M3bis.md).
+- Documentation : [premier projet](/demarrer/premier-projet/), [construction](/reference/construction/).

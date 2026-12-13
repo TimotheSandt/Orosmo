@@ -2,6 +2,8 @@
 // REN-04 : remplissage des clusters du forward+ (ForwardPlusLighting, passe « forwardplus.clusters »). Un fil par cluster : boîte
 // englobante du cluster en espace de vue, puis test sphère (portée de la lumière, lights.glsl) contre boîte pour chaque lumière, dans
 // l'ordre du tampon (même ordre de sommation que le forward : même image). Ambiantes et directionnelles touchent tous les clusters.
+// Lumières de surface (REN-42) : sphère (portée + demi-diagonale) contre boîte, puis, à une face, demi-espace devant la surface
+// (référence CPU : areaLightTouchesBox, area_light.hpp).
 // Groupe 0 : celui de l'image (lumières 1, FrameData 2, grille 3, listes 4).
 
 #define OROSMO_CLUSTER_ACCESS
@@ -70,6 +72,21 @@ void main()
             vec3 p = (frame.view * vec4(l.position - offset, 1.0)).xyz;
             vec3 d = p - clamp(p, lo, hi);
             touches = range > 0.0 && dot(d, d) <= range * range;
+        }
+        else if (type == 5 || type == 6)
+        {
+            LightStruct l = lights.lights[i];
+            float range = lightRange(l.color, l.strength, l.a, l.b);
+            float reach = range + length(vec2(l.halfWidth, l.halfHeight));
+            vec3 p = (frame.view * vec4(l.position - offset, 1.0)).xyz;
+            vec3 d = p - clamp(p, lo, hi);
+            touches = range > 0.0 && dot(d, d) <= reach * reach;
+            if (touches && l.twoSided < 0.5)
+            {
+                vec3 n = mat3(frame.view) * l.direction;
+                vec3 far = vec3(n.x > 0.0 ? hi.x : lo.x, n.y > 0.0 ? hi.y : lo.y, n.z > 0.0 ? hi.z : lo.z);
+                touches = dot(n, far - p) > 0.0;
+            }
         }
         if (touches)
         {

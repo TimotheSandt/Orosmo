@@ -1,0 +1,85 @@
+#version 450
+// M10 L6 (REN-15) : préfiltrage d'une sonde de reflet (GiFeature) : un niveau de la carte octaédrique d'une couche, depuis les six
+// faces capturées (une ligne de l'atlas de capture, avec ses mips). Rugosité 0 : lecture directe ; sinon échantillonnage
+// d'importance GGX avec v = n = r, niveau de mip choisi par l'angle solide de l'échantillon (comme ibl_prefilter.comp).
+
+#include "../include/orosmo/math.glsl"
+#include "../include/orosmo/pbr.glsl"
+#include "gi_common.glsl"
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D captureAtlas;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2DArray destination;
+layout(set = 0, binding = 2, std140) uniform FilterBlock
+{
+    vec4 params; // x : rugosité, y : côté du niveau, z : échantillons, w : côté d'une face de capture
+    vec4 atlas;  // x : couche de destination, y : 1 / largeur de l'atlas, z : 1 / hauteur, w : angle solide d'un texel de capture
+} pf;
+
+vec2 hammersley(uint i, uint count) { return vec2((float(i) + 0.5) / float(count), float(bitfieldReverse(i)) * 2.3283064365386963e-10); }
+
+vec3 importanceSampleGGX(vec2 xi, vec3 n, float alpha)
+{
+    float phi = 2.0 * kPi * xi.x;
+    float cosTheta = sqrt((1.0 - xi.y) / (1.0 + (alpha * alpha - 1.0) * xi.y));
+    float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
+    vec3 up = abs(n.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0);
+    vec3 tx = normalize(cross(up, n));
+    vec3 ty = cross(n, tx);
+    return normalize(tx * (sinTheta * cos(phi)) + ty * (sinTheta * sin(phi)) + n * cosTheta);
+}
+
+// Radiance capturée dans la direction `d`, filtrée au niveau `lod` (bilinéaire dans la face, sans déborder sur la voisine).
+vec3 captured(vec3 d, float lod)
+{
+    float size = pf.params.w;
+    int face;
+    vec2 texel;
+    giCaptureFaceOf(d, size, face, texel);
+    float levelSize = max(size / exp2(floor(lod)), 1.0);
+    float margin = 0.5 * size / levelSize;
+    texel = clamp(texel, vec2(margin), vec2(size - margin));
+    vec2 uv = (vec2(float(face) * size, 0.0) + texel) * pf.atlas.yz;
+    return textureLod(captureAtlas, uv, lod).rgb;
+}
+
+void main()
+{
+    const uint size = uint(pf.params.y);
+    const uvec2 id = gl_GlobalInvocationID.xy;
+    if (id.x >= size || id.y >= size)
+    {
+        return;
+    }
+    const vec3 n = octDecode((vec2(id) + 0.5) / float(size));
+    const float roughness = pf.params.x;
+    vec3 color = vec3(0.0);
+    if (roughness <= 0.0)
+    {
+        color = captured(n, 0.0);
+    }
+    else
+    {
+        const float alpha = max(roughness * roughness, 0.002);
+        const uint count = uint(pf.params.z);
+        float weight = 0.0;
+        for (uint i = 0u; i < count; i++)
+        {
+            vec3 h = importanceSampleGGX(hammersley(i, count), n, alpha);
+            float nDotH = saturate(dot(n, h));
+            vec3 l = 2.0 * nDotH * h - n;
+            float nDotL = dot(n, l);
+            if (nDotL > 0.0)
+            {
+                float pdf = distributionGGX(nDotH, alpha) * 0.25;
+                float sampleSolidAngle = 1.0 / (float(count) * pdf + 1e-6);
+                float lod = max(0.5 * log2(sampleSolidAngle / pf.atlas.w) + 1.0, 0.0);
+                color += captured(l, lod) * nDotL;
+                weight += nDotL;
+            }
+        }
+        color = weight > 0.0 ? color / weight : vec3(0.0);
+    }
+    imageStore(destination, ivec3(id, int(pf.atlas.x)), vec4(color, 1.0));
+}

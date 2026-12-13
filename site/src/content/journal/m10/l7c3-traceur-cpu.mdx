@@ -1,0 +1,40 @@
+---
+title: "M10 · L7c-3 : un traceur de rayons pour les lightmaps"
+description: "Sous-lot 3 des lightmaps du jalon M10 : une BVH et un traceur de rayons sur le processeur calculent la lumière directe de chaque point, avec les mêmes octets sur toutes les plateformes."
+jalon: M10
+lot: L7c-3
+libelle: "L7c-3 · Traceur de rayons CPU"
+ordre: 7.33
+etat: fusionné
+maj: 2026-12-10
+---
+
+Lot fusionné dans `milestone/M10` le 2026-12-10 (PR #95). C'est le troisième des sept sous-lots des lightmaps (décision de
+l'auteur, A138) : il ne s'affiche pas encore, il prépare le calcul.
+
+## Ce qui change
+
+Orosmo sait maintenant lancer des rayons sur le processeur (*CPU path tracer*) pour précalculer l'éclairage. Les triangles de
+la scène sont rangés dans une *BVH* (*bounding volume hierarchy*), un arbre de boîtes englobantes construit selon l'heuristique
+SAH (*surface area heuristic*). Sur une scène de 4 800 triangles, la BVH se construit en 3 ms, et un seul cœur trace environ
+2 millions de rayons par seconde, un peu plus pour un simple test d'ombre.
+
+Chaque point reçoit la lumière directe de tous les types de lampes : ponctuelle, projecteur, soleil, rectangle, disque, plus
+le ciel. Les ombres sont douces selon la taille de la source : sous un panneau lumineux, la pénombre d'une boîte mesure 0,78 m,
+pour 0,80 m prévus par la géométrie. Hors de la pénombre, la valeur est exacte, sans bruit.
+
+## Les mêmes octets partout
+
+Le calcul donne exactement les mêmes octets avec 1 ou 8 threads, et doit les donner sur toutes les plateformes (règle 9 du
+projet). Pour cela, il n'appelle aucune fonction trigonométrique de la bibliothèque C, et son hasard est un hachage (*PCG
+hash*) de la graine, du point et de l'échantillon, qu'un futur traceur GPU pourra refaire à l'identique.
+
+La CI l'a d'ailleurs vérifié de près : sur macOS arm64, la somme de contrôle du test différait de celle de Linux. Le traceur
+n'était pas en cause, le test l'était : il écrivait `vec3(hasard(), 0, hasard())`, et C++ ne fixe pas l'ordre dans lequel les
+arguments d'un appel sont évalués. GCC les tire de droite à gauche, Clang de gauche à droite : la scène de test elle-même
+changeait d'un compilateur à l'autre. Les tirages sont maintenant faits un par un, et le test fige aussi une somme des entrées
+pour distinguer tout de suite une scène différente d'un calcul différent.
+
+## La suite
+
+Les rebonds de la lumière (L7c-4), puis le débruitage (L7c-5), le rendu des lightmaps (L7c-6) et l'API (L7c-7).

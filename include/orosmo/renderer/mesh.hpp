@@ -36,6 +36,10 @@ struct MeshData
     std::string name = "mesh";
     // Usages en plus du tampon de sommets (ex. kStorage : écrit par un compute, skinning ANIM-01).
     rhi::BufferUsage extraVertexUsage = rhi::BufferUsage::kNone;
+    // M10 L7c-1 : UV2 des lightmaps (TEXCOORD_1), 2 flottants par sommet, dans un SECOND flux de sommets (tampon à part, liaison
+    // `Mesh::kLightmapUvBinding`, emplacement `Mesh::kLightmapUvLocation`) : la disposition de `vertices` ne change pas. Vide :
+    // aucune UV2 (défaut).
+    std::vector<float> lightmapUvs;
 };
 
 // Texture liée au groupe 1 du maillage : handles non possédés (leur propriétaire doit les garder vivants).
@@ -81,6 +85,12 @@ class Mesh
     // du programme par défaut de l'InstanceRenderer ; ex. la variante instanciée réceptrice d'ombres. Nul : le défaut.
     void setInstancedProgram(std::shared_ptr<ShaderProgram> program) { instancedProgram_ = std::move(program); }
     const std::shared_ptr<ShaderProgram> &instancedProgram() const noexcept { return instancedProgram_; }
+    // M10 L7c-6 : programme de ses dessins AVEC lightmap (`setLightmap`, UV2 et `LightmapFeature` chargé), compilé avec
+    // `SceneRenderer::lightmapShaderDefines()` (il lit l'UV2 à l'emplacement 11 et la liaison 11 du groupe 0), à la place du
+    // programme imposé par `setProgram`, qui sert aux dessins sans lightmap. Sans lui, un maillage au programme imposé ne lit pas
+    // de lightmap ; un maillage sans programme imposé n'en a pas besoin (variante résolue au dessin). Nul : aucun.
+    void setLightmapProgram(std::shared_ptr<ShaderProgram> program) { lightmapProgram_ = std::move(program); }
+    const std::shared_ptr<ShaderProgram> &lightmapProgram() const noexcept { return lightmapProgram_; }
     // A75.5 : matériau PBR partagé, gardé vivant par le maillage. Son groupe 1 (`PbrMaterial::group`, suivi même après
     // `PbrMaterial::rebuild`) remplace les textures et le groupe donné par `setMaterialGroup` ; sa variante choisit le programme
     // au dessin (sauf programme imposé par `setProgram`). Règle aussi les faces éliminées (A75.15 : kBack, kNone si le matériau est
@@ -155,6 +165,27 @@ class Mesh
     // instanciés et les foules n'en ont pas (lueur nulle). Valeur non finie ou négative : 0 ; au-delà de 65504 : 65504.
     void setGlow(const glm::vec4 &glow) noexcept;
     const glm::vec4 &glow() const noexcept { return glow_; }
+    // M10 L3 : rugosité et métal écrits dans l'AOV `Aov::kMaterial` (lu par les réflexions écran, `SsrFeature`) par les
+    // programmes par défaut (mesh.frag), qui n'ont pas de matériau PBR : sans appel, (0,5 ; 0) comme avant. Bornés à [0, 1]
+    // (non fini : 0), quantifiés sur 8 bits ; voyagent dans le bloc du modèle (`info.y` : bit 1 « réglé », rugosité bits 8 à 15,
+    // métal bits 16 à 23) et peuvent changer entre deux `drawMesh` d'un maillage partagé. Sans effet sur l'éclairage de mesh.frag
+    // ni sur un matériau PBR (mesh_pbr.frag écrit les siens). `clearSurface` revient à (0,5 ; 0).
+    void setSurface(float roughness, float metallic) noexcept;
+    void clearSurface() noexcept;
+    bool hasSurface() const noexcept { return surfaceBits_ != 0; }
+    // Valeurs envoyées (quantifiées) ; (0,5 ; 0) sans `setSurface`.
+    glm::vec2 surface() const noexcept;
+    // M10 L7c-6 : lightmap du dessin (`LightmapObject` de lightmap.hpp) : page du tableau de textures de `LightmapFeature` et
+    // `scaleOffset` (UV de la page = UV2 × xy + zw). Voyage dans le bloc du modèle (page + 1 dans les bits 24 à 31 de `info.y`,
+    // 0 : pas de lightmap ; `lightmapScaleOffset`) : un maillage partagé peut la changer entre deux `drawMesh`. Lue seulement par
+    // un programme compilé avec `OROSMO_LIGHTMAP`, pour un maillage qui a des UV2 (`hasLightmapUvs`) ; sinon sans effet. Page
+    // au-delà de `kMaxLightmapPages - 1` ou `scaleOffset` non fini : pas de lightmap (`clearLightmap`).
+    static constexpr std::uint32_t kMaxLightmapPages = 255;
+    void setLightmap(std::uint32_t page, const glm::vec4 &scaleOffset) noexcept;
+    void clearLightmap() noexcept;
+    bool hasLightmap() const noexcept { return lightmapPage_ != 0; }
+    std::uint32_t lightmapPage() const noexcept { return lightmapPage_ == 0 ? 0 : lightmapPage_ - 1; } // 0 aussi sans lightmap
+    const glm::vec4 &lightmapScaleOffset() const noexcept { return lightmapScaleOffset_; }
     // Matériau vu des AOV (REN-41) : mode de fusion (appliqué au pipeline : mélange sur la couleur, profondeur non écrite pour les
     // transparents) et AOV demandés explicitement ; un transparent n'écrit AUCUN AOV par défaut.
     void setAovMaterial(const AovMaterial &material) noexcept { aovMaterial_ = material; }
@@ -169,6 +200,9 @@ class Mesh
     // API-26 : boîte des positions des sommets (attribut 0, dans le repère du maillage), calculée par `create` ; vide (non `valid`)
     // quand l'attribut 0 a moins de trois composantes. Sert au rejet des casters instanciés par vue d'ombre.
     const Aabb &localBounds() const noexcept { return localBounds_; }
+    // M10 L5 (REN-43) : aire des triangles (attribut 0, repère du maillage), calculée par `create` (liste de triangles, indexée ou
+    // non) ; 0 quand l'attribut 0 a moins de trois composantes. Donne l'intensité de la lumière d'un objet lumineux (glow_light.hpp).
+    float localArea() const noexcept { return localArea_; }
     const std::shared_ptr<ShaderProgram> &program() const noexcept { return program_; }
     std::uint32_t indexCount() const noexcept { return indexCount_; }
     std::uint32_t instanceCount() const noexcept { return instanceCount_; }
@@ -178,11 +212,23 @@ class Mesh
     rhi::BufferHandle vertexBuffer() const noexcept { return vertexBuffer_.handle(); }
     std::uint64_t vertexBufferSize() const noexcept { return vertexBuffer_.size(); } // octets (copie dans un pool, REN-29)
     rhi::BufferHandle instanceBuffer() const noexcept { return instanceBuffer_.handle(); }
+    // M10 L7c-1 : second flux de sommets des UV2 (`MeshData::lightmapUvs`), à part de `vertexBuffers()` / `vertexAttributes()`
+    // (qui ne le décrivent pas : les dessins qui ne lisent pas l'UV2 ne changent pas). Un programme compilé avec `OROSMO_LIGHTMAP`
+    // le lit à l'emplacement 11 ; le dessin ajoute alors `lightmapUvLayout()` et `lightmapUvAttribute()` à son état et lie le tampon
+    // à la liaison 2 (`SceneRenderer`). L'instanciation garde la liaison 1.
+    static constexpr std::uint32_t kLightmapUvBinding = 2;
+    static constexpr std::uint32_t kLightmapUvLocation = 11;
+    static rhi::VertexBufferLayout lightmapUvLayout() noexcept;
+    static rhi::VertexAttribute lightmapUvAttribute() noexcept;
+    bool hasLightmapUvs() const noexcept { return lightmapUvBuffer_.valid(); }
+    rhi::BufferHandle lightmapUvBuffer() const noexcept { return lightmapUvBuffer_.handle(); }
     rhi::BufferHandle indexBuffer() const noexcept { return indexBuffer_.handle(); }
     rhi::BindGroupHandle modelGroup() const noexcept { return modelGroup_; }
     // Bloc ModelBlock (std140, `kModelBlockSize` octets) du dernier `prepareTransform` / `uploadTransform` : copié par chaque dessin dans sa
     // propre tranche (`SceneRenderer::recordModelSlice`), pour qu'un maillage dessiné deux fois dans l'image garde les deux poses.
-    static constexpr std::size_t kModelBlockSize = 208;
+    static constexpr std::size_t kModelBlockSize = 224; // 208 avant M10 L7c-6 (`lightmapScaleOffset`)
+    // Mot d'information du bloc (`uvec4 info` : objet, réception des ombres, surface, lueur), après les trois mat4 (M10 L6b).
+    static constexpr std::size_t kModelBlockInfoOffset = 192;
     std::span<const std::byte> modelBlock() const noexcept { return modelBlock_; }
     // Groupe 1 du dessin : celui du matériau (`setMaterial`) s'il y en a un, sinon les textures ou le groupe donné.
     rhi::BindGroupHandle textureGroup() const noexcept;
@@ -195,6 +241,7 @@ class Mesh
     GpuBuffer vertexBuffer_;
     GpuBuffer indexBuffer_;
     GpuBuffer instanceBuffer_;
+    GpuBuffer lightmapUvBuffer_; // M10 L7c-1
     GpuBuffer modelBuffer_;
     rhi::BindGroupHandle modelGroup_;
     rhi::BindGroupHandle textureGroup_;
@@ -206,7 +253,9 @@ class Mesh
     std::uint32_t instanceCount_ = 1;
     std::shared_ptr<ShaderProgram> program_;
     std::shared_ptr<ShaderProgram> instancedProgram_;
+    std::shared_ptr<ShaderProgram> lightmapProgram_; // M10 L7c-6
     Aabb localBounds_ = Aabb::empty();
+    float localArea_ = 0.0f; // M10 L5
     std::shared_ptr<PbrMaterial> material_;
     std::vector<std::byte> pushConstants_;
     glm::vec3 position_{0.0f};
@@ -236,6 +285,9 @@ class Mesh
     bool receivesShadows_ = true;
     glm::vec4 glow_{0.0f};            // API-40
     std::array<std::uint32_t, 2> glowPacked_{}; // `info.z`, `info.w` du bloc du modèle
+    std::uint32_t surfaceBits_ = 0;   // M10 L3 : bits de `info.y` (0 : non réglé)
+    std::uint32_t lightmapPage_ = 0;  // M10 L7c-6 : page + 1 (0 : pas de lightmap), bits 24 à 31 de `info.y`
+    glm::vec4 lightmapScaleOffset_{1.0f, 1.0f, 0.0f, 0.0f};
     AovMaterial aovMaterial_;
     std::array<std::byte, kModelBlockSize> modelBlock_{};
 };

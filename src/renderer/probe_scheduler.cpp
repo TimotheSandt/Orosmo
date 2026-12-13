@@ -1,0 +1,293 @@
+// M10 L6b (REN-15) : ordonnanceur des captures des sondes (voir probe_scheduler.hpp). Aucune horloge ni hasard : mêmes positions de
+// caméra, mêmes sondes choisies (égalités départagées par l'indice).
+#include "orosmo/renderer/probe_scheduler.hpp"
+
+#include <algorithm>
+#include <cmath>
+
+namespace orosmo::renderer
+{
+
+void ProbeScheduler::reset(std::span<const glm::vec3> positions)
+{
+    positions_.assign(positions.begin(), positions.end());
+    const std::size_t n = positions_.size();
+    ages_.assign(n, 0);
+    passes_.assign(n, 0);
+    chosen_.assign(n, 0);
+    scores_.assign(n, 0.0f);
+    cursor_ = 0;
+    pending_ = static_cast<std::uint32_t>(n);
+    lastLargestGap_ = 0;
+    active_ = n > 0;
+    restartPasses_ = false;
+    fresh_ = false;
+}
+
+void ProbeScheduler::clear() noexcept
+{
+    positions_.clear();
+    ages_.clear();
+    passes_.clear();
+    chosen_.clear();
+    scores_.clear();
+    cursor_ = 0;
+    pending_ = 0;
+    lastLargestGap_ = 0;
+    active_ = false;
+    restartPasses_ = false;
+    fresh_ = false;
+}
+
+void ProbeScheduler::wake() noexcept
+{
+    if (positions_.empty())
+    {
+        return;
+    }
+    if (!active_)
+    {
+        // Endormi : rien n'a été capturé depuis la fin de la phase, l'âge repart de zéro pour toutes.
+        active_ = true;
+        fresh_ = true;
+        return;
+    }
+    restartPasses_ = true;
+}
+
+void ProbeScheduler::restart() noexcept
+{
+    cursor_ = 0;
+    if (!positions_.empty())
+    {
+        active_ = true;
+        fresh_ = true;
+    }
+}
+
+std::uint32_t ProbeScheduler::effectiveMaxAge(const ProbeScheduleSettings &settings, std::uint32_t probeCount) noexcept
+{
+    const std::uint32_t n = std::max(1u, std::min(settings.budget, probeCount));
+    const std::uint32_t sweep = (probeCount + n - 1) / n;
+    return std::max({std::min(settings.maxProbeAge, kMaxProbeAgeLimit), sweep, 1u});
+}
+
+std::uint32_t ProbeScheduler::convergencePassesFor(std::uint32_t convergencePasses, float hysteresis) noexcept
+{
+    if (convergencePasses > 0)
+    {
+        return convergencePasses;
+    }
+    // Chaque capture garde `hysteresis` de l'ancienne valeur et ajoute un rebond pris dans la grille : l'écart au point fixe se
+    // réduit d'environ c = h + (1 - h) × albédo moyen par passage. Albédo moyen supposé 0,5 : c = (1 + h) / 2 ; passages pour que
+    // l'écart tombe sous 1/256 du changement (un niveau d'une image 8 bits). h = 0,85 : 72 ; h = 0,5 : 20 ; h = 0 : 8.
+    const double h = std::clamp(static_cast<double>(hysteresis), 0.0, 0.99);
+    const double c = 0.5 * (1.0 + h);
+    const double passes = std::ceil(std::log(1.0 / 256.0) / std::log(c));
+    return static_cast<std::uint32_t>(std::clamp(passes, 1.0, 1000.0));
+}
+
+void ProbeScheduler::select(const ProbeScheduleSettings &settings, const ProbeScheduleView &view, std::vector<std::uint32_t> &out)
+{
+    out.clear();
+    lastLargestGap_ = 0;
+    const auto count = static_cast<std::uint32_t>(positions_.size());
+    if (count == 0 || !active_)
+    {
+        return;
+    }
+    const bool converging = settings.mode == GiUpdateMode::kOnChange;
+    const std::uint32_t target = std::max(1u, settings.convergencePasses);
+    if (fresh_)
+    {
+        std::ranges::fill(ages_, 0u);
+        std::ranges::fill(passes_, 0u);
+        fresh_ = false;
+        restartPasses_ = false;
+    }
+    if (restartPasses_)
+    {
+        // Relance : une sonde déjà convergée était à jour pour l'état d'avant, son âge repart de zéro (ce qui garde les échéances
+        // tenables) ; une sonde encore en attente garde le sien.
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            if (passes_[i] >= target)
+            {
+                ages_[i] = 0;
+            }
+            passes_[i] = 0;
+        }
+        restartPasses_ = false;
+    }
+    const std::uint32_t n = std::max(1u, std::min(settings.budget, count));
+    if (settings.prioritizeCamera)
+    {
+        selectByCamera(settings, n, converging, view, out);
+    }
+    else
+    {
+        selectSequential(n, converging, out);
+    }
+
+    std::ranges::fill(chosen_, std::uint8_t{0});
+    for (const std::uint32_t i : out)
+    {
+        chosen_[i] = 1;
+        lastLargestGap_ = std::max(lastLargestGap_, ages_[i] + 1);
+        passes_[i] = passes_[i] < target ? passes_[i] + 1 : passes_[i];
+    }
+    std::uint32_t pending = 0;
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        ages_[i] = chosen_[i] != 0 ? 0u : ages_[i] + 1;
+        pending += passes_[i] < target ? 1u : 0u;
+    }
+    pending_ = converging ? pending : count;
+    if (converging && pending == 0)
+    {
+        active_ = false; // convergé : plus rien à capturer jusqu'au prochain changement
+    }
+}
+
+void ProbeScheduler::selectSequential(std::uint32_t n, bool converging, std::vector<std::uint32_t> &out)
+{
+    (void)converging; // tour à tour : chaque sonde reçoit autant de passages que les autres (à un près), toutes finissent ensemble
+    const auto count = static_cast<std::uint32_t>(positions_.size());
+    for (std::uint32_t k = 0; k < n; ++k)
+    {
+        out.push_back((cursor_ + k) % count);
+    }
+    cursor_ = (cursor_ + n) % count;
+}
+
+void ProbeScheduler::selectByCamera(const ProbeScheduleSettings &settings, std::uint32_t n, bool converging, const ProbeScheduleView &view,
+                                    std::vector<std::uint32_t> &out)
+{
+    const auto count = static_cast<std::uint32_t>(positions_.size());
+    const std::uint32_t target = std::max(1u, settings.convergencePasses);
+    const std::uint32_t maxAge = effectiveMaxAge(settings, count);
+    const auto pending = [&](std::uint32_t i) { return !converging || passes_[i] < target; };
+
+    // Score : (âge + 1) / (1 + distance en cellules)², distance doublée derrière la caméra.
+    const float unit = view.unit > 0.0f ? view.unit : 1.0f;
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        const glm::vec3 toProbe = positions_[i] - view.position;
+        float distance = glm::length(toProbe) / unit;
+        if (glm::dot(toProbe, view.forward) < 0.0f)
+        {
+            distance *= 2.0f;
+        }
+        const float falloff = 1.0f + distance;
+        scores_[i] = static_cast<float>(ages_[i] + 1) / (falloff * falloff);
+    }
+    const auto better = [&](std::uint32_t a, std::uint32_t b) { return scores_[a] != scores_[b] ? scores_[a] > scores_[b] : a < b; };
+    // Échéance d'une sonde en attente : images (celle-ci comprise) avant qu'elle ne dépasse l'âge maximum (1 : maintenant). Au-delà
+    // de `horizon`, (k - 1) × n >= sondes : une échéance aussi lointaine n'oblige jamais à rien ; elles partagent la dernière case
+    // (tampon et boucle bornés par le nombre de sondes, pas par maxProbeAge).
+    const std::uint32_t horizon = std::min(maxAge, (count + n - 1) / n + 1);
+    const auto deadline = [&](std::uint32_t i) { return std::min(ages_[i] < maxAge ? maxAge - ages_[i] : 1u, horizon); };
+
+    // 1. Échéances (EDF) : m = max_k (C(k) - (k - 1) × n), C(k) = sondes en attente d'échéance <= k. Prendre maintenant les m plus
+    //    pressées garde, pour l'image suivante, C(k) <= k × n pour tout k : aucune échéance ne sera manquée.
+    buckets_.resize(std::size_t{horizon} + 1); // capacité gardée d'une image à l'autre
+    std::ranges::fill(buckets_, 0u);
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        if (pending(i))
+        {
+            ++buckets_[deadline(i)];
+        }
+    }
+    std::uint32_t mandatory = 0;
+    std::uint32_t threshold = 0; // plus petite échéance k telle que C(k) >= mandatory
+    {
+        std::uint64_t cumulative = 0;
+        for (std::uint32_t k = 1; k <= horizon; ++k)
+        {
+            cumulative += buckets_[k];
+            const std::uint64_t allowed = std::uint64_t{k - 1} * n;
+            if (cumulative > allowed)
+            {
+                mandatory = std::max(mandatory, static_cast<std::uint32_t>(std::min<std::uint64_t>(cumulative - allowed, n)));
+            }
+        }
+        cumulative = 0;
+        for (std::uint32_t k = 1; k <= horizon && mandatory > 0; ++k)
+        {
+            cumulative += buckets_[k];
+            if (cumulative >= mandatory)
+            {
+                threshold = k;
+                break;
+            }
+        }
+    }
+    std::ranges::fill(chosen_, std::uint8_t{0});
+    const auto take = [&](std::uint32_t i)
+    {
+        out.push_back(i);
+        chosen_[i] = 1;
+    };
+    // Plus pressées que le seuil : toutes ; au seuil : les meilleurs scores.
+    candidates_.clear();
+    for (std::uint32_t i = 0; i < count && mandatory > 0; ++i)
+    {
+        if (!pending(i))
+        {
+            continue;
+        }
+        const std::uint32_t d = deadline(i);
+        if (d < threshold)
+        {
+            take(i);
+        }
+        else if (d == threshold)
+        {
+            candidates_.push_back(i);
+        }
+    }
+    const auto takeBest = [&](std::uint32_t wanted)
+    {
+        const auto k = std::min<std::size_t>(wanted, candidates_.size());
+        std::partial_sort(candidates_.begin(), candidates_.begin() + static_cast<std::ptrdiff_t>(k), candidates_.end(), better);
+        for (std::size_t j = 0; j < k; ++j)
+        {
+            take(candidates_[j]);
+        }
+    };
+    if (mandatory > out.size())
+    {
+        takeBest(mandatory - static_cast<std::uint32_t>(out.size()));
+    }
+
+    // 2. Le reste du budget : les sondes en attente de meilleur score (proches de la caméra, devant elle, anciennes).
+    candidates_.clear();
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        if (chosen_[i] == 0 && pending(i))
+        {
+            candidates_.push_back(i);
+        }
+    }
+    if (out.size() < n)
+    {
+        takeBest(n - static_cast<std::uint32_t>(out.size()));
+    }
+    // 3. kOnChange : lot complété par des sondes déjà convergées (même taille de lot pendant toute la phase : le graphe de passes
+    //    n'est pas reconstruit ; une capture de plus ne fait que converger davantage).
+    if (out.size() < n)
+    {
+        candidates_.clear();
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            if (chosen_[i] == 0)
+            {
+                candidates_.push_back(i);
+            }
+        }
+        takeBest(n - static_cast<std::uint32_t>(out.size()));
+    }
+}
+
+} // namespace orosmo::renderer

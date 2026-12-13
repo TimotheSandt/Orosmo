@@ -1,0 +1,54 @@
+---
+title: "M1 bis · Remise en ordre des couches"
+description: "Aucune fonction nouvelle : les dépendances entre modules remises dans le bon sens, pour que le RHI de M2 parte sur des couches propres."
+jalon: M1 bis
+nom: Remise en ordre des couches
+libelle: Synthèse
+ordre: 0
+etat: terminé
+debut: "2026-11-17T21:14:57-05:00"
+fin: "2026-11-18T06:35:44+01:00"
+version: v0.1.0
+maj: 2026-12-10
+enBref:
+  - "Rien de visible à l'usage : le moteur se comporte comme avant."
+  - "Chaque partie du moteur ne dépend plus que de celles d'en dessous."
+  - "Les appels propres au système d'exploitation sont rangés au même endroit."
+---
+
+## Dates et version
+
+Du 17 au 18 novembre 2026, entré dans `main` par la PR #6. La version `v0.1.0` (« M1 + M1 bis ») est posée à la fin de ce
+jalon.
+
+## Ce que le jalon a apporté
+
+- **Les couches dans le bon sens** : le profileur et la fenêtre n'incluent plus le RHI. Ils définissent une petite interface
+  (`IGpuTimer`, `IWindowGraphicsBinding`) que le RHI installe au démarrage.
+- **Une archive `platform`** : `core` déclare les services du système, `platform` les définit ; `<windows.h>` et `getenv`
+  sortent de `core`.
+- **Les en-têtes autonomes** : le dernier en-tête qui ne compilait pas seul est corrigé.
+- **Deux noms de fichiers à la bonne casse** (G12, G13), dans des commits de déplacement séparés.
+- **La CI plus stricte** : couches et en-têtes vérifiés en mode bloquant.
+
+## En chiffres
+
+| Contrôle | Avant | Après |
+| --- | --- | --- |
+| Dépendances entre couches dans le mauvais sens | 5 | 0 |
+| En-têtes non autonomes | 1 | 0 |
+| Fichiers qui appellent une API graphique ou système hors de sa zone | 13 | 11 |
+| Cas de test | 214 | 224 (3 348 assertions), ASan + UBSan propres |
+
+Image de la démo identique à la référence (écart 0/255).
+
+## Limites à la fin du jalon
+
+- Le code système déplacé n'a été compilé que sous Linux (G61) ; Windows et macOS par la CI.
+- Un seul changement de comportement, voulu : une variable `XDG_DATA_HOME` vide compte comme absente (G62).
+- 11 fichiers appellent encore GLFW ou `<windows.h>` hors de leur zone : ils migrent en M2 (G63).
+
+## Pour aller plus loin
+
+- Note du jalon : [`docs/releases/M1bis.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M1bis.md).
+- Documentation : [couches du moteur](/interne/couches/).

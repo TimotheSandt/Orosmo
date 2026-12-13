@@ -226,13 +226,15 @@ class Random
 };
 
 // A shape to create : `cube({.position = {0, 1, 0}, .color = Color::red})`.
-// API-40 : light an object gives off itself (emission), its colour times `strength` : `{Color::orange, 4.0f}`. It does not light
-// the other objects (that needs global illumination, not in the engine yet). Strength 0 : no glow. With the bloom of the game
-// (`Game::setBloom`, Auto by default), what glows brighter than white gets a halo.
+// API-40 : light an object gives off itself (emission), its colour times `strength` : `{Color::orange, 4.0f}`. Strength 0 : no
+// glow. With the bloom of the game (`Game::setBloom`, Auto by default), what glows brighter than white gets a halo.
+// M10 L5 : `emissiveLighting` true (`{Color::orange, 4.0f, true}`) : the glow lights the other objects too, as
+// `Entity::setEmissiveLighting`.
 struct Glow
 {
     Color color = Color::white;
     float strength = 0.0f;
+    bool emissiveLighting = false;
 };
 
 struct Shape
@@ -243,6 +245,10 @@ struct Shape
     // An image (PNG, JPEG, KTX2) laid on the shape ; `color` tints it. Relative paths : from the program, then its resources.
     std::string texture{}; // a default initializer : `{.color = ...}` alone must not warn
     Glow glow{};           // API-40 : `cube({.glow = {Color::yellow, 3.0f}})` ; see `Entity::setGlow`
+    // M10 L3 : surface of the material, with `Game::enableReflections` : `roughness` 0 a mirror to 1 matte, `metallic` 0 to 1 a
+    // metal (the reflection takes its colour). Not set : the default material's. See `Entity::setRoughness`.
+    std::optional<float> roughness{};
+    std::optional<float> metallic{};
     // API-42 : instead, an image of the GPU (`gpuImage`, written by a compute program) : what the program writes is shown, without
     // the CPU. Wins over `texture`. A swap of the image (`swap(a, b)`) is followed.
     GpuImage image{};
@@ -265,6 +271,12 @@ struct ModelDesc
 {
     Vec3 position{0.0f};
     Vec3 scale{1.0f};
+    // M10 L7c-8 : Unity's Generate Lightmap UVs. True : when the file is read, each of its meshes without a second set of UVs
+    // (glTF's TEXCOORD_1) gets one, unwrapped for the lightmaps (charts that do not overlap) ; a mesh that has its own keeps it.
+    // Needed for `Entity::setContributeGI` to give the model its lightmaps when its file has no such UVs. The unwrap takes time
+    // (about a second for 100 000 triangles), each time the file is read : for `model` only ; an object file asks for it itself
+    // (`"generateLightmapUvs": true`), and its compiled `.asset` keeps the UVs. Without effect on an animated model.
+    bool generateLightmapUvs = false;
 };
 
 // Objects and groups described by files (`Scene::object`, `Scene::loadGroup`) : which files are read.
@@ -370,6 +382,52 @@ enum class Bloom : std::uint8_t
     Off, // never : what glows is still bright, without a halo
 };
 
+// M10 L3 : reflections on shiny things (`Game::enableReflections`) : what is seen in the picture is reflected by what is smooth
+// (`Shape::roughness`, `Entity::setRoughness`). The more steps, the finer and the dearer.
+enum class ReflectionQuality : std::uint8_t
+{
+    Low,    // 16 steps per ray
+    Medium, // 32
+    High,   // 64
+};
+
+// M10 L6 : light that bounces (`Game::enableGlobalIllumination`). The probes of the volume see the scene a few at a time, each
+// picture : the more probes per picture and the finer their views, the faster the light follows what moves, and the dearer.
+enum class GlobalIlluminationQuality : std::uint8_t
+{
+    Low,    // 4 probes per picture, views of 8 × 8 pixels
+    Medium, // 8 probes, 16 × 16
+    High,   // 16 probes, 16 × 16
+};
+
+// M10 L7 : what a light gives to the baked lighting (`Entity::setLightMode`, `Scene::bakedLighting`, `Game::enableBakedLighting`).
+// The names and the meaning of Unity's light modes (`Light.lightmapBakeType`) ; Unreal says Movable, Stationary and Static.
+enum class LightMode : std::uint8_t
+{
+    Realtime, // the default : lit and shadowed each picture, nothing baked (it does not light the bake)
+    Mixed,    // lit and shadowed each picture ; the light it bounces off the walls is baked
+    Baked,    // everything baked (its light and what bounces) : once the baked lighting is loaded it costs nothing each picture,
+              // casts no shadow of its own (the probes see where it does not reach) and must not move
+};
+
+// M10 L7c-7 : quality of the lightmaps baked with the lighting (`Game::enableBakedLighting`), Unity's Progressive Lightmapper presets
+// (A138). `Game::lightmapSettings()` then tunes every field ; `--bake-quality low|medium|high` (and `orosmo bake --quality`) wins
+// for one bake : Preview, Medium, High.
+enum class BakedLightingQuality : std::uint8_t
+{
+    Preview, // 5 texels per metre, 16 samples, 1 bounce : a quick look
+    Medium,  // 10 texels per metre, 64 samples, 2 bounces (the default)
+    High,    // 20 texels per metre, 256 samples, 3 bounces : the final version
+};
+
+// M10 L7c-7 : what an object that contributes to the baked lighting (`Entity::setContributeGI`) reads (Unity's Receive Global
+// Illumination).
+enum class ReceiveGI : std::uint8_t
+{
+    Lightmaps,   // its own lightmap : sharp baked shadows and bounces on it (the default)
+    LightProbes, // the probes of `irradianceVolume`, as a moving object (it still hides and bounces light in the bake)
+};
+
 enum class ShadowQuality : std::uint8_t
 {
     Low,    // short range, small pictures of the shadows : weak machines
@@ -441,6 +499,7 @@ enum class GroupSetting : std::uint8_t
     Receive,        // receives shadows or not (API-24)
     Active,         // `setActive` (API-34)
     AnimationEndPose, // `setAnimationEndPose` (API-41)
+    ContributeGI,     // `setContributeGI` (M10 L7c-7)
 };
 
 // API-41 : what a model shows when a clip it played once (`Scene::play`) reaches its end and it has no default animation
@@ -501,6 +560,20 @@ class Entity : public orosmo::scene::Entity
     Entity setGlow(Color color, float strength = 1.0f) const;
     // No glow of its own any more : a shape no longer glows, a model glows as its materials say (the default).
     Entity removeGlow() const;
+    // M10 L5 : true : what the object gives off (its glow, or a model's materials) lights the other objects too, as lights the
+    // engine makes for it at each picture : they follow it when it moves, changes its glow, hides or is inactive. False (the
+    // default) : it glows without lighting anything. The only setting : the lights copy its shape (a plane or a cube lights from
+    // its faces, a sphere from its centre, a model from where its glowing parts are, see `orosmo/renderer/glow_light.hpp`), their
+    // strength is the glow times the area. The object does not light itself ; the light casts no shadow and goes through the
+    // other objects. Shapes and models (else refused, logged). Many objects : at most 32 lights in all, the brightest first.
+    Entity setEmissiveLighting(bool lights = true) const;
+    bool emissiveLighting() const;
+    // M10 L3 : how much a cube, sphere or plane (without a texture) reflects what is around it, with `Game::enableReflections` :
+    // `roughness` 0 a mirror to 1 matte ; `metallic` 0 to 1 (a metal reflects in its own colour, a non-metal mostly at grazing
+    // angles). Only what is seen in the picture is reflected (see `Game::enableReflections`). Out of [0, 1] : bounded ; not a
+    // finite number : refused (logged). A model or a textured shape keeps its material's (logged).
+    Entity setRoughness(float roughness) const;
+    Entity setMetallic(float metallic) const;
 
     // ── Shadows (with `game.enableShadows()` ; without, these do nothing) ──
     // Flags : see `Shadow`. Replaces `setCastShadows`, `setStatic`, `setShadowCached` and the older `setShadow`.
@@ -509,6 +582,8 @@ class Entity : public orosmo::scene::Entity
     Entity setShadowResolution(std::uint32_t pixels) const;      // lights
     Entity setShadowResolution(ShadowResolution pixels) const;   // lights
     Entity setShadowPriority(int priority) const;                // lights
+    Entity setSourceRadius(float metres) const;                  // lights (M10 L4, `Scene::setSourceRadius`)
+    Entity setSourceAngle(float degrees) const;                  // the sun (M10 L4, `Scene::setSourceAngle`)
     Entity setShadowMaxDistance(float metres) const;             // shapes and models ; 0 : no limit
     Entity setLod(std::vector<DetailLevel> levels) const;        // models
     Entity setShadowLod(std::vector<DetailLevel> levels) const;  // shapes and models
@@ -518,6 +593,52 @@ class Entity : public orosmo::scene::Entity
     Entity setSpotAngle(float degrees) const;
     // How the edge fades : 0, a sharp edge ; 1, the light fades from the axis to the edge ; 0.2 by default. Within [0, 1].
     Entity setSpotSoftness(float softness) const;
+
+    // ── Rect and disk lights (REN-42, `Scene::areaLight`, `Scene::diskLight`) ──
+    // Its size in metres, more than 0 (else refused, logged) : a rectangle `width` × `height` ; a disk of diameter `width`
+    // (`height` is not read).
+    Entity setLightSize(float width, float height) const;
+    // True : it lights on both sides ; false (by default) : only where `direction` goes.
+    Entity setTwoSided(bool twoSided) const;
+
+    // ── Baked lighting (M10 L7, `Scene::bakedLighting`) ──
+    // Lights : what it gives to the baked lighting (see `LightMode`). Realtime by default. A Baked light keeps lighting in real
+    // time while no baked lighting is loaded. Else refused (logged).
+    Entity setLightMode(LightMode mode) const;
+    // M10 L7c-7 : lightmaps (Unity's Contribute Global Illumination, its Static flag ; Unreal's Static mobility). True : the bake
+    // (`--bake-lighting`, `orosmo bake`) sees the object : it hides and bounces the light of the Mixed and Baked lights, and it
+    // gets a lightmap, a texture of the light baked on its surface (sharp shadows, bounces, the sky), read once the scene's
+    // `bakedLighting` is loaded, instead of the probes. The object must not move afterwards (moved, its lightmap is wrong until
+    // the next bake) ; it gets `Shadow::Static` unless it chose `Shadow::Dynamic` itself. Cubes, spheres and planes, with or
+    // without a texture : each is drawn alone, with a mesh of its own that has its lightmap UVs.
+    // M10 L7c-8 : models too (`model`, an `object` whose file gives a mesh) : each of its meshes, where its node puts it, is seen
+    // by the bake with the mean colour of its material, and gets its own lightmap if it has lightmap UVs (its file's TEXCOORD_1,
+    // or `ModelDesc::generateLightmapUvs` / `"generateLightmapUvs"` of its object file) ; without them it still hides and bounces
+    // the light, and reads no lightmap (logged). Two objects of the same file get each their own. Static models only : a model
+    // with a skin or an animation is refused (logged).
+    // False (the default) : nothing baked on it ; the picture and the baked file are the ones without lightmaps.
+    Entity setContributeGI(bool contributes = true) const;
+    bool contributeGI() const;
+    // What it reads (see `ReceiveGI`) ; Lightmaps by default.
+    Entity setReceiveGI(ReceiveGI receive) const;
+    // Its texels per metre, times `scale` (Unity's Scale In Lightmap) : 2 for a sharper lightmap, 0.5 for a coarser one. More
+    // than 0, finite (else refused, logged).
+    Entity setLightmapScale(float scale) const;
+    // Its lightmap is `texels` × `texels` (Unreal's Overridden Light Map Res), whatever its size ; 0 : from its area (the default).
+    // At most 16384.
+    Entity setLightmapResolution(std::uint32_t texels) const;
+    // M10 L7d : a Baked or Mixed light that follows a known path (the same each time ; back and forth too), like Blender's Follow
+    // Path constraint or Unity's SplineAnimate. `points` : a polyline, gone along at a constant speed (in the frame of
+    // `setPosition`). The bake (`--bake-lighting`, `orosmo bake`) puts the light at `keyframes` places along it (2 to 64 :
+    // t = 0, 1 / (keyframes - 1)… 1) and writes one file each, named from `Scene::bakedLighting` (`room.oglight` : `room.k0.oglight`,
+    // `room.k1.oglight`…) ; the other lights stay where they are. In the game, `setPathPosition(t)` puts the light at t and the
+    // baked lighting is the blend of the two nearest keyframes. One per scene (another light : the path moves to it). The light
+    // is put at the start of the path. Refused (logged) : fewer than 2 points, a path of no length, keyframes out of range.
+    Entity setBakedPath(std::vector<Position> points, int keyframes = 5) const;
+    // M10 L7d : where the light is on its baked path : t from 0 (its first point) to 1 (its last), clamped. The light is put there
+    // and the baked lighting blended between the two nearest keyframes (the next picture). The same t always gives the same
+    // light, going or coming back. Ignored during the bake (the bake places the light).
+    Entity setPathPosition(float t) const;
 
     // ── Group (see `Group`) ──
     // The group of the object (an empty `Group` when it is in none).
@@ -709,6 +830,9 @@ class Group
     bool active() const; // what the group defines : false after `setActive(false)`, true otherwise (also once `unset`)
     // API-41 : `Entity::setAnimationEndPose` for every model of the group that did not set its own.
     Group setAnimationEndPose(AnimationEndPose pose) const;
+    // M10 L7c-7 : `Entity::setContributeGI` for every shape of the group that did not set its own ; a shape added later takes it.
+    // M10 L7c-8 : and for every static model of the group (an animated one is passed, without a message).
+    Group setContributeGI(bool contributes = true) const;
     // The group no longer defines this setting : the objects keep what they have now.
     Group unset(GroupSetting setting) const;
     // Shifts every object by `delta` (not the ones that hang on another object of the group : they follow it).
@@ -744,8 +868,11 @@ enum class ObjectKind : std::uint8_t
     PointLight,
     AmbientLight,
     SpotLight, // API-40 : `spotLight(...)`
+    AreaLight, // REN-42 : `areaLight(...)`
+    DiskLight, // REN-42 : `diskLight(...)`
 };
-// "cube", "sphere", "plane", "model", "file", "sun light", "point light", "ambient light", "spot light".
+// "cube", "sphere", "plane", "model", "file", "sun light", "point light", "ambient light", "spot light", "area light",
+// "disk light".
 std::string_view kindName(ObjectKind kind) noexcept;
 
 // One object of a scene, as it is now (a copy : read it again to see it change).
@@ -1629,6 +1756,12 @@ class Scene
     // API-40 : light the object gives off (`Entity::setGlow`, `Entity::removeGlow`).
     void setGlow(Entity object, Color color, float strength = 1.0f);
     void removeGlow(Entity object);
+    // M10 L5 : see `Entity::setEmissiveLighting`.
+    void setEmissiveLighting(Entity object, bool lights = true);
+    bool emissiveLightingOf(Entity object) const;
+    // M10 L3 : see `Entity::setRoughness`.
+    void setRoughness(Entity shape, float roughness);
+    void setMetallic(Entity shape, float metallic);
 
     // ── Compute shaders (API-42, orosmo/app/simple_compute.hpp) ──
     // A compute program from the game's assets (`assets/shaders/erosion.comp` : `compute("shaders/erosion.comp")`), GLSL 450 as the
@@ -1657,18 +1790,69 @@ class Scene
     // ── Lights and camera ──
     // `direction` : where the light goes (from the sun to the ground).
     Entity sunLight(Vec3 direction, Color color = Color::white, float intensity = 0.85f);
+    // REN-09 : with `game.enableShadows()` a point light casts a shadow in every direction when asked :
+    // `pointLight(...).setShadow(Shadow::Cast)` (not by default : six pictures each, up to 4 lights, the nearest first). Then
+    // `Cached`, `setShadowResolution` (each of the six), `setShadowPriority` work as for the sun.
     Entity pointLight(Vec3 position, Color color = Color::white, float intensity = 1.0f, float range = 10.0f);
     Entity ambientLight(float intensity, Color color = Color::white);
     // API-40 : a light from `position` along `direction` (where it goes), within a cone : `angleDegrees` from its axis to its edge
     // (half the opening, more than 0 and less than 180), the edge faded (`setSpotSoftness`, 0.2 by default), up to `range` metres.
     // With `game.enableShadows()` it casts a shadow, as the sun : `setShadow(Shadow::NoCast)`, `setShadowResolution`,
-    // `setShadowPriority`, `Cached` work the same (not beyond 85 degrees : its shadow is then not drawn, logged). Turning the
+    // `setShadowPriority`, `Cached` work the same (beyond 85 degrees : drawn as a point light's, REN-09). Turning the
     // object (`setRotation`, `rotate`) turns the beam.
     Entity spotLight(Vec3 position, Vec3 direction, float angleDegrees = 30.0f, Color color = Color::white, float intensity = 1.0f,
                      float range = 10.0f);
     void setSpotAngle(Entity spot, float degrees);       // `Entity::setSpotAngle`
     void setSpotSoftness(Entity spot, float softness);   // `Entity::setSpotSoftness`
+    // REN-42 : light from a surface, a rectangle `width` × `height` metres centred on `position`, lighting where `direction` goes
+    // (one side ; `setTwoSided(true)` : both), up to `range` metres from it. Its width is horizontal (along x when it faces straight
+    // up or down) ; turning the object turns it. `intensity` : a white matte wall in front of such a light filling its whole sky is
+    // lit as by a `sunLight` of the same intensity ; a smaller or farther one lights less, as much as it covers of the sky (its form
+    // factor). Shiny surfaces show its shape. With `game.enableShadows()` it casts the shadow of a spot light at its centre, 75
+    // degrees from its axis (sharper than a real one, none beyond the cone nor behind it) : `setShadow(Shadow::NoCast)` and the
+    // other light settings work the same.
+    Entity areaLight(Vec3 position, Vec3 direction, float width, float height, Color color = Color::white, float intensity = 1.0f,
+                     float range = 10.0f);
+    // The same with a disk of `radius` metres.
+    Entity diskLight(Vec3 position, Vec3 direction, float radius, Color color = Color::white, float intensity = 1.0f, float range = 10.0f);
+    void setLightSize(Entity light, float width, float height); // `Entity::setLightSize`
+    void setTwoSided(Entity light, bool twoSided);              // `Entity::setTwoSided`
+    void setLightMode(Entity light, LightMode mode);            // `Entity::setLightMode` (M10 L7)
+    // M10 L7c-7 : `Entity::setContributeGI`, `setReceiveGI`, `setLightmapScale`, `setLightmapResolution`, `contributeGI`.
+    void setContributeGI(Entity object, bool contributes);
+    void setReceiveGI(Entity object, ReceiveGI receive);
+    void setLightmapScale(Entity object, float scale);
+    void setLightmapResolution(Entity object, std::uint32_t texels);
+    bool contributeGIOf(Entity object) const;
+    void setBakedPath(Entity light, std::vector<Position> points, int keyframes = 5); // `Entity::setBakedPath` (M10 L7d)
+    void setPathPosition(Entity light, float t);                                      // `Entity::setPathPosition` (M10 L7d)
     void placeCamera(Vec3 position, Vec3 lookingAt);
+    // M10 L6 : where light bounces, with `game.enableGlobalIllumination()` (Blender's Irradiance Volume, Unity's Light Probe Group
+    // and Adaptive Probe Volumes, Godot's VoxelGI / LightmapGI, Unreal's Volumetric Lightmap). The box from `from` to `to` is filled
+    // with light probes `spacing` metres apart (the same grid on every machine) ; inside it, what the lights, the glowing objects
+    // and the sky give to the walls around is given back to the objects near them : a white floor beside a red wall turns pink,
+    // the light of a lamp reaches the corners it does not see. Thick walls (as thick as a fifth of the spacing at least) keep the
+    // light on their side. Outside the box, the ambient light, as before. One per scene : another call replaces it ; spacing 0
+    // removes it. Up to 32768 probes.
+    void irradianceVolume(Vec3 from, Vec3 to, float spacing = 1.0f);
+    // M10 L6 : a reflection probe (Unity's Reflection Probe, Blender's Reflection Cubemap, Godot's ReflectionProbe) : at
+    // `position`, it sees the whole scene around it, and the shiny objects (`Shape::roughness`) inside the box of `size` metres
+    // centred on it reflect that instead of nothing (or the sky) : what is not on the screen too. Up to 8 per scene ; refreshed
+    // one per picture, with `game.enableGlobalIllumination()`.
+    void reflectionProbe(Vec3 position, Vec3 size);
+    // M10 L7 : the baked lighting of this scene, in `file` (relative : in `game.assetDirectory()`, the assets of the project ; Unity's
+    // Lighting Data Asset). With `game.enableBakedLighting()`, it is read when the scene starts : the light of its
+    // `irradianceVolume` and `reflectionProbe` comes from it, without any capture (no compute shaders needed ; the shapes are
+    // drawn one by one, G975) ; the `LightMode::Baked` lights no longer light nor cast shadows each picture. The file is made by
+    // the program itself, run with `--bake-lighting` (Unity's Generate Lighting, Unreal's Build Lighting) : the first scene is
+    // baked, the file written, then the program stops ; `--bake-scene NAME` bakes NAME ; `orosmo bake` (in the project) bakes
+    // every scene that declares a file, one run each (M10 L7b). Missing file : a warning, and the lights and the probes behave as
+    // without it (with `enableGlobalIllumination`, the light bounces in real time). Empty : none.
+    void bakedLighting(std::string file);
+    // M10 L7c-7 : texels per metre of the lightmaps of this scene (Unity's Lightmap Resolution), instead of the quality's (10 for
+    // Medium) ; `Entity::setLightmapScale` multiplies it per object. More than 0 and at most 1000 (else refused, logged) ; 0 : the
+    // quality's again.
+    void lightmapResolution(float texelsPerMetre);
 
     // ── Keyboard, mouse, gamepad ──
     // Down : held. Pressed / released : true once, on the change ; in `fixedUpdate`, each is seen by exactly one step.
@@ -1751,6 +1935,12 @@ class Scene
     // `setShadowResolution(sun, {.fixed = 4096, .moving = 1024})`. Reduced when the shadows would not all fit.
     void setShadowResolution(Entity light, ShadowResolution pixels);
     void setShadowPriority(Entity light, int priority);          // higher : served first when there is no room for all
+    // M10 L4 : with `game.setSoftShadows(true)`, the size of the light, which widens the soft edge of its shadows (the names of
+    // Unreal) : the radius in metres of a point, spot, rect or disk light (0.1 by default ; a rect or disk light : its own size) ;
+    // the apparent diameter in degrees of the sun (0.5357 by default, the real sun's). 0 : a sharp edge ; negative : back to the
+    // default ; not finite : refused (logged).
+    void setSourceRadius(Entity light, float metres);
+    void setSourceAngle(Entity sun, float degrees);
     // Beyond this distance from the camera the shape or model casts no shadow (0 : no limit). With an object, its own limit,
     // which wins over the one of the scene.
     void setShadowMaxDistance(Entity object, float metres);
@@ -1923,6 +2113,9 @@ class Scene
     bool applyStatic(Entity object, bool fixed);
     bool applyReceive(Entity object, bool receives);
     bool applyDedicated(Entity object, bool dedicated);
+    // M10 L7c-7 : false for what is neither a shape nor a model of this scene. M10 L7c-8 : a model ; `quiet` (a group's
+    // setting) : an animated model is passed without a message.
+    bool applyContributeGI(Entity object, bool contributes, bool quiet = false);
     void choose(Entity object, std::uint32_t settings); // the object sets these itself : they win over its group
     struct GroupState;
     GroupState *groupState(const Group &group, const char *call);
@@ -2114,6 +2307,40 @@ class Game
     }
     // The sun (`sunLight`) casts shadows : cubes and spheres cast them, every shape receives them.
     Game &enableShadows(ShadowQuality quality = ShadowQuality::High);
+    // M10 L4 : soft shadows (with `enableShadows`) : the edge of a shadow widens with the distance from what casts it to where it
+    // falls and with the size of the light (`Scene::setSourceRadius`, `setSourceAngle`), sharp where an object touches the ground (percentage-closer
+    // soft shadows). Off by default : the shadows keep the edge of `enableShadows`. The number of samples follows the quality.
+    // Dearer for the GPU (see the guide of the shadows). Any time, from the main thread.
+    Game &setSoftShadows(bool on = true);
+    bool softShadows() const noexcept { return softShadows_; }
+    // M10 L3 : reflections on what shines (`Shape::roughness`, `Entity::setRoughness`), found in the picture itself (screen-space
+    // reflections) : what is not on the screen (behind the camera, hidden, out of the frame) is not reflected, and fades out
+    // near the borders. Before `run` / `attach` (each shape is then drawn alone : one draw call per shape). Off by default.
+    Game &enableReflections(ReflectionQuality quality = ReflectionQuality::Medium);
+    // Shown or not (after `enableReflections` ; any time, from the main thread). Strength : 1 by default, 0 none, more : stronger.
+    Game &setReflections(bool on);
+    Game &setReflectionStrength(float strength);
+    // M10 L6 : light that bounces off what it lights (global illumination), in the boxes of `Scene::irradianceVolume`, and the
+    // reflection probes of `Scene::reflectionProbe`. Before `run` / `attach` (each shape is then drawn alone : one draw call per
+    // shape ; what the scene draws itself, such as `heightPlane`, is not seen by the probes). Off by default ; nothing changes
+    // in a scene without a volume nor a probe. Needs compute shaders (the warning says so without them).
+    Game &enableGlobalIllumination(GlobalIlluminationQuality quality = GlobalIlluminationQuality::Medium);
+    // Shown or not (after `enableGlobalIllumination` ; any time, from the main thread).
+    Game &setGlobalIllumination(bool on);
+    bool globalIllumination() const noexcept { return giAsked_ && giOn_; }
+    // M10 L7 : the scenes read their baked lighting (`Scene::bakedLighting`), made beforehand by running the program with
+    // `--bake-lighting` (Unity's Baked Global Illumination). Before `run` / `attach`. Without `enableGlobalIllumination` the
+    // light bounces only where it was baked ; with it, the scenes without a baked file keep the real-time bounces. Off by default.
+    // M10 L7c-7 : and the lightmaps of the objects that contribute (`Entity::setContributeGI`), baked with them, in the same file,
+    // at this quality (Medium by default, A138) ; `lightmapSettings()` tunes each setting.
+    Game &enableBakedLighting(BakedLightingQuality quality = BakedLightingQuality::Medium);
+    bool bakedLighting() const noexcept { return bakedAsked_; }
+    // M10 L7c-7 : the settings of the lightmaps baked (`orosmo::renderer::LightmapSettings`, Unity's names : texelsPerUnit,
+    // directSamples, indirectSamples, environmentSamples, bounces, denoise...), from the quality of `enableBakedLighting` ; change
+    // any field before the bake (out of bounds : refused at the bake, logged). `Scene::lightmapResolution` wins for its scene's
+    // texels per metre ; `--bake-quality` on the command line wins over all of them but the texels per metre.
+    orosmo::renderer::LightmapSettings &lightmapSettings() noexcept { return lightmap_; }
+    bool reflections() const noexcept { return reflectionsAsked_ && reflectionsOn_; }
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
     // Smooth display of what `fixedUpdate` moves (default : on). At most one step of delay on the picture.
     Game &setSmoothing(bool smooth) noexcept
@@ -2146,11 +2373,13 @@ class Game
     template <class T> void publish(T value) { board_.publish(std::move(value)); }
     template <class T> T read() const { return board_.read<T>(); }
 
-    // Runs the game from `firstScene` until `quit` or the window closes. Returns the exit code for `main`.
+    // Runs the game from `firstScene` until `quit` or the window closes. Returns the exit code for `main`. M10 L7b : the launch
+    // option `--bake-scene NAME` starts NAME instead, with `--bake-lighting` ; `--list-scenes` names the scenes and quits.
     int run(const std::string &firstScene);
 
     // For tests and for programs that drive their own loop : installs the game on an application (which must outlive the frames),
-    // starts `firstScene`. `detach` stops the scene ; call it before destroying the application.
+    // starts `firstScene` (or the scene of `--bake-scene`, M10 L7b). `detach` stops the scene ; call it before destroying the
+    // application.
     orosmo::core::Result<> attach(orosmo::app::Application &application, const std::string &firstScene);
     void detach();
     const orosmo::app::ApplicationSettings &settings() const noexcept { return settings_; }
@@ -2540,7 +2769,11 @@ class Game
     Entity spawnTextured(Scene &owner, int kind, const Shape &shape, std::span<const std::byte> encoded);
     // API-26 : the mesh of a shape : the unit mesh of its kind (instanced, made once per scene) or one at its size and colour
     // (drawn alone) ; an empty handle when it failed (the game stops).
-    orosmo::core::Handle<orosmo::renderer::Mesh> buildShapeMesh(int kind, Vec3 size, const glm::vec4 &color, bool instanced);
+    // `lightmapUvs` (M10 L7c-7) : with its analytic lightmap UVs (`MeshBuilder::enableLightmapUvs`), its geometry kept for the bake.
+    orosmo::core::Handle<orosmo::renderer::Mesh> buildShapeMesh(int kind, Vec3 size, const glm::vec4 &color, bool instanced,
+                                                                bool lightmapUvs = false);
+    // M10 L7c-7 : a shape that contributes gets a mesh of its own with lightmap UVs (`setContributeGI`) ; false : refused.
+    bool setShapeLightmapped(Scene &owner, Entity shape, bool lightmapped);
     orosmo::core::Handle<orosmo::renderer::Mesh> unitMesh(Scene &owner, int kind);
     orosmo::core::Handle<orosmo::renderer::Mesh> singleMesh(Scene &owner, const std::tuple<int, float, float, float, float, float, float, float> &key);
     bool setShapeInstanced(Scene &owner, Entity shape, bool instanced); // false : not a shape of `owner` without a texture
@@ -2554,6 +2787,8 @@ class Game
     GameBuild build_ = GameBuild::Debug; // API-35 : given by the constructor, from the game's code
     ShadowQuality shadowQuality_ = ShadowQuality::High;
     bool shadowQualityAsked_ = false; // `enableShadows` was called
+    bool softShadows_ = false;        // M10 L4 : `setSoftShadows`
+    void applySoftShadows();
     float shadowMaxDistance_ = 0.0f;
     void applyShadowDistances(Scene &scene);
     // Where the handles of a scene look : one per scene while it lives, kept for reuse (the serial tells a reused one apart).
@@ -2630,6 +2865,31 @@ class Game
     bool warmUp_ = true;
     Bloom bloom_ = Bloom::Auto; // API-40
     std::uint8_t bloomBefore_ = 0; // API-40 : the application's own mode, given back at `detach`
+    bool reflectionsAsked_ = false;  // M10 L3 : `enableReflections`
+    bool reflectionsOn_ = true;
+    bool reflectionsAdded_ = false;  // added to the application by `attach` (removed at `detach`)
+    ReflectionQuality reflectionQuality_ = ReflectionQuality::Medium;
+    float reflectionStrength_ = 1.0f;
+    void applyReflections();
+    bool giAsked_ = false; // M10 L6 : `enableGlobalIllumination`
+    bool bakedAsked_ = false; // M10 L7 : `enableBakedLighting`
+    orosmo::renderer::LightmapSettings lightmap_{}; // M10 L7c-7 : `lightmapSettings`, from the quality of `enableBakedLighting`
+    std::string giBakedFile_; // M10 L7 : the baked lighting loaded (or baked) for the scene shown, empty : none
+    bool giOn_ = true;
+    bool giAdded_ = false; // added to the application by `attach` (removed at `detach`)
+    GlobalIlluminationQuality giQuality_ = GlobalIlluminationQuality::Medium;
+    const void *giScene_ = nullptr;            // the scene whose volume and probes were given last
+    std::uint64_t giRevision_ = 0;             // and their revision
+    std::vector<std::uint32_t> giReflections_; // the probes given (ids of the renderer)
+    void applyGlobalIllumination(Scene &scene);
+    // M10 L7b : `--bake-scene NAME` (the scene baked : the first scene, with --bake-lighting) and `--list-scenes` (the names, then
+    // quit), read from the launch options by `run` and `attach` ; `orosmo bake` runs the game with them.
+    std::string bakeScene_;
+    bool listScenes_ = false;
+    void readBakeOptions();
+    void listScenes() const;
+    void checkBakeScene(); // each picture : the scene to bake declares no file : the run fails (`@@ors bake-none`)
+    bool shapesAlone() const;         // drawn one by one : auxiliary outputs (G692) or global illumination (its captures)
     void prepareShapes(Scene &owner); // API-26 : warm-up of the shapes, before `start`
 
     // API-27 (simple_prepare.cpp) : preparations of scenes, by name ; the thread of each reads the files, `pumpPreparations`
@@ -2687,6 +2947,10 @@ class Game
     orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelFromData(Scene &owner,
                                                                                          const std::shared_ptr<const orosmo::assets::Model> &data);
     orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelFromFile(Scene &owner, const std::filesystem::path &file);
+    // M10 L7c-8 : the same with lightmap UVs made for the meshes that have none (`ModelDesc::generateLightmapUvs`) ; `name` : for
+    // the messages. An animated model, or a mesh that cannot be unwrapped : logged, the model is made as it is.
+    orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelWithLightmapUvs(orosmo::assets::Model data, const std::string &name);
+    orosmo::core::Result<orosmo::core::Handle<orosmo::anim::AnimatedModel>> modelWithLightmapUvs(Scene &owner, const std::filesystem::path &file);
     std::shared_ptr<const orosmo::assets::LoadedObject> preparedObject(Scene &owner, const std::string &name);
     std::shared_ptr<const orosmo::assets::OpenedGroup> preparedGroup(Scene &owner, const std::string &name);
     std::filesystem::path soundPath(const std::string &file) const; // as `playSound` finds it (simple_audio.cpp)

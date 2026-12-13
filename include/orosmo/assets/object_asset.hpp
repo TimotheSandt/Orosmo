@@ -34,7 +34,9 @@
 namespace orosmo::assets
 {
 
-inline constexpr std::uint32_t kAssetFormatVersion = 1; // disposition des sections ; à incrémenter à tout changement
+// Disposition des sections ; à incrémenter à tout changement. 2 (M10 L7c-1) : les sections MESH sont des `.omesh` version 2 (uv1 en
+// unorm16) et un objet statique (`static`) a des UV2 générées ; un fichier de version 1 reste lisible.
+inline constexpr std::uint32_t kAssetFormatVersion = 2;
 inline constexpr std::uint8_t kAssetKindObject = 1;
 inline constexpr std::uint8_t kAssetKindGroup = 2;
 

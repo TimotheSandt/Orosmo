@@ -27,6 +27,7 @@
 #include "orosmo/anim/clip.hpp"
 #include "orosmo/anim/layers.hpp"
 #include "orosmo/anim/pose.hpp"
+#include "orosmo/anim/pose_bounds.hpp"
 #include "orosmo/anim/skinning.hpp"
 #include "orosmo/assets/model.hpp"
 #include "orosmo/assets/model_loader.hpp"
@@ -173,6 +174,12 @@ class AnimatedModel
     // Indice du clip de ce nom, ou -1.
     int clipIndex(std::string_view name) const noexcept;
     const Pose &pose() const noexcept { return pose_; }
+    // M10 L8 (G621) : boîte englobante de la pose actuelle, dans le repère du modèle (sans `setTransform`) : boîtes par os calculées
+    // à la première demande (pose_bounds.hpp), posées par les matrices de la pose. Vide sans maillage.
+    renderer::Aabb poseBounds();
+    // M10 L8 (G622) : empreinte de la pose actuelle (transformations des nœuds) : la même tant que la pose ne change pas (révision
+    // des casters d'ombre d'un modèle déformé, `ShadowFeature::setCasterRevision`).
+    std::uint64_t poseHash() const noexcept;
     // Clip joué (vide si aucun) et son temps local ; fondu en cours et poids du clip joué (1 hors fondu).
     const std::string &current() const noexcept;
     float currentTime() const noexcept { return currentTime_; }
@@ -237,6 +244,7 @@ class AnimatedModel
     std::optional<SkinnedModel> skinned_;
     std::vector<CpuEntry> cpu_;
     std::vector<rhi::TextureHandle> installedTextures_; // textures liées par le modèle dessinable installé
+    std::optional<std::vector<PoseBoundsPart>> boundsParts_; // poseBounds, calculées à la première demande
 };
 
 } // namespace orosmo::anim

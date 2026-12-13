@@ -1,0 +1,55 @@
+---
+title: "M2 · RHI, backend OpenGL et plateforme"
+description: "Le RHI, une seule interface pour parler au GPU, avec son backend OpenGL 4.3 : tout le rendu existant passe dessus, et plus aucun appel graphique ni GLFW hors de src/rhi/ et src/platform/."
+jalon: M2
+nom: RHI, backend OpenGL et plateforme
+libelle: Synthèse
+ordre: 0
+etat: terminé
+debut: "2026-11-18T01:34:00-05:00"
+fin: "2026-11-19T22:33:29-05:00"
+maj: 2026-12-10
+enBref:
+  - "Le moteur parle au GPU par une seule interface, prévue pour plusieurs backends ; OpenGL d'abord."
+  - "L'éclairage, le texte et l'interface sont passés dessus sans changer un pixel de l'image."
+  - "La démo peut tourner sans fenêtre, pour les tests et les captures."
+---
+
+## Dates et version
+
+Du 18 au 19 novembre 2026, entré dans `main` par la PR #7. Pas de version publiée.
+
+## Ce que le jalon a apporté
+
+- **Le RHI** (*Rendering Hardware Interface*, `orosmo::rhi`) : poignées à génération, encodeurs de commandes, liaison des
+  ressources en trois groupes, capacités (`Capabilities`) lues du pilote. Aucun type d'API graphique dans son interface.
+- **Le backend OpenGL 4.3**, avec les messages de validation (`GL_KHR_debug`) comptés par les tests.
+- **Les shaders** : GLSL 450 compilé en SPIR-V (shaderc), retraduit pour OpenGL (SPIRV-Cross), cache disque, rechargement à
+  chaud.
+- **La couche `renderer`** : tampons, textures, cibles de rendu ; caméra, lumières, maillages ; dessin 2D par listes de dessin.
+- **La démo et l'interface migrées**, puis l'ancien rendu (OpenGL, Vulkan, Metal) retiré : 16 800 lignes de moins, archivées
+  sous l'étiquette `archive/pre-M2-B6-legacy-graphics`. Vulkan sera réécrit en M4.
+- **La plateforme** : `Window` et `InputManager` dans `src/platform/`, GLFW caché ; écrans à haute densité (DPI), molette,
+  `--vsync`, `--headless` (sans fenêtre).
+- **La règle des API tenue** : `make check` refuse tout appel graphique, GLFW ou `<windows.h>` hors de sa zone, sans liste
+  d'exceptions.
+
+## En chiffres
+
+- Image de la démo, avec et sans fenêtre : identique à la référence (écart 0/255) à chaque étape de la migration.
+- Interface : le rendu de l'ancien code reproduit sans aucun pixel d'écart avant de le retirer.
+- 316 cas de test à la fin de la revue, ASan + UBSan propres ; `make check` : 0 infraction.
+- La revue automatique a relevé environ 90 points ; ceux qui étaient fondés sont corrigés, chacun avec un test.
+
+## Limites à la fin du jalon
+
+- Pas de Vulkan : `--api vulkan` répond « pas encore disponible (M4) ».
+- `--headless` demande encore un serveur d'affichage (G93) ; écran à l'échelle 2 non observé (G94).
+- Tests GPU jamais observés sous Windows et macOS (G67, G91).
+
+## Pour aller plus loin
+
+- Notes du jalon : [`docs/releases/M2.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M2.md) et
+  [`M2-MR.md`](https://github.com/TimotheSandt/Orosmo/blob/main/docs/releases/M2-MR.md).
+- Documentation : [le RHI](/interne/rhi/), [le renderer](/interne/renderer/), [shaders](/interne/shaders/),
+  [fenêtre et entrées](/guides/application/fenetre-entrees/).

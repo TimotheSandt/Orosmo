@@ -1,0 +1,86 @@
+---
+title: "M10 · L7c-6 : le rendu des lightmaps"
+description: "Sous-lot 6 des lightmaps du jalon M10 : la cuisson de bout en bout, le fichier OGBL v2 et le rendu : les objets fixes lisent leur lumière cuite, avec ombre nette et rebonds colorés, au même coût qu'une lumière en temps réel."
+jalon: M10
+lot: L7c-6
+libelle: "L7c-6 · Rendu des lightmaps"
+ordre: 7.36
+etat: fusionné
+maj: 2026-12-11
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import avant from '../../../assets/journal/m10/l7c6-avant.webp';
+import apres from '../../../assets/journal/m10/l7c6-apres.webp';
+
+Lot fusionné dans `milestone/M10` (PR #113, fusionnée avec la [PR #116](/journal/m10/l7c7-lightmaps-api/)). Suite du
+[débruitage de L7c-5](/journal/m10/l7c5-debruitage/).
+
+## Ce qui change
+
+Jusqu'ici, le dépliage UV2, l'atlas, le traceur et le débruitage étaient des pièces séparées. Ce lot les relie, et les
+lightmaps arrivent à l'écran. Il reste dans le renderer : rien n'est encore branché à l'application ni à l'API simple (c'est L7c-7).
+
+- **Cuisson de bout en bout.** `bakeLightmaps` enchaîne tout : atlas, G-buffer, traceur, débruitage, et rend des pages de texture
+  en `RGBA16F` (demi-flottants, 16 bits par canal).
+- **Fichier OGBL v2.** Le fichier `.oglight` devient un conteneur à sections, chacune avec son CRC (somme de contrôle) : les
+  sondes, les pages de lightmap, la place de chaque objet dans les pages, et l'empreinte de la scène. Un fichier v1 reste
+  lisible, et deux écritures donnent les mêmes octets.
+- **Plugin `LightmapFeature`.** Il lie une texture-tableau (`sampler2DArray`) de toutes les pages ; les shaders lisent la
+  lightmap par les UV2 de l'objet. Chaque dessin a sa **variante de programme** (`OROSMO_LIGHTMAP`) : seuls les maillages
+  qui ont une lightmap l'utilisent.
+- **Modes de lumière, comme dans Unity.** *Baked* : tout est dans la texture (direct, ombre nette, rebonds). *Mixed* : seuls
+  les rebonds sont dans la texture, le direct reste en temps réel. *Realtime* : absente de la texture.
+- **Jamais les deux.** Un objet fixe lit sa lightmap, un objet mobile lit les sondes cuites : jamais les deux sur un même pixel.
+- **Repli propre.** Si la scène a changé depuis la cuisson, le jeu écrit un avertissement et revient aux sondes. Si les pages
+  dépassent `maxTextureSize` du GPU, il refuse proprement et revient aussi aux sondes.
+- **Sans lightmap, rien ne change** : l'image est identique à l'octet.
+
+<Comparaison
+  avant={avant}
+  apres={apres}
+  altAvant="Un sol gris, un mur rouge et un bloc bleu sous une lumière en temps réel : le bloc ne projette aucune ombre sur le sol."
+  altApres="La même scène avec la lumière cuite : le bloc, noir, projette une ombre nette en marches sur le sol, et le sol rosit près du mur rouge."
+  avantNom="Lumière en temps réel"
+  apresNom="Lightmaps cuites"
+>
+  Test du lot (Vulkan), même caméra. À gauche, la lumière en temps réel, sans ombre. À droite, la lumière Baked : l'ombre du
+  bloc et le rouge du mur sur le sol. Le bloc bleu apparaît noir : il n'a pas d'UV2 et la scène de test n'a pas de grille de
+  sondes (G1066).
+</Comparaison>
+
+## Vérifications
+
+- **Contre la référence CPU** : le pixel à l'écran est l'albédo × la lightmap lue par le CPU, écart de 0 à 1/255, sous OpenGL
+  et Vulkan. Pour une lumière Mixed, l'écart est de 1/255.
+- **Baked et Mixed** : sous la lumière, Baked donne 0,174 / 0,162 / 0,162 (direct 0,160 et rebonds rouges du mur), Mixed
+  0,0143 / 0,0018 / 0,0018 (les rebonds seuls), Realtime 0.
+- **Fichier** : mêmes octets à deux écritures, CRC faux et fichier tronqué refusés, section inconnue obligatoire refusée.
+- **Déterminisme** : mêmes octets avec 1 ou N threads.
+- **Validation** : 0 erreur des couches de validation Vulkan et de `GL_KHR_debug`.
+
+## Performances
+
+Dans une salle de test en 512 × 512 (page de 256, fichier de 524 704 octets, cuisson en 86 ms sur 8 threads, machine chargée),
+une lightmap coûte une lecture de texture par pixel, à la place d'une lumière en temps réel :
+
+| Cas | Avec lightmaps | Lumière en temps réel |
+| --- | --- | --- |
+| Vulkan | 1,33 ms par image | 1,34 ms |
+| OpenGL | 1,80 ms par image | 1,83 ms |
+
+Le coût est le même, avec en plus l'ombre nette et les rebonds colorés. Mesure indicative, sur une petite scène seulement.
+
+## Limites
+
+- Rien n'est branché à l'application dans ce lot : c'est L7c-7 (G1060, traité depuis).
+- Une lightmap n'est lue que pour les maillages non instanciés avec les programmes du renderer : pas pour l'instancing, les
+  foules, les transparents triés, ni le rendu piloté par le GPU (G1061).
+- Pages en `RGBA16F` sans compression ni niveaux de mip : loin de la caméra, une lightmap dense peut scintiller (G1063).
+- Avec une lumière Mixed, le traceur trace deux fois : la cuisson coûte environ le double en directs (G1064).
+- Un objet sans lightmap lit la grille de sondes, qui doit être cuite avec les mêmes lumières, sinon les deux ne s'accordent
+  pas (G1066).
+- Vérifié sous Linux (Intel Arc, Mesa) ; Windows et macOS par la CI, Metal non vérifié (G1068).
+
+Le crochet `RenderFeature::lightmapShaderDefines` (un programme par dessin) a été accepté par l'auteur (A141, G1069). Liste
+complète : G1060 à G1069 dans [`docs/GAPS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/GAPS.md).
