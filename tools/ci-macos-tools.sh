@@ -8,6 +8,10 @@
 # et dépassait les 100 minutes du job (G1252). On garde donc les outils déjà présents sur l'image (ninja, cmake, zip
 # du système) et on n'appelle brew que pour un outil absent. ccache vient du binaire universel (x86_64 + arm64) publié
 # par le projet ccache, version et somme SHA-256 épinglées ci-dessous.
+#
+# Avec --ccache, le script crée aussi les lanceurs (liens cc, c++, clang, clang++, gcc, g++ vers ccache) dans
+# $HOME/ccache-wrappers, qui remplace le libexec de Homebrew : les workflows mettent ce dossier en tête du PATH pour que
+# les recettes du moteur ($(CC), $(CXX)) passent par ccache sans toucher aux Makefiles.
 set -eu
 
 CCACHE_VERSION=4.14.4
@@ -37,7 +41,14 @@ if [ "${1:-}" = "--ccache" ] && ! command -v ccache >/dev/null 2>&1; then
 fi
 
 if [ "${1:-}" = "--ccache" ]; then
+    ccache_bin=$(command -v ccache)
+    wrappers="$HOME/ccache-wrappers"
+    mkdir -p "$wrappers"
+    for compiler in cc c++ clang clang++ gcc g++; do
+        ln -sf "$ccache_bin" "$wrappers/$compiler"
+    done
     ccache --version | head -n 1
+    echo "lanceurs ccache : $wrappers"
 fi
 cmake --version | head -n 1
 ninja --version

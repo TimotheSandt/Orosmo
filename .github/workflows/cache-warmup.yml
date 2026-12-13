@@ -197,7 +197,7 @@ jobs:
       - name: Compile (macOS)
         if: steps.mode.outputs.compile == 'true' && runner.os == 'macOS'
         run: |
-          PATH="$(brew --prefix)/opt/ccache/libexec:$PATH"; export PATH
+          PATH="$HOME/ccache-wrappers:$PATH"; export PATH   # lanceurs créés par tools/ci-macos-tools.sh --ccache
           ccache --zero-stats
           make -j3 all-debug VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed
           make -j3 demo-test VCPKG_TRIPLET=${{ matrix.triplet }} VCPKG_INSTALLED_ROOT=./vcpkg_installed TEST_ARGS=--no-run=true

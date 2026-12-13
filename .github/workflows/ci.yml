@@ -25,7 +25,7 @@ env:
   VCPKG_DEFAULT_BINARY_CACHE: ${{ github.workspace }}/.vcpkg-archives
   # ccache : résultats de compilation gardés d'un run à l'autre (cache restauré puis sauvé, une clé par job). Un fichier dont
   # l'entrée préprocessée, les options et le compilateur n'ont pas changé n'est pas recompilé. Branché en tête du PATH
-  # (/usr/lib/ccache, libexec de Homebrew, lib/ccache/bin de MSYS2) : g++, gcc, c++ et cc passent par lui sans toucher aux Makefiles.
+  # (/usr/lib/ccache, ~/ccache-wrappers de tools/ci-macos-tools.sh, lib/ccache/bin de MSYS2) : g++, gcc, c++ et cc passent par lui sans toucher aux Makefiles.
   CCACHE_DIR: ${{ github.workspace }}/.ccache
   CCACHE_BASEDIR: ${{ github.workspace }}
   # A full build of one job takes 35 to 300 MB compressed (2026-12-11) ; the limit keeps each entry under it with room for
@@ -889,7 +889,7 @@ jobs:
       - name: Enable ccache
         if: runner.os == 'macOS'
         run: |
-          echo "$(brew --prefix)/opt/ccache/libexec" >> "$GITHUB_PATH"
+          echo "$HOME/ccache-wrappers" >> "$GITHUB_PATH"   # lanceurs créés par tools/ci-macos-tools.sh --ccache
           ccache --zero-stats
 
       - name: Enable ccache
