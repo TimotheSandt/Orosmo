@@ -23,7 +23,7 @@ son avantage structurel (moins de surcharge du pilote sur de grandes scènes), i
 Reproduire (affichage requis pour le mode `windowed`) :
 
 ```bash
-make all-release                               # moteur + démo release (apps/demo/bin/release/Orosmo)
+make all-release                               # moteur + démo release (apps/demo/bin/release/Orosmo ; clone propre : {{PROJECT_NAME}}, à passer par --bin, G1213)
 python3 tools/perf_compare.py --runs 7 --frames 600 --ui off  --out /tmp/perf-off.json
 python3 tools/perf_compare.py --runs 7 --frames 600 --ui full --out /tmp/perf-full.json
 # sans affichage : --modes headless ; GPU logiciel Vulkan : ENGINE_VULKAN_DEVICE=llvmpipe (OpenGL reste sur son pilote)

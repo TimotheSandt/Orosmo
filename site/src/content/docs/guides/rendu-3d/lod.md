@@ -79,7 +79,8 @@ dessiné par le GPU.
 Pas de LOD pour les modèles animés. `CrowdRenderer` et `SkinnedModel` dessinent toujours le maillage complet avec son squelette
 complet, sans choix de niveau ni culling par agent. À gérer côté application : par exemple, changer soi-même la pose passée à
 `setAgents`, ou ne pas animer les agents lointains. Un LOD animé choisi par le développeur (maillage et squelette réduits par
-niveau) est prévu avec la future scène à entités (le jalon M8 : scène et composants) ; voir [État du moteur](/projet/etat/).
+niveau) n'existe pas encore : la scène à entités (M8) est livrée, mais aucun lot ne l'a prévu (G1216). Un modèle animé peut
+déjà avoir un modèle d'ombre plus léger (`Entity::setShadowLod` de l'API simple, G621).
 
 ## Limites
 

@@ -178,7 +178,7 @@ apps/demo/bin/debug/main --shadows on --shadow-quality low
 apps/demo/bin/debug/main --scene lighting                                     # touches 1 à 7 : effets, Échap : quitter
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/avec --capture-frames 120
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans-gi --capture-frames 120 --gi off
-apps/demo/bin/release/Orosmo --scene lighting --headless --gpu-timings on --capture-frames 240   # Orosmo : PROJECT_NAME de apps/demo/config.local.mk
+apps/demo/bin/release/Orosmo --scene lighting --headless --gpu-timings on --capture-frames 240   # Orosmo : PROJECT_NAME de apps/demo/config.local.mk ; clone propre : {{PROJECT_NAME}}
 apps/demo/bin/debug/main --scene lighting --headless --bake-lighting && apps/demo/bin/debug/main --scene lighting --baked-lighting on --gi off
 apps/demo/bin/debug/main --shadows on --contact-shadows on --cascade-blend 0.1
 apps/demo/bin/debug/main --sim-agents 500 --seed 42 --sim-steps 1000

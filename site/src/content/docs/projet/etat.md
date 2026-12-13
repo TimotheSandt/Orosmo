@@ -134,5 +134,6 @@ Deux critères sont amendés : REN-11 accepte les définitions de préprocesseur
 
 ## Ce site
 
-Le site est le jalon M14 (WEB-01 Fait ; WEB-02 à WEB-04 Partiel). Il est construit en CI à chaque PR qui touche `site/` ;
-rien n'est encore publié, car la publication attend un tag `v*` sur `main` et le choix d'un hébergement (G203, G204).
+Le site est le jalon M14 (WEB-01 Fait ; WEB-02 à WEB-04 Partiel). Il est construit en CI à chaque PR qui touche `site/`,
+sans rien publier ; la branche `main` est publiée par Cloudflare Pages, côté Cloudflare (`.github/workflows/site.yml`,
+`site/astro.config.mjs`). L'ancienne voie, une image Docker poussée sur GHCR à chaque tag, n'est plus utilisée (G1214).
