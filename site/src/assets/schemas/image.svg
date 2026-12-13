@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="sch" viewBox="0 0 760 650" role="img" aria-labelledby="sch-image-t sch-image-d">
+<title id="sch-image-t">Le chemin d'une image dans SceneRenderer</title>
+<desc id="sch-image-d">Quatre étapes de haut en bas. Avant la scène : pré-passe de profondeur en option, grappes du forward+, cache et atlas d'ombres, captures des sondes d'éclairage global. La scène : passe scene des objets opaques, ombres de contact, verre (copie de la scène puis transmission), transparents triés ou OIT, passes des plugins. Effets d'écran, à la résolution de rendu, dans l'ordre : réflexions écran, TAA, profondeur de champ, flou de mouvement, exposition automatique, bloom, tonemapping, étalonnage, vignettage, FXAA ou SMAA. Sortie : upscale à la taille de la fenêtre (copie, bilinéaire, FSR1 ou TAAU), interface dessinée par-dessus, copie vers l'image de la fenêtre.</desc>
+<style>
+svg.sch{--k-bg:#FFFDF9;--k-surface:#F3EADD;--k-text:#2B2118;--k-muted:#66533F;--k-line:#8F7A64;--k-filet:#E3D5C3;--k-accent:#A8401F;--k-second:#3F6B4F;--k-partiel:#7A5200;--k-cote:#3E5A8C}
+@media (prefers-color-scheme:dark){svg.sch{--k-bg:#24211F;--k-surface:#2B2825;--k-text:#EFE8E0;--k-muted:#BDB2A6;--k-line:#8A8075;--k-filet:#3A3632;--k-accent:#EE9A68;--k-second:#9CCBA9;--k-partiel:#E8C07C;--k-cote:#A9BEEA}}
+.sch .fond{fill:var(--k-bg);stroke:var(--k-filet)}
+.sch .bande{fill:none;stroke:var(--k-filet);stroke-width:1}
+.sch .boite{fill:var(--k-surface);stroke:var(--k-line);stroke-width:1}
+.sch .vide{fill:none;stroke:var(--k-line);stroke-width:1;stroke-dasharray:4 3}
+.sch text{fill:var(--k-text);font-family:'Atkinson Hyperlegible Next','Atkinson Hyperlegible',system-ui,sans-serif;font-size:13px}
+.sch .b{font-weight:700}
+.sch .m{fill:var(--k-muted)}
+.sch .p{font-size:12px}
+.sch .c{font-family:'JetBrains Mono',ui-monospace,'DejaVu Sans Mono',monospace;font-size:12px}
+.sch .fl{stroke:var(--k-line);stroke-width:1.5;fill:none}
+.sch .pointe{fill:var(--k-line)}
+.sch .g-jeu{fill:var(--k-accent)}
+.sch .g-moteur{fill:var(--k-second)}
+.sch .g-gpu{fill:var(--k-cote)}
+.sch .g-sys{fill:var(--k-partiel)}
+</style>
+<defs><marker id="sch-image-f" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="pointe" d="M0,0 L10,5 L0,10 z"/></marker></defs>
+<rect class="fond" x="0.5" y="0.5" width="759" height="649" rx="8"/>
+<text class="b" x="20" y="28">Une image de <tspan class="c">SceneRenderer::endFrame</tspan>, de haut en bas</text>
+<text class="m p" x="744" y="28" text-anchor="end">noms des passes du graphe (<tspan class="c">--perf-report</tspan>)</text>
+
+<!-- 1. Avant la scène -->
+<rect class="bande" x="12" y="44" width="736" height="112" rx="6"/><rect class="g-gpu" x="12" y="44" width="6" height="112" rx="2"/>
+<text class="b" x="28" y="66">1. Avant la scène</text>
+<text class="m p" x="28" y="84">ombres, lumières,</text><text class="m p" x="28" y="99">sondes</text>
+<rect class="vide" x="168" y="56" width="280" height="40" rx="4"/><text class="c" x="180" y="73">depth-prepass</text><text class="m p" x="180" y="89">pré-passe de profondeur, en option</text>
+<rect class="boite" x="460" y="56" width="280" height="40" rx="4"/><text class="c" x="472" y="73">forwardplus.clusters</text><text class="m p" x="472" y="89">lumières rangées par grappe (calcul)</text>
+<rect class="boite" x="168" y="104" width="280" height="40" rx="4"/><text class="c" x="180" y="121">shadow.cache → shadow.atlas</text><text class="m p" x="180" y="137">ombres : seul ce qui bouge est redessiné</text>
+<rect class="boite" x="460" y="104" width="280" height="40" rx="4"/><text class="c" x="472" y="121">gi.capture → gi.project</text><text class="m p" x="472" y="137">sondes d'éclairage global, s'il faut capter</text>
+<path class="fl" d="M452 156 V172" marker-end="url(#sch-image-f)"/>
+
+<!-- 2. La scène -->
+<rect class="bande" x="12" y="176" width="736" height="160" rx="6"/><rect class="g-jeu" x="12" y="176" width="6" height="160" rx="2"/>
+<text class="b" x="28" y="198">2. La scène</text>
+<text class="m p" x="28" y="216">couleur HDR,</text><text class="m p" x="28" y="231">profondeur,</text><text class="m p" x="28" y="246">AOV demandées</text>
+<rect class="boite" x="168" y="188" width="572" height="40" rx="4"/><text class="c" x="180" y="205">scene</text><text class="m p" x="180" y="221">les objets opaques enregistrés pendant l’image (drawMesh)</text>
+<rect class="boite" x="168" y="236" width="280" height="40" rx="4"/><text class="c" x="180" y="253">shadow.contact.depth</text><text class="m p" x="180" y="269">ombres de contact, en option</text>
+<rect class="boite" x="460" y="236" width="280" height="40" rx="4"/><text class="c" x="472" y="253">transmission.copy → transmission</text><text class="m p" x="472" y="269">verre : la scène copiée, puis réfractée</text>
+<rect class="boite" x="168" y="284" width="280" height="40" rx="4"/><text class="c" x="180" y="301">transparents</text><text class="m p" x="180" y="317">triés, ou OIT pondéré (weighted blended)</text>
+<rect class="vide" x="460" y="284" width="280" height="40" rx="4"/><text class="c" x="472" y="301">vos plugins</text><text class="m p" x="472" y="317">RenderFeature, ordre d'addFeature</text>
+<path class="fl" d="M452 336 V352" marker-end="url(#sch-image-f)"/>
+
+<!-- 3. Effets d'écran -->
+<rect class="bande" x="12" y="356" width="736" height="160" rx="6"/><rect class="g-moteur" x="12" y="356" width="6" height="160" rx="2"/>
+<text class="b" x="28" y="378">3. Effets d'écran</text>
+<text class="m p" x="28" y="396">à la résolution</text><text class="m p" x="28" y="411">de rendu, chacun</text><text class="m p" x="28" y="426">s'il est activé,</text><text class="m p" x="28" y="441">dans l'ordre où</text><text class="m p" x="28" y="456">ils sont ajoutés</text><text class="m p" x="28" y="471">(un ordre possible)</text>
+<rect class="boite" x="168" y="368" width="136" height="40" rx="4"/><text class="c" x="178" y="385">post.ssr.*</text><text class="m p" x="178" y="401">réflexions écran</text>
+<rect class="boite" x="314" y="368" width="136" height="40" rx="4"/><text class="c" x="324" y="385">aa.taa.*</text><text class="m p" x="324" y="401">TAA</text>
+<rect class="boite" x="460" y="368" width="136" height="40" rx="4"/><text class="c" x="470" y="385">post.dof</text><text class="m p" x="470" y="401">profondeur de champ</text>
+<rect class="boite" x="606" y="368" width="136" height="40" rx="4"/><text class="c" x="616" y="385">post.motion-blur</text><text class="m p" x="616" y="401">flou de mouvement</text>
+<rect class="boite" x="168" y="416" width="136" height="40" rx="4"/><text class="c" x="178" y="433">post.auto-exp…</text><text class="m p" x="178" y="449">exposition auto</text>
+<rect class="boite" x="314" y="416" width="136" height="40" rx="4"/><text class="c" x="324" y="433">post.bloom.*</text><text class="m p" x="324" y="449">bloom</text>
+<rect class="boite" x="460" y="416" width="136" height="40" rx="4"/><text class="c" x="470" y="433">post.tonemap</text><text class="m p" x="470" y="449">tonemapping</text>
+<rect class="boite" x="606" y="416" width="136" height="40" rx="4"/><text class="c" x="616" y="433">post.color-gr…</text><text class="m p" x="616" y="449">étalonnage (LUT)</text>
+<rect class="boite" x="168" y="464" width="136" height="40" rx="4"/><text class="c" x="178" y="481">post.vignette</text><text class="m p" x="178" y="497">vignettage</text>
+<rect class="boite" x="314" y="464" width="282" height="40" rx="4"/><text class="c" x="324" y="481">aa.fxaa ou aa.smaa.*</text><text class="m p" x="324" y="497">FXAA ou SMAA, sur l'image tonemappée</text>
+<path class="fl" d="M304 388 H312" marker-end="url(#sch-image-f)"/><path class="fl" d="M450 388 H458" marker-end="url(#sch-image-f)"/><path class="fl" d="M596 388 H604" marker-end="url(#sch-image-f)"/>
+<path class="fl" d="M304 436 H312" marker-end="url(#sch-image-f)"/><path class="fl" d="M450 436 H458" marker-end="url(#sch-image-f)"/><path class="fl" d="M596 436 H604" marker-end="url(#sch-image-f)"/>
+<path class="fl" d="M304 484 H312" marker-end="url(#sch-image-f)"/>
+<path class="fl" d="M452 516 V532" marker-end="url(#sch-image-f)"/>
+
+<!-- 4. Sortie -->
+<rect class="bande" x="12" y="536" width="736" height="72" rx="6"/><rect class="g-sys" x="12" y="536" width="6" height="72" rx="2"/>
+<text class="b" x="28" y="558">4. Sortie</text>
+<text class="m p" x="28" y="576">taille de</text><text class="m p" x="28" y="591">la fenêtre</text>
+<rect class="boite" x="168" y="550" width="184" height="44" rx="4"/><text class="c" x="178" y="568">upscale</text><text class="m p" x="178" y="584">copie, bilinéaire, FSR1, TAAU</text>
+<rect class="boite" x="364" y="550" width="184" height="44" rx="4"/><text class="c" x="374" y="568">interface</text><text class="m p" x="374" y="584">ui, .cui, debug (F12)</text>
+<rect class="boite" x="560" y="550" width="180" height="44" rx="4"/><text class="c" x="570" y="568">app.present</text><text class="m p" x="570" y="584">copie, puis present</text>
+<path class="fl" d="M352 572 H362" marker-end="url(#sch-image-f)"/><path class="fl" d="M548 572 H558" marker-end="url(#sch-image-f)"/>
+<text class="m p" x="20" y="632">Pointillés : passe en option ou ajoutée par vous. Jusqu’à upscale : <tspan class="c">SceneRenderer</tspan> ; interface et copie : <tspan class="c">app::Application</tspan>.</text>
+</svg>

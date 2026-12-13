@@ -1,0 +1,43 @@
+---
+// Schéma SVG fait à la main (A139 Q23 : pas de Mermaid), dans src/assets/schemas/<nom>.svg. Il est inséré dans la page, pas
+// lié comme une image : ses couleurs suivent le thème choisi sur le site (clair ou nuit chaude), pas seulement celui du système.
+// Le fichier garde ses propres couleurs (charte Argile, prefers-color-scheme) pour être lisible seul, par exemple sur GitHub.
+// Utilisable dans la documentation (Starlight, data-theme light|dark) et dans le journal (vitrine, data-theme chaude).
+const fichiers = import.meta.glob<string>('../../assets/schemas/*.svg', { query: '?raw', import: 'default', eager: true });
+
+interface Props {
+  /** Nom du fichier, sans .svg. */
+  nom: string;
+}
+
+const { nom } = Astro.props;
+const svg = fichiers[`../../assets/schemas/${nom}.svg`];
+if (!svg) throw new Error(`Schéma inconnu : ${nom} (src/assets/schemas/${nom}.svg)`);
+---
+
+<figure class="schema">
+  <Fragment set:html={svg} />
+  <figcaption><slot /></figcaption>
+</figure>
+
+<style is:global>
+  .schema { margin: 1.5rem 0; }
+  .schema svg { display: block; width: 100%; height: auto; }
+  .schema figcaption { font-size: 0.875rem; margin-top: 0.4rem; color: var(--sl-color-gray-3, var(--muted)); }
+  /* Couleurs de la charte Argile (site/CHARTE.md), selon le thème du site ; elles remplacent celles du fichier. */
+  .schema svg.sch {
+    --k-bg: #fffdf9; --k-surface: #f3eadd; --k-text: #2b2118; --k-muted: #66533f; --k-line: #8f7a64; --k-filet: #e3d5c3;
+    --k-accent: #a8401f; --k-second: #3f6b4f; --k-partiel: #7a5200; --k-cote: #3e5a8c;
+  }
+  :root[data-theme='dark'] .schema svg.sch,
+  :root[data-theme='chaude'] .schema svg.sch {
+    --k-bg: #24211f; --k-surface: #2b2825; --k-text: #efe8e0; --k-muted: #bdb2a6; --k-line: #8a8075; --k-filet: #3a3632;
+    --k-accent: #ee9a68; --k-second: #9ccba9; --k-partiel: #e8c07c; --k-cote: #a9beea;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) .schema svg.sch {
+      --k-bg: #24211f; --k-surface: #2b2825; --k-text: #efe8e0; --k-muted: #bdb2a6; --k-line: #8a8075; --k-filet: #3a3632;
+      --k-accent: #ee9a68; --k-second: #9ccba9; --k-partiel: #e8c07c; --k-cote: #a9beea;
+    }
+  }
+</style>

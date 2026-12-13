@@ -5,6 +5,8 @@ sidebar:
   order: 2
 ---
 
+import Schema from '../../../components/doc/Schema.astro';
+
 Le RHI (`orosmo::rhi`, couche 2) est la seule porte vers le GPU. Son API publique (`include/orosmo/rhi/`) ne contient aucun
 type d'API graphique ; les backends vivent dans `src/rhi/opengl/` et `src/rhi/vulkan/`, seuls endroits où `gl*` et `Vk*`
 existent. Sources : `docs/RHI.md`, `src/rhi/README.md`, `src/rhi/vulkan/README.md`, `docs/03` §3 à §6.
@@ -21,6 +23,11 @@ Le renderer (`orosmo::renderer`, couche 3) est construit dessus et sert à l'app
 Une application touche le RHI pour créer le `rhi::Device` et faire tourner l'image (`beginFrame`, `createCommandEncoder`,
 `submit`, `present`) ; le reste passe par le renderer. On descend au RHI pour écrire un plugin de rendu ou un dessin
 externe (`SceneRenderer::drawCustom`). Voir [Quel niveau une application utilise](/interne/couches/#quel-niveau-une-application-utilise).
+
+<Schema nom="rhi">
+  Le RHI entre le renderer et le pilote : son interface ne contient aucun type d'API graphique. Les shaders GLSL 450 sont
+  compilés une fois en SPIR-V : Vulkan le reçoit tel quel, OpenGL reçoit du GLSL 430 traduit par SPIRV-Cross.
+</Schema>
 
 ## Principes
 
