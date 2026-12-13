@@ -1142,7 +1142,108 @@ Result<ShaderHandle> GlDevice::createShader(const ShaderDesc &desc)
         return makeError(ErrorCode::kParse, "createShader (" + desc.debugName + "): " + log);
     }
     label(GL_SHADER, id, desc.debugName);
-    return shaders_.add({id, desc.stage});
+    const std::string_view text(reinterpret_cast<const char *>(desc.code.data()), desc.code.size());
+    return shaders_.add({id, desc.stage, glslMayWriteStorage(text)});
+}
+
+namespace
+{
+bool identifierChar(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
+
+// Source sans commentaires (remplacés par une espace).
+std::string withoutComments(std::string_view source)
+{
+    std::string out;
+    out.reserve(source.size());
+    for (std::size_t i = 0; i < source.size(); ++i)
+    {
+        if (source[i] == '/' && i + 1 < source.size() && source[i + 1] == '/')
+        {
+            while (i < source.size() && source[i] != '\n')
+                ++i;
+            out += '\n';
+        }
+        else if (source[i] == '/' && i + 1 < source.size() && source[i + 1] == '*')
+        {
+            i += 2;
+            while (i + 1 < source.size() && !(source[i] == '*' && source[i + 1] == '/'))
+                ++i;
+            ++i;
+            out += ' ';
+        }
+        else
+        {
+            out += source[i];
+        }
+    }
+    return out;
+}
+
+// Le mot `word` apparaît-il dans `text` (limites d'identifiant) ?
+bool hasWord(std::string_view text, std::string_view word)
+{
+    for (std::size_t at = text.find(word); at != std::string_view::npos; at = text.find(word, at + 1))
+    {
+        const bool startOk = at == 0 || !identifierChar(text[at - 1]);
+        const bool endOk = at + word.size() >= text.size() || !identifierChar(text[at + word.size()]);
+        if (startOk && endOk)
+            return true;
+    }
+    return false;
+}
+
+// imageND, imageCube, imageBuffer… et leurs formes entières (iimage…, uimage…).
+bool imageType(std::string_view word)
+{
+    if (word.starts_with("iimage") || word.starts_with("uimage"))
+        word.remove_prefix(1);
+    if (!word.starts_with("image") || word.size() == 5)
+        return false;
+    const std::string_view rest = word.substr(5);
+    return (rest[0] >= '1' && rest[0] <= '3') || rest.starts_with("Cube") || rest == "Buffer";
+}
+} // namespace
+
+bool glslMayWriteStorage(std::string_view source)
+{
+    const std::string text = withoutComments(source);
+    std::size_t declarationStart = 0; // début de la déclaration en cours (après le dernier ';', '{' ou '}')
+    for (std::size_t i = 0; i < text.size();)
+    {
+        const char c = text[i];
+        if (c == ';' || c == '{' || c == '}' || c == '#')
+        {
+            if (c == '#') // directive : jusqu'à la fin de la ligne, hors déclaration ; une macro qui déclare du stockage : écriture
+            {
+                const std::size_t lineStart = i;
+                while (i < text.size() && text[i] != '\n')
+                    ++i;
+                const std::string_view line(text.data() + lineStart, i - lineStart);
+                if (hasWord(line, "define") && (hasWord(line, "buffer") || hasWord(line, "atomic_uint") || line.find("image") != std::string_view::npos))
+                    return true;
+            }
+            declarationStart = ++i;
+            continue;
+        }
+        if (!identifierChar(c) || (i > 0 && identifierChar(text[i - 1])))
+        {
+            ++i;
+            continue;
+        }
+        std::size_t end = i;
+        while (end < text.size() && identifierChar(text[end]))
+            ++end;
+        const std::string_view word(text.data() + i, end - i);
+        const std::string_view qualifiers(text.data() + declarationStart, i - declarationStart);
+        if (word == "atomic_uint")
+            return true;
+        if (word == "buffer" && !hasWord(qualifiers, "readonly"))
+            return true; // bloc de stockage écrivable
+        if (imageType(word) && hasWord(qualifiers, "uniform") && !hasWord(qualifiers, "readonly"))
+            return true; // image écrivable
+        i = end;
+    }
+    return false;
 }
 
 namespace
@@ -1249,6 +1350,7 @@ Result<PipelineHandle> GlDevice::createGraphicsPipeline(const GraphicsPipelineDe
     }
     res.program = *program;
     res.usesStorage = programUsesStorage(res.program);
+    res.writesStorage = vs->mayWriteStorage || fs->mayWriteStorage; // M10 bis L15
     glGenVertexArrays(1, &res.vao);
     glBindVertexArray(res.vao);
     for (const VertexAttribute &a : desc.vertexAttributes)

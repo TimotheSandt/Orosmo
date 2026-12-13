@@ -8,6 +8,7 @@
 
 #include <array>
 #include <string>
+#include <string_view>
 #include <cstdint>
 #include <atomic>
 #include <deque>
@@ -60,12 +61,20 @@ struct ShaderRes
 {
     GLuint id = 0;
     ShaderStage stage = ShaderStage::kVertex;
+    bool mayWriteStorage = true; // M10 bis L15 : glslMayWriteStorage du source (vrai dans le doute)
 };
+
+// M10 bis L15 : vrai si le source GLSL peut écrire dans le stockage : un bloc `buffer` sans `readonly`, une image `uniform` sans
+// `readonly`, ou un `atomic_uint`. Lecture du texte (commentaires retirés), sans préprocesseur : un qualificatif venu d'une macro
+// ou un bloc écrit dans une branche `#if` inactive compte comme une écriture. Faux seulement quand chaque bloc de stockage et
+// chaque image sont déclarés `readonly` en toutes lettres (le GLSL 430 de `translateToGlsl430` le fait).
+bool glslMayWriteStorage(std::string_view source);
 
 struct PipelineRes
 {
     bool compute = false;
     bool usesStorage = false; // le programme déclare un bloc de stockage ou une image (lu à l'édition de liens)
+    bool writesStorage = true; // M10 bis L15 : un de ses shaders peut écrire dans le stockage (glslMayWriteStorage)
     GLuint program = 0;
     GLuint vao = 0;
     GLenum topology = GL_TRIANGLES;

@@ -112,6 +112,7 @@ class GlEncoder final : public CommandEncoder
     std::uint64_t indexOffset_ = 0;
     bool storageTouched_ = false;
     bool storageDrawInPass_ = false; // un dessin de la passe a utilisé un programme qui accède au stockage
+    bool storageWriteInPass_ = false; // M10 bis L15 : un dessin depuis la dernière barrière peut avoir écrit dans le stockage
     bool passToWindow_ = false;      // passe sur le framebuffer de la fenêtre (origine basse : rectangles retournés)
 };
 
@@ -359,6 +360,7 @@ void GlEncoder::beginRenderPass(const RenderPassDesc &desc)
     pipeline_ = {};
     storageTouched_ = false;
     storageDrawInPass_ = false;
+    storageWriteInPass_ = false;
 }
 
 void GlEncoder::endRenderPass()
@@ -682,15 +684,20 @@ bool GlEncoder::beforeDraw(bool indexed)
         }
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ib->id);
     }
-    // Un dessin précédent de la passe dont le programme accède au stockage (SSBO, images) a pu écrire ce que celui-ci lit : sans
-    // barrière, OpenGL n'en garantit pas l'ordre. Le critère est le PROGRAMME (réflexion à l'édition de liens), pas l'historique
-    // des liaisons : une liaison faite avant la passe est couverte, et les passes sans stockage (interface) n'en paient rien.
-    if (p->usesStorage && storageDrawInPass_)
+    // Un dessin précédent de la passe dont le programme écrit dans le stockage (SSBO, images) a pu écrire ce que celui-ci lit, ou
+    // celui-ci écrit ce qu'un dessin précédent lisait : sans barrière, OpenGL n'en garantit pas l'ordre. Le critère est le
+    // PROGRAMME (réflexion à l'édition de liens, qualificatifs `readonly` du source : PipelineRes::writesStorage), pas
+    // l'historique des liaisons : une liaison faite avant la passe est couverte, et les passes sans stockage (interface) n'en
+    // paient rien. Des dessins qui ne font que lire le stockage n'ont pas besoin de barrière entre eux (M10 bis L15 : avant, une
+    // barrière précédait chacun, ce qui sérialisait les captures de sondes de l'éclairage global).
+    if (p->usesStorage && (storageWriteInPass_ || (p->writesStorage && storageDrawInPass_)))
     {
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT |
                         GL_ELEMENT_ARRAY_BARRIER_BIT | GL_COMMAND_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+        storageWriteInPass_ = false; // écritures précédentes rendues visibles
     }
     storageDrawInPass_ = storageDrawInPass_ || p->usesStorage;
+    storageWriteInPass_ = storageWriteInPass_ || (p->usesStorage && p->writesStorage);
     return true;
 }
 
