@@ -91,7 +91,7 @@ for scene in $scenes; do
     done
 done
 
-# Résumé : tableaux de tools/perf_report.py, puis le GPU et le pilote de chaque API (lus dans les rapports).
+# Résumé : tableaux de tools/perf_report.py, le GPU et le pilote de chaque API (lus dans les rapports), puis le processeur.
 set -- "$out"/*.json
 if [ -e "$1" ]; then
     if ! python3 "$root/tools/perf_report.py" "$@" --passes --top 5 > "$out/summary.md"; then
@@ -108,6 +108,9 @@ for path in sys.argv[1:]:
 print()
 print("Devices: " + " ; ".join(f"{api}: {device}, {driver}" for api, device, driver in sorted(seen)))
 EOF
+    # llvmpipe et lavapipe rendent sur le processeur : son modèle change d'un runner à l'autre, et les temps avec lui.
+    cpu=$(grep -m1 '^model name' /proc/cpuinfo 2>/dev/null | sed 's/^[^:]*: *//') || cpu=""
+    echo "CPU: ${cpu:-unknown}, $(nproc 2>/dev/null || echo '?') threads" >> "$out/summary.md"
 else
     echo "No report written." > "$out/summary.md"
 fi
