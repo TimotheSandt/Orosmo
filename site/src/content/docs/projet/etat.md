@@ -95,7 +95,7 @@ Chaque ligne cite l'identifiant de la checklist.
   multiples de M10 bis, à valider ; limites G960 à G968) ; éclairage précalculé (REN-16 : sondes cuites, lightmaps et
   `orosmo bake` du jalon M10, tracé sur GPU de M10 bis, à valider ; limites G970 à G1094) ; profondeur de champ, flou de
   mouvement et mise à l'échelle FSR1 ou TAAU (REN-20 : restes G1080 à G1117) ; AOV des foules (REN-21, G1140) ;
-  `kTransmission` hors d'un matériau PBR (REN-37, G171) ; AOV des transparents (REN-41) ; vues de debug des cascades et des
+  AOV des transparents (REN-41) ; vues de debug des cascades et des
   grappes (REN-35).
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
 - Interface : thèmes avec des tailles encore en dur dans certains widgets (UI-07), rendu économe sans cache par couche (UI-13).
@@ -119,15 +119,17 @@ l'API simple (fichiers WAV, MP3, FLAC et OGG, sons 3D, musique), sans ligne de l
 
 ## Limites justifiées
 
-Sauf REN-37, ces lignes sont « Fait » : la partie écartée l'est sur décision de l'auteur (A139, questions 17, 19 et 20), avec sa raison.
+Ces lignes sont « Fait » : la partie écartée l'est sur décision de l'auteur (A139, questions 17, 19 et 20 ; A158), avec sa raison.
+Chaque partie écartée a sa propre ligne, Absent et de priorité P3 (« plus tard »), à reprendre si un jeu en a besoin.
 
-| Identifiant | Partie écartée | Raison | Renvoi |
-|---|---|---|---|
-| REN-09 | ombres d'horizon | elles ne servent qu'un terrain ombré, et le moteur n'a plus de terrain (code procédural archivé, A37) | G953 |
-| REN-19 | MSAA | le TAA et le SMAA couvrent l'anticrénelage ; le RHI n'a pas de nombre d'échantillons | G159 |
-| REN-31 | imposteurs automatiques | ils servent la végétation lointaine, que le moteur ne place pas (hors moteur, A39) ; un addon peut les ajouter | G167 |
-| REN-36 | écritures non latines, mise en forme complexe | hors du critère ; elles demanderaient HarfBuzz | G106 |
-| REN-37 (reste Partiel) | alpha-to-coverage (`kMaskA2C` rend comme `kMask`) | il demande le MSAA | G171 |
+| Identifiant | Partie écartée | Raison | Renvoi | Ligne pour plus tard |
+|---|---|---|---|---|
+| REN-09 | ombres d'horizon | elles ne servent qu'un terrain ombré, et le moteur n'a plus de terrain (code procédural archivé, A37) | G953 | REN-44 |
+| REN-19 | MSAA | le TAA et le SMAA couvrent l'anticrénelage ; le RHI n'a pas de nombre d'échantillons | G159 | REN-45 |
+| REN-31 | imposteurs automatiques | ils servent la végétation lointaine, que le moteur ne place pas (hors moteur, A39) ; un addon peut les ajouter | G167 | REN-46 |
+| REN-36 | écritures non latines, mise en forme complexe | hors du critère ; elles demanderaient HarfBuzz | G106 | REN-47 |
+| REN-37 | alpha-to-coverage (`kMaskA2C` rend comme `kMask`) | il demande le MSAA | G159 | REN-45 |
+| REN-37 | réfraction de `kTransmission` hors d'un matériau PBR (rendu comme `kBlend`) | le verre passe par les matériaux PBR (glTF, `*.object.json`), l'API simple n'expose pas `BlendMode` pour les formes | G171 | REN-48 |
 
 Deux critères sont amendés : REN-11 accepte les définitions de préprocesseur à la place des constantes de spécialisation
 (G196), REN-22 ne demande plus l'atmosphère, qui viendra avec son module (REN-24, G168).
