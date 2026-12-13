@@ -1294,7 +1294,8 @@ std::vector<std::pair<std::string, std::string>> perfReportOptions(const LaunchO
 {
     const auto onOff = [](bool on) { return std::string(on ? "on" : "off"); };
     std::vector<std::pair<std::string, std::string>> out;
-    out.emplace_back("framesInFlight", std::to_string(options.framesInFlight));
+    // `framesInFlight` n'est pas ici : PerfRecorder::report écrit celui du périphérique (la scène lighting ne lit pas
+    // --frames-in-flight ; revue de la PR #153).
     out.emplace_back("gpuTimings", std::string(gpuTimingsModeName(options.gpuTimings)));
     if (options.lightingScene)
     {
@@ -1322,6 +1323,13 @@ std::vector<std::pair<std::string, std::string>> perfReportOptions(const LaunchO
     out.emplace_back("lights", std::to_string(options.pointLights));
     out.emplace_back("instances", std::to_string(options.instances));
     out.emplace_back("gpuDriven", onOff(options.gpuDriven));
+    // Revue de la PR #153 : les autres réglages passés au renderer, pour que deux lancements différents ne se confondent pas.
+    out.emplace_back("cascadeBlend", std::to_string(options.cascadeBlend));
+    out.emplace_back("graphCache", onOff(options.graphCache));
+    out.emplace_back("fpsLimit", std::to_string(options.fpsLimit));
+    out.emplace_back("directPresentation", onOff(options.directPresentation));
+    out.emplace_back("hudLevel", std::string(hudLevelName(options.hudLevel)));
+    out.emplace_back("debugView", std::string(orosmo::renderer::debugViewName(options.debugView)));
     return out;
 }
 

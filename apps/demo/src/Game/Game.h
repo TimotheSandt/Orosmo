@@ -262,6 +262,8 @@ class Game
     std::uint32_t framesInFlight = orosmo::rhi::kDefaultFramesInFlight;
     std::vector<float> frameTimesMs;
     std::unique_ptr<orosmo::renderer::PerfRecorder> perfRecorder; // M10 bis L15 : nul sans --perf-report
+    bool perfInterrupted = false;    // une image refusée pendant la mesure : pas de rapport
+    bool lastFrameSubmitted = true;  // dernière image soumise et dessinée sans erreur (endFrame)
     std::string perfReportPath;
     std::uint32_t perfFrames = 0;
     orosmo::renderer::PerfReportInfo perfInfo;

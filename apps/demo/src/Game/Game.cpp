@@ -695,13 +695,20 @@ orosmo::core::Result<> Game::writePerfReport()
     {
         return orosmo::core::makeError(orosmo::core::ErrorCode::kUnsupported, "writePerfReport: no --perf-report");
     }
+    if (this->perfInterrupted)
+    {
+        return orosmo::core::makeError(orosmo::core::ErrorCode::kCancelled,
+                                       "writePerfReport: a frame was refused (submit or scene failed), measurement interrupted after " +
+                                           std::to_string(this->perfRecorder->frames()) + " frames: no report written");
+    }
     const rhi::Capabilities &caps = this->device->capabilities();
     orosmo::renderer::PerfReportInfo info = this->perfInfo;
     info.backend = caps.backend;
     info.device = caps.deviceName;
     info.driver = caps.driverVersion;
-    info.width = static_cast<std::uint32_t>(std::max(this->pixelWidth, 0));
-    info.height = static_cast<std::uint32_t>(std::max(this->pixelHeight, 0));
+    // Taille de la dernière image ; sans image encore rendue, la taille demandée (revue de la PR #153).
+    info.width = static_cast<std::uint32_t>(std::max(this->pixelWidth > 0 ? this->pixelWidth : this->requestedWidth, 0));
+    info.height = static_cast<std::uint32_t>(std::max(this->pixelHeight > 0 ? this->pixelHeight : this->requestedHeight, 0));
     info.headless = this->headless;
     info.vsync = !this->headless && this->pacer.current().mode == orosmo::renderer::FramePacingMode::kVSync;
     if (auto written = orosmo::renderer::writePerfReport(this->perfReportPath, this->perfRecorder->report(std::move(info), *this->device)); !written)
@@ -763,9 +770,9 @@ void Game::run()
         Profiler::ProfileGPU(this->keyRender, &Game::render, this);
         this->endFrame();
         this->recordFrameTime(frameStart);
-        if (this->perfRecorder && this->perfRecorder->frames() >= this->perfFrames)
+        if (this->perfRecorder && (this->perfInterrupted || this->perfRecorder->frames() >= this->perfFrames))
         {
-            break; // M10 bis L15 : --perf-report, toutes les images relevées
+            break; // M10 bis L15 : --perf-report, toutes les images relevées (préchauffage compris, comme sans fenêtre) ou image refusée
         }
     }
 }
@@ -782,7 +789,12 @@ void Game::recordFrameTime(std::chrono::steady_clock::time_point frameStart)
     this->frameWait = {};
     this->frameTimesMs.push_back(cpuMs);
     this->frameWaitMs.push_back(waitMs);
-    if (this->perfRecorder)
+    if (this->perfRecorder && !this->lastFrameSubmitted)
+    {
+        // Revue de la PR #153 : une image refusée (soumission ou scène en échec) n'est pas une mesure ; la mesure est interrompue.
+        this->perfInterrupted = true;
+    }
+    else if (this->perfRecorder)
     {
         // M10 bis L15 : graphe de l'image qui vient d'être soumise ; minuteries GPU actives si ce fournisseur est installé.
         orosmo::renderer::PerfFrame measured;
@@ -1584,6 +1596,7 @@ void Game::endFrame()
     this->sceneError.reset();
     this->uiFailed = false;
 
+    this->lastFrameSubmitted = submitted;
     if (!submitted)
     {
         if (this->headless)

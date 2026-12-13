@@ -34,6 +34,8 @@
 #include <orosmo/sim/simulation.hpp>
 #include <orosmo/ui/ui.hpp>
 
+#include <nlohmann/json.hpp>
+
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -43,6 +45,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <ctime>
+#include <fstream>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -495,6 +498,34 @@ TEST_SUITE("app/application")
 
 TEST_SUITE("app/application-gpu")
 {
+    TEST_CASE("M10bis-L15 Application perf report: a report written during the loop is written again at the stop with the later frames")
+    {
+        // Revue de la PR #153 : un `writePerfReport` pendant la boucle n'empêche plus l'écriture des images suivantes à l'arrêt.
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            tests::TempDir dir("l15_app_perf");
+            auto settings = headlessSettings(backend);
+            settings.frames = 6;
+            settings.perfReport = dir.path / "perf.json";
+            settings.perfWarmupFrames = 1;
+            auto application = createApp(settings);
+            const auto measured = [&]()
+            {
+                std::ifstream in(settings.perfReport);
+                const nlohmann::json json = nlohmann::json::parse(in, nullptr, false);
+                REQUIRE_FALSE(json.is_discarded());
+                return json["frames"]["measured"].get<int>();
+            };
+            for (int i = 0; i < 3; ++i)
+                REQUIRE(application->frame().has_value());
+            REQUIRE(application->writePerfReport().has_value());
+            CHECK(measured() == 2); // trois images, la première écartée
+            CHECK(application->run());
+            CHECK(measured() == 5); // six images au total : réécrit à l'arrêt
+        }
+    }
+
     TEST_CASE("a callback keeps its own state from picture to picture and may replace itself while running")
     {
         for (const rhi::Backend backend : tests::backendsToRun())

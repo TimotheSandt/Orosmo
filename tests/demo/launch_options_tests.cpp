@@ -831,7 +831,7 @@ TEST_SUITE("Demo launch options")
         const auto lit = demo::parseLaunchOptions(7, lighting);
         Assert(lit.has_value() && demo::perfSceneName(*lit) == "lighting", "the lighting scene accepts --perf-report");
         const auto options = demo::perfReportOptions(*lit);
-        Assert(!options.empty() && options.front().first == "framesInFlight", "options in a fixed order");
+        Assert(!options.empty() && options.front().first == "gpuTimings", "options in a fixed order (framesInFlight comes from the device)");
         bool effects = false;
         for (const auto &[name, value] : options)
         {
@@ -839,7 +839,15 @@ TEST_SUITE("Demo launch options")
         }
         Assert(effects, "the lighting effects are written in the report");
         const auto courtyard = demo::perfReportOptions(*parsed);
-        Assert(courtyard.size() == 15, "fifteen courtyard settings");
+        Assert(courtyard.size() == 20, "twenty courtyard settings");
+        // Revue de la PR #153 : deux lancements qui ne diffèrent que par un réglage passé au renderer ont des options différentes.
+        const char *uncached[] = {"Orosmo", "--perf-report", "p.json", "--graph-cache", "off"};
+        const auto noCache = demo::parseLaunchOptions(5, uncached);
+        Assert(noCache.has_value() && demo::perfReportOptions(*noCache) != courtyard, "--graph-cache off is written in the report");
+        for (const auto &[name, value] : courtyard)
+        {
+            Assert(name != "framesInFlight", "framesInFlight is not taken from the command line");
+        }
 
         const char *missing[] = {"Orosmo", "--perf-report"};
         Assert(!demo::parseLaunchOptions(2, missing).has_value(), "--perf-report needs a file");

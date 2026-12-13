@@ -373,9 +373,9 @@ struct Application::Impl
     bool giDynamic = true; // l'éclairage global a été demandé avec des captures (sinon : données cuites seulement)
     // M10 L9 : minuteries GPU des passes (`settings.gpuTimings`), installées dans le Profiler ; nulles sans horodatages.
     std::unique_ptr<renderer::ProfilerGpuTimerFactory> gpuTimers;
-    // M10 bis L15 : relevé de --perf-report (nul sans rapport demandé) ; écrit une fois à l'arrêt.
+    // M10 bis L15 : relevé de --perf-report (nul sans rapport demandé) ; écrit à l'arrêt s'il a changé depuis la dernière écriture.
     std::unique_ptr<renderer::PerfRecorder> perf;
-    bool perfWritten = false;
+    bool perfPending = true; // mesures pas encore écrites (vrai au départ : un arrêt avant la première image écrit un rapport vide)
 
     std::unique_ptr<ui::TextRenderer> text;
     std::unique_ptr<ui::TextRendererFont> font;
@@ -1070,7 +1070,7 @@ bool Application::run()
     if (const auto callback = impl_->onExit)
         (*callback)(*this);
     // M10 bis L15 : boucle arrêtée sans passer par la limite d'images (fenêtre fermée, erreur) : rapport des images mesurées.
-    if (impl_->perf && !impl_->perfWritten)
+    if (impl_->perf && impl_->perfPending)
     {
         if (auto written = writePerfReport(); !written)
         {
@@ -1112,7 +1112,16 @@ core::Result<bool> Application::frame()
     if (s.window)
     {
         if (s.window->shouldClose() || !s.window->newFrame())
-            return false; // fermée, ou inutilisable (A75.16)
+        {
+            // Fermée, ou inutilisable (A75.16). M10 bis L15 : une boucle du programme (sans `run`) s'arrête ici : rapport écrit
+            // (revue de la PR #153).
+            if (s.perf && s.perfPending)
+            {
+                if (auto written = writePerfReport(); !written)
+                    return std::unexpected(written.error());
+            }
+            return false;
+        }
     }
     // M10 bis L15 : durée de l'image et part bloquée (début d'image du périphérique, présentation), seulement pour --perf-report.
     const auto perfStart = std::chrono::steady_clock::now();
@@ -1383,7 +1392,8 @@ core::Result<bool> Application::frame()
         measured.waitMs = std::chrono::duration<double, std::milli>(perfWait).count();
         measured.gpuTimers = gpuTimingsActive();
         s.perf->recordFrame(measured, &s.scene->renderGraph(), *s.device);
-        if (s.quit && !s.perfWritten)
+        s.perfPending = true; // une mesure de plus : un rapport écrit avant (writePerfReport) est à refaire
+        if (s.quit)
         {
             if (auto written = writePerfReport(); !written)
                 return std::unexpected(written.error());
@@ -1409,7 +1419,9 @@ core::Result<> Application::writePerfReport()
     info.headless = s.settings.headless;
     info.vsync = s.settings.vsync && !s.settings.headless;
     info.options = s.settings.perfOptions;
-    s.perfWritten = true;
+    // Tentative faite : pas de seconde écriture automatique des mêmes mesures (une erreur d'écriture est rendue une fois, à
+    // l'appelant) ; une nouvelle image relevée la redemande.
+    s.perfPending = false;
     if (auto written = renderer::writePerfReport(s.settings.perfReport, s.perf->report(std::move(info), *s.device)); !written)
         return written;
     LOG_INFO("Performance report written to ", s.settings.perfReport.string(), " (", s.perf->measuredFrames(), " measured frames)");
