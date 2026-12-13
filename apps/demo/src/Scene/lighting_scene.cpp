@@ -70,6 +70,13 @@ class LightingScene final : public oro::Scene
                       .color = Color::grey,
                       .glow = {Color{1.0f, 0.45f, 0.12f, 1.0f}, 1.6f, effects_.emissiveLighting}});
         statics.push_back(glow_);
+        // M10 bis L18 (A153 point 6) : une boule de verre sur un socle, entre la sphère bleue et le cube qui luit : la caméra
+        // la voit à hauteur de la pièce, qu'elle réfracte (transmission 1, ior 1,5, volume légèrement teinté) ; posée au sol,
+        // elle ne montrerait que le sol. Passes `transmission.copy` et `transmission` du renderer. Décrite par un fichier
+        // d'objet (assets/verre.object.json, lu tel quel en debug, compilé en `.asset` par `make release`). Socle et verre
+        // hors de `statics` : ils ne cuisent pas de lightmap (la cuisson et ses tests restent ceux de L7c).
+        cube({.position = {0.3f, 0.3f, 1.75f}, .size = {0.36f, 0.6f, 0.36f}, .color = kWall});
+        object("verre", {.position = {0.3f, 0.95f, 1.75f}});
         // L8 : un tabouret (assise, trois pieds fins) dont chaque pièce a son image d'ombre, cadrée sur elle.
         stool_ = {
             cube({.position = {0.95f, 0.75f, -0.85f}, .size = {0.7f, 0.06f, 0.7f}, .color = kWood}),
@@ -204,6 +211,9 @@ class LightingScene final : public oro::Scene
 void prepareLightingGame(oro::Game &game, const LightingSetup &setup)
 {
     game.addScene<LightingScene>(kLightingSceneName);
+    // La démo n'apprend pas de préchargement (API-33) : la scène charge un seul fichier d'objet, la boule de verre, et la démo
+    // n'est pas un projet de l'API simple (pas de `make release` qui joue ses scènes, G1219).
+    game.setLearnPreload(false);
     LightingSetup &stored = game.data<LightingSetup>();
     stored = setup;
     stored.game = &game;
