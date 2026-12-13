@@ -78,6 +78,24 @@ class PerfReport(unittest.TestCase):
                 with self.assertRaises(SystemExit):
                     pr.main([a, "--top", "0"])
 
+    def test_configurations_of_one_scene_are_named_by_their_differing_options(self):
+        # M10 bis L21 : la cour avec et sans HUD (même scène « default ») donne deux lignes qu'on distingue.
+        hud, off, other = report(10.0), report(12.0), report(9.0)
+        hud["options"] = {"shadows": "on", "ui": "hud"}
+        off["options"] = {"shadows": "on", "ui": "off"}
+        other["scene"] = "valley"
+        groups = {pr.key(r): [r] for r in (hud, off, other)}
+        names = pr.labels(groups)
+        self.assertEqual(sorted(names.values()), ["default (ui=hud)", "default (ui=off)", "valley"])
+        with tempfile.TemporaryDirectory() as directory:
+            paths = [self.write(directory, f"{i}.json", r) for i, r in enumerate((hud, off, other))]
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                self.assertEqual(pr.main(paths + ["--passes"]), 0)
+            self.assertIn("| default (ui=hud) | vulkan |", out.getvalue())
+            self.assertIn("default (ui=off) · vulkan · 1920x1080", out.getvalue())
+            self.assertIn("| valley | vulkan |", out.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
