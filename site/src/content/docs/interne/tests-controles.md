@@ -129,11 +129,23 @@ Markdown de `docs/` (hors `docs/BASELINE/`) ou le Markdown de la racine ne lance
 | Linux arm64 | Build debug et `make demo-test`, d'un seul tenant (~35 min) : sur les PR vers `dev` ou `main`, les poussées sur `dev` et à la demande seulement (pas sur les PR vers un jalon). Contrôle requis de `main` : une PR vers `main` l'exécute (sauf contenu déjà validé par un push `dev` ou docs seules ; après un changement de base, fermer puis rouvrir la PR). |
 | Windows x64 (MinGW), macOS arm64 | Build debug et `make demo-test` par vcpkg, `make e2e-init` sans lancement graphique (`E2E_RUN_GRAPHICS=0`) ; bloquants. Sans `ENGINE_TEST_REQUIRE_GPU`, un test GPU sans pilote y est sauté. |
 | macOS x64 (Intel) | Comme macOS arm64, sur les poussées sur `dev` et à la demande seulement (pas sur les PR) ; `main` est couvert par `build-engine.yml`. |
+| Linux x64 clang 19 | Build debug et compilation des tests (release, sans les lancer) avec clang 19 d'apt.llvm.org, `-Werror` : le code propre à Linux, que macOS ne compile pas, passe aussi par clang. Poussées sur `dev` et à la demande seulement, jamais sur les PR ; non bloquant (`continue-on-error`) jusqu'à son premier passage vert, et pas un contrôle requis. |
 
 Les cinq parties sont décrites une seule fois dans `.github/test-parts.json` (filtres doctest `--test-suite`, `--test-case` et
 leurs `-exclude`) : `renderer/*` en deux, les autres suites, puis `app/simple/gpu` en deux. Avant de publier l'exécutable,
 `tools/check_test_parts.py` liste les cas avec les filtres de chaque partie et échoue si un cas n'est dans aucune partie ou dans
 deux : une nouvelle suite ne peut pas être oubliée.
+
+### Rapports de performance
+
+`.github/workflows/perf.yml`, à chaque poussée sur `dev` et sur `main` et à la demande (jamais sur une PR ; pas pour une poussée
+qui ne change que le site ou du Markdown) : build release, puis `tools/ci-perf-reports.sh` écrit le rapport `--perf-report` de
+six configurations de la démo (`default` sans interface et avec le HUD, `mixed`, `valley`, `anim`, `lighting`), sous OpenGL
+(llvmpipe) et Vulkan (lavapipe), sans fenêtre, en 1280 × 720. Les tableaux de `tools/perf_report.py` s'affichent sur la page du
+run ; les JSON sont dans l'artefact `perf-reports-linux-x64-mesa` (90 jours). **Aucun seuil** : la tâche n'échoue que si la démo
+plante ou n'écrit pas son rapport. Les temps viennent du processeur du runner, qui change d'un run à l'autre : on les compare
+entre runs de ce workflow, à processeur égal, jamais avec les budgets mesurés sur un vrai GPU (`docs/PERF_BUDGETS.md`, section
+« Rapports de la CI »). En local : `make all-release && sh tools/ci-perf-reports.sh build/perf-reports`.
 
 ### Caches
 
