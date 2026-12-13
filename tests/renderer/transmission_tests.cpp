@@ -4,6 +4,8 @@
 // Références CPU des formules (transmission.hpp) et mêmes fonctions sur le GPU (compute) ; plaque de verre dessinée devant un fond
 // sans éclairage, comparée pixel à pixel à la référence CPU appliquée à l'image opaque ; transmission 0 et absence de matériau
 // transmissif : image et passes d'avant ; glTF écrit à la main ; OIT des matériaux PBR mélangés (G1101) ; coût indicatif.
+// M10 bis L20 (A153 point 4) : le renderer confie ces matériaux au premier « receveur de transparents »
+// (`RenderFeature::receivesTransparents`), plus à une `TransparentFeature` trouvée par `dynamic_cast`.
 // Suites `renderer/transmission` (sans GPU) et `renderer/transmission/gpu`.
 #include <doctest/doctest.h>
 
@@ -40,8 +42,10 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -817,6 +821,91 @@ void main()
             CHECK(s.transparents->stats().weightedBlended == 1);
             s.renderer->setTransparencyMode(rd::TransparencyMode::kSorted);
             CHECK(s.render({&back, &half}) == sorted);
+            s.gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("M10bis-L20 transparent receiver: the first feature that receives transparents gets the PBR blended meshes under the "
+              "weighted blended OIT; TransparentFeature through it gives the same bytes as its direct submit")
+    {
+        // Plugins qui ne dessinent rien : l'un garde le défaut de RenderFeature (ne reçoit pas), l'autre note ce qu'il reçoit.
+        struct Plain final : rd::RenderFeature
+        {
+            std::string name() const override { return "l20.plain"; }
+            orosmo::core::Result<> declarePasses(rd::RenderGraphBuilder &) override { return {}; }
+        };
+        struct Recorder final : rd::RenderFeature
+        {
+            bool receives = true;
+            std::vector<std::pair<const rd::Mesh *, rd::BlendMode>> received;
+            std::string name() const override { return "l20.recorder"; }
+            orosmo::core::Result<> declarePasses(rd::RenderGraphBuilder &) override { return {}; }
+            bool receivesTransparents() const noexcept override { return receives; }
+            orosmo::core::Result<> receiveTransparent(rd::SceneRenderer &, rd::Mesh &mesh, rd::BlendMode mode) override
+            {
+                received.emplace_back(&mesh, mode);
+                return {};
+            }
+        };
+        constexpr std::uint32_t kSize = 32;
+        FOR_EACH_BACKEND(backend)
+        {
+            GlassScene s(backend, kSize);
+            REQUIRE(s.gpu.device);
+            rd::Mesh back = background(s);
+            rd::MeshBuilder plate(rd::MeshLayout::kPbr);
+            plate.addPlane({2.0f, 2.0f});
+            rd::PbrMaterialDesc d;
+            d.name = "half";
+            d.unlit = true;
+            d.params.baseColorFactor = {0.2f, 0.9f, 0.3f, 0.5f};
+            d.blend = rd::BlendMode::kBlend;
+            rd::Mesh half = tests::valueOf(plate.create(*s.gpu.device));
+            half.setMaterial(s.material(d));
+            half.setModelMatrix(glm::translate(glm::mat4(1.0f), glm::vec3(0, 0, -4)) *
+                                glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1, 0, 0)));
+
+            // Le défaut de RenderFeature : ne reçoit pas, et refuse si on l'appelle quand même.
+            rd::RenderFeature *plain = tests::valueOf(s.renderer->addFeature(std::make_unique<Plain>()));
+            CHECK_FALSE(plain->receivesTransparents());
+            Recorder *recorder = static_cast<Recorder *>(tests::valueOf(s.renderer->addFeature(std::make_unique<Recorder>())));
+            const auto backOnly = s.render({&back});
+            // Trié (défaut) : rien n'est confié, le maillage mélangé est dans la passe de scène.
+            const auto sorted = s.render({&back, &half});
+            CHECK(recorder->received.empty());
+            CHECK(sorted != backOnly);
+            // OIT pondéré : le premier receveur (pas le plugin ordinaire déclaré avant lui) reçoit le maillage mélangé, pas l'opaque.
+            s.renderer->setTransparencyMode(rd::TransparencyMode::kWeightedBlended);
+            const auto received = s.render({&back, &half});
+            REQUIRE(recorder->received.size() == 1);
+            CHECK(recorder->received[0].first == &half);
+            CHECK((recorder->received[0].second == rd::BlendMode::kBlend));
+            CHECK(received == backOnly); // le receveur ne l'a pas dessiné
+            const auto refused = plain->receiveTransparent(*s.renderer, half, rd::BlendMode::kBlend);
+            REQUIRE_FALSE(refused.has_value());
+            CHECK((refused.error().code == orosmo::core::ErrorCode::kUnsupported));
+
+            // Une TransparentFeature enregistrée après le premier receveur ne reçoit rien.
+            auto feature = tests::valueOf(rd::TransparentFeature::create(*s.gpu.device, *s.library, *s.pipelines, shaderDir()));
+            CHECK(feature->receivesTransparents());
+            auto *transparents = static_cast<rd::TransparentFeature *>(tests::valueOf(s.renderer->addFeature(std::move(feature))));
+            recorder->received.clear();
+            (void)s.render({&back, &half});
+            CHECK(recorder->received.size() == 1);
+            CHECK(transparents->stats().submitted == 0);
+            // Seule receveuse (le plugin qui notait ne reçoit plus) : mêmes octets que son dépôt direct, ce que faisait drawMesh
+            // avant L20 (`submit` avec TransparentMaterial{mode, alpha 1}).
+            recorder->receives = false;
+            const auto viaReceiver = s.render({&back, &half});
+            CHECK(transparents->stats().weightedBlended == 1);
+            const auto direct = s.renderWith([&] {
+                REQUIRE(s.renderer->drawMesh(back).has_value());
+                REQUIRE(transparents->submit(*s.renderer, half, rd::TransparentMaterial{.mode = rd::BlendMode::kBlend, .alpha = 1.0f})
+                            .has_value());
+            });
+            CHECK(transparents->stats().weightedBlended == 1);
+            CHECK(viaReceiver == direct);
+            CHECK(viaReceiver != backOnly);
             s.gpu.expectNoValidationErrors();
         }
     }

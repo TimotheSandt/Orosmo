@@ -137,6 +137,13 @@ core::Result<> TransparentFeature::prepare(const FrameData &frame)
     return {};
 }
 
+// M10 bis L20 (A153 point 4) : ce que `SceneRenderer::drawMesh` faisait après sa recherche par `dynamic_cast` (même dépôt).
+core::Result<> TransparentFeature::receiveTransparent(SceneRenderer &scene, Mesh &mesh, BlendMode mode)
+{
+    auto submitted = submit(scene, mesh, TransparentMaterial{.mode = mode, .alpha = 1.0f});
+    return submitted ? core::Result<>{} : core::Result<>{std::unexpected(submitted.error())};
+}
+
 core::Result<std::uint32_t> TransparentFeature::submit(SceneRenderer &scene, Mesh &mesh, const TransparentMaterial &material)
 {
     if (!mesh.valid())
