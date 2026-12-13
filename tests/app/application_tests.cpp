@@ -746,6 +746,39 @@ TEST_SUITE("app/application-gpu")
         }
     }
 
+    TEST_CASE("M10bis-L20 readers of two settings (A156 point 2): simulationPaused follows pauseSimulation, emissiveLightBudget follows "
+              "setEmissiveLightBudget")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            auto settings = headlessSettings(backend);
+            settings.frames = 0;
+            auto application = createApp(settings);
+            app::Application &a = *application;
+            // Pause de la simulation : lue telle que réglée ; en pause, une image ne fait aucun pas fixe.
+            CHECK_FALSE(a.simulationPaused());
+            a.pauseSimulation(true);
+            CHECK(a.simulationPaused());
+            const auto steps = a.simulation().stepIndex();
+            REQUIRE(a.frame().has_value());
+            CHECK(a.simulation().stepIndex() == steps);
+            a.pauseSimulation(false);
+            CHECK_FALSE(a.simulationPaused());
+            REQUIRE(a.frame().has_value());
+            CHECK(a.simulation().stepIndex() > steps);
+            // Budget des lumières des objets lumineux (M10 L5) : 32 par défaut, puis ce qui est réglé (0 compris : aucune lumière).
+            CHECK(a.sceneSystem().emissiveLightBudget() == orosmo::renderer::kDefaultGlowLightBudget);
+            a.sceneSystem().setEmissiveLightBudget(3);
+            CHECK(a.sceneSystem().emissiveLightBudget() == 3u);
+            a.sceneSystem().setEmissiveLightBudget(0);
+            CHECK(a.sceneSystem().emissiveLightBudget() == 0u);
+            a.sceneSystem().setEmissiveLightBudget(orosmo::renderer::kDefaultGlowLightBudget);
+            CHECK(a.sceneSystem().emissiveLightBudget() == orosmo::renderer::kDefaultGlowLightBudget);
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
+
     TEST_CASE("Time (A75.9): the frame delta is the clock's, bounded by maxFrameDelta; the simulation keeps its fixed step")
     {
         for (const rhi::Backend backend : tests::backendsToRun())
