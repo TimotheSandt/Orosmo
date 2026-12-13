@@ -217,7 +217,9 @@ class RenderFeature
     // aucun : le maillage reste dans la passe de scène (comportement d'avant). Faux par défaut. `TransparentFeature` en est un.
     virtual bool receivesTransparents() const noexcept { return false; }
     // Reçoit `mesh` (sa géométrie, son matériau, sa transformation copiée au dépôt) pour l'image ouverte de `scene`, à composer avec le
-    // mode `mode`. Appelée seulement si `receivesTransparents()` est vrai ; par défaut, refusée (kUnsupported).
+    // mode `mode`. Appelée seulement si `receivesTransparents()` est vrai ; par défaut, refusée (kUnsupported). Une erreur renvoyée
+    // remonte telle quelle à `drawMesh` : ni autre plugin ni passe de scène en repli (G1225), le maillage n'est pas dessiné dans
+    // cette image. Un receveur ne refuse donc un maillage que sur une vraie erreur, pas pour un budget plein.
     virtual core::Result<> receiveTransparent(SceneRenderer &scene, Mesh &mesh, BlendMode mode)
     {
         (void)scene;
