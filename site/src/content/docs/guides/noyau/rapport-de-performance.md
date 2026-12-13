@@ -37,7 +37,9 @@ settings.perfScene = "niveau-2";           // nom écrit dans le rapport (défau
 settings.perfOptions = {{"ombres", "on"}}; // réglages à recopier dans le rapport
 ```
 
-Le rapport est écrit à la sortie de `run()`, ou plus tôt par `Application::writePerfReport()`.
+Le rapport est écrit à l'arrêt de la boucle (limite d'images, `quit`, fenêtre fermée, sortie de `run()`), ou plus tôt par
+`Application::writePerfReport()` ; un rapport écrit pendant la boucle est réécrit à l'arrêt avec les images suivantes. Dans la
+démo, une image refusée (soumission en échec) interrompt la mesure : aucun rapport n'est écrit et le code de sortie le dit.
 
 ## Ce que contient le rapport
 
@@ -72,7 +74,8 @@ valeurs mesurées (un `diff` montre ce qui a bougé). Extrait :
 | `cpuWorkMs` | Même chose moins le temps bloqué (début d'image du périphérique et présentation) : le travail du processeur. |
 | `drawCalls`, `dispatches` | Par image, comptés par le RHI à chaque `submit` (un dessin indirect compte ses `drawCount` commandes). |
 | `passes[].cpuMs` | Temps processeur d'enregistrement de la passe (`RenderGraph::lastPassTimings`). |
-| `passes[].gpuMs` | Temps GPU de la passe, par horodatages (*timestamp queries*) ; `null` sans minuteries GPU. |
+| `options` | Réglages du lancement qui changent le coût d'une image ; `framesInFlight` en tête, lu sur le périphérique (la valeur effective). |
+| `passes[].gpuMs` | Temps GPU de la passe, par horodatages (*timestamp queries*) ; `null` sans minuteries GPU. Chaque mesure arrive quelques images après sa passe et reste rattachée à l'image qui l'a produite : celles des images de mise en route ne comptent pas, celles des dernières images sont lues à l'écriture. |
 | `memory` | Mémoire tenue par le RHI à la fin, par catégorie, et budgets du pilote quand il les donne (voir plus bas). |
 
 Chaque statistique donne la **médiane** (le cas typique) et le **95e centile** (*p95* : les à-coups), plus min, max et moyenne.
