@@ -839,7 +839,7 @@ TEST_SUITE("Demo launch options")
         }
         Assert(effects, "the lighting effects are written in the report");
         const auto courtyard = demo::perfReportOptions(*parsed);
-        Assert(courtyard.size() == 20, "twenty courtyard settings");
+        Assert(courtyard.size() == 22, "twenty-two courtyard settings");
         // Revue de la PR #153 : deux lancements qui ne diffèrent que par un réglage passé au renderer ont des options différentes.
         const char *uncached[] = {"Orosmo", "--perf-report", "p.json", "--graph-cache", "off"};
         const auto noCache = demo::parseLaunchOptions(5, uncached);

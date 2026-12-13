@@ -1330,6 +1330,9 @@ std::vector<std::pair<std::string, std::string>> perfReportOptions(const LaunchO
     out.emplace_back("directPresentation", onOff(options.directPresentation));
     out.emplace_back("hudLevel", std::string(hudLevelName(options.hudLevel)));
     out.emplace_back("debugView", std::string(orosmo::renderer::debugViewName(options.debugView)));
+    out.emplace_back("freezeFrustum", onOff(options.freezeFrustum));
+    out.emplace_back("transparentShadow", options.transparentShadow ? std::string(orosmo::renderer::transparentShadowModeName(*options.transparentShadow))
+                                                                    : std::string("default"));
     return out;
 }
 

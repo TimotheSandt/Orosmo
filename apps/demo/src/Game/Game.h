@@ -264,6 +264,8 @@ class Game
     std::unique_ptr<orosmo::renderer::PerfRecorder> perfRecorder; // M10 bis L15 : nul sans --perf-report
     bool perfInterrupted = false;    // une image refusée pendant la mesure : pas de rapport
     bool lastFrameSubmitted = true;  // dernière image soumise et dessinée sans erreur (endFrame)
+    int perfWidth = 0;               // taille de la dernière image relevée par le rapport
+    int perfHeight = 0;
     std::string perfReportPath;
     std::uint32_t perfFrames = 0;
     orosmo::renderer::PerfReportInfo perfInfo;

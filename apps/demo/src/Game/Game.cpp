@@ -686,7 +686,7 @@ void Game::setPerfReport(std::string path, std::uint32_t frames, std::uint32_t w
     this->perfReportPath = std::move(path);
     this->perfFrames = frames;
     this->perfInfo = std::move(info);
-    this->perfRecorder = std::make_unique<orosmo::renderer::PerfRecorder>(warmupFrames);
+    this->perfRecorder = std::make_unique<orosmo::renderer::PerfRecorder>(warmupFrames, this->device.get());
 }
 
 orosmo::core::Result<> Game::writePerfReport()
@@ -695,20 +695,24 @@ orosmo::core::Result<> Game::writePerfReport()
     {
         return orosmo::core::makeError(orosmo::core::ErrorCode::kUnsupported, "writePerfReport: no --perf-report");
     }
-    if (this->perfInterrupted)
+    // Sans fenêtre, toute sortie avant `perfFrames` images est un échec (image non commencée ou refusée) : pas de rapport partiel.
+    if (this->perfInterrupted || this->headlessFrameFailed)
     {
         return orosmo::core::makeError(orosmo::core::ErrorCode::kCancelled,
-                                       "writePerfReport: a frame was refused (submit or scene failed), measurement interrupted after " +
+                                       "writePerfReport: a frame could not be started or was refused (submit or scene failed), measurement interrupted after " +
                                            std::to_string(this->perfRecorder->frames()) + " frames: no report written");
     }
+    // Mesures GPU des dernières images : le GPU fini, publiées par le Profiler avant d'être lues par `report` (revue de la PR #153).
+    this->device->waitIdle();
+    Profiler::Process();
     const rhi::Capabilities &caps = this->device->capabilities();
     orosmo::renderer::PerfReportInfo info = this->perfInfo;
     info.backend = caps.backend;
     info.device = caps.deviceName;
     info.driver = caps.driverVersion;
-    // Taille de la dernière image ; sans image encore rendue, la taille demandée (revue de la PR #153).
-    info.width = static_cast<std::uint32_t>(std::max(this->pixelWidth > 0 ? this->pixelWidth : this->requestedWidth, 0));
-    info.height = static_cast<std::uint32_t>(std::max(this->pixelHeight > 0 ? this->pixelHeight : this->requestedHeight, 0));
+    // Taille de la dernière image mesurée ; sans image mesurée, la taille demandée (revue de la PR #153).
+    info.width = static_cast<std::uint32_t>(std::max(this->perfWidth > 0 ? this->perfWidth : this->requestedWidth, 0));
+    info.height = static_cast<std::uint32_t>(std::max(this->perfHeight > 0 ? this->perfHeight : this->requestedHeight, 0));
     info.headless = this->headless;
     info.vsync = !this->headless && this->pacer.current().mode == orosmo::renderer::FramePacingMode::kVSync;
     if (auto written = orosmo::renderer::writePerfReport(this->perfReportPath, this->perfRecorder->report(std::move(info), *this->device)); !written)
@@ -738,6 +742,7 @@ void Game::run()
             {
                 LOG_ERROR(1, "Headless: the frame could not be started");
                 this->headlessFrameFailed = true;
+                this->perfInterrupted = true; // revue de la PR #153 : pas de rapport partiel
                 return;
             }
             Profiler::ProfileGPU(this->keyRender, &Game::render, this);
@@ -803,6 +808,8 @@ void Game::recordFrameTime(std::chrono::steady_clock::time_point frameStart)
         measured.gpuTimers = this->device->capabilities().timestampQueries && Profiler::GpuTimingsEnabled() &&
                              Profiler::GetGpuTimerFactory() == this->gpuTimers.get();
         this->perfRecorder->recordFrame(measured, &this->sceneRenderer->renderGraph(), *this->device);
+        this->perfWidth = this->pixelWidth; // taille de cette image (une fenêtre agrandie ensuite ne change pas le rapport)
+        this->perfHeight = this->pixelHeight;
     }
     const float intervalMs = this->lastFrameStart ? std::chrono::duration<float, std::milli>(frameStart - *this->lastFrameStart).count() : 0.0f;
     this->lastFrameStart = frameStart;

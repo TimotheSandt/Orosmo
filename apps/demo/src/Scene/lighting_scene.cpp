@@ -288,6 +288,7 @@ int runLightingDemo(const LightingRun &run)
         settings.perfWarmupFrames = perfWarmupFrames(run.perfFrames);
         settings.perfScene = std::string(kLightingSceneName);
         settings.perfOptions = run.perfOptions;
+        settings.perfGpuTimings = run.gpuTimings; // --gpu-timings off explicite respecté (on par défaut avec --perf-report)
     }
 
     oro::Game game(settings);

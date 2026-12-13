@@ -948,17 +948,20 @@ core::Result<std::unique_ptr<Application>> Application::create(ApplicationSettin
     impl->gamepadNavigation = s.gamepadNavigation;
     impl->resourceDirectory = s.resourceDirectory.empty() ? defaultResourceDirectory() : s.resourceDirectory;
 
-    // M10 bis L15 : chemin du rapport vérifié avant toute image ; le rapport veut les temps GPU des passes.
+    // M10 bis L15 : chemin du rapport vérifié avant toute image ; le rapport veut les temps GPU des passes, sauf refus explicite
+    // (`perfGpuTimings` faux : temps CPU seuls, comme `--gpu-timings off` de la démo ; revue de la PR #153).
     if (!s.perfReport.empty())
     {
         if (auto checked = renderer::checkPerfReportPath(s.perfReport); !checked)
             return std::unexpected(checked.error());
-        s.gpuTimings = true;
-        impl->perf = std::make_unique<renderer::PerfRecorder>(s.perfWarmupFrames);
+        if (s.perfGpuTimings)
+            s.gpuTimings = true;
     }
 
     if (auto graphics = impl->createGraphics(); !graphics)
         return std::unexpected(graphics.error());
+    if (!s.perfReport.empty()) // après le périphérique : ses compteurs de commandes partent d'ici
+        impl->perf = std::make_unique<renderer::PerfRecorder>(s.perfWarmupFrames, impl->device.get());
 
     // M10 L9 : temps GPU de chaque passe du graphe (`RenderGraph/<passe>` du Profiler).
     if (s.gpuTimings)
@@ -1069,7 +1072,13 @@ bool Application::run()
     }
     if (const auto callback = impl_->onExit)
         (*callback)(*this);
-    // M10 bis L15 : boucle arrêtée sans passer par la limite d'images (fenêtre fermée, erreur) : rapport des images mesurées.
+    // M10 bis L15 : boucle arrêtée sans passer par la limite d'images (fenêtre fermée) : rapport des images mesurées. Arrêtée
+    // sur une erreur : mesure interrompue, pas de rapport (comme la démo ; revue de la PR #153).
+    if (impl_->perf && impl_->perfPending && !ok)
+    {
+        LOG_WARNING("Performance report not written: the loop stopped on an error after ", impl_->perf->frames(), " frames");
+        impl_->perfPending = false;
+    }
     if (impl_->perf && impl_->perfPending)
     {
         if (auto written = writePerfReport(); !written)
@@ -1407,6 +1416,10 @@ core::Result<> Application::writePerfReport()
     Impl &s = *impl_;
     if (!s.perf)
         return makeError(ErrorCode::kUnsupported, "writePerfReport: no --perf-report file (ApplicationSettings::perfReport)");
+    // Mesures GPU des dernières images : le GPU fini, publiées par le Profiler avant d'être lues par `report` (revue de la PR #153).
+    s.device->waitIdle();
+    if (s.gpuTimers)
+        core::Profiler::Process();
     const rhi::Capabilities &caps = s.device->capabilities();
     renderer::PerfReportInfo info;
     info.program = "application";
@@ -1414,8 +1427,9 @@ core::Result<> Application::writePerfReport()
     info.backend = caps.backend;
     info.device = caps.deviceName;
     info.driver = caps.driverVersion;
-    info.width = s.outputSize.width;
-    info.height = s.outputSize.height;
+    // Taille de la dernière image réussie (toutes sont relevées) ; sans image, la taille demandée.
+    info.width = s.outputSize.width > 0 ? s.outputSize.width : static_cast<std::uint32_t>(std::max(s.settings.width, 0));
+    info.height = s.outputSize.height > 0 ? s.outputSize.height : static_cast<std::uint32_t>(std::max(s.settings.height, 0));
     info.headless = s.settings.headless;
     info.vsync = s.settings.vsync && !s.settings.headless;
     info.options = s.settings.perfOptions;

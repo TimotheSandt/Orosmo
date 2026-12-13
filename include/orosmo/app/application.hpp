@@ -69,8 +69,8 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <utility>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace orosmo::platform
@@ -258,9 +258,12 @@ struct ApplicationSettings
 
     // M10 bis L15 : --perf-report FICHIER : rapport de performance (`renderer::PerfReport`, JSON) écrit quand la boucle s'arrête
     // (limite `frames`, `quit`, fenêtre fermée pendant `frame`, fin de `run`) ou par `writePerfReport`. Les `perfWarmupFrames` premières images ne comptent pas.
-    // Force `gpuTimings`. Chemin vérifié par `create` (dossier existant, pas un dossier). Vide : aucun relevé, rien de mesuré en plus.
+    // Force `gpuTimings` (sauf `perfGpuTimings` faux). Chemin vérifié par `create` (dossier existant, pas un dossier). Vide : aucun relevé, rien de mesuré en plus.
     std::filesystem::path perfReport;
     std::uint32_t perfWarmupFrames = 60;
+    // Avec `perfReport` : minuteries GPU allumées (`gpuTimings` forcé). Faux : `gpuTimings` gardé tel quel (temps CPU seuls si
+    // faux) ; le rapport dit ce qui a été mesuré (`gpuTimers`).
+    bool perfGpuTimings = true;
     std::string perfScene; // nom de la scène dans le rapport ; vide : `title`
     std::vector<std::pair<std::string, std::string>> perfOptions; // réglages écrits dans le rapport (nom, valeur)
 
