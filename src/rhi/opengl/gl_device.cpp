@@ -1151,6 +1151,24 @@ namespace
 {
 bool identifierChar(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'; }
 
+// Source sans suites de ligne : GLSL retire chaque `\` suivi d'un saut de ligne (LF ou CRLF) avant les commentaires et le
+// préprocesseur ; un mot coupé ainsi (`buf\` puis `fer`) redevient un seul mot (revue de la PR #153).
+std::string withoutContinuations(std::string_view source)
+{
+    std::string out;
+    out.reserve(source.size());
+    for (std::size_t i = 0; i < source.size(); ++i)
+    {
+        if (source[i] == '\\' && i + 1 < source.size() && source[i + 1] == '\n')
+            ++i;
+        else if (source[i] == '\\' && i + 2 < source.size() && source[i + 1] == '\r' && source[i + 2] == '\n')
+            i += 2;
+        else
+            out += source[i];
+    }
+    return out;
+}
+
 // Source sans commentaires (remplacés par une espace).
 std::string withoutComments(std::string_view source)
 {
@@ -1211,17 +1229,17 @@ bool imageType(std::string_view word)
 
 bool glslMayWriteStorage(std::string_view source)
 {
-    const std::string text = withoutComments(source);
+    const std::string text = withoutComments(withoutContinuations(source));
     std::size_t declarationStart = 0; // début de la déclaration en cours (après le dernier ';', '{' ou '}')
     for (std::size_t i = 0; i < text.size();)
     {
         const char c = text[i];
         if (c == ';' || c == '{' || c == '}' || c == '#')
         {
-            if (c == '#') // directive : jusqu'à la fin de la ligne (suites `\` comprises), hors déclaration
+            if (c == '#') // directive : jusqu'à la fin de la ligne (suites déjà jointes), hors déclaration
             {
                 const std::size_t lineStart = i;
-                while (i < text.size() && (text[i] != '\n' || text[i - 1] == '\\' || (text[i - 1] == '\r' && i >= 2 && text[i - 2] == '\\')))
+                while (i < text.size() && text[i] != '\n')
                     ++i;
                 const std::string_view line(text.data() + lineStart, i - lineStart);
                 // Une macro peut apporter un mot de stockage que la déclaration ne montre pas (`#define U uniform`, `a ## b`) et un
@@ -1294,6 +1312,14 @@ bool programUsesStorage(GLuint program)
     GLint blocks = 0;
     glGetProgramInterfaceiv(program, GL_SHADER_STORAGE_BLOCK, GL_ACTIVE_RESOURCES, &blocks);
     if (blocks > 0)
+    {
+        return true;
+    }
+    // Compteurs atomiques (`atomic_uint`) : écrits par le shader comme un SSBO (revue de la PR #153 : `glslMayWriteStorage` les
+    // compte comme écriture, la barrière doit donc pouvoir les voir).
+    GLint counters = 0;
+    glGetProgramInterfaceiv(program, GL_ATOMIC_COUNTER_BUFFER, GL_ACTIVE_RESOURCES, &counters);
+    if (counters > 0)
     {
         return true;
     }

@@ -693,7 +693,8 @@ bool GlEncoder::beforeDraw(bool indexed)
     if (p->usesStorage && (storageWriteInPass_ || (p->writesStorage && storageDrawInPass_)))
     {
         glMemoryBarrier(GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT | GL_VERTEX_ATTRIB_ARRAY_BARRIER_BIT |
-                        GL_ELEMENT_ARRAY_BARRIER_BIT | GL_COMMAND_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT);
+                        GL_ELEMENT_ARRAY_BARRIER_BIT | GL_COMMAND_BARRIER_BIT | GL_UNIFORM_BARRIER_BIT | GL_TEXTURE_FETCH_BARRIER_BIT |
+                        GL_ATOMIC_COUNTER_BARRIER_BIT);
         storageWriteInPass_ = false; // écritures précédentes rendues visibles
     }
     storageDrawInPass_ = storageDrawInPass_ || p->usesStorage;

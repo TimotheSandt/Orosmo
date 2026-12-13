@@ -34,6 +34,11 @@ TEST_SUITE("rhi/glsl-storage")
         CHECK(glslMayWriteStorage("#define U \\\n    uniform\nvoid f() {}\nlayout(r32ui, binding = 0) U uimage2D img;"));
         CHECK(glslMayWriteStorage("#define U \\\r\n    uniform\r\nvoid f() {}\r\nlayout(r32ui, binding = 0) U uimage2D img;"));
         CHECK(glslMayWriteStorage("#extension GL_ARB_shading_language_include : require\n#include \"/storage.glsl\"\nvoid main() {}"));
+        // Un mot de stockage coupé par une suite de ligne hors directive (GLSL joint les lignes avant tout le reste).
+        CHECK(glslMayWriteStorage("layout(std430, binding = 0) buf\\\nfer B { uint x; };"));
+        CHECK(glslMayWriteStorage("layout(std430, binding = 0) buf\\\r\nfer B { uint x; };"));
+        CHECK(glslMayWriteStorage("layout(std430, binding = 0) read\\\nonly buffer A { uint a; };\nlayout(r32ui, binding = 1) uni\\\nform uimage2D img;"));
+        CHECK_FALSE(glslMayWriteStorage("layout(std430, binding = 0) read\\\nonly buf\\\nfer A { uint a; };"));
         // Les macros sans mot de stockage (constantes de spécialisation de SPIRV-Cross, options) gardent la lecture seule.
         CHECK_FALSE(glslMayWriteStorage("#define SPIRV_CROSS_CONSTANT_ID_0 8\n#define OROSMO_SHADOWS\n"
                                         "layout(binding = 8, std430) readonly buffer GiData { vec4 probes[]; } gi;\n"));
