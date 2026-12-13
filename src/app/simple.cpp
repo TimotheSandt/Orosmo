@@ -842,8 +842,9 @@ Game &Game::enableBakedLighting(BakedLightingQuality quality)
     lightmap_ = rd::LightmapSettings::fromQuality(quality == BakedLightingQuality::Preview ? rd::LightmapQuality::kPreview
                                                   : quality == BakedLightingQuality::High  ? rd::LightmapQuality::kHigh
                                                                                             : rd::LightmapQuality::kMedium);
-    if (lightmapperChosen_) // M10 bis L20 : `setLightmapper` before, kept
-        lightmap_.lightmapper = chosen;
+    // M10 bis L20 (revue de #156) : the quality redoes the other settings, never the lightmapper, however it was chosen
+    // (`setLightmapper` or `lightmapSettings().lightmapper = ...` by hand, before this call) : kept.
+    lightmap_.lightmapper = chosen;
     if (app_ != nullptr)
         LOG_WARNING("enableBakedLighting: call it before run / attach (the shapes made so far do not read the baked lighting)");
     return *this;
@@ -855,7 +856,6 @@ Game &Game::setLightmapper(Lightmapper lightmapper)
     lightmap_.lightmapper = lightmapper == Lightmapper::Gpu    ? rd::Lightmapper::kGpu
                             : lightmapper == Lightmapper::Auto ? rd::Lightmapper::kAuto
                                                                : rd::Lightmapper::kCpu;
-    lightmapperChosen_ = true;
     return *this;
 }
 

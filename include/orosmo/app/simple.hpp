@@ -2403,9 +2403,9 @@ class Game
     // any field before the bake (out of bounds : refused at the bake, logged). `Scene::lightmapResolution` wins for its scene's
     // texels per metre ; `--bake-quality` on the command line wins over all of them but the texels per metre.
     orosmo::renderer::LightmapSettings &lightmapSettings() noexcept { return lightmap_; }
-    // M10 bis L20 (A155 point 6) : what bakes the lightmaps (see `Lightmapper`) : sets `lightmapSettings().lightmapper`, kept through a
-    // later `enableBakedLighting`. `--lightmapper cpu|gpu|auto` on the command line (and `orosmo bake --lightmapper`) wins. Any time
-    // before the bake.
+    // M10 bis L20 (A155 point 6) : what bakes the lightmaps (see `Lightmapper`) : sets `lightmapSettings().lightmapper`.
+    // `enableBakedLighting` never changes the lightmapper (set by this or by hand, before or after it). `--lightmapper cpu|gpu|auto`
+    // on the command line (and `orosmo bake --lightmapper`) wins. Any time before the bake.
     Game &setLightmapper(Lightmapper lightmapper);
     Lightmapper lightmapper() const noexcept;
     bool reflections() const noexcept { return reflectionsAsked_ && reflectionsOn_; }
@@ -2952,7 +2952,6 @@ class Game
     bool giAsked_ = false; // M10 L6 : `enableGlobalIllumination`
     bool bakedAsked_ = false; // M10 L7 : `enableBakedLighting`
     orosmo::renderer::LightmapSettings lightmap_{}; // M10 L7c-7 : `lightmapSettings`, from the quality of `enableBakedLighting`
-    bool lightmapperChosen_ = false;                // M10 bis L20 : `setLightmapper` called : `enableBakedLighting` keeps it
     std::string giBakedFile_; // M10 L7 : the baked lighting loaded (or baked) for the scene shown, empty : none
     bool giOn_ = true;
     bool giAdded_ = false; // added to the application by `attach` (removed at `detach`)

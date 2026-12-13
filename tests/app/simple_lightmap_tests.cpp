@@ -305,7 +305,7 @@ TEST_SUITE("app/simple")
 TEST_SUITE("app/simple")
 {
     TEST_CASE("M10bis-L20 Game::setLightmapper (A155 point 6) : oro::Lightmapper Cpu, Gpu, Auto set lightmapSettings().lightmapper, "
-              "kept by a later enableBakedLighting ; without it, enableBakedLighting gives the CPU as before")
+              "kept by a later enableBakedLighting, also when written by hand (review of #156) ; the CPU stays the default")
     {
         Game game(app::ApplicationSettings{});
         CHECK((game.lightmapper() == Lightmapper::Cpu)); // le défaut (A155 point 1)
@@ -321,13 +321,20 @@ TEST_SUITE("app/simple")
         CHECK((game.lightmapper() == Lightmapper::Auto));
         game.setLightmapper(Lightmapper::Cpu);
         CHECK((game.lightmapSettings().lightmapper == rd::Lightmapper::kCpu));
-        // Le champ réglé à la main se lit aussi par `lightmapper()` ; sans `setLightmapper`, `enableBakedLighting` remet le CPU
-        // (comportement d'avant L20, gardé).
+        // Le champ réglé à la main (l'autre façon documentée) se lit aussi par `lightmapper()` et n'est pas écrasé par un
+        // `enableBakedLighting` appelé après (revue de #156) ; sans réglage, `enableBakedLighting` laisse le CPU.
         Game other(app::ApplicationSettings{});
         other.lightmapSettings().lightmapper = rd::Lightmapper::kGpu;
         CHECK((other.lightmapper() == Lightmapper::Gpu));
+        other.enableBakedLighting(BakedLightingQuality::High);
+        CHECK((other.lightmapSettings().lightmapper == rd::Lightmapper::kGpu));
+        CHECK(other.lightmapSettings().bounces == 3);
+        other.lightmapSettings().lightmapper = rd::Lightmapper::kAuto;
         other.enableBakedLighting();
-        CHECK((other.lightmapSettings().lightmapper == rd::Lightmapper::kCpu));
+        CHECK((other.lightmapSettings().lightmapper == rd::Lightmapper::kAuto));
+        Game plain(app::ApplicationSettings{});
+        plain.enableBakedLighting();
+        CHECK((plain.lightmapSettings().lightmapper == rd::Lightmapper::kCpu));
     }
 }
 
