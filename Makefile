@@ -25,6 +25,7 @@
 #   make demo-install [pkg…]   add vcpkg dep(s) to demo
 #   make demo-search kw        search vcpkg catalog
 #   make demo-clean / fclean   remove demo build artifacts
+#   make demo-package          demo release built against the engine package -> dist/orosmo-demo-<platform>.tar.gz (.zip)
 #
 # ── Simple API example (tools/engine-sdk/examples/complet) ─────────────────────────
 #   make exemple               build it as a user project (build/exemple/projet), only what changed ; EXEMPLE_TYPE=release
@@ -277,6 +278,58 @@ demo-capture: all-debug
 # comprise) restent silencieuses (0 message). `make demo-vulkan-check FULL=1` ajoute tous les onglets de demo-capture.
 demo-vulkan-check: all-debug
 	python3 tools/demo_parity.py --bin $(DEMO_BIN) --out build/demo-parity $(if $(FULL),--full)
+
+# ── Démo à télécharger (M10 bis L18, A139 Q22) ───────────────────────────────────────────────────────────────────────────
+#   make demo-package   la démo release construite comme le projet d'un utilisateur : ses sources (apps/demo : src/, assets/,
+#                       Makefile, config.mk) copiées dans build/demo-package/<plateforme>/projet, compilées contre le paquet du
+#                       moteur (dist/orosmo-pkg-<plateforme>.zip, construit s'il manque : bibliothèques tierces statiques de deps/,
+#                       shaders, police et thèmes du paquet), sans libstdc++ ni libgcc partagées ; puis archivée avec ce
+#                       qu'elle lit à l'exécution (res/ : shaders, police, thèmes ; assets/ compilés par `make release`), un
+#                       README (apps/demo/package/README.md), LICENSE, THIRD_PARTY_NOTICES.md et les licences de deps/ :
+#                       dist/orosmo-demo-<plateforme>.tar.gz (Windows : .zip). Même commande en CI (build-engine.yml).
+#   La démo cherche res/ et assets/ à côté de son programme (setWorkingDirectoryToExecutable) : l'archive se lance de n'importe où.
+DEMO_PKG_PLATFORM = $(shell $(MAKE) -s -f $(ENGINE_MK) print-platform)
+DEMO_PKG_ROOT     = build/demo-package/$(DEMO_PKG_PLATFORM)
+DEMO_PKG_NAME     = orosmo-demo-$(DEMO_PKG_PLATFORM)
+DEMO_PKG_ENGINE   = $(abspath $(DEMO_PKG_ROOT))/engine/pkg-$(DEMO_PKG_PLATFORM)
+DEMO_PKG_OUT      = $(DEMO_PKG_ROOT)/$(DEMO_PKG_NAME)
+DEMO_PKG_EXE      = $(if $(filter Windows_NT,$(OS)),.exe)
+# Bibliothèques du compilateur liées dans le programme : Windows (MinGW) sans libstdc++-6.dll, libgcc_s_seh-1.dll ni
+# libwinpthread-1.dll à côté ; Linux sans dépendre de la version de libstdc++ du système (glibc reste partagée).
+DEMO_PKG_LDLIBS   = $(if $(filter Windows_NT,$(OS)),-static,-static-libstdc++ -static-libgcc)
+.PHONY: demo-package
+demo-package:
+	@p=$(DEMO_PKG_PLATFORM); test -f dist/orosmo-pkg-$$p.zip || $(MAKE) -f $(ENGINE_MK) dist/orosmo-pkg-$$p.zip
+	rm -rf $(DEMO_PKG_ROOT)
+	mkdir -p $(DEMO_PKG_ROOT)/engine $(DEMO_PKG_ROOT)/projet
+	cd $(DEMO_PKG_ROOT)/engine && unzip -q "$(abspath dist)/orosmo-pkg-$(DEMO_PKG_PLATFORM).zip"
+	test -f "$(DEMO_PKG_ENGINE)/make/engine.mk" && test -d "$(DEMO_PKG_ENGINE)/deps/lib"
+	cp -r apps/demo/src apps/demo/assets apps/demo/Makefile apps/demo/config.mk $(DEMO_PKG_ROOT)/projet/
+	@# Moteur imposé (ENGINE_DIR et _ENGINE_MK, comme `orosmo build` : un config.local.mk ne les change pas), nom et SIMPLE_GAME
+	@# du dépôt (DEMO_ARGS).
+	$(MAKE) -C $(DEMO_PKG_ROOT)/projet release ENGINE_DIR="$(DEMO_PKG_ENGINE)" _ENGINE_MK="$(DEMO_PKG_ENGINE)/make/engine.mk" \
+	    PROJECT_NAME=$(DEMO_NAME) ICON_NAME="$(abspath res/public/icon.ico)" SIMPLE_GAME= EXTRA_LDLIBS="$(DEMO_PKG_LDLIBS)"
+	mkdir -p $(DEMO_PKG_OUT)
+	cp -r $(DEMO_PKG_ROOT)/projet/bin/release/. $(DEMO_PKG_OUT)/
+	test -x $(DEMO_PKG_OUT)/$(DEMO_NAME)$(DEMO_PKG_EXE) && test -d $(DEMO_PKG_OUT)/res/shader/rhi && test -d $(DEMO_PKG_OUT)/res/themes \
+	    && test -d $(DEMO_PKG_OUT)/res/fonts && test -s $(DEMO_PKG_OUT)/assets/verre.asset
+	sed "s/@VERSION@/$$(cat "$(DEMO_PKG_ENGINE)/VERSION")/g; s/@PLATFORM@/$(DEMO_PKG_PLATFORM)/g; s/@PROGRAM@/$(DEMO_NAME)$(DEMO_PKG_EXE)/g" \
+	    apps/demo/package/README.md > $(DEMO_PKG_OUT)/README.md
+	cp LICENSE THIRD_PARTY_NOTICES.md $(DEMO_PKG_OUT)/
+	mkdir -p $(DEMO_PKG_OUT)/licenses && cp -r "$(DEMO_PKG_ENGINE)/deps/licenses/." $(DEMO_PKG_OUT)/licenses/
+	@# Aucune bibliothèque partagée dans l'archive (tout est lié dans le programme) ; dans le programme, seulement celles du système.
+	@test -z "$$(find $(DEMO_PKG_OUT) \( -name '*.so' -o -name '*.so.*' -o -name '*.dll' -o -name '*.dylib' -o -name '*.a' \) -print)" \
+	    || { echo "demo-package : bibliothèque dans l'archive"; exit 1; }
+	@if command -v ldd >/dev/null 2>&1 && [ "$$(uname -s)" = Linux ]; then \
+	    ldd $(DEMO_PKG_OUT)/$(DEMO_NAME) | tee $(DEMO_PKG_ROOT)/ldd.txt; \
+	    ! grep -E 'libstdc\+\+|libgcc_s|libshaderc|libfreetype|libpng|libbrotli|libglfw|not found' $(DEMO_PKG_ROOT)/ldd.txt \
+	    || { echo "demo-package : bibliothèque partagée inattendue (ci-dessus)"; exit 1; }; fi
+	mkdir -p dist
+	@if [ "$(OS)" = Windows_NT ]; then \
+	    rm -f dist/$(DEMO_PKG_NAME).zip && cd $(DEMO_PKG_ROOT) && zip -qr "$(abspath dist)/$(DEMO_PKG_NAME).zip" $(DEMO_PKG_NAME); \
+	else \
+	    tar -czf dist/$(DEMO_PKG_NAME).tar.gz -C $(DEMO_PKG_ROOT) $(DEMO_PKG_NAME); fi
+	@ls -l dist/$(DEMO_PKG_NAME).*
 
 # ── BLD-02 / A76 : de bout en bout depuis le paquet (sans les sources du moteur ni vcpkg), par le chemin de l'utilisateur ──
 #   make e2e-init   paquet + outil `orosmo` construits ; OROSMO_HOME isolé dans build/e2e/<date>/home ; l'outil y est copié dans
