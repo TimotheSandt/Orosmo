@@ -169,8 +169,21 @@ class AnimatedModel
     // illisible, variante non compilée ; rien n'a changé. Les maillages sans matériau gardent celui par défaut ; une foule
     // (`CrowdRenderer`) faite avant garde les anciens (G402).
     core::Result<> setMaterial(std::size_t index, assets::MaterialData material);
+    // `setMaterial` en deux temps (plusieurs matériaux, ou plusieurs modèles, changés ensemble ou pas du tout) : `prepareMaterial`
+    // vérifie, lit les textures, crée le matériau et compile ses variantes sans rien changer (mêmes erreurs) ; `applyMaterial`
+    // pose ce qui est préparé et ne peut pas échouer. Un `MaterialChange` sert une fois, sur ce modèle, avant un autre
+    // `rebuild`, `reloadChanged` ou `addTexture`. Seules les textures du matériau posé sont notées à jour : une texture rechargée
+    // d'un autre matériau laisse `texturesStale()` vrai.
+    struct MaterialChange
+    {
+        assets::MaterialData data;
+        assets::RenderModel::MaterialChange render;
+    };
+    core::Result<MaterialChange> prepareMaterial(std::size_t index, assets::MaterialData material) const;
+    void applyMaterial(MaterialChange change);
     // Ajoute une image (fichier ou octets encodés) et sa texture au modèle, pour un `TextureRef` d'un matériau donné ensuite à
-    // `setMaterial` ; rend l'indice de la texture. Rien n'est lu avant `setMaterial`.
+    // `setMaterial` ; rend l'indice de la texture. Un fichier déjà ajouté ainsi (même chemin, sans octets) rend sa texture
+    // d'avant : changer de masque plusieurs fois ne fait pas grandir le modèle. Rien n'est lu avant `setMaterial`.
     int addTexture(assets::ImageData image);
 
     SkinningPath skinningPath() const noexcept { return skinned_ ? SkinningPath::kGpu : SkinningPath::kCpu; }

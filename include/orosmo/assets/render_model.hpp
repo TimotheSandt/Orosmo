@@ -87,6 +87,20 @@ class RenderModel
     // maillages, leurs tampons et leurs places ne changent pas (casters d'ombre, lightmaps et historique gardés). À appeler entre
     // deux images. Erreurs : indice hors bornes, matériau nul, variante non compilée (rien n'a changé).
     core::Result<> setMaterial(std::size_t index, std::shared_ptr<renderer::PbrMaterial> material, renderer::PbrShaderCache &shaders);
+    // `setMaterial` en deux temps, pour changer plusieurs matériaux (ou plusieurs modèles) ensemble ou pas du tout :
+    // `prepareMaterial` vérifie et compile les variantes sans rien changer (mêmes erreurs), `applyMaterial` pose ce qui est
+    // préparé et ne peut pas échouer. Un `MaterialChange` sert une fois, sur le modèle qui l'a préparé, avant un autre
+    // `create`, `rebuildMaterials` ou `setLightmapDefines` de ce modèle.
+    struct MaterialChange
+    {
+        std::size_t index = 0;
+        std::shared_ptr<renderer::PbrMaterial> material;
+        std::shared_ptr<renderer::ShaderProgram> program;
+        std::shared_ptr<renderer::ShaderProgram> lightmapProgram; // nul : pas de lightmap sur ce modèle
+    };
+    core::Result<MaterialChange> prepareMaterial(std::size_t index, std::shared_ptr<renderer::PbrMaterial> material,
+                                                 renderer::PbrShaderCache &shaders) const;
+    void applyMaterial(MaterialChange change);
 
     // M10 L7c-8 : place d'un dessin dans les lightmaps (`renderer::LightmapObject`) ; `lit` faux : ce dessin n'en a pas.
     struct ItemLightmap
