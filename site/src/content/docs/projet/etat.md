@@ -80,7 +80,7 @@ Chaque ligne cite l'identifiant de la checklist.
 - Contenu : glTF 2.0 en lecture et en écriture (ASSET-01), textures sRGB ou linéaires (ASSET-02), KTX2 (ASSET-03), cuisson de
   maillages (ASSET-04).
 - Animation : skinning GPU (ANIM-01), clips et machine à états (ANIM-02), courbes de propriétés (ANIM-03), foules (ANIM-04), niveaux de détail des modèles animés et des foules (ANIM-07).
-- Interface : widgets, mise en page, vues `.cui` compilées en C++, thèmes JSON rechargés à chaud, sans valeur d'apparence en dur (UI-07) ; vues `.cui` rechargées
+- Interface : widgets, mise en page, vues `.cui` compilées en C++, thèmes JSON rechargés à chaud ; les constantes d'apparence de G111 sont lues dans le thème (UI-07), quelques proportions fixes restent (G1282) ; vues `.cui` rechargées
   en développement (UI-08), navigation au clavier et à la manette, la vue défile vers le widget qui prend le focus (UI-09), outils de debug et inspecteurs (UI-04, UI-10).
 - Scène et simulation : entités, composants et hiérarchie (ECS-01, ECS-02), sauvegarde JSON et MessagePack (ECS-03),
   simulation à pas fixe rejouable avec thread optionnel (SIM-01).
@@ -95,7 +95,9 @@ Chaque ligne cite l'identifiant de la checklist.
 - RHI : Vulkan n'est vérifié que sous Linux avec un GPU (G142) ; Metal est reconnu mais refusé.
 - Rendu : réflexions et éclairage global (REN-15 : réflexions écran, éclairage global par sondes du jalon M10 et grilles
   multiples de M10 bis, à valider ; limites G960 à G968) ; éclairage précalculé (REN-16 : sondes cuites, lightmaps et
-  `orosmo bake` du jalon M10, tracé sur GPU de M10 bis, à valider ; limites G970 à G1094).
+  `orosmo bake` du jalon M10, tracé sur GPU de M10 bis, à valider ; limites G970 à G1094). Les défauts trouvés à la validation
+  sont corrigés (réflexions écran sans marches, #174 ; éclairage global éteint puis rallumé sans erreur, #170 ; cuisson lue
+  par la version finale, #168) ; l'essai de l'auteur reste attendu avant de les passer à Fait.
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
 - Interface : rendu économe sans cache par couche (UI-13).
 - Outils : build multiplateforme vérifié sous Linux seulement (BLD-01) ; clang-tidy absent et contrôle du formatage consultatif (TEST-02, G1190, G1260) ; flux de branches : les agents utilisent le compte de l'auteur, des commits d'avant M00 hors format (GIT-01).
