@@ -89,7 +89,7 @@ en page affichée, écrit les liaisons, appelle les événements, puis refait la
 | `Panel` | `VBox` avec le style `panel` (fond, bordure, ombre) |
 | `Grid(int colonnes)` | grille ; `columnSpan` d'un enfant couvre plusieurs colonnes |
 | `Overlay` | enfants superposés, chacun aligné |
-| `ScrollView` | un seul enfant plus grand que la vue : molette et barre |
+| `ScrollView` | un seul enfant plus grand que la vue : molette, barre et suivi du focus clavier/manette |
 
 `emplace<T>(args...)` construit un enfant et renvoie sa référence ; `add(std::unique_ptr<T>)` ajoute un widget déjà créé.
 La taille de chaque axe est un `SizeSpec` :

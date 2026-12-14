@@ -349,6 +349,9 @@ class Widget
     virtual bool clipsChildren() const { return false; }
     // Zone où les enfants sont dessinés et cliquables quand clipsChildren() : le rectangle du widget, ou une zone intérieure.
     virtual Rect childClip() const { return rect_; }
+    // Fait défiler ce conteneur au minimum pour rendre `target` (en coordonnées de la dernière mise en page) visible, puis met à
+    // jour `target` pour ses propres ancêtres ; vrai si le défilement a changé (ScrollView, UI-09).
+    virtual bool scrollChildIntoView(Rect &target);
     virtual bool acceptsText() const { return false; }  // reçoit la saisie de texte (l'application ne doit pas lire les touches)
     // Reçoit les commandes d'édition (Ctrl+A / C / X / V / Z / Y) : un éditeur en lecture seule garde la sélection et la copie.
     virtual bool handlesEditCommands() const { return acceptsText(); }
