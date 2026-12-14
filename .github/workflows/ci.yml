@@ -172,6 +172,9 @@ jobs:
     if: ${{ !cancelled() && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # Advisory until the tree is formatted once (G1260: 420 of 603 files differ from clang-format 19, recent PRs too) :
+    # a red job on almost every PR would hide real failures. Remove this line after the one-off reformatting commit.
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
         with:
