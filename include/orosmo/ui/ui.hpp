@@ -169,6 +169,9 @@ class Ui
     // Nul si le widget focalisé a été détruit depuis (retiré par `clearChildren` sans `forget`).
     Widget *focused() const noexcept { return focusedAlive_.expired() ? nullptr : focused_; }
     void focus(Widget *widget);
+    // Fait défiler chaque ScrollView ancêtre au minimum pour rendre `widget` visible (si `widget` est plus haut que la vue, aligne
+    // son haut). Appelé quand le focus change au clavier ou à la manette (UI-09).
+    void scrollIntoView(Widget &widget);
     // Ordre de tabulation (UI-09) : widgets visibles, actifs et focalisables (`Widget::canTakeFocus`) ; d'abord ceux dont
     // `tabIndex` est positif, par valeur croissante, puis ceux à 0, dans l'ordre de l'arbre ; un `tabIndex` négatif sort de l'ordre
     // de tabulation (le clic et les flèches l'atteignent encore). Fenêtre modale ouverte : ses widgets seulement.

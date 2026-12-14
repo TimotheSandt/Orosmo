@@ -3,6 +3,7 @@
 #include "orosmo/ui/ui.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <numeric>
 
 namespace orosmo::ui
@@ -327,6 +328,7 @@ void ScrollView::arrange(Ui &ui, const Rect &content, const Style &style)
     viewport_ = content;
     maxScroll_ = std::max(0.0f, contentHeight_ - content.size.y);
     scroll_ = std::clamp(scroll_, 0.0f, maxScroll_);
+    laidOutScroll_ = scroll_;
     barWidth_ = maxScroll_ > 0.0f ? style.width : 0.0f;
     for (const auto &child : children())
     {
@@ -361,6 +363,39 @@ void ScrollView::drawContent(const Ui &ui, renderer::DrawList &list, const Style
         const Rect t = thumb();
         list.rect(renderer::DrawRect{.position = t.position, .size = t.size, .color = style.accent, .radius = barWidth_ * 0.5f});
     }
+}
+
+bool ScrollView::scrollChildIntoView(Rect &target)
+{
+    if (viewport_.size.y <= 0.0f)
+    {
+        return false;
+    }
+    const float pending = scroll_ - laidOutScroll_;
+    const float top = target.position.y - pending;
+    const float bottom = top + target.size.y;
+    float delta = 0.0f;
+    if (target.size.y > viewport_.size.y || top < viewport_.position.y)
+    {
+        delta = top - viewport_.position.y;
+    }
+    else if (bottom > viewport_.end().y)
+    {
+        delta = bottom - viewport_.end().y;
+    }
+    const float before = scroll_;
+    if (std::abs(delta) > 1.0e-4f)
+    {
+        setScroll(scroll_ + delta);
+    }
+    const float shift = scroll_ - laidOutScroll_;
+    const float newTop = target.position.y - shift;
+    const float newBottom = newTop + target.size.y;
+    const float clippedTop = std::clamp(newTop, viewport_.position.y, viewport_.end().y);
+    const float clippedBottom = std::clamp(newBottom, clippedTop, viewport_.end().y);
+    target.position.y = clippedTop;
+    target.size.y = clippedBottom - clippedTop;
+    return scroll_ != before;
 }
 
 bool ScrollView::onWheel(Ui &ui, glm::vec2 wheel)
