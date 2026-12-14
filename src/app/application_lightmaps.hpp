@@ -17,10 +17,17 @@
 // place d'atlas par (entité, dessin). Un dessin dont la primitive n'a pas d'UV2 dans [0, 1]² cache et renvoie la lumière sans
 // recevoir de lightmap. Un modèle animé (skin ou animation), en foule ou caché est ignoré. Les objets des formes et des modèles
 // sont triés ensemble, par empreinte.
+//
+// M10 bis (G1090) : la géométrie d'un dessin de modèle lu d'un fichier d'objet porte l'empreinte de ses sources
+// (`assets::MeshPrimitive::sourceFingerprint`, la même lue des sources ou d'un `.asset` compilé) : l'empreinte de l'objet
+// (`LightmapContributor::fingerprint`) la prend à la place du hachage de la géométrie et des compteurs. Un éclairage cuit par
+// `orosmo bake` (version debug, qui lit les sources) est ainsi lu par la version finale (qui lit les `.asset`, sommets réordonnés et
+// quantifiés), et inversement. Le reste de l'empreinte (transformation, échelle, résolution) est inchangé.
 #pragma once
 
 #include <orosmo/anim/animated_model.hpp>
 #include <orosmo/app/render_components.hpp>
+#include <orosmo/assets/model.hpp>
 #include <orosmo/app/scene_render_system.hpp>
 #include <orosmo/core/error.hpp>
 #include <orosmo/core/resources.hpp>
@@ -59,6 +66,8 @@ struct LightmapGeometry
     std::vector<glm::vec2> lightmapUvs;
     std::vector<std::uint32_t> indices;
     glm::vec3 vertexColor{1.0f}; // moyenne des couleurs des sommets (rgb) : albédo d'un maillage sans matériau
+    // M10 bis (G1090) : empreinte des sources (primitive d'un fichier d'objet) : remplace celle de la géométrie ci-dessus.
+    std::optional<assets::GeometryFingerprint> source;
 };
 
 // Géométrie d'un constructeur avec UV2 (`MeshBuilder::enableLightmapUvs`) ; nul sans UV2 ou si elles sont invalides.
@@ -101,6 +110,9 @@ struct LightmapContributor
     renderer::LightmapMaterial material{};
 
     renderer::LightmapAtlasInstance instance() const;
+    // Empreinte de l'objet (`renderer::lightmapSceneFingerprint` de son instance ; M10 bis, G1090 : géométrie et compteurs pris de
+    // `geometry->source` quand elle existe). Celle de l'ordre canonique, de la cuisson et du chargement.
+    renderer::LightmapObjectFingerprint fingerprint() const;
 };
 
 struct LightmapContributors

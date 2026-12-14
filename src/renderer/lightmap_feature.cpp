@@ -134,7 +134,8 @@ void LightmapFeature::warnMismatch(const std::string &why)
     }
     mismatchWarned_ = true;
     LOG_WARNING("Lightmaps: the baked lightmaps were made for another scene (", why,
-                "); they are not used and the static objects read the light probes instead. Bake the lighting again.");
+                "); they are not used and the static objects read the light probes instead. Bake the lighting again (orosmo bake, "
+                "or --bake-lighting) after changing the scene or its assets.");
 }
 
 core::Result<bool> applyLightmaps(LightmapFeature &feature, LightManager *lights, const LightmapData &data,
