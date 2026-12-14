@@ -1766,8 +1766,9 @@ class Scene
     // ANIM-07, animated model : a level plays the same clip at the same time, `play`, the default animation and `playWhile`
     // included. Either it has clips of the same names (its own animations : stretched to the length of the model's, so they end
     // together), or it takes the model's clips on a skeleton of the same bone names (it may have fewer bones, hanging from the
-    // same parents). A level that can do neither is refused here, the log names the clips and bones at fault ; the levels of
-    // before stay. Same rule for the levels of `setShadowLod` of an animated model.
+    // same parents). A level that can do neither is refused, the log names the clips and bones at fault ; the levels of before
+    // stay. False then, when the model is there ; a model that waits for its file (`desyncStart`) : true, checked on arrival, the
+    // refusal only logged. Same rule for the levels of `setShadowLod` of an animated model.
     bool setLod(Entity model, std::vector<DetailLevel> levels);
     // With what hangs on it (`app().world().setParent`), and what the engine keeps for each of them.
     void destroy(Entity entity);

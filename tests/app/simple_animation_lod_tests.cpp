@@ -9,6 +9,7 @@
 #include "app/animated_arm.hpp"
 #include "renderer/repo_paths.hpp"
 #include "rhi/backends.hpp"
+#include "support/temp_dir.hpp"
 #include "support/test_support.hpp"
 
 #include <orosmo/anim/animated_model.hpp>
@@ -113,6 +114,7 @@ as::Model ownClipsArm()
 struct StepsLod
 {
     std::function<void(Scene &)> start;
+    std::function<void(Scene &)> desync;
 };
 
 struct ProbeLod : Scene
@@ -122,6 +124,11 @@ struct ProbeLod : Scene
         if (data<StepsLod>().start)
             data<StepsLod>().start(*this);
     }
+    void desyncStart() override
+    {
+        if (data<StepsLod>().desync)
+            data<StepsLod>().desync(*this);
+    }
     using Scene::ambientLight;
     using Scene::animation;
     using Scene::animationTime;
@@ -130,6 +137,7 @@ struct ProbeLod : Scene
     using Scene::placeCamera;
     using Scene::play;
     using Scene::playWhile;
+    using Scene::ready;
     using Scene::setDefaultAnimation;
     using Scene::setLod;
 };
@@ -390,6 +398,46 @@ TEST_SUITE("app/simple/gpu")
             REQUIRE(d.shownNodes(arm) == 2); // le niveau d'avant : « mesh », « shoulder »
             CHECK(d.player(arm)->model().nodes[1].name == "shoulder");
             CHECK(d.player(plate)->model().nodes[1].name == "y");
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
+    TEST_CASE("ANIM-07 setLod on a model that waits for its file (desyncStart): kept (true), checked on arrival, the refusal is in the log (review of #167)")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            DrivenLod d(backend);
+            tests::TempDir directory{"anim07"};
+            const std::string file = (directory.path / "arm39.gltf").string();
+            REQUIRE(orosmo::assets::saveGltf(makeArm39(), file).has_value());
+            Entity late{}, kept{};
+            bool asked = false, keptAsked = false;
+            const std::size_t before = saidLod("is refused, it cannot play the animations of the model");
+            d.steps().start = [&](Scene &scene) { static_cast<ProbeLod &>(scene).placeCamera({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}); };
+            d.steps().desync = [&](Scene &scene) {
+                ProbeLod &s = static_cast<ProbeLod &>(scene);
+                late = s.model(file, {.position = {0.0f, 0.0f, -5.0f}});
+                asked = s.setLod(late, {{mesh(reducedArm({"shoulder", "hand"})), 2.0f}}); // « hand » : pas un os du modèle
+                kept = s.model(file, {.position = {1.0f, 0.0f, -5.0f}});
+                keptAsked = s.setLod(kept, {{mesh(reducedArm({"shoulder"})), 2.0f}});
+            };
+            d.game.setPrepareBudget(0.0f); // un pas par image : la lecture dure plusieurs images
+            d.start();
+            ProbeLod &s = d.scene();
+            CHECK(asked); // gardé : rien à vérifier tant que le modèle n'est pas là
+            CHECK(keptAsked);
+            CHECK(saidLod("is refused, it cannot play the animations of the model") == before);
+            for (int i = 0; i < 3000 && !(s.ready(late) && s.ready(kept)) && d.game.error().empty(); ++i)
+                d.frames();
+            REQUIRE(s.ready(late));
+            REQUIRE(s.ready(kept));
+            d.frames(2);
+            CHECK(saidLod("is refused, it cannot play the animations of the model") == before + 1);
+            CHECK(d.shownNodes(late) == 3); // 5 m, mais aucun niveau : le modèle
+            CHECK(d.shownNodes(kept) == 2); // le niveau accepté à l'arrivée
             CHECK(d.application->device().validationErrorCount() == 0);
             CHECK(d.game.error().empty());
         }
