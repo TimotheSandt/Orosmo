@@ -104,12 +104,16 @@ jamais vu par la caméra ; il vient du repli sur l'éclairage par environnement 
 
 ## Mesures
 
-<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1280 × 720" methode="--perf-report, scène lighting sans fenêtre, toutes les passes post.ssr.*, médiane de trois rapports" source="PR #174, rapports --perf-report avant et après">
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1280 × 720" methode="--perf-report de 300 images, 64 pas, pyramide Hi-Z (post.ssr.hiz) et marche (post.ssr.trace), médiane de trois rapports" source="PR #174, rapports --perf-report avant et après">
 
 | Passes de la SSR (temps GPU) | Avant (ms) | Après (ms) |
 | --- | ---: | ---: |
-| Vulkan | 1,47 | 1,87 |
-| OpenGL | 1,86 | 2,00 |
+| Vulkan, pyramide | 0,43 | 0,63 |
+| Vulkan, marche | 0,84 | 0,92 |
+| Vulkan, total | 1,27 | 1,55 (+0,28) |
+| OpenGL, pyramide | 1,04 | 1,15 |
+| OpenGL, marche | 0,70 | 0,74 |
+| OpenGL, total | 1,74 | 1,89 (+0,15) |
 
 </Mesures>
 
