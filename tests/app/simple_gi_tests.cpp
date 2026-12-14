@@ -243,6 +243,40 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("G1295 setGlobalIllumination with shadows : the shapes follow (off, the picture without it ; on again, the bounces back)")
+    {
+        // Avec les ombres, les formes ont un programme imposé (variante réceptrice) : compilé avec OROSMO_GI, il lisait après
+        // l'arrêt la liaison 8 du groupe 0 que le plugin ne fournit plus (refusé sous Vulkan et, depuis G1296, sous OpenGL).
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(rhi::toString(backend)));
+            orosmo::renderer::Image without;
+            {
+                DrivenL6 d(backend);
+                d.game.enableShadows();
+                d.steps().start = [](Scene &scene) { wallScene(scene, true, true); };
+                d.start();
+                without = d.picture();
+            }
+            DrivenL6 d(backend);
+            d.game.enableShadows();
+            d.game.enableGlobalIllumination(GlobalIlluminationQuality::High);
+            d.steps().start = [](Scene &scene) { wallScene(scene, true, true); };
+            d.start();
+            const auto on = d.picture(40);
+            d.game.setGlobalIllumination(false);
+            const auto off = d.picture();
+            CHECK(largestDifferenceL6(off, without) <= 1);
+            d.game.setGlobalIllumination(true);
+            const auto again = d.picture(40);
+            INFO("redness on " << rednessL6(on) << ", on again " << rednessL6(again) << ", without " << rednessL6(without));
+            CHECK(rednessL6(again) > rednessL6(without) + 50000);
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
+        }
+    }
+
     TEST_CASE("M10-L6b enableGlobalIllumination : in a still scene the probes stop capturing once converged (on change, the default)")
     {
         REQUIRE_GPU_ALLOWED();
