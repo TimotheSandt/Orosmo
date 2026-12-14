@@ -113,6 +113,7 @@ ModelGeometry modelGeometryOf(const assets::Model &model, const assets::RenderMo
     geometry->positions.assign(primitive.positions.begin(), primitive.positions.end());
     geometry->normals.assign(primitive.normals.begin(), primitive.normals.end());
     geometry->indices = primitive.indices;
+    geometry->source = written.sourceFingerprint; // M10 bis (G1090) : celle des sources, gardée par le `.asset`
     const bool receives = unitSquare(primitive.uv1, primitive.positions.size());
     if (receives)
         geometry->lightmapUvs.assign(primitive.uv1.begin(), primitive.uv1.end());
@@ -196,6 +197,34 @@ renderer::LightmapAtlasInstance LightmapContributor::instance() const
     out.resolution = resolution;
     return out;
 }
+
+renderer::LightmapObjectFingerprint LightmapContributor::fingerprint() const
+{
+    const renderer::LightmapAtlasInstance made = instance();
+    renderer::LightmapObjectFingerprint print = renderer::lightmapSceneFingerprint(std::span(&made, 1)).objects.front();
+    if (geometry->source)
+    {
+        print.geometry = geometry->source->hash;
+        print.vertexCount = geometry->source->vertexCount;
+        print.indexCount = geometry->source->indexCount;
+    }
+    return print;
+}
+
+namespace
+{
+
+// Empreinte « SCNH » des récepteurs (les `receivers` premiers objets), dans l'ordre canonique.
+renderer::LightmapSceneFingerprint receiverFingerprint(const LightmapContributors &contributors)
+{
+    renderer::LightmapSceneFingerprint print;
+    print.objects.reserve(contributors.receivers);
+    for (std::size_t i = 0; i < contributors.receivers; ++i)
+        print.objects.push_back(contributors.objects[i].fingerprint());
+    return print;
+}
+
+} // namespace
 
 LightmapContributors gatherLightmapContributors(SceneRenderSystem &system, SceneResources &resources, const LightmapGeometries &geometries)
 {
@@ -281,10 +310,7 @@ LightmapContributors gatherLightmapContributors(SceneRenderSystem &system, Scene
         std::vector<std::pair<renderer::LightmapObjectFingerprint, std::size_t>> keys;
         keys.reserve(objects.size());
         for (std::size_t i = 0; i < objects.size(); ++i)
-        {
-            const renderer::LightmapAtlasInstance instance = objects[i].instance();
-            keys.emplace_back(renderer::lightmapSceneFingerprint(std::span(&instance, 1)).objects.front(), i);
-        }
+            keys.emplace_back(objects[i].fingerprint(), i);
         std::stable_sort(keys.begin(), keys.end(), [](const auto &a, const auto &b) { return before(a.first, b.first); });
         std::vector<LightmapContributor> ordered;
         ordered.reserve(objects.size());
@@ -362,6 +388,9 @@ core::Result<renderer::LightmapData> runLightmapBake(const LightmapBakeJob &job,
     }
     if (!data)
         return core::makeError(data.error().code, "lightmaps: " + data.error().message);
+    // M10 bis (G1090) : l'empreinte écrite est celle des objets (empreinte des sources des modèles des fichiers d'objet), la même
+    // que celle que le chargement calcule, avec les sources ou les `.asset`.
+    data->fingerprint = receiverFingerprint(job.contributors);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     std::string detail;
     if (const auto *gpu = dynamic_cast<const renderer::GpuLightmapTracer *>(tracer.tracer.get()))
@@ -390,11 +419,7 @@ core::Result<bool> applySceneLightmaps(renderer::LightmapFeature &feature, rende
 {
     clearLightmapIndices(system);
     const LightmapContributors contributors = gatherLightmapContributors(system, resources, geometries);
-    std::vector<renderer::LightmapAtlasInstance> instances;
-    instances.reserve(contributors.receivers);
-    for (std::size_t i = 0; i < contributors.receivers; ++i)
-        instances.push_back(contributors.objects[i].instance());
-    auto applied = renderer::applyLightmaps(feature, lights, data, renderer::lightmapSceneFingerprint(instances));
+    auto applied = renderer::applyLightmaps(feature, lights, data, receiverFingerprint(contributors));
     if (!applied || !*applied)
         return applied;
     // Variante avec lightmap du programme récepteur d'ombres (programme imposé des formes de l'API simple) : la même, compilée
