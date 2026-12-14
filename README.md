@@ -107,7 +107,7 @@ passent après `sh -s --`. Le plus prudent est de télécharger le script, de le
 Ensuite :
 
 ```bash
-orosmo init mygame && cd mygame         # config.mk nomme la version du moteur (OROSMO_VERSION)
+orosmo init mygame && cd mygame         # config.mk nomme la version du moteur (OROSMO_VERSION) ; -C dossier : créer ailleurs (dossier créé au besoin)
 orosmo run                              # compile (make debug) puis lance bin/debug/main
 orosmo bake                             # cuit l'éclairage précalculé de chaque scène qui déclare un fichier (API simple)
 ```

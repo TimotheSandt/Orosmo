@@ -1732,6 +1732,12 @@ Questions : A161.
 | G1243 | `make demo-package` refait tout | La cible efface `build/demo-package/<plateforme>/` et recompile la démo entière contre le paquet (quelques minutes) ; le paquet existant (`dist/orosmo-pkg-<plateforme>.zip`) est pris tel quel s'il est là, même plus ancien que les sources (`make engine-tool` ou `make dist` d'abord pour le refaire), comme en CI où il vient d'être construit. | Limite acceptée |
 | G1244 | WEB-02 et WEB-03 : critères à revoir | Avec Cloudflare Pages (A158 point 4), WEB-03 demande encore « publier l'image sur un registre » : plus aucun registre ; WEB-02 n'attend plus que la relecture à chaque jalon (G206), un processus. Propositions en A161 point 5 ; états inchangés (Partiel). | Auteur |
 
+## M10 bis : option `-C` d'`orosmo init` (`fix/M10bis-init-path`) (G1280)
+
+| ID | Sujet | Détail | Jalon |
+| --- | --- | --- | --- |
+| G1280 | `-C` ne développe pas le préfixe `~` | L'outil `orosmo` (Rust) ne développe pas `~` dans les chemins : `-C ~/jeux` ne marche que parce que le shell développe le tilde **non cité** avant l'exécution (l'argument reçu est alors `/home/<user>/jeux`). Littéral sinon : entre guillemets (`-C "~/jeux"`) ou passé tel quel par un script ou un lanceur, l'argument reçu est `~/jeux`. Seul `init` crée alors un dossier littéral `~` (c'est lui qui crée le dossier de `-C`) ; `build`, `run`, `bake` et `clean` refusent une cible sans `Makefile`. Vaut pour `init -C` comme pour les `-C` existants. Un développement explicite du tilde dans l'outil le corrigerait. | M10 bis (validation) |
+
 ## Passe de confirmation de M10 bis lot L19 (G1245 à G1251)
 
 Lot `docs/M10bis-L19-confirmation` : passe courte de `docs/04` (« Confirmation de la couverture ») sur `milestone/M10bis`.
