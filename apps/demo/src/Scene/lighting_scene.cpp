@@ -1,9 +1,11 @@
 #include "Scene/lighting_scene.hpp"
 
+#include "Game/CameraController.h"
 #include "launch_options.hpp"
 
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/profiler.hpp>
+#include <orosmo/platform/window.hpp>
 #include <orosmo/renderer/gi_feature.hpp>
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/render_graph.hpp>
@@ -41,6 +43,9 @@ constexpr Color kGreen{0.12f, 0.62f, 0.18f, 1.0f};
 constexpr Color kWood{0.60f, 0.42f, 0.25f, 1.0f};
 constexpr Color kNeon{1.0f, 0.93f, 0.80f, 1.0f};
 constexpr Color kSky{0.70f, 0.82f, 1.0f, 1.0f};
+// Vue de départ (placeCamera au démarrage, `R` pour y revenir) : celle de la scène avant la caméra libre (G1297).
+constexpr glm::vec3 kCameraPosition{0.0f, 1.9f, 4.9f};
+constexpr glm::vec3 kCameraLookAt{0.0f, 1.0f, -0.6f};
 
 class LightingScene final : public oro::Scene
 {
@@ -135,16 +140,17 @@ class LightingScene final : public oro::Scene
             bakedLighting(setup.bakedFile.string());
         }
 
-        placeCamera({0.0f, 1.9f, 4.9f}, {0.0f, 1.0f, -0.6f});
+        placeCamera(kCameraPosition, kCameraLookAt);
         apply();
         if (setup.liveToggles)
         {
             LOG_INFO("Lighting scene: keys 1 point shadows, 2 area lights, 3 reflections, 4 soft shadows, 5 emissive lighting, "
-                     "6 global illumination, 7 dedicated shadows; Escape quits");
+                     "6 global illumination, 7 dedicated shadows; ZQSD, Space up, Left Shift down to move, A faster, E slower, "
+                     "right-click held to look, R resets the view, Escape quits");
         }
     }
 
-    void update(float) override
+    void update(float elapsedSeconds) override
     {
         if (keyPressed(Key::Escape))
         {
@@ -153,6 +159,13 @@ class LightingScene final : public oro::Scene
         }
         if (!data<LightingSetup>().liveToggles)
             return;
+        // Caméra libre (G1297) : les mêmes touches et le même comportement que la scène par défaut (Game::cameraController,
+        // réutilisé tel quel). En capture, cuisson et sans fenêtre, `liveToggles` est faux : aucune entrée lue, la caméra reste
+        // la vue de départ (les captures d'avant, à l'octet).
+        if (keyPressed(Key::R))
+            placeCamera(kCameraPosition, kCameraLookAt);
+        if (orosmo::platform::Window *window = app().window())
+            cameraController_.update(*window, app().camera(), elapsedSeconds, window->getWidth(), window->getHeight());
         constexpr std::pair<Key, bool LightingEffects::*> kKeys[] = {
             {Key::Num1, &LightingEffects::pointShadows},     {Key::Num2, &LightingEffects::areaLights},
             {Key::Num3, &LightingEffects::reflections},      {Key::Num4, &LightingEffects::softShadows},
@@ -204,6 +217,7 @@ class LightingScene final : public oro::Scene
     LightingEffects effects_{};
     Entity sun_, lamp_, rect_, disk_, rectStandIn_, diskStandIn_, glow_;
     std::vector<Entity> stool_;
+    CameraController cameraController_; // lié aux touches du clavier et au clic droit dès la construction
 };
 
 } // namespace
