@@ -128,7 +128,7 @@ Markdown de `docs/` (hors `docs/BASELINE/`) ou le Markdown de la racine ne lance
 | Tâche | Contenu |
 | --- | --- |
 | Format | clang-format 19 (paquet d'Ubuntu) sur les lignes C++ changées par la PR (ou par le dernier commit poussé sur `dev`) : `sh tools/format_sources.sh --check --base HEAD^1`. Une ligne changée mal formatée rend le run rouge ; pas un contrôle requis. |
-| Linux x64 (build, checks, capture) | `make check`, build debug `-Werror`, `make cui-test`, capture et comparaison à la référence, capture sans fenêtre identique à la capture fenêtrée, tests Python, `make demo-capture`, `make e2e-init` (paquet avec `deps/` extrait en lecture seule, `orosmo init`, compilation sans vcpkg, lancement). |
+| Linux x64 (build, checks, capture) | `make check`, build debug `-Werror`, `make cui-test`, capture et comparaison à la référence, capture sans fenêtre identique à la capture fenêtrée, tests Python, `make demo-capture`, `make demo-vulkan-check` (parité Vulkan / OpenGL, validation Vulkan à zéro message), `make e2e-init` (paquet avec `deps/` extrait en lecture seule, `orosmo init`, compilation sans vcpkg, lancement). |
 | Linux x64 (tests build), puis (tests, …) | L'exécutable des tests (release) est compilé **une fois**, publié en artefact, puis lancé en cinq parties parallèles (Mesa llvmpipe et lavapipe sous Xvfb) ; la tâche « Linux x64 (build, tests, checks, capture) » n'est verte que si tout l'est. |
 | Linux x64 ASan + UBSan | Même schéma : une compilation sous sanitizers, les mêmes cinq parties ; « Linux x64 (ASan + UBSan tests) » agrège. |
 | Linux x64 TSan | `make demo-test-unit SANITIZE=thread`. |
@@ -169,8 +169,8 @@ même version de Mesa et `LIBGL_ALWAYS_SOFTWARE=1`. Le GPU, le pilote et les mes
 
 ## Limites
 
-- La comparaison OpenGL/Vulkan est automatisée (`make demo-vulkan-check`), mais une seule référence OpenGL sert aux deux
-  backends et la comparaison ne fait partie ni de `make demo-test` ni de la CI.
+- La comparaison OpenGL/Vulkan est automatisée (`make demo-vulkan-check`, lancée par la CI Linux), mais une seule référence
+  OpenGL sert aux deux backends et la comparaison ne fait pas partie de `make demo-test`.
 - Les tests graphiques et les captures ne tournent en CI que sous Linux.
 - Metal n'est pas testé (backend absent).
 

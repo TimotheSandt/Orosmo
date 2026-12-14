@@ -273,6 +273,14 @@ jobs:
       - name: Demo captures (HUD, every UI tab, themes, popups; headless)
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make demo-capture
 
+      # Vulkan / OpenGL parity of the demo (G143, A162 point 28 c; fix/M10bis-ci): tools/demo_parity.py runs 7 cases with
+      # --api opengl (llvmpipe) then --api vulkan (lavapipe, Mesa 25.2.8 like the tests), compares scene.png and ui.png
+      # (tolerance 8, 2 %; 10 % for ui.png with the performance HUD) and demands 0 Vulkan validation message (synchronization
+      # included). Here with the same Mesa: 165 s, 248 s (machine busy) and 174 s over 3 runs, all green with the same figures
+  # (2026-12-13); estimated 3 to 5 min on the runner. Blocking.
+      - name: Vulkan / OpenGL parity of the demo (make demo-vulkan-check)
+        run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make demo-vulkan-check
+
       - name: End to end from the package (BLD-02; orosmo init, build, run, examples)
         run: LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a -s "-screen 0 1280x720x24" make -j"$(nproc)" e2e-init E2E_RELOAD_MAX=60
 
