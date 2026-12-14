@@ -1255,11 +1255,18 @@ void main() { ivec3 p = ivec3(gl_GlobalInvocationID); imageStore(img, p, vec4(fl
                 MESSAGE("Skipped: no compute shaders on ", tests::backendName(backend));
                 continue;
             }
-            // Liaison haute (9) : sous OpenGL, emplacement plat 34 (après l'UBO 24 des push constants).
-            const char *cs = R"(#version 450
+            // Liaison haute (9) : sous OpenGL, emplacement plat 26 (après l'UBO 24 des push constants), seulement si l'appareil a
+            // assez d'emplacements de tampons de stockage (OpenGL 4.3 n'en garantit que 8 ; revue de la PR #170) ; sinon liaison
+            // basse (2, emplacement plat 2).
+            const std::uint32_t inBinding = gpu->capabilities().maxStorageBufferBindings > flatBinding(0, 9) ? 9u : 2u;
+            if (inBinding != 9)
+                MESSAGE("High storage buffer binding not tested on ", tests::backendName(backend), ": maxStorageBufferBindings ",
+                        gpu->capabilities().maxStorageBufferBindings);
+            const std::string cs = R"(#version 450
 layout(local_size_x = 16) in;
 layout(std430, set = 0, binding = 1) buffer Out { uint data[]; };
-layout(std430, set = 0, binding = 9) readonly buffer In { uint add[]; };
+layout(std430, set = 0, binding = )" + std::to_string(inBinding) +
+                                   R"() readonly buffer In { uint add[]; };
 void main() { data[gl_GlobalInvocationID.x] = gl_GlobalInvocationID.x + add[gl_GlobalInvocationID.x]; })";
             const ShaderHandle shader = gpu.shader(ShaderStage::kCompute, cs, "add");
             auto pipe = gpu->createComputePipeline({.compute = shader, .debugName = "add"});
@@ -1270,7 +1277,7 @@ void main() { data[gl_GlobalInvocationID.x] = gl_GlobalInvocationID.x + add[gl_G
             const BufferHandle in = gpu.buffer(BufferUsage::kStorage, std::as_bytes(std::span(ones)), 0, "in");
             BindGroupDesc full;
             full.entries = {{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out},
-                            {.binding = 9, .type = BindingType::kStorageBuffer, .buffer = in}};
+                            {.binding = inBinding, .type = BindingType::kStorageBuffer, .buffer = in}};
             full.debugName = "full";
             BindGroupDesc partial;
             partial.entries = {{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out}};
@@ -1289,14 +1296,15 @@ void main() { data[gl_GlobalInvocationID.x] = gl_GlobalInvocationID.x + add[gl_G
                     e->setBindGroup(0, *fullGroup);
                     e->dispatch(1, 1, 1);
                 }
-                e->setBindGroup(0, *partialGroup); // binding 9 n'est plus fourni (sous OpenGL, le tampon reste lié au contexte)
+                e->setBindGroup(0, *partialGroup); // `inBinding` n'est plus fourni (sous OpenGL, le tampon reste lié au contexte)
                 e->dispatch(1, 1, 1);
                 const auto submitted = gpu->submit(std::move(e));
                 REQUIRE_FALSE(submitted.has_value());
                 CHECK((submitted.error().code == ErrorCode::kInvalidArgument));
                 INFO(submitted.error().message);
                 CHECK(submitted.error().message.find("does not provide") != std::string::npos);
-                CHECK(submitted.error().message.find("(bind group partial, binding 9)") != std::string::npos); // nommé comme sous Vulkan
+                CHECK(submitted.error().message.find("(bind group partial, binding " + std::to_string(inBinding) + ")") !=
+                      std::string::npos); // nommé comme sous Vulkan
             };
             refused(false);
             refused(true);
@@ -1338,7 +1346,7 @@ void main() { data[gl_GlobalInvocationID.x] = gl_GlobalInvocationID.x + add[gl_G
                 MESSAGE("Skipped: no compute shaders on ", tests::backendName(backend));
                 continue;
             }
-            // Image en liaison basse (2 : unité d'image 2 sous OpenGL), texture en liaison haute (9 : unité de texture 34). Sous
+            // Image en liaison basse (2 : unité d'image 2 sous OpenGL), texture en liaison haute (9 : unité de texture 26). Sous
             // OpenGL, l'unité lue à l'édition de liens vient du `layout(binding = N)` écrit par la traduction : une unité fausse (0)
             // ferait refuser le groupe complet ou accepter un groupe qui donne la texture à la liaison 8.
             const char *cs = R"(#version 450
