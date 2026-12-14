@@ -161,7 +161,7 @@ Générée par l'audit du 2026-11-17 à partir de `docs/AUDIT_REPORT.md`, **mise
 | REN-26 | Nuages volumétriques | Absent | Absent. | M13 |
 | REN-27 | Eau | Absent | Absent. | M13 |
 | REN-38 | Réfraction et transmission | Absent | **Traité (vérifié en M10 bis L9, A139 Q2)** : Fait dans `docs/02`, avancé de M13 (passes « transmission.copy » et « transmission » de `SceneRenderer`, `tests/renderer/transmission_tests.cpp`) ; limites G1160 (pas de réfraction entre deux verres) et G1165. Avant : Absent. | M10 bis L9 (avancé de M13) |
-| WEB-01 à WEB-05 | Site vitrine, wiki, Docker et CI/CD | Partiel (WEB-03 en attente de A163 ; WEB-05 Absent, optionnel) | WEB-01, WEB-02 et WEB-04 Fait ; WEB-03 Partiel en attente de A163 (WEB-02 et WEB-03 : critères amendés par `fix/M10bis-decisions-doc`, A161 point 5, G1244 fermé ; publication par Cloudflare Pages à chaque fusion dans `main`, A158) ; WEB-05 Absent, optionnel (A74, G205). | M14 (publication : M10 bis L18) |
+| WEB-01 à WEB-05 | Site vitrine, wiki, Docker et CI/CD | Partiel (WEB-03 en attente de A163 ; WEB-05 Absent, optionnel) | WEB-01, WEB-02 et WEB-04 Fait ; WEB-03 Partiel en attente de A163 (WEB-02 et WEB-03 : critères amendés par `fix/M10bis-decisions-doc`, A161 point 5, G1244 en partie traité (reste A163) ; publication par Cloudflare Pages à chaque fusion dans `main`, A158) ; WEB-05 Absent, optionnel (A74, G205). | M14 (publication : M10 bis L18) |
 | REN-40 | Transparence indépendante de l'ordre (OIT) | Absent | Absent. | Après M10 (P2) |
 | RHI-13 | Backend Metal | Absent | Stub honnête : `IsAvailable()` renvoie faux, message clair. | M9 |
 | RHI-19 | Transferts asynchrones | Absent | Absent. | Après M10 (P2) |
