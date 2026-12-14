@@ -92,6 +92,21 @@ bool blockAligned(Format format, std::int32_t x, std::int32_t y, std::uint32_t w
     return x % b == 0 && y % b == 0 && edgeOk(x, width, levelWidth) && edgeOk(y, height, levelHeight);
 }
 
+bool textureCopyCompatible(Format src, Format dst) noexcept
+{
+    const FormatInfo s = formatInfo(src);
+    const FormatInfo d = formatInfo(dst);
+    if (s.bytesPerTexel == 0 || d.bytesPerTexel == 0 || s.compressed() || d.compressed())
+    {
+        return false;
+    }
+    if (s.isDepth() || d.isDepth() || src == Format::kBGRA8Unorm || dst == Format::kBGRA8Unorm)
+    {
+        return src == dst;
+    }
+    return s.bytesPerTexel == d.bytesPerTexel;
+}
+
 const char *toString(Format format) noexcept
 {
     switch (format)
