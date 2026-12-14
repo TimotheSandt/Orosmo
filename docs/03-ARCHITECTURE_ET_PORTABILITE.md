@@ -184,8 +184,8 @@ Trois groupes, fixes pour tout le projet :
 1. **Couches** : script qui lit les `#include` et échoue si un module inclut un module de niveau supérieur.
 2. **Isolation des API** : échec si `gl`, `GL_`, `Vk`, `vk`, `MTL`, `<GLFW/`, `<windows.h>` apparaissent hors de `src/rhi/<backend>/` et `src/platform/`.
 3. **En-têtes publics autonomes** : chaque en-tête de `include/` se compile seul.
-4. **Déterminisme** : somme de contrôle des sorties de génération comparée à une référence versionnée.
-5. **Images de référence** : comparaison par backend, avec seuil et rapport de différence.
+4. **Déterminisme** : empreintes des sorties de génération figées dans des tests lancés sur chaque plateforme de la CI (`tests/demo/valley_layout_tests.cpp`, `tests/demo/agent_simulation_tests.cpp`, `tests/renderer/lightmap_*_tests.cpp`, `tests/sim/simulation_thread_tests.cpp`), plus le contrôle statique des fonctions non déterministes (`make check-determinism`, `tools/check_deterministic_math.py`) : aucun fichier de référence versionné à maintenir (A162 point 27, accord de l'auteur le 2026-12-13 ; G1247 fermé).
+5. **Images de référence** : références OpenGL versionnées, comparées avec seuil et rapport de différence (`tools/compare_png.py`) ; Vulkan est comparé à OpenGL par la parité (`make demo-vulkan-check`), sans référence propre. En CI : la comparaison de `scene-opengl-demo` devient bloquante et `make demo-vulkan-check` entre dans le job `linux` (en cours, `fix/M10bis-ci` ; A162 point 28 a, accord de l'auteur le 2026-12-13 ; G1248 a traité).
 
 ## 9. Ajouter un backend (voir aussi §14)
 
