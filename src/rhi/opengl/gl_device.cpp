@@ -1339,6 +1339,122 @@ bool programUsesStorage(GLuint program)
 }
 } // namespace
 
+namespace
+{
+bool isSamplerType(GLint type)
+{
+    switch (type)
+    {
+        case GL_SAMPLER_1D:
+        case GL_SAMPLER_2D:
+        case GL_SAMPLER_3D:
+        case GL_SAMPLER_CUBE:
+        case GL_SAMPLER_1D_SHADOW:
+        case GL_SAMPLER_2D_SHADOW:
+        case GL_SAMPLER_1D_ARRAY:
+        case GL_SAMPLER_2D_ARRAY:
+        case GL_SAMPLER_1D_ARRAY_SHADOW:
+        case GL_SAMPLER_2D_ARRAY_SHADOW:
+        case GL_SAMPLER_2D_MULTISAMPLE:
+        case GL_SAMPLER_2D_MULTISAMPLE_ARRAY:
+        case GL_SAMPLER_CUBE_SHADOW:
+        case GL_SAMPLER_BUFFER:
+        case GL_SAMPLER_2D_RECT:
+        case GL_SAMPLER_2D_RECT_SHADOW:
+        case GL_SAMPLER_CUBE_MAP_ARRAY:
+        case GL_SAMPLER_CUBE_MAP_ARRAY_SHADOW:
+        case GL_INT_SAMPLER_1D:
+        case GL_INT_SAMPLER_2D:
+        case GL_INT_SAMPLER_3D:
+        case GL_INT_SAMPLER_CUBE:
+        case GL_INT_SAMPLER_1D_ARRAY:
+        case GL_INT_SAMPLER_2D_ARRAY:
+        case GL_INT_SAMPLER_2D_MULTISAMPLE:
+        case GL_INT_SAMPLER_2D_MULTISAMPLE_ARRAY:
+        case GL_INT_SAMPLER_BUFFER:
+        case GL_INT_SAMPLER_2D_RECT:
+        case GL_INT_SAMPLER_CUBE_MAP_ARRAY:
+        case GL_UNSIGNED_INT_SAMPLER_1D:
+        case GL_UNSIGNED_INT_SAMPLER_2D:
+        case GL_UNSIGNED_INT_SAMPLER_3D:
+        case GL_UNSIGNED_INT_SAMPLER_CUBE:
+        case GL_UNSIGNED_INT_SAMPLER_1D_ARRAY:
+        case GL_UNSIGNED_INT_SAMPLER_2D_ARRAY:
+        case GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE:
+        case GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE_ARRAY:
+        case GL_UNSIGNED_INT_SAMPLER_BUFFER:
+        case GL_UNSIGNED_INT_SAMPLER_2D_RECT:
+        case GL_UNSIGNED_INT_SAMPLER_CUBE_MAP_ARRAY:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// G1296 : emplacements plats que le programme lié lit (ressources ACTIVES : celles que l'éditeur de liens a gardées), par espace.
+std::array<std::bitset<kFlatBindingCount>, 4> programReads(GLuint program)
+{
+    std::array<std::bitset<kFlatBindingCount>, 4> reads{};
+    const auto mark = [&reads](BindingSpace space, GLint unit)
+    {
+        if (unit >= 0 && static_cast<std::uint32_t>(unit) < kFlatBindingCount && static_cast<std::uint32_t>(unit) != kPushConstantBinding)
+        {
+            reads[static_cast<std::size_t>(space)].set(static_cast<std::size_t>(unit));
+        }
+    };
+    for (const auto &[interface, space] : {std::pair{GL_UNIFORM_BLOCK, BindingSpace::kUniformBlock}, std::pair{GL_SHADER_STORAGE_BLOCK, BindingSpace::kStorageBlock}})
+    {
+        GLint blocks = 0;
+        glGetProgramInterfaceiv(program, static_cast<GLenum>(interface), GL_ACTIVE_RESOURCES, &blocks);
+        for (GLint i = 0; i < blocks; ++i)
+        {
+            const GLenum property = GL_BUFFER_BINDING;
+            GLint binding = -1;
+            glGetProgramResourceiv(program, static_cast<GLenum>(interface), static_cast<GLuint>(i), 1, &property, 1, nullptr, &binding);
+            mark(space, binding);
+        }
+    }
+    GLint uniforms = 0;
+    glGetProgramInterfaceiv(program, GL_UNIFORM, GL_ACTIVE_RESOURCES, &uniforms);
+    for (GLint i = 0; i < uniforms; ++i)
+    {
+        const GLenum properties[] = {GL_TYPE, GL_ARRAY_SIZE, GL_LOCATION, GL_BLOCK_INDEX, GL_NAME_LENGTH};
+        GLint values[5] = {0, 0, -1, -1, 0};
+        glGetProgramResourceiv(program, GL_UNIFORM, static_cast<GLuint>(i), 5, properties, 5, nullptr, values);
+        const GLint type = values[0];
+        const bool image = type >= GL_IMAGE_1D && type <= GL_UNSIGNED_INT_IMAGE_2D_MULTISAMPLE_ARRAY;
+        if (values[3] != -1 || values[2] < 0 || (!image && !isSamplerType(type)))
+        {
+            continue; // membre d'un bloc, ou pas un type opaque lié par emplacement
+        }
+        // Tableau : OpenGL ne garantit pas des emplacements consécutifs pour ses éléments (revue de la PR #170) ; celui de chaque
+        // élément après le premier est demandé par son nom (« t[1] »...), à partir du nom de la ressource (« t[0] »).
+        std::string base;
+        if (values[1] > 1 && values[4] > 1)
+        {
+            std::string name(static_cast<std::size_t>(values[4]), '\0');
+            GLsizei written = 0;
+            glGetProgramResourceName(program, GL_UNIFORM, static_cast<GLuint>(i), values[4], &written, name.data());
+            name.resize(static_cast<std::size_t>(std::max<GLsizei>(written, 0)));
+            base = name.ends_with("[0]") ? name.substr(0, name.size() - 3) : name;
+        }
+        for (GLint element = 0; element < std::max(values[1], 1); ++element)
+        {
+            const GLint location =
+                element == 0 ? values[2] : glGetUniformLocation(program, (base + "[" + std::to_string(element) + "]").c_str());
+            if (location < 0)
+            {
+                continue; // élément retiré par l'éditeur de liens (inactif)
+            }
+            GLint unit = -1;
+            glGetUniformiv(program, location, &unit);
+            mark(image ? BindingSpace::kImage : BindingSpace::kTexture, unit);
+        }
+    }
+    return reads;
+}
+} // namespace
+
 Result<PipelineHandle> GlDevice::createGraphicsPipeline(const GraphicsPipelineDesc &desc)
 {
     const ShaderRes *vs = shaders_.get(desc.vertex);
@@ -1389,6 +1505,7 @@ Result<PipelineHandle> GlDevice::createGraphicsPipeline(const GraphicsPipelineDe
     res.program = *program;
     res.usesStorage = programUsesStorage(res.program);
     res.writesStorage = vs->mayWriteStorage || fs->mayWriteStorage; // M10 bis L15
+    res.reads = programReads(res.program); // G1296
     glGenVertexArrays(1, &res.vao);
     glBindVertexArray(res.vao);
     for (const VertexAttribute &a : desc.vertexAttributes)
@@ -1437,6 +1554,7 @@ Result<PipelineHandle> GlDevice::createComputePipeline(const ComputePipelineDesc
     PipelineRes res;
     res.compute = true;
     res.program = *program;
+    res.reads = programReads(res.program); // G1296
     return pipelines_.add(std::move(res));
 }
 
@@ -1509,7 +1627,7 @@ Result<BindGroupHandle> GlDevice::createBindGroup(const BindGroupDesc &desc)
                 return makeError(ErrorCode::kUnsupported, "createBindGroup: acceleration structures need Capabilities::rayQuery (not on OpenGL)" + where);
         }
     }
-    return bindGroups_.add({desc.entries});
+    return bindGroups_.add({desc.entries, desc.debugName});
 }
 
 Result<QueryPoolHandle> GlDevice::createQueryPool(std::uint32_t count, const char *debugName)

@@ -11,6 +11,10 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <vector>
 
 namespace fs = std::filesystem;
 
@@ -125,6 +129,30 @@ void main() { data[0] = params.rate + float(params.steps) + float(params.seed) +
         CHECK(vglsl->find("gl_VertexID") != std::string::npos); // gl_VertexIndex est la forme Vulkan
     }
 
+    TEST_CASE("G1296 flatBinding is injective over the 3 groups x 16 bindings, low and high, and never gives the push constant slot "
+              "(review of PR #170)")
+    {
+        // Le backend OpenGL retire des emplacements lus ceux que fournit n'importe quelle place de groupe : juste parce qu'un
+        // emplacement plat ne peut venir que d'un seul (groupe, liaison).
+        std::vector<int> owner(orosmo::rhi::kFlatBindingCount, -1);
+        for (std::uint32_t group = 0; group < orosmo::rhi::kGroupCount; ++group)
+        {
+            for (std::uint32_t binding = 0; binding < orosmo::rhi::kBindingsPerGroup; ++binding)
+            {
+                const std::uint32_t flat = orosmo::rhi::flatBinding(group, binding);
+                CAPTURE(group);
+                CAPTURE(binding);
+                REQUIRE(flat < orosmo::rhi::kFlatBindingCount);
+                CHECK(flat != orosmo::rhi::kPushConstantBinding);
+                CHECK(owner[flat] == -1);
+                owner[flat] = static_cast<int>(group * orosmo::rhi::kBindingsPerGroup + binding);
+            }
+        }
+        // Tous les emplacements sont pris, sauf celui des push constants : 48 liaisons, 49 emplacements.
+        CHECK(std::count(owner.begin(), owner.end(), -1) == 1);
+        CHECK(owner[orosmo::rhi::kPushConstantBinding] == -1);
+    }
+
     TEST_CASE("errors name the file and line; unsupported binding layouts are refused")
     {
         auto bad = compileGlsl(ShaderStage::kVertex, "#version 450\nvoid main() {\n  gl_Position = nonsense;\n}\n", {.name = "broken.vert"});
@@ -163,6 +191,40 @@ void main() { c = u.v + texture(t, vec2(0.5)); })";
         static_assert(orosmo::rhi::flatBinding(0, 7) == 7 && orosmo::rhi::flatBinding(2, 7) == 23 && orosmo::rhi::flatBinding(0, 8) == 25 &&
                       orosmo::rhi::flatBinding(2, 15) == 48 && orosmo::rhi::kFlatBindingCount == 49 &&
                       orosmo::rhi::kPushConstantBinding == 24);
+
+        // Revue de #170 : les ressources opaques (texture, image) ont aussi leur `layout(binding = N)` dans le GLSL 430 traduit ;
+        // le backend OpenGL lit cette unité à l'édition de liens pour vérifier les groupes liés (G1296).
+        const char *opaque = R"(#version 450
+layout(local_size_x = 1) in;
+layout(std430, set = 0, binding = 1) buffer Out { float data[]; };
+layout(set = 0, binding = 2, r32f) uniform readonly image2D img;
+layout(set = 1, binding = 9) uniform sampler2D tex;
+void main() { data[0] = imageLoad(img, ivec2(0)).r + texelFetch(tex, ivec2(0), 0).r; })";
+        auto opaqueSpirv = compileGlsl(ShaderStage::kCompute, opaque, {.name = "opaque"});
+        REQUIRE(opaqueSpirv.has_value());
+        auto opaqueGlsl = translateToGlsl430(*opaqueSpirv);
+        REQUIRE(opaqueGlsl.has_value());
+        INFO(*opaqueGlsl);
+        // The whole number after « binding = » is compared (« binding = 2 » must not pass for 20 to 29).
+        const auto declares = [&](int binding, std::string_view type)
+        {
+            std::istringstream lines(*opaqueGlsl);
+            for (std::string line; std::getline(lines, line);)
+            {
+                const std::size_t at = line.find("binding = ");
+                if (line.find(type) == std::string::npos || at == std::string::npos)
+                    continue;
+                std::size_t end = at + 10;
+                while (end < line.size() && line[end] >= '0' && line[end] <= '9')
+                    ++end;
+                if (end > at + 10 && std::stoi(line.substr(at + 10, end - at - 10)) == binding)
+                    return true;
+            }
+            return false;
+        };
+        CHECK(declares(2, "image2D"));     // groupe 0, liaison 2
+        CHECK(declares(34, "sampler2D"));  // 25 + 1 * 8 + (9 - 8)
+        CHECK_FALSE(declares(20, "image2D")); // the number itself, not a prefix of it
 
         const char *separate = R"(#version 450
 layout(set = 0, binding = 0) uniform texture2D t;

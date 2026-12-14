@@ -2417,6 +2417,13 @@ orosmo::core::Handle<rd::Mesh> Game::buildShapeMesh(int kind, Vec3 size, const g
         if (instanced)
             made->setInstancedProgram(*instancedReceiver);
         made->setMaterialGroup(shadows->receiverGroup());
+        // G1295 : ces variantes suivent les définitions de la scène (éclairage global éteint ou rallumé pendant le jeu...).
+        if (auto followed = app_->followSceneDefines(*mesh); !followed)
+        {
+            fail("shadows: " + followed.error().message);
+            (void)app_->resources().meshes.remove(*mesh);
+            return {};
+        }
     }
     return *mesh;
 }

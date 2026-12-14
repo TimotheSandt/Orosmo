@@ -274,6 +274,14 @@ aplatit avec `rhi::flatBinding` : emplacement = groupe × 8 + liaison pour les l
 pour 8 à 15 (après le tampon 24 des push constants). Les push constants (128 octets au plus) sont émulés par un tampon uniforme
 sous OpenGL. Les décalages dynamiques de `setBindGroup` se consomment dans l'ordre des entrées du groupe.
 
+Un dessin ou un calcul dont le programme lit une liaison qu'aucun groupe lié ne fournit est refusé par l'encodeur, sous Vulkan
+comme sous OpenGL (mêmes messages : `the pipeline needs a binding the group does not provide (bind group <nom>, binding <n>)`,
+ou `the pipeline uses group <g> but no bind group is set there`). OpenGL relève à
+l'édition de liens les emplacements que le programme lit et les compare à ceux des groupes liés : sans cette vérification, il
+lisait sans rien dire la liaison qu'un groupe précédent avait laissée au même emplacement. Pour une texture ou une image,
+l'emplacement lu est celui que la traduction GLSL 430 écrit dans `layout(binding = N)`. Comparer à l'ensemble des places
+suffit : chaque emplacement plat correspond à un seul couple (groupe, liaison), liaisons basses (0 à 7) comme hautes (8 à 15).
+
 ## Copies
 
 Hors d'une passe, l'encodeur copie entre tampons et textures : `copyBuffer`, `copyBufferToTexture`, `copyTextureToBuffer`, et,

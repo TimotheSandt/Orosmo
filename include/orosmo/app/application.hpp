@@ -26,7 +26,7 @@
 //   3. `onUpdate(app, temps)` ; 4. `ViewHost::update` (vue reconstruite après un `.cui` enregistré), `Ui::update` puis
 //      `onUi(app, temps)` ;
 //   5. rendu : système de la scène (`update` : lecteurs des modèles animés arrêtés par `pauseAnimations`, caméra active,
-//      `dispatch` hors passe), `beginFrame`, `setCamera`, dessins des
+//      `dispatch` hors passe), programmes des maillages suivis remis sur les définitions de la scène (`followSceneDefines`), `beginFrame`, `setCamera`, dessins des
 //      composants, `onRender(app, image)` (dessins en plus, dans la passe de la scène), `endFrame`, interface, présentation.
 // Les rappels reçoivent le pas de temps borné et le pas fixe (`FrameTime`, reste d'A75.9).
 //
@@ -534,6 +534,21 @@ class Application
     // Matériau PBR avec les textures par défaut du chargeur de modèles ; récepteur d'ombres si `shadows`.
     core::Result<std::shared_ptr<renderer::PbrMaterial>> createMaterial(const renderer::PbrMaterialDesc &desc);
     renderer::Mesh *mesh(core::Handle<renderer::Mesh> handle) noexcept;
+    // G1295 : le maillage `handle` a pour programmes imposés les variantes réceptrices d'ombres compilées avec les définitions de
+    // la scène (`ShadowFeature::receiverProgramWith(scene().shaderDefines())`, la variante instanciée et, avec des lightmaps,
+    // celle de `scene().lightmapShaderDefines()`), comme les formes de l'API simple. Ces définitions changent pendant le jeu
+    // (éclairage global allumé ou éteint, sorties auxiliaires, ombres de contact...) : avant chaque rendu (étape 5, avant
+    // `beginFrame`), quand elles ont changé, l'application donne à chaque maillage suivi les variantes des définitions courantes ;
+    // sans cela, un programme compilé pour un plugin éteint lirait des liaisons que le groupe 0 de l'image ne fournit plus (refusé
+    // par Vulkan, liaison périmée lue sans erreur par OpenGL). Les programmes en place à l'inscription sont ceux que l'appelant
+    // déclare suivre (posez les variantes réceptrices AVANT l'appel ; un programme à vous posé avant l'inscription est donc suivi, et
+    // remplacé au prochain changement). Ensuite, seul le programme que l'application a posé (même objet ; ou la variante avec
+    // lightmap posée par `loadBakedLighting`) est remplacé : un programme posé depuis par d'autres (matériau, `Mesh::setProgram`)
+    // reste tel quel, même s'il est la variante des définitions courantes ; une nouvelle inscription reprend les programmes du
+    // moment. Les maillages retirés des ressources sont oubliés à l'image suivante. Sans `shadows` : rien n'est fait.
+    // Erreur : kNotFound (maillage inconnu) seulement. Une variante qui ne compile pas pour les maillages déjà suivis est journalisée
+    // (l'inscription continue) ; à l'image, elle fait échouer une seule image, puis n'est retentée qu'au changement suivant.
+    core::Result<> followSceneDefines(core::Handle<renderer::Mesh> handle);
     // Modèle animé (glTF), chargé par le chargeur de l'application (textures et programmes partagés) ; matériaux récepteurs
     // d'ombres si `shadows`. Le lecteur se pilote par `animatedModel(h)->play(...)`.
     core::Result<core::Handle<anim::AnimatedModel>> loadAnimatedModel(const std::filesystem::path &path);

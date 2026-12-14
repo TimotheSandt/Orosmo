@@ -7,6 +7,7 @@
 #include <glad/glad.h>
 
 #include <array>
+#include <bitset>
 #include <string>
 #include <string_view>
 #include <cstdint>
@@ -84,11 +85,25 @@ struct PipelineRes
     Format depthFormat = Format::kUndefined;
     std::array<std::uint32_t, 16> strides{}; // par binding de sommets
     std::array<bool, 16> bindingUsed{};
+    // G1296 : emplacements plats lus par le programme (réflexion à l'édition de liens), par espace de liaison d'OpenGL
+    // (`BindingSpace`) ; l'encodeur refuse un dessin ou un calcul dont un emplacement n'est fourni par aucun groupe lié, comme
+    // Vulkan (sans cela, OpenGL lit sans erreur ce qu'un groupe précédent y avait laissé). L'UBO des push constants n'y est pas.
+    std::array<std::bitset<kFlatBindingCount>, 4> reads{};
+};
+
+// G1296 : espaces de liaison d'OpenGL (un même emplacement plat n'y désigne pas la même chose).
+enum class BindingSpace : std::uint8_t
+{
+    kUniformBlock,
+    kStorageBlock,
+    kTexture,
+    kImage,
 };
 
 struct BindGroupRes
 {
     std::vector<BindGroupEntry> entries;
+    std::string debugName; // G1296 : nommé dans le refus d'une liaison absente, comme sous Vulkan
 };
 
 struct QueryPoolRes
