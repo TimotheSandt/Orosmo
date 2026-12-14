@@ -341,6 +341,63 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
+    TEST_CASE("REN-20 Game::detach gives back the settings and the state of each camera effect of the application, on or off")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(rhi::toString(backend)));
+            DrivenCam d(backend);
+            auto created = app::Application::create(d.game.settings());
+            INFO((created ? std::string() : created.error().message));
+            REQUIRE(created.has_value());
+            d.application = std::move(*created);
+            app::Application &application = *d.application;
+
+            // L'application règle ses effets avant le jeu : profondeur de champ et résolution dynamique réglées puis éteintes, flou
+            // allumé.
+            REQUIRE(application.setDepthOfField(app::depthOfFieldSettings(2.0f, 5.6f, 35.0f).value()).has_value());
+            REQUIRE(application.setDepthOfField(std::nullopt).has_value());
+            REQUIRE(application.setMotionBlur(app::motionBlurSettings(0.3f).value()).has_value());
+            REQUIRE(application.setDynamicResolution(app::dynamicResolutionSettings(12.0f, 0.7f).value()).has_value());
+            REQUIRE(application.setDynamicResolution(std::nullopt).has_value());
+
+            d.game.setDepthOfField(6.0f, 2.0f, 85.0f).disableMotionBlur().setDynamicResolution(20.0f, 0.4f);
+            auto attached = d.game.attach(application, "probe");
+            INFO((attached ? std::string() : attached.error().message));
+            REQUIRE(attached.has_value());
+            REQUIRE(application.depthOfField() != nullptr);
+            REQUIRE(application.motionBlur() != nullptr);
+            REQUIRE(application.dynamicResolution() != nullptr);
+            CHECK(application.depthOfField()->enabled());
+            CHECK(application.depthOfField()->settings().focusDistance == 6.0f);
+            CHECK_FALSE(application.motionBlur()->enabled());
+            CHECK(application.dynamicResolution()->enabled());
+            CHECK(application.dynamicResolution()->settings().targetFrameTimeMs == 20.0f);
+            d.frames(2);
+
+            d.game.detach(); // réglages d'origine d'abord, puis l'état d'avant
+            const rd::DepthOfFieldFeature *dof = application.depthOfField();
+            const rd::MotionBlurFeature *blur = application.motionBlur();
+            const rd::DynamicResolution *dynamic = application.dynamicResolution();
+            REQUIRE(dof != nullptr);
+            REQUIRE(blur != nullptr);
+            REQUIRE(dynamic != nullptr);
+            CHECK_FALSE(dof->enabled());
+            CHECK(dof->settings().focusDistance == 2.0f);
+            CHECK(dof->settings().aperture == 5.6f);
+            CHECK(dof->settings().focalLength == 35.0f);
+            CHECK(blur->enabled());
+            CHECK(blur->settings().shutter == 0.3f);
+            CHECK_FALSE(dynamic->enabled());
+            CHECK(dynamic->settings().targetFrameTimeMs == 12.0f);
+            CHECK(dynamic->settings().minScale == 0.7f);
+            d.frames(2);
+            CHECK(application.scene().renderScale() == 1.0f); // éteinte : l'échelle de `setUpscaler` revient
+            CHECK(application.device().validationErrorCount() == 0);
+        }
+    }
+
     TEST_CASE("REN-20 Game::setDepthOfField changes the picture ; turned off, the picture is the one without it, to the byte")
     {
         REQUIRE_GPU_ALLOWED();

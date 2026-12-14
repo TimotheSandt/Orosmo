@@ -3027,11 +3027,16 @@ class Game
     Upscaler upscaler_ = Upscaler::Bilinear;
     float renderScale_ = 1.0f;
     // What the application had before `attach`, given back at `detach`.
+    // REN-20 : l'état de l'application avant `attach`, remis par `detach` : les réglages de chaque effet qui existe (allumé ou
+    // non ; nullopt : pas encore créé), puis son état allumé ou éteint.
     struct CameraEffectsBefore
     {
         std::optional<orosmo::renderer::DepthOfFieldSettings> dof;
+        bool dofEnabled = false;
         std::optional<orosmo::renderer::MotionBlurSettings> motionBlur;
+        bool motionBlurEnabled = false;
         std::optional<orosmo::renderer::DynamicResolutionSettings> dynamic;
+        bool dynamicEnabled = false;
         orosmo::app::Upscaler upscaler = orosmo::app::Upscaler::kBilinear;
         float renderScale = 1.0f;
     } cameraBefore_;

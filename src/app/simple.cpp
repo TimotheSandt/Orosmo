@@ -1253,12 +1253,22 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     giReflections_.clear();
     // REN-20 : before the first scene makes its shapes (the motion blur and the TAAU have them write how they move).
     cameraBefore_ = {};
-    if (rd::DepthOfFieldFeature *dof = app_->depthOfField(); dof != nullptr && dof->enabled())
+    // Réglages et état de chaque effet qui existe déjà, allumé ou non (revue de #177) : `detach` les remet tels quels.
+    if (rd::DepthOfFieldFeature *dof = app_->depthOfField(); dof != nullptr)
+    {
         cameraBefore_.dof = dof->settings();
-    if (rd::MotionBlurFeature *blur = app_->motionBlur(); blur != nullptr && blur->enabled())
+        cameraBefore_.dofEnabled = dof->enabled();
+    }
+    if (rd::MotionBlurFeature *blur = app_->motionBlur(); blur != nullptr)
+    {
         cameraBefore_.motionBlur = blur->settings();
-    if (const rd::DynamicResolution *dynamic = app_->dynamicResolution(); dynamic != nullptr && dynamic->enabled())
+        cameraBefore_.motionBlurEnabled = blur->enabled();
+    }
+    if (const rd::DynamicResolution *dynamic = app_->dynamicResolution(); dynamic != nullptr)
+    {
         cameraBefore_.dynamic = dynamic->settings();
+        cameraBefore_.dynamicEnabled = dynamic->enabled();
+    }
     cameraBefore_.upscaler = app_->upscaler();
     cameraBefore_.renderScale = app_->renderScale();
     applyDepthOfField();
@@ -1678,16 +1688,42 @@ void Game::applyUpscaler()
         LOG_WARNING("setUpscaler: ", set.error().message);
 }
 
+// REN-20 : l'application comme avant `attach` : d'abord les réglages de chaque effet, puis son état allumé ou éteint ; un effet
+// que le jeu a créé est éteint.
 void Game::restoreCameraEffects()
 {
     if (dofAsked_)
-        (void)app_->setDepthOfField(cameraBefore_.dof);
+    {
+        rd::DepthOfFieldFeature *dof = app_->depthOfField();
+        if (cameraBefore_.dof && dof != nullptr)
+        {
+            dof->settings() = *cameraBefore_.dof;
+            dof->setEnabled(cameraBefore_.dofEnabled);
+        }
+        else
+            (void)app_->setDepthOfField(std::nullopt);
+    }
     if (motionBlurAsked_)
-        (void)app_->setMotionBlur(cameraBefore_.motionBlur);
+    {
+        rd::MotionBlurFeature *blur = app_->motionBlur();
+        if (cameraBefore_.motionBlur && blur != nullptr)
+        {
+            blur->settings() = *cameraBefore_.motionBlur;
+            blur->setEnabled(cameraBefore_.motionBlurEnabled);
+        }
+        else
+            (void)app_->setMotionBlur(std::nullopt);
+    }
     if (upscalerAsked_)
         (void)app_->setUpscaler(cameraBefore_.upscaler, cameraBefore_.renderScale);
     if (dynamicAsked_)
-        (void)app_->setDynamicResolution(cameraBefore_.dynamic);
+    {
+        // Par l'application : l'échelle de `setUpscaler` revient quand elle s'éteint.
+        if (cameraBefore_.dynamic)
+            (void)app_->setDynamicResolution(cameraBefore_.dynamic);
+        if (!cameraBefore_.dynamicEnabled)
+            (void)app_->setDynamicResolution(std::nullopt);
+    }
 }
 
 Game &Game::setBloom(Bloom bloom)
