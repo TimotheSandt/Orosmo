@@ -34,6 +34,19 @@ Mis à jour pour la passe de confirmation de M10 bis (lot L19, 2026-12-13, secti
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
 
+## M10 bis, corrections de validation (2026-12-13) : décisions appliquées (A157.7, A159 à A162)
+
+Branche `fix/M10bis-decisions-doc` (depuis `fix/M10bis-dossiers`), 2026-12-13. Lot de documentation seulement :
+application des réponses de l'auteur du 2026-12-13 (commit `fb59a6b2` dans `docs/QUESTIONS.md`), puis changements
+d'état de `docs/02`, réécriture de `docs/03` §8.4 et §8.5 et retrait de REN-38 de M13. Aucun code, aucun
+comportement ni aucune image ne change.
+
+- `docs/02` : **14 lignes passent à Fait** (RHI-01, RHI-07, RHI-08, RHI-11, REN-41, UI-01, UI-02, TOOL-03, BLD-02, TEST-01, TEST-03, DOC-01, WEB-02, WEB-03 ; critères amendés pour UI-01, TEST-01 et WEB-03 ; preuve de BLD-02 : runs `49146798009` de `ci.yml` et `49146798141` de `perf.yml` verts sur `dev`, commit `5912c756`), **RHI-09 et RHI-17** passent à « Fait (OpenGL et Vulkan) », **raisons écrites** sur les Partiel gardés (RHI-10, RHI-12, RHI-16, CORE-02, CORE-05, CORE-13, PLAT-02, GIT-01), critère de REPO-01 aligné sur `src/third_party/`, jalon d'UI-13 redécidé (après M10 bis, si une mesure le demande), TEST-02 reste Partiel (clang-tidy, formatage : `fix/M10bis-ci`). Les lignes qui attendent un lot ou l'essai de l'auteur ne bougent pas (RHI-05, RHI-15, REN-15, REN-16, REN-20, REN-21, REN-35, REN-43, UI-07, UI-09).
+- `docs/03` : §8.4 réécrit (empreintes figées dans des tests sur chaque plateforme de la CI, plus `make check-determinism` ; G1247 fermé) ; §8.5 réécrit (références OpenGL versionnées, Vulkan comparé à OpenGL par la parité ; G1248 (a) traité ; comparaison `scene-opengl-demo` bloquante et parité Vulkan en CI : en cours, `fix/M10bis-ci`).
+- `docs/05` : REN-38 retiré de M13 (fait en M10 bis L9, A139 Q2) ; même correction dans la table de rattachement de `docs/GAPS.md`.
+- `docs/GAPS.md` : G1244 et G1247 fermés ; G1248 (a) et G165 mis à jour ; ligne REN-38 marquée Traité.
+- Totaux de `docs/02` : **Fait 84 → 98, Partiel 39 → 25, Absent 33** (156 lignes suivies) ; `site/src/data/etat.json` régénéré.
+
 ## M10 bis lot L19 : passe de confirmation de `docs/04` (A139 Q24 ; G1245 à G1251, A162)
 
 Branche `docs/M10bis-L19-confirmation` (depuis `milestone/M10bis`), 2026-12-13. Linux x64 (Pop!_OS 24.04), g++ 13.3,
