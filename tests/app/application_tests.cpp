@@ -558,6 +558,61 @@ TEST_SUITE("app/application-gpu")
         }
     }
 
+    TEST_CASE("G1295 followSceneDefines: a program set by hand that is the variant of the next scene defines is not adopted, it "
+              "survives the following changes (review of PR #170)")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            auto settings = headlessSettings(backend);
+            settings.shadows = true;
+            settings.frames = 0;
+            auto application = createApp(settings);
+            app::Application &a = *application;
+            auto gi = a.enableGlobalIllumination();
+            if (!gi)
+            {
+                MESSAGE("Skipped on ", tests::backendName(backend), ": ", gi.error().message);
+                continue;
+            }
+            const auto receiver = [&a]
+            {
+                auto made = a.shadows()->receiverProgramWith(a.scene().shaderDefines());
+                REQUIRE(made.has_value());
+                return *made;
+            };
+            auto mesh = a.addMesh(rd::MeshBuilder(rd::MeshLayout::kColored).addBox({0.5f, 0.5f, 0.5f}, {0.8f, 0.2f, 0.2f, 1.0f}));
+            REQUIRE(mesh.has_value());
+            const std::shared_ptr<rd::ShaderProgram> withGi = receiver();
+            a.mesh(*mesh)->setProgram(withGi);
+            a.mesh(*mesh)->setMaterialGroup(a.shadows()->receiverGroup());
+            REQUIRE(a.followSceneDefines(*mesh).has_value());
+            REQUIRE_FALSE(a.spawn(app::MeshRenderer{.mesh = *mesh}).isNull());
+            REQUIRE(a.frame().has_value());
+
+            // La variante sans éclairage global (gardée par le plugin : le même objet sera rendu pour ces définitions).
+            (*gi)->setEnabled(false);
+            const std::shared_ptr<rd::ShaderProgram> withoutGi = receiver();
+            (*gi)->setEnabled(true);
+            REQUIRE(withoutGi != withGi);
+
+            // Posée à la main, éclairage global allumé (valable dans les deux états : elle ne lit pas les liaisons 8 à 10).
+            a.mesh(*mesh)->setProgram(withoutGi);
+            REQUIRE(a.frame().has_value());
+            CHECK(a.mesh(*mesh)->program() == withoutGi);
+
+            // Éteint : la variante voulue est celle posée à la main ; elle n'est pas adoptée pour autant...
+            (*gi)->setEnabled(false);
+            REQUIRE(a.frame().has_value());
+            CHECK(a.mesh(*mesh)->program() == withoutGi);
+            // ... donc rallumé, elle reste (avant la correction : remplacée par la variante avec éclairage global).
+            (*gi)->setEnabled(true);
+            REQUIRE(a.frame().has_value());
+            CHECK(a.mesh(*mesh)->program() == withoutGi);
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
+
     TEST_CASE("M10bis-L15 Application perf report: a report written during the loop is written again at the stop with the later frames")
     {
         // Revue de la PR #153 : un `writePerfReport` pendant la boucle n'empêche plus l'écriture des images suivantes à l'arrêt.
