@@ -98,6 +98,7 @@ class ScrollView : public Widget
     bool interactive() const override { return maxScroll_ > 0.0f; }
     bool clipsChildren() const override { return true; }
     Rect childClip() const override { return viewport_; }
+    bool scrollChildIntoView(Rect &target) override;
     bool onWheel(Ui &ui, glm::vec2 wheel) override;
     void onPress(Ui &ui, glm::vec2 mouse) override;
     void onDrag(Ui &ui, glm::vec2 mouse) override;
@@ -113,6 +114,7 @@ class ScrollView : public Widget
     Rect thumb() const;
 
     float scroll_ = 0.0f;
+    float laidOutScroll_ = 0.0f;
     float maxScroll_ = 0.0f;
     float contentHeight_ = 0.0f;
     Rect viewport_;
