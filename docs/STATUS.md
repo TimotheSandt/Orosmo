@@ -39,12 +39,12 @@ Branche `docs/M10bis-etats-corrections` (depuis `dev` à `67302f64`), 2026-12-14
 états ») : après la validation de M10 bis par l'auteur, ses réponses (A157 point 7, A159 à A162, `docs/QUESTIONS.md`) ont
 donné des PR de correction vers `dev`. Ce lot reporte leurs effets dans `docs/02` (états et preuves), cette page, le
 brouillon `docs/releases/M10bis.md`, `docs/GAPS.md` (G1304) et le site (page « État du moteur », journal). Aucun code ne
-change. Les PR #162, #167, #170, #178 et #180 étaient encore ouvertes (CI en cours) : ce qui suit les décrit comme fusionnées.
+change. #162, #167, #170 et #180 sont fusionnées dans `dev` (à `5a8f7705`) ; #178 est fusionnée dans cette branche et le sera dans `dev` avant elle.
 
 | PR | Branche | Correction | Preuve donnée par la PR (tests, résultat) |
 | --- | --- | --- | --- |
 | #161 | `fix/M10bis-init-path` | `orosmo init [nom] -C <dossier>` (A161 point 4) ; sans `-C`, rien ne change | `cargo test -p orosmo` : 43 cas, 0 échec (dont `init_uses_the_directory_given_by_c`) ; G1280 |
-| #162 | `fix/M10bis-ci` | CI : `linux-clang` bloquant, clang 19 du paquet d'Ubuntu, bibliothèque de `<stacktrace>` choisie d'après la libstdc++ (`_GLIBCXX_RELEASE`, `tools/engine-sdk/engine.mk`, `OrosmoConfig.cmake`), `sh tools/format_sources.sh --check [--base <rev>]` et job « Format » **indicatif**, comparaison à `scene-opengl-demo` bloquante, `make demo-vulkan-check` en CI (A160 points 6 à 8, A162 points 22 et 28 b, c) | `make all-debug` sans avertissement (g++ 13.3 → `-lstdc++_libbacktrace`), `make check` OK ; jobs de la CI de la PR ; G1230, G1260, G143 |
+| #162 | `fix/M10bis-ci` | CI : `linux-clang` bloquant, clang 19 du paquet d'Ubuntu, bibliothèque de `<stacktrace>` choisie d'après la libstdc++ (`_GLIBCXX_RELEASE`, `tools/engine-sdk/engine.mk`, `OrosmoConfig.cmake`), `sh tools/format_sources.sh --check [--base <rev>]` et job « Format » **consultatif**, comparaison à `scene-opengl-demo` bloquante, `make demo-vulkan-check` en CI (A160 points 6 à 8, A162 points 22 et 28 b, c) | `make all-debug` sans avertissement (g++ 13.3 → `-lstdc++_libbacktrace`), `make check` OK ; jobs de la CI de la PR ; G1230, G1260, G143 |
 | #163 | `fix/M10bis-perf-report-game` | `oro::Game::setPerfReport` / `perfReport`, `setPerfWarmupFrames` / `perfWarmupFrames` (A157 point 7) | `tests/app/simple_perf_report_tests.cpp` : cas « M10bis perf report Game… », verts (dont le rapport écrit après 6 images sans fenêtre) ; G1281 |
 | #164 | `fix/M10bis-theme-constants` | `Theme::numberToken` ; `textField.minChars`, `plot.width`, `plot.height`, `scroll.stepLines`, `tooltip.offsetX`, `tooltip.offsetY` lus dans le thème (UI-07, A162 point 17) | suites `ui/theme`, `ui/widgets`, `ui/layout`, `ui/controls` : 48 cas, 708 assertions, verts ; rendu inchangé ; G111 fermé, G1282 |
 | #165 | `fix/M10bis-texture-copy` | `CommandEncoder::copyTexture` (OpenGL `glCopyImageSubData`, Vulkan `vkCmdCopyImage`), `TextureToTextureCopy`, `textureCopyCompatible` (RHI-05, A162 point 2) | `tests/rhi/rhi_device_tests.cpp` : 3 cas « copyTexture: … », 232 assertions, OpenGL et Vulkan, validation à 0 ; G1250 fermé, G1293 |
@@ -74,11 +74,11 @@ change. Les PR #162, #167, #170, #178 et #180 étaient encore ouvertes (CI en co
 - **Preuve à jour, état gardé** : REN-15, REN-16 et REN-43 (l'auteur teste après, A162 points 8, 9 et 14), RHI-14
   (Partiel : une référence par backend reste le critère, alors que `docs/03` §8.5 compare Vulkan à OpenGL ; `valley` sans
   référence, G1246), TEST-02 (Partiel : clang-tidy absent, formatage indicatif, G1190, G1260).
-- Totaux (`site/scripts/etat.mjs`) : **Fait 90, Partiel 34, Absent 33** sur cette branche seule (157 lignes suivies) ;
-  **Fait 104, Partiel 20, Absent 33** une fois `fix/M10bis-decisions-doc` (#178) fusionné.
+- Totaux (`site/scripts/etat.mjs`, avec les décisions de #178) : **Fait 104, Partiel 20, Absent 33** (157 lignes suivies) ;
+  sans #178, les corrections seules donnaient Fait 90, Partiel 34, Absent 33.
 
-**Tests** : sur `dev` à `67302f64` (toutes les corrections fusionnées sauf #162, #167, #170, #178, #180),
-`apps/demo/bin/tests/tests -ltc | tail -1` donne **1675 cas** ; #167 ajoute 19 cas nets et #170 en ajoute 10. La suite
+**Tests** : `apps/demo/bin/tests/tests -ltc | tail -1` donne **1712 cas** sur `f9695768` (`dev` à `5a8f7705`, toutes les
+corrections de code fusionnées, plus la documentation de #178) ; 1675 sur `dev` à `67302f64`, avant #167 et #170. La suite
 complète et ASan + UBSan sont laissés à la CI de chaque PR (résultats dans la colonne de droite).
 
 **Vérifications de ce lot** : `make check` et `sh tools/check-repo.sh` OK ; aucun marqueur de conflit ;
@@ -87,6 +87,20 @@ complète et ASan + UBSan sont laissés à la CI de chaque PR (résultats dans l
 **Nouvelle limite** : G1304 (`reappendBloomAndTonemap` retire le bloom et le tonemapping avant de les recréer ; même défaut
 que celui corrigé par #177 pour la profondeur de champ et le flou de mouvement).
 
+
+## M10 bis, corrections de validation (2026-12-13) : décisions appliquées (A157.7, A159 à A162)
+
+Branche `fix/M10bis-decisions-doc` (depuis `fix/M10bis-dossiers`), 2026-12-13. Lot de documentation seulement :
+application des réponses de l'auteur du 2026-12-13 (commit `fb59a6b2` dans `docs/QUESTIONS.md`), puis changements
+d'état de `docs/02`, réécriture de `docs/03` §8.4 et §8.5 et retrait de REN-38 de M13. Aucun code, aucun
+comportement ni aucune image ne change.
+
+- `docs/02` : **14 lignes passent à Fait** (RHI-01, RHI-07, RHI-08, RHI-11, REN-41, UI-01, UI-02, TOOL-03, BLD-02, TEST-01, TEST-03, DOC-01, WEB-02, WEB-03 ; critères amendés pour UI-01, TEST-01 et WEB-03 ; preuve de BLD-02 : runs `49146798009` de `ci.yml` et `49146798141` de `perf.yml` verts sur `dev`, commit `5912c756`), **RHI-09 et RHI-17** passent à « Fait (OpenGL et Vulkan) », **raisons écrites** sur les Partiel gardés (RHI-10, RHI-12, RHI-16, CORE-02, CORE-05, CORE-13, PLAT-02, GIT-01), critère de REPO-01 aligné sur `src/third_party/`, jalon d'UI-13 redécidé (après M10 bis, si une mesure le demande), TEST-02 reste Partiel (clang-tidy absent ; formatage contrôlé en CI par le job `format` de `fix/M10bis-ci`, PR #162, mais consultatif, G1260). Les lignes qui attendent un lot ou l'essai de l'auteur ne bougent pas (RHI-05, RHI-15, REN-15, REN-16, REN-20, REN-21, REN-35, REN-43, UI-07, UI-09).
+- `docs/03` : §8.4 réécrit (empreintes figées dans des tests sur chaque plateforme de la CI, plus `make check-determinism` ; G1247 fermé) ; §8.5 réécrit (références OpenGL versionnées, Vulkan comparé à OpenGL par la parité ; G1248 (a) traité ; comparaison à `scene-opengl-demo` et parité Vulkan (`make demo-vulkan-check`) : étapes bloquantes du job `linux` depuis `fix/M10bis-ci`, PR #162, ce job étant sauté pour un changement de documentation seule) ; §8.4 précise que `tests/sim/simulation_thread_tests.cpp` compare à une référence recalculée sur la même plateforme, sans empreinte figée.
+- `docs/05` : REN-38 retiré de M13 (fait en M10 bis L9, A139 Q2) ; même correction dans la table de rattachement de `docs/GAPS.md`.
+- `docs/GAPS.md` : G1244 et G1247 fermés ; G1248 (a) et G165 mis à jour ; ligne REN-38 marquée Traité.
+- Totaux de `docs/02` : **Fait 84 → 98, Partiel 39 → 25, Absent 33** (156 lignes suivies) ; `site/src/data/etat.json` régénéré.
+- Revue de la PR #178 (2026-12-14) : résultats vérifiés ajoutés aux lignes Fait qui n'en citaient pas (RHI-07, RHI-08, RHI-09, RHI-11, RHI-17, REN-41, UI-01 : tests ciblés sur `f9695768`, OpenGL et Vulkan, validation à 0 ; TOOL-03 : `make demo-capture` vert, 9 comparaisons ; DOC-01 : README de chaque dossier de `src/`, `make check`, `check-repo`, build et liens du site) ; TEST-02 dit que le contrôle du formatage existe mais est consultatif (G1260) ; `docs/03` §8.4 et TEST-03 disent que `tests/sim/simulation_thread_tests.cpp` compare à une référence recalculée sur la même plateforme ; WEB-03 décrit le filtre de chemins de `site.yml` (question A163).
 
 ## M10 bis lot L19 : passe de confirmation de `docs/04` (A139 Q24 ; G1245 à G1251, A162)
 

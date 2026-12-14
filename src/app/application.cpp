@@ -473,6 +473,20 @@ struct Application::Impl
     bool restoreScale = false; // résolution dynamique éteinte : l'échelle de `setUpscaler` revient à la prochaine image
     std::unique_ptr<assets::ModelLoader> loader;
     SceneResources resources;
+    // G1295 : maillages dont les programmes imposés suivent les définitions de la scène (`followSceneDefines`), et la révision de
+    // ces définitions (`SceneRenderer::revision`) pour laquelle ils sont à jour (0 : jamais vue). Chacun garde les programmes que
+    // l'application lui a posés (ou trouvés à l'inscription, ou la variante avec lightmap posée par `applySceneLightmaps`) : seul
+    // celui qui est encore en place, le même objet, est remplacé ; un programme posé depuis par quelqu'un d'autre (matériau, verre,
+    // `Mesh::setProgram`) est laissé tel quel, même s'il est la variante des définitions courantes (revue de la PR #170).
+    struct Follower
+    {
+        core::Handle<renderer::Mesh> mesh;
+        std::weak_ptr<renderer::ShaderProgram> program;
+        std::weak_ptr<renderer::ShaderProgram> instanced;
+        std::weak_ptr<renderer::ShaderProgram> lightmap;
+    };
+    std::vector<Follower> followers;
+    std::uint64_t followedRevision = 0;
     std::unique_ptr<sim::Simulation> simulation;
     std::unique_ptr<SceneRenderSystem> system;
     // M10 L7 : cuisson en cours (`bakeLighting`) ; après `system` (ses lumières) et `scene` (l'éclairage global) : détruite avant.
@@ -1033,9 +1047,11 @@ struct Application::Impl
             lightmaps = static_cast<renderer::LightmapFeature *>(*added);
             system->setLightmaps(lightmaps);
         }
+        const std::vector<bool> bare = followersWithoutLightmap();
         auto applied = detail::applySceneLightmaps(*lightmaps, &system->lights(), data, *system, resources, lightmapGeometries, *scene, shadows);
         if (!applied)
             return std::unexpected(applied.error());
+        adoptLightmapPrograms(bare);
         if (*applied)
             LOG_INFO("Lightmaps loaded: ", data.objects.size(), " object(s), ", data.pageCount, " page(s) of ", data.pageSize, " texels");
         return {};
@@ -1154,6 +1170,87 @@ struct Application::Impl
             (*again)->setEnabled(enabled);
         }
         return gi;
+    }
+
+    // G1295 : avant `beginFrame`, les programmes imposés des maillages suivis sont ceux des définitions courantes de la scène
+    // (variantes réceptrices gardées par le plugin des ombres : seule une combinaison nouvelle compile). Rien tant que la révision
+    // des définitions ne change pas.
+    core::Result<> syncFollowers()
+    {
+        if (shadows == nullptr || followers.empty())
+            return {};
+        // Maillages retirés des ressources : oubliés à chaque appel, même sans nouvelle révision (revue de la PR #170 : sinon leurs
+        // entrées s'accumulaient entre deux changements de définitions, et chaque inscription les parcourait).
+        std::erase_if(followers, [this](const Follower &f) { return resources.meshes.get(f.mesh) == nullptr; });
+        const std::uint64_t revision = scene->revision();
+        if (followers.empty() || revision == followedRevision)
+            return {};
+        // Une variante qui ne compile pas est signalée une fois (l'image échoue) puis n'est plus retentée tant que la révision ne
+        // change pas : sans cela chaque image recompilerait et échouerait de nouveau (revue de la PR #170). Les maillages gardent
+        // alors leurs programmes, et un dessin qui ne trouve pas ses liaisons est refusé par le RHI (G1296), sans plantage.
+        followedRevision = revision;
+        auto plain = shadows->receiverProgramWith(scene->shaderDefines());
+        auto instanced = plain ? shadows->receiverProgramWith(scene->shaderDefines(), true) : plain;
+        if (!plain || !instanced)
+            return makeError((!plain ? plain : instanced).error().code,
+                             "scene defines changed: shadow receiver variant: " + (!plain ? plain : instanced).error().message);
+        std::shared_ptr<renderer::ShaderProgram> lit;
+        if (const std::vector<renderer::Define> lightmapDefines = scene->lightmapShaderDefines(); !lightmapDefines.empty())
+        {
+            auto made = shadows->receiverProgramWith(lightmapDefines);
+            if (!made)
+                return makeError(made.error().code, "scene defines changed: shadow receiver lightmap variant: " + made.error().message);
+            lit = *made;
+        }
+        // Un programme est à nous seulement s'il est celui que l'application a posé ou adopté (même objet) ; sinon, quelqu'un d'autre
+        // l'a choisi, même s'il est la variante des définitions courantes (le cache du plugin des ombres rend le même objet pour les
+        // mêmes définitions : un programme posé à la main ne doit pas être adopté pour autant, revue de la PR #170).
+        const auto follow = [](const std::shared_ptr<renderer::ShaderProgram> &current, std::weak_ptr<renderer::ShaderProgram> &mine,
+                               const std::shared_ptr<renderer::ShaderProgram> &wanted, auto &&set)
+        {
+            if (current == nullptr || current != mine.lock())
+                return;
+            set(wanted);
+            mine = wanted;
+        };
+        for (Follower &f : followers)
+        {
+            renderer::Mesh &mesh = *resources.meshes.get(f.mesh);
+            follow(mesh.program(), f.program, *plain, [&mesh](const auto &p) { mesh.setProgram(p); });
+            follow(mesh.instancedProgram(), f.instanced, *instanced, [&mesh](const auto &p) { mesh.setInstancedProgram(p); });
+            // Sans définitions de lightmap (lightmaps éteintes, ou plugin sans données) : la variante suivie est gardée telle quelle,
+            // elle n'est pas lue tant qu'aucun dessin n'est « avec lightmap » ; rallumées, elle passe aux nouvelles définitions
+            // (revue de la PR #170 : l'effacer ici perdait le suivi, et le maillage restait sans sa lightmap après `setEnabled(true)`).
+            if (lit != nullptr)
+                follow(mesh.lightmapProgram(), f.lightmap, lit, [&mesh](const auto &p) { mesh.setLightmapProgram(p); });
+        }
+        return {};
+    }
+
+    // G1295 : maillages suivis sans variante avec lightmap, relevés juste avant `applySceneLightmaps` (qui n'en pose qu'à ceux-là).
+    std::vector<bool> followersWithoutLightmap() const
+    {
+        std::vector<bool> bare(followers.size(), false);
+        for (std::size_t i = 0; i < followers.size(); ++i)
+            if (const renderer::Mesh *mesh = resources.meshes.get(followers[i].mesh); mesh != nullptr)
+                bare[i] = mesh->lightmapProgram() == nullptr;
+        return bare;
+    }
+
+    // G1295 : les variantes avec lightmap qu'`applySceneLightmaps` vient de poser sur des maillages suivis (`bare` : ceux qui n'en
+    // avaient pas juste avant) leur appartiennent désormais (elles suivront les définitions de la scène comme les autres). Seul ce
+    // chemin adopte un programme : une variante posée à la main avant n'est pas prise (revue de la PR #170).
+    void adoptLightmapPrograms(const std::vector<bool> &bare)
+    {
+        const std::vector<renderer::Define> lightmapDefines = scene->lightmapShaderDefines();
+        if (shadows == nullptr || followers.empty() || lightmapDefines.empty())
+            return;
+        auto lit = shadows->receiverProgramWith(lightmapDefines); // celle qu'`applySceneLightmaps` vient de poser (gardée par le plugin)
+        if (!lit)
+            return;
+        for (std::size_t i = 0; i < followers.size() && i < bare.size(); ++i)
+            if (const renderer::Mesh *mesh = resources.meshes.get(followers[i].mesh); bare[i] && mesh != nullptr && mesh->lightmapProgram() == *lit)
+                followers[i].lightmap = *lit;
     }
 
     // API-40 : avant `beginFrame` de la scène, le bloom de cette image (format de la scène compris, pris par ce `beginFrame`).
@@ -1604,6 +1701,8 @@ core::Result<bool> Application::frame()
     (void)s.system->applyCamera(s.camera); // sans caméra dans la scène : celle de l'application
     if (auto bloomed = s.syncBloom(); !bloomed) // API-40 : avant `beginFrame` (format de la scène)
         return std::unexpected(bloomed.error());
+    if (auto followed = s.syncFollowers(); !followed) // G1295 : après tout ce qui peut changer les définitions de la scène
+        return std::unexpected(followed.error());
 
     auto encoder = s.device->createCommandEncoder();
     if (s.gpuTimers)
@@ -2363,6 +2462,30 @@ core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::
 }
 
 renderer::Mesh *Application::mesh(core::Handle<renderer::Mesh> handle) noexcept { return impl_->resources.meshes.get(handle); }
+
+core::Result<> Application::followSceneDefines(core::Handle<renderer::Mesh> handle)
+{
+    Impl &s = *impl_;
+    if (s.shadows == nullptr)
+        return {};
+    if (s.resources.meshes.get(handle) == nullptr)
+        return makeError(ErrorCode::kNotFound, "followSceneDefines: unknown mesh");
+    // Les maillages déjà suivis passent d'abord aux définitions courantes : le nouveau, compilé avec elles, est alors à jour comme eux.
+    // Un échec ici vient des maillages déjà suivis, pas de celui-ci : il est journalisé et l'inscription continue (sinon l'appelant
+    // retirerait une forme neuve pour une panne qui ne la concerne pas, revue de la PR #170).
+    if (auto synced = s.syncFollowers(); !synced)
+        LOG_WARNING("followSceneDefines: followed meshes not updated: ", synced.error().message);
+    if (s.followers.empty())
+        s.followedRevision = s.scene->revision();
+    // Programmes trouvés à l'inscription (compilés par l'appelant avec les définitions courantes) : ceux que l'application suit.
+    const renderer::Mesh &mesh = *s.resources.meshes.get(handle);
+    Impl::Follower follower{handle, mesh.program(), mesh.instancedProgram(), mesh.lightmapProgram()};
+    if (auto known = std::ranges::find(s.followers, handle, &Impl::Follower::mesh); known != s.followers.end())
+        *known = std::move(follower);
+    else
+        s.followers.push_back(std::move(follower));
+    return {};
+}
 
 core::Result<assets::ModelLoader *> Application::modelLoader()
 {

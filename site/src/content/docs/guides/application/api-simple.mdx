@@ -1341,8 +1341,11 @@ heros.setLod({});                                                               
   sont indépendants. `Scene::setLod` et `Scene::setShadowLod` rendent `false` (avec un message) si la demande est refusée ; chaînés sur l'objet, ils l'écrivent seulement.
 - Le niveau est posé à la place, à la rotation et à l'échelle de l'objet. Pour une forme, il doit donc avoir la taille de
   `Shape::size`.
-- Un niveau joue les animations qui portent le même nom que celles de l'objet ; sans l'animation demandée, il reste au
-  repos.
+- Un modèle animé garde son animation sur ses niveaux : le niveau montré joue le même clip, au même temps (`play`, l'animation
+  par défaut, `playWhile`, `onEnd` compris). Un niveau a soit ses propres clips aux mêmes noms (d'une autre durée, ils sont
+  étirés à celle du modèle et finissent en même temps), soit aucun clip et les mêmes noms d'os que le modèle (il peut en avoir
+  moins) : il joue alors ceux du modèle. Sinon `setLod` le refuse, et le message dit quels clips ou quels os ne vont pas (voir
+  [LOD](/guides/rendu-3d/lod/#modèles-animés)).
 - `mesh(...)` prend un fichier glTF ou un modèle construit par le programme (`orosmo::assets::Model`).
 - Une forme (`cube`, `sphere`, `plane`) n'a pas de niveaux pour l'image (`setLod` refuse) : pour avoir un maillage plus simple au
   loin, créez-la en `model(...)`. Son ombre, elle, peut avoir ses niveaux (`setShadowLod`).

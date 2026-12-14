@@ -80,7 +80,7 @@ Rien ne change l'image d'un programme qui n'active pas les nouveautés, sauf la 
   rendu vers 8 cibles (*MRT*) est testé sous Vulkan aussi ; trois images de référence de plus dans `make demo-capture`,
   dont la scène `lighting`.
 - **CI plus stricte** (#162, #175, #180) : le job clang de Linux devient bloquant ; la comparaison à l'image de référence et
-  la parité Vulkan / OpenGL aussi ; un contrôle du formatage est ajouté, seulement indicatif pour l'instant ; GCC 16 de
+  la parité Vulkan / OpenGL aussi ; un contrôle du formatage est ajouté, seulement consultatif pour l'instant ; GCC 16 de
   MinGW compile les tests ; les PR de documentation seule ne restent plus bloquées.
 
 ## Les reflets en images
@@ -123,7 +123,7 @@ jamais vu par la caméra ; il vient du repli sur l'éclairage par environnement 
 
 ## Limites
 
-- Le contrôle du formatage reste indicatif : 420 fichiers sur 603 ne sont pas formatés ; reformater tout l'arbre est à
+- Le contrôle du formatage reste consultatif : 420 fichiers sur 603 ne sont pas formatés ; reformater tout l'arbre est à
   décider (G1260).
 - LOD animé : passage net d'un niveau à l'autre, sans fondu (G1265 à G1267).
 - Effets de caméra : réglages fins hors de l'API simple, pas de `--dof off` (G1283 à G1287).

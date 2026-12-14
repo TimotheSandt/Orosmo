@@ -52,7 +52,7 @@ corrections de validation (2026-12-13 et 2026-12-14) » ; journal : `/journal/m1
 | PR | Sujet | Changement |
 | --- | --- | --- |
 | #161 | `orosmo init -C` (A161 point 4) | `orosmo init [nom] -C <dossier>` crée le projet ailleurs que dans le dossier courant |
-| #162 | CI (A160, A162 points 22 et 28) | `linux-clang` bloquant, clang 19 d'Ubuntu, bibliothèque de `<stacktrace>` choisie d'après la libstdc++, contrôle du formatage (indicatif), image de référence et parité Vulkan bloquantes en CI |
+| #162 | CI (A160, A162 points 22 et 28) | `linux-clang` bloquant, clang 19 d'Ubuntu, bibliothèque de `<stacktrace>` choisie d'après la libstdc++, contrôle du formatage (consultatif), image de référence et parité Vulkan bloquantes en CI |
 | #163 | Rapport de performance (A157 point 7) | `Game::setPerfReport`, `setPerfWarmupFrames` dans l'API simple |
 | #164 | Thèmes (UI-07) | dernières constantes d'apparence lues dans le thème (`Theme::numberToken`) |
 | #165 | Copie de texture (RHI-05) | `CommandEncoder::copyTexture` sous OpenGL et Vulkan |
@@ -97,7 +97,7 @@ Images avant / après de chaque lot, à la même caméra : journal du site (`/jo
 - **OpenGL** (#170) : un dessin ou un calcul dont le programme lit une liaison qu'aucun groupe lié ne fournit est refusé, avec
   le message de Vulkan. Avant, OpenGL lisait sans rien dire ce qui restait lié.
 - **LOD animé** (#167) : un niveau de détail sans le clip joué joue maintenant celui du modèle, au lieu de rester au repos.
-- **Formatage** (#162) : `sh tools/format_sources.sh --check` existe ; le job « Format » de la CI reste indicatif.
+- **Formatage** (#162) : `sh tools/format_sources.sh --check` existe ; le job « Format » de la CI reste consultatif.
 - RHI, renderer, API simple : ajouts seulement (détail par lot dans `docs/STATUS.md` ; questions A139 à A162).
 
 ## Identifiants
@@ -125,8 +125,8 @@ make demo-package                                          # dist/orosmo-demo-<p
 
 À remplir à la fin du jalon (`docs/releases/M10bis-MR.md` : clone propre et CI).
 
-Après les corrections (détail : `docs/STATUS.md`, « M10 bis, corrections de validation … ») : `dev` à `67302f64` compte
-**1675 cas** (`apps/demo/bin/tests/tests -ltc`) ; #167 ajoute 19 cas et #170 en ajoute 10. Chaque PR donne ses cas et
+Après les corrections (détail : `docs/STATUS.md`, « M10 bis, corrections de validation … ») : `dev` à `5a8f7705` (avec la
+documentation de #178, `f9695768`) compte **1712 cas** (`apps/demo/bin/tests/tests -ltc`), dont ceux de #167 et #170. Chaque PR donne ses cas et
 leur résultat ; la suite complète, ASan + UBSan, Windows et macOS sont vérifiés par la CI de chaque PR.
 
 Au lot L19 (détail : `docs/STATUS.md`, « M10 bis lot L19 ») : suite doctest complète **1631 / 1631 cas, 2 932 866 assertions**
@@ -143,7 +143,7 @@ puis lavapipe 25.2.8) ; tests de la scène `lighting` 2 / 2 ; validation Vulkan 
   Linux : glibc 2.38 ou plus récente (G1237) ; liens « dernière release » valables à partir de la première release qui
   porte l'archive (G1238) ; essai Vulkan de l'archive non bloquant (G1239).
 - **Non prouvé** : un seul GPU (Intel Arc, Mesa) et Mesa 25.2.8 de la CI ; Windows et macOS par la CI seulement.
-- **Corrections de validation** : formatage indicatif tant que l'arbre n'est pas reformaté (G1260) ; LOD animé sans fondu
+- **Corrections de validation** : formatage consultatif tant que l'arbre n'est pas reformaté (G1260) ; LOD animé sans fondu
   (G1265 à G1267) ; cuisson et `.asset` (G1273, G1274) ; défilement au focus vertical seulement (G1277) ; `-C` sans `~`
   (G1280) ; effets de caméra (G1283 à G1287) ; vues de debug sans les foules (G1288) ; copie de texture (G1293) ; réflexions
   écran (G1298 à G1300) ; bloom et tonemapping perdus si leur recréation échoue (G1304).

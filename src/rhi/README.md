@@ -83,6 +83,18 @@ emplacement plat atteint `GL_MAX_IMAGE_UNITS`. Ce minimum vaut 8 sur certains pi
 OpenGL 4.3 n'en garantit que 8 emplacements, la limite réelle est `Capabilities::maxStorageBufferBindings` (le périphérique se
 crée même si elle est inférieure à 24).
 
+**Liaisons fournies (G1296).** Un dessin ou un calcul dont le programme lit une liaison qu'aucun groupe lié ne fournit est refusé
+par l'encodeur, sur les deux backends, avec les mêmes messages (`bind group: the pipeline needs a binding the group does not provide
+(bind group <nom du groupe>, binding <n>)`, ou `the pipeline uses group <g> but no bind group is set there`) :
+Vulkan le voit en écrivant l'ensemble de descripteurs (réflexion SPIR-V) ; OpenGL relève à l'édition de liens les emplacements
+plats que le programme lit (`PipelineRes::reads` : blocs uniformes et de stockage, textures et images ACTIFS, push constants
+exclus), note à chaque `setBindGroup` ceux que le groupe lié à cette place fournit, et vérifie avant `draw*` et `dispatch*`. Sans
+cela, OpenGL lisait sans erreur la liaison qu'un groupe précédent avait laissée à cet emplacement (G1295 : programme compilé pour
+l'éclairage global, encore utilisé après son arrêt). L'unité d'une texture ou d'une image vient du `layout(binding = N)` que
+`translateToGlsl430` écrit pour chaque ressource ; pour un tableau (`sampler2D t[2]`), l'unité de chaque élément est lue à son
+propre emplacement, demandé par son nom (`t[1]`) : OpenGL ne garantit pas des emplacements consécutifs. Additionner les emplacements fournis par les trois places est juste :
+`flatBinding` est injective, un emplacement plat ne vient que d'un seul couple (groupe, liaison), liaisons basses et hautes.
+
 ## Pipeline de shaders (RHI-12)
 
 Source unique en **GLSL 450** « style Vulkan » : `layout(set = N, binding = M)`, `layout(push_constant)`, `gl_VertexIndex`,
