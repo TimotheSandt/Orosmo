@@ -210,6 +210,26 @@ for (const rhi::MemoryHeapBudget &heap : mem.heaps)   // vide sans Capabilities:
   (`CommandEncoder::counters()`). `Device::submit` les ajoute à `DeviceStats::drawCalls` et `dispatches` : sous OpenGL même
   quand `submit` renvoie une erreur (les commandes valides ont déjà agi), sous Vulkan seulement après un envoi réussi.
 
+## Copie de texture à texture (RHI-05)
+
+`CommandEncoder::copyTexture(src, dst, TextureToTextureCopy)` copie une région d'une texture dans une autre, hors passe, sans
+dessin ni conversion : OpenGL `glCopyImageSubData` (cœur 4.3), Vulkan `vkCmdCopyImage` (Metal par MoltenVK passe par Vulkan).
+La région a un niveau, une première couche et une origine de chaque côté (`srcMipLevel`, `srcLayer`, `srcOffset`, `dstMipLevel`,
+`dstLayer`, `dstOffset`) et une taille commune (`size`, `{0,0,0}` : tout le niveau source depuis `srcOffset`). `size.depth` compte
+des tranches (3D, origine `offset.z`) ou des couches (tableau, faces de cube) : une face de cube va dans une texture 2D, une
+couche de tableau dans une tranche 3D.
+
+- **Formats** : `textureCopyCompatible(src, dst)` — même taille de texel, octets copiés tels quels (RGBA8Unorm <-> RGBA8Srgb,
+  R32Float <-> R32Uint...). Profondeur, pochoir et BGRA8 ne se copient que vers le même format (BGRA8 est rangé en RGBA par
+  OpenGL, en BGRA par Vulkan) ; sinon `kInvalidArgument`. Une copie D24S8 copie la profondeur et le pochoir.
+- **Refus** (commande ignorée et journalisée, erreur rendue par `submit`) : usages `kCopySrc` / `kCopyDst` absents ou région vide
+  (`kInvalidArgument`), région hors d'un des deux niveaux, niveau ou couche absents (`kOutOfRange`), décalage z d'une texture non
+  3D (`kInvalidArgument`), formats compressés, même niveau et couches communes d'une même texture, backbuffer d'une fenêtre OpenGL
+  (le framebuffer 0 n'est pas une texture) (`kUnsupported`, G1293). Pas de MSAA à refuser : les textures du RHI ont un échantillon.
+- **Barrières** : OpenGL `glMemoryBarrier(GL_ALL_BARRIER_BITS)` avant la copie ; Vulkan `memoryBarrierAll` avant et après, la source
+  en `TRANSFER_SRC_OPTIMAL`, la destination en `TRANSFER_DST_OPTIMAL`, puis retour à leur disposition de repos (comme
+  `copyTextureToBuffer`).
+
 ## Limites connues (lot A et B2)
 
 - Le contexte hors écran est une fenêtre GLFW invisible 1×1 ; GLFW n'est jamais initialisé ni terminé par une fenêtre adoptée

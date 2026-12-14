@@ -61,6 +61,12 @@ class CommandEncoder
     virtual void copyBuffer(BufferHandle src, BufferHandle dst, const BufferCopy &region) = 0;
     virtual void copyBufferToTexture(BufferHandle src, TextureHandle dst, const TextureCopy &region) = 0;
     virtual void copyTextureToBuffer(TextureHandle src, BufferHandle dst, const TextureCopy &region) = 0;
+    // RHI-05 : copie directe d'une région de texture dans une autre (ou dans un autre niveau ou d'autres couches de la même), hors
+    // passe, sans dessin ni conversion. Source avec l'usage CopySrc, destination avec CopyDst ; formats compatibles
+    // (`textureCopyCompatible`, sinon kInvalidArgument) ; région dans les deux niveaux (sinon kOutOfRange). Refusés (kUnsupported) :
+    // formats compressés, même niveau et couches communes d'une même texture, backbuffer de fenêtre OpenGL. Le RHI pose les
+    // barrières et les changements de disposition.
+    virtual void copyTexture(TextureHandle src, TextureHandle dst, const TextureToTextureCopy &region) = 0;
     virtual void generateMips(TextureHandle texture) = 0;
 
     // EXT-03 : construit (kBuild) ou met à jour en place (kUpdate) une structure d'accélération, hors passe. Une BLAS lit ses

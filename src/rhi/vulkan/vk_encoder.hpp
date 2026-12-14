@@ -40,6 +40,7 @@ class VkEncoder final : public CommandEncoder
     void copyBuffer(BufferHandle src, BufferHandle dst, const BufferCopy &region) override;
     void copyBufferToTexture(BufferHandle src, TextureHandle dst, const TextureCopy &region) override;
     void copyTextureToBuffer(TextureHandle src, BufferHandle dst, const TextureCopy &region) override;
+    void copyTexture(TextureHandle src, TextureHandle dst, const TextureToTextureCopy &region) override;
     void generateMips(TextureHandle texture) override;
     // EXT-03 (vk_acceleration.cpp)
     void buildAccelerationStructure(AccelerationStructureHandle handle, AccelerationStructureBuildMode mode) override;
