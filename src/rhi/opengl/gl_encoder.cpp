@@ -6,6 +6,8 @@
 #include <orosmo/core/log.hpp>
 
 #include <algorithm>
+#include <array>
+#include <bitset>
 #include <limits>
 #include <string>
 
@@ -81,6 +83,7 @@ class GlEncoder final : public CommandEncoder
     }
 
     bool beforeDraw(bool indexed);
+    bool bindingsProvided(const PipelineRes &pipeline, const char *command);
     void applyState(const PipelineRes &pipeline);
     void detachVertexBuffers();
     // Vérifie `offset + count * stride` contre `size` sans débordement (offset, pas et taille déjà bornés à 64 bits).
@@ -110,6 +113,8 @@ class GlEncoder final : public CommandEncoder
     BufferHandle indexBuffer_;
     IndexType indexType_ = IndexType::kUint32;
     std::uint64_t indexOffset_ = 0;
+    // G1296 : emplacements plats fournis par le groupe lié à chaque place (`setBindGroup`), par espace de liaison.
+    std::array<std::array<std::bitset<kFlatBindingCount>, 4>, kGroupCount> provided_{};
     bool storageTouched_ = false;
     bool storageDrawInPass_ = false; // un dessin de la passe a utilisé un programme qui accède au stockage
     bool storageWriteInPass_ = false; // M10 bis L15 : un dessin depuis la dernière barrière peut avoir écrit dans le stockage
@@ -509,6 +514,22 @@ void GlEncoder::setBindGroup(std::uint32_t slot, BindGroupHandle handle, std::sp
     {
         return;
     }
+    // G1296 : ce que ce groupe fournit remplace ce que fournissait le précédent à cette place (ses emplacements gardent leur
+    // ancienne liaison dans le contexte, mais ne comptent plus).
+    std::array<std::bitset<kFlatBindingCount>, 4> &provided = provided_[slot];
+    provided = {};
+    for (const BindGroupEntry &e : group->entries)
+    {
+        const std::uint32_t unit = flatBinding(slot, e.binding);
+        const BindingSpace space = e.type == BindingType::kUniformBuffer   ? BindingSpace::kUniformBlock
+                                   : e.type == BindingType::kStorageBuffer ? BindingSpace::kStorageBlock
+                                   : e.type == BindingType::kStorageImage  ? BindingSpace::kImage
+                                                                           : BindingSpace::kTexture;
+        if (unit < kFlatBindingCount)
+        {
+            provided[static_cast<std::size_t>(space)].set(unit);
+        }
+    }
     const Capabilities &caps = device_.capabilities();
     std::size_t dyn = 0;
     for (const BindGroupEntry &e : group->entries)
@@ -654,11 +675,43 @@ void GlEncoder::setScissor(const Rect &r)
 
 // ── Dessins ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
+// G1296 : chaque emplacement lu par le programme est fourni par un groupe lié (même refus que Vulkan, même message) ; sinon
+// OpenGL lirait sans le dire la liaison laissée là par un groupe précédent (ou rien).
+bool GlEncoder::bindingsProvided(const PipelineRes &pipeline, const char *command)
+{
+    for (std::size_t space = 0; space < pipeline.reads.size(); ++space)
+    {
+        std::bitset<kFlatBindingCount> missing = pipeline.reads[space];
+        for (const auto &slot : provided_)
+        {
+            missing &= ~slot[space];
+        }
+        if (missing.none())
+        {
+            continue;
+        }
+        std::uint32_t unit = 0;
+        while (!missing.test(unit))
+        {
+            ++unit;
+        }
+        // Emplacement plat -> (groupe, binding) : l'inverse de `flatBinding`.
+        const bool low = unit < kPushConstantBinding;
+        const std::uint32_t high = unit - (kPushConstantBinding + 1);
+        const std::uint32_t group = low ? unit / kLowBindingsPerGroup : high / (kBindingsPerGroup - kLowBindingsPerGroup);
+        const std::uint32_t binding = low ? unit % kLowBindingsPerGroup : kLowBindingsPerGroup + high % (kBindingsPerGroup - kLowBindingsPerGroup);
+        return check(false, ErrorCode::kInvalidArgument,
+                     std::string(command) + ": bind group: the pipeline needs a binding the group does not provide (bind group slot " +
+                         std::to_string(group) + ", binding " + std::to_string(binding) + ")");
+    }
+    return true;
+}
+
 bool GlEncoder::beforeDraw(bool indexed)
 {
     const PipelineRes *p = device_.get(pipeline_);
     if (!check(inPass_, ErrorCode::kInvalidArgument, "draw: outside a render pass") ||
-        !check(p != nullptr, ErrorCode::kInvalidArgument, "draw: no pipeline set (or it was destroyed)"))
+        !check(p != nullptr, ErrorCode::kInvalidArgument, "draw: no pipeline set (or it was destroyed)") || !bindingsProvided(*p, "draw"))
     {
         return false;
     }
@@ -790,7 +843,8 @@ void GlEncoder::dispatch(std::uint32_t x, std::uint32_t y, std::uint32_t z)
     if (check(!inPass_, ErrorCode::kInvalidArgument, "dispatch: inside a render pass") &&
         check(device_.get(computePipeline_) != nullptr, ErrorCode::kInvalidArgument, "dispatch: no compute pipeline bound") &&
         check(x <= caps.maxComputeWorkGroupCount[0] && y <= caps.maxComputeWorkGroupCount[1] && z <= caps.maxComputeWorkGroupCount[2],
-              ErrorCode::kOutOfRange, "dispatch: group count exceeds the device limit"))
+              ErrorCode::kOutOfRange, "dispatch: group count exceeds the device limit") &&
+        bindingsProvided(*device_.get(computePipeline_), "dispatch"))
     {
         glUseProgram(device_.get(computePipeline_)->program); // une passe graphique a pu changer le programme courant
         glDispatchCompute(x, y, z);
@@ -807,7 +861,8 @@ void GlEncoder::dispatchIndirect(BufferHandle args, std::uint64_t offset)
         check(b != nullptr && hasFlag(b->desc.usage, BufferUsage::kIndirect), ErrorCode::kInvalidArgument,
               "dispatchIndirect: args buffer is stale or lacks the Indirect usage") &&
         check(rangeFits(offset, sizeof(DispatchIndirectCommand), b->desc.size) && offset % 4 == 0, ErrorCode::kOutOfRange,
-              "dispatchIndirect: offset out of range or unaligned"))
+              "dispatchIndirect: offset out of range or unaligned") &&
+        bindingsProvided(*device_.get(computePipeline_), "dispatchIndirect"))
     {
         glUseProgram(device_.get(computePipeline_)->program);
         glBindBuffer(GL_DISPATCH_INDIRECT_BUFFER, b->id);

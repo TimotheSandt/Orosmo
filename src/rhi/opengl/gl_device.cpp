@@ -1339,6 +1339,105 @@ bool programUsesStorage(GLuint program)
 }
 } // namespace
 
+namespace
+{
+bool isSamplerType(GLint type)
+{
+    switch (type)
+    {
+        case GL_SAMPLER_1D:
+        case GL_SAMPLER_2D:
+        case GL_SAMPLER_3D:
+        case GL_SAMPLER_CUBE:
+        case GL_SAMPLER_1D_SHADOW:
+        case GL_SAMPLER_2D_SHADOW:
+        case GL_SAMPLER_1D_ARRAY:
+        case GL_SAMPLER_2D_ARRAY:
+        case GL_SAMPLER_1D_ARRAY_SHADOW:
+        case GL_SAMPLER_2D_ARRAY_SHADOW:
+        case GL_SAMPLER_2D_MULTISAMPLE:
+        case GL_SAMPLER_2D_MULTISAMPLE_ARRAY:
+        case GL_SAMPLER_CUBE_SHADOW:
+        case GL_SAMPLER_BUFFER:
+        case GL_SAMPLER_2D_RECT:
+        case GL_SAMPLER_2D_RECT_SHADOW:
+        case GL_SAMPLER_CUBE_MAP_ARRAY:
+        case GL_SAMPLER_CUBE_MAP_ARRAY_SHADOW:
+        case GL_INT_SAMPLER_1D:
+        case GL_INT_SAMPLER_2D:
+        case GL_INT_SAMPLER_3D:
+        case GL_INT_SAMPLER_CUBE:
+        case GL_INT_SAMPLER_1D_ARRAY:
+        case GL_INT_SAMPLER_2D_ARRAY:
+        case GL_INT_SAMPLER_2D_MULTISAMPLE:
+        case GL_INT_SAMPLER_2D_MULTISAMPLE_ARRAY:
+        case GL_INT_SAMPLER_BUFFER:
+        case GL_INT_SAMPLER_2D_RECT:
+        case GL_INT_SAMPLER_CUBE_MAP_ARRAY:
+        case GL_UNSIGNED_INT_SAMPLER_1D:
+        case GL_UNSIGNED_INT_SAMPLER_2D:
+        case GL_UNSIGNED_INT_SAMPLER_3D:
+        case GL_UNSIGNED_INT_SAMPLER_CUBE:
+        case GL_UNSIGNED_INT_SAMPLER_1D_ARRAY:
+        case GL_UNSIGNED_INT_SAMPLER_2D_ARRAY:
+        case GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE:
+        case GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE_ARRAY:
+        case GL_UNSIGNED_INT_SAMPLER_BUFFER:
+        case GL_UNSIGNED_INT_SAMPLER_2D_RECT:
+        case GL_UNSIGNED_INT_SAMPLER_CUBE_MAP_ARRAY:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// G1296 : emplacements plats que le programme lié lit (ressources ACTIVES : celles que l'éditeur de liens a gardées), par espace.
+std::array<std::bitset<kFlatBindingCount>, 4> programReads(GLuint program)
+{
+    std::array<std::bitset<kFlatBindingCount>, 4> reads{};
+    const auto mark = [&reads](BindingSpace space, GLint unit)
+    {
+        if (unit >= 0 && static_cast<std::uint32_t>(unit) < kFlatBindingCount && static_cast<std::uint32_t>(unit) != kPushConstantBinding)
+        {
+            reads[static_cast<std::size_t>(space)].set(static_cast<std::size_t>(unit));
+        }
+    };
+    for (const auto &[interface, space] : {std::pair{GL_UNIFORM_BLOCK, BindingSpace::kUniformBlock}, std::pair{GL_SHADER_STORAGE_BLOCK, BindingSpace::kStorageBlock}})
+    {
+        GLint blocks = 0;
+        glGetProgramInterfaceiv(program, static_cast<GLenum>(interface), GL_ACTIVE_RESOURCES, &blocks);
+        for (GLint i = 0; i < blocks; ++i)
+        {
+            const GLenum property = GL_BUFFER_BINDING;
+            GLint binding = -1;
+            glGetProgramResourceiv(program, static_cast<GLenum>(interface), static_cast<GLuint>(i), 1, &property, 1, nullptr, &binding);
+            mark(space, binding);
+        }
+    }
+    GLint uniforms = 0;
+    glGetProgramInterfaceiv(program, GL_UNIFORM, GL_ACTIVE_RESOURCES, &uniforms);
+    for (GLint i = 0; i < uniforms; ++i)
+    {
+        const GLenum properties[] = {GL_TYPE, GL_ARRAY_SIZE, GL_LOCATION, GL_BLOCK_INDEX};
+        GLint values[4] = {0, 0, -1, -1};
+        glGetProgramResourceiv(program, GL_UNIFORM, static_cast<GLuint>(i), 4, properties, 4, nullptr, values);
+        const GLint type = values[0];
+        const bool image = type >= GL_IMAGE_1D && type <= GL_UNSIGNED_INT_IMAGE_2D_MULTISAMPLE_ARRAY;
+        if (values[3] != -1 || values[2] < 0 || (!image && !isSamplerType(type)))
+        {
+            continue; // membre d'un bloc, ou pas un type opaque lié par emplacement
+        }
+        for (GLint element = 0; element < std::max(values[1], 1); ++element)
+        {
+            GLint unit = -1;
+            glGetUniformiv(program, values[2] + element, &unit); // tableau : un emplacement par élément, à la suite
+            mark(image ? BindingSpace::kImage : BindingSpace::kTexture, unit);
+        }
+    }
+    return reads;
+}
+} // namespace
+
 Result<PipelineHandle> GlDevice::createGraphicsPipeline(const GraphicsPipelineDesc &desc)
 {
     const ShaderRes *vs = shaders_.get(desc.vertex);
@@ -1389,6 +1488,7 @@ Result<PipelineHandle> GlDevice::createGraphicsPipeline(const GraphicsPipelineDe
     res.program = *program;
     res.usesStorage = programUsesStorage(res.program);
     res.writesStorage = vs->mayWriteStorage || fs->mayWriteStorage; // M10 bis L15
+    res.reads = programReads(res.program); // G1296
     glGenVertexArrays(1, &res.vao);
     glBindVertexArray(res.vao);
     for (const VertexAttribute &a : desc.vertexAttributes)
@@ -1437,6 +1537,7 @@ Result<PipelineHandle> GlDevice::createComputePipeline(const ComputePipelineDesc
     PipelineRes res;
     res.compute = true;
     res.program = *program;
+    res.reads = programReads(res.program); // G1296
     return pipelines_.add(std::move(res));
 }
 
