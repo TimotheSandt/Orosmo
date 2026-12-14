@@ -341,6 +341,10 @@ struct Application::Impl
     renderer::GiFeature *gi = nullptr;   // M10 L6 : éclairage global par sondes (`enableGlobalIllumination`)
     std::unique_ptr<assets::ModelLoader> loader;
     SceneResources resources;
+    // G1295 : maillages dont les programmes imposés suivent les définitions de la scène (`followSceneDefines`), et la révision de
+    // ces définitions (`SceneRenderer::revision`) pour laquelle ils sont à jour (0 : jamais vue).
+    std::vector<core::Handle<renderer::Mesh>> followers;
+    std::uint64_t followedRevision = 0;
     std::unique_ptr<sim::Simulation> simulation;
     std::unique_ptr<SceneRenderSystem> system;
     // M10 L7 : cuisson en cours (`bakeLighting`) ; après `system` (ses lumières) et `scene` (l'éclairage global) : détruite avant.
@@ -816,6 +820,44 @@ struct Application::Impl
         return gi;
     }
 
+    // G1295 : avant `beginFrame`, les programmes imposés des maillages suivis sont ceux des définitions courantes de la scène
+    // (variantes réceptrices gardées par le plugin des ombres : seule une combinaison nouvelle compile). Rien tant que la révision
+    // des définitions ne change pas.
+    core::Result<> syncFollowers()
+    {
+        if (shadows == nullptr || followers.empty())
+            return {};
+        const std::uint64_t revision = scene->revision();
+        if (revision == followedRevision)
+            return {};
+        auto plain = shadows->receiverProgramWith(scene->shaderDefines());
+        auto instanced = plain ? shadows->receiverProgramWith(scene->shaderDefines(), true) : plain;
+        if (!plain || !instanced)
+            return makeError((!plain ? plain : instanced).error().code,
+                             "scene defines changed: shadow receiver variant: " + (!plain ? plain : instanced).error().message);
+        std::shared_ptr<renderer::ShaderProgram> lit;
+        if (const std::vector<renderer::Define> lightmapDefines = scene->lightmapShaderDefines(); !lightmapDefines.empty())
+        {
+            auto made = shadows->receiverProgramWith(lightmapDefines);
+            if (!made)
+                return makeError(made.error().code, "scene defines changed: shadow receiver lightmap variant: " + made.error().message);
+            lit = *made;
+        }
+        std::erase_if(followers, [this](core::Handle<renderer::Mesh> handle) { return resources.meshes.get(handle) == nullptr; });
+        for (const core::Handle<renderer::Mesh> handle : followers)
+        {
+            renderer::Mesh &mesh = *resources.meshes.get(handle);
+            if (mesh.program() != nullptr)
+                mesh.setProgram(*plain);
+            if (mesh.instancedProgram() != nullptr)
+                mesh.setInstancedProgram(*instanced);
+            if (mesh.lightmapProgram() != nullptr)
+                mesh.setLightmapProgram(lit); // sans définitions de lightmap (plugin sans données) : plus de variante
+        }
+        followedRevision = revision;
+        return {};
+    }
+
     // API-40 : avant `beginFrame` de la scène, le bloom de cette image (format de la scène compris, pris par ce `beginFrame`).
     core::Result<> syncBloom()
     {
@@ -1263,6 +1305,8 @@ core::Result<bool> Application::frame()
     (void)s.system->applyCamera(s.camera); // sans caméra dans la scène : celle de l'application
     if (auto bloomed = s.syncBloom(); !bloomed) // API-40 : avant `beginFrame` (format de la scène)
         return std::unexpected(bloomed.error());
+    if (auto followed = s.syncFollowers(); !followed) // G1295 : après tout ce qui peut changer les définitions de la scène
+        return std::unexpected(followed.error());
 
     auto encoder = s.device->createCommandEncoder();
     if (s.gpuTimers)
@@ -1915,6 +1959,23 @@ core::Result<core::Handle<renderer::Mesh>> Application::addMesh(const renderer::
 }
 
 renderer::Mesh *Application::mesh(core::Handle<renderer::Mesh> handle) noexcept { return impl_->resources.meshes.get(handle); }
+
+core::Result<> Application::followSceneDefines(core::Handle<renderer::Mesh> handle)
+{
+    Impl &s = *impl_;
+    if (s.shadows == nullptr)
+        return {};
+    if (s.resources.meshes.get(handle) == nullptr)
+        return makeError(ErrorCode::kNotFound, "followSceneDefines: unknown mesh");
+    // Les maillages déjà suivis passent d'abord aux définitions courantes : le nouveau, compilé avec elles, est alors à jour comme eux.
+    if (auto synced = s.syncFollowers(); !synced)
+        return synced;
+    if (s.followers.empty())
+        s.followedRevision = s.scene->revision();
+    if (std::ranges::find(s.followers, handle) == s.followers.end())
+        s.followers.push_back(handle);
+    return {};
+}
 
 core::Result<assets::ModelLoader *> Application::modelLoader()
 {

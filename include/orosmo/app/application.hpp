@@ -26,7 +26,7 @@
 //   3. `onUpdate(app, temps)` ; 4. `ViewHost::update` (vue reconstruite après un `.cui` enregistré), `Ui::update` puis
 //      `onUi(app, temps)` ;
 //   5. rendu : système de la scène (`update` : lecteurs des modèles animés arrêtés par `pauseAnimations`, caméra active,
-//      `dispatch` hors passe), `beginFrame`, `setCamera`, dessins des
+//      `dispatch` hors passe), programmes des maillages suivis remis sur les définitions de la scène (`followSceneDefines`), `beginFrame`, `setCamera`, dessins des
 //      composants, `onRender(app, image)` (dessins en plus, dans la passe de la scène), `endFrame`, interface, présentation.
 // Les rappels reçoivent le pas de temps borné et le pas fixe (`FrameTime`, reste d'A75.9).
 //
@@ -469,6 +469,15 @@ class Application
     // Matériau PBR avec les textures par défaut du chargeur de modèles ; récepteur d'ombres si `shadows`.
     core::Result<std::shared_ptr<renderer::PbrMaterial>> createMaterial(const renderer::PbrMaterialDesc &desc);
     renderer::Mesh *mesh(core::Handle<renderer::Mesh> handle) noexcept;
+    // G1295 : le maillage `handle` a pour programmes imposés les variantes réceptrices d'ombres compilées avec les définitions de
+    // la scène (`ShadowFeature::receiverProgramWith(scene().shaderDefines())`, la variante instanciée et, avec des lightmaps,
+    // celle de `scene().lightmapShaderDefines()`), comme les formes de l'API simple. Ces définitions changent pendant le jeu
+    // (éclairage global allumé ou éteint, sorties auxiliaires, ombres de contact...) : avant chaque rendu (étape 5, avant
+    // `beginFrame`), quand elles ont changé, l'application donne à chaque maillage suivi les variantes des définitions courantes ;
+    // sans cela, un programme compilé pour un plugin éteint lirait des liaisons que le groupe 0 de l'image ne fournit plus (refusé
+    // par Vulkan, liaison périmée lue sans erreur par OpenGL). Les maillages retirés des ressources sont oubliés. Sans `shadows` :
+    // rien n'est fait. Erreur : une variante ne compile pas (rien n'est suivi de plus).
+    core::Result<> followSceneDefines(core::Handle<renderer::Mesh> handle);
     // Modèle animé (glTF), chargé par le chargeur de l'application (textures et programmes partagés) ; matériaux récepteurs
     // d'ombres si `shadows`. Le lecteur se pilote par `animatedModel(h)->play(...)`.
     core::Result<core::Handle<anim::AnimatedModel>> loadAnimatedModel(const std::filesystem::path &path);
