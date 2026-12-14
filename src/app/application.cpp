@@ -814,15 +814,14 @@ struct Application::Impl
     {
         if (dof != nullptr && !blurOnly)
         {
-            const renderer::DepthOfFieldSettings kept = dof->settings();
-            const bool enabled = dof->enabled();
-            scene->removeFeature(renderer::DepthOfFieldFeature::kName); // hors d'une image : retirée tout de suite
-            dof = nullptr;
+            // Créée d'abord : si la création échoue, l'ancienne reste en place avec ses réglages.
             auto again = renderer::DepthOfFieldFeature::create(post);
             if (!again)
                 return makeError(again.error().code, "depth of field: " + again.error().message);
-            (*again)->settings() = kept;
-            (*again)->setEnabled(enabled);
+            (*again)->settings() = dof->settings();
+            (*again)->setEnabled(dof->enabled());
+            scene->removeFeature(renderer::DepthOfFieldFeature::kName); // hors d'une image : retirée tout de suite
+            dof = nullptr;
             auto back = scene->addFeature(std::move(*again));
             if (!back)
                 return makeError(back.error().code, "depth of field: " + back.error().message);
@@ -830,15 +829,13 @@ struct Application::Impl
         }
         if (motionBlur != nullptr)
         {
-            const renderer::MotionBlurSettings kept = motionBlur->settings();
-            const bool enabled = motionBlur->enabled();
-            scene->removeFeature(renderer::MotionBlurFeature::kName);
-            motionBlur = nullptr;
             auto again = renderer::MotionBlurFeature::create(post);
             if (!again)
                 return makeError(again.error().code, "motion blur: " + again.error().message);
-            (*again)->settings() = kept;
-            (*again)->setEnabled(enabled);
+            (*again)->settings() = motionBlur->settings();
+            (*again)->setEnabled(motionBlur->enabled());
+            scene->removeFeature(renderer::MotionBlurFeature::kName);
+            motionBlur = nullptr;
             auto back = scene->addFeature(std::move(*again));
             if (!back)
                 return makeError(back.error().code, "motion blur: " + back.error().message);
