@@ -94,7 +94,10 @@ Le format du fichier et sa lecture : [Rapport de performance](/guides/noyau/rapp
 Une boîte ouverte en haut et devant (murs rouge et vert, sol brillant), éclairée par un néon et un disque lumineux, une lampe
 ponctuelle ombrée, un soleil large et un cube qui luit ; un tabouret, un poteau et une sphère y projettent leurs ombres. La scène
 est jouée par l'[API simple](/reference/api-simple/) : chaque effet est **allumé par défaut** et s'éteint seul par son option.
-La caméra et les objets ne changent pas : deux captures, avec et sans un effet, se comparent pixel à pixel.
+Avec une fenêtre, la caméra est libre, comme dans la cour : `Z Q S D`, `Espace`, `Maj gauche` pour se déplacer, `A` / `E` pour la
+vitesse, clic droit maintenu pour regarder (curseur capturé), `R` pour revenir à la vue de départ. Sans fenêtre (`--headless`,
+`--capture`, `--bake-lighting`), aucune entrée n'est lue : la caméra reste à la vue de départ, et les objets ne changent pas —
+deux captures, avec et sans un effet, se comparent pixel à pixel.
 
 | Option | Valeurs | Défaut | Effet éteint |
 |---|---|---|---|
@@ -175,7 +178,7 @@ Les messages sont ceux du code, en anglais.
 apps/demo/bin/debug/main --api opengl --headless --capture /tmp/out
 apps/demo/bin/debug/main --scene mixed --shadows on --transparent-shadow dithered
 apps/demo/bin/debug/main --shadows on --shadow-quality low
-apps/demo/bin/debug/main --scene lighting                                     # touches 1 à 7 : effets, Échap : quitter
+apps/demo/bin/debug/main --scene lighting                                     # touches 1 à 7 : effets, ZQSD et clic droit : caméra, R : vue de départ, Échap : quitter
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/avec --capture-frames 120
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans-gi --capture-frames 120 --gi off
 apps/demo/bin/release/Orosmo --scene lighting --headless --gpu-timings on --capture-frames 240   # make all-release
