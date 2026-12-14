@@ -1862,3 +1862,9 @@ TOOL-03, BLD-01, BLD-02, TEST-02, TEST-03, DOC-01, CORE-05 (tableaux P0 et P1). 
 | ID | Sujet | Détail | Jalon |
 | --- | --- | --- | --- |
 | G1303 | Contrôles requis Windows et macOS sur une PR de documentation seule | **Corrigé (M10 bis)**. En mode « docs only », le job matriciel `other-platforms` est sauté au niveau du job : GitHub le rapporte sous son nom non développé (`${{ matrix.name }} (build, tests)`), et les contrôles requis (required checks) « Windows x64 (MinGW) (build, tests) » et « macOS arm64 (build, tests) » n'apparaissent jamais ; la PR #178 restait bloquée. Un lancement manuel (`workflow_dispatch`) sur le même commit ne suffit pas : GitHub ne lit que la suite de la PR. Le job `docs-only-platforms` (`.github/workflows/ci.yml`) porte ces deux noms sur un court job Ubuntu exactement quand `other-platforms` ne tourne pas : mode « docs only », ou `skip` (même contenu déjà vert dans un run `push`, où Windows et macOS ont été construits ; même défaut sinon, relevé à la revue de #180). Limite : un nouveau contrôle requis matriciel devra être ajouté aussi à cette liste. | — |
+
+## Panneau de performances de `--scene lighting` (`fix/M10bis-lighting-hud`) (G1305)
+
+| ID | Sujet | Détail | Jalon |
+| --- | --- | --- | --- |
+| G1305 | `--fps-limit` sans limiteur dans `--scene lighting` | La scène est jouée par `app::Application` (API simple), qui n'a que la vsync (`ApplicationSettings::vsync`) : `--fps-limit N` y coupe la vsync sans limiter la cadence (le panneau affiche « vsync off, no limit »). Le limiteur de la démo (`rd::FramePacer`) n'est utilisé que par ses autres scènes. Le panneau ne sépare pas non plus l'attente (vsync, GPU) du travail CPU : `FrameStats::drawMilliseconds` la comprend (« vsync and GPU waits included »). Suite possible : une cadence limitée et un temps d'attente dans `ApplicationSettings` / `FrameStats`. | plus tard |

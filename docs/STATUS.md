@@ -33,6 +33,31 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+## M10 bis, correction : panneau de performances de `--scene lighting` (`fix/M10bis-lighting-hud`, 2026-12-14)
+
+Demande de l'auteur (« pourquoi si peu de FPS ; ajoute la vue des FPS et toutes les données sur la scène lighting »).
+
+- **Fait** : la scène montre le panneau de performances de la démo (`cui::PerformanceView`, thème `themes/hud.json`) en
+  fenêtre : `--hud` (niveau de départ), `Ctrl+F` (niveau suivant), `--ui off` (aucun panneau). Lignes propres à la scène
+  (`demo::writeLightingHudText`, `demo::frameLimitText`, `apps/demo/src/scene/lighting_scene.cpp`) : mise à jour et dessin
+  (`FrameStats`, attente comprise), somme et détail des passes GPU (les plus chères d'abord), limite estimée (GPU, vsync ou
+  CPU), build (debug : couches de validation), appels de dessin, lumières, état de l'éclairage global (`GiStats`), effets.
+  Minuteries GPU selon `--gpu-timings` (`auto` : niveaux full et graph). Pas de panneau en capture, cuisson ou
+  `--perf-report` : `settings.ui` reste faux, images et mesures inchangées. La dernière ligne de la vue vient de
+  `PerformanceStats::hint` (la cour garde « Esc: Open UI   Ctrl+F: HUD level »).
+- **Diagnostic des FPS** (Intel Arc, Mesa 26.1.6, 1280 × 720, `--perf-report` de 600 images, 450 mesurées) : debug Vulkan
+  54,9 ms (18 FPS, travail CPU 54 ms : couches de validation) ; même binaire, validation coupée
+  (`VK_LOADER_LAYERS_DISABLE=VK_LAYER_KHRONOS_validation`) 16,4 ms ; release Vulkan 16,5 ms (61 FPS, CPU 4,6 ms, passe
+  `scene` 10,5 ms) ; release OpenGL 19,5 ms (51 FPS). La vsync, allumée par défaut, plafonne vers 30 FPS sur ce bureau
+  (COSMIC, Wayland).
+- **Tests** (2026-12-14, Intel Arc, Mesa 26.1.6, OpenGL et Vulkan) : « M10bis lighting HUD: the frame limit names the GPU,
+  vsync or the CPU… », « M10bis lighting HUD: the scene's own lines replace the demo's… », « M10bis lighting HUD: the
+  performance panel is shown with the scene's measures, and Ctrl+F changes its level » ; suites `apps/demo-lighting*` :
+  12 cas verts ; `demo_performance_tests.cpp` : 7 cas verts ; `make demo-test-unit` : 839 cas verts ; `make check` vert ;
+  capture `lighting` comparée à `scene-opengl-lighting-1280x720.png` : 0,1998 % (inchangé).
+- **Limite** : `--fps-limit` sans limiteur dans cette scène, attente non séparée du travail CPU (G1305).
+- Démo : `apps/demo/bin/release/Orosmo --scene lighting --vsync off` (`make all-release`).
+
 ## M10 bis, corrections de validation (2026-12-13 et 2026-12-14) : les PR `fix/M10bis-*` et les états de `docs/02`
 
 Branche `docs/M10bis-etats-corrections` (depuis `dev` à `67302f64`), 2026-12-14. Lot de documentation seulement (« lot des
