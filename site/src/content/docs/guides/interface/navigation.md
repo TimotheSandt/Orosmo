@@ -63,7 +63,7 @@ Sans focus, une direction le donne au premier widget. `Gamepads::simulate(slot, 
 
 Quand un widget situé dans une `ScrollView` (ou dans plusieurs `ScrollView` imbriquées) reçoit le focus au clavier ou à la
 manette, chaque `ScrollView` ancêtre défile juste assez pour le rendre entièrement visible (`Ui::scrollIntoView`) ; si le
-widget est plus haut que la vue, son haut est aligné sur celui de la vue. Une vue où le widget est déjà visible ne bouge pas,
+widget est plus haut que la vue, son haut est aligné sur celui de la vue, sauf s'il couvre déjà toute la vue. Une vue où le widget est déjà visible ne bouge pas,
 et un clic à la souris ne déclenche aucun défilement. `ui.focus(widget)` appelé depuis le C++ ne fait pas défiler non plus :
 ajoutez `ui.scrollIntoView(*widget)` si un focus donné par programme doit aussi amener le widget dans la vue.
 

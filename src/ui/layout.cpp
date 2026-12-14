@@ -375,7 +375,15 @@ bool ScrollView::scrollChildIntoView(Rect &target)
     const float top = target.position.y - pending;
     const float bottom = top + target.size.y;
     float delta = 0.0f;
-    if (target.size.y > viewport_.size.y || top < viewport_.position.y)
+    if (target.size.y > viewport_.size.y)
+    {
+        // Plus haut que la vue : s'il la couvre déjà entièrement, rien ne bouge (comme « nearest » du web) ; sinon son haut s'aligne.
+        if (top > viewport_.position.y || bottom < viewport_.end().y)
+        {
+            delta = top - viewport_.position.y;
+        }
+    }
+    else if (top < viewport_.position.y)
     {
         delta = top - viewport_.position.y;
     }

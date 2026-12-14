@@ -572,7 +572,7 @@ TEST_SUITE("UI-09 navigation")
         CHECK(outer.scroll() == doctest::Approx(0.0f));
     }
 
-    TEST_CASE("UI-09 a widget taller than a ScrollView aligns its top on keyboard focus; mouse click does not scroll")
+    TEST_CASE("UI-09 a widget taller than a ScrollView aligns its top on keyboard focus unless it already covers the view; mouse click does not scroll")
     {
         UiHarness h;
         useRingTheme(h);
@@ -608,6 +608,14 @@ TEST_SUITE("UI-09 navigation")
         CHECK(h.ui.focused() == &tall);
         CHECK(view.scroll() == doctest::Approx(18.0f));
         CHECK(tall.rect().position.y == doctest::Approx(view.childClip().position.y));
+
+        // `tall` couvre déjà toute la vue (défilement 30 : [-12, 68] autour de [0, 50]) : le focus clavier ne la recadre pas.
+        h.ui.focus(&small); // focus donné par programme : aucun défilement
+        view.setScroll(30.0f);
+        h.frame();
+        h.keys({ui::kKeyTab});
+        CHECK(h.ui.focused() == &tall);
+        CHECK(view.scroll() == doctest::Approx(30.0f));
 
         // Un clic souris sur un widget partiellement coupé lui donne le focus sans faire défiler la vue.
         view.setScroll(10.0f); // `small` à [-10, 4], `tall` à [8, 88]
