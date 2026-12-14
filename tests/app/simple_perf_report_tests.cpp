@@ -176,6 +176,32 @@ TEST_SUITE("app/simple")
         CHECK(kept.perfReport == fs::path(fromApi));
         CHECK_FALSE(kept.perfReport.empty());
     }
+
+#if defined(__linux__)
+    // Linux only : the current folder removed under the process makes `std::filesystem::absolute` fail on a relative path
+    // (getcwd fails) ; Windows does not remove a folder in use.
+    TEST_CASE("M10bis perf report Game: a relative path that cannot be made absolute (no current folder) is refused, not "
+              "checked relative")
+    {
+        const fs::path previous = fs::current_path();
+        tests::TempDir dir("m10bis_perf_game_nocwd");
+        const fs::path gone = dir.path / "gone";
+        REQUIRE(fs::create_directory(gone));
+        Game game(app::ApplicationSettings{});
+        game.setPerfReport((dir.path / "kept.json").string());
+        fs::current_path(gone);
+        fs::remove(gone);
+        std::error_code ec;
+        (void)fs::absolute(fs::path("perf.json"), ec);
+        const bool absoluteFails = static_cast<bool>(ec);
+        game.setPerfReport("perf.json"); // refused (logged) : the previous setting kept
+        fs::current_path(previous);
+        if (!absoluteFails)
+            return; // this standard library resolves it anyway : nothing to refuse
+        CHECK(game.perfReport() == (dir.path / "kept.json").string());
+        CHECK(game.settings().perfReport == dir.path / "kept.json");
+    }
+#endif
 }
 
 TEST_SUITE("app/simple/gpu")

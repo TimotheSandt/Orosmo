@@ -2414,9 +2414,9 @@ class Game
     // `ApplicationSettings::perfGpuTimings` was set to false by hand (the `--gpu-timings off` of the demo). `--perf-report` on
     // the command line wins over this, like `--lightmapper` over `setLightmapper`. Before `run` (the application keeps the
     // settings it was made with : called while it runs, refused and logged, the readers unchanged). The path is made absolute
-    // and checked right away (`renderer::checkPerfReportPath`) : a refused path (empty parent folder, a folder) is logged and
-    // the game goes on without a report. An empty path removes the report. Same setting in the report as
-    // `ApplicationSettings::perfScene` / `perfOptions` (read on the settings).
+    // and checked right away (`renderer::checkPerfReportPath`) : a refused path (empty parent folder, a folder, a path that
+    // cannot be made absolute) is logged and the game goes on without a report. An empty path removes the report. Same
+    // setting in the report as `ApplicationSettings::perfScene` / `perfOptions` (read on the settings).
     Game &setPerfReport(const std::string &path);
     const std::string &perfReport() const noexcept { return perfReport_; } // the path as given, empty : no report
     // The frames of a report that are not measured (pipelines compiled, first submissions), 60 by default, 0 to 100000 (0 :

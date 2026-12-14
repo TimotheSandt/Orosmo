@@ -878,8 +878,9 @@ constexpr int kMaxPerfWarmupFrames = 100000;
 // application settings, which `Application::main` copies before `parseArguments` : `--perf-report` on the command line
 // wins over this, like `--lightmapper` over `setLightmapper`. The absolute path (the application changes folder) is
 // checked now, so a bad path is refused here, logged, and the game goes on without a report (a bad path left in the
-// settings would fail `Application::create`). While the application runs, it keeps the settings it was made with : refused
-// (logged), the readers unchanged.
+// settings would fail `Application::create`). A path that cannot be made absolute (no current folder) is refused too :
+// checked relative, it would be read again later from another folder. While the application runs, it keeps the settings it
+// was made with : refused (logged), the readers unchanged.
 Game &Game::setPerfReport(const std::string &path)
 {
     if (app_ != nullptr)
@@ -895,14 +896,18 @@ Game &Game::setPerfReport(const std::string &path)
     }
     std::error_code ec;
     const std::filesystem::path absolute = std::filesystem::absolute(std::filesystem::path(path), ec);
-    const std::filesystem::path checked = ec ? std::filesystem::path(path) : absolute;
-    if (auto valid = rd::checkPerfReportPath(checked); !valid)
+    if (ec)
+    {
+        LOG_ERROR(1, "setPerfReport: ", path, " cannot be made absolute (", ec.message(), ") (no performance report)");
+        return *this;
+    }
+    if (auto valid = rd::checkPerfReportPath(absolute); !valid)
     {
         LOG_ERROR(1, "setPerfReport: ", valid.error().message, " (no performance report)");
         return *this;
     }
     perfReport_ = path;
-    settings_.perfReport = checked;
+    settings_.perfReport = absolute;
     return *this;
 }
 
