@@ -475,8 +475,10 @@ class Application
     // (éclairage global allumé ou éteint, sorties auxiliaires, ombres de contact...) : avant chaque rendu (étape 5, avant
     // `beginFrame`), quand elles ont changé, l'application donne à chaque maillage suivi les variantes des définitions courantes ;
     // sans cela, un programme compilé pour un plugin éteint lirait des liaisons que le groupe 0 de l'image ne fournit plus (refusé
-    // par Vulkan, liaison périmée lue sans erreur par OpenGL). Les maillages retirés des ressources sont oubliés. Sans `shadows` :
-    // rien n'est fait. Erreur : une variante ne compile pas (rien n'est suivi de plus).
+    // par Vulkan, liaison périmée lue sans erreur par OpenGL). Seul le programme que l'application a posé (ou trouvé à l'inscription)
+    // est remplacé : un programme posé depuis par d'autres (matériau, `Mesh::setProgram`) reste tel quel ; une nouvelle inscription
+    // reprend les programmes du moment. Les maillages retirés des ressources sont oubliés. Sans `shadows` : rien n'est fait.
+    // Erreur : une variante ne compile pas (rien n'est suivi de plus).
     core::Result<> followSceneDefines(core::Handle<renderer::Mesh> handle);
     // Modèle animé (glTF), chargé par le chargeur de l'application (textures et programmes partagés) ; matériaux récepteurs
     // d'ombres si `shadows`. Le lecteur se pilote par `animatedModel(h)->play(...)`.

@@ -23,6 +23,7 @@
 #include <orosmo/assets/model.hpp>
 #include <orosmo/renderer/baked_lighting.hpp>
 #include <orosmo/renderer/camera.hpp>
+#include <orosmo/renderer/gi_feature.hpp>
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/light.hpp>
 #include <orosmo/renderer/material.hpp>
@@ -498,6 +499,65 @@ TEST_SUITE("app/application")
 
 TEST_SUITE("app/application-gpu")
 {
+    TEST_CASE("G1295 followSceneDefines: a tracked mesh follows the scene defines (global illumination off and on again); a program set "
+              "by hand after the inscription survives them (review of PR #170)")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(tests::backendName(backend));
+            auto settings = headlessSettings(backend);
+            settings.shadows = true;
+            settings.frames = 0;
+            auto application = createApp(settings);
+            app::Application &a = *application;
+            auto gi = a.enableGlobalIllumination();
+            if (!gi)
+            {
+                MESSAGE("Skipped on ", tests::backendName(backend), ": ", gi.error().message);
+                continue;
+            }
+            const auto receiver = [&a]
+            {
+                auto made = a.shadows()->receiverProgramWith(a.scene().shaderDefines());
+                REQUIRE(made.has_value());
+                return *made;
+            };
+            const auto tracked = [&]
+            {
+                auto mesh = a.addMesh(rd::MeshBuilder(rd::MeshLayout::kColored).addBox({0.5f, 0.5f, 0.5f}, {0.8f, 0.2f, 0.2f, 1.0f}));
+                REQUIRE(mesh.has_value());
+                a.mesh(*mesh)->setProgram(receiver());
+                a.mesh(*mesh)->setMaterialGroup(a.shadows()->receiverGroup());
+                REQUIRE(a.followSceneDefines(*mesh).has_value());
+                REQUIRE_FALSE(a.spawn(app::MeshRenderer{.mesh = *mesh}).isNull());
+                return *mesh;
+            };
+            const auto follows = tracked();
+            const auto byHand = tracked();
+            REQUIRE(a.frame().has_value());
+            const std::shared_ptr<rd::ShaderProgram> withGi = receiver();
+            CHECK(a.mesh(follows)->program() == withGi);
+
+            // Posé à la main après l'inscription : une variante sans éclairage global, valable dans les deux états.
+            auto own = a.shadows()->receiverProgramWith({{"OROSMO_G1295_BY_HAND", "1"}});
+            REQUIRE(own.has_value());
+            a.mesh(byHand)->setProgram(*own);
+
+            (*gi)->setEnabled(false); // les définitions changent : OROSMO_GI retirée
+            REQUIRE(a.frame().has_value());
+            const std::shared_ptr<rd::ShaderProgram> withoutGi = receiver();
+            CHECK(withoutGi != withGi);
+            CHECK(a.mesh(follows)->program() == withoutGi);
+            CHECK(a.mesh(byHand)->program() == *own);
+
+            (*gi)->setEnabled(true);
+            REQUIRE(a.frame().has_value());
+            CHECK(a.mesh(follows)->program() == withGi);
+            CHECK(a.mesh(byHand)->program() == *own);
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
+
     TEST_CASE("M10bis-L15 Application perf report: a report written during the loop is written again at the stop with the later frames")
     {
         // Revue de la PR #153 : un `writePerfReport` pendant la boucle n'empêche plus l'écriture des images suivantes à l'arrêt.

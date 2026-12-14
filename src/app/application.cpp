@@ -342,8 +342,17 @@ struct Application::Impl
     std::unique_ptr<assets::ModelLoader> loader;
     SceneResources resources;
     // G1295 : maillages dont les programmes imposés suivent les définitions de la scène (`followSceneDefines`), et la révision de
-    // ces définitions (`SceneRenderer::revision`) pour laquelle ils sont à jour (0 : jamais vue).
-    std::vector<core::Handle<renderer::Mesh>> followers;
+    // ces définitions (`SceneRenderer::revision`) pour laquelle ils sont à jour (0 : jamais vue). Chacun garde les programmes que
+    // l'application lui a posés (ou trouvés à l'inscription) : seul celui qui est encore en place est remplacé ; un programme posé
+    // depuis par quelqu'un d'autre (matériau, verre, `Mesh::setProgram`) est laissé tel quel (revue de la PR #170).
+    struct Follower
+    {
+        core::Handle<renderer::Mesh> mesh;
+        std::weak_ptr<renderer::ShaderProgram> program;
+        std::weak_ptr<renderer::ShaderProgram> instanced;
+        std::weak_ptr<renderer::ShaderProgram> lightmap;
+    };
+    std::vector<Follower> followers;
     std::uint64_t followedRevision = 0;
     std::unique_ptr<sim::Simulation> simulation;
     std::unique_ptr<SceneRenderSystem> system;
@@ -700,6 +709,7 @@ struct Application::Impl
         auto applied = detail::applySceneLightmaps(*lightmaps, &system->lights(), data, *system, resources, lightmapGeometries, *scene, shadows);
         if (!applied)
             return std::unexpected(applied.error());
+        adoptLightmapPrograms();
         if (*applied)
             LOG_INFO("Lightmaps loaded: ", data.objects.size(), " object(s), ", data.pageCount, " page(s) of ", data.pageSize, " texels");
         return {};
@@ -843,19 +853,42 @@ struct Application::Impl
                 return makeError(made.error().code, "scene defines changed: shadow receiver lightmap variant: " + made.error().message);
             lit = *made;
         }
-        std::erase_if(followers, [this](core::Handle<renderer::Mesh> handle) { return resources.meshes.get(handle) == nullptr; });
-        for (const core::Handle<renderer::Mesh> handle : followers)
+        std::erase_if(followers, [this](const Follower &f) { return resources.meshes.get(f.mesh) == nullptr; });
+        // Un programme est à nous s'il est celui que l'application a posé, ou déjà celui des définitions courantes (variante avec
+        // lightmap posée par `applySceneLightmaps` depuis la dernière synchronisation) ; sinon, quelqu'un d'autre l'a choisi.
+        const auto follow = [](const std::shared_ptr<renderer::ShaderProgram> &current, std::weak_ptr<renderer::ShaderProgram> &mine,
+                               const std::shared_ptr<renderer::ShaderProgram> &wanted, auto &&set)
         {
-            renderer::Mesh &mesh = *resources.meshes.get(handle);
-            if (mesh.program() != nullptr)
-                mesh.setProgram(*plain);
-            if (mesh.instancedProgram() != nullptr)
-                mesh.setInstancedProgram(*instanced);
-            if (mesh.lightmapProgram() != nullptr)
-                mesh.setLightmapProgram(lit); // sans définitions de lightmap (plugin sans données) : plus de variante
+            if (current == nullptr || (current != mine.lock() && current != wanted))
+                return;
+            set(wanted);
+            mine = wanted;
+        };
+        for (Follower &f : followers)
+        {
+            renderer::Mesh &mesh = *resources.meshes.get(f.mesh);
+            follow(mesh.program(), f.program, *plain, [&mesh](const auto &p) { mesh.setProgram(p); });
+            follow(mesh.instancedProgram(), f.instanced, *instanced, [&mesh](const auto &p) { mesh.setInstancedProgram(p); });
+            // Sans définitions de lightmap (plugin sans données) : plus de variante.
+            follow(mesh.lightmapProgram(), f.lightmap, lit, [&mesh](const auto &p) { mesh.setLightmapProgram(p); });
         }
         followedRevision = revision;
         return {};
+    }
+
+    // G1295 : les variantes avec lightmap posées par `applySceneLightmaps` sur des maillages suivis leur appartiennent désormais
+    // (elles suivront les définitions de la scène comme les autres).
+    void adoptLightmapPrograms()
+    {
+        const std::vector<renderer::Define> lightmapDefines = scene->lightmapShaderDefines();
+        if (shadows == nullptr || followers.empty() || lightmapDefines.empty())
+            return;
+        auto lit = shadows->receiverProgramWith(lightmapDefines); // celle qu'`applySceneLightmaps` vient de poser (gardée par le plugin)
+        if (!lit)
+            return;
+        for (Follower &f : followers)
+            if (const renderer::Mesh *mesh = resources.meshes.get(f.mesh); mesh != nullptr && mesh->lightmapProgram() == *lit)
+                f.lightmap = *lit;
     }
 
     // API-40 : avant `beginFrame` de la scène, le bloom de cette image (format de la scène compris, pris par ce `beginFrame`).
@@ -1972,8 +2005,13 @@ core::Result<> Application::followSceneDefines(core::Handle<renderer::Mesh> hand
         return synced;
     if (s.followers.empty())
         s.followedRevision = s.scene->revision();
-    if (std::ranges::find(s.followers, handle) == s.followers.end())
-        s.followers.push_back(handle);
+    // Programmes trouvés à l'inscription (compilés par l'appelant avec les définitions courantes) : ceux que l'application suit.
+    const renderer::Mesh &mesh = *s.resources.meshes.get(handle);
+    Impl::Follower follower{handle, mesh.program(), mesh.instancedProgram(), mesh.lightmapProgram()};
+    if (auto known = std::ranges::find(s.followers, handle, &Impl::Follower::mesh); known != s.followers.end())
+        *known = std::move(follower);
+    else
+        s.followers.push_back(std::move(follower));
     return {};
 }
 
