@@ -30,7 +30,7 @@ Profiler::Profile(keyUpdate, [&] { update(); });
 LOG_INFO("update: ", Profiler::GetAverageTimeMs("CPU/Update"), " ms");
 ```
 
-Adapté de [`apps/demo/src/Game/Game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Game/Game.cpp).
+Adapté de [`apps/demo/src/demo_game/game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/demo_game/game.cpp).
 
 ## Profiler
 

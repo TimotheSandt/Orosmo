@@ -162,7 +162,7 @@ if (auto r = lights.setLight(0, sun); !r) { /* kOutOfRange : index périmé */ }
 if (auto r = lights.upload(); !r) { /* erreur */ }
 ```
 
-Adapté de `DemoScene::syncLights` ([`apps/demo/src/Scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Scene/demo_scene.cpp)).
+Adapté de `DemoScene::syncLights` ([`apps/demo/src/scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/scene/demo_scene.cpp)).
 Autres appels : `addLights(vector)`, `removeLight(index)`, `removeLight(light)` (premier élément égal), `resetAmbientLight()`.
 
 ## Passer au forward+
@@ -181,7 +181,7 @@ std::vector<rd::Define> defines = forwardPlus ? rd::forwardPlusDefines() : std::
 auto program = shaders.loadGraphics(shaderDir / "mesh.vert", shaderDir / "mesh.frag", defines);
 ```
 
-Adapté de `Game::init` ([`apps/demo/src/Game/Game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Game/Game.cpp)).
+Adapté de `Game::init` ([`apps/demo/src/demo_game/game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/demo_game/game.cpp)).
 Pour les matériaux PBR, passez `rd::forwardPlusDefines()` en macros en plus de `PbrShaderCache::program`.
 `rd::disableForwardPlus(renderer)` retire le plugin et la pré-passe ; les maillages doivent alors reprendre le programme sans
 ces macros. Le forward et le forward+ donnent la même image tant que les budgets ne sont pas dépassés.

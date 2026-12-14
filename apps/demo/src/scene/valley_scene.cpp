@@ -1,4 +1,4 @@
-#include "Scene/valley_scene.hpp"
+#include "scene/valley_scene.hpp"
 
 #include <orosmo/core/log.hpp>
 #include <orosmo/renderer/culling.hpp>

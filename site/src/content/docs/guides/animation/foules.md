@@ -11,7 +11,7 @@ Les noms des variables (`device`, `renderer`…) et les chemins de ressources de
 
 ## Exemple minimal
 
-Adapté de `apps/demo/src/Scene/anim_scene.cpp` (`buildModels`, `updateCrowd`, `render`). Il suppose un `model` (glTF avec une peau et des clips, voir [Importer un modèle glTF](/guides/contenus/gltf/)) et les objets décrits dans les commentaires de l'extrait, avec les noms de [Lire la boucle d'une application](/demarrer/premiere-application/) (`device`, `shaders`, `pipelines`, `renderer`, `shaderDir`).
+Adapté de `apps/demo/src/scene/anim_scene.cpp` (`buildModels`, `updateCrowd`, `render`). Il suppose un `model` (glTF avec une peau et des clips, voir [Importer un modèle glTF](/guides/contenus/gltf/)) et les objets décrits dans les commentaires de l'extrait, avec les noms de [Lire la boucle d'une application](/demarrer/premiere-application/) (`device`, `shaders`, `pipelines`, `renderer`, `shaderDir`).
 
 ```cpp
 #include <orosmo/anim/clip.hpp>

@@ -9,7 +9,7 @@ Tous les widgets sont des classes de `namespace orosmo::ui`. Les constructeurs c
 `widgets.hpp`, `controls.hpp`, `color.hpp` et `menus.hpp`. Le même widget s'écrit dans un fichier `.cui`
 (voir [la référence](/reference/langage-cui/)). Pour voir chacun à l'écran : `apps/demo/bin/debug/main --tab widgets`
 (autres onglets : `controls`, `color`, `windows`, `layout`) ; la source de la démo est
-`apps/demo/src/UI/Views/DemoView.cui`.
+`apps/demo/src/ui/views/demo_view.cui`.
 
 ## Exemple minimal
 

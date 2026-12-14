@@ -32,7 +32,7 @@ for (rd::Mesh &pane : panes) {
 if (auto r = transparents->submit(renderer, glow, {.mode = rd::BlendMode::kAdditive, .alpha = 0.6f}); !r) { /* erreur */ }
 ```
 
-Adapté de `MixedScene` ([`apps/demo/src/Scene/mixed_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Scene/mixed_scene.cpp)).
+Adapté de `MixedScene` ([`apps/demo/src/scene/mixed_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/scene/mixed_scene.cpp)).
 Dans la démo :
 
 ```bash

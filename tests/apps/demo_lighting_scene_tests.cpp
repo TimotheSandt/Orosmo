@@ -8,7 +8,7 @@
 #include "support/temp_dir.hpp"
 #include "support/test_support.hpp"
 
-#include "Scene/lighting_scene.hpp"
+#include "scene/lighting_scene.hpp"
 #include "launch_options.hpp"
 
 #include <orosmo/core/profiler.hpp>

@@ -59,7 +59,7 @@ if (auto r = aa.select(rd::AntiAliasingMode::kTaa); !r) return r;
 ```
 
 Source : `src/renderer/README.md` (§ Anticrénelage) et `Game::createPostEffects`
-([`apps/demo/src/Game/Game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Game/Game.cpp)).
+([`apps/demo/src/demo_game/game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/demo_game/game.cpp)).
 `select` renvoie `kUnsupported` si la technique demandée n'est pas enregistrée.
 
 ## TAA : sorties auxiliaires et programmes

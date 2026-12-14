@@ -76,7 +76,7 @@ device.waitIdle();
 `prepareWindowHints` s'appelle dans le rappel de `Window::init`, juste avant la création de la fenêtre : il pose les
 attributs de contexte du backend (OpenGL 4.3 core et contexte de debug, ou aucune API pour Vulkan). `created` est le
 `Result` rendu par `createDevice` ; `device` est la référence prise dessus ([conventions des exemples](/demarrer/premiere-application/#conventions-des-exemples)). Exemple complet :
-[`apps/demo/src/Game/Game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Game/Game.cpp).
+[`apps/demo/src/demo_game/game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/demo_game/game.cpp).
 
 | Champ de `DeviceDesc` | Défaut | Effet |
 | --- | --- | --- |
@@ -213,7 +213,7 @@ if (auto fp = rd::enableForwardPlus(renderer, device, shaders, pipelines, shader
     LOG_WARNING("forward+ unavailable, using forward: ", fp.error().message);   // le renderer reste en forward
 ```
 
-Adapté de [`apps/demo/src/Game/Game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Game/Game.cpp).
+Adapté de [`apps/demo/src/demo_game/game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/demo_game/game.cpp).
 
 ## Ray queries et structures d'accélération
 

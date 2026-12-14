@@ -9,14 +9,14 @@ ne **décide** rien. La logique est en C++ (les événements nomment des fonctio
 surcharges locales nomment des jetons du thème). Un fichier `.cui` est compilé en C++ par `cui`, puis par le compilateur C++ avec le
 reste du programme : aucun interprète à l'exécution.
 
-Exemples : `apps/demo/src/UI/Views/DemoView.cui` (vue de la démo, `make run`) et `tests/ui/cui/test_widgets.cui` (composants et modificateurs). La galerie `apps/ui_gallery` a été retirée du dépôt (A37).
+Exemples : `apps/demo/src/ui/views/demo_view.cui` (vue de la démo, `make run`) et `tests/ui/cui/test_widgets.cui` (composants et modificateurs). La galerie `apps/ui_gallery` a été retirée du dépôt (A37).
 
 ## 1. Cible
 
 Un seul produit : `struct Vue` + `cui::buildVue(ui, …)` pour le module `orosmo::ui` (`include/orosmo/ui/`). Chaque fichier
 commence par `import "orosmo/ui"` ; un fichier sans cet import est refusé (`missing `import "orosmo/ui"`…`). L'ancienne cible
 `UI::View` (interface héritée `include/UI/`, registre des composants lu dans les en-têtes, options `--headers` et `--registry`)
-a été supprimée le 2026-11-20 avec l'interface héritée ; le panneau de la démo (`apps/demo/src/UI/Views/PerformanceView.cui`)
+a été supprimée le 2026-11-20 avec l'interface héritée ; le panneau de la démo (`apps/demo/src/ui/views/performance_view.cui`)
 utilise cette cible.
 
 ## 2. Grammaire

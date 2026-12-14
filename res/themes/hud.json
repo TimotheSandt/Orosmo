@@ -1,6 +1,6 @@
 {
     "name": "hud",
-    "description": "Panneau de performances de la démo (apps/demo, PerformanceView.cui) : le thème sombre, plus le fond translucide, les tailles de texte du panneau et les couleurs des graphes de temps d'image (CPU, GPU).",
+    "description": "Panneau de performances de la démo (apps/demo, performance_view.cui) : le thème sombre, plus le fond translucide, les tailles de texte du panneau et les couleurs des graphes de temps d'image (CPU, GPU).",
     "extends": "dark.json",
     "tokens": {
         "color.hud": "#0d0d14a6",

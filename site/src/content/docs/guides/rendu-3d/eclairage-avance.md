@@ -26,7 +26,7 @@ apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans --captu
 
 Options : `--point-shadows`, `--area-lights`, `--ssr`, `--soft-shadows`, `--emissive-lighting`, `--gi`, `--dedicated-shadows`
 (`on` ou `off`), `--bake-lighting` puis `--baked-lighting on` ([options de la démo](/reference/options-demo/)). Le code de la
-scène, écrit avec l'API simple, est dans `apps/demo/src/Scene/lighting_scene.cpp`.
+scène, écrit avec l'API simple, est dans `apps/demo/src/scene/lighting_scene.cpp`.
 
 ## Lequel choisir
 

@@ -1,4 +1,4 @@
-#include "Game.h"
+#include "game.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -11,8 +11,8 @@
 #include <string_view>
 #include <utility>
 
-#include "UI/Views/DemoView.gen.h"
-#include "UI/Views/PerformanceView.gen.h"
+#include "ui/views/demo_view.gen.h"
+#include "ui/views/performance_view.gen.h"
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/paths.hpp>
 #include <orosmo/core/system.hpp>
@@ -1227,8 +1227,8 @@ bool Game::loadFullUiTheme(bool reportAsError)
     return ok;
 }
 
-// Interface : police (Roboto, taille de base 48 px), HUD compact (hud.json + PerformanceView.cui) et interface complète
-// (ThemeHost + FileWatcher + DemoView.cui).
+// Interface : police (Roboto, taille de base 48 px), HUD compact (hud.json + performance_view.cui) et interface complète
+// (ThemeHost + FileWatcher + demo_view.cui).
 orosmo::core::Result<> Game::createUi()
 {
     using orosmo::core::ErrorCode;

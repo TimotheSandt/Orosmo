@@ -29,7 +29,7 @@ debug.sphere(center, 0.22f, {1.0f, 0.9f, 0.15f, 1.0f}, 12);
 auto drawn = renderer.drawDebug(debug);    // copie les segments : dessinés dans la passe de scène
 ```
 
-Code tiré de `apps/demo/src/Scene/demo_scene.cpp`. `drawDebug` copie les segments à l'appel : vider la liste est à vous (`clear`).
+Code tiré de `apps/demo/src/scene/demo_scene.cpp`. `drawDebug` copie les segments à l'appel : vider la liste est à vous (`clear`).
 
 | Réglage de `DebugDraw` | Type | Défaut | Effet |
 |---|---|---|---|

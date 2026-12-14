@@ -181,7 +181,7 @@ Scene_SRCS      := $(shell find $(LIBRARIES_SRC_DIR)/scene      -type f \( -name
 Sim_SRCS        := $(shell find $(LIBRARIES_SRC_DIR)/sim        -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
 App_SRCS        := $(shell find $(LIBRARIES_SRC_DIR)/app        -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
 Audio_SRCS      := $(shell find $(LIBRARIES_SRC_DIR)/audio      -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
-ThirdParty_SRCS := $(shell find $(LIBRARIES_SRC_DIR)/ThirdParty -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
+ThirdParty_SRCS := $(shell find $(LIBRARIES_SRC_DIR)/third_party -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
 
 obj_from_src = \
     $(patsubst $(LIBRARIES_SRC_DIR)/%.cpp,$(OBJ_DIR_TYPE)/Libraries/%.o,$(filter %.cpp,$(1))) \

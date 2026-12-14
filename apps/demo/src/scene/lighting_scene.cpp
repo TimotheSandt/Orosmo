@@ -1,4 +1,4 @@
-#include "Scene/lighting_scene.hpp"
+#include "scene/lighting_scene.hpp"
 
 #include "launch_options.hpp"
 

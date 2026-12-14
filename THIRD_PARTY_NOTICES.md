@@ -1,7 +1,7 @@
 # Mentions de licences tierces
 
 Orosmo est distribué sous licence Apache 2.0 (`LICENSE`). Les dépendances installées par apt ou vcpkg gardent leurs propres
-licences (voir `vcpkg.json` et `src/ThirdParty/README.md`) ; ce fichier liste le code tiers **porté dans le dépôt**, avec la mention
+licences (voir `vcpkg.json` et `src/third_party/README.md`) ; ce fichier liste le code tiers **porté dans le dépôt**, avec la mention
 que sa licence demande de conserver.
 
 ## AMD FidelityFX Super Resolution 1 (FSR1)

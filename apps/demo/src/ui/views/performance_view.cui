@@ -1,8 +1,8 @@
 // Panneau de performances de la démo : mesures en haut à gauche, historique des temps d'image en bas à droite. La vue décrit ; le
 // niveau affiché (--hud, Ctrl+F), les mesures et leurs textes (rafraîchis environ 4 fois par seconde) sont calculés en C++
-// (UI/performance_stats.cpp) ; l'apparence vient du thème res/themes/hud.json. Langage : docs/UI_LANGUAGE.md.
+// (ui/performance_stats.cpp) ; l'apparence vient du thème res/themes/hud.json. Langage : docs/UI_LANGUAGE.md.
 import "orosmo/ui"
-import "UI/performance_stats.hpp"
+import "ui/performance_stats.hpp"
 
 view PerformanceView {
     @Observed var stats: PerformanceStats

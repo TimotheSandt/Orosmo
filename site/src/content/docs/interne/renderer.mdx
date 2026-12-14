@@ -148,7 +148,7 @@ if (!added) return std::unexpected(added.error());
 auto *shadowFeature = static_cast<rd::ShadowFeature *>(*added);   // valide tant que le plugin est enregistré
 ```
 
-Source : [`apps/demo/src/Game/Game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Game/Game.cpp).
+Source : [`apps/demo/src/demo_game/game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/demo_game/game.cpp).
 
 L'ordre des passes des plugins est l'ordre des appels à `addFeature`, pas un ordre déclaré par le plugin. Ordre conseillé,
 celui de `docs/03` §11 : ombres et éclairage, transparents et 2D du monde, post-traitements et anticrénelage, puis ce qui
