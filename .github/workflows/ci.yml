@@ -254,8 +254,9 @@ jobs:
             apps/demo/bin/debug/main --api opengl --capture "$PWD/ci-capture" --capture-frames 5
           ls -l ci-capture
 
+      # Blocking since fix/M10bis-ci (A162 point 28 b): 14 green runs of 2026-12-12 and 13 (pull requests and pushes to dev,
+      # 49029336852 to 49146798009) all printed "0 pixel(s) au-delà de la tolérance 8 (0.0000 %), écart max 0/255".
       - name: "Compare with the reference image (tolerant, other GPU and driver)"
-        continue-on-error: true
         run: |
           python3 tools/compare_png.py docs/BASELINE/reference/scene-opengl-demo-1280x720.png ci-capture/scene.png \
             --tolerance 8 --max-diff-percent 2 --diff-out ci-capture/diff.png
