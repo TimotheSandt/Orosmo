@@ -202,7 +202,8 @@ Source : [`apps/demo/src/main.cpp`](https://github.com/TimotheSandt/Orosmo/blob/
   répété : son compteur de répétitions augmente.
 - Couleur par niveau dans la console. Le `Logger` est utilisable depuis plusieurs threads.
 - En build `DEBUG`, chaque message garde le fichier, la ligne et la pile d'appels (`<stacktrace>`). Il faut alors lier
-  `-lstdc++_libbacktrace` avec GCC 13, ou `-lstdc++exp` avec GCC 14 et plus ; `tools/engine-sdk/engine.mk` le fait. Avec la
+  `-lstdc++_libbacktrace` avec la libstdc++ 13, ou `-lstdc++exp` avec la 14 et plus (quel que soit le compilateur, g++ ou
+  clang) ; `tools/engine-sdk/engine.mk` le fait. Avec la
   libc++ d'Apple, la pile est vide.
 
 :::note

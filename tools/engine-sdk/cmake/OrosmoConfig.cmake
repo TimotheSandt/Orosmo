@@ -124,10 +124,22 @@ elseif(APPLE)
         "-framework QuartzCore" "-framework Metal" "-framework CoreFoundation"
     )
 else()
-    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS "14.0")
-        set(_OROSMO_STACKTRACE_LIB stdc++_libbacktrace)
+    # <stacktrace>: the library comes with the libstdc++ actually used (_GLIBCXX_RELEASE of its headers), not with the
+    # compiler (clang 19 may use the libstdc++ 13): 13 or older -> stdc++_libbacktrace, 14+ -> stdc++exp, nothing with
+    # another standard library (libc++: no <stacktrace>). Same rule as tools/engine-sdk/engine.mk.
+    set(_OROSMO_STACKTRACE_LIB "")
+    if(CMAKE_CXX_COMPILER)
+        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -x c++ -include cstddef -E -dM /dev/null
+            OUTPUT_VARIABLE _OROSMO_CXX_MACROS ERROR_QUIET RESULT_VARIABLE _OROSMO_CXX_RESULT)
+        if(_OROSMO_CXX_RESULT EQUAL 0 AND _OROSMO_CXX_MACROS MATCHES "define _GLIBCXX_RELEASE ([0-9]+)")
+            if(CMAKE_MATCH_1 LESS 14)
+                set(_OROSMO_STACKTRACE_LIB stdc++_libbacktrace)
+            else()
+                set(_OROSMO_STACKTRACE_LIB stdc++exp)
+            endif()
+        endif()
     else()
-        set(_OROSMO_STACKTRACE_LIB stdc++exp)
+        set(_OROSMO_STACKTRACE_LIB stdc++exp)   # no C++ language enabled: previous default
     endif()
     set(_OROSMO_PLATFORM_LIBS
         volk glfw3 glad GL msdfgen-core ${_OROSMO_STACKTRACE_LIB}

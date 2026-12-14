@@ -114,9 +114,13 @@ else ifeq ($(ENGINE_OS),Linux)
     endif
     ENGINE_EXE_EXT       :=
     ENGINE_PLATFORM_DEFS :=
-    # <stacktrace> : GCC 13 -> -lstdc++_libbacktrace, GCC 14+ -> -lstdc++exp
-    _ENG_GCC_MAJOR       := $(shell $(CXX) -dumpversion 2>/dev/null | cut -d. -f1)
-    _ENG_STACKTRACE_LIB  := $(if $(filter 13,$(_ENG_GCC_MAJOR)),-lstdc++_libbacktrace,-lstdc++exp)
+    # <stacktrace> : the library comes with the libstdc++ actually used (_GLIBCXX_RELEASE of its headers), not with the
+    # compiler (clang 19 may use the libstdc++ 13) : 13 or older -> -lstdc++_libbacktrace, 14+ -> -lstdc++exp, nothing with
+    # another standard library (libc++ : no <stacktrace>, the Logger records an empty trace).
+    _ENG_GLIBCXX_RELEASE := $(shell $(CXX) -x c++ -include cstddef -E -dM /dev/null 2>/dev/null \
+                                | sed -n 's/^.define _GLIBCXX_RELEASE \([0-9][0-9]*\).*/\1/p')
+    _ENG_STACKTRACE_LIB  := $(strip $(if $(_ENG_GLIBCXX_RELEASE),$(if $(filter 10 11 12 13,$(_ENG_GLIBCXX_RELEASE)),\
+                                -lstdc++_libbacktrace,-lstdc++exp)))
     _ENG_VCPKG_LIBS      := -lvolk -lglfw3 -lglad -lGL -lmsdfgen-core $(_ENG_STACKTRACE_LIB) \
                             -lfreetype -lpng16 -lz -lbz2 -lbrotlidec -lbrotlicommon \
                             -lshaderc -lshaderc_util -lglslang \
