@@ -342,6 +342,23 @@ void Ui::focus(Widget *widget)
     }
 }
 
+void Ui::scrollIntoView(Widget &widget)
+{
+    Rect target = widget.rect();
+    Widget *topmost = nullptr;
+    for (Widget *a = widget.parent(); a != nullptr; a = a->parent())
+    {
+        if (a->scrollChildIntoView(target))
+        {
+            topmost = a;
+        }
+    }
+    if (topmost != nullptr)
+    {
+        topmost->layout(*this, topmost->rect());
+    }
+}
+
 void Ui::collectFocusable(Widget &w, std::vector<Widget *> &out) const
 {
     if (!w.visible())
@@ -399,7 +416,12 @@ void Ui::focusNext(bool backwards)
         const auto current = static_cast<std::size_t>(it - order.begin());
         index = backwards ? (current + order.size() - 1) % order.size() : (current + 1) % order.size();
     }
+    Widget *before = focused();
     focus(order[index]);
+    if (focused() != before && focused() != nullptr)
+    {
+        scrollIntoView(*focused());
+    }
 }
 
 bool Ui::moveFocus(int key)
@@ -451,6 +473,8 @@ bool Ui::moveFocus(int key)
     if (best == nullptr)
         return false;
     focus(best);
+    if (focused() != nullptr)
+        scrollIntoView(*focused());
     return true;
 }
 
@@ -940,7 +964,10 @@ void Ui::update(const InputFrame &input, glm::vec2 viewport)
         collectFocusable(*popups_.back().view, items);
         if (items.empty())
             return false;
+        Widget *before = focused();
         focus(first ? items.front() : items.back());
+        if (focused() != before && focused() != nullptr)
+            scrollIntoView(*focused());
         return true;
     };
     auto dispatchKey = [&](int key, bool shift)
@@ -971,6 +998,8 @@ void Ui::update(const InputFrame &input, glm::vec2 viewport)
             // Échap : un champ de saisie le prend (perte du focus) ; sinon il remonte à la fenêtre modale ouverte.
             Widget *before = focused_;
             focused_->onKey(*this, key);
+            if (focused() != before && focused() != nullptr)
+                scrollIntoView(*focused());
             if (key == kKeyEscape && focused_ == before && !popups_.empty() && inAnyPopup(focused_))
                 closePopupsFrom(popups_.size() - 1); // secours : un curseur ou un bouton de la fenêtre n'a pas pris Échap
             else if (key == kKeyEscape && focused_ == before && !modals_.empty())

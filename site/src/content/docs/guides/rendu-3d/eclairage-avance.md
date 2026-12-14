@@ -16,10 +16,10 @@ effet est dans sa page ([Lumières](/guides/rendu-3d/lumieres/), [Ombres](/guide
 
 La démo a une scène faite pour ça : une boîte ouverte (murs rouge et vert, sol brillant), un néon et un disque lumineux, une
 lampe ponctuelle ombrée, un soleil large, un cube qui luit, un tabouret, un poteau et une sphère. Tous les effets y sont allumés ;
-chacun s'éteint seul, à même caméra :
+chacun s'éteint seul ; sans fenêtre (les captures ci-dessous), la caméra reste à la vue de départ et les images se comparent.
 
 ```bash
-apps/demo/bin/debug/main --scene lighting                    # en fenêtre : touches 1 à 7 pour allumer ou éteindre, Échap pour quitter
+apps/demo/bin/debug/main --scene lighting                    # en fenêtre : touches 1 à 7 pour allumer ou éteindre, ZQSD et clic droit pour bouger la caméra, R pour la vue de départ, Échap pour quitter
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/avec --capture-frames 120
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans --capture-frames 120 --ssr off
 ```
