@@ -1427,6 +1427,12 @@ réservés : G1090 à G1094. Aucune question nouvelle (A142 non utilisée).
 
 Mis à jour : G1071 (traité), G1005.
 
+## RHI : disposition de repos d'une profondeur échantillonnée (`fix/M10bis-vk-depth-layout`) (G1294)
+
+| ID | Sujet | Détail | Jalon |
+| --- | --- | --- | --- |
+| G1294 | ~~Vulkan : `DEPTH_STENCIL_READ_ONLY_OPTIMAL` sur une texture de profondeur sans usage de pièce jointe~~ | **Fermé.** Trouvé par le lot `fix/M10bis-texture-copy` (G1293, sur sa branche) : `restLayoutFor` (`src/rhi/vulkan/vk_resources.cpp`) donnait à toute texture de profondeur échantillonnée la disposition de repos `VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL`, réservée par la spécification aux images créées avec `VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT` (VUID-VkImageMemoryBarrier2-oldLayout-01210) ; sans `kRenderTarget`, l'image n'a que `TRANSFER_SRC|TRANSFER_DST|SAMPLED`, et la couche de validation refusait la barrière de `updateTexture`, `copyTextureToBuffer` et du rendu. Correctif : une profondeur échantillonnée **aussi cible de rendu** garde `DEPTH_STENCIL_READ_ONLY_OPTIMAL` (ombres, prépasses : disposition inchangée) ; une profondeur seulement échantillonnée passe en `SHADER_READ_ONLY_OPTIMAL` (seul l'usage `SAMPLED` est exigé), règle documentée dans `src/rhi/vulkan/README.md` (« Dispositions de repos »). Preuve : cas « a depth texture with kSampled only is uploaded, read back and sampled at rest (G1294) » dans `tests/rhi/rhi_device_tests.cpp` (upload, relecture et échantillonnage d'une profondeur `kSampled` seule, `validationErrorCount() == 0` sur chaque backend) ; suites `rhi/*` et ombres : 189 cas, 86972 assertions, 0 échec. | M10 bis (validation) |
+
 ## Ajouts de M10 bis lot L5, OIT pondéré (G1100 à G1104)
 
 REN-40 (`feat/M10bis-L5-oit`) : transparence indépendante de l'ordre, version pondérée (weighted blended, McGuire et Bavoil 2013),

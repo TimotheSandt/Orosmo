@@ -729,6 +729,60 @@ void main() { outColor = texture(tex, gl_FragCoord.xy / 2.0); })";
         }
     }
 
+    TEST_CASE("a depth texture with kSampled only is uploaded, read back and sampled at rest (G1294)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            // Sans kRenderTarget : sous Vulkan, la disposition de repos ne peut pas être DEPTH_STENCIL_READ_ONLY (elle exige
+            // l'usage DEPTH_STENCIL_ATTACHMENT, réservé aux cibles de rendu) ; la validation de Vulkan refuse sinon la
+            // barrière de updateTexture (VUID-VkImageMemoryBarrier2-oldLayout-01210).
+            TextureDesc d;
+            d.format = Format::kD32Float;
+            d.size = {4, 4, 1};
+            d.usage = TextureUsage::kSampled | TextureUsage::kCopyDst | TextureUsage::kCopySrc;
+            d.debugName = "depth.sampled";
+            auto t = gpu->createTexture(d);
+            REQUIRE(t.has_value());
+            std::vector<float> depths(16);
+            for (std::size_t i = 0; i < depths.size(); ++i)
+                depths[i] = static_cast<float>(i + 1) / 17.0f;
+            REQUIRE(gpu->updateTexture(*t, {}, bytesOf(depths)).has_value());
+            auto out = gpu->readTexture(*t);
+            REQUIRE(out.has_value());
+            std::vector<float> read(depths.size());
+            std::memcpy(read.data(), out->data(), out->size());
+            CHECK(read == depths);
+
+            // La disposition de repos sert aussi de disposition de descripteur : échantillonner la profondeur la vérifie.
+            auto sampler = gpu->createSampler({.minFilter = Filter::kNearest, .magFilter = Filter::kNearest, .mipFilter = std::nullopt});
+            REQUIRE(sampler.has_value());
+            const char *fs = R"(#version 450
+layout(set = 1, binding = 0) uniform sampler2D tex;
+layout(location = 0) out vec4 outColor;
+void main() { outColor = vec4(texture(tex, gl_FragCoord.xy / 4.0).r, 0.0, 0.0, 1.0); })";
+            const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
+            BindGroupDesc sd;
+            sd.entries = {{.binding = 0, .type = BindingType::kSampledTexture, .texture = *t, .sampler = *sampler}};
+            auto group = gpu->createBindGroup(sd);
+            REQUIRE(group.has_value());
+            const TextureHandle target = gpu.target(Format::kRGBA8Unorm, {4, 4}, "depth.sampled.out");
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.beginRenderPass(passOn(target));
+                    e.setPipeline(pipe);
+                    e.setBindGroup(1, *group);
+                    e.draw(3);
+                    e.endRenderPass();
+                });
+            const auto px = rgba(gpu.pixel(target, 2, 1));
+            CHECK(near(px[0], 105, 2)); // texel (2, 1) = 7 / 17 ~ 0,412 -> 105 sur 255
+            gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("bind group creation validates usage, ranges and stale handles")
     {
         FOR_EACH_BACKEND(backend)
