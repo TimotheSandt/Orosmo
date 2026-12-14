@@ -329,4 +329,87 @@ TEST_SUITE("app/crowd-lod/gpu")
             CHECK(a.animatedModel(*other)->clips().empty());
         }
     }
+
+    TEST_CASE("ANIM-07 crowd LOD (review of #167): a refused level leaves every level as it was ; a level shared by two crowd models")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(tests::backendName(backend)));
+            auto application = crowdApp(backend, false);
+            app::Application &a = *application;
+            auto first = a.addAnimatedModel(fullTube());
+            auto slow = a.addAnimatedModel(tube(16, 16, "low", "high", {lean("sway", 2, Vec3(0, 0, 1), 3.0f), lean("bow", 2, Vec3(1, 0, 0), 3.0f)}));
+            auto twin = a.addAnimatedModel(fullTube());
+            auto own = a.addAnimatedModel(ownClipsTube());
+            auto other = a.addAnimatedModel(tube(3, 6, "root", "top", {}));
+            REQUIRE((first && slow && twin && own && other));
+            app::SceneRenderSystem &system = a.sceneSystem();
+            using orosmo::core::ErrorCode;
+            const auto lengths = [&a](Handle<an::AnimatedModel> h)
+            {
+                std::vector<float> out;
+                for (const an::Clip &clip : a.animatedModel(h)->clips())
+                {
+                    out.push_back(clip.duration());
+                }
+                return out;
+            };
+            // Le second niveau est refusé : le premier, valable, n'a pas été touché (préparé, pas appliqué).
+            auto refused = system.setCrowdLod(*first, {{*own, 10.0f}, {*other, 20.0f}});
+            REQUIRE_FALSE(refused.has_value());
+            CHECK((refused.error().code == ErrorCode::kInvalidArgument));
+            CHECK(lengths(*own) == std::vector<float>{2.0f, 2.0f});
+            CHECK(a.animatedModel(*other)->clips().empty());
+
+            REQUIRE(system.setCrowdLod(*first, {{*own, 10.0f}}).has_value());
+            CHECK(lengths(*own) == std::vector<float>{1.0f, 1.0f});
+            // Le même niveau sous un modèle aux clips de 3 s : ses clips seraient étirés sous le premier, refusé et inchangé.
+            auto shared = system.setCrowdLod(*slow, {{*own, 10.0f}});
+            REQUIRE_FALSE(shared.has_value());
+            CHECK((shared.error().code == ErrorCode::kInvalidArgument));
+            CHECK(shared.error().message.find("another crowd model") != std::string::npos);
+            CHECK(lengths(*own) == std::vector<float>{1.0f, 1.0f});
+            // Aux mêmes durées, rien à étirer : partagé. Et la configuration du premier se refait sans refus.
+            CHECK(system.setCrowdLod(*twin, {{*own, 10.0f}}).has_value());
+            CHECK(system.setCrowdLod(*first, {{*own, 12.0f}}).has_value());
+            CHECK(lengths(*own) == std::vector<float>{1.0f, 1.0f});
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("ANIM-07 crowd LOD (review of #167): a clip the model or the level gains after setCrowdLod is looked up by name, else drawn by the model")
+    {
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(std::string(tests::backendName(backend)));
+            if (!crowdsSupported(backend))
+            {
+                MESSAGE("crowds unsupported by this device: skipped");
+                continue;
+            }
+            auto application = crowdApp(backend, false);
+            app::Application &a = *application;
+            REQUIRE_FALSE(a.spawn(app::LightComponent{.direction = {0.3f, -1.0f, -0.4f}}).isNull());
+            auto model = a.addAnimatedModel(fullTube());
+            auto reduced = a.addAnimatedModel(sameBonesTube());
+            auto jumps = a.addAnimatedModel(tube(16, 16, "low", "high", {lean("jump", 1, Vec3(1, 0, 0), 1.0f)}));
+            REQUIRE((model && reduced && jumps));
+            REQUIRE(a.sceneSystem().setCrowdLod(*model, {{*reduced, 10.0f}}).has_value());
+            an::AnimatedModel *base = a.animatedModel(*model);
+            REQUIRE(base->useClipsOf(*a.animatedModel(*jumps)).has_value()); // le modèle reçoit « jump » après coup
+            REQUIRE(base->clipIndex("jump") == 2);
+            spawnMembers(a, *model, {0, 2, 1}, false);
+            lookFrom(a, 14.0f);
+            Shot far = shoot(a);
+            CHECK(far.stats.crowdAgents == 3);
+            CHECK(far.stats.crowdLodAgents == 2); // « jump » : le niveau ne l'a pas, le membre reste sur le modèle
+            CHECK(far.stats.crowds == 2);
+            // Le niveau le reçoit à son tour : trouvé par son nom, sa foule refaite avec ce clip de plus.
+            REQUIRE(a.animatedModel(*reduced)->useClipsOf(*a.animatedModel(*jumps)).has_value());
+            Shot after = shoot(a);
+            CHECK(after.stats.crowdLodAgents == 3);
+            CHECK(after.stats.crowds == 1);
+            CHECK(a.device().validationErrorCount() == 0);
+        }
+    }
 }

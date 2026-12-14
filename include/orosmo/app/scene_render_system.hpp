@@ -164,9 +164,13 @@ class SceneRenderSystem
     // de la caméra (et moins que le niveau suivant) est dessiné par la foule de `levels[i].model` (son `CrowdRenderer`, son ombre),
     // avec le clip de même nom, au même temps ; il revient au niveau plus détaillé 5 % en deçà de la distance (pas d'oscillation).
     // Chaque niveau devient un niveau de `model` (`AnimatedModel::useClipsOf` : ses clips de mêmes noms, étirés à la même durée,
-    // ou ceux de `model` sur un squelette aux mêmes noms d'os). `{}` les retire. Erreurs (rien ne change) : kNotFound (poignée
-    // périmée), kInvalidArgument (distances non finies ou non croissantes, modèle donné deux fois, niveau qui ne peut pas jouer
-    // les clips de `model` : message de `useClipsOf`). Un niveau retiré de la réserve retire les niveaux de `model`.
+    // ou ceux de `model` sur un squelette aux mêmes noms d'os). `{}` les retire. Erreurs (rien ne change : tous les niveaux sont
+    // préparés par `AnimatedModel::prepareClipsOf` avant d'en changer un) : kNotFound (poignée périmée), kInvalidArgument
+    // (distances non finies ou non croissantes, modèle donné deux fois, niveau qui ne peut pas jouer les clips de `model` : message
+    // de `useClipsOf` ; niveau dont les clips devraient être étirés alors qu'il sert déjà à une autre foule, comme niveau ou comme
+    // modèle : ses clips ne tomberaient plus au même temps pour elle). Un niveau retiré de la réserve retire les niveaux de
+    // `model`. Un clip reçu après cet appel, par `model` ou par le niveau, est cherché par nom sur le niveau (la foule d'un modèle
+    // qui a reçu des clips est refaite) ; s'il n'y est pas, le membre qui le joue reste dessiné par `model`.
     core::Result<> setCrowdLod(core::Handle<anim::AnimatedModel> model, std::vector<CrowdLodLevel> levels);
     std::span<const std::uint32_t> modelLightmaps(scene::Entity entity) const noexcept; // vide : aucune
     // M10 L7c-7 : lumières de la scène pour la cuisson des lightmaps, lues des composants (`LightComponent`, transformations monde à

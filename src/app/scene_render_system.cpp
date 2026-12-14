@@ -330,6 +330,7 @@ struct SceneRenderSystem::Impl
     {
         core::Handle<anim::AnimatedModel> handle;
         std::unique_ptr<anim::CrowdRenderer> renderer;
+        std::size_t rendererClips = 0; // clips copiés par `renderer` : un modèle qui en a reçu d'autres depuis fait refaire la foule
         std::vector<core::Mat4> worlds;
         std::vector<std::uint32_t> clips;
         std::vector<float> times;
@@ -345,11 +346,13 @@ struct SceneRenderSystem::Impl
     // ANIM-07 : niveaux de détail des foules (`setCrowdLod`), par modèle de base (keyOf) : la poignée de chaque niveau, sa distance
     // et l'indice, dans ses clips, de chaque clip du modèle (mêmes noms). Niveau montré de chaque membre (entityKey) : un membre
     // revient au niveau plus détaillé 5 % en deçà de la distance, comme `oro::Entity::setLod`, et n'oscille pas à la limite.
+    static constexpr std::uint32_t kNoClip = 0xFFFFFFFFu; // `CrowdLevel::clips` : ce niveau n'a pas ce clip
     struct CrowdLevel
     {
         core::Handle<anim::AnimatedModel> model;
         float distance = 0.0f;
-        std::vector<std::uint32_t> clips;
+        std::vector<std::uint32_t> clips; // par clip du modèle, son indice sur le niveau (kNoClip : absent)
+        std::size_t levelClips = 0;       // clips du niveau quand `clips` a été fait
     };
     struct CrowdLod
     {
@@ -357,6 +360,16 @@ struct SceneRenderSystem::Impl
         std::vector<CrowdLevel> levels;
     };
     std::map<std::uint64_t, CrowdLod> crowdLods;
+    static void mapClips(CrowdLevel &level, const anim::AnimatedModel &base, const anim::AnimatedModel &reduced)
+    {
+        level.clips.clear();
+        for (const anim::Clip &clip : base.clips())
+        {
+            const int found = reduced.clipIndex(clip.name());
+            level.clips.push_back(found >= 0 ? static_cast<std::uint32_t>(found) : kNoClip);
+        }
+        level.levelClips = reduced.clips().size();
+    }
     struct MemberLevel
     {
         std::size_t level = 0;
@@ -1197,10 +1210,22 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                         member = {level, s.drawFrame};
                         if (level > 0)
                         {
-                            const Impl::CrowdLevel &chosen = lod->second.levels[level - 1];
-                            drawn = chosen.model;
-                            clip = chosen.clips[c.clip];
-                            ++s.stats.crowdLodAgents;
+                            Impl::CrowdLevel &chosen = lod->second.levels[level - 1];
+                            const anim::AnimatedModel *reduced = s.resources->animatedModels.get(chosen.model);
+                            // Le modèle ou le niveau ont pu recevoir des clips depuis `setCrowdLod` (`useClipsOf`, niveau d'une
+                            // autre foule) : la correspondance est refaite par nom ; sans ce clip, ou sans le niveau, le membre reste
+                            // sur le modèle.
+                            if (reduced != nullptr && (chosen.clips.size() != model->clips().size() || chosen.levelClips != reduced->clips().size()))
+                            {
+                                Impl::mapClips(chosen, *model, *reduced);
+                            }
+                            if (reduced != nullptr && c.clip < chosen.clips.size() && chosen.clips[c.clip] != Impl::kNoClip &&
+                                chosen.clips[c.clip] < reduced->clips().size())
+                            {
+                                drawn = chosen.model;
+                                clip = chosen.clips[c.clip];
+                                ++s.stats.crowdLodAgents;
+                            }
                         }
                     }
                     Impl::Crowd &crowd = s.crowds[keyOf(drawn)];
@@ -1289,6 +1314,12 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
             s.dropCrowdShadow(crowd);
             continue;
         }
+        anim::AnimatedModel *model = s.resources->animatedModels.get(crowd.handle);
+        if (crowd.renderer && model != nullptr && crowd.rendererClips != model->clips().size())
+        {
+            s.dropCrowdShadow(crowd); // clips reçus depuis sa création (`useClipsOf`) : refaite, sinon leurs indices sont refusés
+            crowd.renderer.reset();
+        }
         if (!crowd.renderer)
         {
             if (!anim::CrowdRenderer::supportedBy(s.context->device().capabilities()))
@@ -1300,11 +1331,11 @@ core::Result<SceneRenderStats> SceneRenderSystem::draw(renderer::SceneRenderer &
                 s.stats.skipped += static_cast<std::uint32_t>(crowd.worlds.size());
                 continue;
             }
-            anim::AnimatedModel *model = s.resources->animatedModels.get(crowd.handle);
             auto created = anim::CrowdRenderer::create(*s.context, *model);
             if (!created)
                 return std::unexpected(created.error());
             crowd.renderer = std::move(*created);
+            crowd.rendererClips = model->clips().size();
         }
         if (auto set = crowd.renderer->setAgents(crowd.worlds, crowd.clips, crowd.times); !set)
             return std::unexpected(set.error());
@@ -1388,18 +1419,43 @@ core::Result<> SceneRenderSystem::setCrowdLod(core::Handle<anim::AnimatedModel> 
             return core::makeError(core::ErrorCode::kNotFound, which + ": the model is not in the resources");
         }
     }
-    // Puis les clips (un niveau refusé laisse aux précédents ceux qu'ils ont reçus : ils ne font qu'ajouter des noms du modèle).
+    // Puis les clips de chaque niveau, préparés sans rien changer : un refus laisse tous les modèles comme avant.
+    std::vector<anim::AnimatedModel::ClipsChange> changes;
     for (std::size_t i = 0; i < levels.size(); ++i)
     {
-        if (auto shared = drawn[i]->useClipsOf(*base); !shared)
+        const std::string which = "SceneRenderSystem::setCrowdLod: level " + std::to_string(i + 1);
+        auto change = drawn[i]->prepareClipsOf(*base);
+        if (!change)
         {
-            return core::makeError(shared.error().code, "SceneRenderSystem::setCrowdLod: level " + std::to_string(i + 1) + ": " + shared.error().message);
+            return core::makeError(change.error().code, which + ": " + change.error().message);
         }
-        Impl::CrowdLevel made{levels[i].model, levels[i].distance, {}};
-        for (const anim::Clip &clip : base->clips())
+        // Un modèle d'une autre configuration (niveau ou modèle d'une autre foule) ne voit pas ses clips étirés : ceux de cette
+        // configuration-là ne tomberaient plus au même temps. Ajouter des clips (cas a) ne change pas ses indices : permis.
+        if (change->summary.stretched > 0)
         {
-            made.clips.push_back(static_cast<std::uint32_t>(drawn[i]->clipIndex(clip.name()))); // useClipsOf : chacun est là
+            const std::uint64_t mine = keyOf(levels[i].model);
+            for (const auto &[key, other] : s.crowdLods)
+            {
+                if (key == keyOf(model))
+                {
+                    continue; // la configuration remplacée
+                }
+                const bool used = key == mine || std::ranges::any_of(other.levels, [mine](const Impl::CrowdLevel &l) { return keyOf(l.model) == mine; });
+                if (used)
+                {
+                    return core::makeError(core::ErrorCode::kInvalidArgument,
+                                           which + ": the model is also used by the levels of another crowd model, and its clips of the "
+                                                   "same names last otherwise here (they would be stretched under the other one)");
+                }
+            }
         }
+        changes.push_back(std::move(*change));
+    }
+    for (std::size_t i = 0; i < levels.size(); ++i)
+    {
+        drawn[i]->applyClips(std::move(changes[i]));
+        Impl::CrowdLevel made{levels[i].model, levels[i].distance, {}, 0};
+        Impl::mapClips(made, *base, *drawn[i]); // useClipsOf : chacun est là
         lod.levels.push_back(std::move(made));
         // Une foule déjà faite pour ce modèle a copié ses clips d'avant : refaite au prochain `draw`.
         if (const auto before = s.crowds.find(keyOf(levels[i].model)); before != s.crowds.end())
