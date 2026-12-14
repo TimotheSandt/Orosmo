@@ -141,6 +141,24 @@ projet](/projet/etat/).
 
 La démo `--scene anim` dessine 1000 agents avec 2 primitives skinnées : 2 draw calls, 2000 instances. Pour la voir : `make all-debug` puis `apps/demo/bin/debug/main --scene anim`.
 
+## Niveaux de détail
+
+Avec la scène à entités, les membres d'une foule (`DrawMode::kCrowd`) loin de la caméra peuvent être dessinés par un modèle plus
+léger (ANIM-07) :
+
+```cpp
+auto modele = app.addAnimatedModel(std::move(personnage));      // clips « marche », « court »
+auto loin = app.addAnimatedModel(std::move(personnageReduit));  // mêmes noms d'os sans clip, ou ses propres « marche », « court »
+if (auto ok = app.sceneSystem().setCrowdLod(*modele, {{*loin, 30.0f}}); !ok) {
+    LOG_WARNING(ok.error().message);   // distances, poignée périmée, ou niveau qui ne peut pas jouer les clips
+}
+```
+
+Au `draw`, un membre à 30 m ou plus est dessiné par la foule du niveau (son `CrowdRenderer`, son ombre), avec le clip de même nom
+et le même temps (les clips du niveau ont la durée de ceux du modèle : `AnimatedModel::useClipsOf`). Un membre revient au modèle
+5 % en deçà de la distance. `SceneRenderStats::crowdLodAgents` compte les membres dessinés par un niveau réduit. `{}` retire les
+niveaux.
+
 ## Coût
 
 Mesuré sur un GPU intégré Intel Arc, pour un personnage de 10 147 sommets et 1000 agents (10,1 millions de sommets skinnés) : environ 15 ms par image sur OpenGL et sur Vulkan (`docs/PERF_OPENGL_VS_VULKAN.md`, section « M6 : skinning et foules »). Le coût est dominé par les sommets : pour 60 images par seconde sur ce GPU, viser environ un million de sommets skinnés par image. Le coût CPU des palettes n'a pas été mesuré.

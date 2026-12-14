@@ -251,6 +251,27 @@ for (std::size_t i = 0; i < h.render->meshCount(); ++i) {
 
 `shadowFeature` est le `ShadowFeature *` obtenu à la création du plugin. Les casters ne sont pas possédés : retirez-les (`removeCaster`) avant de détruire le modèle. Un maillage GPU dessiné par plusieurs nœuds n'a qu'une matrice : l'ombre suit le dernier nœud dessiné. Le guide [Ajouter des ombres](/guides/rendu-3d/ombres/#un-modèle-animé-skinning) décrit la lumière ombrée et les réglages, et le [tutoriel du jeu 3D](/demarrer/tutoriel-jeu-3d/) assemble le tout.
 
+## Niveaux de détail
+
+Un modèle plus léger peut remplacer le personnage au loin (ANIM-07). `useClipsOf` en fait un niveau du modèle : il pourra jouer
+chaque clip du modèle, par son nom, à la même durée. Soit il a ses propres clips aux mêmes noms (étirés à la durée de ceux du
+modèle), soit il reprend ceux du modèle sur son squelette, os par os, par leurs noms (mêmes parents ; moins d'os permis). Sinon
+l'appel rend une erreur `kInvalidArgument` qui nomme les clips et les os en cause, et rien ne change.
+
+```cpp
+namespace an = orosmo::anim;
+auto loin = an::AnimatedModel::create(*context, loader, "heros_loin.glb");
+if (!loin) { /* fichier illisible */ }
+if (auto pret = (*loin)->useClipsOf(**heros); !pret) {
+    LOG_WARNING(pret.error().message);          // « ... the clips 'court' ... bones missing from the model: 'main_g' »
+}
+// au changement de niveau, l'état entier passe d'un lecteur à l'autre :
+(*loin)->setPlayback((*heros)->playback());     // clip, temps, vitesse, boucle, fondu, pause, couches
+```
+
+`LevelClips` dit ce qui a été fait : `own` (ses clips gardés), `stretched` (parmi eux, ceux étirés), `shared` (clips du modèle
+repris). L'[API simple](/guides/application/api-simple/#détail-selon-la-distance) fait tout cela dans `setLod`.
+
 ## Limites
 
 - Pas d'IK, de cibles de forme, de mouvement de racine ni de retargeting.
