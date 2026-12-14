@@ -159,6 +159,22 @@ jobs:
       - name: Repository checks
         run: sh tools/check-repo.sh
 
+  # Docs only, or `skip` : the matrix job `other-platforms` is skipped at job level, so GitHub reports it under its unexpanded
+  # name (« ${{ matrix.name }} (build, tests) ») and the required « Windows x64 (MinGW) (build, tests) » and « macOS arm64
+  # (build, tests) » never appear : such a PR could not be merged (G1303, PR #178). This stand-in gives those names to a short
+  # Ubuntu job exactly when `other-platforms` does not run : no C++ change (docs only), or the same content already passed in
+  # a push run (`skip`, where Windows and macOS were built), like the skipped Linux jobs that already count as passed.
+  docs-only-platforms:
+    name: ${{ matrix.name }} (build, tests)
+    needs: plan
+    if: ${{ !cancelled() && (needs.plan.outputs.skip == 'true' || needs.plan.outputs.docs_only == 'true') }}
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        name: ["Windows x64 (MinGW)", "macOS arm64"]
+    steps:
+      - run: 'echo "nothing to build on ${{ matrix.name }} - skip=${{ needs.plan.outputs.skip }}, docs_only=${{ needs.plan.outputs.docs_only }}"'
+
   # ── Format (A162 point 22, TEST-02; fix/M10bis-ci, 2026-12-13) ──────────────────────────────────────────────────────────
   # clang-format 19 (Ubuntu 24.04 package; style: .clang-format at the root) on the C++ LINES changed by the pull request
   # (diff from the first parent of the tested merge commit, i.e. the base branch) or, on a push, by the last pushed commit:
