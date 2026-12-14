@@ -1762,7 +1762,12 @@ class Scene
     bool animationPaused(Entity model) const;
     std::vector<std::string> animations(Entity model); // names of its clips
     // A model (`model()`) drawn with simpler meshes far from the camera ; distances grow from one level to the next, `{}`
-    // removes them. Each object loads its own levels. A level plays the clips of the same names. False (and logged) when refused.
+    // removes them. Each object loads its own levels. False (and logged) when refused.
+    // ANIM-07, animated model : a level plays the same clip at the same time, `play`, the default animation and `playWhile`
+    // included. Either it has clips of the same names (its own animations : stretched to the length of the model's, so they end
+    // together), or it takes the model's clips on a skeleton of the same bone names (it may have fewer bones, hanging from the
+    // same parents). A level that can do neither is refused here, the log names the clips and bones at fault ; the levels of
+    // before stay. Same rule for the levels of `setShadowLod` of an animated model.
     bool setLod(Entity model, std::vector<DetailLevel> levels);
     // With what hangs on it (`app().world().setParent`), and what the engine keeps for each of them.
     void destroy(Entity entity);
