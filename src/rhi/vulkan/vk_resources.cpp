@@ -47,7 +47,11 @@ VkImageLayout restLayoutFor(TextureUsage usage, bool depth) noexcept
     if (hasFlag(usage, TextureUsage::kStorage))
         return VK_IMAGE_LAYOUT_GENERAL;
     if (hasFlag(usage, TextureUsage::kSampled))
-        return depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        // SHADER_READ_ONLY_OPTIMAL demande l'usage SAMPLED ; DEPTH_STENCIL_READ_ONLY_OPTIMAL demande en plus l'usage
+        // DEPTH_STENCIL_ATTACHMENT (VUID-VkImageMemoryBarrier2-oldLayout-01210), reçu seulement par une profondeur qui est
+        // aussi cible de rendu (kRenderTarget) : une profondeur seulement échantillonnée reste donc en SHADER_READ_ONLY_OPTIMAL.
+        return depth && hasFlag(usage, TextureUsage::kRenderTarget) ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                                                    : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     if (hasFlag(usage, TextureUsage::kRenderTarget))
         return depth ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     return VK_IMAGE_LAYOUT_GENERAL; // copies seulement
