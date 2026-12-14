@@ -1,6 +1,6 @@
-// REN-35 : modes d'affichage de debug de la scène (normales, albédo, surdessin, couleurs de LOD, filaire, vecteurs de mouvement) et
-// gel du frustum de culling. `SceneRenderer::setDebugView` les active ; aucun n'est actif par défaut, et alors l'image et les cibles
-// allouées sont celles d'avant (aucun coût).
+// REN-35 : modes d'affichage de debug de la scène (normales, albédo, surdessin, couleurs de LOD, filaire, vecteurs de mouvement,
+// cascades d'ombres, lumières par cluster) et gel du frustum de culling. `SceneRenderer::setDebugView` les active ; aucun n'est actif
+// par défaut, et alors l'image et les cibles allouées sont celles d'avant (aucun coût).
 #pragma once
 
 #include "orosmo/core/error.hpp"
@@ -28,6 +28,14 @@ enum class DebugView : std::uint8_t
     kMotion,    // vecteurs de mouvement (AOV kMotion) en couleur : 0 = gris, direction = teinte
     // M10 L7c-1 : UV2 des lightmaps en couleur (rouge = u, vert = v, damier de 8 x 8 cases) ; sans UV2 : gris violet (0,25 ; 0,1 ; 0,25)
     kLightmapUv,
+    // M10 bis (G170, G1043) : chaque pixel teinté par la couleur de la cascade d'ombre (la plus fine qui le contient) qui l'ombre,
+    // par-dessus l'image normale (mélange 50 %) ; pixel hors des cascades : image normale. Demande des ombres directionnelles
+    // (plugin ShadowFeature) : sans elles, image inchangée. Passe par la macro OROSMO_CASCADE_DEBUG (shadow_receiver.glsl).
+    kCascades,
+    // M10 bis (G170, G1043) : nombre de lumières du cluster forward+ du pixel en carte de chaleur (bleu 0 -> rouge au budget,
+    // magenta si débordement ; clusters.glsl `clusterHeatColor`). Demande le forward+ (plugin ForwardPlusLighting) : sans lui,
+    // image inchangée. Passe par la macro OROSMO_CLUSTER_DEBUG existante (mesh.frag, clusters.glsl).
+    kClusters,
 };
 
 // Le mode remplace-t-il le programme des maillages et des objets instanciés (albédo, surdessin, filaire, UV2) ?
@@ -36,7 +44,7 @@ constexpr bool debugViewReplacesProgram(DebugView view) noexcept
     return view == DebugView::kAlbedo || view == DebugView::kOverdraw || view == DebugView::kWireframe || view == DebugView::kLightmapUv;
 }
 
-// "none", "normals", "albedo", "overdraw", "lod", "wireframe", "motion", "uv2"
+// "none", "normals", "albedo", "overdraw", "lod", "wireframe", "motion", "uv2", "cascades", "clusters"
 std::string_view debugViewName(DebugView view) noexcept;
 std::optional<DebugView> debugViewFromName(std::string_view name) noexcept;
 

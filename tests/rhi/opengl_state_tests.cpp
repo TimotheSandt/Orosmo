@@ -279,57 +279,6 @@ TEST_SUITE("rhi/opengl/state")
         gpu.expectNoValidationErrors();
     }
 
-    TEST_CASE("MRT up to Capabilities::maxColorAttachments (8 on OpenGL 4.3+) with a distinct output per target (RHI-15)")
-    {
-        Gpu gpu;
-        SKIP_TEST_IF_NULL(gpu.device.get(), "OpenGL 4.3 context");
-        const std::uint32_t count = gpu->capabilities().maxColorAttachments;
-        REQUIRE(count >= 1);
-        REQUIRE(count <= 8);
-        std::string fs = "#version 430 core\n";
-        for (std::uint32_t i = 0; i < count; ++i)
-        {
-            fs += "layout(location = " + std::to_string(i) + ") out vec4 o" + std::to_string(i) + ";\n";
-        }
-        fs += "void main() {\n";
-        for (std::uint32_t i = 0; i < count; ++i)
-        {
-            // Cible i : rouge = i / 8, vert = 1 - i / 8 : chaque cible reçoit une valeur différente.
-            fs += "  o" + std::to_string(i) + " = vec4(" + std::to_string(i) + ".0 / 8.0, 1.0 - " + std::to_string(i) + ".0 / 8.0, 0.0, 1.0);\n";
-        }
-        fs += "}\n";
-        std::vector<TextureHandle> targets;
-        std::vector<ColorTargetState> states;
-        RenderPassDesc pass;
-        for (std::uint32_t i = 0; i < count; ++i)
-        {
-            targets.push_back(gpu.target(Format::kRGBA8Unorm, {2, 2}, "mrt"));
-            states.push_back(ColorTargetState{});
-            pass.colors.push_back({.texture = targets.back()});
-        }
-        const PipelineHandle pipe = gpu.pipeline(gpu.shaderRaw(ShaderStage::kVertex, kFullscreenVs), gpu.shaderRaw(ShaderStage::kFragment, fs.c_str()), states);
-        gpu.run(
-            [&](CommandEncoder &e)
-            {
-                e.beginRenderPass(pass);
-                e.setPipeline(pipe);
-                e.draw(3);
-                e.endRenderPass();
-            });
-        for (std::uint32_t i = 0; i < count; ++i)
-        {
-            const auto px = rgba(gpu.pixel(targets[i], 1, 1));
-            INFO("target ", i);
-            CHECK(near(px[0], static_cast<int>(std::lround(255.0 * i / 8.0))));
-            CHECK(near(px[1], static_cast<int>(std::lround(255.0 * (1.0 - i / 8.0)))));
-        }
-        if (count < 8) // la liste des cibles reste celle du pilote : RHI-15 n'est prouvé à 8 que là où il en offre 8
-        {
-            MESSAGE("maxColorAttachments = ", count, " (< 8 on this driver)");
-        }
-        gpu.expectNoValidationErrors();
-    }
-
     TEST_CASE("a refused clear value leaves every target of the pass untouched (all clears validated first)")
     {
         Gpu gpu;

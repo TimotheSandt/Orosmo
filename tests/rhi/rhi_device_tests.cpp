@@ -11,6 +11,7 @@
 #include <orosmo/rhi/device.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -380,6 +381,60 @@ void main() { color = vec4(0.0, 1.0, 0.0, 1.0); motion = vec2(0.5, 0.25); object
         }
     }
 
+    TEST_CASE("MRT up to Capabilities::maxColorAttachments (8 at most) with a distinct output per target (RHI-15)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            const std::uint32_t count = gpu->capabilities().maxColorAttachments;
+            REQUIRE(count >= 1);
+            REQUIRE(count <= 8);
+            std::string fs = "#version 450\n";
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                fs += "layout(location = " + std::to_string(i) + ") out vec4 o" + std::to_string(i) + ";\n";
+            }
+            fs += "void main() {\n";
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                // Cible i : rouge = i / 8, vert = 1 - i / 8 : chaque cible reçoit une valeur différente.
+                fs += "  o" + std::to_string(i) + " = vec4(" + std::to_string(i) + ".0 / 8.0, 1.0 - " + std::to_string(i) + ".0 / 8.0, 0.0, 1.0);\n";
+            }
+            fs += "}\n";
+            std::vector<TextureHandle> targets;
+            std::vector<ColorTargetState> states;
+            RenderPassDesc pass;
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                targets.push_back(gpu.target(Format::kRGBA8Unorm, {2, 2}, "mrt"));
+                states.push_back(ColorTargetState{.format = Format::kRGBA8Unorm});
+                pass.colors.push_back({.texture = targets.back()});
+            }
+            const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs.c_str()), states);
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.beginRenderPass(pass);
+                    e.setPipeline(pipe);
+                    e.draw(3);
+                    e.endRenderPass();
+                });
+            for (std::uint32_t i = 0; i < count; ++i)
+            {
+                const auto px = rgba(gpu.pixel(targets[i], 1, 1));
+                INFO("target ", i);
+                CHECK(near(px[0], static_cast<int>(std::lround(255.0 * i / 8.0))));
+                CHECK(near(px[1], static_cast<int>(std::lround(255.0 * (1.0 - i / 8.0)))));
+            }
+            if (count < 8) // la liste des cibles reste celle du pilote : RHI-15 n'est prouvé à 8 que là où il en offre 8
+            {
+                MESSAGE(tests::backendName(backend), ": maxColorAttachments = ", count, " (< 8 on this driver)");
+            }
+            gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("vertex and instance attributes, firstInstance, indexed draw")
     {
         FOR_EACH_BACKEND(backend)
@@ -725,6 +780,60 @@ void main() { outColor = texture(tex, gl_FragCoord.xy / 2.0); })";
             auto result = gpu->readTexture(out);
             REQUIRE(result.has_value());
             CHECK(*result == toVec(std::as_bytes(std::span(texels))));
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("a depth texture with kSampled only is uploaded, read back and sampled at rest (G1294)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            // Sans kRenderTarget : sous Vulkan, la disposition de repos ne peut pas être DEPTH_STENCIL_READ_ONLY (elle exige
+            // l'usage DEPTH_STENCIL_ATTACHMENT, réservé aux cibles de rendu) ; la validation de Vulkan refuse sinon la
+            // barrière de updateTexture (VUID-VkImageMemoryBarrier2-oldLayout-01210).
+            TextureDesc d;
+            d.format = Format::kD32Float;
+            d.size = {4, 4, 1};
+            d.usage = TextureUsage::kSampled | TextureUsage::kCopyDst | TextureUsage::kCopySrc;
+            d.debugName = "depth.sampled";
+            auto t = gpu->createTexture(d);
+            REQUIRE(t.has_value());
+            std::vector<float> depths(16);
+            for (std::size_t i = 0; i < depths.size(); ++i)
+                depths[i] = static_cast<float>(i + 1) / 17.0f;
+            REQUIRE(gpu->updateTexture(*t, {}, bytesOf(depths)).has_value());
+            auto out = gpu->readTexture(*t);
+            REQUIRE(out.has_value());
+            std::vector<float> read(depths.size());
+            std::memcpy(read.data(), out->data(), out->size());
+            CHECK(read == depths);
+
+            // La disposition de repos sert aussi de disposition de descripteur : échantillonner la profondeur la vérifie.
+            auto sampler = gpu->createSampler({.minFilter = Filter::kNearest, .magFilter = Filter::kNearest, .mipFilter = std::nullopt});
+            REQUIRE(sampler.has_value());
+            const char *fs = R"(#version 450
+layout(set = 1, binding = 0) uniform sampler2D tex;
+layout(location = 0) out vec4 outColor;
+void main() { outColor = vec4(texture(tex, gl_FragCoord.xy / 4.0).r, 0.0, 0.0, 1.0); })";
+            const PipelineHandle pipe = gpu.pipeline(gpu.shader(ShaderStage::kVertex, kFullscreenVsGlsl450), gpu.shader(ShaderStage::kFragment, fs));
+            BindGroupDesc sd;
+            sd.entries = {{.binding = 0, .type = BindingType::kSampledTexture, .texture = *t, .sampler = *sampler}};
+            auto group = gpu->createBindGroup(sd);
+            REQUIRE(group.has_value());
+            const TextureHandle target = gpu.target(Format::kRGBA8Unorm, {4, 4}, "depth.sampled.out");
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.beginRenderPass(passOn(target));
+                    e.setPipeline(pipe);
+                    e.setBindGroup(1, *group);
+                    e.draw(3);
+                    e.endRenderPass();
+                });
+            const auto px = rgba(gpu.pixel(target, 2, 1));
+            CHECK(near(px[0], 105, 2)); // texel (2, 1) = 7 / 17 ~ 0,412 -> 105 sur 255
             gpu.expectNoValidationErrors();
         }
     }

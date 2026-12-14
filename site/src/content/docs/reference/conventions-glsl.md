@@ -86,7 +86,8 @@ valent `"1"`. Colonne « Fixée par » : ce qui les passe ; sinon c'est à l'app
 | `OROSMO_TEXTURED` | `mesh.frag`, `mesh_textured.vert`, `debug_view.frag` | Maillage à uv et groupe de textures. | application |
 | `OROSMO_SHADOWS` | `mesh.frag`, `mesh_pbr.frag` | Lecture des ombres (groupe 1, liaisons 6 et 7). | `ShadowFeature`, `PbrMaterial` |
 | `OROSMO_FORWARD_PLUS` | `mesh.frag`, `mesh_pbr.frag`, `clusters.glsl` | Lumières lues par cluster. | `forwardPlusDefines()` |
-| `OROSMO_CLUSTER_DEBUG` | `mesh.frag` | Avec forward+ : affiche le nombre de lumières par cluster. | `forwardPlusDefines(true)` |
+| `OROSMO_CLUSTER_DEBUG` | `mesh.frag` | Avec forward+ : affiche le nombre de lumières par cluster. | `forwardPlusDefines(true)`, `SceneRenderer::setDebugView` (`kClusters`) |
+| `OROSMO_CASCADE_DEBUG` | `shadow_receiver.glsl`, `mesh.frag` | Avec ombres : teinte chaque pixel par la cascade d'ombre qui l'ombre. | `SceneRenderer::setDebugView` (`kCascades`) |
 | `OROSMO_IBL` | `mesh_pbr.frag`, `ibl.glsl` | Éclairage d'environnement. | `iblDefines()` |
 | `OROSMO_AOV_<NOM>` | `mesh*.vert/frag`, `aov.glsl` | Emplacement de sortie d'un AOV : `MOTION`, `NORMALS`, `MATERIAL`, `OBJECT_ID`, `LINEAR_DEPTH`, `EMISSION`, `ALBEDO`. | `SceneRenderer::aovShaderDefines()` |
 | `OROSMO_RT_HARDWARE`, `OROSMO_RT_SOFTWARE` | `orosmo/ray_query.glsl` | Voie du tracé de rayons : ray queries matérielles ou BVH logicielle (l'une des deux est obligatoire ; `ORO_RT_SET`, `ORO_RT_BINDING`, `ORO_RT_STACK_SIZE` facultatives). | `RayTracingScene::shaderDefines()` |

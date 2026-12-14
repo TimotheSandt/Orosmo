@@ -17,7 +17,8 @@ Moteurs
   orosmo remove <version>                        supprime une version installée
   orosmo path <version>                          chemin du moteur (code 1 s'il n'est pas installé)
 Projets
-  orosmo init [nom] [--vendor] [--simple]        crée un projet ; installe le moteur au besoin (--simple : API simple)
+  orosmo init [nom] [-C dossier] [--vendor] [--simple]   crée un projet (dossier/<nom>, ou le dossier lui-même sans nom) ;
+                                                         installe le moteur au besoin (--simple : API simple)
   orosmo update [chemin]                         passe le projet à la dernière version du moteur
   orosmo migrate [chemin]                        ancien projet avec orosmo/ -> moteur installé
   orosmo build [--release] [--json] [-C dossier] compile avec make (debug par défaut)
@@ -91,7 +92,8 @@ cmake -S . -B build -DCMAKE_PREFIX_PATH="$(orosmo path 0.6.2)"
 
 | Argument | Type | Défaut | Effet |
 |---|---|---|---|
-| `nom` | texte | nom du dossier courant | nom du projet ; le dossier est créé et ne doit pas exister. Sans `nom`, le dossier courant est initialisé. |
+| `nom` | texte | nom du dossier courant, ou du dossier `-C` | nom du projet ; le dossier `<cible>/<nom>` est créé et ne doit pas exister. Sans `nom`, le dossier cible est initialisé et donne son nom au projet. |
+| `-C dossier` | chemin | dossier courant | crée ou initialise le projet dans `dossier`, comme si la commande y était lancée (sens de `git -C` et `make -C`). Le dossier est créé s'il manque, avec ses parents ; un chemin qui existe sans être un dossier est refusé. |
 | `--vendor` | drapeau | absent | copie le moteur dans `orosmo/` du projet au lieu d'utiliser le moteur installé (mode d'avant la `v0.6.2`) |
 | `--package` | chemin | absent | paquet local au lieu de la dernière release |
 

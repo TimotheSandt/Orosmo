@@ -219,6 +219,10 @@ core::Result<> SceneRenderer::setDebugView(DebugView view)
     }
     case DebugView::kNone:
     case DebugView::kLod:
+    case DebugView::kCascades:
+    case DebugView::kClusters:
+        // Cascades et clusters (M10 bis, G1043) : pas de programme ni de passe en plus ; ils passent par les macros
+        // OROSMO_CASCADE_DEBUG et OROSMO_CLUSTER_DEBUG que `shaderDefines()` ajoute (révision de programmes relancée).
         break;
     }
     removeFeature("debug.view");
@@ -282,6 +286,8 @@ std::string_view debugViewName(DebugView view) noexcept
     case DebugView::kWireframe: return "wireframe";
     case DebugView::kMotion: return "motion";
     case DebugView::kLightmapUv: return "uv2";
+    case DebugView::kCascades: return "cascades";
+    case DebugView::kClusters: return "clusters";
     }
     return "none";
 }
@@ -289,7 +295,8 @@ std::string_view debugViewName(DebugView view) noexcept
 std::optional<DebugView> debugViewFromName(std::string_view name) noexcept
 {
     for (const DebugView view : {DebugView::kNone, DebugView::kNormals, DebugView::kAlbedo, DebugView::kOverdraw, DebugView::kLod,
-                                 DebugView::kWireframe, DebugView::kMotion, DebugView::kLightmapUv})
+                                 DebugView::kWireframe, DebugView::kMotion, DebugView::kLightmapUv, DebugView::kCascades,
+                                 DebugView::kClusters})
     {
         if (debugViewName(view) == name)
         {

@@ -7,7 +7,7 @@ mod project;
 
 use std::fs;
 use std::io::{self, Cursor, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use zip::ZipArchive;
 
 use home::{engine_path, is_newer, list_versions, normalize_version, orosmo_home, path_for_make};
@@ -354,34 +354,72 @@ fn latest_engine(home: &Path) -> Result<(String, PathBuf), String> {
     }
 }
 
-// ── orosmo init [project-name] [--vendor] [--simple] ─────────────────────────────
+// ── orosmo init [project-name] [-C dir] [--vendor] [--simple] ─────────────────────────────
 
 fn cmd_init(args: &[String]) -> Result<(), String> {
     let mut args = args.to_vec();
     let vendor = take_flag(&mut args, "--vendor");
     let simple = take_flag(&mut args, "--simple");
+    let dir_arg = take_value(&mut args, "-C", "a project directory")?;
     reject_unknown_options(&args, "init")?;
-    let (name, dir, in_place) = match args.first() {
+    // Résolu seulement pour un moteur partagé : `init --vendor --package` marche sans OROSMO_HOME ni HOME.
+    let home = if vendor { None } else { Some(orosmo_home()?) };
+    init_project(home.as_deref(), args.first().map(String::as_str), dir_arg.as_deref(), vendor, simple)
+}
+
+/// Corps d'`init` (`home` : dossier des moteurs, utilisé sans `--vendor` seulement). `init <nom> [-C dossier]` crée
+/// `dossier/<nom>` (comme si la commande était lancée dans `dossier`, sens de `git -C` et `make -C`) ; sans nom, le dossier
+/// donné par `-C` est initialisé et donne son nom au projet (sans `-C` : le dossier courant, comportement inchangé). Le
+/// dossier de `-C` est créé s'il manque, avec ses parents.
+fn init_project(home: Option<&Path>, given: Option<&str>, dir_arg: Option<&str>, vendor: bool, simple: bool) -> Result<(), String> {
+    let (name, dir, in_place) = match given {
         Some(n) => {
             validate_name(n)?;
-            let d = PathBuf::from(n);
+            let d = match dir_arg {
+                Some(c) => Path::new(c).join(n),
+                None => PathBuf::from(n),
+            };
             if d.exists() {
                 return Err(format!("directory '{}' already exists", d.display()));
             }
-            (n.clone(), d, false)
+            (n.to_string(), d, false)
         }
         None => {
-            let cwd = std::env::current_dir()
-                .map_err(|e| format!("failed to get current directory: {e}"))?;
-            let n = cwd
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("project")
-                .to_string();
-            validate_name(&n)?;
-            (n, PathBuf::from("."), true)
+            let d = dir_arg.map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+            if d.exists() && !d.is_dir() {
+                return Err(format!("cannot use '{}': not a directory", d.display()));
+            }
+            if let Some(c) = dir_arg {
+                let n = init_name_from_dir(Path::new(c))?;
+                validate_name(&n)?;
+                (n, d, true)
+            } else {
+                let cwd = std::env::current_dir()
+                    .map_err(|e| format!("failed to get current directory: {e}"))?;
+                let n = cwd
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("project")
+                    .to_string();
+                validate_name(&n)?;
+                (n, d, true)
+            }
         }
     };
+
+    // Le dossier donné par `-C` (parent du projet, ou projet lui-même sans nom) est créé avant tout le reste : une cible
+    // inutilisable (fichier à sa place, droits) est signalée avant de préparer le moteur.
+    // Sans nom : le dossier de `-C` peut exister (initialisation sur place) ; jamais retiré en cas d'échec.
+    let dir_pre_existed = dir.exists();
+    let mut created_root: Option<PathBuf> = None;
+    if let Some(c) = dir_arg {
+        let p = Path::new(c);
+        if p.exists() && !p.is_dir() {
+            return Err(format!("cannot use '{}': not a directory", p.display()));
+        }
+        created_root = first_missing_ancestor(p);
+        fs::create_dir_all(p).map_err(|e| format!("cannot create directory '{}': {e}", p.display()))?;
+    }
 
     println!("Initializing project '{name}'...");
 
@@ -389,11 +427,13 @@ fn cmd_init(args: &[String]) -> Result<(), String> {
     let (version, label) = if vendor {
         let release = fetch_release_or_warn();
         fs::create_dir_all(&dir).map_err(|e| format!("failed to create project directory: {e}"))?;
-        // Échec d'acquisition : le dossier créé par cet appel est retiré (jamais un dossier existant, `init` sur place).
-        let v = remove_dir_on_error(&dir, !in_place, extract_engine(&dir, release.as_ref()))?;
+        // Échec d'acquisition : le premier dossier créé par cet appel est retiré — le dossier du projet, ou le premier
+        // parent absent créé par `-C` avec lui (jamais un dossier qui existait déjà, `init` sur place).
+        let cleanup = created_root.or_else(|| (!dir_pre_existed).then(|| dir.clone()));
+        let v = remove_dir_on_error(cleanup.as_deref(), extract_engine(&dir, release.as_ref()))?;
         (v.clone(), format!("{v}, vendored in orosmo/"))
     } else {
-        let home = orosmo_home()?;
+        let home = home.map_or_else(orosmo_home, |h| Ok(h.to_path_buf()))?;
         let (v, p) = latest_engine(&home)?;
         fs::create_dir_all(&dir).map_err(|e| format!("failed to create project directory: {e}"))?;
         (v.clone(), format!("{v}, {}", p.display()))
@@ -409,19 +449,86 @@ fn cmd_init(args: &[String]) -> Result<(), String> {
     println!();
     println!("Project '{name}' ready (engine {label}).");
     if !in_place {
-        println!("  cd {name}");
+        let cd = match dir_arg {
+            Some(c) => Path::new(c).join(&name).display().to_string(),
+            None => name.clone(),
+        };
+        println!("  cd {}", cd_hint(&cd));
+    } else if let Some(c) = dir_arg.filter(|c| *c != ".") {
+        println!("  cd {}", cd_hint(c));
     }
     println!("  orosmo build      # or: make debug");
     println!("  orosmo run");
     Ok(())
 }
 
-/// `r` en erreur et `created` : `dir` (créé par l'appelant) est supprimé.
-fn remove_dir_on_error<T>(dir: &Path, created: bool, r: Result<T, String>) -> Result<T, String> {
-    if r.is_err() && created {
-        let _ = fs::remove_dir_all(dir);
+/// Nom du projet pour `init -C dossier` sans nom : dernier composant du dossier (validé comme un nom donné par l'appelant).
+/// Le composant est pris dans le chemin donné, avant `std::path::absolute` : sous Windows, `absolute` résout les composants
+/// `..`, et un chemin fini par `..` donnerait alors le nom du parent au lieu d'être refusé. Refus clair quand le dossier
+/// n'en donne pas (`/`, `..`) : passer un nom (`orosmo init <nom> -C dossier`).
+fn init_name_from_dir(dir: &Path) -> Result<String, String> {
+    let cannot = || format!(
+        "cannot derive a project name from directory '{}': pass one (`orosmo init <name> -C {}`)",
+        dir.display(),
+        dir.display()
+    );
+    match dir.components().last() {
+        // Dernier composant ordinaire du chemin donné : c'est lui (`a/b/` et `./a` compris).
+        Some(Component::Normal(_)) => {
+            dir.file_name().and_then(|n| n.to_str()).map(str::to_string).ok_or_else(cannot)
+        }
+        // `.` (ou `./`) : le dossier courant, comme `init` sans `-C` ; `absolute` donne son nom.
+        Some(Component::CurDir) => {
+            let abs = std::path::absolute(dir)
+                .map_err(|e| format!("invalid directory '{}': {e}", dir.display()))?;
+            abs.file_name().and_then(|n| n.to_str()).map(str::to_string).ok_or_else(cannot)
+        }
+        // Racine, `..`, chemin vide : pas de nom déductible.
+        _ => Err(cannot()),
+    }
+}
+
+/// Premier ancêtre absent de `p` (lui-même compris) : le dossier le plus haut que `create_dir_all(p)` créerait (`None` :
+/// `p` existe, rien ne sera créé au-dessus de lui). Le composant vide d'un chemin relatif arrête la remontée.
+fn first_missing_ancestor(p: &Path) -> Option<PathBuf> {
+    p.ancestors()
+        .take_while(|a| !a.exists() && !a.as_os_str().is_empty())
+        .last()
+        .map(Path::to_path_buf)
+}
+
+/// `r` en erreur et `dir` : `dir` (créé par l'appelant, éventuellement avec ses parents via `-C`) est supprimé.
+fn remove_dir_on_error<T>(dir: Option<&Path>, r: Result<T, String>) -> Result<T, String> {
+    if r.is_err() && let Some(d) = dir {
+        let _ = fs::remove_dir_all(d);
     }
     r
+}
+
+/// Chemin cité pour le shell dans une indication `cd` : tel quel s'il ne contient aucun caractère ambigu (espace, `$`,
+/// apostrophe…), sinon entre apostrophes (apostrophe doublée à la mode POSIX) sous Unix, entre guillemets sous Windows
+/// (cmd et PowerShell ; un `"` ne peut pas figurer dans un nom de dossier Windows).
+fn cd_hint(path: &str) -> String {
+    let safe = path.chars().all(|c| c.is_alphanumeric() || matches!(c, '/' | '\\' | '_' | '-' | '.' | '~'));
+    if safe {
+        return path.to_string();
+    }
+    if cfg!(windows) {
+        format!("\"{path}\"")
+    } else {
+        format!("'{}'", path.replace('\'', "'\\''"))
+    }
+}
+
+/// Retire `flag` et sa valeur de `args` ; `Err` si le drapeau est présent sans valeur.
+fn take_value(args: &mut Vec<String>, flag: &str, expects: &str) -> Result<Option<String>, String> {
+    let Some(i) = args.iter().position(|a| a == flag) else { return Ok(None) };
+    let v = args.get(i + 1).filter(|v| !v.is_empty())
+        .ok_or_else(|| format!("{flag} expects {expects}"))?
+        .clone();
+    args.remove(i + 1);
+    args.remove(i);
+    Ok(Some(v))
 }
 
 fn render_version(template: &str, name: &str, version: &str) -> String {
@@ -1387,7 +1494,8 @@ fn print_usage() {
     eprintln!("  orosmo path <version>             print the engine directory (exit code 1 if not installed)");
     eprintln!();
     eprintln!("Projects:");
-    eprintln!("  orosmo init [name] [--vendor] [--simple]   create a project (--simple: scenes with the simple API)");
+    eprintln!("  orosmo init [name] [-C dir] [--vendor] [--simple]  create a project (-C dir: as if run from dir; no name: init dir)");
+    eprintln!("                                             --simple: scenes with the simple API");
     eprintln!("  orosmo update [path]              move the project to the latest engine, refresh Makefile and .gitignore");
     eprintln!("  orosmo migrate [path]             old project with orosmo/ -> shared engine (orosmo/ removed after a successful build)");
     eprintln!("  orosmo build [--release] [--json] [--name name] [-C dir]   build with make (debug by default); a config.mk still");
@@ -1605,13 +1713,110 @@ mod tests {
         assert!(extract_vendored(&root.join("game2"), &partial, None).is_err());
         assert!(!root.join("game2").exists());
 
-        let created = root.join("new");
-        fs::create_dir_all(&created).unwrap();
-        assert!(remove_dir_on_error::<()>(&created, true, Err("x".into())).is_err());
-        assert!(!created.exists());
-        assert!(remove_dir_on_error::<()>(&game, false, Err("x".into())).is_err());
+        assert!(remove_dir_on_error::<()>(Some(&root.join("game3")), Err("x".into())).is_err());
+        assert!(!root.join("game3").exists());
+        assert!(remove_dir_on_error::<()>(None, Err("x".into())).is_err());
         assert!(game.exists(), "an existing directory (init in place) is never removed");
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn init_uses_the_directory_given_by_c() {
+        // A161 point 4 : `-C dossier` (même écriture que `build -C`) ; le dossier est créé s'il manque, avec ses parents.
+        let root = home::tests::temp_dir("initc");
+        let home = root.join("home");
+        let zip = root.join("pkg.zip");
+        fs::write(&zip, package(Some("0.7.0"))).unwrap();
+        LOCAL_PACKAGE.with(|p| *p.borrow_mut() = Some(zip));
+
+        // Avec un nom : le projet est `dossier/<nom>`, parents compris ; config.mk porte le nom et la version du moteur.
+        let base = root.join("jeux").join("profond");
+        let base_arg = base.display().to_string();
+        init_project(Some(&home), Some("MonJeu"), Some(&base_arg), false, false).unwrap();
+        let proj = base.join("MonJeu");
+        let cfg = fs::read_to_string(proj.join("config.mk")).unwrap();
+        assert!(cfg.contains("PROJECT_NAME        ?= MonJeu"), "{cfg}");
+        assert!(cfg.contains("OROSMO_VERSION := 0.7.0"), "{cfg}");
+        assert!(proj.join("Makefile").is_file() && proj.join("src").is_dir());
+        assert!(fs::read_to_string(proj.join("Makefile")).unwrap().starts_with(HASH_TAG));
+        // Une deuxième fois : refus clair, le projet existant n'est pas touché.
+        let e = init_project(Some(&home), Some("MonJeu"), Some(&base_arg), false, false).unwrap_err();
+        assert!(e.contains("already exists"), "{e}");
+        assert!(proj.join("config.mk").is_file());
+
+        // Sans nom : le dossier de `-C` (ici déjà existant) est initialisé sur place, il donne son nom au projet.
+        let target = root.join("jeux").join("Astro");
+        fs::create_dir_all(&target).unwrap();
+        init_project(Some(&home), None, Some(&target.display().to_string()), false, false).unwrap();
+        let cfg = fs::read_to_string(target.join("config.mk")).unwrap();
+        assert!(cfg.contains("PROJECT_NAME        ?= Astro"), "{cfg}");
+
+        // Sans nom et dossier de `-C` absent : créé, puis initialisé.
+        let fresh = root.join("jeux").join("Neuf");
+        init_project(Some(&home), None, Some(&fresh.display().to_string()), false, false).unwrap();
+        assert!(fresh.join("config.mk").is_file());
+
+        // Le chemin de `-C` est un fichier : refus clair, rien de créé.
+        fs::write(root.join("fichier"), b"x").unwrap();
+        let e = init_project(Some(&home), Some("X"), Some(&root.join("fichier").display().to_string()), false, false).unwrap_err();
+        assert!(e.contains("not a directory"), "{e}");
+        assert!(!root.join("fichier").join("X").exists());
+
+        // Nom indéducible (`/`, `..`) : refus qui donne l'option.
+        let e = init_project(Some(&home), None, Some("/"), false, false).unwrap_err();
+        assert!(e.contains("cannot derive a project name"), "{e}");
+        let e = init_name_from_dir(Path::new("..")).unwrap_err();
+        assert!(e.contains("cannot derive a project name"), "{e}");
+
+        // Nom déduit de `-C` non valable (`"` interdit, comme pour un nom donné) : refus avant toute création.
+        let bad = root.join("a\"b");
+        fs::create_dir_all(&bad).unwrap();
+        let e = init_project(Some(&home), None, Some(&bad.display().to_string()), false, false).unwrap_err();
+        assert!(e.contains("invalid character in project name"), "{e}");
+        assert!(fs::read_to_string(bad.join("config.mk")).is_err());
+
+        // `init --vendor` sans dossier des moteurs résolu (pas d'OROSMO_HOME ni HOME) : le paquet local suffit.
+        let vendored = root.join("Vendored");
+        LOCAL_PACKAGE.with(|p| *p.borrow_mut() = Some(root.join("pkg.zip")));
+        init_project(None, Some("V"), Some(&vendored.display().to_string()), true, false).unwrap();
+        assert!(vendored.join("V").join("orosmo").is_dir() && vendored.join("V").join("config.mk").is_file());
+
+        // Échec vendor avec `-C` créant des parents : le premier parent absent est retiré avec le projet.
+        let bad_pkg = root.join("bad.zip");
+        fs::write(&bad_pkg, b"not a zip").unwrap();
+        LOCAL_PACKAGE.with(|p| *p.borrow_mut() = Some(bad_pkg));
+        let deep = root.join("crees").join("Echec");
+        assert!(init_project(None, None, Some(&deep.display().to_string()), true, false).is_err());
+        assert!(!root.join("crees").exists(), "parents created by -C are removed on failure");
+        // Un dossier de `-C` qui existait n'est pas touché (seul le projet créé dedans est retiré).
+        let existing = root.join("existant");
+        fs::create_dir_all(&existing).unwrap();
+        assert!(init_project(Some(&home), Some("X"), Some(&existing.display().to_string()), true, false).is_err());
+        assert!(existing.exists());
+
+        LOCAL_PACKAGE.with(|p| *p.borrow_mut() = None);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn first_missing_ancestor_finds_the_topmost_directory_that_c_create() {
+        let root = home::tests::temp_dir("missing");
+        let deep = root.join("a").join("b");
+        assert_eq!(first_missing_ancestor(&deep).as_deref(), Some(root.join("a").as_path()));
+        assert_eq!(first_missing_ancestor(&root), None, "an existing directory creates nothing");
+        // Chemin relatif : la remontée s'arrête au composant vide (le dossier courant existe).
+        let rel = home::tests::temp_dir("missing").file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(first_missing_ancestor(Path::new(&rel)).as_deref(), Some(Path::new(rel.as_str())));
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn cd_hint_quotes_paths_with_shell_specials() {
+        assert_eq!(cd_hint("MonJeu"), "MonJeu");
+        assert_eq!(cd_hint("a~b-c_d.e"), "a~b-c_d.e");
+        assert_eq!(cd_hint("Mes jeux/Jeu"), "'Mes jeux/Jeu'");
+        assert_eq!(cd_hint("a$b"), "'a$b'");
+        assert_eq!(cd_hint("it's"), "'it'\\''s'");
     }
 
     #[test]

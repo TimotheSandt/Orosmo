@@ -375,10 +375,12 @@ $(LIB_AUDIO): $(Audio_OBJS) mk/engine.mk
 	$(ORS_Q)$(AR) rcs $@ $(Audio_OBJS)
 	$(ors_end)
 
-$(LIB_THIRDPARTY): $(ThirdParty_OBJS)
+# Archive recréée (rm) : `ar rcs` garderait les objets renommés (Cgltf.o, StbImage.o avant src/third_party/).
+$(LIB_THIRDPARTY): $(ThirdParty_OBJS) mk/engine.mk
 	@mkdir -p "$(dir $@)"
+	$(ORS_Q)rm -f $@
 	$(call ors_link,AR [$(BUILD_TYPE)])
-	$(ORS_Q)$(AR) rcs $@ $^
+	$(ORS_Q)$(AR) rcs $@ $(ThirdParty_OBJS)
 	$(ors_end)
 
 # ── Compilation rules ─────────────────────────────────────────────────────────
