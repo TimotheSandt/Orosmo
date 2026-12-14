@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -467,9 +468,22 @@ core::Result<AnimatedModel::ClipsChange> AnimatedModel::prepareClipsOf(const Ani
             const auto found = names.find(name);
             return found != names.end() ? found->second : -1;
         };
-        const auto parentName = [](const assets::Model &model, int node) {
+        // « Pas de parent » (racine) est distinct d'un « parent sans nom » : sinon un os racine d'un côté et pendu à un nœud anonyme
+        // de l'autre serait jugé au même endroit.
+        const auto parentName = [](const assets::Model &model, int node) -> std::optional<std::string> {
             const int parent = model.nodes[static_cast<std::size_t>(node)].parent;
-            return parent >= 0 ? model.nodes[static_cast<std::size_t>(parent)].name : std::string();
+            if (parent < 0)
+            {
+                return std::nullopt;
+            }
+            return model.nodes[static_cast<std::size_t>(parent)].name;
+        };
+        const auto describe = [](const std::optional<std::string> &parent) {
+            if (!parent)
+            {
+                return std::string("nothing");
+            }
+            return parent->empty() ? std::string("an unnamed node") : "'" + *parent + "'";
         };
         for (std::size_t b = 0; b < base.model_.nodes.size(); ++b)
         {
@@ -523,12 +537,11 @@ core::Result<AnimatedModel::ClipsChange> AnimatedModel::prepareClipsOf(const Ani
                 absent.push_back(name.empty() ? "(node " + std::to_string(n) + ", no name)" : "'" + name + "'");
                 continue;
             }
-            const std::string here = parentName(model_, static_cast<int>(n));
-            const std::string there = parentName(base.model_, other);
+            const std::optional<std::string> here = parentName(model_, static_cast<int>(n));
+            const std::optional<std::string> there = parentName(base.model_, other);
             if (here != there)
             {
-                moved.push_back("'" + name + "' hangs from " + (here.empty() ? std::string("nothing") : "'" + here + "'") + " here, from " +
-                                (there.empty() ? std::string("nothing") : "'" + there + "'") + " in the model");
+                moved.push_back("'" + name + "' hangs from " + describe(here) + " here, from " + describe(there) + " in the model");
             }
         }
         const auto listed = [](const std::vector<std::string> &items) {

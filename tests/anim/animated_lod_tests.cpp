@@ -444,6 +444,18 @@ TEST_SUITE("anim/animated-lod/gpu")
             CHECK(message.find("'elbow' hangs from nothing here, from 'shoulder' in the model") != std::string::npos);
             CHECK(loose->clips().empty());
 
+            // L'épaule, racine dans le modèle, pendue ici à un nœud sans nom (le nœud du maillage) : pas au même endroit.
+            as::Model underAnonymous = fullArm();
+            underAnonymous.animations.clear();
+            underAnonymous.nodes[0].name.clear();
+            underAnonymous.nodes[1].parent = 0;
+            underAnonymous.nodes[0].children.push_back(1);
+            underAnonymous.scenes[0].roots = {0};
+            auto anonymous = m.make(std::move(underAnonymous));
+            message = messageOf(anonymous->useClipsOf(*model));
+            CHECK(message.find("'shoulder' hangs from an unnamed node here, from nothing in the model") != std::string::npos);
+            CHECK(anonymous->clips().empty());
+
             // Rien en commun (autres noms, pas de clip).
             auto other = m.make(skinned({{"a", -1, 0.0f}, {"b", 0, 1.0f}}, 2, {}));
             message = messageOf(other->useClipsOf(*model));
