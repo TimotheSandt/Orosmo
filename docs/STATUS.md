@@ -46,6 +46,7 @@ comportement ni aucune image ne change.
 - `docs/05` : REN-38 retiré de M13 (fait en M10 bis L9, A139 Q2) ; même correction dans la table de rattachement de `docs/GAPS.md`.
 - `docs/GAPS.md` : G1244 et G1247 fermés ; G1248 (a) et G165 mis à jour ; ligne REN-38 marquée Traité.
 - Totaux de `docs/02` : **Fait 84 → 98, Partiel 39 → 25, Absent 33** (156 lignes suivies) ; `site/src/data/etat.json` régénéré.
+- Revue de la PR #178 (2026-12-14) : résultats vérifiés ajoutés aux lignes Fait qui n'en citaient pas (RHI-07, RHI-08, RHI-09, RHI-11, RHI-17, REN-41, UI-01 : tests ciblés sur `f9695768`, OpenGL et Vulkan, validation à 0 ; TOOL-03 : `make demo-capture` vert, 9 comparaisons ; DOC-01 : README de chaque dossier de `src/`, `make check`, `check-repo`, build et liens du site) ; TEST-02 dit que le contrôle du formatage existe mais est consultatif (G1260) ; `docs/03` §8.4 et TEST-03 disent que `tests/sim/simulation_thread_tests.cpp` compare à une référence recalculée sur la même plateforme ; WEB-03 décrit le filtre de chemins de `site.yml` (question A163).
 
 ## M10 bis lot L19 : passe de confirmation de `docs/04` (A139 Q24 ; G1245 à G1251, A162)
 
