@@ -37,7 +37,7 @@ make all-debug
 make demo-test                               # tous les tests doctest
 make fclean demo-fclean && make demo-test SANITIZE=address,undefined   # arbre propre : SANITIZE n'invalide pas les objets déjà compilés (G66)
 make check                                   # couches, isolation des API graphiques, en-têtes autonomes
-sh tools/format_sources.sh                   # clang-format
+sh tools/format_sources.sh --check --base origin/dev   # clang-format sur les lignes changées, comme la CI
 ```
 
 Pour un seul test, passez un filtre doctest par `TEST_ARGS` (le moteur release est reconstruit d'abord) :

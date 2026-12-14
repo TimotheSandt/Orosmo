@@ -520,7 +520,9 @@ violation de mobilité dans `ShadowFeature` (ses ombres sont redessinées quand 
 
 Deux `PostEffect` (`camera_effects.hpp`, `src/renderer/post/depth_of_field.cpp` et `motion_blur.cpp`, shaders
 `shaders/rhi/post/camera_effects_common.glsl`, `dof_*.frag`, `motion_blur_*.frag`), **éteints par défaut** : éteints, aucune
-passe, image identique au pixel près (test « disabled camera effects… »). Pas encore d'API simple ni d'option de la démo (G1033).
+passe, image identique au pixel près (test « disabled camera effects… »). Application : `Application::setDepthOfField`,
+`setMotionBlur` (option `--dof D,N[,F]`, `--motion-blur S`) ; API simple : `Game::setDepthOfField`, `setMotionBlur` ; démo :
+`--dof`, `--motion-blur` (REN-20, A162 point 10, `tests/app/simple_camera_effects_tests.cpp`).
 
 | En-tête | Rôle |
 | --- | --- |
@@ -568,7 +570,7 @@ camera->motionBlur->setEnabled(true);                      // shutter 0,5 : obtu
 Coût GPU (cas « REN-20a GPU cost », 960 × 540, minuteries GPU du graphe, Intel Arc **partagé avec d'autres lots**, indicatif) :
 voir `docs/STATUS.md` (section M10 bis L2). Limites (G1030 à G1034) : objets instanciés et GPU sans vecteur de mouvement (G169,
 traité au lot L10 ; restent les foules, G1140), ciel sans flou de caméra, transparents hors de la profondeur, bokeh circulaire sans forme ni points lumineux
-étalés, pas d'API simple ni d'option de la démo.
+étalés.
 
 ### Résolution dynamique (M10 bis L4 : REN-20b, noyau)
 
@@ -614,7 +616,9 @@ Tests : `tests/renderer/dynamic_resolution_tests.cpp` (suite CPU `renderer/dynam
 convergence vers le budget, aucune oscillation avec un bruit fixé par graine, pas bornés, hystérésis, refroidissement ; suite
 `renderer/dynamic-resolution/gpu`, OpenGL et Vulkan, validation à 0 : demi-taille puis agrandissement bilinéaire, échelle 1
 identique à l'octet, minuteries GPU qui pilotent l'échelle, cible et graphe gardés à échelle stable, coût). Limites : G1050 à
-G1054 (FSR1, viewport réduit, historique du TAA repris, pas d'API simple ni d'option de la démo, Metal non vérifié).
+G1054 (FSR1, viewport réduit, historique du TAA repris, Metal non vérifié). Application : `Application::setDynamicResolution`
+(option `--dynamic-resolution MS`) ; API simple : `Game::setDynamicResolution(targetFrameMs, minScale)` ; démo :
+`--dynamic-resolution MS` (REN-20, A162 point 10).
 
 ### FSR1 (M10 bis L4b : REN-20b)
 
@@ -694,7 +698,8 @@ renderer->resetTemporalHistory();                   // coupure de caméra
 Tests : `tests/renderer/taau_tests.cpp` (suite CPU `renderer/taau` : longueur du jitter, décalage, poids, réglages refusés ;
 suite `renderer/taau/gpu`, OpenGL et Vulkan, validation à 0 : jitter selon l'échelle et exécution à l'échelle 1, règle 2,
 historique gardé aux changements d'échelle, convergence vers une référence suréchantillonnée, accord des backends, rejet par
-écrêtage et par le mouvement, coût en 1080p). Démo : `--upscale bilinear|fsr1|taau`, `--render-scale S`. Limites : G1115 à G1119.
+écrêtage et par le mouvement, coût en 1080p). Démo : `--upscale bilinear|fsr1|taau`, `--render-scale S`. Application : `Application::setUpscaler` (mêmes options) ; API
+simple : `Game::setUpscaler(Upscaler::Bilinear|Fsr1|Taau, renderScale)` (REN-20, A162 point 10). Limites : G1116 à G1119.
 
 ### UV2 des lightmaps (M10 L7c-1 : REN-16, A138)
 

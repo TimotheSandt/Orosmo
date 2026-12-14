@@ -84,8 +84,11 @@ make cui-test                                # compilateur .cui
 
 ## Problèmes courants
 
-- **`<stacktrace>` ne se lie pas.** `engine.mk` choisit `-lstdc++_libbacktrace` avec GCC 13 et `-lstdc++exp` avec GCC 14 et
-  plus. Si vous écrivez votre propre commande d'édition de liens, ajoutez la bibliothèque qui correspond à votre version.
+- **`<stacktrace>` ne se lie pas.** `engine.mk` choisit d'après la libstdc++ réellement utilisée (sa macro
+  `_GLIBCXX_RELEASE`), pas d'après le compilateur : `-lstdc++_libbacktrace` avec la libstdc++ 13, `-lstdc++exp` avec la 14
+  et plus, rien avec la libc++ ; clang 19 sur une libstdc++ 13 prend donc `-lstdc++_libbacktrace`. Si vous écrivez votre
+  propre commande d'édition de liens, ajoutez la bibliothèque qui correspond à votre libstdc++
+  (`g++ -x c++ -include cstddef -E -dM /dev/null | grep _GLIBCXX_RELEASE`).
 - **`Permission denied` sur un script.** Le dépôt est sur un disque sans bit exécutable : `sh tools/setup-linux-deps.sh`.
 - **Vulkan ne démarre pas.** La démo l'écrit sur la sortie d'erreur et utilise OpenGL. `--strict-backend` interdit ce repli.
   `--list-apis` dit ce qui est compilé.

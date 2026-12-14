@@ -26,7 +26,7 @@
 //   3. `onUpdate(app, temps)` ; 4. `ViewHost::update` (vue reconstruite après un `.cui` enregistré), `Ui::update` puis
 //      `onUi(app, temps)` ;
 //   5. rendu : système de la scène (`update` : lecteurs des modèles animés arrêtés par `pauseAnimations`, caméra active,
-//      `dispatch` hors passe), `beginFrame`, `setCamera`, dessins des
+//      `dispatch` hors passe), programmes des maillages suivis remis sur les définitions de la scène (`followSceneDefines`), `beginFrame`, `setCamera`, dessins des
 //      composants, `onRender(app, image)` (dessins en plus, dans la passe de la scène), `endFrame`, interface, présentation.
 // Les rappels reçoivent le pas de temps borné et le pas fixe (`FrameTime`, reste d'A75.9).
 //
@@ -50,6 +50,8 @@
 #include <orosmo/core/system.hpp>
 #include <orosmo/core/time.hpp>
 #include <orosmo/renderer/camera.hpp>
+#include <orosmo/renderer/camera_effects.hpp>
+#include <orosmo/renderer/dynamic_resolution.hpp>
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/lightmap_settings.hpp>
 #include <orosmo/renderer/material.hpp>
@@ -168,6 +170,31 @@ enum class BakeQuality : std::uint8_t
     kHigh,   // 8 rebonds, faces de 64² : la version finale
 };
 
+// REN-20 (A162 point 10) : mise à l'échelle de la scène vers la taille de sortie (`Application::setUpscaler`, --upscale). Noms d'Unity
+// (URP « Upscaling Filter » : Bilinear, FidelityFX Super Resolution 1.0) et d'Unreal (TAAU, « Temporal Anti-Aliasing Upsample »).
+enum class Upscaler : std::uint8_t
+{
+    kBilinear, // défaut : agrandissement bilinéaire (`renderer::BilinearBlitUpscaleMode`) ; à l'échelle 1, copie 1:1, image inchangée
+    kFsr1,     // AMD FSR1 (renderer/fsr1.hpp) : EASU puis RCAS, contours plus nets que le bilinéaire
+    kTaau,     // TAAU (renderer/taau.hpp) : suréchantillonnage temporel ; anticrénèle aussi à l'échelle 1 ; écrit le mouvement
+};
+
+// REN-20 : bornes communes des réglages des effets de caméra et de la mise à l'échelle (API simple, `parseArguments`, démo). Hors
+// bornes ou non fini : kInvalidArgument, message qui nomme le réglage.
+inline constexpr float kMinRenderScale = 0.25f; // échelle de rendu par axe, de 0,25 à 1
+inline constexpr float kMinAperture = 0.7f;     // ouverture (f-stop) de 0,7 à 32, comme la caméra physique d'Unity HDRP
+inline constexpr float kMaxAperture = 32.0f;
+inline constexpr float kMaxFocalLength = 1000.0f; // focale (mm) : 0 (déduite du champ de vision) ou de 1 à 1000
+inline constexpr float kMaxFrameBudgetMs = 1000.0f;
+// Profondeur de champ : mise au point (m, > 0), ouverture (f-stop), focale (mm ; 0 : déduite du champ de vision de la caméra).
+core::Result<renderer::DepthOfFieldSettings> depthOfFieldSettings(float focusDistance, float aperture, float focalLength = 0.0f);
+// Flou de mouvement : intensité = fraction de l'intervalle entre deux images pendant laquelle l'obturateur est ouvert (0 à 1 ;
+// 0,5 : obturateur à 180°), `renderer::MotionBlurSettings::shutter`.
+core::Result<renderer::MotionBlurSettings> motionBlurSettings(float intensity);
+// Résolution dynamique : budget GPU d'une image (ms, > 0 et au plus 1000) et plus petite échelle (0,25 à 1) ; la plus grande est 1.
+core::Result<renderer::DynamicResolutionSettings> dynamicResolutionSettings(float targetFrameTimeMs, float minScale = 0.5f);
+core::Result<> checkRenderScale(float renderScale);
+
 // Usine de périphérique (défaut : `rhi::createDevice`) ; un test la remplace pour provoquer un échec de backend.
 using DeviceFactory = std::function<core::Result<std::unique_ptr<rhi::Device>>(const rhi::DeviceDesc &)>;
 
@@ -267,12 +294,22 @@ struct ApplicationSettings
     std::string perfScene; // nom de la scène dans le rapport ; vide : `title`
     std::vector<std::pair<std::string, std::string>> perfOptions; // réglages écrits dans le rapport (nom, valeur)
 
+    // REN-20 (A162 point 10) : effets de caméra et mise à l'échelle donnés par la ligne de commande. Absents : ceux du programme
+    // (`Application::setDepthOfField`, `setMotionBlur`, `setDynamicResolution`, `setUpscaler`). Donnés : appliqués par `create` et
+    // ils l'emportent ensuite sur ceux du programme (un appel du programme qui éteint l'effet le laisse allumé).
+    std::optional<renderer::DepthOfFieldSettings> depthOfField; // --dof D,N[,F] : mise au point (m), ouverture, focale (mm)
+    std::optional<float> motionBlur;                            // --motion-blur S : intensité (fraction de l'obturateur), 0 à 1
+    std::optional<float> dynamicResolution;                     // --dynamic-resolution MS : budget GPU d'une image (ms)
+    std::optional<Upscaler> upscaler;                           // --upscale bilinear|fsr1|taau
+    std::optional<float> renderScale;                           // --render-scale S : échelle de rendu, 0,25 à 1
+
     static constexpr std::uint32_t kDefaultHeadlessFrames = 3;
 };
 
 // Options de la ligne de commande comprises par `parseArguments` : --api vulkan|opengl, --strict-backend, --headless,
 // --size WxH, --frames N, --capture DIR, --capture-frames N, --bake-lighting (M10 L7), --bake-quality low|medium|high (M10 L7b),
-// --lightmapper cpu|gpu|auto (M10 bis L14), --perf-report FICHIER (M10 bis L15), --help. Rend faux pour --help (rien d'autre n'est lu après) ;
+// --lightmapper cpu|gpu|auto (M10 bis L14), --perf-report FICHIER (M10 bis L15), --dof D,N[,F], --motion-blur S,
+// --dynamic-resolution MS, --upscale bilinear|fsr1|taau, --render-scale S (REN-20), --help. Rend faux pour --help (rien d'autre n'est lu après) ;
 // kInvalidArgument (message qui nomme l'option) pour une option inconnue ou une valeur invalide. Un dossier de capture relatif
 // est rendu absolu par rapport au dossier courant (avant le changement de dossier de `main`).
 core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const char *const *argv);
@@ -378,6 +415,34 @@ class Application
     core::Result<renderer::SsrFeature *> enableReflections();
     void removeReflections();
     renderer::SsrFeature *reflections() noexcept; // nul sans `enableReflections`
+    // REN-20 (A162 point 10) : profondeur de champ (`renderer::DepthOfFieldFeature`). Créée et enregistrée au premier appel qui
+    // l'allume, hors d'une image, APRÈS l'éclairage global et les réflexions écran et AVANT le flou de mouvement, le bloom et le
+    // tonemapping (refaits après elle, mêmes réglages, même état) ; la profondeur de la scène devient échantillonnable. Réglages
+    // donnés : allumée avec eux ; nullopt : éteinte (gardée, sans passe : image inchangée). --dof (`ApplicationSettings::depthOfField`)
+    // l'emporte. kUnsupported sans deux cibles couleur (règle 11) ; kInvalidArgument : réglages hors bornes (`depthOfFieldSettings`).
+    core::Result<> setDepthOfField(std::optional<renderer::DepthOfFieldSettings> settings);
+    renderer::DepthOfFieldFeature *depthOfField() noexcept; // nul tant qu'elle n'a pas été allumée
+    // REN-20 : flou de mouvement par objet (`renderer::MotionBlurFeature`), même enregistrement (après la profondeur de champ).
+    // Tant qu'il est enregistré, la passe de scène écrit les vecteurs de mouvement (allumé ou non) : l'API simple dessine alors chaque
+    // forme seule. --motion-blur l'emporte (seul `shutter` vient de l'option). kInvalidArgument : `shutter` hors de [0, 1].
+    core::Result<> setMotionBlur(std::optional<renderer::MotionBlurSettings> settings);
+    renderer::MotionBlurFeature *motionBlur() noexcept; // nul tant qu'il n'a pas été allumé
+    // REN-20 : mise à l'échelle de la scène (`Upscaler`) et échelle de rendu (0,25 à 1). FSR1 et TAAU sont créés au premier appel qui
+    // les choisit (`renderer::enableFsr1`, `enableTaau` : ce dernier demande les vecteurs de mouvement, à faire avant les maillages),
+    // puis activés (`SceneRenderer::setActiveUpscaleMode`). Défaut : kBilinear à l'échelle 1, image inchangée. Avec la résolution
+    // dynamique allumée, l'échelle est la sienne (celle-ci revient quand elle s'éteint). --upscale et --render-scale l'emportent,
+    // chacun pour sa part. kInvalidArgument : échelle hors bornes ; kUnsupported : mode refusé par le renderer (l'ancien reste).
+    core::Result<> setUpscaler(Upscaler upscaler, float renderScale);
+    Upscaler upscaler() const noexcept;
+    float renderScale() const noexcept; // celle de `setUpscaler` (la résolution dynamique pose la sienne sur `scene()`)
+    // REN-20 : résolution dynamique (`renderer::DynamicResolution`) : l'échelle de rendu suit le temps GPU de l'image (minuteries
+    // GPU, `Capabilities::timestampQueries` ; sans elles, un avertissement et le temps de l'image mesuré sur le CPU : le delta réel
+    // borné en fenêtre ; EXCEPTION, sans fenêtre ou en capture, le pas fixe de `frame` (étape 1), pour que les captures restent
+    // identiques d'une exécution à l'autre : l'échelle n'y suit donc pas la charge). Réglages donnés : allumée avec eux ; nullopt : éteinte, l'échelle de `setUpscaler` revient. --dynamic-resolution l'emporte (seul le
+    // budget vient de l'option). kInvalidArgument : réglages refusés par `DynamicResolution::validate`.
+    core::Result<> setDynamicResolution(std::optional<renderer::DynamicResolutionSettings> settings);
+    const renderer::DynamicResolution *dynamicResolution() const noexcept; // nul tant qu'elle n'a pas été allumée
+
     // M10 L6 : éclairage global par sondes (REN-15, `renderer::GiFeature`). Créé et enregistré au premier appel, hors d'une image,
     // ALLUMÉ : sans grille d'irradiance (`GiFeature::setVolume`) ni sonde de reflet (`addReflectionProbe`), l'image ne change pas.
     // Placé avant les réflexions écran (refaites après lui, mêmes réglages, même état) pour qu'elles lisent ses sondes de reflet.
@@ -469,6 +534,21 @@ class Application
     // Matériau PBR avec les textures par défaut du chargeur de modèles ; récepteur d'ombres si `shadows`.
     core::Result<std::shared_ptr<renderer::PbrMaterial>> createMaterial(const renderer::PbrMaterialDesc &desc);
     renderer::Mesh *mesh(core::Handle<renderer::Mesh> handle) noexcept;
+    // G1295 : le maillage `handle` a pour programmes imposés les variantes réceptrices d'ombres compilées avec les définitions de
+    // la scène (`ShadowFeature::receiverProgramWith(scene().shaderDefines())`, la variante instanciée et, avec des lightmaps,
+    // celle de `scene().lightmapShaderDefines()`), comme les formes de l'API simple. Ces définitions changent pendant le jeu
+    // (éclairage global allumé ou éteint, sorties auxiliaires, ombres de contact...) : avant chaque rendu (étape 5, avant
+    // `beginFrame`), quand elles ont changé, l'application donne à chaque maillage suivi les variantes des définitions courantes ;
+    // sans cela, un programme compilé pour un plugin éteint lirait des liaisons que le groupe 0 de l'image ne fournit plus (refusé
+    // par Vulkan, liaison périmée lue sans erreur par OpenGL). Les programmes en place à l'inscription sont ceux que l'appelant
+    // déclare suivre (posez les variantes réceptrices AVANT l'appel ; un programme à vous posé avant l'inscription est donc suivi, et
+    // remplacé au prochain changement). Ensuite, seul le programme que l'application a posé (même objet ; ou la variante avec
+    // lightmap posée par `loadBakedLighting`) est remplacé : un programme posé depuis par d'autres (matériau, `Mesh::setProgram`)
+    // reste tel quel, même s'il est la variante des définitions courantes ; une nouvelle inscription reprend les programmes du
+    // moment. Les maillages retirés des ressources sont oubliés à l'image suivante. Sans `shadows` : rien n'est fait.
+    // Erreur : kNotFound (maillage inconnu) seulement. Une variante qui ne compile pas pour les maillages déjà suivis est journalisée
+    // (l'inscription continue) ; à l'image, elle fait échouer une seule image, puis n'est retentée qu'au changement suivant.
+    core::Result<> followSceneDefines(core::Handle<renderer::Mesh> handle);
     // Modèle animé (glTF), chargé par le chargeur de l'application (textures et programmes partagés) ; matériaux récepteurs
     // d'ombres si `shadows`. Le lecteur se pilote par `animatedModel(h)->play(...)`.
     core::Result<core::Handle<anim::AnimatedModel>> loadAnimatedModel(const std::filesystem::path &path);

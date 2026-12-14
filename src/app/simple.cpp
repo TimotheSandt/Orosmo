@@ -1251,6 +1251,30 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
     }
     giScene_ = nullptr;
     giReflections_.clear();
+    // REN-20 : before the first scene makes its shapes (the motion blur and the TAAU have them write how they move).
+    cameraBefore_ = {};
+    // Réglages et état de chaque effet qui existe déjà, allumé ou non (revue de #177) : `detach` les remet tels quels.
+    if (rd::DepthOfFieldFeature *dof = app_->depthOfField(); dof != nullptr)
+    {
+        cameraBefore_.dof = dof->settings();
+        cameraBefore_.dofEnabled = dof->enabled();
+    }
+    if (rd::MotionBlurFeature *blur = app_->motionBlur(); blur != nullptr)
+    {
+        cameraBefore_.motionBlur = blur->settings();
+        cameraBefore_.motionBlurEnabled = blur->enabled();
+    }
+    if (const rd::DynamicResolution *dynamic = app_->dynamicResolution(); dynamic != nullptr)
+    {
+        cameraBefore_.dynamic = dynamic->settings();
+        cameraBefore_.dynamicEnabled = dynamic->enabled();
+    }
+    cameraBefore_.upscaler = app_->upscaler();
+    cameraBefore_.renderScale = app_->renderScale();
+    applyDepthOfField();
+    applyMotionBlur();
+    applyUpscaler();
+    applyDynamicResolution();
     applyReflections();
     applyTransparencyMode(); // M10 bis L5
     readDesyncOptions(); // API-32 : the debug delay of `desyncStart`, launch options only
@@ -1311,6 +1335,7 @@ orosmo::core::Result<> Game::attach(app::Application &application, const std::st
             app_->removeReflections();
         if (std::exchange(giAdded_, false)) // M10 L6 : as it was
             app_->removeGlobalIllumination();
+        restoreCameraEffects(); // REN-20 : as it was
         app_ = nullptr; // nothing was attached
         link->game = nullptr;
         return std::unexpected(added.error());
@@ -1528,8 +1553,177 @@ void Game::detach()
         giReflections_.clear();
         if (transparencyMode_ != TransparencyMode::Sorted) // M10 bis L5 : the renderer's default again
             app_->scene().setTransparencyMode(rd::TransparencyMode::kSorted);
+        restoreCameraEffects(); // REN-20 : the application's own again
     }
     app_ = nullptr;
+}
+
+// ── Camera effects and render scale (REN-20, A162 point 10) ──
+// Kept until `attach`, given to the application at once after ; the command line of the game wins (the application replaces
+// what is given by its options). Refused values : logged, nothing changes.
+
+Game &Game::setDepthOfField(float focusDistance, float aperture, float focalLength)
+{
+    if (auto checked = app::depthOfFieldSettings(focusDistance, aperture, focalLength); !checked)
+    {
+        LOG_WARNING("setDepthOfField: ", checked.error().message, " (nothing changed)");
+        return *this;
+    }
+    dofAsked_ = dofOn_ = true;
+    focusDistance_ = focusDistance;
+    aperture_ = aperture;
+    focalLength_ = focalLength;
+    applyDepthOfField();
+    return *this;
+}
+
+Game &Game::disableDepthOfField()
+{
+    dofAsked_ = true;
+    dofOn_ = false;
+    applyDepthOfField();
+    return *this;
+}
+
+void Game::applyDepthOfField()
+{
+    if (app_ == nullptr || !dofAsked_)
+        return;
+    std::optional<rd::DepthOfFieldSettings> settings;
+    if (dofOn_)
+        settings = app::depthOfFieldSettings(focusDistance_, aperture_, focalLength_).value_or(rd::DepthOfFieldSettings{});
+    if (auto set = app_->setDepthOfField(settings); !set)
+        LOG_WARNING("setDepthOfField: ", set.error().message, " (no depth of field)");
+}
+
+Game &Game::setMotionBlur(float intensity)
+{
+    if (auto checked = app::motionBlurSettings(intensity); !checked)
+    {
+        LOG_WARNING("setMotionBlur: ", checked.error().message, " (nothing changed)");
+        return *this;
+    }
+    motionBlurAsked_ = motionBlurOn_ = true;
+    motionBlurIntensity_ = intensity;
+    if (app_ != nullptr && app_->motionBlur() == nullptr)
+        LOG_WARNING("setMotionBlur: call it before run / attach (the shapes made so far do not write how they move)");
+    applyMotionBlur();
+    return *this;
+}
+
+Game &Game::disableMotionBlur()
+{
+    motionBlurAsked_ = true;
+    motionBlurOn_ = false;
+    applyMotionBlur();
+    return *this;
+}
+
+void Game::applyMotionBlur()
+{
+    if (app_ == nullptr || !motionBlurAsked_)
+        return;
+    std::optional<rd::MotionBlurSettings> settings;
+    if (motionBlurOn_)
+        settings = app::motionBlurSettings(motionBlurIntensity_).value_or(rd::MotionBlurSettings{});
+    if (auto set = app_->setMotionBlur(settings); !set)
+        LOG_WARNING("setMotionBlur: ", set.error().message, " (no motion blur)");
+}
+
+Game &Game::setDynamicResolution(float targetFrameMs, float minScale)
+{
+    if (auto checked = app::dynamicResolutionSettings(targetFrameMs, minScale); !checked)
+    {
+        LOG_WARNING("setDynamicResolution: ", checked.error().message, " (nothing changed)");
+        return *this;
+    }
+    dynamicAsked_ = dynamicOn_ = true;
+    targetFrameMs_ = targetFrameMs;
+    minRenderScale_ = minScale;
+    applyDynamicResolution();
+    return *this;
+}
+
+Game &Game::disableDynamicResolution()
+{
+    dynamicAsked_ = true;
+    dynamicOn_ = false;
+    applyDynamicResolution();
+    return *this;
+}
+
+void Game::applyDynamicResolution()
+{
+    if (app_ == nullptr || !dynamicAsked_)
+        return;
+    std::optional<rd::DynamicResolutionSettings> settings;
+    if (dynamicOn_)
+        settings = app::dynamicResolutionSettings(targetFrameMs_, minRenderScale_).value_or(rd::DynamicResolutionSettings{});
+    if (auto set = app_->setDynamicResolution(settings); !set)
+        LOG_WARNING("setDynamicResolution: ", set.error().message, " (no dynamic resolution)");
+}
+
+Game &Game::setUpscaler(Upscaler upscaler, float renderScale)
+{
+    if (auto checked = app::checkRenderScale(renderScale); !checked)
+    {
+        LOG_WARNING("setUpscaler: ", checked.error().message, " (nothing changed)");
+        return *this;
+    }
+    if (upscaler == Upscaler::Taau && app_ != nullptr && app_->upscaler() != app::Upscaler::kTaau)
+        LOG_WARNING("setUpscaler: Upscaler::Taau : call it before run / attach (the shapes made so far do not write how they move)");
+    upscalerAsked_ = true;
+    upscaler_ = upscaler;
+    renderScale_ = renderScale;
+    applyUpscaler();
+    return *this;
+}
+
+void Game::applyUpscaler()
+{
+    if (app_ == nullptr || !upscalerAsked_)
+        return;
+    const app::Upscaler mode = upscaler_ == Upscaler::Fsr1 ? app::Upscaler::kFsr1 : upscaler_ == Upscaler::Taau ? app::Upscaler::kTaau : app::Upscaler::kBilinear;
+    if (auto set = app_->setUpscaler(mode, renderScale_); !set)
+        LOG_WARNING("setUpscaler: ", set.error().message);
+}
+
+// REN-20 : l'application comme avant `attach` : d'abord les réglages de chaque effet, puis son état allumé ou éteint ; un effet
+// que le jeu a créé est éteint.
+void Game::restoreCameraEffects()
+{
+    if (dofAsked_)
+    {
+        rd::DepthOfFieldFeature *dof = app_->depthOfField();
+        if (cameraBefore_.dof && dof != nullptr)
+        {
+            dof->settings() = *cameraBefore_.dof;
+            dof->setEnabled(cameraBefore_.dofEnabled);
+        }
+        else
+            (void)app_->setDepthOfField(std::nullopt);
+    }
+    if (motionBlurAsked_)
+    {
+        rd::MotionBlurFeature *blur = app_->motionBlur();
+        if (cameraBefore_.motionBlur && blur != nullptr)
+        {
+            blur->settings() = *cameraBefore_.motionBlur;
+            blur->setEnabled(cameraBefore_.motionBlurEnabled);
+        }
+        else
+            (void)app_->setMotionBlur(std::nullopt);
+    }
+    if (upscalerAsked_)
+        (void)app_->setUpscaler(cameraBefore_.upscaler, cameraBefore_.renderScale);
+    if (dynamicAsked_)
+    {
+        // Par l'application : l'échelle de `setUpscaler` revient quand elle s'éteint.
+        if (cameraBefore_.dynamic)
+            (void)app_->setDynamicResolution(cameraBefore_.dynamic);
+        if (!cameraBefore_.dynamicEnabled)
+            (void)app_->setDynamicResolution(std::nullopt);
+    }
 }
 
 Game &Game::setBloom(Bloom bloom)
@@ -2223,6 +2417,13 @@ orosmo::core::Handle<rd::Mesh> Game::buildShapeMesh(int kind, Vec3 size, const g
         if (instanced)
             made->setInstancedProgram(*instancedReceiver);
         made->setMaterialGroup(shadows->receiverGroup());
+        // G1295 : ces variantes suivent les définitions de la scène (éclairage global éteint ou rallumé pendant le jeu...).
+        if (auto followed = app_->followSceneDefines(*mesh); !followed)
+        {
+            fail("shadows: " + followed.error().message);
+            (void)app_->resources().meshes.remove(*mesh);
+            return {};
+        }
     }
     return *mesh;
 }
@@ -2964,6 +3165,22 @@ bool Scene::setDetails(Entity object, std::vector<DetailLevel> levels, bool shad
         }
         loaded.push_back({*handle, level.distance});
     }
+    // ANIM-07 : a level of an animated model plays its clips, by name and at the same time : its own clips of the same names
+    // (stretched to the same length), or the model's own, on a skeleton of the same bone names. Neither : refused here, not a
+    // level that would stand still when drawn.
+    if (isModel)
+        if (const orosmo::anim::AnimatedModel *base = app().animatedModel(owned_->models.at(keyOf(object))); base != nullptr && !base->clips().empty())
+            for (std::size_t i = 0; i < loaded.size(); ++i)
+                if (orosmo::anim::AnimatedModel *level = app().animatedModel(loaded[i].model); level != nullptr)
+                    if (auto shared = level->useClipsOf(*base); !shared)
+                    {
+                        for (const Owned::Level &made : loaded)
+                            (void)app().resources().animatedModels.remove(made.model);
+                        const std::string &file = levels[i].mesh.file;
+                        LOG_WARNING(std::string(call) + ": level " + std::to_string(i + 1) + (file.empty() ? std::string() : " (" + file + ")") +
+                                    " is refused, it cannot play the animations of the model: " + shared.error().message);
+                        return false;
+                    }
 
     Owned::Details &details = owned_->details[keyOf(object)];
     details.entity = object;

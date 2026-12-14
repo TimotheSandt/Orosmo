@@ -96,6 +96,7 @@ struct SceneRenderStats
     std::uint32_t shadowCasters = 0; // casters inscrits par le système (une entité `kInstanced` compte pour un)
     std::uint32_t instancedCasters = 0; // API-26 : entités `kInstanced` dont l'ombre est dessinée par instances
     std::uint32_t crowdCasters = 0;     // M10 L8c : membres de foules qui projettent (compris dans `shadowCasters`)
+    std::uint32_t crowdLodAgents = 0;   // ANIM-07 : membres de foules dessinés par un niveau de détail réduit (`setCrowdLod`)
     // API-40 : entités visibles qui brillent, vues par le dernier `update` : lueur propre (`glow`, `kSingle`) ou modèle dont un
     // matériau émet (sans lueur qui le remplace). Lu par le bloom automatique de l'application (`Application::setBloom`).
     std::uint32_t glowing = 0;
@@ -104,6 +105,14 @@ struct SceneRenderStats
     std::uint32_t emissiveLights = 0;
     std::uint32_t emissiveReduced = 0;
     std::uint32_t emissiveDropped = 0;
+};
+
+// ANIM-07 : un niveau de détail d'une foule (`SceneRenderSystem::setCrowdLod`) : un autre modèle de la réserve, montré à partir de
+// `distance` mètres de la caméra.
+struct CrowdLodLevel
+{
+    core::Handle<anim::AnimatedModel> model{};
+    float distance = 0.0f;
 };
 
 class SceneRenderSystem
@@ -151,6 +160,18 @@ class SceneRenderSystem
     // (ou la retire : un modèle partagé ne garde pas celle d'une autre entité). `clearModelLightmaps` les oublie toutes.
     void setModelLightmaps(scene::Entity entity, core::Handle<anim::AnimatedModel> model, std::vector<std::uint32_t> objects);
     void clearModelLightmaps() noexcept;
+    // ANIM-07 : niveaux de détail des foules. Au `draw`, un membre `kCrowd` du modèle `model` à `levels[i].distance` mètres ou plus
+    // de la caméra (et moins que le niveau suivant) est dessiné par la foule de `levels[i].model` (son `CrowdRenderer`, son ombre),
+    // avec le clip de même nom, au même temps ; il revient au niveau plus détaillé 5 % en deçà de la distance (pas d'oscillation).
+    // Chaque niveau devient un niveau de `model` (`AnimatedModel::useClipsOf` : ses clips de mêmes noms, étirés à la même durée,
+    // ou ceux de `model` sur un squelette aux mêmes noms d'os). `{}` les retire. Erreurs (rien ne change : tous les niveaux sont
+    // préparés par `AnimatedModel::prepareClipsOf` avant d'en changer un) : kNotFound (poignée périmée), kInvalidArgument
+    // (distances non finies ou non croissantes, modèle donné deux fois, niveau qui ne peut pas jouer les clips de `model` : message
+    // de `useClipsOf` ; niveau dont les clips devraient être étirés alors qu'il sert déjà à une autre foule, comme niveau ou comme
+    // modèle : ses clips ne tomberaient plus au même temps pour elle). Un niveau retiré de la réserve retire les niveaux de
+    // `model`. Un clip reçu après cet appel, par `model` ou par le niveau, est cherché par nom sur le niveau (la foule d'un modèle
+    // qui a reçu des clips est refaite) ; s'il n'y est pas, le membre qui le joue reste dessiné par `model`.
+    core::Result<> setCrowdLod(core::Handle<anim::AnimatedModel> model, std::vector<CrowdLodLevel> levels);
     std::span<const std::uint32_t> modelLightmaps(scene::Entity entity) const noexcept; // vide : aucune
     // M10 L7c-7 : lumières de la scène pour la cuisson des lightmaps, lues des composants (`LightComponent`, transformations monde à
     // jour), dans leur ordre : une `LightmapLight` par lumière allumée et cuite (Mixed ou Baked, `sourceRadius` et `sourceAngle`

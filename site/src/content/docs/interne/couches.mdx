@@ -119,7 +119,7 @@ tools/                            compilateur .cui, outil orosmo, SDK, contrôle
 | `make check-layers` | `tools/check_layers.py --strict` | Un `#include` vers un module de niveau supérieur (règles de `tools/layers.json`). |
 | `make check-api` | `tools/check_api_isolation.py --strict` | `gl*`, `GL_*`, `Vk*`, `vk*`, `VK_*`, `MTL*`, `glfw*`, `<vulkan/…>`, `<GL/…>`, `<windows.h>`… hors de `src/rhi/`, `src/platform/` et `include/orosmo/platform/`. |
 | `make check-headers` | `tools/check_headers.py --strict` | Un en-tête public qui ne se compile pas seul, ou un en-tête léger (`orosmo/game.hpp`) qui tire un fichier interdit. |
-| `make check-repo` | `tools/check-repo.sh` | Binaire suivi, collision de casse, fin de ligne CRLF. |
+| `make check-repo` | `tools/check-repo.sh` | Binaire suivi, collision de casse, fin de ligne CRLF, marqueur de conflit de fusion (`<<<<<<<`, `>>>>>>>`). |
 | `make check-determinism` | `tools/check_deterministic_math.py` | Horloge, `rand()` ou fonction transcendante dans le code rejoué (`src/sim`, `src/scene`, scénario de la démo). |
 | `make check-game-static` | `tools/check_game_static.py` | État dans une bibliothèque de jeu (variable globale modifiable, `static`, `thread_local`), lu sur le binaire. |
 
