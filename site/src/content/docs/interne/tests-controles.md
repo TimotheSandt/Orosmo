@@ -79,7 +79,11 @@ Lance `check-repo` (binaires suivis, collisions de casse, CRLF), `check-layers` 
 (isolation des API graphiques) et `check-headers` (chaque en-tête public se compile seul). Détail :
 [Couches et modules](/interne/couches/#contrôles-automatiques).
 
-Formatage : `sh tools/format_sources.sh` (clang-format requis).
+Formatage : `sh tools/format_sources.sh` formate tout `include/`, `src/` et `tests/` (clang-format requis) ;
+`sh tools/format_sources.sh --check [--base <rev>] [fichiers]` vérifie sans rien écrire (code 1 si un fichier est à formater,
+2 si clang-format manque). Avec `--base <rev>`, seules les lignes changées depuis `<rev>` comptent : l'arbre n'est pas encore
+formaté en entier (420 fichiers sur 603 diffèrent de `clang-format` 19 le 2026-12-13), et une modification d'une ligne ne doit
+pas imposer de reformater tout le fichier. Pour corriger seulement ces lignes : `git clang-format <rev>`.
 
 ## Images de référence
 
@@ -122,6 +126,7 @@ Markdown de `docs/` (hors `docs/BASELINE/`) ou le Markdown de la racine ne lance
 
 | Tâche | Contenu |
 | --- | --- |
+| Format | clang-format 19 (paquet d'Ubuntu) sur les lignes C++ changées par la PR (ou par le dernier commit poussé sur `dev`) : `sh tools/format_sources.sh --check --base HEAD^1`. Une ligne changée mal formatée rend le run rouge ; pas un contrôle requis. |
 | Linux x64 (build, checks, capture) | `make check`, build debug `-Werror`, `make cui-test`, capture et comparaison à la référence, capture sans fenêtre identique à la capture fenêtrée, tests Python, `make demo-capture`, `make e2e-init` (paquet avec `deps/` extrait en lecture seule, `orosmo init`, compilation sans vcpkg, lancement). |
 | Linux x64 (tests build), puis (tests, …) | L'exécutable des tests (release) est compilé **une fois**, publié en artefact, puis lancé en cinq parties parallèles (Mesa llvmpipe et lavapipe sous Xvfb) ; la tâche « Linux x64 (build, tests, checks, capture) » n'est verte que si tout l'est. |
 | Linux x64 ASan + UBSan | Même schéma : une compilation sous sanitizers, les mêmes cinq parties ; « Linux x64 (ASan + UBSan tests) » agrège. |
