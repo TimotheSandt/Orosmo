@@ -26,6 +26,10 @@
         "shadow.offset": 3,
         "control.size": 18,
         "scrollbar.size": 6,
+        "scroll.stepLines": 3,
+        "textField.minChars": 10,
+        "tooltip.offsetX": 12,
+        "tooltip.offsetY": 18,
         "color.danger": "#c0392b",
         "color.onDanger": "#ffffff"
     },

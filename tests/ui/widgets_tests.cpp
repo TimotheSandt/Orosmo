@@ -2,6 +2,7 @@
 // tabulation, liste déroulante, champs de texte, onglets, sections, infobulles ; événements nommés (onClick, onChange, onHover,
 // onFocus) et registre d'actions ; écritures différées (visibles après `update`) ; état visuel lu dans le thème. Sans GPU.
 #include "ui/ui_harness.hpp"
+#include "renderer/repo_paths.hpp"
 
 #include <orosmo/ui/color.hpp>
 #include <functional>
@@ -587,5 +588,133 @@ TEST_SUITE("ui/widgets")
         CHECK(label.text() == "FPS 144");
         h.frame();
         CHECK(label.measured().x == doctest::Approx(100)); // taille fixe du test
+    }
+
+    TEST_CASE("theme tokens drive TextField min width, Plot size and tooltip offset; omitting them keeps the defaults (UI-07, G111)")
+    {
+        auto themeWith = [](const std::string &extraTokens)
+        {
+            std::string json = tests::kTestTheme;
+            const std::size_t pos = json.find("\"tip\": \"#000000\"");
+            REQUIRE(pos != std::string::npos);
+            json.insert(pos + 16, ", " + extraTokens);
+            auto parsed = ui::Theme::parse(json, {}, "custom");
+            INFO((parsed ? std::string() : parsed.error().message));
+            REQUIRE(parsed.has_value());
+            return std::move(*parsed);
+        };
+
+        // TextField : largeur minimale = 10 caractères par défaut (50 px + 2 x 2 de marge = 54), puis guidée par textField.minChars.
+        {
+            UiHarness h;
+            std::string value;
+            auto root = std::make_unique<ui::Overlay>();
+            auto &field = root->emplace<ui::TextField>(ui::Binding<std::string>::ref(value));
+            field.setAlign(ui::Align::kStart, ui::Align::kStart);
+            h.ui.setRoot(std::move(root));
+            h.frame();
+            CHECK(field.rect().size.x == doctest::Approx(54.0f)); // 10 x 5 + 2 x 2
+
+            h.ui.themes().set(themeWith("\"textField.minChars\": 16"));
+            h.frame();
+            CHECK(field.rect().size.x == doctest::Approx(84.0f)); // 16 x 5 + 4
+
+            h.ui.themes().set(themeWith("\"textField.minChars\": 4"));
+            h.frame();
+            CHECK(field.rect().size.x == doctest::Approx(24.0f)); // 4 x 5 + 4
+
+            h.ui.themes().set(themeWith("\"textField.minChars\": -3"));
+            h.frame();
+            CHECK(field.rect().size.x == doctest::Approx(4.0f)); // borné à 0 caractère + marge
+
+            h.ui.themes().set(themeWith("\"textField.minChars\": \"#ff0000\""));
+            h.frame();
+            CHECK(field.rect().size.x == doctest::Approx(54.0f)); // mauvais type -> défaut
+        }
+
+        // Plot : taille par défaut = (style.width * 6, style.width * 3) si absents, puis guidée par plot.width et plot.height.
+        {
+            UiHarness h;
+            std::vector<float> values{1.0f, 2.0f};
+            auto root = std::make_unique<ui::Overlay>();
+            auto &plot = root->emplace<ui::Plot>([&] { return values; });
+            plot.setAlign(ui::Align::kStart, ui::Align::kStart);
+            h.ui.setRoot(std::move(root));
+            h.frame();
+            CHECK(plot.rect().size.x == doctest::Approx(60.0f)); // width=10 -> 10 * 6
+            CHECK(plot.rect().size.y == doctest::Approx(30.0f)); // width=10 -> 10 * 3
+
+            h.ui.themes().set(themeWith("\"plot.width\": 150, \"plot.height\": 80"));
+            h.frame();
+            CHECK(plot.rect().size.x == doctest::Approx(150.0f));
+            CHECK(plot.rect().size.y == doctest::Approx(80.0f));
+
+            h.ui.themes().set(themeWith("\"plot.width\": 140"));
+            h.frame();
+            CHECK(plot.rect().size.x == doctest::Approx(140.0f));
+            CHECK(plot.rect().size.y == doctest::Approx(30.0f)); // hauteur gardée au défaut
+
+            const auto themes = tests::repoRoot(__FILE__) / "res" / "themes";
+            auto dark = ui::Theme::load(themes / "dark.json");
+            REQUIRE(dark.has_value());
+            h.ui.themes().set(std::move(*dark));
+            h.frame();
+            // base.json ne déclare pas plot.width / plot.height : 18 * 6 = 108 et 18 * 3 = 54 (control.size), padding =
+            // space.small = 4.
+            CHECK(plot.rect().size.x == doctest::Approx(108.0f + 8.0f));
+            CHECK(plot.rect().size.y == doctest::Approx(54.0f + 8.0f));
+
+            // Un thème livré étendu avec un autre control.size : la taille du Plot suit (24 * 6, 24 * 3).
+            auto bigger = ui::Theme::parse(R"({"name": "bigger", "extends": "dark.json", "tokens": {"control.size": 24}})", themes,
+                                           "bigger");
+            INFO((bigger ? std::string() : bigger.error().message));
+            REQUIRE(bigger.has_value());
+            h.ui.themes().set(std::move(*bigger));
+            h.frame();
+            CHECK(plot.rect().size.x == doctest::Approx(144.0f + 8.0f));
+            CHECK(plot.rect().size.y == doctest::Approx(72.0f + 8.0f));
+
+            // La largeur de style du Plot seule (widgets.plot.width) : la taille suit aussi (20 * 6, 20 * 3).
+            auto plotWidth = ui::Theme::parse(R"({"name": "plotWidth", "extends": "dark.json", "widgets": {"plot": {"width": 20}}})",
+                                              themes, "plotWidth");
+            INFO((plotWidth ? std::string() : plotWidth.error().message));
+            REQUIRE(plotWidth.has_value());
+            h.ui.themes().set(std::move(*plotWidth));
+            h.frame();
+            CHECK(plot.rect().size.x == doctest::Approx(120.0f + 8.0f));
+            CHECK(plot.rect().size.y == doctest::Approx(60.0f + 8.0f));
+        }
+
+        // Infobulle : décalage (12, 18) par défaut, puis guidé par tooltip.offsetX et tooltip.offsetY.
+        {
+            UiHarness h;
+            auto b = std::make_unique<ui::Button>("?");
+            b->setTooltip("help");
+            place(h, std::move(b), {100, 100});
+            h.ui.setTooltipDelay(0.5f);
+            h.moveTo({50, 40});
+            h.wait(0.6f);
+            REQUIRE(h.ui.visibleTooltip() == "help");
+
+            const auto tooltipRect = [&]
+            {
+                rd::DrawList list;
+                h.ui.draw(list);
+                const auto rects = rectsOf(list);
+                REQUIRE(rects.size() >= 2);
+                return rects.back(); // l'infobulle est dessinée en dernier
+            };
+
+            CHECK(tooltipRect().position.x == doctest::Approx(50.0f + 12.0f));
+            CHECK(tooltipRect().position.y == doctest::Approx(40.0f + 18.0f));
+
+            h.ui.themes().set(themeWith("\"tooltip.offsetX\": 24, \"tooltip.offsetY\": 6"));
+            CHECK(tooltipRect().position.x == doctest::Approx(50.0f + 24.0f));
+            CHECK(tooltipRect().position.y == doctest::Approx(40.0f + 6.0f));
+
+            h.ui.themes().set(themeWith("\"tooltip.offsetX\": -10, \"tooltip.offsetY\": -20"));
+            CHECK(tooltipRect().position.x == doctest::Approx(50.0f - 10.0f));
+            CHECK(tooltipRect().position.y == doctest::Approx(40.0f - 20.0f));
+        }
     }
 }

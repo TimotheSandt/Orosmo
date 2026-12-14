@@ -331,4 +331,48 @@ TEST_SUITE("ui/theme")
         CHECK(theme.style("button", ui::WidgetState::kNormal).fontSize > 0.0f);
         CHECK(theme.style("anything", ui::WidgetState::kNormal).foreground.a > 0.0f);
     }
+
+    TEST_CASE("numberToken returns the token value or the fallback; shipped themes expose the UI-07 widget tokens, the Plot ones optional (G111)")
+    {
+        auto parsed = ui::Theme::parse(R"({
+            "name": "numbers",
+            "tokens": {
+                "color.primary": "#336699",
+                "base": 14,
+                "alias": "base"
+            }
+        })");
+        REQUIRE(parsed.has_value());
+        CHECK(parsed->numberToken("base", 1.0f) == doctest::Approx(14.0f));
+        CHECK(parsed->numberToken("alias", 1.0f) == doctest::Approx(14.0f));
+        CHECK(parsed->numberToken("missing", 7.5f) == doctest::Approx(7.5f));
+        CHECK(parsed->numberToken("color.primary", 9.0f) == doctest::Approx(9.0f));
+
+        // Thème de secours : aucun de ces jetons, les valeurs par défaut s'appliquent.
+        const ui::Theme fb = ui::Theme::fallback();
+        for (const char *name : {"textField.minChars", "plot.width", "plot.height", "scroll.stepLines", "tooltip.offsetX", "tooltip.offsetY"})
+        {
+            CAPTURE(name);
+            CHECK_FALSE(fb.token(name).has_value());
+            CHECK(fb.numberToken(name, 42.0f) == doctest::Approx(42.0f));
+        }
+
+        // Tous les thèmes livrés héritent des jetons de base.json avec les valeurs par défaut d'origine. Les jetons de Plot
+        // (plot.width / plot.height) sont optionnels et absents des thèmes livrés : la taille par défaut d'un Plot reste dérivée
+        // de style.width (style.width * 6 / * 3), donc d'une surcharge de control.size ou de widgets.plot.width.
+        const auto root = tests::repoRoot(__FILE__) / "res" / "themes";
+        for (const char *file : {"dark.json", "light.json", "framed.json", "hud.json", "argile.json"})
+        {
+            CAPTURE(file);
+            auto theme = ui::Theme::load(root / file);
+            INFO((theme ? std::string() : theme.error().message));
+            REQUIRE(theme.has_value());
+            CHECK(theme->numberToken("textField.minChars", 0.0f) == doctest::Approx(10.0f));
+            CHECK_FALSE(theme->token("plot.width").has_value());
+            CHECK_FALSE(theme->token("plot.height").has_value());
+            CHECK(theme->numberToken("scroll.stepLines", 0.0f) == doctest::Approx(3.0f));
+            CHECK(theme->numberToken("tooltip.offsetX", 0.0f) == doctest::Approx(12.0f));
+            CHECK(theme->numberToken("tooltip.offsetY", 0.0f) == doctest::Approx(18.0f));
+        }
+    }
 }
