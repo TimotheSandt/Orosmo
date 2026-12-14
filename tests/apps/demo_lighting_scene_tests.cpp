@@ -17,6 +17,7 @@
 #include <orosmo/renderer/render_graph.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 
+#include <glm/glm.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
@@ -74,6 +75,8 @@ struct Rendered
     bool gpuTimed = false;           // `Application::gpuTimingsActive()`
     bool timestamps = false;         // `Capabilities::timestampQueries` du périphérique
     std::vector<double> passMs;      // avec `gpuTimings` : dernier temps de chaque passe de `passes` (Profiler)
+    glm::vec3 cameraPosition{0.0f};  // caméra de l'application à la dernière image (caméra libre de la scène : G1297)
+    glm::vec3 cameraForward{0.0f};
 };
 
 bool hasPass(const Rendered &rendered, std::string_view prefix)
@@ -123,6 +126,8 @@ Rendered renderLighting(rhi::Backend backend, const demo::LightingSetup &setup, 
         rendered.passes = application->scene().renderGraph().executionOrder();
         rendered.gpuTimed = application->gpuTimingsActive();
         rendered.timestamps = application->device().capabilities().timestampQueries;
+        rendered.cameraPosition = application->camera().position();
+        rendered.cameraForward = application->camera().forward();
         if (gpuTimings)
         {
             for (const std::string &pass : rendered.passes)
@@ -233,6 +238,22 @@ TEST_SUITE("apps/demo-lighting")
 
 TEST_SUITE("apps/demo-lighting/gpu")
 {
+    TEST_CASE("M10bis-G1297 lighting scene: without input the camera keeps its start view")
+    {
+        REQUIRE_GPU_ALLOWED();
+        // La caméra libre (G1297) ne lit les entrées qu'avec une fenêtre : sans fenêtre (captures, cuisson, tests), les images
+        // gardent la vue de départ posée par `placeCamera` — celles d'avant la caméra libre, à l'octet.
+        const glm::vec3 kCameraPosition{0.0f, 1.9f, 4.9f};
+        const glm::vec3 kCameraLookAt{0.0f, 1.0f, -0.6f};
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            INFO(std::string(tests::backendName(backend)));
+            const Rendered rendered = renderLighting(backend, {}, 10);
+            CHECK(rendered.cameraPosition == kCameraPosition);
+            CHECK(rendered.cameraForward == glm::normalize(kCameraLookAt - kCameraPosition));
+        }
+    }
+
     TEST_CASE("M10-L9 lighting scene: each effect turned off alone changes the picture; reflections and GI off leave the graph")
     {
         REQUIRE_GPU_ALLOWED();
