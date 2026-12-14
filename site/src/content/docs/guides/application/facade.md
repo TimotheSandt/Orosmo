@@ -69,8 +69,9 @@ vues `.cui` de `src/` reconstruites par `make game` ; validation et `logs/log.lo
 ## Une image
 
 Ordre : événements, temps (delta borné, ou pas fixe sans fenêtre), jeu (`GameModule::update`), simulation (`advance`),
-`onUpdate`, interface, `onUi`, système de rendu (transformations, lecteurs d'animation, lumières, caméra active), dessins
-des composants, `onRender`, interface, présentation.
+`onUpdate`, interface, `onUi`, système de rendu (transformations, lecteurs d'animation, lumières, caméra active), programmes
+des maillages suivis remis sur les définitions de la scène (`followSceneDefines`), dessins des composants, `onRender`,
+interface, présentation.
 
 | Rappel | Signature | Usage |
 | --- | --- | --- |
