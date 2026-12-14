@@ -128,6 +128,18 @@ TEST_SUITE("app/simple")
         }
     }
 
+    TEST_CASE("M10bis perf report Game: a report asked by the settings given to the constructor is read by perfReport() "
+              "(review of PR #163)")
+    {
+        app::ApplicationSettings settings;
+        settings.perfReport = "from-settings.json";
+        Game game(settings);
+        CHECK(game.perfReport() == "from-settings.json"); // not empty : a report will be written
+        game.setPerfReport("");
+        CHECK(game.perfReport().empty());
+        CHECK(game.settings().perfReport.empty());
+    }
+
     TEST_CASE("M10bis perf report Game: an empty path removes the report ; a refused path (a folder, a parent folder that does "
               "not exist) is logged and keeps the previous setting")
     {

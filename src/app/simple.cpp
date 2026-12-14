@@ -671,6 +671,7 @@ struct Game::Smoothed
 Game::Game(app::ApplicationSettings settings, int argc, char **argv, GameBuild build)
     : settings_(std::move(settings)), argc_(argc), argv_(argv), build_(build), history_(std::make_unique<orosmo::ui::FrameHistory>())
 {
+    perfReport_ = settings_.perfReport.string(); // a report asked by the settings given here : `perfReport()` says so too
     smoothed_ = std::make_unique<Smoothed>();
     initAudio();
 #ifdef NDEBUG
