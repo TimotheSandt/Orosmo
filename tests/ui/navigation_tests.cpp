@@ -369,6 +369,266 @@ TEST_SUITE("UI-09 navigation")
             CHECK(rings[0].position == b[5]->rect().position - glm::vec2(3.0f));
         }
     }
+
+    TEST_CASE("UI-09 ScrollView scrolls minimally to reveal a focused widget at the bottom or top, and stays put when already visible")
+    {
+        UiHarness h;
+        useRingTheme(h);
+        auto root = std::make_unique<ui::Overlay>();
+        auto &view = root->emplace<ui::ScrollView>();
+        view.setAlign(ui::Align::kStart, ui::Align::kStart);
+        view.setWidth(ui::SizeSpec::fixed(100)).setHeight(ui::SizeSpec::fixed(50));
+        auto &box = view.emplace<ui::VBox>();
+        std::vector<ui::Button *> items;
+        for (int i = 0; i < 10; ++i)
+        {
+            items.push_back(&box.emplace<ui::Button>("item" + std::to_string(i))); // hauteur 14, espacement 4 -> pas de 18
+        }
+        h.ui.setRoot(std::move(root));
+        h.frame();
+        REQUIRE(view.maxScroll() == doctest::Approx(126.0f));
+
+        const auto insideView = [](const ui::Widget &w, const ui::ScrollView &sv)
+        {
+            const ui::Rect clip = sv.childClip();
+            return w.rect().position.y >= clip.position.y - 1.0e-3f && w.rect().end().y <= clip.end().y + 1.0e-3f;
+        };
+        const auto hasVisibleRing = [&](const rd::DrawList &list)
+        {
+            std::vector<ui::Rect> clips{{{0.0f, 0.0f}, h.viewport}};
+            for (const auto &cmd : list.commands)
+            {
+                if (const auto *push = std::get_if<rd::PushClip>(&cmd))
+                {
+                    const glm::vec2 lo = glm::max(clips.back().position, push->position);
+                    const glm::vec2 hi = glm::min(clips.back().end(), push->position + push->size);
+                    clips.push_back({lo, glm::max(hi - lo, glm::vec2(0.0f))});
+                }
+                else if (std::holds_alternative<rd::PopClip>(cmd) && clips.size() > 1)
+                {
+                    clips.pop_back();
+                }
+                else if (const auto *r = std::get_if<rd::DrawRect>(&cmd); r != nullptr && r->borderColor == glm::vec4(0, 1, 0, 1))
+                {
+                    const glm::vec2 lo = glm::max(clips.back().position, r->position);
+                    const glm::vec2 hi = glm::min(clips.back().end(), r->position + r->size);
+                    if (hi.x > lo.x && hi.y > lo.y)
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        // Déjà visibles (0..14, 18..32, 36..50 dans [0, 50]) : aucun défilement.
+        for (int i = 0; i < 3; ++i)
+        {
+            h.keys({ui::kKeyTab});
+            CHECK(h.ui.focused() == items[static_cast<std::size_t>(i)]);
+            CHECK(view.scroll() == 0.0f);
+        }
+
+        // Caché en bas (54..68) : défilement minimal de 18 px, widget entièrement dans la zone et anneau de focus visible.
+        h.keys({ui::kKeyTab});
+        CHECK(h.ui.focused() == items[3]);
+        CHECK(view.scroll() == doctest::Approx(18.0f));
+        CHECK(insideView(*items[3], view));
+        {
+            rd::DrawList list;
+            h.ui.draw(list);
+            CHECK(ringsOf(list).size() == 1);
+            CHECK(hasVisibleRing(list));
+        }
+
+        // Flèche Bas puis manette Bas : défilement minimal cran par cran.
+        h.keys({ui::kKeyDown});
+        CHECK(h.ui.focused() == items[4]);
+        CHECK(view.scroll() == doctest::Approx(36.0f));
+        CHECK(insideView(*items[4], view));
+
+        ui::GamepadNavigator nav;
+        pf::GamepadState pad;
+        pad.connected = true;
+        pad.setButton(pf::GamepadButton::kDpadDown, true);
+        padFrame(h, nav, &pad);
+        pad.setButton(pf::GamepadButton::kDpadDown, false);
+        padFrame(h, nav, &pad);
+        CHECK(h.ui.focused() == items[5]);
+        CHECK(view.scroll() == doctest::Approx(54.0f));
+        CHECK(insideView(*items[5], view));
+
+        // Retour vers des widgets déjà dans la fenêtre [54, 104] (items[4] et items[3]) : aucun défilement.
+        h.keys({ui::kKeyUp});
+        CHECK(h.ui.focused() == items[4]);
+        CHECK(view.scroll() == doctest::Approx(54.0f));
+        h.keys({ui::kKeyTab}, true);
+        CHECK(h.ui.focused() == items[3]);
+        CHECK(view.scroll() == doctest::Approx(54.0f));
+
+        // Retour vers le haut (items[2] était à -18..-4) : la vue remonte juste assez (36 px), puis jusqu'à la borne 0.
+        h.keys({ui::kKeyUp});
+        CHECK(h.ui.focused() == items[2]);
+        CHECK(view.scroll() == doctest::Approx(36.0f));
+        CHECK(insideView(*items[2], view));
+
+        pad.setButton(pf::GamepadButton::kLeftBumper, true);
+        padFrame(h, nav, &pad);
+        pad.setButton(pf::GamepadButton::kLeftBumper, false);
+        padFrame(h, nav, &pad);
+        pad.setButton(pf::GamepadButton::kLeftBumper, true);
+        padFrame(h, nav, &pad);
+        pad.setButton(pf::GamepadButton::kLeftBumper, false);
+        padFrame(h, nav, &pad);
+        CHECK(h.ui.focused() == items[0]);
+        CHECK(view.scroll() == doctest::Approx(0.0f));
+        CHECK(insideView(*items[0], view));
+
+        // Boucle Maj+Tab vers le dernier élément : borné à maxScroll.
+        h.keys({ui::kKeyTab}, true);
+        CHECK(h.ui.focused() == items[9]);
+        CHECK(view.scroll() == doctest::Approx(view.maxScroll()));
+        CHECK(insideView(*items[9], view));
+
+        // Molette et Maj+Tab dans la même image : le défilement fait par la molette (126 -> 96, trois lignes de 10 px), pas encore
+        // mis en page, compte. items[8] (contenu 144..158) dépasse alors en bas de [96, 146] : la vue descend à 108.
+        {
+            ui::InputFrame in = h.input();
+            in.mouse = {20.0f, 20.0f};
+            in.wheel = {0.0f, 1.0f};
+            in.keys = {ui::kKeyTab};
+            in.shift = true;
+            h.frame(in);
+        }
+        CHECK(h.ui.focused() == items[8]);
+        CHECK(view.scroll() == doctest::Approx(108.0f));
+        CHECK(insideView(*items[8], view));
+    }
+
+    TEST_CASE("UI-09 nested ScrollViews each scroll minimally to reveal the focused widget")
+    {
+        UiHarness h;
+        useRingTheme(h);
+        auto root = std::make_unique<ui::Overlay>();
+        auto &outer = root->emplace<ui::ScrollView>();
+        outer.setAlign(ui::Align::kStart, ui::Align::kStart);
+        outer.setWidth(ui::SizeSpec::fixed(120)).setHeight(ui::SizeSpec::fixed(60));
+        auto &outerBox = outer.emplace<ui::VBox>();
+        auto &topBtn = outerBox.emplace<ui::Button>("top");
+        topBtn.setHeight(ui::SizeSpec::fixed(50)); // [0, 50]
+        auto &inner = outerBox.emplace<ui::ScrollView>();
+        inner.setHeight(ui::SizeSpec::fixed(40)); // [54, 94] dans outer -> outer.maxScroll = 34
+        auto &innerBox = inner.emplace<ui::VBox>();
+        std::vector<ui::Button *> innerItems;
+        for (int i = 0; i < 5; ++i)
+        {
+            innerItems.push_back(&innerBox.emplace<ui::Button>("in" + std::to_string(i))); // 5 x 14 + 4 x 4 = 86 -> inner.maxScroll = 46
+        }
+        h.ui.setRoot(std::move(root));
+        h.frame();
+        REQUIRE(outer.maxScroll() == doctest::Approx(34.0f));
+        REQUIRE(inner.maxScroll() == doctest::Approx(46.0f));
+
+        h.keys({ui::kKeyTab});
+        CHECK(h.ui.focused() == &topBtn);
+        CHECK(outer.scroll() == 0.0f);
+        CHECK(inner.scroll() == 0.0f);
+
+        // in0 est déjà visible dans inner ([0, 14] dans [0, 40]), mais dépasse outer ([54, 68] dans [0, 60]) de 8 px seulement.
+        h.keys({ui::kKeyTab});
+        CHECK(h.ui.focused() == innerItems[0]);
+        CHECK(inner.scroll() == 0.0f);
+        CHECK(outer.scroll() == doctest::Approx(8.0f));
+        CHECK(innerItems[0]->rect().position.y >= inner.childClip().position.y - 1.0e-3f);
+        CHECK(innerItems[0]->rect().end().y <= inner.childClip().end().y + 1.0e-3f);
+        CHECK(innerItems[0]->rect().position.y >= outer.childClip().position.y - 1.0e-3f);
+        CHECK(innerItems[0]->rect().end().y <= outer.childClip().end().y + 1.0e-3f);
+
+        // in3 ([54, 68] dans inner) fait défiler inner à 28 et outer jusqu'à 34.
+        h.keys({ui::kKeyTab, ui::kKeyTab, ui::kKeyTab});
+        CHECK(h.ui.focused() == innerItems[3]);
+        CHECK(inner.scroll() == doctest::Approx(28.0f));
+        CHECK(outer.scroll() == doctest::Approx(34.0f));
+        CHECK(innerItems[3]->rect().position.y >= inner.childClip().position.y - 1.0e-3f);
+        CHECK(innerItems[3]->rect().end().y <= inner.childClip().end().y + 1.0e-3f);
+        CHECK(innerItems[3]->rect().position.y >= outer.childClip().position.y - 1.0e-3f);
+        CHECK(innerItems[3]->rect().end().y <= outer.childClip().end().y + 1.0e-3f);
+
+        // in2 est déjà visible dans les deux vues : aucun défilement.
+        h.keys({ui::kKeyUp});
+        CHECK(h.ui.focused() == innerItems[2]);
+        CHECK(inner.scroll() == doctest::Approx(28.0f));
+        CHECK(outer.scroll() == doctest::Approx(34.0f));
+
+        // Remonter à in0 fait défiler inner à 0 ; in0 ([20, 34]) étant déjà dans outer ([0, 60]), outer ne bouge pas.
+        h.keys({ui::kKeyUp, ui::kKeyUp});
+        CHECK(h.ui.focused() == innerItems[0]);
+        CHECK(inner.scroll() == doctest::Approx(0.0f));
+        CHECK(outer.scroll() == doctest::Approx(34.0f));
+
+        // Remonter à topBtn fait défiler outer à 0 sans toucher à inner.
+        h.keys({ui::kKeyTab}, true);
+        CHECK(h.ui.focused() == &topBtn);
+        CHECK(outer.scroll() == doctest::Approx(0.0f));
+    }
+
+    TEST_CASE("UI-09 a widget taller than a ScrollView aligns its top on keyboard focus unless it already covers the view; mouse click does not scroll")
+    {
+        UiHarness h;
+        useRingTheme(h);
+        auto root = std::make_unique<ui::Overlay>();
+        auto &view = root->emplace<ui::ScrollView>();
+        view.setAlign(ui::Align::kStart, ui::Align::kStart);
+        view.setWidth(ui::SizeSpec::fixed(100)).setHeight(ui::SizeSpec::fixed(50));
+        auto &box = view.emplace<ui::VBox>();
+        auto &small = box.emplace<ui::Button>("small"); // [0, 14]
+        auto &tall = box.emplace<ui::Button>("tall");   // [18, 98], plus grand que la vue (80 > 50)
+        tall.setHeight(ui::SizeSpec::fixed(80));
+        auto &after = box.emplace<ui::Button>("after"); // [102, 116]
+        h.ui.setRoot(std::move(root));
+        h.frame();
+        REQUIRE(view.maxScroll() == doctest::Approx(66.0f));
+
+        h.keys({ui::kKeyTab});
+        REQUIRE(h.ui.focused() == &small);
+        CHECK(view.scroll() == 0.0f);
+
+        // En venant du haut : le haut de `tall` s'aligne sur le haut de la vue.
+        h.keys({ui::kKeyTab});
+        CHECK(h.ui.focused() == &tall);
+        CHECK(view.scroll() == doctest::Approx(18.0f));
+        CHECK(tall.rect().position.y == doctest::Approx(view.childClip().position.y));
+
+        h.keys({ui::kKeyTab});
+        CHECK(h.ui.focused() == &after);
+        CHECK(view.scroll() == doctest::Approx(66.0f));
+
+        // En venant du bas : le haut de `tall` s'aligne aussi sur le haut de la vue.
+        h.keys({ui::kKeyTab}, true);
+        CHECK(h.ui.focused() == &tall);
+        CHECK(view.scroll() == doctest::Approx(18.0f));
+        CHECK(tall.rect().position.y == doctest::Approx(view.childClip().position.y));
+
+        // `tall` couvre déjà toute la vue (défilement 30 : [-12, 68] autour de [0, 50]) : le focus clavier ne la recadre pas.
+        h.ui.focus(&small); // focus donné par programme : aucun défilement
+        view.setScroll(30.0f);
+        h.frame();
+        h.keys({ui::kKeyTab});
+        CHECK(h.ui.focused() == &tall);
+        CHECK(view.scroll() == doctest::Approx(30.0f));
+
+        // Un clic souris sur un widget partiellement coupé lui donne le focus sans faire défiler la vue.
+        view.setScroll(10.0f); // `small` à [-10, 4], `tall` à [8, 88]
+        h.frame();
+        h.click({20.0f, 2.0f});
+        CHECK(h.ui.focused() == &small);
+        CHECK_FALSE(h.ui.focusVisible());
+        CHECK(view.scroll() == doctest::Approx(10.0f));
+        h.click({20.0f, 30.0f});
+        CHECK(h.ui.focused() == &tall);
+        CHECK_FALSE(h.ui.focusVisible());
+        CHECK(view.scroll() == doctest::Approx(10.0f));
+    }
 }
 
 TEST_SUITE("UI-09 navigation (revue de la PR #18)")
