@@ -119,6 +119,12 @@ rd::GlowLightStats stats = rd::glowLights(sources, rd::kDefaultGlowLightBudget, 
   émission × facteur de forme. Une carte d'émission compte par sa couleur moyenne (`Texture::average`, formats RGBA8).
 - **Pas d'auto-éclairage** : chaque lumière de surface n'éclaire que devant elle et est posée un peu devant la face qu'elle
   remplace ; l'objet est donc derrière toutes ses lumières. Ces lumières ne projettent pas d'ombre.
+- **Dans l'ombre des autres lumières** : les ombres du soleil ou d'une lampe n'arrêtent pas la lumière d'un objet lumineux.
+  L'ombre que le soleil donne de l'objet, sur le sol à côté de lui, reçoit donc sa lumière, autant que s'il n'y avait pas de
+  soleil ; elle s'ajoute aussi au sol au soleil. Cette ombre reste visible tant que l'objet éclaire moins que le soleil à cet
+  endroit, comme en vrai : il ne lui manque que le soleil. Dans la démo (`--scene lighting`), le cube orange fait passer le sol
+  de son ombre d'une luminance de 44 à 94 (sur 255), le sol au soleil juste à côté de 133 à 163. Pour qu'elle s'efface, il faut
+  une lueur plus forte que le soleil (`Glow` : force) ou un soleil plus faible.
 - **Budget** : `glowLights` donne d'abord une lumière à chaque objet, du plus puissant au moins puissant, puis leur forme
   complète si le budget le permet, sinon une ponctuelle ; au-delà, plus rien (`GlowLightStats::reduced`, `dropped`).
   `SceneRenderSystem::setEmissiveLightBudget` règle ce budget (32 par défaut).
@@ -216,7 +222,8 @@ apps/demo/bin/debug/main --lighting forwardplus --lights 1000
 - Lumières de surface : ombre approchée (projecteur au centre), disque intégré comme un polygone de 16 côtés, reflets des
   matériaux simples approchés, coût non mesuré (G910 à G915).
 - Objets lumineux : lumières sans ombre, maillages quelconques approchés par une ponctuelle, motif d'une carte d'émission
-  perdu, budget de 32 lumières (G930 à G934).
+  perdu, budget de 32 lumières (G930 à G934) ; l'ombre que leur donnent les autres lumières reste visible si leur lueur est
+  plus faible que ces lumières (comportement juste, G1301).
 - Pas d'éclairage précalculé (lightmaps).
 - En forward+ : un seul `LightManager` par image, et les dessins externes (`drawCustom`, objets instanciés) ne passent pas
   par la pré-passe et lisent toutes les lumières.
