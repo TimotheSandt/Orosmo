@@ -45,8 +45,8 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | K. Voxels et ray tracing | 5 | 1 | 0 | 4 | |
 | L. Outils, qualité, construction | 11 | 6 | 3 | 0 | 2 archivés |
 | M. Modules et addons | 9 | 0 | 0 | 9 | |
-| N. Site et déploiement | 5 | 4 | 0 | 1 | |
-| Total | 174 | 98 | 25 | 33 | 11 archivés, 7 hors moteur |
+| N. Site et déploiement | 5 | 3 | 1 | 1 | |
+| Total | 174 | 97 | 26 | 33 | 11 archivés, 7 hors moteur |
 
 ## Jalons livrés
 
@@ -102,6 +102,7 @@ Chaque ligne cite l'identifiant de la checklist.
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
 - Interface : thèmes avec des tailles encore en dur dans certains widgets (UI-07), rendu économe sans cache par couche (UI-13).
 - Outils (TOOL-03, TEST, DOC-01, BLD-01, BLD-02) : le parcours est vérifié sous Linux seulement.
+- Site (WEB-03) : l'image Docker n'est construite en CI que pour les PR qui touchent ce qu'elle contient ; lecture du critère « chaque PR » posée à l'auteur (A163).
 
 ## Absent
 
@@ -138,7 +139,7 @@ Deux critères sont amendés : REN-11 accepte les définitions de préprocesseur
 
 ## Ce site
 
-Le site est le jalon M14 (WEB-01, WEB-02, WEB-03 et WEB-04 Fait). Il est construit en CI à chaque PR qui touche
+Le site est le jalon M14 (WEB-01, WEB-02 et WEB-04 Fait ; WEB-03 Partiel en attente de A163). Il est construit en CI à chaque PR qui touche
 `site/`, sans rien publier ; chaque fusion dans `main` est publiée par Cloudflare Pages, côté Cloudflare
 (`.github/workflows/site.yml`, `site/astro.config.mjs`, [procédure](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/DEPLOIEMENT_SITE.md)).
 L'ancienne voie, une image Docker poussée sur GHCR à chaque tag, n'est plus utilisée (A74 remplacée, G203 et G204 fermés).
