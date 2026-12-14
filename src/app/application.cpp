@@ -837,8 +837,11 @@ struct Application::Impl
     {
         if (shadows == nullptr || followers.empty())
             return {};
+        // Maillages retirés des ressources : oubliés à chaque appel, même sans nouvelle révision (revue de la PR #170 : sinon leurs
+        // entrées s'accumulaient entre deux changements de définitions, et chaque inscription les parcourait).
+        std::erase_if(followers, [this](const Follower &f) { return resources.meshes.get(f.mesh) == nullptr; });
         const std::uint64_t revision = scene->revision();
-        if (revision == followedRevision)
+        if (followers.empty() || revision == followedRevision)
             return {};
         auto plain = shadows->receiverProgramWith(scene->shaderDefines());
         auto instanced = plain ? shadows->receiverProgramWith(scene->shaderDefines(), true) : plain;
@@ -853,7 +856,6 @@ struct Application::Impl
                 return makeError(made.error().code, "scene defines changed: shadow receiver lightmap variant: " + made.error().message);
             lit = *made;
         }
-        std::erase_if(followers, [this](const Follower &f) { return resources.meshes.get(f.mesh) == nullptr; });
         // Un programme est à nous s'il est celui que l'application a posé, ou déjà celui des définitions courantes (variante avec
         // lightmap posée par `applySceneLightmaps` depuis la dernière synchronisation) ; sinon, quelqu'un d'autre l'a choisi.
         const auto follow = [](const std::shared_ptr<renderer::ShaderProgram> &current, std::weak_ptr<renderer::ShaderProgram> &mine,
