@@ -181,3 +181,9 @@ exécutions entrelacées, médiane des trois ; pour chaque backend, chaque confi
 | OpenGL | 4.6 profil core, Mesa 26.1.6 |
 | Compilateur | g++ 13.3.0, `-O3 -DNDEBUG` |
 | Charge pendant la mesure | **GPU et CPU partagés** : d'autres agents compilaient (charge moyenne 20 à 26 sur 6 cœurs visibles) et lançaient leurs tests GPU ; valeurs indicatives (G1127) |
+
+## Références relues après M10 bis (A162 points 29 et 30, 2026-12-13)
+
+- `reference/ui-opengl-mixed-1280x720.png` est **supprimée** (G1245, accord de l'auteur) : ajoutée le 2026-11-21 avec
+  `scene-opengl-mixed-1280x720.png`, elle n'était lue par aucun script et ne correspondait plus à l'interface (15 % des pixels
+  au-delà de la tolérance depuis le panneau de performances du 2026-11-22).
