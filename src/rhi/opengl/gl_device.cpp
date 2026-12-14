@@ -1418,19 +1418,36 @@ std::array<std::bitset<kFlatBindingCount>, 4> programReads(GLuint program)
     glGetProgramInterfaceiv(program, GL_UNIFORM, GL_ACTIVE_RESOURCES, &uniforms);
     for (GLint i = 0; i < uniforms; ++i)
     {
-        const GLenum properties[] = {GL_TYPE, GL_ARRAY_SIZE, GL_LOCATION, GL_BLOCK_INDEX};
-        GLint values[4] = {0, 0, -1, -1};
-        glGetProgramResourceiv(program, GL_UNIFORM, static_cast<GLuint>(i), 4, properties, 4, nullptr, values);
+        const GLenum properties[] = {GL_TYPE, GL_ARRAY_SIZE, GL_LOCATION, GL_BLOCK_INDEX, GL_NAME_LENGTH};
+        GLint values[5] = {0, 0, -1, -1, 0};
+        glGetProgramResourceiv(program, GL_UNIFORM, static_cast<GLuint>(i), 5, properties, 5, nullptr, values);
         const GLint type = values[0];
         const bool image = type >= GL_IMAGE_1D && type <= GL_UNSIGNED_INT_IMAGE_2D_MULTISAMPLE_ARRAY;
         if (values[3] != -1 || values[2] < 0 || (!image && !isSamplerType(type)))
         {
             continue; // membre d'un bloc, ou pas un type opaque lié par emplacement
         }
+        // Tableau : OpenGL ne garantit pas des emplacements consécutifs pour ses éléments (revue de la PR #170) ; celui de chaque
+        // élément après le premier est demandé par son nom (« t[1] »...), à partir du nom de la ressource (« t[0] »).
+        std::string base;
+        if (values[1] > 1 && values[4] > 1)
+        {
+            std::string name(static_cast<std::size_t>(values[4]), '\0');
+            GLsizei written = 0;
+            glGetProgramResourceName(program, GL_UNIFORM, static_cast<GLuint>(i), values[4], &written, name.data());
+            name.resize(static_cast<std::size_t>(std::max<GLsizei>(written, 0)));
+            base = name.ends_with("[0]") ? name.substr(0, name.size() - 3) : name;
+        }
         for (GLint element = 0; element < std::max(values[1], 1); ++element)
         {
+            const GLint location =
+                element == 0 ? values[2] : glGetUniformLocation(program, (base + "[" + std::to_string(element) + "]").c_str());
+            if (location < 0)
+            {
+                continue; // élément retiré par l'éditeur de liens (inactif)
+            }
             GLint unit = -1;
-            glGetUniformiv(program, values[2] + element, &unit); // tableau : un emplacement par élément, à la suite
+            glGetUniformiv(program, location, &unit);
             mark(image ? BindingSpace::kImage : BindingSpace::kTexture, unit);
         }
     }

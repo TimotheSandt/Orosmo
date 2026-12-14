@@ -91,7 +91,8 @@ plats que le programme lit (`PipelineRes::reads` : blocs uniformes et de stockag
 exclus), note à chaque `setBindGroup` ceux que le groupe lié à cette place fournit, et vérifie avant `draw*` et `dispatch*`. Sans
 cela, OpenGL lisait sans erreur la liaison qu'un groupe précédent avait laissée à cet emplacement (G1295 : programme compilé pour
 l'éclairage global, encore utilisé après son arrêt). L'unité d'une texture ou d'une image vient du `layout(binding = N)` que
-`translateToGlsl430` écrit pour chaque ressource. Additionner les emplacements fournis par les trois places est juste :
+`translateToGlsl430` écrit pour chaque ressource ; pour un tableau (`sampler2D t[2]`), l'unité de chaque élément est lue à son
+propre emplacement, demandé par son nom (`t[1]`) : OpenGL ne garantit pas des emplacements consécutifs. Additionner les emplacements fournis par les trois places est juste :
 `flatBinding` est injective, un emplacement plat ne vient que d'un seul couple (groupe, liaison), liaisons basses et hautes.
 
 ## Pipeline de shaders (RHI-12)
