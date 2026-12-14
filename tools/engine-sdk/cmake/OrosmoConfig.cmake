@@ -130,7 +130,10 @@ else()
     # (no compiler, command error), stdc++exp, the previous default (review of #162).
     set(_OROSMO_STACKTRACE_LIB stdc++exp)
     if(CMAKE_CXX_COMPILER)
-        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -x c++ -include cstddef -E -dM /dev/null
+        # The project's own flags too (empty by default: same result): one that selects another libstdc++
+        # (--gcc-install-dir, --gcc-toolchain) is seen by the probe as by the build.
+        separate_arguments(_OROSMO_PROBE_FLAGS UNIX_COMMAND "${CMAKE_CXX_FLAGS}")
+        execute_process(COMMAND "${CMAKE_CXX_COMPILER}" ${_OROSMO_PROBE_FLAGS} -x c++ -include cstddef -E -dM /dev/null
             OUTPUT_VARIABLE _OROSMO_CXX_MACROS ERROR_QUIET RESULT_VARIABLE _OROSMO_CXX_RESULT)
         if(_OROSMO_CXX_RESULT EQUAL 0)
             if(_OROSMO_CXX_MACROS MATCHES "define _GLIBCXX_RELEASE ([0-9]+)")

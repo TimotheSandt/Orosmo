@@ -68,7 +68,7 @@ if [ $# -gt 0 ]; then
         printf '%s\n' "$f"
     done > "$list"
 elif [ -n "$BASE" ]; then
-    git diff --name-only --diff-filter=ACMR "$BASE" -- include src tests > "$list"
+    git -c core.quotePath=false diff --name-only --diff-filter=ACMR "$BASE" -- include src tests > "$list"
 else
     find include src tests -type f 2>/dev/null > "$list" || true
 fi
@@ -88,7 +88,7 @@ while IFS= read -r f; do
     if [ -n "$BASE" ]; then
         # Lignes ajoutées ou changées depuis BASE : en-têtes « @@ -a,b +c,d @@ » de git diff -U0 (d absent = 1 ; d = 0 :
         # suppression seule, rien à vérifier).
-        lines=$(git diff -U0 --no-color --no-ext-diff "$BASE" -- "$f" | awk '
+        lines=$(git -c core.quotePath=false diff -U0 --no-color --no-ext-diff "$BASE" -- "$f" | awk '
             /^@@ / {
                 n = split($3, r, ","); start = substr(r[1], 2) + 0; count = (n < 2) ? 1 : r[2] + 0
                 if (count > 0) printf "--lines=%d:%d\n", start, start + count - 1
