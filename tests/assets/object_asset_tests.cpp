@@ -595,7 +595,7 @@ TEST_SUITE("assets/object_asset")
         tiny.positions = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, -0.0f, 1.0f}};
         tiny.normals.assign(3, {0.0f, 1.0f, 0.0f});
         tiny.uv1 = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}};
-        tiny.indices = {0, 2, 1};
+        tiny.indices = std::vector<std::uint32_t>{0, 2, 1};
         const as::GeometryFingerprint print = as::geometryFingerprint(tiny);
         CHECK(print.hash == 0x5b61ffc56b2eef7bu);
         CHECK(print.vertexCount == 3);
