@@ -16,7 +16,7 @@ devez ensuite transformer vous-même en maillages.
 ## Exemple minimal
 
 Un objet reçoit la liste de ses maillages (le 0 est le plus détaillé) et un identifiant de réglages de LOD. Code adapté de
-[`apps/demo/src/Scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Scene/demo_scene.cpp) :
+[`apps/demo/src/scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/scene/demo_scene.cpp) :
 
 ```cpp
 namespace rd = orosmo::renderer;

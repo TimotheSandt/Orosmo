@@ -2,7 +2,7 @@
 
 Couche 4 de `docs/03` §1 : import et préparation des contenus (images, glTF, cuisson, rechargement). Archive : `libassets.a`
 (`src/assets/`), API publique `include/orosmo/assets/`. Dépend de `renderer`, `rhi`, `platform` et `core`. Namespace
-`orosmo::assets`. Créé en M6 (lots A et B, `docs/05`, A70). Bibliothèques : stb (images), libktx (KTX2), meshoptimizer (cuisson), cgltf (glTF, implémentation dans `src/ThirdParty/Cgltf.cpp`), xatlas (UV2 des lightmaps, overlay port vcpkg `tools/vcpkg-ports/xatlas`, M10 L7c-1).
+`orosmo::assets`. Créé en M6 (lots A et B, `docs/05`, A70). Bibliothèques : stb (images), libktx (KTX2), meshoptimizer (cuisson), cgltf (glTF, implémentation dans `src/third_party/cgltf.cpp`), xatlas (UV2 des lightmaps, overlay port vcpkg `tools/vcpkg-ports/xatlas`, M10 L7c-1).
 
 | En-tête | Rôle |
 | --- | --- |

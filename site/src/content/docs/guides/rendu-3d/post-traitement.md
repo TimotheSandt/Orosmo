@@ -27,7 +27,7 @@ fx->bloom->settings().intensity = 0.15f;
 if (auto r = fx->sync(renderer); !r) { /* erreur */ }  // scène en RGBA16F au prochain beginFrame
 ```
 
-Adapté de `Game::createPostEffects` ([`apps/demo/src/Game/Game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Game/Game.cpp)).
+Adapté de `Game::createPostEffects` ([`apps/demo/src/demo_game/game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/demo_game/game.cpp)).
 Dans la démo :
 
 ```bash

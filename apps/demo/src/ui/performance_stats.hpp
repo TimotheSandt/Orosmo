@@ -1,4 +1,4 @@
-// Panneau de performances de la démo (vue UI/Views/PerformanceView.cui, thème res/themes/hud.json). Quatre niveaux (--hud,
+// Panneau de performances de la démo (vue ui/views/performance_view.cui, thème res/themes/hud.json). Quatre niveaux (--hud,
 // Ctrl+F) : rien, FPS, toutes les mesures, toutes les mesures + historique des temps d'image (en bas à droite).
 // Les mesures (`PerformanceSample`) viennent de Game::samplePerformance ; une mesure qui n'existe pas est absente (std::nullopt)
 // et s'affiche « n/d ». Les textes ne sont refaits qu'au rafraîchissement (environ 4 fois par seconde) : la vue relit des chaînes
@@ -79,7 +79,7 @@ struct PerformanceText
     std::string memory;
     std::string cpuGraph;
     std::string gpuGraph;
-    std::string summary; // une ligne pour l'onglet Scene de l'interface complète (DemoView.cui)
+    std::string summary; // une ligne pour l'onglet Scene de l'interface complète (demo_view.cui)
 };
 
 // Textes d'une mesure (pur : testable sans fenêtre).

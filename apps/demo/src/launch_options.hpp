@@ -81,7 +81,7 @@ enum class SceneLandscape : std::uint8_t
 };
 
 // --scene lighting (M10 L9) : effets de l'éclairage avancé montrés par la scène, chacun allumé par défaut et éteint seul par son
-// option (on|off) : même caméra, mêmes objets, captures avec et sans comparables (`Scene/lighting_scene.hpp`).
+// option (on|off) : même caméra, mêmes objets, captures avec et sans comparables (`scene/lighting_scene.hpp`).
 struct LightingEffects
 {
     bool pointShadows = true;       // L1 --point-shadows : la lampe ponctuelle projette ses ombres (six faces)
@@ -220,7 +220,7 @@ struct LaunchOptions
     // --scene valley | valley-dusk (M15) : paysage low poly généré par le code à la place de la cour (Fig. 2 et 3 de la vitrine),
     // en plein jour ou au crépuscule.
     SceneLandscape landscape = SceneLandscape::kNone;
-    // --scene lighting (M10 L9) : la scène de l'éclairage avancé (API simple, `Scene/lighting_scene.hpp`) à la place de la cour.
+    // --scene lighting (M10 L9) : la scène de l'éclairage avancé (API simple, `scene/lighting_scene.hpp`) à la place de la cour.
     // Lit --api, --strict-backend, --headless, --size, --vsync, --capture, --capture-frames, --gpu-timings, --shadow-quality,
     // --soft-shadows et les options de `lighting` ; refuse celles qui changeraient la cour (--instances, --post...).
     bool lightingScene = false;

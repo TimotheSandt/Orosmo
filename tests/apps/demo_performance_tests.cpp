@@ -1,11 +1,11 @@
-// Panneau de performances de la démo (apps/demo/src/UI/Views/PerformanceView.cui, compilé par cui vers orosmo::ui) : niveaux
+// Panneau de performances de la démo (apps/demo/src/ui/views/performance_view.cui, compilé par cui vers orosmo::ui) : niveaux
 // (--hud, Ctrl+F), contenu par niveau, textes « n/d », rafraîchissement environ 4 fois par seconde, historique des temps d'image,
 // thème res/themes/hud.json. Sans GPU : police à chasse fixe.
 #include "renderer/repo_paths.hpp"
 #include "ui/ui_harness.hpp"
 
-#include "UI/Views/PerformanceView.gen.h"
-#include "UI/performance_stats.hpp"
+#include "ui/views/performance_view.gen.h"
+#include "ui/performance_stats.hpp"
 
 #include <orosmo/ui/theme.hpp>
 

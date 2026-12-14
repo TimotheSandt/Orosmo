@@ -1,4 +1,4 @@
-#include "Scene/anim_scene.hpp"
+#include "scene/anim_scene.hpp"
 
 #include <orosmo/core/log.hpp>
 #include <orosmo/renderer/image.hpp>

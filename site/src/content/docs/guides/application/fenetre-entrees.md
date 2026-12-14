@@ -128,7 +128,7 @@ if (input.isActionActive("Camera::MoveForward")) camera.moveForward(distance);
 
 `bindActionToInput` accepte plusieurs touches et boutons ; l'action est active quand **tous** sont tenus. Une action
 non liée journalise un avertissement et renvoie `false`. `unbindAction` et `isActionBound` complètent l'API. C'est ce que fait
-`apps/demo/src/Game/CameraController.cpp`.
+`apps/demo/src/demo_game/camera_controller.cpp`.
 
 ### Un contrôleur de caméra complet
 
@@ -184,7 +184,7 @@ void updateCamera(platform::Window &window, ui::Ui &ui, rd::Camera &camera, floa
 }
 ```
 
-Adapté de `apps/demo/src/Game/CameraController.cpp`. La démo lie `kZ`, `kQ`, `kS`, `kD` parce que son auteur a un clavier
+Adapté de `apps/demo/src/demo_game/camera_controller.cpp`. La démo lie `kZ`, `kQ`, `kS`, `kD` parce que son auteur a un clavier
 AZERTY : un `KeyButton` est la touche qui porte la lettre, donc sur un clavier QWERTY `kZ` est la touche du bas. L'exemple
 ci-dessus lie W, A, S, D, qui sont les lettres imprimées sur la touche quelle que soit la disposition. `rotateYaw` et
 `rotatePitch` prennent des degrés ; ajustez le facteur 0,1 (degrés par pixel) à votre goût. Les variables `static` sont là pour la brièveté :

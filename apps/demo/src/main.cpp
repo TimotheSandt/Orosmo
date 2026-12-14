@@ -1,6 +1,6 @@
-#include "Game/Game.h"
-#include "Scene/lighting_scene.hpp"
-#include "Sim/agent_simulation.hpp"
+#include "demo_game/game.hpp"
+#include "scene/lighting_scene.hpp"
+#include "sim/agent_simulation.hpp"
 #include "launch_options.hpp"
 
 #include <orosmo/core/log.hpp>
@@ -157,7 +157,7 @@ int main(int argc, char **argv)
         }
         selectedApi = decision.backend;
 
-        // M10 L9 : --scene lighting, la scène de l'éclairage avancé, jouée par l'API simple (Scene/lighting_scene.hpp, A148).
+        // M10 L9 : --scene lighting, la scène de l'éclairage avancé, jouée par l'API simple (scene/lighting_scene.hpp, A148).
         if (launchOptions.lightingScene)
         {
             demo::LightingRun run;

@@ -177,7 +177,7 @@ sont jamais écartées ; l'atlas est lié au groupe 1 des matériaux qui le lise
 elle s'exécute après `scene` et avant `upscale`, `frame-generation` et `history`, qui lisent la scène avec `readFinal` bien qu'elles
 soient déclarées avant les plugins. Pour écrire **après** la mise à l'échelle (interface, superpositions), une passe qui écrit
 `resources().output` : les écrivains de la sortie suivent leur ordre de déclaration, et les plugins sont déclarés après `upscale`.
-C'est ainsi que la démo branche l'interface (`CanvasRenderer`) et la présentation (`apps/demo/src/Game/frame_overlay.hpp`,
+C'est ainsi que la démo branche l'interface (`CanvasRenderer`) et la présentation (`apps/demo/src/demo_game/frame_overlay.hpp`,
 `demo::FrameOverlay`, passes `ui` et `present`). Perf M5 : la sortie donnée à `endFrame` peut être directement le backbuffer
 (`Device::beginFrame`) ; la démo le fait quand rien ne relit l'image composée (pas de capture à cette image) et que la vue a la taille
 et le format du backbuffer : la copie 1:1 `upscale` y écrit, l'interface s'y pose, sans cible intermédiaire ni passe `present` (une
@@ -1660,7 +1660,7 @@ R2D-06 (`scene_view.hpp`) : `SceneView` = un `SceneRenderer` + une `Camera` + un
 options, draw)` la rend. `ViewsFeature::place(vue, ViewRect)` compose des vues dans des zones de la sortie (écran partagé, incrustation,
 passe `views`). Vue 3D dans l'interface : `CanvasRenderer::registerExternalImage(id, texture, sampler)` associe une `AtlasImage` sans pixels
 (`newAtlasId`) à une texture du GPU, affichée par `ImageView` / `DrawImage` (le chemin de texture existant de l'UI). Les vues se rendent
-avant l'`endFrame` de l'image principale. Tests : `tests/renderer/mixed_2d3d_tests.cpp`. Démo : `--scene mixed` (`apps/demo/src/Scene/mixed_scene.*`).
+avant l'`endFrame` de l'image principale. Tests : `tests/renderer/mixed_2d3d_tests.cpp`. Démo : `--scene mixed` (`apps/demo/src/scene/mixed_scene.*`).
 Limites : le pixel parfait est sans effet avec une matrice 3D ; la copie de la sortie d'une vue vers une autre fenêtre n'est pas faite.
 
 ## Limites connues

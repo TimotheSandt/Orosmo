@@ -1,4 +1,4 @@
-#include "Scene/demo_scene.hpp"
+#include "scene/demo_scene.hpp"
 
 #include <orosmo/core/log.hpp>
 #include <orosmo/renderer/forward_plus.hpp>

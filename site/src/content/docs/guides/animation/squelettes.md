@@ -144,7 +144,7 @@ void frame(Hero &h, rd::SceneRenderer &renderer, rd::Camera &camera, orosmo::rhi
 
 Il faut un fichier glTF avec une peau et au moins une animation. La démo n'en fournit pas : elle génère son personnage par code (`makeAnimatedFigure`) puis l'écrit avec `saveGltf`. Pour votre jeu, exportez un personnage depuis Blender en `.glb` ; les noms des animations sont dans `model.animations[i].name`. Les noms d'état ci-dessus sont ceux des clips ; adaptez les transitions aux vôtres. L'échelle et la position se règlent avec `render->setRootTransform(...)` (un glTF est en mètres, Y en haut).
 
-Source : `apps/demo/src/Scene/anim_scene.cpp` (`AnimScene::init`, `buildModels`, `update`, `dispatch`, `render`), adapté. L'ordre des appels d'une image (deux `beginFrame`, encodeur, `endFrame`) est expliqué dans [Lire la boucle d'une application](/demarrer/premiere-application/). La démo : `apps/demo/bin/debug/main --scene anim` après `make all-debug`.
+Source : `apps/demo/src/scene/anim_scene.cpp` (`AnimScene::init`, `buildModels`, `update`, `dispatch`, `render`), adapté. L'ordre des appels d'une image (deux `beginFrame`, encodeur, `endFrame`) est expliqué dans [Lire la boucle d'une application](/demarrer/premiere-application/). La démo : `apps/demo/bin/debug/main --scene anim` après `make all-debug`.
 
 Pièges :
 
