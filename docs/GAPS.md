@@ -1686,6 +1686,12 @@ OpenGL entre dessins qui ne font que lire le stockage retirées (G962). Proposit
 | G1208 | API-27 au repos : changement préparé plus long que G1155 | 5 passages au repos de `-tc="API-27 a heavy scene*"` (binaire release des tests, charge 3,7 à 5,7) : changement préparé **OpenGL 361, 374, 394, 423, 497 ms**, **Vulkan 223, 226, 235, 237, 245 ms** ; sans préparation OpenGL 892 à 2 356 ms, Vulkan 749 à 1 984 ms. Ni le chiffre d'environ 1 000 ms d'un lot précédent (machine chargée) ni les 177 à 300 ms de G1155 ne valent au repos : les mesures de M10 bis L9 (384, 410, 368 ms) montrent la même valeur, donc la hausse vient d'avant L9 (programmes PBR plus longs à compiler et à lier, G1156, G1157). Un passage sur cinq échoue au repos (`preparedChange < plainChange / 2` : 497 contre 453 ms). | Préchauffage des modèles (G694, G700) |
 | G1209 | Scène `lighting` : 29 à 31 ms en 1080p | Tous les effets allumés, la passe de scène seule fait 23 ms (lumières de surface +7 ms, objets lumineux qui éclairent +9 ms, mesurés en les éteignant) : au-dessus de 16,6 ms sur ce GPU intégré, les deux API à égalité. Autres coûts vus : copies de la scène entre post-traitements (`post.tonemap.copy`, `post.color-grading.copy`, `post.ssr.copy`, 0,3 ms chacune en 1080p) ; la TAA garde 111 Mio de cibles de plus que le post-traitement seul (`--post full`, 53 Mio sous OpenGL), la TAAU à l'échelle 1, 71 Mio : plus que deux historiques RGBA16F de 1080p (2 × 16 Mio), non analysé. Non changés (règle 2 : image identique) ; à étudier avec les budgets de `docs/PERF_BUDGETS.md`. | Après M10 bis |
 
+## Rapport de performance de l'API simple (`fix/M10bis-perf-report-game`) (G1281)
+
+| ID | Sujet | Détail | Jalon |
+| --- | --- | --- | --- |
+| G1281 | API simple : nom de la scène et options du rapport non réglables | `Game::setPerfReport(chemin)` / `perfReport()` et `Game::setPerfWarmupFrames(n)` / `perfWarmupFrames()` (A157 point 7, réponse « rajouter ») réglent le chemin et le préchauffage du rapport `--perf-report` ; `ApplicationSettings::perfScene` (nom écrit dans le rapport, défaut : le titre) et `perfOptions` (réglages recopiés dans le rapport) ne le sont pas : les donner au constructeur `Game(app::ApplicationSettings{...})`. | Si un jeu le demande |
+
 ## Revue de la documentation de M10 bis lot L17 (G1210 à G1219)
 
 Lot de documentation (`docs/M10bis-L17-documentation`) : revue des pages contre le code, schémas SVG, démarrage rapide,
