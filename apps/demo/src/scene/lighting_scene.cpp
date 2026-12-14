@@ -237,7 +237,8 @@ class LightingScene final : public oro::Scene
     {
         PerformanceSample s;
         hud_.fpsFromHistory(s);
-        s.frameCpuMs = hud_.averageCpuMs();
+        // `frameCpuMs` / `frameWaitMs` restent à 0 : la ligne « Frame » est réécrite par `writeLightingHudText` (l'API simple ne
+        // sépare pas l'attente du travail, G1305).
         orosmo::app::Application &application = app();
         if (application.gpuTimingsActive())
         {
@@ -251,7 +252,8 @@ class LightingScene final : public oro::Scene
             }
             // Les plus chères d'abord : le panneau n'en montre que neuf.
             std::stable_sort(s.gpuPasses.begin(), s.gpuPasses.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
-            s.gpuMs = total;
+            if (total > 0.0) // juste après Ctrl+F, les passes pas encore mesurées valent 0 : « n/d », pas une fausse limite
+                s.gpuMs = total;
         }
         const orosmo::rhi::Capabilities &caps = application.device().capabilities();
         s.backend = std::string(backendDisplayName(application.backend()));
@@ -284,7 +286,7 @@ class LightingScene final : public oro::Scene
         if (const orosmo::renderer::GiFeature *gi = app().globalIllumination(); gi != nullptr && effects_.globalIllumination)
             s.gi = gi->stats();
 #ifdef DEBUG
-        s.build = "debug, validation layers on";
+        s.build = "debug, graphics validation requested"; // couches Vulkan ou GL_KHR_debug ; coupées par le pilote : non vu ici
 #else
         s.build = "release";
 #endif

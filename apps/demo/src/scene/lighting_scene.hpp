@@ -64,7 +64,7 @@ struct LightingHudSample
     std::uint32_t shadowDrawCalls = 0;
     std::uint32_t lights = 0;
     std::optional<orosmo::renderer::GiStats> gi; // absente sans éclairage global
-    std::string build;                           // « release » ou « debug, validation layers on »
+    std::string build;                           // « release » ou « debug, graphics validation requested »
 };
 
 // Ce qui borne l'image, estimé : le GPU quand ses passes prennent au moins 85 % de l'intervalle, sinon la vsync (avec) ou le

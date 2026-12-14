@@ -41,7 +41,7 @@ Demande de l'auteur (« pourquoi si peu de FPS ; ajoute la vue des FPS et toutes
   fenêtre : `--hud` (niveau de départ), `Ctrl+F` (niveau suivant), `--ui off` (aucun panneau). Lignes propres à la scène
   (`demo::writeLightingHudText`, `demo::frameLimitText`, `apps/demo/src/scene/lighting_scene.cpp`) : mise à jour et dessin
   (`FrameStats`, attente comprise), somme et détail des passes GPU (les plus chères d'abord), limite estimée (GPU, vsync ou
-  CPU), build (debug : couches de validation), appels de dessin, lumières, état de l'éclairage global (`GiStats`), effets.
+  CPU), build (debug : validation graphique demandée), appels de dessin, lumières, état de l'éclairage global (`GiStats`), effets.
   Minuteries GPU selon `--gpu-timings` (`auto` : niveaux full et graph). Pas de panneau en capture, cuisson ou
   `--perf-report` : `settings.ui` reste faux, images et mesures inchangées. La dernière ligne de la vue vient de
   `PerformanceStats::hint` (la cour garde « Esc: Open UI   Ctrl+F: HUD level »).
