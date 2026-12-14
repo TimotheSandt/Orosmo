@@ -187,3 +187,8 @@ exécutions entrelacées, médiane des trois ; pour chaque backend, chaque confi
 - `reference/ui-opengl-mixed-1280x720.png` est **supprimée** (G1245, accord de l'auteur) : ajoutée le 2026-11-21 avec
   `scene-opengl-mixed-1280x720.png`, elle n'était lue par aucun script et ne correspondait plus à l'interface (15 % des pixels
   au-delà de la tolérance depuis le panneau de performances du 2026-11-22).
+- `make demo-capture` compare maintenant `reference/scene-opengl-demo-shadows-1280x720.png` (capture `shadows/` déjà faite :
+  `--api opengl --headless --ui off --shadows on --capture-frames 5`) et `reference/scene-opengl-mixed-1280x720.png`
+  (`apps/demo/bin/debug/main --api opengl --headless --ui off --scene mixed --capture <dir> --capture-frames 5` ; la capture
+  avec l'interface par défaut donne la même `scene.png`), avec `tools/compare_png.py --tolerance 8 --max-diff-percent 2`.
+  Mesuré sur Intel Arc (Mesa 26.1.6) : ombres 921 pixels (0,10 %) au-delà de 8, écart max 34 ; mixte 0 pixel, écart max 0.
