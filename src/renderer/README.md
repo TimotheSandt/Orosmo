@@ -300,7 +300,9 @@ floor.setSurface(0.05f, 1.0f);                              // maillage par déf
 
 Coût GPU mesuré (`tests/renderer/ssr_tests.cpp`, cas « SSR GPU cost », minuteries GPU du graphe par `ProfilerGpuTimerFactory`) :
 à 1280 × 720 et 64 pas sur Intel Arc, 2,1 ms en marche linéaire, 1,5 ms en Hi-Z (plus 0,45 ms de pyramide en Vulkan) ; détail dans
-`docs/STATUS.md` (section M10 L3). Application : `Application::enableReflections` (avant bloom et tonemapping) ; API simple :
+`docs/STATUS.md` (section M10 L3). Correction M10 bis (pyramide lointaine, deux itérations Hi-Z par pas, cône), scène `lighting`
+à 1280 × 720, 64 pas, médiane de trois rapports `--perf-report` de 300 images : Vulkan, pyramide 0,43 → 0,63 ms, marche
+0,84 → 0,92 ms ; OpenGL, pyramide 1,04 → 1,15 ms, marche 0,70 → 0,74 ms. Application : `Application::enableReflections` (avant bloom et tonemapping) ; API simple :
 `Game::enableReflections`, `setReflections`, `setReflectionStrength`, `Shape::roughness` / `metallic`, `Entity::setRoughness` / `setMetallic`.
 
 Qualité (M10 bis, correction après le test de l'auteur sur `--scene lighting` : reflet de la sphère bleue « pixelisé » et

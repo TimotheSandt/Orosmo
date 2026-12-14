@@ -137,7 +137,8 @@ Ce qu'il faut en retenir :
 - **Les lumières coûtent dans la passe de scène**, chaque pixel les évalue : le cube lumineux (six lumières de surface, une par
   face) coûte 7 ms à lui seul, le néon et le disque 4 à 6 ms. Un objet lumineux qui éclaire est un réglage à réserver aux
   objets qui comptent.
-- **Les réflexions écran** ont un coût fixe pour une taille d'image : 1,2 à 1,4 ms.
+- **Les réflexions écran** ont un coût fixe pour une taille d'image : 1,2 à 1,4 ms (0,15 à 0,3 ms de plus depuis la correction
+  de qualité de M10 bis : seconde pyramide de profondeur, plus d'itérations le long des silhouettes).
 - **L'éclairage global en temps réel** coûte 2,3 ms de passes sous Vulkan, mais 28 ms sous OpenGL, où ses captures sont lentes
   (G962), **tant que les sondes convergent** : ici environ 3 900 images après le démarrage (ou après un changement de
   lumière). Ensuite les sondes dorment et ces passes disparaissent. Pour un décor fixe, l'éclairage précalculé les supprime dès
