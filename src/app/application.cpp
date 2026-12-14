@@ -777,44 +777,54 @@ struct Application::Impl
     }
 
     // Le bloom et le tonemapping (un seul des deux tonemappings existe) sont retirés et refaits à la fin, mêmes réglages, même état :
-    // après un effet de la scène HDR qui vient d'être ajouté (réflexions, effets de caméra).
+    // après un effet de la scène HDR qui vient d'être ajouté (réflexions, effets de caméra). G1304 : les deux nouveaux effets sont
+    // créés AVANT de retirer les anciens ; si une création échoue, rien n'a changé (anciens en place, réglages et état gardés).
     core::Result<> reappendBloomAndTonemap()
     {
-        std::optional<std::pair<renderer::BloomSettings, bool>> keptBloom;
-        std::optional<std::pair<renderer::TonemapSettings, bool>> keptTonemap;
+        renderer::TonemapFeature *const oldTonemap = bloomTonemap != nullptr ? bloomTonemap : hdrTonemap;
         const bool tonemapOfBloom = bloomTonemap != nullptr;
+        std::unique_ptr<renderer::BloomFeature> newBloom;
+        std::unique_ptr<renderer::TonemapFeature> newTonemap;
         if (bloom != nullptr)
-        {
-            keptBloom.emplace(bloom->settings(), bloom->enabled());
-            scene->removeFeature(renderer::BloomFeature::kName); // hors d'une image : retiré tout de suite
-            bloom = nullptr;
-        }
-        if (renderer::TonemapFeature *tonemap = bloomTonemap != nullptr ? bloomTonemap : hdrTonemap)
-        {
-            keptTonemap.emplace(tonemap->settings(), tonemap->enabled());
-            scene->removeFeature(renderer::TonemapFeature::kName);
-            bloomTonemap = hdrTonemap = nullptr;
-        }
-        if (keptBloom)
         {
             auto again = renderer::BloomFeature::create(post);
             if (!again)
                 return makeError(again.error().code, "bloom: " + again.error().message);
-            (*again)->settings() = keptBloom->first;
-            (*again)->setEnabled(keptBloom->second);
-            auto back = scene->addFeature(std::move(*again));
+            newBloom = std::move(*again);
+            newBloom->settings() = bloom->settings();
+            newBloom->setEnabled(bloom->enabled());
+        }
+        if (oldTonemap != nullptr)
+        {
+            auto again = renderer::TonemapFeature::create(post);
+            if (!again) // le nouveau bloom (pas encore ajouté) est libéré ici : l'ancien reste
+                return makeError(again.error().code, "tonemapping: " + again.error().message);
+            newTonemap = std::move(*again);
+            newTonemap->settings() = oldTonemap->settings();
+            newTonemap->setEnabled(oldTonemap->enabled());
+        }
+        // Hors d'une image (l'appelant vient d'ajouter un plugin, refusé pendant une image) : retraits immédiats, et les noms sont
+        // libres pour les ajouts qui suivent.
+        if (newBloom)
+        {
+            scene->removeFeature(renderer::BloomFeature::kName);
+            bloom = nullptr;
+        }
+        if (newTonemap)
+        {
+            scene->removeFeature(renderer::TonemapFeature::kName);
+            bloomTonemap = hdrTonemap = nullptr;
+        }
+        if (newBloom)
+        {
+            auto back = scene->addFeature(std::move(newBloom));
             if (!back)
                 return makeError(back.error().code, "bloom: " + back.error().message);
             bloom = static_cast<renderer::BloomFeature *>(*back);
         }
-        if (keptTonemap)
+        if (newTonemap)
         {
-            auto again = renderer::TonemapFeature::create(post);
-            if (!again)
-                return makeError(again.error().code, "tonemapping: " + again.error().message);
-            (*again)->settings() = keptTonemap->first;
-            (*again)->setEnabled(keptTonemap->second);
-            auto back = scene->addFeature(std::move(*again));
+            auto back = scene->addFeature(std::move(newTonemap));
             if (!back)
                 return makeError(back.error().code, "tonemapping: " + back.error().message);
             (tonemapOfBloom ? bloomTonemap : hdrTonemap) = static_cast<renderer::TonemapFeature *>(*back);

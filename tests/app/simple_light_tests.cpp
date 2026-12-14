@@ -12,7 +12,10 @@
 #include <orosmo/core/time.hpp>
 #include <orosmo/orosmo.hpp>
 #include <orosmo/renderer/image.hpp>
+#include <orosmo/renderer/post_effects.hpp>
+#include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
+#include <orosmo/renderer/ssr.hpp>
 #include <orosmo/scene/world.hpp>
 #include <orosmo/ui/debug_tools.hpp>
 
@@ -667,6 +670,41 @@ TEST_SUITE("app/simple/gpu")
             d.game.detach();
             CHECK(d.application->bloom() == app::BloomMode::kOff); // the application's own again
             (void)on;
+        }
+    }
+    TEST_CASE("G1304 bloom and tonemapping redone after the reflections added later : same picture, still last in the graph")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            CAPTURE(rhi::toString(backend));
+            Driven40 d(backend);
+            d.game.setBloom(Bloom::On);
+            d.steps().start = [](Scene &scene) {
+                Probe40 &s = static_cast<Probe40 &>(scene);
+                s.plane({.size = {12.0f, 1.0f, 12.0f}});
+                s.cube({.position = {0.0f, 1.0f, 0.0f}, .glow = {Color::white, 4.0f}});
+                s.ambientLight(0.2f);
+                s.placeCamera({0.0f, 6.0f, 8.0f}, {0.0f, 0.0f, 0.0f});
+            };
+            d.start();
+            const auto bloomed = d.picture();
+            REQUIRE(d.application->bloomActive());
+            // Réflexions ajoutées après le bloom (rendues éteintes) : le bloom et le tonemapping sont recréés AVANT d'être retirés
+            // (G1304), puis remis après elles, mêmes réglages et même état : l'image ne change pas.
+            auto ssr = d.application->enableReflections();
+            INFO((ssr ? std::string() : ssr.error().message));
+            REQUIRE(ssr.has_value());
+            const std::vector<std::string> names = d.application->scene().featureNames();
+            const auto at = [&](const char *name) { return std::find(names.begin(), names.end(), name) - names.begin(); };
+            REQUIRE(at(orosmo::renderer::SsrFeature::kName) < static_cast<std::ptrdiff_t>(names.size()));
+            CHECK(at(orosmo::renderer::SsrFeature::kName) < at(orosmo::renderer::BloomFeature::kName));
+            CHECK(at(orosmo::renderer::BloomFeature::kName) < at(orosmo::renderer::TonemapFeature::kName));
+            CHECK(at(orosmo::renderer::TonemapFeature::kName) < static_cast<std::ptrdiff_t>(names.size()));
+            CHECK(largestDifference(bloomed, d.picture()) <= 1);
+            CHECK(d.application->bloomActive());
+            CHECK(d.application->device().validationErrorCount() == 0);
+            CHECK(d.game.error().empty());
         }
     }
     TEST_CASE("REN-42 areaLight and diskLight : light from a surface, one side ; size and sides ; refused values ; a shadow")
