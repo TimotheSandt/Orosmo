@@ -442,10 +442,16 @@ orosmo::core::Result<> Game::init()
             return orosmo::core::makeError(dynamic.error().code, "Failed to create the dynamic resolution: " + dynamic.error().message);
         }
         this->dynamicResolution.emplace(std::move(*dynamic));
-        const bool gpuTimed = this->dynamicResolution->attachGpuTimer(*this->device).has_value();
+        auto timer = this->dynamicResolution->attachGpuTimer(*this->device);
+        const bool gpuTimed = timer.has_value();
+        if (!timer && timer.error().code != orosmo::core::ErrorCode::kUnsupported)
+        {
+            // Vraie erreur (pas l'absence d'horodatages) : signalée, puis repli sur le temps CPU de l'image.
+            LOG_WARNING("Dynamic resolution: GPU timers failed (", timer.error().message, "); CPU frame time used");
+        }
         this->dynamicResolution->setEnabled(true);
         LOG_INFO("Dynamic resolution: budget ", *this->dynamicBudgetMs, " ms, scale ", dynamicSettings.minScale, " to ", dynamicSettings.maxScale,
-                 gpuTimed ? " (GPU timers)" : " (no timestamp queries: CPU frame time)");
+                 gpuTimed ? " (GPU timers)" : (timer.error().code == orosmo::core::ErrorCode::kUnsupported ? " (no timestamp queries: CPU frame time)" : " (CPU frame time)"));
     }
     // REN-19 : le TAA lit le mouvement et la profondeur linéaire ; demandés ici pour que le programme de maillage les écrive (le
     // plugin, enregistré plus tard après les plugins de la scène, les exige aussi).
