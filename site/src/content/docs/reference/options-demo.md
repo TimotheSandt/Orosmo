@@ -111,7 +111,7 @@ passe (les plus chères d'abord) et leur somme, ce qui borne l'image (GPU, vsync
 graphique demandée), les appels de dessin, les lumières, l'état de l'éclairage global, les effets allumés, le périphérique, la
 résolution et la mémoire. Les minuteries GPU suivent `--gpu-timings` : en `auto`, elles ne tournent qu'aux niveaux `full` et
 `graph`. Le panneau n'est jamais dessiné dans une capture, une cuisson ou un `--perf-report` (images et mesures inchangées).
-`--fps-limit` n'a pas de limiteur dans cette scène : il coupe seulement la vsync (G1305).
+Le temps de dessin comprend l'attente de la vsync et du GPU : l'API simple ne les sépare pas (G1305).
 
 | Option | Valeurs | Défaut | Effet éteint |
 |---|---|---|---|
@@ -193,7 +193,7 @@ apps/demo/bin/debug/main --api opengl --headless --capture /tmp/out
 apps/demo/bin/debug/main --scene mixed --shadows on --transparent-shadow dithered
 apps/demo/bin/debug/main --shadows on --shadow-quality low
 apps/demo/bin/debug/main --scene lighting                                     # touches 1 à 7 : effets, ZQSD et clic droit : caméra, R : vue de départ, Ctrl+F : panneau, Échap : quitter
-apps/demo/bin/release/Orosmo --scene lighting --vsync off                       # FPS réels : release (debug = couches de validation), sans vsync
+apps/demo/bin/release/Orosmo --scene lighting --vsync off                       # FPS réels : release (debug demande la validation graphique), sans vsync
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/avec --capture-frames 120
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans-gi --capture-frames 120 --gi off
 apps/demo/bin/release/Orosmo --scene lighting --headless --gpu-timings on --capture-frames 240   # make all-release

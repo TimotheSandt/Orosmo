@@ -26,8 +26,9 @@ apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans --captu
 
 En fenêtre, le panneau de performances (en haut à gauche, `Ctrl+F` pour changer de niveau) montre ce que coûte chaque effet
 quand on l'éteint : FPS, temps GPU de chaque passe (les plus chères d'abord), ce qui borne l'image (GPU, vsync ou CPU) et l'état
-de l'éclairage global. Pour des FPS représentatifs, prendre le binaire release (le build debug active les couches de validation
-Vulkan, qui coûtent beaucoup de temps CPU) et `--vsync off` ([options de la démo](/reference/options-demo/)).
+de l'éclairage global. Pour des FPS représentatifs, prendre le binaire release et `--vsync off` : le build debug demande les
+couches de validation Vulkan (sans elles installées, le backend continue sans validation), qui coûtent alors beaucoup de temps
+CPU ([options de la démo](/reference/options-demo/)).
 
 Options : `--point-shadows`, `--area-lights`, `--ssr`, `--soft-shadows`, `--emissive-lighting`, `--gi`, `--dedicated-shadows`
 (`on` ou `off`), `--bake-lighting` puis `--baked-lighting on` ([options de la démo](/reference/options-demo/)). Le code de la

@@ -55,7 +55,7 @@ Demande de l'auteur (« pourquoi si peu de FPS ; ajoute la vue des FPS et toutes
   performance panel is shown with the scene's measures, and Ctrl+F changes its level » ; suites `apps/demo-lighting*` :
   12 cas verts ; `demo_performance_tests.cpp` : 7 cas verts ; `make demo-test-unit` : 839 cas verts ; `make check` vert ;
   capture `lighting` comparée à `scene-opengl-lighting-1280x720.png` : 0,1998 % (inchangé).
-- **Limite** : `--fps-limit` sans limiteur dans cette scène, attente non séparée du travail CPU (G1305).
+- **Limite** : attente (vsync, GPU) non séparée du travail CPU (G1305) ; `--fps-limit` reste refusé par la scène (G1125).
 - Démo : `apps/demo/bin/release/Orosmo --scene lighting --vsync off` (`make all-release`).
 
 ## M10 bis, corrections de validation (2026-12-13 et 2026-12-14) : les PR `fix/M10bis-*` et les états de `docs/02`

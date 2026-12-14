@@ -224,7 +224,8 @@ class LightingScene final : public oro::Scene
         {
             const orosmo::renderer::RenderGraph &graph = app().scene().renderGraph();
             for (const std::string &pass : graph.executionOrder())
-                gpuMs += std::chrono::duration<float, std::milli>(orosmo::core::Profiler::GetLastTime(graph.profilePrefix() + pass)).count();
+                for (const std::chrono::nanoseconds last : gpuSamples(graph.profilePrefix() + pass, 1))
+                    gpuMs += std::chrono::duration<float, std::milli>(last).count();
         }
         // CPU : mise à jour et dessin de l'image précédente, attente comprise (l'API simple ne la sépare pas).
         hud_.pushFrame(static_cast<float>(stats.updateMilliseconds + stats.drawMilliseconds), gpuMs, intervalMs);
@@ -246,13 +247,19 @@ class LightingScene final : public oro::Scene
             double total = 0.0;
             for (const std::string &pass : graph.executionOrder())
             {
-                const double ms = orosmo::core::Profiler::GetAverageTimeMs(graph.profilePrefix() + pass);
+                const std::vector<std::chrono::nanoseconds> samples = gpuSamples(graph.profilePrefix() + pass, orosmo::core::kProfilerBufferSize);
+                if (samples.empty())
+                    continue; // pas encore de mesure GPU (minuteries tout juste allumées) : passe absente du détail
+                std::chrono::nanoseconds sum{0};
+                for (const std::chrono::nanoseconds sample : samples)
+                    sum += sample;
+                const double ms = std::chrono::duration<double, std::milli>(sum).count() / static_cast<double>(samples.size());
                 s.gpuPasses.emplace_back(pass, ms);
                 total += ms;
             }
             // Les plus chères d'abord : le panneau n'en montre que neuf.
             std::stable_sort(s.gpuPasses.begin(), s.gpuPasses.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
-            if (total > 0.0) // juste après Ctrl+F, les passes pas encore mesurées valent 0 : « n/d », pas une fausse limite
+            if (!s.gpuPasses.empty()) // juste après Ctrl+F, rien de mesuré sur le GPU : « n/d », pas une fausse limite
                 s.gpuMs = total;
         }
         const orosmo::rhi::Capabilities &caps = application.device().capabilities();
@@ -296,8 +303,32 @@ class LightingScene final : public oro::Scene
     // --gpu-timings auto : minuteries GPU aux niveaux qui montrent des temps GPU (full, graph) seulement ; on / off : imposées.
     void applyGpuTimings()
     {
+        using orosmo::core::Profiler;
         const GpuTimingsMode mode = data<LightingSetup>().gpuTimings;
-        orosmo::core::Profiler::SetGpuTimingsEnabled(gpuTimingsWanted(mode, UiMode::kHud, hud_.level));
+        const bool wanted = gpuTimingsWanted(mode, UiMode::kHud, hud_.level);
+        if (wanted && !Profiler::GpuTimingsEnabled())
+        {
+            // Minuteries coupées, `ProfileGPU` a mesuré les passes sur le CPU sous les mêmes clés : seules les mesures reçues après
+            // l'allumage sont lues (`gpuSamples`).
+            gpuStart_.clear();
+            const orosmo::renderer::RenderGraph &graph = app().scene().renderGraph();
+            for (const std::string &pass : graph.executionOrder())
+                gpuStart_[graph.profilePrefix() + pass] = Profiler::SampleCount(Profiler::MakeKey(graph.profilePrefix() + pass));
+        }
+        Profiler::SetGpuTimingsEnabled(wanted);
+    }
+
+    // Les `wanted` dernières mesures de la minuterie `name` reçues depuis l'allumage des minuteries GPU (au plus).
+    std::vector<std::chrono::nanoseconds> gpuSamples(const std::string &name, std::size_t wanted) const
+    {
+        using orosmo::core::Profiler;
+        const Profiler::Key key = Profiler::MakeKey(name);
+        const auto start = gpuStart_.find(name);
+        const std::uint64_t first = start != gpuStart_.end() ? start->second : 0;
+        const std::uint64_t count = Profiler::SampleCount(key);
+        if (count <= first)
+            return {};
+        return Profiler::RecentSamples(key, static_cast<std::size_t>(std::min<std::uint64_t>(count - first, wanted)));
     }
 
     // Les effets réglés par objet (et, en direct, ceux du jeu).
@@ -329,6 +360,7 @@ class LightingScene final : public oro::Scene
     CameraController cameraController_; // lié aux touches du clavier et au clic droit dès la construction
     PerformanceStats hud_; // lu par la vue du panneau (retirée avant la fin de la scène : Game, changement de scène)
     std::optional<std::chrono::steady_clock::time_point> lastFrame_;
+    std::map<std::string, std::uint64_t> gpuStart_; // mesures de chaque minuterie à l'allumage des minuteries GPU (Ctrl+F)
 };
 
 } // namespace

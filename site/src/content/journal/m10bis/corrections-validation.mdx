@@ -131,7 +131,8 @@ allumés) :
 | release, Vulkan | 16,5 ms | 61 | 4,6 ms |
 | release, OpenGL | 19,5 ms | 51 | 11,3 ms |
 
-Trois causes. Le binaire debug active les couches de validation Vulkan, qui coûtent environ 50 ms de CPU par image ici. La
+Trois causes. Le binaire debug demande les couches de validation Vulkan ; installées, comme ici, elles coûtent environ 50 ms
+de CPU par image. La
 vsync est allumée par défaut, et sur ce bureau (COSMIC sous Wayland) elle bloque tous les programmes vers 30 FPS. Enfin, la
 passe `scene` prend 10 à 12 ms de GPU sur cette puce intégrée : environ 60 FPS au mieux. Pour mesurer, prendre le binaire
 release et `--vsync off`.
@@ -166,8 +167,8 @@ release et `--vsync off`.
 - LOD animé : passage net d'un niveau à l'autre, sans fondu (G1265 à G1267).
 - Effets de caméra : réglages fins hors de l'API simple, pas de `--dof off` (G1283 à G1287).
 - Vues `cascades` et `clusters` : pas sur les foules (G1288).
-- Scène `lighting` : `--fps-limit` y coupe seulement la vsync, sans limiter la cadence, et le panneau ne sépare pas
-  l'attente (vsync, GPU) du travail CPU (G1305).
+- Scène `lighting` : le panneau ne sépare pas l'attente (vsync, GPU) du travail CPU (G1305), et `--fps-limit` y reste
+  refusé (G1125).
 - Trouvé en relisant : si la recréation du bloom ou du tonemapping échouait, l'effet serait perdu (G1304). Le même défaut a
   été corrigé pour la profondeur de champ et le flou de mouvement.
 
