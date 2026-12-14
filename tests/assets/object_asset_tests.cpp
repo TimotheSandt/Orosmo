@@ -3,6 +3,8 @@
 #include <doctest/doctest.h>
 
 #include <orosmo/assets/object_asset.hpp>
+#include <orosmo/core/container.hpp>
+#include <orosmo/core/serialization.hpp>
 #include <orosmo/core/log.hpp>
 #include <orosmo/renderer/image.hpp>
 
@@ -10,6 +12,7 @@
 #include "../support/temp_dir.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <fstream>
 #include <map>
 
@@ -599,6 +602,70 @@ TEST_SUITE("assets/object_asset")
         CHECK(print.indexCount == 3);
         tiny.positions[2].y = 0.0f; // -0 hashed as +0
         CHECK(as::geometryFingerprint(tiny) == print);
+        // Every NaN (sign, payload) is hashed as the canonical one (review of #168).
+        tiny.positions[1].y = std::bit_cast<float>(0x7FC00000u);
+        const as::GeometryFingerprint quiet = as::geometryFingerprint(tiny);
+        CHECK(quiet != print);
+        tiny.positions[1].y = std::bit_cast<float>(0xFFC01234u);
+        CHECK(as::geometryFingerprint(tiny) == quiet);
+        tiny.positions[1].y = std::bit_cast<float>(0x7F800001u);
+        CHECK(as::geometryFingerprint(tiny) == quiet);
+    }
+
+    TEST_CASE("M10bis-G1090 malformed source fingerprints in a .asset : the object is still read, without them, and one warning says "
+              "so (review of #168)")
+    {
+        tests::TempDir dir;
+        save(gridModel(3, dir.path, false), dir.path / "floor.glb");
+        const auto r = object(R"({"version":1,"mesh":"floor.glb","generateLightmapUvs":true})", dir.path);
+        const auto file = tests::valueOf(as::compileObject(r, dir.path, fast()));
+        REQUIRE(tests::valueOf(as::loadObject(file)).model->meshes.at(0).primitives.at(0).sourceFingerprint.has_value());
+        // The same file, its META rewritten with a bad `sources` (each time another fault).
+        orosmo::core::ContainerReadOptions read;
+        read.readerVersion = as::kAssetFormatVersion;
+        const auto container = tests::valueOf(orosmo::core::ContainerReader::open(file, read, "floor"));
+        const orosmo::core::SectionView *metaSection = container.find(orosmo::core::fourcc("META"));
+        REQUIRE(metaSection != nullptr);
+        const auto meta = orosmo::core::Json::parse(std::string(reinterpret_cast<const char *>(metaSection->data.data()), metaSection->data.size()));
+        REQUIRE(meta.at("models").at(0).at("meshes").at(0).contains("sources"));
+        for (const char *bad : {R"("x")", R"([])", R"([[1, 2]])", R"([[1, 2, -3]])", R"([[1, 2, 4294967296]])", R"([[1.5, 2, 3]])"})
+        {
+            CAPTURE(bad);
+            auto changed = meta;
+            changed["models"][0]["meshes"][0]["sources"] = orosmo::core::Json::parse(bad);
+            orosmo::core::ContainerInfo info;
+            info.formatVersion = container.formatVersion();
+            info.minReader = container.formatVersion();
+            info.kind = container.kind();
+            orosmo::core::ContainerWriter w(info);
+            for (const orosmo::core::SectionView &section : container.sections())
+            {
+                if (section.tag != orosmo::core::fourcc("META"))
+                    w.add(section.tag, section.data, section.flags);
+                else
+                {
+                    const std::string text = changed.dump();
+                    w.add(section.tag, std::as_bytes(std::span(text)), section.flags);
+                }
+            }
+            const auto rewritten = tests::valueOf(w.finish());
+            // Repeated messages are grouped (one record, its `repetition` grows) : count them all, before and after.
+            const auto warnings = []
+            {
+                std::size_t count = 0;
+                for (const auto &record : orosmo::core::Logger::RecordsSince(0))
+                    if (record.message.find("malformed source fingerprints") != std::string::npos)
+                        count += record.repetition;
+                return count;
+            };
+            const std::size_t before = warnings();
+            const auto loaded = as::loadObject(rewritten);
+            REQUIRE(loaded.has_value());
+            const as::MeshPrimitive &p = loaded->model->meshes.at(0).primitives.at(0);
+            CHECK_FALSE(p.sourceFingerprint.has_value());
+            CHECK(p.positions.size() > 0);
+            CHECK(warnings() - before == 1);
+        }
     }
 
     TEST_CASE("M10-L7c8 generateModelLightmapUvs : every primitive without TEXCOORD_1, none twice ; an animated object is left as it is")

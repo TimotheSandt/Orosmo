@@ -439,6 +439,16 @@ MaterialExtras extrasOf(const Json &j)
     return e;
 }
 
+// M10 bis (G1090) : `sources` d'un maillage de `n` primitives : un [hachage, sommets, index] par primitive, entiers non signés,
+// compteurs sur 32 bits.
+bool validSources(const Json &sources, std::size_t n)
+{
+    const auto count = [](const Json &v) { return v.is_number_unsigned() && v.get<std::uint64_t>() <= 0xFFFFFFFFu; };
+    return sources.is_array() && sources.size() == n &&
+           std::ranges::all_of(sources, [&count](const Json &f)
+                               { return f.is_array() && f.size() == 3 && f[0].is_number_unsigned() && count(f[1]) && count(f[2]); });
+}
+
 core::Result<Model> decodeStructure(const Json &s, std::span<const BakedPrimitive> prims, std::size_t lod, const std::vector<std::span<const std::byte>> &text)
 {
     Model m;
@@ -451,6 +461,17 @@ core::Result<Model> decodeStructure(const Json &s, std::span<const BakedPrimitiv
         const std::size_t n = at(mj, "prims").get<std::size_t>();
         if (n > prims.size() - next)
             return makeError(ErrorCode::kParse, "mesh section has fewer primitives than META");
+        // M10 bis (G1090) : empreintes des sources (maillage complet seulement : un niveau simplifié est une autre géométrie). Donnée
+        // accessoire : mal formée, elle est ignorée (un avertissement) et les lightmaps se comparent à la géométrie compilée.
+        const Json *sources = nullptr;
+        if (const auto found = mj.find("sources"); lod == 0 && found != mj.end())
+        {
+            if (validSources(*found, n))
+                sources = &*found;
+            else
+                LOG_WARNING("mesh ", mesh.name, ": malformed source fingerprints in the .asset, ignored (its baked lightmaps are compared with "
+                            "its compiled geometry) : compile it again with orosmo build-assets");
+        }
         for (std::size_t i = 0; i < n; ++i, ++next)
         {
             const BakedPrimitive &b = prims[next];
@@ -459,13 +480,8 @@ core::Result<Model> decodeStructure(const Json &s, std::span<const BakedPrimitiv
             auto p = unbake(b, std::min(lod, b.lods.size() - 1));
             if (!p)
                 return std::unexpected(p.error());
-            // M10 bis (G1090) : empreinte des sources, pour le maillage complet seulement (un niveau simplifié est une autre géométrie).
-            if (const auto sources = mj.find("sources"); lod == 0 && sources != mj.end())
+            if (sources != nullptr)
             {
-                const auto count = [](const Json &v) { return v.is_number_unsigned() && v.get<std::uint64_t>() <= 0xFFFFFFFFu; };
-                if (!sources->is_array() || sources->size() != n || !(*sources)[i].is_array() || (*sources)[i].size() != 3 ||
-                    !(*sources)[i][0].is_number_unsigned() || !count((*sources)[i][1]) || !count((*sources)[i][2]))
-                    return makeError(ErrorCode::kParse, "mesh sources: one [hash, vertices, indices] per primitive expected");
                 const Json &f = (*sources)[i];
                 p->sourceFingerprint = GeometryFingerprint{f[0].get<std::uint64_t>(), f[1].get<std::uint32_t>(), f[2].get<std::uint32_t>()};
             }
