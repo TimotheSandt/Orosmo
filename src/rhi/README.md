@@ -90,7 +90,9 @@ Vulkan le voit en écrivant l'ensemble de descripteurs (réflexion SPIR-V) ; Ope
 plats que le programme lit (`PipelineRes::reads` : blocs uniformes et de stockage, textures et images ACTIFS, push constants
 exclus), note à chaque `setBindGroup` ceux que le groupe lié à cette place fournit, et vérifie avant `draw*` et `dispatch*`. Sans
 cela, OpenGL lisait sans erreur la liaison qu'un groupe précédent avait laissée à cet emplacement (G1295 : programme compilé pour
-l'éclairage global, encore utilisé après son arrêt).
+l'éclairage global, encore utilisé après son arrêt). L'unité d'une texture ou d'une image vient du `layout(binding = N)` que
+`translateToGlsl430` écrit pour chaque ressource. Additionner les emplacements fournis par les trois places est juste :
+`flatBinding` est injective, un emplacement plat ne vient que d'un seul couple (groupe, liaison), liaisons basses et hautes.
 
 ## Pipeline de shaders (RHI-12)
 
