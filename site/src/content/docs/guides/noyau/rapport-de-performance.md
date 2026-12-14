@@ -38,6 +38,21 @@ settings.perfOptions = {{"ombres", "on"}}; // réglages à recopier dans le rapp
 settings.perfGpuTimings = true;            // défaut : minuteries GPU allumées ; false : temps CPU seuls si gpuTimings est faux
 ```
 
+Depuis l'API simple (`oro::Game`), les deux mêmes réglages se font dans le jeu :
+
+```cpp
+Game game("Mon jeu", argc, argv);
+game.setPerfReport("perf.json");  // chemin rendu absolu et vérifié de suite (refusé : journalisé, pas de rapport) ;
+                                  // vide : aucun rapport
+game.setPerfWarmupFrames(60);     // défaut : 60 images non mesurées (0 à 100000)
+game.addScene<Level>("level");
+return game.run("level");
+```
+
+Le rapport est écrit comme avec l'option (à l'arrêt de la boucle, ou par `Application::writePerfReport()`), avec les minuteries
+GPU allumées. `--perf-report` sur la ligne de commande l'emporte sur `setPerfReport`, comme `--lightmapper` sur
+`setLightmapper`. Les deux se règlent avant `run()`.
+
 Le rapport est écrit à l'arrêt de la boucle (limite d'images, `quit`, fenêtre fermée, sortie de `run()`), ou plus tôt par
 `Application::writePerfReport()` ; un rapport écrit pendant la boucle est réécrit à l'arrêt avec les images suivantes. L'écriture
 attend la fin du GPU, pour lire les mesures des dernières images. Une image en erreur (soumission refusée, scène en échec,
