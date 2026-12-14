@@ -172,4 +172,45 @@ TEST_SUITE("ui/controls")
         h.frame();
         CHECK(area.text() == "changed elsewhere");
     }
+
+    TEST_CASE("TextArea wheel step reads scroll.stepLines from the theme; omitting it keeps 3 lines (UI-07, G111)")
+    {
+        auto themeWithStep = [](const std::string &stepJson)
+        {
+            std::string json = tests::kTestTheme;
+            const std::size_t pos = json.find("\"tip\": \"#000000\"");
+            REQUIRE(pos != std::string::npos);
+            json.insert(pos + 16, ", \"scroll.stepLines\": " + stepJson);
+            auto parsed = ui::Theme::parse(json, {}, "custom");
+            REQUIRE(parsed.has_value());
+            return std::move(*parsed);
+        };
+
+        UiHarness h;
+        std::string text;
+        for (int i = 0; i < 20; ++i)
+        {
+            if (i > 0)
+                text += '\n';
+            text += "line " + std::to_string(i);
+        }
+        auto &area = place(h, std::make_unique<ui::TextArea>(ui::Binding<std::string>::ref(text)), {200, 50});
+        const auto currentScroll = [&]
+        {
+            ui::RetainedState state;
+            area.saveRetained(state);
+            REQUIRE(state.scroll.has_value());
+            return *state.scroll;
+        };
+
+        // Défaut sans jeton : 3 lignes x 10 px = 30 px.
+        h.wheel({50, 25}, -1.0f);
+        CHECK(currentScroll() == doctest::Approx(30.0f));
+
+        // 5 lignes = 50 px supplémentaires -> 80 px.
+        h.ui.themes().set(themeWithStep("5"));
+        h.frame();
+        h.wheel({50, 25}, -1.0f);
+        CHECK(currentScroll() == doctest::Approx(80.0f));
+    }
 }

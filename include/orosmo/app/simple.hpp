@@ -2414,6 +2414,22 @@ class Game
     // on the command line (and `orosmo bake --lightmapper`) wins. Any time before the bake.
     Game &setLightmapper(Lightmapper lightmapper);
     Lightmapper lightmapper() const noexcept;
+    // M10 bis (A157 point 7) : a JSON performance report (the `--perf-report` of the demo) written when the loop stops (the
+    // `--frames` limit without a window, `quit`, window closed, end of `run`), or earlier by `Application::writePerfReport`.
+    // The first `perfWarmupFrames()` frames are not measured ; the GPU timers are on for the report, unless
+    // `ApplicationSettings::perfGpuTimings` was set to false by hand (the `--gpu-timings off` of the demo). `--perf-report` on
+    // the command line wins over this, like `--lightmapper` over `setLightmapper`. Before `run` (the application keeps the
+    // settings it was made with : called while it runs, refused and logged, the readers unchanged). The path is made absolute
+    // and checked right away (`renderer::checkPerfReportPath`) : a refused path (empty parent folder, a folder, a path that
+    // cannot be made absolute) is logged and the game goes on without a report. An empty path removes the report. Same
+    // setting in the report as `ApplicationSettings::perfScene` / `perfOptions` (read on the settings).
+    Game &setPerfReport(const std::string &path);
+    const std::string &perfReport() const noexcept { return perfReport_; } // the path as given, empty : no report
+    // The frames of a report that are not measured (pipelines compiled, first submissions), 60 by default, 0 to 100000 (0 :
+    // every frame measured). Out of bounds : refused (logged), the previous value kept. Before `run` (while the application
+    // runs : refused, logged, the reader unchanged).
+    Game &setPerfWarmupFrames(int frames);
+    int perfWarmupFrames() const noexcept { return static_cast<int>(settings_.perfWarmupFrames); }
     bool reflections() const noexcept { return reflectionsAsked_ && reflectionsOn_; }
     Game &setRandomSeed(std::uint64_t seed); // of `Color::random()`
     // Smooth display of what `fixedUpdate` moves (default : on). At most one step of delay on the picture.
@@ -2862,6 +2878,7 @@ class Game
     Entity track(Scene &owner, Entity entity);
 
     orosmo::app::ApplicationSettings settings_;
+    std::string perfReport_; // M10 bis (A157 point 7) : the report path as given to `setPerfReport` (empty : none)
     std::filesystem::path assetDirectory_;
     AssetFiles assetFiles_ = AssetFiles::Auto;
     int argc_ = 0;

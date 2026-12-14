@@ -86,7 +86,7 @@ La version 2 est un conteneur à sections, avec un CRC-32 par section :
 | `OGIR` | une sonde de reflet par section |
 | `LMPG` | une page de lightmap par section : côté, format (1 = RGBA16F), texels en demi-flottants |
 | `LMOB` | par objet cuit : sa page et son `scaleOffset` (UV de la page = UV2 × xy + zw) |
-| `SCNH` | empreinte de la scène : par objet, hachage de la géométrie, transformation, échelle et résolution |
+| `SCNH` | empreinte de la scène : par objet, hachage de la géométrie (pour un modèle d'un fichier d'objet : celui de ses sources, gardé dans le `.asset`), transformation, échelle et résolution |
 
 `LMPG`, `LMOB` et `SCNH` vont ensemble. Un fichier abîmé (CRC), tronqué ou incohérent est refusé (`kParse`), une version plus
 récente aussi (`kVersionMismatch`). Deux écritures des mêmes données donnent les mêmes octets. Un fichier dont l'empreinte ne
