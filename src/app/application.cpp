@@ -1218,8 +1218,11 @@ struct Application::Impl
             renderer::Mesh &mesh = *resources.meshes.get(f.mesh);
             follow(mesh.program(), f.program, *plain, [&mesh](const auto &p) { mesh.setProgram(p); });
             follow(mesh.instancedProgram(), f.instanced, *instanced, [&mesh](const auto &p) { mesh.setInstancedProgram(p); });
-            // Sans définitions de lightmap (plugin sans données) : plus de variante.
-            follow(mesh.lightmapProgram(), f.lightmap, lit, [&mesh](const auto &p) { mesh.setLightmapProgram(p); });
+            // Sans définitions de lightmap (lightmaps éteintes, ou plugin sans données) : la variante suivie est gardée telle quelle,
+            // elle n'est pas lue tant qu'aucun dessin n'est « avec lightmap » ; rallumées, elle passe aux nouvelles définitions
+            // (revue de la PR #170 : l'effacer ici perdait le suivi, et le maillage restait sans sa lightmap après `setEnabled(true)`).
+            if (lit != nullptr)
+                follow(mesh.lightmapProgram(), f.lightmap, lit, [&mesh](const auto &p) { mesh.setLightmapProgram(p); });
         }
         return {};
     }

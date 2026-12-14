@@ -460,6 +460,12 @@ TEST_SUITE("app/simple/gpu")
                 lightmaps->setEnabled(false);
                 const rd::Image off = d.picture();
                 CHECK(centrePixel(off, 1) <= 3);
+                // On again : the floor reads its lightmap again (review of PR #170 : the variant with lightmap followed by the
+                // application was dropped while the lightmaps were off, and the floor stayed black).
+                lightmaps->setEnabled(true);
+                const rd::Image again = d.picture();
+                INFO("again " << centrePixel(again, 1));
+                CHECK(largestDifferenceLm(again, read) <= 1);
                 CHECK(d.application->device().validationErrorCount() == 0);
                 CHECK(d.game.error().empty());
             }
