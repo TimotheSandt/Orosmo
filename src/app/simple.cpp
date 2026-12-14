@@ -3158,6 +3158,22 @@ bool Scene::setDetails(Entity object, std::vector<DetailLevel> levels, bool shad
         }
         loaded.push_back({*handle, level.distance});
     }
+    // ANIM-07 : a level of an animated model plays its clips, by name and at the same time : its own clips of the same names
+    // (stretched to the same length), or the model's own, on a skeleton of the same bone names. Neither : refused here, not a
+    // level that would stand still when drawn.
+    if (isModel)
+        if (const orosmo::anim::AnimatedModel *base = app().animatedModel(owned_->models.at(keyOf(object))); base != nullptr && !base->clips().empty())
+            for (std::size_t i = 0; i < loaded.size(); ++i)
+                if (orosmo::anim::AnimatedModel *level = app().animatedModel(loaded[i].model); level != nullptr)
+                    if (auto shared = level->useClipsOf(*base); !shared)
+                    {
+                        for (const Owned::Level &made : loaded)
+                            (void)app().resources().animatedModels.remove(made.model);
+                        const std::string &file = levels[i].mesh.file;
+                        LOG_WARNING(std::string(call) + ": level " + std::to_string(i + 1) + (file.empty() ? std::string() : " (" + file + ")") +
+                                    " is refused, it cannot play the animations of the model: " + shared.error().message);
+                        return false;
+                    }
 
     Owned::Details &details = owned_->details[keyOf(object)];
     details.entity = object;

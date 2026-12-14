@@ -2204,7 +2204,7 @@ TEST_SUITE("app/simple/gpu")
         }
     }
 
-    TEST_CASE("API review: a level of detail without the clip played rests instead of going on with the previous one")
+    TEST_CASE("API review: a level of detail without the clip played does not go on with the previous one ; ANIM-07 : it takes the clip of the model")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -2232,7 +2232,9 @@ TEST_SUITE("app/simple/gpu")
             CHECK(shown()->current() == "bend");
             CHECK(scene.play(tree, "twist").loop());
             h.frames(2);
-            CHECK(shown()->current().empty());
+            // ANIM-07 : the level has the same bones ; it plays the model's own "twist" (before : it rested).
+            CHECK(shown()->current() == "twist");
+            CHECK(shown()->clips().size() == 2);
             CHECK(scene.play(tree, "bend").loop());
             h.frames(1);
             CHECK(shown()->current() == "bend");

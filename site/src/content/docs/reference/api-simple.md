@@ -637,9 +637,10 @@ Aucune rotation à la création (ni `Shape` ni `ModelDesc`) : `cube({...}).setRo
   rien (une ligne en debug) ; scène partie : avertissement.
 - **`onEnd`** : fil principal, après `update` de la scène et des moniteurs, au plus une image après la fin ; une fois. Oublié au
   changement de scène, au rechargement des scènes (`reloaded()` le repose) et à `detach`.
-- **Niveaux de détail** : chacun joue le clip du même nom ; fondu, pause et fin suivent d'un niveau à l'autre. Un niveau sans
-  le clip est au repos (et le clip n'avance pas tant qu'il est montré). Seul le modèle dessiné avance : caché ou inactif, il ne
-  finit pas son clip (G832).
+- **Niveaux de détail** (ANIM-07) : chacun joue le clip du même nom, au même temps ; fondu, pause, couches et fin suivent d'un
+  niveau à l'autre (un seul `onEnd`). Un niveau a ses clips aux mêmes noms (étirés à la durée de ceux du modèle) ou reprend ceux
+  du modèle sur un squelette aux mêmes noms d'os ; sinon `setLod` le refuse. Seul le modèle dessiné avance : caché ou inactif, il
+  ne finit pas son clip (G832).
 - **`desyncStart`** : `play`, ses réglages, la pause et les arrêts demandés avant l'arrivée du modèle sont faits à son arrivée.
 - **Couches** (lot 2 ; numéros de l'API-41) : 0 l'animation par défaut, 1 `play` (les deux sont le corps entier), 2 et plus
   `playOn` / `playOver`, posées dessus dans l'ordre de leurs numéros. Avant l'API-41 : 0 était `play` et les couches libres
@@ -833,7 +834,7 @@ struct DetailLevel { MeshSource mesh; float distance = 0.0f; };
 
 | Signature | Rôle |
 | --- | --- |
-| `bool setLod(Entity model, std::vector<DetailLevel> levels)` [S, FP] | Ce qui est **dessiné** loin de la caméra. Modèles seulement (une forme : refus). Distances croissantes ; `{}` retire. Faux (et message) si refusé. |
+| `bool setLod(Entity model, std::vector<DetailLevel> levels)` [S, FP] | Ce qui est **dessiné** loin de la caméra. Modèles seulement (une forme : refus). Distances croissantes ; `{}` retire. Faux (et message) si refusé. Modèle animé (ANIM-07) : chaque niveau joue les clips du modèle, au même temps : ses propres clips aux mêmes noms (étirés à la même durée), ou ceux du modèle sur un squelette aux mêmes noms d'os (moins d'os permis, mêmes parents) ; sinon refusé, le message nomme les clips et les os en cause, les niveaux d'avant restent (faux quand le modèle est là ; un modèle qui attend son fichier, `desyncStart` : vrai, vérifié à son arrivée, le refus seulement écrit au journal). Même règle pour `setShadowLod` d'un modèle animé. |
 | `bool setShadowLod(Entity object, std::vector<DetailLevel> levels)` [S, FP] | Ce qui **projette l'ombre** loin de la caméra ; formes et modèles, avec `enableShadows()`. Indépendant de `setLod`. |
 | `Entity::setLod` / `Entity::setShadowLod`, `Group::setLod` / `Group::setShadowLod` | Mêmes effets, chaînés (l'échec est seulement écrit). |
 
