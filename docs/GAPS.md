@@ -1339,6 +1339,14 @@ G1283 à G1287.
 | G1286 | Flou de mouvement et TAAU demandés après `run` | Les formes déjà créées par l'API simple sont instanciées et n'écrivent pas leur mouvement (G692) : elles ne sont ni floutées ni bien suivies par le TAAU (message au premier appel). Comme `enableReflections`, à demander avant `run` / `attach`. | Plus tard |
 | G1287 | `--scene lighting` de la démo sans ces options | La scène de l'éclairage de M10 (API simple) refuse `--dof`, `--motion-blur`, `--dynamic-resolution` (comme `--upscale` et `--render-scale`) : seule la cour et la vallée les lisent. Les lui donner passerait par `Game::setDepthOfField`… dans `prepareLightingGame`. | Plus tard (sur demande) |
 
+## Corrections de M10 bis : bloom et tonemapping refaits (`docs/M10bis-etats-corrections`) (G1304)
+
+Vu en relisant `fix/M10bis-camera-effects-api` (#177) pour le lot des états. Numéro réservé : G1304.
+
+| ID | Sujet | Détail | Jalon |
+| --- | --- | --- | --- |
+| G1304 | Bloom et tonemapping perdus si leur recréation échoue | `reappendBloomAndTonemap` (`src/app/application.cpp`, appelée après l'ajout des réflexions ou d'un effet de caméra) retire d'abord le bloom et le tonemapping, puis les recrée (`BloomFeature::create`, `TonemapFeature::create`) et les rajoute à la fin. Si une création ou un `addFeature` échoue, l'erreur est rendue mais l'effet est déjà retiré : l'image perd son bloom ou son tonemapping. C'est le défaut corrigé par #177 pour la profondeur de champ et le flou de mouvement (`reappendCameraEffects` : nouvel effet créé d'abord, ancien retiré ensuite). Correction proposée : créer les deux nouveaux effets avant de retirer les anciens ; si le bloom est créé mais pas le tonemapping, libérer le nouveau bloom et laisser l'état d'origine intact ; un test d'échec injecté, comme pour #177. Laissé ouvert dans `v0.10.0` (choix assumé, question à l'auteur). Aucun échec de ce genre n'a été observé (la création ne fait que compiler des programmes déjà utilisés). | M10 bis (correction courte) ou plus tard |
+
 ## Ajouts de M10 lot L7c-5, dilatation et débruitage des lightmaps (G1055 à G1059)
 
 REN-16 (`feat/M10-L7c5-debruitage`) : dilatation des texels invalides et des bords, débruitage à-trous de la lumière indirecte

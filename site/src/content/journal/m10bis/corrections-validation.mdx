@@ -1,0 +1,138 @@
+---
+title: "M10 bis · Corrections après la validation"
+description: "Après l'essai du jalon M10 bis par l'auteur : vingt PR de correction vers dev. Plantage Vulkan de la scène lighting, reflets plus propres, effets de caméra dans l'API simple, LOD des modèles animés, copie de texture, thèmes, navigation, dossiers en snake_case, CI plus stricte."
+jalon: M10 bis
+lot: Corrections
+libelle: "Corrections · Après la validation"
+ordre: 22
+etat: en relecture
+maj: 2026-12-14
+---
+
+import Comparaison from '../../../components/journal/Comparaison.astro';
+import Mesures from '../../../components/journal/Mesures.astro';
+import ssrAvant from '../../../assets/journal/m10bis/corrections-ssr-avant.webp';
+import ssrApres from '../../../assets/journal/m10bis/corrections-ssr-apres.webp';
+
+Le jalon M10 bis est passé dans `dev` (PR #159). L'auteur l'a essayé, puis a répondu aux questions ouvertes (A157 point 7,
+A159 à A162, dans `docs/QUESTIONS.md`). Chaque réponse qui demandait un changement a donné une petite PR `fix/M10bis-*`
+vers `dev` : vingt en tout, de #161 à #180. Ce lot (`docs/M10bis-etats-corrections`) reporte leurs effets dans la
+checklist, `docs/STATUS.md`, le brouillon de la version `v0.10.0` et ce journal.
+
+Rien ne change l'image d'un programme qui n'active pas les nouveautés, sauf la correction des réflexions écran
+(*screen-space reflections*, SSR) : elle change le reflet quand les réflexions sont allumées.
+
+## Ce qui change
+
+### Bogues trouvés en essayant la démo
+
+- **Plantage sous Vulkan dans `--scene lighting`** (#170). Touche 6 (éclairage global éteint) : l'image échouait avec
+  « the pipeline needs a binding the group does not provide ». Les formes de l'API simple gardaient un programme compilé
+  avec l'éclairage global, alors que ses ressources n'étaient plus liées. Maintenant, quand les définitions de la scène
+  changent, chaque forme reprend le bon programme (`Application::followSceneDefines`). OpenGL fait aussi la même
+  vérification que Vulkan : avant, il lisait sans rien dire ce qui restait lié.
+- **Reflets en marches d'escalier et reflets faux** (#174). Le rayon de la SSR s'arrêtait sur la face avant d'un objet au
+  lieu de passer derrière. Une deuxième pyramide de profondeur, la plus lointaine (*Hi-Z min-max*), le laisse passer.
+  Un impact trop enfoncé dans un objet s'efface au lieu de donner un reflet faux. Un cône de lecture adoucit le reflet
+  selon la rugosité. Voir l'image plus bas.
+- **Caméra libre dans la scène `lighting`** (#173) : ZQSD, Espace et Maj, clic droit pour tourner, `R` remet la vue de
+  départ. Sans entrée (captures, tests), la caméra ne bouge pas.
+- **Ombre d'un objet lumineux** (#169). L'auteur trouvait que l'ombre d'un objet qui fait de la lumière restait sombre.
+  Mesure faite : le rendu est juste. L'objet éclaire son ombre autant qu'avec le soleil éteint ; l'ombre reste visible
+  parce que le soleil apporte bien plus de lumière que la lueur. Un test le garde.
+
+### Ce que l'auteur a demandé
+
+- **Effets de caméra dans l'API simple** (#177) : profondeur de champ (*depth of field*), flou de mouvement
+  (*motion blur*), résolution dynamique et mise à l'échelle (*upscaling*). Ils restent éteints par défaut.
+
+  ```cpp
+  game.setDepthOfField(4.0f)        // mise au point à 4 m, ouverture f/2.8
+      .setMotionBlur(0.5f)
+      .setUpscaler(Upscaler::Fsr1, 0.67f);
+  ```
+
+  Les mêmes réglages existent en options : `--dof 4,2.8`, `--motion-blur 0.5`, `--dynamic-resolution 16`, `--upscale fsr1`,
+  `--render-scale 0.67`.
+- **Niveaux de détail des modèles animés** (*LOD*, #167, nouvelle ligne ANIM-07). Un niveau réduit joue la même animation
+  que le modèle complet, de deux façons : il a ses propres clips de mêmes noms, étirés à la même durée ; ou il reprend les
+  clips du modèle sur ses os de mêmes noms. Au changement de niveau, l'animation continue sans saut. Les foules ont aussi
+  leurs niveaux (`SceneRenderSystem::setCrowdLod`).
+- **Copie de texture à texture** dans le RHI (#165) : `CommandEncoder::copyTexture`, sous OpenGL et Vulkan (niveaux de mip,
+  couches, faces de cube, tranches 3D). En l'écrivant, un bogue de disposition d'image Vulkan est apparu, corrigé à part
+  (#172).
+- **Rapport de performance dans l'API simple** (#163) : `game.setPerfReport("perf.json")`.
+- **`orosmo init -C <dossier>`** (#161) : crée le projet ailleurs que dans le dossier courant, comme `git -C`.
+- **Thèmes** (#164) : les quatre dernières tailles écrites en dur dans les widgets (largeur d'un champ de texte, taille
+  d'un graphique, pas de la molette, décalage de l'infobulle) viennent maintenant du thème JSON. Les valeurs par défaut
+  sont les anciennes : rien ne bouge à l'écran.
+- **Navigation au clavier** (#166) : une zone qui défile (`ScrollView`) suit le widget qui prend le focus, du minimum
+  nécessaire, comme `scrollIntoView` du web.
+- **Vues de debug** (#176) : `--debug-view cascades` teinte chaque pixel selon la cascade d'ombre qui l'ombre ;
+  `--debug-view clusters` montre le nombre de lumières par cluster en carte de chaleur (*heatmap*).
+- **Éclairage cuit lu en version finale** (#168) : une cuisson faite pendant le développement, sur les fichiers sources,
+  est maintenant lue par la version finale, qui charge des `.asset` compilés.
+- **Dossiers en snake_case** (#171) : `src/ThirdParty/` devient `src/third_party/`, et les dossiers de la démo suivent.
+
+### Tests et CI
+
+- **Tests plus complets** (#179) : les sorties auxiliaires (*AOV*) rugosité, métal et émission sont lues au pixel ; le
+  rendu vers 8 cibles (*MRT*) est testé sous Vulkan aussi ; trois images de référence de plus dans `make demo-capture`,
+  dont la scène `lighting`.
+- **CI plus stricte** (#162, #175, #180) : le job clang de Linux devient bloquant ; la comparaison à l'image de référence et
+  la parité Vulkan / OpenGL aussi ; un contrôle du formatage est ajouté, seulement consultatif pour l'instant ; GCC 16 de
+  MinGW compile les tests ; les PR de documentation seule ne restent plus bloquées.
+
+## Les reflets en images
+
+Extrait agrandi trois fois de la scène `lighting` (Vulkan, 1280 × 720), sous la boule bleue : son reflet sur le sol brillant.
+Glissez le séparateur pour comparer.
+
+<Comparaison
+  avant={ssrAvant}
+  apres={ssrApres}
+  altAvant="Le reflet de la boule bleue sur le sol : traînées verticales et marches d'escalier sur ses bords et sous la boule de verre."
+  altApres="Le même reflet : bords lisses, sans traînées verticales ; le reflet de la boule de verre est propre."
+  avantNom="SSR avant"
+  apresNom="SSR corrigée"
+>
+  Réflexions écran avant et après la correction #174, même caméra (Vulkan, extrait agrandi trois fois).
+</Comparaison>
+
+Ce que la SSR ne peut pas faire reste vrai : elle ne reflète que ce qui est à l'écran. Le dessous de la boule n'est
+jamais vu par la caméra ; il vient du repli sur l'éclairage par environnement (G1298).
+
+## Mesures
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1280 × 720" methode="--perf-report de 300 images, 64 pas, pyramide Hi-Z (post.ssr.hiz) et marche (post.ssr.trace), médiane de trois rapports" source="PR #174, rapports --perf-report avant et après">
+
+| Passes de la SSR (temps GPU) | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Vulkan, pyramide | 0,43 | 0,63 |
+| Vulkan, marche | 0,84 | 0,92 |
+| Vulkan, total | 1,27 | 1,55 (+0,28) |
+| OpenGL, pyramide | 1,04 | 1,15 |
+| OpenGL, marche | 0,70 | 0,74 |
+| OpenGL, total | 1,74 | 1,89 (+0,15) |
+
+</Mesures>
+
+## État de la checklist
+
+- Passent à **Fait** : RHI-05 (copie de texture), REN-35 (vues de debug), UI-07 (thèmes), et la nouvelle ligne ANIM-07.
+- Passent à **Fait, limite justifiée** : REN-20 (effets de caméra) et REN-21 (AOV). Le reste est noté dans `docs/GAPS.md`.
+- RHI-15 (rendu vers plusieurs cibles) passe à « Fait (OpenGL et Vulkan) ».
+- REN-15, REN-16 et REN-43 gardent leur état : l'auteur les essaie d'abord.
+- Avec les décisions de l'auteur (#178) : **Fait 103, Partiel 21, Absent 33** (WEB-03 reste Partiel en attente de A163).
+
+## Limites
+
+- Le contrôle du formatage reste consultatif : 420 fichiers sur 603 ne sont pas formatés ; reformater tout l'arbre est à
+  décider (G1260).
+- LOD animé : passage net d'un niveau à l'autre, sans fondu (G1265 à G1267).
+- Effets de caméra : réglages fins hors de l'API simple, pas de `--dof off` (G1283 à G1287).
+- Vues `cascades` et `clusters` : pas sur les foules (G1288).
+- Trouvé en relisant : si la recréation du bloom ou du tonemapping échouait, l'effet serait perdu (G1304). Le même défaut a
+  été corrigé pour la profondeur de champ et le flou de mouvement.
+
+Détail et preuves de chaque PR : `docs/STATUS.md`, section « M10 bis, corrections de validation (2026-12-13 et 2026-12-14) ».

@@ -25,7 +25,7 @@ rechargeable (livré en `v0.7.0`) ; M9, macOS et Metal ; M10, l'éclairage avanc
 
 ## Décompte par section
 
-174 identifiants. Les états sont Fait, Partiel et Absent, plus trois cas : Archivé (retiré du dépôt principal et conservé
+175 identifiants. Les états sont Fait, Partiel et Absent, plus trois cas : Archivé (retiré du dépôt principal et conservé
 sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (existe mais viole l'architecture). Une ligne
 « Fait, limite justifiée » compte comme Fait : une partie du critère est écartée exprès, avec sa raison et son renvoi à
 `docs/GAPS.md` (voir [Limites justifiées](#limites-justifiées)).
@@ -34,19 +34,19 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 |---|---|---|---|---|---|
 | A. Noyau (`core`) | 13 | 10 | 3 | 0 | |
 | B. Plateforme et entrées | 5 | 0 | 5 | 0 | |
-| C. Couche graphique (RHI) | 19 | 11 | 6 | 2 | |
-| D. Rendu 3D | 48 | 31 | 5 | 12 | |
+| C. Couche graphique (RHI) | 19 | 12 | 5 | 2 | |
+| D. Rendu 3D | 48 | 34 | 2 | 12 | |
 | E. Rendu 2D et mélange 2D/3D | 7 | 5 | 0 | 2 | |
-| F. Contenu et animation | 12 | 8 | 1 | 3 | |
+| F. Contenu et animation | 13 | 9 | 1 | 3 | |
 | G. Terrain et monde | 14 | 0 | 0 | 0 | 9 archivés, 5 hors moteur |
 | H. Scène et simulation | 6 | 4 | 0 | 0 | 2 hors moteur |
-| I. Interface et langage `.cui` | 13 | 11 | 2 | 0 | |
+| I. Interface et langage `.cui` | 13 | 12 | 1 | 0 | |
 | J. Logique de jeu rechargeable | 7 | 7 | 0 | 0 | |
 | K. Voxels et ray tracing | 5 | 1 | 0 | 4 | |
 | L. Outils, qualité, construction | 11 | 6 | 3 | 0 | 2 archivés |
 | M. Modules et addons | 9 | 0 | 0 | 9 | |
 | N. Site et déploiement | 5 | 3 | 1 | 1 | |
-| Total | 174 | 97 | 26 | 33 | 11 archivés, 7 hors moteur |
+| Total | 175 | 103 | 21 | 33 | 11 archivés, 7 hors moteur |
 
 ## Jalons livrés
 
@@ -74,14 +74,14 @@ Chaque ligne cite l'identifiant de la checklist.
 
 - Noyau : journal avec pile d'appels, tâches, allocateurs, configuration, temps à pas fixe, événements, réflexion et
   sérialisation (CORE, 10 sur 13).
-- RHI : Vulkan 1.3 et OpenGL 4.3 derrière une interface commune, compute, rendu vers plusieurs cibles, dessin indirect.
-- Rendu 3D : graphe de passes et plugins, forward+, ombres en cascade avec cache (qui suit la caméra, fondu entre cascades et ombres de contact : REN-08, M10 bis L11), ombres des ponctuelles et pénombre variable (REN-09), HDR et bloom, anticrénelage FXAA, SMAA complet et TAA (REN-19), instancing, culling CPU et GPU, LOD (REN-31), transparents triés ou indépendants de l'ordre (REN-40), verre qui réfracte (REN-38), matériaux PBR avec vernis, tissu, transmission et parallaxe (REN-10, REN-12), variantes de matériaux (REN-11), éclairage par environnement (REN-13) ; lumières de surface (REN-42) et objets lumineux qui éclairent (REN-43, M10).
+- RHI : Vulkan 1.3 et OpenGL 4.3 derrière une interface commune, compute, rendu vers plusieurs cibles (jusqu'à 8, OpenGL et Vulkan : RHI-15), copie de texture à texture (RHI-05), dessin indirect.
+- Rendu 3D : graphe de passes et plugins, forward+, ombres en cascade avec cache (qui suit la caméra, fondu entre cascades et ombres de contact : REN-08, M10 bis L11), ombres des ponctuelles et pénombre variable (REN-09), HDR et bloom, anticrénelage FXAA, SMAA complet et TAA (REN-19), instancing, culling CPU et GPU, LOD (REN-31), transparents triés ou indépendants de l'ordre (REN-40), verre qui réfracte (REN-38), matériaux PBR avec vernis, tissu, transmission et parallaxe (REN-10, REN-12), variantes de matériaux (REN-11), éclairage par environnement (REN-13) ; lumières de surface (REN-42) et objets lumineux qui éclairent (REN-43, M10) ; profondeur de champ, flou de mouvement, résolution dynamique et mise à l'échelle FSR1 ou TAAU, aussi dans l'API simple (REN-20) ; sorties auxiliaires (AOV) lues au pixel (REN-21) ; vues de debug, dont cascades et lumières par cluster (REN-35).
 - Rendu 2D : sprites en lots, caméra 2D, formes, texte, mélange 2D/3D.
 - Contenu : glTF 2.0 en lecture et en écriture (ASSET-01), textures sRGB ou linéaires (ASSET-02), KTX2 (ASSET-03), cuisson de
   maillages (ASSET-04).
-- Animation : skinning GPU (ANIM-01), clips et machine à états (ANIM-02), courbes de propriétés (ANIM-03), foules (ANIM-04).
-- Interface : widgets, mise en page, vues `.cui` compilées en C++, thèmes JSON rechargés à chaud ; vues `.cui` rechargées
-  en développement (UI-08), navigation au clavier et à la manette (UI-09), outils de debug et inspecteurs (UI-04, UI-10).
+- Animation : skinning GPU (ANIM-01), clips et machine à états (ANIM-02), courbes de propriétés (ANIM-03), foules (ANIM-04), niveaux de détail des modèles animés et des foules (ANIM-07).
+- Interface : widgets, mise en page, vues `.cui` compilées en C++, thèmes JSON rechargés à chaud ; les constantes d'apparence de G111 sont lues dans le thème (UI-07), quelques proportions fixes restent (G1282) ; vues `.cui` rechargées
+  en développement (UI-08), navigation au clavier et à la manette, la vue défile vers le widget qui prend le focus (UI-09), outils de debug et inspecteurs (UI-04, UI-10).
 - Scène et simulation : entités, composants et hiérarchie (ECS-01, ECS-02), sauvegarde JSON et MessagePack (ECS-03),
   simulation à pas fixe rejouable avec thread optionnel (SIM-01).
 - Logique de jeu : bibliothèque rechargée sans perte d'état, migration des composants, gestionnaires par nom, paramètres
@@ -95,13 +95,12 @@ Chaque ligne cite l'identifiant de la checklist.
 - RHI : Vulkan n'est vérifié que sous Linux avec un GPU (G142) ; Metal est reconnu mais refusé.
 - Rendu : réflexions et éclairage global (REN-15 : réflexions écran, éclairage global par sondes du jalon M10 et grilles
   multiples de M10 bis, à valider ; limites G960 à G968) ; éclairage précalculé (REN-16 : sondes cuites, lightmaps et
-  `orosmo bake` du jalon M10, tracé sur GPU de M10 bis, à valider ; limites G970 à G1094) ; profondeur de champ, flou de
-  mouvement et mise à l'échelle FSR1 ou TAAU (REN-20 : restes G1080 à G1117) ; AOV des foules (REN-21, G1140) ;
-  AOV des transparents (REN-41) ; vues de debug des cascades et des
-  grappes (REN-35).
+  `orosmo bake` du jalon M10, tracé sur GPU de M10 bis, à valider ; limites G970 à G1094). Les défauts trouvés à la validation
+  sont corrigés (réflexions écran sans marches, #174 ; éclairage global éteint puis rallumé sans erreur, #170 ; cuisson lue
+  par la version finale, #168) ; l'essai de l'auteur reste attendu avant de les passer à Fait.
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
-- Interface : thèmes avec des tailles encore en dur dans certains widgets (UI-07), rendu économe sans cache par couche (UI-13).
-- Outils (TOOL-03, TEST, DOC-01, BLD-01, BLD-02) : le parcours est vérifié sous Linux seulement.
+- Interface : rendu économe sans cache par couche (UI-13).
+- Outils : build multiplateforme vérifié sous Linux seulement (BLD-01) ; clang-tidy absent et contrôle du formatage consultatif (TEST-02, G1190, G1260) ; flux de branches : les agents utilisent le compte de l'auteur, des commits d'avant M00 hors format (GIT-01).
 - Site (WEB-03) : l'image Docker n'est construite en CI que pour les PR qui touchent ce qu'elle contient ; lecture du critère « chaque PR » posée à l'auteur (A163).
 
 ## Absent
@@ -122,13 +121,15 @@ l'API simple (fichiers WAV, MP3, FLAC et OGG, sons 3D, musique), sans ligne de l
 
 ## Limites justifiées
 
-Ces lignes sont « Fait » : la partie écartée l'est sur décision de l'auteur (A139, questions 17, 19 et 20 ; A158), avec sa raison.
-Chaque partie écartée a sa propre ligne, Absent et de priorité P3 (« plus tard »), à reprendre si un jeu en a besoin.
+Ces lignes sont « Fait » : la partie écartée l'est sur décision de l'auteur (A139, questions 17, 19 et 20 ; A158 ; A162), avec sa raison.
+Quand une partie écartée a sa propre ligne (Absent, priorité P3, « plus tard »), elle est donnée dans la dernière colonne, à reprendre si un jeu en a besoin.
 
 | Identifiant | Partie écartée | Raison | Renvoi | Ligne pour plus tard |
 |---|---|---|---|---|
 | REN-09 | ombres d'horizon | elles ne servent qu'un terrain ombré, et le moteur n'a plus de terrain (code procédural archivé, A37) | G953 | REN-44 |
 | REN-19 | MSAA | le TAA et le SMAA couvrent l'anticrénelage ; le RHI n'a pas de nombre d'échantillons | G159 | REN-45 |
+| REN-20 | FSR1 16 bits et en compute, TAAU avant le tonemapping, flou de caméra du ciel et des foules, réglages fins dans l'API simple | les trois effets du critère sont livrés et testés, aussi dans l'API simple et la démo | G1080, G1081, G1116, G1117, G1030, G1031, G1034, G1140, G1283 à G1287 | — |
+| REN-21 | règle MSAA exercée ; AOV des foules | pas de MSAA (REN-19) ; les foules n'écrivent pas encore d'AOV | G159, G1140 | REN-45 |
 | REN-31 | imposteurs automatiques | ils servent la végétation lointaine, que le moteur ne place pas (hors moteur, A39) ; un addon peut les ajouter | G167 | REN-46 |
 | REN-36 | écritures non latines, mise en forme complexe | hors du critère ; elles demanderaient HarfBuzz | G106 | REN-47 |
 | REN-37 | alpha-to-coverage (`kMaskA2C` rend comme `kMask`) | il demande le MSAA | G159 | REN-45 |

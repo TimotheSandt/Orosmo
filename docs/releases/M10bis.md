@@ -1,10 +1,11 @@
 # M10 bis : finition du rendu (brouillon)
 
-> **Brouillon** préparé par le lot L18 (2026-12-13), à compléter par le lot L19 et à la fusion du jalon : version, numéros
+> **Brouillon** préparé par le lot L18 (2026-12-13), complété par le lot L19 et par les corrections de validation
+> (2026-12-14), à finir à la fusion du jalon : version, numéros
 > de PR manquants, totaux de `docs/02` et commande du clone propre. Les lignes marquées « à venir » ne sont pas faites.
 
-Version : **à décider** (proposition : `v0.10.0`, les ajouts d'API étant compatibles ; fichiers de version à mettre à jour à
-la fin du jalon, comme pour `v0.9.0`). Jalon de `docs/05-PLAN_PAR_JALONS.md`, « M10 bis · Finition » (décidé par l'auteur le
+Version prévue : **`v0.10.0`** (les ajouts d'API sont compatibles ; fichiers de version à mettre à jour à la fin du jalon,
+comme pour `v0.9.0` ; tag et release par l'auteur). Jalon de `docs/05-PLAN_PAR_JALONS.md`, « M10 bis · Finition » (décidé par l'auteur le
 2026-12-06 ; découpage et choix techniques : A139, réponses du 2026-12-11). Développé sur `milestone/M10bis`, un lot par PR,
 depuis `milestone/M10`. Aucun module neuf ; aucune dépendance neuve (FSR1 est du code porté, licence MIT,
 `THIRD_PARTY_NOTICES.md`).
@@ -42,6 +43,35 @@ la seule image de référence qui change est celle de la scène `lighting` de la
 Détail et preuves de chaque lot : `docs/STATUS.md`, sections « M10 bis lot … » ; pages du journal :
 `site/src/content/journal/m10bis/`.
 
+## Corrections après la validation (2026-12-13 et 2026-12-14)
+
+L'auteur a validé le jalon dans `dev` (PR #159) et répondu aux questions A157 point 7, A159 à A162. Chaque réponse qui
+demandait un changement a donné une PR `fix/M10bis-*` vers `dev`. Détail et preuves : `docs/STATUS.md`, section « M10 bis,
+corrections de validation (2026-12-13 et 2026-12-14) » ; journal : `/journal/m10bis/corrections-validation/`.
+
+| PR | Sujet | Changement |
+| --- | --- | --- |
+| #161 | `orosmo init -C` (A161 point 4) | `orosmo init [nom] -C <dossier>` crée le projet ailleurs que dans le dossier courant |
+| #162 | CI (A160, A162 points 22 et 28) | `linux-clang` bloquant, clang 19 d'Ubuntu, bibliothèque de `<stacktrace>` choisie d'après la libstdc++, contrôle du formatage (consultatif), image de référence et parité Vulkan bloquantes en CI |
+| #163 | Rapport de performance (A157 point 7) | `Game::setPerfReport`, `setPerfWarmupFrames` dans l'API simple |
+| #164 | Thèmes (UI-07) | dernières constantes d'apparence lues dans le thème (`Theme::numberToken`) |
+| #165 | Copie de texture (RHI-05) | `CommandEncoder::copyTexture` sous OpenGL et Vulkan |
+| #166 | Navigation (UI-09) | une `ScrollView` défile vers le widget qui prend le focus |
+| #167 | LOD animé (ANIM-07) | niveaux de détail des modèles animés et des foules, sans perdre l'animation |
+| #168 | Éclairage cuit (REN-16) | une cuisson faite sur les sources est lue depuis les `.asset` de la version finale (G1090) |
+| #169 | Objets lumineux (REN-43) | vérification : l'ombre d'un objet lumineux reçoit sa lumière ; un test de plus, aucun changement du moteur |
+| #170 | Plantage Vulkan (G1295, G1296) | la GI éteinte pendant le jeu (`--scene lighting`, touche 6) ne fait plus échouer l'image ; OpenGL vérifie les liaisons comme Vulkan |
+| #171 | Dossiers (A162 point 23) | dossiers en snake_case (`src/third_party/`, dossiers de la démo) |
+| #172 | Vulkan (G1294) | disposition de repos d'une profondeur seulement échantillonnée |
+| #173 | Démo | caméra libre dans `--scene lighting` |
+| #174 | Réflexions écran (REN-15) | SSR sans marches ni reflets faux (Hi-Z min-max, épaisseur, cône) |
+| #175 | CI Windows | tests compilables par GCC 16.2 (MinGW) |
+| #176 | Vues de debug (REN-35) | `--debug-view cascades` et `clusters` |
+| #177 | Effets de caméra (REN-20) | profondeur de champ, flou de mouvement, résolution dynamique et mise à l'échelle dans l'API simple et en options |
+| #178 | Décisions de l'auteur | `docs/02`, `docs/03` §8.4 et §8.5, `docs/05` (documentation seule) |
+| #179 | Tests et références (REN-21, RHI-15) | AOV lus au pixel, MRT à 8 cibles sous chaque backend, trois références de plus dans `make demo-capture` |
+| #180 | CI | contrôles requis Windows et macOS sur une PR de documentation seule (G1303) |
+
 ## Captures
 
 Images avant / après de chaque lot, à la même caméra : journal du site (`/journal/m10bis/`), fichiers dans
@@ -59,9 +89,22 @@ Images avant / après de chaque lot, à la même caméra : journal du site (`/jo
 - **Release** : deux fichiers de plus, `orosmo-demo-linux-x64.tar.gz` et `orosmo-demo-windows-x64.zip` ; la release attend
   l'essai de l'archive Linux sur une machine neuve (job `fresh-demo-linux` de `build-engine.yml`).
 - **Site** : publié par Cloudflare Pages à chaque fusion dans `main` (plus d'image GHCR, A74 remplacée).
-- RHI, renderer, API simple : ajouts seulement (détail par lot dans `docs/STATUS.md` ; questions A139 à A161).
+- **Dossiers renommés** (#171) : `src/ThirdParty/` devient `src/third_party/` ; dans la démo, `Scene/`, `Sim/`, `UI/`,
+  `UI/Views/` et `Game/` deviennent `scene/`, `sim/`, `ui/`, `ui/views/` et `demo_game/`. Un projet qui inclut ces chemins
+  doit les suivre.
+- **Éclairage cuit** (#168) : un `.oglight` cuit avant ce correctif avec un modèle décrit par un fichier d'objet est refusé
+  une fois (un avertissement) : le recuire.
+- **OpenGL** (#170) : un dessin ou un calcul dont le programme lit une liaison qu'aucun groupe lié ne fournit est refusé, avec
+  le message de Vulkan. Avant, OpenGL lisait sans rien dire ce qui restait lié.
+- **LOD animé** (#167) : un niveau de détail sans le clip joué joue maintenant celui du modèle, au lieu de rester au repos.
+- **Formatage** (#162) : `sh tools/format_sources.sh --check` existe ; le job « Format » de la CI reste consultatif.
+- RHI, renderer, API simple : ajouts seulement (détail par lot dans `docs/STATUS.md` ; questions A139 à A162).
 
 ## Identifiants
+
+Après les corrections de validation et les décisions de l'auteur (#178, A162) : **Fait 103, Partiel 21, Absent 33** (WEB-03 reste Partiel en attente de A163) sur
+157 lignes suivies. Passent à Fait par les corrections : RHI-05, REN-35, UI-07, REN-20 et REN-21 (limites justifiées) et la
+nouvelle ligne ANIM-07 ; RHI-15 passe à « Fait (OpenGL et Vulkan) ». REN-15, REN-16 et REN-43 attendent l'essai de l'auteur.
 
 Au lot L19 (`site/scripts/etat.mjs`) : **Fait 84, Partiel 39, Absent 33**, inchangés : la passe de confirmation ne change aucun état
 sans l'auteur et propose ses changements en A162 (RHI-01, RHI-05, RHI-07 à Fait, limites justifiées du rendu, etc.). Au lot L18 : **Fait 84, Partiel 39, Absent 33**
@@ -82,6 +125,10 @@ make demo-package                                          # dist/orosmo-demo-<p
 
 À remplir à la fin du jalon (`docs/releases/M10bis-MR.md` : clone propre et CI).
 
+Après les corrections (détail : `docs/STATUS.md`, « M10 bis, corrections de validation … ») : `dev` à `b782291c` (même code que
+`f9695768`, où le compte a été fait) compte **1712 cas** (`apps/demo/bin/tests/tests -ltc`), dont ceux de #167 et #170. Chaque PR donne ses cas et
+leur résultat ; la suite complète, ASan + UBSan, Windows et macOS sont vérifiés par la CI de chaque PR.
+
 Au lot L19 (détail : `docs/STATUS.md`, « M10 bis lot L19 ») : suite doctest complète **1631 / 1631 cas, 2 932 866 assertions**
 (avant L20), puis les 9 cas de L20 sur l'état final (1640 cas) ; démo debug, OpenGL et Vulkan, six scènes et 17 cas de parité :
 0 message de validation ; `make check` 6 / 6 ; ASan + UBSan, TSan, Windows et macOS verts à la CI de la PR #156.
@@ -96,10 +143,20 @@ puis lavapipe 25.2.8) ; tests de la scène `lighting` 2 / 2 ; validation Vulkan 
   Linux : glibc 2.38 ou plus récente (G1237) ; liens « dernière release » valables à partir de la première release qui
   porte l'archive (G1238) ; essai Vulkan de l'archive non bloquant (G1239).
 - **Non prouvé** : un seul GPU (Intel Arc, Mesa) et Mesa 25.2.8 de la CI ; Windows et macOS par la CI seulement.
-- Liste complète : `docs/GAPS.md`, sections « Ajouts de M10 bis lot … » (G1015 à G1244).
+- **Corrections de validation** : formatage consultatif tant que l'arbre n'est pas reformaté (G1260) ; LOD animé sans fondu
+  (G1265 à G1267) ; cuisson et `.asset` (G1273, G1274) ; défilement au focus vertical seulement (G1277) ; `-C` sans `~`
+  (G1280) ; effets de caméra (G1283 à G1287) ; vues de debug sans les foules (G1288) ; copie de texture (G1293) ; réflexions
+  écran (G1298 à G1300) ; bloom et tonemapping perdus si leur recréation échoue (G1304).
+- Liste complète : `docs/GAPS.md`, sections « Ajouts de M10 bis lot … » (G1015 à G1244) et sections des corrections
+  (G1250 à G1304).
 
 ## Questions à l'auteur
 
 - **A161** (L18) : emballage de la démo, `orosmo build --name`, critères de WEB-02 et WEB-03.
 - **A159** (L20) : noms et détails du verre de l'API simple et du receveur de transparents.
-- **A162** (L19) : 30 changements d'état ou de critère proposés par la passe de confirmation, `docs/03` §8.4 et §8.5, images de référence.
+- **A162** (L19) : 30 changements d'état ou de critère proposés par la passe de confirmation, `docs/03` §8.4 et §8.5, images
+  de référence. Réponses de l'auteur le 2026-12-13, appliquées par les corrections ci-dessus.
+- **Encore ouvertes** : essai de REN-15, REN-16 et REN-43 par l'auteur ; reformatage de tout l'arbre (G1260) ; critère de
+  RHI-14 (une référence par backend, ou Vulkan comparé à OpenGL comme `docs/03` §8.5) ; **A163** : lecture du critère de WEB-03
+  (« chaque PR » ou « chaque PR qui peut changer l'image ») ; clang-tidy pour TEST-02 ; G1304 (`reappendBloomAndTonemap`)
+  maintenant ou plus tard.

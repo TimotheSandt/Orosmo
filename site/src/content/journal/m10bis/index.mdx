@@ -1,18 +1,18 @@
 ---
 title: "M10 bis · Finition du rendu"
-description: "Journal du jalon M10 bis (en cours) : ray tracing matériel, matériaux glTF avancés, profondeur de champ, flou de mouvement, résolution dynamique, FSR1, TAAU et SMAA complet, avec images avant / après."
+description: "Journal du jalon M10 bis (validé, version 0.10.0 à venir) : ray tracing matériel, matériaux glTF avancés, profondeur de champ, flou de mouvement, résolution dynamique, FSR1, TAAU et SMAA complet, puis les corrections après la validation, avec images avant / après."
 jalon: M10 bis
 nom: Finition du rendu
 libelle: Synthèse
 ordre: 0
 etat: en cours
 debut: "2026-12-10T04:37:59-05:00"
-maj: 2026-12-13
+maj: 2026-12-14
 enBref:
   - "Les effets d'appareil photo arrivent : profondeur de champ physique et flou de mouvement par objet."
   - "La résolution dynamique ajuste la taille de rendu au budget GPU, complétée par la mise à l'échelle FSR1."
-  - "L'anticrénelage SMAA lisse maintenant les diagonales tout en gardant les coins nets, et les projecteurs sont triés en cône."
   - "Les bases du ray tracing matériel et des matériaux glTF avancés (vernis, tissu, verre) sont posées."
+  - "Après l'essai de l'auteur, vingt corrections : reflets plus propres, effets de caméra dans l'API simple, LOD des modèles animés."
 apercu:
   avant: ../../../assets/journal/m10bis/l2-dof-avant.webp
   apres: ../../../assets/journal/m10bis/l2-dof-apres.webp
@@ -46,12 +46,14 @@ import l13Avant from '../../../assets/journal/m10bis/l13-taau-bilineaire.webp';
 import l13Apres from '../../../assets/journal/m10bis/l13-taau-taau.webp';
 import l18Avant from '../../../assets/journal/m10bis/l18-verre-avant.webp';
 import l18Apres from '../../../assets/journal/m10bis/l18-verre-apres.webp';
+import ssrAvant from '../../../assets/journal/m10bis/corrections-ssr-avant.webp';
+import ssrApres from '../../../assets/journal/m10bis/corrections-ssr-apres.webp';
 
 ## Où en est le jalon
 
 Le jalon **M10 bis** finit le rendu 3D dans le prolongement de [M10](/journal/m10/) (branche `milestone/M10bis`, commencée le 10 décembre 2026). Il apporte le ray tracing matériel, les matériaux glTF avancés, la profondeur de champ, le flou de mouvement, la résolution dynamique, la mise à l'échelle FSR1 et le SMAA complet.
 
-Les vingt-deux lots sont fusionnés dans `milestone/M10bis` (L1 à L21 et L4b) ; L19, la passe de confirmation, clôt le jalon, qui passe dans `dev` pour la validation de l'auteur. Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
+Les vingt-deux lots sont fusionnés dans `milestone/M10bis` (L1 à L21 et L4b) ; L19, la passe de confirmation, clôt le jalon, qui passe dans `dev` (PR #159). L'auteur l'a essayé et a répondu aux questions ouvertes : vingt PR de [corrections](/journal/m10bis/corrections-validation/) vers `dev` (#161 à #180) en sortent. La version prévue est la 0.10.0. Comme dans M10, aucun effet nouveau ne change l'image tant qu'on ne l'active pas.
 
 ## Les lots en cours et fusionnés
 
@@ -79,6 +81,7 @@ Les vingt-deux lots sont fusionnés dans `milestone/M10bis` (L1 à L21 et L4b) ;
 | [L20](/journal/m10bis/l20-reponses-api/) *(PR #156, fusionné)* | Réponses de l'auteur sur l'API : le verre dans l'API simple (transmission, volume, masque), le choix du *lightmapper* sans `renderer::`, le pic du total de la mémoire dans `--perf-report`, un « receveur de transparents » à la place d'une recherche de classe | `sphere(...).setTransmission(1.0f).setVolume(0.5f)`, `setTransmissionTexture("masque.png")`, `game.setLightmapper(Lightmapper::Gpu)`, `memory.peakTotalBytes` | rien ne change sans ces appels, sauf `--perf-report` : le JSON reçoit la clé `memory.peakTotalBytes` dès que l'option est utilisée ; transparents confiés par l'interface : mêmes octets qu'avant |
 | [L21](/journal/m10bis/l21-ci-clang-perf/) *(PR #155, fusionné)* | CI : compilation avec clang 19 sous Linux (push `dev`), rapports de performance de la démo sous Mesa à chaque push sur `dev` et `main`, en artefact, sans seuil | page du run « Performance reports », artefact `perf-reports-linux-x64-mesa` | aucun changement du moteur |
 | [L19](/journal/m10bis/l19-confirmation/) *(PR #158, fusionné)* | Passe de confirmation : checklist relue contre le code (aucune ligne Fait sans preuve), tous les tests et la démo relancés (validation à 0), preuves périmées corrigées, trente changements d'état proposés à l'auteur (A162) | rien à faire : lire `docs/STATUS.md`, « M10 bis lot L19 » | aucun changement de code ni d'image |
+| [Corrections](/journal/m10bis/corrections-validation/) *(PR #161 à #180, dans `dev`)* | Après l'essai de l'auteur : plantage Vulkan de la scène `lighting` corrigé, réflexions écran sans marches, effets de caméra dans l'API simple, LOD des modèles animés et des foules, copie de texture, thèmes sans valeur en dur, défilement au focus, vues de debug `cascades` et `clusters`, dossiers en snake_case, CI plus stricte | `game.setDepthOfField(4.0f)`, `setMotionBlur`, `setUpscaler` ; `Entity::setLod` d'un modèle animé ; `--debug-view cascades` ; `orosmo init -C <dossier>` | éteint ; seule la SSR allumée change son reflet |
 
 ## Les lots en images
 
@@ -245,6 +248,21 @@ Le verre du lot L9 entre dans la scène `lighting` de la démo : une boule posé
   Lot L18 : scène `lighting` de la démo, 1280 × 720 (Vulkan).
 </Comparaison>
 
+### Corrections · Des reflets plus propres
+
+Après l'essai de l'auteur, les réflexions écran (SSR) ne s'arrêtent plus sur la face avant d'un objet : une pyramide de profondeur de plus laisse passer le rayon derrière lui, un impact trop enfoncé s'efface et un cône de lecture adoucit le reflet. Les traînées verticales et les marches d'escalier disparaissent. [Lire la page des corrections](/journal/m10bis/corrections-validation/).
+
+<Comparaison
+  avant={ssrAvant}
+  apres={ssrApres}
+  altAvant="Le reflet de la boule bleue sur le sol : traînées verticales et marches d'escalier sur ses bords."
+  altApres="Le même reflet : bords lisses, sans traînées verticales."
+  avantNom="SSR avant"
+  apresNom="SSR corrigée"
+>
+  Correction #174 : reflet de la boule bleue dans la scène `lighting`, extrait agrandi trois fois (Vulkan, 1280 × 720).
+</Comparaison>
+
 ## Ce qui reste
 
 Le jalon M10 bis se poursuit avec les lots suivants :
@@ -255,4 +273,6 @@ Le jalon M10 bis se poursuit avec les lots suivants :
 - **L15 · Passe de performance** : fusionné (PR #153, voir plus haut).
 - **L16 · Nettoyage** : fusionné (PR #151, voir plus haut).
 - **L20 · Réponses sur l'API** : fusionné (PR #156, voir plus haut).
-- **L19 · Passe de confirmation** : fusionné (PR #158) ; les changements d'état qu'elle propose attendent l'auteur (A162).
+- **L19 · Passe de confirmation** : fusionné (PR #158) ; l'auteur a répondu à ses changements d'état (A162, 2026-12-13).
+- **Corrections après la validation** : PR #161 à #180 vers `dev` ; l'auteur essaie encore REN-15, REN-16 et REN-43, et doit décider du reformatage de tout l'arbre (G1260).
+- **Version 0.10.0** : brouillon `docs/releases/M10bis.md` ; tag et release par l'auteur.
