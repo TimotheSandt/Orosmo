@@ -496,6 +496,11 @@ core::Result<AnimatedModel::ClipsChange> AnimatedModel::prepareClipsOf(const Ani
         {
             for (const assets::AnimationChannel &ch : clip->data().channels)
             {
+                // A kWeights track is not played and its node is not checked by Clip::fromData (as in remapped / sample).
+                if (ch.path == assets::AnimationPath::kWeights || ch.node < 0 || static_cast<std::size_t>(ch.node) >= nodeMap.size())
+                {
+                    continue;
+                }
                 if (const int to = nodeMap[static_cast<std::size_t>(ch.node)]; to >= 0)
                 {
                     checked[static_cast<std::size_t>(to)] = 1;
