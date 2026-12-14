@@ -344,6 +344,8 @@ TEST_SUITE("app/simple/gpu")
             // Both sides, as far from the cube, get as much of its light ; in the sun, its light adds to the sun's : the shadow
             // stays as dark as the sun is bright there, as in reality (the sun is the only light it misses).
             CHECK(std::abs(sunny(noSun) - shaded(noSun)) <= 2);
+            // The sum holds because this chain is linear : no `hdr` setting, so no tonemapping, and bloom is off (the 8-bit
+            // output is the lit colour clamped to [0, 1], none of the three values near 255). With tonemapping, compare less.
             CHECK(std::abs(sunny(lit) - (sunny(plain) + sunny(noSun))) <= 3);
             sun.setActive(true);
 
