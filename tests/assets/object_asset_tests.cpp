@@ -309,14 +309,14 @@ TEST_SUITE("assets/object_asset")
         m.nodes[0].skin = 0;
         as::SkinData skin;
         skin.joints.push_back(1);
-        skin.inverseBindMatrices = {orosmo::core::Mat4(1.0f)};
+        skin.inverseBindMatrices.push_back(orosmo::core::Mat4(1.0f));
         m.skins.push_back(skin);
         as::AnimationData anim;
         anim.name = "wave";
         as::AnimationChannel ch;
         ch.node = 1;
-        ch.times = {0.0f, 1.0f};
-        ch.values = {0, 0, 0, 0, 1, 0};
+        ch.times = std::vector<float>{0.0f, 1.0f};
+        ch.values = std::vector<float>{0, 0, 0, 0, 1, 0};
         anim.channels.push_back(ch);
         anim.duration = 1.0f;
         m.animations.push_back(anim);
@@ -585,8 +585,8 @@ TEST_SUITE("assets/object_asset")
         clip.name = "rise";
         as::AnimationChannel channel;
         channel.node = 0;
-        channel.times = {0.0f, 1.0f};
-        channel.values = {0, 0, 0, 0, 1, 0};
+        channel.times = std::vector<float>{0.0f, 1.0f};
+        channel.values = std::vector<float>{0, 0, 0, 0, 1, 0};
         clip.channels.push_back(channel);
         clip.duration = 1.0f;
         moving.animations.push_back(clip);
