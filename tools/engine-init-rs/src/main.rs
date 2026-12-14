@@ -354,34 +354,66 @@ fn latest_engine(home: &Path) -> Result<(String, PathBuf), String> {
     }
 }
 
-// ── orosmo init [project-name] [--vendor] [--simple] ─────────────────────────────
+// ── orosmo init [project-name] [-C dir] [--vendor] [--simple] ─────────────────────────────
 
 fn cmd_init(args: &[String]) -> Result<(), String> {
     let mut args = args.to_vec();
     let vendor = take_flag(&mut args, "--vendor");
     let simple = take_flag(&mut args, "--simple");
+    let dir_arg = take_value(&mut args, "-C", "a project directory")?;
     reject_unknown_options(&args, "init")?;
-    let (name, dir, in_place) = match args.first() {
+    let home = orosmo_home()?;
+    init_project(&home, args.first().map(String::as_str), dir_arg.as_deref(), vendor, simple)
+}
+
+/// Corps d'`init` (dossier des moteurs résolu). `init <nom> [-C dossier]` crée `dossier/<nom>` (comme si la commande était
+/// lancée dans `dossier`, sens de `git -C` et `make -C`) ; sans nom, le dossier donné par `-C` est initialisé et donne son nom
+/// au projet (sans `-C` : le dossier courant, comportement inchangé). Le dossier de `-C` est créé s'il manque, avec ses parents.
+fn init_project(home: &Path, given: Option<&str>, dir_arg: Option<&str>, vendor: bool, simple: bool) -> Result<(), String> {
+    let (name, dir, in_place) = match given {
         Some(n) => {
             validate_name(n)?;
-            let d = PathBuf::from(n);
+            let d = match dir_arg {
+                Some(c) => Path::new(c).join(n),
+                None => PathBuf::from(n),
+            };
             if d.exists() {
                 return Err(format!("directory '{}' already exists", d.display()));
             }
-            (n.clone(), d, false)
+            (n.to_string(), d, false)
         }
         None => {
-            let cwd = std::env::current_dir()
-                .map_err(|e| format!("failed to get current directory: {e}"))?;
-            let n = cwd
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("project")
-                .to_string();
-            validate_name(&n)?;
-            (n, PathBuf::from("."), true)
+            let d = dir_arg.map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+            if d.exists() && !d.is_dir() {
+                return Err(format!("cannot use '{}': not a directory", d.display()));
+            }
+            if let Some(c) = dir_arg {
+                (init_name_from_dir(Path::new(c))?, d, true)
+            } else {
+                let cwd = std::env::current_dir()
+                    .map_err(|e| format!("failed to get current directory: {e}"))?;
+                let n = cwd
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("project")
+                    .to_string();
+                validate_name(&n)?;
+                (n, d, true)
+            }
         }
     };
+
+    // Le dossier donné par `-C` (parent du projet, ou projet lui-même sans nom) est créé avant tout le reste : une cible
+    // inutilisable (fichier à sa place, droits) est signalée avant de préparer le moteur.
+    // Sans nom : le dossier de `-C` peut exister (initialisation sur place) ; jamais retiré en cas d'échec.
+    let dir_pre_existed = dir.exists();
+    if let Some(c) = dir_arg {
+        let p = Path::new(c);
+        if p.exists() && !p.is_dir() {
+            return Err(format!("cannot use '{}': not a directory", p.display()));
+        }
+        fs::create_dir_all(p).map_err(|e| format!("cannot create directory '{}': {e}", p.display()))?;
+    }
 
     println!("Initializing project '{name}'...");
 
@@ -389,12 +421,11 @@ fn cmd_init(args: &[String]) -> Result<(), String> {
     let (version, label) = if vendor {
         let release = fetch_release_or_warn();
         fs::create_dir_all(&dir).map_err(|e| format!("failed to create project directory: {e}"))?;
-        // Échec d'acquisition : le dossier créé par cet appel est retiré (jamais un dossier existant, `init` sur place).
-        let v = remove_dir_on_error(&dir, !in_place, extract_engine(&dir, release.as_ref()))?;
+        // Échec d'acquisition : le dossier créé par cet appel est retiré (jamais un dossier qui existait déjà, `init` sur place).
+        let v = remove_dir_on_error(&dir, !dir_pre_existed, extract_engine(&dir, release.as_ref()))?;
         (v.clone(), format!("{v}, vendored in orosmo/"))
     } else {
-        let home = orosmo_home()?;
-        let (v, p) = latest_engine(&home)?;
+        let (v, p) = latest_engine(home)?;
         fs::create_dir_all(&dir).map_err(|e| format!("failed to create project directory: {e}"))?;
         (v.clone(), format!("{v}, {}", p.display()))
     };
@@ -409,11 +440,32 @@ fn cmd_init(args: &[String]) -> Result<(), String> {
     println!();
     println!("Project '{name}' ready (engine {label}).");
     if !in_place {
-        println!("  cd {name}");
+        let cd = match dir_arg {
+            Some(c) => Path::new(c).join(&name).display().to_string(),
+            None => name.clone(),
+        };
+        println!("  cd {cd}");
+    } else if let Some(c) = dir_arg.filter(|c| *c != ".") {
+        println!("  cd {c}");
     }
     println!("  orosmo build      # or: make debug");
     println!("  orosmo run");
     Ok(())
+}
+
+/// Nom du projet pour `init -C dossier` sans nom : dernier composant du dossier. Refus clair quand le dossier n'en donne pas
+/// (`/`, `..`) : passer un nom (`orosmo init <nom> -C dossier`).
+fn init_name_from_dir(dir: &Path) -> Result<String, String> {
+    let abs = std::path::absolute(dir)
+        .map_err(|e| format!("invalid directory '{}': {e}", dir.display()))?;
+    match abs.file_name().and_then(|n| n.to_str()) {
+        Some(n) if n != "." && n != ".." => Ok(n.to_string()),
+        _ => Err(format!(
+            "cannot derive a project name from directory '{}': pass one (`orosmo init <name> -C {}`)",
+            dir.display(),
+            dir.display()
+        )),
+    }
 }
 
 /// `r` en erreur et `created` : `dir` (créé par l'appelant) est supprimé.
@@ -422,6 +474,17 @@ fn remove_dir_on_error<T>(dir: &Path, created: bool, r: Result<T, String>) -> Re
         let _ = fs::remove_dir_all(dir);
     }
     r
+}
+
+/// Retire `flag` et sa valeur de `args` ; `Err` si le drapeau est présent sans valeur.
+fn take_value(args: &mut Vec<String>, flag: &str, expects: &str) -> Result<Option<String>, String> {
+    let Some(i) = args.iter().position(|a| a == flag) else { return Ok(None) };
+    let v = args.get(i + 1).filter(|v| !v.is_empty())
+        .ok_or_else(|| format!("{flag} expects {expects}"))?
+        .clone();
+    args.remove(i + 1);
+    args.remove(i);
+    Ok(Some(v))
 }
 
 fn render_version(template: &str, name: &str, version: &str) -> String {
@@ -1387,7 +1450,8 @@ fn print_usage() {
     eprintln!("  orosmo path <version>             print the engine directory (exit code 1 if not installed)");
     eprintln!();
     eprintln!("Projects:");
-    eprintln!("  orosmo init [name] [--vendor] [--simple]   create a project (--simple: scenes with the simple API)");
+    eprintln!("  orosmo init [name] [-C dir] [--vendor] [--simple]  create a project (-C dir: as if run from dir; no name: init dir)");
+    eprintln!("                                             --simple: scenes with the simple API");
     eprintln!("  orosmo update [path]              move the project to the latest engine, refresh Makefile and .gitignore");
     eprintln!("  orosmo migrate [path]             old project with orosmo/ -> shared engine (orosmo/ removed after a successful build)");
     eprintln!("  orosmo build [--release] [--json] [--name name] [-C dir]   build with make (debug by default); a config.mk still");
@@ -1611,6 +1675,58 @@ mod tests {
         assert!(!created.exists());
         assert!(remove_dir_on_error::<()>(&game, false, Err("x".into())).is_err());
         assert!(game.exists(), "an existing directory (init in place) is never removed");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn init_uses_the_directory_given_by_c() {
+        // A161 point 4 : `-C dossier` (même écriture que `build -C`) ; le dossier est créé s'il manque, avec ses parents.
+        let root = home::tests::temp_dir("initc");
+        let home = root.join("home");
+        let zip = root.join("pkg.zip");
+        fs::write(&zip, package(Some("0.7.0"))).unwrap();
+        LOCAL_PACKAGE.with(|p| *p.borrow_mut() = Some(zip));
+
+        // Avec un nom : le projet est `dossier/<nom>`, parents compris ; config.mk porte le nom et la version du moteur.
+        let base = root.join("jeux").join("profond");
+        let base_arg = base.display().to_string();
+        init_project(&home, Some("MonJeu"), Some(&base_arg), false, false).unwrap();
+        let proj = base.join("MonJeu");
+        let cfg = fs::read_to_string(proj.join("config.mk")).unwrap();
+        assert!(cfg.contains("PROJECT_NAME        ?= MonJeu"), "{cfg}");
+        assert!(cfg.contains("OROSMO_VERSION := 0.7.0"), "{cfg}");
+        assert!(proj.join("Makefile").is_file() && proj.join("src").is_dir());
+        assert!(fs::read_to_string(proj.join("Makefile")).unwrap().starts_with(HASH_TAG));
+        // Une deuxième fois : refus clair, le projet existant n'est pas touché.
+        let e = init_project(&home, Some("MonJeu"), Some(&base_arg), false, false).unwrap_err();
+        assert!(e.contains("already exists"), "{e}");
+        assert!(proj.join("config.mk").is_file());
+
+        // Sans nom : le dossier de `-C` (ici déjà existant) est initialisé sur place, il donne son nom au projet.
+        let target = root.join("jeux").join("Astro");
+        fs::create_dir_all(&target).unwrap();
+        init_project(&home, None, Some(&target.display().to_string()), false, false).unwrap();
+        let cfg = fs::read_to_string(target.join("config.mk")).unwrap();
+        assert!(cfg.contains("PROJECT_NAME        ?= Astro"), "{cfg}");
+
+        // Sans nom et dossier de `-C` absent : créé, puis initialisé.
+        let fresh = root.join("jeux").join("Neuf");
+        init_project(&home, None, Some(&fresh.display().to_string()), false, false).unwrap();
+        assert!(fresh.join("config.mk").is_file());
+
+        // Le chemin de `-C` est un fichier : refus clair, rien de créé.
+        fs::write(root.join("fichier"), b"x").unwrap();
+        let e = init_project(&home, Some("X"), Some(&root.join("fichier").display().to_string()), false, false).unwrap_err();
+        assert!(e.contains("not a directory"), "{e}");
+        assert!(!root.join("fichier").join("X").exists());
+
+        // Nom indéducible (`/`, `..`) : refus qui donne l'option.
+        let e = init_project(&home, None, Some("/"), false, false).unwrap_err();
+        assert!(e.contains("cannot derive a project name"), "{e}");
+        let e = init_name_from_dir(Path::new("..")).unwrap_err();
+        assert!(e.contains("cannot derive a project name"), "{e}");
+
+        LOCAL_PACKAGE.with(|p| *p.borrow_mut() = None);
         let _ = fs::remove_dir_all(&root);
     }
 
