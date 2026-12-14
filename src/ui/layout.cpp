@@ -369,8 +369,9 @@ bool ScrollView::onWheel(Ui &ui, glm::vec2 wheel)
     {
         return false;
     }
-    // Un cran = trois lignes de texte du thème.
-    setScroll(scroll_ - wheel.y * 3.0f * style(ui.theme()).fontSize);
+    // Un cran = `scroll.stepLines` lignes de texte du thème (3 par défaut).
+    const float stepLines = std::max(0.0f, ui.theme().numberToken("scroll.stepLines", 3.0f));
+    setScroll(scroll_ - wheel.y * stepLines * style(ui.theme()).fontSize);
     return true;
 }
 

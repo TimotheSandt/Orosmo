@@ -47,6 +47,18 @@ Jetons de forme, dans `base.json` (communs à tous les thèmes livrés) :
 | `shadow.offset` | 3 |
 | `control.size` | 18 |
 | `scrollbar.size` | 6 |
+| `scroll.stepLines` | 3 |
+| `textField.minChars` | 10 |
+| `plot.width` | 108 |
+| `plot.height` | 54 |
+| `tooltip.offsetX` | 12 |
+| `tooltip.offsetY` | 18 |
+
+Les six derniers jetons sont lus directement par les widgets (`Theme::numberToken`) ; un thème qui les omet garde leur valeur par
+défaut : `scroll.stepLines` (lignes par cran de molette pour `ScrollView` et `TextArea`, défaut `3`), `textField.minChars`
+(largeur minimale de `TextField` en caractères `'0'`, défaut `10`), `plot.width` et `plot.height` (taille par défaut de `Plot`
+en pixels ; défaut `style.width * 6` et `style.width * 3`, soit `108` et `54` dans `base.json` où `control.size` vaut `18`),
+`tooltip.offsetX` et `tooltip.offsetY` (décalage de l'infobulle par rapport au pointeur en pixels, défaut `12` et `18`).
 
 Jetons de couleur, dans `dark.json` et `light.json` :
 

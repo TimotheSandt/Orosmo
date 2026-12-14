@@ -631,8 +631,10 @@ void TextField::onKey(Ui &ui, int key)
 
 glm::vec2 TextField::measureContent(Ui &ui, glm::vec2, const Style &style)
 {
-    // Assez large pour une dizaine de caractères ; `width` du langage ou du parent pour plus.
-    return {ui.font().measure("0000000000", style.fontSize, style.font.get()).x, lineHeight(ui, style)};
+    // Largeur minimale en caractères (jeton `textField.minChars`, 10 par défaut) ; `width` du langage ou du parent pour plus.
+    const float rawChars = ui.theme().numberToken("textField.minChars", 10.0f);
+    const auto chars = static_cast<std::size_t>(std::clamp(std::round(rawChars), 0.0f, 1024.0f));
+    return {ui.font().measure(std::string(chars, '0'), style.fontSize, style.font.get()).x, lineHeight(ui, style)};
 }
 
 void TextField::drawContent(const Ui &ui, renderer::DrawList &list, const Style &style) const
@@ -821,7 +823,12 @@ void ColorPicker::drawContent(const Ui &ui, renderer::DrawList &list, const Styl
 
 Plot::Plot(std::function<std::vector<float>()> values) : Widget("plot"), values_(std::move(values)) {}
 
-glm::vec2 Plot::measureContent(Ui &, glm::vec2, const Style &style) { return {style.width * 6.0f, style.width * 3.0f}; }
+glm::vec2 Plot::measureContent(Ui &ui, glm::vec2, const Style &style)
+{
+    const float width = std::max(0.0f, ui.theme().numberToken("plot.width", style.width * 6.0f));
+    const float height = std::max(0.0f, ui.theme().numberToken("plot.height", style.width * 3.0f));
+    return {width, height};
+}
 
 void Plot::drawContent(const Ui &, renderer::DrawList &list, const Style &style) const
 {

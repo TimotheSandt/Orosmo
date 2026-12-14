@@ -149,6 +149,8 @@ class Theme
 
     const std::string &name() const noexcept { return name_; }
     std::optional<TokenValue> token(std::string_view name) const;
+    // Valeur numérique d'un jeton, ou `fallback` s'il est absent, n'est pas un nombre ou n'est pas fini.
+    float numberToken(std::string_view name, float fallback) const noexcept;
     // Résout une valeur écrite dans un thème ou dans une surcharge locale : nom de jeton, couleur "#...", nombre, nom d'image
     // (section "images") ou "none" (aucune image).
     core::Result<TokenValue> resolve(std::string_view value) const;

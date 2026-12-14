@@ -216,4 +216,54 @@ TEST_SUITE("ui/layout")
         h.ui.draw(hidden);
         CHECK(hidden.count<orosmo::renderer::PushClip>() == 1);
     }
+
+    TEST_CASE("ScrollView wheel step reads scroll.stepLines from the theme; omitting it keeps 3 lines (UI-07, G111)")
+    {
+        auto themeWithStep = [](const std::string &stepJson)
+        {
+            std::string json = tests::kTestTheme;
+            const std::size_t pos = json.find("\"tip\": \"#000000\"");
+            REQUIRE(pos != std::string::npos);
+            json.insert(pos + 16, ", \"scroll.stepLines\": " + stepJson);
+            auto parsed = ui::Theme::parse(json, {}, "custom");
+            REQUIRE(parsed.has_value());
+            return std::move(*parsed);
+        };
+
+        UiHarness h;
+        auto scroll = std::make_unique<ui::ScrollView>();
+        scroll->setWidth(ui::SizeSpec::fixed(100)).setHeight(ui::SizeSpec::fixed(50));
+        auto &list = scroll->emplace<ui::VBox>();
+        for (int i = 0; i < 20; ++i)
+        {
+            list.emplace<ui::Button>("item" + std::to_string(i));
+        }
+        auto &view = rootChild(h, std::move(scroll));
+        h.frame();
+
+        // Défaut sans jeton : 3 lignes x fontSize (10) = 30 px.
+        h.wheel({50, 25}, -1.0f);
+        CHECK(view.scroll() == doctest::Approx(30.0f));
+
+        // 5 lignes par cran = 50 px.
+        view.setScroll(0.0f);
+        h.ui.themes().set(themeWithStep("5"));
+        h.frame();
+        h.wheel({50, 25}, -1.0f);
+        CHECK(view.scroll() == doctest::Approx(50.0f));
+
+        // Fractionnaire : 1,5 ligne = 15 px.
+        view.setScroll(0.0f);
+        h.ui.themes().set(themeWithStep("1.5"));
+        h.frame();
+        h.wheel({50, 25}, -1.0f);
+        CHECK(view.scroll() == doctest::Approx(15.0f));
+
+        // Nul ou négatif : pas de déplacement.
+        view.setScroll(0.0f);
+        h.ui.themes().set(themeWithStep("0"));
+        h.frame();
+        h.wheel({50, 25}, -1.0f);
+        CHECK(view.scroll() == doctest::Approx(0.0f));
+    }
 }

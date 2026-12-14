@@ -208,6 +208,12 @@ par **état**. Un thème peut en étendre un autre ; les variantes claire et som
   navigation au clavier ou à la manette (pas après un clic) : `border` (couleur), `borderWidth`, `radius`, `padding` (écart
   entre le widget et l'anneau ; négatif : à l'intérieur). Un thème sans `focusRing`, ou avec `borderWidth` à 0, n'en dessine pas.
   `base.json` le relie aux jetons `color.focus`, `border.focus`, `radius.medium` et `focus.ringGap`.
+- **Jetons de comportement et de taille des widgets** (`base.json`, lus par `Theme::numberToken`) : `textField.minChars`
+  (largeur minimale d'un `TextField` en caractères `'0'`, défaut `10`), `plot.width` et `plot.height` (taille par défaut d'un
+  `Plot` en pixels : `108` et `54` dans `base.json`, défaut `style.width * 6` et `style.width * 3` si omis), `scroll.stepLines`
+  (pas de la molette de `ScrollView` et `TextArea` en lignes de texte, défaut `3`), `tooltip.offsetX` et `tooltip.offsetY`
+  (décalage de l'infobulle sous le pointeur en pixels, défaut `12` et `18`). Un thème qui omet un jeton garde sa valeur par
+  défaut.
 - **Rechargement à chaud** : `ThemeHost::watch(fileWatcher)` ; un fichier invalide laisse le thème précédent en place, avec l'erreur
   `fichier: widgets.button.radius: expects a number` dans le journal.
 

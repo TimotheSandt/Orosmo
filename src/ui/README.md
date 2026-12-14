@@ -12,7 +12,7 @@ utilise ce module).
 
 | En-tête | Contenu |
 | --- | --- |
-| `theme.hpp` | UI-07 : `Theme` (jetons, propriétés par widget et par état, `extends`, erreurs `fichier: chemin.json: message`), `Style`, `WidgetState`, `ThemeHost` (thème courant, rechargement à chaud par `core::FileWatcher`, dernier thème valide gardé) |
+| `theme.hpp` | UI-07 : `Theme` (jetons, `numberToken`, propriétés par widget et par état, `extends`, erreurs `fichier: chemin.json: message`), `Style`, `WidgetState`, `ThemeHost` (thème courant, rechargement à chaud par `core::FileWatcher`, dernier thème valide gardé) |
 | `widget.hpp` | `Widget` (arbre, identifiant, type de style et surcharges locales, tailles `fit` / `fixed` / `fill` avec min et max, marges, alignement, `columnSpan`, visibilité et activation liées, infobulle, événements `onClick` / `onChange` / `onHover` / `onFocus`), `Binding<T>` (liaison dans les deux sens, écriture différée), `numberBinding`, `handler` |
 | `layout.hpp` | UI-06 : `VBox`, `HBox`, `Panel`, `Grid` (colonnes, `fill`, `columnSpan`), `Overlay`, `ScrollView` (molette, barre, découpage) |
 | `widgets.hpp` | UI-03 : `Label`, `Button`, `Checkbox`, `Slider`, `Dropdown` (fenêtre surgissante), `TextField`, `NumberField`, `ColorPicker` (le carré d'aperçu ouvre la roue `ColorEditor` en fenêtre surgissante), `Plot`, `Tabs`, `Section`, `Separator` ; infobulles par `Widget::setTooltip` |
@@ -41,7 +41,9 @@ Hyperlegible Next pour le texte, en gras pour les boutons, onglets et menus, Fra
 anneau de focus de 3 px. Contrastes WCAG vérifiés par `tests/ui/theme_tests.cpp` : texte 8,9:1 (contrôle survolé) à 15,1:1 (champ),
 texte secondaire 5,2:1 ou plus, texte sur l'accent 7,8:1, texte d'un curseur sur sa partie remplie (`color.fill` `#A8401F`)
 5,1:1, anneau de focus 7:1 et bords de contrôle 3,1:1 sur le panneau). `base.json` donne aussi `color.danger` / `color.onDanger` (bouton Quit de la
-démo, `#c0392b` / `#ffffff` dans les autres thèmes).
+démo, `#c0392b` / `#ffffff` dans les autres thèmes), ainsi que les jetons numériques lus directement par les widgets
+(`textField.minChars` = 10, `plot.width` = 108, `plot.height` = 54, `scroll.stepLines` = 3, `tooltip.offsetX` = 12,
+`tooltip.offsetY` = 18 ; un thème qui les omet garde ces valeurs par défaut, `style.width * 6` et `style.width * 3` pour `Plot`).
 Rechargement : `ThemeHost::load` qui échoue garde le thème courant mais observe le thème demandé (et les parents qu'il cherchait) ;
 `ThemeHost::set` installe un thème sans fichier à recharger. Format : `docs/UI_LANGUAGE.md`, section « Thèmes ».
 

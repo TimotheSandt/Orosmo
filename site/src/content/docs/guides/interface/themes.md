@@ -140,8 +140,11 @@ est ignorée et signalée une fois dans le journal. Préférez un `.variant(...)
 
 ## Limites
 
-Quelques constantes de comportement restent dans le code : décalage de l'infobulle, pas de défilement de 3 lignes, largeur
-minimale d'un champ de 10 caractères ; le détail est dans [l'état du projet](/projet/etat/).
+Les constantes de comportement et de taille des widgets principaux (décalage de l'infobulle, pas de défilement, largeur minimale
+d'un champ `TextField`, taille par défaut de `Plot`) viennent désormais des jetons de `base.json` (`tooltip.offsetX` / `offsetY`,
+`scroll.stepLines`, `textField.minChars`, `plot.width` / `height`), avec les mêmes valeurs par défaut si un thème les omet.
+Quelques proportions secondaires d'éditeurs restent dérivées de `style.width` ou de la police (`TextArea` par défaut 40 × 6,
+éditeurs de couleur et de courbe) ; le détail est dans [l'état du projet](/projet/etat/).
 
 ## Voir aussi
 
