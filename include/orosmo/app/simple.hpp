@@ -2413,13 +2413,15 @@ class Game
     // The first `perfWarmupFrames()` frames are not measured ; the GPU timers are on for the report, unless
     // `ApplicationSettings::perfGpuTimings` was set to false by hand (the `--gpu-timings off` of the demo). `--perf-report` on
     // the command line wins over this, like `--lightmapper` over `setLightmapper`. Before `run` (the application keeps the
-    // settings it was made with). The path is made absolute and checked right away (`renderer::checkPerfReportPath`) : a
-    // refused path (empty parent folder, a folder) is logged and the game goes on without a report. An empty path removes the
-    // report. Same setting in the report as `ApplicationSettings::perfScene` / `perfOptions` (read on the settings).
+    // settings it was made with : called while it runs, refused and logged, the readers unchanged). The path is made absolute
+    // and checked right away (`renderer::checkPerfReportPath`) : a refused path (empty parent folder, a folder) is logged and
+    // the game goes on without a report. An empty path removes the report. Same setting in the report as
+    // `ApplicationSettings::perfScene` / `perfOptions` (read on the settings).
     Game &setPerfReport(const std::string &path);
     const std::string &perfReport() const noexcept { return perfReport_; } // the path as given, empty : no report
     // The frames of a report that are not measured (pipelines compiled, first submissions), 60 by default, 0 to 100000 (0 :
-    // every frame measured). Out of bounds : refused (logged), the previous value kept. Before `run`.
+    // every frame measured). Out of bounds : refused (logged), the previous value kept. Before `run` (while the application
+    // runs : refused, logged, the reader unchanged).
     Game &setPerfWarmupFrames(int frames);
     int perfWarmupFrames() const noexcept { return static_cast<int>(settings_.perfWarmupFrames); }
     bool reflections() const noexcept { return reflectionsAsked_ && reflectionsOn_; }

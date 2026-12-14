@@ -878,9 +878,15 @@ constexpr int kMaxPerfWarmupFrames = 100000;
 // application settings, which `Application::main` copies before `parseArguments` : `--perf-report` on the command line
 // wins over this, like `--lightmapper` over `setLightmapper`. The absolute path (the application changes folder) is
 // checked now, so a bad path is refused here, logged, and the game goes on without a report (a bad path left in the
-// settings would fail `Application::create`).
+// settings would fail `Application::create`). While the application runs, it keeps the settings it was made with : refused
+// (logged), the readers unchanged.
 Game &Game::setPerfReport(const std::string &path)
 {
+    if (app_ != nullptr)
+    {
+        LOG_WARNING("setPerfReport: the application is running: it keeps the settings it was made with (call it before run)");
+        return *this;
+    }
     if (path.empty())
     {
         perfReport_.clear();
@@ -895,8 +901,6 @@ Game &Game::setPerfReport(const std::string &path)
         LOG_ERROR(1, "setPerfReport: ", valid.error().message, " (no performance report)");
         return *this;
     }
-    if (app_ != nullptr)
-        LOG_WARNING("setPerfReport: the application is running: it keeps the settings it was made with (call it before run)");
     perfReport_ = path;
     settings_.perfReport = checked;
     return *this;
@@ -904,13 +908,16 @@ Game &Game::setPerfReport(const std::string &path)
 
 Game &Game::setPerfWarmupFrames(int frames)
 {
+    if (app_ != nullptr)
+    {
+        LOG_WARNING("setPerfWarmupFrames: the application is running: it keeps the settings it was made with (call it before run)");
+        return *this;
+    }
     if (frames < 0 || frames > kMaxPerfWarmupFrames)
     {
         LOG_ERROR(1, "setPerfWarmupFrames: 0 to ", kMaxPerfWarmupFrames, " frames, not ", frames, " (unchanged)");
         return *this;
     }
-    if (app_ != nullptr)
-        LOG_WARNING("setPerfWarmupFrames: the application is running: it keeps the settings it was made with (call it before run)");
     settings_.perfWarmupFrames = static_cast<std::uint32_t>(frames);
     return *this;
 }

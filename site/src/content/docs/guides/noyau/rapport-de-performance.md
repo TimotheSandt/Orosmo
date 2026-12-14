@@ -51,7 +51,8 @@ return game.run("level");
 
 Le rapport est écrit comme avec l'option (à l'arrêt de la boucle, ou par `Application::writePerfReport()`), avec les minuteries
 GPU allumées. `--perf-report` sur la ligne de commande l'emporte sur `setPerfReport`, comme `--lightmapper` sur
-`setLightmapper`. Les deux se règlent avant `run()`.
+`setLightmapper`. Les deux se règlent avant `run()` : appelés pendant que l'application tourne, ils sont refusés (journalisé)
+et les lecteurs `perfReport()` / `perfWarmupFrames()` gardent la valeur en usage.
 
 Le rapport est écrit à l'arrêt de la boucle (limite d'images, `quit`, fenêtre fermée, sortie de `run()`), ou plus tôt par
 `Application::writePerfReport()` ; un rapport écrit pendant la boucle est réécrit à l'arrêt avec les images suivantes. L'écriture

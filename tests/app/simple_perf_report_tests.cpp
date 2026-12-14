@@ -181,7 +181,8 @@ TEST_SUITE("app/simple")
 TEST_SUITE("app/simple/gpu")
 {
     TEST_CASE("M10bis perf report Game: the setting writes the report after the --frames limit without a window, the warm-up "
-              "frames are not measured, the GPU timers are on")
+              "frames are not measured, the GPU timers are on ; while the application runs, the setters are refused and the "
+              "readers unchanged")
     {
         REQUIRE_GPU_ALLOWED();
         for (const rhi::Backend backend : tests::backendsToRun())
@@ -195,6 +196,14 @@ TEST_SUITE("app/simple/gpu")
             driven.start();
             CHECK(driven.application->gpuTimingsActive()); // the report turns the GPU timers on
             CHECK(driven.application->settings().perfReport == report);
+            // The application runs : it keeps the settings it was made with, so the setters are refused (logged) and the
+            // readers still give what the report uses.
+            CHECK(&driven.game.setPerfReport((dir.path / "other.json").string()) == &driven.game);
+            CHECK(&driven.game.setPerfReport("") == &driven.game);
+            CHECK(&driven.game.setPerfWarmupFrames(5) == &driven.game);
+            CHECK(driven.game.perfReport() == report.string());
+            CHECK(driven.game.settings().perfReport == report);
+            CHECK(driven.game.perfWarmupFrames() == 2);
             driven.runOut();
             const nlohmann::json json = readReport(report);
             CHECK(json["frames"]["total"].get<int>() == 6);
