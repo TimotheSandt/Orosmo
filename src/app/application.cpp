@@ -1612,11 +1612,13 @@ core::Result<bool> Application::frame()
     if (s.gpuTimers)
         s.gpuTimers->setEncoder(encoder.get()); // M10 L9 : les passes de cette image sont mesurées dans son encodeur
     core::Result<> ok = s.system->dispatch(*encoder); // skinning en compute : hors passe, avant beginFrame (A75.2)
+    bool dynamicBegun = false; // endFrame seulement après un beginFrame (dispatch refusé : aucune mesure ouverte)
     if (ok && s.dynamic) // REN-20 : échelle de rendu de cette image ; mesure GPU de l'image (ou temps CPU sans horodatages)
     {
         if (s.dynamic->enabled() && !s.dynamic->hasGpuTimer())
             (void)s.dynamic->update(time.dt * 1000.0);
         s.dynamic->beginFrame(*s.scene, *encoder);
+        dynamicBegun = true;
         if (std::exchange(s.restoreScale, false))
             s.scene->setRenderScale(s.renderScale);
     }
@@ -1639,7 +1641,7 @@ core::Result<bool> Application::frame()
         ok = s.scene->endFrame(output);
     else
         s.scene->abortFrame(); // une étape a échoué après beginFrame : l'image est fermée, le prochain frame() peut l'ouvrir
-    if (s.dynamic)
+    if (s.dynamic && dynamicBegun)
         s.dynamic->endFrame(*encoder); // fin de la mesure commencée par beginFrame (rien sans mesure)
     if (ok && s.ui)
     {
