@@ -1417,6 +1417,89 @@ void main() { data[0] = imageLoad(img, ivec2(0)).r; data[1] = texelFetch(tex, iv
             gpu.expectNoValidationErrors();
         }
     }
+
+    TEST_CASE("G1296 an array of textures read by the program: every element is a binding the group must provide (review of PR #170)")
+    {
+        // Sous OpenGL, l'unité de chaque élément est lue à son propre emplacement, demandé par son nom (`t[1]`) : OpenGL ne garantit
+        // pas des emplacements consécutifs pour les éléments d'un tableau.
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            if (!gpu->capabilities().compute)
+            {
+                MESSAGE("Skipped: no compute shaders on ", tests::backendName(backend));
+                continue;
+            }
+            const char *cs = R"(#version 450
+layout(local_size_x = 1) in;
+layout(std430, set = 0, binding = 1) buffer Out { float data[]; };
+layout(set = 0, binding = 3) uniform sampler2D t[2];
+void main() { data[0] = texelFetch(t[0], ivec2(0), 0).r; data[1] = texelFetch(t[1], ivec2(0), 0).r; })";
+            const ShaderHandle shader = gpu.shader(ShaderStage::kCompute, cs, "array");
+            auto pipe = gpu->createComputePipeline({.compute = shader, .debugName = "array"});
+            REQUIRE(pipe.has_value());
+            const auto texture = [&](float value, const char *name)
+            {
+                TextureDesc d;
+                d.format = Format::kR32Float;
+                d.size = {1, 1, 1};
+                d.usage = TextureUsage::kSampled | TextureUsage::kCopyDst;
+                d.debugName = name;
+                auto made = gpu->createTexture(d);
+                REQUIRE(made.has_value());
+                REQUIRE(gpu->updateTexture(*made, {}, std::as_bytes(std::span(&value, 1))).has_value());
+                return *made;
+            };
+            const TextureHandle first = texture(3.0f, "first");
+            const TextureHandle second = texture(5.0f, "second");
+            auto sampler = gpu->createSampler({.minFilter = Filter::kNearest, .magFilter = Filter::kNearest, .mipFilter = std::nullopt});
+            REQUIRE(sampler.has_value());
+            const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, 16, "out");
+            const BindGroupEntry outEntry{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out};
+            const auto textureAt = [&](std::uint32_t binding, TextureHandle t)
+            { return BindGroupEntry{.binding = binding, .type = BindingType::kSampledTexture, .texture = t, .sampler = *sampler}; };
+            const auto group = [&](std::vector<BindGroupEntry> entries, const char *name)
+            {
+                BindGroupDesc d;
+                d.entries = std::move(entries);
+                d.debugName = name;
+                auto made = gpu->createBindGroup(d);
+                REQUIRE(made.has_value());
+                return *made;
+            };
+            const auto refused = [&](BindGroupHandle g, const std::string &expected)
+            {
+                auto e = gpu->createCommandEncoder();
+                e->bindComputePipeline(*pipe);
+                e->setBindGroup(0, g);
+                e->dispatch(1, 1, 1);
+                const auto submitted = gpu->submit(std::move(e));
+                REQUIRE_FALSE(submitted.has_value());
+                INFO(submitted.error().message);
+                CHECK((submitted.error().code == ErrorCode::kInvalidArgument));
+                CHECK(submitted.error().message.find(expected) != std::string::npos);
+            };
+            refused(group({outEntry, textureAt(3, first)}, "no-second"), "(bind group no-second, binding 4)");
+            refused(group({outEntry, textureAt(4, second)}, "no-first"), "(bind group no-first, binding 3)");
+
+            const BindGroupHandle full = group({outEntry, textureAt(3, first), textureAt(4, second)}, "full");
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.bindComputePipeline(*pipe);
+                    e.setBindGroup(0, full);
+                    e.dispatch(1, 1, 1);
+                });
+            auto data = gpu->readBuffer(out, 0, 8);
+            REQUIRE(data.has_value());
+            float values[2];
+            std::memcpy(values, data->data(), sizeof values);
+            CHECK(values[0] == 3.0f);
+            CHECK(values[1] == 5.0f);
+            gpu.expectNoValidationErrors();
+        }
+    }
 }
 
 TEST_SUITE("rhi/backend/timing")
