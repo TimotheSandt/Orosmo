@@ -30,6 +30,7 @@
 #include <orosmo/renderer/glow_light.hpp>
 #include <orosmo/renderer/mesh.hpp>
 #include <orosmo/renderer/mesh_builder.hpp>
+#include <orosmo/renderer/perf_report.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
 #include <orosmo/renderer/ssr.hpp>
@@ -670,6 +671,7 @@ struct Game::Smoothed
 Game::Game(app::ApplicationSettings settings, int argc, char **argv, GameBuild build)
     : settings_(std::move(settings)), argc_(argc), argv_(argv), build_(build), history_(std::make_unique<orosmo::ui::FrameHistory>())
 {
+    perfReport_ = settings_.perfReport.string(); // a report asked by the settings given here : `perfReport()` says so too
     smoothed_ = std::make_unique<Smoothed>();
     initAudio();
 #ifdef NDEBUG
@@ -864,6 +866,66 @@ Lightmapper Game::lightmapper() const noexcept
     return lightmap_.lightmapper == rd::Lightmapper::kGpu    ? Lightmapper::Gpu
            : lightmap_.lightmapper == rd::Lightmapper::kAuto ? Lightmapper::Auto
                                                              : Lightmapper::Cpu;
+}
+
+namespace
+{
+// M10 bis (A157 point 7) : the largest warm-up of a performance report accepted from the game (the top of the demo's
+// `--perf-frames` range); 0 is allowed : every frame measured.
+constexpr int kMaxPerfWarmupFrames = 100000;
+} // namespace
+
+// M10 bis (A157 point 7) : the performance report of the demo (`--perf-report`), from the game. The path goes in the
+// application settings, which `Application::main` copies before `parseArguments` : `--perf-report` on the command line
+// wins over this, like `--lightmapper` over `setLightmapper`. The absolute path (the application changes folder) is
+// checked now, so a bad path is refused here, logged, and the game goes on without a report (a bad path left in the
+// settings would fail `Application::create`). A path that cannot be made absolute (no current folder) is refused too :
+// checked relative, it would be read again later from another folder. While the application runs, it keeps the settings it
+// was made with : refused (logged), the readers unchanged.
+Game &Game::setPerfReport(const std::string &path)
+{
+    if (app_ != nullptr)
+    {
+        LOG_WARNING("setPerfReport: the application is running: it keeps the settings it was made with (call it before run)");
+        return *this;
+    }
+    if (path.empty())
+    {
+        perfReport_.clear();
+        settings_.perfReport.clear();
+        return *this;
+    }
+    std::error_code ec;
+    const std::filesystem::path absolute = std::filesystem::absolute(std::filesystem::path(path), ec);
+    if (ec)
+    {
+        LOG_ERROR(1, "setPerfReport: ", path, " cannot be made absolute (", ec.message(), ") (no performance report)");
+        return *this;
+    }
+    if (auto valid = rd::checkPerfReportPath(absolute); !valid)
+    {
+        LOG_ERROR(1, "setPerfReport: ", valid.error().message, " (no performance report)");
+        return *this;
+    }
+    perfReport_ = path;
+    settings_.perfReport = absolute;
+    return *this;
+}
+
+Game &Game::setPerfWarmupFrames(int frames)
+{
+    if (app_ != nullptr)
+    {
+        LOG_WARNING("setPerfWarmupFrames: the application is running: it keeps the settings it was made with (call it before run)");
+        return *this;
+    }
+    if (frames < 0 || frames > kMaxPerfWarmupFrames)
+    {
+        LOG_ERROR(1, "setPerfWarmupFrames: 0 to ", kMaxPerfWarmupFrames, " frames, not ", frames, " (unchanged)");
+        return *this;
+    }
+    settings_.perfWarmupFrames = static_cast<std::uint32_t>(frames);
+    return *this;
 }
 
 // M10 L7 : with the baked lighting too, the shapes are drawn alone : the default instanced program does not read the probes (G975).

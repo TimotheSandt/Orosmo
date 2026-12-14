@@ -1,6 +1,6 @@
 ---
 title: "Dessin et vues de debug"
-description: "Dessiner des lignes, boîtes et sphères de debug, afficher normales, albédo, surdessin, LOD, fil de fer et mouvement, geler le frustum de culling."
+description: "Dessiner des lignes, boîtes et sphères de debug, afficher normales, albédo, surdessin, LOD, fil de fer, mouvement, cascades d'ombres et lumières par cluster, geler le frustum de culling."
 sidebar:
   order: 12
   label: Debug visuel
@@ -53,6 +53,8 @@ de la scène.
 | `kWireframe` | `wireframe` | Arêtes blanches sur fond sombre. |
 | `kMotion` | `motion` | Vecteurs de mouvement (AOV `kMotion`) : gris = immobile, teinte = direction. |
 | `kLightmapUv` | `uv2` | UV2 des lightmaps (second flux de sommets, `MeshData::lightmapUvs`) : rouge = u, vert = v, damier de 8 × 8 cases. Un maillage sans UV2 est gris violet. Programme de remplacement (M10 L7c-1). |
+| `kCascades` | `cascades` | Chaque pixel teinté par la couleur fixe de la cascade d'ombre qui l'ombre (la plus fine qui le contient : rouge, vert, bleu, jaune), en mélange 50 % sur l'image normale ; hors des cascades, image normale. Demande des ombres directionnelles (`ShadowFeature`) : sans elles, image inchangée (M10 bis). |
+| `kClusters` | `clusters` | Nombre de lumières du cluster forward+ du pixel en carte de chaleur : bleu foncé (0), bleu → vert → jaune → rouge au budget, magenta si débordement. Demande le forward+ (`ForwardPlusLighting`) : sans lui, image inchangée (M10 bis). |
 
 `debugViewName` et `debugViewFromName` convertissent depuis et vers ces noms ; `lodDebugColor(level)` donne la couleur d'un niveau
 (rouge, orange, jaune, vert, cyan, bleu, violet, puis cycle).
@@ -66,8 +68,13 @@ auto program = shaders.loadGraphics(shaderDir / "mesh.vert", shaderDir / "mesh.f
 ```
 
 Pour la vue `lod`, mettez `VisibilityOptions::lodColors = true` dans `ObjectSet::prepare` (seul le culling CPU les produit).
-Dans la démo : `--debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2` (voir
-[Options de la démo](/reference/options-demo/)).
+Les vues `cascades` et `clusters` passent par des macros des programmes de maillage ordinaires (`OROSMO_CASCADE_DEBUG`,
+`OROSMO_CLUSTER_DEBUG`) ajoutées à `SceneRenderer::shaderDefines()` : chargez (ou rechargez) les programmes après `setDebugView`,
+comme pour les AOV. Elles n'exigent aucune cible de plus et n'ont d'effet que si la fonctionnalité qu'elles lisent est active.
+
+Dans la démo : `--debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2|cascades|clusters` (voir
+[Options de la démo](/reference/options-demo/)). `cascades` ne montre rien sans `--shadows on`, `clusters` rien sans
+`--lighting forwardplus` (la démo le journalise).
 
 ## Sorties auxiliaires (AOV)
 
@@ -109,9 +116,7 @@ La démo affiche un panneau de performances avec `--hud off|fps|full|graph`, et 
 
 ## Limites
 
-- Pas de vue des cascades d'ombres ni des clusters forward+.
-- Les objets instanciés et GPU suivent toutes les vues depuis M10 bis L10 ; les foules (`CrowdRenderer`) n'écrivent toujours
-  aucun AOV (G1140).
+- Les foules (`CrowdRenderer`) n'écrivent toujours aucun AOV (G1140).
 - Pas d'outils de debug dans l'interface (profileur, console).
 - Détail : [État du moteur](/projet/etat/).
 

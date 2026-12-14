@@ -136,7 +136,7 @@ scène ; `Perf: gi updating=0`, avec `--gpu-timings on`, indique qu'elles ont fi
 |---|---|---|---|
 | `--debug-tools` | (aucune) | non | Ouvre les [outils de debug](/guides/interface/outils-debug/) au démarrage (F12 les ouvre et ferme). |
 | `--debug-tab` | `console`, `widgets`, `entities`, `profiler` | `widgets` | Onglet des outils de debug ; ouvre les outils. |
-| `--debug-view` | `none`, `normals`, `albedo`, `overdraw`, `lod`, `wireframe`, `motion`, `uv2` | `none` | Mode d'affichage de debug. `lod` n'a d'effet qu'avec `--instances` ; `uv2` montre les UV2 des lightmaps (gris violet sans UV2). |
+| `--debug-view` | `none`, `normals`, `albedo`, `overdraw`, `lod`, `wireframe`, `motion`, `uv2`, `cascades`, `clusters` | `none` | Mode d'affichage de debug. `lod` n'a d'effet qu'avec `--instances` ; `uv2` montre les UV2 des lightmaps (gris violet sans UV2) ; `cascades` teinte chaque pixel par la cascade d'ombre qui l'ombre (sans effet sans `--shadows on`) ; `clusters` montre les lumières par cluster en carte de chaleur (sans effet sans `--lighting forwardplus`). |
 | `--freeze-frustum` | (aucune) | non | Fige le frustum de culling des objets instanciés à la première image et le dessine (demande `--instances`). |
 
 ## Simulation

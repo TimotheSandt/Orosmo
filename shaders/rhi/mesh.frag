@@ -3,7 +3,8 @@
 // Convention des programmes de maillage : le premier entier du bloc push_constant est le drapeau « fil de fer » (1), ou 2 dans la
 // pré-passe de profondeur de SceneRenderer (couleur masquée : le programme peut sauter son éclairage).
 // Variantes : OROSMO_FORWARD_PLUS (REN-04) lit les lumières du cluster du fragment (clusters.glsl, ForwardPlusLighting) au lieu de
-// toutes les lumières ; OROSMO_CLUSTER_DEBUG (avec OROSMO_FORWARD_PLUS) affiche le nombre de lumières par cluster.
+// toutes les lumières ; OROSMO_CLUSTER_DEBUG (avec OROSMO_FORWARD_PLUS) affiche le nombre de lumières par cluster ;
+// OROSMO_CASCADE_DEBUG (avec OROSMO_SHADOWS, M10 bis G1043) teinte chaque pixel par la cascade d'ombre qui l'ombre.
 
 // Boîte à outils partagée (REN-22) : chemin relatif à ce fichier, sans racine d'inclusion à configurer.
 #include "../include/orosmo/math.glsl"
@@ -310,6 +311,14 @@ void main()
     {
         FragColor = fillRender();
         FragColor.rgb += drawGlow.rgb; // API-40 : lueur du dessin (Mesh::setGlow ; nulle : couleur inchangée)
+#if defined(OROSMO_CASCADE_DEBUG) && defined(OROSMO_SHADOWS)
+        // REN-35 (M10 bis, G1043) : vue « cascades » — chaque pixel est teinté par la couleur fixe de la cascade d'ombre qui
+        // l'ombre, par-dessus l'image normale (mélange 50 %) ; -1 (aucune cascade, au-delà du fondu...) : image normale.
+        if (orosmoDebugCascade >= 0)
+        {
+            FragColor.rgb = mix(FragColor.rgb, orosmoCascadeDebugColor(orosmoDebugCascade), 0.5);
+        }
+#endif
     }
 #ifdef OROSMO_TRANSPARENT
     float alpha = pc.alpha;

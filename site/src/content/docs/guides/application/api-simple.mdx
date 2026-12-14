@@ -1038,7 +1038,10 @@ void start() override
   couleur (un non-métal reflète surtout en rasant). Seuls les cubes, sphères et plans sans texture le prennent ; un modèle glTF
   reflète selon son matériau.
 - Ce sont des réflexions **écran** : seul ce qui est à l'image est reflété. Ce qui est hors du cadre, derrière la caméra ou caché
-  derrière un autre objet n'apparaît pas, et le reflet s'efface près des bords de l'image.
+  derrière un autre objet n'apparaît pas, et le reflet s'efface près des bords de l'image. Le dessous d'une boule posée sur un sol
+  brillant, par exemple, n'est pas vu par la caméra : son reflet montre ce qu'une sonde de reflet (`reflectionProbe`) voit à sa
+  place. Un sol un peu rugueux (`roughness` 0,1 à 0,3) a un reflet un peu flou. Détail :
+  [Éclairage avancé](/guides/rendu-3d/eclairage-avance/#ce-que-les-réflexions-écran-reflètent).
 
 ## Verre : transmission et volume (M10 bis L20)
 

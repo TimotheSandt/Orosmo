@@ -187,9 +187,13 @@ Ce qu'il faut savoir :
 - **Où les UV2 sont générées.** Avec `model(...)` : à chaque lecture du fichier (le dépliage prend du temps sur un gros
   maillage). Avec un fichier d'objet : une fois, par `orosmo build-assets`, et gardées dans le `.asset` ; en développement, à la
   lecture des sources.
-- **Cuire avec les fichiers que le jeu lira.** Le maillage compilé d'un `.asset` n'a pas ses sommets dans le même ordre que sa
-  source. Le fichier d'éclairage vérifie la géométrie : des lightmaps cuites avec les sources d'un fichier d'objet ne sont pas
-  lues par la version finale (repli, un avertissement). Les modèles lus par `model("x.glb")` et les formes ne sont pas concernés.
+- **Sources ou `.asset` : la même cuisson.** `orosmo bake` lance la version debug, qui lit les sources des fichiers d'objet ; la
+  version finale lit les `.asset`, dont le maillage compilé n'a ni ses sommets dans le même ordre ni les mêmes valeurs exactes
+  (quantifiées). Le fichier d'éclairage ne compare donc pas ce maillage-là : chaque maillage d'un fichier d'objet garde
+  l'**empreinte de ses sources**, calculée à la lecture des sources et écrite dans le `.asset` par `orosmo build-assets`. Les
+  lightmaps cuites avec les sources sont lues par la version finale, et l'inverse. Recompiler les `.asset` (`orosmo
+  build-assets`, `make release` le font) quand la source change ; un `.asset` compilé par un moteur d'avant n'a pas cette
+  empreinte : ses lightmaps sont refusées (un avertissement) jusqu'à sa recompilation.
 - Les réglages par objet ci-dessous valent pour chaque maillage du modèle.
 
 **Réglages par objet** (noms d'Unity) :
@@ -326,7 +330,8 @@ if (used && *used)
   lumière n'est pas comptée deux fois.
 - **Scène modifiée.** Le fichier garde une empreinte de la scène (géométrie, position, échelle de lightmap de chaque objet cuit).
   Si elle ne correspond plus, `applyLightmaps` répond `false`, écrit **un** avertissement et n'utilise pas les lightmaps : la scène
-  s'affiche avec les sondes, jamais avec une lumière posée au mauvais endroit. Il reste à recuire.
+  s'affiche avec les sondes, jamais avec une lumière posée au mauvais endroit. L'avertissement dit quel objet ne correspond plus
+  (nombre d'objets, maillage, échelle, position) ; il reste à recuire (`orosmo bake`).
 - **Sans lightmap**, rien ne change : mêmes shaders, même image au pixel près.
 - **Réglages** : `LightmapSettings` (`texelsPerUnit`, `indirectSamples`, `bounces`, `denoise`…), trois qualités `kPreview`, `kMedium`
   (défaut), `kHigh`.
@@ -381,8 +386,9 @@ Avec la façade `Application`, rien à écrire de plus : `bakeLighting` cuit aus
 - Sondes : pas d'ombre nette cuite, une lumière `Baked` donne une lumière douce, basse fréquence. Pour l'ombre nette : les
   lightmaps.
 - Lightmaps : formes et modèles glTF fixes ; pas les modèles animés, ni un autre niveau de détail que le modèle de base.
-  `orosmo bake` lit les sources : les lightmaps d'un modèle décrit par un fichier d'objet ne sont pas lues par la version
-  finale, qui lit le `.asset`. Un modèle qui ne reçoit pas de lightmap ne lit pas non plus la grille de sondes. La texture d'un objet
+  Un modèle qui ne reçoit pas de lightmap ne lit pas non plus la grille de sondes. Un objet `shadow.static` sans
+  `generateLightmapUvs` n'a d'UV2 que dans son `.asset` (pas à la lecture des sources) : pour qu'il reçoive une lightmap,
+  ajouter `"generateLightmapUvs": true` à son fichier. La texture d'un objet
   rebondit avec sa couleur moyenne ; le ciel cuit est l'ambiante (pas l'image d'environnement). Un objet créé après le chargement
   n'a pas de lightmap. Ni dessins instanciés, ni foules, ni objets transparents ; pages RGBA16F sans compression.
 - Une sphère est hachée au bit près : un fichier cuit sous Linux peut être refusé sous Windows ou macOS (repli propre) ; recuire
