@@ -205,16 +205,26 @@ void main() { data[0] = imageLoad(img, ivec2(0)).r + texelFetch(tex, ivec2(0), 0
         auto opaqueGlsl = translateToGlsl430(*opaqueSpirv);
         REQUIRE(opaqueGlsl.has_value());
         INFO(*opaqueGlsl);
-        const auto declares = [&](std::string_view binding, std::string_view type)
+        // The whole number after « binding = » is compared (« binding = 2 » must not pass for 20 to 29).
+        const auto declares = [&](int binding, std::string_view type)
         {
             std::istringstream lines(*opaqueGlsl);
             for (std::string line; std::getline(lines, line);)
-                if (line.find(type) != std::string::npos && line.find(binding) != std::string::npos)
+            {
+                const std::size_t at = line.find("binding = ");
+                if (line.find(type) == std::string::npos || at == std::string::npos)
+                    continue;
+                std::size_t end = at + 10;
+                while (end < line.size() && line[end] >= '0' && line[end] <= '9')
+                    ++end;
+                if (end > at + 10 && std::stoi(line.substr(at + 10, end - at - 10)) == binding)
                     return true;
+            }
             return false;
         };
-        CHECK(declares("binding = 2", "image2D"));     // groupe 0, liaison 2
-        CHECK(declares("binding = 34", "sampler2D"));  // 25 + 1 * 8 + (9 - 8)
+        CHECK(declares(2, "image2D"));     // groupe 0, liaison 2
+        CHECK(declares(34, "sampler2D"));  // 25 + 1 * 8 + (9 - 8)
+        CHECK_FALSE(declares(20, "image2D")); // the number itself, not a prefix of it
 
         const char *separate = R"(#version 450
 layout(set = 0, binding = 0) uniform texture2D t;
