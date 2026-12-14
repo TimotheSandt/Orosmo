@@ -158,20 +158,23 @@ floor.setSurface(0.05f, 1.0f);                                  // maillage par 
 
 | Option (`SsrSettings`) | Type | Défaut | Effet |
 | --- | --- | --- | --- |
-| `steps` | `uint32_t` | `32` | Pas (marche linéaire) ou itérations (Hi-Z) par rayon, 1 à 256. |
+| `steps` | `uint32_t` | `32` | Pas par rayon (marche linéaire), 1 à 256 ; la marche Hi-Z en fait deux itérations par pas (`ssrHiZIterations`). |
 | `intensity` | `float` | `1` | 0 : aucun effet ; 1 : la réflexion trouvée remplace celle de l'environnement. |
 | `maxRoughness` | `float` | `0.5` | Rugosité à partir de laquelle rien n'est reflété (le défaut des maillages sans matériau est 0,5). |
 | `roughnessFadeStart` | `float` | `0.3` | Réflexion entière jusqu'ici, puis elle s'éteint jusqu'à `maxRoughness`. |
 | `maxDistance` | `float` | `50` | Longueur du rayon (unités du monde). |
-| `thickness` | `float` | `0.5` | Épaisseur supposée d'une surface : derrière, le rayon passe. |
+| `thickness` | `float` | `0.5` | Épaisseur supposée d'une surface : un point touché s'efface de la moitié de l'épaisseur à l'épaisseur derrière la surface vue (`ssrThicknessFade`) ; au-delà, le rayon passe. |
 | `edgeFade` | `float` | `0.1` | Part de l'image, depuis chaque bord, où la réflexion s'efface. |
-| `preferHiZ` | `bool` | `true` | Marche par pyramide de profondeur (compute) ; sans compute ou à `false`, marche linéaire. |
+| `preferHiZ` | `bool` | `true` | Marche par pyramides de profondeur la plus proche et la plus lointaine (compute) ; sans compute ou à `false`, marche linéaire. |
 
 Un rayon qui sort de l'image, va trop loin ou ne touche rien laisse le pixel tel quel : avec l'IBL, le matériau garde le reflet de
 l'environnement. Désactivé (`setEnabled(false)`), l'effet ne déclare aucune passe et l'image ne change pas ; tant qu'il est
 enregistré, la scène écrit les quatre sorties auxiliaires qu'il lit (normales, matériau, profondeur linéaire, albédo).
-Seul ce qui est à l'image est reflété, sans flou selon la rugosité ; les objets instanciés n'y participent pas
-([État du projet](/projet/etat/), G916 à G921).
+La couleur touchée est lue en bilinéaire et moyennée sur le cône du reflet (`ssrConeRadius` : rugosité² × longueur du rayon à
+l'écran, au plus 8 pixels, neuf lectures fixes, sans bruit) ; la confiance s'efface aussi quand le rayon revient vers la caméra
+(`ssrTowardCameraFade`). Seul ce qui est à l'image est reflété ; ce qu'il peut et ne peut pas refléter :
+[Éclairage avancé](/guides/rendu-3d/eclairage-avance/#ce-que-les-réflexions-écran-reflètent) ([État du projet](/projet/etat/),
+G916 à G921, G1298 à G1300).
 
 ## Profondeur de champ et flou de mouvement
 
