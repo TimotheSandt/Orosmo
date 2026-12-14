@@ -436,8 +436,9 @@ class Application
     Upscaler upscaler() const noexcept;
     float renderScale() const noexcept; // celle de `setUpscaler` (la résolution dynamique pose la sienne sur `scene()`)
     // REN-20 : résolution dynamique (`renderer::DynamicResolution`) : l'échelle de rendu suit le temps GPU de l'image (minuteries
-    // GPU, `Capabilities::timestampQueries` ; sans elles, un avertissement et le temps de l'image mesuré sur le CPU). Réglages
-    // donnés : allumée avec eux ; nullopt : éteinte, l'échelle de `setUpscaler` revient. --dynamic-resolution l'emporte (seul le
+    // GPU, `Capabilities::timestampQueries` ; sans elles, un avertissement et le temps de l'image mesuré sur le CPU : le delta réel
+    // borné en fenêtre ; EXCEPTION, sans fenêtre ou en capture, le pas fixe de `frame` (étape 1), pour que les captures restent
+    // identiques d'une exécution à l'autre : l'échelle n'y suit donc pas la charge). Réglages donnés : allumée avec eux ; nullopt : éteinte, l'échelle de `setUpscaler` revient. --dynamic-resolution l'emporte (seul le
     // budget vient de l'option). kInvalidArgument : réglages refusés par `DynamicResolution::validate`.
     core::Result<> setDynamicResolution(std::optional<renderer::DynamicResolutionSettings> settings);
     const renderer::DynamicResolution *dynamicResolution() const noexcept; // nul tant qu'elle n'a pas été allumée
