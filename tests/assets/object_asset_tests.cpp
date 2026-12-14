@@ -83,7 +83,7 @@ as::Model gridModel(std::uint32_t n, const fs::path &dir, bool textured)
     node.mesh = 0;
     m.nodes.push_back(node);
     as::SceneData scene;
-    scene.roots = {0};
+    scene.roots.push_back(0);
     m.scenes.push_back(scene);
     m.defaultScene = 0;
     return m;
@@ -304,11 +304,11 @@ TEST_SUITE("assets/object_asset")
         as::NodeData joint;
         joint.name = "joint";
         joint.parent = 0;
-        m.nodes[0].children = {1};
+        m.nodes[0].children.push_back(1);
         m.nodes.push_back(joint);
         m.nodes[0].skin = 0;
         as::SkinData skin;
-        skin.joints = {1};
+        skin.joints.push_back(1);
         skin.inverseBindMatrices = {orosmo::core::Mat4(1.0f)};
         m.skins.push_back(skin);
         as::AnimationData anim;
