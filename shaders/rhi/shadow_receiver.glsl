@@ -487,6 +487,23 @@ float orosmoContactShadow(vec3 position, vec3 n, vec3 toLight)
 }
 #endif
 
+// ── REN-35 (M10 bis, G1043) : vue de debug « cascades » ────────────────────────────────────────────────────────────────
+// Allumée par la macro OROSMO_CASCADE_DEBUG (SceneRenderer::shaderDefines, vue DebugView::kCascades). `orosmoDebugCascade` reçoit
+// l'index (0 = la plus fine) de la première cascade qui contient le point à l'appel suivant de orosmoLightShadow pour la lumière
+// directionnelle (l'image des casters mobiles sert de repli) ; -1 : aucune (hors des cascades, au-delà du fondu, autre lumière).
+// mesh.frag teinte alors le pixel par-dessus l'image normale (mélange 50 %).
+#ifdef OROSMO_CASCADE_DEBUG
+int orosmoDebugCascade = -1;
+
+// Couleur fixe de la cascade `c` (0 = la plus fine), comme le mode « Shadow Cascades » d'Unity : rouge, vert, bleu, jaune ;
+// au-delà de quatre cascades (OROSMO_SHADOW_CASCADES : quatre au plus), cycle.
+vec3 orosmoCascadeDebugColor(int c)
+{
+    const vec3 colors[4] = vec3[4](vec3(1.0, 0.1, 0.1), vec3(0.1, 1.0, 0.1), vec3(0.15, 0.3, 1.0), vec3(1.0, 1.0, 0.1));
+    return colors[c & 3];
+}
+#endif
+
 // Visibilité (1 = éclairé) de la lumière `lightIndex` (index dans le tampon des lumières) au point `position`, de normale `n`
 // (normalisée) ; `toLight` : vers la lumière (directionnelle) ; `eye` : position de la caméra (repère des shaders).
 float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec3 eye)
@@ -501,6 +518,9 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
     const float distanceToEye = length(position - eye);
     if (lightIndex == int(orosmoShadows.directional.x))
     {
+#ifdef OROSMO_CASCADE_DEBUG
+        orosmoDebugCascade = -1; // un nouvel appel : la cascade d'avant ne compte plus
+#endif
         const float fade = orosmoFade(distanceToEye, orosmoShadows.directional.z, orosmoShadows.directional.w);
         if (fade <= 0.0)
         {
@@ -524,6 +544,9 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
                 continue;
             }
             visibility = v;
+#ifdef OROSMO_CASCADE_DEBUG
+            orosmoDebugCascade = c; // la première cascade qui contient le point (celle qui l'ombre)
+#endif
             const float zone = orosmoShadows.cascadeParams[c].w;
             if (zone > 0.0 && edge < zone)
             {
@@ -568,6 +591,12 @@ float orosmoLightShadow(int lightIndex, vec3 position, vec3 n, vec3 toLight, vec
                 }
                 v = mix(next, v, orosmoBlendWeight(edge, zone));
             }
+#ifdef OROSMO_CASCADE_DEBUG
+            if (orosmoDebugCascade < 0)
+            {
+                orosmoDebugCascade = c; // hors des cascades dessinées, mais dans celle des casters mobiles
+            }
+#endif
             visibility = min(visibility, v);
             break;
         }

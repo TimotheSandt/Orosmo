@@ -64,4 +64,4 @@ if (auto ok = (*far)->useClipsOf(**hero); !ok) LOG_WARNING(ok.error().message); 
 (*far)->setPlayback((*hero)->playback());
 ```
 
-Démo : `apps/demo --scene anim` (`apps/demo/src/Scene/anim_scene.cpp`) joue un personnage glTF généré avec `AnimatedModel` (fondus `crossFade`) et une foule de 1000 agents créée depuis lui (depuis M8-L12a ; avant : `StateMachine` + `SkinnedModel` + second `RenderModel`) ; coût mesuré dans `docs/PERF_OPENGL_VS_VULKAN.md` (« M6 : skinning et foules »).
+Démo : `apps/demo --scene anim` (`apps/demo/src/scene/anim_scene.cpp`) joue un personnage glTF généré avec `AnimatedModel` (fondus `crossFade`) et une foule de 1000 agents créée depuis lui (depuis M8-L12a ; avant : `StateMachine` + `SkinnedModel` + second `RenderModel`) ; coût mesuré dans `docs/PERF_OPENGL_VS_VULKAN.md` (« M6 : skinning et foules »).

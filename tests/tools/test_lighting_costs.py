@@ -14,7 +14,7 @@ Perf: passes total gpuMedianMs=3.2500 gpuLowMs=2.5000
 """
 OLD_LOG = "Perf: pass scene gpuMedianMs=2.0000\nPerf: passes total gpuMedianMs=2.0000\n"
 GPU_LOG = "Perf: pass timers source=gpu\n" + LOG
-# Repli sans horodatages : la démo écrit des temps CPU, sous des clés `cpu…` (apps/demo/src/Scene/lighting_scene.cpp).
+# Repli sans horodatages : la démo écrit des temps CPU, sous des clés `cpu…` (apps/demo/src/scene/lighting_scene.cpp).
 CPU_LOG = """Perf: GPU timers unavailable (no timestamp queries): CPU times of the passes
 Perf: pass timers source=cpu
 Perf: pass scene cpuMedianMs=2.0000 cpuLowMs=1.5000

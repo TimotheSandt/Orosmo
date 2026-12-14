@@ -141,7 +141,7 @@ auto id = shadows->addMeshCaster(structure, bounds, rd::CasterMobility::kStatic)
 ```
 
 Adapté de `DemoScene::init` et `registerCaster`
-([`apps/demo/src/Scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Scene/demo_scene.cpp)).
+([`apps/demo/src/scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/scene/demo_scene.cpp)).
 Un maillage qui avait déjà un programme le remplace simplement par `setProgram(*receiver)`.
 
 Pour un `PbrMaterial` créé à la main, passez le plugin à la création :

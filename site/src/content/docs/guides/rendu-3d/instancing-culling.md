@@ -79,7 +79,7 @@ Dans les extraits, `device`, `shaders`, `pipelines`, `renderer` et `shaderDir` s
 
 On enregistre maillages et matériaux dans un `InstanceRenderer`, on ajoute les objets à un `ObjectSet`, puis à chaque image on
 calcule les lots visibles et on les dessine. Code adapté de
-[`apps/demo/src/Scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Scene/demo_scene.cpp)
+[`apps/demo/src/scene/demo_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/scene/demo_scene.cpp)
 (`initInstances`, `renderInstances`).
 
 ```cpp

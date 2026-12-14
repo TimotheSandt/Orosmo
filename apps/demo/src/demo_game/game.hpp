@@ -7,15 +7,15 @@
 #include <string>
 #include <vector>
 
-#include "CameraController.h"
-#include "Game/frame_overlay.hpp"
-#include "Scene/anim_scene.hpp"
-#include "Scene/demo_scene.hpp"
-#include "Scene/mixed_scene.hpp"
-#include "Scene/valley_scene.hpp"
-#include "Game/debug_world.hpp"
-#include "UI/demo_ui_state.hpp"
-#include "UI/performance_stats.hpp"
+#include "demo_game/camera_controller.hpp"
+#include "demo_game/frame_overlay.hpp"
+#include "scene/anim_scene.hpp"
+#include "scene/demo_scene.hpp"
+#include "scene/mixed_scene.hpp"
+#include "scene/valley_scene.hpp"
+#include "demo_game/debug_world.hpp"
+#include "ui/demo_ui_state.hpp"
+#include "ui/performance_stats.hpp"
 #include "launch_options.hpp"
 
 #include <orosmo/core/error.hpp>

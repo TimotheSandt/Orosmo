@@ -1,6 +1,6 @@
-#include "Scene/lighting_scene.hpp"
+#include "scene/lighting_scene.hpp"
 
-#include "Game/CameraController.h"
+#include "demo_game/camera_controller.hpp"
 #include "launch_options.hpp"
 
 #include <orosmo/core/log.hpp>

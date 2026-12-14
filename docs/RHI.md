@@ -61,7 +61,7 @@ if (auto submitted = device->submit(std::move(encoder)); !submitted || !frameVal
 device->present();
 ```
 
-Exemple complet et compilé : `apps/demo/src/Game/Game.cpp` (`Game::createGraphics`, `beginFrame`, `render`, `endFrame`).
+Exemple complet et compilé : `apps/demo/src/demo_game/game.cpp` (`Game::createGraphics`, `beginFrame`, `render`, `endFrame`).
 
 ## Règles à retenir
 

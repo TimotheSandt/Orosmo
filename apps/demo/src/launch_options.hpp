@@ -81,7 +81,7 @@ enum class SceneLandscape : std::uint8_t
 };
 
 // --scene lighting (M10 L9) : effets de l'éclairage avancé montrés par la scène, chacun allumé par défaut et éteint seul par son
-// option (on|off) : même caméra, mêmes objets, captures avec et sans comparables (`Scene/lighting_scene.hpp`).
+// option (on|off) : même caméra, mêmes objets, captures avec et sans comparables (`scene/lighting_scene.hpp`).
 struct LightingEffects
 {
     bool pointShadows = true;       // L1 --point-shadows : la lampe ponctuelle projette ses ombres (six faces)
@@ -182,7 +182,8 @@ struct LaunchOptions
     // --gpu-driven off|on (REN-29) : les objets de --instances passent par le culling GPU (scène GPU persistante, multi-draw
     // indirect, occlusion Hi-Z). off (défaut) : culling CPU, captures de référence inchangées. Repli sur le CPU sans compute.
     bool gpuDriven = false;
-    // --debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2 (REN-35 ; uv2 : M10 L7c-1). none (défaut) : image et cibles inchangées.
+    // --debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2|cascades|clusters (REN-35 ; uv2 : M10 L7c-1 ; cascades et
+    // clusters : M10 bis, G1043). none (défaut) : image et cibles inchangées.
     orosmo::renderer::DebugView debugView = orosmo::renderer::DebugView::kNone;
     // --freeze-frustum (REN-35) : fige le frustum de culling des objets instanciés dès la première image et le dessine.
     bool freezeFrustum = false;
@@ -220,7 +221,7 @@ struct LaunchOptions
     // --scene valley | valley-dusk (M15) : paysage low poly généré par le code à la place de la cour (Fig. 2 et 3 de la vitrine),
     // en plein jour ou au crépuscule.
     SceneLandscape landscape = SceneLandscape::kNone;
-    // --scene lighting (M10 L9) : la scène de l'éclairage avancé (API simple, `Scene/lighting_scene.hpp`) à la place de la cour.
+    // --scene lighting (M10 L9) : la scène de l'éclairage avancé (API simple, `scene/lighting_scene.hpp`) à la place de la cour.
     // Lit --api, --strict-backend, --headless, --size, --vsync, --capture, --capture-frames, --gpu-timings, --shadow-quality,
     // --soft-shadows et les options de `lighting` ; refuse celles qui changeraient la cour (--instances, --post...).
     bool lightingScene = false;

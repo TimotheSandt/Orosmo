@@ -1,7 +1,7 @@
 # Formats pris en charge (M6)
 
 Ce que le module `assets` (`include/orosmo/assets/`, `src/assets/README.md`) lit et écrit, et ses limites. Les preuves sont les
-tests de `tests/assets/` et `tests/anim/`, et la démo `--scene anim` (`apps/demo/src/Scene/anim_scene.cpp`).
+tests de `tests/assets/` et `tests/anim/`, et la démo `--scene anim` (`apps/demo/src/scene/anim_scene.cpp`).
 
 ## glTF 2.0 (`model.hpp`, `render_model.hpp`)
 

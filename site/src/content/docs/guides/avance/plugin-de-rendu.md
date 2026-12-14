@@ -18,7 +18,7 @@ Dans les extraits, `device`, `shaders`, `pipelines`, `renderer` et `shaderDir` s
 
 Un plugin qui dessine un triangle plein écran par-dessus la sortie, avec un shader qui lit `FrameData`. Adapté de
 `tests/renderer/render_graph_tests.cpp` et de
-[`apps/demo/src/Game/frame_overlay.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Game/frame_overlay.cpp).
+[`apps/demo/src/demo_game/frame_overlay.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/demo_game/frame_overlay.cpp).
 
 ```cpp
 #include <orosmo/renderer/render_feature.hpp>

@@ -1,4 +1,4 @@
-#include "CameraController.h"
+#include "camera_controller.hpp"
 
 #include <orosmo/platform/input_manager.hpp>
 #include <orosmo/platform/window.hpp>

@@ -267,6 +267,22 @@ TEST_SUITE("Demo launch options")
         Assert(!demo::parseLaunchOptions(2, missing).has_value(), "--instances without a value is refused");
     }
 
+    TEST_CASE("launch options parse --debug-view; none by default (REN-35, G1043)")
+    {
+        const char *none[] = {"Orosmo"};
+        Assert(demo::parseLaunchOptions(1, none)->debugView == orosmo::renderer::DebugView::kNone, "No debug view by default");
+        const char *cascades[] = {"Orosmo", "--debug-view", "cascades"};
+        Assert(demo::parseLaunchOptions(3, cascades)->debugView == orosmo::renderer::DebugView::kCascades, "--debug-view cascades is accepted");
+        const char *clusters[] = {"Orosmo", "--debug-view=clusters"};
+        Assert(demo::parseLaunchOptions(2, clusters)->debugView == orosmo::renderer::DebugView::kClusters, "--debug-view=clusters is accepted");
+        const char *uv2[] = {"Orosmo", "--debug-view", "uv2"};
+        Assert(demo::parseLaunchOptions(3, uv2)->debugView == orosmo::renderer::DebugView::kLightmapUv, "--debug-view uv2 is still accepted");
+        const char *bad[] = {"Orosmo", "--debug-view", "maybe"};
+        Assert(!demo::parseLaunchOptions(3, bad).has_value(), "An unknown --debug-view value is refused");
+        const char *missing[] = {"Orosmo", "--debug-view"};
+        Assert(!demo::parseLaunchOptions(2, missing).has_value(), "--debug-view needs a value");
+    }
+
     TEST_CASE("launch options parse --shadow-quality low|medium|high; high by default (M8)")
     {
         const char *none[] = {"Orosmo"};

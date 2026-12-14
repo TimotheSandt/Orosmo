@@ -1,4 +1,4 @@
-#include "Game.h"
+#include "game.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -11,8 +11,8 @@
 #include <string_view>
 #include <utility>
 
-#include "UI/Views/DemoView.gen.h"
-#include "UI/Views/PerformanceView.gen.h"
+#include "ui/views/demo_view.gen.h"
+#include "ui/views/performance_view.gen.h"
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/paths.hpp>
 #include <orosmo/core/system.hpp>
@@ -444,6 +444,16 @@ orosmo::core::Result<> Game::init()
         this->scene = std::make_unique<demo::DemoScene>();
         this->scene->setShadows(shadowFeature);
         this->scene->setDebugOptions(this->debugView, this->freezeFrustum);
+        // REN-35 (G1043) : les vues « cascades » et « clusters » ne montrent rien sans la fonctionnalité qu'elles lisent ;
+        // l'image reste celle d'avant (macros inertes), on prévient au lieu de changer l'éclairage ou les ombres tout seul.
+        if (this->debugView == rd::DebugView::kCascades && shadowFeature == nullptr)
+        {
+            LOG_WARNING("--debug-view cascades: no shadows in this scene, the view shows nothing (use --shadows on)");
+        }
+        if (this->debugView == rd::DebugView::kClusters && !this->forwardPlusActive)
+        {
+            LOG_WARNING("--debug-view clusters: forward+ is off, the view shows nothing (use --lighting forwardplus)");
+        }
         if (auto ready = this->scene->init(*this->device, *this->shaders, kShaderDirectory, this->pointLightCount,
                                            this->sceneRenderer->shaderDefines()); !ready)
         {
@@ -1227,8 +1237,8 @@ bool Game::loadFullUiTheme(bool reportAsError)
     return ok;
 }
 
-// Interface : police (Roboto, taille de base 48 px), HUD compact (hud.json + PerformanceView.cui) et interface complète
-// (ThemeHost + FileWatcher + DemoView.cui).
+// Interface : police (Roboto, taille de base 48 px), HUD compact (hud.json + performance_view.cui) et interface complète
+// (ThemeHost + FileWatcher + demo_view.cui).
 orosmo::core::Result<> Game::createUi()
 {
     using orosmo::core::ErrorCode;

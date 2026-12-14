@@ -1,4 +1,4 @@
-#include "UI/performance_stats.hpp"
+#include "ui/performance_stats.hpp"
 
 #include <orosmo/ui/widget.hpp>
 
