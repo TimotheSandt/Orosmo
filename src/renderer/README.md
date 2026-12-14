@@ -272,14 +272,14 @@ l'exposition automatique mesure toute l'image (pas de pondération centrale) ; p
 
 | En-tête | Rôle |
 | --- | --- |
-| `ssr.hpp` | `SsrFeature` (`post.ssr`, un `PostEffect`), `SsrSettings` (`steps`, `intensity`, `maxRoughness`, `roughnessFadeStart`, `maxDistance`, `thickness`, `edgeFade`, `preferHiZ`), `SsrQuality` / `ssrStepsFor` (16, 32, 64), `SsrTrace` / `ssrTraceFor` (règle 11). Références CPU des shaders (`shaders/rhi/post/ssr_common.glsl`) : `ssrRoughnessFade`, `ssrEdgeFade`, `ssrDistanceFade`, `ssrEnvBrdfApprox`, `ssrMakeRay` / `ssrRayDepth` / `ssrRayTAtDepth` (rayon en espace écran, interpolation correcte en perspective), `ssrBuildPyramid`, `ssrTraceLinear`, `ssrTraceHiZ` |
+| `ssr.hpp` | `SsrFeature` (`post.ssr`, un `PostEffect`), `SsrSettings` (`steps`, `intensity`, `maxRoughness`, `roughnessFadeStart`, `maxDistance`, `thickness`, `edgeFade`, `preferHiZ`), `SsrQuality` / `ssrStepsFor` (16, 32, 64), `SsrTrace` / `ssrTraceFor` (règle 11). Références CPU des shaders (`shaders/rhi/post/ssr_common.glsl`) : `ssrRoughnessFade`, `ssrEdgeFade`, `ssrDistanceFade`, `ssrEnvBrdfApprox`, `ssrMakeRay` / `ssrRayDepth` / `ssrRayTAtDepth` (rayon en espace écran, interpolation correcte en perspective), `ssrBuildPyramid`, `ssrBuildFarthestPyramid`, `ssrTraceLinear`, `ssrTraceHiZ`, `ssrHiZIterations` ; M10 bis : `ssrThicknessFade`, `ssrTowardCameraFade`, `ssrConeRadius` (`SsrHit::penetration`) |
 | `mesh.hpp` | `Mesh::setSurface(rugosité, métal)` / `clearSurface` / `surface` : ce que les programmes par défaut (`mesh.frag`, sans matériau PBR) écrivent dans l'AOV matériau (défaut (0,5 ; 0), comme avant) ; bits 1 et 8 à 23 de `info.y` du bloc du modèle |
 | `render_feature.hpp` | `RenderGraphBuilder::hasFrameBinding(binding)` : un plugin sait si un plugin déclaré avant lui a ajouté une liaison au groupe 0 (l'IBL) |
 
 | Passe | Rôle | Entrées → sorties |
 | --- | --- | --- |
-| `post.ssr.hiz` (générique, seulement en Hi-Z) | pyramide de la profondeur la plus proche : niveau 0 = AOV profondeur linéaire (0 → `kSsrFar`), puis minimum 2×2 (bord impair : le dernier texel prend le reste), un dispatch par niveau (`ssr_hiz.comp`) | AOV `linear-depth` → transitoire `post.ssr.hiz` (R32F, chaîne complète) |
-| `post.ssr.trace` (plein écran) | rayon réfléchi de chaque pixel (rugosité sous `maxRoughness`), marche Hi-Z ou linéaire, composition `couleur + intensité × confiance × S × (touché − E)` (`ssr.frag`) | scène, AOV `normals`, `material`, `linear-depth`, `albedo`, pyramide ; groupe 0 (FrameData, IBL) → transitoire `post.ssr.out` (RGBA16F) |
+| `post.ssr.hiz` (générique, seulement en Hi-Z) | pyramides de la profondeur la plus proche et la plus lointaine : niveau 0 = AOV profondeur linéaire (0 → `kSsrFar` dans la plus proche, 0 dans la plus lointaine), puis minimum et maximum 2×2 (bord impair : le dernier texel prend le reste), un dispatch par niveau pour les deux (`ssr_hiz.comp`) | AOV `linear-depth` → transitoires `post.ssr.hiz` et `post.ssr.hiz.far` (R32F, chaîne complète) |
+| `post.ssr.trace` (plein écran) | rayon réfléchi de chaque pixel (rugosité sous `maxRoughness`), marche Hi-Z ou linéaire, couleur touchée lue sur le cône du reflet, composition `couleur + intensité × confiance × S × (touché − E)` (`ssr.frag`) | scène, AOV `normals`, `material`, `linear-depth`, `albedo`, pyramides ; groupe 0 (FrameData, IBL) → transitoire `post.ssr.out` (RGBA16F) |
 | `post.ssr.copy` | recopie dans la scène | `post.ssr.out` → scène |
 
 Les AOV `normals`, `material`, `linear-depth` et `albedo` sont demandés tant que l'effet est enregistré (`requiredAovs`), allumé ou
@@ -300,11 +300,33 @@ floor.setSurface(0.05f, 1.0f);                              // maillage par déf
 
 Coût GPU mesuré (`tests/renderer/ssr_tests.cpp`, cas « SSR GPU cost », minuteries GPU du graphe par `ProfilerGpuTimerFactory`) :
 à 1280 × 720 et 64 pas sur Intel Arc, 2,1 ms en marche linéaire, 1,5 ms en Hi-Z (plus 0,45 ms de pyramide en Vulkan) ; détail dans
-`docs/STATUS.md` (section M10 L3). Application : `Application::enableReflections` (avant bloom et tonemapping) ; API simple :
+`docs/STATUS.md` (section M10 L3). Correction M10 bis (pyramide lointaine, deux itérations Hi-Z par pas, cône), scène `lighting`
+à 1280 × 720, 64 pas, médiane de trois rapports `--perf-report` de 300 images : Vulkan, pyramide 0,43 → 0,63 ms, marche
+0,84 → 0,92 ms ; OpenGL, pyramide 1,04 → 1,15 ms, marche 0,70 → 0,74 ms. Application : `Application::enableReflections` (avant bloom et tonemapping) ; API simple :
 `Game::enableReflections`, `setReflections`, `setReflectionStrength`, `Shape::roughness` / `metallic`, `Entity::setRoughness` / `setMetallic`.
 
-Limites (G916 à G921) : seul ce qui est à l'écran est reflété ; pas de flou selon la rugosité (la réflexion s'éteint au lieu de
-s'étaler) ; objets instanciés et GPU reflétés et réfléchissants depuis M10 bis L10 (ils écrivent les AOV ; l'API simple les dessine encore un par un avec les réflexions, G918) ; matériau `mesh.frag` sans IBL dans une
+Qualité (M10 bis, correction après le test de l'auteur sur `--scene lighting` : reflet de la sphère bleue « pixelisé » et
+« pas correct par endroits ») :
+
+- **Hi-Z min-max.** La marche Hi-Z lit aussi la pyramide de la profondeur la plus lointaine : une case où le rayon passe derrière
+  tout ce qu'elle couvre (au-delà de `thickness`) est sautée et le rayon remonte d'un niveau. Avant, le rayon qui passait derrière la
+  sphère avançait texel par texel et épuisait ses itérations : colonnes sans reflet (repli sur l'environnement) et traînées
+  verticales. Le Hi-Z a deux itérations par pas (`ssrHiZIterations`) : longer une silhouette coûte une descente et un saut par texel.
+- **Épaisseur.** `SsrHit::penetration` (profondeur du rayon derrière la surface vue au point touché) ; la confiance s'éteint de la
+  moitié de `thickness` à `thickness` (`ssrThicknessFade`) : au bord d'une silhouette, le reflet passe en douceur au repli (IBL ou
+  sonde de reflet) au lieu de montrer les marches des pixels de la profondeur. La marche linéaire mesure la pénétration après sa
+  dichotomie et continue au-delà de l'épaisseur.
+- **Cône du reflet.** La couleur touchée est lue en bilinéaire (avant : le texel le plus proche, d'où l'aspect pixelisé d'un reflet
+  agrandi) et moyennée sur neuf lectures fixes dans un cône de rayon rugosité² × longueur du rayon à l'écran (`ssrConeRadius`, au plus
+  8 pixels) : sans bruit ni historique, même image d'une image à l'autre.
+- **Vers la caméra.** Un rayon qui revient vers la caméra (z de vue de 0,25 à 0,75) s'éteint (`ssrTowardCameraFade`) : il ne
+  toucherait que l'arrière des objets.
+
+Ce qui reste une limite du SSR : le dessous de la sphère posée (invisible de la caméra) ne peut pas se refléter ; à sa place, les
+rayons retombent sur la sonde de reflet ou touchent ce qui est derrière (G1298).
+
+Limites (G916 à G921, G1298 à G1300) : seul ce qui est à l'écran est reflété ; le flou selon la rugosité est un cône de lectures, pas
+une pyramide de couleurs filtrée (G917, G1300) ; objets instanciés et GPU reflétés et réfléchissants depuis M10 bis L10 (ils écrivent les AOV ; l'API simple les dessine encore un par un avec les réflexions, G918) ; matériau `mesh.frag` sans IBL dans une
 scène avec IBL : son reflet d'environnement est retiré à tort là où un objet est trouvé ; pas d'historique temporel (scintillement
 possible en mouvement) ; Metal non fait.
 
