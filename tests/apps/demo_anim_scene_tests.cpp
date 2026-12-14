@@ -8,7 +8,7 @@
 #include "rhi/gpu_fixture.hpp"
 #include "support/temp_dir.hpp"
 
-#include "Scene/anim_scene.hpp"
+#include "scene/anim_scene.hpp"
 
 #include <orosmo/renderer/gpu_timer.hpp>
 #include <orosmo/renderer/light.hpp>

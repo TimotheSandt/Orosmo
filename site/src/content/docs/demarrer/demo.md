@@ -6,7 +6,7 @@ sidebar:
 ---
 
 La démo (`apps/demo/`) est la seule application du dépôt. Elle montre le moteur et la bibliothèque d'interface ; son code
-(`apps/demo/src/Game/Game.cpp`) est aussi la meilleure source d'exemples. Pour la lancer sans rien compiler, la
+(`apps/demo/src/demo_game/game.cpp`) est aussi la meilleure source d'exemples. Pour la lancer sans rien compiler, la
 [télécharger](#télécharger-la-démo) ; pour la modifier, [compiler le moteur](/demarrer/compiler-le-moteur/) d'abord.
 
 ## Télécharger la démo

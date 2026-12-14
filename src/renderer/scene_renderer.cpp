@@ -203,6 +203,17 @@ std::vector<Define> SceneRenderer::shaderDefines() const
     }
     const std::vector<Define> aov = aovShaderDefines();
     defines.insert(defines.end(), aov.begin(), aov.end());
+    // REN-35 (M10 bis, G1043) : vues « cascades » et « clusters » : elles passent par des macros des programmes de maillage
+    // ordinaires (mesh.frag), pas par un programme de remplacement. Inertes sans ombres (OROSMO_SHADOWS) ni forward+
+    // (OROSMO_FORWARD_PLUS) : le shader garde ses gardes `#ifdef`, l'image est inchangée.
+    if (debugView_ == DebugView::kCascades)
+    {
+        defines.emplace_back("OROSMO_CASCADE_DEBUG", "1");
+    }
+    else if (debugView_ == DebugView::kClusters)
+    {
+        defines.emplace_back("OROSMO_CLUSTER_DEBUG", "1");
+    }
     return defines;
 }
 

@@ -102,6 +102,89 @@ struct CpuScene
     }
 };
 
+// ── M10 bis : scène du CPU avec un obstacle. Sol y = -1, mur z = -6 (x dans [-2, 2], y dans [-1, 3]) et une carte flottante
+// face à la caméra (z = -2,2, x dans [-0,25, 0,25], y dans [-0,85, -0,1]) : les rayons du sol juste devant elle passent dessous,
+// puis derrière elle à l'écran (plus loin qu'elle, de plus que l'épaisseur), avant de toucher le mur. Comme la sphère de la scène
+// `lighting` : la marche Hi-Z d'avant (pyramide la plus proche seule) y avançait texel par texel et épuisait ses itérations.
+struct OccluderScene
+{
+    rd::Camera camera;
+    glm::mat4 projection{1.0f};
+    glm::mat4 inverseProjection{1.0f};
+    rd::SsrDepthImage depth;
+    float nearZ = 0.0f;
+
+    OccluderScene(std::uint32_t width, std::uint32_t height)
+    {
+        camera.setAspect(width, height);
+        camera.setFovDegrees(60.0f);
+        projection = camera.projectionMatrix();
+        inverseProjection = glm::inverse(projection);
+        nearZ = viewAt(glm::vec2(0.5f), 1.0f).z;
+        depth.width = width;
+        depth.height = height;
+        depth.depth.assign(std::size_t{width} * height, 0.0f);
+        for (std::uint32_t y = 0; y < height; ++y)
+        {
+            for (std::uint32_t x = 0; x < width; ++x)
+            {
+                const glm::vec2 uv((x + 0.5f) / width, (y + 0.5f) / height);
+                const glm::vec3 dir = glm::normalize(viewAt(uv, 0.5f));
+                float best = 0.0f;
+                const auto keep = [&best](float d)
+                {
+                    if (d > 0.0f && (best == 0.0f || d < best))
+                    {
+                        best = d;
+                    }
+                };
+                if (dir.y < 0.0f)
+                {
+                    keep(-(dir * (-1.0f / dir.y)).z);
+                }
+                if (dir.z < 0.0f)
+                {
+                    const glm::vec3 wall = dir * (-6.0f / dir.z);
+                    if (std::abs(wall.x) <= 2.0f && wall.y >= -1.0f && wall.y <= 3.0f)
+                    {
+                        keep(6.0f);
+                    }
+                    const glm::vec3 card = dir * (-2.2f / dir.z);
+                    if (std::abs(card.x) <= 0.25f && card.y >= -0.85f && card.y <= -0.1f)
+                    {
+                        keep(2.2f);
+                    }
+                }
+                depth.depth[std::size_t{y} * width + x] = best;
+            }
+        }
+    }
+
+    glm::vec3 viewAt(const glm::vec2 &uv, float ndcZ) const
+    {
+        const glm::vec4 p = inverseProjection * glm::vec4(uv.x * 2.0f - 1.0f, 1.0f - uv.y * 2.0f, ndcZ, 1.0f);
+        return glm::vec3(p) / p.w;
+    }
+
+    // Rayon réfléchi par le sol au centre du pixel (x, y) ; invalide si ce pixel n'est pas le sol.
+    rd::SsrRay floorRay(std::uint32_t x, std::uint32_t y) const
+    {
+        const glm::vec2 uv((x + 0.5f) / depth.width, (y + 0.5f) / depth.height);
+        const glm::vec3 dir = glm::normalize(viewAt(uv, 0.5f));
+        if (!(dir.y < 0.0f))
+        {
+            return {};
+        }
+        const glm::vec3 point = dir * (-1.0f / dir.y);
+        if (std::abs(-point.z - depth.at(x, y)) > 1e-3f * -point.z) // la carte ou le mur devant
+        {
+            return {};
+        }
+        const glm::vec3 reflected = glm::reflect(dir, glm::vec3(0, 1, 0));
+        return rd::ssrMakeRay(point + glm::vec3(0, 0.002f, 0), reflected, projection, 50.0f, nearZ);
+    }
+};
+
 // ── Scène du GPU : un sol miroir (y = 0) sous un cube rouge, la caméra au-dessus et en arrière ─────────────────────────
 constexpr std::uint32_t kSize = 64;
 
@@ -323,6 +406,9 @@ TEST_SUITE("renderer/ssr")
         CHECK((rd::ssrTraceFor(caps, s) == rd::SsrTrace::kLinear));
         CHECK(std::string(rd::toString(rd::SsrTrace::kHiZ)) == "hi-z");
         CHECK(std::string(rd::toString(rd::SsrTrace::kLinear)) == "linear");
+        CHECK(rd::ssrHiZIterations(64) == 128); // M10 bis : deux itérations Hi-Z par pas
+        CHECK(rd::ssrHiZIterations(0) == 2);
+        CHECK(rd::ssrHiZIterations(1000) == 512);
         const rd::SsrSettings defaults;
         CHECK(defaults.maxRoughness <= 0.5f); // le matériau par défaut de mesh.frag (rugosité 0,5) ne reflète rien
     }
@@ -349,6 +435,27 @@ TEST_SUITE("renderer/ssr")
         CHECK(rd::ssrDistanceFade(0.75f) == doctest::Approx(1.0f));
         CHECK(rd::ssrDistanceFade(0.875f) == doctest::Approx(0.5f));
         CHECK(rd::ssrDistanceFade(1.0f) == 0.0f);
+
+        // M10 bis : profondeur derrière la surface touchée (entière jusqu'à la moitié de l'épaisseur, nulle à l'épaisseur).
+        CHECK(rd::ssrThicknessFade(0.0f, 0.5f) == 1.0f);
+        CHECK(rd::ssrThicknessFade(0.25f, 0.5f) == 1.0f);
+        CHECK(rd::ssrThicknessFade(0.375f, 0.5f) == doctest::Approx(0.5f));
+        CHECK(rd::ssrThicknessFade(0.5f, 0.5f) == 0.0f);
+        CHECK(rd::ssrThicknessFade(0.3f, 0.5f) > rd::ssrThicknessFade(0.4f, 0.5f));
+        CHECK(rd::ssrThicknessFade(0.0f, 0.0f) == 1.0f); // sans épaisseur : seulement un touché exact
+        CHECK(rd::ssrThicknessFade(0.01f, 0.0f) == 0.0f);
+        // Rayon qui revient vers la caméra (z de vue > 0) : s'éteint de 0,25 à 0,75 ; qui s'en éloigne : entier.
+        CHECK(rd::ssrTowardCameraFade(-1.0f) == 1.0f);
+        CHECK(rd::ssrTowardCameraFade(0.25f) == 1.0f);
+        CHECK(rd::ssrTowardCameraFade(0.5f) == doctest::Approx(0.5f));
+        CHECK(rd::ssrTowardCameraFade(0.75f) == 0.0f);
+        CHECK(rd::ssrTowardCameraFade(1.0f) == 0.0f);
+        // Cône du reflet : rugosité² × longueur à l'écran, borné ; un miroir n'est pas flou.
+        CHECK(rd::ssrConeRadius(0.0f, 300.0f) == 0.0f);
+        CHECK(rd::ssrConeRadius(0.15f, 100.0f) == doctest::Approx(2.25f));
+        CHECK(rd::ssrConeRadius(0.5f, 1000.0f) == rd::kSsrMaxConeRadius);
+        CHECK(rd::ssrConeRadius(0.3f, -5.0f) == 0.0f);
+        CHECK(rd::ssrConeRadius(2.0f, 4.0f) == doctest::Approx(4.0f)); // rugosité bornée à 1
     }
 
     TEST_CASE("SSR split-sum approximation: a smooth white metal reflects nearly everything; rough and dielectric reflect less")
@@ -401,19 +508,35 @@ TEST_SUITE("renderer/ssr")
         CHECK(pyramid[1].at(0, 0) == 3.0f); // colonnes 0-1, lignes 0-2 (la dernière ligne aussi : bord impair)
         CHECK(pyramid[1].at(1, 0) == 1.0f); // colonnes 2-4 : la colonne 4 restante comprise
         CHECK(pyramid[2].at(0, 0) == 1.0f);
+
+        // M10 bis : la plus lointaine, mêmes cases ; un pixel vide reste 0 (rien à toucher derrière).
+        const std::vector<rd::SsrDepthImage> farthest = rd::ssrBuildFarthestPyramid(image);
+        REQUIRE(farthest.size() == 3);
+        CHECK(farthest[0].at(1, 1) == 0.0f);
+        CHECK(farthest[1].width == 2);
+        CHECK(farthest[1].at(0, 0) == 9.0f);
+        CHECK(farthest[1].at(1, 0) == 9.0f);
+        CHECK(farthest[2].at(0, 0) == 9.0f);
+        rd::SsrDepthImage empty;
+        empty.width = 2;
+        empty.height = 2;
+        empty.depth = {0, 0, 0, 2};
+        CHECK(rd::ssrBuildFarthestPyramid(empty)[1].at(0, 0) == 2.0f);
+        CHECK(rd::ssrBuildPyramid(empty)[1].at(0, 0) == 2.0f);
     }
 
     TEST_CASE("SSR reference traces: floor pixels below a wall hit the wall (linear and Hi-Z agree); a ray beside it misses")
     {
         CpuScene scene(64, 48);
         const std::vector<rd::SsrDepthImage> pyramid = rd::ssrBuildPyramid(scene.depth);
+        const std::vector<rd::SsrDepthImage> farthest = rd::ssrBuildFarthestPyramid(scene.depth);
         // Pixel du sol juste sous le pied du mur, au centre : le reflet monte et touche le mur.
         const glm::vec2 floorUv(0.5f + 0.5f / 64.0f, 0.85f);
         REQUIRE(scene.depth.at(32, static_cast<std::uint32_t>(0.85f * 48)) > 0.0f);
         const rd::SsrRay ray = scene.floorRay(floorUv);
         REQUIRE(ray.valid);
         const rd::SsrHit linear = rd::ssrTraceLinear(ray, scene.depth, 64, 0.5f);
-        const rd::SsrHit hiZ = rd::ssrTraceHiZ(ray, pyramid, 64, 0.5f);
+        const rd::SsrHit hiZ = rd::ssrTraceHiZ(ray, pyramid, farthest, 64, 0.5f);
         REQUIRE(linear.hit);
         REQUIRE(hiZ.hit);
         INFO("linear uv ", linear.uv.x, " ", linear.uv.y, " (", linear.iterations, " steps); hi-z uv ", hiZ.uv.x, " ", hiZ.uv.y, " (",
@@ -426,7 +549,7 @@ TEST_SUITE("renderer/ssr")
             CHECK(rd::ssrRayDepth(ray, hit.t) == doctest::Approx(6.0f).epsilon(0.1));
         }
         CHECK(std::abs(linear.uv.y - hiZ.uv.y) * 48.0f <= 2.0f);
-        CHECK(hiZ.iterations <= 64);
+        CHECK(hiZ.iterations <= rd::ssrHiZIterations(64));
 
         // Pixel du sol hors de l'axe du mur : le reflet monte vers l'horizon sans rien toucher. Sur un sol plat vu à
         // l'horizontale, il reste dans l'écran (il tend vers l'horizon) et s'arrête à la distance maximale.
@@ -435,7 +558,77 @@ TEST_SUITE("renderer/ssr")
         CHECK_FALSE(miss.leavesScreen);
         CHECK(miss.tMax == 1.0f);
         CHECK_FALSE(rd::ssrTraceLinear(miss, scene.depth, 64, 0.5f).hit);
-        CHECK_FALSE(rd::ssrTraceHiZ(miss, pyramid, 256, 0.5f).hit);
+        CHECK_FALSE(rd::ssrTraceHiZ(miss, pyramid, farthest, 256, 0.5f).hit);
+    }
+}
+
+TEST_SUITE("renderer/ssr")
+{
+    TEST_CASE("SSR Hi-Z behind an occluder: every floor ray of the column under a floating card reaches the wall behind it in few "
+              "iterations, where the walk without the farthest pyramid ran out (holes, streaks)")
+    {
+        constexpr std::uint32_t kWidth = 320;
+        constexpr std::uint32_t kHeight = 240;
+        constexpr std::uint32_t kSteps = 64;
+        constexpr float kThickness = 0.1f; // les rayons qui frôlent le bas de la carte la touchent (moins de 0,1 derrière)
+        const OccluderScene scene(kWidth, kHeight);
+        const std::vector<rd::SsrDepthImage> nearest = rd::ssrBuildPyramid(scene.depth);
+        const std::vector<rd::SsrDepthImage> farthest = rd::ssrBuildFarthestPyramid(scene.depth);
+        int rays = 0;
+        int wallHits = 0;
+        int oldMisses = 0;
+        std::uint32_t mostIterations = 0;
+        std::uint32_t previousY = 0;
+        float previousHitY = -1.0f;
+        int reversals = 0;
+        const std::uint32_t column = kWidth / 2;
+        for (std::uint32_t y = kHeight - 1; y > kHeight / 2; --y)
+        {
+            const rd::SsrRay ray = scene.floorRay(column, y);
+            if (!ray.valid)
+            {
+                continue;
+            }
+            const rd::SsrHit hit = rd::ssrTraceHiZ(ray, nearest, farthest, kSteps, kThickness);
+            if (!hit.hit || rd::ssrRayDepth(ray, hit.t) < 5.0f)
+            {
+                continue; // touche la carte de face (rayons les plus proches) : pas ce que mesure ce cas
+            }
+            // Marche d'avant : sans la pyramide lointaine et avec une itération par pas (kSteps / 2 pas = kSteps itérations).
+            const rd::SsrHit before = rd::ssrTraceHiZ(ray, nearest, {}, kSteps / 2, kThickness);
+            const rd::SsrHit linear = rd::ssrTraceLinear(ray, scene.depth, 256, kThickness);
+            ++rays;
+            CAPTURE(y);
+            CHECK(hit.penetration <= kThickness);
+            CHECK(hit.iterations <= rd::ssrHiZIterations(kSteps));
+            mostIterations = std::max(mostIterations, hit.iterations);
+            const auto hx = static_cast<std::uint32_t>(hit.uv.x * kWidth);
+            const auto hy = std::min(static_cast<std::uint32_t>(hit.uv.y * kHeight), kHeight - 1);
+            if (scene.depth.at(hx, hy) == doctest::Approx(6.0f))
+            {
+                ++wallHits;
+            }
+            REQUIRE(linear.hit); // la marche linéaire, à pas fins, touche le même point du mur
+            CHECK(std::abs(linear.uv.y - hit.uv.y) * kHeight <= 2.0f);
+            if (!before.hit)
+            {
+                ++oldMisses;
+            }
+            // Plus le point du sol est loin (y diminue), plus le point du mur reflété est bas (uv.y augmente), sans retour.
+            if (previousHitY >= 0.0f && y + 1 == previousY && hit.uv.y < previousHitY - 0.5f / kHeight)
+            {
+                ++reversals;
+            }
+            previousY = y;
+            previousHitY = hit.uv.y;
+        }
+        INFO("rays under the card ", rays, ", wall hits ", wallHits, ", misses of the old walk ", oldMisses, ", most iterations ",
+             mostIterations);
+        REQUIRE(rays >= 10);
+        CHECK(wallHits == rays);
+        CHECK(reversals == 0);
+        CHECK(oldMisses > rays / 2); // avant : la plupart des rayons s'arrêtaient derrière la carte (repli sur l'environnement)
+        CHECK(mostIterations < kSteps); // moins que le budget d'avant (35 à 47 ici) : la carte est sautée, pas traversée
     }
 }
 

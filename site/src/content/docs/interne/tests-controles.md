@@ -104,13 +104,18 @@ python3 tools/compare_png.py docs/BASELINE/reference/scene-opengl-demo-1280x720.
 | `--diff-out FICHIER` | — | Image des écarts : noir = identique, rouge = écart amplifié. |
 
 Le script sort avec 1 si les tailles diffèrent ou si la limite est dépassée (ligne `DIFFERENT`), 0 sinon. Les références
+<<<<<<< HEAD
 sont dans `docs/BASELINE/reference/` (scène de la démo, ombres, post-traitements, scène mixte). La tolérance 8 / 2 % est
 celle de llvmpipe contre un GPU matériel. En CI (tâche « Linux x64 (build, checks, capture) »), la comparaison de
 `scene-opengl-demo` est bloquante, comme celles de `make demo-capture`.
+=======
+sont dans `docs/BASELINE/reference/` (scène de la démo, ombres, post-traitements, scène mixte, éclairage avancé). La tolérance 8 / 2 % est
+celle de llvmpipe contre un GPU matériel.
+>>>>>>> origin/dev
 
 | Commande | Effet |
 | --- | --- |
-| `make demo-capture` | Captures sans fenêtre de la démo (HUD, chaque onglet, thèmes, menus, post-traitements, scène animée) ; compare les post-traitements, la scène mixte et l'ombre tramée à leurs références. |
+| `make demo-capture` | Captures sans fenêtre de la démo (HUD, chaque onglet, thèmes, menus, post-traitements, scène animée) ; compare les ombres, la scène mixte, l'éclairage avancé (`--scene lighting`), les post-traitements, l'ombre tramée et l'anneau de focus à leurs références. |
 | `make demo-vulkan-check` | `tools/demo_parity.py` : chaque cas en OpenGL puis en Vulkan, `scene.png` et `ui.png` comparés, et 0 message de validation Vulkan exigé. `FULL=1` ajoute les cas de `demo-capture`. |
 
 Les mesures de performance comparées se font avec `tools/perf_compare.py` ([Mesurer](/guides/noyau/profilage/)). Le coût GPU de

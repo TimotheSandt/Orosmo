@@ -20,6 +20,16 @@
 namespace orosmo::assets
 {
 
+// M10 bis (G1090) : empreinte de la géométrie d'une primitive telle que les sources la donnent (positions, normales, UV2, index :
+// hachage FNV-1a des motifs de bits, -0 haché comme +0 ; mêmes valeurs, même empreinte sur toutes les plateformes, règle 9).
+struct GeometryFingerprint
+{
+    std::uint64_t hash = 0;
+    std::uint32_t vertexCount = 0;
+    std::uint32_t indexCount = 0;
+    bool operator==(const GeometryFingerprint &) const = default;
+};
+
 // Un ensemble de triangles d'un seul matériau. Attributs absents = tableaux vides ; sinon même longueur que `positions`.
 struct MeshPrimitive
 {
@@ -35,7 +45,16 @@ struct MeshPrimitive
     int material = -1;
     core::Vec3 boundsMin{0.0f};
     core::Vec3 boundsMax{0.0f};
+    // M10 bis (G1090) : empreinte de la géométrie des sources, posée par la lecture d'un fichier d'objet (`loadObjectSource`) et
+    // gardée par sa compilation (META du `.asset`) : la géométrie compilée (sommets réordonnés, quantifiés) garde ainsi celle des
+    // sources. L'empreinte des lightmaps (« SCNH ») la lit à la place de la géométrie : un éclairage cuit avec les sources est lu
+    // par la version finale qui lit les `.asset`, et inversement. Absente (glTF lu directement, `.asset` d'avant) : la géométrie
+    // elle-même est hachée. Ni lue ni écrite dans un glTF ; un niveau de détail simplifié ne l'a pas.
+    std::optional<GeometryFingerprint> sourceFingerprint;
 };
+
+// Empreinte de la géométrie de `primitive` (voir `GeometryFingerprint`).
+GeometryFingerprint geometryFingerprint(const MeshPrimitive &primitive) noexcept;
 
 struct MeshData
 {
@@ -288,6 +307,9 @@ struct Model
     // Vérifie que tous les indices sont dans les bornes et que les attributs ont la bonne longueur. kParse sinon.
     core::Result<> validate() const;
 };
+
+// M10 bis (G1090) : pose `sourceFingerprint` sur chaque primitive de `model` (empreinte de sa géométrie actuelle).
+void stampSourceFingerprints(Model &model) noexcept;
 
 // `.gltf` (JSON, tampons et images externes ou en data URI) ou `.glb` (binaire). Les images externes ne sont pas lues : leur chemin
 // est rendu absolu. Erreurs : kIo (fichier), kParse (contenu invalide), kUnsupported (extension requise inconnue, Draco…).

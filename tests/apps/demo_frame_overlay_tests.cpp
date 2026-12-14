@@ -1,4 +1,4 @@
-// Perf M5 (point 6) : composition de l'image de la démo (apps/demo/src/Game/frame_overlay.*). Sans capture et à la taille du
+// Perf M5 (point 6) : composition de l'image de la démo (apps/demo/src/demo_game/frame_overlay.*). Sans capture et à la taille du
 // backbuffer, la scène est copiée directement dans le backbuffer et l'interface s'y pose : pas de cible « composed » ni de passe
 // « present » (une copie plein écran de moins par image), pour la même image. Choix pur sans GPU ; graphe et pixels sur chaque backend.
 #include <doctest/doctest.h>
@@ -7,7 +7,7 @@
 #include "renderer/repo_paths.hpp"
 #include "rhi/gpu_fixture.hpp"
 
-#include "Game/frame_overlay.hpp"
+#include "demo_game/frame_overlay.hpp"
 
 #include <orosmo/renderer/camera.hpp>
 #include <orosmo/renderer/fullscreen_blit.hpp>

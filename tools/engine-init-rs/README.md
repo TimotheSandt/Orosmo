@@ -16,7 +16,7 @@ make e2e-init                                           # de bout en bout depuis
 
 | Fichier | Rôle |
 | --- | --- |
-| `src/main.rs` | commandes (`install`, `list`, `remove`, `path`, `init`, `update`, `migrate`, `build`, `build-assets`, `run`, `bake`, `clean`, `self-update`), usage |
+| `src/main.rs` | commandes (`install`, `list`, `remove`, `path`, `init`, `update`, `migrate`, `build`, `build-assets`, `run`, `bake`, `clean`, `self-update`), usage ; `init`, `build`, `run` et leurs sœurs acceptent `-C dossier` (projet traité comme si la commande y était lancée) |
 | `src/home.rs`, `src/install.rs` | dossier des moteurs (`OROSMO_HOME`), installation atomique, vérification SHA-256 |
 | `src/project.rs` | `config.mk` du projet (`OROSMO_VERSION`) |
 | `src/makerun.rs` | `make` avec la barre de progression (`@@ors begin` / `end`), sortie humaine ou `--json` |

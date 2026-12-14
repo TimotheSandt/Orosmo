@@ -46,7 +46,9 @@ en vol, aucune allocation ni remise à zéro par tampon.
 ## Dispositions « de repos » et barrières déduites
 
 Chaque texture a une **disposition de repos** (`TextureRes::restLayout`), fixée à la création selon ses usages :
-`kStorage` -> `GENERAL` ; sinon `kSampled` -> `SHADER_READ_ONLY` (`DEPTH_STENCIL_READ_ONLY` pour la profondeur) ; sinon
+`kStorage` -> `GENERAL` ; sinon `kSampled` -> `SHADER_READ_ONLY` (`DEPTH_STENCIL_READ_ONLY` pour la profondeur **aussi
+cible de rendu** : cette disposition exige l'usage `DEPTH_STENCIL_ATTACHMENT`, reçu seulement avec `kRenderTarget` —
+VUID-VkImageMemoryBarrier2-oldLayout-01210 ; une profondeur seulement échantillonnée reste en `SHADER_READ_ONLY`) ; sinon
 `kRenderTarget` -> `COLOR_ATTACHMENT` / `DEPTH_STENCIL_ATTACHMENT` ; sinon `GENERAL`. **Entre deux commandes, toute texture est
 à son repos.** Une commande qui exige une autre disposition (cible de rendu, copie, mips) y fait passer l'image (transition
 précise), puis la **ramène au repos avant de finir**. Conséquences : un encodeur n'a jamais à connaître l'état laissé par un

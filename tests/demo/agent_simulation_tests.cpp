@@ -3,7 +3,7 @@
 // la même valeur partout prouve le déterminisme entre plateformes (règle 9).
 #include <doctest/doctest.h>
 
-#include "Sim/agent_simulation.hpp"
+#include "sim/agent_simulation.hpp"
 #include "launch_options.hpp"
 
 #include <orosmo/scene/fingerprint.hpp>

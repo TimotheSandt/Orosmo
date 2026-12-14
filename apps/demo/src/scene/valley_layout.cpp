@@ -1,4 +1,4 @@
-#include "Scene/valley_layout.hpp"
+#include "scene/valley_layout.hpp"
 
 #include <orosmo/core/hash.hpp>
 #include <orosmo/core/random.hpp>
