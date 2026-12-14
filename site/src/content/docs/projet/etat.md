@@ -7,8 +7,8 @@ sidebar:
 
 Cette page résume l'état du moteur après la version 0.9.0 (jalon M10, éclairage avancé), avec les lots du jalon M10 bis
 (finition du rendu). La passe de confirmation du lot L19 (2026-12-13) a relu chaque ligne contre le code : aucune
-ligne « Fait » sans preuve ; les changements d'état qu'elle proposait (A162) sont appliqués le même jour, sur accord de
-l'auteur. La référence est le dépôt :
+ligne « Fait » sans preuve. Les changements d'état qu'elle proposait (A162), acceptés par l'auteur le même jour, sont
+appliqués pour la plupart ; les autres attendent un lot de correction ou l'essai de l'auteur (WEB-03 attend A163). La référence est le dépôt :
 
 - [`docs/02-CHECKLIST_FONCTIONNALITES.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/02-CHECKLIST_FONCTIONNALITES.md) : un identifiant par fonction, avec son critère d'acceptation ;
 - [`docs/STATUS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/STATUS.md) : l'état de chaque identifiant et sa preuve (fichier, symbole, test) ;
@@ -45,8 +45,8 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | K. Voxels et ray tracing | 5 | 1 | 0 | 4 | |
 | L. Outils, qualité, construction | 11 | 6 | 3 | 0 | 2 archivés |
 | M. Modules et addons | 9 | 0 | 0 | 9 | |
-| N. Site et déploiement | 5 | 4 | 0 | 1 | |
-| Total | 175 | 104 | 20 | 33 | 11 archivés, 7 hors moteur |
+| N. Site et déploiement | 5 | 3 | 1 | 1 | |
+| Total | 175 | 103 | 21 | 33 | 11 archivés, 7 hors moteur |
 
 ## Jalons livrés
 
@@ -99,6 +99,7 @@ Chaque ligne cite l'identifiant de la checklist.
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
 - Interface : rendu économe sans cache par couche (UI-13).
 - Outils : build multiplateforme vérifié sous Linux seulement (BLD-01) ; clang-tidy absent et contrôle du formatage consultatif (TEST-02, G1190, G1260) ; flux de branches : les agents utilisent le compte de l'auteur, des commits d'avant M00 hors format (GIT-01).
+- Site (WEB-03) : l'image Docker n'est construite en CI que pour les PR qui touchent ce qu'elle contient ; lecture du critère « chaque PR » posée à l'auteur (A163).
 
 ## Absent
 
@@ -137,7 +138,7 @@ Deux critères sont amendés : REN-11 accepte les définitions de préprocesseur
 
 ## Ce site
 
-Le site est le jalon M14 (WEB-01, WEB-02, WEB-03 et WEB-04 Fait). Il est construit en CI à chaque PR qui touche
+Le site est le jalon M14 (WEB-01, WEB-02 et WEB-04 Fait ; WEB-03 Partiel en attente de A163). Il est construit en CI à chaque PR qui touche
 `site/`, sans rien publier ; chaque fusion dans `main` est publiée par Cloudflare Pages, côté Cloudflare
 (`.github/workflows/site.yml`, `site/astro.config.mjs`, [procédure](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/DEPLOIEMENT_SITE.md)).
 L'ancienne voie, une image Docker poussée sur GHCR à chaque tag, n'est plus utilisée (A74 remplacée, G203 et G204 fermés).

@@ -102,7 +102,7 @@ Images avant / après de chaque lot, à la même caméra : journal du site (`/jo
 
 ## Identifiants
 
-Après les corrections de validation et les décisions de l'auteur (#178, A162) : **Fait 104, Partiel 20, Absent 33** sur
+Après les corrections de validation et les décisions de l'auteur (#178, A162) : **Fait 103, Partiel 21, Absent 33** (WEB-03 reste Partiel en attente de A163) sur
 157 lignes suivies. Passent à Fait par les corrections : RHI-05, REN-35, UI-07, REN-20 et REN-21 (limites justifiées) et la
 nouvelle ligne ANIM-07 ; RHI-15 passe à « Fait (OpenGL et Vulkan) ». REN-15, REN-16 et REN-43 attendent l'essai de l'auteur.
 
@@ -157,4 +157,6 @@ puis lavapipe 25.2.8) ; tests de la scène `lighting` 2 / 2 ; validation Vulkan 
 - **A162** (L19) : 30 changements d'état ou de critère proposés par la passe de confirmation, `docs/03` §8.4 et §8.5, images
   de référence. Réponses de l'auteur le 2026-12-13, appliquées par les corrections ci-dessus.
 - **Encore ouvertes** : essai de REN-15, REN-16 et REN-43 par l'auteur ; reformatage de tout l'arbre (G1260) ; critère de
-  RHI-14 (une référence par backend, ou Vulkan comparé à OpenGL comme `docs/03` §8.5).
+  RHI-14 (une référence par backend, ou Vulkan comparé à OpenGL comme `docs/03` §8.5) ; **A163** : lecture du critère de WEB-03
+  (« chaque PR » ou « chaque PR qui peut changer l'image ») ; clang-tidy pour TEST-02 ; G1304 (`reappendBloomAndTonemap`)
+  maintenant ou plus tard.
