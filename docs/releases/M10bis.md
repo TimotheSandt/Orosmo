@@ -125,8 +125,8 @@ make demo-package                                          # dist/orosmo-demo-<p
 
 À remplir à la fin du jalon (`docs/releases/M10bis-MR.md` : clone propre et CI).
 
-Après les corrections (détail : `docs/STATUS.md`, « M10 bis, corrections de validation … ») : `dev` à `5a8f7705` (avec la
-documentation de #178, `f9695768`) compte **1712 cas** (`apps/demo/bin/tests/tests -ltc`), dont ceux de #167 et #170. Chaque PR donne ses cas et
+Après les corrections (détail : `docs/STATUS.md`, « M10 bis, corrections de validation … ») : `dev` à `b782291c` (même code que
+`f9695768`, où le compte a été fait) compte **1712 cas** (`apps/demo/bin/tests/tests -ltc`), dont ceux de #167 et #170. Chaque PR donne ses cas et
 leur résultat ; la suite complète, ASan + UBSan, Windows et macOS sont vérifiés par la CI de chaque PR.
 
 Au lot L19 (détail : `docs/STATUS.md`, « M10 bis lot L19 ») : suite doctest complète **1631 / 1631 cas, 2 932 866 assertions**

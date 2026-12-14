@@ -39,7 +39,7 @@ Branche `docs/M10bis-etats-corrections` (depuis `dev` à `67302f64`), 2026-12-14
 états ») : après la validation de M10 bis par l'auteur, ses réponses (A157 point 7, A159 à A162, `docs/QUESTIONS.md`) ont
 donné des PR de correction vers `dev`. Ce lot reporte leurs effets dans `docs/02` (états et preuves), cette page, le
 brouillon `docs/releases/M10bis.md`, `docs/GAPS.md` (G1304) et le site (page « État du moteur », journal). Aucun code ne
-change. Les PR #161 à #180 sont toutes fusionnées dans `dev` (la dernière, #178, à `b782291c`, le 2026-12-14).
+change. Les PR #161 à #180 sont toutes fusionnées dans `dev`, qui est à `b782291c` (fusion de #178, la dernière, le 2026-12-14) ; c'est l'état qui fait foi ci-dessous.
 
 | PR | Branche | Correction | Preuve donnée par la PR (tests, résultat) |
 | --- | --- | --- | --- |
@@ -77,8 +77,8 @@ change. Les PR #161 à #180 sont toutes fusionnées dans `dev` (la dernière, #1
 - Totaux (`site/scripts/etat.mjs`, avec les décisions de #178) : **Fait 103, Partiel 21, Absent 33** (WEB-03 reste Partiel en attente de A163) sur 157 lignes suivies (175 identifiants, dont 18 archivés ou hors moteur) ;
   sans #178, les corrections seules donnaient Fait 90, Partiel 34, Absent 33.
 
-**Tests** : `apps/demo/bin/tests/tests -ltc | tail -1` donne **1712 cas** sur `f9695768` (`dev` à `5a8f7705`, toutes les
-corrections de code fusionnées, plus la documentation de #178) ; 1675 sur `dev` à `67302f64`, avant #167 et #170. La suite
+**Tests** : `apps/demo/bin/tests/tests -ltc | tail -1` donne **1712 cas** sur `dev` à `b782291c` (compté sur `f9695768`, qui a
+le même code : `git diff --stat f9695768 b782291c -- src include tests apps shaders mk Makefile tools` est vide) ; 1675 sur `dev` à `67302f64`, avant #167 et #170. La suite
 complète et ASan + UBSan sont laissés à la CI de chaque PR (résultats dans la colonne de droite).
 
 **Vérifications de ce lot** : `make check` et `sh tools/check-repo.sh` OK ; aucun marqueur de conflit ;
