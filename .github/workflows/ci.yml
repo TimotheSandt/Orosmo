@@ -706,14 +706,14 @@ jobs:
   # that only exists on Linux. clang 19 from apt.llvm.org (key checked against its pinned fingerprint): clang 18 of Ubuntu
   # 24.04 does not see std::expected of libstdc++ (__cpp_concepts 201907). Compiles the demo (debug) and the tests (release,
   # TEST_ARGS=--no-run=true: nothing is run). Pushes to dev and manual runs only, like macOS x64 (never pull requests: it
-  # must not lengthen them) ; not a required check, and continue-on-error until its first green run (then remove that line).
+  # must not lengthen them) ; not a required check. Blocking since its first green runs (pushes to dev 49107746282 and
+  # 49146798009, 2026-12-13; A160 point 6): a failure turns the run red.
   linux-clang:
     name: Linux x64 clang 19 (build, tests build)
     needs: plan
     if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.plan.outputs.skip != 'true' && needs.plan.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    continue-on-error: true
     permissions:
       contents: read
       actions: write   # replace this branch's ccache entry
