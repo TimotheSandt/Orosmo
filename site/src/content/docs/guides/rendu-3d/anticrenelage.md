@@ -167,6 +167,26 @@ budget pour changer, et chaque changement est suivi d'une pause. Le calcul ne d�
 bilinéaire ; FSR1 ou le TAAU (ci-dessous) la remplacent si l'application le demande. L'historique du TAA repart à chaque
 changement d'échelle ; celui du TAAU, gardé à la taille de l'écran, traverse les changements d'échelle.
 
+### Dans l'API simple et la démo
+
+Sans écrire de boucle (REN-20) :
+
+```cpp
+game.setUpscaler(Upscaler::Fsr1, 0.75f);   // scène rendue aux trois quarts, agrandie par FSR1 ; Bilinear par défaut
+game.setUpscaler(Upscaler::Taau, 0.5f);    // TAAU, avant run (les formes écrivent leur mouvement)
+game.setDynamicResolution(16.6f);          // l'échelle suit le temps GPU (de 0,5 à 1) ; disableDynamicResolution()
+game.setDynamicResolution(8.0f, 0.7f);     // budget de 8 ms, jamais sous 70 %
+```
+
+Rien ne change sans appel : `Upscaler::Bilinear` à l'échelle 1 donne l'image d'avant. L'échelle va de 0,25 à 1, le budget de
+0 à 1000 ms (exclu, puis inclus) ; hors bornes, l'appel est refusé avec un message. Avec la résolution dynamique allumée,
+l'échelle de `setUpscaler` est remplacée par la sienne, et revient quand on l'éteint ; l'agrandissement reste celui de
+`setUpscaler`. Sans minuteries GPU, le contrôleur lit le temps de l'image entière. Une `app::Application` a les mêmes
+réglages (`setUpscaler`, `setDynamicResolution`), et tout jeu accepte `--upscale bilinear|fsr1|taau`, `--render-scale S` et
+`--dynamic-resolution MS`, qui l'emportent sur ses réglages. Démo : `--upscale`, `--render-scale` et
+`--dynamic-resolution 16.6` ([Options de la démo](/reference/options-demo/#rendu)) ; la résolution dynamique y pilote
+l'échelle du menu de la scène.
+
 ### FSR1 : agrandissement plus net
 
 AMD FidelityFX Super Resolution 1 (FSR1, M10 bis L4b) agrandit l'image en deux passes, à la place de la copie bilinéaire :
@@ -253,12 +273,12 @@ l'échelle 1, le TAAU tourne encore et sert alors d'anticrénelage temporel à l
 - Le TAA n'utilise pas de filtre Catmull-Rom et ne retire pas le jitter de l'image courante ; les objets sans vecteurs de
   mouvement peuvent laisser une traînée.
 - FSR1 est porté en version 32 bits, en shaders de fragments (pas de variante 16 bits ni compute, G1080) ; il attend une image
-  tonemappée (G1082) ; pas encore d'option dans l'API simple (G1083). Les cibles sont refaites à chaque changement d'échelle
+  tonemappée (G1082). Les cibles sont refaites à chaque changement d'échelle
   (G1051).
 - Le TAAU travaille, comme FSR1, sur l'image tonemappée : les effets (bloom, tonemapping, profondeur de champ...) tournent à la
   résolution de rendu (G1116). Les objets sans vecteurs de mouvement (rendu GPU-driven) traînent ; les instances écrivent
   leur mouvement depuis M10 bis L10. Pas de masque réactif
-  pour les transparents ou les particules (G1117). Pas d'option dans l'API simple (G1115).
+  pour les transparents ou les particules (G1117).
 
 Détail et suivi : [État du projet](/projet/etat/).
 

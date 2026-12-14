@@ -450,6 +450,9 @@ TEST_SUITE("Demo launch options")
             {{"Orosmo", "--scene", "lighting", "--cascade-blend", "0.1"}, "--cascade-blend"},
             {{"Orosmo", "--scene", "lighting", "--upscale", "fsr1"}, "--upscale"},
             {{"Orosmo", "--scene", "lighting", "--render-scale", "0.5"}, "--render-scale"},
+            {{"Orosmo", "--scene", "lighting", "--dof", "6,2.8"}, "--dof"},
+            {{"Orosmo", "--scene", "lighting", "--motion-blur", "0.5"}, "--motion-blur"},
+            {{"Orosmo", "--scene", "lighting", "--dynamic-resolution", "16"}, "--dynamic-resolution"},
             {{"Orosmo", "--scene", "lighting", "--fps-limit", "30"}, "--fps-limit"},
         };
         for (const auto &[args, flag] : courtyardOnly)
@@ -855,7 +858,7 @@ TEST_SUITE("Demo launch options")
         }
         Assert(effects, "the lighting effects are written in the report");
         const auto courtyard = demo::perfReportOptions(*parsed);
-        Assert(courtyard.size() == 22, "twenty-two courtyard settings");
+        Assert(courtyard.size() == 25, "twenty-five courtyard settings (REN-20 : dynamicResolution, dof, motionBlur)");
         // Revue de la PR #153 : deux lancements qui ne diffèrent que par un réglage passé au renderer ont des options différentes.
         const char *uncached[] = {"Orosmo", "--perf-report", "p.json", "--graph-cache", "off"};
         const auto noCache = demo::parseLaunchOptions(5, uncached);
@@ -1015,6 +1018,74 @@ TEST_SUITE("Demo launch options")
         CHECK_FALSE(demo::parseLaunchOptions(3, badMode).has_value());
         const char *missing[] = {"Orosmo", "--upscale"};
         CHECK_FALSE(demo::parseLaunchOptions(2, missing).has_value());
+    }
+
+    TEST_CASE("launch options parse --dof, --motion-blur and --dynamic-resolution; all off by default; invalid values refused (REN-20)")
+    {
+        const char *none[] = {"Orosmo"};
+        const auto defaults = demo::parseLaunchOptions(1, none);
+        REQUIRE(defaults.has_value());
+        CHECK_FALSE(defaults->depthOfField.has_value());
+        CHECK_FALSE(defaults->motionBlur.has_value());
+        CHECK_FALSE(defaults->dynamicResolution.has_value());
+        const char *all[] = {"Orosmo", "--dof", "6,2.8,50", "--motion-blur=0.25", "--dynamic-resolution", "12"};
+        const auto parsed = demo::parseLaunchOptions(6, all);
+        INFO((parsed ? std::string() : parsed.error().message));
+        REQUIRE(parsed.has_value());
+        REQUIRE(parsed->depthOfField.has_value());
+        CHECK(parsed->depthOfField->focusDistance == 6.0f);
+        CHECK(parsed->depthOfField->aperture == doctest::Approx(2.8f));
+        CHECK(parsed->depthOfField->focalLength == 50.0f);
+        CHECK(*parsed->motionBlur == 0.25f);
+        CHECK(*parsed->dynamicResolution == 12.0f);
+        const char *noFocal[] = {"Orosmo", "--dof=3,1.4"};
+        const auto twoValues = demo::parseLaunchOptions(2, noFocal);
+        REQUIRE(twoValues.has_value());
+        CHECK(twoValues->depthOfField->focalLength == 0.0f); // déduite du champ de vision
+        const std::pair<const char *, const char *> refused[] = {
+            {"--dof", "6"},          {"--dof", "6,2.8,50,1"}, {"--dof", "0,2.8"},  {"--dof", "6,0.1"}, {"--dof", "6,2.8,5000"},
+            {"--dof", "6;2.8"},      {"--dof", ""},           {"--motion-blur", "1.5"}, {"--motion-blur", "-1"}, {"--motion-blur", "x"},
+            {"--dynamic-resolution", "0"}, {"--dynamic-resolution", "-3"}, {"--dynamic-resolution", "5000"}, {"--dynamic-resolution", "fast"},
+        };
+        for (const auto &[flag, bad] : refused)
+        {
+            const char *args[] = {"Orosmo", flag, bad};
+            const auto result = demo::parseLaunchOptions(3, args);
+            CAPTURE(flag);
+            CAPTURE(bad);
+            REQUIRE_FALSE(result.has_value());
+            CHECK(result.error().message.find(std::string("Invalid value for ") + flag) != std::string::npos);
+        }
+        for (const char *flag : {"--dof", "--motion-blur", "--dynamic-resolution"})
+        {
+            const char *missing[] = {"Orosmo", flag};
+            CAPTURE(flag);
+            CHECK_FALSE(demo::parseLaunchOptions(2, missing).has_value());
+        }
+        std::ostringstream usage;
+        demo::printUsage(usage);
+        for (const char *flag : {"--dof D,N[,F]", "--motion-blur S", "--dynamic-resolution MS"})
+        {
+            CAPTURE(flag);
+            CHECK(usage.str().find(flag) != std::string::npos);
+        }
+        // Rapport de performance : les trois réglages sont écrits (deux lancements différents ne se confondent pas).
+        const auto options = demo::perfReportOptions(*parsed);
+        const auto value = [&](const char *name)
+        {
+            for (const auto &[key, text] : options)
+            {
+                if (key == name)
+                {
+                    return text;
+                }
+            }
+            return std::string("<absent>");
+        };
+        CHECK(value("motionBlur").starts_with("0.25"));
+        CHECK(value("dynamicResolution").starts_with("12"));
+        CHECK(value("dof").starts_with("6."));
+        CHECK(demo::perfReportOptions(*defaults) != options);
     }
 
     TEST_CASE("--upscale taau replaces --aa and is accepted with --instances since M10 bis L10 (M10 bis L13)")
