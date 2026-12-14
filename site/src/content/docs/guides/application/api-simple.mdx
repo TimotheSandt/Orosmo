@@ -73,7 +73,7 @@ Le moteur n'a pas de moteur physique : la gravité et les collisions sont les v�
   Ne gardez pas la référence rendue par `position(e)` : créer ou détruire un objet la déplace. Chaque objet créé se règle aussi
   en chaîne (`cube({...}).setShadow(...)`, voir [Objets chaînés](#objets-chaînés--entity)) et peut entrer dans un groupe
   (`group("decor")`).
-- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `areaLight`, `diskLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`) ; réflexions (`Game::enableReflections`, `shine`, `setShine`) ; éclairage global (`Game::enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe`) ; éclairage précalculé (`Game::enableBakedLighting`, `bakedLighting`, `Entity::setLightMode`, option `--bake-lighting`).
+- **Lumières et caméra** : `sunLight`, `pointLight`, `spotLight`, `areaLight`, `diskLight`, `ambientLight`, `placeCamera` ; lueur (`setGlow`) et bloom (`Game::setBloom`) ; réflexions (`Game::enableReflections`, `shine`, `setShine`) ; éclairage global (`Game::enableGlobalIllumination`, `irradianceVolume`, `reflectionProbe`) ; éclairage précalculé (`Game::enableBakedLighting`, `bakedLighting`, `Entity::setLightMode`, option `--bake-lighting`) ; effets de caméra et échelle de rendu (`Game::setDepthOfField`, `setMotionBlur`, `setDynamicResolution`, `setUpscaler`).
 - **Entrées** : `keyDown` / `keyPressed` / `keyReleased`, `mouseDown`, `mousePosition`, `padDown` / `padPressed`,
   `leftStick`, `rightStick`. Un appui lu dans `fixedUpdate` n'est vu que par un seul pas.
 
@@ -1132,6 +1132,37 @@ void start() override
   qu'il faut sur le GPU, la cuisson se fait sur le CPU avec un message. `--lightmapper cpu|gpu|auto` l'emporte.
 - Fichier absent : un message, et la scène comme sans lui. Sans `enableBakedLighting`, rien ne change. Détail :
   [Éclairage précalculé](/guides/rendu-3d/eclairage-precalcule/).
+
+## Effets de caméra et échelle de rendu (REN-20)
+
+Des effets plus coûteux, éteints par défaut : rien ne change dans l'image sans appel. Ils se règlent dans `main`, avant `run`,
+ou plus tard depuis le fil principal ; une valeur hors bornes est refusée avec un message et rien ne change.
+
+```cpp
+Game game("Balle", argc, argv);
+game.setDepthOfField(4.0f, 1.8f);              // net à 4 m, f/1.8, focale du champ de vision de la caméra
+game.setMotionBlur(0.5f);                      // avant run : obturateur à 180°
+game.setUpscaler(Upscaler::Fsr1, 0.75f);       // scène aux trois quarts, agrandie par FSR1
+game.setDynamicResolution(16.6f);              // l'échelle descend (jusqu'à 0,5) si une image dépasse 16,6 ms au GPU
+game.addScene<Level>("level");
+return game.run("level");
+```
+
+- **Profondeur de champ** : `setDepthOfField(distance, ouverture = 2.8, focale = 0)`, comme un appareil photo : net à la
+  distance de mise au point (mètres), flou devant et derrière, plus avec une petite ouverture (*f-stop*, 0,7 à 32) et une
+  longue focale (mm, 1 à 1000 ; 0 : celle du champ de vision). `disableDepthOfField()` l'éteint. Un grand angle floute peu,
+  même à f/1.4 : pour un flou marqué, donner une focale (85 mm).
+- **Flou de mouvement** : `setMotionBlur(intensité)` de 0 à 1 (part de l'image où l'obturateur reste ouvert). À appeler
+  avant `run` : les formes écrivent alors leur mouvement et sont dessinées une par une. `disableMotionBlur()` l'éteint.
+- **Échelle de rendu** : `setUpscaler(Upscaler::Bilinear | Fsr1 | Taau, échelle)` ; `Taau` avant `run`.
+- **Résolution dynamique** : `setDynamicResolution(budgetMs, échelleMin = 0.5)` ; `disableDynamicResolution()` rend
+  l'échelle de `setUpscaler`.
+
+Chaque réglage a son lecteur (`depthOfField()`, `focusDistance()`, `motionBlurIntensity()`, `upscaler()`, `renderScale()`…).
+Les options `--dof D,N[,F]`, `--motion-blur S`, `--dynamic-resolution MS`, `--upscale` et `--render-scale` données au jeu
+l'emportent sur ces réglages (utile pour comparer des captures). Une seule caméra par scène : la profondeur de champ est
+celle du jeu. Détail : [Post-traitement](/guides/rendu-3d/post-traitement/#profondeur-de-champ-et-flou-de-mouvement),
+[Anticrénelage](/guides/rendu-3d/anticrenelage/#dans-lapi-simple-et-la-démo).
 
 ## Textures et modèles 3D
 

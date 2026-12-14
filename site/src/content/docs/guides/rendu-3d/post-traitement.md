@@ -180,7 +180,23 @@ G916 à G921, G1298 à G1300).
 
 `rd::DepthOfFieldFeature` et `rd::MotionBlurFeature` (M10 bis L2, `orosmo/renderer/camera_effects.hpp`) imitent un appareil
 photo. Ils sont éteints par défaut et ne font pas partie de `addPostEffects` : `rd::addCameraEffects` les crée tous les deux,
-**après** le TAA et **avant** `addPostEffects`. Il n'y a pas encore de réglage dans l'API simple ni d'option de la démo.
+**après** le TAA et **avant** `addPostEffects`.
+
+Dans l'API simple (REN-20), sans écrire `orosmo::renderer::` :
+
+```cpp
+game.setDepthOfField(5.0f, 1.4f);       // mise au point à 5 m, f/1.4, focale du champ de vision de la caméra
+game.setDepthOfField(5.0f, 2.8f, 85.0f); // la même chose avec un objectif de 85 mm
+game.setMotionBlur(0.5f);               // avant run : obturateur ouvert la moitié de l'image (180°)
+game.disableDepthOfField();             // et disableMotionBlur()
+```
+
+Ils sont éteints par défaut, réglables à tout moment (le flou de mouvement avant `run`, pour que les formes écrivent leur
+mouvement), et les valeurs hors bornes sont refusées avec un message : mise au point au-delà de 0 m, ouverture de 0,7 à 32,
+focale 0 (champ de vision) ou de 1 à 1000 mm, intensité du flou de 0 à 1. Le programme d'une `app::Application` passe par
+`Application::setDepthOfField` et `setMotionBlur` ; tout jeu accepte `--dof D,N[,F]` et `--motion-blur S`, qui l'emportent
+sur ses réglages. La démo a les mêmes options : `--dof 6,2.8` ou `--motion-blur 0.5`
+([Options de la démo](/reference/options-demo/#rendu)).
 
 ```cpp
 auto post = rd::PostContext::create(context);                   // RenderContext du programme
@@ -237,7 +253,8 @@ réenregistre son plugin d'interface (`removeFeature`) pour qu'il reste le derni
 ## Limites
 
 - L'agrandissement par défaut est une copie bilinéaire ; FSR1 se choisit à part ([FSR1](/guides/rendu-3d/anticrenelage/#fsr1--agrandissement-plus-net)).
-  Aucun effet ne s'exécute après la mise à l'échelle (grain de film, G1083). Profondeur de champ : bokeh circulaire seulement, sans points lumineux étalés (G1030).
+  Aucun effet ne s'exécute après la mise à l'échelle (grain de film, G1083). Une seule caméra par scène dans l'API simple : la
+  profondeur de champ est réglée pour le jeu, pas par caméra. Profondeur de champ : bokeh circulaire seulement, sans points lumineux étalés (G1030).
 - Chaque effet qui relit la scène recopie son résultat (une copie plein écran par effet).
 - L'exposition automatique mesure toute l'image, sans pondération au centre.
 - Pas de sortie HDR vers l'écran (PQ, scRGB).

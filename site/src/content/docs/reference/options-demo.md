@@ -77,6 +77,11 @@ Le format du fichier et sa lecture : [Rapport de performance](/guides/noyau/rapp
 | `--transparent-shadow` | `none`, `full`, `masked`, `dithered` | absent | Ombre des vitres de `--scene mixed`. Demande `--shadows on`. Absent : les vitres ne projettent pas d'ombre. |
 | `--post` | `none`, `hdr`, `bloom`, `full` | `none` | `hdr` : scène HDR et tonemapping ACES. `bloom` : + bloom. `full` : + exposition automatique, étalonnage par LUT, vignettage. |
 | `--aa` | `none`, `fxaa`, `smaa`, `taa` | `none` | Anticrénelage. |
+| `--upscale` | `bilinear`, `fsr1`, `taau` | `bilinear` | Agrandissement de la scène rendue plus petite (`--render-scale`) : bilinéaire, AMD FSR1 ou TAAU (remplace `--aa`, anticrénèle aussi à l'échelle 1). |
+| `--render-scale` | `0.25` à `1` | `1` (menu) | Échelle de rendu de la scène au démarrage, comme le menu de la scène. |
+| `--dynamic-resolution` | ms, au-delà de 0 et jusqu'à 1000 | absent | Résolution dynamique (REN-20) : l'échelle de rendu suit le temps GPU d'une image pour tenir ce budget (de 0,5 à 1 ; sans minuteries GPU, le temps CPU de l'image) ; elle pilote alors l'échelle du menu. |
+| `--dof` | `D,N[,F]` | absent | Profondeur de champ (REN-20) : nette à D mètres (au-delà de 0), floue devant et derrière, plus avec une petite ouverture N (f-stop, 0,7 à 32) et une longue focale F (mm, 1 à 1000 ; absente : celle du champ de vision). Exemple : `--dof 6,2.8` ou `--dof 6,1.4,85`. |
+| `--motion-blur` | `0` à `1` | absent | Flou de mouvement (REN-20) : ce qui bouge à l'écran est flouté le long de son mouvement ; la valeur est la part de l'image où l'obturateur reste ouvert (0,5 : 180°). |
 | `--lighting` | `forward`, `forwardplus` (ou `forward+`) | `forward` | `forwardplus` : éclairage clusterisé ; retombe sur forward sans compute. |
 | `--lights` | 0 à 100000 | `0` | Nombre de lumières ponctuelles déterministes, en plus du soleil. |
 
@@ -155,7 +160,7 @@ Même graine et même nombre de pas : même empreinte à chaque lancement (`test
 | `--seed` ou `--sim-steps` sans `--sim-agents` | `--seed and --sim-steps require --sim-agents` | |
 | `--sim-agents` avec `--headless` ou `--capture` | `--sim-agents runs without window nor graphics device: it cannot be combined with --headless or --capture` | la simulation n'ouvre aucun périphérique |
 | `--point-shadows`, `--area-lights`, `--ssr`, `--emissive-lighting`, `--gi`, `--baked-lighting`, `--dedicated-shadows`, `--gi-volumes`, `--gi-cascades`, `--lightmapper` ou `--bake-lighting` sans `--scene lighting` | `--ssr requires --scene lighting` (nom de l'option) | options de cette scène seulement |
-| `--scene lighting` avec `--instances`, `--gpu-driven`, `--lights`, `--post`, `--aa`, `--debug-view`, `--transparent-shadow`, `--freeze-frustum`, `--lighting forwardplus`, `--shadows off`, `--contact-shadows on`, `--cascade-blend` non nul, `--upscale` autre que `bilinear`, `--render-scale`, `--fps-limit` (au-dessus de 0), `--hover`, `--click` ou `--focus` | `--post is not read by --scene lighting` (nom de l'option) | options de la cour, que la scène ne lit pas (`--fps-limit` : l'API simple n'a pas de limite de cadence) |
+| `--scene lighting` avec `--instances`, `--gpu-driven`, `--lights`, `--post`, `--aa`, `--debug-view`, `--transparent-shadow`, `--freeze-frustum`, `--lighting forwardplus`, `--shadows off`, `--contact-shadows on`, `--cascade-blend` non nul, `--upscale` autre que `bilinear`, `--render-scale`, `--dynamic-resolution`, `--dof`, `--motion-blur`, `--fps-limit` (au-dessus de 0), `--hover`, `--click` ou `--focus` | `--post is not read by --scene lighting` (nom de l'option) | options de la cour, que la scène ne lit pas (`--fps-limit` : l'API simple n'a pas de limite de cadence) |
 | `--lightmapper` sans `--bake-lighting` | `--lightmapper chooses the lightmap baker: it requires --bake-lighting` | rien à cuire |
 | `--lightmapper` d'une autre valeur | `Invalid value for --lightmapper (expected cpu, gpu or auto)` | |
 | `--bake-lighting` avec `--capture` | `--bake-lighting bakes then quits: it cannot be combined with --capture` | la cuisson ne rend pas d'image |

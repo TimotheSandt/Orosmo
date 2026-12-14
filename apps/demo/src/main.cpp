@@ -255,6 +255,8 @@ int main(int argc, char **argv)
             game.setPostMode(launchOptions.post);
             game.setAntiAliasing(launchOptions.antiAliasing);
             game.setUpscale(launchOptions.upscale, launchOptions.renderScale);
+            game.setDynamicResolution(launchOptions.dynamicResolution); // REN-20
+            game.setCameraEffects(launchOptions.depthOfField, launchOptions.motionBlur);
             game.setLighting(launchOptions.lighting, launchOptions.pointLights);
             game.setMixedScene(launchOptions.mixedScene);
             game.setAnimScene(launchOptions.animScene);
