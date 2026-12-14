@@ -10,8 +10,11 @@
 
 #include <orosmo/rhi/device.hpp>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -974,6 +977,81 @@ void main() { ivec3 p = ivec3(gl_GlobalInvocationID); imageStore(img, p, vec4(fl
             auto noUsage = gpu->createCommandEncoder();
             noUsage->copyBuffer(dst, mid, {.size = 4}); // dst n'a pas CopySrc
             CHECK((tests::errorOf(gpu->submit(std::move(noUsage))) == ErrorCode::kInvalidArgument));
+            gpu.expectNoValidationErrors();
+        }
+    }
+
+    TEST_CASE("G1296 a dispatch whose program reads a binding no bound group provides is refused on every backend, even after a group "
+              "that provided it")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            if (!gpu->capabilities().compute)
+            {
+                MESSAGE("Skipped: no compute shaders on ", tests::backendName(backend));
+                continue;
+            }
+            // Liaison haute (9) : sous OpenGL, emplacement plat 34 (après l'UBO 24 des push constants).
+            const char *cs = R"(#version 450
+layout(local_size_x = 16) in;
+layout(std430, set = 0, binding = 1) buffer Out { uint data[]; };
+layout(std430, set = 0, binding = 9) readonly buffer In { uint add[]; };
+void main() { data[gl_GlobalInvocationID.x] = gl_GlobalInvocationID.x + add[gl_GlobalInvocationID.x]; })";
+            const ShaderHandle shader = gpu.shader(ShaderStage::kCompute, cs, "add");
+            auto pipe = gpu->createComputePipeline({.compute = shader, .debugName = "add"});
+            REQUIRE(pipe.has_value());
+            std::uint32_t ones[16];
+            std::fill(std::begin(ones), std::end(ones), 1u);
+            const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, 16 * 4, "out");
+            const BufferHandle in = gpu.buffer(BufferUsage::kStorage, std::as_bytes(std::span(ones)), 0, "in");
+            BindGroupDesc full;
+            full.entries = {{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out},
+                            {.binding = 9, .type = BindingType::kStorageBuffer, .buffer = in}};
+            full.debugName = "full";
+            BindGroupDesc partial;
+            partial.entries = {{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out}};
+            partial.debugName = "partial";
+            auto fullGroup = gpu->createBindGroup(full);
+            auto partialGroup = gpu->createBindGroup(partial);
+            REQUIRE(fullGroup.has_value());
+            REQUIRE(partialGroup.has_value());
+
+            const auto refused = [&](bool fullFirst)
+            {
+                auto e = gpu->createCommandEncoder();
+                e->bindComputePipeline(*pipe);
+                if (fullFirst)
+                {
+                    e->setBindGroup(0, *fullGroup);
+                    e->dispatch(1, 1, 1);
+                }
+                e->setBindGroup(0, *partialGroup); // binding 9 n'est plus fourni (sous OpenGL, le tampon reste lié au contexte)
+                e->dispatch(1, 1, 1);
+                const auto submitted = gpu->submit(std::move(e));
+                REQUIRE_FALSE(submitted.has_value());
+                CHECK((submitted.error().code == ErrorCode::kInvalidArgument));
+                INFO(submitted.error().message);
+                CHECK(submitted.error().message.find("does not provide") != std::string::npos);
+                CHECK(submitted.error().message.find("binding 9") != std::string::npos);
+            };
+            refused(false);
+            refused(true);
+
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.bindComputePipeline(*pipe);
+                    e.setBindGroup(0, *fullGroup);
+                    e.dispatch(1, 1, 1);
+                });
+            auto data = gpu->readBuffer(out, 0, 16 * 4);
+            REQUIRE(data.has_value());
+            std::uint32_t words[16];
+            std::memcpy(words, data->data(), sizeof words);
+            CHECK(words[0] == 1);
+            CHECK(words[15] == 16);
             gpu.expectNoValidationErrors();
         }
     }
