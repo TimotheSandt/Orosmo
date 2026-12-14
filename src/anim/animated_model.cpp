@@ -405,7 +405,34 @@ core::Result<> AnimatedModel::followPlayer(const AnimatedModel &other)
 
 core::Result<LevelClips> AnimatedModel::useClipsOf(const AnimatedModel &base)
 {
-    LevelClips done;
+    auto change = prepareClipsOf(base);
+    if (!change)
+    {
+        return std::unexpected(change.error());
+    }
+    const LevelClips done = change->summary;
+    applyClips(std::move(*change));
+    return done;
+}
+
+core::Result<AnimatedModel::ClipsChange> AnimatedModel::prepareClipsOf(const AnimatedModel &base) const
+{
+    ClipsChange change;
+    LevelClips &done = change.summary;
+    for (const Clip &clip : base.clips_)
+    {
+        if (!std::isfinite(clip.duration()))
+        {
+            return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::useClipsOf: clip '" + clip.name() + "' of the model has a duration that is not finite");
+        }
+    }
+    for (const Clip &clip : clips_)
+    {
+        if (!std::isfinite(clip.duration()))
+        {
+            return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::useClipsOf: clip '" + clip.name() + "' of the level has a duration that is not finite");
+        }
+    }
     std::vector<const Clip *> missing; // clips de `base` que ce modèle n'a pas (cas a)
     for (std::size_t c = 0; c < base.clips_.size(); ++c)
     {
@@ -557,19 +584,32 @@ core::Result<LevelClips> AnimatedModel::useClipsOf(const AnimatedModel &base)
             continue;
         }
         ++done.own;
-        Clip &own = clips_[static_cast<std::size_t>(index)];
-        if (&own != &clip && own.duration() != clip.duration() && own.duration() > 0.0f && clip.duration() > 0.0f)
+        const Clip &own = clips_[static_cast<std::size_t>(index)];
+        // Une autre durée, nulle comprise (`Clip::stretched` tient alors la pose, ou ramène tout à 0) : la même que celle de `base`.
+        if (&own != &clip && own.duration() != clip.duration())
         {
-            own = own.stretched(clip.duration());
+            change.replaced.emplace_back(static_cast<std::size_t>(index), own.stretched(clip.duration()));
             ++done.stretched;
         }
     }
     done.shared = shared.size();
-    for (Clip &clip : shared)
+    change.added = std::move(shared);
+    return change;
+}
+
+void AnimatedModel::applyClips(ClipsChange change)
+{
+    for (auto &[index, clip] : change.replaced)
+    {
+        if (index < clips_.size())
+        {
+            clips_[index] = std::move(clip);
+        }
+    }
+    for (Clip &clip : change.added)
     {
         clips_.push_back(std::move(clip));
     }
-    return done;
 }
 
 core::Result<> AnimatedModel::update(float dt)

@@ -17,6 +17,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -232,9 +233,9 @@ TEST_SUITE("anim/clip-lod")
             REQUIRE(shorter.sample(0.25f * t, b).has_value());
             CHECK(glm::length(a.nodes[0].translation - b.nodes[0].translation) < 1e-4f);
         }
-        // Rien à étirer : le clip tel quel.
-        CHECK(linear->stretched(0.0f).duration() == doctest::Approx(1.0f));
+        // Durée visée non finie ou négative : le clip tel quel (une durée nulle : voir le cas de la revue de #167).
         CHECK(linear->stretched(std::nanf("")).duration() == doctest::Approx(1.0f));
+        CHECK(linear->stretched(-1.0f).duration() == doctest::Approx(1.0f));
     }
 
     TEST_CASE("ANIM-07 Clip::remapped moves the tracks to the nodes of another model and drops those of missing bones")
@@ -261,6 +262,72 @@ TEST_SUITE("anim/clip-lod")
         // Mauvaise table : refusée.
         CHECK((clip->remapped(std::vector<int>{0, 1}, 3).error().code == ErrorCode::kInvalidArgument));
         CHECK((clip->remapped(std::vector<int>{-1, 4, -1}, 3).error().code == ErrorCode::kInvalidArgument));
+    }
+    TEST_CASE("ANIM-07 Clip::stretched and remapped: zero and non-finite lengths, extreme ratios, unchecked weight tracks (review of #167)")
+    {
+        // Depuis une durée nulle : la pose tenue jusqu'à la nouvelle durée.
+        as::AnimationData still;
+        still.name = "still";
+        still.channels.push_back({.node = 0, .path = as::AnimationPath::kTranslation, .interpolation = as::Interpolation::kLinear,
+                                  .componentCount = 3, .times = {0.0f}, .values = {1.0f, 2.0f, 3.0f}});
+        auto held = an::Clip::fromData(still, 1);
+        REQUIRE(held.has_value());
+        REQUIRE(held->duration() == 0.0f);
+        const an::Clip longer = held->stretched(1.0f);
+        CHECK(longer.duration() == doctest::Approx(1.0f));
+        an::Pose pose{{an::Transform{}}};
+        REQUIRE(longer.sample(0.7f, pose).has_value());
+        CHECK(glm::length(pose.nodes[0].translation - Vec3(1.0f, 2.0f, 3.0f)) < 1e-6f);
+        // Vers une durée nulle : clés à 0, première pose.
+        auto bend = an::Clip::fromData(turn("bend", 0, Vec3(0, 0, 1), 1.5f), 1);
+        REQUIRE(bend.has_value());
+        bend->addEvent(0.5f, "half");
+        const an::Clip zero = bend->stretched(0.0f);
+        CHECK(zero.duration() == 0.0f);
+        CHECK(zero.events()[0].time == 0.0f);
+        for (const float t : zero.data().channels[0].times)
+        {
+            CHECK(t == 0.0f);
+        }
+        // Durée source non finie : le clip tel quel.
+        as::AnimationData endless = turn("endless", 0, Vec3(0, 0, 1), 1.0f);
+        endless.duration = std::numeric_limits<float>::infinity();
+        auto infinite = an::Clip::fromData(endless, 1);
+        REQUIRE(infinite.has_value());
+        CHECK(std::isinf(infinite->stretched(2.0f).duration()));
+        CHECK(infinite->stretched(2.0f).data().channels[0].times == infinite->data().channels[0].times);
+        // Rapport extrême (1e-30 -> 1e30) : des clés finies, la dernière pose à la fin.
+        as::AnimationData tiny;
+        tiny.name = "tiny";
+        tiny.channels.push_back({.node = 0, .path = as::AnimationPath::kTranslation, .interpolation = as::Interpolation::kCubicSpline,
+                                 .componentCount = 3, .times = {0.0f, 1e-30f},
+                                 .values = {0, 0, 0, 0, 0, 0, 1, 1, 1, /**/ 1, 1, 1, 5, 6, 7, 0, 0, 0}});
+        auto small = an::Clip::fromData(tiny, 1);
+        REQUIRE(small.has_value());
+        const an::Clip huge = small->stretched(1e30f);
+        CHECK(huge.duration() == doctest::Approx(1e30f));
+        for (const float t : huge.data().channels[0].times)
+        {
+            CHECK(std::isfinite(t));
+        }
+        for (const float v : huge.data().channels[0].values)
+        {
+            CHECK(std::isfinite(v));
+        }
+        REQUIRE(huge.sample(1e30f, pose).has_value());
+        CHECK(glm::length(pose.nodes[0].translation - Vec3(5.0f, 6.0f, 7.0f)) < 1e-5f);
+        // Piste `kWeights` non validée par `fromData` (nœud -1, valeurs absentes) : ni étirée hors limites, ni lue par `remapped`.
+        as::AnimationData weighted = turn("weighted", 0, Vec3(0, 0, 1), 1.0f);
+        weighted.channels.push_back({.node = -1, .path = as::AnimationPath::kWeights, .interpolation = as::Interpolation::kCubicSpline,
+                                     .componentCount = 3, .times = {0.0f}, .values = {}});
+        auto odd = an::Clip::fromData(weighted, 1);
+        REQUIRE(odd.has_value());
+        const an::Clip slow = odd->stretched(2.0f);
+        CHECK(slow.duration() == doctest::Approx(2.0f));
+        REQUIRE(slow.sample(1.0f, pose).has_value());
+        auto moved = odd->remapped(std::vector<int>{0}, 1);
+        REQUIRE(moved.has_value());
+        CHECK(moved->data().channels.size() == 1);
     }
 }
 
@@ -420,6 +487,40 @@ TEST_SUITE("anim/animated-lod/gpu")
             REQUIRE(level->update(0.4f).has_value());
             REQUIRE(model->update(0.4f).has_value());
             CHECK(angleBetween(model->pose().nodes[1].rotation, level->pose().nodes[1].rotation) < 1e-5f);
+            CHECK(m.gpu->validationErrorCount() == 0);
+        }
+    }
+
+    TEST_CASE("ANIM-07 prepareClipsOf changes nothing until applyClips ; an own clip of length 0 is held to the model's length (review of #167)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Models m(backend);
+            auto model = m.make(fullArm());
+            auto level = m.make(ownClipsArm());
+            auto change = level->prepareClipsOf(*model);
+            REQUIRE(change.has_value());
+            CHECK(change->summary.stretched == 3);
+            CHECK(level->clips()[0].duration() == doctest::Approx(2.0f)); // rien n'a changé
+            level->applyClips(std::move(*change));
+            CHECK(level->clips()[0].duration() == doctest::Approx(1.0f));
+
+            as::AnimationData frozen;
+            frozen.name = "bend";
+            const glm::quat q = glm::angleAxis(0.4f, Vec3(0, 0, 1));
+            frozen.channels.push_back({.node = 2, .path = as::AnimationPath::kRotation, .interpolation = as::Interpolation::kLinear,
+                                       .componentCount = 4, .times = {0.0f}, .values = {q.x, q.y, q.z, q.w}});
+            auto still = m.make(skinned({{"shoulder", -1, 0.0f}, {"elbow", 0, 0.8f}}, 2, {frozen}));
+            auto done = still->useClipsOf(*model);
+            INFO((done ? std::string() : done.error().message));
+            REQUIRE(done.has_value());
+            CHECK(done->stretched == 1);
+            CHECK(still->clips()[0].duration() == doctest::Approx(1.0f));
+            REQUIRE(model->play("bend", {.loop = an::LoopMode::kOnce}).has_value());
+            REQUIRE(model->update(0.5f).has_value());
+            REQUIRE(still->setPlayback(model->playback()).has_value());
+            CHECK_FALSE(still->finished()); // pas fini avant le modèle
+            CHECK(angleBetween(still->pose().nodes[2].rotation, q) < 1e-5f);
             CHECK(m.gpu->validationErrorCount() == 0);
         }
     }

@@ -46,6 +46,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace orosmo::anim
@@ -119,6 +120,18 @@ class AnimatedModel
     // avoir moins (pistes des os absents retirées) ; au moins un nœud animé est commun. kInvalidArgument sinon, avec les clips et les
     // os en cause ; rien ne change alors. À appeler avant de jouer (un clip en cours garde son temps). `base` sans clip : rien.
     core::Result<LevelClips> useClipsOf(const AnimatedModel &base);
+    // `useClipsOf` en deux temps (plusieurs niveaux changés ensemble ou pas du tout, `app::SceneRenderSystem::setCrowdLod`) :
+    // `prepareClipsOf` vérifie et prépare sans rien changer (mêmes erreurs ; aussi une durée de clip non finie) ; `applyClips`
+    // pose ce qui est préparé et ne peut pas échouer. Un `ClipsChange` sert une fois, sur ce modèle, sans autre changement de clips
+    // entre les deux.
+    struct ClipsChange
+    {
+        LevelClips summary;
+        std::vector<std::pair<std::size_t, Clip>> replaced; // ses clips étirés, par indice
+        std::vector<Clip> added;                            // clips de `base` repris
+    };
+    core::Result<ClipsChange> prepareClipsOf(const AnimatedModel &base) const;
+    void applyClips(ClipsChange change);
     // Reprend le clip, le temps et la vitesse de `other` (même noms de clips : niveaux de détail d'un même objet), sans fondu.
     // Rien si `other` ne joue rien ou si ce modèle n'a pas ce clip.
     core::Result<> followPlayer(const AnimatedModel &other);
