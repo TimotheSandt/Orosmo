@@ -138,6 +138,55 @@ Rendered renderLighting(rhi::Backend backend, const demo::LightingSetup &setup, 
     return rendered;
 }
 
+// G1295 : la scène avec ses touches 1 à 7 (`LightingSetup::liveToggles`), jouées par `Game::simulateKey` : chaque élément de
+// `presses` est une suite de touches appuyées ensemble, puis relâchées, suivie de `settle` images. Chaque image doit réussir.
+Rendered renderToggled(rhi::Backend backend, demo::LightingSetup setup, const std::vector<std::vector<oro::Key>> &presses, int settle = 3)
+{
+    orosmo::core::ManualClock clock;
+    oro::Game game(lightingSettings(backend, &clock, false, false));
+    setup.liveToggles = true;
+    demo::prepareLightingGame(game, setup);
+    game.setAssetFiles(oro::AssetFiles::Sources).setAssetDirectory(tests::repoRoot(__FILE__) / "apps" / "demo" / "assets");
+    auto created = app::Application::create(game.settings());
+    INFO((created ? std::string() : created.error().message));
+    REQUIRE(created.has_value());
+    std::unique_ptr<app::Application> application = std::move(*created);
+    auto attached = game.attach(*application, demo::kLightingSceneName);
+    INFO((attached ? std::string() : attached.error().message));
+    REQUIRE(attached.has_value());
+    int frame = 0;
+    const auto step = [&]
+    {
+        clock.advance(std::chrono::microseconds(16667));
+        auto continued = application->frame();
+        INFO("frame ", frame, ": ", (continued ? std::string() : continued.error().message));
+        REQUIRE(continued.has_value());
+        REQUIRE(*continued);
+        ++frame;
+    };
+    for (int i = 0; i < settle; ++i)
+        step();
+    for (const std::vector<oro::Key> &keys : presses)
+    {
+        for (const oro::Key key : keys)
+            game.simulateKey(key, true);
+        step();
+        for (const oro::Key key : keys)
+            game.simulateKey(key, false);
+        for (int i = 0; i < settle; ++i)
+            step();
+    }
+    Rendered rendered;
+    auto image = application->readOutput();
+    REQUIRE(image.has_value());
+    rendered.image = std::move(*image);
+    rendered.passes = application->scene().renderGraph().executionOrder();
+    CHECK(application->device().validationErrorCount() == 0);
+    CHECK(game.error().empty());
+    game.detach();
+    return rendered;
+}
+
 // Pixels dont un canal diffère de plus de 3.
 std::size_t changedPixels(const rd::Image &a, const rd::Image &b)
 {
@@ -225,6 +274,63 @@ TEST_SUITE("apps/demo-lighting/gpu")
                 if (effect.member == &demo::LightingEffects::globalIllumination)
                     CHECK_FALSE(hasPass(without, "gi."));
             }
+        }
+    }
+
+    TEST_CASE("G1295 lighting scene keys: emissive lighting on then global illumination off (the author's sequence) draws every frame")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            INFO(std::string(tests::backendName(backend)));
+            demo::LightingSetup setup; // point shadows 1, area lights 1, reflections 0, soft shadows 1, emissive 0, GI 1, dedicated 1
+            setup.effects.reflections = false;
+            setup.effects.emissiveLighting = false;
+            (void)renderToggled(backend, setup, {{oro::Key::Num5}, {oro::Key::Num6}, {oro::Key::Num6}, {oro::Key::Num5}});
+        }
+    }
+
+    TEST_CASE("G1295 lighting scene keys: each effect turned off then on again between two frames, from the scene's default state")
+    {
+        REQUIRE_GPU_ALLOWED();
+        constexpr oro::Key kKeys[] = {oro::Key::Num1, oro::Key::Num2, oro::Key::Num3, oro::Key::Num4,
+                                      oro::Key::Num5, oro::Key::Num6, oro::Key::Num7};
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            INFO(std::string(tests::backendName(backend)));
+            std::vector<std::vector<oro::Key>> presses;
+            for (const oro::Key key : kKeys) // chaque touche seule, deux fois (éteint, rallumé)
+            {
+                presses.push_back({key});
+                presses.push_back({key});
+            }
+            for (const oro::Key key : kKeys) // puis toutes éteintes une à une, et rallumées dans l'ordre inverse
+                presses.push_back({key});
+            for (auto it = std::rbegin(kKeys); it != std::rend(kKeys); ++it)
+                presses.push_back({*it});
+            presses.push_back({oro::Key::Num5, oro::Key::Num6}); // deux effets dans la même image
+            presses.push_back({oro::Key::Num6, oro::Key::Num5});
+            (void)renderToggled(backend, demo::LightingSetup{}, presses, 2);
+        }
+    }
+
+    TEST_CASE("G1295 lighting scene keys: global illumination turned off by its key gives the picture of a scene started without it")
+    {
+        // Sous OpenGL, un programme compilé pour l'éclairage global, encore utilisé après son arrêt, lirait sans erreur les tampons
+        // des sondes encore liés : l'image garderait les rebonds. L'image après la touche est celle d'un départ sans éclairage global.
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            INFO(std::string(tests::backendName(backend)));
+            demo::LightingSetup on;
+            on.effects.reflections = false; // réflexions écran : leur historique ferait différer les deux images
+            const Rendered toggled = renderToggled(backend, on, {{oro::Key::Num6}}, 6); // 3 + 1 + 6 images
+            demo::LightingSetup off = on;
+            off.effects.globalIllumination = false; // sans touches : le plugin n'est pas créé, aucun programme ne lit les sondes
+            const Rendered started = renderLighting(backend, off, 10);
+            const std::size_t changed = changedPixels(toggled.image, started.image);
+            MESSAGE(std::string(tests::backendName(backend)), " GI off by key vs started off: ", changed, " pixels changed of ", kWidth * kHeight);
+            CHECK(changed <= 50);
         }
     }
 
