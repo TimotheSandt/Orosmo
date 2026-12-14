@@ -332,7 +332,7 @@ TEST_SUITE("ui/theme")
         CHECK(theme.style("anything", ui::WidgetState::kNormal).foreground.a > 0.0f);
     }
 
-    TEST_CASE("numberToken returns the token value or the fallback; shipped themes expose the UI-07 widget tokens (G111)")
+    TEST_CASE("numberToken returns the token value or the fallback; shipped themes expose the UI-07 widget tokens, the Plot ones optional (G111)")
     {
         auto parsed = ui::Theme::parse(R"({
             "name": "numbers",
@@ -357,7 +357,9 @@ TEST_SUITE("ui/theme")
             CHECK(fb.numberToken(name, 42.0f) == doctest::Approx(42.0f));
         }
 
-        // Tous les thèmes livrés héritent des jetons de base.json avec les valeurs par défaut d'origine.
+        // Tous les thèmes livrés héritent des jetons de base.json avec les valeurs par défaut d'origine. Les jetons de Plot
+        // (plot.width / plot.height) sont optionnels et absents des thèmes livrés : la taille par défaut d'un Plot reste dérivée
+        // de style.width (style.width * 6 / * 3), donc d'une surcharge de control.size ou de widgets.plot.width.
         const auto root = tests::repoRoot(__FILE__) / "res" / "themes";
         for (const char *file : {"dark.json", "light.json", "framed.json", "hud.json", "argile.json"})
         {
@@ -366,8 +368,8 @@ TEST_SUITE("ui/theme")
             INFO((theme ? std::string() : theme.error().message));
             REQUIRE(theme.has_value());
             CHECK(theme->numberToken("textField.minChars", 0.0f) == doctest::Approx(10.0f));
-            CHECK(theme->numberToken("plot.width", 0.0f) == doctest::Approx(108.0f));
-            CHECK(theme->numberToken("plot.height", 0.0f) == doctest::Approx(54.0f));
+            CHECK_FALSE(theme->token("plot.width").has_value());
+            CHECK_FALSE(theme->token("plot.height").has_value());
             CHECK(theme->numberToken("scroll.stepLines", 0.0f) == doctest::Approx(3.0f));
             CHECK(theme->numberToken("tooltip.offsetX", 0.0f) == doctest::Approx(12.0f));
             CHECK(theme->numberToken("tooltip.offsetY", 0.0f) == doctest::Approx(18.0f));

@@ -654,13 +654,35 @@ TEST_SUITE("ui/widgets")
             CHECK(plot.rect().size.x == doctest::Approx(140.0f));
             CHECK(plot.rect().size.y == doctest::Approx(30.0f)); // hauteur gardée au défaut
 
-            auto dark = ui::Theme::load(tests::repoRoot(__FILE__) / "res" / "themes" / "dark.json");
+            const auto themes = tests::repoRoot(__FILE__) / "res" / "themes";
+            auto dark = ui::Theme::load(themes / "dark.json");
             REQUIRE(dark.has_value());
             h.ui.themes().set(std::move(*dark));
             h.frame();
-            // base.json : plot.width = 108 (18 * 6), plot.height = 54 (18 * 3), padding = space.small = 4.
+            // base.json ne déclare pas plot.width / plot.height : 18 * 6 = 108 et 18 * 3 = 54 (control.size), padding =
+            // space.small = 4.
             CHECK(plot.rect().size.x == doctest::Approx(108.0f + 8.0f));
             CHECK(plot.rect().size.y == doctest::Approx(54.0f + 8.0f));
+
+            // Un thème livré étendu avec un autre control.size : la taille du Plot suit (24 * 6, 24 * 3).
+            auto bigger = ui::Theme::parse(R"({"name": "bigger", "extends": "dark.json", "tokens": {"control.size": 24}})", themes,
+                                           "bigger");
+            INFO((bigger ? std::string() : bigger.error().message));
+            REQUIRE(bigger.has_value());
+            h.ui.themes().set(std::move(*bigger));
+            h.frame();
+            CHECK(plot.rect().size.x == doctest::Approx(144.0f + 8.0f));
+            CHECK(plot.rect().size.y == doctest::Approx(72.0f + 8.0f));
+
+            // La largeur de style du Plot seule (widgets.plot.width) : la taille suit aussi (20 * 6, 20 * 3).
+            auto plotWidth = ui::Theme::parse(R"({"name": "plotWidth", "extends": "dark.json", "widgets": {"plot": {"width": 20}}})",
+                                              themes, "plotWidth");
+            INFO((plotWidth ? std::string() : plotWidth.error().message));
+            REQUIRE(plotWidth.has_value());
+            h.ui.themes().set(std::move(*plotWidth));
+            h.frame();
+            CHECK(plot.rect().size.x == doctest::Approx(120.0f + 8.0f));
+            CHECK(plot.rect().size.y == doctest::Approx(60.0f + 8.0f));
         }
 
         // Infobulle : décalage (12, 18) par défaut, puis guidé par tooltip.offsetX et tooltip.offsetY.

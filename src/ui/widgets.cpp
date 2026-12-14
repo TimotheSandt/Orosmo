@@ -825,6 +825,8 @@ Plot::Plot(std::function<std::vector<float>()> values) : Widget("plot"), values_
 
 glm::vec2 Plot::measureContent(Ui &ui, glm::vec2, const Style &style)
 {
+    // Jetons `plot.width` / `plot.height` optionnels (absents des thèmes livrés) : sans eux, la taille suit `style.width`
+    // (`control.size`, `widgets.plot.width` ou `.style(width: ...)`).
     const float width = std::max(0.0f, ui.theme().numberToken("plot.width", style.width * 6.0f));
     const float height = std::max(0.0f, ui.theme().numberToken("plot.height", style.width * 3.0f));
     return {width, height};
