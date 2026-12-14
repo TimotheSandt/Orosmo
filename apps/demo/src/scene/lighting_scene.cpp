@@ -2,6 +2,7 @@
 
 #include "demo_game/camera_controller.hpp"
 #include "launch_options.hpp"
+#include "ui/views/performance_view.gen.h"
 
 #include <orosmo/core/log.hpp>
 #include <orosmo/core/profiler.hpp>
@@ -15,12 +16,14 @@
 #include <algorithm>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
 #include <map>
 #include <memory>
 #include <ostream>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -142,6 +145,14 @@ class LightingScene final : public oro::Scene
 
         placeCamera(kCameraPosition, kCameraLookAt);
         apply();
+        if (setup.hud)
+        {
+            // Panneau de performances : mêmes vue et niveaux que les autres scènes de la démo, mesures de l'API simple.
+            hud_.level = setup.hudLevel;
+            hud_.hint = "Esc: quit   Ctrl+F: HUD level   1-7: effects   R: reset view";
+            applyGpuTimings();
+            showView(cui::PerformanceView{.stats = &hud_});
+        }
         if (setup.liveToggles)
         {
             LOG_INFO("Lighting scene: keys 1 point shadows, 2 area lights, 3 reflections, 4 soft shadows, 5 emissive lighting, "
@@ -157,6 +168,8 @@ class LightingScene final : public oro::Scene
             quit();
             return;
         }
+        if (data<LightingSetup>().hud)
+            updateHud(elapsedSeconds);
         if (!data<LightingSetup>().liveToggles)
             return;
         // Caméra libre (G1297) : les mêmes touches et le même comportement que la scène par défaut (Game::cameraController,
@@ -191,6 +204,100 @@ class LightingScene final : public oro::Scene
     }
 
   private:
+    // Une image de plus dans l'historique du panneau ; textes refaits environ 4 fois par seconde ; Ctrl+F : niveau suivant.
+    void updateHud(float elapsedSeconds)
+    {
+        if (keyDown(Key::Control) && keyPressed(Key::F))
+        {
+            hud_.cycleLevel();
+            hud_.sinceRefresh = PerformanceStats::kRefreshSeconds; // textes du nouveau niveau dès cette image
+            applyGpuTimings();
+            LOG_INFO("HUD level: ", hudLevelName(hud_.level));
+        }
+        const auto now = std::chrono::steady_clock::now();
+        const float intervalMs = lastFrame_ ? std::chrono::duration<float, std::milli>(now - *lastFrame_).count() : 0.0f;
+        lastFrame_ = now;
+        const oro::FrameStats stats = frameStats();
+        // GPU : dernière mesure de chaque passe (quelques images de retard) ; 0 sans minuteries GPU (graphe : « n/d »).
+        float gpuMs = 0.0f;
+        if (app().gpuTimingsActive())
+        {
+            const orosmo::renderer::RenderGraph &graph = app().scene().renderGraph();
+            for (const std::string &pass : graph.executionOrder())
+                gpuMs += std::chrono::duration<float, std::milli>(orosmo::core::Profiler::GetLastTime(graph.profilePrefix() + pass)).count();
+        }
+        // CPU : mise à jour et dessin de l'image précédente, attente comprise (l'API simple ne la sépare pas).
+        hud_.pushFrame(static_cast<float>(stats.updateMilliseconds + stats.drawMilliseconds), gpuMs, intervalMs);
+        if (hud_.tick(elapsedSeconds, [this] { return samplePerformance(); }))
+            writeLightingHudText(hud_.text, sampleLighting(), effects_);
+    }
+
+    // Mesures communes à toutes les scènes (FPS, passes, périphérique, résolution, mémoire).
+    PerformanceSample samplePerformance()
+    {
+        PerformanceSample s;
+        hud_.fpsFromHistory(s);
+        s.frameCpuMs = hud_.averageCpuMs();
+        orosmo::app::Application &application = app();
+        if (application.gpuTimingsActive())
+        {
+            const orosmo::renderer::RenderGraph &graph = application.scene().renderGraph();
+            double total = 0.0;
+            for (const std::string &pass : graph.executionOrder())
+            {
+                const double ms = orosmo::core::Profiler::GetAverageTimeMs(graph.profilePrefix() + pass);
+                s.gpuPasses.emplace_back(pass, ms);
+                total += ms;
+            }
+            // Les plus chères d'abord : le panneau n'en montre que neuf.
+            std::stable_sort(s.gpuPasses.begin(), s.gpuPasses.end(), [](const auto &a, const auto &b) { return a.second > b.second; });
+            s.gpuMs = total;
+        }
+        const orosmo::rhi::Capabilities &caps = application.device().capabilities();
+        s.backend = std::string(backendDisplayName(application.backend()));
+        s.device = caps.deviceName.empty() ? s.backend : caps.driverVersion.empty() ? caps.deviceName : caps.deviceName + " (" + caps.driverVersion + ")";
+        const orosmo::rhi::Extent2D output = application.outputSize();
+        s.outputWidth = output.width;
+        s.outputHeight = output.height;
+        s.renderWidth = static_cast<std::uint32_t>(std::max(application.scene().frameWidth(), 0));
+        s.renderHeight = static_cast<std::uint32_t>(std::max(application.scene().frameHeight(), 0));
+        s.renderScale = application.scene().renderScale();
+        s.pacing = data<LightingSetup>().vsync ? "on" : "off, no limit";
+        s.residentMiB = processResidentMiB();
+        return s;
+    }
+
+    // Mesures propres à cette scène (lignes réécrites par `writeLightingHudText`).
+    LightingHudSample sampleLighting()
+    {
+        LightingHudSample s;
+        const oro::FrameStats stats = frameStats();
+        s.updateMs = stats.updateMilliseconds;
+        s.drawMs = stats.drawMilliseconds;
+        s.intervalMs = hud_.shown.fpsAverage > 0.0 ? 1000.0 / hud_.shown.fpsAverage : 0.0;
+        s.gpuMs = hud_.shown.gpuMs;
+        s.vsync = data<LightingSetup>().vsync;
+        s.drawCalls = stats.drawCalls;
+        s.instances = stats.instances;
+        s.shadowDrawCalls = stats.shadowDrawCalls;
+        s.lights = static_cast<std::uint32_t>(app().lights().lights().size());
+        if (const orosmo::renderer::GiFeature *gi = app().globalIllumination(); gi != nullptr && effects_.globalIllumination)
+            s.gi = gi->stats();
+#ifdef DEBUG
+        s.build = "debug, validation layers on";
+#else
+        s.build = "release";
+#endif
+        return s;
+    }
+
+    // --gpu-timings auto : minuteries GPU aux niveaux qui montrent des temps GPU (full, graph) seulement ; on / off : imposées.
+    void applyGpuTimings()
+    {
+        const GpuTimingsMode mode = data<LightingSetup>().gpuTimings;
+        orosmo::core::Profiler::SetGpuTimingsEnabled(gpuTimingsWanted(mode, UiMode::kHud, hud_.level));
+    }
+
     // Les effets réglés par objet (et, en direct, ceux du jeu).
     void apply()
     {
@@ -218,6 +325,8 @@ class LightingScene final : public oro::Scene
     Entity sun_, lamp_, rect_, disk_, rectStandIn_, diskStandIn_, glow_;
     std::vector<Entity> stool_;
     CameraController cameraController_; // lié aux touches du clavier et au clic droit dès la construction
+    PerformanceStats hud_; // lu par la vue du panneau (retirée avant la fin de la scène : Game, changement de scène)
+    std::optional<std::chrono::steady_clock::time_point> lastFrame_;
 };
 
 } // namespace
@@ -240,6 +349,55 @@ void prepareLightingGame(oro::Game &game, const LightingSetup &setup)
         game.enableGlobalIllumination(oro::GlobalIlluminationQuality::Medium);
     if (setup.effects.bakedLighting || setup.bake)
         game.enableBakedLighting(oro::BakedLightingQuality::Medium);
+}
+
+std::string frameLimitText(double intervalMs, std::optional<double> gpuMs, bool vsync)
+{
+    char buffer[160];
+    if (!gpuMs || intervalMs <= 0.0)
+        std::snprintf(buffer, sizeof buffer, "Limit: n/d (no GPU timers)%s", vsync ? "   vsync on" : "");
+    else if (*gpuMs >= 0.85 * intervalMs)
+        std::snprintf(buffer, sizeof buffer, "Limit: GPU (passes %.2f of %.2f ms)", *gpuMs, intervalMs);
+    else if (vsync)
+        std::snprintf(buffer, sizeof buffer, "Limit: vsync or CPU (GPU %.2f of %.2f ms; --vsync off to see)", *gpuMs, intervalMs);
+    else
+        std::snprintf(buffer, sizeof buffer, "Limit: CPU (GPU busy %.2f of %.2f ms)", *gpuMs, intervalMs);
+    return buffer;
+}
+
+void writeLightingHudText(PerformanceText &text, const LightingHudSample &s, const LightingEffects &effects)
+{
+    char buffer[256];
+    std::snprintf(buffer, sizeof buffer, "Frame: update %.2f ms   draw %.2f ms (vsync and GPU waits included)", s.updateMs, s.drawMs);
+    text.frame = buffer;
+    if (s.gpuMs)
+    {
+        std::snprintf(buffer, sizeof buffer, "GPU (sum of passes): %.2f ms", *s.gpuMs);
+        text.gpu = buffer;
+    }
+    else
+        text.gpu = "GPU (sum of passes): n/d";
+    text.cpu = frameLimitText(s.intervalMs, s.gpuMs, s.vsync) + "   build " + s.build;
+    std::snprintf(buffer, sizeof buffer, "Draws: scene %u (%u instanced shapes)   shadows %u", s.drawCalls, s.instances, s.shadowDrawCalls);
+    text.draws = buffer;
+    if (s.gi)
+    {
+        std::snprintf(buffer, sizeof buffer, "Lights %u   GI %s: %u grids, captured %u probes + %u reflections this frame, %llu wakeups",
+                      s.lights, s.gi->updating ? "updating" : "at rest", s.gi->grids, s.gi->probesCaptured, s.gi->reflectionsCaptured,
+                      static_cast<unsigned long long>(s.gi->wakeups));
+    }
+    else
+        std::snprintf(buffer, sizeof buffer, "Lights %u   GI off", s.lights);
+    text.objects = buffer;
+    const auto onOff = [](bool on) { return on ? "on" : "off"; };
+    std::snprintf(buffer, sizeof buffer, "Effects (1-7): point shadows %s  area %s  SSR %s  soft %s  emissive %s  GI %s  dedicated %s",
+                  onOff(effects.pointShadows), onOff(effects.areaLights), onOff(effects.reflections), onOff(effects.softShadows),
+                  onOff(effects.emissiveLighting), onOff(effects.globalIllumination), onOff(effects.dedicatedShadows));
+    text.modes = buffer;
+    // Historique (niveau graph) : le temps CPU poussé est mise à jour + dessin, attente comprise.
+    constexpr std::string_view kCpuGraph = "CPU work (ms):";
+    if (text.cpuGraph.starts_with(kCpuGraph))
+        text.cpuGraph = "CPU update + draw (ms):" + text.cpuGraph.substr(kCpuGraph.size());
 }
 
 double percentileOf(std::vector<double> values, double fraction)
@@ -292,8 +450,12 @@ int runLightingDemo(const LightingRun &run)
     settings.headless = run.headless;
     settings.windowed = true;
     settings.vsync = run.vsync && !run.headless;
-    settings.ui = false;
-    settings.gpuTimings = run.gpuTimings;
+    // Panneau de performances : en fenêtre seulement, ni capture, ni cuisson, ni --perf-report (images et mesures d'avant).
+    const bool liveToggles = !run.headless && run.captureDirectory.empty() && !run.setup.bake;
+    const bool hud = run.hud && liveToggles && run.perfReport.empty();
+    settings.ui = hud;
+    settings.theme = "themes/hud.json";
+    settings.gpuTimings = run.gpuTimings || (hud && run.gpuTimingsMode != GpuTimingsMode::kOff);
     settings.bakeLighting = run.setup.bake;
     settings.lightmapper = run.setup.lightmapper; // M10 bis L14 : --lightmapper
 #ifdef DEBUG
@@ -317,7 +479,11 @@ int runLightingDemo(const LightingRun &run)
 
     oro::Game game(settings);
     LightingSetup setup = run.setup;
-    setup.liveToggles = !run.headless && run.captureDirectory.empty() && !run.setup.bake;
+    setup.liveToggles = liveToggles;
+    setup.hud = hud;
+    setup.hudLevel = run.hudLevel;
+    setup.gpuTimings = run.gpuTimings ? GpuTimingsMode::kOn : run.gpuTimingsMode;
+    setup.vsync = settings.vsync;
     prepareLightingGame(game, setup);
 
     auto created = app::Application::create(game.settings());
@@ -431,6 +597,8 @@ int runLightingDemo(const LightingRun &run)
         ok = false;
     }
     game.detach();
+    if (hud)
+        orosmo::core::Profiler::SetGpuTimingsEnabled(true); // le panneau a pu les couper (Ctrl+F) : réglage global rendu
     return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 

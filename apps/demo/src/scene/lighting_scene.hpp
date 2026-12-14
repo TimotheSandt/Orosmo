@@ -7,9 +7,11 @@
 #pragma once
 
 #include "launch_options.hpp"
+#include "ui/performance_stats.hpp"
 
 #include <orosmo/app/application.hpp>
 #include <orosmo/orosmo.hpp>
+#include <orosmo/renderer/gi_feature.hpp>
 #include <orosmo/rhi/types.hpp>
 
 #include <cstdint>
@@ -38,8 +40,38 @@ struct LightingSetup
     // créés même éteints (leurs passes restent dans le graphe : pas pour mesurer leur coût).
     bool liveToggles = false;
     oro::ShadowQuality shadowQuality = oro::ShadowQuality::High;
+    // Panneau de performances (vue ui/views/performance_view.cui, thème hud.json) : montré si `hud` (l'application doit avoir
+    // `settings.ui`). Niveau de départ `hudLevel` (--hud), Ctrl+F passe au suivant. Minuteries GPU selon `gpuTimings` : `kAuto`
+    // les allume aux niveaux full et graph seulement (comme les autres scènes), `kOn` toujours, `kOff` jamais.
+    bool hud = false;
+    HudLevel hudLevel = HudLevel::kFull;
+    GpuTimingsMode gpuTimings = GpuTimingsMode::kAuto;
+    bool vsync = false; // affiché par le panneau (cadence)
     oro::Game *game = nullptr; // posé par `prepareLightingGame`
 };
+
+// Mesures du panneau propres à cette scène : l'API simple ne découpe pas le temps CPU comme la démo (pas de Profiler « CPU/… »),
+// et l'attente (vsync, GPU) est comprise dans le dessin.
+struct LightingHudSample
+{
+    double updateMs = 0.0;       // `FrameStats::updateMilliseconds`
+    double drawMs = 0.0;         // `FrameStats::drawMilliseconds` (interface, dessin et attente de l'écran)
+    double intervalMs = 0.0;     // intervalle moyen entre deux images (1000 / FPS moyen)
+    std::optional<double> gpuMs; // somme des passes du graphe (minuteries GPU) ; absente sans minuteries
+    bool vsync = false;
+    std::uint32_t drawCalls = 0;
+    std::uint32_t instances = 0;
+    std::uint32_t shadowDrawCalls = 0;
+    std::uint32_t lights = 0;
+    std::optional<orosmo::renderer::GiStats> gi; // absente sans éclairage global
+    std::string build;                           // « release » ou « debug, validation layers on »
+};
+
+// Ce qui borne l'image, estimé : le GPU quand ses passes prennent au moins 85 % de l'intervalle, sinon la vsync (avec) ou le
+// CPU (sans). Sans minuteries GPU : « n/d ».
+std::string frameLimitText(double intervalMs, std::optional<double> gpuMs, bool vsync);
+// Remplace les lignes du panneau que la démo remplit avec ses propres mesures (image, GPU, CPU, dessins, objets, effets).
+void writeLightingHudText(PerformanceText &text, const LightingHudSample &sample, const LightingEffects &effects);
 
 // Ajoute la scène « lighting » au jeu et règle ce qui se décide avant `run` / `attach` (ombres, réflexions, éclairage global,
 // éclairage précalculé, bloom). `game` doit vivre plus longtemps que l'application qui le porte.
@@ -57,6 +89,10 @@ struct LightingRun
     std::uint32_t frames = 10;         // sans fenêtre : images rendues (capture : la dernière)
     std::string captureDirectory;      // non vide : <dossier>/scene.png après `frames` images
     bool gpuTimings = false;           // temps GPU de chaque passe, médiane de la seconde moitié des images
+    // Panneau de performances (--ui off : aucun) ; montré seulement en fenêtre, hors capture, cuisson et --perf-report.
+    bool hud = true;
+    HudLevel hudLevel = HudLevel::kFull;
+    GpuTimingsMode gpuTimingsMode = GpuTimingsMode::kAuto; // --gpu-timings
     // M10 bis L15 : --perf-report : rapport écrit par l'application (`ApplicationSettings::perfReport`) après `perfFrames` images.
     std::string perfReport;
     std::uint32_t perfFrames = 0;
