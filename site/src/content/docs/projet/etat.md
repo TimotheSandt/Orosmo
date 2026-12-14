@@ -6,8 +6,9 @@ sidebar:
 ---
 
 Cette page résume l'état du moteur après la version 0.9.0 (jalon M10, éclairage avancé), avec les lots du jalon M10 bis
-(finition du rendu, en cours). La passe de confirmation du lot L19 (2026-12-13) a relu chaque ligne contre le code : aucune
-ligne « Fait » sans preuve ; les changements d'état qu'elle propose attendent l'auteur (A162). La référence est le dépôt :
+(finition du rendu). La passe de confirmation du lot L19 (2026-12-13) a relu chaque ligne contre le code : aucune
+ligne « Fait » sans preuve ; les changements d'état qu'elle proposait (A162) sont appliqués le même jour, sur accord de
+l'auteur. La référence est le dépôt :
 
 - [`docs/02-CHECKLIST_FONCTIONNALITES.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/02-CHECKLIST_FONCTIONNALITES.md) : un identifiant par fonction, avec son critère d'acceptation ;
 - [`docs/STATUS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/STATUS.md) : l'état de chaque identifiant et sa preuve (fichier, symbole, test) ;
@@ -33,19 +34,19 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 |---|---|---|---|---|---|
 | A. Noyau (`core`) | 13 | 10 | 3 | 0 | |
 | B. Plateforme et entrées | 5 | 0 | 5 | 0 | |
-| C. Couche graphique (RHI) | 19 | 7 | 10 | 2 | |
-| D. Rendu 3D | 48 | 30 | 6 | 12 | |
+| C. Couche graphique (RHI) | 19 | 11 | 6 | 2 | |
+| D. Rendu 3D | 48 | 31 | 5 | 12 | |
 | E. Rendu 2D et mélange 2D/3D | 7 | 5 | 0 | 2 | |
 | F. Contenu et animation | 12 | 8 | 1 | 3 | |
 | G. Terrain et monde | 14 | 0 | 0 | 0 | 9 archivés, 5 hors moteur |
 | H. Scène et simulation | 6 | 4 | 0 | 0 | 2 hors moteur |
-| I. Interface et langage `.cui` | 13 | 9 | 4 | 0 | |
+| I. Interface et langage `.cui` | 13 | 11 | 2 | 0 | |
 | J. Logique de jeu rechargeable | 7 | 7 | 0 | 0 | |
 | K. Voxels et ray tracing | 5 | 1 | 0 | 4 | |
-| L. Outils, qualité, construction | 11 | 1 | 8 | 0 | 2 archivés |
+| L. Outils, qualité, construction | 11 | 6 | 3 | 0 | 2 archivés |
 | M. Modules et addons | 9 | 0 | 0 | 9 | |
-| N. Site et déploiement | 5 | 2 | 2 | 1 | |
-| Total | 174 | 84 | 39 | 33 | 11 archivés, 7 hors moteur |
+| N. Site et déploiement | 5 | 4 | 0 | 1 | |
+| Total | 174 | 98 | 25 | 33 | 11 archivés, 7 hors moteur |
 
 ## Jalons livrés
 
@@ -137,7 +138,7 @@ Deux critères sont amendés : REN-11 accepte les définitions de préprocesseur
 
 ## Ce site
 
-Le site est le jalon M14 (WEB-01 et WEB-04 Fait ; WEB-02 et WEB-03 Partiel). Il est construit en CI à chaque PR qui touche
+Le site est le jalon M14 (WEB-01, WEB-02, WEB-03 et WEB-04 Fait). Il est construit en CI à chaque PR qui touche
 `site/`, sans rien publier ; chaque fusion dans `main` est publiée par Cloudflare Pages, côté Cloudflare
 (`.github/workflows/site.yml`, `site/astro.config.mjs`, [procédure](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/DEPLOIEMENT_SITE.md)).
 L'ancienne voie, une image Docker poussée sur GHCR à chaque tag, n'est plus utilisée (A74 remplacée, G203 et G204 fermés).
