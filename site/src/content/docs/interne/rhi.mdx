@@ -274,6 +274,28 @@ aplatit avec `rhi::flatBinding` : emplacement = groupe × 8 + liaison pour les l
 pour 8 à 15 (après le tampon 24 des push constants). Les push constants (128 octets au plus) sont émulés par un tampon uniforme
 sous OpenGL. Les décalages dynamiques de `setBindGroup` se consomment dans l'ordre des entrées du groupe.
 
+## Copies
+
+Hors d'une passe, l'encodeur copie entre tampons et textures : `copyBuffer`, `copyBufferToTexture`, `copyTextureToBuffer`, et,
+depuis la correction de M10 bis sur RHI-05, `copyTexture`, une texture dans une autre sans dessin (Vulkan `vkCmdCopyImage`,
+OpenGL `glCopyImageSubData`, Unity `Graphics.CopyTexture`).
+
+```cpp
+// Face -Y (couche 3) d'un cube vers la tranche 2 d'une texture 3D, puis le niveau 1 d'une texture 2D vers une autre.
+encoder.copyTexture(cube, volume, {.srcLayer = 3, .dstOffset = {0, 0, 2}, .size = {64, 64, 1}});
+encoder.copyTexture(color, half, {.srcMipLevel = 1});   // size {0,0,0} : tout le niveau source
+```
+
+- Chaque côté a son niveau (`srcMipLevel`, `dstMipLevel`), sa première couche (`srcLayer`, `dstLayer` : couche d'un tableau ou
+  face d'un cube) et son origine (`srcOffset`, `dstOffset` ; z = tranche d'une texture 3D). `size.depth` compte des tranches
+  ou des couches.
+- Les octets sont copiés tels quels entre formats de même taille de texel (`textureCopyCompatible` : RGBA8Unorm vers RGBA8Srgb,
+  R32Float vers R32Uint). Profondeur, pochoir et BGRA8 ne vont que vers le même format.
+- Refusé, journalisé et sans effet : formats incompatibles, région hors d'un des niveaux, formats compressés, même niveau et
+  mêmes couches d'une seule texture, backbuffer d'une fenêtre OpenGL. Le RHI n'a pas de texture multi-échantillon.
+- Le RHI pose les barrières et, sur Vulkan, les changements de disposition (source en lecture de transfert, destination en
+  écriture de transfert, puis retour au repos).
+
 ## Les backends
 
 | Backend | État | Points clés |
