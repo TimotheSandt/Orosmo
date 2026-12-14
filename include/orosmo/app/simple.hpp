@@ -447,6 +447,15 @@ enum class ReceiveGI : std::uint8_t
     LightProbes, // the probes of `irradianceVolume`, as a moving object (it still hides and bounces light in the bake)
 };
 
+// REN-20 (A162 point 10) : how the scene, drawn smaller than the window (`Game::setUpscaler`), is brought back to its size. Unity's
+// URP names (Upscaling Filter : Bilinear, FidelityFX Super Resolution 1.0) and Unreal's (TAAU, Temporal Anti-Aliasing Upsample).
+enum class Upscaler : std::uint8_t
+{
+    Bilinear, // the default : stretched smoothly ; at scale 1 the picture is the same as without any upscaler
+    Fsr1,     // AMD FidelityFX Super Resolution 1 : sharper edges than Bilinear, at almost the same cost
+    Taau,     // temporal upsampling : the pictures before add their details (smoother edges, also at scale 1) ; set before run
+};
+
 enum class ShadowQuality : std::uint8_t
 {
     Low,    // short range, small pictures of the shadows : weak machines
@@ -2489,6 +2498,41 @@ class Game
     Game &setBloom(Bloom bloom);
     Bloom bloom() const noexcept { return bloom_; }
 
+    // ── Camera effects and render scale (REN-20, A162 point 10) ──
+    // All off by default : nothing changes in the picture until one is set. Any time, from the main thread (`setMotionBlur` and
+    // `Upscaler::Taau` : before `run` / `attach`, see below). Out of bounds : refused and logged, nothing changes. The same options on
+    // the command line of the game (`--dof`, `--motion-blur`, `--dynamic-resolution`, `--upscale`, `--render-scale`) win.
+    // Depth of field (Unity's and Unreal's physical camera, Blender's Depth of Field) : sharp at `focusDistance` metres from the camera,
+    // blurred nearer and farther, the more as the aperture (f-stop, 0.7 to 32) is small and the focal length (mm, 1 to 1000) long ;
+    // `focalLength` 0 : the one of the camera's field of view. One camera per scene (`placeCamera`) : the setting is the game's.
+    Game &setDepthOfField(float focusDistance, float aperture = 2.8f, float focalLength = 0.0f);
+    Game &disableDepthOfField();
+    bool depthOfField() const noexcept { return dofOn_; }
+    float focusDistance() const noexcept { return focusDistance_; }
+    float aperture() const noexcept { return aperture_; }
+    float focalLength() const noexcept { return focalLength_; } // 0 : from the field of view
+    // Motion blur of what moves on the screen (objects and camera) : `intensity` from 0 to 1 is the part of the time between two
+    // pictures the shutter stays open (0.5 : a 180 degree shutter, the film look ; Unreal's Motion Blur Amount). Before `run` /
+    // `attach` : the shapes then write how they move, and are drawn one by one (later : the shapes made so far do not blur).
+    Game &setMotionBlur(float intensity = 0.5f);
+    Game &disableMotionBlur();
+    bool motionBlur() const noexcept { return motionBlurOn_; }
+    float motionBlurIntensity() const noexcept { return motionBlurIntensity_; }
+    // Dynamic resolution (Unity's Dynamic Resolution, Unreal's r.DynamicRes) : the scene is drawn smaller when the graphics card
+    // needs more than `targetFrameMs` milliseconds for a picture (down to `minScale` of the size, 0.25 to 1), and back to full size
+    // when it has time again ; brought back by the upscaler of `setUpscaler`. Measured with the GPU timers (without them : the time
+    // of the whole picture). While on, the render scale of `setUpscaler` is not used.
+    Game &setDynamicResolution(float targetFrameMs, float minScale = 0.5f);
+    Game &disableDynamicResolution();
+    bool dynamicResolution() const noexcept { return dynamicOn_; }
+    float targetFrameMs() const noexcept { return targetFrameMs_; }
+    float minRenderScale() const noexcept { return minRenderScale_; }
+    // The scene drawn at `renderScale` of the window size (0.25 to 1 : fewer pixels, faster) and brought back by `upscaler` (see
+    // `Upscaler`). `Upscaler::Taau` : before `run` / `attach` (the shapes write how they move, drawn one by one).
+    Game &setUpscaler(Upscaler upscaler, float renderScale = 1.0f);
+    Upscaler upscaler() const noexcept { return upscaler_; }
+    float renderScale() const noexcept { return renderScale_; } // the one asked (dynamic resolution chooses its own)
+
     // ── Preparing scenes (API-27, see `Preload`) ──
     // Starts preparing `scene` : what its `static void preload` lists, its declared sounds, the warm-up of the shapes. Nothing
     // when it is being prepared or is ready ; prepared again after a failure. Several scenes may be prepared at once (one at a
@@ -2949,6 +2993,36 @@ class Game
     void applyReflections();
     TransparencyMode transparencyMode_ = TransparencyMode::Sorted; // M10 bis L5 : `setTransparencyMode`
     void applyTransparencyMode();
+    // REN-20 : camera effects and render scale ; `...Asked_` : set by the game (the application is left alone otherwise).
+    bool dofAsked_ = false;
+    bool dofOn_ = false;
+    float focusDistance_ = 10.0f;
+    float aperture_ = 2.8f;
+    float focalLength_ = 0.0f;
+    bool motionBlurAsked_ = false;
+    bool motionBlurOn_ = false;
+    float motionBlurIntensity_ = 0.5f;
+    bool dynamicAsked_ = false;
+    bool dynamicOn_ = false;
+    float targetFrameMs_ = 1000.0f / 60.0f;
+    float minRenderScale_ = 0.5f;
+    bool upscalerAsked_ = false;
+    Upscaler upscaler_ = Upscaler::Bilinear;
+    float renderScale_ = 1.0f;
+    // What the application had before `attach`, given back at `detach`.
+    struct CameraEffectsBefore
+    {
+        std::optional<orosmo::renderer::DepthOfFieldSettings> dof;
+        std::optional<orosmo::renderer::MotionBlurSettings> motionBlur;
+        std::optional<orosmo::renderer::DynamicResolutionSettings> dynamic;
+        orosmo::app::Upscaler upscaler = orosmo::app::Upscaler::kBilinear;
+        float renderScale = 1.0f;
+    } cameraBefore_;
+    void applyDepthOfField();
+    void applyMotionBlur();
+    void applyDynamicResolution();
+    void applyUpscaler();
+    void restoreCameraEffects();
     bool giAsked_ = false; // M10 L6 : `enableGlobalIllumination`
     bool bakedAsked_ = false; // M10 L7 : `enableBakedLighting`
     orosmo::renderer::LightmapSettings lightmap_{}; // M10 L7c-7 : `lightmapSettings`, from the quality of `enableBakedLighting`
