@@ -680,7 +680,8 @@ TEST_SUITE("app/simple/gpu")
             CAPTURE(rhi::toString(backend));
             Driven40 d(backend);
             d.game.setBloom(Bloom::On);
-            d.steps().start = [](Scene &scene) {
+            d.steps().start = [](Scene &scene)
+            {
                 Probe40 &s = static_cast<Probe40 &>(scene);
                 s.plane({.size = {12.0f, 1.0f, 12.0f}});
                 s.cube({.position = {0.0f, 1.0f, 0.0f}, .glow = {Color::white, 4.0f}});
