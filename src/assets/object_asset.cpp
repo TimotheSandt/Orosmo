@@ -182,7 +182,19 @@ core::Result<Json> encodeStructure(const Model &m, TextStore &store, const Compi
     Json out = Json::object();
     Json meshes = Json::array();
     for (const MeshData &mesh : m.meshes)
-        meshes.push_back(Json{{"name", mesh.name}, {"prims", mesh.primitives.size()}});
+    {
+        Json mj{{"name", mesh.name}, {"prims", mesh.primitives.size()}};
+        // M10 bis (G1090) : empreinte des sources de chaque primitive, [hachage, sommets, index] (clé absente si une manque ; un
+        // lecteur d'avant l'ignore).
+        if (!mesh.primitives.empty() && std::ranges::all_of(mesh.primitives, [](const MeshPrimitive &p) { return p.sourceFingerprint.has_value(); }))
+        {
+            Json sources = Json::array();
+            for (const MeshPrimitive &p : mesh.primitives)
+                sources.push_back(Json::array({p.sourceFingerprint->hash, p.sourceFingerprint->vertexCount, p.sourceFingerprint->indexCount}));
+            mj["sources"] = std::move(sources);
+        }
+        meshes.push_back(std::move(mj));
+    }
     out["meshes"] = meshes;
 
     std::map<std::pair<int, int>, int> remap; // (texture d'origine, usage) -> texture du résultat
@@ -447,6 +459,16 @@ core::Result<Model> decodeStructure(const Json &s, std::span<const BakedPrimitiv
             auto p = unbake(b, std::min(lod, b.lods.size() - 1));
             if (!p)
                 return std::unexpected(p.error());
+            // M10 bis (G1090) : empreinte des sources, pour le maillage complet seulement (un niveau simplifié est une autre géométrie).
+            if (const auto sources = mj.find("sources"); lod == 0 && sources != mj.end())
+            {
+                const auto count = [](const Json &v) { return v.is_number_unsigned() && v.get<std::uint64_t>() <= 0xFFFFFFFFu; };
+                if (!sources->is_array() || sources->size() != n || !(*sources)[i].is_array() || (*sources)[i].size() != 3 ||
+                    !(*sources)[i][0].is_number_unsigned() || !count((*sources)[i][1]) || !count((*sources)[i][2]))
+                    return makeError(ErrorCode::kParse, "mesh sources: one [hash, vertices, indices] per primitive expected");
+                const Json &f = (*sources)[i];
+                p->sourceFingerprint = GeometryFingerprint{f[0].get<std::uint64_t>(), f[1].get<std::uint32_t>(), f[2].get<std::uint32_t>()};
+            }
             mesh.primitives.push_back(std::move(*p));
         }
         m.meshes.push_back(std::move(mesh));
@@ -777,6 +799,9 @@ core::Result<Bytes> compileObject(const ResolvedObject &r, const fs::path &root,
             if (r.isStatic.value_or(false) || r.generateLightmapUvs)
                 if (auto made = generateModelLightmapUvs(model, bo.lightmapUv, source); !made)
                     return makeError(made.error().code, source + ": " + made.error().message);
+            // M10 bis (G1090) : empreinte de la géométrie avant `bakePrimitive` (qui réordonne et quantifie les sommets), la même
+            // que celle que pose la lecture des sources (`loadSourceModel`) : gardée dans la META (`encodeStructure`).
+            stampSourceFingerprints(model);
             std::vector<BakedPrimitive> baked;
             for (const MeshData &mesh : model.meshes)
                 for (const MeshPrimitive &p : mesh.primitives)
@@ -1111,6 +1136,9 @@ core::Result<std::shared_ptr<const Model>> loadSourceModel(const fs::path &root,
         else if (auto made = generateModelLightmapUvs(*m, {}, mesh); !made) // primitive refusée : sans UV2, un avertissement
             return makeError(made.error().code, mesh + ": " + made.error().message);
     }
+    // M10 bis (G1090) : empreinte de la géométrie lue (UV2 comprises), celle que la compilation garde dans le `.asset`.
+    if (!isAnimated(*m))
+        stampSourceFingerprints(*m);
     return std::make_shared<const Model>(std::move(*m));
 }
 

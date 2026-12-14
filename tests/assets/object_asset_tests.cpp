@@ -557,6 +557,50 @@ TEST_SUITE("assets/object_asset")
         CHECK((tests::errorOf(as::parseObject(R"({"version":1,"mesh":"wall.glb","generateLightmapUvs":1})", "o.object.json")) == ErrorCode::kParse));
     }
 
+    TEST_CASE("M10bis-G1090 source fingerprint of an object file : the same read from the sources and from the compiled .asset "
+              "(whose geometry differs) ; it follows the geometry ; none for a simplified level or a glTF read directly")
+    {
+        tests::TempDir dir;
+        save(gridModel(6, dir.path, false), dir.path / "floor.glb");
+        const auto r = object(R"({"version":1,"mesh":"floor.glb","generateLightmapUvs":true,"autoLod":{"ratios":[0.5],"distances":[30]}})", dir.path);
+        const auto compiled = tests::valueOf(as::loadObject(tests::valueOf(as::compileObject(r, dir.path, fast()))));
+        const auto source = tests::valueOf(as::loadObjectSource(r, dir.path));
+        const as::MeshPrimitive &c = compiled.model->meshes.at(0).primitives.at(0);
+        const as::MeshPrimitive &s = source.model->meshes.at(0).primitives.at(0);
+        // The problem (G1090) : the compiled geometry (vertices reordered, normals and UV2 quantized) is not the one of the sources.
+        CHECK(as::geometryFingerprint(c) != as::geometryFingerprint(s));
+        // The answer : both carry the fingerprint of the sources (UV2 included), kept in the .asset.
+        REQUIRE(s.sourceFingerprint.has_value());
+        REQUIRE(c.sourceFingerprint.has_value());
+        CHECK(*s.sourceFingerprint == as::geometryFingerprint(s));
+        CHECK(*c.sourceFingerprint == *s.sourceFingerprint);
+        CHECK(s.sourceFingerprint->vertexCount == s.positions.size());
+        CHECK(s.sourceFingerprint->indexCount == s.indices.size());
+        // A simplified level is another geometry : no fingerprint of the sources.
+        for (const auto *o : {&compiled, &source})
+        {
+            REQUIRE(o->lod.size() == 1);
+            CHECK_FALSE(o->lod[0].model->meshes.at(0).primitives.at(0).sourceFingerprint.has_value());
+        }
+        // Another geometry, another fingerprint ; a glTF read directly has none.
+        save(gridModel(5, dir.path, false), dir.path / "floor.glb");
+        const auto changed = tests::valueOf(as::loadObjectSource(r, dir.path));
+        CHECK(changed.model->meshes.at(0).primitives.at(0).sourceFingerprint != s.sourceFingerprint);
+        CHECK_FALSE(tests::valueOf(as::loadGltf(dir.path / "floor.glb")).meshes.at(0).primitives.at(0).sourceFingerprint.has_value());
+        // Rule 9 : a fixed value (FNV-1a of the bit patterns, the same on every platform).
+        as::MeshPrimitive tiny;
+        tiny.positions = {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, -0.0f, 1.0f}};
+        tiny.normals.assign(3, {0.0f, 1.0f, 0.0f});
+        tiny.uv1 = {{0.0f, 0.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}};
+        tiny.indices = {0, 2, 1};
+        const as::GeometryFingerprint print = as::geometryFingerprint(tiny);
+        CHECK(print.hash == 0x5b61ffc56b2eef7bu);
+        CHECK(print.vertexCount == 3);
+        CHECK(print.indexCount == 3);
+        tiny.positions[2].y = 0.0f; // -0 hashed as +0
+        CHECK(as::geometryFingerprint(tiny) == print);
+    }
+
     TEST_CASE("M10-L7c8 generateModelLightmapUvs : every primitive without TEXCOORD_1, none twice ; an animated object is left as it is")
     {
         tests::TempDir dir;
