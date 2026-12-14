@@ -58,6 +58,7 @@ class GlEncoder final : public CommandEncoder
     void copyBuffer(BufferHandle src, BufferHandle dst, const BufferCopy &region) override;
     void copyBufferToTexture(BufferHandle src, TextureHandle dst, const TextureCopy &region) override;
     void copyTextureToBuffer(TextureHandle src, BufferHandle dst, const TextureCopy &region) override;
+    void copyTexture(TextureHandle src, TextureHandle dst, const TextureToTextureCopy &region) override;
     void generateMips(TextureHandle texture) override;
     // EXT-03 : OpenGL n'a pas de structures d'accélération (refus propre, rendu par submit).
     void buildAccelerationStructure(AccelerationStructureHandle, AccelerationStructureBuildMode) override
@@ -970,6 +971,63 @@ void GlEncoder::copyTextureToBuffer(TextureHandle src, BufferHandle dst, const T
     auto r = device_.readRegion(*t, *region, copy.bufferRowLength, static_cast<std::uintptr_t>(copy.bufferOffset));
     glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
     check(r.has_value(), ErrorCode::kUnsupported, r ? "" : r.error().message);
+}
+
+void GlEncoder::copyTexture(TextureHandle src, TextureHandle dst, const TextureToTextureCopy &copy)
+{
+    const TextureRes *s = device_.get(src);
+    const TextureRes *d = device_.get(dst);
+    if (!check(!inPass_, ErrorCode::kInvalidArgument, "copyTexture: inside a render pass") ||
+        !check(s != nullptr && d != nullptr, ErrorCode::kNotFound, "copyTexture: stale or null texture") ||
+        !check(hasFlag(s->desc.usage, TextureUsage::kCopySrc) && hasFlag(d->desc.usage, TextureUsage::kCopyDst), ErrorCode::kInvalidArgument,
+               "copyTexture: source needs CopySrc and destination CopyDst") ||
+        !check(!formatInfo(s->desc.format).compressed() && !formatInfo(d->desc.format).compressed(), ErrorCode::kUnsupported,
+               "copyTexture: compressed textures are not copied (block copies are not implemented)") ||
+        !check(!s->defaultFramebuffer && !d->defaultFramebuffer, ErrorCode::kUnsupported,
+               "copyTexture: the window backbuffer is not an OpenGL texture (read it with copyTextureToBuffer)"))
+    {
+        return;
+    }
+    if (!textureCopyCompatible(s->desc.format, d->desc.format))
+    {
+        check(false, ErrorCode::kInvalidArgument,
+              std::string("copyTexture: incompatible formats ") + toString(s->desc.format) + " -> " + toString(d->desc.format) +
+                  " (same texel size needed; depth, stencil and BGRA8 copy only to the same format)");
+        return;
+    }
+    const bool src3D = s->desc.dimension == TextureDimension::k3D;
+    const bool dst3D = d->desc.dimension == TextureDimension::k3D;
+    if (!check((src3D || copy.srcOffset.z == 0) && (dst3D || copy.dstOffset.z == 0), ErrorCode::kInvalidArgument,
+               "copyTexture: a non-zero z offset is only valid for 3D textures"))
+    {
+        return;
+    }
+    // `size.depth` : tranches (3D) ou couches (tableau, cube) ; la destination reçoit le même nombre.
+    auto from = resolveRegion(*s, {.mipLevel = copy.srcMipLevel, .layer = copy.srcLayer, .offset = copy.srcOffset, .size = copy.size});
+    if (!check(from.has_value(), from ? ErrorCode::kOutOfRange : from.error().code, from ? "" : "copyTexture: source " + from.error().message))
+    {
+        return;
+    }
+    auto to = resolveRegion(*d, {.mipLevel = copy.dstMipLevel, .layer = copy.dstLayer, .offset = copy.dstOffset, .size = from->size});
+    if (!check(to.has_value(), to ? ErrorCode::kOutOfRange : to.error().code, to ? "" : "copyTexture: destination " + to.error().message))
+    {
+        return;
+    }
+    // Une même texture : niveaux différents, ou couches disjointes du même niveau (une texture 3D n'a qu'une couche).
+    const bool layered = s->desc.dimension == TextureDimension::k2DArray || s->desc.dimension == TextureDimension::kCube;
+    const std::uint32_t count = from->size.depth;
+    const bool overlap = src == dst && from->mip == to->mip && (!layered || (from->layer < to->layer + count && to->layer < from->layer + count));
+    if (!check(!overlap, ErrorCode::kUnsupported, "copyTexture: source and destination share a mip level and a layer of the same texture"))
+    {
+        return;
+    }
+    // Z : tranche d'une texture 3D, couche d'un tableau ou face d'un cube (glCopyImageSubData), 0 pour une texture 2D.
+    const GLint srcZ = src3D ? from->offset.z : static_cast<GLint>(from->layer);
+    const GLint dstZ = dst3D ? to->offset.z : static_cast<GLint>(to->layer);
+    glMemoryBarrier(GL_ALL_BARRIER_BITS); // écritures d'images de stockage visibles par la copie (conservateur, comme les lectures)
+    glCopyImageSubData(s->id, s->target, static_cast<GLint>(from->mip), from->offset.x, from->offset.y, srcZ, d->id, d->target, static_cast<GLint>(to->mip),
+                       to->offset.x, to->offset.y, dstZ, static_cast<GLsizei>(from->size.width), static_cast<GLsizei>(from->size.height),
+                       static_cast<GLsizei>(count));
 }
 
 void GlEncoder::generateMips(TextureHandle handle)
