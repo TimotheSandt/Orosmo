@@ -42,8 +42,9 @@ anneau de focus de 3 px. Contrastes WCAG vérifiés par `tests/ui/theme_tests.cp
 texte secondaire 5,2:1 ou plus, texte sur l'accent 7,8:1, texte d'un curseur sur sa partie remplie (`color.fill` `#A8401F`)
 5,1:1, anneau de focus 7:1 et bords de contrôle 3,1:1 sur le panneau). `base.json` donne aussi `color.danger` / `color.onDanger` (bouton Quit de la
 démo, `#c0392b` / `#ffffff` dans les autres thèmes), ainsi que les jetons numériques lus directement par les widgets
-(`textField.minChars` = 10, `plot.width` = 108, `plot.height` = 54, `scroll.stepLines` = 3, `tooltip.offsetX` = 12,
-`tooltip.offsetY` = 18 ; un thème qui les omet garde ces valeurs par défaut, `style.width * 6` et `style.width * 3` pour `Plot`).
+(`textField.minChars` = 10, `scroll.stepLines` = 3, `tooltip.offsetX` = 12, `tooltip.offsetY` = 18 ; un thème qui les omet
+garde ces valeurs par défaut). `plot.width` / `plot.height` sont optionnels et absents de `base.json` : la taille par défaut de
+`Plot` est `style.width × 6` / `× 3` (108 × 54 avec `control.size` = 18) et suit `control.size` ou `widgets.plot.width`.
 Rechargement : `ThemeHost::load` qui échoue garde le thème courant mais observe le thème demandé (et les parents qu'il cherchait) ;
 `ThemeHost::set` installe un thème sans fichier à recharger. Format : `docs/UI_LANGUAGE.md`, section « Thèmes ».
 
