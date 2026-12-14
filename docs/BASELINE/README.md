@@ -192,3 +192,12 @@ exécutions entrelacées, médiane des trois ; pour chaque backend, chaque confi
   (`apps/demo/bin/debug/main --api opengl --headless --ui off --scene mixed --capture <dir> --capture-frames 5` ; la capture
   avec l'interface par défaut donne la même `scene.png`), avec `tools/compare_png.py --tolerance 8 --max-diff-percent 2`.
   Mesuré sur Intel Arc (Mesa 26.1.6) : ombres 921 pixels (0,10 %) au-delà de 8, écart max 34 ; mixte 0 pixel, écart max 0.
+- `reference/scene-opengl-lighting-1280x720.png` (G1246, scène de l'éclairage avancé de M10 et M10 bis) :
+  `apps/demo/bin/debug/main --api opengl --headless --scene lighting --capture <dir> --capture-frames 5` (`scene.png` ; la scène
+  n'a pas d'interface), Intel Arc (Mesa 26.1.6), sha256 `382738df6285e7ccd0b4474ca79aba2c1c786a2c824d6418bb4639ec3dd1fda8`.
+  Comparée par `make demo-capture` (tolérance 8, 2 %). **Reproductible** : deux captures de 5 images donnent le même sha256, deux
+  de 120 aussi. L'image dépend du **nombre d'images**, pas de l'horloge : 5 et 120 images diffèrent (28,7 % des pixels au-delà
+  de 8 ; 30, 60, 90 images : 16 %, 11 %, 8 % contre 120, l'éclairage évolue encore d'une image à l'autre) ; la référence est donc
+  liée à `--capture-frames 5` (celui de la CI `build-engine.yml`). Mesuré : llvmpipe (`LIBGL_ALWAYS_SOFTWARE=1`, Mesa 26.1.6)
+  3 pixels au-delà de 8 (écart max 74) en 10 s ; Vulkan (Intel Arc) 0 pixel, écart max 3, 0 message de validation.
+  `valley` et `valley-dusk` n'ont pas encore de référence (G1246).

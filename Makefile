@@ -233,6 +233,10 @@ demo-capture: all-debug
 	./$(DEMO_BIN) --api opengl --headless --ui off --scene mixed --capture build/demo-capture/mixed --capture-frames 5
 	python3 tools/compare_png.py docs/BASELINE/reference/scene-opengl-mixed-1280x720.png build/demo-capture/mixed/scene.png \
 	    --tolerance 8 --max-diff-percent 2
+	@# M10, M10 bis (A162 point 30) : scène de l'éclairage avancé, image fixée par le nombre d'images (pas par l'horloge).
+	./$(DEMO_BIN) --api opengl --headless --scene lighting --capture build/demo-capture/lighting --capture-frames 5
+	python3 tools/compare_png.py docs/BASELINE/reference/scene-opengl-lighting-1280x720.png build/demo-capture/lighting/scene.png \
+	    --tolerance 8 --max-diff-percent 2
 	for tab in scene widgets controls color windows layout themes; do \
 	    ./$(DEMO_BIN) --api opengl --headless --ui full --theme dark --tab $$tab --capture build/demo-capture/dark-$$tab --capture-frames 5 || exit 1; done
 	./$(DEMO_BIN) --api opengl --headless --ui full --theme light --tab widgets --capture build/demo-capture/light-widgets --capture-frames 5
