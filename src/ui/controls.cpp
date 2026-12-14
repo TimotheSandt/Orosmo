@@ -675,7 +675,8 @@ bool TextArea::onWheel(Ui &ui, glm::vec2 wheel)
     const float maxScroll = std::max(0.0f, content - inset(rect_, s.padding).size.y);
     if (maxScroll <= 0.0f || wheel.y == 0.0f)
         return false;
-    scroll_ = std::clamp(scroll_ - wheel.y * 3.0f * lh, 0.0f, maxScroll);
+    const float stepLines = std::max(0.0f, ui.theme().numberToken("scroll.stepLines", 3.0f));
+    scroll_ = std::clamp(scroll_ - wheel.y * stepLines * lh, 0.0f, maxScroll);
     return true;
 }
 

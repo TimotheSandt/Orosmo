@@ -5,7 +5,9 @@
 // S : part spéculaire du matériau (table BRDF de l'IBL avec OROSMO_SSR_IBL, approximation analytique sinon) ; E : reflet de
 // l'environnement déjà reçu par le matériau (0 sans IBL). Confiance nulle (rayon perdu, hors de l'écran) : le pixel ne change pas.
 // Groupe 0 : image (FrameData 2 ; IBL 5 à 7). Groupe 1 : scène (0), AOV normales (1), matériau (2), profondeur linéaire (3),
-// albédo (4), pyramide de la profondeur la plus proche (5, OROSMO_SSR_HIZ). Mêmes parcours que ssrTraceLinear / ssrTraceHiZ (ssr.cpp).
+// albédo (4), pyramides de la profondeur la plus proche (5) et la plus lointaine (6) (OROSMO_SSR_HIZ). Mêmes parcours que
+// ssrTraceLinear / ssrTraceHiZ (ssr.cpp). La confiance comprend ssrThicknessFade et ssrTowardCameraFade ; la couleur touchée est
+// lue en bilinéaire sur le cône du reflet (ssrConeRadius, neuf lectures fixes).
 
 #include "../../include/orosmo/math.glsl"
 #include "../../include/orosmo/pbr.glsl"
@@ -28,7 +30,8 @@ layout(set = 1, binding = 2) uniform sampler2D aovMaterial; // rugosité, métal
 layout(set = 1, binding = 3) uniform sampler2D aovDepth;    // profondeur linéaire ; 0 : pas de géométrie
 layout(set = 1, binding = 4) uniform sampler2D aovAlbedo;
 #ifdef OROSMO_SSR_HIZ
-layout(set = 1, binding = 5) uniform sampler2D hiz; // minimum de la profondeur linéaire (kSsrFar sans géométrie), mips
+layout(set = 1, binding = 5) uniform sampler2D hiz;    // minimum de la profondeur linéaire (kSsrFar sans géométrie), mips
+layout(set = 1, binding = 6) uniform sampler2D hizFar; // maximum (0 sans géométrie), mêmes mips
 #endif
 
 layout(push_constant) uniform Push
@@ -49,9 +52,10 @@ float pixelLength(SsrRay ray, ivec2 size)
     return max(max(abs(d.x), abs(d.y)), 1e-6);
 }
 
-// Rend le t du point touché, ou -1.
-float traceLinear(SsrRay ray, ivec2 size, int steps, float thickness)
+// Rend le t du point touché, ou -1 ; `penetration` : profondeur du rayon derrière la surface touchée.
+float traceLinear(SsrRay ray, ivec2 size, int steps, float thickness, out float penetration)
 {
+    penetration = 0.0;
     float onePixel = 1.0 / pixelLength(ray, size);
     float dt = max(ray.tMax / float(steps), onePixel);
     float previous = 0.0;
@@ -80,7 +84,12 @@ float traceLinear(SsrRay ray, ivec2 size, int steps, float thickness)
                         lo = mid;
                     }
                 }
-                return hi;
+                // Au-delà de l'épaisseur au point trouvé (le pas a sauté derrière un bord) : le rayon continue.
+                penetration = max(ssrRayDepth(ray, hi) - sceneDepthAt(ssrRayUv(ray, hi), size), 0.0);
+                if (penetration <= thickness)
+                {
+                    return hi;
+                }
             }
         }
         previous = t;
@@ -93,8 +102,9 @@ float traceLinear(SsrRay ray, ivec2 size, int steps, float thickness)
 }
 
 #ifdef OROSMO_SSR_HIZ
-float traceHiZ(SsrRay ray, ivec2 size, int steps, float thickness, int levels)
+float traceHiZ(SsrRay ray, ivec2 size, int steps, float thickness, int levels, out float penetration)
 {
+    penetration = 0.0;
     vec2 size0 = vec2(size);
     vec2 d0 = (ray.s1 - ray.s0) * size0;
     float onePixel = 1.0 / pixelLength(ray, size);
@@ -102,7 +112,7 @@ float traceHiZ(SsrRay ray, ivec2 size, int steps, float thickness, int levels)
     int maxLevel = levels - 1;
     float t = onePixel;
     int level = 0;
-    for (int i = 0; i < steps && t < ray.tMax; ++i)
+    for (int i = 0; i < 2 * steps && t < ray.tMax; ++i) // ssrHiZIterations : deux itérations par pas
     {
         // Taille du niveau calculée (chaîne complète : max(taille >> niveau, 1)), comme ssr_hiz.comp.
         ivec2 levelSize = max(size >> level, ivec2(1));
@@ -127,9 +137,11 @@ float traceHiZ(SsrRay ray, ivec2 size, int steps, float thickness, int levels)
         float tExit = t + max(exitT, 0.0);
         float tEnd = min(tExit, ray.tMax);
         float closest = texelFetch(hiz, cell, level).r;
+        float farthest = texelFetch(hizFar, cell, level).r;
         float r0 = ssrRayDepth(ray, t);
         float r1 = ssrRayDepth(ray, tEnd);
-        if (max(r0, r1) < closest)
+        // Devant tout ce que couvre la case, ou derrière tout au-delà de l'épaisseur : sautée, un niveau plus haut.
+        if (max(r0, r1) < closest || min(r0, r1) - farthest > thickness)
         {
             t = tExit + nudge;
             level = min(level + 1, maxLevel);
@@ -140,11 +152,7 @@ float traceHiZ(SsrRay ray, ivec2 size, int steps, float thickness, int levels)
             --level;
             continue;
         }
-        if (min(r0, r1) - closest > thickness)
-        {
-            t = tExit + nudge;
-            continue;
-        }
+        penetration = max(min(r0, r1) - closest, 0.0);
         return clamp(ssrRayTAtDepth(ray, closest, t), t, tEnd);
     }
     return -1.0;
@@ -219,10 +227,11 @@ void main()
         return;
     }
     int steps = int(pc.ray.z);
+    float penetration;
 #ifdef OROSMO_SSR_HIZ
-    float hitT = traceHiZ(ray, size, steps, pc.ray.y, int(pc.ray.w));
+    float hitT = traceHiZ(ray, size, steps, pc.ray.y, int(pc.ray.w), penetration);
 #else
-    float hitT = traceLinear(ray, size, steps, pc.ray.y);
+    float hitT = traceLinear(ray, size, steps, pc.ray.y, penetration);
 #endif
     if (hitT < 0.0)
     {
@@ -231,13 +240,28 @@ void main()
     vec2 hitUv = ssrRayUv(ray, hitT);
     ivec2 hitTexel = texelOf(hitUv, size);
     vec2 hitNormalEncoded = texelFetch(aovNormals, hitTexel, 0).rg;
-    float confidence = roughnessFade * ssrEdgeFade(hitUv, pc.fades.z) * ssrDistanceFade(hitT);
+    float confidence = roughnessFade * ssrEdgeFade(hitUv, pc.fades.z) * ssrDistanceFade(hitT) *
+                       ssrThicknessFade(penetration, pc.ray.y) * ssrTowardCameraFade(r.z);
     if (hitNormalEncoded.x >= 0.0)
     {
         vec3 hitNormal = normalize(mat3(frame.view) * octDecode(hitNormalEncoded));
         confidence *= clamp(-dot(hitNormal, r) * 4.0, 0.0, 1.0); // face arrière : rien
     }
-    vec3 hitColor = texelFetch(sceneColor, hitTexel, 0).rgb;
+    // Couleur touchée : bilinéaire, moyennée sur le cône du reflet (centre, quatre lectures à mi-rayon, quatre au rayon, tournées
+    // de 45 degrés ; motif fixe, sans bruit d'une image à l'autre).
+    float radius = ssrConeRadius(roughMetal.x, hitT * pixelLength(ray, size));
+    vec3 hitColor = textureLod(sceneColor, hitUv, 0.0).rgb;
+    if (radius >= 0.5)
+    {
+        vec2 texelSize = 1.0 / vec2(size);
+        const vec2 kTaps[8] = vec2[8](vec2(0.5, 0.0), vec2(0.0, 0.5), vec2(-0.5, 0.0), vec2(0.0, -0.5), vec2(0.7071, 0.7071),
+                                      vec2(-0.7071, 0.7071), vec2(-0.7071, -0.7071), vec2(0.7071, -0.7071));
+        for (int i = 0; i < 8; ++i)
+        {
+            hitColor += textureLod(sceneColor, clamp(hitUv + kTaps[i] * radius * texelSize, vec2(0.0), vec2(1.0)), 0.0).rgb;
+        }
+        hitColor /= 9.0;
+    }
     vec3 reflection = pc.fades.w * confidence * specular * (hitColor - environment);
     outColor = vec4(max(scene.rgb + reflection, vec3(0.0)), scene.a);
 }

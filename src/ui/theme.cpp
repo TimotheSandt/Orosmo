@@ -9,6 +9,7 @@
 #include <nlohmann/json.hpp>
 
 #include <charconv>
+#include <cmath>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -677,6 +678,17 @@ std::optional<TokenValue> Theme::token(std::string_view name) const
 {
     auto it = tokens_.find(name);
     return it == tokens_.end() ? std::nullopt : std::optional<TokenValue>(it->second);
+}
+
+float Theme::numberToken(std::string_view name, float fallback) const noexcept
+{
+    const auto it = tokens_.find(name);
+    if (it == tokens_.end())
+    {
+        return fallback;
+    }
+    const float *value = std::get_if<float>(&it->second);
+    return (value != nullptr && std::isfinite(*value)) ? *value : fallback;
 }
 
 core::Result<TokenValue> Theme::resolve(std::string_view value) const

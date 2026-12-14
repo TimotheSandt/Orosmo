@@ -29,7 +29,10 @@ recompilée et rechargée sans fermer le jeu (F5, ou `--reload auto` à chaque e
 [Modifier les scènes en direct](/guides/application/api-simple/#modifier-les-scènes-en-direct)).
 
 `orosmo init` sans nom initialise le dossier courant, qui donne son nom au projet. Quand un nom est donné, le dossier ne doit
-pas exister.
+pas exister. Avec `-C dossier` (même écriture que `orosmo build -C`, sens de `git -C` et `make -C`), le projet est créé ou
+initialisé dans ce dossier, comme si la commande y était lancée : `orosmo init MonJeu -C ~/jeux` crée `~/jeux/MonJeu`,
+`orosmo init -C ~/jeux/MonJeu` (sans nom) initialise ce dossier, qui donne son nom au projet. Le dossier de `-C` est créé
+s'il manque, avec ses parents ; un chemin qui n'est pas un dossier est refusé.
 
 | Fichier créé | Rôle |
 |---|---|
