@@ -1,4 +1,4 @@
-#include "Scene/mixed_scene.hpp"
+#include "scene/mixed_scene.hpp"
 
 #include <glm/gtc/matrix_transform.hpp>
 

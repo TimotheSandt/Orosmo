@@ -26,7 +26,7 @@ apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans --captu
 
 Options : `--point-shadows`, `--area-lights`, `--ssr`, `--soft-shadows`, `--emissive-lighting`, `--gi`, `--dedicated-shadows`
 (`on` ou `off`), `--bake-lighting` puis `--baked-lighting on` ([options de la démo](/reference/options-demo/)). Le code de la
-scène, écrit avec l'API simple, est dans `apps/demo/src/Scene/lighting_scene.cpp`.
+scène, écrit avec l'API simple, est dans `apps/demo/src/scene/lighting_scene.cpp`.
 
 ## Lequel choisir
 
@@ -48,6 +48,27 @@ Règles simples :
 - **Peu de lampes ombrées** : chaque ponctuelle ombrée dessine la scène six fois quand elle change ; quatre au plus le sont.
 - **Les réflexions écran** ne voient que ce qui est à l'image : ajoutez une sonde de reflet (`reflectionProbe`) pour le reste.
 - **Pénombre variable** et **ombres dédiées** sont des réglages de qualité : à proposer dans les options du jeu.
+
+## Ce que les réflexions écran reflètent
+
+Les réflexions écran (SSR, *screen-space reflections*) suivent chaque rayon réfléchi **dans l'image déjà dessinée** : elles ne
+connaissent que ce que la caméra voit, une seule couche de profondeur par pixel.
+
+- **Reflété** : ce qui est à l'image, devant le rayon. Un sol brillant montre les murs, les objets posés, la face visible d'une
+  boule. La surface reflétée est lue en douceur (bilinéaire) ; plus le sol est rugueux et plus l'objet reflété est loin, plus le
+  reflet est flou (cône de lectures, jusqu'à 8 pixels).
+- **Pas reflété** : ce qui est hors du cadre, derrière la caméra, caché derrière un autre objet, ou tourné vers l'arrière. Le
+  dessous d'une boule posée sur le sol n'est pas vu par la caméra : son reflet ne peut pas le montrer. Là, le reflet passe en
+  douceur à la **sonde de reflet** (`reflectionProbe`, qui voit la pièce depuis son centre) ou au ciel (IBL), sans couleur fausse.
+- **L'épaisseur d'un objet est inconnue** : un rayon qui passe juste derrière un bord prend la couleur de ce bord, de moins en
+  moins à mesure qu'il passe loin derrière ; au-delà de `thickness` (0,5 m), il continue et peut toucher ce qui est derrière.
+  C'est juste pour un poteau fin, approché pour un objet plein.
+- **Rayons vers la caméra** : un miroir vu de face renverrait vers la caméra des faces arrière ; ces rayons s'effacent.
+- Les reflets sont les mêmes d'une image à l'autre (ni bruit ni accumulation) : rien ne scintille à l'arrêt.
+
+Correction de M10 bis (remarque de l'auteur sur la scène `lighting`) : avant, les rayons qui passaient derrière la boule bleue
+avançaient pixel par pixel et s'arrêtaient en route (colonnes sans reflet, traînées verticales, bord du reflet en escalier), et la
+couleur reflétée était celle du pixel le plus proche (aspect pixelisé). Limites restantes : `docs/GAPS.md` G1298 à G1300.
 
 ## Exemple : tout allumer
 
@@ -116,7 +137,8 @@ Ce qu'il faut en retenir :
 - **Les lumières coûtent dans la passe de scène**, chaque pixel les évalue : le cube lumineux (six lumières de surface, une par
   face) coûte 7 ms à lui seul, le néon et le disque 4 à 6 ms. Un objet lumineux qui éclaire est un réglage à réserver aux
   objets qui comptent.
-- **Les réflexions écran** ont un coût fixe pour une taille d'image : 1,2 à 1,4 ms.
+- **Les réflexions écran** ont un coût fixe pour une taille d'image : 1,2 à 1,4 ms (0,15 à 0,3 ms de plus depuis la correction
+  de qualité de M10 bis : seconde pyramide de profondeur, plus d'itérations le long des silhouettes).
 - **L'éclairage global en temps réel** coûte 2,3 ms de passes sous Vulkan, mais 28 ms sous OpenGL, où ses captures sont lentes
   (G962), **tant que les sondes convergent** : ici environ 3 900 images après le démarrage (ou après un changement de
   lumière). Ensuite les sondes dorment et ces passes disparaissent. Pour un décor fixe, l'éclairage précalculé les supprime dès

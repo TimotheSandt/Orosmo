@@ -763,6 +763,65 @@ void main()
         }
     }
 
+    TEST_CASE("REN-35 (G1043): cluster debug view paints the pixel's cluster light count as a heatmap, warmer near several lights")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Fixture f(backend);
+            REQUIRE(f.gpu.device);
+            rd::ForwardPlusSettings settings;
+            settings.maxLightsPerCluster = 4; // chaleur lisible avec peu de lumières : 4 sur 4 = rouge
+            f.lights->addLight(rd::directionalLight({0, 1, 0}, {1, 1, 1}, 0.2f)); // 0 : tous les clusters
+            const glm::vec3 warmAt(0.4f, 0.0f, 0.3f);
+            for (const glm::vec3 offset : {glm::vec3(-0.1f, 0.45f, -0.1f), glm::vec3(0.1f, 0.45f, 0.1f), glm::vec3(0.0f, 0.45f, 0.0f)})
+            {
+                f.lights->addLight(rd::pointLight(warmAt + offset, {1, 1, 1}, 0.5f, 400.0f, 1.0f)); // portée ≈ 0,7 m
+            }
+            rd::ForwardPlusLighting *fp = f.enable(settings);
+            (void)f.render(f.forwardPlus);
+            const glm::vec3 coldAt(0.3f, 0.0f, -6.0f);
+            const rd::FrameData &frame = f.renderer->frameData();
+            const rd::ForwardPlusSettings s = fp->settings();
+            const std::uint32_t warmCluster = clusterOf(frame, s, warmAt);
+            const std::uint32_t coldCluster = clusterOf(frame, s, coldAt);
+            auto counts = fp->readClusterLightCounts();
+            REQUIRE(counts.has_value());
+            CHECK((*counts)[warmCluster] == 4u); // la directionnelle plus les trois ponctuelles
+            CHECK((*counts)[coldCluster] == 1u); // la directionnelle seule : les ponctuelles ont une portée de moins d'un mètre
+
+            REQUIRE(f.renderer->setDebugView(rd::DebugView::kClusters).has_value());
+            const auto defines = f.renderer->shaderDefines();
+            CHECK(std::any_of(defines.begin(), defines.end(),
+                              [](const rd::Define &d) { return d.first == "OROSMO_CLUSTER_DEBUG" && d.second == "1"; }));
+            auto program = f.library->loadGraphics(shaderDir() / "mesh.vert", shaderDir() / "mesh.frag", defines);
+            INFO((program ? std::string() : program.error().message));
+            REQUIRE(program.has_value());
+            const rd::Image heat = f.render(*program);
+            const auto pixelOf = [&](const glm::vec3 &world)
+            {
+                const glm::vec4 clip = frame.viewProj * glm::vec4(world, 1.0f);
+                const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+                return std::pair<int, int>{std::clamp(static_cast<int>((ndc.x * 0.5f + 0.5f) * kWidth), 0, static_cast<int>(kWidth) - 1),
+                                           std::clamp(static_cast<int>((0.5f - ndc.y * 0.5f) * kHeight), 0, static_cast<int>(kHeight) - 1)};
+            };
+            const auto [wx, wy] = pixelOf(warmAt);
+            const auto [cx, cy] = pixelOf(coldAt);
+            const auto at = [&](int x, int y)
+            {
+                const std::size_t i = (static_cast<std::size_t>(y) * kWidth + static_cast<std::size_t>(x)) * 4;
+                return glm::ivec3(heat.rgba[i], heat.rgba[i + 1], heat.rgba[i + 2]);
+            };
+            const glm::ivec3 warm = at(wx, wy);
+            const glm::ivec3 cold = at(cx, cy);
+            // 4 sur 4 : rouge (1, 0, 0) ; 1 sur 4 : bleu-vert (0, 0.65, 0.6). Le pixel près des lumières est plus chaud.
+            CHECK(warm.r > cold.r + 100);
+            CHECK(warm.g < cold.g);
+            CHECK(warm.b < cold.b);
+            REQUIRE(f.renderer->setDebugView(rd::DebugView::kNone).has_value());
+            f.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("forward+ refuses a frame whose draws use another LightManager than the one its clusters were built for (REN-04)")
     {
         FOR_EACH_BACKEND(backend)

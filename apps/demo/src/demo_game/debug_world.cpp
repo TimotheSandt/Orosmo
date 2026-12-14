@@ -1,4 +1,4 @@
-#include "Game/debug_world.hpp"
+#include "demo_game/debug_world.hpp"
 
 #include <glm/geometric.hpp>
 

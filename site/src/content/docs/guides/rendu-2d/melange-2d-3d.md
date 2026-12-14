@@ -14,7 +14,7 @@ dans une texture à part, et `ViewsFeature` place ces textures dans des zones de
 Dans les extraits, `device`, `shaders`, `pipelines`, `renderer` et `shaderDir` suivent [Lire la boucle d'une application](/demarrer/premiere-application/) (section « Conventions des exemples »).
 
 Code adapté de
-[`apps/demo/src/Scene/mixed_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Scene/mixed_scene.cpp).
+[`apps/demo/src/scene/mixed_scene.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/scene/mixed_scene.cpp).
 
 ```cpp
 #include <orosmo/renderer/layer2d_feature.hpp>

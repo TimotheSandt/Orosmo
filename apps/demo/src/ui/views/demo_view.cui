@@ -1,7 +1,7 @@
 // Unified Orosmo demo UI: live 3D scene controls, engine actions, and complete orosmo::ui showcase.
 import "orosmo/ui"
-import "UI/demo_ui_state.hpp"
-import "UI/performance_stats.hpp"
+import "ui/demo_ui_state.hpp"
+import "ui/performance_stats.hpp"
 
 view DemoView {
     @Mutable var state: DemoUiState

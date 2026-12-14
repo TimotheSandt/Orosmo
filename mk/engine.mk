@@ -181,7 +181,7 @@ Scene_SRCS      := $(shell find $(LIBRARIES_SRC_DIR)/scene      -type f \( -name
 Sim_SRCS        := $(shell find $(LIBRARIES_SRC_DIR)/sim        -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
 App_SRCS        := $(shell find $(LIBRARIES_SRC_DIR)/app        -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
 Audio_SRCS      := $(shell find $(LIBRARIES_SRC_DIR)/audio      -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
-ThirdParty_SRCS := $(shell find $(LIBRARIES_SRC_DIR)/ThirdParty -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
+ThirdParty_SRCS := $(shell find $(LIBRARIES_SRC_DIR)/third_party -type f \( -name "*.cpp" -o -name "*.c" \) 2>/dev/null)
 
 obj_from_src = \
     $(patsubst $(LIBRARIES_SRC_DIR)/%.cpp,$(OBJ_DIR_TYPE)/Libraries/%.o,$(filter %.cpp,$(1))) \
@@ -375,10 +375,12 @@ $(LIB_AUDIO): $(Audio_OBJS) mk/engine.mk
 	$(ORS_Q)$(AR) rcs $@ $(Audio_OBJS)
 	$(ors_end)
 
-$(LIB_THIRDPARTY): $(ThirdParty_OBJS)
+# Archive recréée (rm) : `ar rcs` garderait les objets renommés (Cgltf.o, StbImage.o avant src/third_party/).
+$(LIB_THIRDPARTY): $(ThirdParty_OBJS) mk/engine.mk
 	@mkdir -p "$(dir $@)"
+	$(ORS_Q)rm -f $@
 	$(call ors_link,AR [$(BUILD_TYPE)])
-	$(ORS_Q)$(AR) rcs $@ $^
+	$(ORS_Q)$(AR) rcs $@ $(ThirdParty_OBJS)
 	$(ors_end)
 
 # ── Compilation rules ─────────────────────────────────────────────────────────

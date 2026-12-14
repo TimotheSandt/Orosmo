@@ -7,6 +7,7 @@
 #include <orosmo/assets/model.hpp>
 #include <orosmo/assets/model_loader.hpp>
 #include <orosmo/core/log.hpp>
+#include <orosmo/core/parse.hpp>
 #include <orosmo/core/paths.hpp>
 #include <orosmo/core/profiler.hpp>
 #include <orosmo/core/system.hpp>
@@ -14,6 +15,7 @@
 #include <orosmo/renderer/baked_lighting.hpp>
 #include <orosmo/renderer/canvas_renderer.hpp>
 #include <orosmo/renderer/draw_list.hpp>
+#include <orosmo/renderer/fsr1.hpp>
 #include <orosmo/renderer/gi_feature.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
 #include <orosmo/renderer/perf_report.hpp>
@@ -23,6 +25,7 @@
 #include <orosmo/renderer/scene_renderer.hpp>
 #include <orosmo/renderer/shadow_feature.hpp>
 #include <orosmo/renderer/ssr.hpp>
+#include <orosmo/renderer/taau.hpp>
 #include <orosmo/platform/gamepad.hpp>
 #include <orosmo/ui/gamepad_navigation.hpp>
 #include <orosmo/ui/debug_tools.hpp>
@@ -97,7 +100,71 @@ fs::path shaderCacheDirectory(const ApplicationSettings &settings)
     return base.empty() ? base : base / "Orosmo" / "shader_cache";
 }
 
+// REN-20 : nombres séparés par des virgules (--dof 8,2.8,50), lus sans la locale ; vide si l'un d'eux ne se lit pas.
+std::vector<float> parseFloatList(std::string_view text)
+{
+    std::vector<float> values;
+    while (true)
+    {
+        const std::size_t comma = text.find(',');
+        const auto value = core::parseFloat(text.substr(0, comma));
+        if (!value)
+            return {};
+        values.push_back(*value);
+        if (comma == std::string_view::npos)
+            return values;
+        text.remove_prefix(comma + 1);
+    }
+}
+
 } // namespace
+
+// ── Effets de caméra et mise à l'échelle (REN-20) ───────────────────────────────
+
+core::Result<renderer::DepthOfFieldSettings> depthOfFieldSettings(float focusDistance, float aperture, float focalLength)
+{
+    if (!std::isfinite(focusDistance) || focusDistance <= 0.0f)
+        return makeError(ErrorCode::kInvalidArgument, "depth of field: the focus distance is more than 0 metres, not " + std::to_string(focusDistance));
+    if (!std::isfinite(aperture) || aperture < kMinAperture || aperture > kMaxAperture)
+        return makeError(ErrorCode::kInvalidArgument, "depth of field: the aperture (f-stop) is from 0.7 to 32, not " + std::to_string(aperture));
+    if (!std::isfinite(focalLength) || (focalLength != 0.0f && (focalLength < 1.0f || focalLength > kMaxFocalLength)))
+        return makeError(ErrorCode::kInvalidArgument,
+                         "depth of field: the focal length is 0 (from the field of view) or from 1 to 1000 mm, not " + std::to_string(focalLength));
+    renderer::DepthOfFieldSettings settings;
+    settings.focusDistance = focusDistance;
+    settings.aperture = aperture;
+    settings.focalLength = focalLength;
+    return settings;
+}
+
+core::Result<renderer::MotionBlurSettings> motionBlurSettings(float intensity)
+{
+    if (!std::isfinite(intensity) || intensity < 0.0f || intensity > 1.0f)
+        return makeError(ErrorCode::kInvalidArgument, "motion blur: the intensity is from 0 to 1, not " + std::to_string(intensity));
+    renderer::MotionBlurSettings settings;
+    settings.shutter = intensity;
+    return settings;
+}
+
+core::Result<renderer::DynamicResolutionSettings> dynamicResolutionSettings(float targetFrameTimeMs, float minScale)
+{
+    if (!std::isfinite(targetFrameTimeMs) || targetFrameTimeMs <= 0.0f || targetFrameTimeMs > kMaxFrameBudgetMs)
+        return makeError(ErrorCode::kInvalidArgument,
+                         "dynamic resolution: the frame budget is more than 0 and at most 1000 ms, not " + std::to_string(targetFrameTimeMs));
+    if (!std::isfinite(minScale) || minScale < kMinRenderScale || minScale > 1.0f)
+        return makeError(ErrorCode::kInvalidArgument, "dynamic resolution: the smallest scale is from 0.25 to 1, not " + std::to_string(minScale));
+    renderer::DynamicResolutionSettings settings;
+    settings.targetFrameTimeMs = targetFrameTimeMs;
+    settings.minScale = minScale;
+    return settings;
+}
+
+core::Result<> checkRenderScale(float renderScale)
+{
+    if (!std::isfinite(renderScale) || renderScale < kMinRenderScale || renderScale > 1.0f)
+        return makeError(ErrorCode::kInvalidArgument, "render scale: from 0.25 to 1, not " + std::to_string(renderScale));
+    return {};
+}
 
 // ── Ligne de commande ───────────────────────────────────────────────────────────
 
@@ -212,6 +279,51 @@ core::Result<bool> parseArguments(ApplicationSettings &settings, int argc, const
             const fs::path absolute = fs::absolute(fs::path(*text), ec);
             settings.perfReport = ec ? fs::path(*text) : absolute;
         }
+        else if (arg == "--dof") // REN-20 : D,N[,F]
+        {
+            auto text = value();
+            if (!text)
+                return std::unexpected(text.error());
+            const std::vector<float> numbers = parseFloatList(*text);
+            if (numbers.size() < 2 || numbers.size() > 3)
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "invalid value for --dof (expected distance,aperture[,focal length], e.g. 8,2.8 or 8,2.8,50): " + std::string(*text));
+            auto dof = depthOfFieldSettings(numbers[0], numbers[1], numbers.size() == 3 ? numbers[2] : 0.0f);
+            if (!dof)
+                return makeError(ErrorCode::kInvalidArgument, "invalid value for --dof: " + dof.error().message);
+            settings.depthOfField = *dof;
+        }
+        else if (arg == "--motion-blur" || arg == "--dynamic-resolution" || arg == "--render-scale") // REN-20
+        {
+            auto text = value();
+            if (!text)
+                return std::unexpected(text.error());
+            const auto number = core::parseFloat(*text);
+            core::Result<> checked = number ? core::Result<>() : makeError(ErrorCode::kInvalidArgument, "not a number");
+            if (checked && arg == "--motion-blur")
+                checked = motionBlurSettings(*number).transform([](const renderer::MotionBlurSettings &) {});
+            else if (checked && arg == "--dynamic-resolution")
+                checked = dynamicResolutionSettings(*number).transform([](const renderer::DynamicResolutionSettings &) {});
+            else if (checked)
+                checked = checkRenderScale(*number);
+            if (!checked)
+                return makeError(ErrorCode::kInvalidArgument, "invalid value for " + std::string(arg) + " (" + checked.error().message + "): " + std::string(*text));
+            (arg == "--motion-blur" ? settings.motionBlur : arg == "--dynamic-resolution" ? settings.dynamicResolution : settings.renderScale) = *number;
+        }
+        else if (arg == "--upscale") // REN-20
+        {
+            auto text = value();
+            if (!text)
+                return std::unexpected(text.error());
+            if (*text == "bilinear")
+                settings.upscaler = Upscaler::kBilinear;
+            else if (*text == "fsr1")
+                settings.upscaler = Upscaler::kFsr1;
+            else if (*text == "taau")
+                settings.upscaler = Upscaler::kTaau;
+            else
+                return makeError(ErrorCode::kInvalidArgument, "invalid value for --upscale (bilinear, fsr1 or taau): " + std::string(*text));
+        }
         else if (arg == "--capture")
         {
             auto text = value();
@@ -232,7 +344,8 @@ std::string usage(std::string_view program)
     std::ostringstream out;
     out << "Usage: " << program
         << " [--api vulkan|opengl] [--strict-backend] [--headless] [--size WxH] [--frames N] [--capture DIR] [--capture-frames N]"
-           " [--bake-lighting] [--bake-quality low|medium|high] [--lightmapper cpu|gpu|auto] [--perf-report FILE] [--help]\n"
+           " [--bake-lighting] [--bake-quality low|medium|high] [--lightmapper cpu|gpu|auto] [--perf-report FILE]\n"
+           "       [--dof D,N[,F]] [--motion-blur S] [--dynamic-resolution MS] [--upscale bilinear|fsr1|taau] [--render-scale S] [--help]\n"
            "  --api             graphics API (default: Vulkan, falling back to OpenGL if it cannot start)\n"
            "  --strict-backend  no fallback: fail if the requested API cannot start\n"
            "  --headless        no window (off-screen rendering; a GPU is still needed)\n"
@@ -244,7 +357,16 @@ std::string usage(std::string_view program)
            "  --lightmapper L   lightmap baker: cpu (default: same bytes on every platform), gpu (compute shader, close to\n"
            "                    the CPU result but not the same bytes; falls back to the CPU), auto (the GPU if it can)\n"
            "  --perf-report F   when the loop stops, write a JSON performance report to F (CPU and GPU time of each pass,\n"
-           "                    frame time, draw calls, memory by category); the first 60 frames are not measured; GPU timers on\n";
+           "                    frame time, draw calls, memory by category); the first 60 frames are not measured; GPU timers on\n"
+           "  --dof D,N[,F]     depth of field: focus distance D (metres), aperture N (f-stop, 0.7 to 32), focal length F (mm,\n"
+           "                    1 to 1000; absent: from the field of view of the camera); wins over the program's setting\n"
+           "  --motion-blur S   motion blur of the moving objects, intensity S from 0 to 1 (fraction of the frame the shutter is\n"
+           "                    open: 0.5 = 180 degrees); wins over the program's setting\n"
+           "  --dynamic-resolution MS  the render scale follows the GPU time of a frame to stay within MS milliseconds\n"
+           "                    (scale 0.5 to 1); wins over the program's setting\n"
+           "  --upscale U       how the scene rendered below the output size is brought back: bilinear (default), fsr1 (AMD\n"
+           "                    FSR1) or taau (temporal upsampling, also anti-aliases at scale 1)\n"
+           "  --render-scale S  render the scene at S times the output size (0.25 to 1)\n";
     return out.str();
 }
 
@@ -339,6 +461,16 @@ struct Application::Impl
     bool bloomOn = false;
     renderer::SsrFeature *ssr = nullptr; // M10 L3 : réflexions écran (`enableReflections`)
     renderer::GiFeature *gi = nullptr;   // M10 L6 : éclairage global par sondes (`enableGlobalIllumination`)
+    // REN-20 (A162 point 10) : effets de caméra (après les réflexions, avant le bloom et le tonemapping), mise à l'échelle choisie
+    // (`setUpscaler`) et résolution dynamique (minuteries GPU, ou temps CPU de l'image sans horodatages).
+    renderer::DepthOfFieldFeature *dof = nullptr;
+    renderer::MotionBlurFeature *motionBlur = nullptr;
+    Upscaler upscaler = Upscaler::kBilinear;
+    float renderScale = 1.0f;
+    bool fsr1Made = false;
+    bool taauMade = false;
+    std::optional<renderer::DynamicResolution> dynamic;
+    bool restoreScale = false; // résolution dynamique éteinte : l'échelle de `setUpscaler` revient à la prochaine image
     std::unique_ptr<assets::ModelLoader> loader;
     SceneResources resources;
     // G1295 : maillages dont les programmes imposés suivent les définitions de la scène (`followSceneDefines`), et la révision de
@@ -468,6 +600,9 @@ struct Application::Impl
         bloomTonemap = hdrTonemap = nullptr;
         ssr = nullptr;
         gi = nullptr;
+        dof = nullptr;
+        motionBlur = nullptr;
+        dynamic.reset(); // ses minuteries sont au périphérique
         scene.reset(); // ses effets tiennent `post` aussi
         post.reset();  // API-40 : avant le contexte et le périphérique
         simulation.reset();
@@ -634,6 +769,17 @@ struct Application::Impl
         if (!added)
             return makeError(added.error().code, "reflections: " + added.error().message);
         ssr = static_cast<renderer::SsrFeature *>(*added);
+        if (auto moved = reappendCameraEffects(); !moved) // REN-20 : les effets de caméra lisent la scène réfléchie
+            return std::unexpected(moved.error());
+        if (auto moved = reappendBloomAndTonemap(); !moved)
+            return std::unexpected(moved.error());
+        return ssr;
+    }
+
+    // Le bloom et le tonemapping (un seul des deux tonemappings existe) sont retirés et refaits à la fin, mêmes réglages, même état :
+    // après un effet de la scène HDR qui vient d'être ajouté (réflexions, effets de caméra).
+    core::Result<> reappendBloomAndTonemap()
+    {
         std::optional<std::pair<renderer::BloomSettings, bool>> keptBloom;
         std::optional<std::pair<renderer::TonemapSettings, bool>> keptTonemap;
         const bool tonemapOfBloom = bloomTonemap != nullptr;
@@ -673,7 +819,201 @@ struct Application::Impl
                 return makeError(back.error().code, "tonemapping: " + back.error().message);
             (tonemapOfBloom ? bloomTonemap : hdrTonemap) = static_cast<renderer::TonemapFeature *>(*back);
         }
-        return ssr;
+        return {};
+    }
+
+    // REN-20 : la profondeur de champ puis le flou de mouvement, s'ils existent, retirés et refaits à la fin (mêmes réglages, même
+    // état), après des réflexions qui viennent d'être ajoutées ; `blurOnly` : le flou seul, après la profondeur de champ.
+    core::Result<> reappendCameraEffects(bool blurOnly = false)
+    {
+        if (dof != nullptr && !blurOnly)
+        {
+            // Créée d'abord : si la création échoue, l'ancienne reste en place avec ses réglages.
+            auto again = renderer::DepthOfFieldFeature::create(post);
+            if (!again)
+                return makeError(again.error().code, "depth of field: " + again.error().message);
+            (*again)->settings() = dof->settings();
+            (*again)->setEnabled(dof->enabled());
+            scene->removeFeature(renderer::DepthOfFieldFeature::kName); // hors d'une image : retirée tout de suite
+            dof = nullptr;
+            auto back = scene->addFeature(std::move(*again));
+            if (!back)
+                return makeError(back.error().code, "depth of field: " + back.error().message);
+            dof = static_cast<renderer::DepthOfFieldFeature *>(*back);
+        }
+        if (motionBlur != nullptr)
+        {
+            auto again = renderer::MotionBlurFeature::create(post);
+            if (!again)
+                return makeError(again.error().code, "motion blur: " + again.error().message);
+            (*again)->settings() = motionBlur->settings();
+            (*again)->setEnabled(motionBlur->enabled());
+            scene->removeFeature(renderer::MotionBlurFeature::kName);
+            motionBlur = nullptr;
+            auto back = scene->addFeature(std::move(*again));
+            if (!back)
+                return makeError(back.error().code, "motion blur: " + back.error().message);
+            motionBlur = static_cast<renderer::MotionBlurFeature *>(*back);
+        }
+        return {};
+    }
+
+    core::Result<> ensurePost(std::string_view what)
+    {
+        if (post)
+            return {};
+        auto made = renderer::PostContext::create(*context);
+        if (!made)
+            return makeError(made.error().code, std::string(what) + ": " + made.error().message);
+        post = std::move(*made);
+        return {};
+    }
+
+    // REN-20 : profondeur de champ (éteinte), enregistrée après les réflexions, avant le flou, le bloom et le tonemapping.
+    core::Result<renderer::DepthOfFieldFeature *> addDepthOfField()
+    {
+        if (dof != nullptr)
+            return dof;
+        if (!renderer::DepthOfFieldFeature::supportedBy(device->capabilities()))
+            return makeError(ErrorCode::kUnsupported, "depth of field: the device has fewer than two color attachments");
+        if (auto made = ensurePost("depth of field"); !made)
+            return std::unexpected(made.error());
+        auto made = renderer::DepthOfFieldFeature::create(post);
+        if (!made)
+            return makeError(made.error().code, "depth of field: " + made.error().message);
+        (*made)->setEnabled(false);
+        auto added = scene->addFeature(std::move(*made));
+        if (!added)
+            return makeError(added.error().code, "depth of field: " + added.error().message);
+        dof = static_cast<renderer::DepthOfFieldFeature *>(*added);
+        scene->setDepthAsTextureEnabled(true); // la profondeur de la scène est lue
+        if (auto moved = reappendCameraEffects(true); !moved)
+            return std::unexpected(moved.error());
+        if (auto moved = reappendBloomAndTonemap(); !moved)
+            return std::unexpected(moved.error());
+        return dof;
+    }
+
+    // REN-20 : flou de mouvement (éteint), enregistré après la profondeur de champ, avant le bloom et le tonemapping.
+    core::Result<renderer::MotionBlurFeature *> addMotionBlur()
+    {
+        if (motionBlur != nullptr)
+            return motionBlur;
+        if (auto made = ensurePost("motion blur"); !made)
+            return std::unexpected(made.error());
+        auto made = renderer::MotionBlurFeature::create(post);
+        if (!made)
+            return makeError(made.error().code, "motion blur: " + made.error().message);
+        (*made)->setEnabled(false);
+        auto added = scene->addFeature(std::move(*made));
+        if (!added)
+            return makeError(added.error().code, "motion blur: " + added.error().message);
+        motionBlur = static_cast<renderer::MotionBlurFeature *>(*added);
+        scene->setDepthAsTextureEnabled(true);
+        if (auto moved = reappendBloomAndTonemap(); !moved)
+            return std::unexpected(moved.error());
+        return motionBlur;
+    }
+
+    // REN-20 : mode de mise à l'échelle (créé la première fois) puis échelle de rendu.
+    core::Result<> applyUpscaler(Upscaler wanted, float scale)
+    {
+        if (wanted == Upscaler::kFsr1 && !fsr1Made)
+        {
+            if (auto made = renderer::enableFsr1(*scene, *context); !made)
+                return makeError(made.error().code, "FSR1 upscaling: " + made.error().message);
+            fsr1Made = true;
+        }
+        else if (wanted == Upscaler::kTaau && !taauMade)
+        {
+            if (auto made = renderer::enableTaau(*scene, *context); !made)
+                return makeError(made.error().code, "TAAU upscaling: " + made.error().message);
+            taauMade = true;
+        }
+        const char *name = wanted == Upscaler::kFsr1 ? renderer::Fsr1UpscaleMode::kName
+                           : wanted == Upscaler::kTaau ? renderer::TaauUpscaleMode::kName
+                                                       : "bilinear-blit";
+        if (!scene->setActiveUpscaleMode(name))
+            return makeError(ErrorCode::kUnsupported, std::string("upscaling: the renderer refused the mode ") + name);
+        upscaler = wanted;
+        renderScale = scale;
+        if (!dynamic || !dynamic->enabled())
+            scene->setRenderScale(scale); // < 1 : mise à l'échelle active ; 1 : copie 1:1 (le TAAU tourne quand même)
+        return {};
+    }
+
+    // REN-20 : options --dof, --motion-blur, --dynamic-resolution, --upscale et --render-scale, à la création. Un refus (mode non
+    // pris en charge) est un avertissement : l'application tourne sans.
+    void applyCommandLineEffects()
+    {
+        const ApplicationSettings &cfg = settings;
+        if (cfg.depthOfField)
+        {
+            if (auto added = addDepthOfField(); added)
+            {
+                (*added)->settings() = *cfg.depthOfField;
+                (*added)->setEnabled(true);
+            }
+            else
+                LOG_WARNING("--dof: ", added.error().message, " (no depth of field)");
+        }
+        if (cfg.motionBlur)
+        {
+            if (auto added = addMotionBlur(); added)
+            {
+                (*added)->settings().shutter = *cfg.motionBlur;
+                (*added)->setEnabled(true);
+            }
+            else
+                LOG_WARNING("--motion-blur: ", added.error().message, " (no motion blur)");
+        }
+        if (cfg.upscaler || cfg.renderScale)
+        {
+            if (auto applied = applyUpscaler(cfg.upscaler.value_or(Upscaler::kBilinear), cfg.renderScale.value_or(1.0f)); !applied)
+                LOG_WARNING("--upscale: ", applied.error().message);
+        }
+        if (cfg.dynamicResolution)
+        {
+            renderer::DynamicResolutionSettings tuned;
+            tuned.targetFrameTimeMs = *cfg.dynamicResolution;
+            if (auto applied = applyDynamicResolution(tuned); !applied)
+                LOG_WARNING("--dynamic-resolution: ", applied.error().message);
+        }
+    }
+
+    // REN-20 : résolution dynamique allumée (créée la première fois, avec ses minuteries GPU si le périphérique en a) ou éteinte.
+    core::Result<> applyDynamicResolution(const std::optional<renderer::DynamicResolutionSettings> &wanted)
+    {
+        if (!wanted)
+        {
+            if (dynamic && dynamic->enabled())
+            {
+                dynamic->setEnabled(false);
+                restoreScale = true;
+            }
+            return {};
+        }
+        if (!dynamic)
+        {
+            auto made = renderer::DynamicResolution::create(*wanted);
+            if (!made)
+                return makeError(made.error().code, "dynamic resolution: " + made.error().message);
+            dynamic.emplace(std::move(*made));
+            if (auto timer = dynamic->attachGpuTimer(*device); !timer)
+            {
+                if (timer.error().code != ErrorCode::kUnsupported)
+                {
+                    dynamic.reset();
+                    return makeError(timer.error().code, "dynamic resolution: " + timer.error().message);
+                }
+                LOG_WARNING("dynamic resolution: the device has no timestamp queries; the frame time is measured on the CPU");
+            }
+        }
+        else if (auto set = dynamic->setSettings(*wanted); !set)
+            return makeError(set.error().code, "dynamic resolution: " + set.error().message);
+        dynamic->setEnabled(true);
+        restoreScale = false;
+        return {};
     }
 
     // M10 L7 : fin de la cuisson : lecture du GPU, fichier écrit (dossiers créés).
@@ -1098,6 +1438,7 @@ core::Result<std::unique_ptr<Application>> Application::create(ApplicationSettin
         impl->views = std::make_unique<ViewHost>(*impl->ui, std::move(views));
     }
 
+    impl->applyCommandLineEffects(); // REN-20 : avant le jeu et ses premiers maillages (le flou et le TAAU écrivent le mouvement)
     impl->timer.emplace(s.clock != nullptr ? *s.clock : impl->steadyClock, s.maxFrameDelta);
     return std::unique_ptr<Application>(new Application(std::move(impl)));
 }
@@ -1361,6 +1702,16 @@ core::Result<bool> Application::frame()
     if (s.gpuTimers)
         s.gpuTimers->setEncoder(encoder.get()); // M10 L9 : les passes de cette image sont mesurées dans son encodeur
     core::Result<> ok = s.system->dispatch(*encoder); // skinning en compute : hors passe, avant beginFrame (A75.2)
+    bool dynamicBegun = false; // endFrame seulement après un beginFrame (dispatch refusé : aucune mesure ouverte)
+    if (ok && s.dynamic) // REN-20 : échelle de rendu de cette image ; mesure GPU de l'image (ou temps CPU sans horodatages)
+    {
+        if (s.dynamic->enabled() && !s.dynamic->hasGpuTimer())
+            (void)s.dynamic->update(time.dt * 1000.0);
+        s.dynamic->beginFrame(*s.scene, *encoder);
+        dynamicBegun = true;
+        if (std::exchange(s.restoreScale, false))
+            s.scene->setRenderScale(s.renderScale);
+    }
     if (ok)
         ok = s.scene->beginFrame(*encoder, {.clearColor = cfg.clearColor});
     if (ok)
@@ -1380,6 +1731,8 @@ core::Result<bool> Application::frame()
         ok = s.scene->endFrame(output);
     else
         s.scene->abortFrame(); // une étape a échoué après beginFrame : l'image est fermée, le prochain frame() peut l'ouvrir
+    if (s.dynamic && dynamicBegun)
+        s.dynamic->endFrame(*encoder); // fin de la mesure commencée par beginFrame (rien sans mesure)
     if (ok && s.ui)
     {
         renderer::DrawList list;
@@ -1648,6 +2001,101 @@ void Application::removeReflections()
     impl_->ssr = nullptr;
 }
 renderer::SsrFeature *Application::reflections() noexcept { return impl_->ssr; }
+
+core::Result<> Application::setDepthOfField(std::optional<renderer::DepthOfFieldSettings> settings)
+{
+    Impl &s = *impl_;
+    if (!s.scene)
+        return makeError(ErrorCode::kInvalidArgument, "setDepthOfField: the application is not running");
+    if (s.settings.depthOfField) // --dof l'emporte
+        settings = s.settings.depthOfField;
+    if (settings)
+    {
+        if (auto checked = depthOfFieldSettings(settings->focusDistance, settings->aperture, settings->focalLength); !checked)
+            return std::unexpected(checked.error());
+    }
+    if (!settings)
+    {
+        if (s.dof != nullptr)
+            s.dof->setEnabled(false);
+        return {};
+    }
+    auto added = s.addDepthOfField();
+    if (!added)
+        return std::unexpected(added.error());
+    (*added)->settings() = *settings;
+    (*added)->setEnabled(true);
+    return {};
+}
+renderer::DepthOfFieldFeature *Application::depthOfField() noexcept { return impl_->dof; }
+
+core::Result<> Application::setMotionBlur(std::optional<renderer::MotionBlurSettings> settings)
+{
+    Impl &s = *impl_;
+    if (!s.scene)
+        return makeError(ErrorCode::kInvalidArgument, "setMotionBlur: the application is not running");
+    if (s.settings.motionBlur) // --motion-blur l'emporte (son intensité ; le reste, du programme)
+    {
+        if (!settings)
+            settings = renderer::MotionBlurSettings{};
+        settings->shutter = *s.settings.motionBlur;
+    }
+    if (settings)
+    {
+        if (auto checked = motionBlurSettings(settings->shutter); !checked)
+            return std::unexpected(checked.error());
+    }
+    if (!settings)
+    {
+        if (s.motionBlur != nullptr)
+            s.motionBlur->setEnabled(false);
+        return {};
+    }
+    auto added = s.addMotionBlur();
+    if (!added)
+        return std::unexpected(added.error());
+    (*added)->settings() = *settings;
+    (*added)->setEnabled(true);
+    return {};
+}
+renderer::MotionBlurFeature *Application::motionBlur() noexcept { return impl_->motionBlur; }
+
+core::Result<> Application::setUpscaler(Upscaler upscaler, float renderScale)
+{
+    Impl &s = *impl_;
+    if (!s.scene)
+        return makeError(ErrorCode::kInvalidArgument, "setUpscaler: the application is not running");
+    upscaler = s.settings.upscaler.value_or(upscaler); // --upscale et --render-scale l'emportent
+    renderScale = s.settings.renderScale.value_or(renderScale);
+    if (auto checked = checkRenderScale(renderScale); !checked)
+        return checked;
+    return s.applyUpscaler(upscaler, renderScale);
+}
+Upscaler Application::upscaler() const noexcept { return impl_->upscaler; }
+float Application::renderScale() const noexcept { return impl_->renderScale; }
+
+core::Result<> Application::setDynamicResolution(std::optional<renderer::DynamicResolutionSettings> settings)
+{
+    Impl &s = *impl_;
+    if (!s.scene)
+        return makeError(ErrorCode::kInvalidArgument, "setDynamicResolution: the application is not running");
+    if (s.settings.dynamicResolution) // --dynamic-resolution l'emporte (son budget ; le reste, du programme)
+    {
+        if (!settings)
+            settings = renderer::DynamicResolutionSettings{};
+        settings->targetFrameTimeMs = *s.settings.dynamicResolution;
+    }
+    if (settings)
+    {
+        if (auto checked = renderer::DynamicResolution::validate(*settings); !checked)
+            return makeError(checked.error().code, "dynamic resolution: " + checked.error().message);
+    }
+    return s.applyDynamicResolution(settings);
+}
+const renderer::DynamicResolution *Application::dynamicResolution() const noexcept
+{
+    return impl_->dynamic ? &*impl_->dynamic : nullptr;
+}
 core::Result<renderer::GiFeature *> Application::enableGlobalIllumination() { return enableGlobalIllumination(renderer::GiSettings{}); }
 core::Result<renderer::GiFeature *> Application::enableGlobalIllumination(const renderer::GiSettings &settings)
 {

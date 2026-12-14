@@ -1,9 +1,9 @@
-// Unified demo UI state bound by UI/Views/DemoView.cui: owns live 3D scene parameters, engine action flags, core
+// Unified demo UI state bound by ui/views/demo_view.cui: owns live 3D scene parameters, engine action flags, core
 // system demonstrations (TaskSystem benchmark, reflected JSON persistence), and UI widget showcase state.
 #pragma once
 
-#include "Scene/demo_scene.hpp"
-#include "UI/performance_stats.hpp"
+#include "scene/demo_scene.hpp"
+#include "ui/performance_stats.hpp"
 
 #include <orosmo/ui/color.hpp>
 #include <orosmo/ui/menus.hpp>
@@ -78,7 +78,7 @@ struct DemoUiState
     orosmo::ui::DynamicImage previewImage{96, 96};
     orosmo::ui::DynamicImage compass{64, 64};
 
-    // ── Theme and tab helpers called by Game & DemoView.cui ──
+    // ── Theme and tab helpers called by Game & demo_view.cui ──
     std::vector<std::string> themes() const;
     static std::vector<std::string> tabNames();
     bool selectThemeByName(std::string_view name);
@@ -110,7 +110,7 @@ struct DemoUiState
     void notifyWarning();
     void notifyError();
 
-    // ── Read by DemoView.cui ──
+    // ── Read by demo_view.cui ──
     std::vector<std::string> fruits() const { return {"Apple", "Banana", "Cherry", "Durian"}; }
     std::vector<float> frameHistory() const { return frameSamples; }
     std::string logLine(int i) const;

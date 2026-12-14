@@ -25,7 +25,7 @@ pacer.setMode(rd::FramePacingMode::kUnlimited);
 ```
 
 `FramePacer` ne connaît ni la fenêtre ni le périphérique : vous lui donnez deux fonctions et il les appelle quand une
-valeur change (pas à chaque image). Source : `Game::createGraphics` dans `apps/demo/src/Game/Game.cpp`.
+valeur change (pas à chaque image). Source : `Game::createGraphics` dans `apps/demo/src/demo_game/game.cpp`.
 
 | Mode | Vsync | Limiteur | Usage |
 |---|---|---|---|

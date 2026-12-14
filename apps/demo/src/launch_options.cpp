@@ -1,5 +1,6 @@
 #include "launch_options.hpp"
 
+#include <orosmo/app/application.hpp> // REN-20 : bornes des effets de caméra, les mêmes que l'API simple
 #include <orosmo/core/parse.hpp>
 #include <orosmo/rhi/device.hpp>
 
@@ -702,13 +703,63 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
             }
             options.renderScale = scale;
         }
+        else if (matchOption("--dof", value)) // REN-20 : D,N[,F]
+        {
+            std::vector<float> numbers;
+            for (std::string_view rest = value ? std::string_view(*value) : std::string_view(); value;)
+            {
+                const std::size_t comma = rest.find(',');
+                const std::optional<float> number = orosmo::core::parseFloat(rest.substr(0, comma));
+                if (!number)
+                {
+                    numbers.clear();
+                    break;
+                }
+                numbers.push_back(*number);
+                if (comma == std::string_view::npos)
+                {
+                    break;
+                }
+                rest.remove_prefix(comma + 1);
+            }
+            if (numbers.size() < 2 || numbers.size() > 3)
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for --dof (distance,aperture[,focal length], e.g. 6,2.8 or 6,2.8,50): " +
+                                                                  (value ? *value : std::string("<missing>")));
+            }
+            auto dof = orosmo::app::depthOfFieldSettings(numbers[0], numbers[1], numbers.size() == 3 ? numbers[2] : 0.0f);
+            if (!dof)
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for --dof (" + dof.error().message + "): " + *value);
+            }
+            options.depthOfField = *dof;
+        }
+        else if (matchOption("--motion-blur", value)) // REN-20
+        {
+            const std::optional<float> parsed = value ? orosmo::core::parseFloat(*value) : std::nullopt;
+            if (!parsed || !orosmo::app::motionBlurSettings(*parsed))
+            {
+                return makeError(ErrorCode::kInvalidArgument, "Invalid value for --motion-blur (0 to 1): " + (value ? *value : std::string("<missing>")));
+            }
+            options.motionBlur = *parsed;
+        }
+        else if (matchOption("--dynamic-resolution", value)) // REN-20
+        {
+            const std::optional<float> parsed = value ? orosmo::core::parseFloat(*value) : std::nullopt;
+            if (!parsed || !orosmo::app::dynamicResolutionSettings(*parsed))
+            {
+                return makeError(ErrorCode::kInvalidArgument,
+                                 "Invalid value for --dynamic-resolution (milliseconds, more than 0 and at most 1000): " + (value ? *value : std::string("<missing>")));
+            }
+            options.dynamicResolution = *parsed;
+        }
         else if (matchOption("--debug-view", value))
         {
             const auto view = value ? orosmo::renderer::debugViewFromName(*value) : std::nullopt;
             if (!view)
             {
                 return makeError(ErrorCode::kInvalidArgument,
-                                 "Invalid value for --debug-view (none|normals|albedo|overdraw|lod|wireframe|motion|uv2): " + (value ? *value : std::string("<missing>")));
+                                 "Invalid value for --debug-view (none|normals|albedo|overdraw|lod|wireframe|motion|uv2|cascades|clusters): " + (value ? *value : std::string("<missing>")));
             }
             options.debugView = *view;
         }
@@ -920,6 +971,9 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
             {options.cascadeBlend > 0.0f, "--cascade-blend"},
             {options.upscale != UpscaleChoice::kBilinear, "--upscale"},
             {options.renderScale.has_value(), "--render-scale"},
+            {options.depthOfField.has_value(), "--dof"},
+            {options.motionBlur.has_value(), "--motion-blur"},
+            {options.dynamicResolution.has_value(), "--dynamic-resolution"},
             {options.fpsLimit > 0, "--fps-limit"}, // l'API simple n'a pas de limite de cadence : vsync on ou off seulement (G1125)
             {!options.hoverId.empty() || !options.clickId.empty() || !options.focusId.empty(), "--hover, --click and --focus"},
         };
@@ -1041,9 +1095,10 @@ void printUsage(std::ostream &out)
     out << "Usage: Orosmo [--api|--backend <name>] [--strict-backend] [--choose-api] [--list-apis] [--ui off|hud|full] [--hud off|fps|full|graph]\n"
         << "              [--theme dark|light|framed|argile]"
         << " [--tab scene|widgets|controls|color|windows|layout|themes] [--size WxH]\n"
-        << "              [--instances N] [--gpu-driven off|on] [--debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2] [--freeze-frustum]\n"
+        << "              [--instances N] [--gpu-driven off|on] [--debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2|cascades|clusters] [--freeze-frustum]\n"
         << "              [--shadows off|on] [--shadow-quality low|medium|high] [--soft-shadows off|on] [--contact-shadows off|on] [--cascade-blend F] [--transparent-shadow none|full|masked|dithered] [--scene default|mixed|anim|valley|valley-dusk|lighting] [--lighting forward|forwardplus] [--lights N] [--post none|hdr|bloom|full]\n"
-        << "              [--aa none|fxaa|smaa|taa] [--upscale bilinear|fsr1|taau] [--render-scale S]\n"
+        << "              [--aa none|fxaa|smaa|taa] [--upscale bilinear|fsr1|taau] [--render-scale S] [--dynamic-resolution MS]\n"
+        << "              [--dof D,N[,F]] [--motion-blur S]\n"
         << "              [--point-shadows|--area-lights|--ssr|--emissive-lighting|--gi|--baked-lighting|--dedicated-shadows|--gi-volumes|--gi-cascades on|off] [--bake-lighting [--lightmapper cpu|gpu|auto]]\n"
         << "              [--headless] [--vsync [on|off]] [--fps-limit N] [--direct-present on|off] [--gpu-timings auto|on|off]\n"
         << "              [--perf-report <file> [--perf-frames N]]\n"
@@ -1078,7 +1133,9 @@ void printUsage(std::ostream &out)
     out << "Tools   : F12 (or --debug-tools) opens the engine debug tools: console (log, commands: help, hud, camera),\n";
     out << "          widget inspector (tree, computed sizes, hover highlight), entity inspector, profiler. --debug-tab picks the tab.\n";
     out << "          Debug builds: F11 toggles borderless, F10 fullscreen.\n";
-    out << "Debug   : --debug-view shows normals, albedo, overdraw, LOD colors (needs --instances), wireframe, motion vectors or lightmap UVs (uv2);\n";
+    out << "Debug   : --debug-view shows normals, albedo, overdraw, LOD colors (needs --instances), wireframe, motion vectors, lightmap UVs (uv2),\n";
+    out << "          the shadow cascade that shades each pixel (cascades, needs --shadows on) or the lights per cluster as a heatmap\n";
+    out << "          (clusters, needs --lighting forwardplus);\n";
     out << "          --freeze-frustum freezes the culling frustum of the instanced objects (needs --instances) and draws it.\n";
     out << "Instances: --instances N adds N instanced objects around the courtyard (frustum culling, distance LOD); the draw\n";
     out << "          calls and culling statistics are logged.\n";
@@ -1100,6 +1157,12 @@ void printUsage(std::ostream &out)
     out << "Upscale : --render-scale S (0.25 to 1) renders the scene at S times the output size; --upscale picks how it is brought\n";
     out << "          back: bilinear (default), fsr1 (AMD FSR1: edge-adaptive upsampling + sharpening) or taau (temporal upsampling:\n";
     out << "          jittered samples accumulated in an output-size history; replaces --aa, also anti-aliases at scale 1).\n";
+    out << "          --dynamic-resolution MS lets the render scale follow the GPU time of a frame (0.5 to 1) to stay within MS\n";
+    out << "          milliseconds (GPU timers; the CPU frame time without them); it then drives the render scale of the menu.\n";
+    out << "Camera  : --dof D,N[,F] adds a depth of field: sharp at D metres, blurred nearer and farther, more with a small\n";
+    out << "          aperture N (f-stop, 0.7 to 32) and a long focal length F (mm, 1 to 1000; absent: from the field of view).\n";
+    out << "          --motion-blur S (0 to 1) blurs what moves on the screen along its motion; S is the part of a frame the\n";
+    out << "          shutter stays open (0.5: 180 degrees). Both off by default (reference captures unchanged).\n";
     out << "Anim    : --scene anim adds a skinned, animated model generated by code (written to glTF, then imported), driven by a\n";
     out << "          state machine and skinned by a compute pass, and a crowd of 1000 agents (one draw call per skinned primitive).\n";
     out << "          Its color texture (path logged) is reloaded live when the file changes on disk.\n";
@@ -1320,6 +1383,11 @@ std::vector<std::pair<std::string, std::string>> perfReportOptions(const LaunchO
     out.emplace_back("aa", orosmo::renderer::toString(options.antiAliasing));
     out.emplace_back("upscale", std::string(upscaleChoiceName(options.upscale)));
     out.emplace_back("renderScale", options.renderScale ? std::to_string(*options.renderScale) : std::string("1"));
+    out.emplace_back("dynamicResolution", options.dynamicResolution ? std::to_string(*options.dynamicResolution) : std::string("off"));
+    out.emplace_back("dof", options.depthOfField ? std::to_string(options.depthOfField->focusDistance) + "," + std::to_string(options.depthOfField->aperture) +
+                                                       "," + std::to_string(options.depthOfField->focalLength)
+                                                 : std::string("off"));
+    out.emplace_back("motionBlur", options.motionBlur ? std::to_string(*options.motionBlur) : std::string("off"));
     out.emplace_back("lighting", options.lighting == LightingMode::kForwardPlus ? "forwardplus" : "forward");
     out.emplace_back("lights", std::to_string(options.pointLights));
     out.emplace_back("instances", std::to_string(options.instances));

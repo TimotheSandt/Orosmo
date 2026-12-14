@@ -177,7 +177,7 @@ sont jamais écartées ; l'atlas est lié au groupe 1 des matériaux qui le lise
 elle s'exécute après `scene` et avant `upscale`, `frame-generation` et `history`, qui lisent la scène avec `readFinal` bien qu'elles
 soient déclarées avant les plugins. Pour écrire **après** la mise à l'échelle (interface, superpositions), une passe qui écrit
 `resources().output` : les écrivains de la sortie suivent leur ordre de déclaration, et les plugins sont déclarés après `upscale`.
-C'est ainsi que la démo branche l'interface (`CanvasRenderer`) et la présentation (`apps/demo/src/Game/frame_overlay.hpp`,
+C'est ainsi que la démo branche l'interface (`CanvasRenderer`) et la présentation (`apps/demo/src/demo_game/frame_overlay.hpp`,
 `demo::FrameOverlay`, passes `ui` et `present`). Perf M5 : la sortie donnée à `endFrame` peut être directement le backbuffer
 (`Device::beginFrame`) ; la démo le fait quand rien ne relit l'image composée (pas de capture à cette image) et que la vue a la taille
 et le format du backbuffer : la copie 1:1 `upscale` y écrit, l'interface s'y pose, sans cible intermédiaire ni passe `present` (une
@@ -193,7 +193,7 @@ en Vulkan et sans fenêtre, hors capture.
 | En-tête | Rôle |
 | --- | --- |
 | `aov.hpp` | `Aov` (mouvement RG16F, normales octaédriques RG16F, rugosité/métal RG8, identifiant R32Uint, profondeur linéaire R32F, émission RGBA16F, albédo RGBA8), `AovSet`, `AovLayout` (couleur 0 puis un attachement par AOV actif, dans l'ordre de l'énumération), `aovShaderDefines`, `AovMaterial` / `aovWrites` (REN-41), `aovColorTargets` |
-| `debug_view.hpp` | `DebugView` (none, normals, albedo, overdraw, lod, wireframe, motion, uv2 : M10 L7c-1), `lodDebugColor`, `FrustumFreeze` |
+| `debug_view.hpp` | `DebugView` (none, normals, albedo, overdraw, lod, wireframe, motion, uv2 : M10 L7c-1, cascades et clusters : M10 bis G1043), `lodDebugColor`, `FrustumFreeze` |
 | `shaders/rhi/aov.glsl`, `debug_view*.frag` | sorties GLSL (macros `OROSMO_AOV_*`) ; visualisations |
 
 **À la demande.** `SceneRenderer::declareAov(aov)`, `RenderFeature::requiredAovs()`, `setMotionVectorsEnabled` ou un mode de debug ajoutent des
@@ -218,10 +218,17 @@ normales décodées, moyennées, renormalisées ; profondeur linéaire : échant
 **Debug (REN-35).** `setDebugView` : `normals` / `motion` (AOV + passe `debug.view` sur la couleur), `albedo` / `overdraw` / `wireframe` (programme de remplacement
 des maillages `drawMesh` ; variante texturée `mesh_textured.vert` + `OROSMO_TEXTURED` pour un maillage à uv et groupe de textures : l'albédo est le
 texel), `lod` (`VisibilityOptions::lodColors` : couleur de l'instance = son niveau), gel du frustum (`FrustumFreeze`, `drawFrozen`).
-Démo : `--debug-view none|normals|albedo|overdraw|lod|wireframe|motion` (défaut none), `--freeze-frustum` (avec `--instances N`).
-Partiel : les modes dépendant des cascades d'ombre et des clusters forward+ (autres agents) ne sont pas là. Depuis M10 bis L10, les objets
-instanciés (`InstanceRenderer`, `GpuDrivenFeature`) écrivent les AOV et suivent toutes les vues comme un maillage identique (section
-« Instances : AOV, définitions et vues de debug ») ; la profondeur linéaire et la rugosité/métal/émission sont celles du matériau par défaut (pas de PBR avant REN-09).
+M10 bis (G170, G1043) : `cascades` (chaque pixel teinté par la couleur fixe de la cascade d'ombre qui l'ombre — la plus fine qui le contient,
+rouge, vert, bleu, jaune — en mélange 50 % sur l'image normale ; macro `OROSMO_CASCADE_DEBUG` de `shadow_receiver.glsl`, l'index est relevé
+dans `orosmoLightShadow` au premier tour de cascades, repli sur l'image des casters mobiles ; sans ombres directionnelles, image inchangée)
+et `clusters` (nombre de lumières du cluster forward+ du pixel en carte de chaleur, bleu 0 -> rouge au budget, magenta si débordement ;
+macro `OROSMO_CLUSTER_DEBUG` existante de `mesh.frag` / `clusters.glsl` ; sans forward+, image inchangée). Ces deux vues passent par des
+macros ajoutées à `shaderDefines()` (pas de programme de remplacement) : les programmes de maillage sont rechargés (révision relancée).
+Démo : `--debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2|cascades|clusters` (défaut none ; `cascades` avec `--shadows on`,
+`clusters` avec `--lighting forwardplus`), `--freeze-frustum` (avec `--instances N`).
+Depuis M10 bis L10, les objets instanciés (`InstanceRenderer`, `GpuDrivenFeature`) écrivent les AOV et suivent toutes les vues comme un maillage
+identique (section « Instances : AOV, définitions et vues de debug ») ; la profondeur linéaire et la rugosité/métal/émission sont celles du matériau
+par défaut (pas de PBR avant REN-09).
 
 ### HDR et post-traitements (M5 : REN-17, REN-18)
 
@@ -272,14 +279,14 @@ l'exposition automatique mesure toute l'image (pas de pondération centrale) ; p
 
 | En-tête | Rôle |
 | --- | --- |
-| `ssr.hpp` | `SsrFeature` (`post.ssr`, un `PostEffect`), `SsrSettings` (`steps`, `intensity`, `maxRoughness`, `roughnessFadeStart`, `maxDistance`, `thickness`, `edgeFade`, `preferHiZ`), `SsrQuality` / `ssrStepsFor` (16, 32, 64), `SsrTrace` / `ssrTraceFor` (règle 11). Références CPU des shaders (`shaders/rhi/post/ssr_common.glsl`) : `ssrRoughnessFade`, `ssrEdgeFade`, `ssrDistanceFade`, `ssrEnvBrdfApprox`, `ssrMakeRay` / `ssrRayDepth` / `ssrRayTAtDepth` (rayon en espace écran, interpolation correcte en perspective), `ssrBuildPyramid`, `ssrTraceLinear`, `ssrTraceHiZ` |
+| `ssr.hpp` | `SsrFeature` (`post.ssr`, un `PostEffect`), `SsrSettings` (`steps`, `intensity`, `maxRoughness`, `roughnessFadeStart`, `maxDistance`, `thickness`, `edgeFade`, `preferHiZ`), `SsrQuality` / `ssrStepsFor` (16, 32, 64), `SsrTrace` / `ssrTraceFor` (règle 11). Références CPU des shaders (`shaders/rhi/post/ssr_common.glsl`) : `ssrRoughnessFade`, `ssrEdgeFade`, `ssrDistanceFade`, `ssrEnvBrdfApprox`, `ssrMakeRay` / `ssrRayDepth` / `ssrRayTAtDepth` (rayon en espace écran, interpolation correcte en perspective), `ssrBuildPyramid`, `ssrBuildFarthestPyramid`, `ssrTraceLinear`, `ssrTraceHiZ`, `ssrHiZIterations` ; M10 bis : `ssrThicknessFade`, `ssrTowardCameraFade`, `ssrConeRadius` (`SsrHit::penetration`) |
 | `mesh.hpp` | `Mesh::setSurface(rugosité, métal)` / `clearSurface` / `surface` : ce que les programmes par défaut (`mesh.frag`, sans matériau PBR) écrivent dans l'AOV matériau (défaut (0,5 ; 0), comme avant) ; bits 1 et 8 à 23 de `info.y` du bloc du modèle |
 | `render_feature.hpp` | `RenderGraphBuilder::hasFrameBinding(binding)` : un plugin sait si un plugin déclaré avant lui a ajouté une liaison au groupe 0 (l'IBL) |
 
 | Passe | Rôle | Entrées → sorties |
 | --- | --- | --- |
-| `post.ssr.hiz` (générique, seulement en Hi-Z) | pyramide de la profondeur la plus proche : niveau 0 = AOV profondeur linéaire (0 → `kSsrFar`), puis minimum 2×2 (bord impair : le dernier texel prend le reste), un dispatch par niveau (`ssr_hiz.comp`) | AOV `linear-depth` → transitoire `post.ssr.hiz` (R32F, chaîne complète) |
-| `post.ssr.trace` (plein écran) | rayon réfléchi de chaque pixel (rugosité sous `maxRoughness`), marche Hi-Z ou linéaire, composition `couleur + intensité × confiance × S × (touché − E)` (`ssr.frag`) | scène, AOV `normals`, `material`, `linear-depth`, `albedo`, pyramide ; groupe 0 (FrameData, IBL) → transitoire `post.ssr.out` (RGBA16F) |
+| `post.ssr.hiz` (générique, seulement en Hi-Z) | pyramides de la profondeur la plus proche et la plus lointaine : niveau 0 = AOV profondeur linéaire (0 → `kSsrFar` dans la plus proche, 0 dans la plus lointaine), puis minimum et maximum 2×2 (bord impair : le dernier texel prend le reste), un dispatch par niveau pour les deux (`ssr_hiz.comp`) | AOV `linear-depth` → transitoires `post.ssr.hiz` et `post.ssr.hiz.far` (R32F, chaîne complète) |
+| `post.ssr.trace` (plein écran) | rayon réfléchi de chaque pixel (rugosité sous `maxRoughness`), marche Hi-Z ou linéaire, couleur touchée lue sur le cône du reflet, composition `couleur + intensité × confiance × S × (touché − E)` (`ssr.frag`) | scène, AOV `normals`, `material`, `linear-depth`, `albedo`, pyramides ; groupe 0 (FrameData, IBL) → transitoire `post.ssr.out` (RGBA16F) |
 | `post.ssr.copy` | recopie dans la scène | `post.ssr.out` → scène |
 
 Les AOV `normals`, `material`, `linear-depth` et `albedo` sont demandés tant que l'effet est enregistré (`requiredAovs`), allumé ou
@@ -300,11 +307,33 @@ floor.setSurface(0.05f, 1.0f);                              // maillage par déf
 
 Coût GPU mesuré (`tests/renderer/ssr_tests.cpp`, cas « SSR GPU cost », minuteries GPU du graphe par `ProfilerGpuTimerFactory`) :
 à 1280 × 720 et 64 pas sur Intel Arc, 2,1 ms en marche linéaire, 1,5 ms en Hi-Z (plus 0,45 ms de pyramide en Vulkan) ; détail dans
-`docs/STATUS.md` (section M10 L3). Application : `Application::enableReflections` (avant bloom et tonemapping) ; API simple :
+`docs/STATUS.md` (section M10 L3). Correction M10 bis (pyramide lointaine, deux itérations Hi-Z par pas, cône), scène `lighting`
+à 1280 × 720, 64 pas, médiane de trois rapports `--perf-report` de 300 images : Vulkan, pyramide 0,43 → 0,63 ms, marche
+0,84 → 0,92 ms ; OpenGL, pyramide 1,04 → 1,15 ms, marche 0,70 → 0,74 ms. Application : `Application::enableReflections` (avant bloom et tonemapping) ; API simple :
 `Game::enableReflections`, `setReflections`, `setReflectionStrength`, `Shape::roughness` / `metallic`, `Entity::setRoughness` / `setMetallic`.
 
-Limites (G916 à G921) : seul ce qui est à l'écran est reflété ; pas de flou selon la rugosité (la réflexion s'éteint au lieu de
-s'étaler) ; objets instanciés et GPU reflétés et réfléchissants depuis M10 bis L10 (ils écrivent les AOV ; l'API simple les dessine encore un par un avec les réflexions, G918) ; matériau `mesh.frag` sans IBL dans une
+Qualité (M10 bis, correction après le test de l'auteur sur `--scene lighting` : reflet de la sphère bleue « pixelisé » et
+« pas correct par endroits ») :
+
+- **Hi-Z min-max.** La marche Hi-Z lit aussi la pyramide de la profondeur la plus lointaine : une case où le rayon passe derrière
+  tout ce qu'elle couvre (au-delà de `thickness`) est sautée et le rayon remonte d'un niveau. Avant, le rayon qui passait derrière la
+  sphère avançait texel par texel et épuisait ses itérations : colonnes sans reflet (repli sur l'environnement) et traînées
+  verticales. Le Hi-Z a deux itérations par pas (`ssrHiZIterations`) : longer une silhouette coûte une descente et un saut par texel.
+- **Épaisseur.** `SsrHit::penetration` (profondeur du rayon derrière la surface vue au point touché) ; la confiance s'éteint de la
+  moitié de `thickness` à `thickness` (`ssrThicknessFade`) : au bord d'une silhouette, le reflet passe en douceur au repli (IBL ou
+  sonde de reflet) au lieu de montrer les marches des pixels de la profondeur. La marche linéaire mesure la pénétration après sa
+  dichotomie et continue au-delà de l'épaisseur.
+- **Cône du reflet.** La couleur touchée est lue en bilinéaire (avant : le texel le plus proche, d'où l'aspect pixelisé d'un reflet
+  agrandi) et moyennée sur neuf lectures fixes dans un cône de rayon rugosité² × longueur du rayon à l'écran (`ssrConeRadius`, au plus
+  8 pixels) : sans bruit ni historique, même image d'une image à l'autre.
+- **Vers la caméra.** Un rayon qui revient vers la caméra (z de vue de 0,25 à 0,75) s'éteint (`ssrTowardCameraFade`) : il ne
+  toucherait que l'arrière des objets.
+
+Ce qui reste une limite du SSR : le dessous de la sphère posée (invisible de la caméra) ne peut pas se refléter ; à sa place, les
+rayons retombent sur la sonde de reflet ou touchent ce qui est derrière (G1298).
+
+Limites (G916 à G921, G1298 à G1300) : seul ce qui est à l'écran est reflété ; le flou selon la rugosité est un cône de lectures, pas
+une pyramide de couleurs filtrée (G917, G1300) ; objets instanciés et GPU reflétés et réfléchissants depuis M10 bis L10 (ils écrivent les AOV ; l'API simple les dessine encore un par un avec les réflexions, G918) ; matériau `mesh.frag` sans IBL dans une
 scène avec IBL : son reflet d'environnement est retiré à tort là où un objet est trouvé ; pas d'historique temporel (scintillement
 possible en mouvement) ; Metal non fait.
 
@@ -491,7 +520,9 @@ violation de mobilité dans `ShadowFeature` (ses ombres sont redessinées quand 
 
 Deux `PostEffect` (`camera_effects.hpp`, `src/renderer/post/depth_of_field.cpp` et `motion_blur.cpp`, shaders
 `shaders/rhi/post/camera_effects_common.glsl`, `dof_*.frag`, `motion_blur_*.frag`), **éteints par défaut** : éteints, aucune
-passe, image identique au pixel près (test « disabled camera effects… »). Pas encore d'API simple ni d'option de la démo (G1033).
+passe, image identique au pixel près (test « disabled camera effects… »). Application : `Application::setDepthOfField`,
+`setMotionBlur` (option `--dof D,N[,F]`, `--motion-blur S`) ; API simple : `Game::setDepthOfField`, `setMotionBlur` ; démo :
+`--dof`, `--motion-blur` (REN-20, A162 point 10, `tests/app/simple_camera_effects_tests.cpp`).
 
 | En-tête | Rôle |
 | --- | --- |
@@ -539,7 +570,7 @@ camera->motionBlur->setEnabled(true);                      // shutter 0,5 : obtu
 Coût GPU (cas « REN-20a GPU cost », 960 × 540, minuteries GPU du graphe, Intel Arc **partagé avec d'autres lots**, indicatif) :
 voir `docs/STATUS.md` (section M10 bis L2). Limites (G1030 à G1034) : objets instanciés et GPU sans vecteur de mouvement (G169,
 traité au lot L10 ; restent les foules, G1140), ciel sans flou de caméra, transparents hors de la profondeur, bokeh circulaire sans forme ni points lumineux
-étalés, pas d'API simple ni d'option de la démo.
+étalés.
 
 ### Résolution dynamique (M10 bis L4 : REN-20b, noyau)
 
@@ -585,7 +616,9 @@ Tests : `tests/renderer/dynamic_resolution_tests.cpp` (suite CPU `renderer/dynam
 convergence vers le budget, aucune oscillation avec un bruit fixé par graine, pas bornés, hystérésis, refroidissement ; suite
 `renderer/dynamic-resolution/gpu`, OpenGL et Vulkan, validation à 0 : demi-taille puis agrandissement bilinéaire, échelle 1
 identique à l'octet, minuteries GPU qui pilotent l'échelle, cible et graphe gardés à échelle stable, coût). Limites : G1050 à
-G1054 (FSR1, viewport réduit, historique du TAA repris, pas d'API simple ni d'option de la démo, Metal non vérifié).
+G1054 (FSR1, viewport réduit, historique du TAA repris, Metal non vérifié). Application : `Application::setDynamicResolution`
+(option `--dynamic-resolution MS`) ; API simple : `Game::setDynamicResolution(targetFrameMs, minScale)` ; démo :
+`--dynamic-resolution MS` (REN-20, A162 point 10).
 
 ### FSR1 (M10 bis L4b : REN-20b)
 
@@ -665,7 +698,8 @@ renderer->resetTemporalHistory();                   // coupure de caméra
 Tests : `tests/renderer/taau_tests.cpp` (suite CPU `renderer/taau` : longueur du jitter, décalage, poids, réglages refusés ;
 suite `renderer/taau/gpu`, OpenGL et Vulkan, validation à 0 : jitter selon l'échelle et exécution à l'échelle 1, règle 2,
 historique gardé aux changements d'échelle, convergence vers une référence suréchantillonnée, accord des backends, rejet par
-écrêtage et par le mouvement, coût en 1080p). Démo : `--upscale bilinear|fsr1|taau`, `--render-scale S`. Limites : G1115 à G1119.
+écrêtage et par le mouvement, coût en 1080p). Démo : `--upscale bilinear|fsr1|taau`, `--render-scale S`. Application : `Application::setUpscaler` (mêmes options) ; API
+simple : `Game::setUpscaler(Upscaler::Bilinear|Fsr1|Taau, renderScale)` (REN-20, A162 point 10). Limites : G1116 à G1119.
 
 ### UV2 des lightmaps (M10 L7c-1 : REN-16, A138)
 
@@ -1195,7 +1229,7 @@ Limites : foules sans AOV (G1140), ni lightmap ni capture de GI pour les instanc
 | --- | --- |
 | `shadows.hpp` | sans GPU : `LightMobility`, `ShadowMode`, `CasterMobility`, `resolveShadowBehavior` (tableau ci-dessous), `cascadeSplits` (schéma pratique), `cameraShapeFrom` (forme de la caméra depuis `FrameData`, jitter ignoré), `fitCascade` (sphère de rayon constant + ancrage sur la grille de texels), `fitSpot`, `fitSphere`, `fitSphereFromPoint` (M10 L8 : ombre dédiée sous une lumière locale), faces d'ombre omnidirectionnelle (REN-09 : `pointFaceBasis`, `pointShadowFace`, `pointShadowTanHalf`, `fitPointFace`, `pointFaceNdc`, `pointShadowFacesForCone`), pénombre variable (M10 L4 : `pcssPerspectivePenumbra`, `pcssPerspectiveBlocker`, `pcssOrthoPenumbra`, `pcssOrthoHeight`, M10 L4b : `pcssPerspectiveLinearDepth`, `pcssAverageBlockerDepth` ; `pcssFilterRadius`, `vogelDiskSample`, `pointShadowGuardTexels`, `pointShadowGuardOf`, `pointShadowKernelBound`), cache des cascades (M10 bis L11 : `TileRect`, `cascadeCacheOffset`, `lightRegionView`, `cascadeCacheCell`, `cascadeCacheStrips`, `cascadeStripView`, `cascadeCacheDepthBias`, `cascadeCacheCopyDepth`), `atlasTileMatrix`, `ShadowAtlasAllocator` (tuiles carrées en puissances de deux, « buddy », déterministe), `ShadowHash` (FNV-1a) |
 | `shadow_feature.hpp` | `ShadowFeature` (plugin `RenderFeature` « shadows ») : `setLights`, `setLightParams` (priorité, résolution, plans et fondu d'un projecteur ou d'une ponctuelle), `ShadowSettings` (taille d'atlas, cascades, portée, amortissement, budget, PCF, biais, `pointResolution`, `maxPointShadows`, PCSS : `softShadows`, `softSamples`, `softSearchSamples`, `softMaxRadius`, `softRotate` ; M10 bis L11 : `cascadeBlend`, `cascadeCacheTexels`, `contactShadows`, `contactLength`, `contactSteps`, `contactThickness`), `shaderDefines()` (`OROSMO_CONTACT_SHADOWS`), `LightShadowParams::sourceRadius` / `sourceAngle` et `pcssSourceRadius` (taille de la source, noms d'Unreal), casters `addMeshCaster(mesh, boîte, mobilité)`, `addObjectCasters(ObjectSet, InstanceRenderer, mobilité)` et **M10 L8c** `addSourceCaster(source, mobilité)` + `setSourceItems` (casters dessinés par leur propriétaire, `shadow_caster_source.hpp` : `ShadowCasterSource`, `ShadowSourceItem`, `shadowCasterState()` ; une foule, `anim::CrowdRenderer`), `receiverGroup` / `appendReceiverBindings`, `receiverProgram` / `instancedReceiverProgram`, `stats`, `lightStatus`, `gpuData`. **API-26** : programmes récepteurs partagés (une table par (définitions, instancié) : une forme ombrée de plus ne compile plus de programme ni de pipeline, `receiverVariantCount`) ; `prepareCasterPipelines(mesh)` (préchauffage des pipelines d'ombre, seul et instancié) |
-| `shaders/rhi/shadow_receiver.glsl` | `orosmoLightShadow(index, position, normale, vers la lumière, œil)` : rend 1 d'emblée si le dessin ne reçoit pas d'ombre (entrée `flat` `shadowFlags`, emplacement 9, déclarée par `shadow_flags.glsl`, inclus aussi par `mesh.frag`, `mesh_pbr.frag` et `debug_view.frag`, bit 0 : `Mesh::setReceivesShadows(false)` ou `setReceivesShadows(GpuInstance&, false)`, API-24) ; choix de la cascade (la plus fine qui contient le point, PCF compris), décalage normal, biais de pente en mètres, `shadowPcf` (REN-22), fondu ; projecteurs : profondeur recalculée depuis la distance ; ponctuelles et projecteurs larges (REN-09) : `orosmoPointShadow`, face du cube par l'axe dominant (`orosmoCubeFace`). Groupe 1, bindings 6 (atlas, échantillonneur de comparaison) et 7 (`ShadowGpuData`, std140, vérifié par `static_assert`) |
+| `shaders/rhi/shadow_receiver.glsl` | `orosmoLightShadow(index, position, normale, vers la lumière, œil)` : rend 1 d'emblée si le dessin ne reçoit pas d'ombre (entrée `flat` `shadowFlags`, emplacement 9, déclarée par `shadow_flags.glsl`, inclus aussi par `mesh.frag`, `mesh_pbr.frag` et `debug_view.frag`, bit 0 : `Mesh::setReceivesShadows(false)` ou `setReceivesShadows(GpuInstance&, false)`, API-24) ; choix de la cascade (la plus fine qui contient le point, PCF compris), décalage normal, biais de pente en mètres, `shadowPcf` (REN-22), fondu ; projecteurs : profondeur recalculée depuis la distance ; ponctuelles et projecteurs larges (REN-09) : `orosmoPointShadow`, face du cube par l'axe dominant (`orosmoCubeFace`) ; debug « cascades » (M10 bis G1043, macro `OROSMO_CASCADE_DEBUG`) : `orosmoDebugCascade` (index de la première cascade qui contient le point, repli sur l'image des casters mobiles ; -1 sinon) et `orosmoCascadeDebugColor` (rouge, vert, bleu, jaune, puis cycle), lus par `mesh.frag` pour la vue de debug `cascades`. Groupe 1, bindings 6 (atlas, échantillonneur de comparaison) et 7 (`ShadowGpuData`, std140, vérifié par `static_assert`) |
 | `shaders/rhi/shadow_caster*.vert`, `shadow_caster.frag`, `shadow_tile.*` | casters (maillage : clip × modèle en push constants ; instancié : `GpuInstance` aux emplacements 8 à 11) ; effacement et recopie d'une tuile (le RHI n'a pas de copie de texture à texture : `gl_FragDepth`) |
 
 **Ombres dédiées et deux résolutions (API, lot 14).** `ShadowFeature::setCasterDedicated(caster, groupe, centre, rayon)` : les
@@ -1479,8 +1513,9 @@ débordements (et la variante de debug les peint en magenta). Au-delà d'un budg
 
 **Debug « lumières par cluster ».** Côté GPU : variante `forwardPlusDefines(true)` (`OROSMO_CLUSTER_DEBUG`) qui peint chaque fragment
 selon le nombre de lumières de son cluster (bleu foncé : aucune ; bleu -> vert -> jaune -> rouge jusqu'au budget ; magenta :
-débordement). Côté CPU (lecture synchrone) : `readClusterLightCounts()` (un nombre par cluster c = x + X (y + Y z)),
-`readClusterLights(c)`, `readClusterStats()`.
+débordement) ; c'est aussi la vue de debug `clusters` (`DebugView::kClusters`, M10 bis G1043 : la macro est ajoutée à
+`SceneRenderer::shaderDefines()` tant que la vue est active ; sans forward+, image inchangée). Côté CPU (lecture synchrone) :
+`readClusterLightCounts()` (un nombre par cluster c = x + X (y + Y z)), `readClusterLights(c)`, `readClusterStats()`.
 
 Démo : `apps/demo/bin/release/main --headless --lighting forwardplus --lights 1000` (défaut `--lighting forward`, sans lumière
 ponctuelle : captures de référence inchangées) ; `--lights N` place N ponctuelles déterministes (spirale de Fibonacci, hachage entier).
@@ -1638,7 +1673,7 @@ R2D-06 (`scene_view.hpp`) : `SceneView` = un `SceneRenderer` + une `Camera` + un
 options, draw)` la rend. `ViewsFeature::place(vue, ViewRect)` compose des vues dans des zones de la sortie (écran partagé, incrustation,
 passe `views`). Vue 3D dans l'interface : `CanvasRenderer::registerExternalImage(id, texture, sampler)` associe une `AtlasImage` sans pixels
 (`newAtlasId`) à une texture du GPU, affichée par `ImageView` / `DrawImage` (le chemin de texture existant de l'UI). Les vues se rendent
-avant l'`endFrame` de l'image principale. Tests : `tests/renderer/mixed_2d3d_tests.cpp`. Démo : `--scene mixed` (`apps/demo/src/Scene/mixed_scene.*`).
+avant l'`endFrame` de l'image principale. Tests : `tests/renderer/mixed_2d3d_tests.cpp`. Démo : `--scene mixed` (`apps/demo/src/scene/mixed_scene.*`).
 Limites : le pixel parfait est sans effet avec une matrice 3D ; la copie de la sortie d'une vue vers une autre fenêtre n'est pas faite.
 
 ## Limites connues

@@ -4,7 +4,7 @@
 // ponctuelle par lanterne. Aucun plugin de rendu en plus : tout passe par SceneRenderer::drawMesh.
 #pragma once
 
-#include "Scene/valley_layout.hpp"
+#include "scene/valley_layout.hpp"
 
 #include <orosmo/core/error.hpp>
 #include <orosmo/renderer/light.hpp>

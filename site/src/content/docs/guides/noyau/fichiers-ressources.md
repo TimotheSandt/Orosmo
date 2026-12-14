@@ -147,7 +147,7 @@ while (running)
 }
 ```
 
-Réglages repris de la démo ([`apps/demo/src/Game/Game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/Game/Game.cpp)).
+Réglages repris de la démo ([`apps/demo/src/demo_game/game.cpp`](https://github.com/TimotheSandt/Orosmo/blob/dev/apps/demo/src/demo_game/game.cpp)).
 
 | Membre | Défaut | Effet |
 | --- | --- | --- |

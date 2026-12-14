@@ -4,6 +4,7 @@
 
 #include <orosmo/core/error.hpp>
 #include <orosmo/renderer/antialiasing.hpp>
+#include <orosmo/renderer/camera_effects.hpp>
 #include <orosmo/renderer/debug_view.hpp>
 #include <orosmo/renderer/frame_pacing.hpp>
 #include <orosmo/renderer/lightmap_settings.hpp>
@@ -81,7 +82,7 @@ enum class SceneLandscape : std::uint8_t
 };
 
 // --scene lighting (M10 L9) : effets de l'éclairage avancé montrés par la scène, chacun allumé par défaut et éteint seul par son
-// option (on|off) : même caméra, mêmes objets, captures avec et sans comparables (`Scene/lighting_scene.hpp`).
+// option (on|off) : même caméra, mêmes objets, captures avec et sans comparables (`scene/lighting_scene.hpp`).
 struct LightingEffects
 {
     bool pointShadows = true;       // L1 --point-shadows : la lampe ponctuelle projette ses ombres (six faces)
@@ -182,7 +183,8 @@ struct LaunchOptions
     // --gpu-driven off|on (REN-29) : les objets de --instances passent par le culling GPU (scène GPU persistante, multi-draw
     // indirect, occlusion Hi-Z). off (défaut) : culling CPU, captures de référence inchangées. Repli sur le CPU sans compute.
     bool gpuDriven = false;
-    // --debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2 (REN-35 ; uv2 : M10 L7c-1). none (défaut) : image et cibles inchangées.
+    // --debug-view none|normals|albedo|overdraw|lod|wireframe|motion|uv2|cascades|clusters (REN-35 ; uv2 : M10 L7c-1 ; cascades et
+    // clusters : M10 bis, G1043). none (défaut) : image et cibles inchangées.
     orosmo::renderer::DebugView debugView = orosmo::renderer::DebugView::kNone;
     // --freeze-frustum (REN-35) : fige le frustum de culling des objets instanciés dès la première image et le dessine.
     bool freezeFrustum = false;
@@ -208,6 +210,13 @@ struct LaunchOptions
     UpscaleChoice upscale = UpscaleChoice::kBilinear;
     // --render-scale S (0,25 à 1) : échelle de rendu de la scène au démarrage, comme le menu de la scène. Absent : celle du menu (1).
     std::optional<float> renderScale;
+    // --dof D,N[,F] (REN-20, A162 point 10) : profondeur de champ, mise au point D (m), ouverture N (f-stop, 0,7 à 32), focale F (mm,
+    // 1 à 1000 ; absente : déduite du champ de vision). Absente (défaut) : aucun effet, captures de référence inchangées.
+    std::optional<orosmo::renderer::DepthOfFieldSettings> depthOfField;
+    // --motion-blur S (REN-20) : flou de mouvement, intensité S (fraction de l'obturateur, 0 à 1). Absent (défaut) : aucun effet.
+    std::optional<float> motionBlur;
+    // --dynamic-resolution MS (REN-20) : résolution dynamique, budget GPU d'une image (ms). Absent (défaut) : échelle du menu.
+    std::optional<float> dynamicResolution;
     LightingMode lighting = LightingMode::kForward;
     // --lights N (REN-04/05) : N lumières ponctuelles déterministes au-dessus de la cour, en plus du soleil. 0 (défaut) : aucune.
     std::uint32_t pointLights = 0;
@@ -220,7 +229,7 @@ struct LaunchOptions
     // --scene valley | valley-dusk (M15) : paysage low poly généré par le code à la place de la cour (Fig. 2 et 3 de la vitrine),
     // en plein jour ou au crépuscule.
     SceneLandscape landscape = SceneLandscape::kNone;
-    // --scene lighting (M10 L9) : la scène de l'éclairage avancé (API simple, `Scene/lighting_scene.hpp`) à la place de la cour.
+    // --scene lighting (M10 L9) : la scène de l'éclairage avancé (API simple, `scene/lighting_scene.hpp`) à la place de la cour.
     // Lit --api, --strict-backend, --headless, --size, --vsync, --capture, --capture-frames, --gpu-timings, --shadow-quality,
     // --soft-shadows et les options de `lighting` ; refuse celles qui changeraient la cour (--instances, --post...).
     bool lightingScene = false;

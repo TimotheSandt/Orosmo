@@ -741,6 +741,60 @@ TEST_SUITE("renderer/shadows-gpu")
         }
     }
 
+    TEST_CASE("REN-35 (G1043): cascade debug view tints each pixel with the color of the shadow cascade that shades it")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            rd::ShadowSettings settings = ShadowScene::smallSettings();
+            settings.cascadeCount = 2;
+            // Coupure des cascades à ~6,5 m (cascadeSplits, lambda 0,75) : la tuile de la cascade 0 (sphère englobante de la
+            // tranche projetée le long de la lumière verticale) couvre le sol jusqu'à z ≈ -0,8 ; les deux patchs sont de part
+            // et d'autre de ce bord, chacun bien à l'intérieur (2,8 m) ou à l'extérieur (5,2 m) de sa cascade.
+            settings.maxDistance = 40.0f;
+            ShadowScene scene(backend, settings);
+            REQUIRE(scene.gpu.device);
+            REQUIRE(scene.shadows->addMeshCaster(scene.caster, {{-6, 2, -2}, {-2, 2, 2}}, rd::CasterMobility::kStatic).has_value());
+            scene.sun(rd::LightMobility::kDynamic, rd::ShadowMode::kDynamic);
+            // Caméra en perspective au-dessus du sol : (0, 0, 2) à ~9,9 m, (0, 0, -6) à ~16,6 m.
+            scene.camera.setPosition({0.0f, 7.0f, 9.0f});
+            scene.camera.setOrientation(glm::normalize(glm::vec3(0.0f, -7.0f, -9.0f)));
+            scene.camera.setPerspective();
+            auto program = scene.shadows->receiverProgramWith({{"OROSMO_CASCADE_DEBUG", "1"}});
+            REQUIRE(program.has_value());
+
+            // Pixel de l'image (32 x 32) d'un point du sol, d'après les matrices de la dernière image.
+            const auto pixelOf = [&](const glm::vec3 &world)
+            {
+                const glm::vec4 clip = scene.renderer->frameData().viewProj * glm::vec4(world, 1.0f);
+                const glm::vec2 ndc = glm::vec2(clip) / clip.w;
+                return std::pair<int, int>{static_cast<int>((ndc.x * 0.5f + 0.5f) * kSize), static_cast<int>((0.5f - ndc.y * 0.5f) * kSize)};
+            };
+            // Référence : programme ordinaire (sans la macro) et vue kNone — l'image ne doit rien montrer de plus.
+            scene.frame();
+            const auto [nx, ny] = pixelOf({0.0f, 0.0f, 2.0f});
+            const auto [fx, fy] = pixelOf({0.0f, 0.0f, -6.0f});
+            const auto baseNear = rgba(scene.gpu.pixel(scene.out, nx, ny));
+            CHECK(std::abs(static_cast<int>(baseNear[0]) - static_cast<int>(baseNear[1])) <= 2); // sans vue : gris, aucune teinte
+
+            scene.ground.setProgram(*program);
+            REQUIRE(scene.renderer->setDebugView(rd::DebugView::kCascades).has_value());
+            scene.frame();
+            const auto nearPx = rgba(scene.gpu.pixel(scene.out, nx, ny));
+            const auto farPx = rgba(scene.gpu.pixel(scene.out, fx, fy));
+            // Cascade 0 : rouge ; cascade 1 : vert (couleurs fixes de orosmoCascadeDebugColor), en mélange 50 % sur l'image.
+            CHECK(nearPx[0] > nearPx[1] + 30);
+            CHECK(nearPx[0] > nearPx[2] + 30);
+            CHECK(farPx[1] > farPx[0] + 30);
+            CHECK(farPx[1] > farPx[2] + 30);
+
+            scene.ground.setProgram(scene.shadows->receiverProgram());
+            REQUIRE(scene.renderer->setDebugView(rd::DebugView::kNone).has_value());
+            scene.frame();
+            CHECK(rgba(scene.gpu.pixel(scene.out, nx, ny)) == baseNear); // vue éteinte : image de référence
+            scene.gpu.expectNoValidationErrors();
+        }
+    }
+
     TEST_CASE("ShadowFeature cache: nothing redrawn when nothing moves; a movable caster redraws over the cached static geometry (REN-08)")
     {
         FOR_EACH_BACKEND(backend)

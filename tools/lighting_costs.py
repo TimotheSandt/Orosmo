@@ -11,7 +11,7 @@ donne ce nom à la démo (`DEMO_NAME`, passé en `PROJECT_NAME` ; `apps/demo/con
 Pour chaque backend et chaque configuration (tout allumé, puis un effet éteint à la fois ; avec `--baked`, l'éclairage précalculé
 à la place des sondes, cuit une fois avant par `--bake-lighting`), la démo tourne `runs` fois sans fenêtre, `--gpu-timings on`, et
 écrit le temps GPU de chaque passe du graphe sur la seconde moitié des images, médiane et 10e centile
-(`Perf: pass <nom> gpuMedianMs=<ms> gpuLowMs=<ms>`, apps/demo/src/Scene/lighting_scene.cpp). Une exécution dont les passes
+(`Perf: pass <nom> gpuMedianMs=<ms> gpuLowMs=<ms>`, apps/demo/src/scene/lighting_scene.cpp). Une exécution dont les passes
 sont mesurées sur le CPU (`Perf: pass timers source=cpu` : périphérique sans horodatages) est refusée : le rapport ne compare
 que des temps GPU. Les exécutions sont entrelacées
 (une de chaque configuration, puis on recommence) ; le script garde la médiane des exécutions et écrit, pour le 10e centile
