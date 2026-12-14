@@ -298,7 +298,8 @@ programmes compilés avec les définitions de la scène (`renderer.shaderDefines
 global, ombres de contact, sorties auxiliaires). Un programme imposé par `setProgram` garde les définitions de sa compilation :
 compilé avec `OROSMO_GI`, il lit la liaison 8 du groupe 0, que l'éclairage global éteint ne fournit plus, et le dessin est refusé.
 Avec l'`Application`, `app.followSceneDefines(maillage)` s'en charge : avant chaque image dont les définitions ont changé, le
-maillage reçoit les variantes réceptrices des définitions courantes (les formes de l'API simple y sont inscrites d'office).
+maillage reçoit les variantes réceptrices des définitions courantes (les formes de l'API simple y sont inscrites d'office). Seul
+le programme que l'application a posé est remplacé : un programme que vous posez ensuite vous-même (`setProgram`) est gardé.
 
 **Cache qui suit la caméra.** Avant, le cache d'une cascade était redessiné dès que la caméra bougeait d'un texel. Maintenant, pour une
 lumière en mode `kCached`, le cache est recopié avec un décalage entier tant que la caméra reste dans une cellule de

@@ -84,7 +84,8 @@ OpenGL 4.3 n'en garantit que 8 emplacements, la limite réelle est `Capabilities
 crée même si elle est inférieure à 24).
 
 **Liaisons fournies (G1296).** Un dessin ou un calcul dont le programme lit une liaison qu'aucun groupe lié ne fournit est refusé
-par l'encodeur, sur les deux backends, avec le même message (`bind group: the pipeline needs a binding the group does not provide`) :
+par l'encodeur, sur les deux backends, avec les mêmes messages (`bind group: the pipeline needs a binding the group does not provide
+(bind group <nom du groupe>, binding <n>)`, ou `the pipeline uses group <g> but no bind group is set there`) :
 Vulkan le voit en écrivant l'ensemble de descripteurs (réflexion SPIR-V) ; OpenGL relève à l'édition de liens les emplacements
 plats que le programme lit (`PipelineRes::reads` : blocs uniformes et de stockage, textures et images ACTIFS, push constants
 exclus), note à chaque `setBindGroup` ceux que le groupe lié à cette place fournit, et vérifie avant `draw*` et `dispatch*`. Sans
