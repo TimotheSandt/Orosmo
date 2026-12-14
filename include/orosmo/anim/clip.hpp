@@ -7,6 +7,7 @@
 #include "orosmo/assets/model.hpp"
 #include "orosmo/core/error.hpp"
 
+#include <span>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,17 @@ class Clip
     const std::string &name() const noexcept { return data_.name; }
     float duration() const noexcept { return data_.duration; }
     std::size_t nodeCount() const noexcept { return nodeCount_; }
+    const assets::AnimationData &data() const noexcept { return data_; }
+
+    // ANIM-07 (niveaux de détail d'un modèle animé) : le même clip pour un autre modèle. `nodes[i]` est le nœud de l'autre modèle
+    // qui reçoit les pistes du nœud `i` de celui-ci (-1 : pistes retirées, os absent du niveau réduit) ; `nodeCount` : nœuds de
+    // l'autre modèle. Même nom, même durée, mêmes événements. kInvalidArgument : `nodes` n'a pas `nodeCount()` valeurs, ou vise
+    // un nœud hors de `nodeCount`.
+    core::Result<Clip> remapped(std::span<const int> nodes, std::size_t nodeCount) const;
+    // ANIM-07 : le même clip étiré (ou resserré) à `duration` secondes : temps des clés et des événements multipliés par
+    // duration / duration(), tangentes CUBICSPLINE divisées d'autant (même courbe, parcourue plus vite ou plus lentement). Une durée
+    // nulle (avant ou après) ou non finie : le clip tel quel.
+    Clip stretched(float duration) const;
 
     // Événement au temps `time` (borné à [0, duration]) ; gardés triés par temps.
     void addEvent(float time, std::string name);

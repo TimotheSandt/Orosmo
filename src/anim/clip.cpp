@@ -93,6 +93,75 @@ core::Result<Clip> Clip::fromData(assets::AnimationData data, std::size_t nodeCo
     return clip;
 }
 
+core::Result<Clip> Clip::remapped(std::span<const int> nodes, std::size_t nodeCount) const
+{
+    if (nodes.size() != nodeCount_)
+    {
+        return makeError(ErrorCode::kInvalidArgument, "Clip::remapped: expected " + std::to_string(nodeCount_) + " nodes, got " +
+                                                          std::to_string(nodes.size()));
+    }
+    assets::AnimationData data;
+    data.name = data_.name;
+    data.duration = data_.duration; // la durée du clip, même si ses dernières clés visaient un os retiré
+    for (const assets::AnimationChannel &ch : data_.channels)
+    {
+        const int to = nodes[static_cast<std::size_t>(ch.node)];
+        if (to < 0)
+        {
+            continue;
+        }
+        if (static_cast<std::size_t>(to) >= nodeCount)
+        {
+            return makeError(ErrorCode::kInvalidArgument, "Clip::remapped: node " + std::to_string(to) + " of " + std::to_string(nodeCount));
+        }
+        assets::AnimationChannel moved = ch;
+        moved.node = to;
+        data.channels.push_back(std::move(moved));
+    }
+    auto out = fromData(std::move(data), nodeCount);
+    if (out)
+    {
+        out->events_ = events_;
+    }
+    return out;
+}
+
+Clip Clip::stretched(float duration) const
+{
+    Clip out = *this;
+    if (!std::isfinite(duration) || !(duration > 0.0f) || !(data_.duration > 0.0f) || duration == data_.duration)
+    {
+        return out;
+    }
+    const float factor = duration / data_.duration;
+    for (assets::AnimationChannel &ch : out.data_.channels)
+    {
+        for (float &t : ch.times)
+        {
+            t *= factor;
+        }
+        if (ch.interpolation == assets::Interpolation::kCubicSpline)
+        {
+            // Tangentes d'entrée et de sortie (groupes 0 et 2 de chaque clé) : dérivées par seconde, divisées par le facteur.
+            const std::size_t n = ch.componentCount;
+            for (std::size_t k = 0; k < ch.times.size(); ++k)
+            {
+                for (std::size_t c = 0; c < n; ++c)
+                {
+                    ch.values[k * 3 * n + c] /= factor;
+                    ch.values[(k * 3 + 2) * n + c] /= factor;
+                }
+            }
+        }
+    }
+    out.data_.duration = duration;
+    for (AnimationEvent &e : out.events_)
+    {
+        e.time = std::min(e.time * factor, duration);
+    }
+    return out;
+}
+
 void Clip::addEvent(float time, std::string name)
 {
     AnimationEvent e{std::clamp(time, 0.0f, data_.duration), std::move(name)};

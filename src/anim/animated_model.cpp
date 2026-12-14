@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <unordered_map>
 #include <utility>
 
 namespace orosmo::anim
@@ -400,6 +401,175 @@ core::Result<> AnimatedModel::followPlayer(const AnimatedModel &other)
     // Un clip bouclé plus court reprend à la même phase (`update` enroule) ; un clip joué une fois tient sa dernière pose.
     currentTime_ = options.loop == LoopMode::kLoop ? time : std::min(time, clips_[static_cast<std::size_t>(clip)].duration());
     return update(0.0f);
+}
+
+core::Result<LevelClips> AnimatedModel::useClipsOf(const AnimatedModel &base)
+{
+    LevelClips done;
+    std::vector<const Clip *> missing; // clips de `base` que ce modèle n'a pas (cas a)
+    for (std::size_t c = 0; c < base.clips_.size(); ++c)
+    {
+        const Clip &clip = base.clips_[c];
+        if (clipIndex(clip.name()) < 0 && base.clipIndex(clip.name()) == static_cast<int>(c)) // un nom : le premier clip, comme `play`
+        {
+            missing.push_back(&clip);
+        }
+    }
+
+    // Cas (a) : nœuds de `base` -> nœuds de ce modèle, par noms (le premier de chaque nom ; un nom vide ne s'apparie pas).
+    std::vector<int> nodeMap(base.model_.nodes.size(), -1);
+    std::vector<Clip> shared;
+    std::string problem;
+    if (!missing.empty())
+    {
+        const auto byName = [](const assets::Model &model) {
+            std::unordered_map<std::string, int> out;
+            for (std::size_t n = 0; n < model.nodes.size(); ++n)
+            {
+                if (!model.nodes[n].name.empty())
+                {
+                    out.try_emplace(model.nodes[n].name, static_cast<int>(n));
+                }
+            }
+            return out;
+        };
+        const std::unordered_map<std::string, int> mineByName = byName(model_);
+        const std::unordered_map<std::string, int> baseByName = byName(base.model_);
+        const auto firstNamed = [&](const assets::Model &model, const std::string &name) {
+            const auto &names = &model == &model_ ? mineByName : baseByName;
+            const auto found = names.find(name);
+            return found != names.end() ? found->second : -1;
+        };
+        const auto parentName = [](const assets::Model &model, int node) {
+            const int parent = model.nodes[static_cast<std::size_t>(node)].parent;
+            return parent >= 0 ? model.nodes[static_cast<std::size_t>(parent)].name : std::string();
+        };
+        for (std::size_t b = 0; b < base.model_.nodes.size(); ++b)
+        {
+            const int mine = firstNamed(model_, base.model_.nodes[b].name);
+            if (mine >= 0 && firstNamed(base.model_, base.model_.nodes[b].name) == static_cast<int>(b))
+            {
+                nodeMap[b] = mine;
+            }
+        }
+        // Nœuds qui doivent suivre `base` : les os des peaux de ce modèle, et ceux qui recevront des pistes.
+        std::vector<char> checked(model_.nodes.size(), 0);
+        for (const assets::SkinData &skin : model_.skins)
+        {
+            for (const int joint : skin.joints)
+            {
+                if (joint >= 0 && static_cast<std::size_t>(joint) < checked.size())
+                {
+                    checked[static_cast<std::size_t>(joint)] = 1;
+                }
+            }
+        }
+        std::size_t landed = 0;
+        for (const Clip *clip : missing)
+        {
+            for (const assets::AnimationChannel &ch : clip->data().channels)
+            {
+                if (const int to = nodeMap[static_cast<std::size_t>(ch.node)]; to >= 0)
+                {
+                    checked[static_cast<std::size_t>(to)] = 1;
+                    ++landed;
+                }
+            }
+        }
+        std::vector<std::string> absent;
+        std::vector<std::string> moved;
+        for (std::size_t n = 0; n < model_.nodes.size(); ++n)
+        {
+            if (checked[n] == 0)
+            {
+                continue;
+            }
+            const std::string &name = model_.nodes[n].name;
+            const int other = firstNamed(base.model_, name);
+            if (other < 0)
+            {
+                absent.push_back(name.empty() ? "(node " + std::to_string(n) + ", no name)" : "'" + name + "'");
+                continue;
+            }
+            const std::string here = parentName(model_, static_cast<int>(n));
+            const std::string there = parentName(base.model_, other);
+            if (here != there)
+            {
+                moved.push_back("'" + name + "' hangs from " + (here.empty() ? std::string("nothing") : "'" + here + "'") + " here, from " +
+                                (there.empty() ? std::string("nothing") : "'" + there + "'") + " in the model");
+            }
+        }
+        const auto listed = [](const std::vector<std::string> &items) {
+            std::string out;
+            for (std::size_t i = 0; i < items.size() && i < 8; ++i)
+            {
+                out += (i == 0 ? "" : ", ") + items[i];
+            }
+            if (items.size() > 8)
+            {
+                out += " and " + std::to_string(items.size() - 8) + " more";
+            }
+            return out;
+        };
+        if (!absent.empty())
+        {
+            problem = "bones missing from the model: " + listed(absent);
+        }
+        if (!moved.empty())
+        {
+            problem += (problem.empty() ? "" : "; ") + listed(moved);
+        }
+        if (problem.empty() && landed == 0)
+        {
+            problem = "no node of the same name as those the clips animate";
+        }
+        if (problem.empty())
+        {
+            for (const Clip *clip : missing)
+            {
+                auto made = clip->remapped(nodeMap, model_.nodes.size());
+                if (!made)
+                {
+                    return makeError(made.error().code, "AnimatedModel::useClipsOf: clip '" + clip->name() + "': " + made.error().message);
+                }
+                shared.push_back(std::move(*made));
+            }
+        }
+        else
+        {
+            std::vector<std::string> names;
+            for (const Clip *clip : missing)
+            {
+                names.push_back("'" + clip->name() + "'");
+            }
+            return makeError(ErrorCode::kInvalidArgument, "AnimatedModel::useClipsOf: the level has neither the clips " + listed(names) +
+                                                              " of the model nor a skeleton that can play them (" + problem + ")");
+        }
+    }
+
+    // Cas (b) : ses clips aux noms de ceux de `base`, à la même durée. Les indices ne changent pas (la pile de couches les garde).
+    for (std::size_t c = 0; c < base.clips_.size(); ++c)
+    {
+        const Clip &clip = base.clips_[c];
+        const int index = clipIndex(clip.name());
+        if (index < 0 || base.clipIndex(clip.name()) != static_cast<int>(c))
+        {
+            continue;
+        }
+        ++done.own;
+        Clip &own = clips_[static_cast<std::size_t>(index)];
+        if (&own != &clip && own.duration() != clip.duration() && own.duration() > 0.0f && clip.duration() > 0.0f)
+        {
+            own = own.stretched(clip.duration());
+            ++done.stretched;
+        }
+    }
+    done.shared = shared.size();
+    for (Clip &clip : shared)
+    {
+        clips_.push_back(std::move(clip));
+    }
+    return done;
 }
 
 core::Result<> AnimatedModel::update(float dt)

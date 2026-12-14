@@ -22,6 +22,9 @@
 // API-39 (lot 2) : des couches par-dessus le clip du corps entier (couche 0) : `playLayer(n, clip, fondu, options)` (n >= 1 :
 // remplacement ou additif, poids, masque d'os ; `LayerStack`), `stopLayer`, lectures par couche ; `stop` les arrête toutes et
 // `playback` / `setPlayback` les portent (une couche dont ce modèle n'a pas le clip reste inerte, gardée par son nom).
+// ANIM-07 : niveaux de détail d'un modèle animé. `useClipsOf(base)` donne à un niveau réduit chaque clip de `base` par son nom et
+// à la même durée (ses propres clips étirés, ou ceux de `base` sur un squelette aux mêmes noms d'os) ; le changement de niveau passe
+// alors l'état entier par `playback` / `setPlayback`, au même temps (qui est aussi le même temps normalisé).
 #pragma once
 
 #include "orosmo/anim/clip.hpp"
@@ -70,6 +73,14 @@ struct Playback
     std::vector<LayerPlayback> layers; // API-39 (lot 2) : les couches >= 1, dans l'ordre
 };
 
+// ANIM-07 : ce que `AnimatedModel::useClipsOf` a fait des clips d'un niveau de détail.
+struct LevelClips
+{
+    std::size_t own = 0;       // clips du niveau aux noms de ceux du modèle (cas b : ses propres animations)
+    std::size_t stretched = 0; // parmi eux, ceux d'une autre durée, étirés à celle du clip du modèle
+    std::size_t shared = 0;    // clips du modèle repris par noms d'os (cas a : même animation, squelette compatible)
+};
+
 enum class SkinningPath : std::uint8_t
 {
     kGpu, // compute (SkinnedModel)
@@ -100,6 +111,14 @@ class AnimatedModel
     // Avance le lecteur de `dt` secondes (temps fourni : déterministe) et envoie la pose. Sans clip joué : pose de repos.
     // kInvalidArgument pour un `dt` non fini (comme une vitesse ou une durée de fondu non finie dans `play` / `crossFade`).
     core::Result<> update(float dt);
+    // ANIM-07 : fait de ce modèle un niveau de détail de `base` : il pourra jouer chaque clip de `base`, par son nom, au même temps.
+    // Pour chaque clip de `base` : ce modèle a un clip de ce nom (cas b, ses propres animations) : il le garde, étiré à la durée de
+    // celui de `base` s'il dure autrement (même temps normalisé, même fin) ; sinon (cas a, même animation) le clip de `base` est
+    // repris, ses pistes posées sur les nœuds de mêmes noms (`Clip::remapped`). Le cas (a) demande un squelette compatible : chaque
+    // os (articulation d'une peau) de ce modèle existe dans `base` sous le même nom et pend au même parent (par nom) ; il peut en
+    // avoir moins (pistes des os absents retirées) ; au moins un nœud animé est commun. kInvalidArgument sinon, avec les clips et les
+    // os en cause ; rien ne change alors. À appeler avant de jouer (un clip en cours garde son temps). `base` sans clip : rien.
+    core::Result<LevelClips> useClipsOf(const AnimatedModel &base);
     // Reprend le clip, le temps et la vitesse de `other` (même noms de clips : niveaux de détail d'un même objet), sans fondu.
     // Rien si `other` ne joue rien ou si ce modèle n'a pas ce clip.
     core::Result<> followPlayer(const AnimatedModel &other);
