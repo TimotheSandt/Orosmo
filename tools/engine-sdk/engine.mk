@@ -118,8 +118,9 @@ else ifeq ($(ENGINE_OS),Linux)
     # compiler (clang 19 may use the libstdc++ 13) : 13 or older -> -lstdc++_libbacktrace, 14+ -> -lstdc++exp, nothing with
     # another standard library (libc++ : no <stacktrace>, the Logger records an empty trace). The probe prints « ok <release> »
     # when the preprocessor runs (release empty : not the libstdc++), « fail » when it does not (CXX not found, bad flags...) :
-    # then -lstdc++exp, the previous default (review of #162). The user's CPPFLAGS / CXXFLAGS go to the probe too (empty by
-    # default : same result) : a flag that selects another libstdc++ (--gcc-install-dir, --gcc-toolchain) is seen.
+    # then -lstdc++exp, the previous default (review of #162). The probe sees CXX, CPPFLAGS and CXXFLAGS (empty by default :
+    # same result) : a flag that selects another libstdc++ (--gcc-install-dir, --gcc-toolchain) must be given there (or in
+    # CXX itself) to be seen ; the project's own variables, read after this file, are not, and ENGINE_CXXFLAGS has none.
     _ENG_GLIBCXX_PROBE   := $(shell m=$$($(CXX) $(CPPFLAGS) $(CXXFLAGS) -x c++ -include cstddef -E -dM /dev/null 2>/dev/null) \
                                 && printf 'ok %s\n' "$$(printf '%s\n' "$$m" | sed -n 's/^.define _GLIBCXX_RELEASE \([0-9][0-9]*\).*/\1/p')" \
                                 || echo fail)
