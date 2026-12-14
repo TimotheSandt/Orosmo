@@ -730,8 +730,9 @@ jobs:
 
   # ── Linux clang (M10 bis L21 ; A156 point 1, decision of the author of 2026-12-12) ──────────────────────────────────────
   # Builds with clang under Linux, -Werror like the other jobs: the macOS jobs already compile with clang, but never the code
-  # that only exists on Linux. clang 19 from apt.llvm.org (key checked against its pinned fingerprint): clang 18 of Ubuntu
-  # 24.04 does not see std::expected of libstdc++ (__cpp_concepts 201907). Compiles the demo (debug) and the tests (release,
+  # that only exists on Linux. clang 19 from the Ubuntu 24.04 package (clang-19, noble-updates/universe, 19.1.x; A160 point 7,
+  # decision of the author of 2026-12-13: no third-party repository): clang 18, the default of Ubuntu 24.04, does not see
+  # std::expected of libstdc++ (__cpp_concepts 201907). Compiles the demo (debug) and the tests (release,
   # TEST_ARGS=--no-run=true: nothing is run). Pushes to dev and manual runs only, like macOS x64 (never pull requests: it
   # must not lengthen them) ; not a required check. Blocking since its first green runs (pushes to dev 49107746282 and
   # 49146798009, 2026-12-13; A160 point 6): a failure turns the run red.
@@ -746,8 +747,6 @@ jobs:
       actions: write   # replace this branch's ccache entry
     env:
       LLVM_VERSION: "19"
-      # apt.llvm.org signing key (Sylvestre Ledru, Debian LLVM packages), checked before apt trusts it.
-      LLVM_KEY_FINGERPRINT: 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca  # branch stable, pinned: the branch moves
@@ -764,21 +763,9 @@ jobs:
           restore-keys: cargo-linux-
       - uses: ./.github/actions/linux-deps
 
-      - name: Install clang ${{ env.LLVM_VERSION }} (apt.llvm.org, pinned key)
+      # Ubuntu package (the package lists were refreshed by linux-deps just above).
+      - name: Install clang ${{ env.LLVM_VERSION }} (Ubuntu package)
         run: |
-          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key -o "$RUNNER_TEMP/llvm.key"
-          keys=$(gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.key" | grep -c '^pub:')
-          fpr=$(gpg --show-keys --with-colons "$RUNNER_TEMP/llvm.key" | awk -F: '/^fpr:/ { print $10; exit }')
-          if [ "$keys" != 1 ] || [ "$fpr" != "$LLVM_KEY_FINGERPRINT" ]; then
-            echo "::error::apt.llvm.org key: $keys key(s), fingerprint $fpr, expected one key $LLVM_KEY_FINGERPRINT"
-            exit 1
-          fi
-          sudo install -d -m 0755 /etc/apt/keyrings
-          gpg --dearmor < "$RUNNER_TEMP/llvm.key" | sudo tee /etc/apt/keyrings/apt.llvm.org.gpg > /dev/null
-          codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
-          echo "deb [signed-by=/etc/apt/keyrings/apt.llvm.org.gpg] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-$LLVM_VERSION main" \
-            | sudo tee /etc/apt/sources.list.d/apt.llvm.org.list
-          sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends "clang-$LLVM_VERSION" libstdc++-14-dev
           "clang++-$LLVM_VERSION" --version
           # GCC installation (libstdc++) that clang picked, and its release: tools/engine-sdk/engine.mk chooses the
