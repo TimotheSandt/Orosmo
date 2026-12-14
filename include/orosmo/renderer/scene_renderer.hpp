@@ -254,6 +254,8 @@ class SceneRenderer
     // (le programme de maillage doit être compilé avec `aovShaderDefines()` APRÈS cet appel) ; kAlbedo, kOverdraw et kWireframe
     // remplacent le programme des maillages par un programme de debug ; kLod n'a d'effet que via `VisibilityOptions::lodColors`.
     // kLightmapUv (M10 L7c-1) aussi : il lit le second flux des UV2 (`Mesh::hasLightmapUvs`) ; un maillage sans UV2 est gris violet.
+    // kCascades et kClusters (M10 bis, G1043) : macros OROSMO_CASCADE_DEBUG / OROSMO_CLUSTER_DEBUG ajoutées à `shaderDefines()`
+    // (programmes de maillage à recharger, révision relancée) ; sans ombres directionnelles ni forward+, image inchangée.
     // kBusy pendant une image (entre beginFrame et la fin d'endFrame) : rien n'est changé.
     core::Result<> setDebugView(DebugView view);
     DebugView debugView() const noexcept { return debugView_; }

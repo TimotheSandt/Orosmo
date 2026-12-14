@@ -142,7 +142,8 @@ TEST_SUITE("renderer/aov")
     TEST_CASE("REN-35: debug view names, LOD colors, frustum freeze (CPU)")
     {
         for (const rd::DebugView v : {rd::DebugView::kNone, rd::DebugView::kNormals, rd::DebugView::kAlbedo, rd::DebugView::kOverdraw,
-                                      rd::DebugView::kLod, rd::DebugView::kWireframe, rd::DebugView::kMotion, rd::DebugView::kLightmapUv})
+                                      rd::DebugView::kLod, rd::DebugView::kWireframe, rd::DebugView::kMotion, rd::DebugView::kLightmapUv,
+                                      rd::DebugView::kCascades, rd::DebugView::kClusters})
         {
             CHECK(rd::debugViewFromName(rd::debugViewName(v)) == v);
         }
