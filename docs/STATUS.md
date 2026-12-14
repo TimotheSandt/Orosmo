@@ -74,7 +74,7 @@ change. #162, #167, #170 et #180 sont fusionnées dans `dev` (à `5a8f7705`) ; #
 - **Preuve à jour, état gardé** : REN-15, REN-16 et REN-43 (l'auteur teste après, A162 points 8, 9 et 14), RHI-14
   (Partiel : une référence par backend reste le critère, alors que `docs/03` §8.5 compare Vulkan à OpenGL ; `valley` sans
   référence, G1246), TEST-02 (Partiel : clang-tidy absent, formatage indicatif, G1190, G1260).
-- Totaux (`site/scripts/etat.mjs`, avec les décisions de #178) : **Fait 103, Partiel 21, Absent 33** (WEB-03 reste Partiel en attente de A163) (157 lignes suivies) ;
+- Totaux (`site/scripts/etat.mjs`, avec les décisions de #178) : **Fait 103, Partiel 21, Absent 33** (WEB-03 reste Partiel en attente de A163) sur 157 lignes suivies (175 identifiants, dont 18 archivés ou hors moteur) ;
   sans #178, les corrections seules donnaient Fait 90, Partiel 34, Absent 33.
 
 **Tests** : `apps/demo/bin/tests/tests -ltc | tail -1` donne **1712 cas** sur `f9695768` (`dev` à `5a8f7705`, toutes les
