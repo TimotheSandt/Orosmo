@@ -1736,3 +1736,9 @@ TOOL-03, BLD-01, BLD-02, TEST-02, TEST-03, DOC-01, CORE-05 (tableaux P0 et P1). 
 | ID | Sujet | Détail | Jalon |
 | --- | --- | --- | --- |
 | G1252 | CI : job « macOS x64 » arrêté au bout de 100 minutes dans « Setup macOS tools » | **Corrigé.** Homebrew ne construit plus de bouteilles pour macOS Intel x86_64 (avertissement dans le journal du job, septembre 2026) : sur `macos-15-intel`, `brew install ninja cmake zip ccache` recompilait cmake (mise à jour 4.4.3 → 4.5.1) et les 15 dépendances de ccache depuis les sources ; deux runs du push `dev` 41820cd6 (49107746282, puis sa relance) ont atteint le `timeout-minutes: 100` avant la compilation. La release (`build-engine.yml`, `macos-x64`) avait le même risque pour cmake. Correctif : `tools/ci-macos-tools.sh`, appelé par `ci.yml`, `cache-warmup.yml` et `build-engine.yml`, garde les outils déjà présents sur l'image (ninja, cmake, `zip` du système), n'appelle brew que pour un outil absent, et prend ccache dans le binaire universel publié par le projet ccache (4.14.4, SHA-256 vérifiée) ; ses lanceurs (`cc`, `c++`, `clang`, `clang++`, `gcc`, `g++`) dans `~/ccache-wrappers` remplacent le `libexec` de Homebrew dans le `PATH` des étapes de compilation. Preuve : run du push `dev` après la fusion. Limite : GitHub retire les runners macOS Intel en 2027 ; le job disparaîtra avec eux. | M10 bis (validation) |
+
+## M10 bis : option `-C` d'`orosmo init` (`fix/M10bis-init-path`) (G1280)
+
+| ID | Sujet | Détail | Jalon |
+| --- | --- | --- | --- |
+| G1280 | `-C` ne développe pas le préfixe `~` | L'outil `orosmo` (Rust) ne développe pas `~` dans les chemins : `-C ~/jeux` ne marche que parce que le shell développe le tilde avant l'exécution. Dans un script ou entre guillemets (`-C "~/jeux"`), un dossier littéral `~` est créé. Vaut pour `init -C` comme pour `build`, `run`, `bake`, `clean` (`-C` existants). Un développement explicite du tilde dans l'outil le corrigerait. | M10 bis (validation) |
