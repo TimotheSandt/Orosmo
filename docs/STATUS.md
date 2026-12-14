@@ -33,6 +33,22 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+## M10 bis, réponses de l'auteur du 2026-12-14 (A163, A164) : états de `docs/02`
+
+Branche `docs/M10bis-reponses-2026-12-14`, documentation seulement. Réponses de l'auteur aux questions ouvertes du brouillon
+`v0.10.0` (`docs/QUESTIONS.md`, A163 et A164) :
+- **WEB-03 → Fait** : critère lu comme « chaque PR qui peut changer l'image » (A163) ; le filtre de chemins de `site.yml` reste.
+- **RHI-14 → Fait** : critère amendé comme `docs/03` §8.5 (références OpenGL, Vulkan comparé à OpenGL) ; limite G1246
+  (`valley` et `valley-dusk` sans référence).
+- **REN-35 et UI-09 → « Fait, limite justifiée »** (G1288, G1277). Le tableau « Limites justifiées » du site reçoit aussi
+  RHI-08, RHI-11, TOOL-03 et TEST-03, déjà dans cet état.
+- TEST-02 reste Partiel : clang-tidy gardé dans le critère, job indicatif plus tard ; reformatage de l'arbre décidé (un commit,
+  puis contrôle bloquant, G1260), fait en dernier.
+- G1304 : corrigé par `fix/M10bis-bloom-recreate` (#183). REN-15, REN-16 et REN-43 : états gardés jusqu'à l'essai de l'auteur.
+- Totaux (`node site/scripts/etat.mjs`) : **Fait 105, Partiel 19, Absent 33** sur 157 lignes suivies (175 identifiants).
+- Compte des cas : sur `b782291c`, `apps/demo/bin/tests/tests -ltc --no-skip | tail -1` donne **1712** ; sans `--no-skip`,
+  `-ltc` écarte les 8 cas marqués `skip` et donne 1704 (les deux chiffres cités plus bas sont ceux de `--no-skip`).
+
 ## M10 bis, corrections de validation (2026-12-13 et 2026-12-14) : les PR `fix/M10bis-*` et les états de `docs/02`
 
 Branche `docs/M10bis-etats-corrections` (depuis `dev` à `67302f64`), 2026-12-14. Lot de documentation seulement (« lot des
@@ -77,7 +93,7 @@ change. Les PR #161 à #180 sont toutes fusionnées dans `dev`, qui est à `b782
 - Totaux (`site/scripts/etat.mjs`, avec les décisions de #178) : **Fait 103, Partiel 21, Absent 33** (WEB-03 reste Partiel en attente de A163) sur 157 lignes suivies (175 identifiants, dont 18 archivés ou hors moteur) ;
   sans #178, les corrections seules donnaient Fait 90, Partiel 34, Absent 33.
 
-**Tests** : `apps/demo/bin/tests/tests -ltc | tail -1` donne **1712 cas** sur `dev` à `b782291c` (compté sur `f9695768`, qui a
+**Tests** : `apps/demo/bin/tests/tests -ltc --no-skip | tail -1` donne **1712 cas** sur `dev` à `b782291c` (compté sur `f9695768`, qui a
 le même code : `git diff --stat f9695768 b782291c -- src include tests apps shaders mk Makefile tools` est vide) ; 1675 sur `dev` à `67302f64`, avant #167 et #170. La suite
 complète et ASan + UBSan sont laissés à la CI de chaque PR (résultats dans la colonne de droite).
 

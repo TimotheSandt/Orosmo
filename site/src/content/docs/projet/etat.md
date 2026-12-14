@@ -8,7 +8,7 @@ sidebar:
 Cette page résume l'état du moteur après la version 0.9.0 (jalon M10, éclairage avancé), avec les lots du jalon M10 bis
 (finition du rendu). La passe de confirmation du lot L19 (2026-12-13) a relu chaque ligne contre le code : aucune
 ligne « Fait » sans preuve. Les changements d'état qu'elle proposait (A162), acceptés par l'auteur le même jour, sont
-appliqués pour la plupart ; les autres attendent un lot de correction ou l'essai de l'auteur (WEB-03 attend A163). La référence est le dépôt :
+appliqués pour la plupart ; les autres attendaient un lot de correction ; ses réponses du 2026-12-14 (A163, A164) sont appliquées, et REN-15, REN-16 et REN-43 attendent son essai. La référence est le dépôt :
 
 - [`docs/02-CHECKLIST_FONCTIONNALITES.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/02-CHECKLIST_FONCTIONNALITES.md) : un identifiant par fonction, avec son critère d'acceptation ;
 - [`docs/STATUS.md`](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/STATUS.md) : l'état de chaque identifiant et sa preuve (fichier, symbole, test) ;
@@ -34,7 +34,7 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 |---|---|---|---|---|---|
 | A. Noyau (`core`) | 13 | 10 | 3 | 0 | |
 | B. Plateforme et entrées | 5 | 0 | 5 | 0 | |
-| C. Couche graphique (RHI) | 19 | 12 | 5 | 2 | |
+| C. Couche graphique (RHI) | 19 | 13 | 4 | 2 | |
 | D. Rendu 3D | 48 | 34 | 2 | 12 | |
 | E. Rendu 2D et mélange 2D/3D | 7 | 5 | 0 | 2 | |
 | F. Contenu et animation | 13 | 9 | 1 | 3 | |
@@ -45,8 +45,8 @@ sur une branche), Hors moteur (ne sera pas dans le moteur) et Incompatible (exis
 | K. Voxels et ray tracing | 5 | 1 | 0 | 4 | |
 | L. Outils, qualité, construction | 11 | 6 | 3 | 0 | 2 archivés |
 | M. Modules et addons | 9 | 0 | 0 | 9 | |
-| N. Site et déploiement | 5 | 3 | 1 | 1 | |
-| Total | 175 | 103 | 21 | 33 | 11 archivés, 7 hors moteur |
+| N. Site et déploiement | 5 | 4 | 0 | 1 | |
+| Total | 175 | 105 | 19 | 33 | 11 archivés, 7 hors moteur |
 
 ## Jalons livrés
 
@@ -100,8 +100,7 @@ Chaque ligne cite l'identifiant de la checklist.
   par la version finale, #168) ; l'essai de l'auteur reste attendu avant de les passer à Fait.
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
 - Interface : rendu économe sans cache par couche (UI-13).
-- Outils : build multiplateforme vérifié sous Linux seulement (BLD-01) ; clang-tidy absent et contrôle du formatage consultatif (TEST-02, G1190, G1260) ; flux de branches : les agents utilisent le compte de l'auteur, des commits d'avant M00 hors format (GIT-01).
-- Site (WEB-03) : l'image Docker n'est construite en CI que pour les PR qui touchent ce qu'elle contient ; lecture du critère « chaque PR » posée à l'auteur (A163).
+- Outils : build multiplateforme vérifié sous Linux seulement (BLD-01) ; clang-tidy absent (job indicatif prévu) et contrôle du formatage consultatif jusqu'au reformatage décidé (TEST-02, G1190, G1260) ; flux de branches : les agents utilisent le compte de l'auteur, des commits d'avant M00 hors format (GIT-01).
 
 ## Absent
 
@@ -121,26 +120,33 @@ l'API simple (fichiers WAV, MP3, FLAC et OGG, sons 3D, musique), sans ligne de l
 
 ## Limites justifiées
 
-Ces lignes sont « Fait » : la partie écartée l'est sur décision de l'auteur (A139, questions 17, 19 et 20 ; A158 ; A162), avec sa raison.
+Ces lignes sont « Fait » : la partie écartée l'est sur décision de l'auteur (A139, questions 17, 19 et 20 ; A158 ; A162 ; A164), avec sa raison.
 Quand une partie écartée a sa propre ligne (Absent, priorité P3, « plus tard »), elle est donnée dans la dernière colonne, à reprendre si un jeu en a besoin.
 
 | Identifiant | Partie écartée | Raison | Renvoi | Ligne pour plus tard |
 |---|---|---|---|---|
+| RHI-08 | cadence du vsync mesurée par un test ; fenêtre minimisée sous Xvfb ; scintillement du dessin direct sous Vulkan sans vsync à très haute cadence | passes, redimensionnement et vsync réglable sont testés sous OpenGL et Vulkan ; le reste dépend de l'écran ou du serveur d'affichage | G73, G74, G182, G193 | — |
+| RHI-11 | noms de debug relus par un test ou vus dans RenderDoc | les minuteries GPU par passe sont testées ; les noms sont posés par les deux backends | G69 | — |
 | REN-09 | ombres d'horizon | elles ne servent qu'un terrain ombré, et le moteur n'a plus de terrain (code procédural archivé, A37) | G953 | REN-44 |
 | REN-19 | MSAA | le TAA et le SMAA couvrent l'anticrénelage ; le RHI n'a pas de nombre d'échantillons | G159 | REN-45 |
 | REN-20 | FSR1 16 bits et en compute, TAAU avant le tonemapping, flou de caméra du ciel et des foules, réglages fins dans l'API simple | les trois effets du critère sont livrés et testés, aussi dans l'API simple et la démo | G1080, G1081, G1116, G1117, G1030, G1031, G1034, G1140, G1283 à G1287 | — |
 | REN-21 | règle MSAA exercée ; AOV des foules | pas de MSAA (REN-19) ; les foules n'écrivent pas encore d'AOV | G159, G1140 | REN-45 |
 | REN-31 | imposteurs automatiques | ils servent la végétation lointaine, que le moteur ne place pas (hors moteur, A39) ; un addon peut les ajouter | G167 | REN-46 |
 | REN-36 | écritures non latines, mise en forme complexe | hors du critère ; elles demanderaient HarfBuzz | G106 | REN-47 |
+| REN-35 | vues `cascades` et `clusters` sur les foules | les neuf vues du critère sont livrées et testées sur les maillages, sous OpenGL et Vulkan | G1288 | — |
 | REN-37 | alpha-to-coverage (`kMaskA2C` rend comme `kMask`) | il demande le MSAA | G159 | REN-45 |
 | REN-37 | réfraction de `kTransmission` hors d'un matériau PBR (rendu comme `kBlend`) | le verre passe par les matériaux PBR (glTF, `*.object.json`), l'API simple n'expose pas `BlendMode` pour les formes | G171 | REN-48 |
+| UI-09 | défilement au focus horizontal ; écart de l'anneau de focus ; rectangles découpés pour `moveFocus` | clavier, manette, focus visible et ordre de tabulation sont livrés et testés | G1277 | — |
+| TOOL-03 | `ui.png` reproductible quand il affiche les mesures | les mesures changent d'une image à l'autre ; `scene.png` et les onglets de l'interface sont comparés | G31 | — |
+| TEST-03 | MSVC | MinGW est la chaîne Windows ; les empreintes sont figées sur Linux, Windows (MinGW) et macOS | G280 | — |
 
-Deux critères sont amendés : REN-11 accepte les définitions de préprocesseur à la place des constantes de spécialisation
-(G196), REN-22 ne demande plus l'atmosphère, qui viendra avec son module (REN-24, G168).
+Quatre critères sont amendés : REN-11 accepte les définitions de préprocesseur à la place des constantes de spécialisation
+(G196), REN-22 ne demande plus l'atmosphère, qui viendra avec son module (REN-24, G168), RHI-14 prend les références OpenGL
+et compare Vulkan à OpenGL (`docs/03` §8.5, A164), WEB-03 construit l'image sur chaque PR qui peut la changer (A163).
 
 ## Ce site
 
-Le site est le jalon M14 (WEB-01, WEB-02 et WEB-04 Fait ; WEB-03 Partiel en attente de A163). Il est construit en CI à chaque PR qui touche
+Le site est le jalon M14 (WEB-01 à WEB-04 Fait). Il est construit en CI à chaque PR qui touche
 `site/`, sans rien publier ; chaque fusion dans `main` est publiée par Cloudflare Pages, côté Cloudflare
 (`.github/workflows/site.yml`, `site/astro.config.mjs`, [procédure](https://github.com/TimotheSandt/Orosmo/blob/dev/docs/DEPLOIEMENT_SITE.md)).
 L'ancienne voie, une image Docker poussée sur GHCR à chaque tag, n'est plus utilisée (A74 remplacée, G203 et G204 fermés).
