@@ -39,7 +39,7 @@ Branche `docs/M10bis-etats-corrections` (depuis `dev` à `67302f64`), 2026-12-14
 états ») : après la validation de M10 bis par l'auteur, ses réponses (A157 point 7, A159 à A162, `docs/QUESTIONS.md`) ont
 donné des PR de correction vers `dev`. Ce lot reporte leurs effets dans `docs/02` (états et preuves), cette page, le
 brouillon `docs/releases/M10bis.md`, `docs/GAPS.md` (G1304) et le site (page « État du moteur », journal). Aucun code ne
-change. #162, #167, #170 et #180 sont fusionnées dans `dev` (à `5a8f7705`) ; #178 est fusionnée dans cette branche et le sera dans `dev` avant elle.
+change. Les PR #161 à #180 sont toutes fusionnées dans `dev` (la dernière, #178, à `b782291c`, le 2026-12-14).
 
 | PR | Branche | Correction | Preuve donnée par la PR (tests, résultat) |
 | --- | --- | --- | --- |
