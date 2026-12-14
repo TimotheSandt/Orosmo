@@ -444,6 +444,16 @@ orosmo::core::Result<> Game::init()
         this->scene = std::make_unique<demo::DemoScene>();
         this->scene->setShadows(shadowFeature);
         this->scene->setDebugOptions(this->debugView, this->freezeFrustum);
+        // REN-35 (G1043) : les vues « cascades » et « clusters » ne montrent rien sans la fonctionnalité qu'elles lisent ;
+        // l'image reste celle d'avant (macros inertes), on prévient au lieu de changer l'éclairage ou les ombres tout seul.
+        if (this->debugView == rd::DebugView::kCascades && shadowFeature == nullptr)
+        {
+            LOG_WARNING("--debug-view cascades: no shadows in this scene, the view shows nothing (use --shadows on)");
+        }
+        if (this->debugView == rd::DebugView::kClusters && !this->forwardPlusActive)
+        {
+            LOG_WARNING("--debug-view clusters: forward+ is off, the view shows nothing (use --lighting forwardplus)");
+        }
         if (auto ready = this->scene->init(*this->device, *this->shaders, kShaderDirectory, this->pointLightCount,
                                            this->sceneRenderer->shaderDefines()); !ready)
         {
