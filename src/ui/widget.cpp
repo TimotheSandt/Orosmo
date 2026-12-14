@@ -342,6 +342,7 @@ bool Widget::onSecondaryClick(Ui &, glm::vec2) { return false; }
 bool Widget::openContextMenu(Ui &, glm::vec2) { return false; }
 void Widget::onOutsideClick(Ui &) {}
 void Widget::onHoverChanged(Ui &, bool) {}
+bool Widget::scrollChildIntoView(Rect &) { return false; }
 bool Widget::onWheel(Ui &, glm::vec2) { return false; }
 void Widget::onKey(Ui &, int) {}
 bool Widget::usesArrowKey(int, bool) const { return false; }
