@@ -35,7 +35,9 @@ et `BindingType::kAccelerationStructure` (`kUnsupported`). Un backend qui les im
 
 **Fonctions de `CommandEncoder`** : `beginRenderPass` / `endRenderPass`, `setPipeline`, `setBindGroup`, `setVertexBuffer`,
 `setIndexBuffer`, `setPushConstants`, `setViewport`, `setScissor`, `draw`, `drawIndexed`, `drawIndirect`, `drawIndexedIndirect`,
-`bindComputePipeline`, `dispatch`, `dispatchIndirect`, `copyBuffer`, `copyBufferToTexture`, `copyTextureToBuffer`, `generateMips`,
+`bindComputePipeline`, `dispatch`, `dispatchIndirect`, `copyBuffer`, `copyBufferToTexture`, `copyTextureToBuffer`, `copyTexture`
+(RHI-05, copie de texture à texture : modèles `GlEncoder::copyTexture` avec `glCopyImageSubData`, `VkEncoder::copyTexture` avec
+`vkCmdCopyImage` ; même validation, `textureCopyCompatible` pour les formats), `generateMips`,
 `beginDebugGroup` / `endDebugGroup`, `writeTimestamp`, `buildAccelerationStructure` (EXT-03 : sans ray tracing, une erreur d'usage
 `kUnsupported`, comme `GlEncoder`), `error`.
 
