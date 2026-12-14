@@ -546,7 +546,8 @@ class Application
     // lightmap posée par `loadBakedLighting`) est remplacé : un programme posé depuis par d'autres (matériau, `Mesh::setProgram`)
     // reste tel quel, même s'il est la variante des définitions courantes ; une nouvelle inscription reprend les programmes du
     // moment. Les maillages retirés des ressources sont oubliés à l'image suivante. Sans `shadows` : rien n'est fait.
-    // Erreur : une variante ne compile pas (rien n'est suivi de plus).
+    // Erreur : kNotFound (maillage inconnu) seulement. Une variante qui ne compile pas pour les maillages déjà suivis est journalisée
+    // (l'inscription continue) ; à l'image, elle fait échouer une seule image, puis n'est retentée qu'au changement suivant.
     core::Result<> followSceneDefines(core::Handle<renderer::Mesh> handle);
     // Modèle animé (glTF), chargé par le chargeur de l'application (textures et programmes partagés) ; matériaux récepteurs
     // d'ombres si `shadows`. Le lecteur se pilote par `animatedModel(h)->play(...)`.

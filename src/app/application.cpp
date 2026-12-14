@@ -1185,6 +1185,10 @@ struct Application::Impl
         const std::uint64_t revision = scene->revision();
         if (followers.empty() || revision == followedRevision)
             return {};
+        // Une variante qui ne compile pas est signalée une fois (l'image échoue) puis n'est plus retentée tant que la révision ne
+        // change pas : sans cela chaque image recompilerait et échouerait de nouveau (revue de la PR #170). Les maillages gardent
+        // alors leurs programmes, et un dessin qui ne trouve pas ses liaisons est refusé par le RHI (G1296), sans plantage.
+        followedRevision = revision;
         auto plain = shadows->receiverProgramWith(scene->shaderDefines());
         auto instanced = plain ? shadows->receiverProgramWith(scene->shaderDefines(), true) : plain;
         if (!plain || !instanced)
@@ -1217,7 +1221,6 @@ struct Application::Impl
             // Sans définitions de lightmap (plugin sans données) : plus de variante.
             follow(mesh.lightmapProgram(), f.lightmap, lit, [&mesh](const auto &p) { mesh.setLightmapProgram(p); });
         }
-        followedRevision = revision;
         return {};
     }
 
@@ -2465,8 +2468,10 @@ core::Result<> Application::followSceneDefines(core::Handle<renderer::Mesh> hand
     if (s.resources.meshes.get(handle) == nullptr)
         return makeError(ErrorCode::kNotFound, "followSceneDefines: unknown mesh");
     // Les maillages déjà suivis passent d'abord aux définitions courantes : le nouveau, compilé avec elles, est alors à jour comme eux.
+    // Un échec ici vient des maillages déjà suivis, pas de celui-ci : il est journalisé et l'inscription continue (sinon l'appelant
+    // retirerait une forme neuve pour une panne qui ne la concerne pas, revue de la PR #170).
     if (auto synced = s.syncFollowers(); !synced)
-        return synced;
+        LOG_WARNING("followSceneDefines: followed meshes not updated: ", synced.error().message);
     if (s.followers.empty())
         s.followedRevision = s.scene->revision();
     // Programmes trouvés à l'inscription (compilés par l'appelant avec les définitions courantes) : ceux que l'application suit.
