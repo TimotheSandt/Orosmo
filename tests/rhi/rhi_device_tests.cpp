@@ -1325,6 +1325,98 @@ void main() { data[gl_GlobalInvocationID.x] = gl_GlobalInvocationID.x + add[gl_G
             gpu.expectNoValidationErrors();
         }
     }
+
+    TEST_CASE("G1296 a texture and a storage image read by the program: refused while absent from the group or given at another "
+              "binding, read once provided (review of PR #170)")
+    {
+        FOR_EACH_BACKEND(backend)
+        {
+            Gpu gpu(backend);
+            REQUIRE(gpu.device);
+            if (!gpu->capabilities().compute)
+            {
+                MESSAGE("Skipped: no compute shaders on ", tests::backendName(backend));
+                continue;
+            }
+            // Image en liaison basse (2 : unité d'image 2 sous OpenGL), texture en liaison haute (9 : unité de texture 34). Sous
+            // OpenGL, l'unité lue à l'édition de liens vient du `layout(binding = N)` écrit par la traduction : une unité fausse (0)
+            // ferait refuser le groupe complet ou accepter un groupe qui donne la texture à la liaison 8.
+            const char *cs = R"(#version 450
+layout(local_size_x = 1) in;
+layout(std430, set = 0, binding = 1) buffer Out { float data[]; };
+layout(set = 0, binding = 2, r32f) uniform readonly image2D img;
+layout(set = 0, binding = 9) uniform sampler2D tex;
+void main() { data[0] = imageLoad(img, ivec2(0)).r; data[1] = texelFetch(tex, ivec2(0), 0).r; })";
+            const ShaderHandle shader = gpu.shader(ShaderStage::kCompute, cs, "reads");
+            auto pipe = gpu->createComputePipeline({.compute = shader, .debugName = "reads"});
+            REQUIRE(pipe.has_value());
+            const auto texture = [&](float value, TextureUsage usage, const char *name)
+            {
+                TextureDesc d;
+                d.format = Format::kR32Float;
+                d.size = {1, 1, 1};
+                d.usage = usage | TextureUsage::kCopyDst;
+                d.debugName = name;
+                auto made = gpu->createTexture(d);
+                REQUIRE(made.has_value());
+                REQUIRE(gpu->updateTexture(*made, {}, std::as_bytes(std::span(&value, 1))).has_value());
+                return *made;
+            };
+            const TextureHandle image = texture(3.0f, TextureUsage::kStorage | TextureUsage::kSampled, "image");
+            const TextureHandle sampled = texture(5.0f, TextureUsage::kSampled, "sampled");
+            auto sampler = gpu->createSampler({.minFilter = Filter::kNearest, .magFilter = Filter::kNearest, .mipFilter = std::nullopt});
+            REQUIRE(sampler.has_value());
+            const BufferHandle out = gpu.buffer(BufferUsage::kStorage | BufferUsage::kCopySrc, {}, 16, "out");
+            const BindGroupEntry outEntry{.binding = 1, .type = BindingType::kStorageBuffer, .buffer = out};
+            const auto imageAt = [&](std::uint32_t binding)
+            { return BindGroupEntry{.binding = binding, .type = BindingType::kStorageImage, .texture = image}; };
+            const auto textureAt = [&](std::uint32_t binding)
+            { return BindGroupEntry{.binding = binding, .type = BindingType::kSampledTexture, .texture = sampled, .sampler = *sampler}; };
+            const auto group = [&](std::vector<BindGroupEntry> entries, const char *name)
+            {
+                BindGroupDesc d;
+                d.entries = std::move(entries);
+                d.debugName = name;
+                auto made = gpu->createBindGroup(d);
+                REQUIRE(made.has_value());
+                return *made;
+            };
+            const BindGroupHandle full = group({outEntry, imageAt(2), textureAt(9)}, "full");
+            const auto refused = [&](std::vector<BindGroupHandle> groups, const std::string &expected)
+            {
+                auto e = gpu->createCommandEncoder();
+                e->bindComputePipeline(*pipe);
+                for (const BindGroupHandle g : groups) // le dernier reste lié : les précédents ne comptent plus
+                    e->setBindGroup(0, g);
+                e->dispatch(1, 1, 1);
+                const auto submitted = gpu->submit(std::move(e));
+                REQUIRE_FALSE(submitted.has_value());
+                INFO(submitted.error().message);
+                CHECK((submitted.error().code == ErrorCode::kInvalidArgument));
+                CHECK(submitted.error().message.find(expected) != std::string::npos);
+            };
+            refused({group({outEntry, imageAt(2)}, "no-texture")}, "(bind group no-texture, binding 9)");
+            refused({group({outEntry, imageAt(2), textureAt(8)}, "texture-at-8")}, "(bind group texture-at-8, binding 9)");
+            refused({group({outEntry, textureAt(9)}, "no-image")}, "(bind group no-image, binding 2)");
+            refused({group({outEntry, imageAt(3), textureAt(9)}, "image-at-3")}, "(bind group image-at-3, binding 2)");
+            refused({full, group({outEntry, imageAt(2)}, "after-full")}, "(bind group after-full, binding 9)");
+
+            gpu.run(
+                [&](CommandEncoder &e)
+                {
+                    e.bindComputePipeline(*pipe);
+                    e.setBindGroup(0, full);
+                    e.dispatch(1, 1, 1);
+                });
+            auto data = gpu->readBuffer(out, 0, 8);
+            REQUIRE(data.has_value());
+            float values[2];
+            std::memcpy(values, data->data(), sizeof values);
+            CHECK(values[0] == 3.0f);
+            CHECK(values[1] == 5.0f);
+            gpu.expectNoValidationErrors();
+        }
+    }
 }
 
 TEST_SUITE("rhi/backend/timing")
