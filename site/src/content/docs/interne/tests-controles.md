@@ -75,7 +75,7 @@ saute aussi le test qui en dépend, en le disant.
 make check
 ```
 
-Lance `check-repo` (binaires suivis, collisions de casse, CRLF), `check-layers` (dépendances entre couches), `check-api`
+Lance `check-repo` (binaires suivis, collisions de casse, CRLF, marqueurs de conflit de fusion), `check-layers` (dépendances entre couches), `check-api`
 (isolation des API graphiques) et `check-headers` (chaque en-tête public se compile seul). Détail :
 [Couches et modules](/interne/couches/#contrôles-automatiques).
 
