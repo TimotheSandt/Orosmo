@@ -17,6 +17,7 @@ using core::makeError;
 namespace
 {
 
+// -0 haché comme +0 ; tout NaN (signe, charge) est haché comme le NaN canonique par `Fnv1a::f32` (règle 9).
 void hashFloat(core::Fnv1a &hash, float value) noexcept { hash.f32(value == 0.0f ? 0.0f : value); }
 
 } // namespace
