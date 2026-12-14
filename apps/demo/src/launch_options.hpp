@@ -4,6 +4,7 @@
 
 #include <orosmo/core/error.hpp>
 #include <orosmo/renderer/antialiasing.hpp>
+#include <orosmo/renderer/camera_effects.hpp>
 #include <orosmo/renderer/debug_view.hpp>
 #include <orosmo/renderer/frame_pacing.hpp>
 #include <orosmo/renderer/lightmap_settings.hpp>
@@ -208,6 +209,13 @@ struct LaunchOptions
     UpscaleChoice upscale = UpscaleChoice::kBilinear;
     // --render-scale S (0,25 à 1) : échelle de rendu de la scène au démarrage, comme le menu de la scène. Absent : celle du menu (1).
     std::optional<float> renderScale;
+    // --dof D,N[,F] (REN-20, A162 point 10) : profondeur de champ, mise au point D (m), ouverture N (f-stop, 0,7 à 32), focale F (mm,
+    // 1 à 1000 ; absente : déduite du champ de vision). Absente (défaut) : aucun effet, captures de référence inchangées.
+    std::optional<orosmo::renderer::DepthOfFieldSettings> depthOfField;
+    // --motion-blur S (REN-20) : flou de mouvement, intensité S (fraction de l'obturateur, 0 à 1). Absent (défaut) : aucun effet.
+    std::optional<float> motionBlur;
+    // --dynamic-resolution MS (REN-20) : résolution dynamique, budget GPU d'une image (ms). Absent (défaut) : échelle du menu.
+    std::optional<float> dynamicResolution;
     LightingMode lighting = LightingMode::kForward;
     // --lights N (REN-04/05) : N lumières ponctuelles déterministes au-dessus de la cour, en plus du soleil. 0 (défaut) : aucune.
     std::uint32_t pointLights = 0;

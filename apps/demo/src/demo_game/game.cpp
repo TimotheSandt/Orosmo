@@ -209,7 +209,8 @@ Game::~Game() { this->stop(); }
 orosmo::core::Result<> Game::createPostEffects()
 {
     const bool aaOn = this->antiAliasingMode != rd::AntiAliasingMode::kNone;
-    if (this->postMode == demo::PostMode::kNone && !aaOn)
+    const bool cameraOn = this->dofSettings.has_value() || this->motionBlurShutter.has_value(); // REN-20
+    if (this->postMode == demo::PostMode::kNone && !aaOn && !cameraOn)
     {
         return {}; // rien d'enregistré : graphe et image identiques à ceux d'avant les post-traitements et l'anticrénelage
     }
@@ -219,7 +220,7 @@ orosmo::core::Result<> Game::createPostEffects()
     this->overlay = nullptr;
     // REN-19 : TAA avant les effets (scène HDR), FXAA / SMAA après (valeurs affichées).
     std::shared_ptr<rd::PostContext> aaContext;
-    if (aaOn)
+    if (aaOn || cameraOn)
     {
         auto context = rd::PostContext::create(*this->device, *this->shaders, *this->pipelines, kShaderDirectory);
         if (!context)
@@ -236,6 +237,13 @@ orosmo::core::Result<> Game::createPostEffects()
             return orosmo::core::makeError(taa.error().code, "Failed to create the TAA: " + taa.error().message);
         }
         this->antiAliasing.taa = *taa;
+    }
+    if (cameraOn) // REN-20 : après le TAA, avant l'exposition, le bloom et le tonemapping (camera_effects.hpp)
+    {
+        if (auto created = this->createCameraEffects(aaContext); !created)
+        {
+            return created;
+        }
     }
     if (this->postMode != demo::PostMode::kNone)
     {
@@ -310,6 +318,54 @@ orosmo::core::Result<> Game::createPostEffects()
     return this->post.sync(*this->sceneRenderer);
 }
 
+// REN-20 (A162 point 10) : --dof et --motion-blur. Chaque effet n'est enregistré que s'il est demandé (le flou exige le mouvement,
+// déclaré par init() avant les programmes de maillage) ; même ordre et mêmes réglages que `rd::addCameraEffects`.
+orosmo::core::Result<> Game::createCameraEffects(const std::shared_ptr<rd::PostContext> &context)
+{
+    if (this->dofSettings)
+    {
+        if (!rd::DepthOfFieldFeature::supportedBy(this->device->capabilities()))
+        {
+            LOG_WARNING("--dof: the device has fewer than two color attachments, no depth of field");
+        }
+        else
+        {
+            auto dof = rd::DepthOfFieldFeature::create(context);
+            if (!dof)
+            {
+                return orosmo::core::makeError(dof.error().code, "Failed to create the depth of field: " + dof.error().message);
+            }
+            (*dof)->settings() = *this->dofSettings;
+            auto added = this->sceneRenderer->addFeature(std::move(*dof));
+            if (!added)
+            {
+                return orosmo::core::makeError(added.error().code, "Failed to create the depth of field: " + added.error().message);
+            }
+            this->cameraEffects.depthOfField = static_cast<rd::DepthOfFieldFeature *>(*added);
+            LOG_INFO("Depth of field: focus ", this->dofSettings->focusDistance, " m, f/", this->dofSettings->aperture, ", focal length ",
+                     this->dofSettings->focalLength > 0.0f ? std::to_string(this->dofSettings->focalLength) + " mm" : std::string("from the field of view"));
+        }
+    }
+    if (this->motionBlurShutter)
+    {
+        auto blur = rd::MotionBlurFeature::create(context);
+        if (!blur)
+        {
+            return orosmo::core::makeError(blur.error().code, "Failed to create the motion blur: " + blur.error().message);
+        }
+        (*blur)->settings().shutter = *this->motionBlurShutter;
+        auto added = this->sceneRenderer->addFeature(std::move(*blur));
+        if (!added)
+        {
+            return orosmo::core::makeError(added.error().code, "Failed to create the motion blur: " + added.error().message);
+        }
+        this->cameraEffects.motionBlur = static_cast<rd::MotionBlurFeature *>(*added);
+        LOG_INFO("Motion blur: intensity (shutter) ", *this->motionBlurShutter);
+    }
+    this->sceneRenderer->setDepthAsTextureEnabled(true); // les deux effets lisent la profondeur de la scène
+    return {};
+}
+
 orosmo::core::Result<> Game::init()
 {
     this->refreshViewSize();
@@ -366,6 +422,30 @@ orosmo::core::Result<> Game::init()
     if (this->upscaleChoice != demo::UpscaleChoice::kBilinear || this->startRenderScale)
     {
         LOG_INFO("Upscaling: ", demo::upscaleChoiceName(this->upscaleChoice), ", render scale ", this->uiState.scene.renderScale);
+    }
+    // REN-20 : le flou de mouvement lit le mouvement, demandé ici pour la même raison que le TAA (ci-dessous).
+    if (this->motionBlurShutter)
+    {
+        if (auto declared = this->sceneRenderer->declareAov(rd::Aov::kMotion); !declared)
+        {
+            return orosmo::core::makeError(declared.error().code, "Failed to request the motion blur input: " + declared.error().message);
+        }
+    }
+    // REN-20 : --dynamic-resolution ; minuteries GPU si le périphérique a des horodatages (règle 11), sinon temps CPU de l'image.
+    if (this->dynamicBudgetMs)
+    {
+        rd::DynamicResolutionSettings dynamicSettings;
+        dynamicSettings.targetFrameTimeMs = *this->dynamicBudgetMs;
+        auto dynamic = rd::DynamicResolution::create(dynamicSettings);
+        if (!dynamic)
+        {
+            return orosmo::core::makeError(dynamic.error().code, "Failed to create the dynamic resolution: " + dynamic.error().message);
+        }
+        this->dynamicResolution.emplace(std::move(*dynamic));
+        const bool gpuTimed = this->dynamicResolution->attachGpuTimer(*this->device).has_value();
+        this->dynamicResolution->setEnabled(true);
+        LOG_INFO("Dynamic resolution: budget ", *this->dynamicBudgetMs, " ms, scale ", dynamicSettings.minScale, " to ", dynamicSettings.maxScale,
+                 gpuTimed ? " (GPU timers)" : " (no timestamp queries: CPU frame time)");
     }
     // REN-19 : le TAA lit le mouvement et la profondeur linéaire ; demandés ici pour que le programme de maillage les écrive (le
     // plugin, enregistré plus tard après les plugins de la scène, les exige aussi).
@@ -582,6 +662,8 @@ void Game::stop()
     Profiler::SetGpuTimerFactory(nullptr);
     Profiler::SetGpuTimingsEnabled(true); // état par défaut du Profiler pour la suite du processus (tests)
     Profiler::ClearGpuQueries(); // les minuteurs en attente référencent le périphérique
+    this->dynamicResolution.reset(); // REN-20 : ses minuteries GPU sont au périphérique
+    this->cameraEffects = {};         // possédés par sceneRenderer
     if (this->mixed)
     {
         this->mixed->destroy();
@@ -1532,6 +1614,15 @@ void Game::render()
     {
         keep(this->anim->dispatch(encoder), "anim skinning"); // compute hors passe, avant le graphe de l'image
     }
+    if (this->dynamicResolution) // REN-20 : échelle de cette image, début de sa mesure ; le menu de la scène la suit
+    {
+        if (!this->dynamicResolution->hasGpuTimer() && !this->frameTimesMs.empty())
+        {
+            (void)this->dynamicResolution->update(this->frameTimesMs.back());
+        }
+        this->dynamicResolution->beginFrame(*this->sceneRenderer, encoder);
+        this->uiState.scene.renderScale = this->sceneRenderer->renderScale(); // DemoScene::render repose la même
+    }
     keep(this->sceneRenderer->beginFrame(encoder, {.clearColor = {clear.r, clear.g, clear.b, clear.a}}), "beginFrame");
     keep(this->sceneRenderer->setCamera(this->camera), "setCamera");
     Profiler::Profile(this->keyRecordScene,
@@ -1556,6 +1647,10 @@ void Game::render()
     }
     Profiler::Profile(this->keyGraph,
                       [&]() { keep(this->sceneRenderer->endFrame(finalImage), "endFrame"); });
+    if (this->dynamicResolution)
+    {
+        this->dynamicResolution->endFrame(encoder);
+    }
 
     // Graphe interrompu (scène refusée) : l'interface et la présentation sont encodées quand même, comme avant le graphe.
     if (!this->overlay->uiDone)

@@ -26,7 +26,9 @@
 #include <orosmo/platform/window.hpp>
 #include <orosmo/renderer/antialiasing.hpp>
 #include <orosmo/renderer/camera.hpp>
+#include <orosmo/renderer/camera_effects.hpp>
 #include <orosmo/renderer/canvas_renderer.hpp>
+#include <orosmo/renderer/dynamic_resolution.hpp>
 #include <orosmo/renderer/gpu_timer.hpp>
 #include <orosmo/renderer/perf_report.hpp>
 #include <orosmo/renderer/pipeline_cache.hpp>
@@ -83,6 +85,16 @@ class Game
         this->upscaleChoice = choice;
         this->startRenderScale = renderScale;
     }
+    // --dof / --motion-blur (REN-20, A162 point 10) : profondeur de champ et flou de mouvement enregistrés et allumés par init(),
+    // après le TAA et avant les post-traitements (seulement ceux demandés). Sans valeur (défaut) : aucun effet, image inchangée.
+    void setCameraEffects(std::optional<orosmo::renderer::DepthOfFieldSettings> depthOfField, std::optional<float> motionBlur) noexcept
+    {
+        this->dofSettings = depthOfField;
+        this->motionBlurShutter = motionBlur;
+    }
+    // --dynamic-resolution MS (REN-20) : l'échelle de rendu suit le temps GPU de l'image (budget MS ; minuteries GPU, sinon le temps
+    // CPU de l'image) ; elle remplace celle du menu tant qu'elle tourne. Sans valeur (défaut) : rien ne change.
+    void setDynamicResolution(std::optional<float> budgetMs) noexcept { this->dynamicBudgetMs = budgetMs; }
     // --lighting / --lights (REN-04) : mode d'éclairage demandé (forward+ : repli sur forward sans compute) et lumières ponctuelles.
     void setLighting(demo::LightingMode mode, std::uint32_t pointLights) noexcept
     {
@@ -240,6 +252,12 @@ class Game
     demo::UpscaleChoice upscaleChoice = demo::UpscaleChoice::kBilinear;
     std::optional<float> startRenderScale;
     orosmo::renderer::AntiAliasing antiAliasing; // plugins possédés par sceneRenderer
+    std::optional<orosmo::renderer::DepthOfFieldSettings> dofSettings; // REN-20 : --dof
+    std::optional<float> motionBlurShutter;                            // REN-20 : --motion-blur
+    orosmo::renderer::CameraEffects cameraEffects;                     // possédés par sceneRenderer (nuls sans option)
+    std::optional<float> dynamicBudgetMs;                              // REN-20 : --dynamic-resolution
+    std::optional<orosmo::renderer::DynamicResolution> dynamicResolution;
+    orosmo::core::Result<> createCameraEffects(const std::shared_ptr<orosmo::renderer::PostContext> &context);
     demo::LightingMode lightingMode = demo::LightingMode::kForward;
     std::uint32_t pointLightCount = 0;
     std::string hoverId;
