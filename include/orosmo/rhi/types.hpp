@@ -568,6 +568,27 @@ struct TextureCopy
     std::uint32_t bufferRowLength = 0; // en texels ; 0 : lignes serrées
 };
 
+// RHI-05 : région d'une copie de texture à texture (`CommandEncoder::copyTexture` ; Vulkan `VkImageCopy`, OpenGL
+// `glCopyImageSubData`, Unity `Graphics.CopyTexture`). La même région, de taille `size`, est lue dans la source et écrite dans la
+// destination. `size.depth` compte des tranches (texture 3D) ou des couches (tableau, cube : faces 0 à 5 dans l'ordre +X, -X, +Y,
+// -Y, +Z, -Z) ; on peut ainsi copier une couche de tableau dans une tranche 3D ou une face de cube dans une texture 2D.
+struct TextureToTextureCopy
+{
+    std::uint32_t srcMipLevel = 0;
+    std::uint32_t srcLayer = 0; // première couche (tableau, face de cube) ; ignoré pour k2D et k3D
+    Offset3D srcOffset{};       // z : première tranche d'une texture 3D ; 0 pour les autres
+    std::uint32_t dstMipLevel = 0;
+    std::uint32_t dstLayer = 0;
+    Offset3D dstOffset{};
+    Extent3D size{0, 0, 0}; // {0,0,0} : tout le niveau source depuis `srcOffset` (et toutes les couches depuis `srcLayer`)
+};
+
+// RHI-05 : vrai si `copyTexture` copie des texels du format `src` vers le format `dst` : même taille de texel (les octets sont
+// copiés tels quels, sans conversion : RGBA8Unorm <-> RGBA8Srgb, R32Float <-> R32Uint...). Refusés : un format compressé, une
+// profondeur ou un pochoir vers un autre format (copie seulement vers le même), BGRA8 vers un autre format (OpenGL le range en
+// RGBA, Vulkan en BGRA : l'ordre des canaux copiés différerait selon le backend).
+bool textureCopyCompatible(Format src, Format dst) noexcept;
+
 // ── Structures d'accélération de rayons (EXT-03, M10 bis L1) ─────────────────────────────────────────────────────────
 // Ray queries seulement (GLSL `GL_EXT_ray_query`, en compute et en fragment) : ni pipeline de ray tracing, ni shader binding
 // table. Noms de Vulkan, DX12 et Unity : BLAS (bottom-level, la géométrie d'un maillage) et TLAS (top-level, des instances de
