@@ -806,6 +806,56 @@ void VkEncoder::copyTextureToBuffer(TextureHandle src, BufferHandle dst, const T
     memoryBarrierAll(commandBuffer_);
 }
 
+void VkEncoder::copyTexture(TextureHandle src, TextureHandle dst, const TextureToTextureCopy &copy)
+{
+    const TextureRes *s = device_.get(src);
+    const TextureRes *d = device_.get(dst);
+    if (!check(recording(), ErrorCode::kUnknown, "copyTexture: the encoder has no command buffer") ||
+        !check(!inPass_, ErrorCode::kInvalidArgument, "copyTexture: inside a render pass") ||
+        !check(s != nullptr && d != nullptr, ErrorCode::kNotFound, "copyTexture: stale or null texture") ||
+        !check(hasFlag(s->desc.usage, TextureUsage::kCopySrc) && hasFlag(d->desc.usage, TextureUsage::kCopyDst), ErrorCode::kInvalidArgument,
+               "copyTexture: source needs CopySrc and destination CopyDst") ||
+        !check(!formatInfo(s->desc.format).compressed() && !formatInfo(d->desc.format).compressed(), ErrorCode::kUnsupported,
+               "copyTexture: compressed textures are not copied (block copies are not implemented)"))
+        return;
+    if (!textureCopyCompatible(s->desc.format, d->desc.format))
+    {
+        check(false, ErrorCode::kInvalidArgument,
+              std::string("copyTexture: incompatible formats ") + toString(s->desc.format) + " -> " + toString(d->desc.format) +
+                  " (same texel size needed; depth, stencil and BGRA8 copy only to the same format)");
+        return;
+    }
+    // Le décalage z d'une texture non 3D est refusé par resolveRegion (kInvalidArgument), comme sur OpenGL.
+    auto from = resolveRegion(*s, {.mipLevel = copy.srcMipLevel, .layer = copy.srcLayer, .offset = copy.srcOffset, .size = copy.size});
+    if (!check(from.has_value(), from ? ErrorCode::kOutOfRange : from.error().code, from ? "" : "copyTexture: source " + from.error().message))
+        return;
+    // Tranches (3D) ou couches (tableau, cube) : la destination reçoit le même nombre.
+    const std::uint32_t count = from->extent.depth * from->layerCount;
+    auto to = resolveRegion(*d, {.mipLevel = copy.dstMipLevel, .layer = copy.dstLayer, .offset = copy.dstOffset,
+                                 .size = {from->extent.width, from->extent.height, count}});
+    if (!check(to.has_value(), to ? ErrorCode::kOutOfRange : to.error().code, to ? "" : "copyTexture: destination " + to.error().message))
+        return;
+    // Une même texture : niveaux différents, ou couches disjointes du même niveau (une image 3D n'a qu'une couche). Le même
+    // sous-ensemble ne peut pas être à la fois en TRANSFER_SRC et en TRANSFER_DST.
+    const bool overlap = src == dst && from->mip == to->mip && from->layer < to->layer + to->layerCount && to->layer < from->layer + from->layerCount;
+    if (!check(!overlap, ErrorCode::kUnsupported, "copyTexture: source and destination share a mip level and a layer of the same texture"))
+        return;
+    // Vulkan 1.1+ : entre une image 3D et une image non 3D, `extent.depth` compte les tranches de l'une et les couches de l'autre.
+    VkImageCopy region{};
+    region.srcSubresource = {s->aspect, from->mip, from->layer, from->layerCount};
+    region.srcOffset = {from->offset.x, from->offset.y, from->offset.z};
+    region.dstSubresource = {d->aspect, to->mip, to->layer, to->layerCount};
+    region.dstOffset = {to->offset.x, to->offset.y, to->offset.z};
+    region.extent = {from->extent.width, from->extent.height, std::max(from->extent.depth, to->extent.depth)};
+    memoryBarrierAll(commandBuffer_);
+    transition(*s, s->restLayout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, from->mip, 1, from->layer, from->layerCount);
+    transition(*d, d->restLayout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, to->mip, 1, to->layer, to->layerCount);
+    vkCmdCopyImage(commandBuffer_, s->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, d->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    transition(*s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s->restLayout, from->mip, 1, from->layer, from->layerCount);
+    transition(*d, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, d->restLayout, to->mip, 1, to->layer, to->layerCount);
+    memoryBarrierAll(commandBuffer_);
+}
+
 void VkEncoder::generateMips(TextureHandle handle)
 {
     const TextureRes *t = device_.get(handle);
