@@ -160,7 +160,7 @@ Générée par l'audit du 2026-11-17 à partir de `docs/AUDIT_REPORT.md`, **mise
 | REN-20 | Effets coûteux optionnels | Absent | Absent. | Après M10 (P2) |
 | REN-26 | Nuages volumétriques | Absent | Absent. | M13 |
 | REN-27 | Eau | Absent | Absent. | M13 |
-| REN-38 | Réfraction et transmission | Absent | Absent. | M13 |
+| REN-38 | Réfraction et transmission | Absent | **Traité (vérifié en M10 bis L9, A139 Q2)** : Fait dans `docs/02`, avancé de M13 (passes « transmission.copy » et « transmission » de `SceneRenderer`, `tests/renderer/transmission_tests.cpp`) ; limites G1160 (pas de réfraction entre deux verres) et G1165. Avant : Absent. | M10 bis L9 (avancé de M13) |
 | WEB-01 à WEB-05 | Site vitrine, wiki, Docker et CI/CD | Absent | WEB-01, WEB-02, WEB-03 et WEB-04 Fait (WEB-02 et WEB-03 : critères amendés et passés à Fait par `fix/M10bis-decisions-doc`, A161 point 5, G1244 fermé ; publication par Cloudflare Pages à chaque fusion dans `main`, A158) ; WEB-05 Absent, optionnel (A74, G205). | M14 (publication : M10 bis L18) |
 | REN-40 | Transparence indépendante de l'ordre (OIT) | Absent | Absent. | Après M10 (P2) |
 | RHI-13 | Backend Metal | Absent | Stub honnête : `IsAvailable()` renvoie faux, message clair. | M9 |
@@ -280,7 +280,7 @@ La PR `dev` → `main` contient tout l'historique de `dev` : plusieurs remarques
 | M7 | *supprimé (A39)* : REN-14, REN-23 à REN-27, REN-33, REN-38 vont en M13 ; TER-05, TER-06, TER-08, TER-09, TER-10, SIM-02, SIM-03 hors moteur |
 | M11 | MOD-01 à MOD-04, MOD-09 |
 | M12 | MOD-05 à MOD-08 |
-| M13 | REN-23, REN-24, REN-25, REN-26, REN-27, REN-14, REN-33, REN-38 |
+| M13 | REN-23, REN-24, REN-25, REN-26, REN-27, REN-14, REN-33 (REN-38 retiré : fait en M10 bis L9, A139 Q2) |
 | M8 | ECS-01, ECS-02, ECS-03, GAME-01, GAME-02, GAME-03, GAME-04, GAME-05, GAME-06, GAME-07, SIM-01, UI-04, UI-08, UI-09, UI-10 (SIM-02 hors moteur, A39) |
 | M9 | RHI-13 |
 | M10 | EXT-01 |
