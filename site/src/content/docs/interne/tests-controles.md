@@ -75,11 +75,15 @@ saute aussi le test qui en dépend, en le disant.
 make check
 ```
 
-Lance `check-repo` (binaires suivis, collisions de casse, CRLF), `check-layers` (dépendances entre couches), `check-api`
+Lance `check-repo` (binaires suivis, collisions de casse, CRLF, marqueurs de conflit de fusion), `check-layers` (dépendances entre couches), `check-api`
 (isolation des API graphiques) et `check-headers` (chaque en-tête public se compile seul). Détail :
 [Couches et modules](/interne/couches/#contrôles-automatiques).
 
-Formatage : `sh tools/format_sources.sh` (clang-format requis).
+Formatage : `sh tools/format_sources.sh` formate tout `include/`, `src/` et `tests/` (clang-format requis) ;
+`sh tools/format_sources.sh --check [--base <rev>] [fichiers]` vérifie sans rien écrire (code 1 si un fichier est à formater,
+2 si clang-format manque). Avec `--base <rev>`, seules les lignes changées depuis `<rev>` comptent : l'arbre n'est pas encore
+formaté en entier (420 fichiers sur 603 diffèrent de `clang-format` 19 le 2026-12-13), et une modification d'une ligne ne doit
+pas imposer de reformater tout le fichier. Pour corriger seulement ces lignes : `git clang-format <rev>`.
 
 ## Images de référence
 
@@ -101,7 +105,8 @@ python3 tools/compare_png.py docs/BASELINE/reference/scene-opengl-demo-1280x720.
 
 Le script sort avec 1 si les tailles diffèrent ou si la limite est dépassée (ligne `DIFFERENT`), 0 sinon. Les références
 sont dans `docs/BASELINE/reference/` (scène de la démo, ombres, post-traitements, scène mixte, éclairage avancé). La tolérance 8 / 2 % est
-celle de llvmpipe contre un GPU matériel.
+celle de llvmpipe contre un GPU matériel. En CI (tâche « Linux x64 (build, checks, capture) »), la comparaison de
+`scene-opengl-demo` est bloquante, comme celles de `make demo-capture`.
 
 | Commande | Effet |
 | --- | --- |
@@ -122,14 +127,15 @@ Markdown de `docs/` (hors `docs/BASELINE/`) ou le Markdown de la racine ne lance
 
 | Tâche | Contenu |
 | --- | --- |
-| Linux x64 (build, checks, capture) | `make check`, build debug `-Werror`, `make cui-test`, capture et comparaison à la référence, capture sans fenêtre identique à la capture fenêtrée, tests Python, `make demo-capture`, `make e2e-init` (paquet avec `deps/` extrait en lecture seule, `orosmo init`, compilation sans vcpkg, lancement). |
+| Format | clang-format 19 (paquet d'Ubuntu) sur les lignes C++ changées par la PR (sur `dev`, par le commit de fusion de la PR comparé à son premier parent, donc toute la PR ; un push de plusieurs commits hors PR ne ferait vérifier que le dernier) : `sh tools/format_sources.sh --check --base HEAD^1`. Indicatif pour l'instant (`continue-on-error`, G1260) : une ligne changée mal formatée fait échouer l'étape, avec une annotation, mais le run reste vert ; pas un contrôle requis. |
+| Linux x64 (build, checks, capture) | `make check`, build debug `-Werror`, `make cui-test`, capture et comparaison à la référence, capture sans fenêtre identique à la capture fenêtrée, tests Python, `make demo-capture`, `make demo-vulkan-check` (parité Vulkan / OpenGL, validation Vulkan à zéro message), `make e2e-init` (paquet avec `deps/` extrait en lecture seule, `orosmo init`, compilation sans vcpkg, lancement). |
 | Linux x64 (tests build), puis (tests, …) | L'exécutable des tests (release) est compilé **une fois**, publié en artefact, puis lancé en cinq parties parallèles (Mesa llvmpipe et lavapipe sous Xvfb) ; la tâche « Linux x64 (build, tests, checks, capture) » n'est verte que si tout l'est. |
 | Linux x64 ASan + UBSan | Même schéma : une compilation sous sanitizers, les mêmes cinq parties ; « Linux x64 (ASan + UBSan tests) » agrège. |
 | Linux x64 TSan | `make demo-test-unit SANITIZE=thread`. |
 | Linux arm64 | Build debug et `make demo-test`, d'un seul tenant (~35 min) : sur les PR vers `dev` ou `main`, les poussées sur `dev` et à la demande seulement (pas sur les PR vers un jalon). Contrôle requis de `main` : une PR vers `main` l'exécute (sauf contenu déjà validé par un push `dev` ou docs seules ; après un changement de base, fermer puis rouvrir la PR). |
 | Windows x64 (MinGW), macOS arm64 | Build debug et `make demo-test` par vcpkg, `make e2e-init` sans lancement graphique (`E2E_RUN_GRAPHICS=0`) ; bloquants. Sans `ENGINE_TEST_REQUIRE_GPU`, un test GPU sans pilote y est sauté. |
 | macOS x64 (Intel) | Comme macOS arm64, sur les poussées sur `dev` et à la demande seulement (pas sur les PR) ; `main` est couvert par `build-engine.yml`. |
-| Linux x64 clang 19 | Build debug et compilation des tests (release, sans les lancer) avec clang 19 d'apt.llvm.org, `-Werror` : le code propre à Linux, que macOS ne compile pas, passe aussi par clang. Poussées sur `dev` et à la demande seulement, jamais sur les PR ; non bloquant (`continue-on-error`) jusqu'à son premier passage vert, et pas un contrôle requis. |
+| Linux x64 clang 19 | Build debug et compilation des tests (release, sans les lancer) avec clang 19 du paquet d'Ubuntu 24.04 (`clang-19`), `-Werror` : le code propre à Linux, que macOS ne compile pas, passe aussi par clang. Poussées sur `dev` et à la demande seulement, jamais sur les PR ; bloquant (un échec rend le run rouge) depuis ses premiers passages verts, mais pas un contrôle requis. |
 
 Les cinq parties sont décrites une seule fois dans `.github/test-parts.json` (filtres doctest `--test-suite`, `--test-case` et
 leurs `-exclude`) : `renderer/*` en deux, les autres suites, puis `app/simple/gpu` en deux. Avant de publier l'exécutable,
@@ -163,8 +169,8 @@ même version de Mesa et `LIBGL_ALWAYS_SOFTWARE=1`. Le GPU, le pilote et les mes
 
 ## Limites
 
-- La comparaison OpenGL/Vulkan est automatisée (`make demo-vulkan-check`), mais une seule référence OpenGL sert aux deux
-  backends et la comparaison ne fait partie ni de `make demo-test` ni de la CI.
+- La comparaison OpenGL/Vulkan est automatisée (`make demo-vulkan-check`, lancée par la CI Linux), mais une seule référence
+  OpenGL sert aux deux backends et la comparaison ne fait pas partie de `make demo-test`.
 - Les tests graphiques et les captures ne tournent en CI que sous Linux.
 - Metal n'est pas testé (backend absent).
 
