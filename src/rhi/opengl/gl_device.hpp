@@ -103,6 +103,7 @@ enum class BindingSpace : std::uint8_t
 struct BindGroupRes
 {
     std::vector<BindGroupEntry> entries;
+    std::string debugName; // G1296 : nommé dans le refus d'une liaison absente, comme sous Vulkan
 };
 
 struct QueryPoolRes

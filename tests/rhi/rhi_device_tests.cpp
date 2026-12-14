@@ -1242,10 +1242,18 @@ void main() { data[gl_GlobalInvocationID.x] = gl_GlobalInvocationID.x + add[gl_G
                 CHECK((submitted.error().code == ErrorCode::kInvalidArgument));
                 INFO(submitted.error().message);
                 CHECK(submitted.error().message.find("does not provide") != std::string::npos);
-                CHECK(submitted.error().message.find("binding 9") != std::string::npos);
+                CHECK(submitted.error().message.find("(bind group partial, binding 9)") != std::string::npos); // nommé comme sous Vulkan
             };
             refused(false);
             refused(true);
+            // Aucun groupe à la place 0 : même refus, même message sur les deux backends.
+            auto none = gpu->createCommandEncoder();
+            none->bindComputePipeline(*pipe);
+            none->dispatch(1, 1, 1);
+            const auto alone = gpu->submit(std::move(none));
+            REQUIRE_FALSE(alone.has_value());
+            INFO(alone.error().message);
+            CHECK(alone.error().message.find("the pipeline uses group 0 but no bind group is set there") != std::string::npos);
 
             gpu.run(
                 [&](CommandEncoder &e)

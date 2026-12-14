@@ -116,6 +116,7 @@ class GlEncoder final : public CommandEncoder
     std::uint64_t indexOffset_ = 0;
     // G1296 : emplacements plats fournis par le groupe lié à chaque place (`setBindGroup`), par espace de liaison.
     std::array<std::array<std::bitset<kFlatBindingCount>, 4>, kGroupCount> provided_{};
+    std::array<BindGroupHandle, kGroupCount> boundGroups_{}; // G1296 : groupe lié à chaque place (nommé dans le refus)
     bool storageTouched_ = false;
     bool storageDrawInPass_ = false; // un dessin de la passe a utilisé un programme qui accède au stockage
     bool storageWriteInPass_ = false; // M10 bis L15 : un dessin depuis la dernière barrière peut avoir écrit dans le stockage
@@ -519,6 +520,7 @@ void GlEncoder::setBindGroup(std::uint32_t slot, BindGroupHandle handle, std::sp
     // ancienne liaison dans le contexte, mais ne comptent plus).
     std::array<std::bitset<kFlatBindingCount>, 4> &provided = provided_[slot];
     provided = {};
+    boundGroups_[slot] = handle;
     for (const BindGroupEntry &e : group->entries)
     {
         const std::uint32_t unit = flatBinding(slot, e.binding);
@@ -676,8 +678,9 @@ void GlEncoder::setScissor(const Rect &r)
 
 // ── Dessins ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-// G1296 : chaque emplacement lu par le programme est fourni par un groupe lié (même refus que Vulkan, même message) ; sinon
-// OpenGL lirait sans le dire la liaison laissée là par un groupe précédent (ou rien).
+// G1296 : chaque emplacement lu par le programme est fourni par un groupe lié (même refus et mêmes messages que Vulkan : groupe
+// absent de sa place, ou liaison absente du groupe nommé) ; sinon OpenGL lirait sans le dire la liaison laissée là par un groupe
+// précédent (ou rien).
 bool GlEncoder::bindingsProvided(const PipelineRes &pipeline, const char *command)
 {
     for (std::size_t space = 0; space < pipeline.reads.size(); ++space)
@@ -701,9 +704,15 @@ bool GlEncoder::bindingsProvided(const PipelineRes &pipeline, const char *comman
         const std::uint32_t high = unit - (kPushConstantBinding + 1);
         const std::uint32_t group = low ? unit / kLowBindingsPerGroup : high / (kBindingsPerGroup - kLowBindingsPerGroup);
         const std::uint32_t binding = low ? unit % kLowBindingsPerGroup : kLowBindingsPerGroup + high % (kBindingsPerGroup - kLowBindingsPerGroup);
+        const BindGroupRes *bound = device_.get(boundGroups_[group]);
+        if (bound == nullptr)
+        {
+            return check(false, ErrorCode::kInvalidArgument,
+                         std::string(command) + ": the pipeline uses group " + std::to_string(group) + " but no bind group is set there");
+        }
         return check(false, ErrorCode::kInvalidArgument,
-                     std::string(command) + ": bind group: the pipeline needs a binding the group does not provide (bind group slot " +
-                         std::to_string(group) + ", binding " + std::to_string(binding) + ")");
+                     std::string(command) + ": bind group: the pipeline needs a binding the group does not provide (bind group " +
+                         bound->debugName + ", binding " + std::to_string(binding) + ")");
     }
     return true;
 }

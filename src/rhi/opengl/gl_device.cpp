@@ -1610,7 +1610,7 @@ Result<BindGroupHandle> GlDevice::createBindGroup(const BindGroupDesc &desc)
                 return makeError(ErrorCode::kUnsupported, "createBindGroup: acceleration structures need Capabilities::rayQuery (not on OpenGL)" + where);
         }
     }
-    return bindGroups_.add({desc.entries});
+    return bindGroups_.add({desc.entries, desc.debugName});
 }
 
 Result<QueryPoolHandle> GlDevice::createQueryPool(std::uint32_t count, const char *debugName)
