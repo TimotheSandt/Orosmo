@@ -200,11 +200,16 @@ float orosmoPcssNoise(vec2 pixel)
     return fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
 }
 
-vec2 orosmoVogel(int index, int count, float rotation)
+// Disque de Vogel (vogelDiskSample, C++) parcouru dans l'ordre : `spoke` part de (cos, sin) de l'angle du pixel et tourne de l'angle
+// d'or (2,39996323 rad) à chaque échantillon, sans cos ni sin dans les boucles (G1306).
+float orosmoVogelRadius(int index, float inverseCount)
 {
-    const float r = sqrt((float(index) + 0.5) / float(count));
-    const float theta = float(index) * 2.39996323 + rotation;
-    return r * vec2(cos(theta), sin(theta));
+    return sqrt((float(index) + 0.5) * inverseCount);
+}
+
+vec2 orosmoVogelTurn(vec2 spoke)
+{
+    return vec2(-0.73736888 * spoke.x - 0.67549029 * spoke.y, 0.67549029 * spoke.x - 0.73736888 * spoke.y);
 }
 
 // Visibilité PCSS au point `p` (repère des shaders, déjà décalé le long de la normale `n`) de profondeur linéaire `depth` (biais
@@ -243,15 +248,23 @@ float orosmoPcss(OrosmoPcssView v, vec3 p, vec3 n, float depth, float minRadius,
         gradient *= maxSlope / slope;
     }
     const float angle = orosmoShadows.soft.w > 0.0 ? 6.28318531 * orosmoPcssNoise(gl_FragCoord.xy) : 0.0;
+    const vec2 firstSpoke = vec2(cos(angle), sin(angle));
     const int searchCount = int(orosmoShadows.soft.y);
     // Bloqueurs (M10 L4b) : échantillons de la zone (rayon wMax) dont la profondeur lue est plus proche de la lumière que le plan du
     // récepteur sous eux ; leur profondeur linéaire moyenne donne la pénombre. Aucun : éclairé, sans filtre. L'échantillon 0 est le
     // point lui-même (un petit bloqueur juste au-dessus n'échappe pas à une zone large et peu échantillonnée), puis le disque.
     float blockerSum = 0.0;
     float blockers = 0.0;
+    vec2 spoke = firstSpoke;
+    const float searchInverse = 1.0 / float(searchCount);
     for (int i = 0; i <= searchCount; ++i)
     {
-        const vec2 o = i == 0 ? vec2(0.0) : orosmoVogel(i - 1, searchCount, angle) * (wMax * texel);
+        vec2 o = vec2(0.0);
+        if (i > 0)
+        {
+            o = spoke * (orosmoVogelRadius(i - 1, searchInverse) * wMax * texel);
+            spoke = orosmoVogelTurn(spoke);
+        }
         const float stored = textureLod(orosmoShadowDepth, clamp(uv + o, lo, hi), 0.0).r;
         if (stored < orosmoPcssRef(v, depth + dot(gradient, o)))
         {
@@ -266,9 +279,12 @@ float orosmoPcss(OrosmoPcssView v, vec3 p, vec3 n, float depth, float minRadius,
     const float radius = clamp(orosmoPcssPenumbra(v, depth, blockerSum / blockers), minRadius, wMax);
     const int count = int(orosmoShadows.soft.x);
     float lit = 0.0;
+    spoke = firstSpoke;
+    const float inverseCount = 1.0 / float(count);
     for (int i = 0; i < count; ++i)
     {
-        const vec2 o = orosmoVogel(i, count, angle) * (radius * texel);
+        const vec2 o = spoke * (orosmoVogelRadius(i, inverseCount) * radius * texel);
+        spoke = orosmoVogelTurn(spoke);
         lit += texture(orosmoShadowAtlas, vec3(clamp(uv + o, lo, hi), orosmoPcssRef(v, depth + dot(gradient, o))));
     }
     return lit / float(count);

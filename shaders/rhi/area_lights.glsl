@@ -29,50 +29,72 @@ float areaLightWindow(LightStruct l, vec3 center, vec3 p)
     return w * w;
 }
 
-// Sommets de la surface (repère des shaders) ; rend leur nombre. Même ordre que areaLightPolygon (C++).
-int areaLightPolygon(LightStruct l, vec3 center, out vec3 points[OROSMO_AREA_LIGHT_MAX_VERTICES])
+// Surface dans un repère de calcul : centre (relatif au point) et demi-axes. Les sommets sont centre + x T + y B, faits au fil de la
+// boucle (même ordre que areaLightPolygon, C++) : pas de tableau indexé par une variable, que les pilotes rangent en mémoire (G1306).
+struct AreaLightFrame
 {
-    vec3 t = l.axis;
-    vec3 b = cross(t, l.direction);
-    if (l.type == 5)
-    {
-        vec3 w = t * l.halfWidth;
-        vec3 h = b * l.halfHeight;
-        points[0] = center - w - h;
-        points[1] = center + w - h;
-        points[2] = center + w + h;
-        points[3] = center - w + h;
-        return 4;
-    }
-    float r = l.halfWidth * kDiskPolygonScale;
-    for (int k = 0; k < OROSMO_AREA_LIGHT_MAX_VERTICES; ++k)
-    {
-        float angle = kTwoPi * float(k) / float(OROSMO_AREA_LIGHT_MAX_VERTICES);
-        points[k] = center + r * (cos(angle) * t + sin(angle) * b);
-    }
-    return OROSMO_AREA_LIGHT_MAX_VERTICES;
+    vec3 center;
+    vec3 t;
+    vec3 b;
+};
+
+AreaLightFrame areaLightFrame(LightStruct l, vec3 center, vec3 p, mat3 toCosine)
+{
+    vec3 b = cross(l.axis, l.direction);
+    vec2 extent = l.type == 5 ? vec2(l.halfWidth, l.halfHeight) : vec2(l.halfWidth * kDiskPolygonScale);
+    return AreaLightFrame(toCosine * (center - p), toCosine * (l.axis * extent.x), toCosine * (b * extent.y));
 }
 
-// Arête (v1, v2) unitaires : θ / sin θ × (v1 × v2).z.
+// Arête (v1, v2) unitaires : θ / (2 π sin θ) × (v1 × v2).z. Ajustement rationnel de θ / sin θ (Hill et Heitz 2016, « Real-Time
+// Area Lighting: a Journey from Research to Production ») : ni acos ni sinus.
 float ltcEdge(vec3 v1, vec3 v2)
 {
-    float x = clamp(dot(v1, v2), -0.9999, 0.9999);
-    float theta = acos(x);
-    return cross(v1, v2).z * theta / sin(theta);
+    float x = dot(v1, v2);
+    float y = abs(x);
+    float v = (0.8543985 + (0.4965155 + 0.0145206 * y) * y) / (3.4175940 + (4.1616724 + y) * y);
+    float k = x > 0.0 ? v : 0.5 * inversesqrt(max(1.0 - x * x, 1e-7)) - v;
+    return (v1.x * v2.y - v1.y * v2.x) * k;
 }
 
-// Intégrale normalisée du cosinus sur le polygone (relatif au point, transformé par `toCosine`), coupé à l'horizon z = 0
+// Intégrale normalisée du cosinus sur la surface (repère où le cosinus est autour de +z), coupée à l'horizon z = 0
 // (Sutherland-Hodgman en flux). Vue de dos : 0, ou la valeur absolue si `twoSided`.
-float ltcIntegrate(vec3 points[OROSMO_AREA_LIGHT_MAX_VERTICES], int count, vec3 p, mat3 toCosine, bool twoSided)
+float ltcIntegrate(AreaLightFrame f, bool rectangle, bool twoSided)
 {
+    // Étendue en z : toute la surface sous l'horizon : 0 ; toute au-dessus : pas de découpe.
+    float extent = rectangle ? abs(f.t.z) + abs(f.b.z) : length(vec2(f.t.z, f.b.z));
+    if (f.center.z + extent <= 0.0)
+    {
+        return 0.0;
+    }
+    bool clipped = f.center.z - extent < 0.0;
+    int count = rectangle ? 4 : OROSMO_AREA_LIGHT_MAX_VERTICES;
+    // Rectangle : (-1, -1), (1, -1), (1, 1), (-1, 1) ; disque : cercle à partir de (1, 0). Dans les deux cas, le suivant est le
+    // précédent tourné d'un pas.
+    vec2 corner = rectangle ? vec2(-1.0, -1.0) : vec2(1.0, 0.0);
+    vec2 turn = rectangle ? vec2(0.0, 1.0) : vec2(0.92387953, 0.38268343); // cos, sin de 2 π / 4 et 2 π / 16
     float sum = 0.0;
     bool started = false;
     vec3 first = vec3(0.0);
     vec3 previous = vec3(0.0);
-    vec3 a = toCosine * (points[0] - p);
+    vec3 a = f.center + corner.x * f.t + corner.y * f.b;
+    if (!clipped)
+    {
+        first = normalize(a);
+        previous = first;
+        for (int i = 1; i < count; ++i)
+        {
+            corner = vec2(corner.x * turn.x - corner.y * turn.y, corner.x * turn.y + corner.y * turn.x);
+            vec3 v = normalize(f.center + corner.x * f.t + corner.y * f.b);
+            sum += ltcEdge(previous, v);
+            previous = v;
+        }
+        sum += ltcEdge(previous, first);
+        return twoSided ? abs(sum) : max(sum, 0.0);
+    }
     for (int i = 0; i < count; ++i)
     {
-        vec3 b = toCosine * (points[(i + 1) % count] - p);
+        corner = vec2(corner.x * turn.x - corner.y * turn.y, corner.x * turn.y + corner.y * turn.x);
+        vec3 b = f.center + corner.x * f.t + corner.y * f.b;
         for (int e = 0; e < 2; ++e)
         {
             vec3 q;
@@ -111,9 +133,11 @@ float ltcIntegrate(vec3 points[OROSMO_AREA_LIGHT_MAX_VERTICES], int count, vec3 
     {
         sum += ltcEdge(previous, first);
     }
-    float integral = sum / kTwoPi;
-    return twoSided ? abs(integral) : max(integral, 0.0);
+    return twoSided ? abs(sum) : max(sum, 0.0);
 }
+
+// Point derrière une lumière à une seule face : elle ne l'éclaire pas (l'intégrale serait 0).
+bool areaLightFacesAway(LightStruct l, vec3 center, vec3 p) { return l.twoSided <= 0.5 && dot(p - center, l.direction) <= 0.0; }
 
 // Repère local (t1 vers `towards` projeté, t2, n) : matrice qui y amène un vecteur.
 mat3 areaLocalFrame(vec3 n, vec3 towards)
@@ -153,21 +177,22 @@ mat3 ltcInverse(float roughness, float cosTheta, out vec2 magnitude)
 void areaLightIntegrals(LightStruct l, vec3 center, vec3 p, vec3 n, vec3 v, float roughness, out float formFactor, out float specular,
                         out vec2 magnitude)
 {
-    vec3 points[OROSMO_AREA_LIGHT_MAX_VERTICES];
-    int count = areaLightPolygon(l, center, points);
+    bool rectangle = l.type == 5;
     bool twoSided = l.twoSided > 0.5;
-    mat3 frame = areaLocalFrame(n, v);
-    formFactor = ltcIntegrate(points, count, p, frame, twoSided);
+    AreaLightFrame local = areaLightFrame(l, center, p, areaLocalFrame(n, v));
+    formFactor = ltcIntegrate(local, rectangle, twoSided);
     mat3 inverse = ltcInverse(roughness, dot(n, v), magnitude);
-    specular = ltcIntegrate(points, count, p, inverse * frame, twoSided);
+    specular = ltcIntegrate(AreaLightFrame(inverse * local.center, inverse * local.t, inverse * local.b), rectangle, twoSided);
 }
 
 // Facteur de forme seul (diffus).
 float areaLightFormFactor(LightStruct l, vec3 center, vec3 p, vec3 n)
 {
-    vec3 points[OROSMO_AREA_LIGHT_MAX_VERTICES];
-    int count = areaLightPolygon(l, center, points);
-    return ltcIntegrate(points, count, p, areaLocalFrame(n, vec3(1.0, 0.0, 0.0)), l.twoSided > 0.5);
+    if (areaLightFacesAway(l, center, p))
+    {
+        return 0.0;
+    }
+    return ltcIntegrate(areaLightFrame(l, center, p, areaLocalFrame(n, vec3(1.0, 0.0, 0.0))), l.type == 5, l.twoSided > 0.5);
 }
 
 #endif
