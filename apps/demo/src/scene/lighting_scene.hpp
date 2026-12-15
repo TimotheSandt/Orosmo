@@ -26,6 +26,8 @@ namespace demo
 {
 
 inline constexpr const char *kLightingSceneName = "lighting";
+// Budget GPU (ms) de la résolution dynamique allumée par la touche 8 : 60 images par seconde, un peu de marge pour l'interface.
+inline constexpr float kDefaultDynamicResolutionMs = 15.0f;
 
 // Réglages de la scène, lus par son `start` (`Game::data<LightingSetup>()`).
 struct LightingSetup
@@ -47,6 +49,7 @@ struct LightingSetup
     HudLevel hudLevel = HudLevel::kFull;
     GpuTimingsMode gpuTimings = GpuTimingsMode::kAuto;
     bool vsync = false; // affiché par le panneau (cadence)
+    std::optional<float> dynamicResolutionMs; // --dynamic-resolution : allumée au départ, avec ce budget ; vide : touche 8 seulement
     oro::Game *game = nullptr; // posé par `prepareLightingGame`
 };
 
@@ -59,6 +62,7 @@ struct LightingHudSample
     double intervalMs = 0.0;     // intervalle moyen entre deux images (1000 / FPS moyen)
     std::optional<double> gpuMs; // somme des passes du graphe (minuteries GPU) ; absente sans minuteries
     bool vsync = false;
+    bool dynamicResolution = false;
     std::uint32_t drawCalls = 0;
     std::uint32_t instances = 0;
     std::uint32_t shadowDrawCalls = 0;
@@ -97,6 +101,7 @@ struct LightingRun
     std::string perfReport;
     std::uint32_t perfFrames = 0;
     std::vector<std::pair<std::string, std::string>> perfOptions;
+    std::optional<float> dynamicResolutionMs; // --dynamic-resolution
     LightingSetup setup{};
 };
 

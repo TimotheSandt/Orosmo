@@ -403,6 +403,10 @@ TEST_SUITE("Demo launch options")
             const char *bad[] = {"Orosmo", "--scene", "lighting", flag, "maybe"};
             Assert(!demo::parseLaunchOptions(5, bad).has_value(), std::string(flag) + " maybe is refused");
         }
+        const char *dynamic[] = {"Orosmo", "--scene", "lighting", "--dynamic-resolution", "15"}; // G1306 : lue par la scène
+        const auto dynamicParsed = demo::parseLaunchOptions(5, dynamic);
+        REQUIRE(dynamicParsed.has_value());
+        Assert(dynamicParsed->dynamicResolution == 15.0f, "--scene lighting --dynamic-resolution 15");
         const char *baked[] = {"Orosmo", "--scene", "lighting", "--baked-lighting", "on"};
         Assert(demo::lightingEffectsFor(*demo::parseLaunchOptions(5, baked)).bakedLighting, "--baked-lighting on");
         const char *bake[] = {"Orosmo", "--scene", "lighting", "--bake-lighting", "--headless"};
@@ -467,7 +471,6 @@ TEST_SUITE("Demo launch options")
             {{"Orosmo", "--scene", "lighting", "--render-scale", "0.5"}, "--render-scale"},
             {{"Orosmo", "--scene", "lighting", "--dof", "6,2.8"}, "--dof"},
             {{"Orosmo", "--scene", "lighting", "--motion-blur", "0.5"}, "--motion-blur"},
-            {{"Orosmo", "--scene", "lighting", "--dynamic-resolution", "16"}, "--dynamic-resolution"},
             {{"Orosmo", "--scene", "lighting", "--fps-limit", "30"}, "--fps-limit"},
         };
         for (const auto &[args, flag] : courtyardOnly)

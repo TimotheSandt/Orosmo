@@ -279,7 +279,8 @@ TEST_SUITE("apps/demo-lighting")
         CHECK(text.cpu == "Limit: GPU (passes 14.00 of 16.00 ms)   build release");
         CHECK(text.draws == "Draws: scene 779 (812 instanced shapes)   shadows 40");
         CHECK(text.objects == "Lights 6   GI at rest: 2 grids, captured 3 probes + 1 reflections this frame, 4 wakeups");
-        CHECK(text.modes == "Effects (1-7): point shadows on  area on  SSR off  soft on  emissive on  GI on  dedicated on");
+        CHECK(text.modes ==
+              "Effects (1-7): point shadows on  area on  SSR off  soft on  emissive on  GI on  dedicated on   (8) dynamic res. off");
         sample.gpuMs.reset();
         sample.gi.reset();
         demo::writeLightingHudText(text, sample, effects);
@@ -561,7 +562,7 @@ TEST_SUITE("apps/demo-lighting/gpu")
             CHECK(label("draws").starts_with("Draws: scene "));
             CHECK(label("objects").starts_with("Lights "));
             CHECK(label("modes").starts_with("Effects (1-7): "));
-            CHECK(label("hint") == "Esc: quit   Ctrl+F: HUD level   1-7: effects   R: reset view");
+            CHECK(label("hint") == "Esc: quit   Ctrl+F: HUD level   1-7: effects   8: dynamic resolution   R: reset view");
             CHECK(application->ui().find("hudPanel")->visible());
             CHECK_FALSE(application->ui().find("hudGraph")->visible());
             // Ctrl+F : full -> graph (l'historique en bas à droite).
@@ -572,6 +573,17 @@ TEST_SUITE("apps/demo-lighting/gpu")
             game.simulateKey(oro::Key::Control, false);
             step();
             CHECK(application->ui().find("hudGraph")->visible());
+            // 8 : résolution dynamique (REN-20) allumée avec FSR 1, puis éteinte : la mise à l'échelle de départ revient.
+            for (const bool on : {true, false})
+            {
+                game.simulateKey(oro::Key::Num8, true);
+                step();
+                game.simulateKey(oro::Key::Num8, false);
+                step();
+                CHECK(game.dynamicResolution() == on);
+                CHECK(game.upscaler() == (on ? oro::Upscaler::Fsr1 : oro::Upscaler::Bilinear));
+            }
+            CHECK(game.targetFrameMs() == demo::kDefaultDynamicResolutionMs);
             CHECK(application->device().validationErrorCount() == 0);
             CHECK(game.error().empty());
             game.detach();
