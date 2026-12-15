@@ -146,7 +146,7 @@ puis lavapipe 25.2.8) ; tests de la scène `lighting` 2 / 2 ; validation Vulkan 
 - **Corrections de validation** : formatage consultatif tant que l'arbre n'est pas reformaté (G1260) ; LOD animé sans fondu
   (G1265 à G1267) ; cuisson et `.asset` (G1273, G1274) ; défilement au focus vertical seulement (G1277) ; `-C` sans `~`
   (G1280) ; effets de caméra (G1283 à G1287) ; vues de debug sans les foules (G1288) ; copie de texture (G1293) ; réflexions
-  écran (G1298 à G1300) ; bloom et tonemapping perdus si leur recréation échoue (G1304).
+  écran (G1298 à G1300). Bloom et tonemapping recréés avant d'être retirés (G1304, corrigé).
 - Liste complète : `docs/GAPS.md`, sections « Ajouts de M10 bis lot … » (G1015 à G1244) et sections des corrections
   (G1250 à G1304).
 

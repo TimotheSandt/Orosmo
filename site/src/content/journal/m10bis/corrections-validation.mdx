@@ -169,7 +169,7 @@ release et `--vsync off`.
 - Vues `cascades` et `clusters` : pas sur les foules (G1288).
 - Scène `lighting` : le panneau ne sépare pas l'attente (vsync, GPU) du travail CPU (G1305), et `--fps-limit` y reste
   refusé (G1125).
-- Trouvé en relisant : si la recréation du bloom ou du tonemapping échouait, l'effet serait perdu (G1304). Le même défaut a
-  été corrigé pour la profondeur de champ et le flou de mouvement.
+- Trouvé en relisant : si la recréation du bloom ou du tonemapping échouait, l'effet était perdu (G1304). Corrigé comme
+  pour la profondeur de champ et le flou de mouvement : les nouveaux effets sont créés avant de retirer les anciens.
 
 Détail et preuves de chaque PR : `docs/STATUS.md`, section « M10 bis, corrections de validation (2026-12-13 et 2026-12-14) ».

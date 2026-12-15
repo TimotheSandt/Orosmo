@@ -33,6 +33,15 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 | **M15 Façade du projet** | **Site livré côté code, sur `feat/M15-site` (A114 : décisions par défaut à confirmer) ; documentation habillée et séparée, contenu non simplifié (G740) ; à relire par l'auteur** | Section « M15 : site vitrine et documentation » ci-dessous ; `docs/releases/M15.md` (brouillon) : vitrine Argile (5 pages), doc Starlight en `/docs/`, `npm run build` (81 pages, aucun avertissement), `check-links` 8785, `check-anchors` 2497, `check-etat`, `check-extraits` (99 lignes, 62 noms), image Docker |
 | **SDK (`v0.6.2`, A76)** | **Livré côté code, dans `dev` ; revue CodeRabbit de la PR #15 traitée sur `fix/SDK-review1` ; Windows et macOS non essayés (G216)** | `docs/releases/v0.6.2.md` : paquet avec `deps/`, outil `orosmo` (`tools/engine-init-rs/src/`), gabarit à `OROSMO_VERSION` (`apps/demo/Makefile`), `Generated/` dans le projet. **État final (2026-11-26, `fix/SDK-review1`)** : `cargo test` 28 + 16 verts sans avertissement ; `make e2e-init` **vert** de bout en bout (G220 corrigé : `doctor` 13 ok, 0 erreur ; 2e build `orosmo build --json` sur moteur en lecture seule) ; `orosmo migrate` essayé à la main (échec annulé, succès) ; `make demo-test-unit` 426 / 426 ; `make check` OK. *Historique (2026-11-25, `788c332`)* : `e2e-init` rouge à `doctor` (G220), 14 tests `cargo` |
 
+## M10 bis, correction : bloom et tonemapping recréés sans être perdus (`fix/M10bis-bloom-recreate`, G1304, 2026-12-14)
+
+Décision de l'auteur du 2026-12-14 (corriger G1304 avant `v0.10.0`). `reappendBloomAndTonemap` (`src/app/application.cpp`)
+crée les deux nouveaux effets, réglages et état recopiés, avant de retirer les anciens : un échec de création laisse tout en
+place. Même schéma que `reappendCameraEffects` (#177). Test « G1304 bloom and tonemapping redone after the reflections added
+later : same picture, still last in the graph » (`tests/app/simple_light_tests.cpp`, OpenGL et Vulkan). Résultat (2026-12-14,
+Intel Arc, Mesa 26.1.6) : `-tc="*G1304*,API-40*,*REN-20*,M10-L3*"` : 52 cas, 22 179 assertions, verts. Limite : le chemin
+d'échec n'a pas de test (pas de point d'injection, G1304).
+
 ## M10 bis, correction : panneau de performances de `--scene lighting` (`fix/M10bis-lighting-hud`, 2026-12-14)
 
 Demande de l'auteur (« pourquoi si peu de FPS ; ajoute la vue des FPS et toutes les données sur la scène lighting »).
