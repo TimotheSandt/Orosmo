@@ -84,6 +84,7 @@ attributs de contexte du backend (OpenGL 4.3 core et contexte de debug, ou aucun
 | `surface.nativeWindow` | `nullptr` | Fenêtre adoptée (le RHI ne la détruit pas) ; nul = hors écran. |
 | `surface.size` | `{1, 1}` | Taille de l'image hors écran ; ignorée avec une fenêtre. |
 | `validation` | `true` | `GL_KHR_debug` ou couches de validation Vulkan ; les messages sont comptés dans `validationErrorCount()`. |
+| `syncValidation` | `true` | Avec `validation`, sous Vulkan : validation de synchronisation en plus ; chère (G1307). `ENGINE_VULKAN_SYNC_VALIDATION` l'emporte. |
 | `vsync` | `false` | Synchronisation verticale ; changeable par `setVSync`. |
 | `directPresentation` | `true` | Vulkan : dessin direct dans l'image présentée (une copie de moins). Sans effet en OpenGL et hors écran. |
 | `appName` | `"engine"` | Nom donné au pilote. |

@@ -48,6 +48,7 @@ machine renvoie `ErrorCode::kUnsupported` avec la raison.
 | `surface.nativeWindow` | `void *` | `nullptr` | fenêtre à adopter (`Window::getWindow()`) ; nul : périphérique hors écran |
 | `surface.size` | `Extent2D` | `{1, 1}` | taille du backbuffer hors écran ; ignoré avec une fenêtre |
 | `validation` | `bool` | `true` | `GL_KHR_debug` ou couches de validation Vulkan ; les erreurs sont comptées |
+| `syncValidation` | `bool` | `true` | avec `validation`, sous Vulkan : validation de synchronisation en plus (barrières) ; chère en temps CPU |
 | `vsync` | `bool` | `false` | synchronisation verticale au départ ; réglable ensuite par `setVSync` |
 | `directPresentation` | `bool` | `true` | Vulkan : dessin direct dans l'image de la fenêtre au lieu d'une copie ; sans effet sur OpenGL et hors écran |
 | `appName` | `std::string` | `"engine"` | nom de l'application transmis au backend |

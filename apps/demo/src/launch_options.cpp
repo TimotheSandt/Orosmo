@@ -973,7 +973,6 @@ orosmo::core::Result<LaunchOptions> parseLaunchOptions(int argc, const char *con
             {options.renderScale.has_value(), "--render-scale"},
             {options.depthOfField.has_value(), "--dof"},
             {options.motionBlur.has_value(), "--motion-blur"},
-            {options.dynamicResolution.has_value(), "--dynamic-resolution"},
             {options.fpsLimit > 0, "--fps-limit"}, // l'API simple n'a pas de limite de cadence : vsync on ou off seulement (G1125)
             {!options.hoverId.empty() || !options.clickId.empty() || !options.focusId.empty(), "--hover, --click and --focus"},
         };
@@ -1182,7 +1181,7 @@ void printUsage(std::ostream &out)
     out << "          shader, close to the CPU result but not the same bytes (same bytes again on the same machine), and falls back\n";
     out << "          to the CPU without compute; auto takes the GPU when it can. --gpu-timings on prints the GPU time of each pass,\n";
     out << "          median and 10th percentile (Perf: pass ...).\n";
-    out << "          In a window, keys 1 to 7 toggle the effects; Escape quits. At --capture-frames 120 the light probes are still\n";
+    out << "          In a window, keys 1 to 7 toggle the effects, 8 the dynamic resolution; Escape quits. At --capture-frames 120 the light probes are still\n";
     out << "          converging (about 3900 frames here; with --gpu-timings on, Perf: gi updating=0 when done). --fps-limit N\n";
     out << "          (N > 0) is refused (vsync on|off only); --fps-limit 0 is accepted.\n";
     out << "Lighting: --lighting forwardplus uses clustered forward+ lighting (depth pre-pass, clusters filled by a compute pass;\n";

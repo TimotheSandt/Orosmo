@@ -145,18 +145,22 @@ class LightingScene final : public oro::Scene
 
         placeCamera(kCameraPosition, kCameraLookAt);
         apply();
+        if (setup.dynamicResolutionMs)
+        {
+            setDynamicResolutionOn(true);
+        }
         if (setup.hud)
         {
             // Panneau de performances : mêmes vue et niveaux que les autres scènes de la démo, mesures de l'API simple.
             hud_.level = setup.hudLevel;
-            hud_.hint = "Esc: quit   Ctrl+F: HUD level   1-7: effects   R: reset view";
+            hud_.hint = "Esc: quit   Ctrl+F: HUD level   1-7: effects   8: dynamic resolution   R: reset view";
             applyGpuTimings();
             showView(cui::PerformanceView{.stats = &hud_});
         }
         if (setup.liveToggles)
         {
             LOG_INFO("Lighting scene: keys 1 point shadows, 2 area lights, 3 reflections, 4 soft shadows, 5 emissive lighting, "
-                     "6 global illumination, 7 dedicated shadows; ZQSD, Space up, Left Shift down to move, A faster, E slower, "
+                     "6 global illumination, 7 dedicated shadows, 8 dynamic resolution; ZQSD, Space up, Left Shift down to move, A faster, E slower, "
                      "right-click held to look, R resets the view, Escape quits");
         }
     }
@@ -193,6 +197,11 @@ class LightingScene final : public oro::Scene
                 effects_.*member = !(effects_.*member);
                 changed = true;
             }
+        }
+        if (keyPressed(Key::Num8))
+        {
+            setDynamicResolutionOn(!dynamicResolutionOn());
+            LOG_INFO("Lighting scene: dynamic resolution ", dynamicResolutionOn());
         }
         if (changed)
         {
@@ -286,6 +295,7 @@ class LightingScene final : public oro::Scene
         s.intervalMs = hud_.shown.fpsAverage > 0.0 ? 1000.0 / hud_.shown.fpsAverage : 0.0;
         s.gpuMs = hud_.shown.gpuMs;
         s.vsync = data<LightingSetup>().vsync;
+        s.dynamicResolution = dynamicResolutionOn();
         s.drawCalls = stats.drawCalls;
         s.instances = stats.instances;
         s.shadowDrawCalls = stats.shadowDrawCalls;
@@ -329,6 +339,26 @@ class LightingScene final : public oro::Scene
         if (count <= first)
             return {};
         return Profiler::RecentSamples(key, static_cast<std::size_t>(std::min<std::uint64_t>(count - first, wanted)));
+    }
+
+    // Résolution dynamique (REN-20) : la scène est rendue plus petite tant que le GPU dépasse le budget, puis agrandie par FSR 1.
+    void setDynamicResolutionOn(bool on)
+    {
+        const LightingSetup &setup = data<LightingSetup>();
+        if (setup.game == nullptr)
+            return;
+        setup.game->setUpscaler(on ? oro::Upscaler::Fsr1 : oro::Upscaler::Bilinear);
+        if (on)
+            setup.game->setDynamicResolution(setup.dynamicResolutionMs.value_or(kDefaultDynamicResolutionMs));
+        else
+            setup.game->disableDynamicResolution();
+    }
+
+    // État réel, pas celui demandé : elle reste éteinte si sa création échoue.
+    bool dynamicResolutionOn()
+    {
+        const auto *dynamic = app().dynamicResolution();
+        return dynamic != nullptr && dynamic->enabled();
     }
 
     // Les effets réglés par objet (et, en direct, ceux du jeu).
@@ -424,9 +454,9 @@ void writeLightingHudText(PerformanceText &text, const LightingHudSample &s, con
         std::snprintf(buffer, sizeof buffer, "Lights %u   GI off", s.lights);
     text.objects = buffer;
     const auto onOff = [](bool on) { return on ? "on" : "off"; };
-    std::snprintf(buffer, sizeof buffer, "Effects (1-7): point shadows %s  area %s  SSR %s  soft %s  emissive %s  GI %s  dedicated %s",
+    std::snprintf(buffer, sizeof buffer, "Effects (1-7): point shadows %s  area %s  SSR %s  soft %s  emissive %s  GI %s  dedicated %s   (8) dynamic res. %s",
                   onOff(effects.pointShadows), onOff(effects.areaLights), onOff(effects.reflections), onOff(effects.softShadows),
-                  onOff(effects.emissiveLighting), onOff(effects.globalIllumination), onOff(effects.dedicatedShadows));
+                  onOff(effects.emissiveLighting), onOff(effects.globalIllumination), onOff(effects.dedicatedShadows), onOff(s.dynamicResolution));
     text.modes = buffer;
     // Historique (niveau graph) : le temps CPU poussé est mise à jour + dessin, attente comprise.
     constexpr std::string_view kCpuGraph = "CPU work (ms):";
@@ -497,6 +527,7 @@ int runLightingDemo(const LightingRun &run)
 #else
     settings.validation = false;
 #endif
+    settings.syncValidation = !liveToggles; // en fenêtre, trop chère pour jouer (G1307) ; captures, cuisson, sans fenêtre : gardée
     // Sans fenêtre (ou pour une capture) : `frames` images, puis arrêt. La cuisson s'arrête d'elle-même une fois écrite.
     if (!run.setup.bake && (run.headless || !run.captureDirectory.empty()))
         settings.frames = run.frames;
@@ -518,6 +549,7 @@ int runLightingDemo(const LightingRun &run)
     setup.hudLevel = run.hudLevel;
     setup.gpuTimings = run.gpuTimings ? GpuTimingsMode::kOn : run.gpuTimingsMode;
     setup.vsync = settings.vsync;
+    setup.dynamicResolutionMs = run.dynamicResolutionMs;
     prepareLightingGame(game, setup);
 
     auto created = app::Application::create(game.settings());
@@ -536,6 +568,9 @@ int runLightingDemo(const LightingRun &run)
     }
     LOG_INFO("Lighting scene on ", backendDisplayName(application.backend()), ", GPU pass timers ",
              application.gpuTimingsActive() ? "on" : "off");
+
+    // Le shader de la scène est cher et les objets se cachent : la pré-passe (REN-04) n'éclaire que les pixels visibles (G1306).
+    application.scene().setDepthPrepass(true);
 
     bool ok = true;
     if (run.setup.bake)

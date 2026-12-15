@@ -249,7 +249,7 @@ vec3 lightContribution(int i, Surface s)
         vec3 offset = (frame.cameraWorldHigh.xyz + frame.cameraWorldLow.xyz) - frame.cameraRelativeOrigin.xyz;
         vec3 center = lght.position - offset;
         float window = areaLightWindow(lght, center, crntPos);
-        if (window <= 0.0)
+        if (window <= 0.0 || areaLightFacesAway(lght, center, crntPos))
         {
             return vec3(0.0);
         }
@@ -280,6 +280,16 @@ vec3 lightContribution(int i, Surface s)
     {
         return vec3(0.0);
     }
+#ifndef OROSMO_CASCADE_DEBUG // la vue « cascades » lit la cascade trouvée par orosmoLightShadow : toujours appelée
+    vec3 unshadowed = radiance;
+#ifdef OROSMO_PBR_LAYERS
+    unshadowed += sheenHere + coatHere; // toutes positives ou nulles
+#endif
+    if (unshadowed == vec3(0.0))
+    {
+        return vec3(0.0); // rien à ombrer : ni recherche ni filtre (G1306)
+    }
+#endif
     const float shadow = orosmoLightShadow(i, crntPos, s.n, toLight, camera.position);
 #ifdef OROSMO_PBR_LAYERS
     sheenLight += sheenHere * shadow;

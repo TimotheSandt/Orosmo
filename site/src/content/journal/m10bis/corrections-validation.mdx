@@ -6,7 +6,7 @@ lot: Corrections
 libelle: "Corrections · Après la validation"
 ordre: 22
 etat: en relecture
-maj: 2026-12-14
+maj: 2026-12-15
 ---
 
 import Comparaison from '../../../components/journal/Comparaison.astro';
@@ -136,6 +136,40 @@ de CPU par image. La
 vsync est allumée par défaut, et sur ce bureau (COSMIC sous Wayland) elle bloque tous les programmes vers 30 FPS. Enfin, la
 passe `scene` prend 10 à 12 ms de GPU sur cette puce intégrée : environ 60 FPS au mieux. Pour mesurer, prendre le binaire
 release et `--vsync off`.
+
+## La scène `lighting` deux fois plus rapide
+
+Le panneau a servi tout de suite : l'auteur lisait 16 FPS avec tous les effets, 50 sans aucun. Deux causes, deux corrections.
+
+**Le shader de la scène était trop cher.** Il prenait environ 80 % du temps GPU. Quatre changements :
+
+- les lumières de surface (*area lights*) calculaient seize sommets et un arc cosinus par arête pour chaque pixel ; les sommets
+  sont maintenant tournés un par un, et une formule rationnelle remplace l'arc cosinus ;
+- une lumière qui tourne le dos au pixel, ou qui n'apporte rien, ne fait plus lire son ombre ;
+- les échantillons de la pénombre variable (PCSS) tournent par petites rotations, sans cosinus ni sinus à chaque fois ;
+- la scène dessine d'abord sa profondeur (*depth prepass*) : seul l'objet visible est éclairé.
+
+**La validation de synchronisation coûtait environ 15 ms de CPU par image en debug.** La démo la coupe maintenant en fenêtre ;
+les captures, les tests et la CI la gardent, et la validation de base reste partout.
+
+<Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1920 × 1080" methode="--gpu-timings on, sans fenêtre, binaire release, tous les effets, médiane de trois lancements entrelacés" source="docs/PERF_BUDGETS.md, 2026-12-15">
+
+| Temps GPU | Avant (ms) | Après (ms) |
+| --- | ---: | ---: |
+| Vulkan, passe de scène | 35,6 | 10,8 |
+| Vulkan, total des passes | 44,3 | 18,5 |
+| OpenGL, passe de scène | 38,2 | 12,3 |
+| OpenGL, total des passes | 49,1 | 22,6 |
+
+</Mesures>
+
+Dans la vraie fenêtre de l'auteur (1430 × 1683 pixels, debug, Vulkan, sans vsync), on passe de 16 à 19 FPS à 34 à 39. La touche
+**8** allume la résolution dynamique (*dynamic resolution*) : la scène est rendue plus petite puis agrandie par FSR 1, et le
+binaire release tient 60 FPS. L'image devient un peu plus douce, donc elle est éteinte au départ.
+
+L'image ne change presque pas : 59 pixels sur deux millions diffèrent de plus d'un niveau, tous sur le contour de la boule de verre.
+Comparée à un calcul en double précision, la nouvelle formule est la plus juste des deux : l'ancienne bornait un cosinus.
+Ce portable limite aussi son GPU : il tourne vers 900 à 1100 MHz sur 2250 pendant la scène, à cause de sa limite de puissance.
 
 ## Tout le code formaté d'un coup
 

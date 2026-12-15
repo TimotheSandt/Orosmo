@@ -253,7 +253,7 @@ Result<> VulkanDevice::createInstance(const DeviceDesc &desc)
             extensions.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             validationEnabled_ = true;
             debugUtils_ = true;
-            validationFeatures = envFlag("ENGINE_VULKAN_SYNC_VALIDATION", true) &&
+            validationFeatures = envFlag("ENGINE_VULKAN_SYNC_VALIDATION", desc.syncValidation) &&
                                  hasExtension(instanceExtensions(kValidationLayer), VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);
             if (validationFeatures)
                 extensions.push_back(VK_EXT_VALIDATION_FEATURES_EXTENSION_NAME);

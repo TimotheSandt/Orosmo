@@ -83,6 +83,7 @@ orosmo::core::Result<> Game::createGraphics()
 #else
     desc.validation = false;
 #endif
+    desc.syncValidation = this->headless; // en fenêtre, trop chère pour jouer (G1307) ; les contrôles et captures sont sans fenêtre
     if (this->headless)
     {
         desc.surface.size = {static_cast<std::uint32_t>(this->requestedWidth), static_cast<std::uint32_t>(this->requestedHeight)};

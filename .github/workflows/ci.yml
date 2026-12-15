@@ -418,6 +418,7 @@ jobs:
         run: |
           line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo)
           model=$(grep -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo | sort -u)
+          [ -n "$model" ] || { echo 'CPU model not found in /proc/cpuinfo' >&2; exit 1; }
           printf '%s\n' "$model" "$line"
           echo "id=$(printf '%s\n' "$model" "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches
@@ -533,6 +534,7 @@ jobs:
         run: |
           line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo)
           model=$(grep -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo | sort -u)
+          [ -n "$model" ] || { echo 'CPU model not found in /proc/cpuinfo' >&2; exit 1; }
           printf '%s\n' "$model" "$line"
           echo "id=$(printf '%s\n' "$model" "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches
@@ -658,6 +660,7 @@ jobs:
         run: |
           line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo)
           model=$(grep -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo | sort -u)
+          [ -n "$model" ] || { echo 'CPU model not found in /proc/cpuinfo' >&2; exit 1; }
           printf '%s\n' "$model" "$line"
           echo "id=$(printf '%s\n' "$model" "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches

@@ -229,7 +229,7 @@ Commandes : `make demo-test-unit` (sans GPU), `make demo-test-gpu`, `make demo-t
 
 Chaque test finit par `CHECK(device->validationErrorCount() == 0)`. Active la validation native du backend par
 `DeviceDesc::validation` (Vulkan : `VK_LAYER_KHRONOS_validation` + validation de synchronisation, coupée par
-`ENGINE_VULKAN_SYNC_VALIDATION=0` ; OpenGL : `GL_KHR_debug`). Metal : couche de validation de l'API Metal (**à vérifier**). Compte
+`DeviceDesc::syncValidation = false` ou `ENGINE_VULKAN_SYNC_VALIDATION=0` ; OpenGL : `GL_KHR_debug`). Metal : couche de validation de l'API Metal (**à vérifier**). Compte
 les messages d'**erreur** et d'**avertissement**. La cible est **0 message**, sur la suite complète et sur la démo.
 
 ### 3.3 Images de référence

@@ -124,6 +124,9 @@ struct DeviceDesc
     Backend backend = Backend::kOpenGL;
     SurfaceDesc surface{};
     bool validation = true; // GL_KHR_debug / couches de validation Vulkan ; les messages d'erreur sont comptés
+    // Avec `validation`, sous Vulkan : validation de synchronisation en plus (barrières, accès concurrents). Chère : de 15 à 20 ms
+    // par image pour quelques centaines de dessins (G1307). La variable ENGINE_VULKAN_SYNC_VALIDATION, si elle est posée, l'emporte.
+    bool syncValidation = true;
     bool vsync = false;
     // Dessin direct dans l'image présentée (Vulkan, G185) au lieu d'une image hors écran copiée à la présentation : une copie
     // en moins par image. Peut faire scintiller l'image (interface absente, zones noires) à très haute cadence sans vsync sur

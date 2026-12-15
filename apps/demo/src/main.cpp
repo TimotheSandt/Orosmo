@@ -173,6 +173,7 @@ int main(int argc, char **argv)
             run.hud = launchOptions.uiMode != demo::UiMode::kOff; // --ui off : pas de panneau ; hud ou full : le panneau (--hud)
             run.hudLevel = launchOptions.hudLevel;
             run.gpuTimingsMode = launchOptions.gpuTimings;
+            run.dynamicResolutionMs = launchOptions.dynamicResolution;
             run.setup.effects = demo::lightingEffectsFor(launchOptions);
             run.setup.bake = launchOptions.bakeLighting;
             run.setup.lightmapper = launchOptions.lightmapper;
