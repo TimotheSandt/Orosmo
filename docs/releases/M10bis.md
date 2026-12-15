@@ -75,6 +75,7 @@ corrections de validation (2026-12-13 et 2026-12-14) » ; journal : `/journal/m1
 | #183 | Bloom et tonemapping (G1304) | recréés avant de retirer les anciens : un échec ne les perd plus, et ils restent les derniers du graphe |
 | #184 | États de `docs/02` (A163, A164) | WEB-03 et RHI-14 Fait ; REN-35 et UI-09 « Fait, limite justifiée » |
 | #185 | Formatage (G1260, A164 point 3) | arbre reformaté par clang-format 19.1.1 (un commit, 427 fichiers) ; job « Format » bloquant sur tous les fichiers |
+| #186 | Performances de `--scene lighting` (G1306, G1307) | passe de scène trois fois moins chère, validation de synchronisation coupée en fenêtre, touche 8 : résolution dynamique |
 
 ## Captures
 

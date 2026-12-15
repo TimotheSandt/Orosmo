@@ -128,6 +128,51 @@ l'éclairage global converge encore (les captures tournent) : c'est le cas le pl
 (captures ≤ 1 ms) ; SSR ≤ 3 ms ; chaque ombre ≤ 3 ms. Les lumières de surface et les objets lumineux (7 à 10 ms chacun) sont
 les plus chers : à surveiller (G1209).
 
+### Après l'allègement de la passe de scène (2026-12-15, G1306)
+
+Même machine, binaire release, sans fenêtre, tous les effets ; médiane de trois lancements entrelacés en 1080p, un seul
+lancement en 2880 × 1800. Total : somme des passes GPU.
+
+| Cas | Passe `scene` avant → après (ms) | Total avant → après (ms) |
+| --- | ---: | ---: |
+| Vulkan, 1920 × 1080 | 35,6 → **10,8** | 44,3 → **18,5** |
+| OpenGL, 1920 × 1080 | 38,2 → **12,3** | 49,1 → **22,6** |
+| Vulkan, 2880 × 1800 | 91,3 → **27,9** | 106,2 → **42,2** |
+| Vulkan, 1920 × 1080, tous les effets éteints | 3,3 → **2,3** | 5,7 → **4,6** |
+
+Le « avant » est plus haut que le tableau du 2026-12-12 (23 ms) : la fréquence du GPU dépend de la limite de puissance du
+portable. Seuls des lancements entrelacés se comparent.
+
+Coût d'un effet éteint seul (`tools/lighting_costs.py --runs 3 --frames 240 --size 1920x1080`, médianes, total des passes) :
+
+| Effet | Vulkan (ms) | OpenGL (ms) |
+| --- | ---: | ---: |
+| Ombres des lumières ponctuelles | 2,67 | 2,77 |
+| Lumières de surface | 1,82 | 2,39 |
+| Réflexions écran (SSR) | 2,15 | 2,64 |
+| Pénombre variable (PCSS) | 0,99 | 1,10 |
+| Objets lumineux qui éclairent | 3,63 | 3,76 |
+| Éclairage global (pendant la convergence) | 5,84 | 7,33 |
+| Ombres dédiées | 0,77 | 0,93 |
+
+En fenêtre (1430 × 1683 pixels, taille donnée par le bureau), Vulkan, `--perf-report`, panneau absent, `--vsync off` :
+
+| Binaire | Image médiane (ms) | FPS |
+| --- | ---: | ---: |
+| debug, avant | 51 à 62 | 16 à 19 |
+| debug, après | 26 à 30 | 34 à 39 |
+| release, après | 33 à 35 | 28 à 30 |
+| debug, après, `--dynamic-resolution 15` | 20,5 à 21 | 48 à 49 |
+| release, après, `--dynamic-resolution 15` | 16,7 à 17 | 59 à 60 |
+| debug, avant, tous les effets éteints | 8,6 | 116 |
+| debug, après, tous les effets éteints | 7,6 | 132 |
+
+Le release est ici plus lent que le debug parce que le GPU y tourne moins vite (médiane 900 MHz contre 1050 à 1100, sur 2250) ;
+le pilote signale la limite de puissance de crête (`throttle/reason_pl4`). La raison de l'écart entre les deux binaires n'est pas établie.
+Avec la vsync, ce bureau descend au palier du dessous : debug après, 29 FPS avec et 39 sans ; tout éteint avant, 59 et 116.
+
+**Budget proposé** : passe de scène de `lighting` ≤ 13 ms en 1080p (au lieu de 24).
+
 ## Gains du lot
 
 Une seule correction, sûre et petite, retenue (image identique à l'octet, 30 captures) : **plus de barrière OpenGL entre des

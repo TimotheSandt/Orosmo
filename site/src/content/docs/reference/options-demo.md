@@ -79,7 +79,7 @@ Le format du fichier et sa lecture : [Rapport de performance](/guides/noyau/rapp
 | `--aa` | `none`, `fxaa`, `smaa`, `taa` | `none` | Anticrénelage. |
 | `--upscale` | `bilinear`, `fsr1`, `taau` | `bilinear` | Agrandissement de la scène rendue plus petite (`--render-scale`) : bilinéaire, AMD FSR1 ou TAAU (remplace `--aa`, anticrénèle aussi à l'échelle 1). |
 | `--render-scale` | `0.25` à `1` | `1` (menu) | Échelle de rendu de la scène au démarrage, comme le menu de la scène. |
-| `--dynamic-resolution` | ms, au-delà de 0 et jusqu'à 1000 | absent | Résolution dynamique (REN-20) : l'échelle de rendu suit le temps GPU d'une image pour tenir ce budget (de 0,5 à 1 ; sans minuteries GPU, le temps CPU de l'image) ; elle pilote alors l'échelle du menu. |
+| `--dynamic-resolution` | ms, au-delà de 0 et jusqu'à 1000 | absent | Résolution dynamique (REN-20) : l'échelle de rendu suit le temps GPU d'une image pour tenir ce budget (de 0,5 à 1 ; sans minuteries GPU, le temps CPU de l'image) ; elle pilote alors l'échelle du menu. Dans `--scene lighting` : agrandie par FSR 1, et la touche 8 l'allume ou l'éteint (budget de 15 ms sans l'option). |
 | `--dof` | `D,N[,F]` | absent | Profondeur de champ (REN-20) : nette à D mètres (au-delà de 0), floue devant et derrière, plus avec une petite ouverture N (f-stop, 0,7 à 32) et une longue focale F (mm, 1 à 1000 ; absente : celle du champ de vision). Exemple : `--dof 6,2.8` ou `--dof 6,1.4,85`. |
 | `--motion-blur` | `0` à `1` | absent | Flou de mouvement (REN-20) : ce qui bouge à l'écran est flouté le long de son mouvement ; la valeur est la part de l'image où l'obturateur reste ouvert (0,5 : 180°). |
 | `--lighting` | `forward`, `forwardplus` (ou `forward+`) | `forward` | `forwardplus` : éclairage clusterisé ; retombe sur forward sans compute. |
@@ -135,7 +135,8 @@ graphe sur la seconde moitié des images, médiane et 10e centile (`Perf: pass t
 sans horodatages, temps CPU : `source=cpu` et clés `cpuMedianMs`, `cpuLowMs`), et l'état de l'éclairage global
 (`Perf: gi updating=…` : les sondes travaillent-elles encore) ; `tools/lighting_costs.py` les rassemble en
 tableaux (tout allumé, puis un effet éteint à la fois). En fenêtre, les touches **1 à 7** allument ou éteignent les effets dans
-l'ordre du tableau (sans l'éclairage précalculé), **Échap** quitte. À `--capture-frames 120`, l'éclairage global est déjà
+l'ordre du tableau (sans l'éclairage précalculé), la touche **8** la résolution dynamique (*dynamic resolution* : plus d'images par
+seconde, image un peu plus douce), **Échap** quitte. À `--capture-frames 120`, l'éclairage global est déjà
 visible, mais les sondes sont encore en cours de convergence (huit mises à jour par image : environ 3 900 images pour cette
 scène ; `Perf: gi updating=0`, avec `--gpu-timings on`, indique qu'elles ont fini).
 
@@ -169,7 +170,7 @@ Même graine et même nombre de pas : même empreinte à chaque lancement (`test
 | `--seed` ou `--sim-steps` sans `--sim-agents` | `--seed and --sim-steps require --sim-agents` | |
 | `--sim-agents` avec `--headless` ou `--capture` | `--sim-agents runs without window nor graphics device: it cannot be combined with --headless or --capture` | la simulation n'ouvre aucun périphérique |
 | `--point-shadows`, `--area-lights`, `--ssr`, `--emissive-lighting`, `--gi`, `--baked-lighting`, `--dedicated-shadows`, `--gi-volumes`, `--gi-cascades`, `--lightmapper` ou `--bake-lighting` sans `--scene lighting` | `--ssr requires --scene lighting` (nom de l'option) | options de cette scène seulement |
-| `--scene lighting` avec `--instances`, `--gpu-driven`, `--lights`, `--post`, `--aa`, `--debug-view`, `--transparent-shadow`, `--freeze-frustum`, `--lighting forwardplus`, `--shadows off`, `--contact-shadows on`, `--cascade-blend` non nul, `--upscale` autre que `bilinear`, `--render-scale`, `--dynamic-resolution`, `--dof`, `--motion-blur`, `--fps-limit` (au-dessus de 0), `--hover`, `--click` ou `--focus` | `--post is not read by --scene lighting` (nom de l'option) | options de la cour, que la scène ne lit pas (`--fps-limit` : l'API simple n'a pas de limite de cadence) |
+| `--scene lighting` avec `--instances`, `--gpu-driven`, `--lights`, `--post`, `--aa`, `--debug-view`, `--transparent-shadow`, `--freeze-frustum`, `--lighting forwardplus`, `--shadows off`, `--contact-shadows on`, `--cascade-blend` non nul, `--upscale` autre que `bilinear`, `--render-scale`, `--dof`, `--motion-blur`, `--fps-limit` (au-dessus de 0), `--hover`, `--click` ou `--focus` | `--post is not read by --scene lighting` (nom de l'option) | options de la cour, que la scène ne lit pas (`--fps-limit` : l'API simple n'a pas de limite de cadence) |
 | `--lightmapper` sans `--bake-lighting` | `--lightmapper chooses the lightmap baker: it requires --bake-lighting` | rien à cuire |
 | `--lightmapper` d'une autre valeur | `Invalid value for --lightmapper (expected cpu, gpu or auto)` | |
 | `--bake-lighting` avec `--capture` | `--bake-lighting bakes then quits: it cannot be combined with --capture` | la cuisson ne rend pas d'image |
@@ -192,7 +193,7 @@ Les messages sont ceux du code, en anglais.
 apps/demo/bin/debug/main --api opengl --headless --capture /tmp/out
 apps/demo/bin/debug/main --scene mixed --shadows on --transparent-shadow dithered
 apps/demo/bin/debug/main --shadows on --shadow-quality low
-apps/demo/bin/debug/main --scene lighting                                     # touches 1 à 7 : effets, ZQSD et clic droit : caméra, R : vue de départ, Ctrl+F : panneau, Échap : quitter
+apps/demo/bin/debug/main --scene lighting                                     # touches 1 à 7 : effets, 8 : résolution dynamique, ZQSD et clic droit : caméra, R : vue de départ, Ctrl+F : panneau, Échap : quitter
 apps/demo/bin/release/Orosmo --scene lighting --vsync off                       # FPS réels : release (debug demande la validation graphique), sans vsync
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/avec --capture-frames 120
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans-gi --capture-frames 120 --gi off

@@ -49,6 +49,7 @@ l'application, appelle la fonction de préparation, puis tourne jusqu'à la ferm
 | `backend`, `backendFallback` | Vulkan, oui | backend demandé, repli sur OpenGL s'il ne démarre pas |
 | `headless` | non | sans fenêtre (rendu hors écran, pas fixe) |
 | `validation`, `vsync` | oui, non | couches de validation (Vulkan, `GL_KHR_debug`), synchronisation verticale |
+| `syncValidation` | oui | avec `validation`, sous Vulkan : validation de synchronisation en plus (*synchronization validation*) ; la mettre à faux rend un build debug bien plus rapide |
 | `windowed` | non | vrai : toujours en fenêtre ; faux : état par défaut de `platform::Window` (fenêtre en debug, plein écran sinon) |
 | `shadows`, `hdr` | non, non | plugin d'ombres (`castShadows` des composants), scène HDR et tonemapping |
 | `ui`, `font`, `fontSize`, `theme` | oui, Roboto 48, `themes/dark.json` | interface |
