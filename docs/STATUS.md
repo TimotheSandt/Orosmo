@@ -38,7 +38,7 @@ Mis à jour pour les corrections de validation de M10 bis (2026-12-14, section �
 Branche `docs/M10bis-reponses-2026-12-14`, documentation seulement. Réponses de l'auteur aux questions ouvertes du brouillon
 `v0.10.0` (`docs/QUESTIONS.md`, A163 et A164) :
 - **WEB-03 → Fait** : critère lu comme « chaque PR qui peut changer l'image » (A163) ; le filtre de chemins de `site.yml` reste.
-- **RHI-14 → Fait** : critère amendé comme `docs/03` §8.5 (références OpenGL, Vulkan comparé à OpenGL) ; limite G1246. Résultat vérifié : `make demo-vulkan-check` vert en CI (run `49430651922`, `c887ba66`, 2026-12-15 : 7 configurations, 14 comparaisons « OK », validation Vulkan silencieuse)
+- **RHI-14 → Fait** : critère amendé comme `docs/03` §8.5 (références OpenGL, Vulkan comparé à OpenGL) ; limite G1246. Résultat vérifié : `make demo-vulkan-check` vert en CI de `dev` (run `49440809912`, `2da8b5fb`, 2026-12-15, même code que cette PR : 7 configurations, 14 comparaisons « OK », dont 13 à 0,28 % ou moins et `hud/ui` à 2,63 % ; validation Vulkan silencieuse)
   (`valley` et `valley-dusk` sans référence).
 - **REN-35 et UI-09 → « Fait, limite justifiée »** (G1288, G1277). Le tableau « Limites justifiées » du site reçoit aussi
   RHI-08, RHI-11, TOOL-03 et TEST-03, déjà dans cet état.
