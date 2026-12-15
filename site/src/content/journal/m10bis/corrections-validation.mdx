@@ -13,6 +13,8 @@ import Comparaison from '../../../components/journal/Comparaison.astro';
 import Mesures from '../../../components/journal/Mesures.astro';
 import ssrAvant from '../../../assets/journal/m10bis/corrections-ssr-avant.webp';
 import ssrApres from '../../../assets/journal/m10bis/corrections-ssr-apres.webp';
+import Figure from '../../../components/journal/Figure.astro';
+import panneau from '../../../assets/journal/m10bis/corrections-panneau-lighting.webp';
 
 Le jalon M10 bis est passé dans `dev` (PR #159). L'auteur l'a essayé, puis a répondu aux questions ouvertes (A157 point 7,
 A159 à A162, dans `docs/QUESTIONS.md`). Chaque réponse qui demandait un changement a donné une petite PR `fix/M10bis-*`
@@ -102,6 +104,39 @@ Glissez le séparateur pour comparer.
 Ce que la SSR ne peut pas faire reste vrai : elle ne reflète que ce qui est à l'écran. Le dessous de la boule n'est
 jamais vu par la caméra ; il vient du repli sur l'éclairage par environnement (G1298).
 
+## Le panneau de performances dans la scène `lighting`
+
+L'auteur trouvait la scène `lighting` lente et a demandé d'y voir les FPS et toutes les mesures. Elle a maintenant le même
+panneau de performances (*performance HUD*) que la cour : `--hud`, `Ctrl+F` pour changer de niveau, `--ui off` pour le
+retirer. Comme la scène est jouée par l'API simple, certaines lignes sont les siennes : le temps de mise à jour et de dessin,
+le temps GPU de chaque passe (les plus chères d'abord), ce qui borne l'image (GPU, vsync ou CPU, estimé), le build, les appels
+de dessin, les lumières, l'état de l'éclairage global et les effets allumés. Le panneau n'apparaît jamais dans une capture, une
+cuisson ou un `--perf-report` : les images de référence et les mesures ne changent pas.
+
+<Figure
+  src={panneau}
+  alt="La scène lighting sous Vulkan, avec en haut à gauche le panneau de performances : FPS, temps de l'image, temps GPU des passes (scene 15,27 ms en tête), limite, appels de dessin, lumières et éclairage global, périphérique, résolution, effets, mémoire ; en bas à droite les courbes des temps CPU et GPU."
+>
+  Le panneau au niveau `graph`, rendu sans fenêtre par le test « lighting HUD » (Vulkan, 1280 × 720, binaire release,
+  éclairage global encore en convergence).
+</Figure>
+
+Pourquoi la scène paraissait lente, mesuré sur la même machine (Intel Arc intégré, Mesa 26.1.6, 1280 × 720, tous les effets
+allumés) :
+
+| Binaire et API | Temps d'image | FPS | Travail CPU |
+| --- | ---: | ---: | ---: |
+| debug, Vulkan | 54,9 ms | 18 | 54 ms |
+| debug, Vulkan, couches de validation coupées | 16,4 ms | 61 | 6,0 ms |
+| release, Vulkan | 16,5 ms | 61 | 4,6 ms |
+| release, OpenGL | 19,5 ms | 51 | 11,3 ms |
+
+Trois causes. Le binaire debug demande les couches de validation Vulkan ; installées, comme ici, elles coûtent environ 50 ms
+de CPU par image. La
+vsync est allumée par défaut, et sur ce bureau (COSMIC sous Wayland) elle bloque tous les programmes vers 30 FPS. Enfin, la
+passe `scene` prend 10 à 12 ms de GPU sur cette puce intégrée : environ 60 FPS au mieux. Pour mesurer, prendre le binaire
+release et `--vsync off`.
+
 ## Mesures
 
 <Mesures gpu="Intel Arc (Meteor Lake), Mesa 26.1.6" resolution="1280 × 720" methode="--perf-report de 300 images, 64 pas, pyramide Hi-Z (post.ssr.hiz) et marche (post.ssr.trace), médiane de trois rapports" source="PR #174, rapports --perf-report avant et après">
@@ -132,6 +167,8 @@ jamais vu par la caméra ; il vient du repli sur l'éclairage par environnement 
 - LOD animé : passage net d'un niveau à l'autre, sans fondu (G1265 à G1267).
 - Effets de caméra : réglages fins hors de l'API simple, pas de `--dof off` (G1283 à G1287).
 - Vues `cascades` et `clusters` : pas sur les foules (G1288).
+- Scène `lighting` : le panneau ne sépare pas l'attente (vsync, GPU) du travail CPU (G1305), et `--fps-limit` y reste
+  refusé (G1125).
 - Trouvé en relisant : si la recréation du bloom ou du tonemapping échouait, l'effet serait perdu (G1304). Le même défaut a
   été corrigé pour la profondeur de champ et le flou de mouvement.
 

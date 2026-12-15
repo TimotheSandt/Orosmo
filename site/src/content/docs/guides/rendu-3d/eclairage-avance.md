@@ -19,10 +19,16 @@ lampe ponctuelle ombrée, un soleil large, un cube qui luit, un tabouret, un pot
 chacun s'éteint seul ; sans fenêtre (les captures ci-dessous), la caméra reste à la vue de départ et les images se comparent.
 
 ```bash
-apps/demo/bin/debug/main --scene lighting                    # en fenêtre : touches 1 à 7 pour allumer ou éteindre, ZQSD et clic droit pour bouger la caméra, R pour la vue de départ, Échap pour quitter
+apps/demo/bin/debug/main --scene lighting                    # en fenêtre : touches 1 à 7 pour allumer ou éteindre, ZQSD et clic droit pour bouger la caméra, R pour la vue de départ, Ctrl+F pour le panneau de performances, Échap pour quitter
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/avec --capture-frames 120
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans --capture-frames 120 --ssr off
 ```
+
+En fenêtre, le panneau de performances (en haut à gauche, `Ctrl+F` pour changer de niveau) montre ce que coûte chaque effet
+quand on l'éteint : FPS, temps GPU de chaque passe (les plus chères d'abord), ce qui borne l'image (GPU, vsync ou CPU) et l'état
+de l'éclairage global. Pour des FPS représentatifs, prendre le binaire release et `--vsync off` : le build debug demande les
+couches de validation Vulkan (sans elles installées, le backend continue sans validation), qui coûtent alors beaucoup de temps
+CPU ([options de la démo](/reference/options-demo/)).
 
 Options : `--point-shadows`, `--area-lights`, `--ssr`, `--soft-shadows`, `--emissive-lighting`, `--gi`, `--dedicated-shadows`
 (`on` ou `off`), `--bake-lighting` puis `--baked-lighting on` ([options de la démo](/reference/options-demo/)). Le code de la

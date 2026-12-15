@@ -16,6 +16,8 @@
 #include <orosmo/renderer/image.hpp>
 #include <orosmo/renderer/render_graph.hpp>
 #include <orosmo/renderer/scene_renderer.hpp>
+#include <orosmo/ui/ui.hpp>
+#include <orosmo/ui/widgets.hpp>
 
 #include <glm/glm.hpp>
 #include <algorithm>
@@ -23,6 +25,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -233,6 +236,55 @@ TEST_SUITE("apps/demo-lighting")
                            "Perf: pass post.ssr.trace cpuMedianMs=0.7500 cpuLowMs=0.5000\n"
                            "Perf: passes total cpuMedianMs=2.7500 cpuLowMs=2.0000\n");
         CHECK(cpu.str().find("gpu") == std::string::npos); // rien de CPU sous une clé GPU
+    }
+
+    TEST_CASE("M10bis lighting HUD: the frame limit names the GPU, vsync or the CPU, and n/d without GPU timers")
+    {
+        CHECK(demo::frameLimitText(16.4, 10.5, false) == "Limit: CPU (GPU busy 10.50 of 16.40 ms)");
+        CHECK(demo::frameLimitText(16.4, 15.0, false) == "Limit: GPU (passes 15.00 of 16.40 ms)");
+        CHECK(demo::frameLimitText(16.4, 15.0, true) == "Limit: GPU (passes 15.00 of 16.40 ms)");
+        CHECK(demo::frameLimitText(33.3, 10.0, true) == "Limit: vsync or CPU (GPU 10.00 of 33.30 ms; --vsync off to see)");
+        CHECK(demo::frameLimitText(16.4, std::nullopt, false) == "Limit: n/d (no GPU timers)");
+        CHECK(demo::frameLimitText(16.4, std::nullopt, true) == "Limit: n/d (no GPU timers)   vsync on");
+        CHECK(demo::frameLimitText(0.0, 3.0, false) == "Limit: n/d (no GPU timers)"); // pas encore d'intervalle
+    }
+
+    TEST_CASE("M10bis lighting HUD: the scene's own lines replace the demo's (frame, GPU, limit, draws, lights and GI, effects)")
+    {
+        demo::LightingHudSample sample;
+        sample.updateMs = 0.5;
+        sample.drawMs = 15.25;
+        sample.intervalMs = 16.0;
+        sample.gpuMs = 14.0;
+        sample.drawCalls = 779;
+        sample.instances = 812;
+        sample.shadowDrawCalls = 40;
+        sample.lights = 6;
+        sample.gi = orosmo::renderer::GiStats{};
+        sample.gi->grids = 2;
+        sample.gi->probesCaptured = 3;
+        sample.gi->reflectionsCaptured = 1;
+        sample.gi->wakeups = 4;
+        sample.build = "release";
+        demo::LightingEffects effects;
+        effects.reflections = false;
+        PerformanceText text;
+        text.fps = "FPS: 62"; // lignes communes gardées
+        text.cpuGraph = "CPU work (ms): last 15.75  max 20.00";
+        demo::writeLightingHudText(text, sample, effects);
+        CHECK(text.fps == "FPS: 62");
+        CHECK(text.cpuGraph == "CPU update + draw (ms): last 15.75  max 20.00");
+        CHECK(text.frame == "Frame: update 0.50 ms   draw 15.25 ms (vsync and GPU waits included)");
+        CHECK(text.gpu == "GPU (sum of passes): 14.00 ms");
+        CHECK(text.cpu == "Limit: GPU (passes 14.00 of 16.00 ms)   build release");
+        CHECK(text.draws == "Draws: scene 779 (812 instanced shapes)   shadows 40");
+        CHECK(text.objects == "Lights 6   GI at rest: 2 grids, captured 3 probes + 1 reflections this frame, 4 wakeups");
+        CHECK(text.modes == "Effects (1-7): point shadows on  area on  SSR off  soft on  emissive on  GI on  dedicated on");
+        sample.gpuMs.reset();
+        sample.gi.reset();
+        demo::writeLightingHudText(text, sample, effects);
+        CHECK(text.gpu == "GPU (sum of passes): n/d");
+        CHECK(text.objects == "Lights 6   GI off");
     }
 }
 
@@ -451,5 +503,71 @@ TEST_SUITE("apps/demo-lighting/gpu")
             first->reset();
             CHECK(Profiler::GetGpuTimerFactory() == nullptr);
         }
+    }
+
+    TEST_CASE("M10bis lighting HUD: the performance panel is shown with the scene's measures, and Ctrl+F changes its level")
+    {
+        REQUIRE_GPU_ALLOWED();
+        for (const rhi::Backend backend : tests::backendsToRun())
+        {
+            INFO(std::string(tests::backendName(backend)));
+            orosmo::core::ManualClock clock;
+            app::ApplicationSettings settings = lightingSettings(backend, &clock, false, false);
+            settings.ui = true;
+            settings.theme = "themes/hud.json";
+            oro::Game game(settings);
+            demo::LightingSetup setup;
+            setup.liveToggles = true;
+            setup.hud = true;
+            setup.hudLevel = demo::HudLevel::kFull;
+            setup.gpuTimings = demo::GpuTimingsMode::kOff; // pas de minuteries : la ligne GPU dit n/d
+            demo::prepareLightingGame(game, setup);
+            game.setAssetFiles(oro::AssetFiles::Sources).setAssetDirectory(tests::repoRoot(__FILE__) / "apps" / "demo" / "assets");
+            auto created = app::Application::create(game.settings());
+            INFO((created ? std::string() : created.error().message));
+            REQUIRE(created.has_value());
+            std::unique_ptr<app::Application> application = std::move(*created);
+            auto attached = game.attach(*application, demo::kLightingSceneName);
+            INFO((attached ? std::string() : attached.error().message));
+            REQUIRE(attached.has_value());
+            const auto step = [&]
+            {
+                clock.advance(std::chrono::microseconds(16667));
+                auto continued = application->frame();
+                INFO((continued ? std::string() : continued.error().message));
+                REQUIRE(continued.has_value());
+                REQUIRE(*continued);
+            };
+            for (int i = 0; i < 20; ++i) // plus d'un rafraîchissement du panneau (0,25 s)
+                step();
+            const auto label = [&](std::string_view id) -> std::string
+            {
+                const auto *widget = dynamic_cast<const orosmo::ui::Label *>(application->ui().find(id));
+                REQUIRE(widget != nullptr);
+                return widget->text();
+            };
+            CHECK(label("fps").starts_with("FPS: "));
+            CHECK(label("frame").starts_with("Frame: update "));
+            CHECK(label("gpu") == "GPU (sum of passes): n/d");
+            CHECK(label("cpu").starts_with("Limit: n/d (no GPU timers)"));
+            CHECK(label("draws").starts_with("Draws: scene "));
+            CHECK(label("objects").starts_with("Lights "));
+            CHECK(label("modes").starts_with("Effects (1-7): "));
+            CHECK(label("hint") == "Esc: quit   Ctrl+F: HUD level   1-7: effects   R: reset view");
+            CHECK(application->ui().find("hudPanel")->visible());
+            CHECK_FALSE(application->ui().find("hudGraph")->visible());
+            // Ctrl+F : full -> graph (l'historique en bas à droite).
+            game.simulateKey(oro::Key::Control, true);
+            game.simulateKey(oro::Key::F, true);
+            step();
+            game.simulateKey(oro::Key::F, false);
+            game.simulateKey(oro::Key::Control, false);
+            step();
+            CHECK(application->ui().find("hudGraph")->visible());
+            CHECK(application->device().validationErrorCount() == 0);
+            CHECK(game.error().empty());
+            game.detach();
+        }
+        orosmo::core::Profiler::SetGpuTimingsEnabled(true); // réglage global coupé par le panneau (--gpu-timings off)
     }
 }
