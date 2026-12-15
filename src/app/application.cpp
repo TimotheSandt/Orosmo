@@ -626,6 +626,7 @@ struct Application::Impl
         rhi::DeviceDesc desc;
         desc.backend = wanted;
         desc.validation = settings.validation;
+        desc.syncValidation = settings.syncValidation;
         desc.vsync = settings.vsync;
         desc.appName = settings.title;
         if (settings.headless)

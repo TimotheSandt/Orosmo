@@ -209,7 +209,8 @@ struct ApplicationSettings
     bool backendFallback = true;
     // Sans fenêtre : rendu hors écran de `width` × `height` (un GPU est quand même demandé).
     bool headless = false;
-    bool validation = true; // couches de validation Vulkan / GL_KHR_debug
+    bool validation = true;     // couches de validation Vulkan / GL_KHR_debug
+    bool syncValidation = true; // avec `validation`, Vulkan : celle de synchronisation en plus, chère (`rhi::DeviceDesc::syncValidation`)
     bool vsync = false;
     // Vrai : toujours en fenêtre (`WindowState::kWindowed`). Faux : état par défaut de `platform::Window` (en fenêtre si le moteur
     // est construit en debug, plein écran sinon).
