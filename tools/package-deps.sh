@@ -7,8 +7,8 @@
 # Source : le dossier de dépendances que le build du moteur vient d'utiliser (mêmes en-têtes, mêmes versions : les archives du
 # moteur et deps/ restent cohérentes).
 #   - Windows, macOS : vcpkg_installed/<triplet> (triplets statiques : x64-mingw-static, *-osx).
-#   - Linux : vcpkg (glad, msdfgen, GLFW, volk, ktx…) + paquets apt reliés par tools/setup-linux-deps.sh (glm, stb, freetype,
-#     shaderc, glslang, SPIRV-Tools). Le dépôt lie shaderc en bibliothèque partagée (libshaderc.so) ; le paquet prend les archives
+#   - Linux : vcpkg (glad, glm, msdfgen, GLFW, volk, ktx…) + paquets apt reliés par tools/setup-linux-deps.sh (stb, freetype,
+#     shaderc, glslang, SPIRV-Tools). glm vient de vcpkg sur toutes les plateformes depuis le 2026-12-11 (même version, G892). Le dépôt lie shaderc en bibliothèque partagée (libshaderc.so) ; le paquet prend les archives
 #     statiques que Debian/Ubuntu livrent dans les mêmes paquets -dev (libshaderc_combined.a = shaderc + shaderc_util, renommée
 #     libshaderc.a pour garder la liste de liens de engine.mk ; libfreetype.a, libpng16.a, libbrotli*.a). Aucun paquet en plus,
 #     aucun build vcpkg en plus en CI, et le build de développement ne change pas.
@@ -54,7 +54,7 @@ if [ "$(uname -s)" = Linux ]; then
     # Contenu de libshaderc_combined.a (déjà dans libshaderc.a) : archive vide pour la liste de liens -lshaderc_util.
     rm -f "$DEST/lib/libshaderc_util.a"
     ar rcs "$DEST/lib/libshaderc_util.a"
-    for pkg in libshaderc-dev glslang-dev spirv-tools libfreetype-dev libpng-dev libbrotli-dev libglm-dev libstb-dev; do
+    for pkg in libshaderc-dev glslang-dev spirv-tools libfreetype-dev libpng-dev libbrotli-dev libstb-dev; do
         [ -f "/usr/share/doc/$pkg/copyright" ] && cp -L "/usr/share/doc/$pkg/copyright" "$DEST/licenses/$pkg.txt"
     done
 fi

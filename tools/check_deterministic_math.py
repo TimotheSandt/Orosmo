@@ -7,9 +7,10 @@ rejoué (DETERMINISTIC_PATHS), ces fonctions, les fonctions de glm qui les appel
 distributions de <random> (algorithmes propres à chaque bibliothèque standard) et la lecture d'une horloge. sqrt, les
 opérations + - * / et les comparaisons sont exactes (IEEE 754) et restent permises. Commentaires et chaînes ignorés.
 Dans les fichiers des lightmaps (SIGNED_ZERO_PATHS, octets hachés), le signe d'un zéro doit aussi être le même partout : `-v` sur
-un vecteur glm vaut -v avec glm 0.9.9 (apt, Linux) et 0 - v avec glm 1.0 (vcpkg, Windows, macOS), -0 ou +0 pour une composante
-nulle (cause de l'écart de la cuisson sous Windows, G1013) ; ce contrôle y refuse donc l'opposé d'un vecteur glm déclaré dans le
-fichier (écrire `negated(v)`) et copysign / signbit, qui lisent ce signe. Sort avec 1 s'il trouve quelque chose (`make check`).
+un vecteur glm vaut -v avec glm 0.9.9 (apt, Linux jusqu'au 2026-12-11) et 0 - v avec glm 1.0 (vcpkg, partout depuis), -0 ou +0
+pour une composante nulle (cause de l'écart de la cuisson sous Windows, G1013) ; ce contrôle y refuse donc l'opposé d'un vecteur
+glm déclaré dans le fichier (écrire `negated(v)`) et copysign / signbit, qui lisent ce signe. Gardé avec une seule version de glm
+(G892) : un projet peut compiler le moteur avec une autre glm, et le comportement de `-v` peut changer d'une version à l'autre. Sort avec 1 s'il trouve quelque chose (`make check`).
 """
 import os, re, sys
 
