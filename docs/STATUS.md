@@ -40,6 +40,8 @@ Branche `chore/M10bis-format` (2026-12-15), PR #NNN vers `dev`. Décision de l'a
   version du paquet Ubuntu 24.04 de la CI ; `.clang-format` inchangé) sur `include/`, `src/` et `tests/` : 427 fichiers,
   +11 080 / −7 602 lignes. Hors espaces (fichiers comparés avant et après, espaces et `//` retirés) : commentaires rewrappés,
   `using` triés, chaînes coupées en littéraux concaténés, continuations de macros ; aucun changement de sens.
+- `.git-blame-ignore-revs` : liste ce commit ; `git blame` le saute (GitHub le lit seul ; en local :
+  `git config blame.ignoreRevsFile .git-blame-ignore-revs`).
 - **Job « Format (clang-format 19) » bloquant** (`.github/workflows/ci.yml`) : tous les fichiers, sans `--base`, plus de
   `continue-on-error`. Pas un contrôle requis du ruleset `28281870` : à décider par l'auteur.
 - `tests/apps/demo_lighting_scene_tests.cpp` : le cas du panneau de `--scene lighting` rend le commutateur global des minuteries
