@@ -74,7 +74,7 @@ corrections de validation (2026-12-13 et 2026-12-14) » ; journal : `/journal/m1
 | #182 | Panneau de `--scene lighting` | FPS, temps CPU et GPU par passe, limite (GPU, vsync ou CPU), dessins, lumières et GI ; Ctrl+F change le niveau |
 | #183 | Bloom et tonemapping (G1304) | recréés avant de retirer les anciens : un échec ne les perd plus, et ils restent les derniers du graphe |
 | #184 | États de `docs/02` (A163, A164) | WEB-03 et RHI-14 Fait ; REN-35 et UI-09 « Fait, limite justifiée » |
-| #NNN | Formatage (G1260, A164 point 3) | arbre reformaté par clang-format 19.1.1 (un commit, 427 fichiers) ; job « Format » bloquant sur tous les fichiers |
+| #185 | Formatage (G1260, A164 point 3) | arbre reformaté par clang-format 19.1.1 (un commit, 427 fichiers) ; job « Format » bloquant sur tous les fichiers |
 
 ## Captures
 
@@ -101,7 +101,7 @@ Images avant / après de chaque lot, à la même caméra : journal du site (`/jo
 - **OpenGL** (#170) : un dessin ou un calcul dont le programme lit une liaison qu'aucun groupe lié ne fournit est refusé, avec
   le message de Vulkan. Avant, OpenGL lisait sans rien dire ce qui restait lié.
 - **LOD animé** (#167) : un niveau de détail sans le clip joué joue maintenant celui du modèle, au lieu de rester au repos.
-- **Formatage** (#162, #NNN) : tout `include/`, `src/` et `tests/` est formaté par clang-format 19.1.1 ; le job « Format » de la CI
+- **Formatage** (#162, #185) : tout `include/`, `src/` et `tests/` est formaté par clang-format 19.1.1 ; le job « Format » de la CI
   vérifie tous les fichiers et bloque. Une branche ouverte qui touche du C++ passe `git clang-format --binary clang-format-19
   origin/dev` après avoir fusionné `dev`.
 - RHI, renderer, API simple : ajouts seulement (détail par lot dans `docs/STATUS.md` ; questions A139 à A162).
