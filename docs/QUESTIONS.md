@@ -1261,3 +1261,13 @@ Choix faits pendant le jalon M5 (`docs/releases/M5.md`). Aucun n'est une décisi
   1. **Garder le filtre et lire le critère comme « chaque PR qui peut changer l'image »** (reco : construire l'image prend du temps de runner pour rien sur une PR de C++ seule) ; le critère de WEB-03 serait réécrit en ce sens.
   2. **Construire l'image sur toutes les PR** : retirer le filtre de chemins de `site.yml` (environ une minute de runner de plus par PR : runs `49270554323` à `49289299552` de `site.yml`, 55 à 70 s).
   3. **En faire une limite justifiée** de WEB-03, avec un renvoi à `docs/GAPS.md`.
+  - **Réponse de l'auteur (2026-12-14) : 1** (« oui »). Critère de WEB-03 réécrit (« chaque PR qui peut la changer ») ; WEB-03 passe à Fait ; le filtre de `site.yml` est gardé.
+
+- **A164. Réponses de l'auteur aux questions ouvertes de M10 bis (2026-12-14 ; appliquées).** Questions posées à la fin des corrections de validation (brouillon `docs/releases/M10bis.md`).
+  1. A163 (WEB-03) : recommandation acceptée, voir A163.
+  2. G1304 (bloom et tonemapping perdus si leur recréation échoue) : corrigé avant `v0.10.0` par un petit lot (`fix/M10bis-bloom-recreate`, PR #183).
+  3. G1260 (formatage) : un seul commit de reformatage de `include/`, `src/` et `tests/` (clang-format 19), puis le contrôle du formatage en CI devient bloquant. Fait en dernier, après les autres branches, pour éviter les conflits.
+  4. Critère de RHI-14 : amendé comme `docs/03` §8.5 (références OpenGL, Vulkan comparé à OpenGL) ; RHI-14 passe à Fait, limite G1246 (pas de référence pour `valley` et `valley-dusk`).
+  5. TEST-02 : un job clang-tidy indicatif sera ajouté plus tard ; clang-tidy reste dans le critère, TEST-02 reste Partiel.
+  6. REN-35 et UI-09 : « Fait, limite justifiée » (G1288, G1277) ; le tableau « Limites justifiées » du site reçoit aussi RHI-08, RHI-11, TOOL-03 et TEST-03.
+  7. REN-15, REN-16 et REN-43 : passent à Fait si l'essai de l'auteur est bon ; états gardés en attendant.
