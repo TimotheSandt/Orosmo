@@ -1862,3 +1862,9 @@ TOOL-03, BLD-01, BLD-02, TEST-02, TEST-03, DOC-01, CORE-05 (tableaux P0 et P1). 
 | ID | Sujet | Détail | Jalon |
 | --- | --- | --- | --- |
 | G1303 | Contrôles requis Windows et macOS sur une PR de documentation seule | **Corrigé (M10 bis)**. En mode « docs only », le job matriciel `other-platforms` est sauté au niveau du job : GitHub le rapporte sous son nom non développé (`${{ matrix.name }} (build, tests)`), et les contrôles requis (required checks) « Windows x64 (MinGW) (build, tests) » et « macOS arm64 (build, tests) » n'apparaissent jamais ; la PR #178 restait bloquée. Un lancement manuel (`workflow_dispatch`) sur le même commit ne suffit pas : GitHub ne lit que la suite de la PR. Le job `docs-only-platforms` (`.github/workflows/ci.yml`) porte ces deux noms sur un court job Ubuntu exactement quand `other-platforms` ne tourne pas : mode « docs only », ou `skip` (même contenu déjà vert dans un run `push`, où Windows et macOS ont été construits ; même défaut sinon, relevé à la revue de #180). Limite : un nouveau contrôle requis matriciel devra être ajouté aussi à cette liste. | — |
+
+## Panneau de performances de `--scene lighting` (`fix/M10bis-lighting-hud`) (G1305)
+
+| ID | Sujet | Détail | Jalon |
+| --- | --- | --- | --- |
+| G1305 | Attente non séparée du travail CPU dans le panneau de `--scene lighting` | La scène est jouée par `app::Application` (API simple) : `FrameStats::drawMilliseconds` comprend l'attente de la vsync et du GPU ; le panneau l'affiche comme « draw … (vsync and GPU waits included) » et la courbe comme « CPU update + draw ». La démo, elle, mesure l'attente à part (`Device::beginFrame`, `present`). Suite possible : un temps d'attente dans `FrameStats`. (`--fps-limit` reste refusé par la scène : G1125.) | plus tard |

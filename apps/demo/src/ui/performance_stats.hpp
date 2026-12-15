@@ -97,6 +97,7 @@ struct PerformanceStats
     PerformanceSample shown;              // dernière mesure
     PerformanceText text;                 // ce que la vue affiche
     float sinceRefresh = kRefreshSeconds; // la première image rafraîchit tout de suite
+    std::string hint = "Esc: Open UI   Ctrl+F: HUD level"; // dernière ligne : les touches de la scène qui montre le panneau
 
     // Avance de `deltaSeconds` ; toutes les kRefreshSeconds, remplace `shown` par `sample()` et refait les textes. Vrai si
     // `shown` a changé.

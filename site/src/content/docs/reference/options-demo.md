@@ -104,6 +104,15 @@ vitesse, clic droit maintenu pour regarder (curseur capturé), `R` pour revenir 
 `--capture`, `--bake-lighting`), aucune entrée n'est lue : la caméra reste à la vue de départ, et les objets ne changent pas —
 deux captures, avec et sans un effet, se comparent pixel à pixel.
 
+En fenêtre, le panneau de performances (*performance HUD*) est affiché, comme dans la cour : `--hud off|fps|full|graph` choisit
+le niveau de départ (`full` par défaut), `Ctrl+F` passe au suivant, `--ui off` le retire. Il donne les FPS (moyenne, 1 % bas,
+min, max), le temps de mise à jour et de dessin de l'image (attente de la vsync et du GPU comprise), le temps GPU de chaque
+passe (les plus chères d'abord) et leur somme, ce qui borne l'image (GPU, vsync ou CPU, estimé), le build (`debug` : validation
+graphique demandée), les appels de dessin, les lumières, l'état de l'éclairage global, les effets allumés, le périphérique, la
+résolution et la mémoire. Les minuteries GPU suivent `--gpu-timings` : en `auto`, elles ne tournent qu'aux niveaux `full` et
+`graph`. Le panneau n'est jamais dessiné dans une capture, une cuisson ou un `--perf-report` (images et mesures inchangées).
+Le temps de dessin comprend l'attente de la vsync et du GPU : l'API simple ne les sépare pas (G1305).
+
 | Option | Valeurs | Défaut | Effet éteint |
 |---|---|---|---|
 | `--point-shadows` | `on`, `off` | `on` | La lampe ponctuelle ne projette plus d'ombre (M10 L1). |
@@ -183,7 +192,8 @@ Les messages sont ceux du code, en anglais.
 apps/demo/bin/debug/main --api opengl --headless --capture /tmp/out
 apps/demo/bin/debug/main --scene mixed --shadows on --transparent-shadow dithered
 apps/demo/bin/debug/main --shadows on --shadow-quality low
-apps/demo/bin/debug/main --scene lighting                                     # touches 1 à 7 : effets, ZQSD et clic droit : caméra, R : vue de départ, Échap : quitter
+apps/demo/bin/debug/main --scene lighting                                     # touches 1 à 7 : effets, ZQSD et clic droit : caméra, R : vue de départ, Ctrl+F : panneau, Échap : quitter
+apps/demo/bin/release/Orosmo --scene lighting --vsync off                       # FPS réels : release (debug demande la validation graphique), sans vsync
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/avec --capture-frames 120
 apps/demo/bin/debug/main --scene lighting --headless --capture /tmp/sans-gi --capture-frames 120 --gi off
 apps/demo/bin/release/Orosmo --scene lighting --headless --gpu-timings on --capture-frames 240   # make all-release
