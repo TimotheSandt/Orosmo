@@ -1386,7 +1386,7 @@ Lot `fix/M10bis-debug-views` : ferme G170 et G1043 (REN-35).
 
 | ID | Sujet | Détail | Jalon |
 | --- | --- | --- | --- |
-| G1288 | Vues `cascades` et `clusters` limitées à `mesh.frag` | La teinte des deux vues est dans `mesh.frag` (comme `OROSMO_CLUSTER_DEBUG`) : `mesh_pbr.frag` (foules, `CrowdRenderer`) compile `shadow_receiver.glsl` mais n'a ni la teinte ni la heatmap — un crowd reste à l'image normale sous `--debug-view cascades|clusters`. La heatmap des clusters ne montre que la lumière listée (après budget `maxLightsPerCluster`), pas le nombre réel (`clusterCounts`, que `readClusterLightCounts` lit côté CPU). | Plus tard |
+| G1288 | Vues `cascades` et `clusters` limitées à `mesh.frag` | La teinte des deux vues est dans `mesh.frag` (comme `OROSMO_CLUSTER_DEBUG`) : `mesh_pbr.frag` (maillages à matériau PBR, `SceneRenderer` via `PbrShaders` ; foules, `CrowdRenderer`) compile `shadow_receiver.glsl` mais n'a ni la teinte ni la heatmap — un maillage PBR ou une foule reste à l'image normale sous `--debug-view cascades|clusters`. La heatmap des clusters ne montre que la lumière listée (après budget `maxLightsPerCluster`), pas le nombre réel (`clusterCounts`, que `readClusterLightCounts` lit côté CPU). | Plus tard |
 
 ## Ajouts de M10 lot L7c-7, lightmaps dans l'API et l'application (G1070 à G1079)
 

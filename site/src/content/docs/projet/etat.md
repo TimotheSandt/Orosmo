@@ -133,7 +133,7 @@ Quand une partie écartée a sa propre ligne (Absent, priorité P3, « plus tard
 | REN-21 | règle MSAA exercée ; AOV des foules | pas de MSAA (REN-19) ; les foules n'écrivent pas encore d'AOV | G159, G1140 | REN-45 |
 | REN-31 | imposteurs automatiques | ils servent la végétation lointaine, que le moteur ne place pas (hors moteur, A39) ; un addon peut les ajouter | G167 | REN-46 |
 | REN-36 | écritures non latines, mise en forme complexe | hors du critère ; elles demanderaient HarfBuzz | G106 | REN-47 |
-| REN-35 | vues `cascades` et `clusters` sur les foules | les vues du critère (et `motion`, `uv2`) sont livrées et testées sur les maillages, sous OpenGL et Vulkan | G1288 | — |
+| REN-35 | vues `cascades` et `clusters` sur les foules et les matériaux PBR (`mesh_pbr.frag`) | les vues du critère (et `motion`, `uv2`) sont livrées et testées ; `cascades` et `clusters` le sont sur les maillages dessinés par `mesh.frag`, sous OpenGL et Vulkan | G1288 | — |
 | REN-37 | alpha-to-coverage (`kMaskA2C` rend comme `kMask`) | il demande le MSAA | G159 | REN-45 |
 | REN-37 | réfraction de `kTransmission` hors d'un matériau PBR (rendu comme `kBlend`) | le verre passe par les matériaux PBR (glTF, `*.object.json`), l'API simple n'expose pas `BlendMode` pour les formes | G171 | REN-48 |
 | UI-09 | défilement au focus horizontal ; écart de l'anneau de focus ; rectangles découpés pour `moveFocus` | clavier, manette, focus visible et ordre de tabulation sont livrés et testés | G1277 | — |
