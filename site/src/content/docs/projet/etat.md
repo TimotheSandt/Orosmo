@@ -100,7 +100,7 @@ Chaque ligne cite l'identifiant de la checklist.
   par la version finale, #168) ; l'essai de l'auteur reste attendu avant de les passer à Fait.
 - Assets : le rechargement à chaud ne concerne que les textures, pas les modèles glTF (ASSET-05, G200) ; pas d'exécutable de cuisson.
 - Interface : rendu économe sans cache par couche (UI-13).
-- Outils : build multiplateforme vérifié sous Linux seulement (BLD-01) ; clang-tidy absent (job indicatif prévu) et contrôle du formatage consultatif jusqu'au reformatage décidé (TEST-02, G1190, G1260) ; flux de branches : les agents utilisent le compte de l'auteur, des commits d'avant M00 hors format (GIT-01).
+- Outils : build multiplateforme vérifié sous Linux seulement (BLD-01) ; clang-tidy absent (job indicatif prévu, TEST-02, G1190) ; le formatage est contrôlé en CI sur tout l'arbre, bloquant (G1260 corrigé) ; flux de branches : les agents utilisent le compte de l'auteur, des commits d'avant M00 hors format (GIT-01).
 
 ## Absent
 
