@@ -409,16 +409,17 @@ jobs:
       # shader with LLVM) and the engine's (SPIR-V, Vulkan pipelines, in the user data folder). Measured on API-34
       # (2026-12-11, lavapipe): 96 s cold, 71 s warm. Nothing the tests check depends on them (a stale entry is recompiled).
       # llvmpipe and lavapipe cache JIT machine code built for the CPU of the runner that wrote it: a cache restored on a runner
-      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). The key
-      # therefore carries a hash of the CPU flags (G1131).
+      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). Two
+      # models can show the same flags and still get different code (EPYC 9V74 written, EPYC 7763 read: PR #186, 2026-12-15).
+      # The key therefore carries a hash of the CPU model and flags (G1131).
       - name: CPU identity (shader cache key)
         id: cpu
         # Also prints the CPU model in the job log, so a crash tied to one runner type can be spotted (G1158).
         run: |
           line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo)
-          grep -m4 -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo || true
-          printf '%s\n' "$line"
-          echo "id=$(printf '%s' "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          model=$(grep -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo | sort -u)
+          printf '%s\n' "$model" "$line"
+          echo "id=$(printf '%s\n' "$model" "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches
         id: shader-cache
         uses: actions/cache/restore@v4
@@ -439,8 +440,9 @@ jobs:
           set -f
           # shellcheck disable=SC2086
           xvfb-run -a -s "-screen 0 1280x720x24" ./bin/tests/tests $TEST_ARGS --duration=true
+      # Only after green tests: a run killed by a bad entry must not save it again (G1131).
       - name: Save shader caches
-        if: ${{ !cancelled() && steps.shader-cache.outcome == 'success' }}
+        if: ${{ success() && steps.shader-cache.outcome == 'success' }}
         uses: ./.github/actions/ccache-save
         with:
           key: gpu-shaders-x64-${{ matrix.id }}-${{ steps.cpu.outputs.id }}
@@ -522,16 +524,17 @@ jobs:
 
       # Shader caches kept from run to run (see the job linux-tests).
       # llvmpipe and lavapipe cache JIT machine code built for the CPU of the runner that wrote it: a cache restored on a runner
-      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). The key
-      # therefore carries a hash of the CPU flags (G1131).
+      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). Two
+      # models can show the same flags and still get different code (EPYC 9V74 written, EPYC 7763 read: PR #186, 2026-12-15).
+      # The key therefore carries a hash of the CPU model and flags (G1131).
       - name: CPU identity (shader cache key)
         id: cpu
         # Also prints the CPU model in the job log, so a crash tied to one runner type can be spotted (G1158).
         run: |
           line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo)
-          grep -m4 -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo || true
-          printf '%s\n' "$line"
-          echo "id=$(printf '%s' "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          model=$(grep -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo | sort -u)
+          printf '%s\n' "$model" "$line"
+          echo "id=$(printf '%s\n' "$model" "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches
         id: shader-cache
         uses: actions/cache/restore@v4
@@ -555,8 +558,9 @@ jobs:
         with:
           key: ccache-linux-arm64
 
+      # Only after green tests: a run killed by a bad entry must not save it again (G1131).
       - name: Save shader caches
-        if: ${{ !cancelled() && steps.shader-cache.outcome == 'success' }}
+        if: ${{ success() && steps.shader-cache.outcome == 'success' }}
         uses: ./.github/actions/ccache-save
         with:
           key: gpu-shaders-arm64-${{ steps.cpu.outputs.id }}
@@ -645,16 +649,17 @@ jobs:
         run: tar -xf tests-linux-asan.tar && rm tests-linux-asan.tar
       # Same shaders as the Linux x64 parts: their caches are read, never saved here.
       # llvmpipe and lavapipe cache JIT machine code built for the CPU of the runner that wrote it: a cache restored on a runner
-      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). The key
-      # therefore carries a hash of the CPU flags (G1131).
+      # without the same instructions (AVX-512 written, AVX2 read) dies with SIGILL (exit 132, PR #126, 2026-12-11). Two
+      # models can show the same flags and still get different code (EPYC 9V74 written, EPYC 7763 read: PR #186, 2026-12-15).
+      # The key therefore carries a hash of the CPU model and flags (G1131).
       - name: CPU identity (shader cache key)
         id: cpu
         # Also prints the CPU model in the job log, so a crash tied to one runner type can be spotted (G1158).
         run: |
           line=$(grep -m1 -E '^(flags|Features)' /proc/cpuinfo)
-          grep -m4 -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo || true
-          printf '%s\n' "$line"
-          echo "id=$(printf '%s' "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          model=$(grep -E '^(model name|CPU implementer|CPU part|CPU variant)' /proc/cpuinfo | sort -u)
+          printf '%s\n' "$model" "$line"
+          echo "id=$(printf '%s\n' "$model" "$line" | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - name: Restore shader caches
         uses: actions/cache/restore@v4
         with:
